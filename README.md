@@ -1,6 +1,6 @@
 # <a href="https://discord.gg/QmJEGER9An"><image src="https://theme.zdassets.com/theme_assets/678183/cc59daa07820943e943c2fc283b9079d7003ff76.svg"/></a>
 
-# CS2X (Under development)
+# CS2X (Old Version)
 Transpiles a C# subset to non .NET languages. (Powered by Roslyn)<br>
 NOTE: <a href="https://github.com/reignstudios/IL2X">IL2X</a> will be for CPU targets
 
