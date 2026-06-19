@@ -2,7 +2,8 @@
 
 # CS2X (Old Version)
 Transpiles a C# subset to non .NET languages. (Powered by Roslyn)<br>
-NOTE: <a href="https://github.com/reignstudios/IL2X">IL2X</a> will be for CPU targets
+NOTE: <a href="https://github.com/reignstudios/IL2X">IL2X</a> will be for CPU targets<br>
+NOTE: <a href="https://github.com/reignstudios/CS2X">CS2X</a> Newer version
 
 ## Goals
 This project will focus on transpiling a C# subset with a modified type system for writing GPU programs.
