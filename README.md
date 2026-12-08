@@ -7,8 +7,8 @@ C# subset compiled to non .NET languages or platforms. (Powered by Roslyn)<br>
 This project will focus on transpiling a C# subset with a modified type system.
 * Interfaces are compiled and considered as Type Classes only where methods generate permutations based on whats passed into them similar to generics (no casting to them).
 * Primitives like byte, int etc can represent other bit-sizes for special targets. Example: 16-bit, 12-bit or 10-bit bytes
-* Primitives fields like short can have attributes to configure memory pool they live in if embedded/legacy platform have more than one. Or if memory pool masks bits in storage etc, such as the 
-* Properties compile and are considered as fields and only support getter/setter as access modifiers only Intellivision does.
+* Primitives fields like short can have attributes to configure memory pool they live in if embedded/legacy platform have more than one. Or if memory pool masks bits in storage etc, such as the Intellivision
+* Properties compile and are considered as fields and only support getter/setter as access modifiers only.
 * All source must be avaliable to compile an executable
 * Only a single binary is produced
 * CS2X.IntermediateSyntax loads Roslyn C# syntax only into a pre-processed language subset
@@ -18,7 +18,7 @@ This project will focus on transpiling a C# subset with a modified type system.
 * Advanced C# features are not supported. Only the basics. No async, Linq, pattern-matching, record structs or lambdas etc.
 * Common features are supported like operators, extension methods, delegates, closures, virtual methods etc
 * For capable targets, C# features will include SIMD, pointers, stackalloc etc
-* Targets that don't support unsafe code like JS or Java will give compiler errors
+* Targets that don't support unsafe code like JS or Java will give compiler errors if unsafe is used
 * Emitters for C89 supports producing a single .c file or multiple .c files with headers
 ---
 * Native C performance
