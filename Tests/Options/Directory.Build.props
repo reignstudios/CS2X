@@ -1,0 +1,9 @@
+<Project>
+
+  <!--
+    Projects used by the tests of the build-wide options (Tests\CS2X.Tests\OptionTests.cs).
+    They share the settings of the test applications.
+  -->
+  <Import Project="$(MSBuildThisFileDirectory)..\Apps\Directory.Build.props" />
+
+</Project>

@@ -39,8 +39,14 @@ public sealed class CEmitException : Exception
 ///    with the comma operator. All locals and temporaries are declared at the top of the function.
 ///
 ///  * Integer arithmetic wraps like unchecked C#. Signed overflow is undefined in C, so GCC and Clang
-///    builds must use -fwrapv. Shift counts are masked, left shifts are done on the unsigned type, and
-///    integer division goes through runtime helpers that raise DivideByZeroException.
+///    builds must use -fwrapv. Shift counts are masked and left shifts are done on the unsigned type.
+///
+///  * Run-time checks. Performance comes first: by default nothing is checked in order to raise a
+///    C# exception. A reference is used as a C pointer, an element is addressed as "a->items[i]",
+///    a cast to a class is a C cast and integer division is the C operator; what a check would
+///    have caught is undefined behaviour, as in C. CEmitterOptions turns groups of checks on
+///    (CS2X_NOT_NULL, CS2X_INDEX, cs2x_cast, cs2x_int32_divide, ...), and the native runtime is
+///    compiled with the same choice through the CS2X_*_CHECKS macros.
 ///
 ///  * 64-bit literals are built with CS2X_INT64(high, low) because C89 has no 64-bit literal suffix.
 ///
@@ -125,19 +131,70 @@ public sealed partial class CEmitter
         string define = "CS2X_GC_" + CNames.Sanitize(_options.GarbageCollector).ToUpperInvariant();
         var result = new CEmitResult(Path.GetFullPath(outputDirectory), programName, _options.GarbageCollector);
         result.Defines.Add(define);
+
+        // The enabled build-wide options are also visible to C code as macros, so the native runtime
+        // follows them (see "Build options" in cs2x_runtime.h). A default build defines none.
+        foreach (KeyValuePair<string, bool> symbol in BuildSymbols(_options))
+        {
+            if (symbol.Value) result.Defines.Add(symbol.Key);
+        }
         Directory.CreateDirectory(result.OutputDirectory);
 
         AssignNames();
         sources.Add(collector);
 
-        if (_options.OutputMode == COutputMode.MultipleFiles) WriteMultipleFiles(project, result, define, headers, sources);
-        else WriteSingleFile(project, result, define, headers, sources);
+        if (_options.OutputMode == COutputMode.MultipleFiles) WriteMultipleFiles(project, result, headers, sources);
+        else WriteSingleFile(project, result, headers, sources);
 
         UpdateManifest(result);
         return result;
     }
 
-    private void WriteSingleFile(ProjectInfo project, CEmitResult result, string define, List<string> headers, List<string> sources)
+    // Each is defined for every translation unit when the program is built with the option of that name.
+    public const string NullChecksDefine = "CS2X_NULL_CHECKS";
+    public const string BoundsChecksDefine = "CS2X_BOUNDS_CHECKS";
+    public const string CastChecksDefine = "CS2X_CAST_CHECKS";
+    public const string ArithmeticChecksDefine = "CS2X_ARITHMETIC_CHECKS";
+    public const string ArgumentChecksDefine = "CS2X_ARGUMENT_CHECKS";
+    public const string StackNullingDefine = "CS2X_STACK_NULLING";
+
+    /// <summary>
+    /// The build-wide options as symbols, each on or off. The same names reach C# source as
+    /// conditional compilation symbols (through the front end, for every project) and C source as
+    /// macros, so code on either side that only serves an option is left out of a build without it.
+    /// </summary>
+    public static IReadOnlyDictionary<string, bool> BuildSymbols(CEmitterOptions? options)
+    {
+        options ??= new CEmitterOptions();
+        return new Dictionary<string, bool>
+        {
+            [NullChecksDefine] = options.NullChecks,
+            [BoundsChecksDefine] = options.BoundsChecks,
+            [CastChecksDefine] = options.CastChecks,
+            [ArithmeticChecksDefine] = options.ArithmeticChecks,
+            [ArgumentChecksDefine] = options.ArgumentChecks,
+            [StackNullingDefine] = options.StackNulling
+        };
+    }
+
+    /// <summary>
+    /// Defines the symbols every translation unit of the program needs, unless the compiler command
+    /// line already did. CBuilder passes the same symbols with -D, which is what reaches the native
+    /// runtime files of multi-file output.
+    /// </summary>
+    private static string DefineBlock(CEmitResult result)
+    {
+        var builder = new StringBuilder();
+        foreach (string define in result.Defines)
+        {
+            builder.Append("#ifndef ").Append(define).Append('\n');
+            builder.Append("#define ").Append(define).Append(" 1\n");
+            builder.Append("#endif\n");
+        }
+        return builder.Append('\n').ToString();
+    }
+
+    private void WriteSingleFile(ProjectInfo project, CEmitResult result, List<string> headers, List<string> sources)
     {
         // Bodies first: emitting them discovers the string literals and deferred initializers that
         // the data section needs.
@@ -151,9 +208,7 @@ public sealed partial class CEmitter
         output.Append(FileComment(project,
             "This single file holds the whole program: the native runtime declarations, the generated",
             "code and the native runtime itself. Do not edit; change the C# source instead."));
-        output.Append("#ifndef ").Append(define).Append('\n');
-        output.Append("#define ").Append(define).Append(" 1\n");
-        output.Append("#endif\n\n");
+        output.Append(DefineBlock(result));
 
         foreach (string header in headers)
         {
@@ -189,6 +244,16 @@ public sealed partial class CEmitter
         builder.Append("/*\n");
         builder.Append(" * ").Append(CWriter.SafeComment(project.Name)).Append(" - generated by CS2X (C89 target, ").Append(CWriter.SafeComment(_options.GarbageCollector)).Append(" garbage collector).\n");
         foreach (string line in lines) builder.Append((" * " + CWriter.SafeComment(line)).TrimEnd()).Append('\n');
+
+        // Only the options that were turned on are named, so default output is not cluttered.
+        var options = new List<string>();
+        if (_options.NullChecks) options.Add("null checks");
+        if (_options.BoundsChecks) options.Add("bounds checks");
+        if (_options.CastChecks) options.Add("cast checks");
+        if (_options.ArithmeticChecks) options.Add("arithmetic checks");
+        if (_options.ArgumentChecks) options.Add("argument checks");
+        if (_options.StackNulling) options.Add("stack nulling");
+        if (options.Count > 0) builder.Append(" * Built with: ").Append(string.Join(", ", options)).Append(".\n");
         builder.Append(" */\n");
         return builder.ToString();
     }
@@ -757,13 +822,17 @@ public sealed partial class CEmitter
 
     private void WriteHooksAndMain(CWriter w)
     {
-        w.Comment("Hooks the native runtime calls to raise managed exceptions");
-        WriteHook(w, "cs2x_throw_index_out_of_range", "ThrowIndexOutOfRange", false);
-        WriteHook(w, "cs2x_throw_invalid_cast", "ThrowInvalidCast", false);
-        WriteHook(w, "cs2x_throw_null_reference", "ThrowNullReference", false);
-        WriteHook(w, "cs2x_throw_divide_by_zero", "ThrowDivideByZero", false);
-        WriteHook(w, "cs2x_throw_overflow", "ThrowOverflow", false);
-        WriteHook(w, "cs2x_unhandled_exception", "UnhandledException", true);
+        // The hooks that raise the exception of a failed check only exist in the core library of a
+        // build that has the check (CS2X.RuntimeHooks is conditional on the build symbols), and
+        // only then does the native runtime call them. A default build has none of them, and with
+        // them none of the exception classes they create.
+        w.Comment("Hooks the native runtime calls into managed code");
+        WriteHook(w, "cs2x_throw_index_out_of_range", "ThrowIndexOutOfRange", false, required: false);
+        WriteHook(w, "cs2x_throw_invalid_cast", "ThrowInvalidCast", false, required: false);
+        WriteHook(w, "cs2x_throw_null_reference", "ThrowNullReference", false, required: false);
+        WriteHook(w, "cs2x_throw_divide_by_zero", "ThrowDivideByZero", false, required: false);
+        WriteHook(w, "cs2x_throw_overflow", "ThrowOverflow", false, required: false);
+        WriteHook(w, "cs2x_unhandled_exception", "UnhandledException", true, required: true);
 
         IRMethod entry = _program.EntryPoint!;
         bool takesArguments = entry.Parameters.Count == 1;
@@ -804,10 +873,11 @@ public sealed partial class CEmitter
         w.Line();
     }
 
-    private void WriteHook(CWriter w, string nativeName, string hookName, bool takesException)
+    private void WriteHook(CWriter w, string nativeName, string hookName, bool takesException, bool required)
     {
         _program.RuntimeHooks.TryGetValue(hookName, out IRMethod? hook);
         bool usable = hook != null && HasBody(hook) && hook.Parameters.Count == (takesException ? 1 : 0);
+        if (!usable && !required) return;
         w.Line(takesException ? $"void {nativeName}(cs2x_object* exception)" : $"void {nativeName}(void)");
         w.Open();
         if (!usable)

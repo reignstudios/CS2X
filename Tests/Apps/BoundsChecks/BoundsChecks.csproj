@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Settings come from ..\Directory.Build.props -->
+
+  <PropertyGroup>
+    <!-- CS0251, indexing an array with a negative constant: this program does it on purpose. -->
+    <NoWarn>$(NoWarn);CS0251</NoWarn>
+  </PropertyGroup>
+
+</Project>

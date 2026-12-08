@@ -10,6 +10,7 @@
   </Folder>
   <Folder Name="/Tests/Apps/">
     <File Path="Tests/Apps/Directory.Build.props" />
+    <Project Path="Tests/Apps/ArgumentChecks/ArgumentChecks.csproj" />
     <Project Path="Tests/Apps/Arithmetic/Arithmetic.csproj" />
     <Project Path="Tests/Apps/Arrays/Arrays.csproj" />
     <Project Path="Tests/Apps/Classes/Classes.csproj" />
@@ -22,5 +23,17 @@
     <Project Path="Tests/Apps/Strings/Strings.csproj" />
     <Project Path="Tests/Apps/Structs/Structs.csproj" />
     <Project Path="Tests/Apps/HelloWorld/HelloWorld.csproj" />
+    <Project Path="Tests/Apps/BoundsChecks/BoundsChecks.csproj" />
+    <Project Path="Tests/Apps/Indexing/Indexing.csproj" />
+    <Project Path="Tests/Apps/Unwinding/Unwinding.csproj" />
+    <Project Path="Tests/Apps/EvaluationOrder/EvaluationOrder.csproj" />
+    <Project Path="Tests/Apps/EvaluationOrderNull/EvaluationOrderNull.csproj" />
+    <Project Path="Tests/Apps/EvaluationOrderRange/EvaluationOrderRange.csproj" />
+  </Folder>
+  <Folder Name="/Tests/Options/">
+    <File Path="Tests/Options/Directory.Build.props" />
+    <Project Path="Tests/Options/Shapes/Shapes.csproj" />
+    <Project Path="Tests/Options/SolutionWide/SolutionWide.csproj" />
+    <Project Path="Tests/Options/StringEnd/StringEnd.csproj" />
   </Folder>
 </Solution>

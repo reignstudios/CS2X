@@ -43,6 +43,15 @@ void cs2x_environment_exit(cs2x_int32 code)
     exit((int)code);
 }
 
+#if defined(CS2X_AUDIT_CHECKS)
+void cs2x_audit_check(const char* option)
+{
+    fflush(stdout);
+    fprintf(stderr, "CS2X check failed: %s\n", option);
+    fflush(stderr);
+}
+#endif
+
 /* ---- Allocation --------------------------------------------------------------------------- */
 
 static void* cs2x_alloc(const cs2x_type* type, size_t size)
@@ -63,7 +72,15 @@ cs2x_array* cs2x_array_new(const cs2x_type* type, cs2x_int32 length)
 {
     cs2x_array* array;
     size_t size;
-    if (length < 0) cs2x_fatal("negative array length");
+#if defined(CS2X_BOUNDS_CHECKS)
+    /* .NET raises OverflowException for a negative length. Unchecked, the size below wraps. */
+    if (length < 0)
+    {
+        CS2X_AUDIT("--bounds-checks");
+        cs2x_throw_overflow();
+        return NULL;
+    }
+#endif
     size = (size_t)type->data_offset + (size_t)type->size * (size_t)length;
     if (size < sizeof(cs2x_array)) size = sizeof(cs2x_array);
     array = (cs2x_array*)cs2x_alloc(type, size);
@@ -82,13 +99,22 @@ cs2x_object* cs2x_box(const cs2x_type* type, const void* value)
 
 void* cs2x_unbox(cs2x_object* object, const cs2x_type* type)
 {
+#if defined(CS2X_NULL_CHECKS)
     if (object == NULL)
     {
+        CS2X_AUDIT("--null-checks");
         cs2x_throw_null_reference();
         return NULL;
     }
-    if (object->type != type) cs2x_throw_invalid_cast();
-    return (char*)object + type->data_offset;
+#endif
+#if defined(CS2X_CAST_CHECKS)
+    if (object->type != type)
+    {
+        CS2X_AUDIT("--cast-checks");
+        cs2x_throw_invalid_cast();
+    }
+#endif
+    return CS2X_BOX_VALUE(object, type);
 }
 
 cs2x_delegate* cs2x_delegate_new(const cs2x_type* type, cs2x_object* target, cs2x_function method)
@@ -114,7 +140,15 @@ int cs2x_is_instance(const cs2x_object* object, const cs2x_type* type)
 
 cs2x_object* cs2x_cast(cs2x_object* object, const cs2x_type* type)
 {
-    if (object != NULL && !cs2x_is_instance(object, type)) cs2x_throw_invalid_cast();
+#if defined(CS2X_CAST_CHECKS)
+    if (object != NULL && !cs2x_is_instance(object, type))
+    {
+        CS2X_AUDIT("--cast-checks");
+        cs2x_throw_invalid_cast();
+    }
+#else
+    (void)type;
+#endif
     return object;
 }
 
@@ -123,32 +157,52 @@ cs2x_object* cs2x_as(cs2x_object* object, const cs2x_type* type)
     return cs2x_is_instance(object, type) ? object : NULL;
 }
 
+#if defined(CS2X_BOUNDS_CHECKS)
 cs2x_int32 cs2x_index_out_of_range(void)
 {
+    CS2X_AUDIT("--bounds-checks");
     cs2x_throw_index_out_of_range();
     return 0;
 }
 
+#if defined(CS2X_NULL_CHECKS)
 cs2x_int32 cs2x_index_null(void)
 {
+    CS2X_AUDIT("--null-checks");
     cs2x_throw_null_reference();
     return 0;
 }
+#endif
+#endif
 
 /* ---- Arithmetic --------------------------------------------------------------------------- */
+
+#if defined(CS2X_ARITHMETIC_CHECKS)
+
+static void cs2x_divide_by_zero(void)
+{
+    CS2X_AUDIT("--arithmetic-checks");
+    cs2x_throw_divide_by_zero();
+}
+
+static void cs2x_divide_overflow(void)
+{
+    CS2X_AUDIT("--arithmetic-checks");
+    cs2x_throw_overflow();
+}
 
 cs2x_int32 cs2x_int32_divide(cs2x_int32 left, cs2x_int32 right)
 {
     if (right == 0)
     {
-        cs2x_throw_divide_by_zero();
+        cs2x_divide_by_zero();
         return 0;
     }
     if (right == -1)
     {
         if (left == -2147483647 - 1)
         {
-            cs2x_throw_overflow();
+            cs2x_divide_overflow();
             return 0;
         }
         return -left;
@@ -160,10 +214,15 @@ cs2x_int32 cs2x_int32_remainder(cs2x_int32 left, cs2x_int32 right)
 {
     if (right == 0)
     {
-        cs2x_throw_divide_by_zero();
+        cs2x_divide_by_zero();
         return 0;
     }
-    if (right == -1) return 0;
+    if (right == -1)
+    {
+        /* C leaves the smallest integer % -1 undefined; C# says 0. */
+        if (left == -2147483647 - 1) CS2X_AUDIT("--arithmetic-checks");
+        return 0;
+    }
     return left % right;
 }
 
@@ -171,7 +230,7 @@ cs2x_uint32 cs2x_uint32_divide(cs2x_uint32 left, cs2x_uint32 right)
 {
     if (right == 0)
     {
-        cs2x_throw_divide_by_zero();
+        cs2x_divide_by_zero();
         return 0;
     }
     return left / right;
@@ -181,7 +240,7 @@ cs2x_uint32 cs2x_uint32_remainder(cs2x_uint32 left, cs2x_uint32 right)
 {
     if (right == 0)
     {
-        cs2x_throw_divide_by_zero();
+        cs2x_divide_by_zero();
         return 0;
     }
     return left % right;
@@ -191,14 +250,14 @@ cs2x_int64 cs2x_int64_divide(cs2x_int64 left, cs2x_int64 right)
 {
     if (right == 0)
     {
-        cs2x_throw_divide_by_zero();
+        cs2x_divide_by_zero();
         return 0;
     }
     if (right == -1)
     {
         if (left == CS2X_INT64(0x80000000ul, 0))
         {
-            cs2x_throw_overflow();
+            cs2x_divide_overflow();
             return 0;
         }
         return -left;
@@ -210,10 +269,14 @@ cs2x_int64 cs2x_int64_remainder(cs2x_int64 left, cs2x_int64 right)
 {
     if (right == 0)
     {
-        cs2x_throw_divide_by_zero();
+        cs2x_divide_by_zero();
         return 0;
     }
-    if (right == -1) return 0;
+    if (right == -1)
+    {
+        if (left == CS2X_INT64(0x80000000ul, 0)) CS2X_AUDIT("--arithmetic-checks");
+        return 0;
+    }
     return left % right;
 }
 
@@ -221,7 +284,7 @@ cs2x_uint64 cs2x_uint64_divide(cs2x_uint64 left, cs2x_uint64 right)
 {
     if (right == 0)
     {
-        cs2x_throw_divide_by_zero();
+        cs2x_divide_by_zero();
         return 0;
     }
     return left / right;
@@ -231,11 +294,13 @@ cs2x_uint64 cs2x_uint64_remainder(cs2x_uint64 left, cs2x_uint64 right)
 {
     if (right == 0)
     {
-        cs2x_throw_divide_by_zero();
+        cs2x_divide_by_zero();
         return 0;
     }
     return left % right;
 }
+
+#endif /* CS2X_ARITHMETIC_CHECKS */
 
 cs2x_double cs2x_double_remainder(cs2x_double left, cs2x_double right)
 {
@@ -247,11 +312,15 @@ cs2x_double cs2x_double_remainder(cs2x_double left, cs2x_double right)
 void cs2x_throw(cs2x_object* exception)
 {
     cs2x_try_frame* frame = cs2x_try_top;
+#if defined(CS2X_NULL_CHECKS)
+    /* "throw null" */
     if (exception == NULL)
     {
+        CS2X_AUDIT("--null-checks");
         cs2x_throw_null_reference();
         return;
     }
+#endif
     cs2x_exception = exception;
     if (frame == NULL)
     {
@@ -269,7 +338,9 @@ void cs2x_throw(cs2x_object* exception)
 cs2x_string* cs2x_string_new(cs2x_int32 length)
 {
     cs2x_string* text;
-    if (length < 0) cs2x_fatal("negative string length");
+    /* The length is never negative here: every caller computes it from lengths it has checked,
+       or (cs2x_string_from_chars, cs2x_string_from_char, cs2x_string_substring) from arguments
+       that CS2X_ARGUMENT_CHECKS validates. */
     text = (cs2x_string*)cs2x_gc_alloc_atomic(sizeof(cs2x_string) + sizeof(cs2x_char) * (size_t)length);
     if (text == NULL) cs2x_fatal("out of memory");
     text->object.type = cs2x_string_type;
@@ -289,16 +360,20 @@ cs2x_string* cs2x_string_from_ascii(const char* text)
 cs2x_string* cs2x_string_from_chars(cs2x_array* chars, cs2x_int32 start, cs2x_int32 length)
 {
     cs2x_string* result;
+#if defined(CS2X_ARGUMENT_CHECKS)
     if (chars == NULL)
     {
+        CS2X_AUDIT("--argument-checks");
         cs2x_throw_null_reference();
         return NULL;
     }
     if (start < 0 || length < 0 || start > chars->length - length)
     {
+        CS2X_AUDIT("--argument-checks");
         cs2x_throw_index_out_of_range();
         return NULL;
     }
+#endif
     result = cs2x_string_new(length);
     if (length > 0) memcpy(result->chars, ((cs2x_char_array*)chars)->items + start, sizeof(cs2x_char) * (size_t)length);
     return result;
@@ -308,11 +383,14 @@ cs2x_string* cs2x_string_from_char(cs2x_char value, cs2x_int32 count)
 {
     cs2x_int32 i;
     cs2x_string* result;
+#if defined(CS2X_ARGUMENT_CHECKS)
     if (count < 0)
     {
+        CS2X_AUDIT("--argument-checks");
         cs2x_throw_index_out_of_range();
         return NULL;
     }
+#endif
     result = cs2x_string_new(count);
     for (i = 0; i < count; i++) result->chars[i] = value;
     return result;
@@ -334,16 +412,23 @@ cs2x_string* cs2x_string_concat(cs2x_string* left, cs2x_string* right)
 cs2x_string* cs2x_string_substring(cs2x_string* text, cs2x_int32 start, cs2x_int32 length)
 {
     cs2x_string* result;
+#if defined(CS2X_NULL_CHECKS)
+    /* Generated code checks the receiver itself; this covers calls from native code. */
     if (text == NULL)
     {
+        CS2X_AUDIT("--null-checks");
         cs2x_throw_null_reference();
         return NULL;
     }
+#endif
+#if defined(CS2X_ARGUMENT_CHECKS)
     if (start < 0 || length < 0 || start > text->length - length)
     {
+        CS2X_AUDIT("--argument-checks");
         cs2x_throw_index_out_of_range();
         return NULL;
     }
+#endif
     if (start == 0 && length == text->length) return text;
     result = cs2x_string_new(length);
     if (length > 0) memcpy(result->chars, text->chars + start, sizeof(cs2x_char) * (size_t)length);
@@ -361,16 +446,23 @@ cs2x_bool cs2x_string_equals(cs2x_string* left, cs2x_string* right)
 
 cs2x_char cs2x_string_get_char(cs2x_string* text, cs2x_int32 index)
 {
+#if defined(CS2X_NULL_CHECKS)
+    /* Generated code checks the receiver itself; this covers calls from native code. */
     if (text == NULL)
     {
+        CS2X_AUDIT("--null-checks");
         cs2x_throw_null_reference();
         return 0;
     }
+#endif
+#if defined(CS2X_BOUNDS_CHECKS)
     if ((cs2x_uint32)index >= (cs2x_uint32)text->length)
     {
+        CS2X_AUDIT("--bounds-checks");
         cs2x_throw_index_out_of_range();
         return 0;
     }
+#endif
     return text->chars[index];
 }
 
@@ -618,23 +710,28 @@ void cs2x_console_error_write_line(cs2x_string* text)
 void cs2x_array_copy(cs2x_array* source, cs2x_int32 source_index, cs2x_array* destination, cs2x_int32 destination_index, cs2x_int32 length)
 {
     const cs2x_type* type;
+#if defined(CS2X_ARGUMENT_CHECKS)
     if (source == NULL || destination == NULL)
     {
+        CS2X_AUDIT("--argument-checks");
         cs2x_throw_null_reference();
         return;
     }
-    type = source->object.type;
-    if (destination->object.type != type)
+    if (destination->object.type != source->object.type)
     {
+        CS2X_AUDIT("--argument-checks");
         cs2x_throw_invalid_cast();
         return;
     }
     if (length < 0 || source_index < 0 || destination_index < 0
         || source_index > source->length - length || destination_index > destination->length - length)
     {
+        CS2X_AUDIT("--argument-checks");
         cs2x_throw_index_out_of_range();
         return;
     }
+#endif
+    type = source->object.type;
     if (length == 0) return;
     memmove(
         (char*)destination + type->data_offset + (size_t)type->size * (size_t)destination_index,

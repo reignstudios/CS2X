@@ -96,6 +96,17 @@ namespace System.Runtime.CompilerServices
         {
         }
     }
+
+    /// <summary>
+    /// Accepted so that code shared with .NET compiles, and ignored. In .NET this attribute turns off
+    /// the zeroing of locals for one module, type or method. In CS2X stack nulling is off unless the
+    /// whole build turns it on (cs2x --stack-nulling), which no project, type or method can change.
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Module | AttributeTargets.Class | AttributeTargets.Struct | AttributeTargets.Interface
+        | AttributeTargets.Constructor | AttributeTargets.Method | AttributeTargets.Property | AttributeTargets.Event, Inherited = false)]
+    public sealed class SkipLocalsInitAttribute : Attribute
+    {
+    }
 }
 
 namespace System.Collections

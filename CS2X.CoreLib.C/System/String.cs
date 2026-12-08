@@ -71,8 +71,10 @@ namespace System
         /// </summary>
         public static string Format(string format, params object[] args)
         {
-            if (format == null) throw new ArgumentNullException("format");
-            if (args == null) throw new ArgumentNullException("args");
+#if CS2X_ARGUMENT_CHECKS
+            if (format == null) CS2X.ArgumentChecks.ThrowNull("format");
+            if (args == null) CS2X.ArgumentChecks.ThrowNull("args");
+#endif
 
             string result = "";
             int start = 0;

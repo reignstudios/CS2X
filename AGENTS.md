@@ -13,7 +13,7 @@ It uses a modified type system and produces a single native binary. All source m
 - Primitives can represent non-standard bit widths on special targets (e.g. 10/12/16-bit bytes).
 - Properties are compiled as fields (getter/setter only; no other accessors).
 - Only basic C# features are supported. No async, LINQ, pattern matching, record structs, lambdas, etc.
-- Supported basics include operators, extension methods, delegates, closures, and virtual methods.
+- Supported basics include operators, extension methods, delegates, closures, virtual methods, foreach and try/catch/finally/using (implimented with jmp_buf, setjmp etc) etc.
 - CS2X.IntermediateSyntax is the central, language-agnostic pre-processed representation loaded from Roslyn syntax.
 - Emitters lower IntermediateSyntax to the target language.
 - CS2X.CoreLib.* provides highly optimized, target-specific core libraries.
@@ -74,6 +74,11 @@ Agents must prioritize the following. Everything else is deferred.
 - Do not start other language backends (Java, JS, shader languages, 6502, Z80, Intellivision, etc.).
 - Do not add async, LINQ, pattern matching, records, lambdas, or any other advanced C# feature.
 - Do not optimize for platforms that require non-standard primitive sizes or multiple memory pools yet (those attributes can be parsed but should not drive special code generation).
+
+## Performance & Size Options
+   - Maximum performance is the default for all CS2X targets: checks and safety features are opt-in.
+   - Bounds checks, null checks, stack nulling (memory zeroing) and other exception-throwing runtime checks are off by default. Only options to enable them exist, solution-wide, independent of project settings.
+   - SIMD support: compile IL paths in multiple ways depending on target architecture compatibility. (Future work, not in scope yet: do not implement SIMD until it is removed from the excluded features listed above.)
 
 ## Build & Tooling
 

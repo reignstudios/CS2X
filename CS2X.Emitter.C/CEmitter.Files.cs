@@ -31,7 +31,7 @@ public sealed partial class CEmitter
     /// One shared header keeps the output simple: C needs complete struct types for by-value fields
     /// and virtual tables, so per-type headers would have to include each other in layout order.
     /// </summary>
-    private void WriteMultipleFiles(ProjectInfo project, CEmitResult result, string define, List<string> headers, List<string> sources)
+    private void WriteMultipleFiles(ProjectInfo project, CEmitResult result, List<string> headers, List<string> sources)
     {
         var encoding = new UTF8Encoding(false);
         var nativeNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -121,13 +121,11 @@ public sealed partial class CEmitter
         header.Append(FileComment(project,
             "Declarations shared by all generated .c files. Do not edit; change the C# source instead.",
             "",
-            $"To build the program, compile every .c file of this directory with {define} defined",
+            $"To build the program, compile every .c file of this directory with {string.Join(" and ", result.Defines)} defined",
             "and link the objects with the garbage collector into one executable."));
         header.Append("#ifndef ").Append(guard).Append('\n');
         header.Append("#define ").Append(guard).Append("\n\n");
-        header.Append("#ifndef ").Append(define).Append('\n');
-        header.Append("#define ").Append(define).Append(" 1\n");
-        header.Append("#endif\n\n");
+        header.Append(DefineBlock(result));
         foreach (string file in headers) header.Append("#include \"").Append(Path.GetFileName(file)).Append("\"\n");
         header.Append('\n');
         header.Append(Banner("Types"));

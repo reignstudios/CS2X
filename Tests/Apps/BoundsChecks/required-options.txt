@@ -1,0 +1,4 @@
+# This program indexes arrays and strings out of range on purpose and expects IndexOutOfRangeException.
+# CS2X builds without run-time checks by default; without the options below this program would be
+# undefined behaviour. The tests add them to every build of it (see CheckAuditTests).
+--bounds-checks

@@ -1,0 +1,8 @@
+# This program expects the exception of every kind of failed check: NullReferenceException,
+# IndexOutOfRangeException, InvalidCastException, DivideByZeroException and OverflowException.
+# CS2X builds without run-time checks by default; without the options below this program would be
+# undefined behaviour. The tests add them to every build of it (see CheckAuditTests).
+--null-checks
+--bounds-checks
+--cast-checks
+--arithmetic-checks

@@ -115,6 +115,28 @@ public sealed partial class CEmitter
     }
 
     /// <summary>
+    /// Stack nulling: the initializer that makes a local or temporary of a C type start as zero
+    /// when the build enables it (CEmitterOptions.StackNulling), and nothing by default.
+    ///
+    /// C89 lowering: all locals of a function are declared at its top, so one initializer per
+    /// declaration zeroes the whole frame on entry, like ".locals init" in .NET. Structs use the
+    /// "{0}" form, which C89 allows for automatic aggregates and which zeroes every member.
+    /// Code never depends on it: C# assigns a local before reading it. It keeps values the program
+    /// did not write (and stale pointers the conservative collector would follow) out of the frame.
+    /// Try frames and the parameters are not covered: both are always written before use.
+    /// </summary>
+    private string StackNulling(string cType)
+    {
+        if (!_options.StackNulling) return "";
+        if (cType.EndsWith("*", StringComparison.Ordinal)) return " = NULL";
+
+        _structNames ??= new HashSet<string>(_types.Where(type => type.Kind == IRTypeKind.Struct).Select(type => _names.Type(type)), StringComparer.Ordinal);
+        return _structNames.Contains(cType) ? " = {0}" : " = 0";
+    }
+
+    private HashSet<string>? _structNames;
+
+    /// <summary>
     /// The type of "self" in a method of a reference type. An override takes the type that introduced
     /// the virtual slot, which makes the function directly storable in the virtual table.
     /// </summary>
@@ -231,12 +253,13 @@ public sealed partial class CEmitter
         foreach (KeyValuePair<IRLocal, string> local in scope.Locals)
         {
             // "T volatile name" rather than "volatile T name": for pointer types the pointer itself must be volatile.
-            w.Line(_fn.IsVolatile ? $"{CType(local.Key.Type)} volatile {local.Value};" : $"{CType(local.Key.Type)} {local.Value};");
+            string type = CType(local.Key.Type);
+            w.Line($"{type}{(_fn.IsVolatile ? " volatile" : "")} {local.Value}{StackNulling(type)};");
             hasDeclarations = true;
         }
         foreach ((string type, string name) in _fn.Temporaries)
         {
-            w.Line($"{type} {name};");
+            w.Line($"{type} {name}{StackNulling(type)};");
             hasDeclarations = true;
         }
         if (hasDeclarations && _fn.Body.Length > 0) w.Line();

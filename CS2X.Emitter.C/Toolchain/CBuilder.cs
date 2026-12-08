@@ -44,7 +44,8 @@ public sealed class CBuildResult
 ///   -fwrapv               C# integer arithmetic wraps; signed overflow is undefined in C
 ///   -fno-strict-aliasing  objects are accessed through pointers to their base structs
 /// MSVC gets /bigobj, because a whole program in one translation unit can exceed the default
-/// object file section limit.
+/// object file section limit. Optimized builds also get the options that let the linker leave
+/// out what nothing references (SizeCompileOptions, SizeLinkOptions).
 ///
 /// Every translation unit of an emit is compiled and linked by one compiler invocation, whether
 /// the emit is a single file or many.
@@ -117,6 +118,7 @@ public static class CBuilder
             if (!options.Optimize) arguments.Add("/Zi");
             arguments.Add("/W3");
             arguments.Add("/bigobj");
+            if (options.Optimize) arguments.AddRange(SizeCompileOptions(toolchain));
             arguments.Add("/DGC_NOT_DLL");
             foreach (string define in emit.Defines) arguments.Add("/D" + define);
             arguments.Add("/I" + include);
@@ -125,6 +127,7 @@ public static class CBuilder
             arguments.Add("/Fe" + executable);
             arguments.Add("/Fo" + objects + Path.DirectorySeparatorChar);
             if (!options.Optimize) arguments.Add("/Fd" + Path.Combine(objects, emit.ProgramName + ".pdb"));
+
         }
         else
         {
@@ -143,6 +146,11 @@ public static class CBuilder
             arguments.Add(options.Optimize ? "-O2" : "-O0");
             if (!options.Optimize) arguments.Add("-g");
             arguments.Add("-DGC_NOT_DLL");
+            if (options.Optimize)
+            {
+                arguments.AddRange(SizeCompileOptions(toolchain));
+                arguments.AddRange(SizeLinkOptions(toolchain));
+            }
             foreach (string define in emit.Defines) arguments.Add("-D" + define);
 
             // -isystem: gc.h is not C89 (it uses long long), and is not ours to fix.
@@ -186,6 +194,43 @@ public static class CBuilder
         return new List<string> { "@" + responseFile };
     }
 
+    /// <summary>
+    /// Compiler options that make an optimized executable smaller by letting the linker leave out
+    /// functions and data that nothing references (unused parts of BoehmGC and of the native
+    /// runtime, mostly). They are used for the program and for the BoehmGC object alike. Each was
+    /// measured on Windows; a toolchain that was not measured gets none.
+    ///   MSVC   /O2 already implies /Gy (one section per function) and the linker drops
+    ///          unreferenced sections by default; /Gw does the same for data. About 1.5 % smaller.
+    ///   Clang  targeting the MSVC environment links with the same linker but puts all code of a
+    ///          translation unit into one section unless told otherwise. About 20 to 28 % smaller.
+    ///   GCC    for Windows (MinGW-w64): not used. --gc-sections saves about 1 % there, and
+    ///          -fdata-sections moves the zero-initialized data of BoehmGC into the file, which
+    ///          more than doubles it.
+    /// </summary>
+    private static IReadOnlyList<string> SizeCompileOptions(CToolchain toolchain)
+    {
+        switch (toolchain.Kind)
+        {
+            case CCompilerKind.Msvc:
+                return new[] { "/Gw" };
+            case CCompilerKind.Clang when toolchain.Target.EndsWith("-msvc", StringComparison.OrdinalIgnoreCase):
+                return new[] { "-ffunction-sections", "-fdata-sections" };
+            default:
+                return Array.Empty<string>();
+        }
+    }
+
+    /// <summary>
+    /// Linker options that make an optimized executable smaller. GCC for Windows writes the symbol
+    /// table into the executable, about a third of its size; -s leaves it out. A build without
+    /// optimization (cs2x --debug) keeps it, with the debug information.
+    /// </summary>
+    private static IReadOnlyList<string> SizeLinkOptions(CToolchain toolchain)
+    {
+        bool mingw = toolchain.Kind == CCompilerKind.Gcc && toolchain.Target.Contains("mingw", StringComparison.OrdinalIgnoreCase);
+        return mingw ? new[] { "-s" } : Array.Empty<string>();
+    }
+
     private static void Append(StringBuilder log, ProcessResult result)
     {
         log.Append("> ").Append(result.CommandLine).Append('\n');
@@ -198,7 +243,8 @@ public static class CBuilder
     private static string? BuildBoehm(string boehm, CToolchain toolchain, StringBuilder log)
     {
         // The cache key covers the compiler binary and version, so a compiler update rebuilds the collector.
-        string identity = toolchain.CompilerPath + "|" + toolchain.Version;
+        IReadOnlyList<string> sizeOptions = SizeCompileOptions(toolchain);
+        string identity = toolchain.CompilerPath + "|" + toolchain.Version + (sizeOptions.Count > 0 ? "|" + string.Join(" ", sizeOptions) : "");
         string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity))).Substring(0, 12).ToLowerInvariant();
         string cache = Path.Combine(Path.GetDirectoryName(boehm.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))!, "bdwgc-build", toolchain.Name + "-" + hash);
         string extension = toolchain.Kind == CCompilerKind.Msvc ? ".obj" : ".o";
@@ -223,6 +269,7 @@ public static class CBuilder
             {
                 arguments.AddRange(new[] { "-O2", "-w", "-DGC_NOT_DLL", "-DDONT_USE_USER32_DLL", "-I", include, "-c", source, "-o", temporary });
             }
+            arguments.AddRange(sizeOptions);
 
             ProcessResult result = ProcessRunner.Run(toolchain.CompilerPath, arguments, cache, toolchain.Environment, TimeSpan.FromMinutes(10));
             if (!result.Success || !File.Exists(temporary))

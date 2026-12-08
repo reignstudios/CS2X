@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    A class library that asks for its locals not to be zeroed, the way a .NET project does it:
+    [module: SkipLocalsInit] in Geometry.cs, which C# only accepts together with AllowUnsafeBlocks.
+    CS2X must ignore that: stack nulling is decided for the whole build, not per project.
+
+    It also defines the conditional compilation symbols of two build options itself. CS2X must
+    ignore that too: the symbols say what the build does (Geometry.OptionsSeen).
+  -->
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <DefineConstants>$(DefineConstants);CS2X_STACK_NULLING;CS2X_BOUNDS_CHECKS</DefineConstants>
+  </PropertyGroup>
+
+</Project>

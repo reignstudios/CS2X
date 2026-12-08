@@ -1,0 +1,164 @@
+stores check after the value
+element
+  value
+  null reference
+element with index
+  index
+  value
+  null reference
+element of strings
+  value
+  null reference
+element, value fails
+  value fails
+  invalid operation: value fails
+element of a local
+  value
+  null reference
+element of a parameter
+  value
+  null reference
+field
+  value
+  null reference
+field of strings
+  value
+  null reference
+field, value fails
+  value fails
+  invalid operation: value fails
+inherited field
+  value
+  null reference
+field through a null field
+  value
+  null reference
+element through a null row
+  value
+  null reference
+element, value creates an object
+  scale
+  Measure 2
+  null reference
+calls check after the arguments
+method
+  first
+  second
+  null reference
+method, argument fails
+  first
+  second fails
+  invalid operation: second fails
+virtual method
+  scale
+  null reference
+overridden method
+  scale
+  null reference
+method through a null field
+  first
+  second
+  null reference
+method with nested call
+  first
+  Add 1 1
+  second
+  null reference
+method of string
+  start
+  null reference
+delegate
+  first
+  second
+  null reference
+local delegate
+  first
+  second
+  null reference
+property setter
+  value
+  null reference
+property getter
+  first
+  null reference
+indexer setter
+  index
+  value
+  null reference
+indexer getter
+  index
+  null reference
+reads and addresses check at once
+element read
+  null reference
+element read with index
+  index
+  null reference
+element read last
+  first
+  null reference
+field read
+  null reference
+field read last
+  first
+  null reference
+length
+  null reference
+element compound
+  null reference
+element compound with index
+  index
+  null reference
+element compound of strings
+  null reference
+element increment
+  index
+  null reference
+field compound
+  null reference
+field compound of strings
+  null reference
+property compound
+  null reference
+indexer compound
+  index
+  null reference
+struct field store
+  null reference
+struct element store
+  index
+  null reference
+struct element call
+  null reference
+struct field call
+  null reference
+field of a null object's field
+  null reference
+element of a null array's row
+  row
+  null reference
+by reference
+  null reference
+field by reference
+  null reference
+by reference last
+  value
+  null reference
+struct element store of a parameter
+  null reference
+struct element call of a parameter
+  null reference
+struct field store of a parameter
+  null reference
+struct field call of a parameter
+  null reference
+by reference of a parameter
+  null reference
+field by reference of a parameter
+  null reference
+element compound of a parameter
+  null reference
+field increment of a parameter
+  null reference
+length of a parameter
+  null reference

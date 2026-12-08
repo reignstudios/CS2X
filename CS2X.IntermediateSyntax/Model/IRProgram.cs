@@ -25,6 +25,8 @@ public sealed class IRProgram
     /// <summary>
     /// Static methods of CoreLib's <c>CS2X.RuntimeHooks</c> class, by name. Emitters call these for
     /// behavior the runtime needs from managed code, such as throwing an IndexOutOfRangeException.
+    /// The class decides with conditional compilation which methods a build has, so a hook can be
+    /// missing; the loader takes what is there and knows nothing about build options.
     /// </summary>
     public Dictionary<string, IRMethod> RuntimeHooks { get; } = new();
 

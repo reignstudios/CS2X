@@ -48,7 +48,14 @@ public static class FrontEnd
         "CS1701", "CS1702"
     };
 
-    public static FrontEndResult Load(string projectPath, IEnumerable<DiagnosticAnalyzer>? analyzers = null)
+    /// <param name="buildSymbols">
+    /// Conditional compilation symbols that belong to the build and not to a project: each name is
+    /// defined (true) or not defined (false) in every project, CoreLib included, whatever the
+    /// project files say. A target uses them to tell C# source which build-wide options are on,
+    /// so code that only serves an option (<c>#if CS2X_NULL_CHECKS</c>) is not part of a program
+    /// built without it.
+    /// </param>
+    public static FrontEndResult Load(string projectPath, IEnumerable<DiagnosticAnalyzer>? analyzers = null, IReadOnlyDictionary<string, bool>? buildSymbols = null)
     {
         ProjectInfo project;
         try
@@ -59,16 +66,16 @@ public static class FrontEnd
         {
             return new FrontEndResult(null, null, new[] { CompilerDiagnostic.Error(ProjectErrorId, exception.Message) });
         }
-        return Load(project, analyzers);
+        return Load(project, analyzers, buildSymbols);
     }
 
-    public static FrontEndResult Load(ProjectInfo project, IEnumerable<DiagnosticAnalyzer>? analyzers = null)
+    public static FrontEndResult Load(ProjectInfo project, IEnumerable<DiagnosticAnalyzer>? analyzers = null, IReadOnlyDictionary<string, bool>? buildSymbols = null)
     {
         var diagnostics = new List<CompilerDiagnostic>();
         IReadOnlyList<CSharpCompilation> compilations;
         try
         {
-            compilations = CreateCompilations(project);
+            compilations = CreateCompilations(project, buildSymbols);
         }
         catch (IOException exception)
         {
@@ -121,7 +128,7 @@ public static class FrontEnd
     /// Creates one Roslyn compilation per project, dependencies first. No .NET reference assemblies are
     /// added: every type, System.Object included, comes from source (CoreLib).
     /// </summary>
-    public static IReadOnlyList<CSharpCompilation> CreateCompilations(ProjectInfo root)
+    public static IReadOnlyList<CSharpCompilation> CreateCompilations(ProjectInfo root, IReadOnlyDictionary<string, bool>? buildSymbols = null)
     {
         var compilations = new Dictionary<ProjectInfo, CSharpCompilation>();
         var result = new List<CSharpCompilation>();
@@ -136,6 +143,15 @@ public static class FrontEnd
 
             var defines = new List<string>(project.DefineConstants);
             if (!defines.Contains("CS2X")) defines.Add("CS2X");
+            if (buildSymbols != null)
+            {
+                // The build decides these, for every project alike; a project cannot set or clear one.
+                defines.RemoveAll(buildSymbols.ContainsKey);
+                foreach (KeyValuePair<string, bool> symbol in buildSymbols)
+                {
+                    if (symbol.Value) defines.Add(symbol.Key);
+                }
+            }
             var parseOptions = new CSharpParseOptions(languageVersion, DocumentationMode.None, SourceCodeKind.Regular, defines);
 
             var trees = new List<SyntaxTree>();

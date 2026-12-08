@@ -13,6 +13,19 @@
 
 #include <stddef.h>
 #include <limits.h>
+
+/*
+ * GCC on Windows (mingw-w64): setjmp normally records the frame, and longjmp then unwinds the
+ * stack through the Windows exception unwinder before it jumps. That is only needed to run C++
+ * destructors and __try handlers, which generated C does not have, and it crashed in about one
+ * run in ten (an access violation in ntdll while unwinding) when the function holding the try
+ * statement saves XMM registers, which happens as soon as it computes with floating point.
+ * This macro selects the plain setjmp/longjmp that only restores the registers. It must be
+ * defined before <setjmp.h> is first included.
+ */
+#if defined(__MINGW32__) && !defined(__USE_MINGW_SETJMP_NON_SEH)
+#define __USE_MINGW_SETJMP_NON_SEH 1
+#endif
 #include <setjmp.h>
 
 /* ---- Garbage collector selection ------------------------------------------------------- */
@@ -20,6 +33,60 @@
 #if !defined(CS2X_GC_BOEHM)
 #error "CS2X: no garbage collector selected. Define CS2X_GC_BOEHM (the only collector supported in Phase 1)."
 #endif
+
+/* ---- Build options --------------------------------------------------------------------- */
+
+/*
+ * A CS2X program is built for speed by default: neither the generated code nor this runtime
+ * checks anything in order to raise a C# exception. What such a check would have caught (a null
+ * reference, an index out of range, a wrong cast, a division by zero, a bad argument) is then
+ * undefined behaviour, as it is in C. Each option below puts one group of checks back. CS2X
+ * defines the macro of every enabled option for every translation unit of a program, generated
+ * or native, so a default build defines none of them. They hold for the whole build: there is
+ * no per-project setting. C# source sees the same names as conditional compilation symbols
+ * (#if CS2X_NULL_CHECKS), which is how the core library leaves out the code of a check, down to
+ * its exception class, when the check is off.
+ *
+ *   CS2X_NULL_CHECKS         cs2x --null-checks. Using a null reference (a field, an array
+ *                            element, a call, a delegate, unboxing, "throw null") raises
+ *                            NullReferenceException.
+ *   CS2X_BOUNDS_CHECKS       cs2x --bounds-checks. An array or string index out of range raises
+ *                            IndexOutOfRangeException, and a negative length of a new array
+ *                            raises OverflowException. Without it generated code addresses
+ *                            array elements directly and CS2X_INDEX does not exist.
+ *   CS2X_CAST_CHECKS         cs2x --cast-checks. A cast to a class the object is not an instance
+ *                            of, and unboxing to another type, raise InvalidCastException.
+ *   CS2X_ARITHMETIC_CHECKS   cs2x --arithmetic-checks. Integer division and remainder by zero
+ *                            raise DivideByZeroException, and the smallest integer divided by -1
+ *                            raises OverflowException. Without it generated code uses the C
+ *                            operators and the checked functions below do not exist.
+ *   CS2X_ARGUMENT_CHECKS     cs2x --argument-checks. Library routines validate their arguments:
+ *                            Substring, Array.Copy, the String constructors, String.Format and
+ *                            the Parse methods (null arguments).
+ *   CS2X_STACK_NULLING       cs2x --stack-nulling. Generated functions zero their locals on
+ *                            entry instead of leaving them uninitialized. Not a check: C# only
+ *                            reads a local after assigning it. Native code may zero its scratch
+ *                            locals under the same macro.
+ *
+ * cs2x --checks enables the five groups of checks together.
+ *
+ * One thing is checked in every build, because it is a failure of the runtime and not of the
+ * program, and no C# exception is involved: running out of memory ends the program through
+ * cs2x_fatal instead of writing through a null pointer.
+ *
+ *   CS2X_AUDIT_CHECKS        Not an option of cs2x; the tests of CS2X define it. Every check
+ *                            that fails then names its option on standard error before it
+ *                            raises its exception, which shows which options a program relies on.
+ */
+#if defined(CS2X_AUDIT_CHECKS)
+void cs2x_audit_check(const char* option);
+#define CS2X_AUDIT(option) cs2x_audit_check(option)
+#else
+#define CS2X_AUDIT(option) ((void)0)
+#endif
+
+/* An argument check of library code written in C# failed (CS2X.ArgumentChecks.Failed). */
+#define cs2x_argument_check_failed() CS2X_AUDIT("--argument-checks")
 
 /* ---- Primitive types ------------------------------------------------------------------- */
 
@@ -135,25 +202,43 @@ void cs2x_fatal(const char* message);
 cs2x_object* cs2x_object_new(const cs2x_type* type);
 cs2x_array* cs2x_array_new(const cs2x_type* type, cs2x_int32 length);
 cs2x_object* cs2x_box(const cs2x_type* type, const void* value);
+/* The value inside a box, after the null check and the type check the build has enabled. */
 void* cs2x_unbox(cs2x_object* object, const cs2x_type* type);
+/* The value inside a box, unchecked: what generated code uses when neither check is enabled. */
+#define CS2X_BOX_VALUE(object, type) ((void*)((char*)(object) + (type)->data_offset))
 cs2x_delegate* cs2x_delegate_new(const cs2x_type* type, cs2x_object* target, cs2x_function method);
 
 int cs2x_is_instance(const cs2x_object* object, const cs2x_type* type);
+/* A checked cast to a class (InvalidCastException); generated code casts directly without cast checks. */
 cs2x_object* cs2x_cast(cs2x_object* object, const cs2x_type* type);
 cs2x_object* cs2x_as(cs2x_object* object, const cs2x_type* type);
-cs2x_int32 cs2x_index_out_of_range(void);
-cs2x_int32 cs2x_index_null(void);
 
 /*
- * Null- and bounds-checked array index. Both arguments are evaluated more than once, so the
- * emitter only passes expressions without side effects (it copies anything else to a temporary).
+ * Bounds-checked array index, and with null checks also null-checked. Both arguments are
+ * evaluated more than once, so the emitter only passes expressions without side effects (it
+ * copies anything else to a temporary). A build without bounds checks must not contain the
+ * check, so there the macro is left undefined and a use of it does not compile.
  */
-#define CS2X_INDEX(array, index) \
-    ((array) == NULL ? cs2x_index_null() \
-        : (cs2x_uint32)(index) < (cs2x_uint32)((const cs2x_array*)(array))->length ? (index) : cs2x_index_out_of_range())
+#if defined(CS2X_BOUNDS_CHECKS)
+cs2x_int32 cs2x_index_out_of_range(void);
+#define CS2X_INDEX_IN_RANGE(array, index) \
+    ((cs2x_uint32)(index) < (cs2x_uint32)((const cs2x_array*)(array))->length ? (index) : cs2x_index_out_of_range())
+#if defined(CS2X_NULL_CHECKS)
+cs2x_int32 cs2x_index_null(void);
+#define CS2X_INDEX(array, index) ((array) == NULL ? cs2x_index_null() : CS2X_INDEX_IN_RANGE(array, index))
+#else
+#define CS2X_INDEX(array, index) CS2X_INDEX_IN_RANGE(array, index)
+#endif
+#endif
 
-/* Yields the pointer, or raises NullReferenceException. The argument is evaluated twice. */
-#define CS2X_NOT_NULL(pointer) ((pointer) != NULL ? (pointer) : (cs2x_throw_null_reference(), (pointer)))
+/*
+ * Yields the pointer, or raises NullReferenceException. The argument is evaluated twice. It
+ * only exists with null checks; generated code uses the pointer directly without them.
+ */
+#if defined(CS2X_NULL_CHECKS)
+#define CS2X_NOT_NULL(pointer) \
+    ((pointer) != NULL ? (pointer) : (CS2X_AUDIT("--null-checks"), cs2x_throw_null_reference(), (pointer)))
+#endif
 
 /*
  * Runs the static constructor of a type on first use. The emitter defines <type>__cctor_state and
@@ -163,7 +248,12 @@ cs2x_int32 cs2x_index_null(void);
 
 /* ---- Arithmetic that C89 leaves undefined or lacks ------------------------------------------ */
 
-/* Integer division and remainder with the .NET checks (DivideByZeroException, OverflowException). */
+/*
+ * Integer division and remainder with the .NET checks (DivideByZeroException, OverflowException).
+ * Without arithmetic checks generated code uses the C operators / and % instead: dividing by
+ * zero, and dividing the smallest integer by -1, are then undefined behaviour.
+ */
+#if defined(CS2X_ARITHMETIC_CHECKS)
 cs2x_int32 cs2x_int32_divide(cs2x_int32 left, cs2x_int32 right);
 cs2x_int32 cs2x_int32_remainder(cs2x_int32 left, cs2x_int32 right);
 cs2x_uint32 cs2x_uint32_divide(cs2x_uint32 left, cs2x_uint32 right);
@@ -172,6 +262,7 @@ cs2x_int64 cs2x_int64_divide(cs2x_int64 left, cs2x_int64 right);
 cs2x_int64 cs2x_int64_remainder(cs2x_int64 left, cs2x_int64 right);
 cs2x_uint64 cs2x_uint64_divide(cs2x_uint64 left, cs2x_uint64 right);
 cs2x_uint64 cs2x_uint64_remainder(cs2x_uint64 left, cs2x_uint64 right);
+#endif
 
 /* The % operator on floating point values. */
 cs2x_double cs2x_double_remainder(cs2x_double left, cs2x_double right);
@@ -192,12 +283,17 @@ extern cs2x_object* cs2x_exception;
 
 void cs2x_throw(cs2x_object* exception);
 
-/* Implemented by the generated program: they raise the matching managed exception. */
+/*
+ * Implemented by the generated program: they raise the matching managed exception. Each exists
+ * only in a build with a check that raises it (see CS2X.RuntimeHooks in the core library, which
+ * lists the options next to each), so this runtime may only call one under those options.
+ */
 void cs2x_throw_index_out_of_range(void);
 void cs2x_throw_invalid_cast(void);
 void cs2x_throw_null_reference(void);
 void cs2x_throw_divide_by_zero(void);
 void cs2x_throw_overflow(void);
+/* Always there: reports an exception that nothing caught. */
 void cs2x_unhandled_exception(cs2x_object* exception);
 
 /* ---- Natives used by CoreLib ([CS2X.Native] methods) -------------------------------------- */

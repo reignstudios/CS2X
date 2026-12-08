@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    A program made of three projects: this one, the Shapes library and the core library.
+    The tests use it to check that the build-wide options reach the code of every project.
+  -->
+  <ItemGroup>
+    <ProjectReference Include="..\Shapes\Shapes.csproj" />
+  </ItemGroup>
+
+</Project>

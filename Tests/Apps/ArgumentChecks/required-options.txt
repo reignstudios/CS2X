@@ -1,0 +1,4 @@
+# This program passes bad arguments to library routines on purpose and expects them to be rejected.
+# CS2X builds without run-time checks by default; without the options below this program would be
+# undefined behaviour. The tests add them to every build of it (see CheckAuditTests).
+--argument-checks

@@ -63,7 +63,9 @@ namespace System
 
         public static long ParseInt64(string s)
         {
-            if (s == null) throw new ArgumentNullException("s");
+#if CS2X_ARGUMENT_CHECKS
+            if (s == null) CS2X.ArgumentChecks.ThrowNull("s");
+#endif
 
             int index = 0;
             int end = s.Length;

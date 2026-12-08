@@ -31,11 +31,12 @@ public sealed partial class CEmitter
 
     private readonly struct Operand
     {
-        public Operand(IRExpression expression, OperandMode mode = OperandMode.Value, bool repeatable = false)
+        public Operand(IRExpression expression, OperandMode mode = OperandMode.Value, bool repeatable = false, bool hoist = false)
         {
             Expression = expression;
             Mode = mode;
             Repeatable = repeatable;
+            Hoist = hoist;
             RawText = null;
         }
 
@@ -44,6 +45,7 @@ public sealed partial class CEmitter
             Expression = null;
             Mode = OperandMode.Value;
             Repeatable = false;
+            Hoist = false;
             RawText = rawText;
         }
 
@@ -55,6 +57,12 @@ public sealed partial class CEmitter
 
         /// <summary>True when the text will be used more than once, so it must not have side effects.</summary>
         public readonly bool Repeatable;
+
+        /// <summary>
+        /// True when what the operand must do beforehand may be written as statements in front of the
+        /// whole operation instead of inside its text. Only for the last operand (the value of a store).
+        /// </summary>
+        public readonly bool Hoist;
         public readonly string? RawText;
     }
 
@@ -213,13 +221,10 @@ public sealed partial class CEmitter
 
             case IRArrayElement element:
                 {
-                    // CS2X_INDEX uses both the array and the index twice, so both must be repeatable.
-                    string[] parts = Operands(new[]
-                    {
-                        new Operand(element.Array, OperandMode.Value, repeatable: true),
-                        new Operand(element.Index, OperandMode.Value, repeatable: true)
-                    }, effects);
-                    return $"{parts[0]}->items[CS2X_INDEX({parts[0]}, {parts[1]})]";
+                    // C# checks the array and the index after it has evaluated both.
+                    bool checkNull = NeedsNullCheck(element.Array);
+                    string[] parts = Operands(new[] { ArrayOperand(element, checkNull), IndexOperand(element) }, effects, ElementChecks(checkNull));
+                    return ElementText(parts[0], parts[1], checkNull);
                 }
 
             case IRSequence sequence:
@@ -233,6 +238,32 @@ public sealed partial class CEmitter
             default:
                 throw new CEmitException($"Expression '{expression.GetType().Name}' is not a storage location (in '{_fn.Method.DisplayName}').");
         }
+    }
+
+    // The operands of an array element access, for Operands. With bounds checks CS2X_INDEX uses the
+    // array and the index twice, so both must be repeatable. Without them the element is addressed
+    // directly, as C would: the index is used once, and the array twice only when CS2X_NOT_NULL wraps
+    // it. The null check of the array belongs to the null-check option, not to this one.
+
+    private Operand ArrayOperand(IRArrayElement element, bool checkNull)
+    {
+        return new Operand(element.Array, OperandMode.Value, repeatable: _options.BoundsChecks || checkNull);
+    }
+
+    private Operand IndexOperand(IRArrayElement element)
+    {
+        return new Operand(element.Index, OperandMode.Value, repeatable: _options.BoundsChecks);
+    }
+
+    /// <summary>True when accessing an element of an array checks the array, the index or both.</summary>
+    private bool ElementChecks(bool checkNull) => _options.BoundsChecks || checkNull;
+
+    /// <summary>The C lvalue of an array element, from the text of the array and of the index.</summary>
+    private string ElementText(string array, string index, bool checkNull)
+    {
+        if (_options.BoundsChecks) return $"{array}->items[CS2X_INDEX({array}, {index})]";
+        if (checkNull) array = $"CS2X_NOT_NULL({Unwrap(array)})";
+        return $"{array}->items[{Unwrap(index)}]";
     }
 
     private string FieldPlace(IRFieldAccess access, List<string> effects)
@@ -250,26 +281,31 @@ public sealed partial class CEmitter
         if (instance.Type.IsReferenceType)
         {
             string pointer = ValueCore(instance, effects);
-            if (NeedsNullCheck(instance))
+            bool checkNull = NeedsNullCheck(instance);
+            if (checkNull && !IRAnalysis.IsRepeatable(instance))
             {
-                if (!IRAnalysis.IsRepeatable(instance))
-                {
-                    string temporary = NewTemporary(CType(instance.Type));
-                    effects.Add($"{temporary} = {Unwrap(pointer)}");
-                    pointer = temporary;
-                }
-                pointer = $"CS2X_NOT_NULL({Unwrap(pointer)})";
+                string temporary = NewTemporary(CType(instance.Type));
+                effects.Add($"{temporary} = {Unwrap(pointer)}");
+                pointer = temporary;
             }
-
-            // The field lives in the struct of its declaring class, reached through the nested "base" members.
-            int depth = instance.Type.DepthTo(field.DeclaringType);
-            if (depth < 0) return $"(({CType(field.DeclaringType)}){pointer})->{member}";
-            return $"{pointer}->{string.Concat(Enumerable.Repeat("base.", depth))}{member}";
+            return ReferenceFieldText(access, pointer, checkNull);
         }
 
         if (instance is IRThis) return $"self->{member}";
         if (instance is IRParameterReference { Parameter.IsByReference: true } parameter) return $"{_fn.Scope.Parameters[parameter.Parameter]}->{member}";
         return $"{Place(instance, effects)}.{member}";
+    }
+
+    /// <summary>The C lvalue of a field of an object, from the text of the object reference.</summary>
+    private string ReferenceFieldText(IRFieldAccess access, string pointer, bool checkNull)
+    {
+        if (checkNull) pointer = $"CS2X_NOT_NULL({Unwrap(pointer)})";
+
+        // The field lives in the struct of its declaring class, reached through the nested "base" members.
+        string member = _names.Field(access.Field);
+        int depth = access.Instance!.Type.DepthTo(access.Field.DeclaringType);
+        if (depth < 0) return $"(({CType(access.Field.DeclaringType)}){pointer})->{member}";
+        return $"{pointer}->{string.Concat(Enumerable.Repeat("base.", depth))}{member}";
     }
 
     private string LValue(IRExpression expression)
@@ -328,8 +364,26 @@ public sealed partial class CEmitter
     /// C does not define the order in which the operands of a call or operator are evaluated, so an
     /// operand is copied to a temporary (in <paramref name="effects"/>, which are sequenced) whenever a
     /// later operand has side effects that it could observe or that must come after its own.
+    ///
+    /// Null and range checks take part in that order, because a failed check ends the evaluation and
+    /// a program can see which side effects happened before it:
+    ///
+    ///   - A check made while an operand is evaluated (reading a field or an element, taking the
+    ///     address of one for a by-reference argument or a struct receiver) comes before the side
+    ///     effects of later operands and after those of earlier ones. Such an operand is never
+    ///     "stable", so it is copied to a temporary when another operand has side effects.
+    ///   - A check made by the operation itself comes after all of its operands in C#: storing to an
+    ///     array element or to a field of an object checks when it stores, and a call checks its
+    ///     receiver after the arguments are evaluated. The caller passes <paramref name="completeFirst"/>
+    ///     for these, and every operand with side effects is then copied to a temporary first, so
+    ///     that the C expression left over contains the check and nothing that could run before or
+    ///     after it at the C compiler's choice.
+    ///
+    /// Operands without side effects are left in place. When two of them fail different checks in one
+    /// expression (a null array on one side, an index out of range on the other), which exception is
+    /// raised is therefore still the C compiler's choice.
     /// </summary>
-    private string[] Operands(IReadOnlyList<Operand> operands, List<string> effects)
+    private string[] Operands(IReadOnlyList<Operand> operands, List<string> effects, bool completeFirst = false)
     {
         int count = operands.Count;
         var result = new string[count];
@@ -378,16 +432,20 @@ public sealed partial class CEmitter
                 spill = IRAnalysis.HasSideEffects(expression) || !IsStable(operand, later);
             }
             if (!spill && i == last && i == bound) spill = spillLast;
+            if (!spill && completeFirst) spill = IRAnalysis.HasSideEffects(expression);
 
-            // What the first operand must do beforehand may simply be done first.
-            List<string>? hoist = i == 0 ? effects : null;
+            // What the first operand must do beforehand may simply be done first. The same holds for
+            // an operand that is copied to a temporary: every operand before it has been copied too
+            // or cannot be affected, so its preparations are in order where the copy is made.
+            List<string>? hoist = i == 0 || spill || operand.Hoist ? effects : null;
 
             switch (operand.Mode)
             {
                 case OperandMode.Value:
                     {
+                        int mark = _fn.Temporaries.Count;
                         string value = hoist != null ? ValueCore(expression, hoist) : Value(expression);
-                        if (spill)
+                        if (spill && !IsTemporarySince(value, mark))
                         {
                             string temporary = NewTemporary(CType(expression.Type));
                             effects.Add($"{temporary} = {Unwrap(value)}");
@@ -427,10 +485,48 @@ public sealed partial class CEmitter
         return result;
     }
 
-    private static bool IsStable(Operand operand, List<IRExpression> later)
+    /// <summary>
+    /// True when the text is a temporary created after <paramref name="mark"/> temporaries existed:
+    /// the result of an expression that already put its value into one (object creation, a sequence).
+    /// </summary>
+    private bool IsTemporarySince(string text, int mark)
+    {
+        for (int i = mark; i < _fn.Temporaries.Count; i++)
+        {
+            if (_fn.Temporaries[i].Name == text) return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// True when the operand can be evaluated after the side effects of <paramref name="later"/> instead
+    /// of before them without a visible difference: they cannot change what it yields, and it cannot fail.
+    /// </summary>
+    private bool IsStable(Operand operand, List<IRExpression> later)
     {
         if (!later.Any(IRAnalysis.HasSideEffects)) return true;
-        return operand.Mode == OperandMode.Value ? IsValueStable(operand.Expression!, later) : IsAddressStable(operand.Expression!, later);
+        if (operand.Mode == OperandMode.Value) return IsValueStable(operand.Expression!, later);
+        return IsAddressStable(operand.Expression!, later) && !AddressChecks(operand.Expression!);
+    }
+
+    /// <summary>
+    /// True when computing the address of a storage location checks something (C#: ldelema and ldflda
+    /// fail on a null reference or an index out of range). Meant for locations that passed
+    /// <see cref="IsAddressStable"/>, whose array, index and object are plain variables.
+    /// </summary>
+    private bool AddressChecks(IRExpression expression)
+    {
+        switch (expression)
+        {
+            case IRArrayElement element:
+                return ElementChecks(NeedsNullCheck(element.Array));
+            case IRFieldAccess { Instance: { } instance }:
+                return instance.Type.IsReferenceType ? NeedsNullCheck(instance) : AddressChecks(instance);
+            case IRSequence:
+                return true;
+            default:
+                return false;
+        }
     }
 
     /// <summary>True when the value read by the expression cannot be changed by evaluating <paramref name="later"/>.</summary>
@@ -679,7 +775,9 @@ public sealed partial class CEmitter
             operands.Add(new Operand(arguments[i], byReference ? OperandMode.Address : OperandMode.Value));
         }
 
-        string[] texts = Operands(operands, effects);
+        // C# checks the receiver of a call after it has evaluated the arguments (callvirt), so a null
+        // receiver does not keep their side effects from happening.
+        string[] texts = Operands(operands, effects, completeFirst: checkNull);
         var parts = new List<string>();
         string function = target.IsExtern ? target.NativeName ?? "cs2x_missing_native" : _names.Method(target);
 
@@ -825,7 +923,9 @@ public sealed partial class CEmitter
 
             case IRCastKind.Downcast:
                 {
+                    // Without cast checks this is a C pointer cast: a wrong cast is undefined behaviour.
                     string value = ValueCore(operand, effects);
+                    if (!_options.CastChecks) return CType(operand.Type) == cType ? value : $"(({cType}){value})";
                     return $"(({cType})cs2x_cast({AsObject(operand.Type, value)}, {TypeInfo(cast.Type)}))";
                 }
 
@@ -837,8 +937,11 @@ public sealed partial class CEmitter
 
             case IRCastKind.Unbox:
                 {
+                    // cs2x_unbox makes the null check and the type check that the build has enabled;
+                    // with neither, the value is read straight out of the box.
                     string value = ValueCore(operand, effects);
-                    return $"(*({cType}*)cs2x_unbox({AsObject(operand.Type, value)}, {TypeInfo(cast.Type)}))";
+                    string unbox = _options.CastChecks || NeedsNullCheck(operand) ? "cs2x_unbox" : "CS2X_BOX_VALUE";
+                    return $"(*({cType}*){unbox}({AsObject(operand.Type, value)}, {TypeInfo(cast.Type)}))";
                 }
 
             default:
@@ -919,8 +1022,13 @@ public sealed partial class CEmitter
                         return type.ScalarPrimitive == IRPrimitive.Single ? $"((cs2x_single){remainder})" : remainder;
                     }
 
+                    // Without arithmetic checks the C operators are used: dividing by zero and dividing
+                    // the smallest integer by -1 are then undefined behaviour. (C89 leaves the rounding
+                    // of a negative quotient to the implementation; every supported compiler truncates
+                    // towards zero, as C# and C99 do.)
                     // A constant divisor other than 0 and -1 cannot fail, so plain C division is exact.
-                    if (rightExpression is IRLiteral { Value: not null } divisor && ToInt64(divisor.Value) is not (0 or -1))
+                    if (!_options.ArithmeticChecks
+                        || (rightExpression is IRLiteral { Value: not null } divisor && ToInt64(divisor.Value) is not (0 or -1)))
                     {
                         return Narrow(type, $"({left} {(divide ? "/" : "%")} {right})");
                     }
@@ -988,6 +1096,35 @@ public sealed partial class CEmitter
         IRExpression value = assignment.Value;
         var later = new List<IRExpression> { value };
 
+        // Storing to an array element or to a field of an object: C# evaluates the array and the index
+        // (or the object), then the value, and only then checks and stores (stelem, stfld). So a value
+        // with side effects is complete before the checked store is written. The same is done when the
+        // value itself stores to an element or a field, which could be this one: C must not modify an
+        // object twice in one expression.
+        if (target is IRArrayElement element)
+        {
+            bool checkNull = NeedsNullCheck(element.Array);
+            string[] parts = Operands(
+                new[] { ArrayOperand(element, checkNull), IndexOperand(element), new Operand(value, hoist: true) },
+                effects,
+                ElementChecks(checkNull) || StoresInto(value, target));
+            return $"({ElementText(parts[0], parts[1], checkNull)} = {Unwrap(parts[2])})";
+        }
+
+        if (target is IRFieldAccess { Instance: { Type.IsReferenceType: true } instance } access)
+        {
+            bool checkNull = NeedsNullCheck(instance);
+            string[] parts = Operands(
+                new[] { new Operand(instance, OperandMode.Value, repeatable: checkNull), new Operand(value, hoist: true) },
+                effects,
+                checkNull || StoresInto(value, target));
+            return $"({ReferenceFieldText(access, parts[0], checkNull)} = {Unwrap(parts[1])})";
+        }
+
+        // What is left are variables, static fields and fields of structs. Nothing is checked when
+        // they are stored to, but reaching a struct inside an array element or an object is (see
+        // AddressChecks), and that check comes before the value in C#.
+
         // "x = ... x = 1 ..." modifies x twice without a sequence point in C: go through a temporary.
         if (IRWalk.Root(target) is { } variable && IRWalk.Writes(value, variable))
         {
@@ -997,7 +1134,9 @@ public sealed partial class CEmitter
         }
 
         bool isStatic = target is IRFieldAccess { Instance: null };
-        if (isStatic || (!IRAnalysis.HasSideEffects(target) && IsAddressStable(target, later)))
+        bool checkedFirst = IRAnalysis.HasSideEffects(value) && AddressChecks(target);
+        bool storesInside = StoresInto(value, target);
+        if (!storesInside && (isStatic || (!IRAnalysis.HasSideEffects(target) && IsAddressStable(target, later) && !checkedFirst)))
         {
             // The target is not affected by evaluating the value, so the value's own preparations may
             // simply run before the assignment.
@@ -1006,8 +1145,69 @@ public sealed partial class CEmitter
             return $"({place} = {Unwrap(text)})";
         }
 
-        string[] texts = Operands(new[] { new Operand(target, OperandMode.Target), new Operand(value) }, effects);
+        string[] texts = Operands(new[] { new Operand(target, OperandMode.Target), new Operand(value) }, effects, storesInside);
         return $"({texts[0]} = {Unwrap(texts[1])})";
+    }
+
+    /// <summary>
+    /// True when evaluating the expression stores, in place (not inside a function it calls), to
+    /// storage that may be the same as <paramref name="target"/>: "a[i] = a[j]++" with i equal to j.
+    /// C# defines the result; in C the two stores must not be part of one expression.
+    /// </summary>
+    private static bool StoresInto(IRExpression expression, IRExpression target)
+    {
+        foreach (IRExpression part in IRWalk.DescendantsAndSelf(expression))
+        {
+            IRExpression? stored = part switch
+            {
+                IRAssignment assignment => assignment.Target,
+                IRCompoundAssignment compound => compound.Target,
+                IRIncrement increment => increment.Target,
+                _ => null
+            };
+            if (stored != null && MayBeSameStorage(stored, target)) return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// A coarse answer that errs on the side of "yes". Variables are left out: IRWalk.Writes covers them.
+    /// Otherwise two locations can only be the same when both are the same static field, the same
+    /// field of some object, or elements of arrays of the same type; what is reached through a
+    /// by-reference parameter can be any of those.
+    /// </summary>
+    private static bool MayBeSameStorage(IRExpression first, IRExpression second)
+    {
+        object? a = StorageKey(first);
+        object? b = StorageKey(second);
+        if (a is IRLocal or IRParameter || b is IRLocal or IRParameter) return false;
+        if (a == null || b == null) return true;
+        return ReferenceEquals(a, b);
+    }
+
+    /// <summary>
+    /// What a storage location belongs to, looking through fields of structs: the variable, the
+    /// static or instance field, or the element type of the array. Null when it is reached through
+    /// a pointer whose target is not known (a by-reference parameter, "this" of a struct).
+    /// </summary>
+    private static object? StorageKey(IRExpression expression)
+    {
+        switch (expression)
+        {
+            case IRLocalReference local:
+                return local.Local;
+            case IRParameterReference parameter:
+                return parameter.Parameter.IsByReference ? null : parameter.Parameter;
+            case IRArrayElement element:
+                return element.Type;
+            case IRFieldAccess field:
+                if (field.Instance == null || field.Instance.Type.IsReferenceType) return field.Field;
+                return StorageKey(field.Instance);
+            case IRSequence sequence:
+                return StorageKey(sequence.Value);
+            default:
+                return null;
+        }
     }
 
     private string CompoundAssignment(IRCompoundAssignment compound, List<string> effects)

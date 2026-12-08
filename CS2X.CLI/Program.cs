@@ -1,4 +1,4 @@
-﻿using CS2X.Core;
+using CS2X.Core;
 using CS2X.Core.Projects;
 using CS2X.Emitter.C;
 using CS2X.Emitter.C.Toolchain;
@@ -98,8 +98,26 @@ public static class Program
                 case "--debug":
                     optimize = false;
                     break;
-                case "--no-null-checks":
-                    emitterOptions.NullChecks = false;
+                case "--null-checks":
+                    emitterOptions.NullChecks = true;
+                    break;
+                case "--bounds-checks":
+                    emitterOptions.BoundsChecks = true;
+                    break;
+                case "--cast-checks":
+                    emitterOptions.CastChecks = true;
+                    break;
+                case "--arithmetic-checks":
+                    emitterOptions.ArithmeticChecks = true;
+                    break;
+                case "--argument-checks":
+                    emitterOptions.ArgumentChecks = true;
+                    break;
+                case "--checks":
+                    emitterOptions.EnableAllChecks();
+                    break;
+                case "--stack-nulling":
+                    emitterOptions.StackNulling = true;
                     break;
                 case "-q":
                 case "--quiet":
@@ -259,9 +277,33 @@ public static class Program
                                          (comma separated for several)
                   --run                  run the executable after building it (implies --compiler auto)
                   --debug                build without optimization and with debug information
+                                         (an optimized GCC build for Windows has no symbol table)
                   --gc <name>            garbage collector (only 'boehm' is supported)
                   --bdwgc <dir>          BoehmGC source tree (default: ThirdParty/bdwgc, or CS2X_BDWGC)
-                  --no-null-checks       do not emit null reference checks
+
+            Performance and size options. A program is built for maximum performance by default:
+            nothing is checked in order to raise an exception, and what a check would have caught
+            is undefined behaviour, as in C. These options turn checks on. Each one applies to the
+            whole build: every project, the core library included. They are not read from project
+            files. throw, try, catch and finally work in every build.
+                  --null-checks          using a null reference raises NullReferenceException
+                  --bounds-checks        an array or string index out of range raises
+                                         IndexOutOfRangeException, a negative length of a new
+                                         array OverflowException
+                  --cast-checks          a wrong cast or unboxing raises InvalidCastException
+                  --arithmetic-checks    integer division by zero raises DivideByZeroException,
+                                         and the smallest integer divided by -1 OverflowException
+                  --argument-checks      library routines validate their arguments (Substring,
+                                         Array.Copy, new string(...), null passed to Format and
+                                         Parse)
+                  --checks               all of the checks above, for debugging
+                  --stack-nulling        zero the locals of generated functions on entry
+                                         ([SkipLocalsInit] in source has no effect either way)
+            C# code can test an option with #if: CS2X_NULL_CHECKS, CS2X_BOUNDS_CHECKS,
+            CS2X_CAST_CHECKS, CS2X_ARITHMETIC_CHECKS, CS2X_ARGUMENT_CHECKS and CS2X_STACK_NULLING
+            are defined in every project exactly when the option is on.
+
+            Other:
               -q, --quiet                print only diagnostics and program output
                   --version              print the version
               -h, --help                 print this help

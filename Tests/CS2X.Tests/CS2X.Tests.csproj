@@ -16,6 +16,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\CS2X.CLI\CS2X.CLI.csproj" />
     <ProjectReference Include="..\..\CS2X.Core\CS2X.Core.csproj" />
     <ProjectReference Include="..\..\CS2X.Emitter.C\CS2X.Emitter.C.csproj" />
   </ItemGroup>

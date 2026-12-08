@@ -1,0 +1,4 @@
+# This program indexes a null array on purpose and expects NullReferenceException.
+# CS2X builds without run-time checks by default; without the options below this program would be
+# undefined behaviour. The tests add them to every build of it (see CheckAuditTests).
+--null-checks

@@ -34,13 +34,13 @@ public static class CCompiler
 
     public static CCompileResult Compile(string projectPath, string outputDirectory, CEmitterOptions? options = null)
     {
-        FrontEndResult front = FrontEnd.Load(projectPath, Analyzers?.Invoke());
+        FrontEndResult front = FrontEnd.Load(projectPath, Analyzers?.Invoke(), CEmitter.BuildSymbols(options));
         return Emit(front, outputDirectory, options);
     }
 
     public static CCompileResult Compile(ProjectInfo project, string outputDirectory, CEmitterOptions? options = null)
     {
-        FrontEndResult front = FrontEnd.Load(project, Analyzers?.Invoke());
+        FrontEndResult front = FrontEnd.Load(project, Analyzers?.Invoke(), CEmitter.BuildSymbols(options));
         return Emit(front, outputDirectory, options);
     }
 

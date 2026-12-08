@@ -35,6 +35,12 @@ public sealed class CToolchain
     /// <summary>The first line of the compiler's version banner.</summary>
     public string Version { get; }
 
+    /// <summary>
+    /// The target the compiler builds for, as GCC and Clang name it (-dumpmachine), such as
+    /// "x86_64-w64-mingw32" or "x86_64-pc-windows-msvc". Empty for MSVC or when unknown.
+    /// </summary>
+    public string Target { get; init; } = "";
+
     /// <summary>Environment variables the compiler needs (PATH additions, or the whole MSVC environment).</summary>
     public IReadOnlyDictionary<string, string>? Environment { get; }
 
@@ -182,7 +188,7 @@ public static class CToolchainLocator
             Notes.Add($"gcc: '{path}' is Clang ({version}), not GCC.");
             return null;
         }
-        return new CToolchain(CCompilerKind.Gcc, path, version, variables);
+        return new CToolchain(CCompilerKind.Gcc, path, version, variables) { Target = VersionLine(path, variables, "-dumpmachine") ?? "" };
     }
 
     private static CToolchain? FindClang()
@@ -223,7 +229,7 @@ public static class CToolchainLocator
             Notes.Add($"clang: '{path}' exists but did not run.");
             return null;
         }
-        return new CToolchain(CCompilerKind.Clang, path, version, variables);
+        return new CToolchain(CCompilerKind.Clang, path, version, variables) { Target = VersionLine(path, variables, "-dumpmachine") ?? "" };
     }
 
     private static string? _visualStudio;

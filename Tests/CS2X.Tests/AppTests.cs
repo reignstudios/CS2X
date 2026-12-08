@@ -9,9 +9,14 @@ namespace CS2X.Tests;
 /// compiler and BoehmGC, run, and its output compared with expected.txt.
 ///
 /// A test application folder contains:
-///   *.csproj, *.cs     the program
-///   expected.txt       what it must print to standard output
-///   exitcode.txt       optional: the exit code it must end with (default 0)
+///   *.csproj, *.cs          the program
+///   expected.txt            what it must print to standard output
+///   exitcode.txt            optional: the exit code it must end with (default 0)
+///   required-options.txt    optional: the cs2x options the program cannot do without
+///
+/// The build here is the default one, without any run-time check, plus only the options the
+/// application requires (TestEnvironment.RequiredOptions). OptionAppTests runs the same
+/// applications with the other option combinations.
 ///
 /// A compiler that is not installed makes its tests report as skipped, never as passed.
 ///
@@ -52,14 +57,14 @@ public abstract class AppTests
 
         CBuildResult built = CBuilder.Build(compiled.Emit!, toolchain!);
         Assert.True(built.Success, $"Building with {Compiler} failed:\n{built.Log}");
+        TestEnvironment.AssertNoUninitializedRead(built);
 
         ProcessResult run = ProcessRunner.Run(built.ExecutablePath!, Array.Empty<string>(), timeout: TimeSpan.FromMinutes(2));
         Assert.False(run.TimedOut, "The program did not finish in time.\n" + run.Output);
 
-        string directory = TestEnvironment.AppDirectory(app);
-        string expected = TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(directory, "expected.txt")));
-        string exitCodeFile = Path.Combine(directory, "exitcode.txt");
-        int expectedExitCode = File.Exists(exitCodeFile) ? int.Parse(File.ReadAllText(exitCodeFile).Trim()) : 0;
+        string program = "Apps/" + app;
+        string expected = TestEnvironment.ExpectedOutput(program, TestEnvironment.RequiredOptions(program));
+        int expectedExitCode = TestEnvironment.ExpectedExitCode(program);
 
         Assert.Equal(expected, TestEnvironment.NormalizeNewlines(run.StandardOutput));
         Assert.True(expectedExitCode == run.ExitCode, $"Exit code {run.ExitCode}, expected {expectedExitCode}.\nStandard error:\n{run.StandardError}");
