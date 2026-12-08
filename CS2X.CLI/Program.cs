@@ -1,17 +1,24 @@
 using CS2X.Core;
 using CS2X.Core.Projects;
+using CS2X.Core.Targets;
 using CS2X.Emitter.C;
 using CS2X.Emitter.C.Toolchain;
 
 namespace CS2X.CLI;
 
 /// <summary>
-/// The cs2x command line: transpiles a C# project to C89 and optionally builds and runs it.
+/// The cs2x command line: transpiles a C# project to C for a target and optionally builds and runs it.
 /// Exit codes: 0 success, 1 errors in the C# program, 2 bad command line, 3 native build failed.
 /// With --run the exit code of the program is returned.
 /// </summary>
 public static class Program
 {
+    /// <summary>
+    /// The emitters of this cs2x. The target chooses among them: the first that supports it is
+    /// used. Phase 1 has the C emitter only.
+    /// </summary>
+    public static IReadOnlyList<EmitterInfo> Emitters { get; } = new[] { CTargetSettings.Emitter };
+
     private const int ExitSuccess = 0;
     private const int ExitCompileError = 1;
     private const int ExitUsage = 2;
@@ -41,6 +48,7 @@ public static class Program
         }
 
         if (args[0] == "toolchains") return ListToolchains();
+        if (args[0] == "targets") return ListTargets();
 
         string? project = null;
         string? output = null;
@@ -86,6 +94,18 @@ public static class Program
                 case "--bdwgc":
                     if ((boehm = Next()) == null) return ExitUsage;
                     break;
+                case "--target":
+                    {
+                        string? value = Next();
+                        if (value == null) return ExitUsage;
+                        emitterOptions.Target = TargetCatalog.Find(value);
+                        if (emitterOptions.Target == null)
+                        {
+                            Console.Error.WriteLine($"cs2x: unknown target '{value}'. The targets are: {string.Join(", ", TargetCatalog.Names)}. Run 'cs2x targets' for what each one is.");
+                            return ExitUsage;
+                        }
+                        break;
+                    }
                 case "--multi-file":
                     emitterOptions.OutputMode = COutputMode.MultipleFiles;
                     break;
@@ -152,6 +172,13 @@ public static class Program
         if (!string.Equals(emitterOptions.GarbageCollector, "boehm", StringComparison.OrdinalIgnoreCase))
         {
             Console.Error.WriteLine($"cs2x: garbage collector '{emitterOptions.GarbageCollector}' is not supported. Only 'boehm' is available.");
+            return ExitUsage;
+        }
+
+        emitterOptions.Target ??= TargetCatalog.Host();
+        if (EmitterInfo.Select(Emitters, emitterOptions.Target, out string? noEmitter) == null)
+        {
+            Console.Error.WriteLine("cs2x: " + noEmitter);
             return ExitUsage;
         }
 
@@ -251,24 +278,59 @@ public static class Program
     private static int ListToolchains()
     {
         IReadOnlyList<CToolchain> toolchains = CToolchainLocator.FindAll();
-        foreach (CToolchain toolchain in toolchains) Console.WriteLine(toolchain);
+        foreach (CToolchain toolchain in toolchains)
+        {
+            Console.WriteLine(toolchain);
+
+            // What it can build for decides which targets it is refused for (CToolchain.CannotBuildFor).
+            string oldest = toolchain.MinimumOperatingSystemVersion != null ? $" {toolchain.MinimumOperatingSystemVersion} and later" : "";
+            Console.WriteLine($"  builds for {toolchain.OperatingSystem}{oldest}, {TargetCatalog.ArchitectureName(toolchain.Architecture)}");
+        }
         foreach (string note in CToolchainLocator.SearchNotes) Console.WriteLine("not found - " + note);
         string? boehm = CBuilder.FindBoehm();
         Console.WriteLine(boehm != null ? "bdwgc: " + boehm : "bdwgc: not found (run ThirdParty/fetch-bdwgc.ps1 or set CS2X_BDWGC)");
         return toolchains.Count > 0 ? ExitSuccess : ExitBuildError;
     }
 
+    private static int ListTargets()
+    {
+        NativePlatformTarget host = TargetCatalog.Host();
+        foreach (Target target in TargetCatalog.All)
+        {
+            string line = target.Name.PadRight(14) + target.Description;
+            if (target is NativePlatformTarget platform)
+            {
+                line += platform.CpuFeatures.Count > 0 ? "; CPU: " + string.Join(", ", platform.CpuFeatures) : "; CPU: the base of the architecture";
+            }
+            Console.WriteLine(line);
+        }
+        Console.WriteLine();
+        Console.WriteLine(TargetCatalog.Find(host.Name) != null
+            ? $"Without --target: {host.Name} (this machine)."
+            : $"Without --target: {host.Description}.");
+        return ExitSuccess;
+    }
+
     private static void PrintUsage()
     {
         Console.WriteLine(
             """
-            cs2x - C# subset to C89 transpiler
+            cs2x - C# subset transpiler for a target platform (C emitter)
 
             Usage:
               cs2x <project.csproj | directory> [options] [-- program arguments]
               cs2x toolchains            list the C compilers and the BoehmGC source that were found
+              cs2x targets               list the targets
 
             Options:
+                  --target <name>        the platform the program is for: win-7, win-10, win-11
+                                         (x64; add -x86 or -arm64 for another architecture where
+                                         the system has one). Default: the system of this machine.
+                                         The target decides what the emitter may use: for C, the
+                                         C standard (C89 always compiles; newer C only where the
+                                         target has it), the CPU features and the oldest system
+                                         the executable starts on. A C compiler that cannot build
+                                         for the target is refused.
               -o, --output <dir>         where to write the C code (default: <project>/obj/cs2x)
                   --single-file          write the whole program as one .c file (the default)
                   --multi-file           write one header and one .c file per C# type, plus the

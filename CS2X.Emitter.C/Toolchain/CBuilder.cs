@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using CS2X.Core.Targets;
 
 namespace CS2X.Emitter.C.Toolchain;
 
@@ -14,6 +15,13 @@ public sealed class CBuildOptions
 
     /// <summary>Full path of the executable to produce. Defaults to the program name in the emit directory.</summary>
     public string? ExecutablePath { get; set; }
+
+    /// <summary>
+    /// The C standard to compile the program as. Null means the one of the target
+    /// (<see cref="CTargetSettings.Standard"/>). Setting C89 compiles the same generated C the way
+    /// a legacy target will: as strict C89, where the compiler can check that.
+    /// </summary>
+    public CStandard? Standard { get; set; }
 }
 
 public sealed class CBuildResult
@@ -39,8 +47,13 @@ public sealed class CBuildResult
 /// next to the source tree, so nothing has to be installed. The collector is built single-threaded
 /// and linked statically.
 ///
-/// The generated code is compiled as strict C89 where the compiler can check that
-/// (-std=c89 -pedantic-errors). GCC and Clang also get:
+/// The target of the emit (CTargetSettings) decides the C standard, the CPU baseline, the Windows
+/// version macros and the subsystem version; see StandardOptions, CpuOptions and
+/// SubsystemOptions below. A compiler that cannot produce programs for the target is refused
+/// with a message (CToolchain.CannotBuildFor) instead of being run.
+///
+/// The generated code is compiled strictly (-pedantic-errors) as the C standard of the target, or
+/// as C89 when asked. GCC and Clang also get:
 ///   -fwrapv               C# integer arithmetic wraps; signed overflow is undefined in C
 ///   -fno-strict-aliasing  objects are accessed through pointers to their base structs
 /// MSVC gets /bigobj, because a whole program in one translation unit can exceed the default
@@ -99,7 +112,12 @@ public static class CBuilder
                 "or set CS2X_BDWGC to a bdwgc source tree (it must contain include/gc.h and extra/gc.c).\n");
         }
 
-        string? collector = BuildBoehm(boehm, toolchain, log);
+        CTargetSettings target = emit.Target;
+        string? refusal = toolchain.CannotBuildFor(target.Platform);
+        if (refusal != null) return new CBuildResult(false, null, refusal + "\n");
+        CStandard standard = options.Standard ?? target.Standard;
+
+        string? collector = BuildBoehm(boehm, toolchain, target, log);
         if (collector == null) return new CBuildResult(false, null, log.ToString());
 
         string executable = options.ExecutablePath
@@ -119,8 +137,10 @@ public static class CBuilder
             arguments.Add("/W3");
             arguments.Add("/bigobj");
             if (options.Optimize) arguments.AddRange(SizeCompileOptions(toolchain));
+            arguments.AddRange(StandardOptions(toolchain, standard));
+            arguments.AddRange(CpuOptions(toolchain, target.Platform));
             arguments.Add("/DGC_NOT_DLL");
-            foreach (string define in emit.Defines) arguments.Add("/D" + define);
+            foreach (string define in target.Defines.Concat(emit.Defines)) arguments.Add("/D" + define);
             arguments.Add("/I" + include);
             arguments.AddRange(sourceArguments);
             arguments.Add(collector);
@@ -128,11 +148,19 @@ public static class CBuilder
             arguments.Add("/Fo" + objects + Path.DirectorySeparatorChar);
             if (!options.Optimize) arguments.Add("/Fd" + Path.Combine(objects, emit.ProgramName + ".pdb"));
 
+            // Everything after /link goes to the linker, so this comes last.
+            IReadOnlyList<string> subsystem = SubsystemOptions(toolchain, target);
+            if (subsystem.Count > 0)
+            {
+                arguments.Add("/link");
+                arguments.AddRange(subsystem);
+            }
         }
         else
         {
-            arguments.Add("-std=c89");
-            arguments.Add("-pedantic-errors");
+            arguments.AddRange(StandardOptions(toolchain, standard));
+            arguments.AddRange(CpuOptions(toolchain, target.Platform));
+            arguments.AddRange(SubsystemOptions(toolchain, target));
             arguments.Add("-Wall");
             arguments.Add("-Wextra");
 
@@ -151,7 +179,7 @@ public static class CBuilder
                 arguments.AddRange(SizeCompileOptions(toolchain));
                 arguments.AddRange(SizeLinkOptions(toolchain));
             }
-            foreach (string define in emit.Defines) arguments.Add("-D" + define);
+            foreach (string define in target.Defines.Concat(emit.Defines)) arguments.Add("-D" + define);
 
             // -isystem: gc.h is not C89 (it uses long long), and is not ours to fix.
             arguments.Add("-isystem");
@@ -193,6 +221,99 @@ public static class CBuilder
         File.WriteAllLines(Path.Combine(emit.OutputDirectory, responseFile), lines, new UTF8Encoding(false));
         return new List<string> { "@" + responseFile };
     }
+
+    /// <summary>
+    /// The options that select a C standard and make the compiler hold the program to it.
+    ///   GCC, Clang   -std=c89 (c99, c11, c17) -pedantic-errors: anything outside the standard is an error.
+    ///   MSVC         /std:c11 or /std:c17 for those. It has no C99 mode and cannot check C89: without
+    ///                /std it compiles its own dialect (C89, Microsoft extensions, most of C99) and does
+    ///                not define __STDC_VERSION__, so the runtime header takes its C89 side. For C89 it
+    ///                gets /Za, which turns the Microsoft extensions off; for C99 nothing. That a
+    ///                program really is C89 is what GCC and Clang check.
+    /// </summary>
+    public static IReadOnlyList<string> StandardOptions(CToolchain toolchain, CStandard standard)
+    {
+        if (toolchain.Kind == CCompilerKind.Msvc)
+        {
+            return standard switch
+            {
+                CStandard.C89 => new[] { "/Za" },
+                CStandard.C11 => new[] { "/std:c11" },
+                CStandard.C17 => new[] { "/std:c17" },
+                _ => Array.Empty<string>()
+            };
+        }
+        return new[] { "-std=c" + ((int)standard % 100).ToString("00", System.Globalization.CultureInfo.InvariantCulture), "-pedantic-errors" };
+    }
+
+    /// <summary>
+    /// The options that let the compiler use the CPU features the target guarantees, and none
+    /// beyond them. Without a feature list a compiler uses the base of its architecture.
+    ///   GCC, Clang   one option per feature: -msse4.1, -mcx16 (CMPXCHG16b), -msahf (LAHF/SAHF),
+    ///                -mprfchw (PrefetchW), -msse2 on 32-bit x86, -march=armv8.1-a on ARM64.
+    ///   MSVC         x64: nothing. Its /arch levels are SSE2 (the default), SSE4.2, AVX and up; SSE4.1 of
+    ///                Windows 11 is below the first step, and the other features have no option.
+    ///                x86: /arch:SSE2 is the default; a target without SSE2 (Windows 7) gets /arch:IA32.
+    /// </summary>
+    public static IReadOnlyList<string> CpuOptions(CToolchain toolchain, NativePlatformTarget platform)
+    {
+        var options = new List<string>();
+        bool x86Family = platform.Architecture is CpuArchitecture.X86 or CpuArchitecture.X64;
+        if (toolchain.Kind == CCompilerKind.Msvc)
+        {
+            if (platform.Architecture == CpuArchitecture.X86 && !platform.Has(CpuFeature.Sse2)) options.Add("/arch:IA32");
+            return options;
+        }
+
+        if (x86Family)
+        {
+            if (platform.Has(CpuFeature.Sse41)) options.Add("-msse4.1");
+            else if (platform.Architecture == CpuArchitecture.X86 && platform.Has(CpuFeature.Sse2)) options.Add("-msse2");
+            if (platform.Has(CpuFeature.Cmpxchg16b)) options.Add("-mcx16");
+            if (platform.Has(CpuFeature.LahfSahf)) options.Add("-msahf");
+            if (platform.Has(CpuFeature.PrefetchW)) options.Add("-mprfchw");
+        }
+        else if (platform.Architecture == CpuArchitecture.Arm64 && platform.Has(CpuFeature.ArmV81Atomics))
+        {
+            options.Add("-march=armv8.1-a");
+        }
+        return options;
+    }
+
+    /// <summary>
+    /// The linker options that write the oldest Windows version the program runs on into the
+    /// executable (its subsystem version; Windows refuses to start a program whose subsystem
+    /// version is newer than itself). Nothing for other systems.
+    ///
+    /// MinGW-w64 is held at 6.02 (Windows 8). Windows 8.1 and later refuse to start an executable
+    /// whose subsystem version is 6.03 or higher unless its load configuration has a security
+    /// cookie, which the MinGW-w64 runtime does not provide (mingw-w64 bug 968; seen here with
+    /// GCC 16.2: such a program ends with 0xC000007B before main). The required operating system
+    /// version field of the header, which the loader does not act on, still names the target.
+    /// So a MinGW-w64 program for win-10 or win-11 is not refused by Windows 8 through its
+    /// header; it stops there because the Universal C runtime is missing.
+    /// </summary>
+    public static IReadOnlyList<string> SubsystemOptions(CToolchain toolchain, CTargetSettings target)
+    {
+        if (target.SubsystemVersion == null) return Array.Empty<string>();
+        Version version = target.SubsystemVersion;
+
+        if (toolchain.Kind != CCompilerKind.Msvc && toolchain.Target.Contains("mingw", StringComparison.OrdinalIgnoreCase))
+        {
+            Version subsystem = version > MinGWSubsystemLimit ? MinGWSubsystemLimit : version;
+            return new[]
+            {
+                $"-Wl,--major-subsystem-version,{subsystem.Major},--minor-subsystem-version,{subsystem.Minor}," +
+                $"--major-os-version,{version.Major},--minor-os-version,{version.Minor}"
+            };
+        }
+
+        string microsoft = "/SUBSYSTEM:CONSOLE," + version.Major + "." + version.Minor.ToString("00", System.Globalization.CultureInfo.InvariantCulture);
+        return toolchain.Kind == CCompilerKind.Msvc ? new[] { microsoft } : new[] { "-Xlinker", microsoft };
+    }
+
+    /// <summary>The highest subsystem version a MinGW-w64 executable can carry and still start; see SubsystemOptions.</summary>
+    public static readonly Version MinGWSubsystemLimit = new(6, 2);
 
     /// <summary>
     /// Compiler options that make an optimized executable smaller by letting the linker leave out
@@ -240,19 +361,25 @@ public static class CBuilder
     }
 
     /// <summary>Builds (or reuses) the BoehmGC object file for a compiler. Returns its path, or null on failure.</summary>
-    private static string? BuildBoehm(string boehm, CToolchain toolchain, StringBuilder log)
+    private static string? BuildBoehm(string boehm, CToolchain toolchain, CTargetSettings target, StringBuilder log)
     {
-        // The cache key covers the compiler binary and version, so a compiler update rebuilds the collector.
-        IReadOnlyList<string> sizeOptions = SizeCompileOptions(toolchain);
-        string identity = toolchain.CompilerPath + "|" + toolchain.Version + (sizeOptions.Count > 0 ? "|" + string.Join(" ", sizeOptions) : "");
+        // The collector is built for the same platform as the program: the same CPU baseline and
+        // the same Windows version macros (it includes the Windows headers; the program does not).
+        var targetOptions = new List<string>(SizeCompileOptions(toolchain));
+        targetOptions.AddRange(CpuOptions(toolchain, target.Platform));
+        foreach (string define in target.Defines) targetOptions.Add((toolchain.Kind == CCompilerKind.Msvc ? "/D" : "-D") + define);
+
+        // The cache key covers the compiler binary and version, so a compiler update rebuilds the
+        // collector, and the options above, so targets that differ in them each have their own.
+        string identity = toolchain.CompilerPath + "|" + toolchain.Version + (targetOptions.Count > 0 ? "|" + string.Join(" ", targetOptions) : "");
         string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity))).Substring(0, 12).ToLowerInvariant();
         string cache = Path.Combine(Path.GetDirectoryName(boehm.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))!, "bdwgc-build", toolchain.Name + "-" + hash);
         string extension = toolchain.Kind == CCompilerKind.Msvc ? ".obj" : ".o";
-        string target = Path.Combine(cache, "gc" + extension);
+        string objectFile = Path.Combine(cache, "gc" + extension);
 
         lock (Gate)
         {
-            if (File.Exists(target)) return target;
+            if (File.Exists(objectFile)) return objectFile;
             Directory.CreateDirectory(cache);
 
             // Compile to a unique name and move into place, so a concurrent build never sees a partial file.
@@ -269,7 +396,7 @@ public static class CBuilder
             {
                 arguments.AddRange(new[] { "-O2", "-w", "-DGC_NOT_DLL", "-DDONT_USE_USER32_DLL", "-I", include, "-c", source, "-o", temporary });
             }
-            arguments.AddRange(sizeOptions);
+            arguments.AddRange(targetOptions);
 
             ProcessResult result = ProcessRunner.Run(toolchain.CompilerPath, arguments, cache, toolchain.Environment, TimeSpan.FromMinutes(10));
             if (!result.Success || !File.Exists(temporary))
@@ -281,16 +408,16 @@ public static class CBuilder
 
             try
             {
-                File.Move(temporary, target, overwrite: true);
+                File.Move(temporary, objectFile, overwrite: true);
             }
             catch (IOException)
             {
                 // Another process put its copy in place first; use that one.
-                if (!File.Exists(target)) throw;
+                if (!File.Exists(objectFile)) throw;
                 File.Delete(temporary);
             }
-            File.WriteAllText(Path.Combine(cache, "README.txt"), $"BoehmGC object built by CS2X.\nCompiler: {toolchain.Version}\nPath: {toolchain.CompilerPath}\nCommand: {result.CommandLine}\n");
-            return target;
+            File.WriteAllText(Path.Combine(cache, "README.txt"), $"BoehmGC object built by CS2X.\nTarget: {target.Platform.Name}\nCompiler: {toolchain.Version}\nPath: {toolchain.CompilerPath}\nCommand: {result.CommandLine}\n");
+            return objectFile;
         }
     }
 }

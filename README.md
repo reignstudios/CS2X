@@ -16,7 +16,7 @@ This project will focus on transpiling a C# subset with a modified type system.
 * CS2X.CoreLib.C etc target their emitter specific requirements and highly optimized for that language target
 * C89 target has a plugable GC supporting a BoehmGC, PortableGC or EmbeddedGC
 * Advanced C# features are not supported. Only the basics. No async, Linq, pattern-matching, record structs or lambdas etc.
-* Common features are supported like operators, extension methods, delegates, closures, virtual methods, try/catch/finally/using etc
+* Common features are supported like operators, extension methods, delegates, closures, virtual methods, threads, try/catch/finally/using etc
 * For capable targets, C# features will include SIMD, pointers, stackalloc etc
 * Targets that don't support unsafe code like JS or Java will give compiler errors if unsafe is used
 * Emitters for C89 supports producing a single .c file or multiple .c files with headers

@@ -1,6 +1,11 @@
 /*
- * cs2x_runtime.c - native runtime of the CS2X C89 target. Portable C89.
+ * cs2x_runtime.c - native runtime of the CS2X C emitter. Portable C89.
  */
+
+/* This translation unit holds the runtime: see "Small functions" in cs2x_runtime.h. */
+#if !defined(CS2X_RUNTIME_SOURCE)
+#define CS2X_RUNTIME_SOURCE 1
+#endif
 #include "cs2x_runtime.h"
 
 #include <float.h>
@@ -127,17 +132,6 @@ cs2x_delegate* cs2x_delegate_new(const cs2x_type* type, cs2x_object* target, cs2
 
 /* ---- Type checks -------------------------------------------------------------------------- */
 
-int cs2x_is_instance(const cs2x_object* object, const cs2x_type* type)
-{
-    const cs2x_type* current;
-    if (object == NULL) return 0;
-    for (current = object->type; current != NULL; current = current->base)
-    {
-        if (current == type) return 1;
-    }
-    return 0;
-}
-
 cs2x_object* cs2x_cast(cs2x_object* object, const cs2x_type* type)
 {
 #if defined(CS2X_CAST_CHECKS)
@@ -152,28 +146,6 @@ cs2x_object* cs2x_cast(cs2x_object* object, const cs2x_type* type)
     return object;
 }
 
-cs2x_object* cs2x_as(cs2x_object* object, const cs2x_type* type)
-{
-    return cs2x_is_instance(object, type) ? object : NULL;
-}
-
-#if defined(CS2X_BOUNDS_CHECKS)
-cs2x_int32 cs2x_index_out_of_range(void)
-{
-    CS2X_AUDIT("--bounds-checks");
-    cs2x_throw_index_out_of_range();
-    return 0;
-}
-
-#if defined(CS2X_NULL_CHECKS)
-cs2x_int32 cs2x_index_null(void)
-{
-    CS2X_AUDIT("--null-checks");
-    cs2x_throw_null_reference();
-    return 0;
-}
-#endif
-#endif
 
 /* ---- Arithmetic --------------------------------------------------------------------------- */
 
@@ -318,7 +290,6 @@ void cs2x_throw(cs2x_object* exception)
     {
         CS2X_AUDIT("--null-checks");
         cs2x_throw_null_reference();
-        return;
     }
 #endif
     cs2x_exception = exception;
@@ -444,27 +415,6 @@ cs2x_bool cs2x_string_equals(cs2x_string* left, cs2x_string* right)
     return (cs2x_bool)(memcmp(left->chars, right->chars, sizeof(cs2x_char) * (size_t)left->length) == 0);
 }
 
-cs2x_char cs2x_string_get_char(cs2x_string* text, cs2x_int32 index)
-{
-#if defined(CS2X_NULL_CHECKS)
-    /* Generated code checks the receiver itself; this covers calls from native code. */
-    if (text == NULL)
-    {
-        CS2X_AUDIT("--null-checks");
-        cs2x_throw_null_reference();
-        return 0;
-    }
-#endif
-#if defined(CS2X_BOUNDS_CHECKS)
-    if ((cs2x_uint32)index >= (cs2x_uint32)text->length)
-    {
-        CS2X_AUDIT("--bounds-checks");
-        cs2x_throw_index_out_of_range();
-        return 0;
-    }
-#endif
-    return text->chars[index];
-}
 
 cs2x_int32 cs2x_string_get_hash_code(cs2x_string* text)
 {
@@ -741,9 +691,7 @@ void cs2x_array_copy(cs2x_array* source, cs2x_int32 source_index, cs2x_array* de
 
 /* ---- Math --------------------------------------------------------------------------------- */
 
-cs2x_double cs2x_math_sqrt(cs2x_double value) { return sqrt(value); }
-cs2x_double cs2x_math_floor(cs2x_double value) { return floor(value); }
-cs2x_double cs2x_math_ceiling(cs2x_double value) { return ceil(value); }
+/* cs2x_math_sqrt, cs2x_math_floor and cs2x_math_ceiling are small functions of cs2x_runtime.h. */
 cs2x_double cs2x_math_pow(cs2x_double value, cs2x_double power) { return pow(value, power); }
 cs2x_double cs2x_math_sin(cs2x_double value) { return sin(value); }
 cs2x_double cs2x_math_cos(cs2x_double value) { return cos(value); }

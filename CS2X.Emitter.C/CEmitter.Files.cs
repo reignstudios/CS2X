@@ -121,7 +121,7 @@ public sealed partial class CEmitter
         header.Append(FileComment(project,
             "Declarations shared by all generated .c files. Do not edit; change the C# source instead.",
             "",
-            $"To build the program, compile every .c file of this directory with {string.Join(" and ", result.Defines)} defined",
+            $"To build the program, compile every .c file of this directory with {string.Join(" and ", result.Defines.Concat(result.Target.Defines))} defined",
             "and link the objects with the garbage collector into one executable."));
         header.Append("#ifndef ").Append(guard).Append('\n');
         header.Append("#define ").Append(guard).Append("\n\n");

@@ -1,3 +1,5 @@
+using CS2X.Core.Targets;
+
 namespace CS2X.Emitter.C;
 
 public enum COutputMode
@@ -15,6 +17,13 @@ public sealed class CEmitterOptions
 
     /// <summary>Name of the garbage collector adapter to use. Phase 1 supports only "boehm".</summary>
     public string GarbageCollector { get; set; } = "boehm";
+
+    /// <summary>
+    /// The platform the program is built for ("cs2x --target"). Null means the machine CS2X runs
+    /// on (<see cref="TargetCatalog.Host"/>). What the C emitter makes of a target is in
+    /// <see cref="CTargetSettings"/>.
+    /// </summary>
+    public Target? Target { get; set; }
 
     // Performance and size options (AGENTS.md). Maximum performance is the default: a program is
     // built without any check whose only purpose is to raise a C# exception, and what such a check
@@ -77,12 +86,16 @@ public sealed class CEmitterOptions
 /// <summary>The files an emit produced.</summary>
 public sealed class CEmitResult
 {
-    public CEmitResult(string outputDirectory, string programName, string garbageCollector)
+    public CEmitResult(string outputDirectory, string programName, string garbageCollector, CTargetSettings target)
     {
         OutputDirectory = outputDirectory;
         ProgramName = programName;
         GarbageCollector = garbageCollector;
+        Target = target;
     }
+
+    /// <summary>The platform the program was emitted for, with what the C emitter decided for it.</summary>
+    public CTargetSettings Target { get; }
 
     public string OutputDirectory { get; }
     public string ProgramName { get; }
@@ -94,6 +107,9 @@ public sealed class CEmitResult
     /// <summary>Headers written next to the sources, as full paths.</summary>
     public List<string> HeaderFiles { get; } = new();
 
-    /// <summary>Preprocessor symbols every translation unit must be compiled with.</summary>
+    /// <summary>
+    /// Preprocessor symbols every translation unit must be compiled with: the garbage collector and
+    /// the build-wide options that are on. The macros of the target are in <see cref="Target"/>.
+    /// </summary>
     public List<string> Defines { get; } = new();
 }

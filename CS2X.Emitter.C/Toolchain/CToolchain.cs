@@ -1,4 +1,6 @@
 using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
+using CS2X.Core.Targets;
 
 namespace CS2X.Emitter.C.Toolchain;
 
@@ -44,7 +46,50 @@ public sealed class CToolchain
     /// <summary>Environment variables the compiler needs (PATH additions, or the whole MSVC environment).</summary>
     public IReadOnlyDictionary<string, string>? Environment { get; }
 
+    /// <summary>The operating system the compiler produces programs for.</summary>
+    public OperatingSystemFamily OperatingSystem { get; init; } = OperatingSystemFamily.Other;
+
+    /// <summary>The CPU architecture the compiler produces programs for, as it was found (cs2x does not switch it).</summary>
+    public CpuArchitecture Architecture { get; init; } = CpuArchitecture.Other;
+
+    /// <summary>
+    /// The oldest version of <see cref="OperatingSystem"/> the compiler and its libraries can
+    /// produce programs for, or null when that is not known to be limited. For Windows:
+    ///   MSVC, and Clang using its libraries   Build Tools 14.50 (compiler 19.50, Visual Studio 2026) and later:
+    ///                                         Windows 10. Before that: Windows 7.
+    ///   MinGW-w64 with the Universal CRT      Windows 10: the Universal CRT is part of Windows since 10, and
+    ///                                         MSYS2 states that its UCRT toolchains target Windows 10 and later.
+    ///   MinGW-w64 with msvcrt.dll             Windows 7.
+    /// </summary>
+    public Version? MinimumOperatingSystemVersion { get; init; }
+
+    /// <summary>Why <see cref="MinimumOperatingSystemVersion"/> is what it is, for messages.</summary>
+    public string MinimumOperatingSystemReason { get; init; } = "";
+
     public override string ToString() => $"{Name}: {Version} ({CompilerPath})";
+
+    /// <summary>
+    /// Why this compiler cannot produce a program for a platform, or null when it can. A target is
+    /// refused here, before anything is compiled, rather than turned into a program that would not
+    /// start on the system it was made for.
+    /// </summary>
+    public string? CannotBuildFor(NativePlatformTarget platform)
+    {
+        if (OperatingSystem != platform.OperatingSystem)
+        {
+            return $"{Name} cannot build for target '{platform.Name}': this compiler produces programs for {OperatingSystem}, the target is {platform.Description}.";
+        }
+        if (Architecture != platform.Architecture)
+        {
+            return $"{Name} cannot build for target '{platform.Name}': this compiler is set up for {TargetCatalog.ArchitectureName(Architecture)}, " +
+                $"the target is {TargetCatalog.ArchitectureName(platform.Architecture)}. cs2x cannot select another architecture of a compiler yet.";
+        }
+        if (MinimumOperatingSystemVersion != null && platform.OperatingSystemVersion < MinimumOperatingSystemVersion)
+        {
+            return $"{Name} cannot build for target '{platform.Name}': {MinimumOperatingSystemReason}";
+        }
+        return null;
+    }
 }
 
 /// <summary>
@@ -188,7 +233,7 @@ public static class CToolchainLocator
             Notes.Add($"gcc: '{path}' is Clang ({version}), not GCC.");
             return null;
         }
-        return new CToolchain(CCompilerKind.Gcc, path, version, variables) { Target = VersionLine(path, variables, "-dumpmachine") ?? "" };
+        return Describe(CCompilerKind.Gcc, path, version, variables);
     }
 
     private static CToolchain? FindClang()
@@ -229,7 +274,72 @@ public static class CToolchainLocator
             Notes.Add($"clang: '{path}' exists but did not run.");
             return null;
         }
-        return new CToolchain(CCompilerKind.Clang, path, version, variables) { Target = VersionLine(path, variables, "-dumpmachine") ?? "" };
+        return Describe(CCompilerKind.Clang, path, version, variables);
+    }
+
+    private static readonly Version Windows7 = new(6, 1);
+    private static readonly Version Windows10 = new(10, 0);
+
+    /// <summary>A GCC or Clang with what it builds for: read from its target triple and, on Windows, from its predefined macros.</summary>
+    private static CToolchain Describe(CCompilerKind kind, string path, string version, Dictionary<string, string> variables)
+    {
+        string triple = VersionLine(path, variables, "-dumpmachine") ?? "";
+        string lower = triple.ToLowerInvariant();
+
+        CpuArchitecture architecture =
+            lower.StartsWith("x86_64", StringComparison.Ordinal) || lower.StartsWith("amd64", StringComparison.Ordinal) ? CpuArchitecture.X64 :
+            Regex.IsMatch(lower, "^i[3-6]86") ? CpuArchitecture.X86 :
+            lower.StartsWith("aarch64", StringComparison.Ordinal) || lower.StartsWith("arm64", StringComparison.Ordinal) ? CpuArchitecture.Arm64 :
+            lower.StartsWith("powerpc", StringComparison.Ordinal) ? CpuArchitecture.PowerPC :
+            CpuArchitecture.Other;
+
+        OperatingSystemFamily system =
+            lower.Contains("mingw") || lower.Contains("windows") ? OperatingSystemFamily.Windows :
+            lower.Contains("linux") ? OperatingSystemFamily.Linux :
+            lower.Contains("darwin") || lower.Contains("apple") ? OperatingSystemFamily.MacOS :
+            OperatingSystemFamily.Other;
+
+        Version? minimum = null;
+        string reason = "";
+        if (system == OperatingSystemFamily.Windows)
+        {
+            bool mingw = lower.Contains("mingw");
+            string nul = IsWindows ? "NUL" : "/dev/null";
+            string[] arguments = mingw ? new[] { "-dM", "-E", "-x", "c", "-include", "_mingw.h", nul } : new[] { "-dM", "-E", "-x", "c", nul };
+            string macros = ProcessRunner.Run(path, arguments, null, variables, TimeSpan.FromSeconds(30)).StandardOutput;
+
+            if (mingw)
+            {
+                bool universal = Regex.IsMatch(macros, @"^#define _UCRT\b", RegexOptions.Multiline);
+                minimum = universal ? Windows10 : Windows7;
+                reason = universal
+                    ? "this MinGW-w64 uses the Universal C runtime, which is part of Windows only since Windows 10 (a MinGW-w64 that uses msvcrt.dll can build for Windows 7)."
+                    : "this MinGW-w64 produces programs for Windows 7 and later.";
+            }
+            else
+            {
+                // Clang for the MSVC environment uses the libraries of the Visual C++ it found and reports that compiler's version.
+                Match match = Regex.Match(macros, @"^#define _MSC_VER (\d+)", RegexOptions.Multiline);
+                (minimum, reason) = MsvcMinimum(match.Success ? int.Parse(match.Groups[1].Value) : 0, "the Microsoft C libraries this Clang uses");
+            }
+        }
+
+        return new CToolchain(kind, path, version, variables)
+        {
+            Target = triple,
+            OperatingSystem = system,
+            Architecture = architecture,
+            MinimumOperatingSystemVersion = minimum,
+            MinimumOperatingSystemReason = reason
+        };
+    }
+
+    /// <summary>The oldest Windows a Microsoft C compiler version (_MSC_VER: 1952 for 19.52) and its libraries produce programs for.</summary>
+    private static (Version Minimum, string Reason) MsvcMinimum(int version, string what)
+    {
+        return version >= 1950
+            ? (Windows10, $"{what} (MSVC Build Tools 14.50 or later, compiler version 19.50 or later) produce programs for Windows 10 and later only. An older Visual C++ or a MinGW-w64 that uses msvcrt.dll can build for Windows 7.")
+            : (Windows7, $"{what} produce programs for Windows 7 and later.");
     }
 
     private static string? _visualStudio;
@@ -315,6 +425,22 @@ public static class CToolchainLocator
         // cl prints its banner on standard error when run without arguments.
         ProcessResult banner = ProcessRunner.Run(compiler, Array.Empty<string>(), null, variables, TimeSpan.FromSeconds(30));
         string version = banner.StandardError.Split('\n').Select(line => line.Trim()).FirstOrDefault(line => line.Length > 0) ?? "Microsoft C/C++ compiler";
-        return new CToolchain(CCompilerKind.Msvc, compiler, version, variables);
+        Match number = Regex.Match(version, @"\b(\d+)\.(\d+)\.\d+");
+        int compilerVersion = number.Success ? int.Parse(number.Groups[1].Value) * 100 + int.Parse(number.Groups[2].Value) : 0;
+        (Version minimum, string reason) = MsvcMinimum(compilerVersion, "this Visual C++ and its libraries");
+
+        variables.TryGetValue("VSCMD_ARG_TGT_ARCH", out string? targetArchitecture);
+        return new CToolchain(CCompilerKind.Msvc, compiler, version, variables)
+        {
+            OperatingSystem = OperatingSystemFamily.Windows,
+            Architecture = (targetArchitecture ?? "x64").ToLowerInvariant() switch
+            {
+                "x86" => CpuArchitecture.X86,
+                "arm64" => CpuArchitecture.Arm64,
+                _ => CpuArchitecture.X64
+            },
+            MinimumOperatingSystemVersion = minimum,
+            MinimumOperatingSystemReason = reason
+        };
     }
 }
