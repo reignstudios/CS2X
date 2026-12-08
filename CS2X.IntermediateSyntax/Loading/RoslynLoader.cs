@@ -1,0 +1,714 @@
+using System.Collections.Immutable;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+
+namespace CS2X.IntermediateSyntax.Loading;
+
+public sealed class IRLoadResult
+{
+    public IRLoadResult(IRProgram program, IReadOnlyList<IRDiagnostic> diagnostics)
+    {
+        Program = program;
+        Diagnostics = diagnostics;
+    }
+
+    public IRProgram Program { get; }
+    public IReadOnlyList<IRDiagnostic> Diagnostics { get; }
+    public bool Success => !Diagnostics.Any(d => d.Severity == IRDiagnosticSeverity.Error);
+}
+
+/// <summary>
+/// Loads Roslyn compilations into IntermediateSyntax.
+///
+/// The loader binds through Roslyn's IOperation tree, starts at the entry point and follows everything
+/// that is reachable. While doing so it specializes:
+///  - generic types and methods, per set of type arguments;
+///  - methods with interface-typed parameters (Type Classes), per concrete argument type.
+/// The resulting program therefore has no type parameters and no interfaces.
+/// </summary>
+public sealed partial class RoslynLoader
+{
+    public const string UnsupportedId = "CS2X2001";
+    public const string TypeClassId = "CS2X2002";
+    public const string InternalId = "CS2X2999";
+
+    private static readonly SymbolEqualityComparer SymbolComparer = SymbolEqualityComparer.Default;
+
+    private readonly IReadOnlyList<CSharpCompilation> _compilations;
+    private readonly CSharpCompilation _main;
+    private readonly Dictionary<SyntaxTree, SemanticModel> _models = new();
+    private readonly Dictionary<ITypeSymbol, IRType> _types = new(SymbolComparer);
+    private readonly Dictionary<MethodKey, IRMethod> _methods = new(new MethodKeyComparer());
+    private readonly Dictionary<IFieldSymbol, IRField> _fields = new(SymbolComparer);
+    private readonly Queue<IRType> _pendingTypes = new();
+    private readonly Queue<PendingBody> _pendingBodies = new();
+    private readonly List<IRDiagnostic> _diagnostics = new();
+    private readonly HashSet<string> _reported = new();
+    private readonly IRProgram _program = new();
+    private readonly HashSet<string> _typeNames = new();
+    private Location? _currentLocation;
+
+    private RoslynLoader(IReadOnlyList<CSharpCompilation> compilations)
+    {
+        _compilations = compilations;
+        _main = compilations[^1];
+    }
+
+    /// <summary>
+    /// Loads a set of compilations. The last compilation is the application and must contain the entry
+    /// point; the others are the libraries it references, CoreLib included.
+    /// </summary>
+    public static IRLoadResult Load(IReadOnlyList<CSharpCompilation> compilations)
+    {
+        var loader = new RoslynLoader(compilations);
+        loader.Run();
+        return new IRLoadResult(loader._program, loader._diagnostics);
+    }
+
+    private void Run()
+    {
+        IMethodSymbol? entry = _main.GetEntryPoint(CancellationToken.None);
+        if (entry == null)
+        {
+            Report(InternalId, "The program has no entry point. Add a static Main method.", null);
+            return;
+        }
+
+        _program.ObjectType = GetType(_main.GetSpecialType(SpecialType.System_Object));
+        _program.StringType = GetType(_main.GetSpecialType(SpecialType.System_String));
+        _program.ArrayType = GetType(_main.GetSpecialType(SpecialType.System_Array));
+        _program.ValueTypeType = GetType(_main.GetSpecialType(SpecialType.System_ValueType));
+
+        INamedTypeSymbol? exception = _main.GetTypeByMetadataName("System.Exception");
+        if (exception != null) _program.ExceptionType = GetType(exception);
+
+        LoadRuntimeHelpers();
+
+        _currentLocation = entry.Locations.FirstOrDefault();
+        if (entry.Parameters.Length > 1 || entry.IsGenericMethod)
+        {
+            Report(UnsupportedId, "The entry point must be 'static void Main()', 'static int Main()' or take a single 'string[] args' parameter.", _currentLocation);
+            return;
+        }
+
+        _program.EntryPoint = GetMethod(entry);
+        Drain();
+    }
+
+    private void Drain()
+    {
+        while (_pendingTypes.Count > 0 || _pendingBodies.Count > 0)
+        {
+            while (_pendingTypes.Count > 0) SetUp(_pendingTypes.Dequeue());
+            if (_pendingBodies.Count > 0) CompileBody(_pendingBodies.Dequeue());
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Diagnostics
+    // ---------------------------------------------------------------------------------------------
+
+    private void Report(string id, string message, Location? location)
+    {
+        IRSourceLocation? source = ToSourceLocation(location);
+        string key = $"{id}|{message}|{source}";
+        if (!_reported.Add(key)) return;
+        _diagnostics.Add(new IRDiagnostic(id, IRDiagnosticSeverity.Error, message, source));
+    }
+
+    private void Unsupported(string what, SyntaxNode? node = null)
+    {
+        Report(UnsupportedId, $"{what} is not supported by CS2X.", node?.GetLocation() ?? _currentLocation);
+    }
+
+    private static IRSourceLocation? ToSourceLocation(Location? location)
+    {
+        if (location == null || !location.IsInSource) return null;
+        FileLinePositionSpan span = location.GetLineSpan();
+        return new IRSourceLocation(span.Path, span.StartLinePosition.Line + 1, span.StartLinePosition.Character + 1);
+    }
+
+    private SemanticModel GetModel(SyntaxTree tree)
+    {
+        if (_models.TryGetValue(tree, out SemanticModel? model)) return model;
+        foreach (CSharpCompilation compilation in _compilations)
+        {
+            if (compilation.ContainsSyntaxTree(tree))
+            {
+                model = compilation.GetSemanticModel(tree);
+                _models.Add(tree, model);
+                return model;
+            }
+        }
+        throw new InvalidOperationException($"Syntax tree '{tree.FilePath}' does not belong to any loaded compilation.");
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Types
+    // ---------------------------------------------------------------------------------------------
+
+    private IRType GetType(ITypeSymbol symbol)
+    {
+        if (_types.TryGetValue(symbol, out IRType? existing)) return existing;
+
+        switch (symbol.TypeKind)
+        {
+            case TypeKind.Array:
+                return CreateArrayType((IArrayTypeSymbol)symbol);
+
+            case TypeKind.Class:
+            case TypeKind.Struct:
+            case TypeKind.Enum:
+            case TypeKind.Delegate:
+                return CreateNamedType((INamedTypeSymbol)symbol);
+
+            case TypeKind.Interface:
+                Report(TypeClassId,
+                    $"Interface '{symbol.ToDisplayString()}' is a Type Class and cannot be used as the type of a value here. " +
+                    "Interfaces may only constrain generic parameters or be the type of a method parameter.",
+                    _currentLocation);
+                return ErrorType();
+
+            case TypeKind.TypeParameter:
+                Report(InternalId, $"Type parameter '{symbol.Name}' was not specialized.", _currentLocation);
+                return ErrorType();
+
+            case TypeKind.Pointer:
+            case TypeKind.FunctionPointer:
+                Unsupported("Pointer types");
+                return ErrorType();
+
+            case TypeKind.Dynamic:
+                Unsupported("'dynamic'");
+                return ErrorType();
+
+            default:
+                Unsupported($"Type '{symbol.ToDisplayString()}'");
+                return ErrorType();
+        }
+    }
+
+    private IRType ErrorType() => _program.ObjectType ?? GetType(_main.GetSpecialType(SpecialType.System_Object));
+
+    private IRType Register(ITypeSymbol symbol, IRType type)
+    {
+        type.Symbol = symbol;
+        _types.Add(symbol, type);
+        _program.Types.Add(type);
+        _pendingTypes.Enqueue(type);
+        return type;
+    }
+
+    private IRType CreateArrayType(IArrayTypeSymbol symbol)
+    {
+        if (symbol.Rank != 1)
+        {
+            Unsupported("Multi-dimensional arrays");
+        }
+
+        IRType element = GetType(symbol.ElementType);
+        if (_types.TryGetValue(symbol, out IRType? existing)) return existing;
+
+        var type = new IRType(element.FullName + "[]", element.Namespace, element.Name + "[]", IRTypeKind.Array)
+        {
+            ElementType = element,
+            IsSealed = true
+        };
+        Register(symbol, type);
+        type.BaseType = GetType(_main.GetSpecialType(SpecialType.System_Array));
+        return type;
+    }
+
+    private IRType CreateNamedType(INamedTypeSymbol symbol)
+    {
+        IRTypeKind kind;
+        IRPrimitive primitive = IRPrimitive.None;
+        switch (symbol.SpecialType)
+        {
+            case SpecialType.System_Void: kind = IRTypeKind.Void; break;
+            case SpecialType.System_Boolean: kind = IRTypeKind.Primitive; primitive = IRPrimitive.Boolean; break;
+            case SpecialType.System_Char: kind = IRTypeKind.Primitive; primitive = IRPrimitive.Char; break;
+            case SpecialType.System_SByte: kind = IRTypeKind.Primitive; primitive = IRPrimitive.SByte; break;
+            case SpecialType.System_Byte: kind = IRTypeKind.Primitive; primitive = IRPrimitive.Byte; break;
+            case SpecialType.System_Int16: kind = IRTypeKind.Primitive; primitive = IRPrimitive.Int16; break;
+            case SpecialType.System_UInt16: kind = IRTypeKind.Primitive; primitive = IRPrimitive.UInt16; break;
+            case SpecialType.System_Int32: kind = IRTypeKind.Primitive; primitive = IRPrimitive.Int32; break;
+            case SpecialType.System_UInt32: kind = IRTypeKind.Primitive; primitive = IRPrimitive.UInt32; break;
+            case SpecialType.System_Int64: kind = IRTypeKind.Primitive; primitive = IRPrimitive.Int64; break;
+            case SpecialType.System_UInt64: kind = IRTypeKind.Primitive; primitive = IRPrimitive.UInt64; break;
+            case SpecialType.System_Single: kind = IRTypeKind.Primitive; primitive = IRPrimitive.Single; break;
+            case SpecialType.System_Double: kind = IRTypeKind.Primitive; primitive = IRPrimitive.Double; break;
+            case SpecialType.System_IntPtr: kind = IRTypeKind.Primitive; primitive = IRPrimitive.IntPtr; break;
+            case SpecialType.System_UIntPtr: kind = IRTypeKind.Primitive; primitive = IRPrimitive.UIntPtr; break;
+            default:
+                kind = symbol.TypeKind switch
+                {
+                    TypeKind.Enum => IRTypeKind.Enum,
+                    TypeKind.Struct => IRTypeKind.Struct,
+                    TypeKind.Delegate => IRTypeKind.Delegate,
+                    _ => IRTypeKind.Class
+                };
+                break;
+        }
+
+        if (symbol.IsRefLikeType) Unsupported("ref structs");
+
+        string @namespace = symbol.ContainingNamespace is { IsGlobalNamespace: false } ns ? ns.ToDisplayString() : "";
+        string name = TypeDisplayName(symbol);
+        string fullName = @namespace.Length == 0 ? name : @namespace + "." + name;
+
+        var type = new IRType(UniqueTypeName(fullName), @namespace, name, kind)
+        {
+            Primitive = primitive,
+            IsAbstract = symbol.IsAbstract,
+            IsSealed = symbol.IsSealed || symbol.IsValueType || symbol.IsStatic,
+            IsStatic = symbol.IsStatic,
+            NativeName = GetNativeName(symbol.OriginalDefinition)
+        };
+        Register(symbol, type);
+
+        if (symbol.BaseType != null) type.BaseType = GetType(symbol.BaseType);
+        if (kind == IRTypeKind.Enum && symbol.EnumUnderlyingType != null) type.EnumUnderlyingType = GetType(symbol.EnumUnderlyingType);
+        return type;
+    }
+
+    private string UniqueTypeName(string fullName)
+    {
+        string candidate = fullName;
+        int counter = 1;
+        while (!_typeNames.Add(candidate)) candidate = fullName + "$" + counter++;
+        return candidate;
+    }
+
+    private string TypeDisplayName(INamedTypeSymbol symbol)
+    {
+        string name = symbol.Name;
+        if (symbol.TypeArguments.Length > 0)
+        {
+            name += "<" + string.Join(", ", symbol.TypeArguments.Select(a => GetType(a).FullName)) + ">";
+        }
+        return symbol.ContainingType != null ? TypeDisplayName(symbol.ContainingType) + "." + name : name;
+    }
+
+    private static string? GetNativeName(ISymbol symbol)
+    {
+        foreach (AttributeData attribute in symbol.GetAttributes())
+        {
+            INamedTypeSymbol? attributeClass = attribute.AttributeClass;
+            if (attributeClass is { Name: "NativeAttribute" } && attributeClass.ContainingNamespace?.ToDisplayString() == "CS2X"
+                && attribute.ConstructorArguments.Length == 1 && attribute.ConstructorArguments[0].Value is string name)
+            {
+                return name;
+            }
+        }
+        return null;
+    }
+
+    /// <summary>Fills in the members of a type: fields, virtual table and static initialization.</summary>
+    private void SetUp(IRType type)
+    {
+        if (type.IsSetUp) return;
+        type.IsSetUp = true;
+
+        if (type.BaseType != null)
+        {
+            SetUp(type.BaseType);
+            type.VirtualTable.AddRange(type.BaseType.VirtualTable);
+        }
+
+        if (type.Symbol is not INamedTypeSymbol symbol) return;
+        Location? savedLocation = _currentLocation;
+        _currentLocation = symbol.Locations.FirstOrDefault();
+
+        if (type.Kind is not (IRTypeKind.Enum or IRTypeKind.Void))
+        {
+            foreach (IFieldSymbol field in symbol.GetMembers().OfType<IFieldSymbol>())
+            {
+                if (field.IsConst) continue;
+                if (type.Kind == IRTypeKind.Primitive && !field.IsStatic) continue;
+                CreateField(type, field);
+            }
+        }
+
+        foreach (IMethodSymbol method in symbol.GetMembers().OfType<IMethodSymbol>())
+        {
+            if (!(method.IsVirtual || method.IsAbstract || method.IsOverride)) continue;
+            if (method.MethodKind is not (MethodKind.Ordinary or MethodKind.PropertyGet or MethodKind.PropertySet)) continue;
+            if (method.IsGenericMethod)
+            {
+                Report(UnsupportedId, $"Generic virtual method '{method.ToDisplayString()}' is not supported by CS2X.", method.Locations.FirstOrDefault());
+                continue;
+            }
+
+            IRMethod ir = GetMethod(method);
+            IRMethod? overridden = null;
+            if (method.IsOverride && method.OverriddenMethod != null)
+            {
+                overridden = GetMethod(method.OverriddenMethod);
+                SetUp(overridden.DeclaringType);
+            }
+
+            if (overridden != null && overridden.VirtualSlot >= 0 && overridden.VirtualSlot < type.VirtualTable.Count)
+            {
+                ir.VirtualSlot = overridden.VirtualSlot;
+                ir.SlotMethod = overridden.SlotMethod;
+                ir.SlotDeclaringType = overridden.SlotDeclaringType;
+                type.VirtualTable[ir.VirtualSlot] = ir;
+            }
+            else
+            {
+                ir.VirtualSlot = type.VirtualTable.Count;
+                ir.SlotMethod = ir;
+                ir.SlotDeclaringType = type;
+                type.VirtualTable.Add(ir);
+            }
+        }
+
+        if (type.Kind == IRTypeKind.Delegate && symbol.DelegateInvokeMethod != null)
+        {
+            type.DelegateInvoke = GetMethod(symbol.DelegateInvokeMethod);
+        }
+
+        SetUpStaticInitialization(type, symbol);
+        _currentLocation = savedLocation;
+    }
+
+    private IRField CreateField(IRType type, IFieldSymbol symbol)
+    {
+        string name = symbol.AssociatedSymbol is IPropertySymbol property ? property.Name : symbol.Name;
+        var field = new IRField(name, GetType(symbol.Type), type, symbol.IsStatic)
+        {
+            IsReadOnly = symbol.IsReadOnly,
+            IsProperty = symbol.AssociatedSymbol is IPropertySymbol,
+            NativeName = GetNativeName(symbol.OriginalDefinition.AssociatedSymbol ?? symbol.OriginalDefinition)
+        };
+        _fields[symbol] = field;
+        (symbol.IsStatic ? type.StaticFields : type.Fields).Add(field);
+        return field;
+    }
+
+    private IRField GetField(IFieldSymbol symbol)
+    {
+        IRType declaringType = GetType(symbol.ContainingType);
+        SetUp(declaringType);
+        if (_fields.TryGetValue(symbol, out IRField? field)) return field;
+        Report(InternalId, $"Field '{symbol.ToDisplayString()}' was not found.", _currentLocation);
+        return CreateField(declaringType, symbol);
+    }
+
+    /// <summary>
+    /// Decides how the statics of a type are initialized. Constant initializers become static data;
+    /// anything else (or an explicit static constructor) makes the type get a static constructor method
+    /// that emitters must run before the first access from outside the type.
+    /// </summary>
+    private void SetUpStaticInitialization(IRType type, INamedTypeSymbol symbol)
+    {
+        INamedTypeSymbol definition = symbol.OriginalDefinition;
+        IMethodSymbol? explicitConstructor = definition.StaticConstructors.FirstOrDefault(c => !c.IsImplicitlyDeclared);
+        var initializers = new List<(IFieldSymbol Field, EqualsValueClauseSyntax Syntax)>();
+        var typeMap = BuildTypeMap(symbol, null);
+
+        foreach (ISymbol member in definition.GetMembers())
+        {
+            if (!member.IsStatic) continue;
+            IFieldSymbol? field = member switch
+            {
+                IFieldSymbol { IsConst: false, IsImplicitlyDeclared: false } f => f,
+                IPropertySymbol p => FindBackingField(p),
+                _ => null
+            };
+            if (field == null) continue;
+            EqualsValueClauseSyntax? syntax = GetInitializerSyntax(member);
+            if (syntax == null) continue;
+
+            IOperation? operation = GetModel(syntax.SyntaxTree).GetOperation(syntax.Value);
+            IRField irField = GetField(Substitute(field, typeMap));
+            if (operation != null && operation.ConstantValue.HasValue
+                && (irField.Type.IsScalar || ReferenceEquals(irField.Type, _program.StringType))
+                && MakeLiteral(irField.Type, operation.ConstantValue.Value) is IRLiteral constant)
+            {
+                irField.ConstantInitializer = constant;
+            }
+            else
+            {
+                initializers.Add((field, syntax));
+            }
+        }
+
+        if (explicitConstructor == null && initializers.Count == 0) return;
+
+        var constructor = new IRMethod(".cctor", type, IRMethodKind.StaticConstructor, isStatic: true)
+        {
+            ReturnType = GetType(_main.GetSpecialType(SpecialType.System_Void)),
+            Location = ToSourceLocation(symbol.Locations.FirstOrDefault())
+        };
+        type.StaticConstructor = constructor;
+        type.Methods.Add(constructor);
+        _pendingBodies.Enqueue(new PendingBody(constructor, explicitConstructor, symbol, ImmutableArray<ITypeSymbol>.Empty, initializers));
+    }
+
+    private static EqualsValueClauseSyntax? GetInitializerSyntax(ISymbol member)
+    {
+        SyntaxNode? node = member.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax();
+        return node switch
+        {
+            VariableDeclaratorSyntax declarator => declarator.Initializer,
+            PropertyDeclarationSyntax property => property.Initializer,
+            _ => null
+        };
+    }
+
+    /// <summary>The compiler-generated storage of an auto-property, or null when the property has accessor bodies.</summary>
+    private static IFieldSymbol? FindBackingField(IPropertySymbol property)
+    {
+        IPropertySymbol definition = property.OriginalDefinition;
+        foreach (IFieldSymbol field in definition.ContainingType.GetMembers().OfType<IFieldSymbol>())
+        {
+            if (SymbolComparer.Equals(field.AssociatedSymbol, definition)) return field;
+        }
+        return null;
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Methods
+    // ---------------------------------------------------------------------------------------------
+
+    private readonly record struct MethodKey(IMethodSymbol Method, ImmutableArray<ITypeSymbol> TypeClassArguments);
+
+    private sealed class MethodKeyComparer : IEqualityComparer<MethodKey>
+    {
+        public bool Equals(MethodKey x, MethodKey y)
+        {
+            if (!SymbolComparer.Equals(x.Method, y.Method)) return false;
+            if (x.TypeClassArguments.Length != y.TypeClassArguments.Length) return false;
+            for (int i = 0; i < x.TypeClassArguments.Length; i++)
+            {
+                if (!SymbolComparer.Equals(x.TypeClassArguments[i], y.TypeClassArguments[i])) return false;
+            }
+            return true;
+        }
+
+        public int GetHashCode(MethodKey key)
+        {
+            int hash = SymbolComparer.GetHashCode(key.Method);
+            foreach (ITypeSymbol argument in key.TypeClassArguments) hash = hash * 31 + SymbolComparer.GetHashCode(argument);
+            return hash;
+        }
+    }
+
+    private sealed record PendingBody(
+        IRMethod Method,
+        IMethodSymbol? Symbol,
+        INamedTypeSymbol ContainingType,
+        ImmutableArray<ITypeSymbol> TypeClassArguments,
+        List<(IFieldSymbol Field, EqualsValueClauseSyntax Syntax)>? StaticInitializers);
+
+    /// <summary>
+    /// Gets the IR method for a concrete method symbol. <paramref name="typeClassArguments"/> holds the
+    /// concrete type for each interface-typed parameter, in parameter order.
+    /// </summary>
+    private IRMethod GetMethod(IMethodSymbol symbol, ImmutableArray<ITypeSymbol> typeClassArguments = default)
+    {
+        if (typeClassArguments.IsDefault) typeClassArguments = ImmutableArray<ITypeSymbol>.Empty;
+        var key = new MethodKey(symbol, typeClassArguments);
+        if (_methods.TryGetValue(key, out IRMethod? existing)) return existing;
+
+        IRType declaringType = GetType(symbol.ContainingType);
+        IRMethodKind kind = symbol.MethodKind switch
+        {
+            MethodKind.Constructor => IRMethodKind.Constructor,
+            MethodKind.StaticConstructor => IRMethodKind.StaticConstructor,
+            MethodKind.DelegateInvoke => IRMethodKind.DelegateInvoke,
+            _ => IRMethodKind.Ordinary
+        };
+
+        var method = new IRMethod(symbol.Name, declaringType, kind, symbol.IsStatic)
+        {
+            Location = ToSourceLocation(symbol.Locations.FirstOrDefault())
+        };
+        _methods.Add(key, method);
+
+        Location? savedLocation = _currentLocation;
+        if (symbol.Locations.FirstOrDefault() is { IsInSource: true } location) _currentLocation = location;
+
+        method.ReturnType = GetType(symbol.ReturnType);
+        if (symbol.ReturnsByRef || symbol.ReturnsByRefReadonly) Unsupported("Returning by reference");
+
+        int typeClassIndex = 0;
+        foreach (IParameterSymbol parameter in symbol.Parameters)
+        {
+            ITypeSymbol parameterType = parameter.Type;
+            if (parameterType.TypeKind == TypeKind.Interface && typeClassIndex < typeClassArguments.Length)
+            {
+                parameterType = typeClassArguments[typeClassIndex++];
+            }
+
+            IRRefKind refKind = parameter.RefKind switch
+            {
+                RefKind.None => IRRefKind.None,
+                RefKind.Ref => IRRefKind.Ref,
+                RefKind.Out => IRRefKind.Out,
+                _ => IRRefKind.In
+            };
+            method.Parameters.Add(new IRParameter(parameter.Name, GetType(parameterType), refKind, parameter.Ordinal));
+        }
+
+        foreach (ITypeSymbol argument in symbol.TypeArguments) method.TypeArguments.Add(GetType(argument));
+        foreach (ITypeSymbol argument in typeClassArguments) method.TypeArguments.Add(GetType(argument));
+
+        bool isClassMember = symbol.ContainingType.TypeKind == TypeKind.Class;
+        method.IsVirtual = isClassMember && (symbol.IsVirtual || symbol.IsAbstract || symbol.IsOverride);
+        method.IsAbstract = symbol.IsAbstract;
+        method.IsOverloaded = symbol.ContainingType.GetMembers(symbol.Name).Length > 1;
+
+        if (method.IsVirtual && typeClassArguments.Length > 0)
+        {
+            Report(TypeClassId, $"Virtual method '{symbol.ToDisplayString()}' cannot take an interface (Type Class) parameter.", _currentLocation);
+        }
+
+        if (symbol.IsExtern)
+        {
+            method.IsExtern = true;
+            method.NativeName = GetNativeName(symbol.OriginalDefinition) ?? GetNativeName(symbol.OriginalDefinition.AssociatedSymbol ?? symbol.OriginalDefinition);
+            method.IsNativeFactory = kind == IRMethodKind.Constructor;
+            if (method.NativeName == null)
+            {
+                Report(UnsupportedId, $"Extern method '{symbol.ToDisplayString()}' needs a [CS2X.Native(\"name\")] attribute naming the native function.", _currentLocation);
+            }
+        }
+
+        declaringType.Methods.Add(method);
+        _currentLocation = savedLocation;
+
+        if (!symbol.IsAbstract && !symbol.IsExtern && kind != IRMethodKind.DelegateInvoke)
+        {
+            _pendingBodies.Enqueue(new PendingBody(method, symbol, symbol.ContainingType, typeClassArguments, null));
+        }
+        return method;
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Substitution of type parameters
+    // ---------------------------------------------------------------------------------------------
+
+    private static Dictionary<ITypeParameterSymbol, ITypeSymbol> BuildTypeMap(INamedTypeSymbol? containingType, IMethodSymbol? method)
+    {
+        var map = new Dictionary<ITypeParameterSymbol, ITypeSymbol>(SymbolComparer);
+        for (INamedTypeSymbol? type = containingType; type != null; type = type.ContainingType)
+        {
+            ImmutableArray<ITypeParameterSymbol> parameters = type.OriginalDefinition.TypeParameters;
+            for (int i = 0; i < parameters.Length; i++) map[parameters[i]] = type.TypeArguments[i];
+        }
+
+        if (method != null)
+        {
+            ImmutableArray<ITypeParameterSymbol> parameters = method.OriginalDefinition.TypeParameters;
+            for (int i = 0; i < parameters.Length; i++) map[parameters[i]] = method.TypeArguments[i];
+        }
+        return map;
+    }
+
+    private static bool ContainsTypeParameter(ITypeSymbol type)
+    {
+        switch (type)
+        {
+            case ITypeParameterSymbol:
+                return true;
+            case IArrayTypeSymbol array:
+                return ContainsTypeParameter(array.ElementType);
+            case IPointerTypeSymbol pointer:
+                return ContainsTypeParameter(pointer.PointedAtType);
+            case INamedTypeSymbol named:
+                foreach (ITypeSymbol argument in named.TypeArguments)
+                {
+                    if (ContainsTypeParameter(argument)) return true;
+                }
+                return named.ContainingType != null && ContainsTypeParameter(named.ContainingType);
+            default:
+                return false;
+        }
+    }
+
+    private ITypeSymbol Substitute(ITypeSymbol type, Dictionary<ITypeParameterSymbol, ITypeSymbol> map)
+    {
+        if (map.Count == 0 || !ContainsTypeParameter(type)) return type;
+        switch (type)
+        {
+            case ITypeParameterSymbol parameter:
+                return map.TryGetValue(parameter, out ITypeSymbol? replacement) ? replacement : type;
+
+            case IArrayTypeSymbol array:
+                return _main.CreateArrayTypeSymbol(Substitute(array.ElementType, map), array.Rank);
+
+            case IPointerTypeSymbol pointer:
+                return _main.CreatePointerTypeSymbol(Substitute(pointer.PointedAtType, map));
+
+            case INamedTypeSymbol named:
+                INamedTypeSymbol definition = named.OriginalDefinition;
+                if (named.ContainingType != null && ContainsTypeParameter(named.ContainingType))
+                {
+                    var container = (INamedTypeSymbol)Substitute(named.ContainingType, map);
+                    definition = container.GetTypeMembers(named.Name, named.Arity)
+                        .First(member => SymbolComparer.Equals(member.OriginalDefinition, named.OriginalDefinition));
+                }
+                else if (named.ContainingType != null)
+                {
+                    definition = named.ConstructedFrom;
+                }
+
+                if (named.Arity == 0) return definition;
+                return definition.Construct(named.TypeArguments.Select(argument => Substitute(argument, map)).ToArray());
+
+            default:
+                return type;
+        }
+    }
+
+    /// <summary>Finds the member of a constructed type that corresponds to a member of its definition.</summary>
+    private static TSymbol FindMember<TSymbol>(INamedTypeSymbol constructedType, TSymbol member) where TSymbol : class, ISymbol
+    {
+        ISymbol definition = member.OriginalDefinition;
+        if (SymbolComparer.Equals(constructedType, definition.ContainingType)) return (TSymbol)definition;
+        foreach (ISymbol candidate in constructedType.GetMembers(definition.Name))
+        {
+            if (SymbolComparer.Equals(candidate.OriginalDefinition, definition)) return (TSymbol)candidate;
+        }
+        throw new InvalidOperationException($"Member '{member.ToDisplayString()}' was not found in '{constructedType.ToDisplayString()}'.");
+    }
+
+    private IFieldSymbol Substitute(IFieldSymbol field, Dictionary<ITypeParameterSymbol, ITypeSymbol> map)
+    {
+        var containingType = (INamedTypeSymbol)Substitute(field.ContainingType, map);
+        return FindMember(containingType, field);
+    }
+
+    private IPropertySymbol Substitute(IPropertySymbol property, Dictionary<ITypeParameterSymbol, ITypeSymbol> map)
+    {
+        var containingType = (INamedTypeSymbol)Substitute(property.ContainingType, map);
+        return FindMember(containingType, property);
+    }
+
+    private IMethodSymbol Substitute(IMethodSymbol method, Dictionary<ITypeParameterSymbol, ITypeSymbol> map)
+    {
+        if (method.ReducedFrom != null)
+        {
+            IMethodSymbol reduced = method.ReducedFrom;
+            if (reduced.IsGenericMethod && method.TypeArguments.Length == reduced.TypeParameters.Length)
+            {
+                reduced = reduced.Construct(method.TypeArguments.ToArray());
+            }
+            method = reduced;
+        }
+
+        if (method.MethodKind == MethodKind.LocalFunction) return method;
+
+        var containingType = (INamedTypeSymbol)Substitute(method.ContainingType, map);
+        IMethodSymbol result = FindMember(containingType, method);
+        if (method.IsGenericMethod)
+        {
+            result = result.Construct(method.TypeArguments.Select(argument => Substitute(argument, map)).ToArray());
+        }
+        return result;
+    }
+}

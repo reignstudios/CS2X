@@ -1,0 +1,829 @@
+using System.Text;
+using CS2X.Core.Projects;
+using CS2X.IntermediateSyntax;
+
+namespace CS2X.Emitter.C;
+
+public sealed class CEmitException : Exception
+{
+    public CEmitException(string message) : base(message)
+    {
+    }
+}
+
+/// <summary>
+/// Lowers IntermediateSyntax to portable C89.
+///
+/// C89 lowering decisions (see also the comments next to each piece of code):
+///
+///  * Types. A class is a struct whose first member "base" is its base class struct, so a pointer to
+///    an object is also a valid pointer to each of its bases. System.Object, String, Array and
+///    Delegate use the layouts of the native runtime (cs2x_object, cs2x_string, ...). Structs are C
+///    structs passed by value; enums are typedefs of their underlying integer; an array type T[] is
+///    "struct { cs2x_array base; T items[1]; }".
+///
+///  * Run-time type information and virtual calls. Every type has one constant "T__vt" whose first
+///    member is the cs2x_type record, followed by one function pointer per virtual slot. Virtual table
+///    structs nest the same way object structs do, so the table of a derived class can be used as
+///    the table of its base. An object header is just a pointer to that record.
+///
+///  * Value types on the heap. Boxing copies the value into "struct T__box { cs2x_object base; T value; }".
+///    The virtual table of a value type holds thunks that unbox "self" and call the real method.
+///
+///  * Methods are C functions named Type_Method. Instance methods take "self" first: a pointer for
+///    classes and structs, the value itself for primitives and enums. An override takes "self" with
+///    the type that introduced the virtual slot, so it can be stored in the table without a cast.
+///
+///  * Evaluation order. C leaves the order of operand evaluation open; C# evaluates left to right.
+///    Where the difference could be observed, operands are first copied to temporaries, sequenced
+///    with the comma operator. All locals and temporaries are declared at the top of the function.
+///
+///  * Integer arithmetic wraps like unchecked C#. Signed overflow is undefined in C, so GCC and Clang
+///    builds must use -fwrapv. Shift counts are masked, left shifts are done on the unsigned type, and
+///    integer division goes through runtime helpers that raise DivideByZeroException.
+///
+///  * 64-bit literals are built with CS2X_INT64(high, low) because C89 has no 64-bit literal suffix.
+///
+///  * Exceptions use setjmp/longjmp frames (cs2x_try_frame). Locals of a method that contains a try
+///    statement are declared volatile so their values survive the jump.
+///
+///  * Static constructors run lazily: code outside a type that touches its statics first evaluates
+///    CS2X_CCTOR(Type).
+///
+///  * Only C comments of the /* */ form are produced.
+///
+///  * Output files. Single-file output puts the runtime headers, the generated program and the
+///    runtime sources into one translation unit and gives everything generated internal linkage
+///    ("static"). Multi-file output writes one header with every declaration of the program, one
+///    .c file per top-level C# type (its generic instances, nested types, closures and arrays go
+///    with it), a "_main.c" with the string literals, the runtime hooks and main, and copies of
+///    the native runtime files. There the generated functions and data have external linkage.
+/// </summary>
+public sealed partial class CEmitter
+{
+    private readonly IRProgram _program;
+    private readonly CEmitterOptions _options;
+    private readonly CNames _names = new();
+    private readonly List<IRType> _types;
+    private readonly Dictionary<IRMethod, Scope> _scopes = new();
+    private readonly Dictionary<IRMethod, string> _thunks = new();
+    private readonly Dictionary<IRMethod, string> _slotNames = new();
+    private readonly Dictionary<string, string> _stringLiterals = new(StringComparer.Ordinal);
+    private readonly CWriter _literals = new();
+    private readonly List<(string Name, int Size)> _literalObjects = new();
+    private readonly List<string> _deferredStaticInitializers = new();
+
+    /// <summary>Storage class of generated functions and data: "static " in a single file, nothing when they are shared between files.</summary>
+    private readonly string _linkage;
+
+    private CEmitter(IRProgram program, CEmitterOptions options)
+    {
+        _program = program;
+        _options = options;
+        _types = OrderTypes(program);
+        _linkage = options.OutputMode == COutputMode.MultipleFiles ? "" : "static ";
+    }
+
+    /// <summary>Writes the C program for <paramref name="program"/> into <paramref name="outputDirectory"/>.</summary>
+    public static CEmitResult Emit(IRProgram program, ProjectInfo project, string outputDirectory, CEmitterOptions? options = null)
+    {
+        options ??= new CEmitterOptions();
+        if (program.EntryPoint == null) throw new CEmitException("The program has no entry point.");
+        if (program.ObjectType == null || program.StringType == null) throw new CEmitException("The program has no core library (System.Object and System.String are required).");
+
+        var emitter = new CEmitter(program, options);
+        return emitter.Write(project, outputDirectory);
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Output files
+    // ---------------------------------------------------------------------------------------------
+
+    private CEmitResult Write(ProjectInfo project, string outputDirectory)
+    {
+        var headers = new List<string>();
+        var sources = new List<string>();
+        string? collector = null;
+        foreach (ProjectInfo dependency in project.GetBuildOrder())
+        {
+            headers.AddRange(dependency.NativeHeaders);
+            sources.AddRange(dependency.NativeSources);
+            if (dependency.NativeGCSources.TryGetValue(_options.GarbageCollector, out string? adapter)) collector = adapter;
+        }
+
+        if (collector == null)
+        {
+            throw new CEmitException($"No native adapter for garbage collector '{_options.GarbageCollector}' was found. A referenced core library must provide a CS2XNativeGC item for it.");
+        }
+
+        foreach (string file in headers.Concat(sources).Append(collector))
+        {
+            if (!File.Exists(file)) throw new CEmitException($"Native runtime file '{file}' does not exist.");
+        }
+
+        string programName = CNames.Sanitize(project.Name);
+        string define = "CS2X_GC_" + CNames.Sanitize(_options.GarbageCollector).ToUpperInvariant();
+        var result = new CEmitResult(Path.GetFullPath(outputDirectory), programName, _options.GarbageCollector);
+        result.Defines.Add(define);
+        Directory.CreateDirectory(result.OutputDirectory);
+
+        AssignNames();
+        sources.Add(collector);
+
+        if (_options.OutputMode == COutputMode.MultipleFiles) WriteMultipleFiles(project, result, define, headers, sources);
+        else WriteSingleFile(project, result, define, headers, sources);
+
+        UpdateManifest(result);
+        return result;
+    }
+
+    private void WriteSingleFile(ProjectInfo project, CEmitResult result, string define, List<string> headers, List<string> sources)
+    {
+        // Bodies first: emitting them discovers the string literals and deferred initializers that
+        // the data section needs.
+        string code = GenerateCode();
+        string data = GenerateData();
+        string startup = GenerateStartup();
+        string declarations = GenerateDeclarations();
+
+        var headerNames = new HashSet<string>(headers.Select(Path.GetFileName)!, StringComparer.OrdinalIgnoreCase);
+        var output = new StringBuilder();
+        output.Append(FileComment(project,
+            "This single file holds the whole program: the native runtime declarations, the generated",
+            "code and the native runtime itself. Do not edit; change the C# source instead."));
+        output.Append("#ifndef ").Append(define).Append('\n');
+        output.Append("#define ").Append(define).Append(" 1\n");
+        output.Append("#endif\n\n");
+
+        foreach (string header in headers)
+        {
+            output.Append(Banner("Native runtime: " + Path.GetFileName(header)));
+            output.Append(ReadNative(header, headerNames));
+            output.Append('\n');
+        }
+
+        output.Append(Banner("Types"));
+        output.Append(declarations);
+        output.Append(Banner("Data"));
+        output.Append(data);
+        output.Append(Banner("Code"));
+        output.Append(code);
+        output.Append(Banner("Startup"));
+        output.Append(startup);
+
+        foreach (string source in sources)
+        {
+            output.Append(Banner("Native runtime: " + Path.GetFileName(source)));
+            output.Append(ReadNative(source, headerNames));
+            output.Append('\n');
+        }
+
+        string path = Path.Combine(result.OutputDirectory, result.ProgramName + ".c");
+        File.WriteAllText(path, output.ToString(), new UTF8Encoding(false));
+        result.SourceFiles.Add(path);
+    }
+
+    private string FileComment(ProjectInfo project, params string[] lines)
+    {
+        var builder = new StringBuilder();
+        builder.Append("/*\n");
+        builder.Append(" * ").Append(CWriter.SafeComment(project.Name)).Append(" - generated by CS2X (C89 target, ").Append(CWriter.SafeComment(_options.GarbageCollector)).Append(" garbage collector).\n");
+        foreach (string line in lines) builder.Append((" * " + CWriter.SafeComment(line)).TrimEnd()).Append('\n');
+        builder.Append(" */\n");
+        return builder.ToString();
+    }
+
+    private static string Banner(string title)
+    {
+        return "/* ==== " + CWriter.SafeComment(title) + " " + new string('=', Math.Max(4, 86 - title.Length)) + " */\n\n";
+    }
+
+    /// <summary>Reads a native file, dropping the #include lines of headers that are already inlined.</summary>
+    private static string ReadNative(string path, HashSet<string> inlinedHeaders)
+    {
+        var builder = new StringBuilder();
+        foreach (string line in File.ReadAllLines(path))
+        {
+            string trimmed = line.TrimStart();
+            if (trimmed.StartsWith("#", StringComparison.Ordinal))
+            {
+                string directive = trimmed.Substring(1).TrimStart();
+                if (directive.StartsWith("include", StringComparison.Ordinal))
+                {
+                    int open = directive.IndexOf('"');
+                    int close = open >= 0 ? directive.IndexOf('"', open + 1) : -1;
+                    if (close > open && inlinedHeaders.Contains(Path.GetFileName(directive.Substring(open + 1, close - open - 1))))
+                    {
+                        continue;
+                    }
+                }
+            }
+            builder.Append(line.TrimEnd()).Append('\n');
+        }
+        return builder.ToString();
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Types
+    // ---------------------------------------------------------------------------------------------
+
+    /// <summary>Orders types so that everything a type's layout or virtual table needs comes first.</summary>
+    private static List<IRType> OrderTypes(IRProgram program)
+    {
+        var result = new List<IRType>();
+        var visited = new HashSet<IRType>();
+
+        void Visit(IRType type)
+        {
+            if (!visited.Add(type)) return;
+            if (type.BaseType != null) Visit(type.BaseType);
+            if (type.ElementType is { Kind: IRTypeKind.Struct } element) Visit(element);
+            foreach (IRField field in type.Fields)
+            {
+                if (field.Type.Kind == IRTypeKind.Struct) Visit(field.Type);
+            }
+            if (type.Kind != IRTypeKind.Void) result.Add(type);
+        }
+
+        foreach (IRType type in program.Types) Visit(type);
+        return result;
+    }
+
+    private void AssignNames()
+    {
+        foreach (IRType type in _types) _names.Type(type);
+        foreach (IRType type in _types)
+        {
+            foreach (IRField field in type.StaticFields) _names.StaticField(field);
+            foreach (IRMethod method in type.Methods)
+            {
+                if (!method.IsExtern) _names.Method(method);
+            }
+        }
+    }
+
+    private static bool IsStaticClass(IRType type) => type.Kind == IRTypeKind.Class && type.IsStatic;
+
+    /// <summary>True for types that own a virtual table struct (arrays share System.Array's).</summary>
+    private static bool HasVTableStruct(IRType type)
+    {
+        return type.Kind is IRTypeKind.Class or IRTypeKind.Delegate or IRTypeKind.Struct or IRTypeKind.Enum or IRTypeKind.Primitive
+            && !IsStaticClass(type);
+    }
+
+    private static bool HasTypeInfo(IRType type) => HasVTableStruct(type) || type.Kind == IRTypeKind.Array;
+
+    private static string PrimitiveName(IRPrimitive primitive)
+    {
+        return primitive switch
+        {
+            IRPrimitive.Boolean => "cs2x_bool",
+            IRPrimitive.Char => "cs2x_char",
+            IRPrimitive.SByte => "cs2x_int8",
+            IRPrimitive.Byte => "cs2x_uint8",
+            IRPrimitive.Int16 => "cs2x_int16",
+            IRPrimitive.UInt16 => "cs2x_uint16",
+            IRPrimitive.Int32 => "cs2x_int32",
+            IRPrimitive.UInt32 => "cs2x_uint32",
+            IRPrimitive.Int64 => "cs2x_int64",
+            IRPrimitive.UInt64 => "cs2x_uint64",
+            IRPrimitive.Single => "cs2x_single",
+            IRPrimitive.Double => "cs2x_double",
+            IRPrimitive.IntPtr => "cs2x_intptr",
+            IRPrimitive.UIntPtr => "cs2x_uintptr",
+            _ => "int"
+        };
+    }
+
+    /// <summary>The C type of a value of an IR type: reference types are pointers.</summary>
+    private string CType(IRType type)
+    {
+        switch (type.Kind)
+        {
+            case IRTypeKind.Void:
+                return "void";
+            case IRTypeKind.Primitive:
+                return PrimitiveName(type.Primitive);
+            case IRTypeKind.Enum:
+            case IRTypeKind.Struct:
+                return _names.Type(type);
+            default:
+                return CStruct(type) + "*";
+        }
+    }
+
+    /// <summary>The C struct (typedef name) that lays out instances of a reference type.</summary>
+    private string CStruct(IRType type) => type.NativeName ?? _names.Type(type);
+
+    /// <summary>
+    /// The C type native runtime functions use for a value: the nearest native layout for reference
+    /// types (cs2x_array* for any array, cs2x_object* for ordinary classes).
+    /// </summary>
+    private string NativeCType(IRType type)
+    {
+        if (!type.IsReferenceType) return CType(type);
+        for (IRType? current = type; current != null; current = current.BaseType)
+        {
+            if (current.NativeName != null) return current.NativeName + "*";
+        }
+        return "cs2x_object*";
+    }
+
+    private string TypeInfo(IRType type) => "((const cs2x_type*)&" + _names.VTableInstance(type) + ")";
+
+    private static IRType VTableOwner(IRType type) => type.Kind == IRTypeKind.Array && type.BaseType != null ? type.BaseType : type;
+
+    private static bool IsAtomic(IRType type)
+    {
+        if (type.IsValueType) return !type.ContainsReferences;
+        if (type.Kind == IRTypeKind.Array) return !type.ElementType!.ContainsReferences;
+        if (type.Kind == IRTypeKind.Delegate) return false;
+
+        for (IRType? current = type; current != null; current = current.BaseType)
+        {
+            // A native layout other than the bare object header may hold references.
+            if (current.NativeName != null && current.BaseType != null) return false;
+            foreach (IRField field in current.Fields)
+            {
+                if (field.Type.ContainsReferences) return false;
+            }
+        }
+        return true;
+    }
+
+    private static string CString(string text)
+    {
+        var builder = new StringBuilder("\"");
+        foreach (char c in text)
+        {
+            if (c == '"' || c == '\\') builder.Append('\\').Append(c);
+            else if (c == '?') builder.Append("\\?"); // no accidental trigraphs
+            else if (c >= ' ' && c <= '~') builder.Append(c);
+            else builder.Append('?');
+        }
+        return builder.Append('"').ToString();
+    }
+
+    private string GenerateDeclarations()
+    {
+        var w = new CWriter();
+
+        w.Comment("Type names");
+        foreach (IRType type in _types)
+        {
+            switch (type.Kind)
+            {
+                case IRTypeKind.Enum:
+                    w.Line($"typedef {CType(type.EnumUnderlyingType!)} {_names.Type(type)};");
+                    break;
+                case IRTypeKind.Struct:
+                    w.Line($"typedef struct {_names.Type(type)} {_names.Type(type)};");
+                    break;
+                case IRTypeKind.Class:
+                case IRTypeKind.Delegate:
+                case IRTypeKind.Array:
+                    if (type.NativeName == null && !IsStaticClass(type)) w.Line($"typedef struct {_names.Type(type)} {_names.Type(type)};");
+                    break;
+            }
+        }
+        w.Line();
+
+        w.Comment("Type layouts");
+        foreach (IRType type in _types)
+        {
+            switch (type.Kind)
+            {
+                case IRTypeKind.Struct:
+                    w.Comment(type.FullName);
+                    w.Line($"struct {_names.Type(type)}");
+                    w.Open();
+                    foreach (IRField field in type.Fields) w.Line($"{CType(field.Type)} {_names.Field(field)};");
+                    if (type.Fields.Count == 0) w.Line("char cs2x_unused; /* C89 has no empty structs */");
+                    w.Close(";");
+                    w.Line();
+                    break;
+
+                case IRTypeKind.Class:
+                case IRTypeKind.Delegate:
+                    if (type.NativeName != null || IsStaticClass(type)) break;
+                    w.Comment(type.FullName);
+                    w.Line($"struct {_names.Type(type)}");
+                    w.Open();
+                    w.Line($"{BaseStruct(type)} base;");
+                    foreach (IRField field in type.Fields) w.Line($"{CType(field.Type)} {_names.Field(field)};");
+                    w.Close(";");
+                    w.Line();
+                    break;
+
+                case IRTypeKind.Array:
+                    if (type.NativeName != null) break;
+                    w.Comment(type.FullName);
+                    w.Line($"struct {_names.Type(type)}");
+                    w.Open();
+                    w.Line($"{BaseStruct(type)} base;");
+                    w.Line($"{CType(type.ElementType!)} items[1];");
+                    w.Close(";");
+                    w.Line();
+                    break;
+            }
+        }
+
+        w.Comment("Boxed value types");
+        foreach (IRType type in _types)
+        {
+            if (!type.IsValueType) continue;
+            w.Line($"struct {_names.BoxStruct(type)} {{ cs2x_object base; {CType(type)} value; }};");
+        }
+        w.Line();
+
+        w.Comment("Virtual tables");
+        foreach (IRType type in _types)
+        {
+            if (!HasVTableStruct(type)) continue;
+            w.Line($"struct {_names.VTableStruct(type)}");
+            w.Open();
+            if (type.BaseType != null && HasVTableStruct(type.BaseType)) w.Line($"struct {_names.VTableStruct(type.BaseType)} base;");
+            else w.Line("cs2x_type type;");
+            for (int slot = InheritedSlotCount(type); slot < type.VirtualTable.Count; slot++)
+            {
+                IRMethod method = type.VirtualTable[slot].SlotMethod ?? type.VirtualTable[slot];
+                w.Line($"{CType(method.ReturnType)} (*{SlotName(method)})({ParameterList(method, withNames: true)});");
+            }
+            w.Close(";");
+            w.Line();
+        }
+
+        w.Comment("Functions");
+        foreach (IRType type in _types)
+        {
+            foreach (IRMethod method in type.Methods)
+            {
+                if (HasBody(method) || method.Kind == IRMethodKind.DelegateInvoke) w.Line(Signature(method) + ";");
+            }
+            if (type.IsValueType)
+            {
+                foreach (IRMethod method in type.VirtualTable)
+                {
+                    if (ReferenceEquals(method.DeclaringType, type) && HasBody(method)) w.Line(ThunkSignature(method) + ";");
+                }
+            }
+            if (HasStaticConstructor(type)) w.Line($"{_linkage}int {_names.StaticConstructorRun(type)}(void);");
+        }
+        w.Line();
+        return w.ToString();
+    }
+
+    private string BaseStruct(IRType type) => type.BaseType != null ? CStruct(type.BaseType) : "cs2x_object";
+
+    private static int InheritedSlotCount(IRType type) => type.BaseType?.VirtualTable.Count ?? 0;
+
+    private static bool HasBody(IRMethod method) => !method.IsExtern && !method.IsAbstract && method.Body != null;
+
+    private static bool HasStaticConstructor(IRType type) => type.StaticConstructor is { Body: not null };
+
+    /// <summary>The member name of a virtual slot inside the table struct of the type that introduced it.</summary>
+    private string SlotName(IRMethod slotMethod)
+    {
+        if (_slotNames.TryGetValue(slotMethod, out string? name)) return name;
+
+        IRType owner = slotMethod.SlotDeclaringType ?? slotMethod.DeclaringType;
+        var taken = new HashSet<string>(StringComparer.Ordinal);
+        for (int slot = InheritedSlotCount(owner); slot < owner.VirtualTable.Count; slot++)
+        {
+            IRMethod method = owner.VirtualTable[slot].SlotMethod ?? owner.VirtualTable[slot];
+            string candidate = CNames.Local(method.Name);
+            string unique = candidate;
+            int counter = 2;
+            while (!taken.Add(unique)) unique = candidate + "_" + counter++;
+            _slotNames[method] = unique;
+        }
+
+        return _slotNames.TryGetValue(slotMethod, out name) ? name : CNames.Local(slotMethod.Name);
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Data: run-time type information, string literals, static fields
+    // ---------------------------------------------------------------------------------------------
+
+    private string GenerateData()
+    {
+        var w = new CWriter();
+
+        w.Comment("Run-time type information and virtual tables");
+        foreach (IRType type in _types) WriteTypeInfo(w, type);
+
+        w.Comment("Zero values of structs (default(T))");
+        foreach (IRType type in _types) WriteDefaultValue(w, type);
+        w.Line();
+
+        // Static fields are written to their own buffer first: their initializers can add string literals.
+        var statics = new CWriter();
+        statics.Comment("Static fields");
+        foreach (IRType type in _types) WriteStaticFields(statics, type);
+        statics.Line();
+
+        if (_literals.Length > 0)
+        {
+            w.Comment("String literals");
+            WriteLiteralStructs(w);
+            w.Raw(_literals.ToString());
+            w.Line();
+        }
+
+        w.Raw(statics.ToString());
+        return w.ToString();
+    }
+
+    private void WriteTypeInfo(CWriter w, IRType type)
+    {
+        if (!HasTypeInfo(type)) return;
+        IRType owner = VTableOwner(type);
+        w.Line($"{_linkage}const struct {_names.VTableStruct(owner)} {_names.VTableInstance(type)} =");
+        WriteVTable(w, owner, type, ";");
+        w.Line();
+    }
+
+    private void WriteDefaultValue(CWriter w, IRType type)
+    {
+        if (type.Kind == IRTypeKind.Struct) w.Line($"{_linkage}const {_names.Type(type)} {_names.DefaultValue(type)} = {{0}};");
+    }
+
+    private void WriteStaticFields(CWriter w, IRType type)
+    {
+        foreach (IRField field in type.StaticFields)
+        {
+            string declaration = $"{_linkage}{CType(field.Type)} {_names.StaticField(field)}";
+            string? initializer = field.ConstantInitializer != null ? StaticInitializer(field, field.ConstantInitializer) : null;
+            w.Line(initializer != null ? $"{declaration} = {initializer};" : declaration + ";");
+        }
+        if (HasStaticConstructor(type)) w.Line($"{_linkage}int {_names.StaticConstructorState(type)};");
+    }
+
+    /// <summary>
+    /// Declarations of everything the data section defines, for the shared header of multi-file output.
+    /// </summary>
+    private string GenerateExternalData()
+    {
+        var w = new CWriter();
+
+        w.Comment("Run-time type information and virtual tables");
+        foreach (IRType type in _types)
+        {
+            if (HasTypeInfo(type)) w.Line($"extern const struct {_names.VTableStruct(VTableOwner(type))} {_names.VTableInstance(type)};");
+        }
+        w.Line();
+
+        w.Comment("Zero values of structs (default(T))");
+        foreach (IRType type in _types)
+        {
+            if (type.Kind == IRTypeKind.Struct) w.Line($"extern const {_names.Type(type)} {_names.DefaultValue(type)};");
+        }
+        w.Line();
+
+        if (_literalObjects.Count > 0)
+        {
+            w.Comment("String literals");
+            WriteLiteralStructs(w);
+            foreach ((string name, int size) in _literalObjects) w.Line($"extern const struct {LiteralStruct(size)} {name};");
+            w.Line();
+        }
+
+        w.Comment("Static fields");
+        foreach (IRType type in _types)
+        {
+            foreach (IRField field in type.StaticFields) w.Line($"extern {CType(field.Type)} {_names.StaticField(field)};");
+            if (HasStaticConstructor(type)) w.Line($"extern int {_names.StaticConstructorState(type)};");
+        }
+        w.Line();
+        return w.ToString();
+    }
+
+    /// <summary>
+    /// The struct type of string literals with <paramref name="size"/> characters (terminator included).
+    /// It has the layout of cs2x_string with the real array length, and a name so that a literal can be
+    /// declared in a header and defined in another file.
+    /// </summary>
+    private static string LiteralStruct(int size) => "cs2x_literal_" + size;
+
+    private void WriteLiteralStructs(CWriter w)
+    {
+        foreach (int size in _literalObjects.Select(literal => literal.Size).Distinct().OrderBy(size => size))
+        {
+            w.Line($"struct {LiteralStruct(size)} {{ cs2x_object object; cs2x_int32 length; cs2x_char chars[{size}]; }};");
+        }
+        w.Line();
+    }
+
+    /// <summary>
+    /// The constant initializer of a static field, or null when the value is not a C constant
+    /// expression (NaN and the infinities); those are assigned at startup instead.
+    /// </summary>
+    private string? StaticInitializer(IRField field, IRLiteral literal)
+    {
+        if (literal.Value is float single && !float.IsFinite(single) || literal.Value is double real && !double.IsFinite(real))
+        {
+            _deferredStaticInitializers.Add($"{_names.StaticField(field)} = {Literal(literal)};");
+            return null;
+        }
+        return Literal(literal);
+    }
+
+    private void WriteVTable(CWriter w, IRType level, IRType actual, string terminator)
+    {
+        w.Open();
+        bool hasBase = level.BaseType != null && HasVTableStruct(level.BaseType);
+        int first = InheritedSlotCount(level);
+        bool hasSlots = first < level.VirtualTable.Count;
+
+        if (hasBase)
+        {
+            WriteVTable(w, level.BaseType!, actual, hasSlots ? "," : "");
+        }
+        else
+        {
+            w.Line(TypeInfoInitializer(actual) + (hasSlots ? "," : ""));
+        }
+
+        for (int slot = first; slot < level.VirtualTable.Count; slot++)
+        {
+            IRMethod implementation = slot < actual.VirtualTable.Count ? actual.VirtualTable[slot] : level.VirtualTable[slot];
+            string entry;
+            if (!HasBody(implementation) && !implementation.IsExtern) entry = "0";
+            else if (implementation.IsExtern)
+            {
+                // A native function declares "self" with its native struct type; the slot wants the
+                // class that introduced it. Both are object pointers, so the function is cast.
+                IRMethod slotMethod = implementation.SlotMethod ?? implementation;
+                entry = implementation.NativeName == null
+                    ? "0"
+                    : $"({CType(slotMethod.ReturnType)} (*)({ParameterList(slotMethod, withNames: false)})){implementation.NativeName}";
+            }
+            else if (implementation.DeclaringType.IsValueType) entry = Thunk(implementation);
+            else entry = _names.Method(implementation);
+            w.Line(entry + (slot + 1 < level.VirtualTable.Count ? "," : ""));
+        }
+        w.Close(terminator);
+    }
+
+    private string TypeInfoInitializer(IRType type)
+    {
+        string baseInfo = type.BaseType != null && HasTypeInfo(type.BaseType) ? TypeInfo(type.BaseType) : "NULL";
+        string atomic = IsAtomic(type) ? " | CS2X_TYPE_ATOMIC" : "";
+        string size;
+        string offset = "0";
+        string flags;
+
+        if (type.Kind == IRTypeKind.Array)
+        {
+            size = $"(cs2x_uint32)sizeof({CType(type.ElementType!)})";
+            offset = $"(cs2x_uint32)offsetof({_names.Type(type)}, items)";
+            flags = "CS2X_TYPE_ARRAY";
+        }
+        else if (type.IsValueType)
+        {
+            size = $"(cs2x_uint32)sizeof({CType(type)})";
+            offset = $"(cs2x_uint32)offsetof(struct {_names.BoxStruct(type)}, value)";
+            flags = "CS2X_TYPE_VALUE";
+        }
+        else
+        {
+            size = $"(cs2x_uint32)sizeof({CStruct(type)})";
+            flags = "CS2X_TYPE_CLASS";
+        }
+
+        return $"{{ {baseInfo}, {CString(type.FullName)}, {size}, {offset}, {flags}{atomic} }}";
+    }
+
+    /// <summary>
+    /// A string literal is constant static data with the layout of cs2x_string, so using one costs no
+    /// allocation. Equal literals share one object.
+    /// </summary>
+    private string StringLiteral(string value)
+    {
+        if (!_stringLiterals.TryGetValue(value, out string? name))
+        {
+            name = _names.Global("String_" + _stringLiterals.Count);
+            _stringLiterals.Add(value, name);
+
+            string preview = value.Length > 60 ? value.Substring(0, 60) + "..." : value;
+            _literals.Comment("\"" + preview + "\"");
+            var builder = new StringBuilder();
+            _literalObjects.Add((name, value.Length + 1));
+            _literals.Line($"{_linkage}const struct {LiteralStruct(value.Length + 1)} {name} =");
+            _literals.Indent();
+            builder.Append($"{{ {{ {TypeInfo(_program.StringType!)} }}, {value.Length}, {{ ");
+            int column = 0;
+            foreach (char c in value)
+            {
+                builder.Append((int)c).Append(", ");
+                if (++column % 24 == 0)
+                {
+                    _literals.Line(builder.ToString().TrimEnd());
+                    builder.Clear();
+                    builder.Append("    ");
+                }
+            }
+            builder.Append("0 } };");
+            _literals.Line(builder.ToString());
+            _literals.Unindent();
+        }
+        return "((cs2x_string*)&" + name + ")";
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Startup: static constructor triggers, runtime hooks, main
+    // ---------------------------------------------------------------------------------------------
+
+    private string GenerateStartup()
+    {
+        var w = new CWriter();
+        foreach (IRType type in _types) WriteStaticConstructorRun(w, type);
+        WriteHooksAndMain(w);
+        return w.ToString();
+    }
+
+    private void WriteStaticConstructorRun(CWriter w, IRType type)
+    {
+        if (!HasStaticConstructor(type)) return;
+        w.Comment($"Runs the static constructor of {type.FullName} once. The flag is set first, as in .NET, so a cycle sees partly initialized statics instead of recursing forever.");
+        w.Line($"{_linkage}int {_names.StaticConstructorRun(type)}(void)");
+        w.Open();
+        w.Line($"{_names.StaticConstructorState(type)} = 1;");
+        w.Line($"{_names.Method(type.StaticConstructor!)}();");
+        w.Line("return 1;");
+        w.Close();
+        w.Line();
+    }
+
+    private void WriteHooksAndMain(CWriter w)
+    {
+        w.Comment("Hooks the native runtime calls to raise managed exceptions");
+        WriteHook(w, "cs2x_throw_index_out_of_range", "ThrowIndexOutOfRange", false);
+        WriteHook(w, "cs2x_throw_invalid_cast", "ThrowInvalidCast", false);
+        WriteHook(w, "cs2x_throw_null_reference", "ThrowNullReference", false);
+        WriteHook(w, "cs2x_throw_divide_by_zero", "ThrowDivideByZero", false);
+        WriteHook(w, "cs2x_throw_overflow", "ThrowOverflow", false);
+        WriteHook(w, "cs2x_unhandled_exception", "UnhandledException", true);
+
+        IRMethod entry = _program.EntryPoint!;
+        bool takesArguments = entry.Parameters.Count == 1;
+        w.Line("int main(int argc, char** argv)");
+        w.Open();
+        if (takesArguments)
+        {
+            w.Line($"{CType(entry.Parameters[0].Type)} arguments;");
+            w.Line("int i;");
+        }
+        w.Line($"cs2x_runtime_init({TypeInfo(_program.StringType!)});");
+        foreach (string initializer in _deferredStaticInitializers) w.Line(initializer);
+        if (takesArguments)
+        {
+            IRType arrayType = entry.Parameters[0].Type;
+            w.Comment("Command line arguments are taken as they are; no character set conversion yet.");
+            w.Line($"arguments = ({CType(arrayType)})cs2x_array_new({TypeInfo(arrayType)}, argc > 1 ? (cs2x_int32)(argc - 1) : 0);");
+            w.Line("for (i = 1; i < argc; i++) arguments->items[i - 1] = cs2x_string_from_ascii(argv[i]);");
+        }
+        else
+        {
+            w.Line("(void)argc;");
+            w.Line("(void)argv;");
+        }
+        if (HasStaticConstructor(entry.DeclaringType)) w.Line($"CS2X_CCTOR({_names.Type(entry.DeclaringType)});");
+
+        string call = $"{_names.Method(entry)}({(takesArguments ? "arguments" : "")})";
+        if (entry.ReturnType.IsVoid)
+        {
+            w.Line(call + ";");
+            w.Line("return 0;");
+        }
+        else
+        {
+            w.Line($"return (int){call};");
+        }
+        w.Close();
+        w.Line();
+    }
+
+    private void WriteHook(CWriter w, string nativeName, string hookName, bool takesException)
+    {
+        _program.RuntimeHooks.TryGetValue(hookName, out IRMethod? hook);
+        bool usable = hook != null && HasBody(hook) && hook.Parameters.Count == (takesException ? 1 : 0);
+        w.Line(takesException ? $"void {nativeName}(cs2x_object* exception)" : $"void {nativeName}(void)");
+        w.Open();
+        if (!usable)
+        {
+            if (takesException) w.Line("(void)exception;");
+            w.Line($"cs2x_fatal({CString(hookName + " (the core library has no CS2X.RuntimeHooks." + hookName + " method)")});");
+        }
+        else if (takesException)
+        {
+            w.Line($"{_names.Method(hook!)}(({CType(hook!.Parameters[0].Type)})exception);");
+        }
+        else
+        {
+            w.Line($"{_names.Method(hook!)}();");
+        }
+        w.Close();
+        w.Line();
+    }
+}

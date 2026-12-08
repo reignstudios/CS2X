@@ -1,0 +1,36 @@
+ok
+app:failure 3
+fatal:99
+123457
+12467
+129
+f0f1f2
+713
+caught 5;again failure 5
+wrapped <- failure 7
+used
+resource failed
++good-good+bad-bad
+bottom 50
+123
+-1
+-2
+IndexOutOfRange
+IndexOutOfRange
+NullReference
+InvalidCast
+DivideByZero
+DivideByZero
+InvalidCast
+NullReference
+Overflow
+NullReference
+NullReference
+plain
+False
+True
+Value cannot be null. (Parameter 'value')
+11
+working failed
+3
+before unhandled

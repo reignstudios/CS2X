@@ -1,0 +1,68 @@
+Hello, World!
+13
+o
+World!
+World
+7
+7
+-1
+True
+True
+False
+HELLO, WORLD!
+hello, world!
+[padded]
+value: 42
+value: 42 7 True c 1.5
+3three45
+null: []
+null: []
+boxed: 99
+CS2X says 42, twice 84 and True
+plain
+{braces} CS2X
+True
+False
+True
+True
+False
+True
+True
+True
+False
+True
+True
+0
+True
+tab	here
+quote " backslash \ apostrophe '
+question marks ??) and trigraph-like ??/ text
+verbatim \n stays
+line one
+line two
+café € 中文 naïve
+AЬ
+0
+1
+'
+\
+10
+desserts
+ababababab
+0
+4
+jello
+----------
+12346
+-77
+9000000000
+True
+False
+Q
+xy
+3
+True
+-5
+no newline 1
+
+end

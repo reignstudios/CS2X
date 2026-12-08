@@ -1,0 +1,18 @@
+# Build output
+bin/
+obj/
+out/
+artifacts/
+TestResults/
+
+# IDE
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+
+# BoehmGC sources and build cache, fetched by ThirdParty/fetch-bdwgc.ps1
+ThirdParty/bdwgc/
+ThirdParty/bdwgc-build/
+ThirdParty/*.tar.gz

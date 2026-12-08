@@ -1,0 +1,37 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    CS2X.CoreLib.C is the core library for the C89 target. It replaces the .NET base class library:
+    System.Object and every other type come from this project's source, so it is compiled with no
+    framework references at all. Building it with MSBuild only checks that it is valid C#;
+    CS2X itself reads the sources and transpiles them together with the application.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>System</RootNamespace>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <NoStdLib>true</NoStdLib>
+    <NoStandardLibraries>true</NoStandardLibraries>
+    <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <GenerateTargetFrameworkAttribute>false</GenerateTargetFrameworkAttribute>
+    <RuntimeMetadataVersion>v4.0.30319</RuntimeMetadataVersion>
+    <ProduceReferenceAssembly>false</ProduceReferenceAssembly>
+    <NoWarn>$(NoWarn);CS0626;CS0649;CS0169;CS0414;CS0660;CS0661;CS0824</NoWarn>
+  </PropertyGroup>
+
+  <!-- CoreLib is transpiled like any other code, so it must stay inside the C target's subset too. -->
+  <ItemGroup>
+    <ProjectReference Include="..\CS2X.Analyzer.C\CS2X.Analyzer.C.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+  <!-- Native runtime files that CS2X adds to every generated program. -->
+  <ItemGroup>
+    <CS2XNativeHeader Include="Native\cs2x_runtime.h" />
+    <CS2XNativeSource Include="Native\cs2x_runtime.c" />
+    <CS2XNativeGC Include="Native\cs2x_gc_boehm.c" GC="boehm" />
+  </ItemGroup>
+
+</Project>

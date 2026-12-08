@@ -1,0 +1,302 @@
+namespace CS2X.IntermediateSyntax;
+
+public enum IRTypeKind
+{
+    Void,
+    Primitive,
+    Enum,
+    Struct,
+    Class,
+    Array,
+    Delegate
+}
+
+public enum IRPrimitive
+{
+    None,
+    Boolean,
+    Char,
+    SByte,
+    Byte,
+    Int16,
+    UInt16,
+    Int32,
+    UInt32,
+    Int64,
+    UInt64,
+    Single,
+    Double,
+    IntPtr,
+    UIntPtr
+}
+
+/// <summary>
+/// A concrete (fully specialized) type. Interfaces never appear here: they are Type Classes that only
+/// select which concrete method a call binds to while loading.
+/// </summary>
+public sealed class IRType
+{
+    public IRType(string fullName, string @namespace, string name, IRTypeKind kind)
+    {
+        FullName = fullName;
+        Namespace = @namespace;
+        Name = name;
+        Kind = kind;
+    }
+
+    /// <summary>Unique C#-style display name, for example <c>System.Collections.List&lt;System.Int32&gt;</c>.</summary>
+    public string FullName { get; }
+
+    public string Namespace { get; }
+
+    /// <summary>Name without namespace, including containing types and type arguments.</summary>
+    public string Name { get; }
+
+    public IRTypeKind Kind { get; }
+    public IRPrimitive Primitive { get; set; }
+
+    public IRType? BaseType { get; set; }
+
+    /// <summary>Element type of an array.</summary>
+    public IRType? ElementType { get; set; }
+
+    /// <summary>Underlying primitive of an enum.</summary>
+    public IRType? EnumUnderlyingType { get; set; }
+
+    public bool IsAbstract { get; set; }
+    public bool IsSealed { get; set; }
+
+    /// <summary>True for static classes: they have no instances, only static members.</summary>
+    public bool IsStatic { get; set; }
+
+    /// <summary>
+    /// Name of a hand-written native type that provides this type's layout (from <c>[CS2X.Native]</c>).
+    /// Fields of such a type map onto members of the native type.
+    /// </summary>
+    public string? NativeName { get; set; }
+
+    /// <summary>Instance fields declared by this type (not inherited ones), in declaration order.</summary>
+    public List<IRField> Fields { get; } = new();
+
+    public List<IRField> StaticFields { get; } = new();
+
+    /// <summary>Reachable methods declared by this type.</summary>
+    public List<IRMethod> Methods { get; } = new();
+
+    /// <summary>
+    /// The complete virtual table: one entry per slot, inherited slots first. An entry is the method
+    /// that implements the slot for this type; it is abstract when the type does not implement it.
+    /// </summary>
+    public List<IRMethod> VirtualTable { get; } = new();
+
+    /// <summary>
+    /// Runs static field initializers and the static constructor. Null when the type needs no runtime
+    /// static initialization.
+    /// </summary>
+    public IRMethod? StaticConstructor { get; set; }
+
+    /// <summary>For delegate types: the Invoke method. Its body is provided by the emitter.</summary>
+    public IRMethod? DelegateInvoke { get; set; }
+
+    public bool IsValueType => Kind is IRTypeKind.Primitive or IRTypeKind.Enum or IRTypeKind.Struct;
+    public bool IsReferenceType => Kind is IRTypeKind.Class or IRTypeKind.Array or IRTypeKind.Delegate;
+    public bool IsVoid => Kind == IRTypeKind.Void;
+
+    /// <summary>The primitive that represents this type's values: itself for primitives, the underlying type for enums.</summary>
+    public IRPrimitive ScalarPrimitive => Kind == IRTypeKind.Enum ? EnumUnderlyingType!.Primitive : Primitive;
+
+    public bool IsScalar => Kind is IRTypeKind.Primitive or IRTypeKind.Enum;
+
+    public bool IsIntegral => ScalarPrimitive is not (IRPrimitive.None or IRPrimitive.Single or IRPrimitive.Double or IRPrimitive.Boolean);
+
+    public bool IsFloatingPoint => ScalarPrimitive is IRPrimitive.Single or IRPrimitive.Double;
+
+    /// <summary>True when values of this type can hold GC references (used to pick atomic allocation).</summary>
+    public bool ContainsReferences
+    {
+        get
+        {
+            if (IsReferenceType) return true;
+            if (Kind != IRTypeKind.Struct) return false;
+            foreach (IRField member in Fields)
+            {
+                if (member.Type.ContainsReferences) return true;
+            }
+            return false;
+        }
+    }
+
+    public bool IsSubclassOf(IRType other)
+    {
+        for (IRType? type = BaseType; type != null; type = type.BaseType)
+        {
+            if (ReferenceEquals(type, other)) return true;
+        }
+        return false;
+    }
+
+    /// <summary>Number of base-type steps from this type up to <paramref name="ancestor"/>, or -1.</summary>
+    public int DepthTo(IRType ancestor)
+    {
+        int depth = 0;
+        for (IRType? type = this; type != null; type = type.BaseType, depth++)
+        {
+            if (ReferenceEquals(type, ancestor)) return depth;
+        }
+        return -1;
+    }
+
+    /// <summary>Loader bookkeeping (the Roslyn symbol). Not part of the language-agnostic model.</summary>
+    internal object? Symbol { get; set; }
+
+    internal bool IsSetUp { get; set; }
+
+    public override string ToString() => FullName;
+}
+
+public sealed class IRField
+{
+    public IRField(string name, IRType type, IRType declaringType, bool isStatic)
+    {
+        Name = name;
+        Type = type;
+        DeclaringType = declaringType;
+        IsStatic = isStatic;
+    }
+
+    public string Name { get; }
+    public IRType Type { get; }
+    public IRType DeclaringType { get; }
+    public bool IsStatic { get; }
+    public bool IsReadOnly { get; set; }
+
+    /// <summary>True when the field is the storage of an auto-property (properties compile as fields).</summary>
+    public bool IsProperty { get; set; }
+
+    /// <summary>Member name inside the native type when the declaring type is native.</summary>
+    public string? NativeName { get; set; }
+
+    /// <summary>Compile-time constant initial value of a static field, when it has one.</summary>
+    public IRLiteral? ConstantInitializer { get; set; }
+
+    public override string ToString() => $"{DeclaringType.FullName}.{Name}";
+}
+
+public enum IRMethodKind
+{
+    Ordinary,
+    Constructor,
+    StaticConstructor,
+
+    /// <summary>The Invoke method of a delegate type. It has no body; emitters generate the dispatch.</summary>
+    DelegateInvoke
+}
+
+public enum IRRefKind
+{
+    None,
+    Ref,
+    Out,
+    In
+}
+
+public sealed class IRParameter
+{
+    public IRParameter(string name, IRType type, IRRefKind refKind, int index)
+    {
+        Name = name;
+        Type = type;
+        RefKind = refKind;
+        Index = index;
+    }
+
+    public string Name { get; }
+    public IRType Type { get; }
+    public IRRefKind RefKind { get; }
+    public int Index { get; }
+    public bool IsByReference => RefKind != IRRefKind.None;
+
+    public override string ToString() => Name;
+}
+
+public sealed class IRLocal
+{
+    public IRLocal(string name, IRType type, bool isTemporary)
+    {
+        Name = name;
+        Type = type;
+        IsTemporary = isTemporary;
+    }
+
+    public string Name { get; }
+    public IRType Type { get; }
+
+    /// <summary>True for locals introduced by lowering rather than written in the source.</summary>
+    public bool IsTemporary { get; }
+
+    public override string ToString() => Name;
+}
+
+/// <summary>A concrete (fully specialized) method.</summary>
+public sealed class IRMethod
+{
+    public IRMethod(string name, IRType declaringType, IRMethodKind kind, bool isStatic)
+    {
+        Name = name;
+        DeclaringType = declaringType;
+        Kind = kind;
+        IsStatic = isStatic;
+    }
+
+    public string Name { get; }
+    public IRType DeclaringType { get; }
+    public IRMethodKind Kind { get; }
+    public bool IsStatic { get; }
+
+    public IRType ReturnType { get; set; } = null!;
+    public List<IRParameter> Parameters { get; } = new();
+
+    /// <summary>Type arguments this method was specialized with (generic arguments, then Type Class arguments).</summary>
+    public List<IRType> TypeArguments { get; } = new();
+
+    /// <summary>True when more than one method with this name is declared by the declaring type.</summary>
+    public bool IsOverloaded { get; set; }
+
+    public bool IsVirtual { get; set; }
+    public bool IsAbstract { get; set; }
+
+    /// <summary>Index into <see cref="IRType.VirtualTable"/>, or -1 for non-virtual methods.</summary>
+    public int VirtualSlot { get; set; } = -1;
+
+    /// <summary>For virtual methods: the type whose declaration introduced the slot.</summary>
+    public IRType? SlotDeclaringType { get; set; }
+
+    /// <summary>For virtual methods: the method that introduced the slot (itself when not an override).</summary>
+    public IRMethod? SlotMethod { get; set; }
+
+    /// <summary>True for methods implemented by the target's native runtime instead of a body.</summary>
+    public bool IsExtern { get; set; }
+
+    /// <summary>Name of the native function that implements an extern method.</summary>
+    public string? NativeName { get; set; }
+
+    /// <summary>
+    /// True for extern constructors: the native function allocates and returns the instance itself, so
+    /// object creation is a plain call.
+    /// </summary>
+    public bool IsNativeFactory { get; set; }
+
+    public IRBlock? Body { get; set; }
+    public List<IRLocal> Locals { get; } = new();
+
+    /// <summary>True when the body contains a try statement.</summary>
+    public bool HasTry { get; set; }
+
+    public IRSourceLocation? Location { get; set; }
+
+    public bool HasThis => !IsStatic && !IsNativeFactory;
+
+    public string DisplayName => $"{DeclaringType.FullName}.{Name}({string.Join(", ", Parameters.Select(p => p.Type.FullName))})";
+
+    public override string ToString() => DisplayName;
+}

@@ -1,0 +1,652 @@
+/*
+ * cs2x_runtime.c - native runtime of the CS2X C89 target. Portable C89.
+ */
+#include "cs2x_runtime.h"
+
+#include <float.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static const cs2x_type* cs2x_string_type = NULL;
+
+cs2x_try_frame* cs2x_try_top = NULL;
+cs2x_object* cs2x_exception = NULL;
+
+/* ---- Startup and failure ------------------------------------------------------------------ */
+
+cs2x_double cs2x_double_nan = 0.0;
+cs2x_double cs2x_double_infinity = 0.0;
+
+void cs2x_runtime_init(const cs2x_type* string_type)
+{
+    /* volatile keeps compilers from folding (and rejecting) the divisions by zero */
+    volatile double zero = 0.0;
+    cs2x_gc_init();
+    cs2x_string_type = string_type;
+    cs2x_double_nan = zero / zero;
+    cs2x_double_infinity = 1.0 / zero;
+}
+
+void cs2x_fatal(const char* message)
+{
+    fflush(stdout);
+    fprintf(stderr, "CS2X fatal error: %s\n", message);
+    fflush(stderr);
+    exit(70);
+}
+
+void cs2x_environment_exit(cs2x_int32 code)
+{
+    fflush(stdout);
+    exit((int)code);
+}
+
+/* ---- Allocation --------------------------------------------------------------------------- */
+
+static void* cs2x_alloc(const cs2x_type* type, size_t size)
+{
+    void* memory = (type->flags & CS2X_TYPE_ATOMIC) != 0 ? cs2x_gc_alloc_atomic(size) : cs2x_gc_alloc(size);
+    if (memory == NULL) cs2x_fatal("out of memory");
+    return memory;
+}
+
+cs2x_object* cs2x_object_new(const cs2x_type* type)
+{
+    cs2x_object* object = (cs2x_object*)cs2x_alloc(type, (size_t)type->size);
+    object->type = type;
+    return object;
+}
+
+cs2x_array* cs2x_array_new(const cs2x_type* type, cs2x_int32 length)
+{
+    cs2x_array* array;
+    size_t size;
+    if (length < 0) cs2x_fatal("negative array length");
+    size = (size_t)type->data_offset + (size_t)type->size * (size_t)length;
+    if (size < sizeof(cs2x_array)) size = sizeof(cs2x_array);
+    array = (cs2x_array*)cs2x_alloc(type, size);
+    array->object.type = type;
+    array->length = length;
+    return array;
+}
+
+cs2x_object* cs2x_box(const cs2x_type* type, const void* value)
+{
+    cs2x_object* object = (cs2x_object*)cs2x_alloc(type, (size_t)type->data_offset + (size_t)type->size);
+    object->type = type;
+    memcpy((char*)object + type->data_offset, value, (size_t)type->size);
+    return object;
+}
+
+void* cs2x_unbox(cs2x_object* object, const cs2x_type* type)
+{
+    if (object == NULL)
+    {
+        cs2x_throw_null_reference();
+        return NULL;
+    }
+    if (object->type != type) cs2x_throw_invalid_cast();
+    return (char*)object + type->data_offset;
+}
+
+cs2x_delegate* cs2x_delegate_new(const cs2x_type* type, cs2x_object* target, cs2x_function method)
+{
+    cs2x_delegate* result = (cs2x_delegate*)cs2x_object_new(type);
+    result->target = target;
+    result->method = method;
+    return result;
+}
+
+/* ---- Type checks -------------------------------------------------------------------------- */
+
+int cs2x_is_instance(const cs2x_object* object, const cs2x_type* type)
+{
+    const cs2x_type* current;
+    if (object == NULL) return 0;
+    for (current = object->type; current != NULL; current = current->base)
+    {
+        if (current == type) return 1;
+    }
+    return 0;
+}
+
+cs2x_object* cs2x_cast(cs2x_object* object, const cs2x_type* type)
+{
+    if (object != NULL && !cs2x_is_instance(object, type)) cs2x_throw_invalid_cast();
+    return object;
+}
+
+cs2x_object* cs2x_as(cs2x_object* object, const cs2x_type* type)
+{
+    return cs2x_is_instance(object, type) ? object : NULL;
+}
+
+cs2x_int32 cs2x_index_out_of_range(void)
+{
+    cs2x_throw_index_out_of_range();
+    return 0;
+}
+
+cs2x_int32 cs2x_index_null(void)
+{
+    cs2x_throw_null_reference();
+    return 0;
+}
+
+/* ---- Arithmetic --------------------------------------------------------------------------- */
+
+cs2x_int32 cs2x_int32_divide(cs2x_int32 left, cs2x_int32 right)
+{
+    if (right == 0)
+    {
+        cs2x_throw_divide_by_zero();
+        return 0;
+    }
+    if (right == -1)
+    {
+        if (left == -2147483647 - 1)
+        {
+            cs2x_throw_overflow();
+            return 0;
+        }
+        return -left;
+    }
+    return left / right;
+}
+
+cs2x_int32 cs2x_int32_remainder(cs2x_int32 left, cs2x_int32 right)
+{
+    if (right == 0)
+    {
+        cs2x_throw_divide_by_zero();
+        return 0;
+    }
+    if (right == -1) return 0;
+    return left % right;
+}
+
+cs2x_uint32 cs2x_uint32_divide(cs2x_uint32 left, cs2x_uint32 right)
+{
+    if (right == 0)
+    {
+        cs2x_throw_divide_by_zero();
+        return 0;
+    }
+    return left / right;
+}
+
+cs2x_uint32 cs2x_uint32_remainder(cs2x_uint32 left, cs2x_uint32 right)
+{
+    if (right == 0)
+    {
+        cs2x_throw_divide_by_zero();
+        return 0;
+    }
+    return left % right;
+}
+
+cs2x_int64 cs2x_int64_divide(cs2x_int64 left, cs2x_int64 right)
+{
+    if (right == 0)
+    {
+        cs2x_throw_divide_by_zero();
+        return 0;
+    }
+    if (right == -1)
+    {
+        if (left == CS2X_INT64(0x80000000ul, 0))
+        {
+            cs2x_throw_overflow();
+            return 0;
+        }
+        return -left;
+    }
+    return left / right;
+}
+
+cs2x_int64 cs2x_int64_remainder(cs2x_int64 left, cs2x_int64 right)
+{
+    if (right == 0)
+    {
+        cs2x_throw_divide_by_zero();
+        return 0;
+    }
+    if (right == -1) return 0;
+    return left % right;
+}
+
+cs2x_uint64 cs2x_uint64_divide(cs2x_uint64 left, cs2x_uint64 right)
+{
+    if (right == 0)
+    {
+        cs2x_throw_divide_by_zero();
+        return 0;
+    }
+    return left / right;
+}
+
+cs2x_uint64 cs2x_uint64_remainder(cs2x_uint64 left, cs2x_uint64 right)
+{
+    if (right == 0)
+    {
+        cs2x_throw_divide_by_zero();
+        return 0;
+    }
+    return left % right;
+}
+
+cs2x_double cs2x_double_remainder(cs2x_double left, cs2x_double right)
+{
+    return fmod(left, right);
+}
+
+/* ---- Exceptions --------------------------------------------------------------------------- */
+
+void cs2x_throw(cs2x_object* exception)
+{
+    cs2x_try_frame* frame = cs2x_try_top;
+    if (exception == NULL)
+    {
+        cs2x_throw_null_reference();
+        return;
+    }
+    cs2x_exception = exception;
+    if (frame == NULL)
+    {
+        cs2x_unhandled_exception(exception);
+        fflush(stdout);
+        fflush(stderr);
+        exit(1);
+    }
+    cs2x_try_top = frame->previous;
+    longjmp(frame->buffer, 1);
+}
+
+/* ---- Strings ------------------------------------------------------------------------------ */
+
+cs2x_string* cs2x_string_new(cs2x_int32 length)
+{
+    cs2x_string* text;
+    if (length < 0) cs2x_fatal("negative string length");
+    text = (cs2x_string*)cs2x_gc_alloc_atomic(sizeof(cs2x_string) + sizeof(cs2x_char) * (size_t)length);
+    if (text == NULL) cs2x_fatal("out of memory");
+    text->object.type = cs2x_string_type;
+    text->length = length;
+    return text;
+}
+
+cs2x_string* cs2x_string_from_ascii(const char* text)
+{
+    size_t length = strlen(text);
+    size_t i;
+    cs2x_string* result = cs2x_string_new((cs2x_int32)length);
+    for (i = 0; i < length; i++) result->chars[i] = (cs2x_char)(unsigned char)text[i];
+    return result;
+}
+
+cs2x_string* cs2x_string_from_chars(cs2x_array* chars, cs2x_int32 start, cs2x_int32 length)
+{
+    cs2x_string* result;
+    if (chars == NULL)
+    {
+        cs2x_throw_null_reference();
+        return NULL;
+    }
+    if (start < 0 || length < 0 || start > chars->length - length)
+    {
+        cs2x_throw_index_out_of_range();
+        return NULL;
+    }
+    result = cs2x_string_new(length);
+    if (length > 0) memcpy(result->chars, ((cs2x_char_array*)chars)->items + start, sizeof(cs2x_char) * (size_t)length);
+    return result;
+}
+
+cs2x_string* cs2x_string_from_char(cs2x_char value, cs2x_int32 count)
+{
+    cs2x_int32 i;
+    cs2x_string* result;
+    if (count < 0)
+    {
+        cs2x_throw_index_out_of_range();
+        return NULL;
+    }
+    result = cs2x_string_new(count);
+    for (i = 0; i < count; i++) result->chars[i] = value;
+    return result;
+}
+
+cs2x_string* cs2x_string_concat(cs2x_string* left, cs2x_string* right)
+{
+    cs2x_int32 left_length = left != NULL ? left->length : 0;
+    cs2x_int32 right_length = right != NULL ? right->length : 0;
+    cs2x_string* result;
+    if (right_length == 0 && left != NULL) return left;
+    if (left_length == 0 && right != NULL) return right;
+    result = cs2x_string_new(left_length + right_length);
+    if (left_length > 0) memcpy(result->chars, left->chars, sizeof(cs2x_char) * (size_t)left_length);
+    if (right_length > 0) memcpy(result->chars + left_length, right->chars, sizeof(cs2x_char) * (size_t)right_length);
+    return result;
+}
+
+cs2x_string* cs2x_string_substring(cs2x_string* text, cs2x_int32 start, cs2x_int32 length)
+{
+    cs2x_string* result;
+    if (text == NULL)
+    {
+        cs2x_throw_null_reference();
+        return NULL;
+    }
+    if (start < 0 || length < 0 || start > text->length - length)
+    {
+        cs2x_throw_index_out_of_range();
+        return NULL;
+    }
+    if (start == 0 && length == text->length) return text;
+    result = cs2x_string_new(length);
+    if (length > 0) memcpy(result->chars, text->chars + start, sizeof(cs2x_char) * (size_t)length);
+    return result;
+}
+
+cs2x_bool cs2x_string_equals(cs2x_string* left, cs2x_string* right)
+{
+    if (left == right) return 1;
+    if (left == NULL || right == NULL) return 0;
+    if (left->length != right->length) return 0;
+    if (left->length == 0) return 1;
+    return (cs2x_bool)(memcmp(left->chars, right->chars, sizeof(cs2x_char) * (size_t)left->length) == 0);
+}
+
+cs2x_char cs2x_string_get_char(cs2x_string* text, cs2x_int32 index)
+{
+    if (text == NULL)
+    {
+        cs2x_throw_null_reference();
+        return 0;
+    }
+    if ((cs2x_uint32)index >= (cs2x_uint32)text->length)
+    {
+        cs2x_throw_index_out_of_range();
+        return 0;
+    }
+    return text->chars[index];
+}
+
+cs2x_int32 cs2x_string_get_hash_code(cs2x_string* text)
+{
+    cs2x_uint32 hash = 5381u;
+    cs2x_int32 i;
+    for (i = 0; i < text->length; i++) hash = (hash * 33u) ^ (cs2x_uint32)text->chars[i];
+    return (cs2x_int32)hash;
+}
+
+/*
+ * Formats a floating point value the way .NET does by default: the shortest digit string that
+ * round-trips, in scientific notation when the exponent is large or very small.
+ */
+static cs2x_string* cs2x_real_to_string(double value, int is_single)
+{
+    char buffer[64];
+    char digits[32];
+    char output[80];
+    int precision;
+    int max_precision = is_single ? 9 : 17;
+    int digit_limit = is_single ? 7 : 15;
+    int digit_count = 0;
+    int exponent;
+    int scale;
+    int negative;
+    int position = 0;
+    int i;
+    const char* cursor;
+    cs2x_string* result;
+
+    if (value != value) return cs2x_string_from_ascii("NaN");
+    if (value > DBL_MAX || value < -DBL_MAX)
+    {
+        result = cs2x_string_new(value < 0 ? 2 : 1);
+        if (value < 0) result->chars[0] = (cs2x_char)'-';
+        result->chars[result->length - 1] = (cs2x_char)0x221E;
+        return result;
+    }
+    if (value == 0.0)
+    {
+        buffer[0] = '\0';
+        sprintf(buffer, "%g", value);
+        return cs2x_string_from_ascii(buffer[0] == '-' ? "-0" : "0");
+    }
+
+    for (precision = 1; precision <= max_precision; precision++)
+    {
+        double parsed;
+        sprintf(buffer, "%.*e", precision - 1, value);
+        parsed = strtod(buffer, NULL);
+        if (is_single ? ((float)parsed == (float)value) : (parsed == value)) break;
+    }
+
+    negative = buffer[0] == '-';
+    cursor = buffer + negative;
+    while (*cursor != '\0' && *cursor != 'e' && *cursor != 'E')
+    {
+        if (*cursor >= '0' && *cursor <= '9' && digit_count < (int)sizeof(digits) - 1) digits[digit_count++] = *cursor;
+        cursor++;
+    }
+    exponent = *cursor != '\0' ? atoi(cursor + 1) : 0;
+    while (digit_count > 1 && digits[digit_count - 1] == '0') digit_count--;
+
+    scale = exponent + 1;
+    if (negative) output[position++] = '-';
+
+    if (scale > (digit_count > digit_limit ? digit_count : digit_limit) || scale < -3)
+    {
+        int magnitude = exponent < 0 ? -exponent : exponent;
+        output[position++] = digits[0];
+        if (digit_count > 1)
+        {
+            output[position++] = '.';
+            for (i = 1; i < digit_count; i++) output[position++] = digits[i];
+        }
+        output[position++] = 'E';
+        output[position++] = exponent < 0 ? '-' : '+';
+        sprintf(output + position, "%02d", magnitude);
+        return cs2x_string_from_ascii(output);
+    }
+
+    if (scale <= 0)
+    {
+        output[position++] = '0';
+        output[position++] = '.';
+        for (i = 0; i < -scale; i++) output[position++] = '0';
+        for (i = 0; i < digit_count; i++) output[position++] = digits[i];
+    }
+    else
+    {
+        for (i = 0; i < digit_count; i++)
+        {
+            if (i == scale) output[position++] = '.';
+            output[position++] = digits[i];
+        }
+        for (i = digit_count; i < scale; i++) output[position++] = '0';
+    }
+    output[position] = '\0';
+    return cs2x_string_from_ascii(output);
+}
+
+cs2x_string* cs2x_double_to_string(cs2x_double value)
+{
+    return cs2x_real_to_string(value, 0);
+}
+
+cs2x_string* cs2x_single_to_string(cs2x_single value)
+{
+    return cs2x_real_to_string((double)value, 1);
+}
+
+/* ---- Objects ------------------------------------------------------------------------------ */
+
+cs2x_string* cs2x_object_get_type_name(cs2x_object* object)
+{
+    return cs2x_string_from_ascii(object->type->name);
+}
+
+cs2x_int32 cs2x_object_get_hash_code(cs2x_object* object)
+{
+    size_t address = (size_t)object;
+    return (cs2x_int32)((address >> 4) * 2654435761u);
+}
+
+/*
+ * System.ValueType.Equals for value types that do not override it (always enums, sometimes structs):
+ * the same type and the same bytes. Padding bytes inside a struct take part in the comparison, so
+ * structs that are compared should define their own Equals, as they should in .NET.
+ */
+cs2x_bool cs2x_value_equals(cs2x_object* object, cs2x_object* other)
+{
+    const cs2x_type* type = object->type;
+    if (other == NULL || other->type != type) return 0;
+    if ((type->flags & CS2X_TYPE_KIND_MASK) != CS2X_TYPE_VALUE) return (cs2x_bool)(object == other);
+    return (cs2x_bool)(memcmp((const char*)object + type->data_offset, (const char*)other + type->data_offset, type->size) == 0);
+}
+
+/* System.ValueType.GetHashCode: the value itself for small values (enums), a hash of the bytes otherwise. */
+cs2x_int32 cs2x_value_get_hash_code(cs2x_object* object)
+{
+    const cs2x_type* type = object->type;
+    const unsigned char* bytes = (const unsigned char*)object + type->data_offset;
+    cs2x_uint32 hash = 2166136261u;
+    cs2x_uint32 i;
+    if ((type->flags & CS2X_TYPE_KIND_MASK) != CS2X_TYPE_VALUE) return cs2x_object_get_hash_code(object);
+
+    if (type->size == 1) return (cs2x_int32)bytes[0];
+    if (type->size == 2)
+    {
+        cs2x_uint16 value;
+        memcpy(&value, bytes, sizeof(value));
+        return (cs2x_int32)value;
+    }
+    if (type->size == 4)
+    {
+        cs2x_int32 value;
+        memcpy(&value, bytes, sizeof(value));
+        return value;
+    }
+    if (type->size == 8)
+    {
+        cs2x_uint64 value;
+        memcpy(&value, bytes, sizeof(value));
+        return (cs2x_int32)(cs2x_uint32)(value ^ (value >> 32));
+    }
+
+    for (i = 0; i < type->size; i++) hash = (hash ^ bytes[i]) * 16777619u;
+    return (cs2x_int32)hash;
+}
+
+/* ---- Console ------------------------------------------------------------------------------ */
+
+/* Writes UTF-16 text to a stream as UTF-8. */
+static void cs2x_write_utf8(FILE* stream, cs2x_string* text)
+{
+    unsigned char buffer[256];
+    size_t used = 0;
+    cs2x_int32 i;
+    if (text == NULL) return;
+    for (i = 0; i < text->length; i++)
+    {
+        unsigned long code = text->chars[i];
+        if (code >= 0xD800ul && code <= 0xDBFFul && i + 1 < text->length
+            && text->chars[i + 1] >= 0xDC00u && text->chars[i + 1] <= 0xDFFFu)
+        {
+            code = 0x10000ul + ((code - 0xD800ul) << 10) + ((unsigned long)text->chars[i + 1] - 0xDC00ul);
+            i++;
+        }
+
+        if (used + 4 > sizeof(buffer))
+        {
+            fwrite(buffer, 1, used, stream);
+            used = 0;
+        }
+
+        if (code < 0x80ul)
+        {
+            buffer[used++] = (unsigned char)code;
+        }
+        else if (code < 0x800ul)
+        {
+            buffer[used++] = (unsigned char)(0xC0ul | (code >> 6));
+            buffer[used++] = (unsigned char)(0x80ul | (code & 0x3Ful));
+        }
+        else if (code < 0x10000ul)
+        {
+            buffer[used++] = (unsigned char)(0xE0ul | (code >> 12));
+            buffer[used++] = (unsigned char)(0x80ul | ((code >> 6) & 0x3Ful));
+            buffer[used++] = (unsigned char)(0x80ul | (code & 0x3Ful));
+        }
+        else
+        {
+            buffer[used++] = (unsigned char)(0xF0ul | (code >> 18));
+            buffer[used++] = (unsigned char)(0x80ul | ((code >> 12) & 0x3Ful));
+            buffer[used++] = (unsigned char)(0x80ul | ((code >> 6) & 0x3Ful));
+            buffer[used++] = (unsigned char)(0x80ul | (code & 0x3Ful));
+        }
+    }
+    if (used > 0) fwrite(buffer, 1, used, stream);
+}
+
+void cs2x_console_write(cs2x_string* text)
+{
+    cs2x_write_utf8(stdout, text);
+}
+
+void cs2x_console_write_line(cs2x_string* text)
+{
+    cs2x_write_utf8(stdout, text);
+    fputc('\n', stdout);
+}
+
+void cs2x_console_error_write_line(cs2x_string* text)
+{
+    fflush(stdout);
+    cs2x_write_utf8(stderr, text);
+    fputc('\n', stderr);
+    fflush(stderr);
+}
+
+/* ---- Arrays ------------------------------------------------------------------------------- */
+
+void cs2x_array_copy(cs2x_array* source, cs2x_int32 source_index, cs2x_array* destination, cs2x_int32 destination_index, cs2x_int32 length)
+{
+    const cs2x_type* type;
+    if (source == NULL || destination == NULL)
+    {
+        cs2x_throw_null_reference();
+        return;
+    }
+    type = source->object.type;
+    if (destination->object.type != type)
+    {
+        cs2x_throw_invalid_cast();
+        return;
+    }
+    if (length < 0 || source_index < 0 || destination_index < 0
+        || source_index > source->length - length || destination_index > destination->length - length)
+    {
+        cs2x_throw_index_out_of_range();
+        return;
+    }
+    if (length == 0) return;
+    memmove(
+        (char*)destination + type->data_offset + (size_t)type->size * (size_t)destination_index,
+        (char*)source + type->data_offset + (size_t)type->size * (size_t)source_index,
+        (size_t)type->size * (size_t)length);
+}
+
+/* ---- Math --------------------------------------------------------------------------------- */
+
+cs2x_double cs2x_math_sqrt(cs2x_double value) { return sqrt(value); }
+cs2x_double cs2x_math_floor(cs2x_double value) { return floor(value); }
+cs2x_double cs2x_math_ceiling(cs2x_double value) { return ceil(value); }
+cs2x_double cs2x_math_pow(cs2x_double value, cs2x_double power) { return pow(value, power); }
+cs2x_double cs2x_math_sin(cs2x_double value) { return sin(value); }
+cs2x_double cs2x_math_cos(cs2x_double value) { return cos(value); }

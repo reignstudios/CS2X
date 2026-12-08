@@ -1,0 +1,166 @@
+using System.Collections.Immutable;
+using CS2X.Core.Projects;
+using CS2X.IntermediateSyntax;
+using CS2X.IntermediateSyntax.Loading;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Diagnostics;
+using Microsoft.CodeAnalysis.Text;
+
+namespace CS2X.Core;
+
+public sealed class FrontEndResult
+{
+    public FrontEndResult(ProjectInfo? project, IRProgram? program, IReadOnlyList<CompilerDiagnostic> diagnostics)
+    {
+        Project = project;
+        Program = program;
+        Diagnostics = diagnostics;
+    }
+
+    public ProjectInfo? Project { get; }
+
+    /// <summary>The loaded program, or null when an earlier stage reported errors.</summary>
+    public IRProgram? Program { get; }
+
+    public IReadOnlyList<CompilerDiagnostic> Diagnostics { get; }
+    public bool Success => Program != null && !Diagnostics.Any(d => d.IsError);
+    public IEnumerable<CompilerDiagnostic> Errors => Diagnostics.Where(d => d.IsError);
+}
+
+/// <summary>
+/// The target-independent half of the compiler:
+/// project -> Roslyn compilations -> C# errors -> target analyzers -> IntermediateSyntax.
+/// Each stage runs only when the previous one produced no errors.
+/// </summary>
+public static class FrontEnd
+{
+    public const string ProjectErrorId = "CS2X0001";
+
+    /// <summary>C# warnings that are expected in CS2X projects and only add noise.</summary>
+    private static readonly HashSet<string> IgnoredWarnings = new()
+    {
+        "CS0626", // extern method without DllImport: CS2X uses [Native]
+        "CS0649", // field never assigned: native types assign them
+        "CS0169", // field never used
+        "CS0414", // field assigned but never used
+        "CS8632", // nullable annotation outside #nullable context
+        "CS1701", "CS1702"
+    };
+
+    public static FrontEndResult Load(string projectPath, IEnumerable<DiagnosticAnalyzer>? analyzers = null)
+    {
+        ProjectInfo project;
+        try
+        {
+            project = ProjectLoader.Load(projectPath);
+        }
+        catch (ProjectLoadException exception)
+        {
+            return new FrontEndResult(null, null, new[] { CompilerDiagnostic.Error(ProjectErrorId, exception.Message) });
+        }
+        return Load(project, analyzers);
+    }
+
+    public static FrontEndResult Load(ProjectInfo project, IEnumerable<DiagnosticAnalyzer>? analyzers = null)
+    {
+        var diagnostics = new List<CompilerDiagnostic>();
+        IReadOnlyList<CSharpCompilation> compilations;
+        try
+        {
+            compilations = CreateCompilations(project);
+        }
+        catch (IOException exception)
+        {
+            diagnostics.Add(CompilerDiagnostic.Error(ProjectErrorId, exception.Message));
+            return new FrontEndResult(project, null, diagnostics);
+        }
+
+        if (!project.IsExecutable)
+        {
+            diagnostics.Add(CompilerDiagnostic.Error(ProjectErrorId, $"Project '{project.Name}' is not an executable (OutputType must be Exe)."));
+            return new FrontEndResult(project, null, diagnostics);
+        }
+
+        foreach (CSharpCompilation compilation in compilations)
+        {
+            foreach (Diagnostic diagnostic in compilation.GetDiagnostics())
+            {
+                if (diagnostic.Severity == DiagnosticSeverity.Error
+                    || (diagnostic.Severity == DiagnosticSeverity.Warning && !IgnoredWarnings.Contains(diagnostic.Id)))
+                {
+                    diagnostics.Add(CompilerDiagnostic.FromRoslyn(diagnostic));
+                }
+            }
+        }
+        if (diagnostics.Any(d => d.IsError)) return new FrontEndResult(project, null, diagnostics);
+
+        ImmutableArray<DiagnosticAnalyzer> analyzerArray = analyzers?.ToImmutableArray() ?? ImmutableArray<DiagnosticAnalyzer>.Empty;
+        if (!analyzerArray.IsEmpty)
+        {
+            foreach (CSharpCompilation compilation in compilations)
+            {
+                ImmutableArray<Diagnostic> results = compilation.WithAnalyzers(analyzerArray).GetAnalyzerDiagnosticsAsync().GetAwaiter().GetResult();
+                foreach (Diagnostic diagnostic in results.OrderBy(d => d.Location.SourceTree?.FilePath).ThenBy(d => d.Location.SourceSpan.Start))
+                {
+                    if (diagnostic.Severity is DiagnosticSeverity.Error or DiagnosticSeverity.Warning)
+                    {
+                        diagnostics.Add(CompilerDiagnostic.FromRoslyn(diagnostic));
+                    }
+                }
+            }
+            if (diagnostics.Any(d => d.IsError)) return new FrontEndResult(project, null, diagnostics);
+        }
+
+        IRLoadResult loaded = RoslynLoader.Load(compilations);
+        diagnostics.AddRange(loaded.Diagnostics.Select(CompilerDiagnostic.FromIR));
+        return new FrontEndResult(project, loaded.Success ? loaded.Program : null, diagnostics);
+    }
+
+    /// <summary>
+    /// Creates one Roslyn compilation per project, dependencies first. No .NET reference assemblies are
+    /// added: every type, System.Object included, comes from source (CoreLib).
+    /// </summary>
+    public static IReadOnlyList<CSharpCompilation> CreateCompilations(ProjectInfo root)
+    {
+        var compilations = new Dictionary<ProjectInfo, CSharpCompilation>();
+        var result = new List<CSharpCompilation>();
+
+        foreach (ProjectInfo project in root.GetBuildOrder())
+        {
+            LanguageVersion languageVersion = LanguageVersion.Latest;
+            if (project.LanguageVersion != null && LanguageVersionFacts.TryParse(project.LanguageVersion, out LanguageVersion parsed))
+            {
+                languageVersion = parsed;
+            }
+
+            var defines = new List<string>(project.DefineConstants);
+            if (!defines.Contains("CS2X")) defines.Add("CS2X");
+            var parseOptions = new CSharpParseOptions(languageVersion, DocumentationMode.None, SourceCodeKind.Regular, defines);
+
+            var trees = new List<SyntaxTree>();
+            foreach (string file in project.SourceFiles)
+            {
+                SourceText text = SourceText.From(File.ReadAllText(file), System.Text.Encoding.UTF8);
+                trees.Add(CSharpSyntaxTree.ParseText(text, parseOptions, file));
+            }
+
+            var references = new List<MetadataReference>();
+            foreach (ProjectInfo dependency in project.GetBuildOrder())
+            {
+                if (!ReferenceEquals(dependency, project)) references.Add(compilations[dependency].ToMetadataReference());
+            }
+
+            var options = new CSharpCompilationOptions(
+                project.IsExecutable && ReferenceEquals(project, root) ? OutputKind.ConsoleApplication : OutputKind.DynamicallyLinkedLibrary,
+                allowUnsafe: project.AllowUnsafe,
+                nullableContextOptions: project.NullableEnabled ? NullableContextOptions.Enable : NullableContextOptions.Disable,
+                concurrentBuild: true);
+
+            CSharpCompilation compilation = CSharpCompilation.Create(project.Name, trees, references, options);
+            compilations.Add(project, compilation);
+            result.Add(compilation);
+        }
+        return result;
+    }
+}

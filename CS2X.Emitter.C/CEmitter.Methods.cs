@@ -1,0 +1,758 @@
+using CS2X.IntermediateSyntax;
+
+namespace CS2X.Emitter.C;
+
+public sealed partial class CEmitter
+{
+    /// <summary>The C names of a method's parameters and locals.</summary>
+    private sealed class Scope
+    {
+        public readonly HashSet<string> Used = new(StringComparer.Ordinal) { "self", "self_slot" };
+        public readonly Dictionary<IRParameter, string> Parameters = new();
+
+        /// <summary>Signature names of parameters that are copied into a volatile local of the real name.</summary>
+        public readonly Dictionary<IRParameter, string> Incoming = new();
+        public readonly Dictionary<IRLocal, string> Locals = new();
+    }
+
+    /// <summary>An enclosing try statement of the code being emitted.</summary>
+    private sealed class TryEntry
+    {
+        public string Frame = "";
+
+        /// <summary>True while the code being emitted runs with this frame pushed on the runtime's frame stack.</summary>
+        public bool FrameActive;
+        public IRBlock? Finally;
+    }
+
+    /// <summary>State of the function being emitted.</summary>
+    private sealed class FunctionState
+    {
+        public IRMethod Method = null!;
+        public Scope Scope = null!;
+        public CWriter Body = new();
+        public readonly List<(string Type, string Name)> Temporaries = new();
+
+        /// <summary>True when the method has a try statement: locals must be volatile (setjmp/longjmp rule).</summary>
+        public bool IsVolatile;
+        public readonly List<TryEntry> TryStack = new();
+        public readonly Stack<int> BreakDepths = new();
+        public readonly Stack<int> ContinueDepths = new();
+        public readonly Stack<string> CaughtExceptions = new();
+        public readonly Dictionary<string, int> LabelDepths = new(StringComparer.Ordinal);
+    }
+
+    private FunctionState _fn = null!;
+
+    // ---------------------------------------------------------------------------------------------
+    // Names and signatures
+    // ---------------------------------------------------------------------------------------------
+
+    private string UniqueLocal(Scope scope, string candidate)
+    {
+        string name = CNames.Local(candidate);
+        string result = name;
+        int counter = 2;
+        while (scope.Used.Contains(result) || _names.IsGlobal(result)) result = name + "_" + counter++;
+        scope.Used.Add(result);
+        _names.NoteLocal(result);
+        return result;
+    }
+
+    private Scope GetScope(IRMethod method)
+    {
+        if (_scopes.TryGetValue(method, out Scope? scope)) return scope;
+        scope = new Scope();
+        _scopes.Add(method, scope);
+
+        HashSet<IRParameter>? assigned = null;
+        if (method.HasTry && method.Body != null)
+        {
+            assigned = new HashSet<IRParameter>();
+            foreach (IRExpression expression in IRWalk.AllExpressions(method.Body))
+            {
+                IRExpression? target = expression switch
+                {
+                    IRAssignment assignment => assignment.Target,
+                    IRCompoundAssignment compound => compound.Target,
+                    IRIncrement increment => increment.Target,
+                    _ => null
+                };
+                if (target != null && IRWalk.Root(target) is IRParameter { IsByReference: false } parameter) assigned.Add(parameter);
+            }
+        }
+
+        foreach (IRParameter parameter in method.Parameters)
+        {
+            scope.Parameters[parameter] = UniqueLocal(scope, parameter.Name);
+        }
+        if (assigned != null)
+        {
+            foreach (IRParameter parameter in assigned)
+            {
+                scope.Incoming[parameter] = UniqueLocal(scope, scope.Parameters[parameter] + "_in");
+            }
+        }
+        return scope;
+    }
+
+    private string LocalName(IRLocal local)
+    {
+        Scope scope = _fn.Scope;
+        if (!scope.Locals.TryGetValue(local, out string? name))
+        {
+            name = UniqueLocal(scope, local.Name);
+            scope.Locals.Add(local, name);
+        }
+        return name;
+    }
+
+    private string NewTemporary(string cType)
+    {
+        string name = UniqueLocal(_fn.Scope, "t" + (_fn.Temporaries.Count + 1));
+        _fn.Temporaries.Add((cType, name));
+        return name;
+    }
+
+    /// <summary>
+    /// The type of "self" in a method of a reference type. An override takes the type that introduced
+    /// the virtual slot, which makes the function directly storable in the virtual table.
+    /// </summary>
+    private static IRType SelfType(IRMethod method)
+    {
+        return method.VirtualSlot >= 0 && method.SlotDeclaringType != null ? method.SlotDeclaringType : method.DeclaringType;
+    }
+
+    private static bool HasSelfShim(IRMethod method)
+    {
+        return method.HasThis && method.DeclaringType.IsReferenceType && !ReferenceEquals(SelfType(method), method.DeclaringType);
+    }
+
+    private string SelfCType(IRMethod method)
+    {
+        IRType type = method.DeclaringType;
+        if (type.IsReferenceType) return method.IsExtern ? NativeCType(type) : CType(SelfType(method));
+        return type.Kind == IRTypeKind.Struct ? CType(type) + "*" : CType(type);
+    }
+
+    private string ParameterCType(IRParameter parameter) => CType(parameter.Type) + (parameter.IsByReference ? "*" : "");
+
+    private string ParameterList(IRMethod method, bool withNames, bool withSelf = true, string? selfOverride = null)
+    {
+        Scope scope = GetScope(method);
+        var parts = new List<string>();
+        if (method.HasThis && withSelf)
+        {
+            string selfType = selfOverride ?? SelfCType(method);
+            parts.Add(withNames ? $"{selfType} {(HasSelfShim(method) && selfOverride == null ? "self_slot" : "self")}" : selfType);
+        }
+        foreach (IRParameter parameter in method.Parameters)
+        {
+            string name = scope.Incoming.TryGetValue(parameter, out string? incoming) ? incoming : scope.Parameters[parameter];
+            parts.Add(withNames ? $"{ParameterCType(parameter)} {name}" : ParameterCType(parameter));
+        }
+        return parts.Count == 0 ? "void" : string.Join(", ", parts);
+    }
+
+    private string Signature(IRMethod method)
+    {
+        return $"{_linkage}{CType(method.ReturnType)} {_names.Method(method)}({ParameterList(method, withNames: true)})";
+    }
+
+    private string Thunk(IRMethod method)
+    {
+        if (!_thunks.TryGetValue(method, out string? name))
+        {
+            name = _names.Global(_names.Method(method) + "__boxed");
+            _thunks.Add(method, name);
+        }
+        return name;
+    }
+
+    private string ThunkSignature(IRMethod method)
+    {
+        string self = CType(SelfType(method));
+        return $"{_linkage}{CType(method.ReturnType)} {Thunk(method)}({ParameterList(method, withNames: true, selfOverride: self)})";
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Functions
+    // ---------------------------------------------------------------------------------------------
+
+    private string GenerateCode()
+    {
+        var w = new CWriter();
+        foreach (IRType type in _types) WriteTypeCode(w, type);
+        return w.ToString();
+    }
+
+    /// <summary>The functions of one type: its methods, then the boxed-call thunks of a value type.</summary>
+    private void WriteTypeCode(CWriter w, IRType type)
+    {
+        foreach (IRMethod method in type.Methods)
+        {
+            if (method.Kind == IRMethodKind.DelegateInvoke) WriteDelegateInvoke(w, method);
+            else if (HasBody(method)) WriteFunction(w, method);
+        }
+
+        if (!type.IsValueType) return;
+        foreach (IRMethod method in type.VirtualTable)
+        {
+            if (ReferenceEquals(method.DeclaringType, type) && HasBody(method)) WriteThunk(w, method);
+        }
+    }
+
+    private void WriteFunction(CWriter w, IRMethod method)
+    {
+        Scope scope = GetScope(method);
+        _fn = new FunctionState { Method = method, Scope = scope, IsVolatile = method.HasTry };
+        _fn.Body.Indent();
+        if (method.HasTry) ComputeLabelDepths(method.Body!, 0);
+
+        foreach (IRLocal local in method.Locals) LocalName(local);
+        Statements(method.Body!.Statements);
+
+        w.Comment(method.DisplayName);
+        w.Line(Signature(method));
+        w.Open();
+        bool hasDeclarations = false;
+        if (HasSelfShim(method) && IRWalk.AllExpressions(method.Body).Any(expression => expression is IRThis))
+        {
+            string type = CType(method.DeclaringType);
+            w.Line($"{type} self = ({type})self_slot;");
+            hasDeclarations = true;
+        }
+        foreach (IRParameter parameter in method.Parameters)
+        {
+            if (!scope.Incoming.TryGetValue(parameter, out string? incoming)) continue;
+            w.Line($"{CType(parameter.Type)} volatile {scope.Parameters[parameter]} = {incoming};");
+            hasDeclarations = true;
+        }
+        foreach (KeyValuePair<IRLocal, string> local in scope.Locals)
+        {
+            // "T volatile name" rather than "volatile T name": for pointer types the pointer itself must be volatile.
+            w.Line(_fn.IsVolatile ? $"{CType(local.Key.Type)} volatile {local.Value};" : $"{CType(local.Key.Type)} {local.Value};");
+            hasDeclarations = true;
+        }
+        foreach ((string type, string name) in _fn.Temporaries)
+        {
+            w.Line($"{type} {name};");
+            hasDeclarations = true;
+        }
+        if (hasDeclarations && _fn.Body.Length > 0) w.Line();
+        w.Raw(_fn.Body.ToString());
+        w.Close();
+        w.Line();
+        _fn = null!;
+    }
+
+    /// <summary>
+    /// The virtual table entry of a value type method: "self" arrives as the boxed object, the real
+    /// method wants the value (a pointer to it for structs, a copy for primitives and enums).
+    /// </summary>
+    private void WriteThunk(CWriter w, IRMethod method)
+    {
+        Scope scope = GetScope(method);
+        IRType type = method.DeclaringType;
+        string value = $"((struct {_names.BoxStruct(type)}*)self)->value";
+        var arguments = new List<string> { type.Kind == IRTypeKind.Struct ? "&" + value : value };
+        foreach (IRParameter parameter in method.Parameters)
+        {
+            arguments.Add(scope.Incoming.TryGetValue(parameter, out string? incoming) ? incoming : scope.Parameters[parameter]);
+        }
+
+        w.Comment(method.DisplayName + " called on a boxed value");
+        w.Line(ThunkSignature(method));
+        w.Open();
+        string call = $"{_names.Method(method)}({string.Join(", ", arguments)});";
+        w.Line(method.ReturnType.IsVoid ? call : "return " + call);
+        w.Close();
+        w.Line();
+    }
+
+    /// <summary>
+    /// Delegate invocation. A delegate stores the function as a generic function pointer; it is cast
+    /// back to its signature here. When the delegate has a target the function is an instance method
+    /// and receives the target as "self". C89 lowering note: the cast names "self" as cs2x_object*
+    /// while the method declares its own class pointer; all object pointers share one representation.
+    /// </summary>
+    private void WriteDelegateInvoke(CWriter w, IRMethod method)
+    {
+        Scope scope = GetScope(method);
+        string returnType = CType(method.ReturnType);
+        string parameterTypes = ParameterList(method, withNames: false, withSelf: false);
+        string withTarget = parameterTypes == "void" ? "cs2x_object*" : "cs2x_object*, " + parameterTypes;
+        string arguments = string.Join(", ", method.Parameters.Select(parameter => scope.Parameters[parameter]));
+        string prefix = method.ReturnType.IsVoid ? "" : "return ";
+        string local = UniqueLocal(scope, "delegate");
+
+        w.Comment(method.DisplayName);
+        w.Line(Signature(method));
+        w.Open();
+        w.Line($"cs2x_delegate* {local} = (cs2x_delegate*)self;");
+        w.Line($"if ({local}->target != NULL)");
+        w.Open();
+        w.Line($"{prefix}(({returnType} (*)({withTarget})){local}->method)({local}->target{(arguments.Length > 0 ? ", " + arguments : "")});");
+        if (method.ReturnType.IsVoid) w.Line("return;");
+        w.Close();
+        w.Line($"{prefix}(({returnType} (*)({parameterTypes})){local}->method)({arguments});");
+        w.Close();
+        w.Line();
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Statements
+    // ---------------------------------------------------------------------------------------------
+
+    private void Line(string text) => _fn.Body.Line(text);
+
+    private void Statements(IEnumerable<IRStatement> statements)
+    {
+        foreach (IRStatement statement in statements) Statement(statement);
+    }
+
+    /// <summary>Emits a statement as the body of a control statement, always inside braces.</summary>
+    private void Braced(IRStatement? statement)
+    {
+        _fn.Body.Open();
+        if (statement is IRBlock block) Statements(block.Statements);
+        else if (statement != null) Statement(statement);
+        _fn.Body.Close();
+    }
+
+    /// <summary>Writes the side effects that must happen before the statement that uses an expression.</summary>
+    private void Flush(List<string> effects)
+    {
+        foreach (string effect in effects) Line(Unwrap(effect) + ";");
+        effects.Clear();
+    }
+
+    private void Statement(IRStatement statement)
+    {
+        switch (statement)
+        {
+            case IRBlock block:
+                Statements(block.Statements);
+                break;
+
+            case IREmptyStatement:
+                break;
+
+            case IRExpressionStatement expression:
+                ExpressionStatement(expression.Expression);
+                break;
+
+            case IRLocalDeclaration declaration:
+                if (declaration.Initializer != null)
+                {
+                    var effects = new List<string>();
+                    string value = ValueCore(declaration.Initializer, effects);
+                    Flush(effects);
+                    Line($"{LocalName(declaration.Local)} = {Unwrap(value)};");
+                }
+                break;
+
+            case IRIf conditional:
+                If(conditional);
+                break;
+
+            case IRWhile loop:
+                Line($"while ({Unwrap(Value(loop.Condition))})");
+                Loop(loop.Body);
+                break;
+
+            case IRDoWhile loop:
+                Line("do");
+                Loop(loop.Body);
+                Line($"while ({Unwrap(Value(loop.Condition))});");
+                break;
+
+            case IRFor loop:
+                Statements(loop.Initializers);
+                string condition = loop.Condition != null ? Unwrap(Value(loop.Condition)) : "";
+                string increments = string.Join(", ", loop.Increments.Select(increment => Unwrap(StatementExpression(increment))));
+                Line($"for (; {condition}; {increments})".Replace("; )", ";)"));
+                Loop(loop.Body);
+                break;
+
+            case IRSwitch switchStatement:
+                Switch(switchStatement);
+                break;
+
+            case IRBreak:
+                Unwind(_fn.BreakDepths.Count > 0 ? _fn.BreakDepths.Peek() : 0);
+                Line("break;");
+                break;
+
+            case IRContinue:
+                Unwind(_fn.ContinueDepths.Count > 0 ? _fn.ContinueDepths.Peek() : 0);
+                Line("continue;");
+                break;
+
+            case IRReturn returned:
+                Return(returned);
+                break;
+
+            case IRLabel label:
+                // A label must be followed by a statement, hence the empty one.
+                _fn.Body.Flush(LabelName(label.Name) + ": ;");
+                break;
+
+            case IRGoto jump:
+                Unwind(_fn.LabelDepths.TryGetValue(jump.Label, out int depth) ? depth : 0);
+                Line($"goto {LabelName(jump.Label)};");
+                break;
+
+            case IRThrow thrown:
+                Throw(thrown);
+                break;
+
+            case IRTry tryStatement:
+                Try(tryStatement);
+                break;
+
+            default:
+                throw new CEmitException($"Statement '{statement.GetType().Name}' is not handled by the C emitter.");
+        }
+    }
+
+    private static string LabelName(string name) => "L_" + CNames.Sanitize(name);
+
+    private void ExpressionStatement(IRExpression expression)
+    {
+        switch (expression)
+        {
+            case IRSequence sequence:
+                foreach (IRExpression effect in sequence.Effects) ExpressionStatement(effect);
+                if (IRAnalysis.HasSideEffects(sequence.Value)) ExpressionStatement(sequence.Value);
+                break;
+
+            case IRIncrement increment:
+                {
+                    var effects = new List<string>();
+                    string target = Place(increment.Target, effects);
+                    Flush(effects);
+                    Line($"{target}{(increment.IsDecrement ? "--" : "++")};");
+                    break;
+                }
+
+            default:
+                {
+                    var effects = new List<string>();
+                    string value = ValueCore(expression, effects);
+                    Flush(effects);
+                    if (expression is IRAssignment or IRCompoundAssignment or IRCall) Line(Unwrap(value) + ";");
+                    else if (!IsIdentifier(value)) Line($"(void){value};");
+                    break;
+                }
+        }
+    }
+
+    /// <summary>An expression used only for its effect, in a place where a statement cannot go (a for increment).</summary>
+    private string StatementExpression(IRExpression expression)
+    {
+        if (expression is IRIncrement increment)
+        {
+            var effects = new List<string>();
+            string target = Place(increment.Target, effects);
+            return Comma(effects, $"{target}{(increment.IsDecrement ? "--" : "++")}");
+        }
+        return Value(expression);
+    }
+
+    private static bool IsIdentifier(string text)
+    {
+        foreach (char c in text)
+        {
+            if (!(char.IsAsciiLetterOrDigit(c) || c == '_')) return false;
+        }
+        return text.Length > 0;
+    }
+
+    private void If(IRIf conditional)
+    {
+        var effects = new List<string>();
+        string condition = ValueCore(conditional.Condition, effects);
+        Flush(effects);
+        Line($"if ({Unwrap(condition)})");
+        Braced(conditional.WhenTrue);
+
+        IRStatement? other = conditional.WhenFalse;
+        while (other != null)
+        {
+            if (other is IRBlock { Statements.Count: 0 }) break;
+            IRIf? chained = other as IRIf ?? (other is IRBlock { Statements.Count: 1 } block ? block.Statements[0] as IRIf : null);
+            if (chained == null)
+            {
+                Line("else");
+                Braced(other);
+                break;
+            }
+
+            // "else if" only when the condition needs no statements of its own in front of it.
+            var chainedEffects = new List<string>();
+            string chainedCondition = ValueCore(chained.Condition, chainedEffects);
+            if (chainedEffects.Count > 0)
+            {
+                Line("else");
+                _fn.Body.Open();
+                Flush(chainedEffects);
+                Line($"if ({Unwrap(chainedCondition)})");
+                Braced(chained.WhenTrue);
+                if (chained.WhenFalse != null && chained.WhenFalse is not IRBlock { Statements.Count: 0 })
+                {
+                    Line("else");
+                    Braced(chained.WhenFalse);
+                }
+                _fn.Body.Close();
+                break;
+            }
+
+            Line($"else if ({Unwrap(chainedCondition)})");
+            Braced(chained.WhenTrue);
+            other = chained.WhenFalse;
+        }
+    }
+
+    private void Loop(IRStatement body)
+    {
+        _fn.BreakDepths.Push(_fn.TryStack.Count);
+        _fn.ContinueDepths.Push(_fn.TryStack.Count);
+        Braced(body);
+        _fn.ContinueDepths.Pop();
+        _fn.BreakDepths.Pop();
+    }
+
+    private void Switch(IRSwitch switchStatement)
+    {
+        var effects = new List<string>();
+        string value = ValueCore(switchStatement.Value, effects);
+        Flush(effects);
+        Line($"switch ({Unwrap(value)})");
+        _fn.Body.Open();
+        _fn.BreakDepths.Push(_fn.TryStack.Count);
+        foreach (IRSwitchSection section in switchStatement.Sections)
+        {
+            foreach (IRLiteral label in section.Labels) Line($"case {Unwrap(Literal(label))}:");
+            if (section.IsDefault) Line("default:");
+            _fn.Body.Open();
+            Statements(section.Body);
+
+            // C# sections never fall through; make that explicit unless the section already jumps away.
+            IRStatement? last = LastStatement(section.Body);
+            if (last is not (IRBreak or IRReturn or IRContinue or IRGoto or IRThrow)) Line("break;");
+            _fn.Body.Close();
+        }
+        _fn.BreakDepths.Pop();
+        _fn.Body.Close();
+    }
+
+    private static IRStatement? LastStatement(IReadOnlyList<IRStatement> statements)
+    {
+        IRStatement? last = statements.Count > 0 ? statements[^1] : null;
+        while (last is IRBlock { Statements.Count: > 0 } block) last = block.Statements[^1];
+        return last;
+    }
+
+    private void Return(IRReturn returned)
+    {
+        if (returned.Value == null)
+        {
+            Unwind(0);
+            Line("return;");
+            return;
+        }
+
+        var effects = new List<string>();
+        string value = ValueCore(returned.Value, effects);
+        Flush(effects);
+        if (_fn.TryStack.Count == 0)
+        {
+            Line($"return {Unwrap(value)};");
+            return;
+        }
+
+        // Leaving try blocks: the value is computed first, then frames are popped and finally blocks run.
+        string result = NewTemporary(CType(_fn.Method.ReturnType));
+        Line($"{result} = {Unwrap(value)};");
+        Unwind(0);
+        Line($"return {result};");
+    }
+
+    private void Throw(IRThrow thrown)
+    {
+        if (thrown.Value == null)
+        {
+            if (_fn.CaughtExceptions.Count == 0) throw new CEmitException($"A rethrow outside a catch block in '{_fn.Method.DisplayName}'.");
+            Line($"cs2x_throw({_fn.CaughtExceptions.Peek()});");
+            return;
+        }
+
+        var effects = new List<string>();
+        string value = ValueCore(thrown.Value, effects);
+        Flush(effects);
+        Line($"cs2x_throw({AsObject(thrown.Value.Type, value)});");
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // try / catch / finally
+    //
+    // C89 lowering: a try block pushes a cs2x_try_frame and calls setjmp. cs2x_throw pops the top frame
+    // and longjmps to it. Code that leaves a try block in any other way (falling out, return, break,
+    // continue, goto) pops the frame itself and runs the finally blocks it leaves, which are simply
+    // emitted again at each such exit.
+    //
+    //   try { A } catch (E e) { B } finally { C }
+    //
+    // becomes
+    //
+    //   {
+    //       frame f; pending = NULL;
+    //       push f;
+    //       if (setjmp(f) == 0) {
+    //           { frame g; push g;
+    //             if (setjmp(g) == 0) { A; pop g; }
+    //             else { caught = cs2x_exception; if (caught is E) { e = caught; B } else cs2x_throw(caught); } }
+    //           pop f;
+    //       } else pending = cs2x_exception;
+    //       C
+    //       if (pending != NULL) cs2x_throw(pending);
+    //   }
+    // ---------------------------------------------------------------------------------------------
+
+    /// <summary>Records how many try regions enclose each label, so a goto knows what it leaves.</summary>
+    private void ComputeLabelDepths(IRStatement? statement, int depth)
+    {
+        switch (statement)
+        {
+            case IRBlock block:
+                foreach (IRStatement child in block.Statements) ComputeLabelDepths(child, depth);
+                break;
+            case IRLabel label:
+                _fn.LabelDepths[label.Name] = depth;
+                break;
+            case IRIf conditional:
+                ComputeLabelDepths(conditional.WhenTrue, depth);
+                ComputeLabelDepths(conditional.WhenFalse, depth);
+                break;
+            case IRWhile loop:
+                ComputeLabelDepths(loop.Body, depth);
+                break;
+            case IRDoWhile loop:
+                ComputeLabelDepths(loop.Body, depth);
+                break;
+            case IRFor loop:
+                ComputeLabelDepths(loop.Body, depth);
+                break;
+            case IRSwitch switchStatement:
+                foreach (IRSwitchSection section in switchStatement.Sections)
+                {
+                    foreach (IRStatement child in section.Body) ComputeLabelDepths(child, depth);
+                }
+                break;
+            case IRTry tryStatement:
+                int outer = tryStatement.Finally != null ? depth + 1 : depth;
+                ComputeLabelDepths(tryStatement.Body, tryStatement.Catches.Count > 0 ? outer + 1 : outer);
+                foreach (IRCatch handler in tryStatement.Catches) ComputeLabelDepths(handler.Body, outer);
+                ComputeLabelDepths(tryStatement.Finally, depth);
+                break;
+        }
+    }
+
+    /// <summary>Emits the code that leaves every try region deeper than <paramref name="depth"/>.</summary>
+    private void Unwind(int depth)
+    {
+        List<TryEntry> stack = _fn.TryStack;
+        if (stack.Count <= depth) return;
+
+        // Finally blocks run in the context outside their try statement, so the stack is cut back
+        // while they are emitted and restored afterwards.
+        var saved = new List<TryEntry>(stack);
+        for (int i = saved.Count - 1; i >= depth; i--)
+        {
+            TryEntry entry = saved[i];
+            if (entry.FrameActive) Line($"cs2x_try_top = {entry.Frame}.previous;");
+            if (entry.Finally != null)
+            {
+                stack.RemoveRange(i, stack.Count - i);
+                Statements(entry.Finally.Statements);
+            }
+        }
+        stack.Clear();
+        stack.AddRange(saved);
+    }
+
+    private void Try(IRTry tryStatement)
+    {
+        if (tryStatement.Finally == null)
+        {
+            TryCatch(tryStatement);
+            return;
+        }
+
+        string frame = UniqueLocal(_fn.Scope, "frame");
+        string pending = UniqueLocal(_fn.Scope, "pending");
+        _fn.Body.Open();
+        Line($"cs2x_try_frame {frame};");
+        Line($"cs2x_object* volatile {pending} = NULL;");
+        Line($"{frame}.previous = cs2x_try_top;");
+        Line($"cs2x_try_top = &{frame};");
+        Line($"if (setjmp({frame}.buffer) == 0)");
+        _fn.Body.Open();
+        var entry = new TryEntry { Frame = frame, FrameActive = true, Finally = tryStatement.Finally };
+        _fn.TryStack.Add(entry);
+        if (tryStatement.Catches.Count > 0) TryCatch(tryStatement);
+        else Statements(tryStatement.Body.Statements);
+        _fn.TryStack.Remove(entry);
+        Line($"cs2x_try_top = {frame}.previous;");
+        _fn.Body.Close();
+        Line("else");
+        _fn.Body.Open();
+        Line($"{pending} = cs2x_exception;");
+        _fn.Body.Close();
+        Statements(tryStatement.Finally.Statements);
+        Line($"if ({pending} != NULL) cs2x_throw({pending});");
+        _fn.Body.Close();
+    }
+
+    private void TryCatch(IRTry tryStatement)
+    {
+        string frame = UniqueLocal(_fn.Scope, "frame");
+        _fn.Body.Open();
+        Line($"cs2x_try_frame {frame};");
+        Line($"{frame}.previous = cs2x_try_top;");
+        Line($"cs2x_try_top = &{frame};");
+        Line($"if (setjmp({frame}.buffer) == 0)");
+        _fn.Body.Open();
+        var entry = new TryEntry { Frame = frame, FrameActive = true };
+        _fn.TryStack.Add(entry);
+        Statements(tryStatement.Body.Statements);
+        _fn.TryStack.Remove(entry);
+        Line($"cs2x_try_top = {frame}.previous;");
+        _fn.Body.Close();
+        Line("else");
+        _fn.Body.Open();
+
+        // cs2x_throw popped the frame before jumping here.
+        string caught = UniqueLocal(_fn.Scope, "caught");
+        Line($"cs2x_object* {caught} = cs2x_exception;");
+        _fn.CaughtExceptions.Push(caught);
+        bool first = true;
+        foreach (IRCatch handler in tryStatement.Catches)
+        {
+            Line($"{(first ? "if" : "else if")} (cs2x_is_instance({caught}, {TypeInfo(handler.ExceptionType)}))");
+            _fn.Body.Open();
+            if (handler.Local != null) Line($"{LocalName(handler.Local)} = ({CType(handler.Local.Type)}){caught};");
+            Statements(handler.Body.Statements);
+            _fn.Body.Close();
+            first = false;
+        }
+        Line("else");
+        _fn.Body.Open();
+        Line($"cs2x_throw({caught});");
+        _fn.Body.Close();
+        _fn.CaughtExceptions.Pop();
+        _fn.Body.Close();
+        _fn.Body.Close();
+    }
+}

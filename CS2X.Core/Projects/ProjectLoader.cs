@@ -1,0 +1,376 @@
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Xml.Linq;
+
+namespace CS2X.Core.Projects;
+
+public sealed class ProjectLoadException : Exception
+{
+    public ProjectLoadException(string message) : base(message)
+    {
+    }
+}
+
+/// <summary>
+/// Loads SDK-style .csproj files without MSBuild.
+///
+/// CS2X needs only a small part of a project: its source files, project references, a few compiler
+/// properties and the CS2X native items. This loader evaluates exactly that subset: PropertyGroup,
+/// ItemGroup, Import of plain .props/.targets files, Directory.Build.props, default **/*.cs globbing,
+/// $(Property) expansion and simple == / != / Exists conditions. Anything else is ignored.
+/// Loading through MSBuild (MSBuildWorkspace) is deferred until a project needs more than this.
+/// </summary>
+public sealed class ProjectLoader
+{
+    private readonly Dictionary<string, ProjectInfo> _loaded = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Loads a project from a .csproj file, or from a directory that contains exactly one.</summary>
+    public static ProjectInfo Load(string path)
+    {
+        return new ProjectLoader().LoadProject(ResolveProjectFile(path));
+    }
+
+    /// <summary>Creates a project from loose source files and already loaded references.</summary>
+    public static ProjectInfo FromSources(string name, string directory, IEnumerable<string> sourceFiles, IEnumerable<ProjectInfo> references, bool isExecutable = true)
+    {
+        var project = new ProjectInfo(name, directory, null) { IsExecutable = isExecutable };
+        project.SourceFiles.AddRange(sourceFiles.Select(Path.GetFullPath));
+        project.References.AddRange(references);
+        return project;
+    }
+
+    public static string ResolveProjectFile(string path)
+    {
+        string fullPath = Path.GetFullPath(path);
+        if (File.Exists(fullPath)) return fullPath;
+        if (Directory.Exists(fullPath))
+        {
+            string[] candidates = Directory.GetFiles(fullPath, "*.csproj");
+            if (candidates.Length == 1) return candidates[0];
+            throw new ProjectLoadException(candidates.Length == 0
+                ? $"No .csproj file was found in '{fullPath}'."
+                : $"More than one .csproj file was found in '{fullPath}'. Pass the project file explicitly.");
+        }
+        throw new ProjectLoadException($"Project '{fullPath}' does not exist.");
+    }
+
+    private ProjectInfo LoadProject(string projectFile)
+    {
+        projectFile = Path.GetFullPath(projectFile);
+        if (_loaded.TryGetValue(projectFile, out ProjectInfo? existing)) return existing;
+        if (!File.Exists(projectFile)) throw new ProjectLoadException($"Project '{projectFile}' does not exist.");
+
+        string directory = Path.GetDirectoryName(projectFile)!;
+        var project = new ProjectInfo(Path.GetFileNameWithoutExtension(projectFile), directory, projectFile);
+        _loaded.Add(projectFile, project);
+
+        var evaluation = new Evaluation(projectFile);
+        string? directoryBuildProps = FindUpwards(directory, "Directory.Build.props");
+        if (directoryBuildProps != null) evaluation.Evaluate(directoryBuildProps);
+        evaluation.Evaluate(projectFile);
+        string? directoryBuildTargets = FindUpwards(directory, "Directory.Build.targets");
+        if (directoryBuildTargets != null) evaluation.Evaluate(directoryBuildTargets);
+
+        project.Name = evaluation.Get("AssemblyName") is { Length: > 0 } assemblyName ? assemblyName : project.Name;
+        project.IsExecutable = string.Equals(evaluation.Get("OutputType"), "Exe", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(evaluation.Get("OutputType"), "WinExe", StringComparison.OrdinalIgnoreCase);
+        project.AllowUnsafe = IsTrue(evaluation.Get("AllowUnsafeBlocks"));
+        project.NullableEnabled = string.Equals(evaluation.Get("Nullable"), "enable", StringComparison.OrdinalIgnoreCase);
+        project.LanguageVersion = evaluation.Get("LangVersion") is { Length: > 0 } langVersion ? langVersion : null;
+
+        foreach (string define in (evaluation.Get("DefineConstants") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (!project.DefineConstants.Contains(define)) project.DefineConstants.Add(define);
+        }
+
+        var sources = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (!string.Equals(evaluation.Get("EnableDefaultCompileItems"), "false", StringComparison.OrdinalIgnoreCase))
+        {
+            foreach (string file in ExpandGlob(directory, "**/*.cs")) sources.Add(file);
+        }
+
+        foreach (Item item in evaluation.Items)
+        {
+            switch (item.Type)
+            {
+                case "Compile":
+                    if (item.Include != null)
+                    {
+                        foreach (string file in ExpandGlob(item.BaseDirectory, item.Include)) sources.Add(file);
+                    }
+                    if (item.Remove != null)
+                    {
+                        foreach (string file in ExpandGlob(item.BaseDirectory, item.Remove)) sources.Remove(file);
+                    }
+                    break;
+
+                case "ProjectReference":
+                    if (item.Include == null) break;
+                    if (string.Equals(item.Metadata("ReferenceOutputAssembly"), "false", StringComparison.OrdinalIgnoreCase)) break;
+                    foreach (string include in item.Include.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                    {
+                        ProjectInfo reference = LoadProject(Path.GetFullPath(Path.Combine(item.BaseDirectory, include)));
+                        if (!project.References.Contains(reference)) project.References.Add(reference);
+                    }
+                    break;
+
+                case "CS2XNativeHeader":
+                    if (item.Include != null) project.NativeHeaders.AddRange(ExpandGlob(item.BaseDirectory, item.Include));
+                    break;
+
+                case "CS2XNativeSource":
+                    if (item.Include != null) project.NativeSources.AddRange(ExpandGlob(item.BaseDirectory, item.Include));
+                    break;
+
+                case "CS2XNativeGC":
+                    if (item.Include != null)
+                    {
+                        string gc = item.Metadata("GC") ?? Path.GetFileNameWithoutExtension(item.Include);
+                        project.NativeGCSources[gc] = Path.GetFullPath(Path.Combine(item.BaseDirectory, item.Include));
+                    }
+                    break;
+            }
+        }
+
+        string objDirectory = Path.Combine(directory, "obj") + Path.DirectorySeparatorChar;
+        string binDirectory = Path.Combine(directory, "bin") + Path.DirectorySeparatorChar;
+        foreach (string file in sources)
+        {
+            if (file.StartsWith(objDirectory, StringComparison.OrdinalIgnoreCase)) continue;
+            if (file.StartsWith(binDirectory, StringComparison.OrdinalIgnoreCase)) continue;
+            project.SourceFiles.Add(file);
+        }
+        return project;
+    }
+
+    private static bool IsTrue(string? value) => string.Equals(value, "true", StringComparison.OrdinalIgnoreCase);
+
+    private static string? FindUpwards(string directory, string fileName)
+    {
+        for (DirectoryInfo? current = new DirectoryInfo(directory); current != null; current = current.Parent)
+        {
+            string candidate = Path.Combine(current.FullName, fileName);
+            if (File.Exists(candidate)) return candidate;
+        }
+        return null;
+    }
+
+    /// <summary>Expands a semicolon separated list of paths that may contain *, ** and ? wildcards.</summary>
+    internal static List<string> ExpandGlob(string baseDirectory, string patterns)
+    {
+        var result = new List<string>();
+        foreach (string raw in patterns.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            string pattern = raw.Replace('\\', '/');
+            int wildcard = pattern.IndexOfAny(new[] { '*', '?' });
+            if (wildcard < 0)
+            {
+                string file = Path.GetFullPath(Path.Combine(baseDirectory, pattern));
+                if (File.Exists(file)) result.Add(file);
+                continue;
+            }
+
+            int split = pattern.LastIndexOf('/', wildcard);
+            string fixedPart = split >= 0 ? pattern.Substring(0, split) : "";
+            string wildPart = split >= 0 ? pattern.Substring(split + 1) : pattern;
+            string root = Path.GetFullPath(Path.Combine(baseDirectory, fixedPart));
+            if (!Directory.Exists(root)) continue;
+
+            var regex = new Regex("^" + GlobToRegex(wildPart) + "$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            bool recursive = wildPart.Contains("**") || wildPart.Contains('/');
+            foreach (string file in Directory.EnumerateFiles(root, "*", recursive ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly))
+            {
+                string relative = Path.GetRelativePath(root, file).Replace('\\', '/');
+                if (regex.IsMatch(relative)) result.Add(Path.GetFullPath(file));
+            }
+        }
+        result.Sort(StringComparer.OrdinalIgnoreCase);
+        return result;
+    }
+
+    private static string GlobToRegex(string glob)
+    {
+        var builder = new StringBuilder();
+        for (int i = 0; i < glob.Length; i++)
+        {
+            char c = glob[i];
+            if (c == '*')
+            {
+                if (i + 1 < glob.Length && glob[i + 1] == '*')
+                {
+                    i++;
+                    if (i + 1 < glob.Length && glob[i + 1] == '/')
+                    {
+                        i++;
+                        builder.Append("(?:.*/)?");
+                    }
+                    else
+                    {
+                        builder.Append(".*");
+                    }
+                }
+                else
+                {
+                    builder.Append("[^/]*");
+                }
+            }
+            else if (c == '?')
+            {
+                builder.Append("[^/]");
+            }
+            else
+            {
+                builder.Append(Regex.Escape(c.ToString()));
+            }
+        }
+        return builder.ToString();
+    }
+
+    private sealed class Item
+    {
+        public string Type = "";
+        public string? Include;
+        public string? Remove;
+        public string BaseDirectory = "";
+        public Dictionary<string, string> Values = new(StringComparer.OrdinalIgnoreCase);
+        public string? Metadata(string name) => Values.TryGetValue(name, out string? value) ? value : null;
+    }
+
+    /// <summary>A tiny evaluator for the MSBuild constructs listed on <see cref="ProjectLoader"/>.</summary>
+    private sealed class Evaluation
+    {
+        private readonly Dictionary<string, string> _properties = new(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _evaluated = new(StringComparer.OrdinalIgnoreCase);
+        private string _currentFile;
+
+        public List<Item> Items { get; } = new();
+
+        public Evaluation(string projectFile)
+        {
+            _currentFile = projectFile;
+            _properties["MSBuildProjectFile"] = Path.GetFileName(projectFile);
+            _properties["MSBuildProjectName"] = Path.GetFileNameWithoutExtension(projectFile);
+            _properties["MSBuildProjectDirectory"] = Path.GetDirectoryName(projectFile)!;
+            _properties["MSBuildProjectFullPath"] = projectFile;
+            _properties["Configuration"] = "Release";
+        }
+
+        public string? Get(string name) => _properties.TryGetValue(name, out string? value) ? value : null;
+
+        public void Evaluate(string file)
+        {
+            file = Path.GetFullPath(file);
+            if (!_evaluated.Add(file)) return;
+
+            XDocument document;
+            try
+            {
+                document = XDocument.Load(file);
+            }
+            catch (Exception exception)
+            {
+                throw new ProjectLoadException($"Could not read '{file}': {exception.Message}");
+            }
+
+            string savedFile = _currentFile;
+            _currentFile = file;
+            try
+            {
+                if (document.Root == null) return;
+                foreach (XElement element in document.Root.Elements())
+                {
+                    if (!Condition(element)) continue;
+                    switch (element.Name.LocalName)
+                    {
+                        case "PropertyGroup":
+                            foreach (XElement property in element.Elements())
+                            {
+                                if (Condition(property)) _properties[property.Name.LocalName] = Expand(property.Value.Trim());
+                            }
+                            break;
+
+                        case "ItemGroup":
+                            foreach (XElement itemElement in element.Elements())
+                            {
+                                if (!Condition(itemElement)) continue;
+                                var item = new Item
+                                {
+                                    Type = itemElement.Name.LocalName,
+                                    Include = ExpandAttribute(itemElement, "Include"),
+                                    Remove = ExpandAttribute(itemElement, "Remove"),
+                                    BaseDirectory = Path.GetDirectoryName(_properties["MSBuildProjectFullPath"])!
+                                };
+                                foreach (XAttribute attribute in itemElement.Attributes())
+                                {
+                                    item.Values[attribute.Name.LocalName] = Expand(attribute.Value);
+                                }
+                                foreach (XElement metadata in itemElement.Elements())
+                                {
+                                    item.Values[metadata.Name.LocalName] = Expand(metadata.Value.Trim());
+                                }
+                                Items.Add(item);
+                            }
+                            break;
+
+                        case "Import":
+                            string? importPath = ExpandAttribute(element, "Project");
+                            if (string.IsNullOrEmpty(importPath) || element.Attribute("Sdk") != null) break;
+                            string resolved = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(file)!, importPath));
+                            if (File.Exists(resolved)) Evaluate(resolved);
+                            break;
+                    }
+                }
+            }
+            finally
+            {
+                _currentFile = savedFile;
+            }
+        }
+
+        private string? ExpandAttribute(XElement element, string name)
+        {
+            string? value = element.Attribute(name)?.Value;
+            return value == null ? null : Expand(value);
+        }
+
+        private string Expand(string value)
+        {
+            if (!value.Contains("$(")) return value;
+            return Regex.Replace(value, @"\$\(([A-Za-z_][A-Za-z0-9_]*)\)", match =>
+            {
+                string name = match.Groups[1].Value;
+                if (string.Equals(name, "MSBuildThisFileDirectory", StringComparison.OrdinalIgnoreCase))
+                {
+                    return Path.GetDirectoryName(_currentFile)! + Path.DirectorySeparatorChar;
+                }
+                if (string.Equals(name, "MSBuildThisFileFullPath", StringComparison.OrdinalIgnoreCase)) return _currentFile;
+                return _properties.TryGetValue(name, out string? property) ? property : "";
+            });
+        }
+
+        private bool Condition(XElement element)
+        {
+            string? condition = element.Attribute("Condition")?.Value;
+            if (string.IsNullOrWhiteSpace(condition)) return true;
+            string expanded = Expand(condition).Trim();
+
+            Match exists = Regex.Match(expanded, @"^(!)?\s*Exists\(\s*'([^']*)'\s*\)$", RegexOptions.IgnoreCase);
+            if (exists.Success)
+            {
+                string path = Path.Combine(Path.GetDirectoryName(_currentFile)!, exists.Groups[2].Value);
+                bool found = File.Exists(path) || Directory.Exists(path);
+                return exists.Groups[1].Success ? !found : found;
+            }
+
+            Match comparison = Regex.Match(expanded, @"^'([^']*)'\s*(==|!=)\s*'([^']*)'$");
+            if (comparison.Success)
+            {
+                bool equal = string.Equals(comparison.Groups[1].Value, comparison.Groups[3].Value, StringComparison.OrdinalIgnoreCase);
+                return comparison.Groups[2].Value == "==" ? equal : !equal;
+            }
+
+            // Conditions outside the supported subset are treated as false, so nothing is included by accident.
+            return false;
+        }
+    }
+}

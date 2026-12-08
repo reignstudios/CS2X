@@ -1,0 +1,1160 @@
+using System.Collections.Immutable;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Operations;
+
+namespace CS2X.IntermediateSyntax.Loading;
+
+public sealed partial class RoslynLoader
+{
+    private IRType BooleanType => GetType(_main.GetSpecialType(SpecialType.System_Boolean));
+    private IRType Int32Type => GetType(_main.GetSpecialType(SpecialType.System_Int32));
+    private IRType VoidType => GetType(_main.GetSpecialType(SpecialType.System_Void));
+
+    private static IRExpression MakeLiteral(IRType type, object? value)
+    {
+        if (value == null) return type.IsReferenceType ? new IRLiteral(type, null) : new IRDefault(type);
+        return new IRLiteral(type, value);
+    }
+
+    private IRExpression Expr(IOperation operation)
+    {
+        Location? saved = _currentLocation;
+        _currentLocation = operation.Syntax.GetLocation();
+        try
+        {
+            if (operation.ConstantValue.HasValue)
+            {
+                if (operation.Type == null) return new IRLiteral(_program.ObjectType!, null);
+                ITypeSymbol constantType = Substitute(operation.Type, _ctx.TypeMap);
+                if (constantType.TypeKind != TypeKind.Interface && constantType.TypeKind != TypeKind.TypeParameter)
+                {
+                    return MakeLiteral(GetType(constantType), operation.ConstantValue.Value);
+                }
+            }
+            return ExprCore(operation);
+        }
+        finally
+        {
+            _currentLocation = saved;
+        }
+    }
+
+    private IRExpression ExprCore(IOperation operation)
+    {
+        switch (operation)
+        {
+            case ILiteralOperation literal:
+                return MakeLiteral(TypeOf(literal.Type), literal.ConstantValue.Value);
+
+            case ILocalReferenceOperation local:
+                return LocalStorage(local.Local);
+
+            case IParameterReferenceOperation parameter:
+                return ParameterStorage(parameter.Parameter);
+
+            case IInstanceReferenceOperation instance:
+                if (instance.ReferenceKind == InstanceReferenceKind.ImplicitReceiver)
+                {
+                    if (_ctx.ImplicitReceivers.Count > 0) return _ctx.ImplicitReceivers.Peek();
+                    Unsupported("This initializer");
+                    return new IRDefault(TypeOf(instance.Type));
+                }
+                return ThisReference();
+
+            case IFieldReferenceOperation field:
+                return new IRFieldAccess(
+                    field.Instance != null ? Expr(field.Instance) : null,
+                    GetField(Substitute(field.Field, _ctx.TypeMap)));
+
+            case IPropertyReferenceOperation property:
+                return LowerPropertyRead(property);
+
+            case IArrayElementReferenceOperation element:
+                if (element.Indices.Length != 1)
+                {
+                    Unsupported("Multi-dimensional arrays");
+                    return new IRDefault(TypeOf(element.Type));
+                }
+                IRExpression array = Expr(element.ArrayReference);
+                if (array.Type.Kind != IRTypeKind.Array)
+                {
+                    Unsupported("Indexing this value");
+                    return new IRDefault(TypeOf(element.Type));
+                }
+                return new IRArrayElement(array, Convert(Expr(element.Indices[0]), Int32Type, isExplicit: true));
+
+            case IInvocationOperation invocation:
+                return LowerInvocation(invocation);
+
+            case IObjectCreationOperation creation:
+                return LowerObjectCreation(creation);
+
+            case IArrayCreationOperation creation:
+                return LowerArrayCreation(creation);
+
+            case IBinaryOperation binary:
+                return LowerBinary(binary);
+
+            case IUnaryOperation unary:
+                return LowerUnary(unary);
+
+            case ISimpleAssignmentOperation assignment:
+                return LowerAssignment(assignment);
+
+            case ICompoundAssignmentOperation compound:
+                return LowerCompoundAssignment(compound);
+
+            case IIncrementOrDecrementOperation increment:
+                return LowerIncrement(increment);
+
+            case IConditionalOperation conditional:
+                {
+                    IRType type = TypeOf(conditional.Type);
+                    if (conditional.WhenFalse == null)
+                    {
+                        Unsupported("This conditional expression");
+                        return new IRDefault(type);
+                    }
+                    return new IRConditional(type, Expr(conditional.Condition), Coerce(Expr(conditional.WhenTrue), type), Coerce(Expr(conditional.WhenFalse), type));
+                }
+
+            case ICoalesceOperation coalesce:
+                return LowerCoalesce(coalesce);
+
+            case IConversionOperation conversion:
+                return LowerConversion(conversion);
+
+            case IIsTypeOperation isType:
+                {
+                    IRExpression operand = Expr(isType.ValueOperand);
+                    IRType target = TypeOf(isType.TypeOperand);
+                    IRExpression result = operand.Type.IsValueType
+                        ? new IRLiteral(BooleanType, ReferenceEquals(operand.Type, target))
+                        : new IRIsInstance(BooleanType, operand, target);
+                    return isType.IsNegated ? new IRUnary(BooleanType, IRUnaryOperator.LogicalNot, result) : result;
+                }
+
+            case IDefaultValueOperation defaultValue:
+                {
+                    IRType type = TypeOf(defaultValue.Type);
+                    return type.IsReferenceType ? new IRLiteral(type, null) : new IRDefault(type);
+                }
+
+            case IDelegateCreationOperation delegateCreation:
+                return LowerDelegateCreation(delegateCreation);
+
+            case IDeclarationExpressionOperation declaration:
+                return Expr(declaration.Expression);
+
+            case IDiscardOperation discard:
+                return new IRLocalReference(NewTemporary(TypeOf(discard.Type)));
+
+            case IInterpolatedStringOperation interpolated:
+                return LowerInterpolatedString(interpolated);
+
+            case IParenthesizedOperation parenthesized:
+                return Expr(parenthesized.Operand);
+
+            case IAnonymousFunctionOperation:
+                Unsupported("Lambdas and anonymous methods (use a local function or a method instead)");
+                return new IRDefault(ErrorType());
+
+            case IThrowOperation:
+                Unsupported("Throw expressions (use a throw statement)");
+                return new IRDefault(ErrorType());
+
+            case IAwaitOperation:
+                Unsupported("async/await");
+                return new IRDefault(ErrorType());
+
+            case IIsPatternOperation:
+            case ISwitchExpressionOperation:
+                Unsupported("Pattern matching");
+                return new IRDefault(TypeOf(operation.Type));
+
+            case ITupleOperation:
+                Unsupported("Tuples");
+                return new IRDefault(ErrorType());
+
+            case IConditionalAccessOperation:
+                Unsupported("The null-conditional operator (?.)");
+                return new IRDefault(ErrorType());
+
+            case ITypeOfOperation:
+                Unsupported("typeof");
+                return new IRDefault(ErrorType());
+
+            case ISizeOfOperation:
+                Unsupported("sizeof of this type");
+                return new IRDefault(Int32Type);
+
+            default:
+                Unsupported($"This expression ({operation.Kind})");
+                return new IRDefault(ErrorType());
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Conversions
+    // ---------------------------------------------------------------------------------------------
+
+    /// <summary>Applies an implicit conversion to <paramref name="target"/> when the types differ.</summary>
+    private IRExpression Coerce(IRExpression expression, IRType target) => Convert(expression, target, isExplicit: false);
+
+    private IRExpression Convert(IRExpression expression, IRType target, bool isExplicit)
+    {
+        IRType source = expression.Type;
+        if (ReferenceEquals(source, target) || target.IsVoid) return expression;
+
+        if (expression is IRLiteral { Value: null } && target.IsReferenceType) return new IRLiteral(target, null);
+
+        if (source.IsScalar && target.IsScalar)
+        {
+            if (expression is IRLiteral literal && !target.IsFloatingPoint == !source.IsFloatingPoint && !isExplicit)
+            {
+                return new IRLiteral(target, literal.Value);
+            }
+            return new IRCast(target, expression, IRCastKind.Numeric);
+        }
+
+        if (source.IsReferenceType && target.IsReferenceType)
+        {
+            if (source.IsSubclassOf(target)) return new IRCast(target, expression, IRCastKind.Upcast);
+            if (target.IsSubclassOf(source)) return new IRCast(target, expression, IRCastKind.Downcast);
+            Unsupported($"Converting '{source.FullName}' to '{target.FullName}'");
+            return new IRLiteral(target, null);
+        }
+
+        if (source.IsValueType && target.IsReferenceType)
+        {
+            if (ReferenceEquals(target, _program.ObjectType) || ReferenceEquals(target, _program.ValueTypeType) || source.IsSubclassOf(target))
+            {
+                return new IRCast(target, expression, IRCastKind.Box);
+            }
+        }
+        else if (source.IsReferenceType && target.IsValueType)
+        {
+            return new IRCast(target, expression, IRCastKind.Unbox);
+        }
+
+        Unsupported($"Converting '{source.FullName}' to '{target.FullName}'");
+        return new IRDefault(target);
+    }
+
+    private IRExpression LowerConversion(IConversionOperation conversion)
+    {
+        ITypeSymbol targetSymbol = Substitute(conversion.Type!, _ctx.TypeMap);
+
+        if (conversion.OperatorMethod != null)
+        {
+            IMethodSymbol method = Substitute(conversion.OperatorMethod, _ctx.TypeMap);
+            if (method.ContainingType.TypeKind == TypeKind.Interface)
+            {
+                Unsupported("Static interface members");
+                return new IRDefault(GetType(targetSymbol));
+            }
+            IRMethod irMethod = GetMethod(method);
+            IRExpression argument = Convert(Expr(conversion.Operand), irMethod.Parameters[0].Type, isExplicit: true);
+            return Convert(new IRCall(irMethod, null, new[] { argument }, false), GetType(targetSymbol), isExplicit: true);
+        }
+
+        if (targetSymbol.TypeKind == TypeKind.Interface)
+        {
+            Report(TypeClassId,
+                $"Cannot convert a value to interface '{targetSymbol.ToDisplayString()}'. Interfaces are Type Classes: pass the value to a parameter of the interface type instead.",
+                _currentLocation);
+            return Expr(conversion.Operand);
+        }
+
+        IRExpression operand = Expr(conversion.Operand);
+        IRType target = GetType(targetSymbol);
+
+        if (conversion.IsTryCast)
+        {
+            if (!target.IsReferenceType || !operand.Type.IsReferenceType)
+            {
+                Unsupported("'as' with a value type");
+                return new IRDefault(target);
+            }
+            if (ReferenceEquals(operand.Type, target) || operand.Type.IsSubclassOf(target)) return Coerce(operand, target);
+            return new IRAsInstance(operand, target);
+        }
+
+        return Convert(operand, target, !conversion.Conversion.IsImplicit);
+    }
+
+    private IRExpression LowerCoalesce(ICoalesceOperation coalesce)
+    {
+        IRExpression value = Expr(coalesce.Value);
+        IRType type = TypeOf(coalesce.Type);
+        if (!value.Type.IsReferenceType)
+        {
+            Unsupported("'??' on a nullable value type");
+            return new IRDefault(type);
+        }
+
+        var effects = new List<IRExpression>();
+        IRExpression stable = Stabilize(value, effects);
+        var result = new IRConditional(
+            type,
+            new IRBinary(BooleanType, IRBinaryOperator.NotEqual, stable, new IRLiteral(stable.Type, null)),
+            Coerce(stable, type),
+            Coerce(Expr(coalesce.WhenNull), type));
+        return effects.Count > 0 ? new IRSequence(effects, result) : result;
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Temporaries
+    // ---------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Returns an expression that yields the same value every time it is evaluated, copying the value to
+    /// a temporary (as an effect) when needed.
+    /// </summary>
+    private IRExpression Stabilize(IRExpression expression, List<IRExpression> effects)
+    {
+        if (IRAnalysis.IsRepeatable(expression)) return expression;
+        var temporary = new IRLocalReference(NewTemporary(expression.Type));
+        effects.Add(new IRAssignment(temporary, expression));
+        return temporary;
+    }
+
+    /// <summary>Returns a storage location equivalent to <paramref name="target"/> that can be evaluated twice.</summary>
+    private IRExpression StabilizeStorage(IRExpression target, List<IRExpression> effects)
+    {
+        switch (target)
+        {
+            case IRLocalReference:
+            case IRParameterReference:
+            case IRThis:
+                return target;
+
+            case IRFieldAccess field:
+                if (field.Instance == null) return target;
+                return new IRFieldAccess(
+                    field.Instance.Type.IsValueType ? StabilizeStorage(field.Instance, effects) : Stabilize(field.Instance, effects),
+                    field.Field);
+
+            case IRArrayElement element:
+                return new IRArrayElement(Stabilize(element.Array, effects), Stabilize(element.Index, effects));
+
+            default:
+                Unsupported("This assignment target");
+                return target;
+        }
+    }
+
+    private static IRExpression Sequence(List<IRExpression> effects, IRExpression value)
+    {
+        return effects.Count > 0 ? new IRSequence(effects, value) : value;
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Calls
+    // ---------------------------------------------------------------------------------------------
+
+    private IOperation StripInterfaceConversions(IOperation operation)
+    {
+        while (operation is IConversionOperation { OperatorMethod: null } conversion
+            && conversion.Type != null
+            && Substitute(conversion.Type, _ctx.TypeMap).TypeKind == TypeKind.Interface)
+        {
+            operation = conversion.Operand;
+        }
+        return operation;
+    }
+
+    private IRExpression[] LowerArguments(
+        IMethodSymbol target,
+        ImmutableArray<IArgumentOperation> arguments,
+        out ImmutableArray<ITypeSymbol> typeClassArguments,
+        int offset = 0,
+        IRExpression? receiverArgument = null)
+    {
+        int count = target.Parameters.Length;
+        var result = new IRExpression?[count];
+        var typeClass = new ITypeSymbol?[count];
+        int lastOrdinal = -1;
+        bool outOfOrder = false;
+
+        if (receiverArgument != null && count > 0)
+        {
+            result[0] = LowerArgument(target.Parameters[0], receiverArgument, null, typeClass);
+        }
+
+        foreach (IArgumentOperation argument in arguments)
+        {
+            if (argument.Parameter == null) continue;
+            int ordinal = argument.Parameter.Ordinal + offset;
+            if (ordinal >= count) continue;
+            if (ordinal < lastOrdinal) outOfOrder = true;
+            lastOrdinal = ordinal;
+            result[ordinal] = LowerArgument(target.Parameters[ordinal], null, argument.Value, typeClass);
+        }
+
+        for (int i = 0; i < count; i++)
+        {
+            result[i] ??= new IRDefault(TypeOf(target.Parameters[i].Type));
+        }
+
+        if (outOfOrder && result.Count(argument => IRAnalysis.HasSideEffects(argument!)) > 1)
+        {
+            Unsupported("Named arguments that change the evaluation order of arguments with side effects");
+        }
+
+        typeClassArguments = typeClass.Where(symbol => symbol != null).Select(symbol => symbol!).ToImmutableArray();
+        return result!;
+    }
+
+    private IRExpression LowerArgument(IParameterSymbol parameter, IRExpression? lowered, IOperation? value, ITypeSymbol?[] typeClass)
+    {
+        if (parameter.Type.TypeKind == TypeKind.Interface)
+        {
+            IRExpression concrete = lowered ?? Expr(StripInterfaceConversions(value!));
+            if (concrete.Type.Symbol is ITypeSymbol { TypeKind: not TypeKind.Interface } symbol && concrete is not IRLiteral { Value: null })
+            {
+                typeClass[parameter.Ordinal] = symbol;
+            }
+            else
+            {
+                Report(TypeClassId,
+                    $"Cannot tell which concrete type is passed for interface (Type Class) parameter '{parameter.Name}'. Pass a value of a class or struct type.",
+                    _currentLocation);
+            }
+            return concrete;
+        }
+
+        IRExpression argument = lowered ?? Expr(value!);
+        return parameter.RefKind == RefKind.None ? Coerce(argument, TypeOf(parameter.Type)) : argument;
+    }
+
+    private static IMethodSymbol? FindOverride(ITypeSymbol type, IMethodSymbol baseMethod)
+    {
+        for (ITypeSymbol? current = type; current != null; current = current.BaseType)
+        {
+            foreach (IMethodSymbol candidate in current.GetMembers(baseMethod.Name).OfType<IMethodSymbol>())
+            {
+                for (IMethodSymbol? overridden = candidate; overridden != null; overridden = overridden.OverriddenMethod)
+                {
+                    if (SymbolComparer.Equals(overridden, baseMethod)) return candidate;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static bool IsVirtualMember(IMethodSymbol method) => method.IsVirtual || method.IsAbstract || method.IsOverride;
+
+    /// <summary>
+    /// Resolves which concrete method a call binds to: an interface (Type Class) member becomes the
+    /// receiver type's implementation, and calls on value types bind statically.
+    /// </summary>
+    private void ResolveDispatch(ref IMethodSymbol target, ref IRExpression? instance, ref bool isVirtual)
+    {
+        if (instance == null || target.IsStatic)
+        {
+            isVirtual = false;
+            return;
+        }
+
+        var receiverSymbol = instance.Type.Symbol as ITypeSymbol;
+        if (target.ContainingType.TypeKind == TypeKind.Interface)
+        {
+            IMethodSymbol member = target.IsGenericMethod ? target.ConstructedFrom : target;
+            IMethodSymbol? implementation = receiverSymbol?.FindImplementationForInterfaceMember(member) as IMethodSymbol;
+            if (implementation == null)
+            {
+                Report(TypeClassId,
+                    $"Type '{instance.Type.FullName}' does not implement '{target.ToDisplayString()}'. Default interface methods are not supported.",
+                    _currentLocation);
+                return;
+            }
+            if (target.IsGenericMethod) implementation = implementation.Construct(target.TypeArguments.ToArray());
+            target = implementation;
+            isVirtual = true;
+        }
+
+        if (instance.Type.IsValueType)
+        {
+            isVirtual = false;
+            if (target.ContainingType.TypeKind == TypeKind.Class && receiverSymbol != null)
+            {
+                IMethodSymbol resolved = FindOverride(receiverSymbol, target) ?? target;
+                target = resolved;
+                if (resolved.ContainingType.TypeKind == TypeKind.Class)
+                {
+                    instance = new IRCast(GetType(resolved.ContainingType), instance, IRCastKind.Box);
+                }
+            }
+        }
+        else
+        {
+            isVirtual = isVirtual && IsVirtualMember(target);
+        }
+    }
+
+    private IRExpression MakeCall(IMethodSymbol target, IRExpression? instance, IRExpression[] arguments, ImmutableArray<ITypeSymbol> typeClassArguments, bool isVirtual)
+    {
+        ResolveDispatch(ref target, ref instance, ref isVirtual);
+        if (target.ContainingType.TypeKind == TypeKind.Interface)
+        {
+            if (target.IsStatic) Unsupported("Static interface members");
+            return new IRDefault(GetType(target.ReturnType.TypeKind == TypeKind.Interface ? _main.GetSpecialType(SpecialType.System_Object) : target.ReturnType));
+        }
+        IRMethod method = GetMethod(target, typeClassArguments);
+        return new IRCall(method, method.IsStatic ? null : instance, arguments, isVirtual && method.IsVirtual);
+    }
+
+    private IRExpression LowerInvocation(IInvocationOperation invocation)
+    {
+        IMethodSymbol original = invocation.TargetMethod;
+        IMethodSymbol target = Substitute(original, _ctx.TypeMap);
+
+        if (target.MethodKind == MethodKind.LocalFunction)
+        {
+            IRMethod localFunction = GetLocalFunction(target);
+            IRExpression[] localArguments = LowerArguments(target.OriginalDefinition, invocation.Arguments, out _);
+            for (int i = 0; i < localArguments.Length; i++)
+            {
+                if (!localFunction.Parameters[i].IsByReference) localArguments[i] = Coerce(localArguments[i], localFunction.Parameters[i].Type);
+            }
+            return new IRCall(localFunction, localFunction.IsStatic ? null : EnvironmentReference(localFunction.DeclaringType), localArguments, false);
+        }
+
+        bool reduced = original.ReducedFrom != null && invocation.Instance != null;
+        IRExpression? instance = invocation.Instance != null ? Expr(invocation.Instance) : null;
+        IRExpression[] arguments = reduced
+            ? LowerArguments(target, invocation.Arguments, out ImmutableArray<ITypeSymbol> typeClassArguments, 1, instance)
+            : LowerArguments(target, invocation.Arguments, out typeClassArguments);
+        if (reduced) instance = null;
+
+        return MakeCall(target, instance, arguments, typeClassArguments, invocation.IsVirtual);
+    }
+
+    private IRExpression LowerObjectCreation(IObjectCreationOperation creation)
+    {
+        IRType type = TypeOf(creation.Type);
+        IRExpression result;
+        if (creation.Constructor == null || (type.IsValueType && creation.Constructor.IsImplicitlyDeclared))
+        {
+            result = new IRDefault(type);
+        }
+        else
+        {
+            IMethodSymbol constructor = Substitute(creation.Constructor, _ctx.TypeMap);
+            IRExpression[] arguments = LowerArguments(constructor, creation.Arguments, out ImmutableArray<ITypeSymbol> typeClassArguments);
+            IRMethod method = GetMethod(constructor, typeClassArguments);
+            result = method.IsNativeFactory
+                ? new IRCall(method, null, arguments, false)
+                : new IRNewObject(type, method, arguments);
+        }
+
+        if (creation.Initializer == null || creation.Initializer.Initializers.Length == 0) return result;
+
+        var temporary = new IRLocalReference(NewTemporary(type));
+        var effects = new List<IRExpression> { new IRAssignment(temporary, result) };
+        _ctx.ImplicitReceivers.Push(temporary);
+        try
+        {
+            foreach (IOperation initializer in creation.Initializer.Initializers)
+            {
+                if (initializer is IMemberInitializerOperation)
+                {
+                    Unsupported("Nested object initializers", initializer.Syntax);
+                    continue;
+                }
+                effects.Add(Expr(initializer));
+            }
+        }
+        finally
+        {
+            _ctx.ImplicitReceivers.Pop();
+        }
+        return new IRSequence(effects, temporary);
+    }
+
+    private IRExpression LowerArrayCreation(IArrayCreationOperation creation)
+    {
+        IRType type = TypeOf(creation.Type);
+        if (creation.DimensionSizes.Length != 1 || type.Kind != IRTypeKind.Array)
+        {
+            Unsupported("Multi-dimensional arrays");
+            return new IRLiteral(type, null);
+        }
+
+        IRExpression length = Convert(Expr(creation.DimensionSizes[0]), Int32Type, isExplicit: true);
+        List<IRExpression>? elements = null;
+        if (creation.Initializer != null)
+        {
+            elements = new List<IRExpression>();
+            foreach (IOperation element in creation.Initializer.ElementValues)
+            {
+                elements.Add(Coerce(Expr(element), type.ElementType!));
+            }
+        }
+        return new IRNewArray(type, length, elements);
+    }
+
+    private IRExpression LowerDelegateCreation(IDelegateCreationOperation creation)
+    {
+        IRType delegateType = TypeOf(creation.Type);
+        if (creation.Target is not IMethodReferenceOperation reference)
+        {
+            Unsupported("Lambdas and anonymous methods (use a local function or a method instead)");
+            return new IRLiteral(delegateType, null);
+        }
+
+        IMethodSymbol target = Substitute(reference.Method, _ctx.TypeMap);
+        if (target.MethodKind == MethodKind.LocalFunction)
+        {
+            IRMethod localFunction = GetLocalFunction(target);
+            return new IRDelegateCreation(delegateType, localFunction.IsStatic ? null : EnvironmentReference(localFunction.DeclaringType), localFunction, false);
+        }
+
+        if (reference.Method.ReducedFrom != null)
+        {
+            Unsupported("Creating a delegate from an extension method called on an instance");
+            return new IRLiteral(delegateType, null);
+        }
+
+        IRExpression? instance = reference.Instance != null && !target.IsStatic ? Expr(reference.Instance) : null;
+        bool isVirtual = reference.IsVirtual;
+        ResolveDispatch(ref target, ref instance, ref isVirtual);
+        if (instance != null && instance.Type.IsValueType)
+        {
+            Unsupported("Creating a delegate from an instance method of a value type");
+            return new IRLiteral(delegateType, null);
+        }
+        if (target.Parameters.Any(parameter => parameter.Type.TypeKind == TypeKind.Interface))
+        {
+            Report(TypeClassId, "A method with an interface (Type Class) parameter cannot be converted to a delegate.", _currentLocation);
+            return new IRLiteral(delegateType, null);
+        }
+
+        IRMethod method = GetMethod(target);
+        return new IRDelegateCreation(delegateType, instance, method, isVirtual && method.IsVirtual);
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Properties
+    // ---------------------------------------------------------------------------------------------
+
+    private IPropertySymbol ResolveProperty(IPropertyReferenceOperation reference, out IRExpression? instance)
+    {
+        IPropertySymbol property = Substitute(reference.Property, _ctx.TypeMap);
+        instance = reference.Instance != null && !property.IsStatic ? Expr(reference.Instance) : null;
+
+        if (property.ContainingType.TypeKind == TypeKind.Interface && instance?.Type.Symbol is ITypeSymbol receiver)
+        {
+            if (receiver.FindImplementationForInterfaceMember(property) is IPropertySymbol implementation)
+            {
+                property = implementation;
+            }
+            else
+            {
+                Report(TypeClassId, $"Type '{instance.Type.FullName}' does not implement '{property.ToDisplayString()}'.", _currentLocation);
+            }
+        }
+        return property;
+    }
+
+    private IRField? BackingField(IPropertySymbol property)
+    {
+        IFieldSymbol? definition = FindBackingField(property);
+        if (definition == null) return null;
+        return GetField(FindMember(property.ContainingType, definition));
+    }
+
+    private static bool IsBaseAccess(IOperation? instance) => instance?.Syntax is BaseExpressionSyntax;
+
+    private IRExpression[] LowerIndexArguments(IPropertySymbol property, ImmutableArray<IArgumentOperation> arguments)
+    {
+        var result = new IRExpression[property.Parameters.Length];
+        foreach (IArgumentOperation argument in arguments)
+        {
+            if (argument.Parameter == null) continue;
+            int ordinal = argument.Parameter.Ordinal;
+            result[ordinal] = Coerce(Expr(argument.Value), GetType(property.Parameters[ordinal].Type));
+        }
+        for (int i = 0; i < result.Length; i++) result[i] ??= new IRDefault(GetType(property.Parameters[i].Type));
+        return result;
+    }
+
+    private IRExpression LowerPropertyRead(IPropertyReferenceOperation reference)
+    {
+        IPropertySymbol property = ResolveProperty(reference, out IRExpression? instance);
+        IRField? field = BackingField(property);
+        if (field != null) return new IRFieldAccess(field.IsStatic ? null : instance, field);
+
+        if (property.GetMethod == null)
+        {
+            Unsupported($"Reading property '{property.Name}'");
+            return new IRDefault(TypeOf(reference.Type));
+        }
+
+        IRExpression[] arguments = LowerIndexArguments(property, reference.Arguments);
+        return MakeCall(property.GetMethod, instance, arguments, ImmutableArray<ITypeSymbol>.Empty, !IsBaseAccess(reference.Instance));
+    }
+
+    private bool IsAccessorProperty(IOperation target, out IPropertyReferenceOperation reference)
+    {
+        reference = (target as IPropertyReferenceOperation)!;
+        if (reference == null) return false;
+        return !HasBackingFieldAfterResolution(reference);
+    }
+
+    private bool HasBackingFieldAfterResolution(IPropertyReferenceOperation reference)
+    {
+        IPropertySymbol property = Substitute(reference.Property, _ctx.TypeMap);
+        if (property.ContainingType.TypeKind != TypeKind.Interface) return FindBackingField(property) != null;
+        if (reference.Instance == null) return false;
+        IOperation instanceOperation = reference.Instance;
+        ITypeSymbol? receiver = instanceOperation is IParameterReferenceOperation parameter && _ctx.Parameters.TryGetValue(parameter.Parameter, out IRParameter? irParameter)
+            ? irParameter.Type.Symbol as ITypeSymbol
+            : instanceOperation.Type != null ? Substitute(instanceOperation.Type, _ctx.TypeMap) : null;
+        return receiver?.FindImplementationForInterfaceMember(property) is IPropertySymbol implementation && FindBackingField(implementation) != null;
+    }
+
+    /// <summary>
+    /// Writes a property that has accessor methods (indexers). <paramref name="makeValue"/> receives the
+    /// current value when <paramref name="needsCurrent"/> is set and returns the value to store.
+    /// </summary>
+    private IRExpression LowerAccessorWrite(
+        IPropertyReferenceOperation reference,
+        bool resultUnused,
+        bool needsCurrent,
+        bool isPostfix,
+        Func<IRExpression?, IRExpression> makeValue)
+    {
+        IPropertySymbol property = ResolveProperty(reference, out IRExpression? instance);
+        IRType propertyType = GetType(property.Type);
+        if (property.SetMethod == null || (needsCurrent && property.GetMethod == null))
+        {
+            Unsupported($"Writing property '{property.Name}'");
+            return new IRDefault(propertyType);
+        }
+
+        IRExpression[] arguments = LowerIndexArguments(property, reference.Arguments);
+        bool isVirtual = !IsBaseAccess(reference.Instance);
+        var effects = new List<IRExpression>();
+
+        if (needsCurrent)
+        {
+            if (instance != null)
+            {
+                instance = instance.Type.IsValueType ? StabilizeStorage(instance, effects) : Stabilize(instance, effects);
+            }
+            for (int i = 0; i < arguments.Length; i++) arguments[i] = Stabilize(arguments[i], effects);
+        }
+
+        IRExpression Setter(IRExpression value)
+        {
+            var setterArguments = new IRExpression[arguments.Length + 1];
+            arguments.CopyTo(setterArguments, 0);
+            setterArguments[arguments.Length] = value;
+            return MakeCall(property.SetMethod!, instance, setterArguments, ImmutableArray<ITypeSymbol>.Empty, isVirtual);
+        }
+
+        IRExpression? current = needsCurrent
+            ? MakeCall(property.GetMethod!, instance, (IRExpression[])arguments.Clone(), ImmutableArray<ITypeSymbol>.Empty, isVirtual)
+            : null;
+
+        if (resultUnused)
+        {
+            return Sequence(effects, Setter(Convert(makeValue(current), propertyType, isExplicit: true)));
+        }
+
+        if (isPostfix && current != null)
+        {
+            var old = new IRLocalReference(NewTemporary(propertyType));
+            effects.Add(new IRAssignment(old, current));
+            effects.Add(Setter(Convert(makeValue(old), propertyType, isExplicit: true)));
+            return new IRSequence(effects, old);
+        }
+
+        var stored = new IRLocalReference(NewTemporary(propertyType));
+        effects.Add(new IRAssignment(stored, Convert(makeValue(current), propertyType, isExplicit: true)));
+        effects.Add(Setter(stored));
+        return new IRSequence(effects, stored);
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Assignments
+    // ---------------------------------------------------------------------------------------------
+
+    private static bool IsResultUnused(IOperation operation) => operation.Parent is IExpressionStatementOperation;
+
+    private IRExpression LowerAssignment(ISimpleAssignmentOperation assignment)
+    {
+        if (assignment.IsRef) Unsupported("ref assignment");
+
+        if (IsAccessorProperty(assignment.Target, out IPropertyReferenceOperation property))
+        {
+            return LowerAccessorWrite(property, IsResultUnused(assignment), needsCurrent: false, isPostfix: false, _ => Expr(assignment.Value));
+        }
+
+        if (assignment.Target is IDiscardOperation) return Expr(assignment.Value);
+
+        IRExpression target = Expr(assignment.Target);
+        return new IRAssignment(target, Coerce(Expr(assignment.Value), target.Type));
+    }
+
+    private static IRBinaryOperator? MapBinaryOperator(BinaryOperatorKind kind)
+    {
+        return kind switch
+        {
+            BinaryOperatorKind.Add => IRBinaryOperator.Add,
+            BinaryOperatorKind.Subtract => IRBinaryOperator.Subtract,
+            BinaryOperatorKind.Multiply => IRBinaryOperator.Multiply,
+            BinaryOperatorKind.Divide => IRBinaryOperator.Divide,
+            BinaryOperatorKind.Remainder => IRBinaryOperator.Remainder,
+            BinaryOperatorKind.LeftShift => IRBinaryOperator.ShiftLeft,
+            BinaryOperatorKind.RightShift => IRBinaryOperator.ShiftRight,
+            BinaryOperatorKind.And => IRBinaryOperator.BitwiseAnd,
+            BinaryOperatorKind.Or => IRBinaryOperator.BitwiseOr,
+            BinaryOperatorKind.ExclusiveOr => IRBinaryOperator.ExclusiveOr,
+            BinaryOperatorKind.ConditionalAnd => IRBinaryOperator.LogicalAnd,
+            BinaryOperatorKind.ConditionalOr => IRBinaryOperator.LogicalOr,
+            BinaryOperatorKind.Equals => IRBinaryOperator.Equal,
+            BinaryOperatorKind.NotEquals => IRBinaryOperator.NotEqual,
+            BinaryOperatorKind.LessThan => IRBinaryOperator.LessThan,
+            BinaryOperatorKind.LessThanOrEqual => IRBinaryOperator.LessThanOrEqual,
+            BinaryOperatorKind.GreaterThan => IRBinaryOperator.GreaterThan,
+            BinaryOperatorKind.GreaterThanOrEqual => IRBinaryOperator.GreaterThanOrEqual,
+            _ => null
+        };
+    }
+
+    private IRExpression CallOperator(IMethodSymbol operatorMethod, params IRExpression[] operands)
+    {
+        IMethodSymbol method = Substitute(operatorMethod, _ctx.TypeMap);
+        if (method.ContainingType.TypeKind == TypeKind.Interface)
+        {
+            Unsupported("Static interface members");
+            return new IRDefault(ErrorType());
+        }
+        IRMethod irMethod = GetMethod(method);
+        for (int i = 0; i < operands.Length; i++) operands[i] = Convert(operands[i], irMethod.Parameters[i].Type, isExplicit: true);
+        return new IRCall(irMethod, null, operands, false);
+    }
+
+    private IRExpression LowerBinary(IBinaryOperation binary)
+    {
+        IRType type = TypeOf(binary.Type);
+        if (binary.IsLifted)
+        {
+            Unsupported("Operators on nullable value types");
+            return new IRDefault(type);
+        }
+
+        if (binary.OperatorMethod != null)
+        {
+            return CallOperator(binary.OperatorMethod, Expr(binary.LeftOperand), Expr(binary.RightOperand));
+        }
+
+        if (binary.OperatorKind == BinaryOperatorKind.Add && ReferenceEquals(type, _program.StringType))
+        {
+            return StringConcat(ToStringOperand(binary.LeftOperand), ToStringOperand(binary.RightOperand));
+        }
+
+        IRBinaryOperator? op = MapBinaryOperator(binary.OperatorKind);
+        if (op == null || type.Kind == IRTypeKind.Delegate)
+        {
+            Unsupported(type.Kind == IRTypeKind.Delegate ? "Combining delegates (multicast delegates)" : $"Operator '{binary.OperatorKind}'");
+            return new IRDefault(type);
+        }
+
+        IRExpression left = Expr(binary.LeftOperand);
+        IRExpression right = Expr(binary.RightOperand);
+        if (op is IRBinaryOperator.Equal or IRBinaryOperator.NotEqual
+            && ReferenceEquals(left.Type, _program.StringType) && ReferenceEquals(right.Type, _program.StringType)
+            && left is not IRLiteral { Value: null } && right is not IRLiteral { Value: null })
+        {
+            // Roslyn treats == on strings as a built-in operator, so no operator method is attached.
+            // It compares the text; a comparison with the null literal stays a pointer comparison.
+            IRExpression equal = StringEquals(left, right, type);
+            return op == IRBinaryOperator.Equal ? equal : new IRUnary(type, IRUnaryOperator.LogicalNot, equal);
+        }
+        if (op is IRBinaryOperator.Equal or IRBinaryOperator.NotEqual && left.Type.IsReferenceType && right.Type.IsReferenceType
+            && !ReferenceEquals(left.Type, right.Type))
+        {
+            left = Coerce(left, _program.ObjectType!);
+            right = Coerce(right, _program.ObjectType!);
+        }
+        return new IRBinary(type, op.Value, left, right);
+    }
+
+    private IRExpression LowerUnary(IUnaryOperation unary)
+    {
+        IRType type = TypeOf(unary.Type);
+        if (unary.IsLifted)
+        {
+            Unsupported("Operators on nullable value types");
+            return new IRDefault(type);
+        }
+        if (unary.OperatorMethod != null) return CallOperator(unary.OperatorMethod, Expr(unary.Operand));
+
+        IRUnaryOperator? op = unary.OperatorKind switch
+        {
+            UnaryOperatorKind.Plus => IRUnaryOperator.Plus,
+            UnaryOperatorKind.Minus => IRUnaryOperator.Negate,
+            UnaryOperatorKind.Not => IRUnaryOperator.LogicalNot,
+            UnaryOperatorKind.BitwiseNegation => IRUnaryOperator.BitwiseNot,
+            _ => null
+        };
+        if (op == null)
+        {
+            Unsupported($"Operator '{unary.OperatorKind}'");
+            return new IRDefault(type);
+        }
+        return new IRUnary(type, op.Value, Expr(unary.Operand));
+    }
+
+    private IRExpression LowerCompoundAssignment(ICompoundAssignmentOperation compound)
+    {
+        IRType resultType = TypeOf(compound.Type);
+        if (compound.IsLifted)
+        {
+            Unsupported("Operators on nullable value types");
+            return new IRDefault(resultType);
+        }
+
+        bool isStringConcat = compound.OperatorMethod == null && compound.OperatorKind == BinaryOperatorKind.Add && ReferenceEquals(resultType, _program.StringType);
+        if (resultType.Kind == IRTypeKind.Delegate && compound.OperatorMethod == null)
+        {
+            Unsupported("Combining delegates (multicast delegates and events)");
+            return new IRDefault(resultType);
+        }
+
+        IRExpression Combine(IRExpression current)
+        {
+            if (compound.OperatorMethod != null) return CallOperator(compound.OperatorMethod, current, Expr(compound.Value));
+            if (isStringConcat) return StringConcat(current, ToStringOperand(compound.Value));
+            IRBinaryOperator? binaryOperator = MapBinaryOperator(compound.OperatorKind);
+            if (binaryOperator == null)
+            {
+                Unsupported($"Operator '{compound.OperatorKind}'");
+                return current;
+            }
+            IRExpression value = Expr(compound.Value);
+            IRType operationType = value.Type.IsScalar && current.Type.IsScalar && binaryOperator is not (IRBinaryOperator.ShiftLeft or IRBinaryOperator.ShiftRight)
+                ? value.Type
+                : current.Type;
+            return new IRBinary(operationType, binaryOperator.Value, Convert(current, operationType, isExplicit: true), value);
+        }
+
+        if (IsAccessorProperty(compound.Target, out IPropertyReferenceOperation property))
+        {
+            return LowerAccessorWrite(property, IsResultUnused(compound), needsCurrent: true, isPostfix: false, current => Combine(current!));
+        }
+
+        IRExpression target = Expr(compound.Target);
+        if (compound.OperatorMethod == null && !isStringConcat)
+        {
+            IRBinaryOperator? binaryOperator = MapBinaryOperator(compound.OperatorKind);
+            if (binaryOperator == null || binaryOperator is IRBinaryOperator.LogicalAnd or IRBinaryOperator.LogicalOr)
+            {
+                Unsupported($"Operator '{compound.OperatorKind}'");
+                return target;
+            }
+            return new IRCompoundAssignment(binaryOperator.Value, target, Expr(compound.Value));
+        }
+
+        var effects = new List<IRExpression>();
+        IRExpression storage = StabilizeStorage(target, effects);
+        return Sequence(effects, new IRAssignment(storage, Convert(Combine(storage), storage.Type, isExplicit: true)));
+    }
+
+    private IRExpression LowerIncrement(IIncrementOrDecrementOperation increment)
+    {
+        bool isDecrement = increment.Kind == OperationKind.Decrement;
+        bool unused = IsResultUnused(increment);
+        IRType type = TypeOf(increment.Type);
+        if (increment.IsLifted)
+        {
+            Unsupported("Operators on nullable value types");
+            return new IRDefault(type);
+        }
+
+        IRExpression Step(IRExpression current)
+        {
+            if (increment.OperatorMethod != null) return CallOperator(increment.OperatorMethod, current);
+            IRType stepType = current.Type.IsFloatingPoint || current.Type.ScalarPrimitive is IRPrimitive.Int64 or IRPrimitive.UInt64 or IRPrimitive.UInt32
+                ? current.Type
+                : Int32Type;
+            object one = stepType.ScalarPrimitive switch
+            {
+                IRPrimitive.Single => 1f,
+                IRPrimitive.Double => 1d,
+                _ => 1
+            };
+            return new IRBinary(stepType, isDecrement ? IRBinaryOperator.Subtract : IRBinaryOperator.Add, Convert(current, stepType, isExplicit: true), new IRLiteral(stepType, one));
+        }
+
+        if (IsAccessorProperty(increment.Target, out IPropertyReferenceOperation property))
+        {
+            return LowerAccessorWrite(property, unused, needsCurrent: true, isPostfix: increment.IsPostfix, current => Step(current!));
+        }
+
+        IRExpression target = Expr(increment.Target);
+        if (increment.OperatorMethod == null)
+        {
+            return new IRIncrement(target, isDecrement, increment.IsPostfix && !unused);
+        }
+
+        var effects = new List<IRExpression>();
+        IRExpression storage = StabilizeStorage(target, effects);
+        if (!increment.IsPostfix || unused)
+        {
+            return Sequence(effects, new IRAssignment(storage, Convert(Step(storage), storage.Type, isExplicit: true)));
+        }
+
+        var old = new IRLocalReference(NewTemporary(storage.Type));
+        effects.Add(new IRAssignment(old, storage));
+        effects.Add(new IRAssignment(storage, Convert(Step(old), storage.Type, isExplicit: true)));
+        return new IRSequence(effects, old);
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Strings
+    // ---------------------------------------------------------------------------------------------
+
+    private IMethodSymbol? FindStringMethod(string name, int parameterCount)
+    {
+        INamedTypeSymbol stringType = _main.GetSpecialType(SpecialType.System_String);
+        foreach (IMethodSymbol method in stringType.GetMembers(name).OfType<IMethodSymbol>())
+        {
+            if (method.IsStatic && method.Parameters.Length == parameterCount
+                && method.Parameters.All(parameter => parameter.Type.SpecialType == SpecialType.System_String))
+            {
+                return method;
+            }
+        }
+        return null;
+    }
+
+    private IRExpression StringConcat(IRExpression left, IRExpression right)
+    {
+        IMethodSymbol? concat = FindStringMethod("Concat", 2);
+        if (concat == null)
+        {
+            Report(InternalId, "CoreLib is missing 'string.Concat(string, string)'.", _currentLocation);
+            return left;
+        }
+        return new IRCall(GetMethod(concat), null, new[] { left, right }, false);
+    }
+
+    private IRExpression StringEquals(IRExpression left, IRExpression right, IRType boolean)
+    {
+        IMethodSymbol? equals = FindStringMethod("op_Equality", 2) ?? FindStringMethod("Equals", 2);
+        if (equals == null)
+        {
+            Report(InternalId, "CoreLib is missing 'string.Equals(string, string)'.", _currentLocation);
+            return new IRLiteral(boolean, false);
+        }
+        return new IRCall(GetMethod(equals), null, new[] { left, right }, false);
+    }
+
+    private IRExpression ToStringOperand(IOperation operation)
+    {
+        while (operation is IConversionOperation { OperatorMethod: null } conversion
+            && conversion.Conversion.IsImplicit
+            && conversion.Type?.SpecialType == SpecialType.System_Object)
+        {
+            operation = conversion.Operand;
+        }
+
+        if (operation.Type != null && Substitute(operation.Type, _ctx.TypeMap).TypeKind == TypeKind.Interface)
+        {
+            operation = StripInterfaceConversions(operation);
+        }
+
+        IRExpression value = Expr(operation);
+        if (ReferenceEquals(value.Type, _program.StringType)) return value;
+        if (value is IRLiteral { Value: null }) return new IRLiteral(_program.StringType!, null);
+        return CallToString(value);
+    }
+
+    private IRExpression CallToString(IRExpression value)
+    {
+        IMethodSymbol? toString = _main.GetSpecialType(SpecialType.System_Object).GetMembers("ToString")
+            .OfType<IMethodSymbol>().FirstOrDefault(method => method.Parameters.Length == 0);
+        if (toString == null)
+        {
+            Report(InternalId, "CoreLib is missing 'object.ToString()'.", _currentLocation);
+            return new IRLiteral(_program.StringType!, null);
+        }
+
+        if (value.Type.IsValueType)
+        {
+            return MakeCall(toString, value, Array.Empty<IRExpression>(), ImmutableArray<ITypeSymbol>.Empty, true);
+        }
+
+        var effects = new List<IRExpression>();
+        IRExpression stable = Stabilize(value, effects);
+        IRExpression call = MakeCall(toString, stable, Array.Empty<IRExpression>(), ImmutableArray<ITypeSymbol>.Empty, true);
+        var result = new IRConditional(
+            _program.StringType!,
+            new IRBinary(BooleanType, IRBinaryOperator.Equal, stable, new IRLiteral(stable.Type, null)),
+            new IRLiteral(_program.StringType!, null),
+            call);
+        return Sequence(effects, result);
+    }
+
+    private IRExpression LowerInterpolatedString(IInterpolatedStringOperation interpolated)
+    {
+        IRExpression? result = null;
+        foreach (IInterpolatedStringContentOperation part in interpolated.Parts)
+        {
+            IRExpression piece;
+            switch (part)
+            {
+                case IInterpolatedStringTextOperation text:
+                    piece = Expr(text.Text);
+                    break;
+                case IInterpolationOperation interpolation:
+                    if (interpolation.Alignment != null || interpolation.FormatString != null)
+                    {
+                        Unsupported("Alignment and format specifiers in interpolated strings", interpolation.Syntax);
+                    }
+                    piece = ToStringOperand(interpolation.Expression);
+                    break;
+                default:
+                    Unsupported("This interpolated string");
+                    continue;
+            }
+            result = result == null ? piece : StringConcat(result, piece);
+        }
+        return result ?? new IRLiteral(_program.StringType!, "");
+    }
+
+    private IRExpression LengthOf(IRExpression arrayOrString)
+    {
+        INamedTypeSymbol owner = arrayOrString.Type.Kind == IRTypeKind.Array
+            ? _main.GetSpecialType(SpecialType.System_Array)
+            : _main.GetSpecialType(SpecialType.System_String);
+        IPropertySymbol? length = owner.GetMembers("Length").OfType<IPropertySymbol>().FirstOrDefault();
+        if (length == null)
+        {
+            Report(InternalId, $"CoreLib is missing '{owner.Name}.Length'.", _currentLocation);
+            return new IRLiteral(Int32Type, 0);
+        }
+
+        IRField? field = BackingField(length);
+        if (field != null) return new IRFieldAccess(arrayOrString, field);
+        return MakeCall(length.GetMethod!, arrayOrString, Array.Empty<IRExpression>(), ImmutableArray<ITypeSymbol>.Empty, false);
+    }
+
+    private IRExpression StringCharAt(IRExpression text, IRExpression index)
+    {
+        IPropertySymbol? indexer = _main.GetSpecialType(SpecialType.System_String).GetMembers().OfType<IPropertySymbol>()
+            .FirstOrDefault(property => property.IsIndexer && property.Parameters.Length == 1);
+        if (indexer?.GetMethod == null)
+        {
+            Report(InternalId, "CoreLib is missing the 'string' indexer.", _currentLocation);
+            return new IRDefault(GetType(_main.GetSpecialType(SpecialType.System_Char)));
+        }
+        return MakeCall(indexer.GetMethod, text, new[] { index }, ImmutableArray<ITypeSymbol>.Empty, false);
+    }
+}

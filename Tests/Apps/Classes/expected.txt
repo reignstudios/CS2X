@@ -1,0 +1,36 @@
+CS2X Bank
+0
+2
+#1 Alice: 100
+#2 Bob: 0
+True
+False
+False
+True
+False
+False
+30
+120
+1
+3
+500
+Alicia
+True
+False
+True
+Account
+#3 Caroline: 0
+True
+5
+573
+Registry;
+9
+1
+47
+Registry;Lazy.Created;
+3
+14
+113
+6765
+200
+19900000

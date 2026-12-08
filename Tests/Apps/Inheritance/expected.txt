@@ -1,0 +1,71 @@
+rectangle with area 12
+4
+square 5 / square with area 25
+4
+circle with area 12
+0
+49
+3
+Shape(rectangle with area 12)
+Shape(square 5 / square with area 25)
+1
+True
+True
+5
+square
+25
+square 5 / square with area 25
+True
+False
+False
+True
+True
+True
+65
+True
+False
+True
+...
+Woof
+runs
+tumbles, then runs
+moves
+null
+string
+int
+bool
+object
+square
+rectangle
+shape
+int[]
+object
+43
+False
+x
+1099511627776
+5
+True
+False
+False
+42Truex
+42
+True
+False
+1;two;3.5;c;null;2.50;
+6.48
+True
+False
+3.00
+255
+2.51
+503
+12.52
+has money
+none
+42
+False
+True
+HEY!
+6
+16

@@ -1,0 +1,234 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Collections.Immutable;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Diagnostics;
+
+namespace CS2X.Analyzer.C;
+
+/// <summary>
+/// Rejects the C# features that are outside the CS2X subset for the C target. These checks look at
+/// syntax, so unsupported code is reported even where the compiler would never reach it.
+/// </summary>
+[DiagnosticAnalyzer(LanguageNames.CSharp)]
+public sealed class UnsupportedSyntaxAnalyzer : DiagnosticAnalyzer
+{
+    /// <summary>Syntax that is unsupported wherever it appears.</summary>
+    private static readonly ImmutableDictionary<SyntaxKind, DiagnosticDescriptor> Simple = new Dictionary<SyntaxKind, DiagnosticDescriptor>
+    {
+        [SyntaxKind.AwaitExpression] = Rules.Async,
+        [SyntaxKind.QueryExpression] = Rules.Linq,
+        [SyntaxKind.SimpleLambdaExpression] = Rules.Lambda,
+        [SyntaxKind.ParenthesizedLambdaExpression] = Rules.Lambda,
+        [SyntaxKind.AnonymousMethodExpression] = Rules.Lambda,
+        [SyntaxKind.IsPatternExpression] = Rules.PatternMatching,
+        [SyntaxKind.SwitchExpression] = Rules.PatternMatching,
+        [SyntaxKind.CasePatternSwitchLabel] = Rules.PatternMatching,
+        [SyntaxKind.RecordDeclaration] = Rules.Record,
+        [SyntaxKind.RecordStructDeclaration] = Rules.Record,
+        [SyntaxKind.WithExpression] = Rules.Record,
+        [SyntaxKind.InitAccessorDeclaration] = Rules.Record,
+        [SyntaxKind.YieldReturnStatement] = Rules.Iterator,
+        [SyntaxKind.YieldBreakStatement] = Rules.Iterator,
+        [SyntaxKind.TupleType] = Rules.Tuple,
+        [SyntaxKind.TupleExpression] = Rules.Tuple,
+        [SyntaxKind.ParenthesizedVariableDesignation] = Rules.Tuple,
+        [SyntaxKind.ConditionalAccessExpression] = Rules.NullConditional,
+        [SyntaxKind.CoalesceAssignmentExpression] = Rules.NullConditional,
+        [SyntaxKind.UnsafeStatement] = Rules.Unsafe,
+        [SyntaxKind.PointerType] = Rules.Unsafe,
+        [SyntaxKind.FunctionPointerType] = Rules.Unsafe,
+        [SyntaxKind.StackAllocArrayCreationExpression] = Rules.Unsafe,
+        [SyntaxKind.ImplicitStackAllocArrayCreationExpression] = Rules.Unsafe,
+        [SyntaxKind.FixedStatement] = Rules.Unsafe,
+        [SyntaxKind.SizeOfExpression] = Rules.Unsafe,
+        [SyntaxKind.AddressOfExpression] = Rules.Unsafe,
+        [SyntaxKind.PointerIndirectionExpression] = Rules.Unsafe,
+        [SyntaxKind.PointerMemberAccessExpression] = Rules.Unsafe,
+        [SyntaxKind.EventDeclaration] = Rules.Event,
+        [SyntaxKind.EventFieldDeclaration] = Rules.Event,
+        [SyntaxKind.CatchFilterClause] = Rules.ExceptionFilter,
+        [SyntaxKind.CheckedExpression] = Rules.Checked,
+        [SyntaxKind.CheckedStatement] = Rules.Checked,
+        [SyntaxKind.RefType] = Rules.RefLocal,
+        [SyntaxKind.RefExpression] = Rules.RefLocal,
+        [SyntaxKind.AnonymousObjectCreationExpression] = Rules.AnonymousType,
+        [SyntaxKind.IndexExpression] = Rules.IndexRange,
+        [SyntaxKind.RangeExpression] = Rules.IndexRange,
+        [SyntaxKind.ThrowExpression] = Rules.ThrowExpression,
+        [SyntaxKind.TypeOfExpression] = Rules.TypeOf,
+        [SyntaxKind.DestructorDeclaration] = Rules.Finalizer,
+        [SyntaxKind.GlobalStatement] = Rules.TopLevelStatement,
+        [SyntaxKind.InterpolationFormatClause] = Rules.InterpolationFormat,
+        [SyntaxKind.InterpolationAlignmentClause] = Rules.InterpolationFormat,
+        [SyntaxKind.CollectionExpression] = Rules.CollectionExpression
+    }.ToImmutableDictionary();
+
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } = ImmutableArray.Create(
+        Rules.Async, Rules.Linq, Rules.Lambda, Rules.PatternMatching, Rules.Record, Rules.Iterator, Rules.Dynamic, Rules.Tuple,
+        Rules.NullableValueType, Rules.NullConditional, Rules.Unsafe, Rules.Event, Rules.UsingOrLock, Rules.ExceptionFilter,
+        Rules.Checked, Rules.MultiDimensionalArray, Rules.RefLocal, Rules.AnonymousType, Rules.IndexRange, Rules.ThrowExpression,
+        Rules.TypeOf, Rules.Finalizer, Rules.TopLevelStatement, Rules.InterpolationFormat, Rules.CollectionExpression,
+        Rules.InterfaceMember, Rules.PrimaryConstructor);
+
+    public override void Initialize(AnalysisContext context)
+    {
+        context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.Analyze | GeneratedCodeAnalysisFlags.ReportDiagnostics);
+        context.EnableConcurrentExecution();
+
+        context.RegisterSyntaxNodeAction(ReportSimple, Simple.Keys.ToImmutableArray());
+        context.RegisterSyntaxNodeAction(CheckModifiers,
+            SyntaxKind.MethodDeclaration, SyntaxKind.LocalFunctionStatement, SyntaxKind.ClassDeclaration, SyntaxKind.StructDeclaration,
+            SyntaxKind.InterfaceDeclaration, SyntaxKind.FieldDeclaration, SyntaxKind.PropertyDeclaration, SyntaxKind.ConstructorDeclaration,
+            SyntaxKind.OperatorDeclaration, SyntaxKind.ConversionOperatorDeclaration, SyntaxKind.IndexerDeclaration, SyntaxKind.DelegateDeclaration);
+        context.RegisterSyntaxNodeAction(CheckStatement,
+            SyntaxKind.UsingStatement, SyntaxKind.LockStatement, SyntaxKind.LocalDeclarationStatement, SyntaxKind.ForEachStatement,
+            SyntaxKind.ForEachVariableStatement);
+        context.RegisterSyntaxNodeAction(CheckArrayRank, SyntaxKind.ArrayRankSpecifier);
+        context.RegisterSyntaxNodeAction(CheckNullableType, SyntaxKind.NullableType);
+        context.RegisterSyntaxNodeAction(CheckDynamic, SyntaxKind.IdentifierName);
+        context.RegisterSyntaxNodeAction(CheckInterface, SyntaxKind.InterfaceDeclaration);
+        context.RegisterSyntaxNodeAction(CheckPrimaryConstructor, SyntaxKind.ClassDeclaration, SyntaxKind.StructDeclaration);
+    }
+
+    private static void ReportSimple(SyntaxNodeAnalysisContext context)
+    {
+        SyntaxNode node = context.Node;
+        if (!Simple.TryGetValue(node.Kind(), out DiagnosticDescriptor? rule)) return;
+
+        // "ref" before a parameter type or an argument is fine; ref locals and ref returns are not.
+        if (node is RefTypeSyntax && node.Parent is ParameterSyntax) return;
+
+        // Report on the first token rather than on a whole block of code.
+        Location location = node switch
+        {
+            RecordDeclarationSyntax record => record.Identifier.GetLocation(),
+            EventDeclarationSyntax eventDeclaration => eventDeclaration.Identifier.GetLocation(),
+            DestructorDeclarationSyntax destructor => destructor.Identifier.GetLocation(),
+            AnonymousFunctionExpressionSyntax or SwitchExpressionSyntax or QueryExpressionSyntax or UnsafeStatementSyntax
+                or FixedStatementSyntax or CheckedStatementSyntax or GlobalStatementSyntax => node.GetFirstToken().GetLocation(),
+            _ => node.GetLocation()
+        };
+        context.ReportDiagnostic(Diagnostic.Create(rule, location));
+    }
+
+    private static void CheckModifiers(SyntaxNodeAnalysisContext context)
+    {
+        SyntaxTokenList modifiers = context.Node switch
+        {
+            MemberDeclarationSyntax member => member.Modifiers,
+            LocalFunctionStatementSyntax local => local.Modifiers,
+            _ => default
+        };
+
+        foreach (SyntaxToken modifier in modifiers)
+        {
+            DiagnosticDescriptor? rule = modifier.Kind() switch
+            {
+                SyntaxKind.AsyncKeyword => Rules.Async,
+                SyntaxKind.UnsafeKeyword => Rules.Unsafe,
+                SyntaxKind.RefKeyword when context.Node is StructDeclarationSyntax => Rules.RefLocal,
+                _ => null
+            };
+            if (rule != null) context.ReportDiagnostic(Diagnostic.Create(rule, modifier.GetLocation()));
+        }
+    }
+
+    private static void CheckStatement(SyntaxNodeAnalysisContext context)
+    {
+        switch (context.Node)
+        {
+            case UsingStatementSyntax usingStatement:
+                context.ReportDiagnostic(Diagnostic.Create(Rules.UsingOrLock, usingStatement.UsingKeyword.GetLocation(), "using"));
+                if (usingStatement.AwaitKeyword != default) context.ReportDiagnostic(Diagnostic.Create(Rules.Async, usingStatement.AwaitKeyword.GetLocation()));
+                break;
+
+            case LockStatementSyntax lockStatement:
+                context.ReportDiagnostic(Diagnostic.Create(Rules.UsingOrLock, lockStatement.LockKeyword.GetLocation(), "lock"));
+                break;
+
+            case LocalDeclarationStatementSyntax declaration:
+                if (declaration.UsingKeyword != default) context.ReportDiagnostic(Diagnostic.Create(Rules.UsingOrLock, declaration.UsingKeyword.GetLocation(), "using"));
+                if (declaration.AwaitKeyword != default) context.ReportDiagnostic(Diagnostic.Create(Rules.Async, declaration.AwaitKeyword.GetLocation()));
+                break;
+
+            case CommonForEachStatementSyntax forEach:
+                if (forEach.AwaitKeyword != default) context.ReportDiagnostic(Diagnostic.Create(Rules.Async, forEach.AwaitKeyword.GetLocation()));
+                break;
+        }
+    }
+
+    private static void CheckArrayRank(SyntaxNodeAnalysisContext context)
+    {
+        var rank = (ArrayRankSpecifierSyntax)context.Node;
+        if (rank.Rank > 1) context.ReportDiagnostic(Diagnostic.Create(Rules.MultiDimensionalArray, rank.GetLocation()));
+    }
+
+    private static void CheckNullableType(SyntaxNodeAnalysisContext context)
+    {
+        // "string?" is only an annotation; "int?" is System.Nullable<int>.
+        var nullable = (NullableTypeSyntax)context.Node;
+        ITypeSymbol? type = context.SemanticModel.GetTypeInfo(nullable.ElementType, context.CancellationToken).Type;
+        if (type != null && type.IsValueType) context.ReportDiagnostic(Diagnostic.Create(Rules.NullableValueType, nullable.GetLocation()));
+    }
+
+    private static void CheckDynamic(SyntaxNodeAnalysisContext context)
+    {
+        var name = (IdentifierNameSyntax)context.Node;
+        if (name.Identifier.ValueText != "dynamic") return;
+        if (context.SemanticModel.GetTypeInfo(name, context.CancellationToken).Type?.TypeKind == TypeKind.Dynamic)
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Rules.Dynamic, name.GetLocation()));
+        }
+    }
+
+    private static void CheckInterface(SyntaxNodeAnalysisContext context)
+    {
+        var declaration = (InterfaceDeclarationSyntax)context.Node;
+        foreach (MemberDeclarationSyntax member in declaration.Members)
+        {
+            bool supported = member switch
+            {
+                MethodDeclarationSyntax method => method.Body == null && method.ExpressionBody == null && !IsStatic(method.Modifiers),
+                PropertyDeclarationSyntax property => property.ExpressionBody == null && !IsStatic(property.Modifiers)
+                    && (property.AccessorList == null || property.AccessorList.Accessors.All(accessor => accessor.Body == null && accessor.ExpressionBody == null)),
+                IndexerDeclarationSyntax indexer => indexer.ExpressionBody == null
+                    && (indexer.AccessorList == null || indexer.AccessorList.Accessors.All(accessor => accessor.Body == null && accessor.ExpressionBody == null)),
+                EventFieldDeclarationSyntax or EventDeclarationSyntax => true, // reported as events
+                _ => false
+            };
+            if (supported) continue;
+
+            SyntaxToken identifier = member switch
+            {
+                MethodDeclarationSyntax method => method.Identifier,
+                PropertyDeclarationSyntax property => property.Identifier,
+                BaseTypeDeclarationSyntax type => type.Identifier,
+                DelegateDeclarationSyntax delegateDeclaration => delegateDeclaration.Identifier,
+                _ => member.GetFirstToken()
+            };
+            context.ReportDiagnostic(Diagnostic.Create(Rules.InterfaceMember, identifier.GetLocation(), identifier.ValueText));
+        }
+    }
+
+    private static bool IsStatic(SyntaxTokenList modifiers)
+    {
+        foreach (SyntaxToken modifier in modifiers)
+        {
+            if (modifier.IsKind(SyntaxKind.StaticKeyword)) return true;
+        }
+        return false;
+    }
+
+    private static void CheckPrimaryConstructor(SyntaxNodeAnalysisContext context)
+    {
+        var declaration = (TypeDeclarationSyntax)context.Node;
+        if (declaration.ParameterList != null)
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Rules.PrimaryConstructor, declaration.ParameterList.GetLocation()));
+        }
+    }
+}
