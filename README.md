@@ -4,7 +4,7 @@
 C# subset compiled to non .NET languages or platforms. (Powered by Roslyn)<br>
 
 ## Goals
-This project will focus on transpiling a C# subset with a modified type system for writing GPU programs.
+This project will focus on transpiling a C# subset with a modified type system.
 * Interfaces are compiled and considered as Type Classes only where methods generate permutations based on whats passed into them similar to generics (no casting to them).
 * Primitives like byte, int etc can represent other bit-sizes for special targets. Example: 16-bit, 12-bit or 10-bit bytes
 * Primitives fields like short can have attributes to configure memory pool they live in if embedded/legacy platform have more than one. Or if memory pool masks bits in storage etc, such as the 
