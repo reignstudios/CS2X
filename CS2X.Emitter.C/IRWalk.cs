@@ -144,6 +144,11 @@ internal static class IRWalk
                 }
                 foreach (IRExpression expression in TopLevelExpressions(tryStatement.Finally)) yield return expression;
                 break;
+            case IRUsing usingStatement:
+                yield return usingStatement.Resource;
+                foreach (IRExpression expression in TopLevelExpressions(usingStatement.Body)) yield return expression;
+                foreach (IRExpression expression in TopLevelExpressions(usingStatement.Dispose)) yield return expression;
+                break;
         }
     }
 

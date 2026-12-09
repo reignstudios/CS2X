@@ -28,10 +28,14 @@ public static class Program
 
     public static void Main()
     {
-        using (Resource resource = new Resource()) // expect: CS2X1013
+        // "using" is supported, as a statement and as a declaration; "lock" is not.
+        using (Resource resource = new Resource())
         {
+            lock (resource) // expect: CS2X1013
+            {
+            }
         }
-        using Resource scoped = new Resource(); // expect: CS2X1013
+        using Resource scoped = new Resource();
 
         int[,] grid = new int[2, 2]; // expect: CS2X1016
         int total = checked(1 + 2); // expect: CS2X1015

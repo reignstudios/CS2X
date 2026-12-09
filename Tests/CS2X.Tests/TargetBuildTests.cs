@@ -10,9 +10,13 @@ namespace CS2X.Tests;
 /// compiler command line, the header of the executable, and whether it runs.
 ///
 /// What this machine can show and what it cannot: it runs one Windows version on one CPU, so a
-/// program built for win-10 or win-11 is shown to start and work here, not on the oldest machine
-/// its target allows. That a compiler is refused for a target it cannot serve (win-7 with the
-/// compilers of 2026, any 32-bit or ARM64 target with an x64 compiler) is shown in full.
+/// program built for an older Windows is shown to carry that system in its header and to start
+/// and work here, not on the oldest machine its target allows. That a compiler is refused for a
+/// target it cannot serve (win-7 with the compilers of 2026, a 32-bit target with GCC or Clang
+/// for x64, ARM64 without its compiler) is shown in full.
+///
+/// Compilers are looked up for the target (CToolchainLocator.Find(name, target)): "msvc" is every
+/// Visual C++ on the machine, and the target picks the newest one that serves it.
 /// </summary>
 public sealed class TargetBuildTests
 {
@@ -38,16 +42,8 @@ public sealed class TargetBuildTests
     /// <summary>The operating system version and the subsystem version in the header of a Windows executable.</summary>
     private static (Version OperatingSystem, Version Subsystem) ReadVersions(string executable)
     {
-        byte[] data = File.ReadAllBytes(executable);
-        int signature = BitConverter.ToInt32(data, 0x3C);
-        Assert.Equal(0x00004550u, BitConverter.ToUInt32(data, signature)); // "PE\0\0"
-
-        // The optional header follows the signature (4 bytes) and the file header (20 bytes).
-        // These fields are at the same offsets in 32-bit and 64-bit executables.
-        int optional = signature + 24;
-        return (
-            new Version(BitConverter.ToUInt16(data, optional + 40), BitConverter.ToUInt16(data, optional + 42)),
-            new Version(BitConverter.ToUInt16(data, optional + 48), BitConverter.ToUInt16(data, optional + 50)));
+        PortableExecutable file = PortableExecutable.Read(executable);
+        return (file.OperatingSystemVersion, file.SubsystemVersion);
     }
 
     public static IEnumerable<TheoryDataRow<string, string>> ModernTargets()
@@ -63,11 +59,11 @@ public sealed class TargetBuildTests
     public void A_program_built_for_Windows_10_or_11_carries_its_target_and_runs(string compiler, string target)
     {
         Assert.SkipUnless(OperatingSystem.IsWindows() && Environment.OSVersion.Version >= new Version(10, 0, 22000), "Needs Windows 11 to run a program built for win-11.");
-        CToolchain? toolchain = CToolchainLocator.Find(compiler);
+        CEmitResult emit = Emit(target);
+        CToolchain? toolchain = CToolchainLocator.Find(compiler, emit.Target.Platform);
         Assert.SkipWhen(toolchain == null, $"C compiler '{compiler}' was not found on this machine.");
         Assert.SkipWhen(toolchain!.Architecture != CpuArchitecture.X64, $"'{compiler}' does not build for x64.");
 
-        CEmitResult emit = Emit(target);
         CBuildResult built = CBuilder.Build(emit, toolchain);
         Assert.True(built.Success, $"Building with {compiler} failed:\n{built.Log}");
 
@@ -142,12 +138,12 @@ public sealed class TargetBuildTests
     [InlineData("msvc")]
     public void A_compiler_that_cannot_produce_Windows_7_programs_is_refused_for_win_7(string compiler)
     {
-        CToolchain? toolchain = CToolchainLocator.Find(compiler);
+        // The C is generated for any target; only the build depends on the compiler.
+        CEmitResult emit = Emit("win-7");
+        CToolchain? toolchain = CToolchainLocator.Find(compiler, emit.Target.Platform);
         Assert.SkipWhen(toolchain == null, $"C compiler '{compiler}' was not found on this machine.");
         Assert.SkipWhen(toolchain!.OperatingSystem != OperatingSystemFamily.Windows || toolchain.Architecture != CpuArchitecture.X64, $"'{compiler}' does not build for Windows on x64.");
 
-        // The C is generated for any target; only the build depends on the compiler.
-        CEmitResult emit = Emit("win-7");
         string executable = Path.Combine(emit.OutputDirectory, "HelloWorld-" + toolchain.Name + ".exe");
         if (File.Exists(executable)) File.Delete(executable);
 
@@ -171,22 +167,157 @@ public sealed class TargetBuildTests
 
     [Theory]
     [InlineData("gcc", "win-10-x86")]
-    [InlineData("clang", "win-10-x86")]
-    [InlineData("msvc", "win-10-x86")]
+    [InlineData("clang", "win-10-x86")] // Visual C++ is chosen by the target and builds it: see the tests of Visual C++ below
     [InlineData("gcc", "win-11-arm64")]
     [InlineData("clang", "win-11-arm64")]
     [InlineData("msvc", "win-11-arm64")]
     public void A_compiler_for_another_architecture_is_refused(string compiler, string target)
     {
-        CToolchain? toolchain = CToolchainLocator.Find(compiler);
-        Assert.SkipWhen(toolchain == null, $"C compiler '{compiler}' was not found on this machine.");
         NativePlatformTarget platform = Assert.IsType<NativePlatformTarget>(TargetCatalog.Find(target));
+        CToolchain? toolchain = CToolchainLocator.Find(compiler, platform);
+        Assert.SkipWhen(toolchain == null, $"C compiler '{compiler}' was not found on this machine.");
         Assert.SkipWhen(toolchain!.Architecture == platform.Architecture, $"'{compiler}' builds for {target}.");
 
         CBuildResult built = CBuilder.Build(Emit(target), toolchain);
         Assert.False(built.Success);
         Assert.Null(built.ExecutablePath);
         Assert.StartsWith($"{toolchain.Name} cannot build for target '{target}': this compiler is set up for ", built.Log);
+        Assert.DoesNotContain("> ", built.Log);
+    }
+
+    // ---- Visual C++: several on one machine, chosen by the target ------------------------------
+
+    [Fact]
+    public void Visual_C_plus_plus_is_chosen_by_the_target()
+    {
+        Assert.SkipWhen(CToolchainLocator.Find("msvc") == null, "Visual C++ was not found on this machine.");
+        Assert.SkipWhen(CToolchainLocator.MsvcSetups.Count == 0, "CS2X_VCVARS pins one Visual C++.");
+
+        foreach (NativePlatformTarget platform in TargetCatalog.All.OfType<NativePlatformTarget>())
+        {
+            MsvcSetup? setup = CToolchainLocator.MsvcSetupFor(platform);
+            CToolchain toolchain = CToolchainLocator.Find("msvc", platform)!;
+            if (setup == null)
+            {
+                // Nothing serves it: the compiler that comes back says so, and names what was looked at.
+                string? refusal = toolchain.CannotBuildFor(platform);
+                Assert.NotNull(refusal);
+                Assert.StartsWith($"msvc cannot build for target '{platform.Name}': ", refusal);
+                Assert.Contains("Visual C++ on this machine", refusal);
+                continue;
+            }
+
+            // The newest setup that serves the target, and no newer one that does not.
+            Assert.Null(toolchain.CannotBuildFor(platform));
+            Assert.Equal(setup.Name, toolchain.Setup);
+            Assert.Equal(setup.CompilerVersion, toolchain.MsvcVersion);
+            Assert.Equal(platform.Architecture, toolchain.Architecture);
+            Assert.True(setup.MinimumWindows <= platform.OperatingSystemVersion);
+            Assert.DoesNotContain(
+                CToolchainLocator.MsvcSetups,
+                other => other.ToolsVersion > setup.ToolsVersion && other.Architecture == platform.Architecture && other.MinimumWindows <= platform.OperatingSystemVersion);
+
+            // What the libraries of each Visual C++ can do (Supported Platforms, Microsoft C++).
+            if (setup.WindowsXP)
+            {
+                Assert.InRange(setup.ToolsVersion.Minor, 10, 19);
+                Assert.Equal(new[] { "_USING_V110_SDK71_" }, toolchain.Defines);
+                Version universal = Version.Parse(setup.UniversalCrt!);
+                Assert.InRange(universal, new Version(10, 0, 10240, 0), new Version(10, 0, 19041, 0));
+            }
+            else
+            {
+                Assert.Empty(toolchain.Defines);
+                Assert.Equal(
+                    setup.ToolsVersion.Minor >= 50 ? new Version(10, 0) : setup.ToolsVersion.Minor >= 30 ? new Version(6, 1) : new Version(6, 0),
+                    setup.MinimumWindows);
+            }
+        }
+
+        // Without a target it is the newest one for this machine, as before.
+        CToolchain newest = CToolchainLocator.Find("msvc")!;
+        Assert.Equal(CToolchainLocator.MsvcSetups.Where(setup => !setup.WindowsXP && setup.Architecture == newest.Architecture).Max(setup => setup.CompilerVersion), newest.MsvcVersion);
+    }
+
+    public static IEnumerable<TheoryDataRow<string>> OlderAndOtherTargets()
+    {
+        foreach (string target in new[] { "win-xp", "win-xp-x64", "win-7", "win-7-x86", "win-10-x86" }) yield return new TheoryDataRow<string>(target);
+    }
+
+    [Theory]
+    [MemberData(nameof(OlderAndOtherTargets))]
+    public void Visual_C_plus_plus_builds_for_an_older_Windows_and_for_32_bit_where_one_is_installed_for_it(string target)
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Needs Windows.");
+        CEmitResult emit = Emit(target);
+        NativePlatformTarget platform = emit.Target.Platform;
+        CToolchain? toolchain = CToolchainLocator.Find("msvc", platform);
+        Assert.SkipWhen(toolchain == null, "Visual C++ was not found on this machine.");
+        Assert.SkipWhen(toolchain!.CannotBuildFor(platform) != null, toolchain.CannotBuildFor(platform) ?? "");
+
+        CBuildResult built = CBuilder.Build(emit, toolchain);
+        Assert.True(built.Success, $"Building for {target} failed:\n{built.Log}");
+
+        // The command line: what the target asks of this compiler.
+        bool xp = target.StartsWith("win-xp", StringComparison.Ordinal);
+        bool x86 = platform.Architecture == CpuArchitecture.X86;
+        Assert.Equal(x86 && !platform.Has(CpuFeature.Sse2), built.Log.Contains(" /arch:IA32 ", StringComparison.Ordinal));
+        Assert.Equal(xp, built.Log.Contains(" /D_USING_V110_SDK71_ ", StringComparison.Ordinal));
+        Assert.Equal(xp, built.Log.Contains(" /Za ", StringComparison.Ordinal)); // Windows XP is pinned to C89
+        Assert.Equal(!xp, built.Log.Contains(" /std:c11 ", StringComparison.Ordinal));
+        Assert.Contains(" /D" + emit.Target.Defines[0] + " ", built.Log);
+
+        // The executable: its CPU, and the oldest Windows it starts on.
+        PortableExecutable executable = PortableExecutable.Read(built.ExecutablePath!);
+        Assert.Equal(x86 ? 0x014C : 0x8664, executable.Machine);
+        Assert.Equal(emit.Target.SubsystemVersion, executable.SubsystemVersion);
+        Assert.Equal(emit.Target.SubsystemVersion, executable.OperatingSystemVersion);
+
+        // It needs nothing but the system: the C library is linked in.
+        Assert.Equal(new[] { "KERNEL32.dll" }, executable.Imports.Select(import => import.Library).Distinct(StringComparer.OrdinalIgnoreCase));
+        if (xp)
+        {
+            // Functions that came with Windows Vista or later. A program that imports one does not
+            // start on Windows XP; a Universal CRT newer than 10.0.19041 brings the first five in.
+            string[] newer =
+            {
+                "FlsAlloc", "FlsFree", "FlsGetValue", "FlsSetValue", "InitializeCriticalSectionEx", "GetTickCount64",
+                "InitializeSRWLock", "AcquireSRWLockExclusive", "InitOnceExecuteOnce", "InitializeConditionVariable",
+                "LCMapStringEx", "CompareStringEx", "GetLocaleInfoEx", "GetUserDefaultLocaleName", "IsValidLocaleName",
+                "GetSystemTimePreciseAsFileTime", "GetFileInformationByHandleEx", "SetFileInformationByHandle",
+                "CreateEventExW", "CreateSemaphoreExW", "GetCurrentProcessorNumberEx", "CreateSymbolicLinkW"
+            };
+            Assert.Empty(executable.Imports.Select(import => import.Function).Intersect(newer));
+        }
+
+        // This machine runs 32-bit and 64-bit x86 programs, whatever Windows they were made for.
+        ProcessResult run = ProcessRunner.Run(built.ExecutablePath!, Array.Empty<string>(), timeout: TimeSpan.FromMinutes(2));
+        Assert.Equal(TestEnvironment.ExpectedOutput("Apps/HelloWorld", BuildOptions.Default), TestEnvironment.NormalizeNewlines(run.StandardOutput));
+        Assert.Equal(0, run.ExitCode);
+
+        // BoehmGC was built by the same compiler for the same target.
+        string cache = Path.Combine(Path.GetDirectoryName(CBuilder.FindBoehm()!)!, "bdwgc-build");
+        Assert.Contains(
+            Directory.GetDirectories(cache, "msvc-*"),
+            directory => File.Exists(Path.Combine(directory, "README.txt"))
+                && File.ReadAllText(Path.Combine(directory, "README.txt")).Contains($"Target: {target}\n", StringComparison.Ordinal)
+                && File.ReadAllText(Path.Combine(directory, "README.txt")).Contains("Setup: " + toolchain.Setup, StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("win-10-arm64")]
+    [InlineData("win-11-arm64")]
+    public void Without_its_compiler_Visual_C_plus_plus_is_refused_for_ARM64_and_says_what_it_found(string target)
+    {
+        NativePlatformTarget platform = Assert.IsType<NativePlatformTarget>(TargetCatalog.Find(target));
+        CToolchain? toolchain = CToolchainLocator.Find("msvc", platform);
+        Assert.SkipWhen(toolchain == null, "Visual C++ was not found on this machine.");
+        Assert.SkipWhen(CToolchainLocator.MsvcSetupFor(platform) != null, "This machine has Visual C++ for ARM64.");
+
+        CBuildResult built = CBuilder.Build(Emit(target), toolchain!);
+        Assert.False(built.Success);
+        Assert.StartsWith($"msvc cannot build for target '{target}': this compiler is set up for ", built.Log);
+        Assert.Contains("No Visual C++ on this machine has the compiler and the C library for arm64 (found: Visual C++ ", built.Log);
         Assert.DoesNotContain("> ", built.Log);
     }
 
@@ -205,5 +336,86 @@ public sealed class TargetBuildTests
             Assert.Null(toolchain.CannotBuildFor(TargetCatalog.ForHost(
                 OperatingSystemFamily.Windows, new Version(10, 0, 22000), toolchain.Architecture, 64, Endianness.Little)));
         }
+    }
+}
+
+/// <summary>What the tests read from a Windows executable: its CPU, the Windows versions in its header, and what it imports.</summary>
+internal sealed class PortableExecutable
+{
+    private PortableExecutable(int machine, Version operatingSystemVersion, Version subsystemVersion, IReadOnlyList<(string Library, string Function)> imports)
+    {
+        Machine = machine;
+        OperatingSystemVersion = operatingSystemVersion;
+        SubsystemVersion = subsystemVersion;
+        Imports = imports;
+    }
+
+    /// <summary>0x014C for x86, 0x8664 for x64.</summary>
+    public int Machine { get; }
+
+    public Version OperatingSystemVersion { get; }
+
+    /// <summary>Windows does not start a program whose subsystem version is newer than itself.</summary>
+    public Version SubsystemVersion { get; }
+
+    /// <summary>Every function the program needs the system to have before it starts.</summary>
+    public IReadOnlyList<(string Library, string Function)> Imports { get; }
+
+    public static PortableExecutable Read(string path)
+    {
+        byte[] data = File.ReadAllBytes(path);
+        int signature = BitConverter.ToInt32(data, 0x3C);
+        Assert.Equal(0x00004550u, BitConverter.ToUInt32(data, signature)); // "PE\0\0"
+
+        // The file header (20 bytes) follows the signature (4 bytes), then the optional header.
+        int machine = BitConverter.ToUInt16(data, signature + 4);
+        int sectionCount = BitConverter.ToUInt16(data, signature + 6);
+        int optionalSize = BitConverter.ToUInt16(data, signature + 20);
+        int optional = signature + 24;
+        bool wide = BitConverter.ToUInt16(data, optional) == 0x20B; // PE32+: 64-bit
+
+        // The version fields are at the same offsets in 32-bit and 64-bit executables.
+        var operatingSystem = new Version(BitConverter.ToUInt16(data, optional + 40), BitConverter.ToUInt16(data, optional + 42));
+        var subsystem = new Version(BitConverter.ToUInt16(data, optional + 48), BitConverter.ToUInt16(data, optional + 50));
+
+        int sections = optional + optionalSize;
+        int Offset(uint address)
+        {
+            for (int i = 0; i < sectionCount; i++)
+            {
+                int section = sections + i * 40;
+                uint size = Math.Max(BitConverter.ToUInt32(data, section + 8), BitConverter.ToUInt32(data, section + 16));
+                uint start = BitConverter.ToUInt32(data, section + 12);
+                if (address >= start && address < start + size) return (int)(address - start + BitConverter.ToUInt32(data, section + 20));
+            }
+            throw new InvalidDataException("An address of the executable is outside its sections.");
+        }
+        string Text(int offset)
+        {
+            int end = offset;
+            while (data[end] != 0) end++;
+            return System.Text.Encoding.ASCII.GetString(data, offset, end - offset);
+        }
+
+        // The import directory is the second data directory.
+        var imports = new List<(string, string)>();
+        uint directory = BitConverter.ToUInt32(data, optional + (wide ? 112 : 96) + 8);
+        if (directory != 0)
+        {
+            for (int entry = Offset(directory); BitConverter.ToUInt32(data, entry + 12) != 0; entry += 20)
+            {
+                string library = Text(Offset(BitConverter.ToUInt32(data, entry + 12)));
+                uint lookup = BitConverter.ToUInt32(data, entry);
+                if (lookup == 0) lookup = BitConverter.ToUInt32(data, entry + 16);
+                for (int thunk = Offset(lookup); ; thunk += wide ? 8 : 4)
+                {
+                    ulong value = wide ? BitConverter.ToUInt64(data, thunk) : BitConverter.ToUInt32(data, thunk);
+                    if (value == 0) break;
+                    bool ordinal = (value & (wide ? 0x8000000000000000UL : 0x80000000UL)) != 0;
+                    imports.Add((library, ordinal ? "#" + (value & 0xFFFF) : Text(Offset((uint)value) + 2)));
+                }
+            }
+        }
+        return new PortableExecutable(machine, operatingSystem, subsystem, imports);
     }
 }

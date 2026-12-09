@@ -1,0 +1,8 @@
+short-lived lists: 81592000000
+large arrays: 3151839808
+strings: 1995051
+static list: 1250325000
+local list: 502500
+struct fields: 6050 5309
+string: abcdefghijklmnopqrst
+table: 94232288000

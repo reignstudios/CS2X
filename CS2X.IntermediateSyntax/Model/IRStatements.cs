@@ -152,3 +152,48 @@ public sealed class IRTry : IRStatement
     public List<IRCatch> Catches { get; } = new();
     public IRBlock? Finally { get; set; }
 }
+
+/// <summary>
+/// A using statement, or a using declaration together with the rest of its block: whichever way
+/// control leaves <see cref="Body"/> (falling out of it, return, break, continue, goto or an
+/// exception), <see cref="Dispose"/> runs once, and an exception then continues on its way.
+/// It means exactly "try { Body } finally { Dispose }", and a target may lower it so. It is a
+/// statement of its own because a target can do better than that: what must run is one known
+/// call on one value, which needs less than a finally block that can hold anything (the C
+/// emitter enters no try statement for it).
+///
+/// The loader has resolved everything: <see cref="Resource"/> is storage that already holds the
+/// resource (the variable of a declaration, or a temporary for "using (expression)") and that
+/// nothing assigns while the body runs; <see cref="Dispose"/> is ordinary IR that calls
+/// <see cref="DisposeMethod"/> on it, inside a null test when the resource is a reference that
+/// may be null. Interfaces are Type Classes, so IDisposable.Dispose is bound here, at compile
+/// time, to the implementation of the resource's static type: a direct call for a struct (on the
+/// variable itself, nothing is boxed) and for a class whose implementation is not virtual or
+/// that is sealed, a virtual call otherwise.
+///
+/// "using (A a = ..., b = ...)" is one IRUsing inside the other, so b is disposed before a.
+/// </summary>
+public sealed class IRUsing : IRStatement
+{
+    public IRUsing(IRExpression resource, IRMethod disposeMethod, bool isVirtualDispose, IRStatement dispose)
+    {
+        Resource = resource;
+        DisposeMethod = disposeMethod;
+        IsVirtualDispose = isVirtualDispose;
+        Dispose = dispose;
+    }
+
+    /// <summary>The storage that holds the resource: a local, or a field of a closure environment.</summary>
+    public IRExpression Resource { get; }
+
+    /// <summary>The Dispose implementation of the resource's static type.</summary>
+    public IRMethod DisposeMethod { get; }
+
+    /// <summary>True when the call goes through the virtual table (a virtual Dispose of a class).</summary>
+    public bool IsVirtualDispose { get; }
+
+    public IRBlock Body { get; } = new();
+
+    /// <summary>What runs when the body is left: the call of <see cref="DisposeMethod"/> on <see cref="Resource"/>, null-tested where needed.</summary>
+    public IRStatement Dispose { get; }
+}

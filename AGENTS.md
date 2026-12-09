@@ -13,7 +13,7 @@ It uses a modified type system and produces a single native binary. All source m
 - Primitives can represent non-standard bit widths on special targets (e.g. 10/12/16-bit bytes).
 - Properties are compiled as fields (getter/setter only; no other accessors).
 - Only basic C# features are supported. No async, LINQ, pattern matching, record structs, lambdas, etc.
-- Supported basics include operators, extension methods, delegates, closures, virtual methods, foreach and try/catch/finally/using (implimented with jmp_buf, setjmp etc) etc. (`using` is planned and not yet implemented.)
+- Supported basics include operators, extension methods, delegates, closures, virtual methods, foreach and try/catch/finally/using (implimented with jmp_buf, setjmp etc) etc.
 - CS2X.IntermediateSyntax is the central, language-agnostic pre-processed representation loaded from Roslyn syntax.
 - Emitters lower IntermediateSyntax to the target language.
 - CS2X.CoreLib.* provides highly optimized, target-specific core libraries.
@@ -84,7 +84,7 @@ Agents must prioritize the following. Everything else is deferred.
 ## Platform Targets
    - CS2X is a platform targeter: `--target <name>` names the platform a program is built for, and every emitter chooses what is best for that platform (language level, compiler flags, API use). Without `--target` the host machine is targeted.
    - A target is a name, a version and a kind (`win-11`, `win-10-x86`). The model lives in `CS2X.Core` and has no emitter-specific fields; OS and CPU facts belong to native-platform targets only. Platform targets are not emitters, and an emitter says which targets it supports.
-   - Initial targets: `win-7`, `win-10`, `win-11`, defined from the platform's documentation.
+   - Initial targets: `win-xp`, `win-7`, `win-10`, `win-11`, defined from the platform's documentation.
    - For the C emitter the target decides the C standard and the CPU baseline. The baseline is never raised above what the platform guarantees, and using it is not SIMD support.
    - Legacy targets pin C89. Future examples: `classic_mac-os9` (big-endian, 32-bit, strict C89, no Windows APIs) and shader languages such as `hlsl-5.0`, each added as data plus, where needed, its own emitter.
 

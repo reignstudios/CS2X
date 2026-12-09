@@ -739,16 +739,7 @@ public sealed partial class CEmitter
         IRType resultType,
         List<string> effects)
     {
-        IRMethod target = method;
-        bool dispatch = false;
-        if (receiver != null && isVirtual && method.VirtualSlot >= 0 && receiver.Type.IsReferenceType)
-        {
-            // The implementation is known at compile time when the receiver's class is sealed.
-            IRType receiverType = receiver.Type;
-            IRMethod? known = receiverType.IsSealed && method.VirtualSlot < receiverType.VirtualTable.Count ? receiverType.VirtualTable[method.VirtualSlot] : null;
-            if (known != null && (HasBody(known) || known.IsExtern) && known.DeclaringType.IsReferenceType) target = known;
-            else dispatch = true;
-        }
+        IRMethod target = BindCall(method, receiver?.Type, isVirtual, out bool dispatch);
 
         if ((target.IsStatic || target.Kind == IRMethodKind.Constructor) && !target.IsExtern && NeedsStaticConstructor(target.DeclaringType))
         {
@@ -820,6 +811,22 @@ public sealed partial class CEmitter
             if (native != CType(resultType)) result = $"(({CType(resultType)}){result})";
         }
         return result;
+    }
+
+    /// <summary>
+    /// The method a call on a receiver of a static type runs, and whether it must be looked up in
+    /// the object's virtual table (<paramref name="dispatch"/>). The implementation is known at
+    /// compile time when the call is not virtual, and also when the receiver's class is sealed.
+    /// </summary>
+    private static IRMethod BindCall(IRMethod method, IRType? receiverType, bool isVirtual, out bool dispatch)
+    {
+        dispatch = false;
+        if (receiverType == null || !isVirtual || method.VirtualSlot < 0 || !receiverType.IsReferenceType) return method;
+
+        IRMethod? known = receiverType.IsSealed && method.VirtualSlot < receiverType.VirtualTable.Count ? receiverType.VirtualTable[method.VirtualSlot] : null;
+        if (known != null && (HasBody(known) || known.IsExtern) && known.DeclaringType.IsReferenceType) return known;
+        dispatch = true;
+        return method;
     }
 
     /// <summary>

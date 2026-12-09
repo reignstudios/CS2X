@@ -139,19 +139,22 @@ internal static class TestEnvironment
     /// combination. The output folder is the program name, "-multi" for multi-file output, and the
     /// name of the combination unless it is the default: artifacts/tests/Arrays-multi-bounds-checks.
     /// <paramref name="variant"/> names a further copy for a test that builds the C differently.
+    /// <paramref name="target"/> is the platform to generate for (the machine of the test run when
+    /// null); a copy for a target is named after it.
     /// </summary>
-    public static CCompileResult Transpile(string program, COutputMode mode, BuildOptions options, string? variant = null)
+    public static CCompileResult Transpile(string program, COutputMode mode, BuildOptions options, string? variant = null, CS2X.Core.Targets.Target? target = null)
     {
         string directory = ProgramDirectory(program);
         string folder = Path.GetFileName(directory)
             + (mode == COutputMode.MultipleFiles ? "-multi" : "")
             + (options.IsDefault ? "" : "-" + options.Name)
-            + (variant == null ? "" : "-" + variant);
+            + (variant == null ? "" : "-" + variant)
+            + (target == null ? "" : "-" + target.Name);
         return Transpiled.GetOrAdd(folder, _ => new Lazy<CCompileResult>(() =>
         {
             string output = Path.Combine(ArtifactsDirectory, folder);
             Directory.CreateDirectory(output);
-            return CCompiler.Compile(directory, output, options.Apply(new CEmitterOptions { OutputMode = mode }));
+            return CCompiler.Compile(directory, output, options.Apply(new CEmitterOptions { OutputMode = mode, Target = target }));
         })).Value;
     }
 

@@ -16,7 +16,7 @@
 
 static const cs2x_type* cs2x_string_type = NULL;
 
-cs2x_try_frame* cs2x_try_top = NULL;
+cs2x_frame* cs2x_try_top = NULL;
 cs2x_object* cs2x_exception = NULL;
 
 /* ---- Startup and failure ------------------------------------------------------------------ */
@@ -283,7 +283,8 @@ cs2x_double cs2x_double_remainder(cs2x_double left, cs2x_double right)
 
 void cs2x_throw(cs2x_object* exception)
 {
-    cs2x_try_frame* frame = cs2x_try_top;
+    cs2x_frame* frame;
+    void* resource;
 #if defined(CS2X_NULL_CHECKS)
     /* "throw null" */
     if (exception == NULL)
@@ -292,16 +293,31 @@ void cs2x_throw(cs2x_object* exception)
         cs2x_throw_null_reference();
     }
 #endif
-    cs2x_exception = exception;
-    if (frame == NULL)
+    /*
+     * Pops frames down to the innermost try statement. The resource of each using statement on
+     * the way is disposed here, before the jump: the functions that hold them are still on the
+     * stack. A Dispose that throws lands in this function again with its frame already popped,
+     * so its exception replaces this one and goes on from the next frame, as in C#.
+     */
+    for (;;)
     {
-        cs2x_unhandled_exception(exception);
-        fflush(stdout);
-        fflush(stderr);
-        exit(1);
+        frame = cs2x_try_top;
+        if (frame == NULL)
+        {
+            cs2x_exception = exception;
+            cs2x_unhandled_exception(exception);
+            fflush(stdout);
+            fflush(stderr);
+            exit(1);
+        }
+        cs2x_try_top = frame->previous;
+        if (frame->cleanup == NULL) break;
+        resource = ((cs2x_using_frame*)frame)->resource;
+        if (resource != NULL) frame->cleanup(resource);
     }
-    cs2x_try_top = frame->previous;
-    longjmp(frame->buffer, 1);
+    /* Set last: a Dispose may have caught exceptions of its own in the meantime. */
+    cs2x_exception = exception;
+    longjmp(((cs2x_try_frame*)frame)->buffer, 1);
 }
 
 /* ---- Strings ------------------------------------------------------------------------------ */

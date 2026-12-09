@@ -223,16 +223,29 @@ public static class Program
         }
         if (compilers.Count == 0) return ExitSuccess;
 
+        // Each compiler is looked up for the target: of several Visual C++ versions on a machine,
+        // the one that produces programs for the target's system and architecture is used.
+        NativePlatformTarget platform = compiled.Emit.Target.Platform;
         var toolchains = new List<CToolchain>();
         foreach (string name in compilers)
         {
             if (name is "all")
             {
-                toolchains.AddRange(CToolchainLocator.FindAll());
+                foreach (CToolchain each in CToolchainLocator.FindAll()) toolchains.Add(CToolchainLocator.Find(each.Name, platform) ?? each);
                 continue;
             }
 
-            CToolchain? toolchain = name == "auto" ? CToolchainLocator.FindAll().FirstOrDefault() : CToolchainLocator.Find(name);
+            CToolchain? toolchain;
+            if (name == "auto")
+            {
+                // The first compiler that can build for the target; when none can, the first one says why.
+                var candidates = CToolchainLocator.FindAll().Select(each => CToolchainLocator.Find(each.Name, platform) ?? each).ToList();
+                toolchain = candidates.FirstOrDefault(each => each.CannotBuildFor(platform) == null) ?? candidates.FirstOrDefault();
+            }
+            else
+            {
+                toolchain = CToolchainLocator.Find(name, platform);
+            }
             if (toolchain == null)
             {
                 Console.Error.WriteLine(name == "auto" ? "cs2x: no C compiler was found." : $"cs2x: C compiler '{name}' was not found.");
@@ -286,7 +299,44 @@ public static class Program
             string oldest = toolchain.MinimumOperatingSystemVersion != null ? $" {toolchain.MinimumOperatingSystemVersion} and later" : "";
             Console.WriteLine($"  builds for {toolchain.OperatingSystem}{oldest}, {TargetCatalog.ArchitectureName(toolchain.Architecture)}");
         }
-        foreach (string note in CToolchainLocator.SearchNotes) Console.WriteLine("not found - " + note);
+
+        // "msvc" is every Visual C++ on the machine; the target picks one of them.
+        IReadOnlyList<MsvcSetup> setups = CToolchainLocator.MsvcSetups;
+        if (setups.Count > 0)
+        {
+            Console.WriteLine();
+            Console.WriteLine("Visual C++ on this machine (msvc uses the newest one that builds for the target):");
+            foreach (IGrouping<string, MsvcSetup> group in setups.GroupBy(setup => setup.Name))
+            {
+                // The oldest Windows can differ by architecture: Windows XP is 5.1 on x86 and 5.2 on x64.
+                string builds = string.Join("; ", group.GroupBy(setup => setup.MinimumWindows).Select(oldest =>
+                    string.Join(", ", oldest.Select(setup => TargetCatalog.ArchitectureName(setup.Architecture))) + $" for Windows {oldest.Key} and later"));
+                Console.WriteLine($"  {group.Key}: {builds}");
+            }
+        }
+
+        Console.WriteLine();
+        Console.WriteLine("Targets and the compilers that can build for them:");
+        foreach (NativePlatformTarget platform in TargetCatalog.All.OfType<NativePlatformTarget>())
+        {
+            var able = new List<string>();
+            foreach (CToolchain toolchain in toolchains)
+            {
+                if (toolchain.Kind == CCompilerKind.Msvc && setups.Count > 0)
+                {
+                    MsvcSetup? setup = CToolchainLocator.MsvcSetupFor(platform);
+                    if (setup != null) able.Add($"msvc ({setup.ToolsVersion}{(setup.WindowsXP ? ", Windows XP setup" : "")})");
+                }
+                else if (toolchain.CannotBuildFor(platform) == null)
+                {
+                    able.Add(toolchain.Name);
+                }
+            }
+            Console.WriteLine("  " + platform.Name.PadRight(14) + (able.Count > 0 ? string.Join(", ", able) : "none"));
+        }
+
+        Console.WriteLine();
+        foreach (string note in CToolchainLocator.SearchNotes) Console.WriteLine("note - " + note);
         string? boehm = CBuilder.FindBoehm();
         Console.WriteLine(boehm != null ? "bdwgc: " + boehm : "bdwgc: not found (run ThirdParty/fetch-bdwgc.ps1 or set CS2X_BDWGC)");
         return toolchains.Count > 0 ? ExitSuccess : ExitBuildError;
@@ -323,14 +373,16 @@ public static class Program
               cs2x targets               list the targets
 
             Options:
-                  --target <name>        the platform the program is for: win-7, win-10, win-11
-                                         (x64; add -x86 or -arm64 for another architecture where
-                                         the system has one). Default: the system of this machine.
+                  --target <name>        the platform the program is for: win-xp, win-7, win-10,
+                                         win-11 (x64, and 32-bit x86 for win-xp; add -x86, -x64
+                                         or -arm64 for another architecture where the system has
+                                         one). Default: the system of this machine.
                                          The target decides what the emitter may use: for C, the
                                          C standard (C89 always compiles; newer C only where the
                                          target has it), the CPU features and the oldest system
                                          the executable starts on. A C compiler that cannot build
-                                         for the target is refused.
+                                         for the target is refused. Of several Visual C++ versions
+                                         on a machine, msvc is the newest that can.
               -o, --output <dir>         where to write the C code (default: <project>/obj/cs2x)
                   --single-file          write the whole program as one .c file (the default)
                   --multi-file           write one header and one .c file per C# type, plus the

@@ -53,10 +53,31 @@ public sealed class CToolchain
     public CpuArchitecture Architecture { get; init; } = CpuArchitecture.Other;
 
     /// <summary>
+    /// What tells this compiler apart from another one of the same name on this machine: for
+    /// Visual C++ its version, installation and Windows libraries (<see cref="MsvcSetup.Name"/>).
+    /// Empty when there is only one.
+    /// </summary>
+    public string Setup { get; init; } = "";
+
+    /// <summary>Macros this compiler needs on every command line, as NAME or NAME=value (_USING_V110_SDK71_ for the Windows XP setup).</summary>
+    public IReadOnlyList<string> Defines { get; init; } = Array.Empty<string>();
+
+    /// <summary>The Microsoft compiler's version number (_MSC_VER: 1944 for 19.44), or 0 for other compilers.</summary>
+    public int MsvcVersion { get; init; }
+
+
+    /// <summary>
+    /// What the search for another setup of this compiler found, when none can build for the
+    /// target it was looked up for (<see cref="CToolchainLocator.Find(string, NativePlatformTarget)"/>).
+    /// </summary>
+    public string? SearchNote { get; init; }
+
+    /// <summary>
     /// The oldest version of <see cref="OperatingSystem"/> the compiler and its libraries can
     /// produce programs for, or null when that is not known to be limited. For Windows:
-    ///   MSVC, and Clang using its libraries   Build Tools 14.50 (compiler 19.50, Visual Studio 2026) and later:
-    ///                                         Windows 10. Before that: Windows 7.
+    ///   MSVC, and Clang using its libraries   see <see cref="MsvcSetup"/>: Windows 10 from Build Tools 14.50
+    ///                                         (Visual Studio 2026), Windows 7 for Visual Studio 2022, Windows
+    ///                                         Vista before, Windows XP for the Windows XP setup of 2017.
     ///   MinGW-w64 with the Universal CRT      Windows 10: the Universal CRT is part of Windows since 10, and
     ///                                         MSYS2 states that its UCRT toolchains target Windows 10 and later.
     ///   MinGW-w64 with msvcrt.dll             Windows 7.
@@ -67,6 +88,22 @@ public sealed class CToolchain
     public string MinimumOperatingSystemReason { get; init; } = "";
 
     public override string ToString() => $"{Name}: {Version} ({CompilerPath})";
+
+    internal CToolchain WithSearchNote(string note)
+    {
+        return new CToolchain(Kind, CompilerPath, Version, Environment)
+        {
+            Target = Target,
+            OperatingSystem = OperatingSystem,
+            Architecture = Architecture,
+            Setup = Setup,
+            Defines = Defines,
+            MsvcVersion = MsvcVersion,
+            MinimumOperatingSystemVersion = MinimumOperatingSystemVersion,
+            MinimumOperatingSystemReason = MinimumOperatingSystemReason,
+            SearchNote = note
+        };
+    }
 
     /// <summary>
     /// Why this compiler cannot produce a program for a platform, or null when it can. A target is
@@ -81,12 +118,19 @@ public sealed class CToolchain
         }
         if (Architecture != platform.Architecture)
         {
+            // Visual C++ is looked up per target (CToolchainLocator.Find(name, target)); GCC and Clang are used as they were found.
+            string other = SearchNote ?? (Kind == CCompilerKind.Msvc
+                ? "CToolchainLocator.Find(\"msvc\", target) finds the Visual C++ for a target."
+                : "cs2x cannot select another architecture of a compiler yet.");
             return $"{Name} cannot build for target '{platform.Name}': this compiler is set up for {TargetCatalog.ArchitectureName(Architecture)}, " +
-                $"the target is {TargetCatalog.ArchitectureName(platform.Architecture)}. cs2x cannot select another architecture of a compiler yet.";
+                $"the target is {TargetCatalog.ArchitectureName(platform.Architecture)}. {other}";
         }
         if (MinimumOperatingSystemVersion != null && platform.OperatingSystemVersion < MinimumOperatingSystemVersion)
         {
-            return $"{Name} cannot build for target '{platform.Name}': {MinimumOperatingSystemReason}";
+            string windowsXP = platform.OperatingSystem == OperatingSystemFamily.Windows && platform.OperatingSystemVersion < new Version(6, 0)
+                ? " Windows XP needs the Windows XP setup of Visual Studio 2017 (its 14.1x compiler with 'C++ Windows XP Support for VS 2017 (v141) tools', which brings Windows SDK 7.1A) or a MinGW-w64 that uses msvcrt.dll."
+                : "";
+            return $"{Name} cannot build for target '{platform.Name}': {MinimumOperatingSystemReason}{windowsXP}{(SearchNote != null ? " " + SearchNote : "")}";
         }
         return null;
     }
@@ -96,7 +140,15 @@ public sealed class CToolchain
 /// Finds C compilers. Nothing is installed or changed; each compiler is looked up in the places it
 /// normally lives and can be pinned with an environment variable:
 ///   CS2X_GCC, CS2X_CLANG  full path of the compiler executable
-///   CS2X_VCVARS           full path of vcvars64.bat (MSVC)
+///   CS2X_VCVARS           full path of vcvars64.bat (MSVC); with it, that one setup is the only Visual C++
+///
+/// GCC and Clang are used as they are found: one of each, for the system and architecture it was
+/// built for. Visual C++ is different. A machine can have several versions side by side, each
+/// for several architectures, and an old one is the only way to reach an old Windows
+/// (<see cref="MsvcSetup"/>). So "msvc" is every Visual C++ on the machine, and the target picks:
+/// <see cref="Find(string, NativePlatformTarget)"/> returns the newest one that produces
+/// programs for the target. Without a target (<see cref="Find(string)"/>, <see cref="FindAll"/>)
+/// it is the newest one for the architecture of this machine.
 /// </summary>
 public static class CToolchainLocator
 {
@@ -126,6 +178,69 @@ public static class CToolchainLocator
     public static CToolchain? Find(string name)
     {
         return FindAll().FirstOrDefault(toolchain => string.Equals(toolchain.Name, name, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// The compiler of this name for a target. For "msvc" that is the newest Visual C++ on this
+    /// machine that produces programs for the target's Windows version and architecture. When
+    /// there is none, and for GCC and Clang always, it is the compiler as <see cref="Find(string)"/>
+    /// returns it; <see cref="CToolchain.CannotBuildFor"/> then says why it cannot build.
+    /// </summary>
+    public static CToolchain? Find(string name, NativePlatformTarget platform)
+    {
+        CToolchain? found = Find(name);
+        if (found == null || found.Kind != CCompilerKind.Msvc || found.CannotBuildFor(platform) == null) return found;
+
+        lock (Gate)
+        {
+            if (_setups == null || platform.OperatingSystem != OperatingSystemFamily.Windows) return found;
+
+            foreach (MsvcSetup setup in _setups)
+            {
+                if (setup.Architecture != platform.Architecture || setup.MinimumWindows > platform.OperatingSystemVersion) continue;
+                CToolchain? toolchain = ToolchainOf(setup);
+                if (toolchain != null) return toolchain;
+            }
+
+            // Nothing serves the target: say what was looked at.
+            string architecture = TargetCatalog.ArchitectureName(platform.Architecture);
+            string note;
+            if (!_setups.Any(setup => setup.Architecture == platform.Architecture))
+            {
+                string have = string.Join("; ", _setups
+                    .Where(setup => !setup.WindowsXP)
+                    .GroupBy(setup => setup.Name)
+                    .Select(group => group.Key + " for " + string.Join(" and ", group.Select(setup => TargetCatalog.ArchitectureName(setup.Architecture)))));
+                note = $"No Visual C++ on this machine has the compiler and the C library for {architecture} (found: {have}). They are installed with the Visual Studio Installer.";
+            }
+            else
+            {
+                note = $"No other Visual C++ on this machine produces {architecture} programs for a Windows that old.";
+                string? unusable = Notes.FirstOrDefault(text => text.Contains("Windows XP", StringComparison.Ordinal));
+                if (unusable != null && platform.OperatingSystemVersion < new Version(6, 0)) note += " " + unusable.Substring("msvc: ".Length);
+            }
+            return found.WithSearchNote(note);
+        }
+    }
+
+    /// <summary>Every way a Visual C++ on this machine can be used, newest compiler first. Empty when CS2X_VCVARS pins one.</summary>
+    public static IReadOnlyList<MsvcSetup> MsvcSetups
+    {
+        get
+        {
+            FindAll();
+            lock (Gate) return _setups ?? (IReadOnlyList<MsvcSetup>)Array.Empty<MsvcSetup>();
+        }
+    }
+
+    /// <summary>
+    /// The newest Visual C++ setup that produces programs for a platform, or null. Unlike
+    /// <see cref="Find(string, NativePlatformTarget)"/> this does not set a compiler up.
+    /// </summary>
+    public static MsvcSetup? MsvcSetupFor(NativePlatformTarget platform)
+    {
+        if (platform.OperatingSystem != OperatingSystemFamily.Windows) return null;
+        return MsvcSetups.FirstOrDefault(setup => setup.Architecture == platform.Architecture && setup.MinimumWindows <= platform.OperatingSystemVersion);
     }
 
     /// <summary>Why compilers were not found, for diagnostics.</summary>
@@ -279,6 +394,8 @@ public static class CToolchainLocator
 
     private static readonly Version Windows7 = new(6, 1);
     private static readonly Version Windows10 = new(10, 0);
+    private static IReadOnlyList<MsvcSetup>? _setups;
+    private static readonly Dictionary<MsvcSetup, CToolchain?> SetupToolchains = new();
 
     /// <summary>A GCC or Clang with what it builds for: read from its target triple and, on Windows, from its predefined macros.</summary>
     private static CToolchain Describe(CCompilerKind kind, string path, string version, Dictionary<string, string> variables)
@@ -320,7 +437,7 @@ public static class CToolchainLocator
             {
                 // Clang for the MSVC environment uses the libraries of the Visual C++ it found and reports that compiler's version.
                 Match match = Regex.Match(macros, @"^#define _MSC_VER (\d+)", RegexOptions.Multiline);
-                (minimum, reason) = MsvcMinimum(match.Success ? int.Parse(match.Groups[1].Value) : 0, "the Microsoft C libraries this Clang uses");
+                (minimum, reason) = MsvcSetup.MinimumOf(match.Success ? int.Parse(match.Groups[1].Value) : 0, "the Microsoft C libraries this Clang uses");
             }
         }
 
@@ -332,14 +449,6 @@ public static class CToolchainLocator
             MinimumOperatingSystemVersion = minimum,
             MinimumOperatingSystemReason = reason
         };
-    }
-
-    /// <summary>The oldest Windows a Microsoft C compiler version (_MSC_VER: 1952 for 19.52) and its libraries produce programs for.</summary>
-    private static (Version Minimum, string Reason) MsvcMinimum(int version, string what)
-    {
-        return version >= 1950
-            ? (Windows10, $"{what} (MSVC Build Tools 14.50 or later, compiler version 19.50 or later) produce programs for Windows 10 and later only. An older Visual C++ or a MinGW-w64 that uses msvcrt.dll can build for Windows 7.")
-            : (Windows7, $"{what} produce programs for Windows 7 and later.");
     }
 
     private static string? _visualStudio;
@@ -369,48 +478,62 @@ public static class CToolchainLocator
     {
         if (!IsWindows) return null;
 
+        // A pinned vcvars is the one Visual C++ there is: nothing else is looked for.
         string? vcvars = Environment.GetEnvironmentVariable("CS2X_VCVARS");
-        if (string.IsNullOrEmpty(vcvars))
+        if (!string.IsNullOrEmpty(vcvars))
         {
-            string? visualStudio = FindVisualStudio();
-            if (visualStudio == null)
+            if (!File.Exists(vcvars))
             {
-                Notes.Add("msvc: no Visual Studio installation with the C++ tools was found by vswhere (set CS2X_VCVARS to vcvars64.bat).");
+                Notes.Add($"msvc: '{vcvars}' does not exist.");
                 return null;
             }
-            vcvars = Path.Combine(visualStudio, "VC", "Auxiliary", "Build", "vcvars64.bat");
+            Dictionary<string, string>? pinned = MsvcSetup.CaptureEnvironment(vcvars, Array.Empty<string>());
+            if (pinned == null)
+            {
+                Notes.Add($"msvc: running '{vcvars}' failed.");
+                return null;
+            }
+            return MsvcToolchain(pinned, null);
         }
 
-        if (!File.Exists(vcvars))
+        _setups = MsvcSetup.FindAll(Notes);
+        if (_setups.Count == 0)
         {
-            Notes.Add($"msvc: '{vcvars}' does not exist.");
+            Notes.Add("msvc: no Visual Studio installation with the C++ tools was found by vswhere (set CS2X_VCVARS to vcvars64.bat).");
             return null;
         }
 
-        // The MSVC command line tools only work inside the environment vcvars sets up. It is captured
-        // once here and passed to every later compiler invocation.
-        string comspec = Environment.GetEnvironmentVariable("ComSpec") ?? "cmd.exe";
-        string marker = "----CS2X-ENVIRONMENT----";
-        ProcessResult captured = ProcessRunner.Run(
-            comspec,
-            new[] { "/d", "/c", "call", vcvars, ">nul", "2>&1", "&&", "echo", marker, "&&", "set" },
-            timeout: TimeSpan.FromMinutes(2));
-
-        int start = captured.StandardOutput.IndexOf(marker, StringComparison.Ordinal);
-        if (start < 0)
+        // Without a target: the newest compiler for the architecture of this machine (x64 where it has none of its own).
+        CpuArchitecture host = RuntimeInformation.OSArchitecture switch
         {
-            Notes.Add($"msvc: running '{vcvars}' failed.");
-            return null;
-        }
-
-        var variables = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (string line in captured.StandardOutput.Substring(start + marker.Length).Split('\n'))
+            Architecture.X86 => CpuArchitecture.X86,
+            Architecture.Arm64 => CpuArchitecture.Arm64,
+            _ => CpuArchitecture.X64
+        };
+        foreach (CpuArchitecture architecture in new[] { host, CpuArchitecture.X64, CpuArchitecture.X86 }.Distinct())
         {
-            int equals = line.IndexOf('=');
-            if (equals <= 0) continue;
-            variables[line.Substring(0, equals)] = line.Substring(equals + 1).TrimEnd('\r');
+            foreach (MsvcSetup setup in _setups.Where(setup => setup.Architecture == architecture && !setup.WindowsXP))
+            {
+                CToolchain? toolchain = ToolchainOf(setup);
+                if (toolchain != null) return toolchain;
+            }
         }
+        return null;
+    }
 
+    /// <summary>The toolchain of a setup; its environment is captured the first time it is asked for.</summary>
+    private static CToolchain? ToolchainOf(MsvcSetup setup)
+    {
+        if (SetupToolchains.TryGetValue(setup, out CToolchain? known)) return known;
+        Dictionary<string, string>? variables = setup.CaptureEnvironment(Notes);
+        CToolchain? toolchain = variables == null ? null : MsvcToolchain(variables, setup);
+        SetupToolchains[setup] = toolchain;
+        return toolchain;
+    }
+
+    /// <summary>A Visual C++ inside the environment that was set up for it.</summary>
+    private static CToolchain? MsvcToolchain(Dictionary<string, string> variables, MsvcSetup? setup)
+    {
         string? compiler = null;
         if (variables.TryGetValue("PATH", out string? path))
         {
@@ -418,7 +541,7 @@ public static class CToolchainLocator
         }
         if (compiler == null)
         {
-            Notes.Add("msvc: cl.exe is not on the PATH that vcvars64.bat set up.");
+            Notes.Add("msvc: cl.exe is not on the PATH that vcvars set up" + (setup != null ? $" for {setup}." : "."));
             return null;
         }
 
@@ -427,7 +550,9 @@ public static class CToolchainLocator
         string version = banner.StandardError.Split('\n').Select(line => line.Trim()).FirstOrDefault(line => line.Length > 0) ?? "Microsoft C/C++ compiler";
         Match number = Regex.Match(version, @"\b(\d+)\.(\d+)\.\d+");
         int compilerVersion = number.Success ? int.Parse(number.Groups[1].Value) * 100 + int.Parse(number.Groups[2].Value) : 0;
-        (Version minimum, string reason) = MsvcMinimum(compilerVersion, "this Visual C++ and its libraries");
+        (Version minimum, string reason) = setup != null
+            ? (setup.MinimumWindows, setup.MinimumReason)
+            : MsvcSetup.MinimumOf(compilerVersion, "this Visual C++ and its libraries");
 
         variables.TryGetValue("VSCMD_ARG_TGT_ARCH", out string? targetArchitecture);
         return new CToolchain(CCompilerKind.Msvc, compiler, version, variables)
@@ -439,6 +564,9 @@ public static class CToolchainLocator
                 "arm64" => CpuArchitecture.Arm64,
                 _ => CpuArchitecture.X64
             },
+            Setup = setup?.Name ?? "",
+            Defines = setup is { WindowsXP: true } ? new[] { "_USING_V110_SDK71_" } : Array.Empty<string>(),
+            MsvcVersion = compilerVersion,
             MinimumOperatingSystemVersion = minimum,
             MinimumOperatingSystemReason = reason
         };

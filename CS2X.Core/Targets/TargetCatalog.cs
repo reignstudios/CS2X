@@ -9,14 +9,23 @@ namespace CS2X.Core.Targets;
 /// Windows profiles. Each fact is from Microsoft's documentation, named in the entry:
 ///
 ///   name      version      architectures (first is the default)   CPU baseline beyond the architecture
+///   win-xp    5.1.2600     x86; x64 is version 5.2.3790           none
 ///   win-7     6.1          x64, x86                                none
 ///   win-10    10.0.10240   x64, x86, arm64                         x86: SSE2. x64: CMPXCHG16b, LAHF/SAHF, PrefetchW
 ///   win-11    10.0.22000   x64, arm64                              x64: SSE4.1, CMPXCHG16b, LAHF/SAHF, PrefetchW.
 ///                                                                  arm64: ARMv8.1 atomics
 ///
-/// "win-10" means "win-10-x64": the name without an architecture is always x64, on any host, so a
-/// command line means the same everywhere. Windows 11 has no 32-bit x86 edition. Windows 10 was
-/// also made for 32-bit ARM devices; that edition is not a profile.
+/// "win-10" means "win-10-x64": the name without an architecture is the architecture most machines
+/// of that system have, on any host, so a command line means the same everywhere. That is x64 from
+/// Windows 7 on and 32-bit x86 for Windows XP: "win-xp" means "win-xp-x86". Windows XP for x64
+/// (Windows XP Professional x64 Edition) is a different system version, 5.2, the one of Windows
+/// Server 2003, and so a profile of its own, "win-xp-x64". Windows 11 has no 32-bit x86 edition.
+/// Windows 10 was also made for 32-bit ARM devices; that edition is not a profile.
+///
+/// Windows XP names no instruction set: its requirement is a Pentium at 233 MHz, so a program for
+/// win-xp may not even use SSE. Microsoft's own C libraries for Windows XP (Visual Studio 2017)
+/// need Service Pack 3 on x86 and Service Pack 2 on x64; that is a fact about that compiler, kept
+/// with the compiler (MsvcSetup in CS2X.Emitter.C), not about the system.
 ///
 /// What is deliberately not claimed: Windows 11 version 24H2 does not start on a CPU without
 /// SSE4.2 and POPCNT, but Microsoft's published minimum for Windows 11 is SSE4.1, and "win-11"
@@ -24,6 +33,8 @@ namespace CS2X.Core.Targets;
 /// </summary>
 public static class TargetCatalog
 {
+    private const string WindowsXPRequirements = "System requirements for Windows XP operating systems (Microsoft, KB314865): Pentium 233 MHz processor or faster; no instruction set is named. Operating System Version (Microsoft): Windows XP is 5.1";
+    private const string WindowsXP64Requirements = "Operating System Version (Microsoft): Windows XP 64-Bit Edition is 5.2. Supported Platforms (Microsoft C++): Windows XP is a target for x86 and x64. No instruction set beyond x64 is named";
     private const string Windows7Requirements = "Windows 7 system requirements (Microsoft): 1 GHz or faster 32-bit (x86) or 64-bit (x64) processor; no instruction set is named";
     private const string Windows10Requirements = "Minimum Hardware Requirements for Windows 10 (Microsoft), section 3.1: x86 or x64, PAE, NX and SSE2; CMPXCHG16b, LAHF/SAHF and PrefetchW for 64-bit";
     private const string Windows11Requirements = "Minimum Hardware Requirements for Windows 11 (Microsoft, June 2021), section 3.5: x64 or ARM64, SSE4.1, CMPXCHG16b, LAHF/SAHF, PrefetchW; ARMv8.1 atomic instructions on ARM64";
@@ -35,6 +46,9 @@ public static class TargetCatalog
     /// <summary>Every target that has a name, defaults first within a platform.</summary>
     public static IReadOnlyList<Target> All { get; } = new Target[]
     {
+        Windows("xp", "Windows XP", new Version(5, 1, 2600), CpuArchitecture.X86, None, WindowsXPRequirements, CpuArchitecture.X86),
+        Windows("xp", "Windows XP Professional x64 Edition", new Version(5, 2, 3790), CpuArchitecture.X64, None, WindowsXP64Requirements, CpuArchitecture.X86),
+
         Windows("7", "Windows 7", new Version(6, 1), CpuArchitecture.X64, None, Windows7Requirements),
         Windows("7", "Windows 7", new Version(6, 1), CpuArchitecture.X86, None, Windows7Requirements),
 
@@ -53,7 +67,7 @@ public static class TargetCatalog
 
     /// <summary>
     /// The target with this name, or null. Case does not matter, and the default architecture may be
-    /// spelled out: "win-11-x64" is "win-11".
+    /// spelled out: "win-11-x64" is "win-11", "win-xp-x86" is "win-xp".
     /// </summary>
     public static Target? Find(string name)
     {
@@ -74,8 +88,9 @@ public static class TargetCatalog
     ///
     /// The host maps to the newest profile that is not newer than its operating system, for its own
     /// CPU architecture: Windows 11 (build 22000 or later) is win-11, any other Windows 10 is win-10,
-    /// Windows 7, 8 and 8.1 are win-7. Only the operating system version is looked at, never the
-    /// CPU model: the program runs on every machine that can run that system, not just this one.
+    /// Windows 7, 8 and 8.1 are win-7, Windows XP and Vista are win-xp (32-bit) or win-xp-x64. Only
+    /// the operating system version is looked at, never the CPU model: the program runs on every
+    /// machine that can run that system, not just this one.
     /// A host without a profile (Linux, macOS) gets a description of itself with no CPU features.
     /// </summary>
     public static NativePlatformTarget Host()
@@ -146,10 +161,12 @@ public static class TargetCatalog
         return new Version(version.Major, Math.Max(0, version.Minor), Math.Max(0, version.Build));
     }
 
-    private static NativePlatformTarget Windows(string version, string product, Version systemVersion, CpuArchitecture architecture, string[] cpuFeatures, string source)
+    private static NativePlatformTarget Windows(
+        string version, string product, Version systemVersion, CpuArchitecture architecture, string[] cpuFeatures, string source,
+        CpuArchitecture defaultArchitecture = CpuArchitecture.X64)
     {
-        // x64 is the default architecture of every Windows profile, so it is not part of the name.
-        string? variant = architecture == CpuArchitecture.X64 ? null : ArchitectureName(architecture);
+        // The default architecture of a Windows version is not part of the name.
+        string? variant = architecture == defaultArchitecture ? null : ArchitectureName(architecture);
         return new NativePlatformTarget(
             "win", version, variant, product + ", " + ArchitectureName(architecture),
             OperatingSystemFamily.Windows, Normalize(systemVersion),

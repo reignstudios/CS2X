@@ -56,7 +56,7 @@ public sealed class TargetTests
     public void The_catalog_has_the_Windows_profiles_and_nothing_else()
     {
         Assert.Equal(
-            new[] { "win-7", "win-7-x86", "win-10", "win-10-x86", "win-10-arm64", "win-11", "win-11-arm64" },
+            new[] { "win-xp", "win-xp-x64", "win-7", "win-7-x86", "win-10", "win-10-x86", "win-10-arm64", "win-11", "win-11-arm64" },
             TargetCatalog.Names);
 
         foreach (Target target in TargetCatalog.All)
@@ -80,6 +80,9 @@ public sealed class TargetTests
     [InlineData("win-10-x64", "win-10")]
     [InlineData("win-10-x86", "win-10-x86")]
     [InlineData("win-7-X86", "win-7-x86")]
+    [InlineData("win-xp", "win-xp")]
+    [InlineData("win-xp-x86", "win-xp")] // Windows XP is 32-bit unless said otherwise
+    [InlineData("Win-XP-x64", "win-xp-x64")]
     public void A_target_is_found_by_name(string given, string name)
     {
         Assert.Equal(name, TargetCatalog.Find(given)?.Name);
@@ -88,6 +91,8 @@ public sealed class TargetTests
     [Theory]
     [InlineData("win-11-x86")] // Windows 11 has no 32-bit edition
     [InlineData("win-7-arm64")]
+    [InlineData("win-xp-arm64")]
+    [InlineData("win-vista")]
     [InlineData("win-8")]
     [InlineData("win")]
     [InlineData("11")]
@@ -100,6 +105,8 @@ public sealed class TargetTests
     }
 
     [Theory]
+    [InlineData("win-xp", "5.1.2600", CpuArchitecture.X86, new string[0])] // a Pentium at 233 MHz: not even SSE
+    [InlineData("win-xp-x64", "5.2.3790", CpuArchitecture.X64, new string[0])]
     [InlineData("win-7", "6.1.0", CpuArchitecture.X64, new string[0])]
     [InlineData("win-7-x86", "6.1.0", CpuArchitecture.X86, new string[0])]
     [InlineData("win-10", "10.0.10240", CpuArchitecture.X64, new[] { "sse2", "cmpxchg16b", "lahf-sahf", "prefetchw" })]
@@ -146,6 +153,11 @@ public sealed class TargetTests
     [InlineData("10.0.19045", CpuArchitecture.X86, "win-10-x86")]
     [InlineData("10.0.26100", CpuArchitecture.X86, "win-10-x86")] // an x86 system reporting a Windows 11 build: there is no such profile
     [InlineData("6.1.7601", CpuArchitecture.X86, "win-7-x86")]
+    [InlineData("6.0.6002", CpuArchitecture.X86, "win-xp")] // Windows Vista has no profile of its own
+    [InlineData("6.0.6002", CpuArchitecture.X64, "win-xp-x64")]
+    [InlineData("5.2.3790", CpuArchitecture.X64, "win-xp-x64")]
+    [InlineData("5.2.3790", CpuArchitecture.X86, "win-xp")] // Windows Server 2003, 32-bit
+    [InlineData("5.1.2600", CpuArchitecture.X86, "win-xp")]
     [InlineData("10.0.22631", CpuArchitecture.Arm64, "win-11-arm64")]
     [InlineData("10.0.19045", CpuArchitecture.Arm64, "win-10-arm64")]
     public void A_Windows_host_maps_to_the_newest_profile_that_is_not_newer_than_it(string version, CpuArchitecture architecture, string name)
@@ -158,10 +170,10 @@ public sealed class TargetTests
     [Fact]
     public void A_host_without_a_profile_describes_itself_and_claims_no_CPU_features()
     {
-        NativePlatformTarget vista = TargetCatalog.ForHost(OperatingSystemFamily.Windows, new Version(6, 0, 6002), CpuArchitecture.X64, 64, Endianness.Little);
-        Assert.Equal("win-6.0", vista.Name);
-        Assert.Empty(vista.CpuFeatures);
-        Assert.Null(TargetCatalog.Find(vista.Name));
+        NativePlatformTarget windows2000 = TargetCatalog.ForHost(OperatingSystemFamily.Windows, new Version(5, 0, 2195), CpuArchitecture.X86, 32, Endianness.Little);
+        Assert.Equal("win-5.0-x86", windows2000.Name);
+        Assert.Empty(windows2000.CpuFeatures);
+        Assert.Null(TargetCatalog.Find(windows2000.Name));
 
         NativePlatformTarget linux = TargetCatalog.ForHost(OperatingSystemFamily.Linux, new Version(6, 8), CpuArchitecture.Arm64, 64, Endianness.Little);
         Assert.Equal("linux-6.8-arm64", linux.Name);
@@ -263,6 +275,19 @@ public sealed class TargetTests
         Assert.Equal(63, settings.SignificantIdentifierLength);
     }
 
+    [Theory]
+    [InlineData("win-xp", "_WIN32_WINNT=0x0501", "WINVER=0x0501", "NTDDI_VERSION=0x05010000", "5.1")]
+    [InlineData("win-xp-x64", "_WIN32_WINNT=0x0502", "WINVER=0x0502", "NTDDI_VERSION=0x05020000", "5.2")]
+    public void Windows_XP_is_a_legacy_target_pinned_to_C89_that_names_the_oldest_Windows(string name, string windows, string winver, string ntddi, string subsystem)
+    {
+        // Its compiler (Visual Studio 2017) has no C11 mode; C89 is what every compiler for it has.
+        CTargetSettings settings = CTargetSettings.For(Platform(name));
+        Assert.Equal(CStandard.C89, settings.Standard);
+        Assert.Equal(new[] { windows, winver, ntddi }, settings.Defines);
+        Assert.Equal(Version.Parse(subsystem), settings.SubsystemVersion);
+        Assert.Equal(31, settings.SignificantIdentifierLength);
+    }
+
     [Fact]
     public void A_legacy_platform_is_pinned_to_C89_without_a_rule_of_its_own()
     {
@@ -279,8 +304,8 @@ public sealed class TargetTests
         Assert.Equal(CStandard.C89, CTargetSettings.For(unknown).Standard);
 
         // And for a Windows older than every profile.
-        NativePlatformTarget vista = TargetCatalog.ForHost(OperatingSystemFamily.Windows, new Version(6, 0, 6002), CpuArchitecture.X64, 64, Endianness.Little);
-        Assert.Equal(CStandard.C89, CTargetSettings.For(vista).Standard);
+        NativePlatformTarget windows2000 = TargetCatalog.ForHost(OperatingSystemFamily.Windows, new Version(5, 0, 2195), CpuArchitecture.X86, 32, Endianness.Little);
+        Assert.Equal(CStandard.C89, CTargetSettings.For(windows2000).Standard);
     }
 
     // ---- The compiler options of a target --------------------------------------------------------
@@ -298,9 +323,18 @@ public sealed class TargetTests
         Assert.Empty(CBuilder.StandardOptions(Msvc, CStandard.C99));
         Assert.Equal(new[] { "/std:c11" }, CBuilder.StandardOptions(Msvc, CStandard.C11));
         Assert.Equal(new[] { "/std:c17" }, CBuilder.StandardOptions(Msvc, CStandard.C17));
+
+        // A Visual C++ from before /std existed (19.28) is not given it: Visual Studio 2017 is 19.16.
+        CToolchain visualStudio2017 = new(CCompilerKind.Msvc, "msvc", "test", null) { MsvcVersion = 1916 };
+        Assert.Empty(CBuilder.StandardOptions(visualStudio2017, CStandard.C11));
+        Assert.Empty(CBuilder.StandardOptions(visualStudio2017, CStandard.C17));
+        Assert.Equal(new[] { "/Za" }, CBuilder.StandardOptions(visualStudio2017, CStandard.C89));
+        Assert.Equal(new[] { "/std:c11" }, CBuilder.StandardOptions(new CToolchain(CCompilerKind.Msvc, "msvc", "test", null) { MsvcVersion = 1928 }, CStandard.C11));
     }
 
     [Theory]
+    [InlineData("win-xp", "")]
+    [InlineData("win-xp-x64", "")]
     [InlineData("win-7", "")]
     [InlineData("win-7-x86", "")]
     [InlineData("win-10", "-mcx16 -msahf -mprfchw")]
@@ -316,6 +350,8 @@ public sealed class TargetTests
     }
 
     [Theory]
+    [InlineData("win-xp", "/arch:IA32")] // Windows XP runs on a Pentium; MSVC assumes SSE2 on x86 by default
+    [InlineData("win-xp-x64", "")]
     [InlineData("win-7", "")]
     [InlineData("win-7-x86", "/arch:IA32")] // Windows 7 does not require SSE2, and MSVC assumes it on x86 by default
     [InlineData("win-10", "")]
@@ -357,6 +393,8 @@ public sealed class TargetTests
     }
 
     [Theory]
+    [InlineData("win-xp", "/SUBSYSTEM:CONSOLE,5.01", "-Wl,--major-subsystem-version,5,--minor-subsystem-version,1,--major-os-version,5,--minor-os-version,1")]
+    [InlineData("win-xp-x64", "/SUBSYSTEM:CONSOLE,5.02", "-Wl,--major-subsystem-version,5,--minor-subsystem-version,2,--major-os-version,5,--minor-os-version,2")]
     [InlineData("win-7", "/SUBSYSTEM:CONSOLE,6.01", "-Wl,--major-subsystem-version,6,--minor-subsystem-version,1,--major-os-version,6,--minor-os-version,1")]
     [InlineData("win-10", "/SUBSYSTEM:CONSOLE,10.00", "-Wl,--major-subsystem-version,6,--minor-subsystem-version,2,--major-os-version,10,--minor-os-version,0")]
     [InlineData("win-11", "/SUBSYSTEM:CONSOLE,10.00", "-Wl,--major-subsystem-version,6,--minor-subsystem-version,2,--major-os-version,10,--minor-os-version,0")]
@@ -387,6 +425,13 @@ public sealed class TargetTests
         Assert.Contains("is set up for x64, the target is x86", modern.CannotBuildFor(Platform("win-10-x86")));
         Assert.Contains("is set up for x64, the target is arm64", modern.CannotBuildFor(Platform("win-11-arm64")));
         Assert.Contains("produces programs for Windows, the target is Mac OS 9, PowerPC", modern.CannotBuildFor(ClassicMacOS9()));
+
+        // GCC and Clang are used as they were found.
+        Assert.EndsWith("the target is x86. cs2x cannot select another architecture of a compiler yet.", old.CannotBuildFor(Platform("win-10-x86")));
+
+        // Windows XP: the message says what it takes.
+        string? refused = modern.CannotBuildFor(Platform("win-xp-x64"));
+        Assert.StartsWith("msvc cannot build for target 'win-xp-x64': it is too new. Windows XP needs the Windows XP setup of Visual Studio 2017", refused);
     }
 
     // ---- The generated C -------------------------------------------------------------------------
@@ -426,6 +471,18 @@ public sealed class TargetTests
             // The target adds nothing to the symbols of the build-wide options.
             Assert.Equal(new[] { "CS2X_GC_BOEHM" }, emit.Defines);
         }
+    }
+
+    [Theory]
+    [InlineData("win-xp", "Windows XP, x86", "0x0501", "0x05010000")]
+    [InlineData("win-xp-x64", "Windows XP Professional x64 Edition, x64", "0x0502", "0x05020000")]
+    public void The_generated_C_for_Windows_XP_says_it_is_C89(string name, string description, string windows, string ntddi)
+    {
+        string text = Generate(name, COutputMode.SingleFile, out CEmitResult emit);
+        Assert.Equal(CStandard.C89, emit.Target.Standard);
+        Assert.Contains($" * Target: {name} ({description}). This is C89.\n", text);
+        Assert.Contains($"#ifndef _WIN32_WINNT\n#define _WIN32_WINNT {windows}\n#endif\n", text);
+        Assert.Contains($"#ifndef NTDDI_VERSION\n#define NTDDI_VERSION {ntddi}\n#endif\n", text);
     }
 
     [Fact]
@@ -505,6 +562,8 @@ public sealed class TargetTests
     }
 
     [Theory]
+    [InlineData("win-xp")]
+    [InlineData("win-xp-x86")]
     [InlineData("win-7")]
     [InlineData("win-10")]
     [InlineData("win-11-x64")]

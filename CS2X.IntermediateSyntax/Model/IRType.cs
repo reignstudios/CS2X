@@ -292,6 +292,9 @@ public sealed class IRMethod
     /// <summary>True when the body contains a try statement.</summary>
     public bool HasTry { get; set; }
 
+    /// <summary>True when the body contains a using statement or declaration (<see cref="IRUsing"/>).</summary>
+    public bool HasUsing { get; set; }
+
     public IRSourceLocation? Location { get; set; }
 
     public bool HasThis => !IsStatic && !IsNativeFactory;

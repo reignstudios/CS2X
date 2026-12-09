@@ -14,6 +14,13 @@ public class Box : IShape
     }
 }
 
+public class Shutter : IDisposable
+{
+    public void Dispose()
+    {
+    }
+}
+
 public delegate int Measure(IShape shape); // expect: CS2X1032
 
 public class Holder
@@ -65,6 +72,15 @@ public static class Program
         bool isShape = boxed is IShape; // expect: CS2X1031
         IShape[] shapes = new IShape[2]; // expect: CS2X1030
         Console.WriteLine(Identity<IShape>(box).Area()); // expect: CS2X1030
+
+        // The resource of a using statement is a value like any other: its type must be the class or struct.
+        using (IDisposable resource = new Shutter()) // expect: CS2X1030
+        {
+        }
+        using IDisposable declared = new Shutter(); // expect: CS2X1030
+        using (Shutter shutter = new Shutter())
+        {
+        }
 
         // These are the supported uses.
         Console.WriteLine(Area(box));

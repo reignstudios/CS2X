@@ -140,7 +140,7 @@ public static class CBuilder
             arguments.AddRange(StandardOptions(toolchain, standard));
             arguments.AddRange(CpuOptions(toolchain, target.Platform));
             arguments.Add("/DGC_NOT_DLL");
-            foreach (string define in target.Defines.Concat(emit.Defines)) arguments.Add("/D" + define);
+            foreach (string define in toolchain.Defines.Concat(target.Defines).Concat(emit.Defines)) arguments.Add("/D" + define);
             arguments.Add("/I" + include);
             arguments.AddRange(sourceArguments);
             arguments.Add(collector);
@@ -179,7 +179,7 @@ public static class CBuilder
                 arguments.AddRange(SizeCompileOptions(toolchain));
                 arguments.AddRange(SizeLinkOptions(toolchain));
             }
-            foreach (string define in target.Defines.Concat(emit.Defines)) arguments.Add("-D" + define);
+            foreach (string define in toolchain.Defines.Concat(target.Defines).Concat(emit.Defines)) arguments.Add("-D" + define);
 
             // -isystem: gc.h is not C89 (it uses long long), and is not ours to fix.
             arguments.Add("-isystem");
@@ -229,12 +229,15 @@ public static class CBuilder
     ///                /std it compiles its own dialect (C89, Microsoft extensions, most of C99) and does
     ///                not define __STDC_VERSION__, so the runtime header takes its C89 side. For C89 it
     ///                gets /Za, which turns the Microsoft extensions off; for C99 nothing. That a
-    ///                program really is C89 is what GCC and Clang check.
+    ///                program really is C89 is what GCC and Clang check. /std:c11 and /std:c17 exist
+    ///                from compiler version 19.28 (Visual Studio 2019 16.8); an older Visual C++ gets
+    ///                nothing for them and compiles the same C in its own dialect.
     /// </summary>
     public static IReadOnlyList<string> StandardOptions(CToolchain toolchain, CStandard standard)
     {
         if (toolchain.Kind == CCompilerKind.Msvc)
         {
+            if (standard >= CStandard.C11 && toolchain.MsvcVersion != 0 && toolchain.MsvcVersion < 1928) return Array.Empty<string>();
             return standard switch
             {
                 CStandard.C89 => new[] { "/Za" },
@@ -367,11 +370,13 @@ public static class CBuilder
         // the same Windows version macros (it includes the Windows headers; the program does not).
         var targetOptions = new List<string>(SizeCompileOptions(toolchain));
         targetOptions.AddRange(CpuOptions(toolchain, target.Platform));
-        foreach (string define in target.Defines) targetOptions.Add((toolchain.Kind == CCompilerKind.Msvc ? "/D" : "-D") + define);
+        foreach (string define in toolchain.Defines.Concat(target.Defines)) targetOptions.Add((toolchain.Kind == CCompilerKind.Msvc ? "/D" : "-D") + define);
 
         // The cache key covers the compiler binary and version, so a compiler update rebuilds the
-        // collector, and the options above, so targets that differ in them each have their own.
-        string identity = toolchain.CompilerPath + "|" + toolchain.Version + (targetOptions.Count > 0 ? "|" + string.Join(" ", targetOptions) : "");
+        // collector, the options above, so targets that differ in them each have their own, and
+        // the setup of the compiler (the same Visual C++ with other Windows libraries is another).
+        string identity = toolchain.CompilerPath + "|" + toolchain.Version + (targetOptions.Count > 0 ? "|" + string.Join(" ", targetOptions) : "")
+            + (toolchain.Setup.Length > 0 ? "|" + toolchain.Setup : "");
         string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity))).Substring(0, 12).ToLowerInvariant();
         string cache = Path.Combine(Path.GetDirectoryName(boehm.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))!, "bdwgc-build", toolchain.Name + "-" + hash);
         string extension = toolchain.Kind == CCompilerKind.Msvc ? ".obj" : ".o";
@@ -416,7 +421,10 @@ public static class CBuilder
                 if (!File.Exists(objectFile)) throw;
                 File.Delete(temporary);
             }
-            File.WriteAllText(Path.Combine(cache, "README.txt"), $"BoehmGC object built by CS2X.\nTarget: {target.Platform.Name}\nCompiler: {toolchain.Version}\nPath: {toolchain.CompilerPath}\nCommand: {result.CommandLine}\n");
+            File.WriteAllText(Path.Combine(cache, "README.txt"),
+                $"BoehmGC object built by CS2X.\nTarget: {target.Platform.Name}\nCompiler: {toolchain.Version}\n" +
+                (toolchain.Setup.Length > 0 ? $"Setup: {toolchain.Setup}\n" : "") +
+                $"Path: {toolchain.CompilerPath}\nCommand: {result.CommandLine}\n");
             return objectFile;
         }
     }

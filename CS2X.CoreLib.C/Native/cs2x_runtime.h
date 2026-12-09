@@ -318,12 +318,33 @@ extern cs2x_double cs2x_double_infinity;
 
 /* ---- Exceptions (setjmp/longjmp unwinding) ------------------------------------------------ */
 
+/*
+ * The statements a thrown exception has to stop at, innermost first: one chain of frames that
+ * live in the C stack frames of the functions that entered those statements. A frame is pushed
+ * on entry and popped on exit; cs2x_throw pops the ones it passes.
+ *
+ *   try      cs2x_try_frame: cleanup is NULL. cs2x_throw jumps to buffer, and the code there
+ *            runs the catch or finally block.
+ *   using    cs2x_using_frame: no jmp_buf and no setjmp. cs2x_throw calls cleanup(resource),
+ *            which is the Dispose of the resource, and goes on to the next frame. A NULL
+ *            resource is skipped, as "using" does for a null reference.
+ */
+typedef struct cs2x_frame {
+    struct cs2x_frame* previous;
+    void (*cleanup)(void* resource);
+} cs2x_frame;
+
 typedef struct cs2x_try_frame {
-    struct cs2x_try_frame* previous;
+    cs2x_frame link;
     jmp_buf buffer;
 } cs2x_try_frame;
 
-extern cs2x_try_frame* cs2x_try_top;
+typedef struct cs2x_using_frame {
+    cs2x_frame link;
+    void* resource; /* the object, or the address of the struct variable */
+} cs2x_using_frame;
+
+extern cs2x_frame* cs2x_try_top;
 extern cs2x_object* cs2x_exception;
 
 CS2X_NORETURN void cs2x_throw(cs2x_object* exception);

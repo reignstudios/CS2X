@@ -69,7 +69,7 @@ public sealed class UnsupportedSyntaxAnalyzer : DiagnosticAnalyzer
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } = ImmutableArray.Create(
         Rules.Async, Rules.Linq, Rules.Lambda, Rules.PatternMatching, Rules.Record, Rules.Iterator, Rules.Dynamic, Rules.Tuple,
-        Rules.NullableValueType, Rules.NullConditional, Rules.Unsafe, Rules.Event, Rules.UsingOrLock, Rules.ExceptionFilter,
+        Rules.NullableValueType, Rules.NullConditional, Rules.Unsafe, Rules.Event, Rules.Lock, Rules.ExceptionFilter,
         Rules.Checked, Rules.MultiDimensionalArray, Rules.RefLocal, Rules.AnonymousType, Rules.IndexRange, Rules.ThrowExpression,
         Rules.TypeOf, Rules.Finalizer, Rules.TopLevelStatement, Rules.InterpolationFormat, Rules.CollectionExpression,
         Rules.InterfaceMember, Rules.PrimaryConstructor);
@@ -141,17 +141,16 @@ public sealed class UnsupportedSyntaxAnalyzer : DiagnosticAnalyzer
     {
         switch (context.Node)
         {
+            // "using" is supported, as a statement and as a declaration. "await using" is not: it is async.
             case UsingStatementSyntax usingStatement:
-                context.ReportDiagnostic(Diagnostic.Create(Rules.UsingOrLock, usingStatement.UsingKeyword.GetLocation(), "using"));
                 if (usingStatement.AwaitKeyword != default) context.ReportDiagnostic(Diagnostic.Create(Rules.Async, usingStatement.AwaitKeyword.GetLocation()));
                 break;
 
             case LockStatementSyntax lockStatement:
-                context.ReportDiagnostic(Diagnostic.Create(Rules.UsingOrLock, lockStatement.LockKeyword.GetLocation(), "lock"));
+                context.ReportDiagnostic(Diagnostic.Create(Rules.Lock, lockStatement.LockKeyword.GetLocation()));
                 break;
 
             case LocalDeclarationStatementSyntax declaration:
-                if (declaration.UsingKeyword != default) context.ReportDiagnostic(Diagnostic.Create(Rules.UsingOrLock, declaration.UsingKeyword.GetLocation(), "using"));
                 if (declaration.AwaitKeyword != default) context.ReportDiagnostic(Diagnostic.Create(Rules.Async, declaration.AwaitKeyword.GetLocation()));
                 break;
 

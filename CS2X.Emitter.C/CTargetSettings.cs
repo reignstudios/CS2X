@@ -26,8 +26,10 @@ public enum CStandard
 ///                                                             have it (MSVC from Visual Studio 2019 16.8, GCC
 ///                                                             from 4.9, Clang from 3.1)
 ///   Linux, macOS (the host, without a profile)   C11          the same compilers
-///   anything else, classic Mac OS included       C89          legacy and unknown platforms get only what every C
-///                                                             compiler has
+///   anything else: Windows XP and Vista,         C89          legacy and unknown platforms get only what every C
+///   classic Mac OS, ...                                       compiler has. The Visual C++ that builds for Windows
+///                                                             XP (Visual Studio 2017, 19.16) has no C11 mode:
+///                                                             /std:c11 came with 19.28
 ///
 /// C11 and not C99 or C17: the runtime uses one feature of C99 (inline) and one of C11
 /// (_Noreturn), and C17 added nothing to the language. Nothing is lost when a compiler for one of
@@ -42,10 +44,15 @@ public enum CStandard
 /// native runtime itself only uses the C library; these matter to BoehmGC and to native code a
 /// program adds.
 ///
-///   target    _WIN32_WINNT   NTDDI_VERSION   subsystem version
-///   win-7     0x0601         0x06010000      6.01
-///   win-10    0x0A00         0x0A000000      10.00
-///   win-11    0x0A00         0x0A00000B      10.00   (Windows 11 is version 10.0 to both; only NTDDI_VERSION tells it apart)
+///   target       _WIN32_WINNT   NTDDI_VERSION   subsystem version
+///   win-xp       0x0501         0x05010000      5.01
+///   win-xp-x64   0x0502         0x05020000      5.02    (Windows XP Professional x64 Edition is version 5.2)
+///   win-7        0x0601         0x06010000      6.01
+///   win-10       0x0A00         0x0A000000      10.00
+///   win-11       0x0A00         0x0A00000B      10.00   (Windows 11 is version 10.0 to both; only NTDDI_VERSION tells it apart)
+///
+/// The linker's own minimum for these two fields is 5.01 on x86 and 5.02 on x64 (/SUBSYSTEM in
+/// Microsoft's linker reference), which is exactly what the two Windows XP targets ask for.
 ///
 /// Identifiers. C89 only guarantees 31 significant characters in an internal name and 6 in an
 /// external one; C99 guarantees 63 and 31. Generated names are longer than that and are not

@@ -29,6 +29,8 @@
     <Project Path="Tests/Apps/EvaluationOrder/EvaluationOrder.csproj" />
     <Project Path="Tests/Apps/EvaluationOrderNull/EvaluationOrderNull.csproj" />
     <Project Path="Tests/Apps/EvaluationOrderRange/EvaluationOrderRange.csproj" />
+    <Project Path="Tests/Apps/GarbageCollection/GarbageCollection.csproj" />
+    <Project Path="Tests/Apps/Using/Using.csproj" />
   </Folder>
   <Folder Name="/Tests/Options/">
     <File Path="Tests/Options/Directory.Build.props" />

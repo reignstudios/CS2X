@@ -26,7 +26,8 @@ public sealed partial class CEmitter
     /// Multi-file layout, all in one directory:
     ///   Program.h          every type, function and data declaration of the generated program
     ///   Namespace_Type.c   one per top-level C# type: virtual tables, static fields and functions
-    ///   Program_main.c     string literals, the hooks the native runtime calls, and main
+    ///   Program_main.c     string literals, the Dispose functions of using statements for the
+    ///                      native runtime, the hooks it calls, and main
     ///   cs2x_*.h, cs2x_*.c the native runtime of the core library, copied unchanged
     /// One shared header keeps the output simple: C needs complete struct types for by-value fields
     /// and virtual tables, so per-type headers would have to include each other in layout order.
@@ -99,12 +100,15 @@ public sealed partial class CEmitter
             typeFiles.Add((UniqueFile(key, ".c"), text.ToString()));
         }
 
+        // Emitting the bodies discovered these, like the string literals, so they go to the same file.
         var startup = new CWriter();
+        WriteDisposers(startup);
         WriteHooksAndMain(startup);
 
         var main = new StringBuilder();
         main.Append(FileComment(project,
-            "String literals, the hooks the native runtime calls, and main.",
+            "String literals, the functions that dispose the resources of using statements for the",
+            "native runtime, the hooks it calls, and main.",
             "Do not edit; change the C# source instead."));
         main.Append("#include \"").Append(headerName).Append("\"\n\n");
         if (_literals.Length > 0)

@@ -1,0 +1,67 @@
+statement: +a body -a
+nested: +a +b +c inner -c outer -b -a
+three in one: +a +b +c abc -c -b -a
+declarations: +a one +b two +c three -c four -b -a
+expression: +unnamed body -unnamed
+empty body: +a -a
+single statement: +a no braces -a
+virtual: +plain body -stream:plain +buffered body -flush:buffered -stream:buffered +exact body -flush:exact -stream:exact
+not virtual: open:False -connection closed:True
+explicit: body -hidden
+struct: +s count:0 -s#0
+struct changed in the block: +m count:2 -m#2
+two structs: +outer +inner body -inner#0 -outer#0
+struct declaration: +declared body -declared#0
+struct expression: +copy count:3 -copy#1 after:3
+reassigned: +first +second now:second -first
+counters: 5050
+null variable: body:True
+null from a call: +maybe body:TrueTrue -maybe
+null expression: body
+null literal: body
+null declaration: body
+null and an exception: caught:with null
+zero
+return 0: +a -a
+<b>
+return 1: +a +b describe -b -a
+<a>
+return 2: +a +b stay -b describe -a
+end
+return 3: +a +b stay -b -a
+-1
+declaration return 1: +r -r#0
+42
+declaration return 2: +r +h -h -r#0
+return void: +a -a +a late -a
+break and continue: +i0 body0 -i0 +i1 -i1 +i2 body2 -i2 +i3 -i3
+declaration in a loop: +w0 -w0 +w1 -w1 +w2 -w2
+nested loops: +o0 +n0 -n0 +n1 -n1 -o0 +o1 +n0 -n0 +n1 -n1 end -o1
+break out of a switch: +case -case
+goto: +g0 -g0 +g1 -g1 +g2 -g2
+thrown inside: +a -a caught:in the block
+order when thrown: +a +s +b -flush:b -stream:b -s#0 -a caught:three
+through four calls: +d3 +d2 +d1 +d0 -d0 -d1 -d2 -d3 caught:bottom
+through a thousand calls: 500500
+second resource fails: +a -a caught:no resource
+try inside using: +a caught:handled inside still open -a
+using inside try/finally: +a -a finally caught:with finally
+locals: +s -s#0 progress:11
+rethrow: +a first -a second:again
+caught in a loop: +outer +inner0 -inner0 caught +inner1 body1 -inner1 -outer
+dispose throws: body -f! caught:dispose of f
+dispose throws while unwinding: +a +b -b -f! -a caught:dispose of f
+two disposes throw: body -f2! -f1! caught:dispose of f1
+dispose with a try of its own: -careful(inside dispose) caught:passing
+dispose throws on return: -f! caught:dispose of f
+generic method: +h generic -h +s generic -s#0 +b generic -flush:b -stream:b
+generic result: same +s same body -s#0 -connection
+interface parameter: +h type class -h +s type class -s#0 type class -hidden
+generic class: +held release -held +held release -held#0
+closure: +captured name:captured -captured
+closure in a loop: +loop0 count:0 -loop0#0 +loop1 count:1 -loop1#0
+constructors: +static -static static:6 +ctor +kept -ctor kept
+loud is open
+loud is disposed
+before unhandled
+loud is disposed

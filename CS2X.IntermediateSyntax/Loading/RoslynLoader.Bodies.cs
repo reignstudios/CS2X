@@ -151,7 +151,7 @@ public sealed partial class RoslynLoader
 
         if (body is IBlockOperation blockOperation)
         {
-            foreach (IOperation child in blockOperation.Operations) LowerInto(child, block.Statements);
+            LowerStatements(blockOperation.Operations, block.Statements);
         }
         else if (_ctx.Method.ReturnType.IsVoid)
         {
@@ -728,13 +728,26 @@ public sealed partial class RoslynLoader
         block.Location = ToSourceLocation(operation.Syntax.GetLocation());
         if (operation is IBlockOperation blockOperation)
         {
-            foreach (IOperation child in blockOperation.Operations) LowerInto(child, block.Statements);
+            LowerStatements(blockOperation.Operations, block.Statements);
         }
         else
         {
             LowerInto(operation, block.Statements);
         }
         return block;
+    }
+
+    /// <summary>
+    /// Lowers the statements of a block. A using declaration ("using var x = ...;") owns the rest of
+    /// its block: the statements after it become the body of its <see cref="IRUsing"/>.
+    /// </summary>
+    private void LowerStatements(IEnumerable<IOperation> operations, List<IRStatement> statements)
+    {
+        foreach (IOperation operation in operations)
+        {
+            if (operation is IUsingDeclarationOperation declaration) statements = LowerUsingDeclaration(declaration, statements);
+            else LowerInto(operation, statements);
+        }
     }
 
     private IRStatement Stmt(IOperation operation)
@@ -827,9 +840,12 @@ public sealed partial class RoslynLoader
             case ITryOperation tryOperation:
                 return LowerTry(tryOperation);
 
-            case IUsingOperation:
+            case IUsingOperation usingOperation:
+                return LowerUsing(usingOperation);
+
             case IUsingDeclarationOperation:
-                Unsupported("'using' statements");
+                // In a block it is lowered with the statements after it (LowerStatements); C# allows it nowhere else.
+                Unsupported("A using declaration that is not a statement of a block");
                 return new IREmptyStatement();
 
             case ILockOperation:
@@ -874,6 +890,147 @@ public sealed partial class RoslynLoader
         }
         if (operation.Finally != null) result.Finally = Block(operation.Finally);
         return result;
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // using
+    // ---------------------------------------------------------------------------------------------
+
+    private IRStatement LowerUsing(IUsingOperation operation)
+    {
+        if (operation.IsAsynchronous)
+        {
+            Unsupported("await using");
+            return new IREmptyStatement();
+        }
+
+        var result = new IRBlock();
+        List<IRStatement> statements = result.Statements;
+        if (operation.Resources is IVariableDeclarationGroupOperation group)
+        {
+            // using (T a = ..., b = ...): each variable is assigned and then guarded, in order.
+            statements = LowerUsingVariables(group, statements);
+        }
+        else
+        {
+            // using (expression): the value is held in a temporary of its own, so assigning the
+            // variable it came from inside the body does not change what is disposed.
+            IRExpression value = Expr(StripInterfaceConversions(operation.Resources));
+            if (value is IRLiteral { Value: null })
+            {
+                // "using (null)" is allowed and disposes nothing.
+            }
+            else
+            {
+                var temporary = new IRLocalReference(NewTemporary(value.Type));
+                statements.Add(new IRExpressionStatement(new IRAssignment(temporary, value)));
+                statements = AddUsing(temporary, IsNeverNull(value), statements);
+            }
+        }
+
+        statements.Add(Block(operation.Body));
+        return result;
+    }
+
+    /// <summary>Lowers a using declaration into <paramref name="statements"/> and returns the list the rest of the block goes to.</summary>
+    private List<IRStatement> LowerUsingDeclaration(IUsingDeclarationOperation operation, List<IRStatement> statements)
+    {
+        Location? saved = _currentLocation;
+        _currentLocation = operation.Syntax.GetLocation();
+        try
+        {
+            if (operation.IsAsynchronous)
+            {
+                Unsupported("await using");
+                return statements;
+            }
+            return LowerUsingVariables(operation.DeclarationGroup, statements);
+        }
+        finally
+        {
+            _currentLocation = saved;
+        }
+    }
+
+    private List<IRStatement> LowerUsingVariables(IVariableDeclarationGroupOperation group, List<IRStatement> statements)
+    {
+        foreach (IVariableDeclarationOperation declaration in group.Declarations)
+        {
+            foreach (IVariableDeclaratorOperation declarator in declaration.Declarators)
+            {
+                int before = statements.Count;
+                LowerDeclarator(declarator, declaration, statements);
+                bool neverNull = statements.Count > before && statements[^1] switch
+                {
+                    IRLocalDeclaration { Initializer: { } initializer } => IsNeverNull(initializer),
+                    IRExpressionStatement { Expression: IRAssignment assignment } => IsNeverNull(assignment.Value),
+                    _ => false
+                };
+                statements = AddUsing(LocalStorage(declarator.Symbol), neverNull, statements);
+            }
+        }
+        return statements;
+    }
+
+    /// <summary>True for a value that is a new object: disposing it needs no null test.</summary>
+    private static bool IsNeverNull(IRExpression value)
+    {
+        return value switch
+        {
+            IRNewObject or IRNewArray => true,
+            IRCast { Kind: IRCastKind.Upcast } cast => IsNeverNull(cast.Operand),
+            _ => false
+        };
+    }
+
+    /// <summary>
+    /// Adds the <see cref="IRUsing"/> that guards <paramref name="resource"/>, which already holds its
+    /// value, and returns the statement list of its body. On an error the list itself comes back,
+    /// so the body is still lowered and its own errors are reported.
+    /// </summary>
+    private List<IRStatement> AddUsing(IRExpression resource, bool neverNull, List<IRStatement> statements)
+    {
+        INamedTypeSymbol disposable = _main.GetSpecialType(SpecialType.System_IDisposable);
+        IMethodSymbol? dispose = disposable.TypeKind == TypeKind.Interface
+            ? disposable.GetMembers("Dispose").OfType<IMethodSymbol>().FirstOrDefault(method => method.Parameters.Length == 0)
+            : null;
+        if (dispose == null)
+        {
+            Report(InternalId, "The core library has no System.IDisposable with a Dispose method, which 'using' needs.", _currentLocation);
+            return statements;
+        }
+
+        if (resource.Type.Symbol is not ITypeSymbol symbol) return statements; // an error was reported for the type
+
+        // Interfaces are Type Classes: the resource must be a class or struct that implements
+        // IDisposable. (A Dispose method that only has the right shape counts for ref structs
+        // alone in C#, and CS2X has no ref structs.)
+        if (!symbol.AllInterfaces.Contains(disposable, SymbolComparer))
+        {
+            Unsupported($"'using' with a resource of type '{symbol.ToDisplayString()}', which does not implement System.IDisposable,");
+            return statements;
+        }
+
+        // The same binding as any call of an interface member: the implementation of the static
+        // type, called directly unless it is a virtual method of a class.
+        if (MakeCall(dispose, resource, Array.Empty<IRExpression>(), ImmutableArray<ITypeSymbol>.Empty, isVirtual: true) is not IRCall call)
+        {
+            return statements;
+        }
+
+        IRStatement disposeStatement = new IRExpressionStatement(call);
+        if (resource.Type.IsReferenceType && !neverNull)
+        {
+            var whenNotNull = new IRBlock();
+            whenNotNull.Statements.Add(disposeStatement);
+            disposeStatement = new IRIf(
+                new IRBinary(BooleanType, IRBinaryOperator.NotEqual, resource, new IRLiteral(resource.Type, null)), whenNotNull, null);
+        }
+
+        _ctx.Method.HasUsing = true;
+        var result = new IRUsing(resource, call.Method, call.IsVirtual, disposeStatement) { Location = ToSourceLocation(_currentLocation) };
+        statements.Add(result);
+        return result.Body.Statements;
     }
 
     private IRStatement LowerForEach(IForEachLoopOperation loop)
@@ -990,7 +1147,7 @@ public sealed partial class RoslynLoader
                 }
             }
 
-            foreach (IOperation statement in switchCase.Body) LowerInto(statement, section.Body);
+            LowerStatements(switchCase.Body, section.Body);
             sections.Add(section);
         }
 

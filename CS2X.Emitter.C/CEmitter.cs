@@ -54,6 +54,10 @@ public sealed class CEmitException : Exception
 ///  * Exceptions use setjmp/longjmp frames (cs2x_try_frame). Locals of a method that contains a try
 ///    statement are declared volatile so their values survive the jump.
 ///
+///  * A using statement is no try statement: it pushes a frame without a jmp_buf that names the
+///    Dispose call, and cs2x_throw makes that call on its way to the try statement it jumps to
+///    (see "using" in CEmitter.Methods.cs). It costs no setjmp and no volatile locals.
+///
 ///  * Static constructors run lazily: code outside a type that touches its statics first evaluates
 ///    CS2X_CCTOR(Type).
 ///
@@ -553,6 +557,7 @@ public sealed partial class CEmitter
             }
             if (HasStaticConstructor(type)) w.Line($"{_linkage}int {_names.StaticConstructorRun(type)}(void);");
         }
+        foreach ((_, _, string name) in _disposerOrder) w.Line(DisposerSignature(name) + ";");
         w.Line();
         return w.ToString();
     }

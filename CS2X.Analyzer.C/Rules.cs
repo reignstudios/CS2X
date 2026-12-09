@@ -40,8 +40,9 @@ public static class Rules
         "Unsafe code (pointers, stackalloc, fixed, sizeof) is not supported by the CS2X C target yet");
     public static readonly DiagnosticDescriptor Event = Rule("CS2X1012", "Events are not supported",
         "Events are not supported by the CS2X C target; use a delegate field or property");
-    public static readonly DiagnosticDescriptor UsingOrLock = Rule("CS2X1013", "'using' and 'lock' statements are not supported",
-        "'{0}' statements are not supported by the CS2X C target; use try/finally");
+    // CS2X1013 also covered 'using' until the C target got using statements and declarations.
+    public static readonly DiagnosticDescriptor Lock = Rule("CS2X1013", "'lock' statements are not supported",
+        "'lock' statements are not supported by the CS2X C target: there are no threads yet");
     public static readonly DiagnosticDescriptor ExceptionFilter = Unsupported("CS2X1014", "Exception filters ('when')");
     public static readonly DiagnosticDescriptor Checked = Rule("CS2X1015", "'checked' is not supported",
         "'checked' is not supported by the CS2X C target; integer arithmetic always wraps");
