@@ -31,9 +31,11 @@
     <Project Path="Tests/Apps/EvaluationOrderRange/EvaluationOrderRange.csproj" />
     <Project Path="Tests/Apps/GarbageCollection/GarbageCollection.csproj" />
     <Project Path="Tests/Apps/Using/Using.csproj" />
+    <Project Path="Tests/Apps/StructStatics/StructStatics.csproj" />
   </Folder>
   <Folder Name="/Tests/Options/">
     <File Path="Tests/Options/Directory.Build.props" />
+    <Project Path="Tests/Options/LockMisuse/LockMisuse.csproj" />
     <Project Path="Tests/Options/Shapes/Shapes.csproj" />
     <Project Path="Tests/Options/SolutionWide/SolutionWide.csproj" />
     <Project Path="Tests/Options/StringEnd/StringEnd.csproj" />

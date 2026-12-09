@@ -23,6 +23,9 @@ public sealed partial class CEmitter
         /// <summary>True while the code being emitted runs with this frame pushed on the runtime's frame stack.</summary>
         public bool FrameActive;
         public IRBlock? Finally;
+
+        /// <summary>For the frame of a lock statement: the C statement that exits the lock, which runs where a finally block would.</summary>
+        public string? Exit;
     }
 
     /// <summary>State of the function being emitted.</summary>
@@ -38,8 +41,17 @@ public sealed partial class CEmitter
         public readonly List<TryEntry> TryStack = new();
         public readonly Stack<int> BreakDepths = new();
         public readonly Stack<int> ContinueDepths = new();
+
+        /// <summary>Parallel to BreakDepths: the label a "break" jumps to, or null where it is a C "break".</summary>
+        public readonly Stack<string?> BreakLabels = new();
         public readonly Stack<string> CaughtExceptions = new();
         public readonly Dictionary<string, int> LabelDepths = new(StringComparer.Ordinal);
+
+        /// <summary>The local that counts loop rounds down to the next yield check; null until a loop needs it.</summary>
+        public string? YieldCounter;
+
+        /// <summary>The labels emitted so far: a goto to one of them jumps backward.</summary>
+        public readonly HashSet<string> EmittedLabels = new(StringComparer.Ordinal);
     }
 
     private FunctionState _fn = null!;
@@ -215,6 +227,7 @@ public sealed partial class CEmitter
         foreach (IRMethod method in type.Methods)
         {
             if (method.Kind == IRMethodKind.DelegateInvoke) WriteDelegateInvoke(w, method);
+            else if (IsAtomicOperation(method)) WriteAtomicFunction(w, method);
             else if (HasBody(method)) WriteFunction(w, method);
         }
 
@@ -225,15 +238,43 @@ public sealed partial class CEmitter
         }
     }
 
+    /// <summary>
+    /// A method of Interlocked or Volatile where threads are real. Calls of it are written as the
+    /// atomic operation directly (CallText); the function only exists for a delegate made from
+    /// the method, and does the same operation, not the method's C# body.
+    /// </summary>
+    private void WriteAtomicFunction(CWriter w, IRMethod method)
+    {
+        Scope scope = GetScope(method);
+        var arguments = new List<string>();
+        foreach (IRParameter parameter in method.Parameters)
+        {
+            arguments.Add(scope.Incoming.TryGetValue(parameter, out string? incoming) ? incoming : scope.Parameters[parameter]);
+        }
+        string call = $"{method.AtomicName}({string.Join(", ", arguments)})";
+
+        w.Comment(method.DisplayName);
+        w.Line(Signature(method));
+        w.Open();
+        if (method.ReturnType.IsVoid) w.Line(call + ";");
+        else if (method.ReturnType.IsReferenceType) w.Line($"return ({CType(method.ReturnType)}){call};");
+        else w.Line($"return {call};");
+        w.Close();
+        w.Line();
+    }
+
     private void WriteFunction(CWriter w, IRMethod method)
     {
         Scope scope = GetScope(method);
         _fn = new FunctionState { Method = method, Scope = scope, IsVolatile = method.HasTry };
         _fn.Body.Indent();
-        if (method.HasTry || method.HasUsing) ComputeLabelDepths(method.Body!, 0);
+        if (method.HasTry || method.HasUsing || method.HasLock) ComputeLabelDepths(method.Body!, 0);
 
         foreach (IRLocal local in method.Locals) LocalName(local);
         Statements(method.Body!.Statements);
+
+        // A function that falls off its end returns there (yield checks, form 3).
+        if (LastStatement(method.Body.Statements) is not (IRReturn or IRThrow or IRGoto)) YieldFlush();
 
         w.Comment(method.DisplayName);
         w.Line(Signature(method));
@@ -263,7 +304,15 @@ public sealed partial class CEmitter
             w.Line($"{type} {name}{StackNulling(type)};");
             hasDeclarations = true;
         }
+        if (_fn.YieldCounter != null)
+        {
+            // Volatile in a function with a try statement, like every local there (setjmp/longjmp rule).
+            w.Line($"int{(_fn.IsVolatile ? " volatile" : "")} {_fn.YieldCounter} = CS2X_YIELD_INTERVAL;");
+            hasDeclarations = true;
+        }
         if (hasDeclarations && _fn.Body.Length > 0) w.Line();
+        if (OwnStaticConstructorTrigger(method) is { } trigger) w.Line(trigger);
+        if (Yields && RecursiveMethods().Contains(method)) w.Line("CS2X_YIELD_ENTRY();");
         w.Raw(_fn.Body.ToString());
         w.Close();
         w.Line();
@@ -393,10 +442,22 @@ public sealed partial class CEmitter
 
             case IRFor loop:
                 Statements(loop.Initializers);
+                bool checkEveryRound = Yields;
+                if (Yields && CountedLoop(loop) is { } counted)
+                {
+                    if (ShortLoopRounds(loop, counted.Index, counted.Bound) is not { } rounds)
+                    {
+                        SplitLoop(loop, counted.Index, counted.Bound);
+                        break;
+                    }
+                    // Yield checks, form 2 for a short loop: counted once, in front of a loop that stays as it is.
+                    ShortLoopCheck(rounds);
+                    checkEveryRound = false;
+                }
                 string condition = loop.Condition != null ? Unwrap(Value(loop.Condition)) : "";
                 string increments = string.Join(", ", loop.Increments.Select(increment => Unwrap(StatementExpression(increment))));
                 Line($"for (; {condition}; {increments})".Replace("; )", ";)"));
-                Loop(loop.Body);
+                Loop(loop.Body, yieldCheck: checkEveryRound);
                 break;
 
             case IRSwitch switchStatement:
@@ -405,7 +466,7 @@ public sealed partial class CEmitter
 
             case IRBreak:
                 Unwind(_fn.BreakDepths.Count > 0 ? _fn.BreakDepths.Peek() : 0);
-                Line("break;");
+                Line(_fn.BreakLabels.Count > 0 && _fn.BreakLabels.Peek() is { } after ? $"goto {after};" : "break;");
                 break;
 
             case IRContinue:
@@ -420,9 +481,12 @@ public sealed partial class CEmitter
             case IRLabel label:
                 // A label must be followed by a statement, hence the empty one.
                 _fn.Body.Flush(LabelName(label.Name) + ": ;");
+                _fn.EmittedLabels.Add(label.Name);
                 break;
 
             case IRGoto jump:
+                // A jump backward is a loop (yield checks, form 1).
+                if (Yields && _fn.EmittedLabels.Contains(jump.Label)) YieldCheck();
                 Unwind(_fn.LabelDepths.TryGetValue(jump.Label, out int depth) ? depth : 0);
                 Line($"goto {LabelName(jump.Label)};");
                 break;
@@ -437,6 +501,10 @@ public sealed partial class CEmitter
 
             case IRUsing usingStatement:
                 Using(usingStatement);
+                break;
+
+            case IRLock lockStatement:
+                Lock(lockStatement);
                 break;
 
             default:
@@ -542,11 +610,21 @@ public sealed partial class CEmitter
         }
     }
 
-    private void Loop(IRStatement body)
+    /// <summary>
+    /// The body of a loop. In a program with emulated threads every round begins with a yield
+    /// check, unless the caller makes the checks itself (see "Yield checks" in CEmitter.Threads.cs).
+    /// </summary>
+    private void Loop(IRStatement body, bool yieldCheck = true, string? breakLabel = null)
     {
         _fn.BreakDepths.Push(_fn.TryStack.Count);
         _fn.ContinueDepths.Push(_fn.TryStack.Count);
-        Braced(body);
+        _fn.BreakLabels.Push(breakLabel);
+        _fn.Body.Open();
+        if (yieldCheck && Yields) YieldCheck();
+        if (body is IRBlock block) Statements(block.Statements);
+        else if (body != null) Statement(body);
+        _fn.Body.Close();
+        _fn.BreakLabels.Pop();
         _fn.ContinueDepths.Pop();
         _fn.BreakDepths.Pop();
     }
@@ -559,6 +637,7 @@ public sealed partial class CEmitter
         Line($"switch ({Unwrap(value)})");
         _fn.Body.Open();
         _fn.BreakDepths.Push(_fn.TryStack.Count);
+        _fn.BreakLabels.Push(null);
         foreach (IRSwitchSection section in switchStatement.Sections)
         {
             foreach (IRLiteral label in section.Labels) Line($"case {Unwrap(Literal(label))}:");
@@ -571,6 +650,7 @@ public sealed partial class CEmitter
             if (last is not (IRBreak or IRReturn or IRContinue or IRGoto or IRThrow)) Line("break;");
             _fn.Body.Close();
         }
+        _fn.BreakLabels.Pop();
         _fn.BreakDepths.Pop();
         _fn.Body.Close();
     }
@@ -584,6 +664,7 @@ public sealed partial class CEmitter
 
     private void Return(IRReturn returned)
     {
+        YieldFlush();
         if (returned.Value == null)
         {
             Unwind(0);
@@ -690,6 +771,10 @@ public sealed partial class CEmitter
             case IRUsing usingStatement:
                 ComputeLabelDepths(usingStatement.Body, depth + 1);
                 break;
+            case IRLock lockStatement:
+                // Only a program that can start a thread has a frame for it (see Lock).
+                ComputeLabelDepths(lockStatement.Body, _threaded ? depth + 1 : depth);
+                break;
         }
     }
 
@@ -706,6 +791,7 @@ public sealed partial class CEmitter
         {
             TryEntry entry = saved[i];
             if (entry.FrameActive) Line($"cs2x_try_top = {entry.Frame}.link.previous;");
+            if (entry.Exit != null) Line(entry.Exit);
             if (entry.Finally != null)
             {
                 stack.RemoveRange(i, stack.Count - i);

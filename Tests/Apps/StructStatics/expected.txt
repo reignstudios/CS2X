@@ -1,0 +1,22 @@
+a field of an object
+before the first call
+Stamp: static constructor
+1005
+1005
+an array element
+before the first call
+Tick: static constructor
+40
+43
+a default value of a generic type
+before the first call
+Slot: static constructor
+16
+a virtual method
+before the first call
+Label: static constructor
+no. 7
+initializers only
+32
+800
+300

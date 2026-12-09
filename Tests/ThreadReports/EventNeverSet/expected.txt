@@ -1,0 +1,1 @@
+the main thread waits for an event nobody sets

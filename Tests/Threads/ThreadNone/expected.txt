@@ -1,0 +1,11 @@
+main thread: alive True, background False, the same object again: True
+name: main
+a thread that is not started: alive False, background True, never started, another id: True
+counted to 1000, total 6
+Monitor.Enter: True, again True, with a time limit True
+Lock.Enter, again True, with a time limit True
+caught: inside two locks, the locks can be taken: True True
+Interlocked: 2 42 2 7 ab
+volatile: 5 6
+thread statics: 12 thread static
+done

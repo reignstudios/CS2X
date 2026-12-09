@@ -848,9 +848,8 @@ public sealed partial class RoslynLoader
                 Unsupported("A using declaration that is not a statement of a block");
                 return new IREmptyStatement();
 
-            case ILockOperation:
-                Unsupported("'lock' statements");
-                return new IREmptyStatement();
+            case ILockOperation lockOperation:
+                return LowerLock(lockOperation);
 
             default:
                 Unsupported($"This statement ({operation.Kind})");
@@ -889,6 +888,34 @@ public sealed partial class RoslynLoader
             result.Catches.Add(new IRCatch(exceptionType, local, Block(clause.Handler)));
         }
         if (operation.Finally != null) result.Finally = Block(operation.Finally);
+        return result;
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // lock
+    // ---------------------------------------------------------------------------------------------
+
+    private IRStatement LowerLock(ILockOperation operation)
+    {
+        var result = new IRBlock();
+        IRExpression value = Expr(operation.LockedValue);
+        if (!value.Type.IsReferenceType)
+        {
+            // C# has already rejected a value type; this is only reached after another error.
+            result.Statements.Add(Block(operation.Body));
+            return result;
+        }
+
+        // The object is held in a temporary of its own, as C# does: what is exited is what was
+        // entered, whatever the body assigns.
+        var temporary = new IRLocalReference(NewTemporary(value.Type));
+        result.Statements.Add(new IRExpressionStatement(new IRAssignment(temporary, value)));
+
+        bool isLockObject = operation.LockedValue.Type is INamedTypeSymbol type && IsThreadingType(type.OriginalDefinition, "Lock");
+        var locked = new IRLock(temporary, isLockObject) { Location = ToSourceLocation(operation.Syntax.GetLocation()) };
+        locked.Body.Statements.Add(Block(operation.Body));
+        result.Statements.Add(locked);
+        _ctx.Method.HasLock = true;
         return result;
     }
 

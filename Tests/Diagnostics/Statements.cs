@@ -28,10 +28,10 @@ public static class Program
 
     public static void Main()
     {
-        // "using" is supported, as a statement and as a declaration; "lock" is not.
+        // "using" is supported, as a statement and as a declaration, and so is "lock".
         using (Resource resource = new Resource())
         {
-            lock (resource) // expect: CS2X1013
+            lock (resource)
             {
             }
         }

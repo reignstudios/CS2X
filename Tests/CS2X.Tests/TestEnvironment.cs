@@ -141,21 +141,61 @@ internal static class TestEnvironment
     /// <paramref name="variant"/> names a further copy for a test that builds the C differently.
     /// <paramref name="target"/> is the platform to generate for (the machine of the test run when
     /// null); a copy for a target is named after it.
+    /// <paramref name="threads"/> is how the threads of the program run (as the target decides when
+    /// null); a copy for a way of running threads is named after it.
     /// </summary>
-    public static CCompileResult Transpile(string program, COutputMode mode, BuildOptions options, string? variant = null, CS2X.Core.Targets.Target? target = null)
+    public static CCompileResult Transpile(
+        string program, COutputMode mode, BuildOptions options, string? variant = null, CS2X.Core.Targets.Target? target = null, ThreadSetup? threads = null)
     {
         string directory = ProgramDirectory(program);
         string folder = Path.GetFileName(directory)
             + (mode == COutputMode.MultipleFiles ? "-multi" : "")
             + (options.IsDefault ? "" : "-" + options.Name)
+            + (threads == null ? "" : "-" + threads.Name)
             + (variant == null ? "" : "-" + variant)
             + (target == null ? "" : "-" + target.Name);
         return Transpiled.GetOrAdd(folder, _ => new Lazy<CCompileResult>(() =>
         {
             string output = Path.Combine(ArtifactsDirectory, folder);
             Directory.CreateDirectory(output);
-            return CCompiler.Compile(directory, output, options.Apply(new CEmitterOptions { OutputMode = mode, Target = target }));
+            var emitterOptions = new CEmitterOptions { OutputMode = mode, Target = target };
+            threads?.Apply(emitterOptions);
+            return CCompiler.Compile(directory, output, options.Apply(emitterOptions));
         })).Value;
+    }
+
+    // ---- Threads ----------------------------------------------------------------------------------
+
+    /// <summary>The test applications for threads: one folder each under Tests/Threads, built once per way of running threads.</summary>
+    public static IEnumerable<string> ThreadAppNames() => ProgramNames("Threads");
+
+    /// <summary>Programs whose threads can never end, and the report an emulated build makes of that: one folder each under Tests/ThreadReports.</summary>
+    public static IEnumerable<string> ThreadReportNames() => ProgramNames("ThreadReports");
+
+    /// <summary>Thread programs that show what a thread option of the build is for: one folder each under Tests/ThreadOptions.</summary>
+    public static IEnumerable<string> ThreadOptionNames() => ProgramNames("ThreadOptions");
+
+    private static IEnumerable<string> ProgramNames(string set)
+    {
+        foreach (string directory in Directory.GetDirectories(Path.Combine(RepositoryRoot, "Tests", set)).OrderBy(path => path, StringComparer.OrdinalIgnoreCase))
+        {
+            if (Directory.GetFiles(directory, "*.csproj").Length == 1) yield return Path.GetFileName(directory);
+        }
+    }
+
+    /// <summary>
+    /// A file of a thread program that may differ by the way threads run: "expected.nested.txt"
+    /// before "expected.txt". Null when the program has neither.
+    /// </summary>
+    public static string? ThreadFile(string program, string name, string extension, ThreadSetup threads)
+    {
+        string directory = ProgramDirectory(program);
+        foreach (string file in new[] { $"{name}.{threads.ModelName}.{extension}", $"{name}.{extension}" })
+        {
+            string path = Path.Combine(directory, file);
+            if (File.Exists(path)) return NormalizeNewlines(File.ReadAllText(path));
+        }
+        return null;
     }
 
     public static string NormalizeNewlines(string text) => text.Replace("\r\n", "\n").Replace('\r', '\n');

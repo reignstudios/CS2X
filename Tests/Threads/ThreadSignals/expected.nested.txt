@@ -1,0 +1,19 @@
+held before the lock: False
+held inside the lock: True
+wait with a time limit and nobody to pulse: False, lock held after it: True
+wait with no time at all: False, lock held after it: True
+wait after a pulse nobody waited for: False
+held after the lock: False
+entered twice and left once: True
+left twice: False
+Lock held before: False
+Lock held inside: True
+Lock held after Enter: True
+Lock held after Exit: False
+waited for the other thread's result: 500500
+result that was ready: 500500
+the other thread had the lock meanwhile: True
+held after the wait: True
+held after leaving once: True
+held after leaving twice: False
+two threads take turns

@@ -1,0 +1,4 @@
+CS2X: the program cannot go on with thread emulation that has no stack per thread (nested):
+  thread 2 'worker' waits for a pulse (Monitor.Wait)
+  Every other thread that has begun is suspended beneath this one and can only go on after it has ended.
+  Thread emulation with a stack per thread (--thread-emulation=stackful) runs such a program.

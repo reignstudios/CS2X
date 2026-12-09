@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -44,8 +45,9 @@ public sealed class CBuildResult
 /// Compiles emitted C89 with one of the supported compilers and links it with BoehmGC.
 ///
 /// BoehmGC is built from source (its single-file build, extra/gc.c) once per compiler and cached
-/// next to the source tree, so nothing has to be installed. The collector is built single-threaded
-/// and linked statically.
+/// next to the source tree, so nothing has to be installed. The collector is linked statically.
+/// It is built single-threaded, except for a program with real threads, which gets a collector
+/// built for threads (see BuildBoehm).
 ///
 /// The target of the emit (CTargetSettings) decides the C standard, the CPU baseline, the Windows
 /// version macros and the subsystem version; see StandardOptions, CpuOptions and
@@ -94,6 +96,23 @@ public static class CBuilder
         return File.Exists(Path.Combine(directory, "include", "gc.h")) && File.Exists(Path.Combine(directory, "extra", "gc.c"));
     }
 
+    /// <summary>
+    /// Finds the libatomic_ops source tree, which a BoehmGC for real threads needs with Visual C++
+    /// (GCC and Clang have the atomic operations built in): the CS2X_LIBATOMIC_OPS environment
+    /// variable, or the directory libatomic_ops next to the BoehmGC source tree.
+    /// </summary>
+    public static string? FindAtomicOps(string boehm)
+    {
+        string? pinned = Environment.GetEnvironmentVariable("CS2X_LIBATOMIC_OPS");
+        if (!string.IsNullOrEmpty(pinned)) return IsAtomicOps(pinned) ? Path.GetFullPath(pinned) : null;
+
+        string? parent = Path.GetDirectoryName(boehm.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        string candidate = Path.Combine(parent ?? "", "libatomic_ops");
+        return IsAtomicOps(candidate) ? candidate : null;
+    }
+
+    private static bool IsAtomicOps(string directory) => File.Exists(Path.Combine(directory, "src", "atomic_ops.h"));
+
     public static CBuildResult Build(CEmitResult emit, CToolchain toolchain, CBuildOptions? options = null)
     {
         options ??= new CBuildOptions();
@@ -117,7 +136,7 @@ public static class CBuilder
         if (refusal != null) return new CBuildResult(false, null, refusal + "\n");
         CStandard standard = options.Standard ?? target.Standard;
 
-        string? collector = BuildBoehm(boehm, toolchain, target, log);
+        string? collector = BuildBoehm(boehm, toolchain, target, emit.CollectorDefines, log);
         if (collector == null) return new CBuildResult(false, null, log.ToString());
 
         string executable = options.ExecutablePath
@@ -139,6 +158,7 @@ public static class CBuilder
             if (options.Optimize) arguments.AddRange(SizeCompileOptions(toolchain));
             arguments.AddRange(StandardOptions(toolchain, standard));
             arguments.AddRange(CpuOptions(toolchain, target.Platform));
+            arguments.AddRange(ThreadOptions(toolchain, target.Platform, emit.ThreadModel));
             arguments.Add("/DGC_NOT_DLL");
             foreach (string define in toolchain.Defines.Concat(target.Defines).Concat(emit.Defines)) arguments.Add("/D" + define);
             arguments.Add("/I" + include);
@@ -284,6 +304,26 @@ public static class CBuilder
     }
 
     /// <summary>
+    /// The options a program with real threads needs beyond those of every program.
+    ///   MSVC for ARM   /volatile:ms. A C# volatile field is a C volatile member there, and C# promises
+    ///                  that a volatile read sees what was written before a volatile write. Visual C++
+    ///                  gives volatile that meaning on x86 and x64 by default; for ARM its default is
+    ///                  the ISO meaning, without it (Microsoft: "/volatile (volatile Keyword
+    ///                  Interpretation)"). The thread runtime relies on the same for the few
+    ///                  variables it reads without a lock.
+    ///   GCC, Clang     nothing: the runtime uses their atomic built-in functions. A C# volatile
+    ///                  field is a plain C volatile member, which is the C# meaning on x86 and x64;
+    ///                  on a processor that reorders (ARM) it is not yet, and no such target builds
+    ///                  with them here.
+    /// </summary>
+    public static IReadOnlyList<string> ThreadOptions(CToolchain toolchain, NativePlatformTarget platform, CThreadModel model)
+    {
+        if (model != CThreadModel.Native) return Array.Empty<string>();
+        if (toolchain.Kind == CCompilerKind.Msvc && platform.Architecture == CpuArchitecture.Arm64) return new[] { "/volatile:ms" };
+        return Array.Empty<string>();
+    }
+
+    /// <summary>
     /// The linker options that write the oldest Windows version the program runs on into the
     /// executable (its subsystem version; Windows refuses to start a program whose subsystem
     /// version is newer than itself). Nothing for other systems.
@@ -363,20 +403,87 @@ public static class CBuilder
         else if (result.ExitCode != 0) log.Append("Exit code ").Append(result.ExitCode).Append('\n');
     }
 
+    /// <summary>The macro that carries <see cref="CTargetSettings.CollectorMinimumAllocation"/> into the collector's build.</summary>
+    public const string MinimumAllocationDefine = "CS2X_GC_MIN_BYTES_ALLOCD";
+
+    /// <summary>
+    /// What is compiled instead of BoehmGC's extra/gc.c for a target with a least allocation
+    /// between two collections. Everything in BoehmGC that says GC_init, its declaration in gc.h
+    /// included, gets the other name; a program is compiled without the macro and calls the
+    /// GC_init at the end. The setting is one assignment and can be made at any time.
+    /// </summary>
+    private const string BoehmWithMinimumAllocation =
+        "/*\n" +
+        " * Written by CS2X (CBuilder.BuildBoehm): BoehmGC with a least allocation between two\n" +
+        " * collections, " + MinimumAllocationDefine + " bytes. BoehmGC has no build setting for it, only\n" +
+        " * GC_set_min_bytes_allocd, so its GC_init gets another name here, and the GC_init a program\n" +
+        " * calls is the one below.\n" +
+        " */\n" +
+        "#define GC_init cs2x_boehm_GC_init\n" +
+        "#include \"extra/gc.c\"\n" +
+        "#undef GC_init\n" +
+        "\n" +
+        "GC_API void GC_CALL GC_init(void)\n" +
+        "{\n" +
+        "    cs2x_boehm_GC_init();\n" +
+        "    GC_set_min_bytes_allocd(" + MinimumAllocationDefine + ");\n" +
+        "}\n";
+
     /// <summary>Builds (or reuses) the BoehmGC object file for a compiler. Returns its path, or null on failure.</summary>
-    private static string? BuildBoehm(string boehm, CToolchain toolchain, CTargetSettings target, StringBuilder log)
+    private static string? BuildBoehm(string boehm, CToolchain toolchain, CTargetSettings target, IReadOnlyList<string> collectorDefines, StringBuilder log)
     {
         // The collector is built for the same platform as the program: the same CPU baseline and
         // the same Windows version macros (it includes the Windows headers; the program does not).
+        // A program can also need the collector itself built another way (CEmitResult.CollectorDefines:
+        // emulated threads with a stack each, real threads); those macros are part of the options,
+        // so such a collector is a build of its own in the cache, next to the ordinary one.
         var targetOptions = new List<string>(SizeCompileOptions(toolchain));
         targetOptions.AddRange(CpuOptions(toolchain, target.Platform));
-        foreach (string define in toolchain.Defines.Concat(target.Defines)) targetOptions.Add((toolchain.Kind == CCompilerKind.Msvc ? "/D" : "-D") + define);
+        foreach (string define in toolchain.Defines.Concat(target.Defines).Concat(collectorDefines)) targetOptions.Add((toolchain.Kind == CCompilerKind.Msvc ? "/D" : "-D") + define);
+
+        // A collector for real threads needs atomic operations. GCC and Clang have them built in
+        // (GC_BUILTIN_ATOMIC); with Visual C++ BoehmGC takes them from the headers of libatomic_ops,
+        // which are fetched next to it. Nothing of libatomic_ops is compiled or linked.
+        string atomicOpsVersion = "";
+        if (collectorDefines.Contains(CEmitter.CollectorThreadsDefine))
+        {
+            if (toolchain.Kind == CCompilerKind.Msvc)
+            {
+                string? atomicOps = FindAtomicOps(boehm);
+                if (atomicOps == null)
+                {
+                    log.Append("The program has real threads, and a BoehmGC for threads needs the libatomic_ops source with Visual C++; it was not found. " +
+                        "Run ThirdParty/fetch-libatomic_ops.ps1 in the CS2X repository, or set CS2X_LIBATOMIC_OPS to a libatomic_ops source tree " +
+                        "(it must contain src/atomic_ops.h). GCC and Clang do not need it, and neither does a build with --thread-emulation.\n");
+                    return null;
+                }
+                targetOptions.Add("/I" + Path.Combine(atomicOps, "src"));
+                string versionFile = Path.Combine(atomicOps, "CS2X_VERSION.txt");
+                if (File.Exists(versionFile)) atomicOpsVersion = "|libatomic_ops " + File.ReadAllText(versionFile).Trim();
+            }
+            else
+            {
+                targetOptions.Add("-DGC_BUILTIN_ATOMIC");
+            }
+        }
+
+        // The least allocation between two collections of the target (CTargetSettings.
+        // CollectorMinimumAllocation). BoehmGC has a function for it, GC_set_min_bytes_allocd, and
+        // no build setting, and the program's C must not depend on it. So the collector is
+        // compiled through a file of a few lines (BoehmWithMinimumAllocation) that gives BoehmGC's
+        // GC_init another name and defines the GC_init a program calls: the one of BoehmGC, then
+        // the setting.
+        long? minimumAllocation = target.CollectorMinimumAllocation;
+        if (minimumAllocation != null)
+        {
+            targetOptions.Add((toolchain.Kind == CCompilerKind.Msvc ? "/D" : "-D") + MinimumAllocationDefine + "=" + minimumAllocation.Value.ToString(CultureInfo.InvariantCulture));
+        }
 
         // The cache key covers the compiler binary and version, so a compiler update rebuilds the
         // collector, the options above, so targets that differ in them each have their own, and
         // the setup of the compiler (the same Visual C++ with other Windows libraries is another).
         string identity = toolchain.CompilerPath + "|" + toolchain.Version + (targetOptions.Count > 0 ? "|" + string.Join(" ", targetOptions) : "")
-            + (toolchain.Setup.Length > 0 ? "|" + toolchain.Setup : "");
+            + (toolchain.Setup.Length > 0 ? "|" + toolchain.Setup : "") + atomicOpsVersion;
         string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity))).Substring(0, 12).ToLowerInvariant();
         string cache = Path.Combine(Path.GetDirectoryName(boehm.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))!, "bdwgc-build", toolchain.Name + "-" + hash);
         string extension = toolchain.Kind == CCompilerKind.Msvc ? ".obj" : ".o";
@@ -393,6 +500,14 @@ public static class CBuilder
             string include = Path.Combine(boehm, "include");
 
             var arguments = new List<string>();
+            if (minimumAllocation != null)
+            {
+                // The file includes BoehmGC's as "extra/gc.c", so the source tree is on the include
+                // path and its place is only ever written on the command line.
+                source = Path.Combine(cache, "cs2x_boehm.c");
+                File.WriteAllText(source, BoehmWithMinimumAllocation);
+                arguments.Add((toolchain.Kind == CCompilerKind.Msvc ? "/I" : "-I") + boehm);
+            }
             if (toolchain.Kind == CCompilerKind.Msvc)
             {
                 arguments.AddRange(new[] { "/nologo", "/O2", "/W0", "/DGC_NOT_DLL", "/DDONT_USE_USER32_DLL", "/I" + include, "/c", source, "/Fo" + temporary });

@@ -34,4 +34,20 @@
     <CS2XNativeGC Include="Native\cs2x_gc_boehm.c" GC="boehm" />
   </ItemGroup>
 
+  <!--
+    Native runtime files with a Feature are only added to a program that needs the feature, so
+    a program that does not is generated exactly as if they did not exist.
+      threads            the program uses a native part of System.Threading
+      thread-emulation   its threads are emulated on one thread of the system
+      thread-stacks      they are emulated with a stack each (the collector must know the stacks)
+      threads-native     its threads are threads of the system (the collector starts them)
+  -->
+  <ItemGroup>
+    <CS2XNativeHeader Include="Native\cs2x_threads.h" Feature="threads" />
+    <CS2XNativeSource Include="Native\cs2x_threads.c" Feature="thread-emulation" />
+    <CS2XNativeGC Include="Native\cs2x_gc_boehm_stacks.c" GC="boehm" Feature="thread-stacks" />
+    <CS2XNativeSource Include="Native\cs2x_threads_native.c" Feature="threads-native" />
+    <CS2XNativeGC Include="Native\cs2x_gc_boehm_threads.c" GC="boehm" Feature="threads-native" />
+  </ItemGroup>
+
 </Project>

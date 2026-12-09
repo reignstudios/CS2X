@@ -139,6 +139,18 @@ public static class Program
                 case "--stack-nulling":
                     emitterOptions.StackNulling = true;
                     break;
+                case "--static-constructor-checks":
+                    emitterOptions.StaticConstructorChecks = true;
+                    break;
+                case "--thread-emulation":
+                    emitterOptions.ThreadEmulation = CThreadEmulation.Best;
+                    break;
+                case "--thread-emulation=stackful":
+                    emitterOptions.ThreadEmulation = CThreadEmulation.Stackful;
+                    break;
+                case "--thread-emulation=nested":
+                    emitterOptions.ThreadEmulation = CThreadEmulation.Nested;
+                    break;
                 case "-q":
                 case "--quiet":
                     quiet = true;
@@ -148,6 +160,11 @@ public static class Program
                     i = args.Length;
                     break;
                 default:
+                    if (argument.StartsWith("--thread-emulation=", StringComparison.Ordinal))
+                    {
+                        Console.Error.WriteLine($"cs2x: unknown kind of thread emulation in '{argument}'. It is --thread-emulation, --thread-emulation=stackful or --thread-emulation=nested.");
+                        return ExitUsage;
+                    }
                     if (argument.StartsWith('-'))
                     {
                         Console.Error.WriteLine($"cs2x: unknown option '{argument}'. Run 'cs2x --help' for the options.");
@@ -416,6 +433,31 @@ public static class Program
             C# code can test an option with #if: CS2X_NULL_CHECKS, CS2X_BOUNDS_CHECKS,
             CS2X_CAST_CHECKS, CS2X_ARITHMETIC_CHECKS, CS2X_ARGUMENT_CHECKS and CS2X_STACK_NULLING
             are defined in every project exactly when the option is on.
+
+            Threads (System.Threading: Thread, lock, Lock, Monitor, Interlocked, [ThreadStatic]).
+            A program that starts threads gets threads of the system where the target has them
+            (Windows), built for speed. A program that cannot start a thread pays nothing for
+            them, with or without these options.
+                  --static-constructor-checks
+                                         with real threads: code of a type that runs on one thread
+                                         while another still runs the type's static constructor
+                                         waits for it when it uses a static member, as in .NET.
+                                         Only a static constructor that hands its type to another
+                                         thread before it has finished can tell the difference;
+                                         without the option such code sees the statics as they
+                                         are. Emulated threads always wait.
+                  --thread-emulation[=stackful|nested]
+                                         run every thread of the program on one thread of the
+                                         system, taking turns. It is what a target without threads
+                                         gets; on other targets it is for testing that path.
+                                         Emulated threads behave like real ones before they are
+                                         fast: every loop checks whether another thread is due.
+                                         stackful: every thread has its own stack (Windows:
+                                         fibers). nested: plain C89 without stack switching; a
+                                         started thread runs to its end on top of another one's
+                                         stack, and a program that needs more than that can give
+                                         stops with a message. Without a kind: stackful where
+                                         the target has it, nested otherwise.
 
             Other:
               -q, --quiet                print only diagnostics and program output

@@ -344,8 +344,29 @@ typedef struct cs2x_using_frame {
     void* resource; /* the object, or the address of the struct variable */
 } cs2x_using_frame;
 
+#if defined(CS2X_THREADS_NATIVE) /* cs2x-feature: threads-native */
+/*
+ * The chain and the exception that is on its way. With real threads (cs2x_threads.h) every
+ * thread has its own. The chain is a thread-local variable. The exception is not, because the
+ * garbage collector does not look into thread-local storage: it is a field of the thread's
+ * object, reached through a thread-local pointer. Both are defined in cs2x_threads_native.c.
+ *
+ * The lines marked "cs2x-feature" are for the C emitter: a program without real threads gets
+ * this file without this part and without those lines (CEmitter.WithoutFeatureParts), so that
+ * it is the same C as it was before there were threads.
+ */
+#if defined(_MSC_VER)
+#define CS2X_THREAD_LOCAL __declspec(thread)
+#else
+#define CS2X_THREAD_LOCAL __thread
+#endif
+extern CS2X_THREAD_LOCAL cs2x_frame* cs2x_try_top;
+extern CS2X_THREAD_LOCAL cs2x_object** cs2x_exception_place;
+#define cs2x_exception (*cs2x_exception_place)
+#else /* cs2x-feature */
 extern cs2x_frame* cs2x_try_top;
 extern cs2x_object* cs2x_exception;
+#endif /* cs2x-feature */
 
 CS2X_NORETURN void cs2x_throw(cs2x_object* exception);
 

@@ -1,0 +1,9 @@
+thread 1: 1023 nodes, depth 10, sum 104823753, texts right True, rounds 300
+thread 2: 1023 nodes, depth 10, sum 207125753, texts right True, rounds 300
+thread 3: 1023 nodes, depth 10, sum 309427753, texts right True, rounds 300
+thread 4: 1023 nodes, depth 10, sum 411729753, texts right True, rounds 300
+thread 5: 1023 nodes, depth 10, sum 514031753, texts right True, rounds 300
+thread 6: 1023 nodes, depth 10, sum 616333753, texts right True, rounds 300
+collections asked for: 20
+ten more threads, one after the other: 1048237530
+done

@@ -30,6 +30,37 @@ public sealed class IRProgram
     /// </summary>
     public Dictionary<string, IRMethod> RuntimeHooks { get; } = new();
 
+    // Threads. Whether a program can ever have a second thread is a fact of the program, not an
+    // option: it can only get one by calling System.Threading.Thread.Start, and the program is
+    // closed, so the loader knows whether that call is reachable. Emitters use it to keep
+    // everything threads cost (yield checks, guarded static constructors, per-thread statics,
+    // real locks) out of a program that cannot start one.
+
+    /// <summary>True when System.Threading.Thread.Start is reachable, so the program may run more than one thread.</summary>
+    public bool CanStartThreads { get; set; }
+
+    /// <summary>
+    /// The core library method a new thread begins in, <c>System.Threading.Thread.Run(Thread)</c>:
+    /// it calls the delegate the thread was created with. It is only loaded when
+    /// <see cref="CanStartThreads"/> is true, and the target's runtime calls it on the new thread.
+    /// </summary>
+    public IRMethod? ThreadEntry { get; set; }
+
+    /// <summary>
+    /// True when the program reaches a part of System.Threading that the target implements
+    /// natively: an extern method, or a type whose layout the native runtime owns (Thread, Lock).
+    /// A target adds its thread runtime to the output only then.
+    /// </summary>
+    public bool UsesThreadingRuntime { get; set; }
+
+    /// <summary>
+    /// True when the program reaches something that depends on which thread holds a lock:
+    /// Monitor.Wait, Pulse, PulseAll or IsEntered, or Lock.IsHeldByCurrentThread. A "lock"
+    /// statement must then really take its lock, even in a program that cannot start a thread
+    /// (<see cref="IRLock"/>).
+    /// </summary>
+    public bool ObservesLocks { get; set; }
+
     /// <summary>All methods of all types, in discovery order.</summary>
     public IEnumerable<IRMethod> AllMethods => Types.SelectMany(t => t.Methods);
 }

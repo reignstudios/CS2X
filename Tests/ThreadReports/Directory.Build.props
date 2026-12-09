@@ -1,0 +1,15 @@
+<Project>
+
+  <!--
+    Programs with threads that can never end: every thread waits for another one. On real .NET
+    they hang, so .NET is no reference for them. An emulated build of CS2X sees that no thread
+    can go on, says on standard error which thread waits for what, and ends with exit code 70.
+
+    Each folder holds, besides the program:
+      expected.txt          what it prints to standard output before that
+      stderr.stackful.txt   the report with a stack per thread
+      stderr.nested.txt     the report without
+  -->
+  <Import Project="$(MSBuildThisFileDirectory)..\Apps\Directory.Build.props" />
+
+</Project>

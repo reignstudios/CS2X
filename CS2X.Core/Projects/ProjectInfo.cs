@@ -34,6 +34,24 @@ public sealed class ProjectInfo
     /// <summary>Native garbage collector adapters by GC name (CS2XNativeGC items), for example "boehm".</summary>
     public Dictionary<string, string> NativeGCSources { get; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// Native runtime files that belong to a feature (the Feature metadata of the CS2XNative items),
+    /// by feature name. An emitter adds them only to a program that needs the feature, so the
+    /// lists above hold what every program gets and nothing else.
+    /// </summary>
+    public Dictionary<string, NativeFeature> NativeFeatures { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The files of a feature, creating its entry when it has none yet.</summary>
+    public NativeFeature GetNativeFeature(string name)
+    {
+        if (!NativeFeatures.TryGetValue(name, out NativeFeature? feature))
+        {
+            feature = new NativeFeature(name);
+            NativeFeatures.Add(name, feature);
+        }
+        return feature;
+    }
+
     /// <summary>This project and everything it references, dependencies first, each project once.</summary>
     public IReadOnlyList<ProjectInfo> GetBuildOrder()
     {
@@ -51,4 +69,17 @@ public sealed class ProjectInfo
     }
 
     public override string ToString() => Name;
+}
+
+/// <summary>The native runtime files of one optional feature of a core library, such as "threads".</summary>
+public sealed class NativeFeature
+{
+    public NativeFeature(string name) => Name = name;
+
+    public string Name { get; }
+    public List<string> Headers { get; } = new();
+    public List<string> Sources { get; } = new();
+
+    /// <summary>Sources that go with one garbage collector, by GC name.</summary>
+    public Dictionary<string, List<string>> GCSources { get; } = new(StringComparer.OrdinalIgnoreCase);
 }

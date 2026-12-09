@@ -95,6 +95,21 @@ public sealed class IRType
     /// </summary>
     public IRMethod? StaticConstructor { get; set; }
 
+    /// <summary>
+    /// True when the type declares a static constructor itself, false when <see cref="StaticConstructor"/>
+    /// only runs field initializers. C# gives the two different rules, and emitters must keep them
+    /// apart where code of the type can run before the static constructor has ended (an instance
+    /// method of a value type that was never constructed; another thread):
+    ///
+    ///   - declared: the static constructor runs at the first call of a static method or a
+    ///     constructor of the type, at the first call of an instance method when the type is a
+    ///     value type, and at the first access to a static field from outside the type. Code of
+    ///     the type itself reads and writes its static fields without asking.
+    ///   - initializers only (beforefieldinit): it runs at, or some time before, the first access
+    ///     to a static field, wherever that access is. Calls do not ask.
+    /// </summary>
+    public bool HasExplicitStaticConstructor { get; set; }
+
     /// <summary>For delegate types: the Invoke method. Its body is provided by the emitter.</summary>
     public IRMethod? DelegateInvoke { get; set; }
 
@@ -178,6 +193,16 @@ public sealed class IRField
 
     /// <summary>Compile-time constant initial value of a static field, when it has one.</summary>
     public IRLiteral? ConstantInitializer { get; set; }
+
+    /// <summary>
+    /// True for a static field marked <c>[ThreadStatic]</c>: every thread has its own copy, which
+    /// starts as zero / null. A target only has to act on it in a program that can start a
+    /// thread (<see cref="IRProgram.CanStartThreads"/>); with one thread it is an ordinary static.
+    /// </summary>
+    public bool IsThreadStatic { get; set; }
+
+    /// <summary>True for a field declared <c>volatile</c>. It matters only where threads really run at the same time.</summary>
+    public bool IsVolatile { get; set; }
 
     public override string ToString() => $"{DeclaringType.FullName}.{Name}";
 }
@@ -286,6 +311,14 @@ public sealed class IRMethod
     /// </summary>
     public bool IsNativeFactory { get; set; }
 
+    /// <summary>
+    /// For a method with a body that is only atomic while one thread runs at a time (the
+    /// methods of Interlocked and Volatile): the name of the target's atomic operation that does
+    /// the same. A target whose threads run at the same time calls that operation in place of
+    /// the body; every other target uses the body and ignores the name.
+    /// </summary>
+    public string? AtomicName { get; set; }
+
     public IRBlock? Body { get; set; }
     public List<IRLocal> Locals { get; } = new();
 
@@ -294,6 +327,9 @@ public sealed class IRMethod
 
     /// <summary>True when the body contains a using statement or declaration (<see cref="IRUsing"/>).</summary>
     public bool HasUsing { get; set; }
+
+    /// <summary>True when the body contains a lock statement (<see cref="IRLock"/>).</summary>
+    public bool HasLock { get; set; }
 
     public IRSourceLocation? Location { get; set; }
 

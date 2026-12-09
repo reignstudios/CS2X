@@ -3,8 +3,8 @@
     Runs the test applications on the real .NET runtime and compares their output with expected.txt.
 
 .DESCRIPTION
-    The applications under Tests\Apps use only APIs that also exist in .NET, so .NET itself is the
-    reference for what they must print. This script builds each application against the .NET base
+    The applications under Tests\Apps, Tests\Threads and Tests\ThreadOptions use only APIs that also exist in .NET, so
+    .NET itself is the reference for what they must print. This script builds each application against the .NET base
     class library (instead of CS2X.CoreLib.C), runs it and reports differences from expected.txt.
 
     Use -Write to create or replace expected.txt (and exitcode.txt when the exit code is not 0)
@@ -23,18 +23,19 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$apps = Join-Path $PSScriptRoot 'Apps'
+# The applications are under Tests\Apps and, those for threads, under Tests\Threads and Tests\ThreadOptions.
+$sets = @((Join-Path $PSScriptRoot 'Apps'), (Join-Path $PSScriptRoot 'Threads'), (Join-Path $PSScriptRoot 'ThreadOptions'))
 $work = Join-Path $root 'artifacts\reference'
 
 if ($App) { $App = @($App | ForEach-Object { $_ -split ',' } | Where-Object { $_ }) }
 if (-not $App) {
-    $App = Get-ChildItem $apps -Directory | Where-Object { Test-Path (Join-Path $_.FullName '*.csproj') } | ForEach-Object { $_.Name }
+    $App = $sets | ForEach-Object { Get-ChildItem $_ -Directory } | Where-Object { Test-Path (Join-Path $_.FullName '*.csproj') } | ForEach-Object { $_.Name }
 }
 
 $failed = 0
 foreach ($name in $App) {
-    $source = Join-Path $apps $name
-    if (-not (Test-Path $source)) { Write-Host "$name : no such application"; $failed++; continue }
+    $source = $sets | ForEach-Object { Join-Path $_ $name } | Where-Object { Test-Path $_ } | Select-Object -First 1
+    if (-not $source) { Write-Host "$name : no such application"; $failed++; continue }
 
     $project = Join-Path $work $name
     New-Item -ItemType Directory -Force $project | Out-Null

@@ -1,0 +1,35 @@
+manual, not set: False
+manual, not set, 10 ms: False
+manual, Set: True
+manual, set: True True True
+manual, Reset: True
+manual, reset: False
+manual, set from the start: True
+auto, set from the start: True then False
+auto, set twice: True then False
+auto, set and reset: False
+EventWaitHandle, auto: True then False
+EventWaitHandle, manual: True then True
+WaitHandle: True then False
+in a using statement: True
+slim: False False False
+slim, set: True True
+slim, reset: False False
+slim, set from the start: True
+result behind a manual event: 5000050000
+result behind an auto event: True 2001000, event afterwards: False
+result behind a slim event: 42
+result that was ready: True 55
+a chain of threads, each waiting for the next: 3 2 1 0
+threads wait for each other
+a thread that waited for the one that started it: 1
+through before the manual event is set: 0
+through after it: 5
+through the auto event: 5, one for each Set: True, event afterwards: False
+strokes: 4000, out of turn: 0, left over: True False
+worked off: 20000 numbers, sum as sent: True
+set after the time limit: False
+set within the time limit: True
+nobody sets it: False
+through: 1
+done

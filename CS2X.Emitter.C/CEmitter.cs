@@ -95,6 +95,11 @@ public sealed partial class CEmitter
         _target = CTargetSettings.For(options.Target ?? TargetCatalog.Host());
         _types = OrderTypes(program);
         _linkage = options.OutputMode == COutputMode.MultipleFiles ? "" : "static ";
+        _threadModel = SelectThreadModel();
+        _threaded = program.CanStartThreads;
+        _threadStatics = _threaded
+            ? _types.SelectMany(type => type.StaticFields).Where(field => field.IsThreadStatic).ToList()
+            : new List<IRField>();
     }
 
     /// <summary>Writes the C program for <paramref name="program"/> into <paramref name="outputDirectory"/>.</summary>
@@ -129,7 +134,14 @@ public sealed partial class CEmitter
             throw new CEmitException($"No native adapter for garbage collector '{_options.GarbageCollector}' was found. A referenced core library must provide a CS2XNativeGC item for it.");
         }
 
-        foreach (string file in headers.Concat(sources).Append(collector))
+        // The thread runtime is only part of a program that uses it; see CEmitter.Threads.cs.
+        var collectorSources = new List<string> { collector };
+        if (_threadModel != CThreadModel.None) AddNativeFeature(project, ThreadsFeature, headers, sources, collectorSources);
+        if (_threadModel is CThreadModel.Nested or CThreadModel.Stackful) AddNativeFeature(project, ThreadEmulationFeature, headers, sources, collectorSources);
+        if (_threadModel == CThreadModel.Stackful) AddNativeFeature(project, ThreadStacksFeature, headers, sources, collectorSources);
+        if (_threadModel == CThreadModel.Native) AddNativeFeature(project, ThreadsNativeFeature, headers, sources, collectorSources);
+
+        foreach (string file in headers.Concat(sources).Concat(collectorSources))
         {
             if (!File.Exists(file)) throw new CEmitException($"Native runtime file '{file}' does not exist.");
         }
@@ -145,10 +157,11 @@ public sealed partial class CEmitter
         {
             if (symbol.Value) result.Defines.Add(symbol.Key);
         }
+        AddThreadSettings(result);
         Directory.CreateDirectory(result.OutputDirectory);
 
         AssignNames();
-        sources.Add(collector);
+        sources.AddRange(collectorSources);
 
         if (_options.OutputMode == COutputMode.MultipleFiles) WriteMultipleFiles(project, result, headers, sources);
         else WriteSingleFile(project, result, headers, sources);
@@ -202,8 +215,12 @@ public sealed partial class CEmitter
         }
         foreach (string define in result.Defines)
         {
-            builder.Append("#ifndef ").Append(define).Append('\n');
-            builder.Append("#define ").Append(define).Append(" 1\n");
+            // "NAME" or "NAME=value", as on a compiler command line.
+            int equals = define.IndexOf('=');
+            string name = equals < 0 ? define : define.Substring(0, equals);
+            string value = equals < 0 ? "1" : define.Substring(equals + 1);
+            builder.Append("#ifndef ").Append(name).Append('\n');
+            builder.Append("#define ").Append(name).Append(' ').Append(value).Append('\n');
             builder.Append("#endif\n");
         }
         return builder.Append('\n').ToString();
@@ -277,6 +294,7 @@ public sealed partial class CEmitter
         if (_options.ArgumentChecks) options.Add("argument checks");
         if (_options.StackNulling) options.Add("stack nulling");
         if (options.Count > 0) builder.Append(" * Built with: ").Append(string.Join(", ", options)).Append(".\n");
+        if (ThreadComment() is { } threads) builder.Append(" * ").Append(threads).Append('\n');
         builder.Append(" */\n");
         return builder.ToString();
     }
@@ -286,11 +304,98 @@ public sealed partial class CEmitter
         return "/* ==== " + CWriter.SafeComment(title) + " " + new string('=', Math.Max(4, 86 - title.Length)) + " */\n\n";
     }
 
-    /// <summary>Reads a native file, dropping the #include lines of headers that are already inlined.</summary>
-    private static string ReadNative(string path, HashSet<string> inlinedHeaders)
+    private const string FeatureMark = "/* cs2x-feature";
+
+    /// <summary>The native features of the core libraries the program has (AddNativeFeature).</summary>
+    private readonly HashSet<string> _nativeFeatures = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// A native file that every program gets may have a part that only programs with a native
+    /// feature need: real threads make the frame chain of cs2x_runtime.h a thread-local variable.
+    /// Such a part is written as
+    ///
+    ///     #if defined(CS2X_...) /* cs2x-feature: name */
+    ///     ...for programs with the feature...
+    ///     #else /* cs2x-feature */
+    ///     ...for every other program...
+    ///     #endif /* cs2x-feature */
+    ///
+    /// which is ordinary C, so the file can be compiled as it is. A program with the feature
+    /// gets it that way. A program without gets the other part alone, without the three marked
+    /// lines: nothing in its C tells that the feature exists, and adding a feature to the runtime
+    /// leaves the C of every program that does not use it exactly as it was.
+    ///
+    /// Returns the text of the file for this program, or null when that is the file as it is.
+    /// </summary>
+    private string? WithoutFeatureParts(string path)
+    {
+        string text = File.ReadAllText(path);
+        if (!text.Contains(FeatureMark, StringComparison.Ordinal)) return null;
+
+        // Lines keep their own ends (a "\r" before the "\n" that is split at), so what is kept is kept byte for byte.
+        var kept = new List<string>();
+        bool changed = false;
+        string? dropping = null;   // the feature whose part is being left out
+        bool keepingOther = false; // in the part for programs without that feature
+        bool inActive = false;     // in the parts of a feature the program has: all of it stays
+        string[] lines = text.Split('\n');
+        for (int i = 0; i < lines.Length; i++)
+        {
+            string line = lines[i];
+            int mark = line.IndexOf(FeatureMark, StringComparison.Ordinal);
+            if (mark < 0)
+            {
+                if (dropping == null || keepingOther) kept.Add(line);
+                continue;
+            }
+
+            string directive = line.TrimStart();
+            string rest = line.Substring(mark + FeatureMark.Length).Trim();
+            bool outside = dropping == null && !inActive;
+            if (rest.StartsWith(":", StringComparison.Ordinal) && rest.EndsWith("*/", StringComparison.Ordinal) && directive.StartsWith("#if", StringComparison.Ordinal) && outside)
+            {
+                string name = rest.Substring(1, rest.Length - 3).Trim();
+                if (_nativeFeatures.Contains(name)) inActive = true;
+                else dropping = name;
+            }
+            else if (directive.StartsWith("#else", StringComparison.Ordinal) && dropping != null && !keepingOther) keepingOther = true;
+            else if (directive.StartsWith("#endif", StringComparison.Ordinal) && dropping != null && keepingOther)
+            {
+                dropping = null;
+                keepingOther = false;
+            }
+            else if (directive.StartsWith("#endif", StringComparison.Ordinal) && inActive)
+            {
+                inActive = false;
+                kept.Add(line);
+                continue;
+            }
+            else if (!(inActive && directive.StartsWith("#else", StringComparison.Ordinal)))
+            {
+                throw new CEmitException($"Native runtime file '{path}', line {i + 1}: the '{FeatureMark} */' lines of a part for a feature must be '#if ... {FeatureMark}: name */', '#else {FeatureMark} */' and '#endif {FeatureMark} */', in that order.");
+            }
+
+            if (inActive) kept.Add(line);
+            else changed = true;
+        }
+        if (dropping != null || inActive) throw new CEmitException($"Native runtime file '{path}': a part for a feature ('{FeatureMark}') does not end.");
+        return changed ? string.Join("\n", kept) : null;
+    }
+
+    /// <summary>Writes a native file next to the generated ones: a copy, or the file without the parts for features the program does not have.</summary>
+    private void CopyNative(string file, string target)
+    {
+        string? text = WithoutFeatureParts(file);
+        if (text == null) File.Copy(file, target, overwrite: true);
+        else File.WriteAllText(target, text, new UTF8Encoding(false));
+    }
+
+    /// <summary>Reads a native file, dropping the #include lines of headers that are already inlined and the parts for features the program does not have.</summary>
+    private string ReadNative(string path, HashSet<string> inlinedHeaders)
     {
         var builder = new StringBuilder();
-        foreach (string line in File.ReadAllLines(path))
+        using var reader = new StringReader(WithoutFeatureParts(path) ?? File.ReadAllText(path));
+        for (string? line = reader.ReadLine(); line != null; line = reader.ReadLine())
         {
             string trimmed = line.TrimStart();
             if (trimmed.StartsWith("#", StringComparison.Ordinal))
@@ -485,7 +590,7 @@ public sealed partial class CEmitter
                     w.Comment(type.FullName);
                     w.Line($"struct {_names.Type(type)}");
                     w.Open();
-                    foreach (IRField field in type.Fields) w.Line($"{CType(field.Type)} {_names.Field(field)};");
+                    foreach (IRField field in type.Fields) w.Line($"{FieldCType(field)} {_names.Field(field)};");
                     if (type.Fields.Count == 0) w.Line("char cs2x_unused; /* C89 has no empty structs */");
                     w.Close(";");
                     w.Line();
@@ -498,7 +603,7 @@ public sealed partial class CEmitter
                     w.Line($"struct {_names.Type(type)}");
                     w.Open();
                     w.Line($"{BaseStruct(type)} base;");
-                    foreach (IRField field in type.Fields) w.Line($"{CType(field.Type)} {_names.Field(field)};");
+                    foreach (IRField field in type.Fields) w.Line($"{FieldCType(field)} {_names.Field(field)};");
                     w.Close(";");
                     w.Line();
                     break;
@@ -540,6 +645,8 @@ public sealed partial class CEmitter
             w.Close(";");
             w.Line();
         }
+
+        WriteThreadStaticsStruct(w);
 
         w.Comment("Functions");
         foreach (IRType type in _types)
@@ -609,6 +716,7 @@ public sealed partial class CEmitter
         var statics = new CWriter();
         statics.Comment("Static fields");
         foreach (IRType type in _types) WriteStaticFields(statics, type);
+        DeferThreadStaticInitializers();
         statics.Line();
 
         if (_literals.Length > 0)
@@ -641,7 +749,8 @@ public sealed partial class CEmitter
     {
         foreach (IRField field in type.StaticFields)
         {
-            string declaration = $"{_linkage}{CType(field.Type)} {_names.StaticField(field)}";
+            if (IsThreadStaticField(field)) continue; // a member of cs2x_thread_static_fields instead
+            string declaration = $"{_linkage}{FieldCType(field)} {_names.StaticField(field)}";
             string? initializer = field.ConstantInitializer != null ? StaticInitializer(field, field.ConstantInitializer) : null;
             w.Line(initializer != null ? $"{declaration} = {initializer};" : declaration + ";");
         }
@@ -680,7 +789,10 @@ public sealed partial class CEmitter
         w.Comment("Static fields");
         foreach (IRType type in _types)
         {
-            foreach (IRField field in type.StaticFields) w.Line($"extern {CType(field.Type)} {_names.StaticField(field)};");
+            foreach (IRField field in type.StaticFields)
+            {
+                if (!IsThreadStaticField(field)) w.Line($"extern {FieldCType(field)} {_names.StaticField(field)};");
+            }
             if (HasStaticConstructor(type)) w.Line($"extern int {_names.StaticConstructorState(type)};");
         }
         w.Line();
@@ -834,6 +946,11 @@ public sealed partial class CEmitter
     private void WriteStaticConstructorRun(CWriter w, IRType type)
     {
         if (!HasStaticConstructor(type)) return;
+        if (_threaded)
+        {
+            WriteThreadedStaticConstructorRun(w, type);
+            return;
+        }
         w.Comment($"Runs the static constructor of {type.FullName} once. The flag is set first, as in .NET, so a cycle sees partly initialized statics instead of recursing forever.");
         w.Line($"{_linkage}int {_names.StaticConstructorRun(type)}(void)");
         w.Open();
@@ -857,6 +974,7 @@ public sealed partial class CEmitter
         WriteHook(w, "cs2x_throw_divide_by_zero", "ThrowDivideByZero", false, required: false);
         WriteHook(w, "cs2x_throw_overflow", "ThrowOverflow", false, required: false);
         WriteHook(w, "cs2x_unhandled_exception", "UnhandledException", true, required: true);
+        WriteThreadHook(w);
 
         IRMethod entry = _program.EntryPoint!;
         bool takesArguments = entry.Parameters.Count == 1;
@@ -867,7 +985,9 @@ public sealed partial class CEmitter
             w.Line($"{CType(entry.Parameters[0].Type)} arguments;");
             w.Line("int i;");
         }
+        if (_threaded && !entry.ReturnType.IsVoid) w.Line("int result;");
         w.Line($"cs2x_runtime_init({TypeInfo(_program.StringType!)});");
+        WriteThreadsInit(w);
         foreach (string initializer in _deferredStaticInitializers) w.Line(initializer);
         if (takesArguments)
         {
@@ -881,10 +1001,17 @@ public sealed partial class CEmitter
             w.Line("(void)argc;");
             w.Line("(void)argv;");
         }
-        if (HasStaticConstructor(entry.DeclaringType)) w.Line($"CS2X_CCTOR({_names.Type(entry.DeclaringType)});");
+        if (HasStaticConstructor(entry.DeclaringType)) w.Line(StaticConstructorTrigger(entry.DeclaringType) + ";");
 
         string call = $"{_names.Method(entry)}({(takesArguments ? "arguments" : "")})";
-        if (entry.ReturnType.IsVoid)
+        if (_threaded)
+        {
+            // As in .NET, the program ends when Main has returned and every foreground thread has ended.
+            w.Line(entry.ReturnType.IsVoid ? call + ";" : $"result = (int){call};");
+            w.Line("cs2x_threads_exit();");
+            w.Line(entry.ReturnType.IsVoid ? "return 0;" : "return result;");
+        }
+        else if (entry.ReturnType.IsVoid)
         {
             w.Line(call + ";");
             w.Line("return 0;");

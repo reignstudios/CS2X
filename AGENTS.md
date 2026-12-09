@@ -29,7 +29,7 @@ Agents must prioritize the following. Everything else is deferred.
   Do not implement CC65, SDCC, z88dk, Intellivision, Java, JS, HLSL, GLSL, or any other emitter yet.
 
 - **Garbage Collector**: BoehmGC only.  
-  The C89 target is designed to have a pluggable GC. Implement and wire up BoehmGC.  
+  The C emitter is designed to have a pluggable GC. Implement and wire up BoehmGC.  
   PortableGC and EmbeddedGC are out of scope for now.
 
 - **Language features**: Basic C# subset only.  
@@ -86,7 +86,16 @@ Agents must prioritize the following. Everything else is deferred.
    - A target is a name, a version and a kind (`win-11`, `win-10-x86`). The model lives in `CS2X.Core` and has no emitter-specific fields; OS and CPU facts belong to native-platform targets only. Platform targets are not emitters, and an emitter says which targets it supports.
    - Initial targets: `win-xp`, `win-7`, `win-10`, `win-11`, defined from the platform's documentation.
    - For the C emitter the target decides the C standard and the CPU baseline. The baseline is never raised above what the platform guarantees, and using it is not SIMD support.
+   - The target also sets the least a program allocates between two garbage collections: 1 MB on Windows targets, the collector's own rule elsewhere, so small platforms keep small heaps. The generated C does not depend on it.
    - Legacy targets pin C89. Future examples: `classic_mac-os9` (big-endian, 32-bit, strict C89, no Windows APIs) and shader languages such as `hlsl-5.0`, each added as data plus, where needed, its own emitter.
+
+## Threads
+   - Targets that support threads get real threads: `System.Threading.Thread`, `lock`, `Interlocked`, `volatile` and `[ThreadStatic]`, with a thread-enabled BoehmGC.
+   - Targets without threads get a thread emulation fallback that runs every thread on a single thread: each thread has its own stack where the platform has a stack switch (fibers on Windows), and a limited pure C89 path otherwise, which reports at run time what it cannot run.
+   - `--thread-emulation[=stackful|nested]` forces emulation on any target, for testing.
+   - Emulated builds favour behaving like real threads over speed (a yield check on every loop). Programs that never start a thread keep the fast path: the same C as before, with no checks.
+   - With real threads performance comes first: code of a type that another thread runs while the type's static constructor is still running does not wait for it unless `--static-constructor-checks` is given. Emulated builds always wait, as .NET does.
+   - Threads wait for each other with `Monitor.Wait`/`Pulse`/`PulseAll` and with events (`ManualResetEvent`, `AutoResetEvent`, `EventWaitHandle`, `ManualResetEventSlim`), with real threads and in both kinds of emulation. `Wait` or `Pulse` without holding the lock throws only with `--argument-checks`; by default it does nothing.
 
 ## Build & Tooling
 

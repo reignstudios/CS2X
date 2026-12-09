@@ -1,0 +1,20 @@
+<Project>
+
+  <!--
+    Thread programs that show what a thread option of the build is for. They are test applications
+    like those under ..\Threads and print what real .NET prints (expected.txt, written by
+    ..\reference.ps1), but a build with real threads only does so with the option on:
+
+      StaticConstructorWait   the cs2x option "static-constructor-checks". A static constructor
+                              lets its type out to other threads before it has finished. .NET
+                              makes such a thread wait at certain uses of a static member of the
+                              type. Emulated threads always do the same; real threads do with the
+                              option, and without it go on with the statics as they are at that
+                              moment (expected.unchecked.txt, written by hand).
+
+    As under ..\Threads, a program that thread emulation without a stack per thread cannot run
+    has expected.nested.txt, exitcode.nested.txt and stderr.nested.txt.
+  -->
+  <Import Project="$(MSBuildThisFileDirectory)..\Apps\Directory.Build.props" />
+
+</Project>

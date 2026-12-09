@@ -1,0 +1,1 @@
+a thread waits for a lock the main thread holds

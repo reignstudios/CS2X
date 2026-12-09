@@ -337,6 +337,89 @@ public sealed class TargetBuildTests
                 OperatingSystemFamily.Windows, new Version(10, 0, 22000), toolchain.Architecture, 64, Endianness.Little)));
         }
     }
+
+    // ---- The collector of a target: the least allocation between two collections -----------------
+
+    /// <summary>The folder in the collector's cache of the BoehmGC object a build linked, read from the compiler command line.</summary>
+    private static string CollectorDirectory(CBuildResult built)
+    {
+        var matches = System.Text.RegularExpressions.Regex.Matches(built.Log, @"bdwgc-build[\\/]([A-Za-z0-9_.-]+)[\\/]gc\.(o|obj)\b");
+        Assert.True(matches.Count > 0, "The build log does not name a BoehmGC object:\n" + built.Log);
+        return Path.Combine(Path.GetDirectoryName(CBuilder.FindBoehm()!)!, "bdwgc-build", matches[matches.Count - 1].Groups[1].Value);
+    }
+
+    private static void AssertCollectorHasTheLeastAllocation(CBuildResult built, CTargetSettings target)
+    {
+        string directory = CollectorDirectory(built);
+        string readme = File.ReadAllText(Path.Combine(directory, "README.txt"));
+        Assert.Contains("D" + CBuilder.MinimumAllocationDefine + "=" + target.CollectorMinimumAllocation, readme);
+        Assert.Contains("cs2x_boehm.c", readme);
+        string source = File.ReadAllText(Path.Combine(directory, "cs2x_boehm.c"));
+        Assert.Contains("#include \"extra/gc.c\"", source);
+        Assert.Contains("GC_set_min_bytes_allocd(" + CBuilder.MinimumAllocationDefine + ");", source);
+    }
+
+    [Theory]
+    [InlineData("gcc", null)]
+    [InlineData("clang", null)]
+    [InlineData("msvc", null)]
+    [InlineData("msvc", "win-10-x86")]
+    [InlineData("msvc", "win-xp")]
+    [InlineData("msvc", "win-xp-x64")]
+    [InlineData("msvc", "win-7")]
+    public void A_program_for_Windows_collects_about_once_per_megabyte_it_allocates(string compiler, string? target)
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Needs Windows to run a program built for it.");
+        NativePlatformTarget? platform = target == null ? null : Assert.IsType<NativePlatformTarget>(TargetCatalog.Find(target));
+        CCompileResult compiled = TestEnvironment.Transpile("Targets/Collections", COutputMode.SingleFile, BuildOptions.Default, target: platform);
+        Assert.True(compiled.Success, "Transpiling failed:\n" + string.Join("\n", compiled.Diagnostics));
+        CEmitResult emit = compiled.Emit!;
+        CToolchain? toolchain = CToolchainLocator.Find(compiler, emit.Target.Platform);
+        Assert.SkipWhen(toolchain == null, $"C compiler '{compiler}' was not found on this machine.");
+        Assert.SkipWhen(toolchain!.CannotBuildFor(emit.Target.Platform) != null, $"'{compiler}' does not build for {emit.Target.Platform.Name}.");
+
+        Assert.Equal(1024 * 1024, emit.Target.CollectorMinimumAllocation);
+        CBuildResult built = CBuilder.Build(emit, toolchain);
+        Assert.True(built.Success, $"Building with {compiler} failed:\n{built.Log}");
+        AssertCollectorHasTheLeastAllocation(built, emit.Target);
+
+        // The setting is the collector's: the program's C says nothing about it.
+        string text = string.Concat(emit.SourceFiles.Select(File.ReadAllText));
+        Assert.DoesNotContain("min_bytes_allocd", text);
+        Assert.DoesNotContain(CBuilder.MinimumAllocationDefine, text);
+        Assert.DoesNotContain(CBuilder.MinimumAllocationDefine, built.Log.Substring(built.Log.LastIndexOf("> ", StringComparison.Ordinal)));
+
+        // 128 MB of arrays of 1 KB that die at once: 117 collections, measured, where the
+        // collector's own rule takes 1,033.
+        ProcessResult run = ProcessRunner.Run(built.ExecutablePath!, Array.Empty<string>(), timeout: TimeSpan.FromMinutes(2));
+        Assert.Equal(0, run.ExitCode);
+        string[] lines = TestEnvironment.NormalizeNewlines(run.StandardOutput).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(2, lines.Length);
+        Assert.Equal("131072", lines[0]);
+        Assert.InRange(int.Parse(lines[1]), 60, 250);
+    }
+
+    [Theory]
+    [InlineData("gcc", "native")]
+    [InlineData("clang", "native")]
+    [InlineData("msvc", "native")]
+    [InlineData("gcc", "stackful")]
+    [InlineData("clang", "stackful")]
+    [InlineData("msvc", "stackful")]
+    public void The_collectors_for_threads_have_the_least_allocation_of_the_target_too(string compiler, string threads)
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Needs a Windows target.");
+        CToolchain? toolchain = CToolchainLocator.Find(compiler);
+        Assert.SkipWhen(toolchain == null, $"C compiler '{compiler}' was not found on this machine.");
+        Assert.SkipWhen(toolchain!.CannotBuildFor(TargetCatalog.Host()) != null, $"'{compiler}' does not build for this machine.");
+
+        CCompileResult compiled = TestEnvironment.Transpile("Threads/ThreadGarbage", COutputMode.SingleFile, BuildOptions.Default, threads: ThreadSetup.Parse(threads));
+        Assert.True(compiled.Success, "Transpiling failed:\n" + string.Join("\n", compiled.Diagnostics));
+        CBuildResult built = CBuilder.Build(compiled.Emit!, toolchain);
+        Assert.True(built.Success, $"Building with {compiler} failed:\n{built.Log}");
+        AssertCollectorHasTheLeastAllocation(built, compiled.Emit!.Target);
+        Assert.Contains(threads == "native" ? CEmitter.CollectorThreadsDefine : CEmitter.CollectorSmallClearStackDefine, File.ReadAllText(Path.Combine(CollectorDirectory(built), "README.txt")));
+    }
 }
 
 /// <summary>What the tests read from a Windows executable: its CPU, the Windows versions in its header, and what it imports.</summary>

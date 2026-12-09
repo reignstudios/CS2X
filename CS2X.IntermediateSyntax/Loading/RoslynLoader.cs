@@ -94,6 +94,42 @@ public sealed partial class RoslynLoader
 
         _program.EntryPoint = GetMethod(entry);
         Drain();
+        LoadThreadEntry();
+    }
+
+    private const string ThreadingNamespace = "System.Threading";
+
+    /// <summary>
+    /// A program that can reach Thread.Start also needs the method a new thread begins in. Nothing
+    /// in the program calls it (the target's runtime does), so it is loaded here, after everything
+    /// reachable is known, and only then: a program that starts no thread must not change.
+    /// </summary>
+    private void LoadThreadEntry()
+    {
+        if (!_program.CanStartThreads) return;
+        IMethodSymbol? run = _main.GetTypeByMetadataName(ThreadingNamespace + ".Thread")?.GetMembers("Run").OfType<IMethodSymbol>()
+            .FirstOrDefault(method => method.IsStatic && !method.IsGenericMethod && method.Parameters.Length == 1);
+        if (run == null)
+        {
+            Report(InternalId, "The core library has no static System.Threading.Thread.Run(Thread) method, which starting a thread needs.", null);
+            return;
+        }
+        _program.ThreadEntry = GetMethod(run);
+        Drain();
+    }
+
+    /// <summary>The members of the core library that depend on which thread holds a lock (<see cref="IRProgram.ObservesLocks"/>).</summary>
+    private static bool ObservesLocks(IMethodSymbol symbol)
+    {
+        INamedTypeSymbol type = symbol.ContainingType.OriginalDefinition;
+        if (symbol.IsStatic) return symbol.Name is "Wait" or "Pulse" or "PulseAll" or "IsEntered" && IsThreadingType(type, "Monitor");
+        return symbol.Name == "get_IsHeldByCurrentThread" && IsThreadingType(type, "Lock");
+    }
+
+    private static bool IsThreadingType(INamedTypeSymbol symbol, string name)
+    {
+        return symbol.Name == name && symbol.Arity == 0 && symbol.ContainingType == null
+            && symbol.ContainingNamespace?.ToDisplayString() == ThreadingNamespace;
     }
 
     private void Drain()
@@ -252,7 +288,12 @@ public sealed partial class RoslynLoader
                 break;
         }
 
-        if (symbol.IsRefLikeType) Unsupported("ref structs");
+        // The one ref struct there is: C# only accepts "lock" on a System.Threading.Lock when the
+        // core library declares Lock.Scope as one. It is used as an ordinary struct.
+        if (symbol.IsRefLikeType && !(symbol.Name == "Scope" && symbol.ContainingType is { } outer && IsThreadingType(outer, "Lock")))
+        {
+            Unsupported("ref structs");
+        }
 
         string @namespace = symbol.ContainingNamespace is { IsGlobalNamespace: false } ns ? ns.ToDisplayString() : "";
         string name = TypeDisplayName(symbol);
@@ -267,6 +308,7 @@ public sealed partial class RoslynLoader
             NativeName = GetNativeName(symbol.OriginalDefinition)
         };
         Register(symbol, type);
+        if (type.NativeName != null && @namespace == ThreadingNamespace) _program.UsesThreadingRuntime = true;
 
         if (symbol.BaseType != null) type.BaseType = GetType(symbol.BaseType);
         if (kind == IRTypeKind.Enum && symbol.EnumUnderlyingType != null) type.EnumUnderlyingType = GetType(symbol.EnumUnderlyingType);
@@ -291,18 +333,34 @@ public sealed partial class RoslynLoader
         return symbol.ContainingType != null ? TypeDisplayName(symbol.ContainingType) + "." + name : name;
     }
 
-    private static string? GetNativeName(ISymbol symbol)
+    private static string? GetNativeName(ISymbol symbol) => GetNameAttribute(symbol, "NativeAttribute");
+
+    /// <summary>The name given by a [CS2X.Native("name")] or [CS2X.NativeAtomic("name")] attribute, or null.</summary>
+    private static string? GetNameAttribute(ISymbol symbol, string attributeName)
     {
         foreach (AttributeData attribute in symbol.GetAttributes())
         {
             INamedTypeSymbol? attributeClass = attribute.AttributeClass;
-            if (attributeClass is { Name: "NativeAttribute" } && attributeClass.ContainingNamespace?.ToDisplayString() == "CS2X"
+            if (attributeClass != null && attributeClass.Name == attributeName && attributeClass.ContainingNamespace?.ToDisplayString() == "CS2X"
                 && attribute.ConstructorArguments.Length == 1 && attribute.ConstructorArguments[0].Value is string name)
             {
                 return name;
             }
         }
         return null;
+    }
+
+    private static bool IsThreadStatic(IFieldSymbol symbol)
+    {
+        foreach (AttributeData attribute in symbol.GetAttributes())
+        {
+            if (attribute.AttributeClass is { Name: "ThreadStaticAttribute" } attributeClass
+                && attributeClass.ContainingNamespace?.ToDisplayString() == "System")
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     /// <summary>Fills in the members of a type: fields, virtual table and static initialization.</summary>
@@ -381,7 +439,9 @@ public sealed partial class RoslynLoader
         {
             IsReadOnly = symbol.IsReadOnly,
             IsProperty = symbol.AssociatedSymbol is IPropertySymbol,
-            NativeName = GetNativeName(symbol.OriginalDefinition.AssociatedSymbol ?? symbol.OriginalDefinition)
+            NativeName = GetNativeName(symbol.OriginalDefinition.AssociatedSymbol ?? symbol.OriginalDefinition),
+            IsVolatile = symbol.IsVolatile,
+            IsThreadStatic = symbol.IsStatic && IsThreadStatic(symbol.OriginalDefinition)
         };
         _fields[symbol] = field;
         (symbol.IsStatic ? type.StaticFields : type.Fields).Add(field);
@@ -444,6 +504,7 @@ public sealed partial class RoslynLoader
             Location = ToSourceLocation(symbol.Locations.FirstOrDefault())
         };
         type.StaticConstructor = constructor;
+        type.HasExplicitStaticConstructor = explicitConstructor != null;
         type.Methods.Add(constructor);
         _pendingBodies.Enqueue(new PendingBody(constructor, explicitConstructor, symbol, ImmutableArray<ITypeSymbol>.Empty, initializers));
     }
@@ -567,8 +628,15 @@ public sealed partial class RoslynLoader
             Report(TypeClassId, $"Virtual method '{symbol.ToDisplayString()}' cannot take an interface (Type Class) parameter.", _currentLocation);
         }
 
+        if (symbol.Name == "Start" && kind == IRMethodKind.Ordinary && !symbol.IsStatic && IsThreadingType(symbol.ContainingType.OriginalDefinition, "Thread"))
+        {
+            _program.CanStartThreads = true;
+        }
+        if (ObservesLocks(symbol)) _program.ObservesLocks = true;
+
         if (symbol.IsExtern)
         {
+            if (declaringType.Namespace == ThreadingNamespace) _program.UsesThreadingRuntime = true;
             method.IsExtern = true;
             method.NativeName = GetNativeName(symbol.OriginalDefinition) ?? GetNativeName(symbol.OriginalDefinition.AssociatedSymbol ?? symbol.OriginalDefinition);
             method.IsNativeFactory = kind == IRMethodKind.Constructor;
@@ -576,6 +644,10 @@ public sealed partial class RoslynLoader
             {
                 Report(UnsupportedId, $"Extern method '{symbol.ToDisplayString()}' needs a [CS2X.Native(\"name\")] attribute naming the native function.", _currentLocation);
             }
+        }
+        else if (kind == IRMethodKind.Ordinary)
+        {
+            method.AtomicName = GetNameAttribute(symbol.OriginalDefinition, "NativeAtomicAttribute");
         }
 
         declaringType.Methods.Add(method);

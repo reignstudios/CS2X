@@ -1,0 +1,4 @@
+main: uses Catalog for the first time
+Catalog: the static constructor begins
+  a method that uses no static member has run: 21
+  a method that reads a static field has run and saw 7001

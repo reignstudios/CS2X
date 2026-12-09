@@ -1,0 +1,5 @@
+constructed 1 time(s), value 834222, the same in every thread: True
+a type that needs itself: 11 10
+a static constructor that sleeps while other threads need the type
+constructed 1 time(s): awake awake awake awake
+done

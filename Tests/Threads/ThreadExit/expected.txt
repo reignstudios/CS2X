@@ -1,0 +1,3 @@
+Main returns 3
+foreground thread ends, sum 500500
+late thread ends

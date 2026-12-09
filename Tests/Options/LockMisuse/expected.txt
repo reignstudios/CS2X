@@ -1,0 +1,16 @@
+Pulse without the lock: nothing
+PulseAll without the lock: nothing
+Wait without the lock: False
+Wait without the lock or a time limit: False
+Pulse of no object: nothing
+PulseAll of no object: nothing
+Wait for no object: False
+Pulse with the lock: nothing
+PulseAll with the lock: nothing
+Wait with the lock: False
+lock held: True
+lock held afterwards: False
+WaitOne(-2) of a manual event: True
+WaitOne(-2) of an auto event: True
+Wait(-2) of a slim event: True
+WaitOne(-1): True True

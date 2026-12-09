@@ -233,29 +233,7 @@ public sealed class UsingTests
         int plain = source.IndexOf("public static void Plain()", StringComparison.Ordinal);
         Assert.DoesNotContain(diagnostics, candidate => candidate.Location.SourceSpan.Start >= plain);
 
-        // CS2X1013 no longer has anything to do with using.
+        // CS2X1013, which once rejected using and lock, is retired.
         Assert.DoesNotContain(diagnostics, candidate => candidate.Id == "CS2X1013");
-        Assert.Equal("'lock' statements are not supported", Rules.Lock.Title.ToString());
-    }
-
-    [Fact]
-    public void Lock_is_still_rejected()
-    {
-        const string source = """
-            public static class Program
-            {
-                public static void Run(object gate)
-                {
-                    lock (gate)
-                    {
-                    }
-                }
-            }
-            """;
-
-        Diagnostic diagnostic = Assert.Single(Analyze(source));
-        Assert.Equal("CS2X1013", diagnostic.Id);
-        Assert.Equal(source.IndexOf("lock (", StringComparison.Ordinal), diagnostic.Location.SourceSpan.Start);
-        Assert.Equal("'lock' statements are not supported by the CS2X C target: there are no threads yet", diagnostic.GetMessage());
     }
 }

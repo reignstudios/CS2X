@@ -15,4 +15,6 @@ TestResults/
 # BoehmGC sources and build cache, fetched by ThirdParty/fetch-bdwgc.ps1
 ThirdParty/bdwgc/
 ThirdParty/bdwgc-build/
+# libatomic_ops sources (for a thread-enabled BoehmGC with Visual C++), fetched by ThirdParty/fetch-libatomic_ops.ps1
+ThirdParty/libatomic_ops/
 ThirdParty/*.tar.gz

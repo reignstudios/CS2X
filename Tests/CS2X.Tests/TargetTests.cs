@@ -308,6 +308,22 @@ public sealed class TargetTests
         Assert.Equal(CStandard.C89, CTargetSettings.For(windows2000).Standard);
     }
 
+    [Fact]
+    public void Windows_targets_set_the_least_allocation_between_collections_and_other_platforms_keep_the_collectors_rule()
+    {
+        foreach (Target target in TargetCatalog.All.Where(target => target is NativePlatformTarget { OperatingSystem: OperatingSystemFamily.Windows }))
+        {
+            Assert.Equal(1024 * 1024, CTargetSettings.For(target).CollectorMinimumAllocation);
+        }
+        Assert.Equal(1024 * 1024, CTargetSettings.For(Platform("win-xp")).CollectorMinimumAllocation);
+        Assert.Equal(1024 * 1024, CTargetSettings.For(Platform("win-11")).CollectorMinimumAllocation);
+
+        // A small or unknown platform must not pay a megabyte it may not have.
+        Assert.Null(CTargetSettings.For(ClassicMacOS9()).CollectorMinimumAllocation);
+        NativePlatformTarget linux = TargetCatalog.ForHost(OperatingSystemFamily.Linux, new Version(6, 0), CpuArchitecture.X64, 64, Endianness.Little);
+        Assert.Null(CTargetSettings.For(linux).CollectorMinimumAllocation);
+    }
+
     // ---- The compiler options of a target --------------------------------------------------------
 
     [Fact]

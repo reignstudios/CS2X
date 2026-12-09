@@ -16,8 +16,12 @@
 
 static const cs2x_type* cs2x_string_type = NULL;
 
+#if defined(CS2X_THREADS_NATIVE) /* cs2x-feature: threads-native */
+/* With real threads every thread has its own, defined in cs2x_threads_native.c; see cs2x_runtime.h. */
+#else /* cs2x-feature */
 cs2x_frame* cs2x_try_top = NULL;
 cs2x_object* cs2x_exception = NULL;
+#endif /* cs2x-feature */
 
 /* ---- Startup and failure ------------------------------------------------------------------ */
 
@@ -652,6 +656,40 @@ static void cs2x_write_utf8(FILE* stream, cs2x_string* text)
     if (used > 0) fwrite(buffer, 1, used, stream);
 }
 
+#if defined(CS2X_THREADS_NATIVE) /* cs2x-feature: threads-native */
+/*
+ * A write is several calls of the C library. With real threads the calls of one write are made
+ * under a lock, so that what two threads write does not mix within a line; .NET writes a line
+ * as one piece. The lock is in cs2x_threads_native.c.
+ */
+void cs2x_console_enter(void);
+void cs2x_console_leave(void);
+
+void cs2x_console_write(cs2x_string* text)
+{
+    cs2x_console_enter();
+    cs2x_write_utf8(stdout, text);
+    cs2x_console_leave();
+}
+
+void cs2x_console_write_line(cs2x_string* text)
+{
+    cs2x_console_enter();
+    cs2x_write_utf8(stdout, text);
+    fputc('\n', stdout);
+    cs2x_console_leave();
+}
+
+void cs2x_console_error_write_line(cs2x_string* text)
+{
+    cs2x_console_enter();
+    fflush(stdout);
+    cs2x_write_utf8(stderr, text);
+    fputc('\n', stderr);
+    fflush(stderr);
+    cs2x_console_leave();
+}
+#else /* cs2x-feature */
 void cs2x_console_write(cs2x_string* text)
 {
     cs2x_write_utf8(stdout, text);
@@ -670,6 +708,7 @@ void cs2x_console_error_write_line(cs2x_string* text)
     fputc('\n', stderr);
     fflush(stderr);
 }
+#endif /* cs2x-feature */
 
 /* ---- Arrays ------------------------------------------------------------------------------- */
 

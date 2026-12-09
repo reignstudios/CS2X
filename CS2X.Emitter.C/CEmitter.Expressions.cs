@@ -271,8 +271,8 @@ public sealed partial class CEmitter
         IRField field = access.Field;
         if (access.Instance == null)
         {
-            if (NeedsStaticConstructor(field.DeclaringType)) effects.Add(StaticConstructorTrigger(field.DeclaringType));
-            return _names.StaticField(field);
+            if (NeedsStaticConstructor(field.DeclaringType, StaticUse.Field)) effects.Add(StaticConstructorTrigger(field.DeclaringType));
+            return IsThreadStaticField(field) ? ThreadStaticPlace(field) : _names.StaticField(field);
         }
 
         IRExpression instance = access.Instance;
@@ -317,6 +317,8 @@ public sealed partial class CEmitter
 
     private bool IsVolatileStorage(IRExpression expression)
     {
+        // A C# volatile field is a C volatile member where threads are real (FieldCType).
+        if (expression is IRFieldAccess { Field: { } field } && IsVolatileField(field)) return true;
         if (!_fn.IsVolatile) return false;
         return IRWalk.Root(expression) switch
         {
@@ -342,7 +344,9 @@ public sealed partial class CEmitter
         {
             address = "&" + Place(expression, effects);
 
-            // Locals of a method with a try statement are volatile; the callee takes a plain pointer.
+            // Locals of a method with a try statement are volatile, and so is a volatile field where
+            // threads are real; the callee takes a plain pointer (as in C#, where a "ref" to a
+            // volatile field is not volatile either).
             if (IsVolatileStorage(expression)) address = $"(({CType(expression.Type)}*){address})";
         }
         else
@@ -593,16 +597,46 @@ public sealed partial class CEmitter
         }
     }
 
-    /// <summary>
-    /// True when code in the current method must make sure the static constructor of <paramref name="type"/>
-    /// has run. Code of the type itself only runs after that happened.
-    /// </summary>
-    private bool NeedsStaticConstructor(IRType type)
+    /// <summary>What code does with a static member of a type: reads or writes a field, calls a static method or a constructor, makes a delegate from a static method.</summary>
+    private enum StaticUse
     {
-        return HasStaticConstructor(type) && !ReferenceEquals(type, _fn.Method.DeclaringType);
+        Field,
+        Call,
+        Delegate
     }
 
-    private string StaticConstructorTrigger(IRType type) => $"CS2X_CCTOR({_names.Type(type)})";
+    /// <summary>
+    /// True when code in the current method must make sure, at a use of a static member of
+    /// <paramref name="type"/>, that the static constructor of the type has run.
+    ///
+    /// Code outside the type always asks. Code of the type itself does not: its static methods
+    /// and constructors are only reached through a caller that asked. Its instance methods are
+    /// the exception, in two cases (IRType.HasExplicitStaticConstructor has the rules of C#):
+    ///
+    ///   - The type is a value type. A value needs no constructor (default(T), an array element,
+    ///     a field), so an instance method can be the first code of the type that runs at all.
+    ///     With a declared static constructor the method asks on entry (OwnStaticConstructorTrigger)
+    ///     and nothing in it has to; with initializers only it asks at every use.
+    ///   - The program has threads and static constructor checks (StaticConstructorChecks): the
+    ///     method can run on another thread while the static constructor still runs. See "Static
+    ///     constructors" in CEmitter.Threads.cs for where .NET makes that thread wait.
+    /// </summary>
+    private bool NeedsStaticConstructor(IRType type, StaticUse use)
+    {
+        if (!HasStaticConstructor(type)) return false;
+        IRMethod method = _fn.Method;
+        if (!ReferenceEquals(type, method.DeclaringType)) return true;
+        if (!method.HasThis || method.Kind == IRMethodKind.Constructor) return false;
+        if (type.IsValueType) return !type.HasExplicitStaticConstructor;
+        if (!StaticConstructorChecks) return false;
+
+        // The static method a delegate is made from asks on entry.
+        if (use == StaticUse.Delegate) return false;
+        return use == StaticUse.Call || !type.HasExplicitStaticConstructor;
+    }
+
+    /// <summary>In a program that can start a thread the trigger is the one that waits for another thread (cs2x_threads.h).</summary>
+    private string StaticConstructorTrigger(IRType type) => $"{(_threaded ? "CS2X_CCTOR_THREADED" : "CS2X_CCTOR")}({_names.Type(type)})";
 
     // ---------------------------------------------------------------------------------------------
     // Literals and defaults
@@ -741,7 +775,7 @@ public sealed partial class CEmitter
     {
         IRMethod target = BindCall(method, receiver?.Type, isVirtual, out bool dispatch);
 
-        if ((target.IsStatic || target.Kind == IRMethodKind.Constructor) && !target.IsExtern && NeedsStaticConstructor(target.DeclaringType))
+        if ((target.IsStatic || target.Kind == IRMethodKind.Constructor) && !target.IsExtern && NeedsStaticConstructor(target.DeclaringType, StaticUse.Call))
         {
             effects.Add(StaticConstructorTrigger(target.DeclaringType));
         }
@@ -770,7 +804,11 @@ public sealed partial class CEmitter
         // receiver does not keep their side effects from happening.
         string[] texts = Operands(operands, effects, completeFirst: checkNull);
         var parts = new List<string>();
-        string function = target.IsExtern ? target.NativeName ?? "cs2x_missing_native" : _names.Method(target);
+
+        // With real threads a method of Interlocked or Volatile is the atomic operation it names,
+        // not its C# body (IRMethod.AtomicName; "Atomic operations" in cs2x_threads.h).
+        bool atomic = IsAtomicOperation(target);
+        string function = target.IsExtern ? target.NativeName ?? "cs2x_missing_native" : atomic ? target.AtomicName! : _names.Method(target);
 
         if (firstArgument == 1)
         {
@@ -810,8 +848,16 @@ public sealed partial class CEmitter
             string native = NativeCType(target.IsNativeFactory ? target.DeclaringType : target.ReturnType);
             if (native != CType(resultType)) result = $"(({CType(resultType)}){result})";
         }
+        else if (atomic && resultType.IsReferenceType)
+        {
+            // The operations on references take and return void*.
+            result = $"(({CType(resultType)}){result})";
+        }
         return result;
     }
+
+    /// <summary>True when calls of the method are written as the atomic operation it names: only where threads are real.</summary>
+    private bool IsAtomicOperation(IRMethod method) => NativeThreads && method.AtomicName != null && !method.IsExtern;
 
     /// <summary>
     /// The method a call on a receiver of a static type runs, and whether it must be looked up in
@@ -890,7 +936,7 @@ public sealed partial class CEmitter
         if (creation.Target == null)
         {
             // The method may run long after this point, from anywhere, so its statics are set up now.
-            if (NeedsStaticConstructor(method.DeclaringType)) effects.Add(StaticConstructorTrigger(method.DeclaringType));
+            if (NeedsStaticConstructor(method.DeclaringType, StaticUse.Delegate)) effects.Add(StaticConstructorTrigger(method.DeclaringType));
         }
         else
         {

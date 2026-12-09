@@ -92,6 +92,50 @@ public sealed class CTargetSettings
     /// </summary>
     public int SignificantIdentifierLength { get; }
 
+    /// <summary>
+    /// True when the C runtime has a way to give every emulated thread a stack of its own on this
+    /// platform, which thread emulation with a stack per thread needs (CThreadModel.Stackful).
+    /// On Windows that is fibers, which every Windows version with a profile has (CreateFiber,
+    /// SwitchToFiber: Windows XP and later, per Microsoft's documentation of those functions).
+    /// Other platforms get an entry here when the runtime gets a stack switch for them; until
+    /// then their threads can only be emulated without one (CThreadModel.Nested).
+    /// </summary>
+    public bool HasStackSwitch => Platform.OperatingSystem == OperatingSystemFamily.Windows;
+
+    /// <summary>
+    /// True when the C runtime can run the threads of a program as threads of the system on this
+    /// platform (CThreadModel.Native): the platform has them, and cs2x_threads_native.c and the
+    /// collector's adapter have a part for it. So far that is Windows, with functions every
+    /// Windows version with a profile has (Windows XP and later, per Microsoft's documentation
+    /// of each). A platform with POSIX threads gets an entry here when the runtime gets its part.
+    /// </summary>
+    public bool HasNativeThreads => Platform.Threads == ThreadSupport.Preemptive && Platform.OperatingSystem == OperatingSystemFamily.Windows;
+
+    /// <summary>
+    /// The least a program allocates between two collections, in bytes, or null for the
+    /// collector's own rule. It is a property of the target because it trades memory for speed,
+    /// and what is nothing on one platform is all there is on another.
+    ///
+    /// BoehmGC's own rule is a share of the live data it would have to scan, with no lower bound:
+    /// a program with little live data collects about every 130 KB (measured: 40 million small
+    /// objects that die at once, 9,850 collections, 700 ms). With a lower bound of 1 MB the same
+    /// program collects 1,110 times and takes 170 ms; strings and small arrays gain a factor of
+    /// 2.3 to 2.4, and four threads allocating at once a factor of 3. The price is memory: such a
+    /// program holds up to 1 MB more garbage (measured: working set and commit 0.9 to 1.0 MB
+    /// larger; a program that allocates a few hundred KB in all, 0.5 MB). More than 1 MB gains
+    /// little with one thread (measured in C alone: 4 MB and 16 MB are within 7 % of 1 MB). A
+    /// program with much live data is not changed: there the collector's rule already gives more.
+    ///
+    ///   platform                    least allocation between collections
+    ///   Windows, every version      1 MB
+    ///   anything else               the collector's rule (not measured on any other system,
+    ///                               and a small platform must not pay 1 MB)
+    ///
+    /// It is a setting of the collector's build (CBuilder.BuildBoehm) and not of the program:
+    /// the generated C is the same with any value.
+    /// </summary>
+    public long? CollectorMinimumAllocation => Platform.OperatingSystem == OperatingSystemFamily.Windows ? 1024 * 1024 : null;
+
     /// <summary>The settings for a target, or a <see cref="CEmitException"/> when the C emitter does not support it.</summary>
     public static CTargetSettings For(Target target)
     {

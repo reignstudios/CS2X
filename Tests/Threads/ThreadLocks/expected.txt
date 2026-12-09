@@ -1,0 +1,35 @@
+lock (object): 200000
+lock (Lock): 200000
+EnterScope: 200000
+Monitor.Enter: 200000
+Lock.Enter: 200000
+Interlocked.Increment: 200000 200000
+Interlocked.Add: 600000
+Interlocked.CompareExchange: 400000
+account: 200000 400000
+stack: 20000
+popped: 20000, left: 0
+Exchange: 5 -> 9
+Exchange long: 5000000000 -> 7000000000
+CompareExchange: 9 -> 9, 9 -> 1
+CompareExchange long: 7000000000 -> 1
+Decrement: 0 0
+Add long: 10000000000, Read: 10000000000
+Exchange of references: first -> second
+CompareExchange of references: second -> second
+volatile: True 12 44
+held object: free for another thread False, within 30 ms False
+held object: this thread enters again True
+another object: free True
+object after the lock: free True
+held Lock: free for another thread False, within 30 ms False
+held Lock: this thread enters again True
+Lock after the lock: free True
+entered 4 times: 3, free afterwards True
+return: 42 -1, free True
+break and continue: 9, free True
+goto: 3, free True
+exception: thrown inside two locks, free True True
+variable assigned inside: free True True
+200 objects held: 200, 20000 locked in turn: 20000
+done

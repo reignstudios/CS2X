@@ -1,0 +1,1 @@
+the static constructor starts a thread and waits for it

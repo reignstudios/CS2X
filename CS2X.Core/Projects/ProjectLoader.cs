@@ -114,19 +114,38 @@ public sealed class ProjectLoader
                     }
                     break;
 
+                // A native item with Feature metadata belongs to that feature and is not part of every program.
                 case "CS2XNativeHeader":
-                    if (item.Include != null) project.NativeHeaders.AddRange(ExpandGlob(item.BaseDirectory, item.Include));
+                    if (item.Include != null)
+                    {
+                        List<string> headers = item.Metadata("Feature") is { Length: > 0 } feature ? project.GetNativeFeature(feature).Headers : project.NativeHeaders;
+                        headers.AddRange(ExpandGlob(item.BaseDirectory, item.Include));
+                    }
                     break;
 
                 case "CS2XNativeSource":
-                    if (item.Include != null) project.NativeSources.AddRange(ExpandGlob(item.BaseDirectory, item.Include));
+                    if (item.Include != null)
+                    {
+                        List<string> nativeSources = item.Metadata("Feature") is { Length: > 0 } feature ? project.GetNativeFeature(feature).Sources : project.NativeSources;
+                        nativeSources.AddRange(ExpandGlob(item.BaseDirectory, item.Include));
+                    }
                     break;
 
                 case "CS2XNativeGC":
                     if (item.Include != null)
                     {
                         string gc = item.Metadata("GC") ?? Path.GetFileNameWithoutExtension(item.Include);
-                        project.NativeGCSources[gc] = Path.GetFullPath(Path.Combine(item.BaseDirectory, item.Include));
+                        string path = Path.GetFullPath(Path.Combine(item.BaseDirectory, item.Include));
+                        if (item.Metadata("Feature") is { Length: > 0 } feature)
+                        {
+                            Dictionary<string, List<string>> byCollector = project.GetNativeFeature(feature).GCSources;
+                            if (!byCollector.TryGetValue(gc, out List<string>? files)) byCollector[gc] = files = new List<string>();
+                            files.Add(path);
+                        }
+                        else
+                        {
+                            project.NativeGCSources[gc] = path;
+                        }
                     }
                     break;
             }

@@ -197,3 +197,37 @@ public sealed class IRUsing : IRStatement
     /// <summary>What runs when the body is left: the call of <see cref="DisposeMethod"/> on <see cref="Resource"/>, null-tested where needed.</summary>
     public IRStatement Dispose { get; }
 }
+
+/// <summary>
+/// A lock statement: the lock of <see cref="Resource"/> is entered, <see cref="Body"/> runs, and
+/// whichever way control leaves the body (falling out of it, return, break, continue, goto or an
+/// exception) the lock is exited once. A thread that already holds the lock enters it again.
+///
+/// <see cref="Resource"/> is a temporary that already holds the object, so what is exited is what
+/// was entered even when the body assigns the variable the object came from.
+///
+/// There are two kinds, as in C#. When the static type of the object is System.Threading.Lock
+/// (<see cref="IsLockObject"/>), the lock is that object itself. For any other object it is the
+/// monitor of the object (System.Threading.Monitor.Enter and Exit), which a target has to keep
+/// somewhere outside the object, since CS2X objects have no room for it.
+///
+/// In a program that cannot start a thread (<see cref="IRProgram.CanStartThreads"/> is false) a
+/// lock can never be contended, so a target may emit the body alone, unless the program looks at
+/// who holds a lock (<see cref="IRProgram.ObservesLocks"/>).
+/// </summary>
+public sealed class IRLock : IRStatement
+{
+    public IRLock(IRExpression resource, bool isLockObject)
+    {
+        Resource = resource;
+        IsLockObject = isLockObject;
+    }
+
+    /// <summary>The temporary that holds the locked object.</summary>
+    public IRExpression Resource { get; }
+
+    /// <summary>True when the object is a System.Threading.Lock, false when its monitor is used.</summary>
+    public bool IsLockObject { get; }
+
+    public IRBlock Body { get; } = new();
+}

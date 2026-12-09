@@ -1,0 +1,14 @@
+<Project>
+
+  <!--
+    The test applications for threads (System.Threading). They are ordinary CS2X test applications
+    (see ..\Apps\Directory.Build.props) kept in a folder of their own because the tests build them
+    another way: once per way of running threads, where the applications under ..\Apps are built
+    once per combination of the build options.
+
+    Every application prints the same on every run, on real .NET as well: what a thread computes is
+    printed by a thread that has waited for it, never as it happens.
+  -->
+  <Import Project="$(MSBuildThisFileDirectory)..\Apps\Directory.Build.props" />
+
+</Project>

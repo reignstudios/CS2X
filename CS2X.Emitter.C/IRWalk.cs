@@ -149,6 +149,34 @@ internal static class IRWalk
                 foreach (IRExpression expression in TopLevelExpressions(usingStatement.Body)) yield return expression;
                 foreach (IRExpression expression in TopLevelExpressions(usingStatement.Dispose)) yield return expression;
                 break;
+            case IRLock lockStatement:
+                yield return lockStatement.Resource;
+                foreach (IRExpression expression in TopLevelExpressions(lockStatement.Body)) yield return expression;
+                break;
+        }
+    }
+
+    /// <summary>A statement and every statement nested in it.</summary>
+    public static IEnumerable<IRStatement> StatementsAndSelf(IRStatement? statement)
+    {
+        if (statement == null) yield break;
+        yield return statement;
+        IEnumerable<IRStatement?> children = statement switch
+        {
+            IRBlock block => block.Statements,
+            IRIf conditional => new[] { conditional.WhenTrue, conditional.WhenFalse },
+            IRWhile loop => new[] { loop.Body },
+            IRDoWhile loop => new[] { loop.Body },
+            IRFor loop => loop.Initializers.Append(loop.Body),
+            IRSwitch switchStatement => switchStatement.Sections.SelectMany(section => section.Body),
+            IRTry tryStatement => tryStatement.Catches.Select(handler => (IRStatement?)handler.Body).Prepend(tryStatement.Body).Append(tryStatement.Finally),
+            IRUsing usingStatement => new[] { usingStatement.Body, usingStatement.Dispose },
+            IRLock lockStatement => new[] { lockStatement.Body },
+            _ => Array.Empty<IRStatement?>()
+        };
+        foreach (IRStatement? child in children)
+        {
+            foreach (IRStatement nested in StatementsAndSelf(child)) yield return nested;
         }
     }
 

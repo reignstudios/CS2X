@@ -1,0 +1,17 @@
+main: uses Catalog for the first time
+Catalog: the static constructor begins
+  a method that uses no static member has run: 21
+  a method that reads a static field has run and saw 7001
+  threads that got past a call of a static method: 0
+Catalog: the static constructor ends
+main: entries 100
+main: the method that calls a static method saw 1001
+main: the static method a thread was started on saw 100
+main: uses Settings for the first time
+Settings: the initializer begins
+  a method that uses no static member has run: 15
+  threads that got past a static field: 0
+Settings: the initializer ends
+main: level 9
+main: the method that reads a static field saw 5009
+done

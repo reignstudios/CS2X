@@ -132,12 +132,21 @@ public sealed class OptionTests
         Assert.DoesNotContain("Built with:", header);
     }
 
+    /// <summary>
+    /// The macros a build defines, without the one that names the thread runtime of a program that
+    /// uses System.Threading (Options/LockMisuse): that one comes from the program, not from an option.
+    /// </summary>
+    private static List<string> DefinesOfOptions(CEmitResult emit)
+    {
+        return emit.Defines.Where(define => !define.StartsWith("CS2X_THREADS_", StringComparison.Ordinal)).ToList();
+    }
+
     [Theory]
     [MemberData(nameof(Programs))]
     public void A_default_build_has_no_checks_and_does_not_zero_locals(string program)
     {
         CEmitResult emit = Emit(program, COutputMode.MultipleFiles, BuildOptions.Default);
-        Assert.Equal(new[] { "CS2X_GC_BOEHM" }, emit.Defines);
+        Assert.Equal(new[] { "CS2X_GC_BOEHM" }, DefinesOfOptions(emit));
 
         foreach (KeyValuePair<string, string> source in GeneratedSources(emit))
         {
@@ -177,8 +186,8 @@ public sealed class OptionTests
             Assert.True(Count(plain, new[] { "->items[" }) == Count(sources, new[] { "->items[" }), $"{option} changed the number of array element accesses.");
 
             // Its define reaches the C compiler and the program header, and no other option's does.
-            Assert.Equal(new[] { "CS2X_GC_BOEHM", "CS2X_" + option.TrimStart('-').Replace('-', '_').ToUpperInvariant() }, emit.Defines);
-            Assert.Contains("#define " + emit.Defines[1] + " 1\n", ProgramHeader(emit));
+            Assert.Equal(new[] { "CS2X_GC_BOEHM", "CS2X_" + option.TrimStart('-').Replace('-', '_').ToUpperInvariant() }, DefinesOfOptions(emit));
+            Assert.Contains("#define " + DefinesOfOptions(emit)[1] + " 1\n", ProgramHeader(emit));
 
             // Its checks are there as often as with every check on, and no other option's are. (Null
             // checks alone are more: with bounds checks, CS2X_INDEX also checks the array for null.)

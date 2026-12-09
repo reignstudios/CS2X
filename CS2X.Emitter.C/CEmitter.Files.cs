@@ -141,7 +141,7 @@ public sealed partial class CEmitter
         foreach (string file in headers)
         {
             string target = Path.Combine(result.OutputDirectory, Path.GetFileName(file));
-            File.Copy(file, target, overwrite: true);
+            CopyNative(file, target);
             result.HeaderFiles.Add(target);
         }
 
@@ -163,7 +163,7 @@ public sealed partial class CEmitter
         foreach (string file in sources)
         {
             string target = Path.Combine(result.OutputDirectory, Path.GetFileName(file));
-            File.Copy(file, target, overwrite: true);
+            CopyNative(file, target);
             result.SourceFiles.Add(target);
         }
     }

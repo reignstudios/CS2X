@@ -1,0 +1,16 @@
+Pulse without the lock: SynchronizationLockException
+PulseAll without the lock: SynchronizationLockException
+Wait without the lock: SynchronizationLockException
+Wait without the lock or a time limit: SynchronizationLockException
+Pulse of no object: ArgumentNullException
+PulseAll of no object: ArgumentNullException
+Wait for no object: ArgumentNullException
+Pulse with the lock: nothing
+PulseAll with the lock: nothing
+Wait with the lock: False
+lock held: True
+lock held afterwards: False
+WaitOne(-2) of a manual event: ArgumentOutOfRangeException
+WaitOne(-2) of an auto event: ArgumentOutOfRangeException
+Wait(-2) of a slim event: ArgumentOutOfRangeException
+WaitOne(-1): True True

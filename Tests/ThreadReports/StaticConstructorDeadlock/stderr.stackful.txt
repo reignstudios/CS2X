@@ -1,0 +1,3 @@
+CS2X: the program cannot go on: every thread waits for something that no thread will do.
+  the main thread waits for the end of thread 2
+  thread 2 waits for a static constructor run by the main thread

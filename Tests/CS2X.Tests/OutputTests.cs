@@ -57,9 +57,22 @@ public sealed class OutputTests
             Assert.DoesNotContain("\nstatic ", text);
         }
 
-        // The runtime is copied unchanged.
+        // The runtime is copied line for line. Only the parts that are for a feature this program
+        // does not use (real threads here) are left out, with the lines that mark them.
         string runtime = Path.Combine(TestEnvironment.RepositoryRoot, "CS2X.CoreLib.C", "Native", "cs2x_runtime.c");
-        Assert.Equal(File.ReadAllText(runtime), File.ReadAllText(Path.Combine(directory, "cs2x_runtime.c")));
+        string[] original = File.ReadAllText(runtime).Split('\n');
+        string[] copied = File.ReadAllText(Path.Combine(directory, "cs2x_runtime.c")).Split('\n');
+        Assert.DoesNotContain(copied, line => line.Contains("cs2x-feature", StringComparison.Ordinal));
+        Assert.DoesNotContain(copied, line => line.Contains("cs2x_console_enter", StringComparison.Ordinal));
+        Assert.Contains(original, line => line.Contains("cs2x-feature", StringComparison.Ordinal));
+
+        int next = 0;
+        foreach (string line in copied)
+        {
+            while (next < original.Length && original[next] != line) next++;
+            Assert.True(next < original.Length, "cs2x_runtime.c has a line the runtime does not have: " + line);
+            next++;
+        }
     }
 
     [Fact]

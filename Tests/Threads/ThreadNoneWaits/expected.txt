@@ -1,0 +1,10 @@
+held outside: False False
+held inside: True True
+held after leaving locks early: 3, thrown inside the lock, False False
+changed before: False
+changed after: True then False
+reached already: True
+never reached: False, held afterwards: False False
+slim: False
+slim, set: True True
+done

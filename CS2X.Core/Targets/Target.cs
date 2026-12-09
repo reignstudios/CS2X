@@ -125,6 +125,22 @@ public static class CpuFeature
     public const string ArmV81Atomics = "armv8.1-atomics";
 }
 
+/// <summary>What a platform offers for running several threads of one program.</summary>
+public enum ThreadSupport
+{
+    /// <summary>No threads of any kind: a program has one flow of control.</summary>
+    None,
+
+    /// <summary>
+    /// Threads that only hand over where the program lets them (cooperative), such as the Thread
+    /// Manager of classic Mac OS: nothing runs at the same time and nothing is interrupted.
+    /// </summary>
+    Cooperative,
+
+    /// <summary>Threads the system schedules and may run at the same time on several processors.</summary>
+    Preemptive
+}
+
 /// <summary>
 /// An operating system at a version on a CPU architecture: the facts about the platform itself.
 /// Nothing here says how any emitter uses them.
@@ -147,7 +163,21 @@ public sealed class NativePlatformTarget : Target
         CpuFeatures = cpuFeatures;
         ExecutableFormat = executableFormat;
         Sources = sources ?? Array.Empty<string>();
+        Threads = operatingSystem switch
+        {
+            OperatingSystemFamily.Windows or OperatingSystemFamily.Linux or OperatingSystemFamily.MacOS => ThreadSupport.Preemptive,
+            OperatingSystemFamily.ClassicMacOS => ThreadSupport.Cooperative,
+            _ => ThreadSupport.None
+        };
     }
+
+    /// <summary>
+    /// What the platform has for threads. It follows from the operating system unless a profile
+    /// says otherwise: Windows (every version CS2X has a profile for), Linux and macOS schedule
+    /// threads themselves. An emitter decides what a program's threads become on the platform;
+    /// where the platform has none that run at the same time, they have to be emulated.
+    /// </summary>
+    public ThreadSupport Threads { get; init; }
 
     public OperatingSystemFamily OperatingSystem { get; }
 

@@ -1,0 +1,1 @@
+a thread waits for a pulse, the other for an event

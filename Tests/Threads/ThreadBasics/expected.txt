@@ -1,0 +1,29 @@
+main is current: True
+main is alive: True
+main is background: False
+before start: alive False, name summer, background False
+after join: alive False, sum 5000050000
+it saw itself: True, not main: True, name summer
+ids differ: True
+joined again: True
+repeated: ababababab
+no argument is null: 100
+summer 0: 1250025000
+summer 1: 5100051000
+summer 2: 11550077000
+summer 3: 20600103000
+summer 4: 32250129000
+summer 5: 46500155000
+summer 6: 63350181000
+summer 7: 82800207000
+ids are distinct: True
+statics of thread 0: 1000 (null)/thread 0 list 1
+statics of thread 1: 2000 (null)/thread 1 list 2
+statics of thread 2: 3000 (null)/thread 2 list 3
+statics of thread 3: 4000 (null)/thread 3 list 4
+statics of main: 5 main True
+static constructor: runs 1, every thread saw 796956: True
+caught in threads: True True True True, finally ran: 28
+caught in main: main
+short threads ended: 300
+done

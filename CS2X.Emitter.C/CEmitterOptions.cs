@@ -11,9 +11,67 @@ public enum COutputMode
     MultipleFiles
 }
 
+/// <summary>Whether, and how, the threads of a program are emulated ("cs2x --thread-emulation").</summary>
+public enum CThreadEmulation
+{
+    /// <summary>Not asked for: the threads become what the target has, real threads where it has them. Emulated only on a target without.</summary>
+    None,
+
+    /// <summary>"--thread-emulation": emulated, with a stack per thread where the target has a stack switch and nested otherwise.</summary>
+    Best,
+
+    /// <summary>"--thread-emulation=stackful": emulated with a stack per thread. An error on a target without a stack switch.</summary>
+    Stackful,
+
+    /// <summary>"--thread-emulation=nested": emulated without stack switching, in pure C89, with the limits that has.</summary>
+    Nested
+}
+
+/// <summary>How the threads of an emitted program run. See cs2x_threads.h, which describes each model.</summary>
+public enum CThreadModel
+{
+    /// <summary>The program uses nothing of System.Threading that needs the native thread runtime.</summary>
+    None,
+
+    /// <summary>
+    /// Emulation without stack switching (CS2X_THREADS_NESTED). Also what a program gets that uses
+    /// System.Threading and cannot start a thread: the runtime then never has a second thread.
+    /// </summary>
+    Nested,
+
+    /// <summary>Emulation with a stack per thread (CS2X_THREADS_FIBERS).</summary>
+    Stackful,
+
+    /// <summary>Real threads: every thread of the program is a thread of the system (CS2X_THREADS_NATIVE).</summary>
+    Native
+}
+
 public sealed class CEmitterOptions
 {
     public COutputMode OutputMode { get; set; } = COutputMode.SingleFile;
+
+    /// <summary>
+    /// Thread emulation: run every thread of the program on one thread of the system. It is what a
+    /// target without threads gets anyway; asking for it on a target with threads is for testing
+    /// that path. It changes nothing in a program that cannot start a thread.
+    /// </summary>
+    public CThreadEmulation ThreadEmulation { get; set; }
+
+    /// <summary>
+    /// Makes emulated threads take turns by counting instead of by the clock, so that a program
+    /// runs the same way every time (CS2X_THREADS_DETERMINISTIC in cs2x_threads.h). For the
+    /// tests of CS2X; cs2x has no switch for it.
+    /// </summary>
+    public bool DeterministicThreads { get; set; }
+
+    /// <summary>
+    /// How many loop rounds lie between two calls of the thread runtime in an emulated build
+    /// (CS2X_YIELD_INTERVAL in cs2x_threads.h); 0 leaves the value of the runtime. With
+    /// <see cref="DeterministicThreads"/> and 1 the threads of a program change at every loop
+    /// round, which is how the tests of CS2X look for code that only works when it is not
+    /// interrupted. For those tests; cs2x has no switch for it.
+    /// </summary>
+    public int YieldInterval { get; set; }
 
     /// <summary>Name of the garbage collector adapter to use. Phase 1 supports only "boehm".</summary>
     public string GarbageCollector { get; set; } = "boehm";
@@ -72,7 +130,22 @@ public sealed class CEmitterOptions
     /// </summary>
     public bool StackNulling { get; set; }
 
-    /// <summary>Turns every check on: what "cs2x --checks" does. Stack nulling is not a check and is left alone.</summary>
+    /// <summary>
+    /// In a program with real threads: make code of a type that runs on one thread while another
+    /// thread still runs the type's static constructor wait for it at its first use of a static
+    /// of the type, as .NET does. That can only happen when the static constructor itself lets
+    /// the type out before it has finished: it hands an object of the type, or a delegate to one
+    /// of the type's static methods, to another thread. Without the option such code reads the
+    /// statics as they are at that moment. A program with emulated threads always has these
+    /// checks (behaving like the real thing comes first there); a program that cannot start a
+    /// thread never needs them. See "Static constructors" in CEmitter.Threads.cs.
+    /// </summary>
+    public bool StaticConstructorChecks { get; set; }
+
+    /// <summary>
+    /// Turns every check on: what "cs2x --checks" does. Stack nulling and the static constructor
+    /// checks are not checks that raise an exception and are left alone.
+    /// </summary>
     public void EnableAllChecks()
     {
         NullChecks = true;
@@ -112,4 +185,15 @@ public sealed class CEmitResult
     /// the build-wide options that are on. The macros of the target are in <see cref="Target"/>.
     /// </summary>
     public List<string> Defines { get; } = new();
+
+    /// <summary>How the threads of the program run.</summary>
+    public CThreadModel ThreadModel { get; set; }
+
+    /// <summary>
+    /// Macros the garbage collector itself must be built with for this program, beyond the ones
+    /// every program needs. Empty for most programs; emulated threads with a stack each need a
+    /// collector built with ALWAYS_SMALL_CLEAR_STACK (see cs2x_gc_boehm_stacks.c), and real
+    /// threads one built with GC_THREADS and THREAD_LOCAL_ALLOC (see cs2x_gc_boehm_threads.c).
+    /// </summary>
+    public List<string> CollectorDefines { get; } = new();
 }

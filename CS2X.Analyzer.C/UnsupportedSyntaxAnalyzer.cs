@@ -69,7 +69,7 @@ public sealed class UnsupportedSyntaxAnalyzer : DiagnosticAnalyzer
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } = ImmutableArray.Create(
         Rules.Async, Rules.Linq, Rules.Lambda, Rules.PatternMatching, Rules.Record, Rules.Iterator, Rules.Dynamic, Rules.Tuple,
-        Rules.NullableValueType, Rules.NullConditional, Rules.Unsafe, Rules.Event, Rules.Lock, Rules.ExceptionFilter,
+        Rules.NullableValueType, Rules.NullConditional, Rules.Unsafe, Rules.Event, Rules.ExceptionFilter,
         Rules.Checked, Rules.MultiDimensionalArray, Rules.RefLocal, Rules.AnonymousType, Rules.IndexRange, Rules.ThrowExpression,
         Rules.TypeOf, Rules.Finalizer, Rules.TopLevelStatement, Rules.InterpolationFormat, Rules.CollectionExpression,
         Rules.InterfaceMember, Rules.PrimaryConstructor);
@@ -85,7 +85,7 @@ public sealed class UnsupportedSyntaxAnalyzer : DiagnosticAnalyzer
             SyntaxKind.InterfaceDeclaration, SyntaxKind.FieldDeclaration, SyntaxKind.PropertyDeclaration, SyntaxKind.ConstructorDeclaration,
             SyntaxKind.OperatorDeclaration, SyntaxKind.ConversionOperatorDeclaration, SyntaxKind.IndexerDeclaration, SyntaxKind.DelegateDeclaration);
         context.RegisterSyntaxNodeAction(CheckStatement,
-            SyntaxKind.UsingStatement, SyntaxKind.LockStatement, SyntaxKind.LocalDeclarationStatement, SyntaxKind.ForEachStatement,
+            SyntaxKind.UsingStatement, SyntaxKind.LocalDeclarationStatement, SyntaxKind.ForEachStatement,
             SyntaxKind.ForEachVariableStatement);
         context.RegisterSyntaxNodeAction(CheckArrayRank, SyntaxKind.ArrayRankSpecifier);
         context.RegisterSyntaxNodeAction(CheckNullableType, SyntaxKind.NullableType);
@@ -130,11 +130,31 @@ public sealed class UnsupportedSyntaxAnalyzer : DiagnosticAnalyzer
             {
                 SyntaxKind.AsyncKeyword => Rules.Async,
                 SyntaxKind.UnsafeKeyword => Rules.Unsafe,
-                SyntaxKind.RefKeyword when context.Node is StructDeclarationSyntax => Rules.RefLocal,
+                SyntaxKind.RefKeyword when context.Node is StructDeclarationSyntax structDeclaration && !IsLockScope(structDeclaration) => Rules.RefLocal,
                 _ => null
             };
             if (rule != null) context.ReportDiagnostic(Diagnostic.Create(rule, modifier.GetLocation()));
         }
+    }
+
+    /// <summary>
+    /// The one ref struct there is: System.Threading.Lock.Scope. C# only compiles "lock" on a
+    /// System.Threading.Lock when Lock.EnterScope() returns a ref struct of that name with a
+    /// Dispose method, so a core library has to declare it. It is recognized by where it is
+    /// declared, which no other struct can share.
+    /// </summary>
+    private static bool IsLockScope(StructDeclarationSyntax declaration)
+    {
+        if (declaration.Identifier.ValueText != "Scope") return false;
+        if (declaration.Parent is not ClassDeclarationSyntax { Identifier.ValueText: "Lock" } owner) return false;
+
+        var names = new List<string>();
+        for (SyntaxNode? parent = owner.Parent; parent != null; parent = parent.Parent)
+        {
+            if (parent is BaseNamespaceDeclarationSyntax @namespace) names.Insert(0, @namespace.Name.ToString());
+            else if (parent is not CompilationUnitSyntax) return false;
+        }
+        return string.Join(".", names) == "System.Threading";
     }
 
     private static void CheckStatement(SyntaxNodeAnalysisContext context)
@@ -146,9 +166,7 @@ public sealed class UnsupportedSyntaxAnalyzer : DiagnosticAnalyzer
                 if (usingStatement.AwaitKeyword != default) context.ReportDiagnostic(Diagnostic.Create(Rules.Async, usingStatement.AwaitKeyword.GetLocation()));
                 break;
 
-            case LockStatementSyntax lockStatement:
-                context.ReportDiagnostic(Diagnostic.Create(Rules.Lock, lockStatement.LockKeyword.GetLocation()));
-                break;
+            // "lock" is supported in every form C# has: on a System.Threading.Lock and on any other object.
 
             case LocalDeclarationStatementSyntax declaration:
                 if (declaration.AwaitKeyword != default) context.ReportDiagnostic(Diagnostic.Create(Rules.Async, declaration.AwaitKeyword.GetLocation()));

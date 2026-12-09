@@ -64,6 +64,17 @@ namespace System
     public sealed class ParamArrayAttribute : Attribute
     {
     }
+
+    /// <summary>
+    /// On a static field: every thread has its own copy, which starts as zero / null on each
+    /// thread. An initializer, as in .NET, only sets the copy of one thread; in CS2X a constant
+    /// one sets the copy of the main thread. In a program that cannot start a thread the field
+    /// is an ordinary static.
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Field, Inherited = false)]
+    public class ThreadStaticAttribute : Attribute
+    {
+    }
 }
 
 namespace System.Reflection
