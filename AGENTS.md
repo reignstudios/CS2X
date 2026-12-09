@@ -28,9 +28,11 @@ Agents must prioritize the following. Everything else is deferred.
   When targeting MSVC, `/bigobj` is allowed.  
   Do not implement CC65, SDCC, z88dk, Intellivision, Java, JS, HLSL, GLSL, or any other emitter yet.
 
-- **Garbage Collector**: BoehmGC only.  
-  The C emitter is designed to have a pluggable GC. Implement and wire up BoehmGC.  
-  PortableGC and EmbeddedGC are out of scope for now.
+- **Garbage Collector**: BoehmGC is the current step of Phase 1.  
+  The C emitter has a pluggable GC seam. Implement and wire up BoehmGC.  
+  PortableGC is the next step in Phase 1, specified under "PortableGC (next step)".  
+  Once PortableGC works, it becomes the default collector and BoehmGC remains an option.  
+  EmbeddedGC is deferred.
 
 - **Language features**: Basic C# subset only.  
   Do **not** implement SIMD, `stackalloc`, advanced pointer features, or any other “capable target” extras yet.  
@@ -70,7 +72,8 @@ Agents must prioritize the following. Everything else is deferred.
 
 ## What Agents Must Not Do (Yet)
 
-- Do not implement other garbage collectors.
+- Do not start PortableGC ahead of the BoehmGC baseline. It is the next step in Phase 1: follow "PortableGC (next step)". Keep the BoehmGC adapter, and switch the default to PortableGC once it works. BoehmGC then stays available as an option.
+- Do not implement EmbeddedGC. It is deferred, and this file does not specify it.
 - Do not implement SIMD, `stackalloc`, or other advanced unsafe features.
 - Do not start other language backends (Java, JS, shader languages, 6502, Z80, Intellivision, etc.).
 - Do not add async, LINQ, pattern matching, records, lambdas, or any other advanced C# feature.
@@ -97,6 +100,25 @@ Agents must prioritize the following. Everything else is deferred.
    - With real threads performance comes first: code of a type that another thread runs while the type's static constructor is still running does not wait for it unless `--static-constructor-checks` is given. Emulated builds always wait, as .NET does.
    - Threads wait for each other with `Monitor.Wait`/`Pulse`/`PulseAll` and with events (`ManualResetEvent`, `AutoResetEvent`, `EventWaitHandle`, `ManualResetEventSlim`), with real threads and in both kinds of emulation. `Wait` or `Pulse` without holding the lock throws only with `--argument-checks`; by default it does nothing.
 
+## PortableGC (next step)
+
+The next step in Phase 1, after the BoehmGC baseline is in place. BoehmGC stays the current collector behind the `cs2x_gc_*` seam until PortableGC works. Once it does, PortableGC is the default collector and BoehmGC remains an option on the same seam.
+
+PortableGC is a first-party collector with its own source in `CS2X.CoreLib.C`. It is another `cs2x_gc_<name>.c` adapter on the existing seam (`cs2x_gc_init`, `cs2x_gc_alloc`, `cs2x_gc_alloc_atomic`, `cs2x_gc_collect`, `cs2x_gc_heap_size`, `cs2x_gc_collection_count`, and the thread and stack hooks). BoehmGC stays a separate adapter. PortableGC does not call, wrap, configure, or compile against Boehm.
+
+The heap is precise and does not move. On a known target the roots are found by scanning registers and stacks. A target with no register-scan backend uses a shadow stack instead. EmbeddedGC is deferred and is not this design.
+
+- **Heap.** Segregated free lists by size class, plus a large-object path for allocations that do not fit a class. Both `cs2x_gc_alloc` and `cs2x_gc_alloc_atomic` return zeroed memory. Each block has a mark bitmap, and the sweep rebuilds the free lists. Mark-sweep only: reference stores stay plain stores, with no write barrier, read barrier, generation, or compaction. A non-moving heap keeps a stack root valid.
+- **Precise mark.** Every object starts with a `cs2x_type*`. Objects marked `CS2X_TYPE_ATOMIC` (strings, primitive arrays, reference-free instances) are skipped. For every other type the emitter records a pointer bitmap with the type info it already emits: one bit per pointer-sized slot, set when that slot holds a heap reference. BoehmGC ignores the bitmap. Reference arrays are scanned by length: `length` pointers at `data_offset`. A delegate contributes its `target` slot. A box contributes the reference fields of its value. A pointer that falls outside a collected block is ignored, which leaves string literals (immortal static data with the layout of `cs2x_string`) and vtables in place. Static reference fields live in the one statics blob allocated with `cs2x_gc_alloc`; the emitter records which slots of that blob hold references, and the blob is a root.
+- **Other roots.** The runtime's own reference globals (the current exception, the thread list, and monitors), plus the stacks below.
+- **Known targets: register scanning.** A known target is any platform whose CPU and OS have a register-scan backend. Windows x86 and Windows x64 are the first backends to implement, not the only ones. Each new CPU and OS gets its own backend. The thread that entered the collector is scanned from its stack pointer to its stack base. The C call has already spilled caller-saved registers. Callee-saved registers are captured with `setjmp` into a buffer inside that stack range, which is C89, and the stack scan sees them there. Another real thread is stopped, its registers are read from that platform's thread context, and those registers and its stack are scanned. An emulated thread keeps the stack range already reported through `cs2x_gc_scan`; the switch has spilled its registers onto that stack. A program that never starts a thread keeps the fast path: collection runs only inside an allocation or an explicit collect, with no lock and no shadow stack.
+- **Unknown targets: shadow stack.** A target with no register-scan backend traces a shadow stack and does not scan raw stack words or registers. The emitter stores each live heap reference into the shadow stack across every call that can collect, and clears the slot when the reference dies. `longjmp` does not restore the shadow-stack top, so each try frame saves it and restores it. This fallback is chosen per target. Known targets do not emit it.
+- **When to collect.** Honor the platform target's least allocation between collections: 1 MB on Windows targets, the collector's own rule elsewhere. Generated C does not depend on that number.
+- **Threads.** Real-thread suspension reads the register context of the target's backend above. Windows x86 and Windows x64 are the first of those contexts. The build with no threads takes no lock on allocation. Emulated threads share this collector and report their stacks as they do today.
+- **C89.** The collector, and the shadow-stack spills on a fallback target, compile as C89. CPU-specific context reads sit behind the target macros the runtime already uses.
+- **Default.** Once PortableGC works, a build uses it unless the build asks for BoehmGC. The BoehmGC adapter stays in place and unchanged, as that option.
+- **Tests.** Programs the Boehm suite runs should run under PortableGC. Keep a way to run them with BoehmGC as well.
+
 ## Build & Tooling
 
 - .NET 10
@@ -107,4 +129,5 @@ Agents must prioritize the following. Everything else is deferred.
 ## When in Doubt
 
 Stay inside the Phase 1 boundary: **C (C89 baseline) + BoehmGC + basic C# subset**.  
-If a feature is not required for that baseline, defer it and note the deferral in a comment or issue rather than implementing it early.
+The next step in Phase 1 is PortableGC, specified under "PortableGC (next step)". Once it works, it is the default collector and BoehmGC remains an option. EmbeddedGC is deferred.  
+If a feature is not required for the current step, defer it and note the deferral in a comment or issue rather than implementing it early.
