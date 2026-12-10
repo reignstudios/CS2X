@@ -49,7 +49,9 @@ public sealed partial class CEmitter
     //
     //   locals, temporaries      one that is a reference, a struct with references or a pointer
     //                            is a member of the struct "roots" of its function (LocalName,
-    //                            NewTemporary), and its text is "roots.name"
+    //                            NewTemporary), and its text is "roots.name"; a local that never
+    //                            holds a value while something can collect is left out and is a
+    //                            plain C variable (CEmitter.Frames.cs)
     //   parameters               stay C parameters, which the caller holds; one that the
     //                            function assigns to or passes by reference, and a struct with
     //                            references, is copied into "roots" on entry (GetScope)
@@ -107,7 +109,9 @@ public sealed partial class CEmitter
     /// <summary>The code being emitted can be running when a collection starts, so its function has a frame on the chain.</summary>
     private void Safepoint()
     {
-        if (_shadow && _fn != null) _fn.Safepoint = true;
+        if (!_shadow || _fn == null) return;
+        _fn.Safepoint = true;
+        _fn.Safepoints++;
     }
 
     /// <summary>
@@ -129,7 +133,8 @@ public sealed partial class CEmitter
                 // Part of a struct the function holds.
                 return instance is not IRThis && HeldValue(instance, operands);
             case IRLocalReference local:
-                return !AddressPassed(local.Local, operands);
+                // A local that is not in the frame though it holds references is not held (CEmitter.Frames.cs).
+                return (!IsSlotType(local.Type) || InFrame(local.Local)) && !AddressPassed(local.Local, operands);
             case IRParameterReference parameter:
                 return !parameter.Parameter.IsByReference && !AddressPassed(parameter.Parameter, operands);
             case IRCast { Kind: IRCastKind.Upcast or IRCastKind.Downcast } cast:
@@ -174,7 +179,9 @@ public sealed partial class CEmitter
     {
         switch (expression)
         {
-            case IRLocalReference:
+            case IRLocalReference local:
+                // A local that is not in the frame though it holds references is never passed on (CEmitter.Frames.cs).
+                return !IsSlotType(local.Type) || InFrame(local.Local);
             case IRParameterReference:
             case IRThis:
                 return true;

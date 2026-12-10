@@ -34,4 +34,12 @@ Format null: rejected
   [42]
 Parse: accepted
 Parse null: rejected
+  [True]
+Next below a maximum: accepted
+  [0]
+Next below zero: accepted
+Next below a negative maximum: rejected
+  [5]
+Next in an empty range: accepted
+Next in a reversed range: rejected
 1 2 3 4

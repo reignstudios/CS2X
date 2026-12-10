@@ -188,6 +188,15 @@ public sealed partial class RoslynLoader
     {
         if (_types.TryGetValue(symbol, out IRType? existing)) return existing;
 
+        // A tuple type with element names is the same type as the one without them.
+        ITypeSymbol plain = StripTupleNames(symbol);
+        if (!ReferenceEquals(plain, symbol))
+        {
+            IRType type = GetType(plain);
+            _types[symbol] = type;
+            return type;
+        }
+
         switch (symbol.TypeKind)
         {
             case TypeKind.Array:
@@ -575,6 +584,15 @@ public sealed partial class RoslynLoader
         var key = new MethodKey(symbol, typeClassArguments);
         if (_methods.TryGetValue(key, out IRMethod? existing)) return existing;
 
+        // A method of a type, or with type arguments, that only differ in tuple element names is the same method.
+        IMethodSymbol plain = StripTupleNames(symbol);
+        if (!ReferenceEquals(plain, symbol))
+        {
+            IRMethod same = GetMethod(plain, typeClassArguments);
+            _methods[key] = same;
+            return same;
+        }
+
         IRType declaringType = GetType(symbol.ContainingType);
         IRMethodKind kind = symbol.MethodKind switch
         {
@@ -751,13 +769,14 @@ public sealed partial class RoslynLoader
 
     private IFieldSymbol Substitute(IFieldSymbol field, Dictionary<ITypeParameterSymbol, ITypeSymbol> map)
     {
-        var containingType = (INamedTypeSymbol)Substitute(field.ContainingType, map);
+        var containingType = (INamedTypeSymbol)StripTupleNames(Substitute(field.ContainingType, map));
+        if (containingType.IsTupleType && !field.IsStatic && TupleField(containingType, field) is { } element) return element;
         return FindMember(containingType, field);
     }
 
     private IPropertySymbol Substitute(IPropertySymbol property, Dictionary<ITypeParameterSymbol, ITypeSymbol> map)
     {
-        var containingType = (INamedTypeSymbol)Substitute(property.ContainingType, map);
+        var containingType = (INamedTypeSymbol)StripTupleNames(Substitute(property.ContainingType, map));
         return FindMember(containingType, property);
     }
 
@@ -775,11 +794,11 @@ public sealed partial class RoslynLoader
 
         if (method.MethodKind == MethodKind.LocalFunction) return method;
 
-        var containingType = (INamedTypeSymbol)Substitute(method.ContainingType, map);
+        var containingType = (INamedTypeSymbol)StripTupleNames(Substitute(method.ContainingType, map));
         IMethodSymbol result = FindMember(containingType, method);
         if (method.IsGenericMethod)
         {
-            result = result.Construct(method.TypeArguments.Select(argument => Substitute(argument, map)).ToArray());
+            result = result.Construct(method.TypeArguments.Select(argument => StripTupleNames(Substitute(argument, map))).ToArray());
         }
         return result;
     }

@@ -49,6 +49,15 @@ public sealed partial class CEmitter
         /// <summary>Shadow stack: the code of the function can be running when a collection starts, so its frame is on the chain.</summary>
         public bool Safepoint;
 
+        /// <summary>Shadow stack: how often the code emitted so far reached a point where something can collect.</summary>
+        public int Safepoints;
+
+        /// <summary>Shadow stack: the locals that hold references but are not in the frame (LocalsOffFrame); null when there are none.</summary>
+        public HashSet<IRLocal>? OffFrame;
+
+        /// <summary>Shadow stack: the statements <see cref="OffFrame"/> relies on to contain nothing that can collect.</summary>
+        public HashSet<IRStatement>? Quiet;
+
         /// <summary>True when the method has a try statement: locals must be volatile (setjmp/longjmp rule).</summary>
         public bool IsVolatile;
         public readonly List<TryEntry> TryStack = new();
@@ -150,7 +159,7 @@ public sealed partial class CEmitter
             name = UniqueLocal(scope, local.Name);
             scope.Locals.Add(local, name);
         }
-        return IsSlotType(local.Type) ? RootsPrefix + name : name;
+        return InFrame(local) ? RootsPrefix + name : name;
     }
 
     /// <summary>
@@ -319,6 +328,7 @@ public sealed partial class CEmitter
 
         // Shadow stack: a catch or a finally block sets the top of the chain to the frame of its function, so there is one.
         if (_shadow && method.HasTry) _fn.Safepoint = true;
+        if (_shadow) _fn.OffFrame = LocalsOffFrame(method, out _fn.Quiet);
 
         foreach (IRLocal local in method.Locals) LocalName(local);
         Statements(method.Body!.Statements);
@@ -362,7 +372,7 @@ public sealed partial class CEmitter
         {
             // "T volatile name" rather than "volatile T name": for pointer types the pointer itself must be volatile.
             string type = CType(local.Key.Type);
-            if (IsSlotType(local.Key.Type))
+            if (InFrame(local.Key))
             {
                 members.Add($"{type}{qualifier} {local.Value};");
                 continue;
@@ -533,6 +543,22 @@ public sealed partial class CEmitter
     }
 
     private void Statement(IRStatement statement)
+    {
+        if (_fn.Quiet != null && _fn.Quiet.Contains(statement))
+        {
+            // Shadow stack: a local is off the frame because nothing in this statement can collect.
+            int before = _fn.Safepoints;
+            StatementCore(statement);
+            if (_fn.Safepoints != before)
+            {
+                throw new CEmitException($"Internal error: a statement of '{_fn.Method.DisplayName}' that was taken to be unable to start a collection can start one (CEmitter.Frames.cs).");
+            }
+            return;
+        }
+        StatementCore(statement);
+    }
+
+    private void StatementCore(IRStatement statement)
     {
         switch (statement)
         {

@@ -356,7 +356,7 @@ public sealed partial class RoslynLoader
         {
             SyntaxNode? declaration = variable is ILocalSymbol ? variable.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() : null;
             if (declaration == null) continue;
-            SyntaxNode? loop = declaration is CommonForEachStatementSyntax ? declaration : EnclosingLoop(declaration, bodySyntax);
+            SyntaxNode? loop = declaration is CommonForEachStatementSyntax ? declaration : ForEachThatDeclares(declaration, bodySyntax) ?? EnclosingLoop(declaration, bodySyntax);
             if (loop == null) continue;
             declaringLoops[variable] = loop;
             if (!closure.LoopEnvironments.ContainsKey(loop)) closure.LoopEnvironments.Add(loop, NewEnvironmentType());
@@ -436,6 +436,17 @@ public sealed partial class RoslynLoader
         environment.VirtualTable.AddRange(_program.ObjectType!.VirtualTable);
         _program.Types.Add(environment);
         return environment;
+    }
+
+    /// <summary>The foreach statement that declares a variable by deconstruction ("foreach (var (a, b) in ...)"), or null.</summary>
+    private static SyntaxNode? ForEachThatDeclares(SyntaxNode declaration, SyntaxNode stop)
+    {
+        for (SyntaxNode? child = declaration, parent = declaration.Parent; parent != null && child != stop; child = parent, parent = parent.Parent)
+        {
+            if (parent is ForEachVariableStatementSyntax loop) return ReferenceEquals(loop.Variable, child) ? parent : null;
+            if (parent is StatementSyntax) return null;
+        }
+        return null;
     }
 
     /// <summary>The innermost loop statement whose body contains the node, searching up to <paramref name="stop"/>.</summary>
@@ -1076,8 +1087,10 @@ public sealed partial class RoslynLoader
         IRType int32 = GetType(_main.GetSpecialType(SpecialType.System_Int32));
         IRType boolean = GetType(_main.GetSpecialType(SpecialType.System_Boolean));
 
+        // foreach (var (a, b) in tuples): the element is deconstructed into new variables.
+        bool deconstructs = loop.LoopControlVariable is ITupleOperation or IDeclarationExpressionOperation { Expression: ITupleOperation };
         ILocalSymbol? loopVariable = loop.LoopControlVariable is IVariableDeclaratorOperation declarator ? declarator.Symbol : loop.Locals.FirstOrDefault();
-        if (loopVariable == null)
+        if (loopVariable == null && !deconstructs)
         {
             Unsupported("This form of foreach");
             return new IREmptyStatement();
@@ -1107,15 +1120,26 @@ public sealed partial class RoslynLoader
         result.Increments.Add(new IRIncrement(indexReference, isDecrement: false, isPostfix: false));
 
         var body = new IRBlock();
-        IRExpression storage = LocalStorage(loopVariable);
-        IRExpression value = Coerce(element, storage.Type);
-        if (storage is IRLocalReference local)
+        if (deconstructs)
         {
-            body.Statements.Add(new IRLocalDeclaration(local.Local, value));
+            var effects = new List<IRExpression>();
+            bool onlyNewVariables = true;
+            DeconstructionTarget target = DeconstructionTargetOf(loop.LoopControlVariable, true, effects, ref onlyNewVariables);
+            DeconstructValue(target, element, isStable: false, direct: true, effects, effects);
+            foreach (IRExpression effect in effects) body.Statements.Add(new IRExpressionStatement(effect));
         }
         else
         {
-            body.Statements.Add(new IRExpressionStatement(new IRAssignment(storage, value)));
+            IRExpression storage = LocalStorage(loopVariable!);
+            IRExpression value = Coerce(element, storage.Type);
+            if (storage is IRLocalReference local)
+            {
+                body.Statements.Add(new IRLocalDeclaration(local.Local, value));
+            }
+            else
+            {
+                body.Statements.Add(new IRExpressionStatement(new IRAssignment(storage, value)));
+            }
         }
         body.Statements.Add(Block(loop.Body));
         BeginLoopIteration(loop.Syntax, body);

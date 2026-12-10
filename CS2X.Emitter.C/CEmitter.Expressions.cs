@@ -385,6 +385,10 @@ public sealed partial class CEmitter
         string address;
         if (IsLValue(expression))
         {
+            if (IsOffFrame(expression))
+            {
+                throw new CEmitException($"Internal error: the address of a local of '{_fn.Method.DisplayName}' that is not in the frame of the function is taken (CEmitter.Frames.cs).");
+            }
             address = "&" + Place(expression, effects);
 
             // Locals of a method with a try statement are volatile, and so is a volatile field where

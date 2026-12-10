@@ -160,10 +160,12 @@ void cs2x_gc_keep_free_cells(cs2x_gc_thread* thread);
  *
  * In the struct are the locals and temporaries of the function that are references, structs
  * that hold references, or pointers (the address of a field or of an array element keeps
- * the object it points into). The collector takes every word of the struct that points into
- * a cell as a reference to that cell, exactly as it takes a word of a stack when it scans
- * registers. So it needs no description of the struct, and the struct is not cleared: a
- * word the function has not written yet is at worst an old reference.
+ * the object it points into), except a local that never holds a value while something can
+ * collect: that one is an ordinary C variable (the emitter decides, CEmitter.Frames.cs).
+ * The collector takes every word of the struct that points into a cell as a reference to
+ * that cell, exactly as it takes a word of a stack when it scans registers. So it needs no
+ * description of the struct, and the struct is not cleared: a word the function has not
+ * written yet is at worst an old reference.
  *
  * A function's parameters are not in its frame. The caller holds what it passes until the
  * call returns:

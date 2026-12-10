@@ -1,0 +1,96 @@
+Values:
+1 one
+2 two 2 two
+3 three
+4 four
+2 three
+30 thirty / 4 three
+0 null
+1 2 c four 5.5 True 7
+1 2 inner 3 4
+20 40
+6
+Methods:
+3 2
+1
+6
+15
+6x5 was 3x4
+abab
+7
+2.5
+[1 3] [5 8 6]
+True True
+Fields:
+6 five
+1 2
+20 1
+left right right left
+2 1
+Ann is 30
+Bob is 26
+Cy is 41
+97
+3 9
+Deconstruction:
+3 2
+4 5
+1 b
+5 text
+3
+  a discarded element is evaluated as number 1
+2 1
+3 1
+42 answer
+6 0 2
+2 1
+1 2
+1 2 three 4.5
+7 8 9
+7 8 9
+  the first index is evaluated as number 1
+  the second index is evaluated as number 2
+  the first value is evaluated as number 3
+  the second value is evaluated as number 4
+0 30 40 0
+  0 10
+  1 8
+  2 6
+  3 4
+1=one
+2=two
+3=three
+a2
+b14
+Conversions:
+3 text
+1 2
+5 6
+7 7 8
+True True
+Comparisons:
+True False False True
+True False
+True False False
+True True
+True False True
+True True
+True False True False
+  left 1 is evaluated as number 1
+  left 2 is evaluated as number 2
+  right 1 is evaluated as number 3
+  right 2 is evaluated as number 4
+False
+Boxed:
+(1, one)
+(1, one)
+(1, 2, c)(True, 2.5)(a, , P1/2)
+(1, (2, 3), (4, (5, 6), 7, 8, 9))
+(1, one) True False
+1 one
+True False True False
+True True
+True True
+Closures:
+2 12 15 27
+42 made

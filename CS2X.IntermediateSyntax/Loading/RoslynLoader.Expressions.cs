@@ -173,9 +173,14 @@ public sealed partial class RoslynLoader
                 Unsupported("Pattern matching");
                 return new IRDefault(TypeOf(operation.Type));
 
-            case ITupleOperation:
-                Unsupported("Tuples");
-                return new IRDefault(ErrorType());
+            case ITupleOperation tuple:
+                return LowerTuple(tuple);
+
+            case ITupleBinaryOperation tupleComparison:
+                return LowerTupleComparison(tupleComparison);
+
+            case IDeconstructionAssignmentOperation deconstruction:
+                return LowerDeconstruction(deconstruction);
 
             case IConditionalAccessOperation:
                 Unsupported("The null-conditional operator (?.)");
@@ -236,6 +241,11 @@ public sealed partial class RoslynLoader
         else if (source.IsReferenceType && target.IsValueType)
         {
             return new IRCast(target, expression, IRCastKind.Unbox);
+        }
+        else if (ConvertTuple(expression, target, isExplicit) is { } tuple)
+        {
+            // (int, string) to (long, object): the elements are converted.
+            return tuple;
         }
 
         Unsupported($"Converting '{source.FullName}' to '{target.FullName}'");

@@ -167,8 +167,13 @@ public sealed class ShadowStackTests
         Assert.Contains("    CS2X_SHADOW_POP(roots);\n", run);
         Assert.Contains("roots.tree = ", run);
 
-        // A local named as the link of the frame gets another name.
-        Assert.Contains("        Node* link_2;\n", run);
+        // A local named as the link of the frame gets another name, in the frame or out of it.
+        // This one is out of it: between where it is assigned and where it is last read nothing
+        // can collect, so it is a plain variable, and the member it is stored in holds the object
+        // from then on (CEmitter.Frames.cs).
+        Assert.Contains("    Node* link_2;\n", run);
+        Assert.DoesNotContain("roots.link_2", run);
+        Assert.Contains("roots.chain = link_2;", run);
 
         // A function that changes its parameter holds it itself; the caller holds what it passes.
         string depthOf = Function(text, "static cs2x_int32 Worker_DepthOf(Node* node_in)");

@@ -32,7 +32,10 @@ public static class Rules
     public static readonly DiagnosticDescriptor Record = Unsupported("CS2X1005", "Records, 'with' expressions and init accessors");
     public static readonly DiagnosticDescriptor Iterator = Unsupported("CS2X1006", "Iterators (yield)");
     public static readonly DiagnosticDescriptor Dynamic = Unsupported("CS2X1007", "'dynamic' values");
-    public static readonly DiagnosticDescriptor Tuple = Unsupported("CS2X1008", "Tuples and deconstruction");
+    // Tuples are supported. What is left of this rule is deconstruction of a value that is not a tuple,
+    // which C# does by calling a Deconstruct method.
+    public static readonly DiagnosticDescriptor Deconstruct = Rule("CS2X1008", "Only tuples can be deconstructed",
+        "Deconstruction of a value of type '{0}' is not supported by the CS2X C target: only tuples can be deconstructed, a Deconstruct method is not called");
     public static readonly DiagnosticDescriptor NullableValueType = Unsupported("CS2X1009", "Nullable value types");
     public static readonly DiagnosticDescriptor NullConditional = Rule("CS2X1010", "Null-conditional operators are not supported",
         "The operators ?. ?[] and ??= are not supported by the CS2X C target; test for null explicitly");

@@ -439,6 +439,8 @@ cs2x_double cs2x_math_pow(cs2x_double value, cs2x_double power);
 cs2x_double cs2x_math_sin(cs2x_double value);
 cs2x_double cs2x_math_cos(cs2x_double value);
 
+cs2x_int32 cs2x_random_seed(void);
+
 /* ---- Small functions ---------------------------------------------------------------------- */
 
 /*

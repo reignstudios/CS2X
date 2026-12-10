@@ -33,9 +33,6 @@ public sealed class UnsupportedSyntaxAnalyzer : DiagnosticAnalyzer
         [SyntaxKind.InitAccessorDeclaration] = Rules.Record,
         [SyntaxKind.YieldReturnStatement] = Rules.Iterator,
         [SyntaxKind.YieldBreakStatement] = Rules.Iterator,
-        [SyntaxKind.TupleType] = Rules.Tuple,
-        [SyntaxKind.TupleExpression] = Rules.Tuple,
-        [SyntaxKind.ParenthesizedVariableDesignation] = Rules.Tuple,
         [SyntaxKind.ConditionalAccessExpression] = Rules.NullConditional,
         [SyntaxKind.CoalesceAssignmentExpression] = Rules.NullConditional,
         [SyntaxKind.UnsafeStatement] = Rules.Unsafe,
@@ -68,7 +65,7 @@ public sealed class UnsupportedSyntaxAnalyzer : DiagnosticAnalyzer
     }.ToImmutableDictionary();
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } = ImmutableArray.Create(
-        Rules.Async, Rules.Linq, Rules.Lambda, Rules.PatternMatching, Rules.Record, Rules.Iterator, Rules.Dynamic, Rules.Tuple,
+        Rules.Async, Rules.Linq, Rules.Lambda, Rules.PatternMatching, Rules.Record, Rules.Iterator, Rules.Dynamic, Rules.Deconstruct,
         Rules.NullableValueType, Rules.NullConditional, Rules.Unsafe, Rules.Event, Rules.ExceptionFilter,
         Rules.Checked, Rules.MultiDimensionalArray, Rules.RefLocal, Rules.AnonymousType, Rules.IndexRange, Rules.ThrowExpression,
         Rules.TypeOf, Rules.Finalizer, Rules.TopLevelStatement, Rules.InterpolationFormat, Rules.CollectionExpression,
@@ -87,6 +84,7 @@ public sealed class UnsupportedSyntaxAnalyzer : DiagnosticAnalyzer
         context.RegisterSyntaxNodeAction(CheckStatement,
             SyntaxKind.UsingStatement, SyntaxKind.LocalDeclarationStatement, SyntaxKind.ForEachStatement,
             SyntaxKind.ForEachVariableStatement);
+        context.RegisterSyntaxNodeAction(CheckDeconstruction, SyntaxKind.SimpleAssignmentExpression, SyntaxKind.ForEachVariableStatement);
         context.RegisterSyntaxNodeAction(CheckArrayRank, SyntaxKind.ArrayRankSpecifier);
         context.RegisterSyntaxNodeAction(CheckNullableType, SyntaxKind.NullableType);
         context.RegisterSyntaxNodeAction(CheckDynamic, SyntaxKind.IdentifierName);
@@ -176,6 +174,41 @@ public sealed class UnsupportedSyntaxAnalyzer : DiagnosticAnalyzer
                 if (forEach.AwaitKeyword != default) context.ReportDiagnostic(Diagnostic.Create(Rules.Async, forEach.AwaitKeyword.GetLocation()));
                 break;
         }
+    }
+
+    /// <summary>
+    /// Tuples are deconstructed: "var (a, b) = t", "(a, b) = (b, a)", "foreach (var (a, b) in tuples)".
+    /// A value of any other type is not: C# would call its Deconstruct method.
+    /// </summary>
+    private static void CheckDeconstruction(SyntaxNodeAnalysisContext context)
+    {
+        ITypeSymbol? type;
+        Location location;
+        switch (context.Node)
+        {
+            case AssignmentExpressionSyntax assignment:
+                if (!IsDeconstructionTarget(assignment.Left)) return;
+                TypeInfo info = context.SemanticModel.GetTypeInfo(assignment.Right, context.CancellationToken);
+                type = info.Type ?? info.ConvertedType;
+                location = assignment.Right.GetLocation();
+                break;
+
+            case ForEachVariableStatementSyntax forEach:
+                type = context.SemanticModel.GetForEachStatementInfo(forEach).ElementType;
+                location = forEach.Variable.GetLocation();
+                break;
+
+            default:
+                return;
+        }
+
+        if (type == null || type.TypeKind == TypeKind.Error || type.IsTupleType) return;
+        context.ReportDiagnostic(Diagnostic.Create(Rules.Deconstruct, location, type.ToDisplayString()));
+    }
+
+    private static bool IsDeconstructionTarget(ExpressionSyntax left)
+    {
+        return left is TupleExpressionSyntax or DeclarationExpressionSyntax { Designation: ParenthesizedVariableDesignationSyntax };
     }
 
     private static void CheckArrayRank(SyntaxNodeAnalysisContext context)

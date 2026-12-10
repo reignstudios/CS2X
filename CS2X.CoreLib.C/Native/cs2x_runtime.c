@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 static const cs2x_type* cs2x_string_type = NULL;
 
@@ -844,3 +845,34 @@ void cs2x_array_copy(cs2x_array* source, cs2x_int32 source_index, cs2x_array* de
 cs2x_double cs2x_math_pow(cs2x_double value, cs2x_double power) { return pow(value, power); }
 cs2x_double cs2x_math_sin(cs2x_double value) { return sin(value); }
 cs2x_double cs2x_math_cos(cs2x_double value) { return cos(value); }
+
+/* ---- Random ------------------------------------------------------------------------------- */
+
+#if defined(_WIN32)
+extern int __stdcall QueryPerformanceCounter(cs2x_int64* count);
+#endif
+
+/*
+ * The seed of a "new Random()", which is given none: a number that differs from run to run and
+ * from one call to the next. It is neither secret nor evenly spread, and does not have to be:
+ * the generator mixes it before use. C89 has the time in seconds and the processor time;
+ * Windows has a counter that moves much faster, but not between two calls that follow each
+ * other at once, so the calls are counted too. The count is not guarded: two threads that read
+ * the same count have their stacks at different addresses, which are part of the seed.
+ */
+cs2x_int32 cs2x_random_seed(void)
+{
+    static cs2x_uint32 calls = 0;
+    cs2x_uint32 seed = (cs2x_uint32)time(NULL);
+#if defined(_WIN32)
+    cs2x_int64 count = 0;
+    QueryPerformanceCounter(&count);
+    seed = seed * 31u + (cs2x_uint32)count;
+    seed = seed * 31u + (cs2x_uint32)(count >> 32);
+#else
+    seed = seed * 31u + (cs2x_uint32)clock();
+#endif
+    seed = seed * 31u + (cs2x_uint32)(size_t)&seed;
+    seed = seed * 31u + ++calls;
+    return (cs2x_int32)seed;
+}

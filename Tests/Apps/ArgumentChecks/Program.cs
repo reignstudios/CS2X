@@ -92,6 +92,13 @@ public static class Program
         Show(int.Parse(none).ToString());
     }
 
+    private static Random random = new Random(7);
+    private static void NextBelow() { Show((random.Next(10) < 10).ToString()); }
+    private static void NextBelowZero() { Show(random.Next(0).ToString()); }
+    private static void NextBelowNegative() { Show(random.Next(minusOne).ToString()); }
+    private static void NextBetween() { Show(random.Next(5, 5).ToString()); }
+    private static void NextBetweenReversed() { Show(random.Next(5, 4).ToString()); }
+
     public static void Main()
     {
         Run("Substring whole", SubstringWhole);
@@ -124,6 +131,12 @@ public static class Program
         Run("Format null", FormatNull);
         Run("Parse", ParseValue);
         Run("Parse null", ParseNull);
+
+        Run("Next below a maximum", NextBelow);
+        Run("Next below zero", NextBelowZero);
+        Run("Next below a negative maximum", NextBelowNegative);
+        Run("Next in an empty range", NextBetween);
+        Run("Next in a reversed range", NextBetweenReversed);
 
         // Nothing was written by the rejected copies.
         Console.WriteLine(target[0] + " " + target[1] + " " + target[2] + " " + target[3]);

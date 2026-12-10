@@ -101,6 +101,14 @@ Agents must prioritize the following. Everything else is deferred.
    - With real threads performance comes first: code of a type that another thread runs while the type's static constructor is still running does not wait for it unless `--static-constructor-checks` is given. Emulated builds always wait, as .NET does.
    - Threads wait for each other with `Monitor.Wait`/`Pulse`/`PulseAll` and with events (`ManualResetEvent`, `AutoResetEvent`, `EventWaitHandle`, `ManualResetEventSlim`), with real threads and in both kinds of emulation. `Wait` or `Pulse` without holding the lock throws only with `--argument-checks`; by default it does nothing.
 
+## Tuples
+   - Tuples are part of the basic subset: tuple types with or without element names, tuple literals, `default`, element access, deconstruction (`var (a, b) = t`, `(a, b) = (b, a)`, in `foreach`), `==` and `!=`, and conversions element by element.
+   - A tuple is a plain value struct, `System.ValueTuple` of `CS2X.CoreLib.C`: no heap allocation, no checks. Element names exist only in C#; `(int a, int b)` and `(int, int)` are one type in IntermediateSyntax, so emitters see ordinary structs and need no tuple support.
+   - A tuple has two to seven elements. Only tuples are deconstructed: a `Deconstruct` method is not called (CS2X1008).
+
+## Third-party code
+   - A program is compiled against `CS2X.CoreLib.C` as its core library, which its project references in source.
+   - CS2X gains basic language features that fit the subset (tuples and the like). Code that relies on anything else of .NET (reflection, a large library surface, what the subset excludes) is changed to fit CS2X; CS2X is not widened for it.
 ## PortableGC
 
 PortableGC is the default collector. BoehmGC remains an option on the same `cs2x_gc_*` seam (`--gc boehm`).
