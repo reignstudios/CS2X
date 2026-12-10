@@ -17,7 +17,7 @@ Decrement: 0 0
 Add long: 10000000000, Read: 10000000000
 Exchange of references: first -> second
 CompareExchange of references: second -> second
-volatile: True 12 44
+volatile: True 12 44, counted 18 18
 held object: free for another thread False, within 30 ms False
 held object: this thread enters again True
 another object: free True

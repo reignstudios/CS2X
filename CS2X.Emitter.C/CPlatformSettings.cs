@@ -1,5 +1,5 @@
 using System.Globalization;
-using CS2X.Core.Targets;
+using CS2X.Core.Platforms;
 
 namespace CS2X.Emitter.C;
 
@@ -13,11 +13,12 @@ public enum CStandard
 }
 
 /// <summary>
-/// What the C emitter decides for a target. The target (CS2X.Core.Targets) only describes the
-/// platform; everything about C is decided here, in one place, from those facts.
+/// What the C target decides for a platform. The platform (CS2X.Core.Platforms) only states the
+/// facts of an operating system and a CPU; everything about C is decided here, in one place,
+/// from those facts.
 ///
 /// C standard. C89 is the baseline: the generated C and the native runtime compile as strict C89
-/// for every target, always. A newer standard is something the runtime header may additionally
+/// for every platform, always. A newer standard is something the runtime header may additionally
 /// use, through macros that fall back to C89 (see "C standard" in cs2x_runtime.h, which also has
 /// what each use was measured to gain). The C compiler is then asked for that standard. The rule:
 ///
@@ -44,7 +45,7 @@ public enum CStandard
 /// native runtime itself only uses the C library; these matter to BoehmGC and to native code a
 /// program adds.
 ///
-///   target       _WIN32_WINNT   NTDDI_VERSION   subsystem version
+///   platform     _WIN32_WINNT   NTDDI_VERSION   subsystem version
 ///   win-xp       0x0501         0x05010000      5.01
 ///   win-xp-x64   0x0502         0x05020000      5.02    (Windows XP Professional x64 Edition is version 5.2)
 ///   win-7        0x0601         0x06010000      6.01
@@ -52,15 +53,15 @@ public enum CStandard
 ///   win-11       0x0A00         0x0A00000B      10.00   (Windows 11 is version 10.0 to both; only NTDDI_VERSION tells it apart)
 ///
 /// The linker's own minimum for these two fields is 5.01 on x86 and 5.02 on x64 (/SUBSYSTEM in
-/// Microsoft's linker reference), which is exactly what the two Windows XP targets ask for.
+/// Microsoft's linker reference), which is exactly what the two Windows XP platforms ask for.
 ///
 /// Identifiers. C89 only guarantees 31 significant characters in an internal name and 6 in an
 /// external one; C99 guarantees 63 and 31. Generated names are longer than that and are not
-/// shortened yet. The limit is recorded here so that the first legacy target finds it.
+/// shortened yet. The limit is recorded here so that the first legacy platform finds it.
 /// </summary>
-public sealed class CTargetSettings
+public sealed class CPlatformSettings
 {
-    private CTargetSettings(NativePlatformTarget platform, CStandard standard, IReadOnlyList<string> defines, Version? subsystemVersion, int significantIdentifierLength)
+    private CPlatformSettings(NativePlatform platform, CStandard standard, IReadOnlyList<string> defines, Version? subsystemVersion, int significantIdentifierLength)
     {
         Platform = platform;
         Standard = standard;
@@ -69,25 +70,22 @@ public sealed class CTargetSettings
         SignificantIdentifierLength = significantIdentifierLength;
     }
 
-    /// <summary>What the C emitter tells CS2X about itself.</summary>
-    public static EmitterInfo Emitter { get; } = new("C", "native platforms (an operating system on a CPU)", Supports);
+    /// <summary>The C emitter produces programs for native platforms, and for nothing else (CCompiler.Target).</summary>
+    public static bool Supports(Platform platform) => platform is NativePlatform;
 
-    /// <summary>The C emitter produces programs for native platforms, and for nothing else.</summary>
-    public static bool Supports(Target target) => target is NativePlatformTarget;
+    public NativePlatform Platform { get; }
 
-    public NativePlatformTarget Platform { get; }
-
-    /// <summary>The newest C standard the native runtime may use for this target, and the one the C compiler is asked for.</summary>
+    /// <summary>The newest C standard the native runtime may use for this platform, and the one the C compiler is asked for.</summary>
     public CStandard Standard { get; }
 
-    /// <summary>Macros every translation unit is compiled with for this target, as NAME=value.</summary>
+    /// <summary>Macros every translation unit is compiled with for this platform, as NAME=value.</summary>
     public IReadOnlyList<string> Defines { get; }
 
     /// <summary>The subsystem version written into a Windows executable, or null on other systems.</summary>
     public Version? SubsystemVersion { get; }
 
     /// <summary>
-    /// How many characters of an internal identifier the C standard of this target guarantees to
+    /// How many characters of an internal identifier the C standard of this platform guarantees to
     /// be significant (an external one: 6 in C89, 31 since C99). Not enforced yet.
     /// </summary>
     public int SignificantIdentifierLength { get; }
@@ -112,8 +110,33 @@ public sealed class CTargetSettings
     public bool HasNativeThreads => Platform.Threads == ThreadSupport.Preemptive && Platform.OperatingSystem == OperatingSystemFamily.Windows;
 
     /// <summary>
+    /// True when PortableGC can find what running code holds by reading the registers and the
+    /// stack of the program on this platform (register scanning): cs2x_gc_portable.c knows how
+    /// to find the ends of a stack there, and cs2x_gc_portable_threads.c how to stop a thread
+    /// and read its registers. So far that is Windows on x86, x64 and ARM64. Every other
+    /// platform gets a shadow stack, which needs nothing from the platform (CEmitter.Shadow).
+    /// </summary>
+    public bool HasStackScan => Platform.OperatingSystem == OperatingSystemFamily.Windows
+        && Platform.Architecture is CpuArchitecture.X86 or CpuArchitecture.X64 or CpuArchitecture.Arm64;
+
+    /// <summary>
+    /// The exit code of a program that ends, when it starts, because the processor of the machine
+    /// is not the kind it was built for (AGENTS.md, "Targets and Platforms": a program runs on
+    /// the kind of processor it was built for and on no other). Every program has the check
+    /// (cs2x_require_own_processor in cs2x_runtime.c), no option turns it off, and building for
+    /// another processor is never refused. The check asks the system, so a platform with a
+    /// system the runtime does not know yet needs its part there when it is added
+    /// (<see cref="ChecksProcessorAtStart"/>).
+    /// </summary>
+    public const int WrongSystemExitCode = 70;
+
+    /// <summary>True when cs2x_runtime.c knows how to ask the system of this platform for the processor of the machine. So far that is Windows.</summary>
+    public bool ChecksProcessorAtStart => Platform.OperatingSystem == OperatingSystemFamily.Windows
+        && Platform.Architecture is CpuArchitecture.X86 or CpuArchitecture.X64 or CpuArchitecture.Arm64;
+
+    /// <summary>
     /// The least a program allocates between two collections, in bytes, or null for the
-    /// collector's own rule. It is a property of the target because it trades memory for speed,
+    /// collector's own rule. It is a property of the platform because it trades memory for speed,
     /// and what is nothing on one platform is all there is on another.
     ///
     /// BoehmGC's own rule is a share of the live data it would have to scan, with no lower bound:
@@ -136,14 +159,10 @@ public sealed class CTargetSettings
     /// </summary>
     public long? CollectorMinimumAllocation => Platform.OperatingSystem == OperatingSystemFamily.Windows ? 1024 * 1024 : null;
 
-    /// <summary>The settings for a target, or a <see cref="CEmitException"/> when the C emitter does not support it.</summary>
-    public static CTargetSettings For(Target target)
+    /// <summary>The settings for a platform, or a <see cref="CEmitException"/> when the C emitter does not support it.</summary>
+    public static CPlatformSettings For(Platform of)
     {
-        if (target is not NativePlatformTarget platform)
-        {
-            throw new CEmitException(
-                $"Target '{target.Name}' is a {target.KindName}. The C emitter supports {Emitter.SupportedTargets} only.");
-        }
+        if (of is not NativePlatform platform) throw new CEmitException(CCompiler.Target.CannotBuildFor(of) ?? "");
 
         CStandard standard = platform.OperatingSystem switch
         {
@@ -164,7 +183,7 @@ public sealed class CTargetSettings
             subsystem = new Version(version.Major, version.Minor);
         }
 
-        return new CTargetSettings(platform, standard, defines, subsystem, standard >= CStandard.C99 ? 63 : 31);
+        return new CPlatformSettings(platform, standard, defines, subsystem, standard >= CStandard.C99 ? 63 : 31);
     }
 
     /// <summary>

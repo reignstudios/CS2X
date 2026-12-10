@@ -7,7 +7,7 @@ for: stopped after some rounds: True
 counted for: stopped after some rounds: True
 goto: stopped after some rounds: True
 recursion: stopped after some rounds: True
-passes: 500, order 01010101
+passes: 500, order 01010101, chain 8816207673247295226
 consumed 15000 items, sum 1537492500
 woken in order: 150 300 450, the longest had ended after 20 ms: False, alive now: False
 entered: 20000 20000

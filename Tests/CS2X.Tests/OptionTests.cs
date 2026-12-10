@@ -126,10 +126,12 @@ public sealed class OptionTests
 
         // A default build defines nothing but the garbage collector, and says nothing about options.
         CEmitResult emit = Emit("Apps/Arrays", COutputMode.MultipleFiles, BuildOptions.Default);
-        Assert.Equal(new[] { "CS2X_GC_BOEHM" }, emit.Defines);
+        Assert.Equal(Sorted(TestEnvironment.CollectorDefines), Sorted(emit.Defines));
         string header = ProgramHeader(emit);
         foreach (string define in OptionDefines) Assert.DoesNotContain(define, header);
-        Assert.DoesNotContain("Built with:", header);
+        // (A test run that asks for a shadow stack turns that one option on in every build.)
+        if (TestEnvironment.ShadowStack) Assert.Contains(" * Built with: a shadow stack.\n", header);
+        else Assert.DoesNotContain("Built with:", header);
     }
 
     /// <summary>
@@ -141,12 +143,15 @@ public sealed class OptionTests
         return emit.Defines.Where(define => !define.StartsWith("CS2X_THREADS_", StringComparison.Ordinal)).ToList();
     }
 
+    /// <summary>The macros in one order: which macros a build defines is what the tests compare, not their order.</summary>
+    private static string[] Sorted(IEnumerable<string> defines) => defines.OrderBy(define => define, StringComparer.Ordinal).ToArray();
+
     [Theory]
     [MemberData(nameof(Programs))]
     public void A_default_build_has_no_checks_and_does_not_zero_locals(string program)
     {
         CEmitResult emit = Emit(program, COutputMode.MultipleFiles, BuildOptions.Default);
-        Assert.Equal(new[] { "CS2X_GC_BOEHM" }, DefinesOfOptions(emit));
+        Assert.Equal(Sorted(TestEnvironment.CollectorDefines), Sorted(DefinesOfOptions(emit)));
 
         foreach (KeyValuePair<string, string> source in GeneratedSources(emit))
         {
@@ -186,8 +191,9 @@ public sealed class OptionTests
             Assert.True(Count(plain, new[] { "->items[" }) == Count(sources, new[] { "->items[" }), $"{option} changed the number of array element accesses.");
 
             // Its define reaches the C compiler and the program header, and no other option's does.
-            Assert.Equal(new[] { "CS2X_GC_BOEHM", "CS2X_" + option.TrimStart('-').Replace('-', '_').ToUpperInvariant() }, DefinesOfOptions(emit));
-            Assert.Contains("#define " + DefinesOfOptions(emit)[1] + " 1\n", ProgramHeader(emit));
+            string define = "CS2X_" + option.TrimStart('-').Replace('-', '_').ToUpperInvariant();
+            Assert.Equal(Sorted(TestEnvironment.CollectorDefines.Append(define)), Sorted(DefinesOfOptions(emit)));
+            Assert.Contains("#define " + define + " 1\n", ProgramHeader(emit));
 
             // Its checks are there as often as with every check on, and no other option's are. (Null
             // checks alone are more: with bounds checks, CS2X_INDEX also checks the array for null.)
@@ -309,6 +315,13 @@ public sealed class OptionTests
         string shapes = File.ReadAllText(Path.Combine(TestEnvironment.OptionsDirectory, "Shapes", "Geometry.cs"));
         Assert.Contains("[module: System.Runtime.CompilerServices.SkipLocalsInit]", shapes);
 
+        // With a shadow stack a local that holds a reference is a member of the function's frame
+        // ("roots"), and the frame is what starts as zero.
+        bool shadow = TestEnvironment.ShadowStack;
+        string bareReference(string declaration) => shadow ? "    } roots;\n" : "    " + declaration + ";\n";
+        string zeroedReference(string declaration) => shadow ? "    } roots = {0};\n" : "    " + declaration + " = NULL;\n";
+        string buffer = shadow ? "roots.buffer" : "buffer";
+
         var expected = new (string File, string Project, string Bare, string Zeroed, string Unchecked, string Checked)[]
         {
             ("Program.c", "the program",
@@ -318,11 +331,11 @@ public sealed class OptionTests
                 "    Shapes_Size current;\n", "    Shapes_Size current = {0};\n",
                 "current = sizes->items[i];", "current = sizes->items[CS2X_INDEX(sizes, i)];"),
             ("Shapes_Geometry.c", "the [SkipLocalsInit] method of the Shapes library",
-                "    cs2x_string* text;\n", "    cs2x_string* text = NULL;\n",
+                bareReference("cs2x_string* text"), zeroedReference("cs2x_string* text"),
                 "->items[i]", "CS2X_INDEX("),
             ("System_Number.c", "the core library",
-                "    System_Char_Array* buffer;\n", "    System_Char_Array* buffer = NULL;\n",
-                "buffer->items[position]", "buffer->items[CS2X_INDEX(buffer, position)]"),
+                bareReference("System_Char_Array* buffer"), zeroedReference("System_Char_Array* buffer"),
+                buffer + "->items[position]", buffer + "->items[CS2X_INDEX(" + buffer + ", position)]"),
         };
 
         // Shapes.csproj also defines the conditional compilation symbols of two options itself.
@@ -360,7 +373,7 @@ public sealed class OptionTests
 
             var arguments = new List<string> { project, "-o", directory, "--multi-file", "--quiet" };
             arguments.AddRange(options.Arguments());
-            Assert.Equal(0, CS2X.CLI.Program.Main(arguments.ToArray()));
+            Assert.Equal(0, TestEnvironment.CommandLine(arguments.ToArray()).ExitCode);
 
             string header = TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(directory, "SolutionWide.h")));
             string source = TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(directory, "Shapes_Geometry.c")));
@@ -387,16 +400,9 @@ public sealed class OptionTests
     {
         // Off is the default, and the only switches are the ones that turn something on.
         string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "cli", "rejected");
-        TextWriter error = Console.Error;
-        try
-        {
-            Console.SetError(TextWriter.Null);
-            Assert.Equal(2, CS2X.CLI.Program.Main(new[] { TestEnvironment.ProgramDirectory("Options/SolutionWide"), "-o", directory, argument }));
-        }
-        finally
-        {
-            Console.SetError(error);
-        }
+        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(TestEnvironment.ProgramDirectory("Options/SolutionWide"), "-o", directory, argument);
+        Assert.Equal(2, refused.ExitCode);
+        Assert.Contains($"cs2x: unknown option '{argument}'.", refused.Error);
         Assert.False(Directory.Exists(directory), "A rejected command line must not write anything.");
     }
 }

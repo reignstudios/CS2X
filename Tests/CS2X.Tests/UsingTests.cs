@@ -21,9 +21,13 @@ public sealed class UsingTests
     {
         CCompileResult compiled = TestEnvironment.Transpile("Using", mode);
         Assert.True(compiled.Success, "Transpiling failed:\n" + string.Join("\n", compiled.Diagnostics));
-        return string.Join("\n", compiled.Emit!.SourceFiles
+        string text = string.Join("\n", compiled.Emit!.SourceFiles
             .Where(file => !Path.GetFileName(file).StartsWith("cs2x_", StringComparison.Ordinal))
             .Select(file => TestEnvironment.NormalizeNewlines(File.ReadAllText(file))));
+
+        // With a shadow stack (CS2X_TEST_SHADOW_STACK) a variable that holds a reference is a
+        // member of the struct "roots" of its function. What these tests look at is the same.
+        return TestEnvironment.ShadowStack ? text.Replace("roots.", "", StringComparison.Ordinal) : text;
     }
 
     /// <summary>The definition of a generated function, from its signature to its closing brace.</summary>

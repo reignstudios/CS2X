@@ -1,4 +1,4 @@
-using CS2X.Core.Targets;
+using CS2X.Core.Platforms;
 using CS2X.Emitter.C;
 using CS2X.Emitter.C.Toolchain;
 using Xunit;
@@ -9,7 +9,7 @@ namespace CS2X.Tests;
 /// A way of running the threads of a test program (cs2x_threads.h):
 ///
 ///   native                    real threads, which is what a build without any thread option
-///                             gets on a target that has them. What such a program does depends
+///                             gets on a platform that has them. What such a program does depends
 ///                             on how the system schedules its threads, so it is run several
 ///                             times (Runs), and every run must print the same.
 ///   stackful, nested          the two kinds of emulation, as "cs2x --thread-emulation=..." selects
@@ -116,14 +116,21 @@ internal sealed class ThreadSetup
     /// </summary>
     public static void BuildRunAndCompare(
         string program, ThreadSetup threads, BuildOptions options, COutputMode mode, CToolchain toolchain,
-        NativePlatformTarget? target = null, string? variant = null, CBuildOptions? buildOptions = null, string expectedName = "expected")
+        NativePlatform? platform = null, string? variant = null, CBuildOptions? buildOptions = null, string expectedName = "expected")
     {
-        CCompileResult compiled = TestEnvironment.Transpile(program, mode, options, variant, target, threads);
+        CCompileResult compiled = TestEnvironment.Transpile(program, mode, options, variant, platform, threads);
         Assert.True(compiled.Success, "Transpiling failed:\n" + string.Join("\n", compiled.Diagnostics));
 
         CBuildResult built = CBuilder.Build(compiled.Emit!, toolchain, buildOptions);
         Assert.True(built.Success, $"Building with {toolchain.Name} failed:\n{built.Log}");
         TestEnvironment.AssertNoUninitializedRead(built);
+
+        // A program for another processor than this machine's is built and not run: it says so and ends (TestEnvironment.RunsHere).
+        if (!TestEnvironment.RunsHere(platform))
+        {
+            TestEnvironment.AssertRefusesToRun(built, platform!);
+            return;
+        }
 
         string? expected = TestEnvironment.ThreadFile(program, expectedName, "txt", threads);
         Assert.True(expected != null, $"'{program}' has no {expectedName}.txt.");

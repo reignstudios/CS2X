@@ -1,0 +1,6 @@
+thread 1: 20000 rounds, depth 100000, 0 objects lost
+thread 2: 20000 rounds, depth 100000, 0 objects lost
+thread 3: 20000 rounds, depth 100000, 0 objects lost
+thread 4: 20000 rounds, depth 100000, 0 objects lost
+collections asked for: 1500, filled 4200000
+done

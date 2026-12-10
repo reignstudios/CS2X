@@ -1,4 +1,4 @@
-using CS2X.Core.Targets;
+using CS2X.Core.Platforms;
 
 namespace CS2X.Emitter.C;
 
@@ -14,13 +14,13 @@ public enum COutputMode
 /// <summary>Whether, and how, the threads of a program are emulated ("cs2x --thread-emulation").</summary>
 public enum CThreadEmulation
 {
-    /// <summary>Not asked for: the threads become what the target has, real threads where it has them. Emulated only on a target without.</summary>
+    /// <summary>Not asked for: the threads become what the platform has, real threads where it has them. Emulated only on a platform without.</summary>
     None,
 
-    /// <summary>"--thread-emulation": emulated, with a stack per thread where the target has a stack switch and nested otherwise.</summary>
+    /// <summary>"--thread-emulation": emulated, with a stack per thread where the platform has a stack switch and nested otherwise.</summary>
     Best,
 
-    /// <summary>"--thread-emulation=stackful": emulated with a stack per thread. An error on a target without a stack switch.</summary>
+    /// <summary>"--thread-emulation=stackful": emulated with a stack per thread. An error on a platform without a stack switch.</summary>
     Stackful,
 
     /// <summary>"--thread-emulation=nested": emulated without stack switching, in pure C89, with the limits that has.</summary>
@@ -52,7 +52,7 @@ public sealed class CEmitterOptions
 
     /// <summary>
     /// Thread emulation: run every thread of the program on one thread of the system. It is what a
-    /// target without threads gets anyway; asking for it on a target with threads is for testing
+    /// platform without threads gets anyway; asking for it on a platform with threads is for testing
     /// that path. It changes nothing in a program that cannot start a thread.
     /// </summary>
     public CThreadEmulation ThreadEmulation { get; set; }
@@ -73,15 +73,37 @@ public sealed class CEmitterOptions
     /// </summary>
     public int YieldInterval { get; set; }
 
-    /// <summary>Name of the garbage collector adapter to use. Phase 1 supports only "boehm".</summary>
-    public string GarbageCollector { get; set; } = "boehm";
+    /// <summary>
+    /// Name of the garbage collector the program is built with ("cs2x --gc"): "portable", the
+    /// collector of CS2X itself and the default, or "boehm". See CEmitter.Collector.cs.
+    /// </summary>
+    public string GarbageCollector { get; set; } = CEmitter.PortableCollector;
 
     /// <summary>
-    /// The platform the program is built for ("cs2x --target"). Null means the machine CS2X runs
-    /// on (<see cref="TargetCatalog.Host"/>). What the C emitter makes of a target is in
-    /// <see cref="CTargetSettings"/>.
+    /// With PortableGC: keep the references a function holds in a shadow stack, which the
+    /// collector walks, instead of letting it read the registers and stacks of the threads
+    /// ("cs2x --shadow-stack"). It is what a platform gets anyway for which the collector cannot
+    /// read them; asking for it on another platform is for comparing the two. The generated code
+    /// is slower and larger, and depends on nothing of the platform.
     /// </summary>
-    public Target? Target { get; set; }
+    public bool ShadowStack { get; set; }
+
+    /// <summary>
+    /// With PortableGC, for testing the collector and the code that shows it references: a
+    /// number n above 0 makes every n-th allocation collect first (less often the longer the
+    /// program runs), and what a collection finds unreachable is overwritten at once
+    /// (CS2X_GC_STRESS in cs2x_gc_portable.c). A reference
+    /// the collector was not shown then fails in every run. It is no option of the command
+    /// line: a program built this way is many times slower.
+    /// </summary>
+    public int CollectorStress { get; set; }
+
+    /// <summary>
+    /// The platform the program is built for ("cs2x --platform"). Null means the machine CS2X runs
+    /// on (<see cref="PlatformCatalog.Host"/>). What the C emitter makes of a platform is in
+    /// <see cref="CPlatformSettings"/>.
+    /// </summary>
+    public Platform? Platform { get; set; }
 
     // Performance and size options (AGENTS.md). Maximum performance is the default: a program is
     // built without any check whose only purpose is to raise a C# exception, and what such a check
@@ -159,16 +181,16 @@ public sealed class CEmitterOptions
 /// <summary>The files an emit produced.</summary>
 public sealed class CEmitResult
 {
-    public CEmitResult(string outputDirectory, string programName, string garbageCollector, CTargetSettings target)
+    public CEmitResult(string outputDirectory, string programName, string garbageCollector, CPlatformSettings platformSettings)
     {
         OutputDirectory = outputDirectory;
         ProgramName = programName;
         GarbageCollector = garbageCollector;
-        Target = target;
+        PlatformSettings = platformSettings;
     }
 
     /// <summary>The platform the program was emitted for, with what the C emitter decided for it.</summary>
-    public CTargetSettings Target { get; }
+    public CPlatformSettings PlatformSettings { get; }
 
     public string OutputDirectory { get; }
     public string ProgramName { get; }
@@ -182,7 +204,7 @@ public sealed class CEmitResult
 
     /// <summary>
     /// Preprocessor symbols every translation unit must be compiled with: the garbage collector and
-    /// the build-wide options that are on. The macros of the target are in <see cref="Target"/>.
+    /// the build-wide options that are on. The macros of the platform are in <see cref="PlatformSettings"/>.
     /// </summary>
     public List<string> Defines { get; } = new();
 

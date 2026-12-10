@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using System.Runtime.InteropServices;
+using CS2X.Core.Platforms;
 using CS2X.Emitter.C;
 using CS2X.Emitter.C.Toolchain;
 using Xunit;
@@ -139,13 +141,15 @@ internal static class TestEnvironment
     /// combination. The output folder is the program name, "-multi" for multi-file output, and the
     /// name of the combination unless it is the default: artifacts/tests/Arrays-multi-bounds-checks.
     /// <paramref name="variant"/> names a further copy for a test that builds the C differently.
-    /// <paramref name="target"/> is the platform to generate for (the machine of the test run when
-    /// null); a copy for a target is named after it.
-    /// <paramref name="threads"/> is how the threads of the program run (as the target decides when
+    /// <paramref name="platform"/> is the platform to generate for (the machine of the test run when
+    /// null); a copy for a platform is named after it.
+    /// <paramref name="threads"/> is how the threads of the program run (as the platform decides when
     /// null); a copy for a way of running threads is named after it.
+    /// The variant <see cref="ShadowVariant"/> is built with PortableGC, a shadow stack and the
+    /// collector's stress mode, whatever collector the test run asks for.
     /// </summary>
     public static CCompileResult Transpile(
-        string program, COutputMode mode, BuildOptions options, string? variant = null, CS2X.Core.Targets.Target? target = null, ThreadSetup? threads = null)
+        string program, COutputMode mode, BuildOptions options, string? variant = null, CS2X.Core.Platforms.Platform? platform = null, ThreadSetup? threads = null)
     {
         string directory = ProgramDirectory(program);
         string folder = Path.GetFileName(directory)
@@ -153,15 +157,100 @@ internal static class TestEnvironment
             + (options.IsDefault ? "" : "-" + options.Name)
             + (threads == null ? "" : "-" + threads.Name)
             + (variant == null ? "" : "-" + variant)
-            + (target == null ? "" : "-" + target.Name);
+            + (platform == null ? "" : "-" + platform.Name)
+            + (variant == ShadowVariant ? "" : CollectorSuffix);
         return Transpiled.GetOrAdd(folder, _ => new Lazy<CCompileResult>(() =>
         {
             string output = Path.Combine(ArtifactsDirectory, folder);
             Directory.CreateDirectory(output);
-            var emitterOptions = new CEmitterOptions { OutputMode = mode, Target = target };
+            var emitterOptions = variant == ShadowVariant
+                ? new CEmitterOptions { OutputMode = mode, Platform = platform, GarbageCollector = CEmitter.PortableCollector, ShadowStack = true, CollectorStress = 1 }
+                : WithCollector(new CEmitterOptions { OutputMode = mode, Platform = platform });
             threads?.Apply(emitterOptions);
             return CCompiler.Compile(directory, output, options.Apply(emitterOptions));
         })).Value;
+    }
+
+    // ---- The garbage collector --------------------------------------------------------------------
+
+    /// <summary>
+    /// The environment variable that names the garbage collector the test programs are built
+    /// with ("portable" or "boehm"). Without it they get the default of the emitter, PortableGC. Setting it
+    /// to the other collector runs every program of the suite with that one:
+    ///
+    ///     $env:CS2X_TEST_GC = "boehm"; dotnet test
+    /// </summary>
+    public const string CollectorVariable = "CS2X_TEST_GC";
+
+    /// <summary>
+    /// The environment variable that, set to 1, builds the test programs with a shadow stack
+    /// ("cs2x --shadow-stack"): PortableGC then reads no stack and no register.
+    /// </summary>
+    public const string ShadowStackVariable = "CS2X_TEST_SHADOW_STACK";
+
+    /// <summary>The collector the test run asks for, or null for the default of the emitter.</summary>
+    public static string? Collector
+    {
+        get
+        {
+            string? name = Environment.GetEnvironmentVariable(CollectorVariable);
+            return string.IsNullOrWhiteSpace(name) || string.Equals(name.Trim(), new CEmitterOptions().GarbageCollector, StringComparison.OrdinalIgnoreCase) ? null : name.Trim().ToLowerInvariant();
+        }
+    }
+
+    /// <summary>True when the test run asks for a shadow stack.</summary>
+    public static bool ShadowStack => Environment.GetEnvironmentVariable(ShadowStackVariable)?.Trim() == "1";
+
+    /// <summary>
+    /// The environment variable that, set to a number n, builds the test programs so that
+    /// PortableGC collects at every n-th allocation and overwrites what it frees
+    /// (CEmitterOptions.CollectorStress): a reference the collector is not shown fails the test.
+    /// </summary>
+    public const string CollectorStressVariable = "CS2X_TEST_GC_STRESS";
+
+    /// <summary>The number the test run asks for, or 0.</summary>
+    public static int CollectorStress => int.TryParse(Environment.GetEnvironmentVariable(CollectorStressVariable), out int count) && count > 0 ? count : 0;
+
+    /// <summary>
+    /// The variant of a program that ShadowStackTests builds in every test run: PortableGC with a
+    /// shadow stack, collecting at every allocation and overwriting what it frees.
+    /// </summary>
+    public const string ShadowVariant = "shadow-stack";
+
+    /// <summary>The collector the test programs are built with.</summary>
+    public static string CollectorName => Collector ?? new CEmitterOptions().GarbageCollector;
+
+    /// <summary>True when the test programs are built with PortableGC.</summary>
+    public static bool Portable => CollectorName == CEmitter.PortableCollector;
+
+    /// <summary>The macro that names the collector the test programs are built with.</summary>
+    public static string CollectorDefine => "CS2X_GC_" + CollectorName.ToUpperInvariant();
+
+    /// <summary>The macros a program has for its collector when no other option is on: the collector, and what the test run asks of it.</summary>
+    public static string[] CollectorDefines
+    {
+        get
+        {
+            var defines = new List<string> { CollectorDefine };
+            if (ShadowStack) defines.Add(CEmitter.ShadowStackDefine);
+            if (Portable && CollectorStress > 0) defines.Add("CS2X_GC_STRESS=" + CollectorStress);
+            return defines.ToArray();
+        }
+    }
+
+    /// <summary>A native file of that collector: cs2x_gc_&lt;name&gt;&lt;part&gt;.c.</summary>
+    public static string CollectorFile(string part = "") => "cs2x_gc_" + CollectorName + part + ".c";
+
+    /// <summary>What the folder of a build is named after when the test run asks for another collector or a shadow stack.</summary>
+    private static string CollectorSuffix => (Collector == null ? "" : "-gc-" + Collector) + (ShadowStack ? "-shadow" : "") + (CollectorStress > 0 ? "-stress" + CollectorStress : "");
+
+    /// <summary>Gives the options the collector, and the shadow stack, the test run asks for.</summary>
+    public static CEmitterOptions WithCollector(CEmitterOptions options)
+    {
+        if (Collector != null) options.GarbageCollector = Collector;
+        if (ShadowStack) options.ShadowStack = true;
+        if (CollectorStress > 0 && options.GarbageCollector == CEmitter.PortableCollector) options.CollectorStress = CollectorStress;
+        return options;
     }
 
     // ---- Threads ----------------------------------------------------------------------------------
@@ -200,6 +289,104 @@ internal static class TestEnvironment
 
     public static string NormalizeNewlines(string text) => text.Replace("\r\n", "\n").Replace('\r', '\n');
 
+    // ---- The command line -------------------------------------------------------------------------
+
+    private static readonly object CommandLineGate = new();
+
+    /// <summary>What a run of the cs2x command line returned and wrote.</summary>
+    public sealed record CommandLineResult(int ExitCode, string Output, string Error);
+
+    /// <summary>
+    /// Runs the cs2x command line in this process and returns its exit code and what it wrote to
+    /// standard output and standard error. One run at a time: the console belongs to the whole
+    /// process, and tests run side by side. Every test that runs the command line does it here,
+    /// so that none reads what another one wrote.
+    /// </summary>
+    public static CommandLineResult CommandLine(params string[] arguments)
+    {
+        lock (CommandLineGate)
+        {
+            var output = new StringWriter();
+            var error = new StringWriter();
+            TextWriter standardOutput = Console.Out;
+            TextWriter standardError = Console.Error;
+            try
+            {
+                Console.SetOut(output);
+                Console.SetError(error);
+                int exitCode = CS2X.CLI.Program.Main(arguments);
+                return new CommandLineResult(exitCode, NormalizeNewlines(output.ToString()), NormalizeNewlines(error.ToString()));
+            }
+            finally
+            {
+                Console.SetOut(standardOutput);
+                Console.SetError(standardError);
+            }
+        }
+    }
+
+    // ---- The system a program runs on -------------------------------------------------------------
+
+    /// <summary>The kind of processor of the machine of the test run, or null for one CS2X has no name for.</summary>
+    public static CpuArchitecture? MachineProcessor => RuntimeInformation.OSArchitecture switch
+    {
+        Architecture.X86 => CpuArchitecture.X86,
+        Architecture.X64 => CpuArchitecture.X64,
+        Architecture.Arm64 => CpuArchitecture.Arm64,
+        _ => null
+    };
+
+    /// <summary>
+    /// True when a program built for the platform runs on the machine of the test run (null: the
+    /// machine itself). A CS2X program runs only on the kind of processor it was built for
+    /// (AGENTS.md, "Targets and Platforms"), so the platforms of another processor are built and
+    /// not run: a test that would run such a program verifies with
+    /// <see cref="AssertRefusesToRun"/> that it refuses. Nothing overrides this.
+    /// </summary>
+    public static bool RunsHere(NativePlatform? platform)
+    {
+        return platform == null || platform.Architecture == MachineProcessor;
+    }
+
+    /// <summary>
+    /// What a CS2X program built for <paramref name="built"/> writes to standard error when it is
+    /// started on a machine with the processor <paramref name="machine"/>, before it ends with
+    /// exit code <see cref="CPlatformSettings.WrongSystemExitCode"/> (cs2x_require_own_processor
+    /// in cs2x_runtime.c).
+    /// </summary>
+    public static string WrongProcessorMessage(CpuArchitecture built, CpuArchitecture machine)
+    {
+        static string Name(CpuArchitecture architecture) => architecture switch
+        {
+            CpuArchitecture.X86 => "x86",
+            CpuArchitecture.X64 => "x64",
+            CpuArchitecture.Arm64 => "ARM64",
+            _ => throw new ArgumentException($"No program checks for {architecture}.")
+        };
+        return $"CS2X: this program was built for {Name(built)} processors and this machine has an {Name(machine)} processor. " +
+            "A CS2X program runs only on the kind of processor it was built for. " +
+            $"Build it for this machine (cs2x --platform), or run it on a machine with {Name(built)} processors.\n";
+    }
+
+    /// <summary>
+    /// The program, started on this machine, says that this machine has another processor than
+    /// the one it was built for, and ends; it prints nothing else. Nothing is verified where the
+    /// system cannot start the program at all (an ARM64 program on x64, a 64-bit one on x86):
+    /// the refusal is then the system's.
+    /// </summary>
+    public static void AssertRefusesToRun(CBuildResult built, NativePlatform platform)
+    {
+        CpuArchitecture machine = Assert.NotNull(MachineProcessor);
+        Assert.NotEqual(machine, platform.Architecture);
+        bool starts = platform.Architecture == CpuArchitecture.X86 || machine == CpuArchitecture.Arm64;
+        if (!starts) return;
+
+        ProcessResult run = ProcessRunner.Run(built.ExecutablePath!, Array.Empty<string>(), timeout: TimeSpan.FromMinutes(2));
+        Assert.False(run.TimedOut, "The program did not finish in time.\n" + run.Output);
+        Assert.Equal("", run.StandardOutput);
+        Assert.Equal(WrongProcessorMessage(platform.Architecture, machine), NormalizeNewlines(run.StandardError));
+        Assert.Equal(CPlatformSettings.WrongSystemExitCode, run.ExitCode);
+    }
     /// <summary>
     /// Fails when the C compiler saw a local variable read before it was assigned. Locals of
     /// generated functions start uninitialized unless the build has --stack-nulling, so no program

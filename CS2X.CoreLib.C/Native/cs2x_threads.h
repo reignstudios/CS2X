@@ -115,6 +115,10 @@ typedef struct cs2x_thread {
     void* fiber;
     char* stack_base;           /* the cold end */
     char* stack_sp;             /* the hot end, while it does not run */
+#if defined(CS2X_SHADOW_STACK) /* cs2x-feature: shadow-stack */
+    void* shadow_top;           /* its shadow stack (cs2x_gc_portable.h), while it does not run */
+#else /* cs2x-feature */
+#endif /* cs2x-feature */
 
     /* CS2X_THREADS_NESTED: the thread on whose stack this one runs. */
     struct cs2x_thread* beneath;
@@ -137,6 +141,19 @@ typedef struct cs2x_lock {
 #endif
 } cs2x_lock;
 
+#if defined(CS2X_GC_PORTABLE) /* cs2x-feature: gc-portable */
+/*
+ * PortableGC (cs2x_gc_portable.h): where the references of the two structs above are, and the
+ * type the generated program gives the [ThreadStatic] fields of one thread, which says where
+ * the references among them are (NULL when the program has none). The program sets it before
+ * cs2x_threads_init.
+ */
+extern const cs2x_uint32 cs2x_thread_references[];
+extern const cs2x_uint32 cs2x_lock_references[];
+extern const cs2x_type* cs2x_thread_statics_type;
+
+#else /* cs2x-feature */
+#endif /* cs2x-feature */
 /* ---- What the generated program calls ---------------------------------------------------------- */
 
 /*
@@ -317,6 +334,29 @@ void cs2x_thread_main(cs2x_thread* thread);
 #define cs2x_volatile_write_64(place, value) __atomic_store_n((cs2x_int64*)(place), (cs2x_int64)(value), __ATOMIC_RELEASE)
 #define cs2x_volatile_write_ref(place, value) __atomic_store_n((void**)(place), (void*)(value), __ATOMIC_RELEASE)
 
+/*
+ * A C# volatile field, which the emitter reads and writes through these two (the field is a C
+ * volatile member as well). C# promises that a thread which reads the field sees everything
+ * the writing thread stored before it wrote the field, and C's volatile does not: it keeps the
+ * order of the volatile accesses among themselves and no more. With the plain accesses GCC
+ * stores an ordinary variable after the volatile one that hands it to another thread, and keeps
+ * an ordinary variable in a register across the volatile reads that wait for that thread.
+ *
+ * So the read is an acquire read and the write a release write, which is their meaning to the
+ * processor, and an empty assembly statement that may use all memory stands between each and
+ * the rest of the function, which is their meaning to the compiler: every store the program
+ * made before the write is made before it, and nothing the program reads after the read is
+ * read before it. On x86 and x64 each is one move, as before. The value of the write is the
+ * value written. Both are extensions (a statement as an expression), which every mode of
+ * these compilers has.
+ */
+#define CS2X_VOLATILE_READ(type, place) \
+    __extension__ ({ type cs2x_read; __atomic_load((type*)&(place), &cs2x_read, __ATOMIC_ACQUIRE); \
+                     __asm__ __volatile__("" : : : "memory"); cs2x_read; })
+#define CS2X_VOLATILE_WRITE(type, place, value) \
+    __extension__ ({ type cs2x_written; cs2x_written = (value); __asm__ __volatile__("" : : : "memory"); \
+                     __atomic_store((type*)&(place), &cs2x_written, __ATOMIC_RELEASE); cs2x_written; })
+
 #elif defined(_MSC_VER)
 
 long _InterlockedIncrement(long volatile* place);
@@ -405,6 +445,10 @@ void cs2x_memory_barrier(void);
 #define cs2x_volatile_write_bool(place, value) ((void)(*(cs2x_bool volatile*)(place) = (cs2x_bool)(value)))
 #define cs2x_volatile_write_32(place, value) ((void)(*(cs2x_int32 volatile*)(place) = (cs2x_int32)(value)))
 #define cs2x_volatile_write_ref(place, value) ((void)(*(void* volatile*)(place) = (void*)(value)))
+
+/* A C# volatile field (see the GCC and Clang part): Visual C++ gives a volatile place that meaning, as above. */
+#define CS2X_VOLATILE_READ(type, place) (*(type volatile*)&(place))
+#define CS2X_VOLATILE_WRITE(type, place, value) (*(type volatile*)&(place) = (value))
 
 #else
 #error "CS2X: real threads need atomic operations, and cs2x_threads.h has none for this compiler."

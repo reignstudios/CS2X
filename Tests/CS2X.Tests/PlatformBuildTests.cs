@@ -1,4 +1,4 @@
-using CS2X.Core.Targets;
+using CS2X.Core.Platforms;
 using CS2X.Emitter.C;
 using CS2X.Emitter.C.Toolchain;
 using Xunit;
@@ -6,33 +6,33 @@ using Xunit;
 namespace CS2X.Tests;
 
 /// <summary>
-/// Builds a program for the Windows targets with each C compiler and looks at what came out: the
+/// Builds a program for the Windows platforms with each C compiler and looks at what came out: the
 /// compiler command line, the header of the executable, and whether it runs.
 ///
 /// What this machine can show and what it cannot: it runs one Windows version on one CPU, so a
 /// program built for an older Windows is shown to carry that system in its header and to start
-/// and work here, not on the oldest machine its target allows. That a compiler is refused for a
-/// target it cannot serve (win-7 with the compilers of 2026, a 32-bit target with GCC or Clang
+/// and work here, not on the oldest machine its platform allows. That a compiler is refused for a
+/// platform it cannot serve (win-7 with the compilers of 2026, a 32-bit platform with GCC or Clang
 /// for x64, ARM64 without its compiler) is shown in full.
 ///
-/// Compilers are looked up for the target (CToolchainLocator.Find(name, target)): "msvc" is every
-/// Visual C++ on the machine, and the target picks the newest one that serves it.
+/// Compilers are looked up for the platform (CToolchainLocator.Find(name, platform)): "msvc" is every
+/// Visual C++ on the machine, and the platform picks the newest one that serves it.
 /// </summary>
-public sealed class TargetBuildTests
+public sealed class PlatformBuildTests
 {
     private static readonly object Gate = new();
     private static readonly Dictionary<string, CCompileResult> Transpiled = new();
 
-    private static CEmitResult Emit(string target)
+    private static CEmitResult Emit(string platform)
     {
         lock (Gate)
         {
-            if (!Transpiled.TryGetValue(target, out CCompileResult? compiled))
+            if (!Transpiled.TryGetValue(platform, out CCompileResult? compiled))
             {
-                string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "targets", "build-" + target);
+                string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "platforms", "build-" + platform);
                 compiled = CCompiler.Compile(
-                    TestEnvironment.ProgramDirectory("Apps/HelloWorld"), directory, new CEmitterOptions { Target = TargetCatalog.Find(target) });
-                Transpiled.Add(target, compiled);
+                    TestEnvironment.ProgramDirectory("Apps/HelloWorld"), directory, TestEnvironment.WithCollector(new CEmitterOptions { Platform = PlatformCatalog.Find(platform) }));
+                Transpiled.Add(platform, compiled);
             }
             Assert.True(compiled.Success, "Transpiling failed:\n" + string.Join("\n", compiled.Diagnostics));
             return compiled.Emit!;
@@ -46,21 +46,21 @@ public sealed class TargetBuildTests
         return (file.OperatingSystemVersion, file.SubsystemVersion);
     }
 
-    public static IEnumerable<TheoryDataRow<string, string>> ModernTargets()
+    public static IEnumerable<TheoryDataRow<string, string>> ModernPlatforms()
     {
         foreach (string compiler in new[] { "gcc", "clang", "msvc" })
         {
-            foreach (string target in new[] { "win-10", "win-11" }) yield return new TheoryDataRow<string, string>(compiler, target);
+            foreach (string platform in new[] { "win-10", "win-11" }) yield return new TheoryDataRow<string, string>(compiler, platform);
         }
     }
 
     [Theory]
-    [MemberData(nameof(ModernTargets))]
-    public void A_program_built_for_Windows_10_or_11_carries_its_target_and_runs(string compiler, string target)
+    [MemberData(nameof(ModernPlatforms))]
+    public void A_program_built_for_Windows_10_or_11_carries_its_platform_and_runs(string compiler, string platform)
     {
         Assert.SkipUnless(OperatingSystem.IsWindows() && Environment.OSVersion.Version >= new Version(10, 0, 22000), "Needs Windows 11 to run a program built for win-11.");
-        CEmitResult emit = Emit(target);
-        CToolchain? toolchain = CToolchainLocator.Find(compiler, emit.Target.Platform);
+        CEmitResult emit = Emit(platform);
+        CToolchain? toolchain = CToolchainLocator.Find(compiler, emit.PlatformSettings.Platform);
         Assert.SkipWhen(toolchain == null, $"C compiler '{compiler}' was not found on this machine.");
         Assert.SkipWhen(toolchain!.Architecture != CpuArchitecture.X64, $"'{compiler}' does not build for x64.");
 
@@ -68,7 +68,7 @@ public sealed class TargetBuildTests
         Assert.True(built.Success, $"Building with {compiler} failed:\n{built.Log}");
 
         // The command line: the C standard, the Windows version macros, the CPU baseline.
-        bool eleven = target == "win-11";
+        bool eleven = platform == "win-11";
         string ntddi = eleven ? "0x0A00000B" : "0x0A000000";
         if (toolchain.Kind == CCompilerKind.Msvc)
         {
@@ -89,7 +89,7 @@ public sealed class TargetBuildTests
 
         // The executable: the oldest Windows it starts on.
         (Version operatingSystem, Version subsystem) = ReadVersions(built.ExecutablePath!);
-        bool mingw = toolchain.Target.Contains("mingw", StringComparison.OrdinalIgnoreCase);
+        bool mingw = toolchain.Triple.Contains("mingw", StringComparison.OrdinalIgnoreCase);
         Assert.Equal(new Version(10, 0), operatingSystem);
         Assert.Equal(mingw ? CBuilder.MinGWSubsystemLimit : new Version(10, 0), subsystem);
 
@@ -97,7 +97,9 @@ public sealed class TargetBuildTests
         Assert.Equal(TestEnvironment.ExpectedOutput("Apps/HelloWorld", BuildOptions.Default), TestEnvironment.NormalizeNewlines(run.StandardOutput));
         Assert.Equal(0, run.ExitCode);
 
-        // BoehmGC was built for the same target: its cache holds an object made with these macros.
+        // BoehmGC was built for the same platform: its cache holds an object made with these macros.
+        // (PortableGC is part of the program, which was built for the platform above.)
+        if (TestEnvironment.Portable) return;
         string cache = Path.Combine(Path.GetDirectoryName(CBuilder.FindBoehm()!)!, "bdwgc-build");
         Assert.Contains(
             Directory.GetDirectories(cache, toolchain.Name + "-*"),
@@ -113,7 +115,7 @@ public sealed class TargetBuildTests
     {
         CToolchain? toolchain = CToolchainLocator.Find(compiler);
         Assert.SkipWhen(toolchain == null, $"C compiler '{compiler}' was not found on this machine.");
-        Assert.SkipWhen(toolchain!.CannotBuildFor(TargetCatalog.Host()) != null, $"'{compiler}' does not build for this machine.");
+        Assert.SkipWhen(toolchain!.CannotBuildFor(PlatformCatalog.Host()) != null, $"'{compiler}' does not build for this machine.");
 
         CCompileResult compiled = TestEnvironment.Transpile("Apps/HelloWorld", COutputMode.SingleFile, BuildOptions.Default, "standard");
         Assert.True(compiled.Success, "Transpiling failed:\n" + string.Join("\n", compiled.Diagnostics));
@@ -138,9 +140,9 @@ public sealed class TargetBuildTests
     [InlineData("msvc")]
     public void A_compiler_that_cannot_produce_Windows_7_programs_is_refused_for_win_7(string compiler)
     {
-        // The C is generated for any target; only the build depends on the compiler.
+        // The C is generated for any platform; only the build depends on the compiler.
         CEmitResult emit = Emit("win-7");
-        CToolchain? toolchain = CToolchainLocator.Find(compiler, emit.Target.Platform);
+        CToolchain? toolchain = CToolchainLocator.Find(compiler, emit.PlatformSettings.Platform);
         Assert.SkipWhen(toolchain == null, $"C compiler '{compiler}' was not found on this machine.");
         Assert.SkipWhen(toolchain!.OperatingSystem != OperatingSystemFamily.Windows || toolchain.Architecture != CpuArchitecture.X64, $"'{compiler}' does not build for Windows on x64.");
 
@@ -152,7 +154,7 @@ public sealed class TargetBuildTests
         {
             Assert.False(built.Success);
             Assert.Null(built.ExecutablePath);
-            Assert.StartsWith($"{toolchain.Name} cannot build for target 'win-7': ", built.Log);
+            Assert.StartsWith($"{toolchain.Name} cannot build for platform 'win-7': ", built.Log);
             Assert.Contains("Windows 10", built.Log);
             Assert.DoesNotContain("> ", built.Log); // no compiler was run
             Assert.False(File.Exists(executable), "A refused build must not leave an executable.");
@@ -167,33 +169,33 @@ public sealed class TargetBuildTests
 
     [Theory]
     [InlineData("gcc", "win-10-x86")]
-    [InlineData("clang", "win-10-x86")] // Visual C++ is chosen by the target and builds it: see the tests of Visual C++ below
+    [InlineData("clang", "win-10-x86")] // Visual C++ is chosen by the platform and builds it: see the tests of Visual C++ below
     [InlineData("gcc", "win-11-arm64")]
     [InlineData("clang", "win-11-arm64")]
     [InlineData("msvc", "win-11-arm64")]
-    public void A_compiler_for_another_architecture_is_refused(string compiler, string target)
+    public void A_compiler_for_another_architecture_is_refused(string compiler, string name)
     {
-        NativePlatformTarget platform = Assert.IsType<NativePlatformTarget>(TargetCatalog.Find(target));
+        NativePlatform platform = Assert.IsType<NativePlatform>(PlatformCatalog.Find(name));
         CToolchain? toolchain = CToolchainLocator.Find(compiler, platform);
         Assert.SkipWhen(toolchain == null, $"C compiler '{compiler}' was not found on this machine.");
-        Assert.SkipWhen(toolchain!.Architecture == platform.Architecture, $"'{compiler}' builds for {target}.");
+        Assert.SkipWhen(toolchain!.Architecture == platform.Architecture, $"'{compiler}' builds for {platform}.");
 
-        CBuildResult built = CBuilder.Build(Emit(target), toolchain);
+        CBuildResult built = CBuilder.Build(Emit(name), toolchain);
         Assert.False(built.Success);
         Assert.Null(built.ExecutablePath);
-        Assert.StartsWith($"{toolchain.Name} cannot build for target '{target}': this compiler is set up for ", built.Log);
+        Assert.StartsWith($"{toolchain.Name} cannot build for platform '{name}': this compiler is set up for ", built.Log);
         Assert.DoesNotContain("> ", built.Log);
     }
 
-    // ---- Visual C++: several on one machine, chosen by the target ------------------------------
+    // ---- Visual C++: several on one machine, chosen by the platform ------------------------------
 
     [Fact]
-    public void Visual_C_plus_plus_is_chosen_by_the_target()
+    public void Visual_C_plus_plus_is_chosen_by_the_platform()
     {
         Assert.SkipWhen(CToolchainLocator.Find("msvc") == null, "Visual C++ was not found on this machine.");
         Assert.SkipWhen(CToolchainLocator.MsvcSetups.Count == 0, "CS2X_VCVARS pins one Visual C++.");
 
-        foreach (NativePlatformTarget platform in TargetCatalog.All.OfType<NativePlatformTarget>())
+        foreach (NativePlatform platform in PlatformCatalog.All.OfType<NativePlatform>())
         {
             MsvcSetup? setup = CToolchainLocator.MsvcSetupFor(platform);
             CToolchain toolchain = CToolchainLocator.Find("msvc", platform)!;
@@ -202,12 +204,12 @@ public sealed class TargetBuildTests
                 // Nothing serves it: the compiler that comes back says so, and names what was looked at.
                 string? refusal = toolchain.CannotBuildFor(platform);
                 Assert.NotNull(refusal);
-                Assert.StartsWith($"msvc cannot build for target '{platform.Name}': ", refusal);
+                Assert.StartsWith($"msvc cannot build for platform '{platform.Name}': ", refusal);
                 Assert.Contains("Visual C++ on this machine", refusal);
                 continue;
             }
 
-            // The newest setup that serves the target, and no newer one that does not.
+            // The newest setup that serves the platform, and no newer one that does not.
             Assert.Null(toolchain.CannotBuildFor(platform));
             Assert.Equal(setup.Name, toolchain.Setup);
             Assert.Equal(setup.CompilerVersion, toolchain.MsvcVersion);
@@ -234,44 +236,44 @@ public sealed class TargetBuildTests
             }
         }
 
-        // Without a target it is the newest one for this machine, as before.
+        // Without a platform it is the newest one for this machine, as before.
         CToolchain newest = CToolchainLocator.Find("msvc")!;
         Assert.Equal(CToolchainLocator.MsvcSetups.Where(setup => !setup.WindowsXP && setup.Architecture == newest.Architecture).Max(setup => setup.CompilerVersion), newest.MsvcVersion);
     }
 
-    public static IEnumerable<TheoryDataRow<string>> OlderAndOtherTargets()
+    public static IEnumerable<TheoryDataRow<string>> OlderAndOtherPlatforms()
     {
-        foreach (string target in new[] { "win-xp", "win-xp-x64", "win-7", "win-7-x86", "win-10-x86" }) yield return new TheoryDataRow<string>(target);
+        foreach (string platform in new[] { "win-xp", "win-xp-x64", "win-7", "win-7-x86", "win-10-x86" }) yield return new TheoryDataRow<string>(platform);
     }
 
     [Theory]
-    [MemberData(nameof(OlderAndOtherTargets))]
-    public void Visual_C_plus_plus_builds_for_an_older_Windows_and_for_32_bit_where_one_is_installed_for_it(string target)
+    [MemberData(nameof(OlderAndOtherPlatforms))]
+    public void Visual_C_plus_plus_builds_for_an_older_Windows_and_for_32_bit_where_one_is_installed_for_it(string name)
     {
         Assert.SkipUnless(OperatingSystem.IsWindows(), "Needs Windows.");
-        CEmitResult emit = Emit(target);
-        NativePlatformTarget platform = emit.Target.Platform;
+        CEmitResult emit = Emit(name);
+        NativePlatform platform = emit.PlatformSettings.Platform;
         CToolchain? toolchain = CToolchainLocator.Find("msvc", platform);
         Assert.SkipWhen(toolchain == null, "Visual C++ was not found on this machine.");
         Assert.SkipWhen(toolchain!.CannotBuildFor(platform) != null, toolchain.CannotBuildFor(platform) ?? "");
 
         CBuildResult built = CBuilder.Build(emit, toolchain);
-        Assert.True(built.Success, $"Building for {target} failed:\n{built.Log}");
+        Assert.True(built.Success, $"Building for {platform} failed:\n{built.Log}");
 
-        // The command line: what the target asks of this compiler.
-        bool xp = target.StartsWith("win-xp", StringComparison.Ordinal);
+        // The command line: what the platform asks of this compiler.
+        bool xp = name.StartsWith("win-xp", StringComparison.Ordinal);
         bool x86 = platform.Architecture == CpuArchitecture.X86;
         Assert.Equal(x86 && !platform.Has(CpuFeature.Sse2), built.Log.Contains(" /arch:IA32 ", StringComparison.Ordinal));
         Assert.Equal(xp, built.Log.Contains(" /D_USING_V110_SDK71_ ", StringComparison.Ordinal));
         Assert.Equal(xp, built.Log.Contains(" /Za ", StringComparison.Ordinal)); // Windows XP is pinned to C89
         Assert.Equal(!xp, built.Log.Contains(" /std:c11 ", StringComparison.Ordinal));
-        Assert.Contains(" /D" + emit.Target.Defines[0] + " ", built.Log);
+        Assert.Contains(" /D" + emit.PlatformSettings.Defines[0] + " ", built.Log);
 
         // The executable: its CPU, and the oldest Windows it starts on.
         PortableExecutable executable = PortableExecutable.Read(built.ExecutablePath!);
         Assert.Equal(x86 ? 0x014C : 0x8664, executable.Machine);
-        Assert.Equal(emit.Target.SubsystemVersion, executable.SubsystemVersion);
-        Assert.Equal(emit.Target.SubsystemVersion, executable.OperatingSystemVersion);
+        Assert.Equal(emit.PlatformSettings.SubsystemVersion, executable.SubsystemVersion);
+        Assert.Equal(emit.PlatformSettings.SubsystemVersion, executable.OperatingSystemVersion);
 
         // It needs nothing but the system: the C library is linked in.
         Assert.Equal(new[] { "KERNEL32.dll" }, executable.Imports.Select(import => import.Library).Distinct(StringComparer.OrdinalIgnoreCase));
@@ -290,33 +292,42 @@ public sealed class TargetBuildTests
             Assert.Empty(executable.Imports.Select(import => import.Function).Intersect(newer));
         }
 
-        // This machine runs 32-bit and 64-bit x86 programs, whatever Windows they were made for.
-        ProcessResult run = ProcessRunner.Run(built.ExecutablePath!, Array.Empty<string>(), timeout: TimeSpan.FromMinutes(2));
-        Assert.Equal(TestEnvironment.ExpectedOutput("Apps/HelloWorld", BuildOptions.Default), TestEnvironment.NormalizeNewlines(run.StandardOutput));
-        Assert.Equal(0, run.ExitCode);
+        // This machine runs the programs made for its processor, whatever Windows they were made for. A program for another says so, and ends.
+        if (TestEnvironment.RunsHere(platform))
+        {
+            ProcessResult run = ProcessRunner.Run(built.ExecutablePath!, Array.Empty<string>(), timeout: TimeSpan.FromMinutes(2));
+            Assert.Equal(TestEnvironment.ExpectedOutput("Apps/HelloWorld", BuildOptions.Default), TestEnvironment.NormalizeNewlines(run.StandardOutput));
+            Assert.Equal(0, run.ExitCode);
+        }
+        else
+        {
+            TestEnvironment.AssertRefusesToRun(built, platform!);
+        }
 
-        // BoehmGC was built by the same compiler for the same target.
+        // BoehmGC was built by the same compiler for the same platform.
+        // (PortableGC is part of the program, which was built by that compiler above.)
+        if (TestEnvironment.Portable) return;
         string cache = Path.Combine(Path.GetDirectoryName(CBuilder.FindBoehm()!)!, "bdwgc-build");
         Assert.Contains(
             Directory.GetDirectories(cache, "msvc-*"),
             directory => File.Exists(Path.Combine(directory, "README.txt"))
-                && File.ReadAllText(Path.Combine(directory, "README.txt")).Contains($"Target: {target}\n", StringComparison.Ordinal)
+                && File.ReadAllText(Path.Combine(directory, "README.txt")).Contains($"Platform: {platform}\n", StringComparison.Ordinal)
                 && File.ReadAllText(Path.Combine(directory, "README.txt")).Contains("Setup: " + toolchain.Setup, StringComparison.Ordinal));
     }
 
     [Theory]
     [InlineData("win-10-arm64")]
     [InlineData("win-11-arm64")]
-    public void Without_its_compiler_Visual_C_plus_plus_is_refused_for_ARM64_and_says_what_it_found(string target)
+    public void Without_its_compiler_Visual_C_plus_plus_is_refused_for_ARM64_and_says_what_it_found(string name)
     {
-        NativePlatformTarget platform = Assert.IsType<NativePlatformTarget>(TargetCatalog.Find(target));
+        NativePlatform platform = Assert.IsType<NativePlatform>(PlatformCatalog.Find(name));
         CToolchain? toolchain = CToolchainLocator.Find("msvc", platform);
         Assert.SkipWhen(toolchain == null, "Visual C++ was not found on this machine.");
         Assert.SkipWhen(CToolchainLocator.MsvcSetupFor(platform) != null, "This machine has Visual C++ for ARM64.");
 
-        CBuildResult built = CBuilder.Build(Emit(target), toolchain!);
+        CBuildResult built = CBuilder.Build(Emit(name), toolchain!);
         Assert.False(built.Success);
-        Assert.StartsWith($"msvc cannot build for target '{target}': this compiler is set up for ", built.Log);
+        Assert.StartsWith($"msvc cannot build for platform '{name}': this compiler is set up for ", built.Log);
         Assert.Contains("No Visual C++ on this machine has the compiler and the C library for arm64 (found: Visual C++ ", built.Log);
         Assert.DoesNotContain("> ", built.Log);
     }
@@ -333,12 +344,12 @@ public sealed class TargetBuildTests
             // Every Windows compiler has a known oldest Windows, and a sentence that explains it.
             Assert.NotNull(toolchain.MinimumOperatingSystemVersion);
             Assert.NotEqual("", toolchain.MinimumOperatingSystemReason);
-            Assert.Null(toolchain.CannotBuildFor(TargetCatalog.ForHost(
+            Assert.Null(toolchain.CannotBuildFor(PlatformCatalog.ForHost(
                 OperatingSystemFamily.Windows, new Version(10, 0, 22000), toolchain.Architecture, 64, Endianness.Little)));
         }
     }
 
-    // ---- The collector of a target: the least allocation between two collections -----------------
+    // ---- The collector of a platform: the least allocation between two collections -----------------
 
     /// <summary>The folder in the collector's cache of the BoehmGC object a build linked, read from the compiler command line.</summary>
     private static string CollectorDirectory(CBuildResult built)
@@ -348,11 +359,23 @@ public sealed class TargetBuildTests
         return Path.Combine(Path.GetDirectoryName(CBuilder.FindBoehm()!)!, "bdwgc-build", matches[matches.Count - 1].Groups[1].Value);
     }
 
-    private static void AssertCollectorHasTheLeastAllocation(CBuildResult built, CTargetSettings target)
+    private static void AssertCollectorHasTheLeastAllocation(CBuildResult built, CPlatformSettings platform)
     {
+        if (TestEnvironment.Portable)
+        {
+            // PortableGC is compiled with the program: the command that compiles the program gives it the number.
+            string command = built.Log.Substring(built.Log.LastIndexOf("> ", StringComparison.Ordinal));
+            Assert.Contains("D" + CBuilder.MinimumAllocationDefine + "=" + platform.CollectorMinimumAllocation + " ", command);
+            Assert.DoesNotContain("bdwgc", built.Log);
+            return;
+        }
         string directory = CollectorDirectory(built);
         string readme = File.ReadAllText(Path.Combine(directory, "README.txt"));
-        Assert.Contains("D" + CBuilder.MinimumAllocationDefine + "=" + target.CollectorMinimumAllocation, readme);
+        Assert.Contains("D" + CBuilder.MinimumAllocationDefine + "=" + platform.CollectorMinimumAllocation, readme);
+
+        // The object is of the BoehmGC that is fetched now: the cache keeps one per version of the source.
+        string? version = CBuilder.BoehmVersion(CBuilder.FindBoehm()!);
+        if (version != null) Assert.Contains("Source: bdwgc " + version + "\n", readme);
         Assert.Contains("cs2x_boehm.c", readme);
         string source = File.ReadAllText(Path.Combine(directory, "cs2x_boehm.c"));
         Assert.Contains("#include \"extra/gc.c\"", source);
@@ -367,27 +390,43 @@ public sealed class TargetBuildTests
     [InlineData("msvc", "win-xp")]
     [InlineData("msvc", "win-xp-x64")]
     [InlineData("msvc", "win-7")]
-    public void A_program_for_Windows_collects_about_once_per_megabyte_it_allocates(string compiler, string? target)
+    public void A_program_for_Windows_collects_about_once_per_megabyte_it_allocates(string compiler, string? name)
     {
         Assert.SkipUnless(OperatingSystem.IsWindows(), "Needs Windows to run a program built for it.");
-        NativePlatformTarget? platform = target == null ? null : Assert.IsType<NativePlatformTarget>(TargetCatalog.Find(target));
-        CCompileResult compiled = TestEnvironment.Transpile("Targets/Collections", COutputMode.SingleFile, BuildOptions.Default, target: platform);
+        NativePlatform? platform = name == null ? null : Assert.IsType<NativePlatform>(PlatformCatalog.Find(name));
+        CCompileResult compiled = TestEnvironment.Transpile("Platforms/Collections", COutputMode.SingleFile, BuildOptions.Default, platform: platform);
         Assert.True(compiled.Success, "Transpiling failed:\n" + string.Join("\n", compiled.Diagnostics));
         CEmitResult emit = compiled.Emit!;
-        CToolchain? toolchain = CToolchainLocator.Find(compiler, emit.Target.Platform);
+        CToolchain? toolchain = CToolchainLocator.Find(compiler, emit.PlatformSettings.Platform);
         Assert.SkipWhen(toolchain == null, $"C compiler '{compiler}' was not found on this machine.");
-        Assert.SkipWhen(toolchain!.CannotBuildFor(emit.Target.Platform) != null, $"'{compiler}' does not build for {emit.Target.Platform.Name}.");
+        Assert.SkipWhen(toolchain!.CannotBuildFor(emit.PlatformSettings.Platform) != null, $"'{compiler}' does not build for {emit.PlatformSettings.Platform.Name}.");
 
-        Assert.Equal(1024 * 1024, emit.Target.CollectorMinimumAllocation);
+        Assert.Equal(1024 * 1024, emit.PlatformSettings.CollectorMinimumAllocation);
         CBuildResult built = CBuilder.Build(emit, toolchain);
         Assert.True(built.Success, $"Building with {compiler} failed:\n{built.Log}");
-        AssertCollectorHasTheLeastAllocation(built, emit.Target);
+        AssertCollectorHasTheLeastAllocation(built, emit.PlatformSettings);
 
         // The setting is the collector's: the program's C says nothing about it.
         string text = string.Concat(emit.SourceFiles.Select(File.ReadAllText));
         Assert.DoesNotContain("min_bytes_allocd", text);
-        Assert.DoesNotContain(CBuilder.MinimumAllocationDefine, text);
-        Assert.DoesNotContain(CBuilder.MinimumAllocationDefine, built.Log.Substring(built.Log.LastIndexOf("> ", StringComparison.Ordinal)));
+        if (TestEnvironment.Portable)
+        {
+            // PortableGC is part of that C, with its own rule in it for a build that names no number: the platform's is not in the program.
+            Assert.Contains("#if !defined(" + CBuilder.MinimumAllocationDefine + ")", text);
+            Assert.DoesNotContain(emit.PlatformSettings.CollectorMinimumAllocation!.Value.ToString(System.Globalization.CultureInfo.InvariantCulture), text);
+        }
+        else
+        {
+            Assert.DoesNotContain(CBuilder.MinimumAllocationDefine, text);
+            Assert.DoesNotContain(CBuilder.MinimumAllocationDefine, built.Log.Substring(built.Log.LastIndexOf("> ", StringComparison.Ordinal)));
+        }
+
+        // A program for another processor than this machine's is built with the number and not run (TestEnvironment.RunsHere).
+        if (!TestEnvironment.RunsHere(platform))
+        {
+            TestEnvironment.AssertRefusesToRun(built, platform!);
+            return;
+        }
 
         // 128 MB of arrays of 1 KB that die at once: 117 collections, measured, where the
         // collector's own rule takes 1,033.
@@ -396,7 +435,9 @@ public sealed class TargetBuildTests
         string[] lines = TestEnvironment.NormalizeNewlines(run.StandardOutput).Split('\n', StringSplitOptions.RemoveEmptyEntries);
         Assert.Equal(2, lines.Length);
         Assert.Equal("131072", lines[0]);
-        Assert.InRange(int.Parse(lines[1]), 60, 250);
+        // (A test run that asks PortableGC to collect at every n-th allocation gets far more collections than any rule gives.)
+        if (TestEnvironment.Portable && TestEnvironment.CollectorStress > 0) Assert.True(int.Parse(lines[1]) > 250, "Stress mode: " + lines[1] + " collections.");
+        else Assert.InRange(int.Parse(lines[1]), 60, 250);
     }
 
     [Theory]
@@ -406,18 +447,20 @@ public sealed class TargetBuildTests
     [InlineData("gcc", "stackful")]
     [InlineData("clang", "stackful")]
     [InlineData("msvc", "stackful")]
-    public void The_collectors_for_threads_have_the_least_allocation_of_the_target_too(string compiler, string threads)
+    public void The_collectors_for_threads_have_the_least_allocation_of_the_platform_too(string compiler, string threads)
     {
-        Assert.SkipUnless(OperatingSystem.IsWindows(), "Needs a Windows target.");
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Needs a Windows platform.");
         CToolchain? toolchain = CToolchainLocator.Find(compiler);
         Assert.SkipWhen(toolchain == null, $"C compiler '{compiler}' was not found on this machine.");
-        Assert.SkipWhen(toolchain!.CannotBuildFor(TargetCatalog.Host()) != null, $"'{compiler}' does not build for this machine.");
+        Assert.SkipWhen(toolchain!.CannotBuildFor(PlatformCatalog.Host()) != null, $"'{compiler}' does not build for this machine.");
 
-        CCompileResult compiled = TestEnvironment.Transpile("Threads/ThreadGarbage", COutputMode.SingleFile, BuildOptions.Default, threads: ThreadSetup.Parse(threads));
+        // A copy of its own: the thread tests build the same program with the same compiler, in their own folder, while this runs.
+        CCompileResult compiled = TestEnvironment.Transpile("Threads/ThreadGarbage", COutputMode.SingleFile, BuildOptions.Default, "least", threads: ThreadSetup.Parse(threads));
         Assert.True(compiled.Success, "Transpiling failed:\n" + string.Join("\n", compiled.Diagnostics));
         CBuildResult built = CBuilder.Build(compiled.Emit!, toolchain);
         Assert.True(built.Success, $"Building with {compiler} failed:\n{built.Log}");
-        AssertCollectorHasTheLeastAllocation(built, compiled.Emit!.Target);
+        AssertCollectorHasTheLeastAllocation(built, compiled.Emit!.PlatformSettings);
+        if (TestEnvironment.Portable) return;
         Assert.Contains(threads == "native" ? CEmitter.CollectorThreadsDefine : CEmitter.CollectorSmallClearStackDefine, File.ReadAllText(Path.Combine(CollectorDirectory(built), "README.txt")));
     }
 }

@@ -1,9 +1,9 @@
 using System.Runtime.InteropServices;
 
-namespace CS2X.Core.Targets;
+namespace CS2X.Core.Platforms;
 
 /// <summary>
-/// The targets CS2X knows by name. Adding a target is adding an entry here (and, where an emitter
+/// The platforms CS2X knows by name. Adding a platform is adding an entry here (and, where an emitter
 /// needs to treat it specially, an entry in that emitter's own mapping); nothing else changes.
 ///
 /// Windows profiles. Each fact is from Microsoft's documentation, named in the entry:
@@ -31,10 +31,10 @@ namespace CS2X.Core.Targets;
 /// SSE4.2 and POPCNT, but Microsoft's published minimum for Windows 11 is SSE4.1, and "win-11"
 /// covers every Windows 11 version, so the baseline stays at SSE4.1.
 /// </summary>
-public static class TargetCatalog
+public static class PlatformCatalog
 {
     private const string WindowsXPRequirements = "System requirements for Windows XP operating systems (Microsoft, KB314865): Pentium 233 MHz processor or faster; no instruction set is named. Operating System Version (Microsoft): Windows XP is 5.1";
-    private const string WindowsXP64Requirements = "Operating System Version (Microsoft): Windows XP 64-Bit Edition is 5.2. Supported Platforms (Microsoft C++): Windows XP is a target for x86 and x64. No instruction set beyond x64 is named";
+    private const string WindowsXP64Requirements = "Operating System Version (Microsoft): Windows XP 64-Bit Edition is 5.2. Supported Platforms (Microsoft C++): Windows XP is supported for x86 and x64. No instruction set beyond x64 is named";
     private const string Windows7Requirements = "Windows 7 system requirements (Microsoft): 1 GHz or faster 32-bit (x86) or 64-bit (x64) processor; no instruction set is named";
     private const string Windows10Requirements = "Minimum Hardware Requirements for Windows 10 (Microsoft), section 3.1: x86 or x64, PAE, NX and SSE2; CMPXCHG16b, LAHF/SAHF and PrefetchW for 64-bit";
     private const string Windows11Requirements = "Minimum Hardware Requirements for Windows 11 (Microsoft, June 2021), section 3.5: x64 or ARM64, SSE4.1, CMPXCHG16b, LAHF/SAHF, PrefetchW; ARMv8.1 atomic instructions on ARM64";
@@ -43,8 +43,8 @@ public static class TargetCatalog
 
     private static readonly string[] None = Array.Empty<string>();
 
-    /// <summary>Every target that has a name, defaults first within a platform.</summary>
-    public static IReadOnlyList<Target> All { get; } = new Target[]
+    /// <summary>Every platform that has a name, the default architecture first within a system.</summary>
+    public static IReadOnlyList<Platform> All { get; } = new Platform[]
     {
         Windows("xp", "Windows XP", new Version(5, 1, 2600), CpuArchitecture.X86, None, WindowsXPRequirements, CpuArchitecture.X86),
         Windows("xp", "Windows XP Professional x64 Edition", new Version(5, 2, 3790), CpuArchitecture.X64, None, WindowsXP64Requirements, CpuArchitecture.X86),
@@ -62,29 +62,29 @@ public static class TargetCatalog
         Windows("11", "Windows 11", new Version(10, 0, 22000), CpuArchitecture.Arm64, new[] { CpuFeature.ArmV81Atomics }, Windows11Requirements)
     };
 
-    /// <summary>The names "cs2x --target" accepts, in catalog order.</summary>
-    public static IReadOnlyList<string> Names { get; } = All.Select(target => target.Name).ToArray();
+    /// <summary>The names "cs2x --platform" accepts, in catalog order.</summary>
+    public static IReadOnlyList<string> Names { get; } = All.Select(platform => platform.Name).ToArray();
 
     /// <summary>
-    /// The target with this name, or null. Case does not matter, and the default architecture may be
+    /// The platform with this name, or null. Case does not matter, and the default architecture may be
     /// spelled out: "win-11-x64" is "win-11", "win-xp-x86" is "win-xp".
     /// </summary>
-    public static Target? Find(string name)
+    public static Platform? Find(string name)
     {
-        foreach (Target target in All)
+        foreach (Platform platform in All)
         {
-            if (string.Equals(target.Name, name, StringComparison.OrdinalIgnoreCase)) return target;
-            if (target is NativePlatformTarget { Variant: null } platform
-                && string.Equals(platform.Name + "-" + ArchitectureName(platform.Architecture), name, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(platform.Name, name, StringComparison.OrdinalIgnoreCase)) return platform;
+            if (platform is NativePlatform { Variant: null } native
+                && string.Equals(native.Name + "-" + ArchitectureName(native.Architecture), name, StringComparison.OrdinalIgnoreCase))
             {
-                return target;
+                return platform;
             }
         }
         return null;
     }
 
     /// <summary>
-    /// The target used when none is named: the machine CS2X runs on.
+    /// The platform used when none is named: the machine CS2X runs on.
     ///
     /// The host maps to the newest profile that is not newer than its operating system, for its own
     /// CPU architecture: Windows 11 (build 22000 or later) is win-11, any other Windows 10 is win-10,
@@ -93,7 +93,7 @@ public static class TargetCatalog
     /// machine that can run that system, not just this one.
     /// A host without a profile (Linux, macOS) gets a description of itself with no CPU features.
     /// </summary>
-    public static NativePlatformTarget Host()
+    public static NativePlatform Host()
     {
         OperatingSystemFamily family =
             RuntimeInformation.IsOSPlatform(OSPlatform.Windows) ? OperatingSystemFamily.Windows :
@@ -113,10 +113,10 @@ public static class TargetCatalog
     }
 
     /// <summary>The mapping of <see cref="Host"/>, for a host described by the caller.</summary>
-    public static NativePlatformTarget ForHost(OperatingSystemFamily family, Version version, CpuArchitecture architecture, int pointerBits, Endianness endianness)
+    public static NativePlatform ForHost(OperatingSystemFamily family, Version version, CpuArchitecture architecture, int pointerBits, Endianness endianness)
     {
-        NativePlatformTarget? best = null;
-        foreach (NativePlatformTarget profile in All.OfType<NativePlatformTarget>())
+        NativePlatform? best = null;
+        foreach (NativePlatform profile in All.OfType<NativePlatform>())
         {
             if (profile.OperatingSystem != family || profile.Architecture != architecture) continue;
             if (profile.OperatingSystemVersion > Normalize(version)) continue;
@@ -140,7 +140,7 @@ public static class TargetCatalog
             _ => ExecutableFormat.Other
         };
         string versionText = version.Major + "." + Math.Max(0, version.Minor);
-        return new NativePlatformTarget(
+        return new NativePlatform(
             name, versionText, architecture == CpuArchitecture.X64 ? null : ArchitectureName(architecture),
             $"this machine ({family} {versionText}, {ArchitectureName(architecture)}); CS2X has no profile for it",
             family, version, architecture, pointerBits, endianness, None, format);
@@ -161,60 +161,16 @@ public static class TargetCatalog
         return new Version(version.Major, Math.Max(0, version.Minor), Math.Max(0, version.Build));
     }
 
-    private static NativePlatformTarget Windows(
+    private static NativePlatform Windows(
         string version, string product, Version systemVersion, CpuArchitecture architecture, string[] cpuFeatures, string source,
         CpuArchitecture defaultArchitecture = CpuArchitecture.X64)
     {
         // The default architecture of a Windows version is not part of the name.
         string? variant = architecture == defaultArchitecture ? null : ArchitectureName(architecture);
-        return new NativePlatformTarget(
+        return new NativePlatform(
             "win", version, variant, product + ", " + ArchitectureName(architecture),
             OperatingSystemFamily.Windows, Normalize(systemVersion),
             architecture, architecture == CpuArchitecture.X86 ? 32 : 64, Endianness.Little,
             cpuFeatures, ExecutableFormat.PE, new[] { source });
-    }
-}
-
-/// <summary>What an emitter tells CS2X about itself, so that a target can be matched to an emitter.</summary>
-public sealed class EmitterInfo
-{
-    private readonly Func<Target, bool> _supports;
-
-    public EmitterInfo(string name, string supportedTargets, Func<Target, bool> supports)
-    {
-        Name = name;
-        SupportedTargets = supportedTargets;
-        _supports = supports;
-    }
-
-    /// <summary>The emitter's name: "C".</summary>
-    public string Name { get; }
-
-    /// <summary>The targets it supports, in words: "native platforms".</summary>
-    public string SupportedTargets { get; }
-
-    public bool Supports(Target target) => _supports(target);
-
-    /// <summary>
-    /// The first emitter that supports the target. When there is none, null, and
-    /// <paramref name="error"/> says so in a form fit for the user.
-    /// </summary>
-    public static EmitterInfo? Select(IEnumerable<EmitterInfo> emitters, Target target, out string? error)
-    {
-        var all = emitters.ToList();
-        foreach (EmitterInfo emitter in all)
-        {
-            if (emitter.Supports(target))
-            {
-                error = null;
-                return emitter;
-            }
-        }
-
-        string available = all.Count == 0
-            ? "This cs2x has no emitters."
-            : "Available: " + string.Join("; ", all.Select(emitter => $"the {emitter.Name} emitter, for {emitter.SupportedTargets}")) + ".";
-        error = $"No emitter supports target '{target.Name}' ({target.KindName}). {available}";
-        return null;
     }
 }

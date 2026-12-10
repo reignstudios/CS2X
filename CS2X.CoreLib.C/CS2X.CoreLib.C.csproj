@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <!--
     CS2X.CoreLib.C is the core library for the C89 target. It replaces the .NET base class library:
@@ -32,6 +32,7 @@
     <CS2XNativeHeader Include="Native\cs2x_runtime.h" />
     <CS2XNativeSource Include="Native\cs2x_runtime.c" />
     <CS2XNativeGC Include="Native\cs2x_gc_boehm.c" GC="boehm" />
+    <CS2XNativeGC Include="Native\cs2x_gc_portable.c" GC="portable" />
   </ItemGroup>
 
   <!--
@@ -41,13 +42,17 @@
       thread-emulation   its threads are emulated on one thread of the system
       thread-stacks      they are emulated with a stack each (the collector must know the stacks)
       threads-native     its threads are threads of the system (the collector starts them)
+      gc-portable        it is built with PortableGC, which needs to know where the references are
   -->
   <ItemGroup>
+    <CS2XNativeHeader Include="Native\cs2x_gc_portable.h" Feature="gc-portable" />
     <CS2XNativeHeader Include="Native\cs2x_threads.h" Feature="threads" />
     <CS2XNativeSource Include="Native\cs2x_threads.c" Feature="thread-emulation" />
     <CS2XNativeGC Include="Native\cs2x_gc_boehm_stacks.c" GC="boehm" Feature="thread-stacks" />
+    <CS2XNativeGC Include="Native\cs2x_gc_portable_stacks.c" GC="portable" Feature="thread-stacks" />
     <CS2XNativeSource Include="Native\cs2x_threads_native.c" Feature="threads-native" />
     <CS2XNativeGC Include="Native\cs2x_gc_boehm_threads.c" GC="boehm" Feature="threads-native" />
+    <CS2XNativeGC Include="Native\cs2x_gc_portable_threads.c" GC="portable" Feature="threads-native" />
   </ItemGroup>
 
 </Project>

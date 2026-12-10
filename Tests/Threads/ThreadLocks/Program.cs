@@ -358,7 +358,14 @@ public static class Program
         s_flag = true;
         s_volatile = 12;
         Volatile.Write(ref number, 44);
-        Console.WriteLine("volatile: " + s_flag + " " + s_volatile + " " + Volatile.Read(ref number));
+
+        // "++" and "+=" of a volatile field are a read and a write of it, with the usual values.
+        s_volatile++;
+        s_volatile += 5;
+        int before = s_volatile--;
+        int after = ++s_volatile;
+        s_volatile -= 6;
+        Console.WriteLine("volatile: " + s_flag + " " + s_volatile + " " + Volatile.Read(ref number) + ", counted " + before + " " + after);
 
         // A lock is not free while it is held, for another thread, and free again afterwards.
         lock (s_gate)

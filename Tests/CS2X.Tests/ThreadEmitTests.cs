@@ -1,6 +1,6 @@
 using System.Collections.Immutable;
 using CS2X.Analyzer.C;
-using CS2X.Core.Targets;
+using CS2X.Core.Platforms;
 using CS2X.Emitter.C;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -15,16 +15,16 @@ namespace CS2X.Tests;
 ///
 ///   - a program without threads is generated exactly as before, whatever the thread options say;
 ///   - a program that uses System.Threading and cannot start a thread has none of what threads cost;
-///   - which way of running threads a target and the options select, and what is refused;
+///   - which way of running threads a platform and the options select, and what is refused;
 ///   - the lowering of "lock", of static constructors, of [ThreadStatic] fields and the yield checks;
 ///   - what real threads change in it: no yield checks, atomic operations, volatile fields, and
 ///     static constructor checks only when the build asks for them.
 /// </summary>
 public sealed class ThreadEmitTests
 {
-    private static CCompileResult Compiled(string program, COutputMode mode, ThreadSetup? threads, BuildOptions? options = null, Target? target = null)
+    private static CCompileResult Compiled(string program, COutputMode mode, ThreadSetup? threads, BuildOptions? options = null, CS2X.Core.Platforms.Platform? platform = null)
     {
-        CCompileResult compiled = TestEnvironment.Transpile(program, mode, options ?? TestEnvironment.RequiredOptions(program), target: target, threads: threads);
+        CCompileResult compiled = TestEnvironment.Transpile(program, mode, options ?? TestEnvironment.RequiredOptions(program), platform: platform, threads: threads);
         Assert.True(compiled.Success, "Transpiling failed:\n" + string.Join("\n", compiled.Diagnostics));
         return compiled;
     }
@@ -45,7 +45,9 @@ public sealed class ThreadEmitTests
     /// <summary>The code generated from the program and the core library, without the native runtime: multi-file output keeps them apart.</summary>
     private static string Generated(string program, ThreadSetup threads, BuildOptions? options = null)
     {
-        return string.Join("\n", Files(Compiled(program, COutputMode.MultipleFiles, threads, options ?? BuildOptions.Default), runtime: false).Values);
+        string text = string.Join("\n", Files(Compiled(program, COutputMode.MultipleFiles, threads, options ?? BuildOptions.Default), runtime: false).Values);
+        // With a shadow stack the variables that hold references are members of the function's "roots"; the statements are the same.
+        return TestEnvironment.ShadowStack ? text.Replace("roots.", "", StringComparison.Ordinal) : text;
     }
 
     /// <summary>The definition of a generated function, from its signature to its closing brace.</summary>
@@ -94,13 +96,16 @@ public sealed class ThreadEmitTests
         Assert.Equal(plain.Emit.Defines, emulated.Emit.Defines);
         Assert.Empty(emulated.Emit.CollectorDefines);
 
+        bool compiledWithPortable = plain.Emit.Defines.Contains("CS2X_GC_PORTABLE");
         SortedDictionary<string, string> before = Files(plain, runtime: true);
         SortedDictionary<string, string> after = Files(emulated, runtime: true);
         Assert.Equal(before.Keys, after.Keys);
         foreach (KeyValuePair<string, string> file in before)
         {
             Assert.True(file.Value == after[file.Key], $"{file.Key} of '{app}' differs when thread emulation is asked for.");
-            foreach (string sign in new[] { "cs2x_thread", "CS2X_THREADS", "CS2X_THREAD_LOCAL", "cs2x-feature", "cs2x_yield", "CS2X_YIELD", "yield_count", "cs2x_lock", "cs2x_monitor", "cs2x_event", "cs2x_console_enter", "CS2X_CCTOR_THREADED" })
+            // The parts of the runtime for a feature are marked "cs2x-feature". A program built with PortableGC has the collector's, and no other.
+            string featureMark = compiledWithPortable ? "cs2x-feature: thread" : "cs2x-feature";
+            foreach (string sign in new[] { "cs2x_thread", "CS2X_THREADS", "CS2X_THREAD_LOCAL", featureMark, "cs2x_yield", "CS2X_YIELD", "yield_count", "cs2x_lock", "cs2x_monitor", "cs2x_event", "cs2x_console_enter", "CS2X_CCTOR_THREADED" })
             {
                 Assert.False(file.Value.Contains(sign, StringComparison.Ordinal), $"{file.Key} of '{app}', a program without threads, contains '{sign}'.");
             }
@@ -123,7 +128,7 @@ public sealed class ThreadEmitTests
         Assert.DoesNotContain(compiled.Emit.Defines, define => define.StartsWith("CS2X_YIELD_INTERVAL", StringComparison.Ordinal));
         Assert.Empty(compiled.Emit.CollectorDefines);
         Assert.Contains(compiled.Emit.SourceFiles, path => Path.GetFileName(path) == "cs2x_threads.c");
-        Assert.DoesNotContain(compiled.Emit.SourceFiles, path => Path.GetFileName(path) == "cs2x_gc_boehm_stacks.c");
+        Assert.DoesNotContain(compiled.Emit.SourceFiles, path => Path.GetFileName(path) == TestEnvironment.CollectorFile("_stacks"));
 
         string text = string.Join("\n", Files(compiled, runtime: false).Values);
         Assert.Contains("Threads: the program cannot start one, so it has none of what threads cost.", text);
@@ -172,6 +177,7 @@ public sealed class ThreadEmitTests
         }
 
         // Both kinds of lock are entered, with the frame that leaves them when an exception passes.
+        if (TestEnvironment.ShadowStack) text = text.Replace("roots.", "", StringComparison.Ordinal);
         string inside = Function(text, "cs2x_string* Meter_HeldInside(Meter* self)");
         Assert.Contains("cs2x_monitor_enter(temp0);", inside);
         Assert.Contains("frame.link.cleanup = cs2x_monitor_exit_cleanup;", inside);
@@ -182,8 +188,10 @@ public sealed class ThreadEmitTests
 
         // Wait and Pulse are natives of the runtime, called where the program calls them.
         string waitFor = Function(text, "cs2x_bool Meter_WaitFor(Meter* self, cs2x_int32 least, cs2x_int32 milliseconds)");
-        Assert.Contains("cs2x_monitor_wait(self->gate, milliseconds)", waitFor);
-        Assert.Contains("cs2x_monitor_pulse_all(self->gate);", Function(text, "void Meter_Add(Meter* self, cs2x_int32 amount)"));
+        // (With a shadow stack the caller holds the object it read from the field, in a temporary of its "roots".)
+        string gate = TestEnvironment.ShadowStack ? "t1" : "self->gate";
+        Assert.Contains("cs2x_monitor_wait(" + gate + ", milliseconds)", waitFor);
+        Assert.Contains("cs2x_monitor_pulse_all(" + gate + ");", Function(text, "void Meter_Add(Meter* self, cs2x_int32 amount)"));
 
         // An event is one int of its object, and the natives get its address.
         Assert.Contains("cs2x_event_set(&self->state, self->manualReset);", text);
@@ -221,9 +229,10 @@ public sealed class ThreadEmitTests
         Assert.DoesNotContain(CEmitter.ThreadsNestedDefine, stackful.Defines);
         Assert.DoesNotContain(CEmitter.ThreadsDeterministicDefine, stackful.Defines);
         // The collector must be built so that it never clears stack memory beyond the stack that runs.
-        Assert.Equal(new[] { CEmitter.CollectorSmallClearStackDefine }, stackful.CollectorDefines);
+        // PortableGC is part of the program: there is no collector to build, and it clears no stack memory.
+        Assert.Equal(TestEnvironment.Portable ? Array.Empty<string>() : new[] { CEmitter.CollectorSmallClearStackDefine }, stackful.CollectorDefines);
         Assert.Contains(stackful.SourceFiles, path => Path.GetFileName(path) == "cs2x_threads.c");
-        Assert.Contains(stackful.SourceFiles, path => Path.GetFileName(path) == "cs2x_gc_boehm_stacks.c");
+        Assert.Contains(stackful.SourceFiles, path => Path.GetFileName(path) == TestEnvironment.CollectorFile("_stacks"));
         Assert.Contains(stackful.HeaderFiles, path => Path.GetFileName(path) == "cs2x_threads.h");
 
         CEmitResult nested = Compiled("Threads/ThreadBasics", COutputMode.MultipleFiles, ThreadSetup.Nested, BuildOptions.Default).Emit!;
@@ -233,7 +242,7 @@ public sealed class ThreadEmitTests
         // The nested kind runs on one stack: the collector is the one every other program uses.
         Assert.Empty(nested.CollectorDefines);
         Assert.Contains(nested.SourceFiles, path => Path.GetFileName(path) == "cs2x_threads.c");
-        Assert.DoesNotContain(nested.SourceFiles, path => Path.GetFileName(path) == "cs2x_gc_boehm_stacks.c");
+        Assert.DoesNotContain(nested.SourceFiles, path => Path.GetFileName(path) == TestEnvironment.CollectorFile("_stacks"));
 
         CEmitResult interleaved = Compiled("Threads/ThreadBasics", COutputMode.MultipleFiles, ThreadSetup.Nested.AsInterleaved(), BuildOptions.Default).Emit!;
         Assert.Contains(CEmitter.ThreadsDeterministicDefine, interleaved.Defines);
@@ -244,10 +253,10 @@ public sealed class ThreadEmitTests
     }
 
     [Fact]
-    public void A_target_with_threads_gets_real_threads_and_a_collector_built_for_them()
+    public void A_platform_with_threads_gets_real_threads_and_a_collector_built_for_them()
     {
-        NativePlatformTarget windows = Assert.IsType<NativePlatformTarget>(TargetCatalog.Find("win-10"));
-        Assert.True(CTargetSettings.For(windows).HasNativeThreads);
+        NativePlatform windows = Assert.IsType<NativePlatform>(PlatformCatalog.Find("win-10"));
+        Assert.True(CPlatformSettings.For(windows).HasNativeThreads);
 
         CCompileResult compiled = Compiled("Threads/ThreadBasics", COutputMode.MultipleFiles, ThreadSetup.Native, BuildOptions.Default, windows);
         CEmitResult native = compiled.Emit!;
@@ -258,11 +267,12 @@ public sealed class ThreadEmitTests
         Assert.DoesNotContain(native.Defines, define => define.StartsWith("CS2X_YIELD_INTERVAL", StringComparison.Ordinal));
 
         // The collector registers every thread and gives each its own lists to allocate from. No parallel marking.
-        Assert.Equal(new[] { CEmitter.CollectorThreadsDefine, CEmitter.CollectorThreadLocalAllocDefine }, native.CollectorDefines);
+        // That is how BoehmGC is built; PortableGC is part of the program and does the same when the program has real threads.
+        Assert.Equal(TestEnvironment.Portable ? Array.Empty<string>() : new[] { CEmitter.CollectorThreadsDefine, CEmitter.CollectorThreadLocalAllocDefine }, native.CollectorDefines);
         Assert.Contains(native.SourceFiles, path => Path.GetFileName(path) == "cs2x_threads_native.c");
-        Assert.Contains(native.SourceFiles, path => Path.GetFileName(path) == "cs2x_gc_boehm_threads.c");
+        Assert.Contains(native.SourceFiles, path => Path.GetFileName(path) == TestEnvironment.CollectorFile("_threads"));
         Assert.DoesNotContain(native.SourceFiles, path => Path.GetFileName(path) == "cs2x_threads.c");
-        Assert.DoesNotContain(native.SourceFiles, path => Path.GetFileName(path) == "cs2x_gc_boehm_stacks.c");
+        Assert.DoesNotContain(native.SourceFiles, path => Path.GetFileName(path) == TestEnvironment.CollectorFile("_stacks"));
         Assert.Contains(native.HeaderFiles, path => Path.GetFileName(path) == "cs2x_threads.h");
 
         string text = string.Join("\n", Files(compiled, runtime: false).Values);
@@ -277,12 +287,15 @@ public sealed class ThreadEmitTests
         Assert.Contains("extern CS2X_THREAD_LOCAL cs2x_frame* cs2x_try_top;\n", runtime["cs2x_runtime.h"]);
         Assert.Contains("#else /* cs2x-feature */\ncs2x_frame* cs2x_try_top = NULL;\n", runtime["cs2x_runtime.c"]);
         string emulatedHeader = Files(Compiled("Threads/ThreadBasics", COutputMode.MultipleFiles, ThreadSetup.Stackful, BuildOptions.Default), runtime: true)["cs2x_runtime.h"];
-        Assert.DoesNotContain("cs2x-feature", emulatedHeader);
+        // (A program built with PortableGC has the collector's parts, which are marked the same way.)
+        Assert.DoesNotContain(TestEnvironment.Portable ? "cs2x-feature: thread" : "cs2x-feature", emulatedHeader);
         Assert.DoesNotContain("CS2X_THREAD_LOCAL", emulatedHeader);
         Assert.Contains("\nextern cs2x_frame* cs2x_try_top;\nextern cs2x_object* cs2x_exception;\n", emulatedHeader);
 
         // Nothing has to hand over: no yield checks anywhere, in the program or the core library.
-        foreach (string sign in new[] { "yield_count", "cs2x_yield_check", "CS2X_YIELD_ENTRY", "CS2X_YIELD_FLUSH", "CS2X_YIELD_INTERVAL" })
+        // With a shadow stack they are there, as the points where a thread can be stopped for a collection.
+        if (TestEnvironment.ShadowStack) Assert.Contains("yield_count", text);
+        else foreach (string sign in new[] { "yield_count", "cs2x_yield_check", "CS2X_YIELD_ENTRY", "CS2X_YIELD_FLUSH", "CS2X_YIELD_INTERVAL" })
         {
             Assert.False(text.Contains(sign, StringComparison.Ordinal), $"A program with real threads contains '{sign}'.");
         }
@@ -324,6 +337,25 @@ public sealed class ThreadEmitTests
         Assert.Contains("    cs2x_bool volatile Stop;\n", native);
         Assert.Contains("    cs2x_bool Stop;\n", emulated);
         Assert.DoesNotContain(" volatile Stop;", emulated);
+
+        // Where it is volatile it is read and written through the two macros of cs2x_threads.h
+        // that give it the C# meaning: a thread that has read the field sees what the other
+        // stored before it wrote the field. C's volatile does not promise that (with it alone
+        // GCC keeps Program.s_chain in a register while Player waits for its turn).
+        Assert.Contains("        while (CS2X_VOLATILE_READ(cs2x_int32, Program_s_turn) != me)\n", native);
+        Assert.Contains("        CS2X_VOLATILE_WRITE(cs2x_int32, Program_s_turn, 1 - me);\n", native);
+        Assert.Contains("        while (Program_s_turn != me)\n", emulated);
+        Assert.Contains("        Program_s_turn = 1 - me;\n", emulated);
+        Assert.DoesNotContain("CS2X_VOLATILE_", emulated);
+
+        // "++" and "+=" are a read and a write, each through its macro.
+        string counted = Function(locks, "void Program_Main(void)");
+        Assert.Contains(" = CS2X_VOLATILE_READ(cs2x_int32, *", counted);
+        Assert.Contains("    CS2X_VOLATILE_WRITE(cs2x_int32, *", counted);
+        Assert.Contains("    after = CS2X_VOLATILE_WRITE(cs2x_int32, *", counted);
+        Assert.DoesNotContain("Program_s_volatile++", counted);
+        Assert.DoesNotContain("Program_s_volatile +=", counted);
+        Assert.DoesNotContain("Program_s_volatile = ", counted);
     }
 
     [Fact]
@@ -384,7 +416,7 @@ public sealed class ThreadEmitTests
         {
             string output = Path.Combine(TestEnvironment.ArtifactsDirectory, "threads-emit", "classes-" + (i == 0 ? "plain" : "static-constructor-checks"));
             if (Directory.Exists(output)) Directory.Delete(output, recursive: true);
-            CCompileResult compiled = CCompiler.Compile(directory, output, new CEmitterOptions { OutputMode = COutputMode.SingleFile, StaticConstructorChecks = i == 1 });
+            CCompileResult compiled = CCompiler.Compile(directory, output, TestEnvironment.WithCollector(new CEmitterOptions { OutputMode = COutputMode.SingleFile, StaticConstructorChecks = i == 1 }));
             Assert.True(compiled.Success, string.Join("\n", compiled.Diagnostics));
             Assert.Equal(CThreadModel.None, compiled.Emit!.ThreadModel);
             texts[i] = File.ReadAllText(Assert.Single(compiled.Emit.SourceFiles));
@@ -393,23 +425,23 @@ public sealed class ThreadEmitTests
         Assert.DoesNotContain("CS2X_CCTOR_THREADED", texts[1]);
     }
 
-    private static CCompileResult CompileFor(NativePlatformTarget target, CThreadEmulation emulation, string folder)
+    private static CCompileResult CompileFor(NativePlatform platform, CThreadEmulation emulation, string folder)
     {
         string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "threads-emit", folder);
         if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
         return CCompiler.Compile(
             TestEnvironment.ProgramDirectory("Threads/ThreadBasics"), directory,
-            new CEmitterOptions { OutputMode = COutputMode.MultipleFiles, Target = target, ThreadEmulation = emulation });
+            TestEnvironment.WithCollector(new CEmitterOptions { OutputMode = COutputMode.MultipleFiles, Platform = platform, ThreadEmulation = emulation }));
     }
 
     [Fact]
-    public void A_target_without_a_stack_switch_gets_the_nested_kind_and_refuses_the_other()
+    public void A_platform_without_a_stack_switch_gets_the_nested_kind_and_refuses_the_other()
     {
         // No profile exists for Linux yet; this is what a Linux host is described as. The C runtime has a stack switch for Windows only.
-        NativePlatformTarget linux = TargetCatalog.ForHost(OperatingSystemFamily.Linux, new Version(6, 1), CpuArchitecture.X64, 64, Endianness.Little);
+        NativePlatform linux = PlatformCatalog.ForHost(OperatingSystemFamily.Linux, new Version(6, 1), CpuArchitecture.X64, 64, Endianness.Little);
         Assert.Equal(ThreadSupport.Preemptive, linux.Threads);
-        Assert.False(CTargetSettings.For(linux).HasStackSwitch);
-        Assert.True(CTargetSettings.For(Assert.IsType<NativePlatformTarget>(TargetCatalog.Find("win-xp"))).HasStackSwitch);
+        Assert.False(CPlatformSettings.For(linux).HasStackSwitch);
+        Assert.True(CPlatformSettings.For(Assert.IsType<NativePlatform>(PlatformCatalog.Find("win-xp"))).HasStackSwitch);
 
         CCompileResult best = CompileFor(linux, CThreadEmulation.Best, "linux-best");
         Assert.True(best.Success, string.Join("\n", best.Diagnostics));
@@ -420,24 +452,24 @@ public sealed class ThreadEmitTests
         Assert.Null(refused.Emit);
         string message = Assert.Single(refused.Diagnostics, diagnostic => diagnostic.IsError).ToString();
         Assert.Contains(CCompiler.EmitErrorId, message);
-        Assert.Contains("Thread emulation with a stack per thread (--thread-emulation=stackful) is not available for target", message);
+        Assert.Contains("Thread emulation with a stack per thread (--thread-emulation=stackful) is not available for platform", message);
         Assert.Contains("Use --thread-emulation=nested, or --thread-emulation to get the best there is.", message);
 
         // Real threads are written for Windows so far. A system that has threads and is not Windows says so, and what to do.
         CCompileResult real = CompileFor(linux, CThreadEmulation.None, "linux-real");
         Assert.False(real.Success);
         string notYet = Assert.Single(real.Diagnostics, diagnostic => diagnostic.IsError).ToString();
-        Assert.Contains("real threads are not implemented yet for target", notYet);
+        Assert.Contains("real threads are not implemented yet for platform", notYet);
         Assert.Contains("Build it with --thread-emulation", notYet);
 
-        // A target whose system has no threads at all needs no option: emulation is what it gets.
-        NativePlatformTarget bare = TargetCatalog.ForHost(OperatingSystemFamily.Other, new Version(1, 0), CpuArchitecture.Other, 32, Endianness.Big);
+        // A platform whose system has no threads at all needs no option: emulation is what it gets.
+        NativePlatform bare = PlatformCatalog.ForHost(OperatingSystemFamily.Other, new Version(1, 0), CpuArchitecture.Other, 32, Endianness.Big);
         Assert.Equal(ThreadSupport.None, bare.Threads);
         CCompileResult byItself = CompileFor(bare, CThreadEmulation.None, "bare");
         Assert.True(byItself.Success, string.Join("\n", byItself.Diagnostics));
         Assert.Equal(CThreadModel.Nested, byItself.Emit!.ThreadModel);
 
-        NativePlatformTarget classicMac = TargetCatalog.ForHost(OperatingSystemFamily.ClassicMacOS, new Version(9, 2), CpuArchitecture.PowerPC, 32, Endianness.Big);
+        NativePlatform classicMac = PlatformCatalog.ForHost(OperatingSystemFamily.ClassicMacOS, new Version(9, 2), CpuArchitecture.PowerPC, 32, Endianness.Big);
         Assert.Equal(ThreadSupport.Cooperative, classicMac.Threads);
     }
 
@@ -454,18 +486,18 @@ public sealed class ThreadEmitTests
         {
             string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "cli", "threads" + argument.Replace("--thread-emulation", "").Replace('=', '-'));
             if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
-            Assert.Equal(0, CS2X.CLI.Program.Main(new[] { project, "-o", directory, "--multi-file", "--quiet", "--target", "win-10", argument }));
+            Assert.Equal(0, TestEnvironment.CommandLine(project, "-o", directory, "--multi-file", "--quiet", "--platform", "win-10", argument).ExitCode);
             string header = TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(directory, "ThreadBasics.h")));
             Assert.Contains("#define " + define + " 1\n", header);
         }
 
-        // Without the switch a target with threads gets real ones; "--static-constructor-checks" adds the waiting to them.
+        // Without the switch a platform with threads gets real ones; "--static-constructor-checks" adds the waiting to them.
         foreach ((string argument, bool waits) in new[] { ("", false), ("--static-constructor-checks", true) })
         {
             string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "cli", "threads-native" + argument.Replace("--", "-"));
             if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
-            string[] arguments = { TestEnvironment.ProgramDirectory("ThreadOptions/StaticConstructorWait"), "-o", directory, "--quiet", "--target", "win-10" };
-            Assert.Equal(0, CS2X.CLI.Program.Main(argument.Length == 0 ? arguments : arguments.Append(argument).ToArray()));
+            string[] arguments = { TestEnvironment.ProgramDirectory("ThreadOptions/StaticConstructorWait"), "-o", directory, "--quiet", "--platform", "win-10" };
+            Assert.Equal(0, TestEnvironment.CommandLine(argument.Length == 0 ? arguments : arguments.Append(argument).ToArray()).ExitCode);
             string text = TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(directory, "StaticConstructorWait.c")));
             Assert.Contains("#define CS2X_THREADS_NATIVE 1\n", text);
             Assert.Equal(waits, text.Contains("Built with: static constructor checks.", StringComparison.Ordinal));
@@ -473,18 +505,9 @@ public sealed class ThreadEmitTests
         }
 
         string rejected = Path.Combine(TestEnvironment.ArtifactsDirectory, "cli", "threads-rejected");
-        var error = new StringWriter();
-        TextWriter standardError = Console.Error;
-        try
-        {
-            Console.SetError(error);
-            Assert.Equal(2, CS2X.CLI.Program.Main(new[] { project, "-o", rejected, "--thread-emulation=fibers" }));
-        }
-        finally
-        {
-            Console.SetError(standardError);
-        }
-        Assert.Contains("unknown kind of thread emulation in '--thread-emulation=fibers'", error.ToString());
+        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(project, "-o", rejected, "--thread-emulation=fibers");
+        Assert.Equal(2, refused.ExitCode);
+        Assert.Contains("unknown kind of thread emulation in '--thread-emulation=fibers'", refused.Error);
         Assert.False(Directory.Exists(rejected), "A rejected command line must not write anything.");
     }
 

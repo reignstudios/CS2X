@@ -28,11 +28,105 @@ cs2x_object* cs2x_exception = NULL;
 cs2x_double cs2x_double_nan = 0.0;
 cs2x_double cs2x_double_infinity = 0.0;
 
+#if defined(_WIN32)
+/*
+ * A CS2X program runs on the kind of processor it was built for and on no other (AGENTS.md,
+ * "Targets and Platforms"). Where Windows can start a program made for another processor
+ * (x86 on x64 and on ARM64, x64 on ARM64), that is not the machine the program was built
+ * and tested for: the program says so and ends, before it does anything else. Nothing
+ * makes it run there. A platform with another system gets its part here when it is added.
+ *
+ * The processor of the machine comes from IsWow64Process2 (Microsoft: "pNativeMachine",
+ * the native architecture of the host system; Windows 10 version 1511 and later) and, on an
+ * older system, from GetNativeSystemInfo (Windows XP and later; no system that old runs
+ * on ARM64). Both are looked up by name, so that the program starts on every Windows.
+ * The numbers are the IMAGE_FILE_MACHINE values of <winnt.h>.
+ */
+#if defined(_M_IX86) || defined(__i386__)
+#define CS2X_PROCESSOR 0x014c
+#define CS2X_PROCESSOR_NAME "x86"
+#elif defined(_M_X64) || defined(__x86_64__)
+#define CS2X_PROCESSOR 0x8664
+#define CS2X_PROCESSOR_NAME "x64"
+#elif defined(_M_ARM64) || defined(__aarch64__)
+#define CS2X_PROCESSOR 0xaa64
+#define CS2X_PROCESSOR_NAME "ARM64"
+#endif
+#endif
+
+#if defined(CS2X_PROCESSOR)
+typedef int (__stdcall *cs2x_system_function)(void);
+extern void* __stdcall GetModuleHandleA(const char* name);
+extern cs2x_system_function __stdcall GetProcAddress(void* module, const char* name);
+extern void* __stdcall GetCurrentProcess(void);
+
+/* SYSTEM_INFO of <sysinfoapi.h>. */
+typedef struct cs2x_system_info
+{
+    unsigned short architecture;
+    unsigned short reserved;
+    unsigned long page_size;
+    void* lowest_address;
+    void* highest_address;
+    size_t processor_mask;
+    unsigned long processors;
+    unsigned long processor_type;
+    unsigned long granularity;
+    unsigned short processor_level;
+    unsigned short processor_revision;
+} cs2x_system_info;
+
+static unsigned cs2x_machine_processor(void)
+{
+    void* kernel = GetModuleHandleA("kernel32.dll");
+    int (__stdcall *machines)(void* process, unsigned short* process_machine, unsigned short* native_machine);
+    void (__stdcall *system_info)(cs2x_system_info* info);
+    unsigned short process_machine = 0;
+    unsigned short native_machine = 0;
+    cs2x_system_info info;
+    if (kernel == NULL) return CS2X_PROCESSOR;
+    machines = (int (__stdcall *)(void*, unsigned short*, unsigned short*))GetProcAddress(kernel, "IsWow64Process2");
+    if (machines != NULL && machines(GetCurrentProcess(), &process_machine, &native_machine)) return native_machine;
+    system_info = (void (__stdcall *)(cs2x_system_info*))GetProcAddress(kernel, "GetNativeSystemInfo");
+    if (system_info == NULL) return CS2X_PROCESSOR;
+    memset(&info, 0, sizeof(info));
+    info.architecture = 0xffff;
+    system_info(&info);
+    /* PROCESSOR_ARCHITECTURE_INTEL, _AMD64 and _ARM64. */
+    if (info.architecture == 0) return 0x014c;
+    if (info.architecture == 9) return 0x8664;
+    if (info.architecture == 12) return 0xaa64;
+    return 0;
+}
+
+static void cs2x_require_own_processor(void)
+{
+    unsigned machine = cs2x_machine_processor();
+    if (machine == CS2X_PROCESSOR) return;
+    fputs("CS2X: this program was built for " CS2X_PROCESSOR_NAME " processors and this machine has ", stderr);
+    fputs(machine == 0x014c ? "an x86" : machine == 0x8664 ? "an x64" : machine == 0xaa64 ? "an ARM64" : "another kind of", stderr);
+    fputs(" processor. A CS2X program runs only on the kind of processor it was built for. Build it for this machine (cs2x --platform), or run it on a machine with " CS2X_PROCESSOR_NAME " processors.\n", stderr);
+    fflush(stderr);
+    exit(70);
+}
+#endif
+
 void cs2x_runtime_init(const cs2x_type* string_type)
 {
     /* volatile keeps compilers from folding (and rejecting) the divisions by zero */
     volatile double zero = 0.0;
+#if defined(CS2X_PROCESSOR)
+    cs2x_require_own_processor();
+#endif
     cs2x_gc_init();
+#if defined(CS2X_GC_PORTABLE) /* cs2x-feature: gc-portable */
+    /*
+     * An exception on its way to a handler is referred to by this variable alone. Where every
+     * thread has its own, this is the main thread's, and the others are fields of their objects.
+     */
+    cs2x_gc_add_roots(&cs2x_exception, 1, sizeof(cs2x_object*));
+#else /* cs2x-feature */
+#endif /* cs2x-feature */
     cs2x_string_type = string_type;
     cs2x_double_nan = zero / zero;
     cs2x_double_infinity = 1.0 / zero;

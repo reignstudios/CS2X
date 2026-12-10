@@ -1,5 +1,6 @@
 using CS2X.Core;
 using CS2X.Core.Projects;
+using CS2X.Core.Platforms;
 using CS2X.Core.Targets;
 using CS2X.Emitter.C;
 using CS2X.Emitter.C.Toolchain;
@@ -7,17 +8,19 @@ using CS2X.Emitter.C.Toolchain;
 namespace CS2X.CLI;
 
 /// <summary>
-/// The cs2x command line: transpiles a C# project to C for a target and optionally builds and runs it.
+/// The cs2x command line: transpiles a C# project to a target (C) for a platform and optionally
+/// builds and runs it. The target is the output ("--target c"), the platform is what the program
+/// runs on ("--platform win-11").
 /// Exit codes: 0 success, 1 errors in the C# program, 2 bad command line, 3 native build failed.
 /// With --run the exit code of the program is returned.
 /// </summary>
 public static class Program
 {
     /// <summary>
-    /// The emitters of this cs2x. The target chooses among them: the first that supports it is
-    /// used. Phase 1 has the C emitter only.
+    /// The targets of this cs2x, one per emitter: what "--target" chooses among. The first is
+    /// the one a command line without "--target" gets. Phase 1 has the C target only.
     /// </summary>
-    public static IReadOnlyList<EmitterInfo> Emitters { get; } = new[] { CTargetSettings.Emitter };
+    public static IReadOnlyList<Target> Targets { get; } = new[] { CCompiler.Target };
 
     private const int ExitSuccess = 0;
     private const int ExitCompileError = 1;
@@ -49,6 +52,7 @@ public static class Program
 
         if (args[0] == "toolchains") return ListToolchains();
         if (args[0] == "targets") return ListTargets();
+        if (args[0] == "platforms") return ListPlatforms();
 
         string? project = null;
         string? output = null;
@@ -57,6 +61,7 @@ public static class Program
         bool run = false;
         bool optimize = true;
         bool quiet = false;
+        Target target = Targets[0];
         var emitterOptions = new CEmitterOptions();
         var programArguments = new List<string>();
 
@@ -98,10 +103,28 @@ public static class Program
                     {
                         string? value = Next();
                         if (value == null) return ExitUsage;
-                        emitterOptions.Target = TargetCatalog.Find(value);
-                        if (emitterOptions.Target == null)
+                        Target? named = Target.Find(Targets, value);
+                        if (named == null)
                         {
-                            Console.Error.WriteLine($"cs2x: unknown target '{value}'. The targets are: {string.Join(", ", TargetCatalog.Names)}. Run 'cs2x targets' for what each one is.");
+                            // The platform was given with this option once; say where it goes now.
+                            Console.Error.WriteLine(PlatformCatalog.Find(value) != null
+                                ? $"cs2x: '{value}' is a platform, not a target. Give it with --platform: --platform {value}. --target names the output; the targets are: {TargetNames}."
+                                : $"cs2x: unknown target '{value}'. The targets are: {TargetNames}. Run 'cs2x targets' for what each one is. A platform, such as win-11, is given with --platform.");
+                            return ExitUsage;
+                        }
+                        target = named;
+                        break;
+                    }
+                case "--platform":
+                    {
+                        string? value = Next();
+                        if (value == null) return ExitUsage;
+                        emitterOptions.Platform = PlatformCatalog.Find(value);
+                        if (emitterOptions.Platform == null)
+                        {
+                            Console.Error.WriteLine(Target.Find(Targets, value) != null
+                                ? $"cs2x: '{value}' is a target, not a platform. Give it with --target: --target {value}. --platform names what the program runs on; the platforms are: {string.Join(", ", PlatformCatalog.Names)}."
+                                : $"cs2x: unknown platform '{value}'. The platforms are: {string.Join(", ", PlatformCatalog.Names)}. Run 'cs2x platforms' for what each one is.");
                             return ExitUsage;
                         }
                         break;
@@ -138,6 +161,9 @@ public static class Program
                     break;
                 case "--stack-nulling":
                     emitterOptions.StackNulling = true;
+                    break;
+                case "--shadow-stack":
+                    emitterOptions.ShadowStack = true;
                     break;
                 case "--static-constructor-checks":
                     emitterOptions.StaticConstructorChecks = true;
@@ -186,16 +212,24 @@ public static class Program
             return ExitUsage;
         }
 
-        if (!string.Equals(emitterOptions.GarbageCollector, "boehm", StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(emitterOptions.GarbageCollector, CEmitter.PortableCollector, StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(emitterOptions.GarbageCollector, CEmitter.BoehmCollector, StringComparison.OrdinalIgnoreCase))
         {
-            Console.Error.WriteLine($"cs2x: garbage collector '{emitterOptions.GarbageCollector}' is not supported. Only 'boehm' is available.");
+            Console.Error.WriteLine($"cs2x: garbage collector '{emitterOptions.GarbageCollector}' is not supported. It is --gc {CEmitter.PortableCollector} or --gc {CEmitter.BoehmCollector}.");
             return ExitUsage;
         }
 
-        emitterOptions.Target ??= TargetCatalog.Host();
-        if (EmitterInfo.Select(Emitters, emitterOptions.Target, out string? noEmitter) == null)
+        if (emitterOptions.ShadowStack && !string.Equals(emitterOptions.GarbageCollector, CEmitter.PortableCollector, StringComparison.OrdinalIgnoreCase))
         {
-            Console.Error.WriteLine("cs2x: " + noEmitter);
+            Console.Error.WriteLine($"cs2x: --shadow-stack is a way PortableGC finds references; garbage collector '{emitterOptions.GarbageCollector}' has no use for it. Build with --gc {CEmitter.PortableCollector}.");
+            return ExitUsage;
+        }
+
+        // Without --platform the program is for this machine. The target says whether it has anything for the platform.
+        emitterOptions.Platform ??= PlatformCatalog.Host();
+        if (target.CannotBuildFor(emitterOptions.Platform) is string unsupported)
+        {
+            Console.Error.WriteLine("cs2x: " + unsupported);
             return ExitUsage;
         }
 
@@ -240,9 +274,9 @@ public static class Program
         }
         if (compilers.Count == 0) return ExitSuccess;
 
-        // Each compiler is looked up for the target: of several Visual C++ versions on a machine,
-        // the one that produces programs for the target's system and architecture is used.
-        NativePlatformTarget platform = compiled.Emit.Target.Platform;
+        // Each compiler is looked up for the platform: of several Visual C++ versions on a machine,
+        // the one that produces programs for the platform's system and architecture is used.
+        NativePlatform platform = compiled.Emit.PlatformSettings.Platform;
         var toolchains = new List<CToolchain>();
         foreach (string name in compilers)
         {
@@ -255,7 +289,7 @@ public static class Program
             CToolchain? toolchain;
             if (name == "auto")
             {
-                // The first compiler that can build for the target; when none can, the first one says why.
+                // The first compiler that can build for the platform; when none can, the first one says why.
                 var candidates = CToolchainLocator.FindAll().Select(each => CToolchainLocator.Find(each.Name, platform) ?? each).ToList();
                 toolchain = candidates.FirstOrDefault(each => each.CannotBuildFor(platform) == null) ?? candidates.FirstOrDefault();
             }
@@ -312,29 +346,29 @@ public static class Program
         {
             Console.WriteLine(toolchain);
 
-            // What it can build for decides which targets it is refused for (CToolchain.CannotBuildFor).
+            // What it can build for decides which platforms it is refused for (CToolchain.CannotBuildFor).
             string oldest = toolchain.MinimumOperatingSystemVersion != null ? $" {toolchain.MinimumOperatingSystemVersion} and later" : "";
-            Console.WriteLine($"  builds for {toolchain.OperatingSystem}{oldest}, {TargetCatalog.ArchitectureName(toolchain.Architecture)}");
+            Console.WriteLine($"  builds for {toolchain.OperatingSystem}{oldest}, {PlatformCatalog.ArchitectureName(toolchain.Architecture)}");
         }
 
-        // "msvc" is every Visual C++ on the machine; the target picks one of them.
+        // "msvc" is every Visual C++ on the machine; the platform picks one of them.
         IReadOnlyList<MsvcSetup> setups = CToolchainLocator.MsvcSetups;
         if (setups.Count > 0)
         {
             Console.WriteLine();
-            Console.WriteLine("Visual C++ on this machine (msvc uses the newest one that builds for the target):");
+            Console.WriteLine("Visual C++ on this machine (msvc uses the newest one that builds for the platform):");
             foreach (IGrouping<string, MsvcSetup> group in setups.GroupBy(setup => setup.Name))
             {
                 // The oldest Windows can differ by architecture: Windows XP is 5.1 on x86 and 5.2 on x64.
                 string builds = string.Join("; ", group.GroupBy(setup => setup.MinimumWindows).Select(oldest =>
-                    string.Join(", ", oldest.Select(setup => TargetCatalog.ArchitectureName(setup.Architecture))) + $" for Windows {oldest.Key} and later"));
+                    string.Join(", ", oldest.Select(setup => PlatformCatalog.ArchitectureName(setup.Architecture))) + $" for Windows {oldest.Key} and later"));
                 Console.WriteLine($"  {group.Key}: {builds}");
             }
         }
 
         Console.WriteLine();
-        Console.WriteLine("Targets and the compilers that can build for them:");
-        foreach (NativePlatformTarget platform in TargetCatalog.All.OfType<NativePlatformTarget>())
+        Console.WriteLine("Platforms and the compilers that can build for them:");
+        foreach (NativePlatform platform in PlatformCatalog.All.OfType<NativePlatform>())
         {
             var able = new List<string>();
             foreach (CToolchain toolchain in toolchains)
@@ -355,26 +389,42 @@ public static class Program
         Console.WriteLine();
         foreach (string note in CToolchainLocator.SearchNotes) Console.WriteLine("note - " + note);
         string? boehm = CBuilder.FindBoehm();
-        Console.WriteLine(boehm != null ? "bdwgc: " + boehm : "bdwgc: not found (run ThirdParty/fetch-bdwgc.ps1 or set CS2X_BDWGC)");
+        Console.WriteLine(boehm != null
+            ? "bdwgc: " + boehm + (CBuilder.BoehmVersion(boehm) is { } version ? " (" + version + ")" : "")
+            : "bdwgc: not found (run ThirdParty/fetch-bdwgc.ps1 or set CS2X_BDWGC)");
         return toolchains.Count > 0 ? ExitSuccess : ExitBuildError;
     }
 
+    private static string TargetNames => string.Join(", ", Targets.Select(each => each.Name));
+
     private static int ListTargets()
     {
-        NativePlatformTarget host = TargetCatalog.Host();
-        foreach (Target target in TargetCatalog.All)
+        foreach (Target target in Targets)
         {
-            string line = target.Name.PadRight(14) + target.Description;
-            if (target is NativePlatformTarget platform)
+            Console.WriteLine(target.Name.PadRight(14) + target.Description + "; for " + target.SupportedPlatforms);
+        }
+        Console.WriteLine();
+        Console.WriteLine($"Without --target: {Targets[0].Name}.");
+        Console.WriteLine("A target is the output. What the program runs on is the platform: run 'cs2x platforms'.");
+        return ExitSuccess;
+    }
+
+    private static int ListPlatforms()
+    {
+        NativePlatform host = PlatformCatalog.Host();
+        foreach (Platform platform in PlatformCatalog.All)
+        {
+            string line = platform.Name.PadRight(14) + platform.Description;
+            if (platform is NativePlatform native)
             {
-                line += platform.CpuFeatures.Count > 0 ? "; CPU: " + string.Join(", ", platform.CpuFeatures) : "; CPU: the base of the architecture";
+                line += native.CpuFeatures.Count > 0 ? "; CPU: " + string.Join(", ", native.CpuFeatures) : "; CPU: the base of the architecture";
             }
             Console.WriteLine(line);
         }
         Console.WriteLine();
-        Console.WriteLine(TargetCatalog.Find(host.Name) != null
-            ? $"Without --target: {host.Name} (this machine)."
-            : $"Without --target: {host.Description}.");
+        Console.WriteLine(PlatformCatalog.Find(host.Name) != null
+            ? $"Without --platform: {host.Name} (this machine)."
+            : $"Without --platform: {host.Description}.");
         return ExitSuccess;
     }
 
@@ -382,24 +432,32 @@ public static class Program
     {
         Console.WriteLine(
             """
-            cs2x - C# subset transpiler for a target platform (C emitter)
+            cs2x - C# subset transpiler: a target (the output, C) for a platform
 
             Usage:
               cs2x <project.csproj | directory> [options] [-- program arguments]
               cs2x toolchains            list the C compilers and the BoehmGC source that were found
-              cs2x targets               list the targets
+              cs2x targets               list the targets (the outputs)
+              cs2x platforms             list the platforms
 
             Options:
-                  --target <name>        the platform the program is for: win-xp, win-7, win-10,
+                  --target <name>        the output the program is transpiled to: c (C source,
+                                         and with --compiler a native program). Default: c, the
+                                         only target so far.
+                  --platform <name>      the platform the program is for: win-xp, win-7, win-10,
                                          win-11 (x64, and 32-bit x86 for win-xp; add -x86, -x64
                                          or -arm64 for another architecture where the system has
                                          one). Default: the system of this machine.
-                                         The target decides what the emitter may use: for C, the
+                                         The platform decides what the target may use: for C, the
                                          C standard (C89 always compiles; newer C only where the
-                                         target has it), the CPU features and the oldest system
+                                         platform has it), the CPU features and the oldest system
                                          the executable starts on. A C compiler that cannot build
-                                         for the target is refused. Of several Visual C++ versions
-                                         on a machine, msvc is the newest that can.
+                                         for the platform is refused. Of several Visual C++
+                                         versions on a machine, msvc is the newest that can.
+                                         A program runs only on the kind of processor it was
+                                         built for: started on a machine with another (an x86
+                                         program on x64, an x64 program on ARM64), it says so
+                                         and ends.
               -o, --output <dir>         where to write the C code (default: <project>/obj/cs2x)
                   --single-file          write the whole program as one .c file (the default)
                   --multi-file           write one header and one .c file per C# type, plus the
@@ -409,7 +467,13 @@ public static class Program
                   --run                  run the executable after building it (implies --compiler auto)
                   --debug                build without optimization and with debug information
                                          (an optimized GCC build for Windows has no symbol table)
-                  --gc <name>            garbage collector (only 'boehm' is supported)
+                  --gc <name>            garbage collector: portable (the default, part of the
+                                         generated program) or boehm (BoehmGC, built from its source)
+                  --shadow-stack         PortableGC finds the references a function holds in a
+                                         list the generated code keeps, not by reading the stack
+                                         and the registers. It is what a platform gets whose stack
+                                         the collector cannot read; the option asks for it on
+                                         any platform, with or without threads, to compare the two.
                   --bdwgc <dir>          BoehmGC source tree (default: ThirdParty/bdwgc, or CS2X_BDWGC)
 
             Performance and size options. A program is built for maximum performance by default:
@@ -435,7 +499,7 @@ public static class Program
             are defined in every project exactly when the option is on.
 
             Threads (System.Threading: Thread, lock, Lock, Monitor, Interlocked, [ThreadStatic]).
-            A program that starts threads gets threads of the system where the target has them
+            A program that starts threads gets threads of the system where the platform has them
             (Windows), built for speed. A program that cannot start a thread pays nothing for
             them, with or without these options.
                   --static-constructor-checks
@@ -448,8 +512,8 @@ public static class Program
                                          are. Emulated threads always wait.
                   --thread-emulation[=stackful|nested]
                                          run every thread of the program on one thread of the
-                                         system, taking turns. It is what a target without threads
-                                         gets; on other targets it is for testing that path.
+                                         system, taking turns. It is what a platform without threads
+                                         gets; on other platforms it is for testing that path.
                                          Emulated threads behave like real ones before they are
                                          fast: every loop checks whether another thread is due.
                                          stackful: every thread has its own stack (Windows:
@@ -457,7 +521,7 @@ public static class Program
                                          started thread runs to its end on top of another one's
                                          stack, and a program that needs more than that can give
                                          stops with a message. Without a kind: stackful where
-                                         the target has it, nested otherwise.
+                                         the platform has it, nested otherwise.
 
             Other:
               -q, --quiet                print only diagnostics and program output

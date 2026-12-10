@@ -119,7 +119,7 @@ public sealed partial class CEmitter
                     // A field of a struct value that has no storage, such as a call result.
                     return $"{ValueCore(field.Instance, effects)}.{_names.Field(field.Field)}";
                 }
-                return Place(expression, effects);
+                return Load(expression, Place(expression, effects));
 
             case IRCall call:
                 return Call(call, effects);
@@ -144,6 +144,7 @@ public sealed partial class CEmitter
 
             case IRIncrement increment:
                 {
+                    if (IsVolatileFieldPlace(increment.Target)) return VolatileIncrement(increment.Target, increment.IsDecrement, increment.IsPostfix, effects);
                     string target = Place(increment.Target, effects);
                     string op = increment.IsDecrement ? "--" : "++";
                     return increment.IsPostfix ? $"({target}{op})" : $"({op}{target})";
@@ -208,10 +209,7 @@ public sealed partial class CEmitter
                 return LocalName(local.Local);
 
             case IRParameterReference parameter:
-                {
-                    string name = _fn.Scope.Parameters[parameter.Parameter];
-                    return parameter.Parameter.IsByReference ? $"(*{name})" : name;
-                }
+                return parameter.Parameter.IsByReference ? $"(*{_fn.Scope.Parameters[parameter.Parameter]})" : ParameterText(parameter.Parameter);
 
             case IRThis instance:
                 return instance.Type.Kind == IRTypeKind.Struct ? "(*self)" : "self";
@@ -315,6 +313,51 @@ public sealed partial class CEmitter
         return effects.Count == 0 ? place : $"(*{Comma(effects, "&" + place)})";
     }
 
+    // A volatile field where threads are real (IsVolatileField) is read and written through
+    // CS2X_VOLATILE_READ and CS2X_VOLATILE_WRITE of cs2x_threads.h. They are what C# promises of
+    // such a field, which C's volatile is not: C keeps the order of volatile accesses among
+    // themselves only, so a compiler may write an ordinary field after the volatile one that
+    // tells another thread it has been written, or keep that ordinary field in a register past
+    // the volatile read that waits for the other thread (GCC does both).
+
+    /// <summary>True when the storage location is a volatile field of a program with real threads.</summary>
+    private bool IsVolatileFieldPlace(IRExpression expression)
+    {
+        while (expression is IRSequence sequence) expression = sequence.Value;
+        return expression is IRFieldAccess { Field: { } field } && IsVolatileField(field);
+    }
+
+    /// <summary>The C expression that reads a storage location, from its lvalue.</summary>
+    private string Load(IRExpression source, string place)
+    {
+        return IsVolatileFieldPlace(source) ? $"CS2X_VOLATILE_READ({CType(source.Type)}, {Unwrap(place)})" : place;
+    }
+
+    /// <summary>The C expression that stores a value to a storage location, from its lvalue. Its value is the value stored.</summary>
+    private string Store(IRExpression target, string place, string value)
+    {
+        return IsVolatileFieldPlace(target)
+            ? $"CS2X_VOLATILE_WRITE({CType(target.Type)}, {Unwrap(place)}, {Unwrap(value)})"
+            : $"({place} = {Unwrap(value)})";
+    }
+
+    /// <summary>
+    /// "field++" and its three relatives for a volatile field: a read and a write, as in C# (the
+    /// two together are not atomic there either). The value is the field's before or after.
+    /// </summary>
+    private string VolatileIncrement(IRExpression target, bool decrement, bool postfix, List<string> effects)
+    {
+        string type = CType(target.Type);
+        string pointer = NewTemporary(type + "*");
+        string old = NewTemporary(type);
+        effects.Add($"{pointer} = {Address(target, effects)}");
+        effects.Add($"{old} = {Load(target, "*" + pointer)}");
+        string changed = Store(target, "*" + pointer, $"(({type})({old} {(decrement ? "-" : "+")} 1))");
+        if (!postfix) return changed;
+        effects.Add(changed);
+        return old;
+    }
+
     private bool IsVolatileStorage(IRExpression expression)
     {
         // A C# volatile field is a C volatile member where threads are real (FieldCType).
@@ -386,9 +429,15 @@ public sealed partial class CEmitter
     /// Operands without side effects are left in place. When two of them fail different checks in one
     /// expression (a null array on one side, an index out of range on the other), which exception is
     /// raised is therefore still the C compiler's choice.
+    ///
+    /// With a shadow stack and <paramref name="hold"/> the operands are those of a call, during
+    /// which something can collect: an operand the function does not hold yet (HeldValue,
+    /// HeldAddress) is copied to a temporary of its frame, like one that must be evaluated early.
+    /// Such an operand is never one that IsStable accepts, so where it is evaluated is the same.
     /// </summary>
-    private string[] Operands(IReadOnlyList<Operand> operands, List<string> effects, bool completeFirst = false)
+    private string[] Operands(IReadOnlyList<Operand> operands, List<string> effects, bool completeFirst = false, bool hold = false)
     {
+        hold &= _shadow;
         int count = operands.Count;
         var result = new string[count];
         var forced = new bool[count];
@@ -437,6 +486,10 @@ public sealed partial class CEmitter
             }
             if (!spill && i == last && i == bound) spill = spillLast;
             if (!spill && completeFirst) spill = IRAnalysis.HasSideEffects(expression);
+            bool held = !hold || (operand.Mode == OperandMode.Value
+                ? !IsSlotType(expression.Type) || HeldValue(expression, operands)
+                : HeldAddress(expression, operands));
+            if (!held) spill = true;
 
             // What the first operand must do beforehand may simply be done first. The same holds for
             // an operand that is copied to a temporary: every operand before it has been copied too
@@ -449,7 +502,7 @@ public sealed partial class CEmitter
                     {
                         int mark = _fn.Temporaries.Count;
                         string value = hoist != null ? ValueCore(expression, hoist) : Value(expression);
-                        if (spill && !IsTemporarySince(value, mark))
+                        if (spill && !IsTemporarySince(value, mark) && (held || forced[i] || !IsHeldTemporary(value, mark)))
                         {
                             string temporary = NewTemporary(CType(expression.Type));
                             effects.Add($"{temporary} = {Unwrap(value)}");
@@ -497,7 +550,7 @@ public sealed partial class CEmitter
     {
         for (int i = mark; i < _fn.Temporaries.Count; i++)
         {
-            if (_fn.Temporaries[i].Name == text) return true;
+            if (_fn.Temporaries[i].Text == text) return true;
         }
         return false;
     }
@@ -636,7 +689,11 @@ public sealed partial class CEmitter
     }
 
     /// <summary>In a program that can start a thread the trigger is the one that waits for another thread (cs2x_threads.h).</summary>
-    private string StaticConstructorTrigger(IRType type) => $"{(_threaded ? "CS2X_CCTOR_THREADED" : "CS2X_CCTOR")}({_names.Type(type)})";
+    private string StaticConstructorTrigger(IRType type)
+    {
+        Safepoint();
+        return $"{(_threaded ? "CS2X_CCTOR_THREADED" : "CS2X_CCTOR")}({_names.Type(type)})";
+    }
 
     // ---------------------------------------------------------------------------------------------
     // Literals and defaults
@@ -802,12 +859,13 @@ public sealed partial class CEmitter
 
         // C# checks the receiver of a call after it has evaluated the arguments (callvirt), so a null
         // receiver does not keep their side effects from happening.
-        string[] texts = Operands(operands, effects, completeFirst: checkNull);
-        var parts = new List<string>();
-
         // With real threads a method of Interlocked or Volatile is the atomic operation it names,
         // not its C# body (IRMethod.AtomicName; "Atomic operations" in cs2x_threads.h).
         bool atomic = IsAtomicOperation(target);
+        if (!atomic) Safepoint();
+        string[] texts = Operands(operands, effects, completeFirst: checkNull, hold: !atomic);
+        var parts = new List<string>();
+
         string function = target.IsExtern ? target.NativeName ?? "cs2x_missing_native" : atomic ? target.AtomicName! : _names.Method(target);
 
         if (firstArgument == 1)
@@ -903,6 +961,7 @@ public sealed partial class CEmitter
 
         string cType = CType(type);
         string instance = NewTemporary(cType);
+        Safepoint();
         effects.Add($"{instance} = ({cType})cs2x_object_new({TypeInfo(type)})");
         if (creation.Constructor != null)
         {
@@ -914,6 +973,7 @@ public sealed partial class CEmitter
     private string NewArray(IRNewArray array, List<string> effects)
     {
         string cType = CType(array.Type);
+        Safepoint();
         string allocation = $"(({cType})cs2x_array_new({TypeInfo(array.Type)}, {Unwrap(ValueCore(array.Length, effects))}))";
         if (array.Elements == null || array.Elements.Count == 0) return allocation;
 
@@ -942,12 +1002,13 @@ public sealed partial class CEmitter
         {
             bool checkNull = NeedsNullCheck(creation.Target);
             bool dispatch = creation.IsVirtual && method.VirtualSlot >= 0;
-            string[] texts = Operands(new[] { new Operand(creation.Target, OperandMode.Value, repeatable: checkNull || dispatch) }, effects);
+            string[] texts = Operands(new[] { new Operand(creation.Target, OperandMode.Value, repeatable: checkNull || dispatch) }, effects, hold: true);
             string instance = checkNull ? $"CS2X_NOT_NULL({Unwrap(texts[0])})" : texts[0];
             if (dispatch) function = VirtualFunction(method, instance);
             target = AsObject(creation.Target.Type, instance);
         }
 
+        Safepoint();
         return $"(({CType(creation.Type)})cs2x_delegate_new({TypeInfo(creation.Type)}, {target}, (cs2x_function){function}))";
     }
 
@@ -984,7 +1045,20 @@ public sealed partial class CEmitter
 
             case IRCastKind.Box:
                 {
-                    string boxed = $"cs2x_box({TypeInfo(operand.Type)}, {Address(operand, effects)})";
+                    Safepoint();
+                    string address;
+                    if (_shadow && IsLValue(operand) && !HeldAddress(operand, Array.Empty<Operand>()))
+                    {
+                        // The value is in an object nothing holds while the box is allocated: a copy is boxed.
+                        string copy = NewTemporary(CType(operand.Type));
+                        effects.Add($"{copy} = {Unwrap(ValueCore(operand, effects))}");
+                        address = "&" + copy;
+                    }
+                    else
+                    {
+                        address = Address(operand, effects);
+                    }
+                    string boxed = $"cs2x_box({TypeInfo(operand.Type)}, {address})";
                     return cType == "cs2x_object*" ? boxed : $"(({cType}){boxed})";
                 }
 
@@ -1171,7 +1245,7 @@ public sealed partial class CEmitter
                 new[] { new Operand(instance, OperandMode.Value, repeatable: checkNull), new Operand(value, hoist: true) },
                 effects,
                 checkNull || StoresInto(value, target));
-            return $"({ReferenceFieldText(access, parts[0], checkNull)} = {Unwrap(parts[1])})";
+            return Store(target, ReferenceFieldText(access, parts[0], checkNull), parts[1]);
         }
 
         // What is left are variables, static fields and fields of structs. Nothing is checked when
@@ -1183,7 +1257,7 @@ public sealed partial class CEmitter
         {
             string temporary = NewTemporary(CType(value.Type));
             effects.Add($"{temporary} = {Unwrap(ValueCore(value, effects))}");
-            return $"({Place(target, effects)} = {temporary})";
+            return Store(target, Place(target, effects), temporary);
         }
 
         bool isStatic = target is IRFieldAccess { Instance: null };
@@ -1195,11 +1269,11 @@ public sealed partial class CEmitter
             // simply run before the assignment.
             string place = Place(target, effects);
             string text = ValueCore(value, effects);
-            return $"({place} = {Unwrap(text)})";
+            return Store(target, place, text);
         }
 
         string[] texts = Operands(new[] { new Operand(target, OperandMode.Target), new Operand(value) }, effects, storesInside);
-        return $"({texts[0]} = {Unwrap(texts[1])})";
+        return Store(target, texts[0], texts[1]);
     }
 
     /// <summary>
@@ -1296,7 +1370,7 @@ public sealed partial class CEmitter
                 && op is IRBinaryOperator.Add or IRBinaryOperator.Subtract or IRBinaryOperator.Multiply
                     or IRBinaryOperator.BitwiseAnd or IRBinaryOperator.BitwiseOr or IRBinaryOperator.ExclusiveOr
                 && !IsSmall(targetType);
-            if (direct)
+            if (direct && !IsVolatileFieldPlace(target))
             {
                 string symbol = op switch
                 {
@@ -1309,14 +1383,14 @@ public sealed partial class CEmitter
                 };
                 return $"({place} {symbol} {Unwrap(right)})";
             }
-            return $"({place} = {Unwrap(Combine(place, right))})";
+            return Store(target, place, Combine(Load(target, place), right));
         }
 
         // General case: fix the storage location, read it, then evaluate the right operand (C# order).
         string pointer = NewTemporary(targetC + "*");
         string old = NewTemporary(targetC);
         effects.Add($"{pointer} = {Address(target, effects)}");
-        effects.Add($"{old} = *{pointer}");
+        effects.Add($"{old} = {Load(target, "*" + pointer)}");
         string rightText = ValueCore(value, effects);
         string result = Combine(old, rightText);
         if (IRAnalysis.HasSideEffects(value))
@@ -1327,6 +1401,6 @@ public sealed partial class CEmitter
             effects.Add($"{combined} = {Unwrap(result)}");
             result = combined;
         }
-        return $"(*{pointer} = {Unwrap(result)})";
+        return Store(target, "*" + pointer, result);
     }
 }

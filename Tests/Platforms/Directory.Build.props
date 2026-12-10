@@ -1,11 +1,11 @@
 <Project>
 
   <!--
-    Programs that show what a setting of the target does (Tests\CS2X.Tests\TargetBuildTests.cs).
-    What they print depends on the target and is not compared with .NET:
+    Programs that show what a setting of the platform does (Tests\CS2X.Tests\PlatformBuildTests.cs).
+    What they print depends on the platform and is not compared with .NET:
 
       Collections   the least a program allocates between two collections
-                    (CTargetSettings.CollectorMinimumAllocation). Prints how many collections
+                    (CPlatformSettings.CollectorMinimumAllocation). Prints how many collections
                     128 MB of small objects that die at once took.
 
     They share the settings of the test applications.

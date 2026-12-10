@@ -103,6 +103,7 @@ public sealed partial class CEmitter
         // Emitting the bodies discovered these, like the string literals, so they go to the same file.
         var startup = new CWriter();
         WriteDisposers(startup);
+        WriteStaticRoots(startup);
         WriteHooksAndMain(startup);
 
         var main = new StringBuilder();
@@ -125,7 +126,7 @@ public sealed partial class CEmitter
         header.Append(FileComment(project,
             "Declarations shared by all generated .c files. Do not edit; change the C# source instead.",
             "",
-            $"To build the program, compile every .c file of this directory with {string.Join(" and ", result.Defines.Concat(result.Target.Defines))} defined",
+            $"To build the program, compile every .c file of this directory with {string.Join(" and ", result.Defines.Concat(result.PlatformSettings.Defines))} defined",
             "and link the objects with the garbage collector into one executable."));
         header.Append("#ifndef ").Append(guard).Append('\n');
         header.Append("#define ").Append(guard).Append("\n\n");
@@ -140,9 +141,9 @@ public sealed partial class CEmitter
 
         foreach (string file in headers)
         {
-            string target = Path.Combine(result.OutputDirectory, Path.GetFileName(file));
-            CopyNative(file, target);
-            result.HeaderFiles.Add(target);
+            string destination = Path.Combine(result.OutputDirectory, Path.GetFileName(file));
+            CopyNative(file, destination);
+            result.HeaderFiles.Add(destination);
         }
 
         string headerPath = Path.Combine(result.OutputDirectory, headerName);
@@ -162,9 +163,9 @@ public sealed partial class CEmitter
 
         foreach (string file in sources)
         {
-            string target = Path.Combine(result.OutputDirectory, Path.GetFileName(file));
-            CopyNative(file, target);
-            result.SourceFiles.Add(target);
+            string destination = Path.Combine(result.OutputDirectory, Path.GetFileName(file));
+            CopyNative(file, destination);
+            result.SourceFiles.Add(destination);
         }
     }
 

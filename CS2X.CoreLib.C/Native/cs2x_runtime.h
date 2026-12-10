@@ -34,8 +34,8 @@
 
 /*
  * This file, cs2x_runtime.c and all generated code are C89 and compile as strict C89 with every
- * compiler; that is what a legacy platform gets. The target of a build (cs2x --target) decides
- * whether the C compiler is asked for a newer standard (CTargetSettings in CS2X.Emitter.C), and
+ * compiler; that is what a legacy platform gets. The platform of a build (cs2x --platform) decides
+ * whether the C compiler is asked for a newer standard (CPlatformSettings in CS2X.Emitter.C), and
  * when it is, two features of newer C are used, through the macros below and nowhere else.
  *
  * Each is here because it measurably helps. Measured on Windows 11 x64 with GCC 16.2, Clang 22.1
@@ -74,9 +74,22 @@
 
 /* ---- Garbage collector selection ------------------------------------------------------- */
 
+#if defined(CS2X_GC_PORTABLE) /* cs2x-feature: gc-portable */
+/*
+ * PortableGC (cs2x_gc_portable.c), the collector of CS2X itself. It traces the references
+ * inside objects exactly, from the type of each object, so a program built with it has more
+ * in its type records than one built with BoehmGC, which looks at every word: see cs2x_type
+ * below and cs2x_gc_portable.h.
+ *
+ * The lines with a "feature" mark at their end are for the C emitter: a program built with another
+ * collector gets this file without these parts and without those lines
+ * (CEmitter.WithoutFeatureParts), so its C is what it was before PortableGC existed.
+ */
+#else /* cs2x-feature */
 #if !defined(CS2X_GC_BOEHM)
 #error "CS2X: no garbage collector selected. Define CS2X_GC_BOEHM (the only collector supported in Phase 1)."
 #endif
+#endif /* cs2x-feature */
 
 /* ---- Build options --------------------------------------------------------------------- */
 
@@ -195,6 +208,18 @@ typedef struct cs2x_type {
     cs2x_uint32 size;        /* class: instance size. array: element size. value type: size of the value */
     cs2x_uint32 data_offset; /* array: offset of the first element. value type: offset of the value in its box */
     cs2x_uint32 flags;
+#if defined(CS2X_GC_PORTABLE) /* cs2x-feature: gc-portable */
+    /*
+     * Where the references are: one bit per pointer-sized slot, bit (i % 32) of word (i / 32)
+     * for slot i, set when the slot holds a reference. The slots of a class are counted from
+     * the start of the object and cover "size" bytes; those of a value type from the start of
+     * the value; those of an array of values from the start of one element. NULL when there
+     * are none (CS2X_TYPE_ATOMIC), and for an array of references, which is "length"
+     * references from data_offset on.
+     */
+    const cs2x_uint32* references;
+#else /* cs2x-feature */
+#endif /* cs2x-feature */
 } cs2x_type;
 
 /* Header of every heap object (System.Object). */
@@ -489,4 +514,10 @@ CS2X_SMALL cs2x_double cs2x_math_ceiling(cs2x_double value) { return ceil(value)
 
 #endif /* CS2X_SMALL */
 
+#if defined(CS2X_GC_PORTABLE) /* cs2x-feature: gc-portable */
+/* What a program built with PortableGC tells the collector, for every file of the runtime and of the program. */
+#include "cs2x_gc_portable.h"
+
+#else /* cs2x-feature */
+#endif /* cs2x-feature */
 #endif /* CS2X_RUNTIME_H */
