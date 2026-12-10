@@ -2,6 +2,7 @@
 
 # CS2X
 C# subset compiled to non .NET languages or platforms. (Powered by Roslyn)<br>
+NOTE: <a href="https://github.com/reignstudios/IL2X">IL2X</a> is a feature rich .NET AOT runtime if you're looking for that.
 
 ## Goals
 This project will focus on transpiling a C# subset with a modified type system.
