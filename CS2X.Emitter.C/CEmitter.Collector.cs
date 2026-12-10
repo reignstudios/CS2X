@@ -40,14 +40,13 @@ public sealed partial class CEmitter
     // ---------------------------------------------------------------------------------------------
     // Shadow stack
     //
-    // How a collector finds what running code holds is decided by the platform, one way for
-    // each, and no option changes it (CPlatformSettings.HasStackScan). Where a program can
-    // read its registers and stacks the collector does, and the generated code has nothing
-    // for it. Where it cannot (WebAssembly and asm.js) the program has a shadow stack: a
-    // function keeps the references it holds in a struct on the C stack in the program's
-    // memory. PortableGC walks the chain of those structs; BoehmGC reads that stack as it
-    // reads any, and finds them there. cs2x_runtime.h, "Shadow stack", says what is in a
-    // struct and who holds what across a call. In the emitter that is:
+    // How PortableGC finds what running code holds is decided by the platform, one way for
+    // each, and no option changes it (CPlatformSettings.HasStackScan). Where the collector can
+    // read the registers and the stacks of the program it does, and the generated code is what
+    // it is with any collector. Where it cannot (WebAssembly and asm.js) the program has a
+    // shadow stack: a function keeps the references it holds in a struct the collector walks;
+    // cs2x_gc_portable.h, "Shadow stack", says what is in it and who holds what across a call.
+    // In the emitter that is:
     //
     //   locals, temporaries      one that is a reference, a struct with references or a pointer
     //                            is a member of the struct "roots" of its function (LocalName,
@@ -82,12 +81,8 @@ public sealed partial class CEmitter
     private readonly bool _shadow;
 
 
-    /// <summary>
-    /// The platform decides, for any collector: a shadow stack where a program cannot read its
-    /// own stack. PortableGC walks the chain of frames. BoehmGC reads the C stack in the
-    /// program's memory, which is where the frames are, and so finds the same references.
-    /// </summary>
-    private bool SelectShadowStack() => !_settings.HasStackScan;
+    /// <summary>The platform decides: a shadow stack where PortableGC cannot read the stack. Another collector has no use for one.</summary>
+    private bool SelectShadowStack() => Portable && !_settings.HasStackScan;
 
     private HashSet<string>? _slotStructs;
 

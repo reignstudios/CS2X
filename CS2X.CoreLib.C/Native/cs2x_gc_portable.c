@@ -207,6 +207,11 @@ const cs2x_uint32 cs2x_delegate_references[1] = { CS2X_REF_SLOT(offsetof(cs2x_de
 char* cs2x_gc_stack_cold = NULL;
 void (*cs2x_gc_other_stacks)(void) = 0;
 
+#if defined(CS2X_SHADOW_STACK) /* cs2x-feature: shadow-stack */
+CS2X_GC_PER_THREAD cs2x_shadow_frame* cs2x_shadow_top = NULL;
+#else /* cs2x-feature */
+#endif /* cs2x-feature */
+
 /* ---- Memory of the system -------------------------------------------------------------------- */
 
 /*

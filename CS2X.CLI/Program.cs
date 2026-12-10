@@ -514,14 +514,16 @@ public static class Program
                                          (an optimized GCC build for Windows has no symbol table)
                   --gc <name>            garbage collector: portable (the default, part of the
                                          generated program) or boehm (BoehmGC, built from its source).
-                                         How a collector finds the references running code holds
+                                         boehm is only for Windows, Linux, macOS, nacl-37 and
+                                         nacl-37-x86, and every other platform has portable only.
+                                         On nacl-37 and nacl-37-x86 boehm is not for a program
+                                         that starts threads, unless they are emulated
+                                         (--thread-emulation).
+                                         How PortableGC finds the references running code holds
                                          is decided by the platform: it reads the stack and the
                                          registers, and only where a program cannot read its own
                                          stack (asmjs, wasm-2.0) the generated code keeps them
                                          in a list of its own (a shadow stack).
-                                         boehm is not available for asmjs and pnacl-37, and on a
-                                         hosted platform not for a program that starts threads,
-                                         unless they are emulated (--thread-emulation).
                   --bdwgc <dir>          BoehmGC source tree, for --gc boehm with a compiler
                                          (default: the one CS2X_BDWGC names, else ThirdParty/bdwgc)
 

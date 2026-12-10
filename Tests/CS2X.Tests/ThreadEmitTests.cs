@@ -723,9 +723,12 @@ public sealed class ThreadEmitTests
     [InlineData("pnacl-37", true, false)]
     public void Real_threads_stop_for_a_collection_by_being_asked_where_the_system_cannot_suspend_them(string name, bool asked, bool shadow)
     {
-        Assert.SkipUnless(TestEnvironment.Portable, "This is how PortableGC stops threads.");
-        CS2X.Core.Platforms.Platform platform = PlatformCatalog.Find(name)!;
-        CCompileResult compiled = Compiled("Threads/ThreadGarbage", COutputMode.MultipleFiles, ThreadSetup.Native, BuildOptions.Default, platform);
+        // PortableGC, whatever collector the test run asks for: this is how it stops threads.
+        var options = new CEmitterOptions { OutputMode = COutputMode.MultipleFiles, Platform = PlatformCatalog.Find(name)!, GarbageCollector = CEmitter.PortableCollector };
+        ThreadSetup.Native.Apply(options);
+        CCompileResult compiled = CCompiler.Compile(
+            TestEnvironment.ProgramDirectory("Threads/ThreadGarbage"), Path.Combine(TestEnvironment.ArtifactsDirectory, "ThreadGarbage-stopping-" + name), options);
+        Assert.True(compiled.Success, "Transpiling failed:\n" + string.Join("\n", compiled.Diagnostics));
         Assert.Equal(CThreadModel.Native, compiled.Emit!.ThreadModel);
         Assert.Equal(asked, compiled.Emit.Defines.Contains(CEmitter.CooperativeThreadsDefine));
         Assert.Equal(shadow, compiled.Emit.Defines.Contains(CEmitter.ShadowStackDefine));

@@ -18,15 +18,17 @@ namespace CS2X.Tests;
 ///
 /// The build is the default one plus the options the application requires, with the collector
 /// the test run asks for (TestEnvironment.WithCollector), so CS2X_TEST_GC and
-/// CS2X_TEST_GC_STRESS apply here as everywhere. How PortableGC finds what a program holds is
-/// the platform's: a shadow stack for WebAssembly and asm.js, the stack and the registers for
+/// CS2X_TEST_GC_STRESS apply here as everywhere. A run with BoehmGC has the platforms BoehmGC
+/// is allowed on, which of these is Native Client, and nothing of the others
+/// (TestEnvironment.TestedInThisRun). How PortableGC finds what a program holds is the
+/// platform's: a shadow stack for WebAssembly and asm.js, the stack and the registers for
 /// Native Client and Portable Native Client.
 /// </summary>
 public sealed class HostedAppTests
 {
     public static IEnumerable<TheoryDataRow<string, string>> Builds()
     {
-        foreach (HostedPlatform platform in PlatformCatalog.All.OfType<HostedPlatform>())
+        foreach (HostedPlatform platform in PlatformCatalog.All.OfType<HostedPlatform>().Where(TestEnvironment.TestedInThisRun))
         {
             foreach (string app in TestEnvironment.AppNames()) yield return new TheoryDataRow<string, string>(platform.Name, app);
         }

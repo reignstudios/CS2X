@@ -166,34 +166,12 @@ public sealed class CPlatformSettings
         : Hosted is { Code: HostedCode.NativeClient or HostedCode.PortableNativeClient };
 
     /// <summary>
-    /// Why a program for this platform cannot be built with BoehmGC, or null when it can.
-    /// BoehmGC is used as it is (AGENTS.md: it is changed only for a bug that blocks
-    /// something), so a platform it has no port for has PortableGC only:
-    ///
-    ///   asm.js                    the compiler of asm.js programs (Emscripten 1.x, "fastcomp")
-    ///                             takes no inline assembly, and BoehmGC's gc.h uses it for
-    ///                             every GCC and Clang (GC_reachable_here); the link fails
-    ///   Portable Native Client    the bitcode format forbids what BoehmGC's Native Client
-    ///                             port finds the static data and the stack with (the symbol
-    ///                             _end, __builtin_frame_address); the link fails
-    ///
-    /// WebAssembly and Native Client have a port, and a program there is built with a shadow
-    /// stack or without one as the platform says (HasStackScan), with either collector.
-    /// </summary>
-    public string? BoehmUnavailable => Hosted?.Code switch
-    {
-        HostedCode.AsmJs => "it does not compile with the compiler of asm.js programs (Emscripten 1.x), which takes no inline assembly",
-        HostedCode.PortableNativeClient => "it has no port for Portable Native Client, whose bitcode forbids what it finds the static data and the stack of a program with",
-        _ => null
-    };
-
-    /// <summary>
-    /// True when BoehmGC can stop the real threads of a program on this platform. On no hosted
-    /// platform as it is: its Emscripten port refuses a build for threads, and its Native Client
-    /// port stops a thread only around a system call that blocks and at a call the program has
-    /// to make itself (__nacl_suspend_thread_if_needed), which generated code does not make:
-    /// one way to stop threads per platform, and there it is PortableGC's. A program that
-    /// starts threads there is built with PortableGC, or with thread emulation.
+    /// True when BoehmGC can stop the real threads of a program on this platform. Of the
+    /// platforms BoehmGC is allowed on (PlatformCatalog.AllowsBoehm) it cannot on Native Client:
+    /// its port there stops a thread only around a system call that blocks and at a call the
+    /// program has to make itself (__nacl_suspend_thread_if_needed), which generated code does
+    /// not make: one way to stop threads per platform, and there it is PortableGC's. A program
+    /// that starts threads there is built with PortableGC, or with thread emulation.
     /// </summary>
     public bool BoehmHasThreads => Hosted == null;
 

@@ -93,9 +93,11 @@ public sealed partial class CEmitter
         _program = program;
         _options = options;
         _settings = CPlatformSettings.For(options.Platform ?? PlatformCatalog.Host());
-        if (string.Equals(options.GarbageCollector, BoehmCollector, StringComparison.OrdinalIgnoreCase) && _settings.BoehmUnavailable is { } unavailable)
+        if (string.Equals(options.GarbageCollector, BoehmCollector, StringComparison.OrdinalIgnoreCase) && !PlatformCatalog.AllowsBoehm(_settings.Platform))
         {
-            throw new CEmitException($"BoehmGC (--gc boehm) is not available for platform '{_settings.Platform.Name}': {unavailable}. Build the program with PortableGC, which is the default.");
+            throw new CEmitException(
+                $"BoehmGC (--gc boehm) is not allowed for platform '{_settings.Platform.Name}': it is built only for {PlatformCatalog.BoehmPlatforms}. " +
+                "Build the program with PortableGC, which is the default.");
         }
         _types = OrderTypes(program);
         _linkage = options.OutputMode == COutputMode.MultipleFiles ? "" : "static ";

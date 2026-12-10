@@ -99,6 +99,27 @@ public static class PlatformCatalog
     public static IReadOnlyList<string> Names { get; } = All.Select(platform => platform.Name).ToArray();
 
     /// <summary>
+    /// The platforms a program may be built with BoehmGC for ("--gc boehm"). This is the one list
+    /// of them, and it is a list of what is allowed: a platform that is not on it has PortableGC
+    /// only, and so has every platform that is added, until a rule puts it here (AGENTS.md,
+    /// "PortableGC", Default). BoehmGC is built and tested for these and for nothing else.
+    ///
+    ///   Windows, Linux, macOS    every version and architecture
+    ///   Native Client            nacl-37, nacl-37-x86
+    ///
+    /// Not on it today: wasm-2.0, asmjs, pnacl-37, and a machine with any other system.
+    /// </summary>
+    public static bool AllowsBoehm(Platform platform) => platform switch
+    {
+        NativePlatform native => native.OperatingSystem is OperatingSystemFamily.Windows or OperatingSystemFamily.Linux or OperatingSystemFamily.MacOS,
+        HostedPlatform hosted => hosted.Code == HostedCode.NativeClient,
+        _ => false
+    };
+
+    /// <summary>The list of <see cref="AllowsBoehm"/> in words, for a message.</summary>
+    public const string BoehmPlatforms = "Windows, Linux, macOS and Native Client (nacl-37, nacl-37-x86)";
+
+    /// <summary>
     /// The platform with this name, or null. Case does not matter, and the default architecture may be
     /// spelled out: "win-11-x64" is "win-11", "win-xp-x86" is "win-xp".
     /// </summary>

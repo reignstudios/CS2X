@@ -100,6 +100,9 @@ extern void (*cs2x_gc_other_stacks)(void);
 
 struct cs2x_thread;
 
+/* A variable every thread has its own of. */
+#define CS2X_GC_PER_THREAD CS2X_THREAD_LOCAL
+
 /*
  * What the collector keeps for a thread of the program, from before the thread runs until it
  * has ended (cs2x_gc_portable_threads.c). The free cells come first: taking one is what a
@@ -143,17 +146,77 @@ void cs2x_gc_world_start(void);
 void cs2x_gc_keep_free_cells(cs2x_gc_thread* thread);
 
 #else /* cs2x-feature */
+#define CS2X_GC_PER_THREAD
 #endif /* cs2x-feature */
 
 #if defined(CS2X_SHADOW_STACK) /* cs2x-feature: shadow-stack */
-/* ---- Shadow stack ---------------------------------------------------------------------------- */
+/* ---- Shadow stack --------------------------------------------------------------------------- */
 
 /*
- * The frames and their chain are in cs2x_runtime.h ("Shadow stack"): they are the platform's
- * and the same with any collector. This collector walks the chain.
+ * A generated function that holds references while something it calls may collect keeps
+ * them in one struct on its C stack, which starts with this link and is on a chain while
+ * the function runs:
  *
- * The chain of a thread that does not run. Only to be called while the collector looks for roots.
+ *     struct { cs2x_shadow_frame link; Node* next; cs2x_string* t1; ... } roots;
+ *     CS2X_SHADOW_PUSH(roots);
+ *     ...
+ *     CS2X_SHADOW_POP(roots);
+ *     return ...;
+ *
+ * In the struct are the locals and temporaries of the function that are references, structs
+ * that hold references, or pointers (the address of a field or of an array element keeps
+ * the object it points into), except a local that never holds a value while something can
+ * collect: that one is an ordinary C variable (the emitter decides, CEmitter.Frames.cs).
+ * The collector takes every word of the struct that points into a cell as a reference to
+ * that cell, exactly as it takes a word of a stack when it scans registers. So it needs no
+ * description of the struct, and the struct is not cleared: a word the function has not
+ * written yet is at worst an old reference.
+ *
+ * A function's parameters are not in its frame. The caller holds what it passes until the
+ * call returns:
+ *
+ *   - An argument that is a reference, or a struct that holds some, is a variable of the
+ *     caller's frame, a parameter of the caller, or a constant. Anything else (a field that
+ *     is read, the result of a call) goes into a temporary of the caller's frame first.
+ *   - An argument that is an address inside an object ("ref", "this" of a struct method):
+ *     the object is held in the same way, or the address goes into the caller's frame.
+ *   - A parameter the function changes (it assigns to it or to a part of it, passes it on
+ *     by reference, or calls a method of the struct it is) is copied into the function's
+ *     frame on entry: the caller holds the value it passed, not the new one.
+ *   - A result comes back in a register and is the caller's to store. Nothing can collect
+ *     between the return and that store: a collection starts at an allocation, and with
+ *     real threads also at a poll or a wait, and none of them is in between.
+ *
+ * The native runtime follows the same rule: a function of it that is given a reference may
+ * use it for as long as it runs. None of its functions makes an object and then does
+ * something that can collect while only the function itself knows the object.
+ *
+ * A function without anything of the above has no frame, and a function that calls nothing
+ * and allocates nothing (and, with real threads, has no loop) has the struct without the
+ * link and off the chain: its members are ordinary local variables then.
+ *
+ * longjmp does not put the top of the chain back. The place a throw lands at (a catch or a
+ * finally block) is in a function with a frame of its own, and sets the top to that frame
+ * (CS2X_SHADOW_RESET).
+ *
+ * Every thread of a program has its own chain, and cs2x_shadow_top is the chain of the
+ * thread that runs.
  */
+typedef struct cs2x_shadow_frame {
+    struct cs2x_shadow_frame* previous;
+    size_t count; /* the pointer-sized words that follow this link */
+} cs2x_shadow_frame;
+
+extern CS2X_GC_PER_THREAD cs2x_shadow_frame* cs2x_shadow_top;
+
+#define CS2X_SHADOW_PUSH(roots) \
+    ((roots).link.previous = cs2x_shadow_top, \
+     (roots).link.count = (sizeof(roots) - sizeof(cs2x_shadow_frame)) / sizeof(void*), \
+     cs2x_shadow_top = &(roots).link)
+#define CS2X_SHADOW_POP(roots) (cs2x_shadow_top = (roots).link.previous)
+#define CS2X_SHADOW_RESET(roots) (cs2x_shadow_top = &(roots).link)
+
+/* The chain of a thread that does not run. Only to be called while the collector looks for roots. */
 void cs2x_gc_scan_shadow(cs2x_shadow_frame* top);
 
 #else /* cs2x-feature */

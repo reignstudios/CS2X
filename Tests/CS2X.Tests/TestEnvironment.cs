@@ -158,7 +158,7 @@ internal static class TestEnvironment
             + (threads == null ? "" : "-" + threads.Name)
             + (variant == null ? "" : "-" + variant)
             + (platform == null ? "" : "-" + platform.Name)
-            + (variant == StressVariant ? "" : CollectorSuffix);
+            + (variant == StressVariant ? "" : CollectorSuffixFor(platform));
         return Transpiled.GetOrAdd(folder, _ => new Lazy<CCompileResult>(() =>
         {
             string output = Path.Combine(ArtifactsDirectory, folder);
@@ -176,9 +176,14 @@ internal static class TestEnvironment
     /// <summary>
     /// The environment variable that names the garbage collector the test programs are built
     /// with ("portable" or "boehm"). Without it they get the default of the emitter, PortableGC. Setting it
-    /// to the other collector runs every program of the suite with that one:
+    /// to the other collector runs the programs of the suite with that one:
     ///
     ///     $env:CS2X_TEST_GC = "boehm"; dotnet test
+    ///
+    /// BoehmGC is for the platforms on one list (PlatformCatalog.AllowsBoehm). A run with it
+    /// tests those: the tests that build and run programs for any other platform have no part
+    /// in it (<see cref="TestedInThisRun"/>), and a test that only looks at the C of such a
+    /// platform gets PortableGC, which is all there is for it (<see cref="WithCollector"/>).
     /// </summary>
     public const string CollectorVariable = "CS2X_TEST_GC";
 
@@ -235,13 +240,29 @@ internal static class TestEnvironment
     /// <summary>A native file of that collector: cs2x_gc_&lt;name&gt;&lt;part&gt;.c.</summary>
     public static string CollectorFile(string part = "") => "cs2x_gc_" + CollectorName + part + ".c";
 
-    /// <summary>What the folder of a build is named after when the test run asks for another collector or for its stress mode.</summary>
-    private static string CollectorSuffix => (Collector == null ? "" : "-gc-" + Collector) + (CollectorStress > 0 ? "-stress" + CollectorStress : "");
+    /// <summary>
+    /// True when the programs of a platform are built and run in this test run: always with
+    /// PortableGC, and with BoehmGC the platforms it is allowed on. The tests of the other
+    /// platforms are not in a run with BoehmGC (TheoryWhen), so there is nothing of them in it
+    /// to skip.
+    /// </summary>
+    public static bool TestedInThisRun(CS2X.Core.Platforms.Platform platform) => Collector != CEmitter.BoehmCollector || PlatformCatalog.AllowsBoehm(platform);
 
-    /// <summary>Gives the options the collector the test run asks for.</summary>
+    /// <summary>The collector the test run asks for when a program for this platform can have it, or null for the default of the emitter.</summary>
+    private static string? CollectorFor(CS2X.Core.Platforms.Platform? platform) => TestedInThisRun(platform ?? PlatformCatalog.Host()) ? Collector : null;
+
+    /// <summary>What the folder of a build is named after when the test run asks for another collector or for its stress mode.</summary>
+    private static string CollectorSuffixFor(CS2X.Core.Platforms.Platform? platform)
+    {
+        string? collector = CollectorFor(platform);
+        return (collector == null ? "" : "-gc-" + collector) + (CollectorStress > 0 ? "-stress" + CollectorStress : "");
+    }
+
+    /// <summary>Gives the options the collector the test run asks for, where the platform of the options can have it.</summary>
     public static CEmitterOptions WithCollector(CEmitterOptions options)
     {
-        if (Collector != null) options.GarbageCollector = Collector;
+        string? collector = CollectorFor(options.Platform);
+        if (collector != null) options.GarbageCollector = collector;
 
         if (CollectorStress > 0 && options.GarbageCollector == CEmitter.PortableCollector) options.CollectorStress = CollectorStress;
         return options;
@@ -348,13 +369,8 @@ internal static class TestEnvironment
     /// (the C library of an Emscripten) goes below artifacts/cache of the repository unless
     /// CS2X_CACHE names another place, so a test run writes nothing outside the repository.
     /// </summary>
-    public static CToolchain HostedToolchain(HostedPlatform platform, bool withCollector = true)
+    public static CToolchain HostedToolchain(HostedPlatform platform)
     {
-        // The collector the test run asks for is not one every hosted platform has (CPlatformSettings.BoehmUnavailable).
-        // A test that builds with PortableGC whatever the run asks for says so (withCollector: false).
-        string? unavailable = withCollector && Collector == CEmitter.BoehmCollector ? CPlatformSettings.For(platform).BoehmUnavailable : null;
-        Assert.SkipWhen(unavailable != null, $"Platform '{platform.Name}' is not built with BoehmGC: {unavailable}.");
-
         lock (HostedGate)
         {
             if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("CS2X_CACHE")))

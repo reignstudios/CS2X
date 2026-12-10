@@ -57,7 +57,7 @@ The output directory also gets `cs2x-output.txt`, which lists the files that wer
 
 | Option | Values | Default | What it does |
 |---|---|---|---|
-| `--gc <name>` | `portable`, `boehm` | `portable` | `portable` is PortableGC, which is part of the generated program. `boehm` is BoehmGC, which is built from its source and linked in. BoehmGC is not available for every hosted platform; see "Hosted platforms". |
+| `--gc <name>` | `portable`, `boehm` | `portable` | `portable` is PortableGC, which is part of the generated program. `boehm` is BoehmGC, which is built from its source and linked in. BoehmGC is only for Windows, Linux, macOS, `nacl-37` and `nacl-37-x86`; every other platform has PortableGC only, and `--gc boehm` is refused for it. |
 | `--bdwgc <dir>` | a directory | the directory the environment variable `CS2X_BDWGC` names, else `ThirdParty/bdwgc` | The BoehmGC source tree. Only used with `--gc boehm` and a compiler. |
 
 How PortableGC finds the references that running code holds is decided by the platform, and there is no option for it. It reads the stack and the registers of the program. Only on a platform where a program cannot read its own stack (`asmjs` and `wasm-2.0`) the generated code keeps those references in a list of its own, a shadow stack, which is slower.
@@ -129,7 +129,7 @@ A platform is what the program runs on.
 
 A program for a hosted platform runs inside a host: a browser, node.js, or the loader of the Native Client SDK. Pointers have 32 bits on all of them.
 
-| Platform | What a program is | Compiler | What is built | Run here by | C standard | Threads | A collector finds references by |
+| Platform | What a program is | Compiler | What is built | Run here by | C standard | Threads | PortableGC finds references by |
 |---|---|---|---|---|---|---|---|
 | `wasm-2.0` | WebAssembly 2.0 with its JavaScript | `emcc` | `.js` and `.wasm` | node.js | C11 | threads of the host | a shadow stack |
 | `asmjs` | JavaScript in the asm.js subset | `emcc-fastcomp` | `.js` | node.js | C11 | none: they take turns on one | a shadow stack |
@@ -146,8 +146,8 @@ A program for a hosted platform runs inside a host: a browser, node.js, or the l
 - A build (`-c`) also writes a page, `<program>.html`, next to the program, and `cs2x` names it. A browser that loads the page runs the program; the page shows what the program prints, and when the program ends the title of the page ends with its exit code: `(exit code 0)`. The page is meant to come from a web server (`http://`): a browser loads neither a WebAssembly module nor a Native Client program from a file.
 - A `wasm-2.0` program that starts threads gets them in a browser only when the server sends the page with the headers `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`.
 - For `nacl-37`, `nacl-37-x86` and `pnacl-37` the page loads a second build of the program, `<program>_pepper.nexe` or `<program>_pepper.pexe`, which `<program>.nmf` names. Chrome loads a Native Client program only as a plugin, and the loader of the SDK only a program that is none, so there is one of each. Chrome runs it when it is started with that turned on (`chrome --enable-nacl`), and a `pnacl-37` program only when that Chrome has its PNaCl component.
-- BoehmGC (`--gc boehm`) builds programs for `wasm-2.0`, `nacl-37` and `nacl-37-x86`. It is refused for `asmjs` and `pnacl-37`, which it has no port for; PortableGC builds for all five.
-- BoehmGC cannot stop the threads of a program on a hosted platform. A program that starts threads is refused with `--gc boehm` there. It builds with PortableGC, or with `--gc boehm --thread-emulation`, where its threads take turns on one thread.
+- Of the hosted platforms only `nacl-37` and `nacl-37-x86` have BoehmGC (`--gc boehm`). `wasm-2.0`, `asmjs` and `pnacl-37` have PortableGC only: `--gc boehm` is refused for them, and nothing is written.
+- BoehmGC cannot stop the threads of a program on `nacl-37` and `nacl-37-x86`. A program that starts threads is refused with `--gc boehm` there. It builds with PortableGC, or with `--gc boehm --thread-emulation`, where its threads take turns on one thread.
 
 ## Compilers
 
@@ -212,8 +212,8 @@ Refused later, with another exit code:
 | a project that does not exist, or a directory without a `.csproj` | 1 | |
 | C# the subset does not have | 1 | The errors name the file and the line. |
 | `--thread-emulation=stackful` for a platform without a way to switch stacks | 1 | Every hosted platform. |
-| `--gc boehm` for a platform BoehmGC has no port for | 1 | `asmjs` and `pnacl-37`. The message names PortableGC. |
-| `--gc boehm` for a program that starts threads, on a hosted platform, without `--thread-emulation` | 1 | BoehmGC cannot stop threads there. The message names PortableGC and `--thread-emulation`. |
+| `--gc boehm` for a platform BoehmGC is not allowed on | 1 | Every platform but Windows, Linux, macOS, `nacl-37` and `nacl-37-x86`: today `wasm-2.0`, `asmjs` and `pnacl-37`. The message names PortableGC, and no C is written. |
+| `--gc boehm` for a program that starts threads, on `nacl-37` or `nacl-37-x86`, without `--thread-emulation` | 1 | BoehmGC cannot stop threads there. The message names PortableGC and `--thread-emulation`. |
 | `--compiler` with a name that is no compiler, or a compiler that was not found | 3 | The C code was written before. |
 | a compiler that cannot build for the platform, such as a `gcc` for x64 with `--platform win-xp` | 3 | The message says what the compiler builds for. |
 | `--gc boehm` with a compiler, and no BoehmGC source | 3 | Run `ThirdParty/fetch-bdwgc.ps1`, or give the source with `--bdwgc` or `CS2X_BDWGC`. |

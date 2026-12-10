@@ -12,9 +12,10 @@ namespace CS2X.Tests;
 /// platform has its stack and registers read, and no option of a build changes either
 /// (CPlatformSettings.HasStackScan). So it is tested for those two platforms only.
 ///
-/// Every test application is built for both in every test run, whatever collector the run asks
-/// for, and run in the collector's stress mode (CEmitterOptions.CollectorStress): a collection
-/// at every allocation, and what it frees is overwritten. A reference the generated code does
+/// Every test application is built for both and run in the collector's stress mode
+/// (CEmitterOptions.CollectorStress): a collection at every allocation, and what it frees is
+/// overwritten. These are builds with PortableGC for platforms that have no other collector,
+/// so a test run with BoehmGC has none of them (TestEnvironment.TestedInThisRun). A reference the generated code does
 /// not show the collector is then used after its object was overwritten, and the program prints
 /// something else or ends with an error. Without the SDK of a platform its tests are reported
 /// as skipped (TestEnvironment.HostedToolchain).
@@ -25,6 +26,9 @@ public sealed class ShadowStackTests
     public static readonly string[] Platforms = { "wasm-2.0", "asmjs" };
 
     private static HostedPlatform Hosted(string name) => Assert.IsType<HostedPlatform>(PlatformCatalog.Find(name));
+
+    /// <summary>True when the programs of the platforms with a shadow stack are built and run in this test run.</summary>
+    public static bool InThisRun => Platforms.All(name => TestEnvironment.TestedInThisRun(Hosted(name)));
 
     public static IEnumerable<TheoryDataRow<string, string, bool>> Apps()
     {
@@ -38,12 +42,12 @@ public sealed class ShadowStackTests
         }
     }
 
-    [Theory]
+    [TheoryWhen(nameof(InThisRun))]
     [MemberData(nameof(Apps))]
     public void An_application_prints_the_same_with_a_shadow_stack(string name, string app, bool checks)
     {
         HostedPlatform platform = Hosted(name);
-        CToolchain toolchain = TestEnvironment.HostedToolchain(platform, withCollector: false);
+        CToolchain toolchain = TestEnvironment.HostedToolchain(platform);
         string program = "Apps/" + app;
         BuildOptions options = checks ? BuildOptions.Checks : TestEnvironment.RequiredOptions(program);
 
@@ -207,13 +211,6 @@ public sealed class ShadowStackTests
             Assert.Contains("CS2X_SHADOW_PUSH(roots);", text);
             Assert.Contains("Built with: a shadow stack", text);
             Assert.DoesNotContain("cs2x_program_call", text);
-
-            // The shadow stack is the platform's, with any collector: BoehmGC finds the frames on the
-            // C stack in the program's memory. Where BoehmGC is not available there is nothing to build.
-            if (CPlatformSettings.For(platform).BoehmUnavailable != null) continue;
-            (CEmitResult boehm, string withBoehm) = Generate("Apps/Classes", "boehm-" + name, options => { options.Platform = platform; options.GarbageCollector = CEmitter.BoehmCollector; });
-            Assert.Contains(CEmitter.ShadowStackDefine, boehm.Defines);
-            Assert.Contains("CS2X_SHADOW_PUSH(roots);", withBoehm);
         }
     }
 
