@@ -514,11 +514,8 @@ public static class Program
                                          (an optimized GCC build for Windows has no symbol table)
                   --gc <name>            garbage collector: portable (the default, part of the
                                          generated program) or boehm (BoehmGC, built from its source).
-                                         boehm is only for Windows, Linux, macOS, nacl-37 and
-                                         nacl-37-x86, and every other platform has portable only.
-                                         On nacl-37 and nacl-37-x86 boehm is not for a program
-                                         that starts threads, unless they are emulated
-                                         (--thread-emulation).
+                                         boehm is only for Windows, Linux and macOS; every other
+                                         platform, the hosted ones among them, has portable only.
                                          How PortableGC finds the references running code holds
                                          is decided by the platform: it reads the stack and the
                                          registers, and only where a program cannot read its own

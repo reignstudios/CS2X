@@ -96,7 +96,7 @@ public sealed partial class CEmitter
         if (string.Equals(options.GarbageCollector, BoehmCollector, StringComparison.OrdinalIgnoreCase) && !PlatformCatalog.AllowsBoehm(_settings.Platform))
         {
             throw new CEmitException(
-                $"BoehmGC (--gc boehm) is not allowed for platform '{_settings.Platform.Name}': it is built only for {PlatformCatalog.BoehmPlatforms}. " +
+                $"BoehmGC (--gc boehm) is not allowed for platform '{_settings.Platform.Name}': BoehmGC is only for {PlatformCatalog.BoehmPlatforms}. " +
                 "Build the program with PortableGC, which is the default.");
         }
         _types = OrderTypes(program);

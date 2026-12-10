@@ -15,7 +15,7 @@ namespace CS2X.Tests;
 /// Every test application is built for both and run in the collector's stress mode
 /// (CEmitterOptions.CollectorStress): a collection at every allocation, and what it frees is
 /// overwritten. These are builds with PortableGC for platforms that have no other collector,
-/// so a test run with BoehmGC has none of them (TestEnvironment.TestedInThisRun). A reference the generated code does
+/// so a test run with BoehmGC has none of them (TestEnvironment.HostedInThisRun). A reference the generated code does
 /// not show the collector is then used after its object was overwritten, and the program prints
 /// something else or ends with an error. Without the SDK of a platform its tests are reported
 /// as skipped (TestEnvironment.HostedToolchain).
@@ -28,7 +28,7 @@ public sealed class ShadowStackTests
     private static HostedPlatform Hosted(string name) => Assert.IsType<HostedPlatform>(PlatformCatalog.Find(name));
 
     /// <summary>True when the programs of the platforms with a shadow stack are built and run in this test run.</summary>
-    public static bool InThisRun => Platforms.All(name => TestEnvironment.TestedInThisRun(Hosted(name)));
+    public static bool InThisRun => TestEnvironment.HostedInThisRun;
 
     public static IEnumerable<TheoryDataRow<string, string, bool>> Apps()
     {

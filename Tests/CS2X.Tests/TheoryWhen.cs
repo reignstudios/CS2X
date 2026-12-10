@@ -9,9 +9,9 @@ namespace CS2X.Tests;
 /// <summary>
 /// A theory that is part of a test run only when a static property of its class says so. When
 /// the property is false the theory has no tests in that run at all: nothing is listed, run
-/// or skipped. It is for the tests of a platform a run with BoehmGC has nothing of
-/// (TestEnvironment.TestedInThisRun); a theory whose data is empty is otherwise a failure, and
-/// a row for every build that is then skipped is what this replaces.
+/// or skipped. It is for the tests of the hosted platforms, which a run with BoehmGC has
+/// nothing of (TestEnvironment.HostedInThisRun). A row for every build, each of them skipped
+/// in such a run, is what this replaces.
 /// </summary>
 [XunitTestCaseDiscoverer(typeof(TheoryWhenDiscoverer))]
 [AttributeUsage(AttributeTargets.Method, AllowMultiple = false)]

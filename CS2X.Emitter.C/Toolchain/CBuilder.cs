@@ -146,8 +146,8 @@ public static partial class CBuilder
 
     /// <summary>
     /// Which BoehmGC a source tree is: the first line of its CS2X_VERSION.txt, which
-    /// ThirdParty/fetch-bdwgc.ps1 writes (the commit of the fork it fetched). Null for a tree that
-    /// does not say, as one given with CS2X_BDWGC may be.
+    /// ThirdParty/fetch-bdwgc.ps1 writes (the release tag it fetched and the commit of that
+    /// tag). Null for a tree that does not say, as one given with CS2X_BDWGC may be.
     /// </summary>
     public static string? BoehmVersion(string boehm)
     {
@@ -199,7 +199,9 @@ public static partial class CBuilder
         string? refusal = toolchain.CannotBuildFor(settings.Platform);
         if (refusal != null) return new CBuildResult(false, null, refusal + "\n");
         CStandard standard = options.Standard ?? settings.Standard;
-        if (toolchain.Hosted != null) return BuildHosted(emit, toolchain, options, standard, boehm, log);
+
+        // A hosted platform has PortableGC only (PlatformCatalog.AllowsBoehm; the emitter refuses another collector).
+        if (toolchain.Hosted != null) return BuildHosted(emit, toolchain, options, standard, log);
 
         string? collector = null;
         IReadOnlyList<string> includes = Array.Empty<string>();

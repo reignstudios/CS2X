@@ -65,7 +65,7 @@ public static partial class CBuilder
         "\n" +
         "PPAPI_SIMPLE_REGISTER_MAIN(" + PepperMain + ")\n";
 
-    private static CBuildResult BuildHosted(CEmitResult emit, CToolchain toolchain, CBuildOptions options, CStandard standard, string? boehm, StringBuilder log)
+    private static CBuildResult BuildHosted(CEmitResult emit, CToolchain toolchain, CBuildOptions options, CStandard standard, StringBuilder log)
     {
         CPlatformSettings settings = emit.PlatformSettings;
         HostedCode code = toolchain.Hosted!.Value;
@@ -86,23 +86,10 @@ public static partial class CBuilder
         if (!options.Optimize) compile.Add("-g");
         compile.AddRange(ThreadOptions(toolchain, settings.Platform, emit.ThreadModel));
 
-        var defines = new List<string>(toolchain.Defines.Concat(settings.Defines).Concat(emit.Defines));
-        string? collector = null;
-        if (boehm != null)
-        {
-            collector = BuildBoehm(boehm, toolchain, settings, emit.CollectorDefines, log);
-            if (collector == null) return new CBuildResult(false, null, log.ToString());
-            defines.Insert(0, "GC_NOT_DLL");
-            foreach (string include in BoehmIncludeDirectories(boehm))
-            {
-                compile.Add("-isystem");
-                compile.Add(toolchain.PathArgument(include));
-            }
-        }
-        foreach (string define in defines) compile.Add("-D" + define);
+        foreach (string define in toolchain.Defines.Concat(settings.Defines).Concat(emit.Defines)) compile.Add("-D" + define);
 
+        // The collector is PortableGC, which is among the source files of the program.
         List<string> sources = SourceArguments(emit, toolchain).Select(toolchain.PathArgument).ToList();
-        if (collector != null) sources.Add(toolchain.PathArgument(collector));
 
         var link = new List<string>();
         string extension;
@@ -111,8 +98,6 @@ public static partial class CBuilder
             case HostedCode.WebAssembly:
                 extension = ".js";
                 link.AddRange(new[] { "-sALLOW_MEMORY_GROWTH=1", "-sEXIT_RUNTIME=1", "-sSTACK_SIZE=1048576" });
-
-
                 if (emit.ThreadModel == CThreadModel.Native) link.AddRange(new[] { "-sPROXY_TO_PTHREAD=1", "-sDEFAULT_PTHREAD_STACK_SIZE=1048576" });
                 break;
             case HostedCode.AsmJs:

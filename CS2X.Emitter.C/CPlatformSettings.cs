@@ -166,16 +166,6 @@ public sealed class CPlatformSettings
         : Hosted is { Code: HostedCode.NativeClient or HostedCode.PortableNativeClient };
 
     /// <summary>
-    /// True when BoehmGC can stop the real threads of a program on this platform. Of the
-    /// platforms BoehmGC is allowed on (PlatformCatalog.AllowsBoehm) it cannot on Native Client:
-    /// its port there stops a thread only around a system call that blocks and at a call the
-    /// program has to make itself (__nacl_suspend_thread_if_needed), which generated code does
-    /// not make: one way to stop threads per platform, and there it is PortableGC's. A program
-    /// that starts threads there is built with PortableGC, or with thread emulation.
-    /// </summary>
-    public bool BoehmHasThreads => Hosted == null;
-
-    /// <summary>
     /// True when the main function of a program tells PortableGC where the stack it runs on
     /// ends (register scanning only). Windows tells the collector where a stack ends; nothing
     /// else does in a way every platform has, so there the program's main is two functions: the

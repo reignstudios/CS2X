@@ -31,55 +31,32 @@ namespace CS2X.Tests;
 /// Where nested emulation is the platform's own, that further build is the one in which the
 /// running thread changes at every loop round (ThreadSetup.AsInterleaved).
 ///
-/// A test run with BoehmGC (CS2X_TEST_GC=boehm) has the builds BoehmGC makes and no others:
-/// nothing for a platform BoehmGC is not allowed on, and for Native Client the emulated builds,
-/// because BoehmGC cannot stop real threads there (HostedCollectorTests has the refusal). The
-/// builds with a collection at every allocation are PortableGC's, and so in its run only.
+/// A hosted platform has PortableGC only, so a test run with BoehmGC (CS2X_TEST_GC=boehm) has
+/// none of these (TestEnvironment.HostedInThisRun).
 /// </summary>
-public abstract class HostedThreadTests<TPlatform> where TPlatform : IHostedPlatformName
+public abstract class HostedThreadTests
 {
-    private static HostedPlatform Platform => Assert.IsType<HostedPlatform>(PlatformCatalog.Find(TPlatform.Name));
+    protected abstract string PlatformName { get; }
 
-    /// <summary>True when the programs of the platform are built and run in this test run (TheoryWhen).</summary>
-    public static bool InThisRun => TestEnvironment.TestedInThisRun(Platform);
+    /// <summary>True when the programs of the hosted platforms are built and run in this test run (TheoryWhen).</summary>
+    public static bool InThisRun => TestEnvironment.HostedInThisRun;
 
     /// <summary>How the platform runs the threads of a program when the build says nothing.</summary>
     private static ThreadSetup Own(HostedPlatform platform) => platform.Threads == ThreadSupport.Preemptive ? ThreadSetup.Native : ThreadSetup.Nested;
 
-    private static ThreadSetup Setup(HostedPlatform platform, string threads)
-    {
-        ThreadSetup own = Own(platform);
-        return threads switch
-        {
-            "emulated" => own.IsNative ? ThreadSetup.Nested : ThreadSetup.Nested.AsInterleaved(),
-            "own-waiting" => own.IsNative ? ThreadSetup.NativeWaiting : own,
-            _ => own
-        };
-    }
-
     public static IEnumerable<TheoryDataRow<string, string, string>> Builds()
     {
-        HostedPlatform platform = Platform;
-        var builds = new List<(string Program, string Threads, BuildOptions Options)>();
         foreach (string app in TestEnvironment.ThreadAppNames())
         {
-            builds.Add(("Threads/" + app, "own", BuildOptions.Default));
-            builds.Add(("Threads/" + app, "own", BuildOptions.Checks));
-            builds.Add(("Threads/" + app, "own-stress", BuildOptions.Default));
-            builds.Add(("Threads/" + app, "emulated", BuildOptions.Default));
+            yield return new TheoryDataRow<string, string, string>("Threads/" + app, "own", BuildOptions.Default.Name);
+            yield return new TheoryDataRow<string, string, string>("Threads/" + app, "own", BuildOptions.Checks.Name);
+            yield return new TheoryDataRow<string, string, string>("Threads/" + app, "own-stress", BuildOptions.Default.Name);
+            yield return new TheoryDataRow<string, string, string>("Threads/" + app, "emulated", BuildOptions.Default.Name);
         }
         foreach (string app in TestEnvironment.ThreadOptionNames())
         {
-            builds.Add(("ThreadOptions/" + app, "own-waiting", BuildOptions.Default));
-            builds.Add(("ThreadOptions/" + app, "emulated", BuildOptions.Default));
-        }
-
-        bool boehm = TestEnvironment.Collector == CEmitter.BoehmCollector;
-        bool boehmThreads = CPlatformSettings.For(platform).BoehmHasThreads;
-        foreach ((string program, string threads, BuildOptions options) in builds)
-        {
-            if (boehm && (threads == "own-stress" || (Setup(platform, threads).IsNative && !boehmThreads))) continue;
-            yield return new TheoryDataRow<string, string, string>(program, threads, options.Name);
+            yield return new TheoryDataRow<string, string, string>("ThreadOptions/" + app, "own-waiting", BuildOptions.Default.Name);
+            yield return new TheoryDataRow<string, string, string>("ThreadOptions/" + app, "emulated", BuildOptions.Default.Name);
         }
     }
 
@@ -87,54 +64,45 @@ public abstract class HostedThreadTests<TPlatform> where TPlatform : IHostedPlat
     [MemberData(nameof(Builds))]
     public void Builds_and_where_this_machine_runs_it_prints_what_dotnet_prints(string program, string threads, string optionsName)
     {
-        HostedPlatform platform = Platform;
+        HostedPlatform platform = Assert.IsType<HostedPlatform>(PlatformCatalog.Find(PlatformName));
         CToolchain toolchain = TestEnvironment.HostedToolchain(platform);
 
-        // The build with a collection at every allocation is one with PortableGC.
+        ThreadSetup own = Own(platform);
         bool stress = threads == "own-stress";
+        ThreadSetup setup = threads switch
+        {
+            "emulated" => own.IsNative ? ThreadSetup.Nested : ThreadSetup.Nested.AsInterleaved(),
+            "own-waiting" => own.IsNative ? ThreadSetup.NativeWaiting : own,
+            _ => own
+        };
+
         ThreadSetup.BuildRunAndCompare(
-            program, Setup(platform, threads), BuildOptions.Parse(optionsName), COutputMode.SingleFile, toolchain, platform,
+            program, setup, BuildOptions.Parse(optionsName), COutputMode.SingleFile, toolchain, platform,
             variant: stress ? TestEnvironment.StressVariant : null);
     }
 }
 
-/// <summary>The hosted platform the tests of a class are for (HostedThreadTests, BrowserAppTests): the class has it before it has an instance, which is when its builds are listed.</summary>
-public interface IHostedPlatformName
+public sealed class WasmThreadTests : HostedThreadTests
 {
-    static abstract string Name { get; }
+    protected override string PlatformName => "wasm-2.0";
 }
 
-public sealed class WasmPlatform : IHostedPlatformName
+public sealed class AsmJsThreadTests : HostedThreadTests
 {
-    public static string Name => "wasm-2.0";
+    protected override string PlatformName => "asmjs";
 }
 
-public sealed class AsmJsPlatform : IHostedPlatformName
+public sealed class NaClThreadTests : HostedThreadTests
 {
-    public static string Name => "asmjs";
+    protected override string PlatformName => "nacl-37";
 }
 
-public sealed class NaClPlatform : IHostedPlatformName
+public sealed class NaClX86ThreadTests : HostedThreadTests
 {
-    public static string Name => "nacl-37";
+    protected override string PlatformName => "nacl-37-x86";
 }
 
-public sealed class NaClX86Platform : IHostedPlatformName
+public sealed class PNaClThreadTests : HostedThreadTests
 {
-    public static string Name => "nacl-37-x86";
+    protected override string PlatformName => "pnacl-37";
 }
-
-public sealed class PNaClPlatform : IHostedPlatformName
-{
-    public static string Name => "pnacl-37";
-}
-
-public sealed class WasmThreadTests : HostedThreadTests<WasmPlatform>;
-
-public sealed class AsmJsThreadTests : HostedThreadTests<AsmJsPlatform>;
-
-public sealed class NaClThreadTests : HostedThreadTests<NaClPlatform>;
-
-public sealed class NaClX86ThreadTests : HostedThreadTests<NaClX86Platform>;
-
-public sealed class PNaClThreadTests : HostedThreadTests<PNaClPlatform>;

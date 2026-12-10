@@ -143,12 +143,6 @@ public sealed partial class CEmitter
             default:
                 if (_settings.Threads == ThreadSupport.Preemptive)
                 {
-                    if (!Portable && !_settings.BoehmHasThreads)
-                    {
-                        throw new CEmitException(
-                            $"The program starts threads (System.Threading.Thread.Start), and BoehmGC (--gc boehm) cannot stop the threads of a program for platform '{platform.Name}'. " +
-                            "Build it with PortableGC, which is the default, or with --thread-emulation, which runs every thread of the program on one thread of the system.");
-                    }
                     if (_settings.HasNativeThreads) return CThreadModel.Native;
 
                     // Deferred: the native thread runtime is written for Windows and for the hosted

@@ -330,7 +330,8 @@ public sealed partial class CEmitter
                 if (field == null) continue;
                 throw new CEmitException(
                     $"'{current.FullName}' derives from '{native.FullName}', whose layout belongs to the native runtime ({native.NativeName}), and adds the field '{field.Name}', which holds a reference. " +
-                    "PortableGC would not see it. Keep the reference in another object, or build with --gc boehm.");
+                    "PortableGC would not see it. Keep the reference in another object" +
+                    (CS2X.Core.Platforms.PlatformCatalog.AllowsBoehm(_settings.Platform) ? ", or build with --gc boehm." : "."));
             }
         }
     }

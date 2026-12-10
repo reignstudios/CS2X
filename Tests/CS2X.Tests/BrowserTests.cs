@@ -31,30 +31,23 @@ namespace CS2X.Tests;
 /// exit code 0 writes nothing to standard error, so there the text is compared as a whole;
 /// of another program the text has to start with its standard output.
 ///
-/// A test run with BoehmGC (CS2X_TEST_GC=boehm) has the programs BoehmGC builds and no others:
-/// nothing for a platform BoehmGC is not allowed on, and for Native Client the applications
-/// without the thread programs, whose real threads BoehmGC cannot stop there.
+/// A hosted platform has PortableGC only, so a test run with BoehmGC (CS2X_TEST_GC=boehm) has
+/// none of these (TestEnvironment.HostedInThisRun).
 /// </summary>
-public abstract class BrowserAppTests<TPlatform> where TPlatform : IHostedPlatformName
+public abstract class BrowserAppTests
 {
-    private static HostedPlatform Platform => Assert.IsType<HostedPlatform>(PlatformCatalog.Find(TPlatform.Name));
-
-    /// <summary>True when the programs of the platform are built and run in this test run (TheoryWhen).</summary>
-    public static bool InThisRun => TestEnvironment.TestedInThisRun(Platform);
+    protected abstract string PlatformName { get; }
 
     protected abstract BrowserKind Browser { get; }
 
-    private static readonly string[] ThreadPrograms = { "ThreadBasics", "ThreadGarbage", "ThreadSignals" };
+    /// <summary>True when the programs of the hosted platforms are built and run in this test run (TheoryWhen).</summary>
+    public static bool InThisRun => TestEnvironment.HostedInThisRun;
 
-    /// <summary>The threads a thread program is built with: the ones the platform has.</summary>
-    private static ThreadSetup Threads(HostedPlatform platform) => platform.Threads == ThreadSupport.Preemptive ? ThreadSetup.Native : ThreadSetup.Nested;
+    private static readonly string[] ThreadPrograms = { "ThreadBasics", "ThreadGarbage", "ThreadSignals" };
 
     public static IEnumerable<TheoryDataRow<string>> Programs()
     {
-        HostedPlatform platform = Platform;
         foreach (string app in TestEnvironment.AppNames()) yield return new TheoryDataRow<string>("Apps/" + app);
-
-        if (TestEnvironment.Collector == CEmitter.BoehmCollector && Threads(platform).IsNative && !CPlatformSettings.For(platform).BoehmHasThreads) yield break;
         foreach (string app in ThreadPrograms) yield return new TheoryDataRow<string>("Threads/" + app);
     }
 
@@ -68,10 +61,12 @@ public abstract class BrowserAppTests<TPlatform> where TPlatform : IHostedPlatfo
         string? browser = BrowserHost.Find(Browser, out string note);
         Assert.SkipWhen(browser == null, note);
 
-        HostedPlatform platform = Platform;
+        HostedPlatform platform = Assert.IsType<HostedPlatform>(PlatformCatalog.Find(PlatformName));
         CToolchain toolchain = TestEnvironment.HostedToolchain(platform);
 
-        ThreadSetup? threads = program.StartsWith("Threads/", StringComparison.Ordinal) ? Threads(platform) : null;
+        // A thread program is built with the threads the platform has.
+        bool threadProgram = program.StartsWith("Threads/", StringComparison.Ordinal);
+        ThreadSetup? threads = !threadProgram ? null : platform.Threads == ThreadSupport.Preemptive ? ThreadSetup.Native : ThreadSetup.Nested;
 
         // A browser that has nothing to run the platform's programs with (a Chrome without the translator of Portable Native Client) says so once.
         if (platform.Code == HostedCode.PortableNativeClient && program != "Apps/HelloWorld")
@@ -132,27 +127,31 @@ public abstract class BrowserAppTests<TPlatform> where TPlatform : IHostedPlatfo
         Assert.True(built.Success, $"Building for {platform.Name} failed:\n{built.Log}");
         Assert.True(built.HostPage != null && File.Exists(built.HostPage), "The build wrote no page for the host.");
 
-        string work = Path.Combine(TestEnvironment.ArtifactsDirectory, "browser", platform.Name + "-" + program.Replace('/', '-') + (TestEnvironment.Collector == null ? "" : "-" + TestEnvironment.Collector));
+        string work = Path.Combine(TestEnvironment.ArtifactsDirectory, "browser", platform.Name + "-" + program.Replace('/', '-'));
         return BrowserHost.Run(Browser, browser, built.HostPage!, work, TimeSpan.FromMinutes(2));
     }
 }
 
-public sealed class FirefoxWasmTests : BrowserAppTests<WasmPlatform>
+public sealed class FirefoxWasmTests : BrowserAppTests
 {
+    protected override string PlatformName => "wasm-2.0";
     protected override BrowserKind Browser => BrowserKind.Firefox;
 }
 
-public sealed class FirefoxAsmJsTests : BrowserAppTests<AsmJsPlatform>
+public sealed class FirefoxAsmJsTests : BrowserAppTests
 {
+    protected override string PlatformName => "asmjs";
     protected override BrowserKind Browser => BrowserKind.Firefox;
 }
 
-public sealed class ChromeNaClTests : BrowserAppTests<NaClPlatform>
+public sealed class ChromeNaClTests : BrowserAppTests
 {
+    protected override string PlatformName => "nacl-37";
     protected override BrowserKind Browser => BrowserKind.Chrome;
 }
 
-public sealed class ChromePNaClTests : BrowserAppTests<PNaClPlatform>
+public sealed class ChromePNaClTests : BrowserAppTests
 {
+    protected override string PlatformName => "pnacl-37";
     protected override BrowserKind Browser => BrowserKind.Chrome;
 }

@@ -16,25 +16,27 @@ namespace CS2X.Tests;
 /// machine: the SDK's loader for it is a 32-bit Linux or Windows program of its own kind) is
 /// built and not run.
 ///
-/// The build is the default one plus the options the application requires, with the collector
-/// the test run asks for (TestEnvironment.WithCollector), so CS2X_TEST_GC and
-/// CS2X_TEST_GC_STRESS apply here as everywhere. A run with BoehmGC has the platforms BoehmGC
-/// is allowed on, which of these is Native Client, and nothing of the others
-/// (TestEnvironment.TestedInThisRun). How PortableGC finds what a program holds is the
+/// The build is the default one plus the options the application requires, with PortableGC,
+/// the one collector a hosted platform has; CS2X_TEST_GC_STRESS applies here as everywhere,
+/// and a test run with BoehmGC (CS2X_TEST_GC=boehm) has none of these
+/// (TestEnvironment.HostedInThisRun). How PortableGC finds what a program holds is the
 /// platform's: a shadow stack for WebAssembly and asm.js, the stack and the registers for
 /// Native Client and Portable Native Client.
 /// </summary>
 public sealed class HostedAppTests
 {
+    /// <summary>True when the programs of the hosted platforms are built and run in this test run (TheoryWhen).</summary>
+    public static bool InThisRun => TestEnvironment.HostedInThisRun;
+
     public static IEnumerable<TheoryDataRow<string, string>> Builds()
     {
-        foreach (HostedPlatform platform in PlatformCatalog.All.OfType<HostedPlatform>().Where(TestEnvironment.TestedInThisRun))
+        foreach (HostedPlatform platform in PlatformCatalog.All.OfType<HostedPlatform>())
         {
             foreach (string app in TestEnvironment.AppNames()) yield return new TheoryDataRow<string, string>(platform.Name, app);
         }
     }
 
-    [Theory]
+    [TheoryWhen(nameof(InThisRun))]
     [MemberData(nameof(Builds))]
     public void Builds_and_where_this_machine_runs_it_prints_the_expected_output(string name, string app)
     {

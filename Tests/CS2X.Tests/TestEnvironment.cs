@@ -180,10 +180,11 @@ internal static class TestEnvironment
     ///
     ///     $env:CS2X_TEST_GC = "boehm"; dotnet test
     ///
-    /// BoehmGC is for the platforms on one list (PlatformCatalog.AllowsBoehm). A run with it
-    /// tests those: the tests that build and run programs for any other platform have no part
-    /// in it (<see cref="TestedInThisRun"/>), and a test that only looks at the C of such a
-    /// platform gets PortableGC, which is all there is for it (<see cref="WithCollector"/>).
+    /// BoehmGC is for the platforms on one list (PlatformCatalog.AllowsBoehm): Windows, Linux
+    /// and macOS. A run with it tests those: the tests that build and run programs for a
+    /// hosted platform have no part in it (<see cref="HostedInThisRun"/>), and a test that
+    /// only looks at the C of a platform off the list gets PortableGC, which is all there is
+    /// for it (<see cref="WithCollector"/>).
     /// </summary>
     public const string CollectorVariable = "CS2X_TEST_GC";
 
@@ -240,13 +241,15 @@ internal static class TestEnvironment
     /// <summary>A native file of that collector: cs2x_gc_&lt;name&gt;&lt;part&gt;.c.</summary>
     public static string CollectorFile(string part = "") => "cs2x_gc_" + CollectorName + part + ".c";
 
+    /// <summary>True when a program for this platform can be built with the collector this test run asks for.</summary>
+    private static bool TestedInThisRun(CS2X.Core.Platforms.Platform platform) => Collector != CEmitter.BoehmCollector || PlatformCatalog.AllowsBoehm(platform);
+
     /// <summary>
-    /// True when the programs of a platform are built and run in this test run: always with
-    /// PortableGC, and with BoehmGC the platforms it is allowed on. The tests of the other
-    /// platforms are not in a run with BoehmGC (TheoryWhen), so there is nothing of them in it
-    /// to skip.
+    /// True when the programs of the hosted platforms are built and run in this test run:
+    /// with PortableGC, the one collector they have. Their tests are not in a run with BoehmGC
+    /// at all (TheoryWhen), so there is nothing of them in it to skip.
     /// </summary>
-    public static bool TestedInThisRun(CS2X.Core.Platforms.Platform platform) => Collector != CEmitter.BoehmCollector || PlatformCatalog.AllowsBoehm(platform);
+    public static bool HostedInThisRun => PlatformCatalog.All.OfType<HostedPlatform>().All(TestedInThisRun);
 
     /// <summary>The collector the test run asks for when a program for this platform can have it, or null for the default of the emitter.</summary>
     private static string? CollectorFor(CS2X.Core.Platforms.Platform? platform) => TestedInThisRun(platform ?? PlatformCatalog.Host()) ? Collector : null;
