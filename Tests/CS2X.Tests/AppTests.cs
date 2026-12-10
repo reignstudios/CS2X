@@ -6,7 +6,9 @@ namespace CS2X.Tests;
 
 /// <summary>
 /// End-to-end tests: every application under Tests/Apps is transpiled to C89, built with one C
-/// compiler and BoehmGC, run, and its output compared with expected.txt.
+/// compiler and the garbage collector of the test run (PortableGC, the default of CS2X, or BoehmGC
+/// with CS2X_TEST_GC=boehm: TestEnvironment.CollectorVariable), run, and its output compared with
+/// expected.txt.
 ///
 /// A test application folder contains:
 ///   *.csproj, *.cs          the program

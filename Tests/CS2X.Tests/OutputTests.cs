@@ -16,7 +16,7 @@ public sealed class OutputTests
 
     private static CEmitResult Emit(string app, string directory, COutputMode mode)
     {
-        CCompileResult compiled = CCompiler.Compile(TestEnvironment.AppDirectory(app), directory, new CEmitterOptions { OutputMode = mode });
+        CCompileResult compiled = CCompiler.Compile(TestEnvironment.AppDirectory(app), directory, TestEnvironment.WithCollector(new CEmitterOptions { OutputMode = mode }));
         Assert.True(compiled.Success, "Transpiling failed:\n" + string.Join("\n", compiled.Diagnostics));
         return compiled.Emit!;
     }
@@ -34,12 +34,15 @@ public sealed class OutputTests
 
         string[] headers = FileNames(directory, "*.h");
         string[] sources = FileNames(directory, "*.c");
-        Assert.Equal(new[] { "Classes.h", "cs2x_runtime.h" }, headers);
+        // PortableGC is part of the program and has a header of its own; BoehmGC is a library.
+        Assert.Equal(
+            TestEnvironment.Portable ? new[] { "Classes.h", "cs2x_gc_portable.h", "cs2x_runtime.h" } : new[] { "Classes.h", "cs2x_runtime.h" },
+            headers);
         Assert.Contains("Classes_main.c", sources);
         Assert.Contains("Program.c", sources);
         Assert.Contains("System_String.c", sources);
         Assert.Contains("cs2x_runtime.c", sources);
-        Assert.Contains("cs2x_gc_boehm.c", sources);
+        Assert.Contains(TestEnvironment.CollectorFile(), sources);
 
         // The result and the manifest name exactly the files that were written.
         Assert.Equal(headers, emit.HeaderFiles.Select(path => Path.GetFileName(path)!).OrderBy(name => name, StringComparer.Ordinal));
@@ -58,11 +61,17 @@ public sealed class OutputTests
         }
 
         // The runtime is copied line for line. Only the parts that are for a feature this program
-        // does not use (real threads here) are left out, with the lines that mark them.
+        // does not use (real threads here) are left out, with the lines that mark them. The part
+        // for a feature it does use stays as it is, marked lines and all: PortableGC is one.
         string runtime = Path.Combine(TestEnvironment.RepositoryRoot, "CS2X.CoreLib.C", "Native", "cs2x_runtime.c");
         string[] original = File.ReadAllText(runtime).Split('\n');
         string[] copied = File.ReadAllText(Path.Combine(directory, "cs2x_runtime.c")).Split('\n');
-        Assert.DoesNotContain(copied, line => line.Contains("cs2x-feature", StringComparison.Ordinal));
+        string[] marked = copied.Where(line => line.Contains("cs2x-feature", StringComparison.Ordinal)).Select(line => line.Trim()).ToArray();
+        Assert.Equal(
+            TestEnvironment.Portable
+                ? new[] { "#if defined(CS2X_GC_PORTABLE) /* cs2x-feature: gc-portable */", "#else /* cs2x-feature */", "#endif /* cs2x-feature */" }
+                : Array.Empty<string>(),
+            marked);
         Assert.DoesNotContain(copied, line => line.Contains("cs2x_console_enter", StringComparison.Ordinal));
         Assert.Contains(original, line => line.Contains("cs2x-feature", StringComparison.Ordinal));
 

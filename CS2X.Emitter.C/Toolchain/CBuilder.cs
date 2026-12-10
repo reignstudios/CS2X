@@ -2,7 +2,7 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
-using CS2X.Core.Targets;
+using CS2X.Core.Platforms;
 
 namespace CS2X.Emitter.C.Toolchain;
 
@@ -18,9 +18,9 @@ public sealed class CBuildOptions
     public string? ExecutablePath { get; set; }
 
     /// <summary>
-    /// The C standard to compile the program as. Null means the one of the target
-    /// (<see cref="CTargetSettings.Standard"/>). Setting C89 compiles the same generated C the way
-    /// a legacy target will: as strict C89, where the compiler can check that.
+    /// The C standard to compile the program as. Null means the one of the platform
+    /// (<see cref="CPlatformSettings.Standard"/>). Setting C89 compiles the same generated C the way
+    /// a legacy platform will: as strict C89, where the compiler can check that.
     /// </summary>
     public CStandard? Standard { get; set; }
 }
@@ -49,12 +49,12 @@ public sealed class CBuildResult
 /// It is built single-threaded, except for a program with real threads, which gets a collector
 /// built for threads (see BuildBoehm).
 ///
-/// The target of the emit (CTargetSettings) decides the C standard, the CPU baseline, the Windows
+/// The platform of the emit (CPlatformSettings) decides the C standard, the CPU baseline, the Windows
 /// version macros and the subsystem version; see StandardOptions, CpuOptions and
-/// SubsystemOptions below. A compiler that cannot produce programs for the target is refused
+/// SubsystemOptions below. A compiler that cannot produce programs for the platform is refused
 /// with a message (CToolchain.CannotBuildFor) instead of being run.
 ///
-/// The generated code is compiled strictly (-pedantic-errors) as the C standard of the target, or
+/// The generated code is compiled strictly (-pedantic-errors) as the C standard of the platform, or
 /// as C89 when asked. GCC and Clang also get:
 ///   -fwrapv               C# integer arithmetic wraps; signed overflow is undefined in C
 ///   -fno-strict-aliasing  objects are accessed through pointers to their base structs
@@ -97,6 +97,33 @@ public static class CBuilder
     }
 
     /// <summary>
+    /// Where the headers of BoehmGC are that a program includes, &lt;gc.h&gt; and &lt;gc_mark.h&gt;
+    /// (cs2x_gc_boehm.c, cs2x_gc_boehm_stacks.c). Up to 8.2 a source tree has them all in
+    /// "include". From 8.3 on they are in "include/gc", and of the two only gc.h is in "include"
+    /// as well, so that directory is searched too. One adapter serves both that way.
+    /// </summary>
+    private static IReadOnlyList<string> BoehmIncludeDirectories(string boehm)
+    {
+        string include = Path.Combine(boehm, "include");
+        string inner = Path.Combine(include, "gc");
+        bool moved = !File.Exists(Path.Combine(include, "gc_mark.h")) && File.Exists(Path.Combine(inner, "gc_mark.h"));
+        return moved ? new[] { include, inner } : new[] { include };
+    }
+
+    /// <summary>
+    /// Which BoehmGC a source tree is: the first line of its CS2X_VERSION.txt, which
+    /// ThirdParty/fetch-bdwgc.ps1 writes (the commit of the fork it fetched). Null for a tree that
+    /// does not say, as one given with CS2X_BDWGC may be.
+    /// </summary>
+    public static string? BoehmVersion(string boehm)
+    {
+        string file = Path.Combine(boehm, "CS2X_VERSION.txt");
+        if (!File.Exists(file)) return null;
+        string? line = File.ReadLines(file).FirstOrDefault();
+        return string.IsNullOrWhiteSpace(line) ? null : line.Trim();
+    }
+
+    /// <summary>
     /// Finds the libatomic_ops source tree, which a BoehmGC for real threads needs with Visual C++
     /// (GCC and Clang have the atomic operations built in): the CS2X_LIBATOMIC_OPS environment
     /// variable, or the directory libatomic_ops next to the BoehmGC source tree.
@@ -118,31 +145,48 @@ public static class CBuilder
         options ??= new CBuildOptions();
         var log = new StringBuilder();
 
-        if (!string.Equals(emit.GarbageCollector, "boehm", StringComparison.OrdinalIgnoreCase))
+        // PortableGC is part of the program: cs2x_gc_portable.c is among its source files, and
+        // there is nothing else to build or link. BoehmGC is a library of its own.
+        bool portable = string.Equals(emit.GarbageCollector, CEmitter.PortableCollector, StringComparison.OrdinalIgnoreCase);
+        if (!portable && !string.Equals(emit.GarbageCollector, CEmitter.BoehmCollector, StringComparison.OrdinalIgnoreCase))
         {
-            return new CBuildResult(false, null, $"Garbage collector '{emit.GarbageCollector}' cannot be built; only 'boehm' is supported.\n");
+            return new CBuildResult(false, null, $"Garbage collector '{emit.GarbageCollector}' cannot be built; '{CEmitter.PortableCollector}' and '{CEmitter.BoehmCollector}' are supported.\n");
         }
 
-        string? boehm = options.BoehmDirectory ?? FindBoehm();
-        if (boehm == null || !IsBoehm(boehm))
+        string? boehm = portable ? null : options.BoehmDirectory ?? FindBoehm();
+        if (!portable && (boehm == null || !IsBoehm(boehm)))
         {
             return new CBuildResult(false, null,
                 "The BoehmGC source was not found. Run ThirdParty/fetch-bdwgc.ps1 in the CS2X repository, " +
                 "or set CS2X_BDWGC to a bdwgc source tree (it must contain include/gc.h and extra/gc.c).\n");
         }
 
-        CTargetSettings target = emit.Target;
-        string? refusal = toolchain.CannotBuildFor(target.Platform);
+        CPlatformSettings settings = emit.PlatformSettings;
+        string? refusal = toolchain.CannotBuildFor(settings.Platform);
         if (refusal != null) return new CBuildResult(false, null, refusal + "\n");
-        CStandard standard = options.Standard ?? target.Standard;
+        CStandard standard = options.Standard ?? settings.Standard;
 
-        string? collector = BuildBoehm(boehm, toolchain, target, emit.CollectorDefines, log);
-        if (collector == null) return new CBuildResult(false, null, log.ToString());
+        string? collector = null;
+        IReadOnlyList<string> includes = Array.Empty<string>();
+        var collectorDefines = new List<string>();
+        if (boehm != null)
+        {
+            collector = BuildBoehm(boehm, toolchain, settings, emit.CollectorDefines, log);
+            if (collector == null) return new CBuildResult(false, null, log.ToString());
+            includes = BoehmIncludeDirectories(boehm);
+            collectorDefines.Add("GC_NOT_DLL");
+        }
+        else if (settings.CollectorMinimumAllocation is { } minimumAllocation)
+        {
+            // The least a program allocates between two collections is the platform's. It is given
+            // to the compiler and not written into the generated C, which stays the same for
+            // every platform; cs2x_gc_portable.c has its own rule for a build without it.
+            collectorDefines.Add(MinimumAllocationDefine + "=" + minimumAllocation.ToString(CultureInfo.InvariantCulture));
+        }
 
         string executable = options.ExecutablePath
             ?? Path.Combine(emit.OutputDirectory, emit.ProgramName + "-" + toolchain.Name + (IsWindows ? ".exe" : ""));
         Directory.CreateDirectory(Path.GetDirectoryName(executable)!);
-        string include = Path.Combine(boehm, "include");
         List<string> sourceArguments = SourceArguments(emit, toolchain);
 
         var arguments = new List<string>();
@@ -157,19 +201,18 @@ public static class CBuilder
             arguments.Add("/bigobj");
             if (options.Optimize) arguments.AddRange(SizeCompileOptions(toolchain));
             arguments.AddRange(StandardOptions(toolchain, standard));
-            arguments.AddRange(CpuOptions(toolchain, target.Platform));
-            arguments.AddRange(ThreadOptions(toolchain, target.Platform, emit.ThreadModel));
-            arguments.Add("/DGC_NOT_DLL");
-            foreach (string define in toolchain.Defines.Concat(target.Defines).Concat(emit.Defines)) arguments.Add("/D" + define);
-            arguments.Add("/I" + include);
+            arguments.AddRange(CpuOptions(toolchain, settings.Platform));
+            arguments.AddRange(ThreadOptions(toolchain, settings.Platform, emit.ThreadModel));
+            foreach (string define in collectorDefines.Concat(toolchain.Defines).Concat(settings.Defines).Concat(emit.Defines)) arguments.Add("/D" + define);
+            foreach (string include in includes) arguments.Add("/I" + include);
             arguments.AddRange(sourceArguments);
-            arguments.Add(collector);
+            if (collector != null) arguments.Add(collector);
             arguments.Add("/Fe" + executable);
             arguments.Add("/Fo" + objects + Path.DirectorySeparatorChar);
             if (!options.Optimize) arguments.Add("/Fd" + Path.Combine(objects, emit.ProgramName + ".pdb"));
 
             // Everything after /link goes to the linker, so this comes last.
-            IReadOnlyList<string> subsystem = SubsystemOptions(toolchain, target);
+            IReadOnlyList<string> subsystem = SubsystemOptions(toolchain, settings);
             if (subsystem.Count > 0)
             {
                 arguments.Add("/link");
@@ -179,8 +222,8 @@ public static class CBuilder
         else
         {
             arguments.AddRange(StandardOptions(toolchain, standard));
-            arguments.AddRange(CpuOptions(toolchain, target.Platform));
-            arguments.AddRange(SubsystemOptions(toolchain, target));
+            arguments.AddRange(CpuOptions(toolchain, settings.Platform));
+            arguments.AddRange(SubsystemOptions(toolchain, settings));
             arguments.Add("-Wall");
             arguments.Add("-Wextra");
 
@@ -193,19 +236,21 @@ public static class CBuilder
             arguments.Add("-fno-strict-aliasing");
             arguments.Add(options.Optimize ? "-O2" : "-O0");
             if (!options.Optimize) arguments.Add("-g");
-            arguments.Add("-DGC_NOT_DLL");
             if (options.Optimize)
             {
                 arguments.AddRange(SizeCompileOptions(toolchain));
                 arguments.AddRange(SizeLinkOptions(toolchain));
             }
-            foreach (string define in toolchain.Defines.Concat(target.Defines).Concat(emit.Defines)) arguments.Add("-D" + define);
+            foreach (string define in collectorDefines.Concat(toolchain.Defines).Concat(settings.Defines).Concat(emit.Defines)) arguments.Add("-D" + define);
 
-            // -isystem: gc.h is not C89 (it uses long long), and is not ours to fix.
-            arguments.Add("-isystem");
-            arguments.Add(include);
+            foreach (string include in includes)
+            {
+                // -isystem: gc.h is not C89 (it uses long long), and is not ours to fix.
+                arguments.Add("-isystem");
+                arguments.Add(include);
+            }
             arguments.AddRange(sourceArguments);
-            arguments.Add(collector);
+            if (collector != null) arguments.Add(collector);
             arguments.Add("-o");
             arguments.Add(executable);
             if (!IsWindows) arguments.Add("-lm");
@@ -270,15 +315,15 @@ public static class CBuilder
     }
 
     /// <summary>
-    /// The options that let the compiler use the CPU features the target guarantees, and none
+    /// The options that let the compiler use the CPU features the platform guarantees, and none
     /// beyond them. Without a feature list a compiler uses the base of its architecture.
     ///   GCC, Clang   one option per feature: -msse4.1, -mcx16 (CMPXCHG16b), -msahf (LAHF/SAHF),
     ///                -mprfchw (PrefetchW), -msse2 on 32-bit x86, -march=armv8.1-a on ARM64.
     ///   MSVC         x64: nothing. Its /arch levels are SSE2 (the default), SSE4.2, AVX and up; SSE4.1 of
     ///                Windows 11 is below the first step, and the other features have no option.
-    ///                x86: /arch:SSE2 is the default; a target without SSE2 (Windows 7) gets /arch:IA32.
+    ///                x86: /arch:SSE2 is the default; a platform without SSE2 (Windows 7) gets /arch:IA32.
     /// </summary>
-    public static IReadOnlyList<string> CpuOptions(CToolchain toolchain, NativePlatformTarget platform)
+    public static IReadOnlyList<string> CpuOptions(CToolchain toolchain, NativePlatform platform)
     {
         var options = new List<string>();
         bool x86Family = platform.Architecture is CpuArchitecture.X86 or CpuArchitecture.X64;
@@ -311,12 +356,11 @@ public static class CBuilder
     ///                  the ISO meaning, without it (Microsoft: "/volatile (volatile Keyword
     ///                  Interpretation)"). The thread runtime relies on the same for the few
     ///                  variables it reads without a lock.
-    ///   GCC, Clang     nothing: the runtime uses their atomic built-in functions. A C# volatile
-    ///                  field is a plain C volatile member, which is the C# meaning on x86 and x64;
-    ///                  on a processor that reorders (ARM) it is not yet, and no such target builds
-    ///                  with them here.
+    ///   GCC, Clang     nothing: the runtime uses their atomic built-in functions, for a C# volatile
+    ///                  field as well (CS2X_VOLATILE_READ and CS2X_VOLATILE_WRITE in cs2x_threads.h),
+    ///                  because C's volatile does not have the C# meaning with them on any processor.
     /// </summary>
-    public static IReadOnlyList<string> ThreadOptions(CToolchain toolchain, NativePlatformTarget platform, CThreadModel model)
+    public static IReadOnlyList<string> ThreadOptions(CToolchain toolchain, NativePlatform platform, CThreadModel model)
     {
         if (model != CThreadModel.Native) return Array.Empty<string>();
         if (toolchain.Kind == CCompilerKind.Msvc && platform.Architecture == CpuArchitecture.Arm64) return new[] { "/volatile:ms" };
@@ -332,16 +376,16 @@ public static class CBuilder
     /// whose subsystem version is 6.03 or higher unless its load configuration has a security
     /// cookie, which the MinGW-w64 runtime does not provide (mingw-w64 bug 968; seen here with
     /// GCC 16.2: such a program ends with 0xC000007B before main). The required operating system
-    /// version field of the header, which the loader does not act on, still names the target.
+    /// version field of the header, which the loader does not act on, still names the platform.
     /// So a MinGW-w64 program for win-10 or win-11 is not refused by Windows 8 through its
     /// header; it stops there because the Universal C runtime is missing.
     /// </summary>
-    public static IReadOnlyList<string> SubsystemOptions(CToolchain toolchain, CTargetSettings target)
+    public static IReadOnlyList<string> SubsystemOptions(CToolchain toolchain, CPlatformSettings settings)
     {
-        if (target.SubsystemVersion == null) return Array.Empty<string>();
-        Version version = target.SubsystemVersion;
+        if (settings.SubsystemVersion == null) return Array.Empty<string>();
+        Version version = settings.SubsystemVersion;
 
-        if (toolchain.Kind != CCompilerKind.Msvc && toolchain.Target.Contains("mingw", StringComparison.OrdinalIgnoreCase))
+        if (toolchain.Kind != CCompilerKind.Msvc && toolchain.Triple.Contains("mingw", StringComparison.OrdinalIgnoreCase))
         {
             Version subsystem = version > MinGWSubsystemLimit ? MinGWSubsystemLimit : version;
             return new[]
@@ -377,7 +421,7 @@ public static class CBuilder
         {
             case CCompilerKind.Msvc:
                 return new[] { "/Gw" };
-            case CCompilerKind.Clang when toolchain.Target.EndsWith("-msvc", StringComparison.OrdinalIgnoreCase):
+            case CCompilerKind.Clang when toolchain.Triple.EndsWith("-msvc", StringComparison.OrdinalIgnoreCase):
                 return new[] { "-ffunction-sections", "-fdata-sections" };
             default:
                 return Array.Empty<string>();
@@ -391,7 +435,7 @@ public static class CBuilder
     /// </summary>
     private static IReadOnlyList<string> SizeLinkOptions(CToolchain toolchain)
     {
-        bool mingw = toolchain.Kind == CCompilerKind.Gcc && toolchain.Target.Contains("mingw", StringComparison.OrdinalIgnoreCase);
+        bool mingw = toolchain.Kind == CCompilerKind.Gcc && toolchain.Triple.Contains("mingw", StringComparison.OrdinalIgnoreCase);
         return mingw ? new[] { "-s" } : Array.Empty<string>();
     }
 
@@ -403,11 +447,11 @@ public static class CBuilder
         else if (result.ExitCode != 0) log.Append("Exit code ").Append(result.ExitCode).Append('\n');
     }
 
-    /// <summary>The macro that carries <see cref="CTargetSettings.CollectorMinimumAllocation"/> into the collector's build.</summary>
+    /// <summary>The macro that carries <see cref="CPlatformSettings.CollectorMinimumAllocation"/> into the collector's build.</summary>
     public const string MinimumAllocationDefine = "CS2X_GC_MIN_BYTES_ALLOCD";
 
     /// <summary>
-    /// What is compiled instead of BoehmGC's extra/gc.c for a target with a least allocation
+    /// What is compiled instead of BoehmGC's extra/gc.c for a platform with a least allocation
     /// between two collections. Everything in BoehmGC that says GC_init, its declaration in gc.h
     /// included, gets the other name; a program is compiled without the macro and calls the
     /// GC_init at the end. The setting is one assignment and can be made at any time.
@@ -430,16 +474,16 @@ public static class CBuilder
         "}\n";
 
     /// <summary>Builds (or reuses) the BoehmGC object file for a compiler. Returns its path, or null on failure.</summary>
-    private static string? BuildBoehm(string boehm, CToolchain toolchain, CTargetSettings target, IReadOnlyList<string> collectorDefines, StringBuilder log)
+    private static string? BuildBoehm(string boehm, CToolchain toolchain, CPlatformSettings settings, IReadOnlyList<string> collectorDefines, StringBuilder log)
     {
         // The collector is built for the same platform as the program: the same CPU baseline and
         // the same Windows version macros (it includes the Windows headers; the program does not).
         // A program can also need the collector itself built another way (CEmitResult.CollectorDefines:
         // emulated threads with a stack each, real threads); those macros are part of the options,
         // so such a collector is a build of its own in the cache, next to the ordinary one.
-        var targetOptions = new List<string>(SizeCompileOptions(toolchain));
-        targetOptions.AddRange(CpuOptions(toolchain, target.Platform));
-        foreach (string define in toolchain.Defines.Concat(target.Defines).Concat(collectorDefines)) targetOptions.Add((toolchain.Kind == CCompilerKind.Msvc ? "/D" : "-D") + define);
+        var platformOptions = new List<string>(SizeCompileOptions(toolchain));
+        platformOptions.AddRange(CpuOptions(toolchain, settings.Platform));
+        foreach (string define in toolchain.Defines.Concat(settings.Defines).Concat(collectorDefines)) platformOptions.Add((toolchain.Kind == CCompilerKind.Msvc ? "/D" : "-D") + define);
 
         // A collector for real threads needs atomic operations. GCC and Clang have them built in
         // (GC_BUILTIN_ATOMIC); with Visual C++ BoehmGC takes them from the headers of libatomic_ops,
@@ -457,33 +501,36 @@ public static class CBuilder
                         "(it must contain src/atomic_ops.h). GCC and Clang do not need it, and neither does a build with --thread-emulation.\n");
                     return null;
                 }
-                targetOptions.Add("/I" + Path.Combine(atomicOps, "src"));
+                platformOptions.Add("/I" + Path.Combine(atomicOps, "src"));
                 string versionFile = Path.Combine(atomicOps, "CS2X_VERSION.txt");
                 if (File.Exists(versionFile)) atomicOpsVersion = "|libatomic_ops " + File.ReadAllText(versionFile).Trim();
             }
             else
             {
-                targetOptions.Add("-DGC_BUILTIN_ATOMIC");
+                platformOptions.Add("-DGC_BUILTIN_ATOMIC");
             }
         }
 
-        // The least allocation between two collections of the target (CTargetSettings.
+        // The least allocation between two collections of the platform (CPlatformSettings.
         // CollectorMinimumAllocation). BoehmGC has a function for it, GC_set_min_bytes_allocd, and
         // no build setting, and the program's C must not depend on it. So the collector is
         // compiled through a file of a few lines (BoehmWithMinimumAllocation) that gives BoehmGC's
         // GC_init another name and defines the GC_init a program calls: the one of BoehmGC, then
         // the setting.
-        long? minimumAllocation = target.CollectorMinimumAllocation;
+        long? minimumAllocation = settings.CollectorMinimumAllocation;
         if (minimumAllocation != null)
         {
-            targetOptions.Add((toolchain.Kind == CCompilerKind.Msvc ? "/D" : "-D") + MinimumAllocationDefine + "=" + minimumAllocation.Value.ToString(CultureInfo.InvariantCulture));
+            platformOptions.Add((toolchain.Kind == CCompilerKind.Msvc ? "/D" : "-D") + MinimumAllocationDefine + "=" + minimumAllocation.Value.ToString(CultureInfo.InvariantCulture));
         }
 
         // The cache key covers the compiler binary and version, so a compiler update rebuilds the
-        // collector, the options above, so targets that differ in them each have their own, and
-        // the setup of the compiler (the same Visual C++ with other Windows libraries is another).
-        string identity = toolchain.CompilerPath + "|" + toolchain.Version + (targetOptions.Count > 0 ? "|" + string.Join(" ", targetOptions) : "")
-            + (toolchain.Setup.Length > 0 ? "|" + toolchain.Setup : "") + atomicOpsVersion;
+        // collector, the options above, so platforms that differ in them each have their own, the
+        // setup of the compiler (the same Visual C++ with other Windows libraries is another), and
+        // which BoehmGC the source tree is, so another commit of it is never served from an object
+        // of the one before.
+        string? boehmVersion = BoehmVersion(boehm);
+        string identity = toolchain.CompilerPath + "|" + toolchain.Version + (platformOptions.Count > 0 ? "|" + string.Join(" ", platformOptions) : "")
+            + (toolchain.Setup.Length > 0 ? "|" + toolchain.Setup : "") + atomicOpsVersion + (boehmVersion != null ? "|bdwgc " + boehmVersion : "");
         string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity))).Substring(0, 12).ToLowerInvariant();
         string cache = Path.Combine(Path.GetDirectoryName(boehm.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))!, "bdwgc-build", toolchain.Name + "-" + hash);
         string extension = toolchain.Kind == CCompilerKind.Msvc ? ".obj" : ".o";
@@ -516,7 +563,7 @@ public static class CBuilder
             {
                 arguments.AddRange(new[] { "-O2", "-w", "-DGC_NOT_DLL", "-DDONT_USE_USER32_DLL", "-I", include, "-c", source, "-o", temporary });
             }
-            arguments.AddRange(targetOptions);
+            arguments.AddRange(platformOptions);
 
             ProcessResult result = ProcessRunner.Run(toolchain.CompilerPath, arguments, cache, toolchain.Environment, TimeSpan.FromMinutes(10));
             if (!result.Success || !File.Exists(temporary))
@@ -537,7 +584,8 @@ public static class CBuilder
                 File.Delete(temporary);
             }
             File.WriteAllText(Path.Combine(cache, "README.txt"),
-                $"BoehmGC object built by CS2X.\nTarget: {target.Platform.Name}\nCompiler: {toolchain.Version}\n" +
+                $"BoehmGC object built by CS2X.\n" + (boehmVersion != null ? $"Source: bdwgc {boehmVersion}\n" : "") +
+                $"Platform: {settings.Platform.Name}\nCompiler: {toolchain.Version}\n" +
                 (toolchain.Setup.Length > 0 ? $"Setup: {toolchain.Setup}\n" : "") +
                 $"Path: {toolchain.CompilerPath}\nCommand: {result.CommandLine}\n");
             return objectFile;

@@ -7,7 +7,7 @@ namespace CS2X.Tests;
 /// <summary>
 /// End-to-end tests of the build-wide options (--null-checks, --bounds-checks, --cast-checks,
 /// --arithmetic-checks, --argument-checks, --checks, --stack-nulling): programs are transpiled with
-/// an option combination, built with one C compiler and BoehmGC, run, and their output compared
+/// an option combination, built with one C compiler and the garbage collector of the test run, run, and their output compared
 /// with the expected output.
 ///
 /// The programs are:

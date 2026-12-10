@@ -30,6 +30,10 @@
 
 /* The lock of an object that is not a System.Threading.Lock: an entry of a table by address. */
 typedef struct cs2x_monitor {
+#if defined(CS2X_GC_PORTABLE) /* cs2x-feature: gc-portable */
+    cs2x_object header;        /* its type says where the references are */
+#else /* cs2x-feature */
+#endif /* cs2x-feature */
     struct cs2x_monitor* next; /* in its bucket, or in the list of unused entries */
     cs2x_object* object;
     cs2x_thread* owner;
@@ -58,6 +62,40 @@ static cs2x_int64 cs2x_waits = 0;
 void* cs2x_thread_statics = NULL;
 int cs2x_yield_budget = CS2X_YIELD_INTERVAL;
 
+#if defined(CS2X_GC_PORTABLE) /* cs2x-feature: gc-portable */
+/* ---- PortableGC -------------------------------------------------------------------------------- */
+
+/*
+ * PortableGC follows the references of an object and nothing else in it (cs2x_gc_portable.h),
+ * so it is told here where they are in what this file allocates, and which variables of this
+ * file refer to objects (cs2x_threads_init).
+ *
+ * What a thread waits for (wait_object) is not among them: it is not always an object, and
+ * when it is one, something else holds it for as long as the wait lasts. The chain of try
+ * frames lies on a stack.
+ */
+#define CS2X_THREAD_REF(member, word) CS2X_REF_SLOT(offsetof(cs2x_thread, member), word)
+#define CS2X_THREAD_REFS(word) \
+    (CS2X_THREAD_REF(start, word) | CS2X_THREAD_REF(argument, word) | CS2X_THREAD_REF(name, word) | CS2X_THREAD_REF(next, word) \
+        | CS2X_THREAD_REF(statics, word) | CS2X_THREAD_REF(exception, word) | CS2X_THREAD_REF(beneath, word))
+
+/* The dimension does not compile when the struct has grown beyond what the table covers. */
+const cs2x_uint32 cs2x_thread_references[2 * 32 * sizeof(void*) >= sizeof(cs2x_thread) ? 2 : -1] = { CS2X_THREAD_REFS(0), CS2X_THREAD_REFS(1) };
+const cs2x_uint32 cs2x_lock_references[1] = { CS2X_REF_SLOT(offsetof(cs2x_lock, owner), 0) };
+const cs2x_type* cs2x_thread_statics_type = NULL;
+
+static const cs2x_uint32 cs2x_monitor_references[1] = {
+    CS2X_REF_SLOT(offsetof(cs2x_monitor, next), 0) | CS2X_REF_SLOT(offsetof(cs2x_monitor, object), 0) | CS2X_REF_SLOT(offsetof(cs2x_monitor, owner), 0)
+};
+static const cs2x_type cs2x_monitor_type = { NULL, "lock of an object", sizeof(cs2x_monitor), 0, CS2X_TYPE_CLASS, cs2x_monitor_references };
+
+/* The main thread of a program that has no use for Thread objects, and so no type for one. */
+static const cs2x_type cs2x_main_thread_type = { NULL, "System.Threading.Thread", sizeof(cs2x_thread), 0, CS2X_TYPE_CLASS, cs2x_thread_references };
+
+#define CS2X_TYPED(memory, record) (((cs2x_object*)(memory))->type = (record))
+
+#else /* cs2x-feature */
+#endif /* cs2x-feature */
 /* ---- Time ------------------------------------------------------------------------------------- */
 
 /*
@@ -83,7 +121,7 @@ static void cs2x_idle(cs2x_int64 microseconds)
 /*
  * The performance counter, not GetTickCount: Microsoft documents the resolution of GetTickCount
  * as that of the system timer, typically 10 to 16 ms, which cannot measure a 1 ms time slice.
- * Both functions exist on every Windows version CS2X has a target for (Windows XP and later).
+ * Both functions exist on every Windows version CS2X has a platform for (Windows XP and later).
  */
 extern int __stdcall QueryPerformanceCounter(cs2x_int64* count);
 extern int __stdcall QueryPerformanceFrequency(cs2x_int64* frequency);
@@ -191,6 +229,10 @@ static void* cs2x_new_statics(void)
     if (cs2x_statics_size == 0) return NULL;
     statics = cs2x_gc_alloc(cs2x_statics_size);
     if (statics == NULL) cs2x_fatal("out of memory");
+#if defined(CS2X_GC_PORTABLE) /* cs2x-feature: gc-portable */
+    CS2X_TYPED(statics, cs2x_thread_statics_type);
+#else /* cs2x-feature */
+#endif /* cs2x-feature */
     return statics;
 }
 
@@ -400,6 +442,10 @@ static cs2x_monitor* cs2x_monitor_find(cs2x_object* object, int create)
         /* Collector memory that is scanned: the table is what keeps a locked object alive. */
         monitor = (cs2x_monitor*)cs2x_gc_alloc(sizeof(cs2x_monitor));
         if (monitor == NULL) cs2x_fatal("out of memory");
+#if defined(CS2X_GC_PORTABLE) /* cs2x-feature: gc-portable */
+        CS2X_TYPED(monitor, &cs2x_monitor_type);
+#else /* cs2x-feature */
+#endif /* cs2x-feature */
     }
     monitor->object = object;
     monitor->owner = NULL;
@@ -476,7 +522,12 @@ static void cs2x_scan_stacks(void)
     cs2x_thread* thread;
     for (thread = cs2x_threads; thread != NULL; thread = thread->next)
     {
+#if defined(CS2X_SHADOW_STACK) /* cs2x-feature: shadow-stack */
+        /* No stack is read: what a thread holds is in its shadow stack, which it left here when it handed over. */
+        if (thread != cs2x_current) cs2x_gc_scan_shadow((cs2x_shadow_frame*)thread->shadow_top);
+#else /* cs2x-feature */
         if (thread != cs2x_current && thread->stack_base != NULL) cs2x_gc_scan(thread->stack_sp, thread->stack_base);
+#endif /* cs2x-feature */
     }
 }
 
@@ -523,6 +574,12 @@ static void cs2x_switch_to(cs2x_thread* to)
     cs2x_exception = to->exception;
     cs2x_thread_statics = to->statics;
     cs2x_current = to;
+#if defined(CS2X_SHADOW_STACK) /* cs2x-feature: shadow-stack */
+    /* A thread that has never run has no frame yet. */
+    from->shadow_top = cs2x_shadow_top;
+    cs2x_shadow_top = (cs2x_shadow_frame*)to->shadow_top;
+#else /* cs2x-feature */
+#endif /* cs2x-feature */
 
     /* A thread that has never run sets the cold end of its stack itself, in cs2x_fiber_main. */
     if (to->stack_base != NULL) cs2x_gc_set_stack(to->stack_base);
@@ -665,6 +722,10 @@ static void cs2x_model_init(cs2x_thread* thread)
     thread->fiber = ConvertThreadToFiber(NULL);
     if (thread->fiber == NULL) cs2x_fatal("the main thread could not be made a fiber");
     cs2x_gc_scan_other_stacks(cs2x_scan_stacks);
+#if defined(CS2X_GC_PORTABLE) /* cs2x-feature: gc-portable */
+    cs2x_gc_add_roots(&cs2x_ended_thread, 1, sizeof(cs2x_thread*));
+#else /* cs2x-feature */
+#endif /* cs2x-feature */
     cs2x_slice_begin();
 }
 
@@ -856,6 +917,19 @@ void cs2x_threads_init(const cs2x_type* thread_type, size_t statics_size)
     if (thread == NULL) cs2x_fatal("out of memory");
     cs2x_statics_size = statics_size;
     thread->object.type = thread_type;
+#if defined(CS2X_GC_PORTABLE) /* cs2x-feature: gc-portable */
+    if (thread_type == NULL) CS2X_TYPED(thread, &cs2x_main_thread_type);
+    cs2x_gc_add_roots(&cs2x_main, 1, sizeof(cs2x_thread*));
+
+    /* Held from here on: its static fields are allocated next, and with a shadow stack nothing of this function is looked at. */
+    cs2x_main = thread;
+    cs2x_gc_add_roots(&cs2x_current, 1, sizeof(cs2x_thread*));
+    cs2x_gc_add_roots(&cs2x_threads, 1, sizeof(cs2x_thread*));
+    cs2x_gc_add_roots(&cs2x_thread_statics, 1, sizeof(void*));
+    cs2x_gc_add_roots(cs2x_monitors, CS2X_MONITOR_BUCKETS, sizeof(cs2x_monitor*));
+    cs2x_gc_add_roots(&cs2x_unused_monitors, 1, sizeof(cs2x_monitor*));
+#else /* cs2x-feature */
+#endif /* cs2x-feature */
     thread->id = 1;
     thread->state = CS2X_THREAD_RUNNING;
     thread->begun = 1;

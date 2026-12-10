@@ -1,6 +1,7 @@
 using CS2X.Analyzer.C;
 using CS2X.Core;
 using CS2X.Core.Projects;
+using CS2X.Core.Platforms;
 using CS2X.Core.Targets;
 using Microsoft.CodeAnalysis.Diagnostics;
 
@@ -25,10 +26,20 @@ public sealed class CCompileResult
 /// <summary>The whole C89 pipeline for one project: front end, then the C emitter.</summary>
 public static class CCompiler
 {
+    /// <summary>
+    /// The target of this pipeline, as "cs2x --target" names it: C. It is for native platforms
+    /// (an operating system on a CPU), and for nothing else.
+    /// </summary>
+    public static Target Target { get; } = new(
+        "c",
+        "C source (C89 as the baseline) and, with a C compiler, a native program built from it",
+        "native platforms (an operating system on a CPU)",
+        CPlatformSettings.Supports);
+
     public const string EmitErrorId = "CS2X3001";
 
-    /// <summary>The target is not one the C emitter supports.</summary>
-    public const string TargetErrorId = "CS2X3002";
+    /// <summary>The platform is not one the C target supports.</summary>
+    public const string PlatformErrorId = "CS2X3002";
 
     /// <summary>
     /// The analyzers that restrict C# to what the C target supports (CS2X.Analyzer.C). They run on every
@@ -38,25 +49,24 @@ public static class CCompiler
 
     public static CCompileResult Compile(string projectPath, string outputDirectory, CEmitterOptions? options = null)
     {
-        if (UnsupportedTarget(options) is CCompileResult unsupported) return unsupported;
+        if (UnsupportedPlatform(options) is CCompileResult unsupported) return unsupported;
         FrontEndResult front = FrontEnd.Load(projectPath, Analyzers?.Invoke(), CEmitter.BuildSymbols(options));
         return Emit(front, outputDirectory, options);
     }
 
     public static CCompileResult Compile(ProjectInfo project, string outputDirectory, CEmitterOptions? options = null)
     {
-        if (UnsupportedTarget(options) is CCompileResult unsupported) return unsupported;
+        if (UnsupportedPlatform(options) is CCompileResult unsupported) return unsupported;
         FrontEndResult front = FrontEnd.Load(project, Analyzers?.Invoke(), CEmitter.BuildSymbols(options));
         return Emit(front, outputDirectory, options);
     }
 
-    /// <summary>A target of a kind the C emitter has nothing for is refused before any work is done.</summary>
-    private static CCompileResult? UnsupportedTarget(CEmitterOptions? options)
+    /// <summary>A platform of a kind the C target has nothing for is refused before any work is done.</summary>
+    private static CCompileResult? UnsupportedPlatform(CEmitterOptions? options)
     {
-        Target? target = options?.Target;
-        if (target == null || CTargetSettings.Supports(target)) return null;
-        string message = $"Target '{target.Name}' is a {target.KindName}. The C emitter supports {CTargetSettings.Emitter.SupportedTargets} only.";
-        return new CCompileResult(new[] { CompilerDiagnostic.Error(TargetErrorId, message) }, null);
+        Platform? platform = options?.Platform;
+        string? refusal = platform == null ? null : Target.CannotBuildFor(platform);
+        return refusal == null ? null : new CCompileResult(new[] { CompilerDiagnostic.Error(PlatformErrorId, refusal) }, null);
     }
 
     private static CCompileResult Emit(FrontEndResult front, string outputDirectory, CEmitterOptions? options)

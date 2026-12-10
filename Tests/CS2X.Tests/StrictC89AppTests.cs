@@ -6,10 +6,10 @@ namespace CS2X.Tests;
 
 /// <summary>
 /// The strict C89 configuration: every application under Tests/Apps, built the way a legacy
-/// target will be built, run, and its output compared with expected.txt.
+/// platform will be built, run, and its output compared with expected.txt.
 ///
-/// AppTests and OptionAppTests build for the machine they run on, whose target lets the C compiler
-/// use C11 (CTargetSettings), so there the runtime header takes its newer side: CS2X_NORETURN and
+/// AppTests and OptionAppTests build for the machine they run on, whose platform lets the C compiler
+/// use C11 (CPlatformSettings), so there the runtime header takes its newer side: CS2X_NORETURN and
 /// CS2X_INLINE. Here the same generated C is compiled as C89 (CBuildOptions.Standard), which is
 /// what keeps the C89 side alive: its functions are ordinary external functions, and nothing is
 /// declared as not returning.

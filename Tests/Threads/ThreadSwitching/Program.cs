@@ -171,6 +171,10 @@ public static class Program
     private static int s_passes;
     private static string s_order = "";
 
+    // Ordinary fields that the two threads hand to each other with the volatile one: each must
+    // see what the other stored before it gave the turn away, and store before it gives it back.
+    private static long s_chain;
+
     private static void Player(object argument)
     {
         int me = (int)argument;
@@ -180,6 +184,7 @@ public static class Program
             {
             }
             s_passes++;
+            s_chain = s_chain * 31 + me + 1;
             if (i < 4) s_order += me;
             s_turn = 1 - me;
         }
@@ -315,7 +320,7 @@ public static class Program
         second.Start(1);
         first.Join();
         second.Join();
-        Console.WriteLine("passes: " + s_passes + ", order " + s_order);
+        Console.WriteLine("passes: " + s_passes + ", order " + s_order + ", chain " + s_chain);
 
         // Producers and consumers.
         s_producersLeft = 3;

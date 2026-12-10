@@ -1,4 +1,4 @@
-using CS2X.Core.Targets;
+using CS2X.Core.Platforms;
 using CS2X.Emitter.C;
 using CS2X.Emitter.C.Toolchain;
 using Xunit;
@@ -7,7 +7,7 @@ namespace CS2X.Tests;
 
 /// <summary>
 /// End-to-end tests of threads: every application under Tests/Threads is transpiled, built with
-/// one C compiler and BoehmGC, run, and its output compared with expected.txt, which is what the
+/// one C compiler and the garbage collector of the test run, run, and its output compared with expected.txt, which is what the
 /// same program prints on real .NET (Tests/reference.ps1).
 ///
 /// Each application is built in every way threads can run (<see cref="ThreadSetup"/>): with real
@@ -252,39 +252,42 @@ public sealed class MsvcThreadStrictC89Tests : ThreadStrictC89Tests
 }
 
 /// <summary>
-/// The thread applications built for the other targets (see TargetAppTests): an older Windows
+/// The thread applications built for the other platforms (see PlatformAppTests): an older Windows
 /// (win-xp, win-xp-x64, win-7) and 32-bit x86 (win-xp, win-7-x86, win-10-x86), with the Visual
-/// C++ the target selects. 32-bit x86 is where a stack switch differs most (another calling
+/// C++ the platform selects. 32-bit x86 is where a stack switch differs most (another calling
 /// convention, x87 arithmetic for win-xp and win-7-x86), and Windows XP is the oldest system
 /// with the fiber functions the runtime uses. With real threads, 32-bit x86 is where 64-bit
-/// atomic operations are loops, and each target has its own build of the collector for threads.
+/// atomic operations are loops, and each platform has its own build of the collector for threads.
 ///
-/// The programs run on this machine; that they run on the old system itself is not shown here.
+/// The 64-bit programs run on this machine; that they run on the old system itself is not shown
+/// here. The 32-bit programs are built and not run on a 64-bit machine, where the test verifies
+/// that the program says this is not its processor and ends (TestEnvironment.RunsHere): what the
+/// 32-bit code does when it runs is verified on an x86 machine only.
 /// </summary>
-public sealed class ThreadTargetTests
+public sealed class ThreadPlatformTests
 {
-    private static readonly string[] Targets = { "win-xp", "win-xp-x64", "win-7", "win-7-x86", "win-10-x86" };
+    private static readonly string[] Platforms = { "win-xp", "win-xp-x64", "win-7", "win-7-x86", "win-10-x86" };
 
     public static IEnumerable<TheoryDataRow<string, string, string, string>> Builds()
     {
-        foreach (string target in Targets)
+        foreach (string platform in Platforms)
         {
             foreach (string app in TestEnvironment.ThreadAppNames())
             {
-                yield return new TheoryDataRow<string, string, string, string>(target, "Threads/" + app, ThreadSetup.Native.Name, BuildOptions.Default.Name);
-                yield return new TheoryDataRow<string, string, string, string>(target, "Threads/" + app, ThreadSetup.Native.Name, BuildOptions.Checks.Name);
+                yield return new TheoryDataRow<string, string, string, string>(platform, "Threads/" + app, ThreadSetup.Native.Name, BuildOptions.Default.Name);
+                yield return new TheoryDataRow<string, string, string, string>(platform, "Threads/" + app, ThreadSetup.Native.Name, BuildOptions.Checks.Name);
                 foreach (ThreadSetup model in ThreadSetup.Models)
                 {
-                    yield return new TheoryDataRow<string, string, string, string>(target, "Threads/" + app, model.Name, BuildOptions.Default.Name);
-                    yield return new TheoryDataRow<string, string, string, string>(target, "Threads/" + app, model.AsInterleaved().Name, BuildOptions.Checks.Name);
+                    yield return new TheoryDataRow<string, string, string, string>(platform, "Threads/" + app, model.Name, BuildOptions.Default.Name);
+                    yield return new TheoryDataRow<string, string, string, string>(platform, "Threads/" + app, model.AsInterleaved().Name, BuildOptions.Checks.Name);
                 }
             }
             foreach (string app in TestEnvironment.ThreadOptionNames())
             {
-                yield return new TheoryDataRow<string, string, string, string>(target, "ThreadOptions/" + app, ThreadSetup.NativeWaiting.Name, BuildOptions.Default.Name);
+                yield return new TheoryDataRow<string, string, string, string>(platform, "ThreadOptions/" + app, ThreadSetup.NativeWaiting.Name, BuildOptions.Default.Name);
                 foreach (ThreadSetup model in ThreadSetup.Models)
                 {
-                    yield return new TheoryDataRow<string, string, string, string>(target, "ThreadOptions/" + app, model.Name, BuildOptions.Default.Name);
+                    yield return new TheoryDataRow<string, string, string, string>(platform, "ThreadOptions/" + app, model.Name, BuildOptions.Default.Name);
                 }
             }
         }
@@ -292,10 +295,10 @@ public sealed class ThreadTargetTests
 
     [Theory]
     [MemberData(nameof(Builds))]
-    public void Runs_and_prints_what_dotnet_prints(string target, string app, string threads, string optionsName)
+    public void Builds_and_where_this_machine_runs_it_prints_what_dotnet_prints(string name, string app, string threads, string optionsName)
     {
         Assert.SkipUnless(OperatingSystem.IsWindows(), "Needs Windows.");
-        NativePlatformTarget platform = Assert.IsType<NativePlatformTarget>(TargetCatalog.Find(target));
+        NativePlatform platform = Assert.IsType<NativePlatform>(PlatformCatalog.Find(name));
         CToolchain? toolchain = CToolchainLocator.Find("msvc", platform);
         Assert.SkipWhen(toolchain == null, "Visual C++ was not found on this machine.");
         Assert.SkipWhen(toolchain!.CannotBuildFor(platform) != null, toolchain.CannotBuildFor(platform) ?? "");
@@ -320,7 +323,7 @@ public sealed class ThreadTargetTests
     public void Builds_for_ARM64_with_real_threads(string program, string threads)
     {
         Assert.SkipUnless(OperatingSystem.IsWindows(), "Needs Windows.");
-        NativePlatformTarget platform = Assert.IsType<NativePlatformTarget>(TargetCatalog.Find("win-11-arm64"));
+        NativePlatform platform = Assert.IsType<NativePlatform>(PlatformCatalog.Find("win-11-arm64"));
         CToolchain? toolchain = CToolchainLocator.Find("msvc", platform);
         Assert.SkipWhen(toolchain == null, "Visual C++ was not found on this machine.");
         Assert.SkipWhen(toolchain!.CannotBuildFor(platform) != null, toolchain.CannotBuildFor(platform) ?? "");

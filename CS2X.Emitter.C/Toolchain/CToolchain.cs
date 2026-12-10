@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
-using CS2X.Core.Targets;
+using CS2X.Core.Platforms;
 
 namespace CS2X.Emitter.C.Toolchain;
 
@@ -38,10 +38,10 @@ public sealed class CToolchain
     public string Version { get; }
 
     /// <summary>
-    /// The target the compiler builds for, as GCC and Clang name it (-dumpmachine), such as
+    /// What the compiler builds for, as GCC and Clang name it (their target triple, -dumpmachine), such as
     /// "x86_64-w64-mingw32" or "x86_64-pc-windows-msvc". Empty for MSVC or when unknown.
     /// </summary>
-    public string Target { get; init; } = "";
+    public string Triple { get; init; } = "";
 
     /// <summary>Environment variables the compiler needs (PATH additions, or the whole MSVC environment).</summary>
     public IReadOnlyDictionary<string, string>? Environment { get; }
@@ -68,7 +68,7 @@ public sealed class CToolchain
 
     /// <summary>
     /// What the search for another setup of this compiler found, when none can build for the
-    /// target it was looked up for (<see cref="CToolchainLocator.Find(string, NativePlatformTarget)"/>).
+    /// platform it was looked up for (<see cref="CToolchainLocator.Find(string, NativePlatform)"/>).
     /// </summary>
     public string? SearchNote { get; init; }
 
@@ -93,7 +93,7 @@ public sealed class CToolchain
     {
         return new CToolchain(Kind, CompilerPath, Version, Environment)
         {
-            Target = Target,
+            Triple = Triple,
             OperatingSystem = OperatingSystem,
             Architecture = Architecture,
             Setup = Setup,
@@ -106,31 +106,31 @@ public sealed class CToolchain
     }
 
     /// <summary>
-    /// Why this compiler cannot produce a program for a platform, or null when it can. A target is
+    /// Why this compiler cannot produce a program for a platform, or null when it can. A platform is
     /// refused here, before anything is compiled, rather than turned into a program that would not
     /// start on the system it was made for.
     /// </summary>
-    public string? CannotBuildFor(NativePlatformTarget platform)
+    public string? CannotBuildFor(NativePlatform platform)
     {
         if (OperatingSystem != platform.OperatingSystem)
         {
-            return $"{Name} cannot build for target '{platform.Name}': this compiler produces programs for {OperatingSystem}, the target is {platform.Description}.";
+            return $"{Name} cannot build for platform '{platform.Name}': this compiler produces programs for {OperatingSystem}, the platform is {platform.Description}.";
         }
         if (Architecture != platform.Architecture)
         {
-            // Visual C++ is looked up per target (CToolchainLocator.Find(name, target)); GCC and Clang are used as they were found.
+            // Visual C++ is looked up per platform (CToolchainLocator.Find(name, platform)); GCC and Clang are used as they were found.
             string other = SearchNote ?? (Kind == CCompilerKind.Msvc
-                ? "CToolchainLocator.Find(\"msvc\", target) finds the Visual C++ for a target."
+                ? "CToolchainLocator.Find(\"msvc\", platform) finds the Visual C++ for a platform."
                 : "cs2x cannot select another architecture of a compiler yet.");
-            return $"{Name} cannot build for target '{platform.Name}': this compiler is set up for {TargetCatalog.ArchitectureName(Architecture)}, " +
-                $"the target is {TargetCatalog.ArchitectureName(platform.Architecture)}. {other}";
+            return $"{Name} cannot build for platform '{platform.Name}': this compiler is set up for {PlatformCatalog.ArchitectureName(Architecture)}, " +
+                $"the platform is {PlatformCatalog.ArchitectureName(platform.Architecture)}. {other}";
         }
         if (MinimumOperatingSystemVersion != null && platform.OperatingSystemVersion < MinimumOperatingSystemVersion)
         {
             string windowsXP = platform.OperatingSystem == OperatingSystemFamily.Windows && platform.OperatingSystemVersion < new Version(6, 0)
                 ? " Windows XP needs the Windows XP setup of Visual Studio 2017 (its 14.1x compiler with 'C++ Windows XP Support for VS 2017 (v141) tools', which brings Windows SDK 7.1A) or a MinGW-w64 that uses msvcrt.dll."
                 : "";
-            return $"{Name} cannot build for target '{platform.Name}': {MinimumOperatingSystemReason}{windowsXP}{(SearchNote != null ? " " + SearchNote : "")}";
+            return $"{Name} cannot build for platform '{platform.Name}': {MinimumOperatingSystemReason}{windowsXP}{(SearchNote != null ? " " + SearchNote : "")}";
         }
         return null;
     }
@@ -145,9 +145,9 @@ public sealed class CToolchain
 /// GCC and Clang are used as they are found: one of each, for the system and architecture it was
 /// built for. Visual C++ is different. A machine can have several versions side by side, each
 /// for several architectures, and an old one is the only way to reach an old Windows
-/// (<see cref="MsvcSetup"/>). So "msvc" is every Visual C++ on the machine, and the target picks:
-/// <see cref="Find(string, NativePlatformTarget)"/> returns the newest one that produces
-/// programs for the target. Without a target (<see cref="Find(string)"/>, <see cref="FindAll"/>)
+/// (<see cref="MsvcSetup"/>). So "msvc" is every Visual C++ on the machine, and the platform picks:
+/// <see cref="Find(string, NativePlatform)"/> returns the newest one that produces
+/// programs for the platform. Without a platform (<see cref="Find(string)"/>, <see cref="FindAll"/>)
 /// it is the newest one for the architecture of this machine.
 /// </summary>
 public static class CToolchainLocator
@@ -181,12 +181,12 @@ public static class CToolchainLocator
     }
 
     /// <summary>
-    /// The compiler of this name for a target. For "msvc" that is the newest Visual C++ on this
-    /// machine that produces programs for the target's Windows version and architecture. When
+    /// The compiler of this name for a platform. For "msvc" that is the newest Visual C++ on this
+    /// machine that produces programs for the platform's Windows version and architecture. When
     /// there is none, and for GCC and Clang always, it is the compiler as <see cref="Find(string)"/>
     /// returns it; <see cref="CToolchain.CannotBuildFor"/> then says why it cannot build.
     /// </summary>
-    public static CToolchain? Find(string name, NativePlatformTarget platform)
+    public static CToolchain? Find(string name, NativePlatform platform)
     {
         CToolchain? found = Find(name);
         if (found == null || found.Kind != CCompilerKind.Msvc || found.CannotBuildFor(platform) == null) return found;
@@ -202,15 +202,15 @@ public static class CToolchainLocator
                 if (toolchain != null) return toolchain;
             }
 
-            // Nothing serves the target: say what was looked at.
-            string architecture = TargetCatalog.ArchitectureName(platform.Architecture);
+            // Nothing serves the platform: say what was looked at.
+            string architecture = PlatformCatalog.ArchitectureName(platform.Architecture);
             string note;
             if (!_setups.Any(setup => setup.Architecture == platform.Architecture))
             {
                 string have = string.Join("; ", _setups
                     .Where(setup => !setup.WindowsXP)
                     .GroupBy(setup => setup.Name)
-                    .Select(group => group.Key + " for " + string.Join(" and ", group.Select(setup => TargetCatalog.ArchitectureName(setup.Architecture)))));
+                    .Select(group => group.Key + " for " + string.Join(" and ", group.Select(setup => PlatformCatalog.ArchitectureName(setup.Architecture)))));
                 note = $"No Visual C++ on this machine has the compiler and the C library for {architecture} (found: {have}). They are installed with the Visual Studio Installer.";
             }
             else
@@ -235,9 +235,9 @@ public static class CToolchainLocator
 
     /// <summary>
     /// The newest Visual C++ setup that produces programs for a platform, or null. Unlike
-    /// <see cref="Find(string, NativePlatformTarget)"/> this does not set a compiler up.
+    /// <see cref="Find(string, NativePlatform)"/> this does not set a compiler up.
     /// </summary>
-    public static MsvcSetup? MsvcSetupFor(NativePlatformTarget platform)
+    public static MsvcSetup? MsvcSetupFor(NativePlatform platform)
     {
         if (platform.OperatingSystem != OperatingSystemFamily.Windows) return null;
         return MsvcSetups.FirstOrDefault(setup => setup.Architecture == platform.Architecture && setup.MinimumWindows <= platform.OperatingSystemVersion);
@@ -443,7 +443,7 @@ public static class CToolchainLocator
 
         return new CToolchain(kind, path, version, variables)
         {
-            Target = triple,
+            Triple = triple,
             OperatingSystem = system,
             Architecture = architecture,
             MinimumOperatingSystemVersion = minimum,
@@ -503,7 +503,7 @@ public static class CToolchainLocator
             return null;
         }
 
-        // Without a target: the newest compiler for the architecture of this machine (x64 where it has none of its own).
+        // Without a platform: the newest compiler for the architecture of this machine (x64 where it has none of its own).
         CpuArchitecture host = RuntimeInformation.OSArchitecture switch
         {
             Architecture.X86 => CpuArchitecture.X86,

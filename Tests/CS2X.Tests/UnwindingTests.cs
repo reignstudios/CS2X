@@ -21,7 +21,7 @@ public sealed class UnwindingTests
     {
         string output = Path.Combine(TestEnvironment.ArtifactsDirectory, "repeat", App);
         Directory.CreateDirectory(output);
-        return CCompiler.Compile(TestEnvironment.AppDirectory(App), output, TestEnvironment.RequiredOptions("Apps/" + App).Apply(new CEmitterOptions()));
+        return CCompiler.Compile(TestEnvironment.AppDirectory(App), output, TestEnvironment.RequiredOptions("Apps/" + App).Apply(TestEnvironment.WithCollector(new CEmitterOptions())));
     });
 
     [Theory]

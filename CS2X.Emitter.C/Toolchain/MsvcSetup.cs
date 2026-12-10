@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using CS2X.Core.Targets;
+using CS2X.Core.Platforms;
 
 namespace CS2X.Emitter.C.Toolchain;
 
@@ -81,7 +81,7 @@ public sealed class MsvcSetup
         $"Visual C++ {ToolsVersion} ({Product})" +
         (WindowsXP ? $", Windows XP setup (Windows SDK 7.1A, Universal CRT {UniversalCrt ?? "not found"})" : "");
 
-    public override string ToString() => $"{Name}, {TargetCatalog.ArchitectureName(Architecture)}";
+    public override string ToString() => $"{Name}, {PlatformCatalog.ArchitectureName(Architecture)}";
 
     private static readonly Version WindowsXP32 = new(5, 1);
     private static readonly Version WindowsXP64 = new(5, 2);
@@ -159,7 +159,7 @@ public sealed class MsvcSetup
                         continue;
                     }
 
-                    string name = TargetCatalog.ArchitectureName(architecture);
+                    string name = PlatformCatalog.ArchitectureName(architecture);
                     string? universal = ChooseXPUniversalCrt(kits, name, out string found);
                     if (universal == null)
                     {
@@ -198,7 +198,7 @@ public sealed class MsvcSetup
     /// <summary>A toolset has an architecture when it has both the compiler and the C library for it.</summary>
     private static bool HasCompiler(string toolsDirectory, CpuArchitecture architecture)
     {
-        string name = TargetCatalog.ArchitectureName(architecture);
+        string name = PlatformCatalog.ArchitectureName(architecture);
         if (!File.Exists(Path.Combine(toolsDirectory, "lib", name, "libcmt.lib"))) return false;
         string bin = Path.Combine(toolsDirectory, "bin");
         if (!Directory.Exists(bin)) return false;
@@ -322,7 +322,7 @@ public sealed class MsvcSetup
     /// </summary>
     internal Dictionary<string, string>? CaptureEnvironment(List<string> notes)
     {
-        string target = TargetCatalog.ArchitectureName(Architecture);
+        string built = PlatformCatalog.ArchitectureName(Architecture);
         string host = RuntimeInformation.OSArchitecture switch
         {
             System.Runtime.InteropServices.Architecture.X86 => "x86",
@@ -330,7 +330,7 @@ public sealed class MsvcSetup
             _ => "x64"
         };
         static string Spelling(string architecture) => architecture == "x64" ? "amd64" : architecture;
-        string argument = host == target ? Spelling(host) : Spelling(host) + "_" + Spelling(target);
+        string argument = host == built ? Spelling(host) : Spelling(host) + "_" + Spelling(built);
 
         var arguments = new List<string> { argument };
         if (!IsDefaultToolset) arguments.Add("-vcvars_ver=" + ToolsVersion.ToString(2));
@@ -346,7 +346,7 @@ public sealed class MsvcSetup
         variables.TryGetValue("VSCMD_ARG_TGT_ARCH", out string? targetArchitecture);
         if (toolsDirectory == null
             || !string.Equals(Path.GetFileName(toolsDirectory.TrimEnd('\\')), ToolsVersion.ToString(), StringComparison.OrdinalIgnoreCase)
-            || !string.Equals(targetArchitecture, target, StringComparison.OrdinalIgnoreCase))
+            || !string.Equals(targetArchitecture, built, StringComparison.OrdinalIgnoreCase))
         {
             Note(notes, $"msvc: '{VcvarsAll}' {string.Join(" ", arguments)} did not set up {this} (it chose {toolsDirectory ?? "nothing"}, {targetArchitecture ?? "no architecture"}).");
             return null;
@@ -362,8 +362,8 @@ public sealed class MsvcSetup
                 Path.Combine(kits, "Include", UniversalCrt!, "ucrt"),
                 Path.Combine(sdk, "Include"));
             variables["LIB"] = string.Join(";",
-                Path.Combine(tools, "lib", target),
-                Path.Combine(kits, "Lib", UniversalCrt!, "ucrt", target),
+                Path.Combine(tools, "lib", built),
+                Path.Combine(kits, "Lib", UniversalCrt!, "ucrt", built),
                 Architecture == CpuArchitecture.X86 ? Path.Combine(sdk, "Lib") : Path.Combine(sdk, "Lib", "x64"));
         }
         return variables;

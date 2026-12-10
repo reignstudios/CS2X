@@ -1,5 +1,5 @@
 using CS2X.Core.Projects;
-using CS2X.Core.Targets;
+using CS2X.Core.Platforms;
 using CS2X.IntermediateSyntax;
 
 namespace CS2X.Emitter.C;
@@ -8,7 +8,7 @@ namespace CS2X.Emitter.C;
 // Threads
 //
 // What a program gets depends on the program first (IRProgram.CanStartThreads and
-// UsesThreadingRuntime, both found by the loader) and on the target and the options second:
+// UsesThreadingRuntime, both found by the loader) and on the platform and the options second:
 //
 //   the program                                    what is emitted
 //   uses nothing native of System.Threading        exactly what was emitted before threads existed:
@@ -18,11 +18,11 @@ namespace CS2X.Emitter.C;
 //                                                  thread); "lock" is its body alone, statics and
 //                                                  static constructors are the ordinary ones, and
 //                                                  there are no yield checks
-//   can start a thread                             the thread runtime of the model the target and the
+//   can start a thread                             the thread runtime of the model the platform and
 //                                                  options select (SelectThreadModel), and everything
 //                                                  below
 //
-// The models (cs2x_threads.h describes each): real threads where the target has them
+// The models (cs2x_threads.h describes each): real threads where the platform has them
 // (CThreadModel.Native), and otherwise, or when the build asks for it, emulation on one thread of
 // the system (Stackful, Nested).
 //
@@ -44,8 +44,9 @@ namespace CS2X.Emitter.C;
 //                           IRMethod.AtomicName), a macro of cs2x_threads.h for an instruction of
 //                           the processor, in place of the method's C# body.
 //   volatile fields         C volatile; see "volatile fields" below.
-//   the collector           built for threads (CEmitResult.CollectorDefines), and threads start
-//                           through it (cs2x_gc_boehm_threads.c).
+//   the collector           threads start through it (cs2x_gc_<name>_threads.c), and BoehmGC is
+//                           built for threads (CEmitResult.CollectorDefines; PortableGC is part
+//                           of the program and needs no build of its own).
 //
 // Emulated builds are the one place where behaving like the real thing comes before speed. A
 // build with real threads puts speed first again: no yield checks, and the static constructor
@@ -82,8 +83,13 @@ public sealed partial class CEmitter
     /// <summary>True when the threads of the program are real ones: they run at the same time, and nothing has to hand over.</summary>
     private bool NativeThreads => _threadModel == CThreadModel.Native;
 
-    /// <summary>True when generated code has yield checks: the program can start a thread and its threads are emulated.</summary>
-    private bool Yields => _threaded && !NativeThreads;
+    /// <summary>
+    /// True when generated code has yield checks: the program can start a thread and its threads
+    /// are emulated. With a shadow stack a program with real threads has them too: there a check
+    /// is where a thread stops for a collection that another thread wants (cs2x_gc_portable.h,
+    /// "Shadow stack with real threads").
+    /// </summary>
+    private bool Yields => _threaded && (!NativeThreads || _shadow);
 
     /// <summary>
     /// True when code of a type that can run while another thread runs the type's static
@@ -105,14 +111,14 @@ public sealed partial class CEmitter
         // No second thread can exist: the runtime only has to answer for the main thread.
         if (!_program.CanStartThreads) return CThreadModel.Nested;
 
-        NativePlatformTarget platform = _target.Platform;
+        NativePlatform platform = _settings.Platform;
         switch (_options.ThreadEmulation)
         {
             case CThreadEmulation.Stackful:
-                if (!_target.HasStackSwitch)
+                if (!_settings.HasStackSwitch)
                 {
                     throw new CEmitException(
-                        $"Thread emulation with a stack per thread (--thread-emulation=stackful) is not available for target '{platform.Name}': " +
+                        $"Thread emulation with a stack per thread (--thread-emulation=stackful) is not available for platform '{platform.Name}': " +
                         "the C runtime has no stack switch for it. Use --thread-emulation=nested, or --thread-emulation to get the best there is.");
                 }
                 return CThreadModel.Stackful;
@@ -121,20 +127,20 @@ public sealed partial class CEmitter
                 return CThreadModel.Nested;
 
             case CThreadEmulation.Best:
-                return _target.HasStackSwitch ? CThreadModel.Stackful : CThreadModel.Nested;
+                return _settings.HasStackSwitch ? CThreadModel.Stackful : CThreadModel.Nested;
 
             default:
                 if (platform.Threads == ThreadSupport.Preemptive)
                 {
-                    if (_target.HasNativeThreads) return CThreadModel.Native;
+                    if (_settings.HasNativeThreads) return CThreadModel.Native;
 
                     // Deferred: the native thread runtime is written for Windows (cs2x_threads_native.c);
                     // POSIX threads are its next branch. Until then such a program says so.
                     throw new CEmitException(
-                        $"The program starts threads (System.Threading.Thread.Start), and real threads are not implemented yet for target '{platform.Name}'. " +
+                        $"The program starts threads (System.Threading.Thread.Start), and real threads are not implemented yet for platform '{platform.Name}'. " +
                         "Build it with --thread-emulation, which runs every thread of the program on one thread of the system.");
                 }
-                return _target.HasStackSwitch ? CThreadModel.Stackful : CThreadModel.Nested;
+                return _settings.HasStackSwitch ? CThreadModel.Stackful : CThreadModel.Nested;
         }
     }
 
@@ -168,15 +174,18 @@ public sealed partial class CEmitter
         {
             case CThreadModel.Stackful:
                 result.Defines.Add(ThreadsStackfulDefine);
-                result.CollectorDefines.Add(CollectorSmallClearStackDefine);
+                if (!Portable) result.CollectorDefines.Add(CollectorSmallClearStackDefine);
                 break;
             case CThreadModel.Nested:
                 result.Defines.Add(ThreadsNestedDefine);
                 break;
             case CThreadModel.Native:
                 result.Defines.Add(ThreadsNativeDefine);
-                result.CollectorDefines.Add(CollectorThreadsDefine);
-                result.CollectorDefines.Add(CollectorThreadLocalAllocDefine);
+                if (!Portable)
+                {
+                    result.CollectorDefines.Add(CollectorThreadsDefine);
+                    result.CollectorDefines.Add(CollectorThreadLocalAllocDefine);
+                }
                 return;
             default:
                 return;
@@ -211,11 +220,13 @@ public sealed partial class CEmitter
     // ---------------------------------------------------------------------------------------------
     // volatile fields
     //
-    // Where threads are real a C# volatile field is a C volatile member or variable: the compiler
-    // then reads and writes it exactly where the program does. (On x86 and x64 that is all C#
-    // asks; for ARM see CBuilder.ThreadOptions.) Everywhere else it is an ordinary field: with
-    // one thread running at a time every read sees the last write anyway, and the compiler is
-    // free to keep the field in a register.
+    // Where threads are real a C# volatile field is a C volatile member or variable, and it is
+    // read and written through CS2X_VOLATILE_READ and CS2X_VOLATILE_WRITE (cs2x_threads.h; Load
+    // and Store in CEmitter.Expressions.cs): C's volatile alone does not keep the order between
+    // the field and the ordinary fields around it, which is what C# promises. (For Visual C++
+    // on ARM see CBuilder.ThreadOptions.) Everywhere else it is an ordinary field: with one
+    // thread running at a time every read sees the last write anyway, and the compiler is free
+    // to keep the field in a register.
     // ---------------------------------------------------------------------------------------------
 
     private bool IsVolatileField(IRField field) => NativeThreads && field.IsVolatile;
@@ -235,6 +246,7 @@ public sealed partial class CEmitter
         w.Comment("[ThreadStatic] fields: every thread has its own copy of this struct (cs2x_thread_statics)");
         w.Line($"struct {ThreadStaticsStruct}");
         w.Open();
+        if (Portable) w.Line("cs2x_object cs2x_header; /* its type record says where the references are */");
         foreach (IRField field in _threadStatics) w.Line($"{FieldCType(field)} {_names.StaticField(field)};");
         w.Close(";");
         w.Line();
@@ -262,6 +274,7 @@ public sealed partial class CEmitter
         if (_threadModel == CThreadModel.None) return;
         IRType? thread = _types.FirstOrDefault(type => type.NativeName == "cs2x_thread" && HasTypeInfo(type));
         string size = _threadStatics.Count > 0 ? $"sizeof(struct {ThreadStaticsStruct})" : "0";
+        if (Portable && _threadStatics.Count > 0) w.Line($"cs2x_thread_statics_type = &{ThreadStaticsType};");
         w.Line($"cs2x_threads_init({(thread != null ? TypeInfo(thread) : "NULL")}, {size});");
     }
 
@@ -321,6 +334,7 @@ public sealed partial class CEmitter
         var effects = new List<string>();
         string resource = ValueCore(statement.Resource, effects);
         Flush(effects);
+        Safepoint();
 
         string enter, exit, cleanup;
         if (statement.IsLockObject)
@@ -516,6 +530,7 @@ public sealed partial class CEmitter
     /// <summary>The countdown local of the function being emitted, declared when first used.</summary>
     private string YieldCounter()
     {
+        Safepoint();
         return _fn.YieldCounter ??= UniqueLocal(_fn.Scope, "yield_count");
     }
 

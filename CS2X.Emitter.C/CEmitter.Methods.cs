@@ -1,3 +1,4 @@
+using System.Text;
 using CS2X.IntermediateSyntax;
 
 namespace CS2X.Emitter.C;
@@ -10,7 +11,11 @@ public sealed partial class CEmitter
         public readonly HashSet<string> Used = new(StringComparer.Ordinal) { "self", "self_slot" };
         public readonly Dictionary<IRParameter, string> Parameters = new();
 
-        /// <summary>Signature names of parameters that are copied into a volatile local of the real name.</summary>
+        /// <summary>
+        /// Signature names of parameters that are copied into a local of the real name: a volatile
+        /// one in a function with a try statement, and with a shadow stack a member of the
+        /// function's frame (see "Shadow stack" in CEmitter.Collector.cs).
+        /// </summary>
         public readonly Dictionary<IRParameter, string> Incoming = new();
         public readonly Dictionary<IRLocal, string> Locals = new();
     }
@@ -34,7 +39,15 @@ public sealed partial class CEmitter
         public IRMethod Method = null!;
         public Scope Scope = null!;
         public CWriter Body = new();
-        public readonly List<(string Type, string Name)> Temporaries = new();
+
+        /// <summary>The temporaries, with the text each is used by: its name, or "roots.name" for one in the frame of the function (shadow stack).</summary>
+        public readonly List<(string Type, string Name, string Text)> Temporaries = new();
+
+        /// <summary>Shadow stack: the members of the frame that are neither locals nor temporaries (a caught exception).</summary>
+        public readonly List<(string Type, string Name)> Slots = new();
+
+        /// <summary>Shadow stack: the code of the function can be running when a collection starts, so its frame is on the chain.</summary>
+        public bool Safepoint;
 
         /// <summary>True when the method has a try statement: locals must be volatile (setjmp/longjmp rule).</summary>
         public bool IsVolatile;
@@ -49,6 +62,9 @@ public sealed partial class CEmitter
 
         /// <summary>The local that counts loop rounds down to the next yield check; null until a loop needs it.</summary>
         public string? YieldCounter;
+
+        /// <summary>Shadow stack: the local a value is returned through after the frame is off the chain; null until a return needs it.</summary>
+        public string? ReturnValue;
 
         /// <summary>The labels emitted so far: a goto to one of them jumps backward.</summary>
         public readonly HashSet<string> EmittedLabels = new(StringComparer.Ordinal);
@@ -75,6 +91,12 @@ public sealed partial class CEmitter
     {
         if (_scopes.TryGetValue(method, out Scope? scope)) return scope;
         scope = new Scope();
+        if (_shadow)
+        {
+            // The struct of the function, and the member of it that is not a variable.
+            scope.Used.Add(Roots);
+            scope.Used.Add("link");
+        }
         _scopes.Add(method, scope);
 
         HashSet<IRParameter>? assigned = null;
@@ -91,6 +113,18 @@ public sealed partial class CEmitter
                     _ => null
                 };
                 if (target != null && IRWalk.Root(target) is IRParameter { IsByReference: false } parameter) assigned.Add(parameter);
+            }
+        }
+        if (_shadow && HasBody(method) && !IsAtomicOperation(method))
+        {
+            // The caller holds the value a parameter arrives with, not one the function gives it
+            // later (by assigning to it or to a part of it, by passing it by reference, by calling
+            // a method of the struct it is): such a parameter is kept in the function's own frame.
+            assigned ??= new HashSet<IRParameter>();
+            foreach (IRParameter parameter in method.Parameters)
+            {
+                if (parameter.IsByReference || !parameter.Type.ContainsReferences || assigned.Contains(parameter)) continue;
+                if (IRWalk.TopLevelExpressions(method.Body).Any(expression => IRWalk.Writes(expression, parameter))) assigned.Add(parameter);
             }
         }
 
@@ -116,14 +150,27 @@ public sealed partial class CEmitter
             name = UniqueLocal(scope, local.Name);
             scope.Locals.Add(local, name);
         }
-        return name;
+        return IsSlotType(local.Type) ? RootsPrefix + name : name;
     }
 
-    private string NewTemporary(string cType)
+    /// <summary>
+    /// A new temporary of a C type; returns the text it is used by. With a shadow stack one
+    /// that can hold a reference is a member of the function's frame, unless the caller knows
+    /// that nothing can collect while it is in use (<paramref name="slot"/> false).
+    /// </summary>
+    private string NewTemporary(string cType, bool slot = true)
     {
         string name = UniqueLocal(_fn.Scope, "t" + (_fn.Temporaries.Count + 1));
-        _fn.Temporaries.Add((cType, name));
-        return name;
+        string text = slot && IsSlotCType(cType) ? RootsPrefix + name : name;
+        _fn.Temporaries.Add((cType, name, text));
+        return text;
+    }
+
+    /// <summary>The text of a parameter that is not passed by reference: its name, or the member of the frame it was copied into.</summary>
+    private string ParameterText(IRParameter parameter)
+    {
+        string name = _fn.Scope.Parameters[parameter];
+        return _shadow && _fn.Scope.Incoming.ContainsKey(parameter) && IsSlotType(parameter.Type) ? RootsPrefix + name : name;
     }
 
     /// <summary>
@@ -270,16 +317,29 @@ public sealed partial class CEmitter
         _fn.Body.Indent();
         if (method.HasTry || method.HasUsing || method.HasLock) ComputeLabelDepths(method.Body!, 0);
 
+        // Shadow stack: a catch or a finally block sets the top of the chain to the frame of its function, so there is one.
+        if (_shadow && method.HasTry) _fn.Safepoint = true;
+
         foreach (IRLocal local in method.Locals) LocalName(local);
         Statements(method.Body!.Statements);
 
         // A function that falls off its end returns there (yield checks, form 3).
-        if (LastStatement(method.Body.Statements) is not (IRReturn or IRThrow or IRGoto)) YieldFlush();
+        if (LastStatement(method.Body.Statements) is not (IRReturn or IRThrow or IRGoto))
+        {
+            YieldFlush();
+            PopFrame();
+        }
+        string? ownTrigger = OwnStaticConstructorTrigger(method);
+        bool yieldEntry = Yields && RecursiveMethods().Contains(method);
+        if (yieldEntry) Safepoint();
 
         w.Comment(method.DisplayName);
         w.Line(Signature(method));
         w.Open();
         bool hasDeclarations = false;
+        var members = new List<string>(); // of the frame (shadow stack)
+        var entry = new List<string>();
+        string qualifier = _fn.IsVolatile ? " volatile" : "";
         if (HasSelfShim(method) && IRWalk.AllExpressions(method.Body).Any(expression => expression is IRThis))
         {
             string type = CType(method.DeclaringType);
@@ -289,6 +349,12 @@ public sealed partial class CEmitter
         foreach (IRParameter parameter in method.Parameters)
         {
             if (!scope.Incoming.TryGetValue(parameter, out string? incoming)) continue;
+            if (IsSlotType(parameter.Type))
+            {
+                members.Add($"{CType(parameter.Type)}{qualifier} {scope.Parameters[parameter]};");
+                entry.Add($"{RootsPrefix}{scope.Parameters[parameter]} = {incoming};");
+                continue;
+            }
             w.Line($"{CType(parameter.Type)} volatile {scope.Parameters[parameter]} = {incoming};");
             hasDeclarations = true;
         }
@@ -296,27 +362,93 @@ public sealed partial class CEmitter
         {
             // "T volatile name" rather than "volatile T name": for pointer types the pointer itself must be volatile.
             string type = CType(local.Key.Type);
-            w.Line($"{type}{(_fn.IsVolatile ? " volatile" : "")} {local.Value}{StackNulling(type)};");
+            if (IsSlotType(local.Key.Type))
+            {
+                members.Add($"{type}{qualifier} {local.Value};");
+                continue;
+            }
+            w.Line($"{type}{qualifier} {local.Value}{StackNulling(type)};");
             hasDeclarations = true;
         }
-        foreach ((string type, string name) in _fn.Temporaries)
+        foreach ((string type, string name, string text) in _fn.Temporaries)
         {
+            if (text != name)
+            {
+                members.Add($"{type} {name};");
+                continue;
+            }
             w.Line($"{type} {name}{StackNulling(type)};");
             hasDeclarations = true;
+        }
+        foreach ((string type, string name) in _fn.Slots) members.Add($"{type} {name};");
+
+        // Shadow stack: the frame, on the chain when the code can be running while something collects.
+        bool onChain = _fn.Safepoint && (members.Count > 0 || method.HasTry);
+        if (members.Count > 0 || onChain)
+        {
+            w.Line("struct");
+            w.Open();
+            if (onChain) w.Line("cs2x_shadow_frame link;");
+            foreach (string member in members) w.Line(member);
+            w.Close($" {Roots}{(_options.StackNulling ? " = {0}" : "")};");
+            hasDeclarations = true;
+        }
+        if (onChain && _fn.ReturnValue != null)
+        {
+            string type = CType(method.ReturnType);
+            w.Line($"{type} {_fn.ReturnValue}{StackNulling(type)};");
         }
         if (_fn.YieldCounter != null)
         {
             // Volatile in a function with a try statement, like every local there (setjmp/longjmp rule).
-            w.Line($"int{(_fn.IsVolatile ? " volatile" : "")} {_fn.YieldCounter} = CS2X_YIELD_INTERVAL;");
+            w.Line($"int{qualifier} {_fn.YieldCounter} = CS2X_YIELD_INTERVAL;");
             hasDeclarations = true;
         }
         if (hasDeclarations && _fn.Body.Length > 0) w.Line();
-        if (OwnStaticConstructorTrigger(method) is { } trigger) w.Line(trigger);
-        if (Yields && RecursiveMethods().Contains(method)) w.Line("CS2X_YIELD_ENTRY();");
-        w.Raw(_fn.Body.ToString());
+        if (onChain) w.Line($"CS2X_SHADOW_PUSH({Roots});");
+        foreach (string line in entry) w.Line(line);
+        if (ownTrigger != null) w.Line(ownTrigger);
+        if (yieldEntry) w.Line("CS2X_YIELD_ENTRY();");
+        w.Raw(_shadow ? WithFrame(_fn.Body.ToString(), onChain) : _fn.Body.ToString());
         w.Close();
         w.Line();
         _fn = null!;
+    }
+
+    /// <summary>
+    /// Shadow stack: a line of a function body that is there only when the function has a frame
+    /// on the chain (<see cref="ChainMark"/>), or only when it has none (<see cref="PlainMark"/>).
+    /// Which it is, is known when the whole body has been emitted.
+    /// </summary>
+    private const string ChainMark = "\u0001chain:";
+    private const string PlainMark = "\u0001plain:";
+
+    /// <summary>Where a function returns: its frame goes off the chain.</summary>
+    private void PopFrame()
+    {
+        if (_shadow) Line($"{ChainMark}CS2X_SHADOW_POP({Roots});");
+    }
+
+    private static string WithFrame(string body, bool onChain)
+    {
+        if (!body.Contains('\u0001')) return body;
+        var result = new StringBuilder(body.Length);
+        foreach (string line in body.Split('\n'))
+        {
+            int mark = line.IndexOf('\u0001');
+            if (mark < 0)
+            {
+                result.Append(line).Append('\n');
+                continue;
+            }
+            string rest = line.Substring(mark);
+            bool forChain = rest.StartsWith(ChainMark, StringComparison.Ordinal);
+            if (forChain != onChain) continue;
+            result.Append(line, 0, mark).Append(rest, (forChain ? ChainMark : PlainMark).Length, rest.Length - (forChain ? ChainMark : PlainMark).Length).Append('\n');
+        }
+        // The body ended with a line end, which the split turned into one empty line more.
+        if (result.Length > 0) result.Length--;
+        return result.ToString();
     }
 
     /// <summary>
@@ -526,6 +658,14 @@ public sealed partial class CEmitter
             case IRIncrement increment:
                 {
                     var effects = new List<string>();
+                    if (IsVolatileFieldPlace(increment.Target))
+                    {
+                        // Prefix: the write is the expression itself, and nothing is left over to compute.
+                        string write = VolatileIncrement(increment.Target, increment.IsDecrement, postfix: false, effects);
+                        Flush(effects);
+                        Line(write + ";");
+                        break;
+                    }
                     string target = Place(increment.Target, effects);
                     Flush(effects);
                     Line($"{target}{(increment.IsDecrement ? "--" : "++")};");
@@ -550,19 +690,27 @@ public sealed partial class CEmitter
         if (expression is IRIncrement increment)
         {
             var effects = new List<string>();
+            if (IsVolatileFieldPlace(increment.Target))
+            {
+                string write = VolatileIncrement(increment.Target, increment.IsDecrement, postfix: false, effects);
+                return Comma(effects, write);
+            }
             string target = Place(increment.Target, effects);
             return Comma(effects, $"{target}{(increment.IsDecrement ? "--" : "++")}");
         }
         return Value(expression);
     }
 
-    private static bool IsIdentifier(string text)
+    /// <summary>True when the text is a variable: a name, or with a shadow stack a member of the function's frame.</summary>
+    private bool IsIdentifier(string text)
     {
-        foreach (char c in text)
+        int start = _shadow && text.StartsWith(RootsPrefix, StringComparison.Ordinal) ? RootsPrefix.Length : 0;
+        for (int i = start; i < text.Length; i++)
         {
+            char c = text[i];
             if (!(char.IsAsciiLetterOrDigit(c) || c == '_')) return false;
         }
-        return text.Length > 0;
+        return text.Length > start;
     }
 
     private void If(IRIf conditional)
@@ -668,6 +816,7 @@ public sealed partial class CEmitter
         if (returned.Value == null)
         {
             Unwind(0);
+            PopFrame();
             Line("return;");
             return;
         }
@@ -677,6 +826,18 @@ public sealed partial class CEmitter
         Flush(effects);
         if (_fn.TryStack.Count == 0)
         {
+            if (_shadow && !IsIdentifier(value) && HasSafepoint(returned.Value))
+            {
+                // Shadow stack: computing the value can collect, so it is computed while the frame
+                // is on the chain. From there to the caller's store nothing can.
+                _fn.ReturnValue ??= UniqueLocal(_fn.Scope, "result");
+                Line($"{ChainMark}{_fn.ReturnValue} = {Unwrap(value)};");
+                PopFrame();
+                Line($"{ChainMark}return {_fn.ReturnValue};");
+                Line($"{PlainMark}return {Unwrap(value)};");
+                return;
+            }
+            PopFrame();
             Line($"return {Unwrap(value)};");
             return;
         }
@@ -685,7 +846,18 @@ public sealed partial class CEmitter
         string result = NewTemporary(CType(_fn.Method.ReturnType));
         Line($"{result} = {Unwrap(value)};");
         Unwind(0);
+        PopFrame();
         Line($"return {result};");
+    }
+
+    /// <summary>True when evaluating the expression can start a collection: it calls something or makes an object.</summary>
+    private static bool HasSafepoint(IRExpression expression)
+    {
+        foreach (IRExpression part in IRWalk.DescendantsAndSelf(expression))
+        {
+            if (part is IRCall or IRNewObject or IRNewArray or IRDelegateCreation or IRCast { Kind: IRCastKind.Box }) return true;
+        }
+        return false;
     }
 
     private void Throw(IRThrow thrown)
@@ -698,8 +870,21 @@ public sealed partial class CEmitter
         }
 
         var effects = new List<string>();
+        int mark = _fn.Temporaries.Count;
         string value = ValueCore(thrown.Value, effects);
         Flush(effects);
+        if (_shadow)
+        {
+            // cs2x_throw disposes the resources of the using statements on the way, which can
+            // collect, before the exception is anywhere but in this function.
+            Safepoint();
+            if (!IsIdentifier(value) && !IsHeldTemporary(value, mark) && !HeldValue(thrown.Value, Array.Empty<Operand>()))
+            {
+                string held = NewTemporary(CType(thrown.Value.Type));
+                Line($"{held} = {Unwrap(value)};");
+                value = held;
+            }
+        }
         Line($"cs2x_throw({AsObject(thrown.Value.Type, value)});");
     }
 
@@ -814,7 +999,16 @@ public sealed partial class CEmitter
         string pending = UniqueLocal(_fn.Scope, "pending");
         _fn.Body.Open();
         Line($"cs2x_try_frame {frame};");
-        Line($"cs2x_object* volatile {pending} = NULL;");
+        if (_shadow)
+        {
+            _fn.Slots.Add(("cs2x_object* volatile", pending));
+            pending = RootsPrefix + pending;
+            Line($"{pending} = NULL;");
+        }
+        else
+        {
+            Line($"cs2x_object* volatile {pending} = NULL;");
+        }
         PushTryFrame(frame);
         Line($"if (setjmp({frame}.buffer) == 0)");
         _fn.Body.Open();
@@ -827,6 +1021,7 @@ public sealed partial class CEmitter
         _fn.Body.Close();
         Line("else");
         _fn.Body.Open();
+        if (_shadow) Line($"CS2X_SHADOW_RESET({Roots});");
         Line($"{pending} = cs2x_exception;");
         _fn.Body.Close();
         Statements(tryStatement.Finally.Statements);
@@ -853,7 +1048,18 @@ public sealed partial class CEmitter
 
         // cs2x_throw popped the frame before jumping here.
         string caught = UniqueLocal(_fn.Scope, "caught");
-        Line($"cs2x_object* {caught} = cs2x_exception;");
+        if (_shadow)
+        {
+            // longjmp left the top of the chain at the frame of the function that threw.
+            _fn.Slots.Add(("cs2x_object*", caught));
+            caught = RootsPrefix + caught;
+            Line($"CS2X_SHADOW_RESET({Roots});");
+            Line($"{caught} = cs2x_exception;");
+        }
+        else
+        {
+            Line($"cs2x_object* {caught} = cs2x_exception;");
+        }
         _fn.CaughtExceptions.Push(caught);
         bool first = true;
         foreach (IRCatch handler in tryStatement.Catches)
@@ -938,6 +1144,17 @@ public sealed partial class CEmitter
         var effects = new List<string>();
         string resource = type.Kind == IRTypeKind.Struct ? Address(statement.Resource, effects) : ValueCore(statement.Resource, effects);
         Flush(effects);
+        if (_shadow)
+        {
+            // The frame of the using statement is not one the collector reads.
+            Safepoint();
+            if (type.Kind != IRTypeKind.Struct && !IsIdentifier(resource))
+            {
+                string held = NewTemporary(CType(type));
+                Line($"{held} = {Unwrap(resource)};");
+                resource = held;
+            }
+        }
         Line($"{frame}.link.previous = cs2x_try_top;");
         Line($"{frame}.link.cleanup = {Disposer(statement.DisposeMethod, statement.IsVirtualDispose, type)};");
         Line($"{frame}.resource = (void*){resource};");
