@@ -24,6 +24,12 @@ cs2x_frame* cs2x_try_top = NULL;
 cs2x_object* cs2x_exception = NULL;
 #endif /* cs2x-feature */
 
+#if defined(CS2X_SHADOW_STACK) /* cs2x-feature: shadow-stack */
+/* The top of the chain of frames of the thread that runs; see "Shadow stack" in cs2x_runtime.h. */
+CS2X_SHADOW_PER_THREAD cs2x_shadow_frame* cs2x_shadow_top = NULL;
+#else /* cs2x-feature */
+#endif /* cs2x-feature */
+
 /* ---- Startup and failure ------------------------------------------------------------------ */
 
 cs2x_double cs2x_double_nan = 0.0;

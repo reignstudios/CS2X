@@ -28,12 +28,13 @@ public static class CCompiler
 {
     /// <summary>
     /// The target of this pipeline, as "cs2x --target" names it: C. It is for native platforms
-    /// (an operating system on a CPU), and for nothing else.
+    /// (an operating system on a CPU) and for hosted platforms (WebAssembly, asm.js, Native
+    /// Client: whatever a C compiler exists for), and for nothing else.
     /// </summary>
     public static Target Target { get; } = new(
         "c",
-        "C source (C89 as the baseline) and, with a C compiler, a native program built from it",
-        "native platforms (an operating system on a CPU)",
+        "C source (C89 as the baseline) and, with a C compiler, a program built from it",
+        "native platforms (an operating system on a CPU) and hosted platforms (WebAssembly, asm.js, Native Client)",
         CPlatformSettings.Supports);
 
     public const string EmitErrorId = "CS2X3001";

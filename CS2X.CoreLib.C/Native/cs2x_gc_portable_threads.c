@@ -8,7 +8,7 @@
  * references the thread holds. Everything else of the heap is under one lock, and a
  * collection runs on the thread that found it due, with that lock held.
  *
- * Stopping the others (register scanning)
+ * Stopping the others by suspending them (Windows)
  *
  *   The collecting thread suspends every other thread and reads its registers (Microsoft:
  *   "SuspendThread", "GetThreadContext", "ResumeThread"; all are in Windows XP). A thread is
@@ -41,14 +41,16 @@
  *   and the cell is kept with the list, or has it in a register. Its free cells stay its own
  *   across the collection (cs2x_gc_keep_free_cells).
  *
- * Stopping the others (CS2X_SHADOW_STACK)
+ * Stopping the others by asking them (CS2X_GC_COOPERATIVE: every hosted platform)
  *
- *   With a shadow stack what a thread holds is in its chain of frames, and only at certain
- *   points is everything there. So no thread is suspended: the collecting thread asks the
- *   others to stop and waits until each has come to such a point or is in a wait, where it
- *   stays until the collection is over. cs2x_gc_portable.h, "Shadow stack and real
- *   threads", has the rules. Nothing of the above applies then: no register is read, and
- *   a thread never stands still inside the C library.
+ *   Where the system cannot suspend a thread and hand out its registers, no thread is
+ *   suspended: the collecting thread asks the others to stop and waits until each has come
+ *   to a poll or is in a wait, where it stays until the collection is over.
+ *   cs2x_gc_portable.h, "Real threads that stop when they are asked", has the rules. What
+ *   a stopped thread holds is in its chain of frames (CS2X_SHADOW_STACK, WebAssembly) or
+ *   on its stack, where it has stored its registers before it stopped (Native Client).
+ *   Nothing of the above applies then: no register is read from outside, and a thread
+ *   never stands still inside the C library. The threads are POSIX threads.
  *
  * The functions of Windows are declared by hand: <windows.h> is not C89, and the generated
  * program does not include it. The size of the registers of a thread, and where the stack
@@ -56,12 +58,283 @@
  */
 #include "cs2x_threads.h"
 
-#if !defined(_WIN32)
-#error "CS2X: PortableGC with real threads is implemented for Windows only."
-#endif
-
 #include <stdlib.h>
 #include <string.h>
+
+CS2X_THREAD_LOCAL cs2x_gc_thread* cs2x_gc_self = NULL;
+cs2x_gc_thread cs2x_gc_main_thread;
+
+/* The threads that have a record; the main thread is the last. Guarded by the lock. */
+static cs2x_gc_thread* cs2x_gc_threads = NULL;
+
+#if defined(CS2X_GC_COOPERATIVE) /* cs2x-feature: threads-cooperative */
+/* ---- Stopping the others by asking them (POSIX threads) ----------------------------------------- */
+
+#include <pthread.h>
+#include <sched.h>
+#include <time.h>
+#if !defined(CS2X_SHADOW_STACK)
+#include <setjmp.h>
+#endif
+
+/* The stack of a thread the program starts: 1 MB, which is what a thread of a Windows program has. */
+#define CS2X_GC_THREAD_STACK ((size_t)1024 * 1024)
+
+static pthread_mutex_t cs2x_gc_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+/* See "Real threads that stop when they are asked" in cs2x_gc_portable.h. Written by the thread that collects, with the lock held. */
+cs2x_int32 volatile cs2x_gc_stop_wanted = 0;
+
+typedef unsigned long (*cs2x_gc_wait_function)(void* argument, unsigned long time);
+
+/*
+ * A thread is "safe" while it neither touches the heap nor changes what it holds: the
+ * collector may then run. The thread says so, makes its wait, and takes it back.
+ *
+ * Saying it and taking it back: the collector writes cs2x_gc_stop_wanted and then reads
+ * "safe"; this writes "safe" and then reads cs2x_gc_stop_wanted. Taking it back is an
+ * exchange, which is complete before the read that follows it, so at least one of the two
+ * sees what the other wrote: either the collector waits for this thread, or this thread
+ * waits for the collector. It waits for the lock of the heap, which the collector holds
+ * from before it asks the threads to stop until it has finished; so a thread that has the
+ * lock knows that no collection is going on.
+ *
+ * Where the collector reads stacks, what this thread holds is on its stack from the local
+ * variable of this function to the cold end: the callers' frames, and in the frame of the
+ * caller the registers a function must preserve ("registers", which is why it is passed).
+ * The thread waits for the collector here, in this frame, and not after it has returned: a
+ * collector that saw it safe may be reading that part of the stack, and nothing of it
+ * changes before this returns.
+ */
+static unsigned long cs2x_gc_safe_wait(cs2x_gc_wait_function wait, void* argument, unsigned long time, void* registers)
+{
+    cs2x_gc_thread* self = cs2x_gc_self;
+    unsigned long result;
+#if !defined(CS2X_SHADOW_STACK)
+    volatile char here = 0;
+    self->stack_hot = (char*)((size_t)&here & ~(sizeof(void*) - 1));
+#endif
+    (void)registers;
+    cs2x_volatile_write_32(&self->safe, 1);
+    result = wait(argument, time);
+    (void)cs2x_interlocked_exchange_32(&self->safe, 0);
+    while (cs2x_gc_stop_wanted != 0)
+    {
+        cs2x_volatile_write_32(&self->safe, 1);
+        (void)pthread_mutex_lock(&cs2x_gc_mutex);
+        (void)cs2x_interlocked_exchange_32(&self->safe, 0);
+        (void)pthread_mutex_unlock(&cs2x_gc_mutex);
+    }
+    return result;
+}
+
+#if defined(CS2X_SHADOW_STACK)
+
+#define cs2x_gc_safe(wait, argument, time) cs2x_gc_safe_wait((wait), (argument), (time), NULL)
+
+#else
+
+/* Called through a pointer, so that it is a real call: its frame, and the end of the stack it names, lie below the registers. */
+static unsigned long (* volatile cs2x_gc_safe_wait_call)(cs2x_gc_wait_function, void*, unsigned long, void*) = cs2x_gc_safe_wait;
+
+static unsigned long cs2x_gc_safe(cs2x_gc_wait_function wait, void* argument, unsigned long time)
+{
+    /* setjmp stores the registers a function must preserve, which may hold references of the callers, in this frame. */
+    jmp_buf registers;
+    (void)setjmp(registers);
+    return cs2x_gc_safe_wait_call(wait, argument, time, (void*)registers);
+}
+
+#endif
+
+static unsigned long cs2x_gc_wait_for_lock(void* unused, unsigned long time)
+{
+    (void)unused;
+    (void)time;
+    (void)pthread_mutex_lock(&cs2x_gc_mutex);
+    return 0;
+}
+
+unsigned long cs2x_gc_wait(unsigned long (*wait)(void* argument, unsigned long time), void* argument, unsigned long time)
+{
+    return cs2x_gc_safe(wait, argument, time);
+}
+
+/* A poll found that a collection wants this thread to stop: it stops until the collection is over. */
+void cs2x_gc_safepoint(void)
+{
+    (void)cs2x_gc_safe(cs2x_gc_wait_for_lock, NULL, 0);
+    (void)pthread_mutex_unlock(&cs2x_gc_mutex);
+}
+
+/* A lock that is free is taken as it is. One that is held may be held by a collection, which must not wait for this thread. */
+void cs2x_gc_lock(void)
+{
+    if (pthread_mutex_trylock(&cs2x_gc_mutex) != 0) (void)cs2x_gc_safe(cs2x_gc_wait_for_lock, NULL, 0);
+}
+
+void cs2x_gc_unlock(void)
+{
+    (void)pthread_mutex_unlock(&cs2x_gc_mutex);
+}
+
+void cs2x_gc_world_stop(void)
+{
+    cs2x_gc_thread* self = cs2x_gc_self;
+    cs2x_gc_thread* thread;
+    unsigned long turns = 0;
+    (void)cs2x_interlocked_exchange_32(&cs2x_gc_stop_wanted, 1);
+    for (thread = cs2x_gc_threads; thread != NULL; thread = thread->next)
+    {
+        if (thread == self) continue;
+
+        /*
+         * A thread that runs comes to a poll within about a thousand rounds of a loop, so the
+         * wait is short and spent here; one that takes long (it is in a call of the system
+         * that is no wait of the thread runtime) is slept for.
+         */
+        while (cs2x_volatile_read_32(&thread->safe) == 0)
+        {
+            if (++turns < 20000)
+            {
+                (void)sched_yield();
+            }
+            else
+            {
+                struct timespec moment;
+                moment.tv_sec = 0;
+                moment.tv_nsec = 1000000;
+                (void)nanosleep(&moment, NULL);
+            }
+        }
+    }
+}
+
+void cs2x_gc_world_roots(void)
+{
+    cs2x_gc_thread* self = cs2x_gc_self;
+    cs2x_gc_thread* thread;
+    for (thread = cs2x_gc_threads; thread != NULL; thread = thread->next)
+    {
+        cs2x_gc_mark_object(thread->object);
+        cs2x_gc_keep_free_cells(thread);
+
+        /* What this thread holds is looked at by the collection itself. A thread that has not begun holds nothing. */
+        if (thread == self) continue;
+#if defined(CS2X_SHADOW_STACK)
+        if (thread->shadow_top != NULL) cs2x_gc_scan_shadow(*(cs2x_shadow_frame**)thread->shadow_top);
+#else
+        {
+            char* hot = thread->stack_hot;
+            if (hot != NULL && hot < thread->stack_cold) cs2x_gc_mark_words(hot, thread->stack_cold);
+        }
+#endif
+    }
+}
+
+void cs2x_gc_world_start(void)
+{
+    cs2x_volatile_write_32(&cs2x_gc_stop_wanted, 0);
+}
+
+/* On the main thread, before anything is allocated. */
+void cs2x_gc_threads_init(void)
+{
+    memset(&cs2x_gc_main_thread, 0, sizeof(cs2x_gc_main_thread));
+#if defined(CS2X_SHADOW_STACK)
+    cs2x_gc_main_thread.shadow_top = &cs2x_shadow_top;
+#endif
+    cs2x_gc_threads = &cs2x_gc_main_thread;
+    cs2x_gc_self = &cs2x_gc_main_thread;
+}
+
+/* ---- Starting a thread ------------------------------------------------------------------------- */
+
+static void cs2x_gc_thread_run(cs2x_gc_thread* self)
+{
+    cs2x_gc_thread** link;
+
+    /* It was safe until here, so a collection that is going on has not waited for it: this thread waits for that one. */
+    (void)cs2x_interlocked_exchange_32(&self->safe, 0);
+    if (cs2x_gc_stop_wanted != 0) cs2x_gc_safepoint();
+
+    cs2x_thread_main(self->object);
+
+    /* The thread holds nothing any more. What is left in its free lists is found unused by the next collection. */
+    cs2x_gc_lock();
+    link = &cs2x_gc_threads;
+    while (*link != self) link = &(*link)->next;
+    *link = self->next;
+    cs2x_gc_unlock();
+    free(self);
+}
+
+/* Called through a pointer, so that it is a real call: everything the thread holds lies below the frame of its entry. */
+static void (* volatile cs2x_gc_thread_run_call)(cs2x_gc_thread*) = cs2x_gc_thread_run;
+
+static void* cs2x_gc_thread_entry(void* argument)
+{
+    cs2x_gc_thread* self = (cs2x_gc_thread*)argument;
+#if defined(CS2X_SHADOW_STACK)
+    cs2x_gc_self = self;
+    self->shadow_top = &cs2x_shadow_top;
+#else
+    /* Nothing tells where the stack of a thread ends, and nothing above this frame is the program's. */
+    volatile char here = 0;
+    cs2x_gc_self = self;
+    self->stack_cold = (char*)(((size_t)&here + sizeof(void*)) & ~(sizeof(void*) - 1));
+#endif
+    cs2x_gc_thread_run_call(self);
+    return NULL;
+}
+
+int cs2x_gc_thread_start(cs2x_thread* thread)
+{
+    cs2x_gc_thread* record = (cs2x_gc_thread*)calloc(1, sizeof(cs2x_gc_thread));
+    cs2x_gc_thread** link;
+    pthread_attr_t attributes;
+    pthread_t handle;
+    int started;
+    if (record == NULL) return 0;
+    record->object = thread;
+
+    /* A thread that has not run yet holds nothing: the collector does not wait for it. */
+    record->safe = 1;
+
+    /* Its record is in the list before it runs: from its first instruction on, a collection knows it. */
+    cs2x_gc_lock();
+    record->next = cs2x_gc_threads;
+    cs2x_gc_threads = record;
+    cs2x_gc_unlock();
+
+    /* Nobody joins the thread of the system: Thread.Join waits for the state of the Thread object. */
+    started = pthread_attr_init(&attributes) == 0;
+    if (started)
+    {
+        (void)pthread_attr_setstacksize(&attributes, CS2X_GC_THREAD_STACK);
+        (void)pthread_attr_setdetachstate(&attributes, PTHREAD_CREATE_DETACHED);
+        started = pthread_create(&handle, &attributes, cs2x_gc_thread_entry, record) == 0;
+        (void)pthread_attr_destroy(&attributes);
+    }
+    if (!started)
+    {
+        cs2x_gc_lock();
+        link = &cs2x_gc_threads;
+        while (*link != record) link = &(*link)->next;
+        *link = record->next;
+        cs2x_gc_unlock();
+        free(record);
+        return 0;
+    }
+    return 1;
+}
+
+#else /* cs2x-feature */
+/* ---- Stopping the others by suspending them (Windows) ------------------------------------------- */
+
+#if !defined(_WIN32)
+#error "CS2X: PortableGC stops the threads of a program by suspending them on Windows only. For another system the emitter builds the program with CS2X_GC_COOPERATIVE."
+#endif
 
 extern size_t __cdecl _beginthreadex(void* security, unsigned stack_size, unsigned (__stdcall *start)(void*), void* argument, unsigned flags, unsigned* id);
 extern int __stdcall CloseHandle(void* handle);
@@ -86,134 +359,9 @@ extern cs2x_gc_system_function __stdcall GetProcAddress(void* module, const char
 #define CS2X_GC_DUPLICATE_SAME_ACCESS 0x2ul
 #define CS2X_GC_SUSPEND_FAILED ((unsigned long)-1)
 
-CS2X_THREAD_LOCAL cs2x_gc_thread* cs2x_gc_self = NULL;
-cs2x_gc_thread cs2x_gc_main_thread;
-
-/* The threads that have a record; the main thread is the last. Guarded by the lock. */
-static cs2x_gc_thread* cs2x_gc_threads = NULL;
-
 /* A CRITICAL_SECTION: 40 bytes where pointers have 8, 24 where they have 4. */
 static void* cs2x_gc_section[6];
 
-#if defined(CS2X_SHADOW_STACK) /* cs2x-feature: shadow-threads */
-/* ---- Stopping the others: a shadow stack -------------------------------------------------------- */
-
-/* See "Shadow stack and real threads" in cs2x_gc_portable.h. Written by the thread that collects, with the lock held. */
-cs2x_int32 volatile cs2x_gc_stop_wanted = 0;
-
-/* Nothing is kept behind the record of a thread. */
-#define CS2X_GC_THREAD_MEMORY 0
-
-/*
- * A thread is "safe" while it neither touches the heap nor changes its chain of frames: the
- * collector may then run. It stays so until it has the lock of the heap, which the collector
- * holds from before it asks the threads to stop until it has finished; so a thread that
- * has the lock knows that no collection is going on.
- */
-void cs2x_gc_safepoint(void)
-{
-    cs2x_gc_thread* self = cs2x_gc_self;
-    cs2x_volatile_write_32(&self->safe, 1);
-    EnterCriticalSection(cs2x_gc_section);
-    cs2x_volatile_write_32(&self->safe, 0);
-    LeaveCriticalSection(cs2x_gc_section);
-}
-
-void cs2x_gc_safe_enter(void)
-{
-    cs2x_volatile_write_32(&cs2x_gc_self->safe, 1);
-}
-
-/*
- * The collector writes cs2x_gc_stop_wanted and then reads "safe"; this writes "safe" and
- * then reads cs2x_gc_stop_wanted. Each write is an exchange, which is complete before the
- * read that follows it, so at least one of the two sees what the other wrote: either the
- * collector waits for this thread, or this thread waits for the collector.
- */
-void cs2x_gc_safe_leave(void)
-{
-    (void)cs2x_interlocked_exchange_32(&cs2x_gc_self->safe, 0);
-    if (cs2x_gc_stop_wanted != 0) cs2x_gc_safepoint();
-}
-
-unsigned long cs2x_gc_safe_left(unsigned long result)
-{
-    cs2x_gc_safe_leave();
-    return result;
-}
-
-void cs2x_gc_lock(void)
-{
-    cs2x_gc_thread* self = cs2x_gc_self;
-    cs2x_volatile_write_32(&self->safe, 1);
-    EnterCriticalSection(cs2x_gc_section);
-    cs2x_volatile_write_32(&self->safe, 0);
-}
-
-static void cs2x_gc_stopping_init(void)
-{
-    cs2x_gc_main_thread.shadow_top = &cs2x_shadow_top;
-}
-
-/* A thread that has not run yet holds nothing: the collector does not wait for it. */
-static int cs2x_gc_thread_prepare(cs2x_gc_thread* record, char* memory)
-{
-    (void)memory;
-    record->safe = 1;
-    return 1;
-}
-
-/* On the new thread, before it runs anything of the program. */
-static void cs2x_gc_thread_begin(cs2x_gc_thread* self)
-{
-    self->shadow_top = &cs2x_shadow_top;
-    cs2x_gc_safe_leave();
-}
-
-void cs2x_gc_world_stop(void)
-{
-    cs2x_gc_thread* self = cs2x_gc_self;
-    cs2x_gc_thread* thread;
-    unsigned long turns = 0;
-    (void)cs2x_interlocked_exchange_32(&cs2x_gc_stop_wanted, 1);
-    for (thread = cs2x_gc_threads; thread != NULL; thread = thread->next)
-    {
-        if (thread == self) continue;
-
-        /*
-         * A thread that runs comes to a poll within about a thousand rounds of a loop, so the
-         * wait is short and spent here; one that takes long (it is in a call of the system
-         * that is no wait of the thread runtime) is slept for.
-         */
-        while (cs2x_volatile_read_32(&thread->safe) == 0)
-        {
-            if (++turns < 20000) (void)SwitchToThread();
-            else Sleep(1);
-        }
-    }
-}
-
-void cs2x_gc_world_roots(void)
-{
-    cs2x_gc_thread* self = cs2x_gc_self;
-    cs2x_gc_thread* thread;
-    for (thread = cs2x_gc_threads; thread != NULL; thread = thread->next)
-    {
-        cs2x_gc_mark_object(thread->object);
-        cs2x_gc_keep_free_cells(thread);
-
-        /* The chain of this thread is looked at by the collection itself. One that has not begun has none. */
-        if (thread != self && thread->shadow_top != NULL) cs2x_gc_scan_shadow(*(cs2x_shadow_frame**)thread->shadow_top);
-    }
-}
-
-void cs2x_gc_world_start(void)
-{
-    cs2x_volatile_write_32(&cs2x_gc_stop_wanted, 0);
-}
-
-#else /* cs2x-feature */
-/* ---- Stopping the others: registers ------------------------------------------------------------- */
 /*
  * CONTEXT: its size, where its ContextFlags and the stack pointer are, and the flags that
  * ask for the registers. The structure must be aligned to 16 bytes.
@@ -245,7 +393,7 @@ void cs2x_gc_world_start(void)
 #define CS2X_GC_CONTEXT_PLAIN 0x00400003ul
 #define CS2X_GC_CONTEXT_SP_AT 0x100
 #else
-#error "CS2X: PortableGC does not know the registers of a thread on this processor. Build the program with a shadow stack (cs2x --shadow-stack)."
+#error "CS2X: PortableGC does not know the registers of a thread on this processor. The emitter builds a program for such a platform with a shadow stack (CS2X_SHADOW_STACK)."
 #endif
 #define CS2X_GC_CONTEXT_ALIGN 16
 
@@ -470,8 +618,6 @@ void cs2x_gc_world_start(void)
     cs2x_gc_resume_stopped();
 }
 
-#endif /* cs2x-feature */
-
 void cs2x_gc_unlock(void)
 {
     LeaveCriticalSection(cs2x_gc_section);
@@ -548,3 +694,5 @@ int cs2x_gc_thread_start(cs2x_thread* thread)
     (void)ResumeThread(record->handle);
     return 1;
 }
+
+#endif /* cs2x-feature */

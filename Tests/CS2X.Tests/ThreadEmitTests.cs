@@ -45,9 +45,7 @@ public sealed class ThreadEmitTests
     /// <summary>The code generated from the program and the core library, without the native runtime: multi-file output keeps them apart.</summary>
     private static string Generated(string program, ThreadSetup threads, BuildOptions? options = null)
     {
-        string text = string.Join("\n", Files(Compiled(program, COutputMode.MultipleFiles, threads, options ?? BuildOptions.Default), runtime: false).Values);
-        // With a shadow stack the variables that hold references are members of the function's "roots"; the statements are the same.
-        return TestEnvironment.ShadowStack ? text.Replace("roots.", "", StringComparison.Ordinal) : text;
+        return string.Join("\n", Files(Compiled(program, COutputMode.MultipleFiles, threads, options ?? BuildOptions.Default), runtime: false).Values);
     }
 
     /// <summary>The definition of a generated function, from its signature to its closing brace.</summary>
@@ -177,7 +175,6 @@ public sealed class ThreadEmitTests
         }
 
         // Both kinds of lock are entered, with the frame that leaves them when an exception passes.
-        if (TestEnvironment.ShadowStack) text = text.Replace("roots.", "", StringComparison.Ordinal);
         string inside = Function(text, "cs2x_string* Meter_HeldInside(Meter* self)");
         Assert.Contains("cs2x_monitor_enter(temp0);", inside);
         Assert.Contains("frame.link.cleanup = cs2x_monitor_exit_cleanup;", inside);
@@ -188,10 +185,8 @@ public sealed class ThreadEmitTests
 
         // Wait and Pulse are natives of the runtime, called where the program calls them.
         string waitFor = Function(text, "cs2x_bool Meter_WaitFor(Meter* self, cs2x_int32 least, cs2x_int32 milliseconds)");
-        // (With a shadow stack the caller holds the object it read from the field, in a temporary of its "roots".)
-        string gate = TestEnvironment.ShadowStack ? "t1" : "self->gate";
-        Assert.Contains("cs2x_monitor_wait(" + gate + ", milliseconds)", waitFor);
-        Assert.Contains("cs2x_monitor_pulse_all(" + gate + ");", Function(text, "void Meter_Add(Meter* self, cs2x_int32 amount)"));
+        Assert.Contains("cs2x_monitor_wait(self->gate, milliseconds)", waitFor);
+        Assert.Contains("cs2x_monitor_pulse_all(self->gate);", Function(text, "void Meter_Add(Meter* self, cs2x_int32 amount)"));
 
         // An event is one int of its object, and the natives get its address.
         Assert.Contains("cs2x_event_set(&self->state, self->manualReset);", text);
@@ -292,10 +287,8 @@ public sealed class ThreadEmitTests
         Assert.DoesNotContain("CS2X_THREAD_LOCAL", emulatedHeader);
         Assert.Contains("\nextern cs2x_frame* cs2x_try_top;\nextern cs2x_object* cs2x_exception;\n", emulatedHeader);
 
-        // Nothing has to hand over: no yield checks anywhere, in the program or the core library.
-        // With a shadow stack they are there, as the points where a thread can be stopped for a collection.
-        if (TestEnvironment.ShadowStack) Assert.Contains("yield_count", text);
-        else foreach (string sign in new[] { "yield_count", "cs2x_yield_check", "CS2X_YIELD_ENTRY", "CS2X_YIELD_FLUSH", "CS2X_YIELD_INTERVAL" })
+        // Nothing has to hand over, and a collection stops a thread from outside: no yield checks anywhere, in the program or the core library.
+        foreach (string sign in new[] { "yield_count", "cs2x_yield_check", "CS2X_YIELD_ENTRY", "CS2X_YIELD_FLUSH", "CS2X_YIELD_INTERVAL" })
         {
             Assert.False(text.Contains(sign, StringComparison.Ordinal), $"A program with real threads contains '{sign}'.");
         }
@@ -712,5 +705,40 @@ public sealed class ThreadEmitTests
         Diagnostic refStruct = Assert.Single(diagnostics, candidate => candidate.Location.SourceSpan.Start >= mine);
         Assert.Equal("CS2X1017", refStruct.Id);
         Assert.Equal(DiagnosticSeverity.Error, refStruct.Severity);
+    }
+    // ---- Stopping real threads for a collection ----------------------------------------------------
+
+    /// <summary>
+    /// How PortableGC stops the real threads of a program for a collection is the platform's.
+    /// Windows suspends them, and generated code is what it is without threads. No hosted
+    /// platform can suspend a thread: there the threads are asked to stop, generated code polls
+    /// in its loops, and what a stopped thread holds is found the platform's way (a shadow stack
+    /// for WebAssembly, the stack with the registers stored on it for Native Client).
+    /// </summary>
+    [Theory]
+    [InlineData("win-10", false, false)]
+    [InlineData("wasm-2.0", true, true)]
+    [InlineData("nacl-37", true, false)]
+    [InlineData("nacl-37-x86", true, false)]
+    [InlineData("pnacl-37", true, false)]
+    public void Real_threads_stop_for_a_collection_by_being_asked_where_the_system_cannot_suspend_them(string name, bool asked, bool shadow)
+    {
+        Assert.SkipUnless(TestEnvironment.Portable, "This is how PortableGC stops threads.");
+        CS2X.Core.Platforms.Platform platform = PlatformCatalog.Find(name)!;
+        CCompileResult compiled = Compiled("Threads/ThreadGarbage", COutputMode.MultipleFiles, ThreadSetup.Native, BuildOptions.Default, platform);
+        Assert.Equal(CThreadModel.Native, compiled.Emit!.ThreadModel);
+        Assert.Equal(asked, compiled.Emit.Defines.Contains(CEmitter.CooperativeThreadsDefine));
+        Assert.Equal(shadow, compiled.Emit.Defines.Contains(CEmitter.ShadowStackDefine));
+
+        string generated = string.Join("\n", Files(compiled, runtime: false).Values);
+        Assert.Equal(asked, generated.Contains("yield_count", StringComparison.Ordinal));
+        Assert.Equal(shadow, generated.Contains("CS2X_SHADOW_PUSH", StringComparison.Ordinal));
+
+        // A program whose threads are suspended has nothing of the other way in its runtime (CEmitter.WithoutFeatureParts).
+        string runtime = string.Join("\n", Files(compiled, runtime: true).Where(file => file.Key.StartsWith("cs2x_", StringComparison.Ordinal)).Select(file => file.Value));
+        Assert.Equal(asked, runtime.Contains("cs2x_gc_stop_wanted", StringComparison.Ordinal));
+        Assert.Equal(asked, runtime.Contains("cs2x_gc_wait(cs2x_os_event_wait", StringComparison.Ordinal));
+        Assert.Equal(asked, runtime.Contains("pthread_create(", StringComparison.Ordinal));
+        Assert.Contains(asked ? "pthread_mutex_lock(&cs2x_gc_mutex)" : "__stdcall SuspendThread(", runtime);
     }
 }

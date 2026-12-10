@@ -6,113 +6,61 @@ using Xunit;
 namespace CS2X.Tests;
 
 /// <summary>
-/// The shadow stack ("cs2x --shadow-stack"): PortableGC is shown the references a function holds
-/// by the generated code, and reads no stack and no register.
+/// The shadow stack: PortableGC is shown the references a function holds by the generated code,
+/// and reads no stack and no register. It is what a platform has whose programs cannot read
+/// their own stack, WebAssembly (wasm-2.0) and asm.js (asmjs), and nothing else: every other
+/// platform has its stack and registers read, and no option of a build changes either
+/// (CPlatformSettings.HasStackScan). So it is tested for those two platforms only.
 ///
-/// Every test application and every thread application is built that way in every test run,
-/// whatever collector the run asks for, and run in the collector's stress mode
-/// (CEmitterOptions.CollectorStress): a collection at every allocation, and what it frees is
-/// overwritten. A reference the generated code does not show the collector is then used after
-/// its object was overwritten, and the program prints something else or ends with an error.
-///
-/// The thread applications run in the three ways threads can run: real threads, which a
-/// collection stops by asking them (the collector cannot read a shadow stack from outside while
-/// its thread runs), and both kinds of emulation.
-///
-/// The whole suite runs with a shadow stack when CS2X_TEST_GC=portable and
-/// CS2X_TEST_SHADOW_STACK=1 are set (TestEnvironment.ShadowStackVariable).
+/// Every test application is built for both in every test run, whatever collector the run asks
+/// for, and run in the collector's stress mode (CEmitterOptions.CollectorStress): a collection
+/// at every allocation, and what it frees is overwritten. A reference the generated code does
+/// not show the collector is then used after its object was overwritten, and the program prints
+/// something else or ends with an error. Without the SDK of a platform its tests are reported
+/// as skipped (TestEnvironment.HostedToolchain).
 /// </summary>
 public sealed class ShadowStackTests
 {
-    private static CToolchain Toolchain(NativePlatform? platform = null)
-    {
-        CToolchain? toolchain = platform == null
-            ? CToolchainLocator.Find("gcc") ?? CToolchainLocator.Find("clang") ?? CToolchainLocator.Find("msvc")
-            : CToolchainLocator.Find("msvc", platform);
-        Assert.SkipWhen(toolchain == null, "No C compiler for it was found on this machine.");
-        if (platform != null) Assert.SkipWhen(toolchain!.CannotBuildFor(platform) != null, toolchain.CannotBuildFor(platform) ?? "");
-        return toolchain!;
-    }
+    /// <summary>The platforms with a shadow stack.</summary>
+    public static readonly string[] Platforms = { "wasm-2.0", "asmjs" };
 
-    public static IEnumerable<TheoryDataRow<string, bool>> Apps()
+    private static HostedPlatform Hosted(string name) => Assert.IsType<HostedPlatform>(PlatformCatalog.Find(name));
+
+    public static IEnumerable<TheoryDataRow<string, string, bool>> Apps()
     {
-        foreach (string app in TestEnvironment.AppNames())
+        foreach (string platform in Platforms)
         {
-            yield return new TheoryDataRow<string, bool>(app, false);
-            yield return new TheoryDataRow<string, bool>(app, true);
+            foreach (string app in TestEnvironment.AppNames())
+            {
+                yield return new TheoryDataRow<string, string, bool>(platform, app, false);
+                yield return new TheoryDataRow<string, string, bool>(platform, app, true);
+            }
         }
     }
 
     [Theory]
     [MemberData(nameof(Apps))]
-    public void An_application_prints_the_same_with_a_shadow_stack(string app, bool checks)
+    public void An_application_prints_the_same_with_a_shadow_stack(string name, string app, bool checks)
     {
-        CToolchain toolchain = Toolchain();
+        HostedPlatform platform = Hosted(name);
+        CToolchain toolchain = TestEnvironment.HostedToolchain(platform, withCollector: false);
         string program = "Apps/" + app;
         BuildOptions options = checks ? BuildOptions.Checks : TestEnvironment.RequiredOptions(program);
 
-        CCompileResult compiled = TestEnvironment.Transpile(program, COutputMode.SingleFile, options, TestEnvironment.ShadowVariant);
+        CCompileResult compiled = TestEnvironment.Transpile(program, COutputMode.SingleFile, options, TestEnvironment.StressVariant, platform);
         Assert.True(compiled.Success, "Transpiling failed:\n" + string.Join("\n", compiled.Diagnostics));
         Assert.Contains(CEmitter.ShadowStackDefine, compiled.Emit!.Defines);
 
         CBuildResult built = CBuilder.Build(compiled.Emit, toolchain);
-        Assert.True(built.Success, $"Building with {toolchain.Name} failed:\n{built.Log}");
+        Assert.True(built.Success, $"Building for {platform.Name} failed:\n{built.Log}");
         TestEnvironment.AssertNoUninitializedRead(built);
+        Assert.True(built.RunCommand.Count > 0, "Nothing on this machine runs the program: " + built.CannotRun);
 
-        ProcessResult run = ProcessRunner.Run(built.ExecutablePath!, Array.Empty<string>(), timeout: TimeSpan.FromMinutes(2));
+        ProcessResult run = built.Run(Array.Empty<string>(), TimeSpan.FromMinutes(10));
         Assert.False(run.TimedOut, "The program did not finish in time.\n" + run.Output);
         Assert.Equal(TestEnvironment.ExpectedOutput(program, options), TestEnvironment.NormalizeNewlines(run.StandardOutput));
         int expectedExitCode = TestEnvironment.ExpectedExitCode(program);
         Assert.True(expectedExitCode == run.ExitCode, $"Exit code {run.ExitCode}, expected {expectedExitCode}.\nStandard error:\n{run.StandardError}");
-    }
-
-    public static IEnumerable<TheoryDataRow<string, string, bool>> ThreadApps()
-    {
-        foreach (string app in TestEnvironment.ThreadAppNames())
-        {
-            foreach (ThreadSetup model in ThreadSetup.Models.Prepend(ThreadSetup.Native))
-            {
-                yield return new TheoryDataRow<string, string, bool>(app, model.Name, false);
-                yield return new TheoryDataRow<string, string, bool>(app, model.Name, true);
-            }
-        }
-    }
-
-    [Theory]
-    [MemberData(nameof(ThreadApps))]
-    public void A_thread_application_prints_the_same_with_a_shadow_stack(string app, string threads, bool checks)
-    {
-        Assert.SkipUnless(OperatingSystem.IsWindows(), "Real threads and thread emulation with a stack per thread need Windows, and the other kind is tested together with them.");
-        ThreadSetup.BuildRunAndCompare(
-            "Threads/" + app, ThreadSetup.Parse(threads), checks ? BuildOptions.Checks : BuildOptions.Default,
-            COutputMode.SingleFile, Toolchain(), variant: TestEnvironment.ShadowVariant);
-    }
-
-    public static IEnumerable<TheoryDataRow<string, string, string>> LegacyThreadApps()
-    {
-        // The oldest Windows and its compiler (C89), which runs on this machine as a 64-bit program, and 32-bit x86, where
-        // thread-local variables and atomic operations differ most. A 32-bit program is built and not run on a 64-bit machine.
-        foreach (string platform in new[] { "win-xp-x64", "win-xp", "win-10-x86" })
-        {
-            foreach (string app in TestEnvironment.ThreadAppNames())
-            {
-                foreach (ThreadSetup model in ThreadSetup.Models.Prepend(ThreadSetup.Native))
-                {
-                    yield return new TheoryDataRow<string, string, string>(platform, app, model.Name);
-                }
-            }
-        }
-    }
-
-    [Theory]
-    [MemberData(nameof(LegacyThreadApps))]
-    public void A_thread_application_builds_with_a_shadow_stack_for_an_older_Windows_and_for_32_bit(string name, string app, string threads)
-    {
-        Assert.SkipUnless(OperatingSystem.IsWindows(), "Needs Windows.");
-        NativePlatform platform = Assert.IsType<NativePlatform>(PlatformCatalog.Find(name));
-        ThreadSetup.BuildRunAndCompare(
-            "Threads/" + app, ThreadSetup.Parse(threads), BuildOptions.Default,
-            COutputMode.SingleFile, Toolchain(platform), platform, variant: TestEnvironment.ShadowVariant);
     }
 
     // ---- The generated C ------------------------------------------------------------------------------
@@ -133,9 +81,10 @@ public sealed class ShadowStackTests
     private static readonly string[] Signs = { "CS2X_SHADOW_PUSH", "cs2x_shadow_top", "cs2x_shadow_frame", "} roots;", "cs2x_gc_safepoint", "CS2X_GC_POLL", "cs2x_gc_stop_wanted" };
 
     [Fact]
-    public void A_program_built_without_the_option_has_nothing_of_the_shadow_stack()
+    public void A_program_for_a_platform_whose_stack_is_read_has_nothing_of_the_shadow_stack()
     {
         // Without threads, with real threads and with both kinds of emulation: no frame, no chain, no poll.
+        NativePlatform windows = Assert.IsType<NativePlatform>(PlatformCatalog.Find("win-10"));
         foreach ((string program, string folder, CThreadEmulation emulation) in new[]
         {
             ("Apps/Classes", "plain", CThreadEmulation.None),
@@ -144,8 +93,9 @@ public sealed class ShadowStackTests
             ("Threads/ThreadGarbage", "plain-nested", CThreadEmulation.Nested)
         })
         {
-            (CEmitResult emit, string text) = Generate(program, folder, options => options.ThreadEmulation = emulation);
+            (CEmitResult emit, string text) = Generate(program, folder, options => { options.Platform = windows; options.ThreadEmulation = emulation; });
             Assert.DoesNotContain(CEmitter.ShadowStackDefine, emit.Defines);
+            Assert.DoesNotContain("Built with: a shadow stack", text);
             foreach (string sign in Signs)
             {
                 Assert.False(text.Contains(sign, StringComparison.Ordinal), $"'{program}' built without a shadow stack ({folder}) contains '{sign}'.");
@@ -154,9 +104,11 @@ public sealed class ShadowStackTests
     }
 
     [Fact]
-    public void With_the_option_a_function_keeps_its_references_in_a_frame_on_the_chain()
+    public void With_a_shadow_stack_a_function_keeps_its_references_in_a_frame_on_the_chain()
     {
-        (CEmitResult emit, string text) = Generate("Threads/ThreadGarbage", "frames", options => { options.ShadowStack = true; options.ThreadEmulation = CThreadEmulation.Stackful; });
+        // asm.js has no threads: the threads of the program take turns on one (thread emulation, the nested kind).
+        (CEmitResult emit, string text) = Generate("Threads/ThreadGarbage", "frames", options => options.Platform = Hosted("asmjs"));
+        Assert.Equal(CThreadModel.Nested, emit.ThreadModel);
         Assert.Contains(CEmitter.ShadowStackDefine, emit.Defines);
         Assert.Contains("Built with: a shadow stack", text);
 
@@ -187,11 +139,11 @@ public sealed class ShadowStackTests
     public void A_function_that_cannot_be_running_when_a_collection_starts_has_no_frame_on_the_chain()
     {
         // Without threads a collection starts in an allocation only: a function that calls nothing and allocates nothing is never on the chain.
-        (_, string text) = Generate("Threads/ThreadGarbage", "leaf", options => { options.ShadowStack = true; options.ThreadEmulation = CThreadEmulation.Nested; });
+        (_, string text) = Generate("Threads/ThreadGarbage", "leaf", options => options.Platform = Hosted("asmjs"));
         string nested = Function(text, "static cs2x_int32 Worker_DepthOf(Node* node_in)");
         Assert.Contains("cs2x_shadow_frame link;", nested);
 
-        (_, string plain) = Generate("Apps/Classes", "leaf-plain", options => options.ShadowStack = true);
+        (_, string plain) = Generate("Apps/Classes", "leaf-plain", options => options.Platform = Hosted("asmjs"));
         Assert.Contains("CS2X_SHADOW_PUSH(roots);", plain);
         int withoutLink = 0;
         foreach (string part in plain.Split("\n}\n"))
@@ -207,28 +159,7 @@ public sealed class ShadowStackTests
     }
 
     [Fact]
-    public void With_real_threads_a_collection_stops_the_others_by_asking_them()
-    {
-        NativePlatform windows = Assert.IsType<NativePlatform>(PlatformCatalog.Find("win-10"));
-        (CEmitResult emit, string text) = Generate("Threads/ThreadGarbage", "native", options => { options.ShadowStack = true; options.Platform = windows; });
-        Assert.Equal(CThreadModel.Native, emit.ThreadModel);
-
-        // The points where a thread can be stopped are where an emulated thread can be switched: counted in loops.
-        Assert.Contains("#define CS2X_GC_POLL() ", text);
-        Assert.Contains("yield_count", Function(text, "static void Worker_Run(Worker* self)"));
-
-        // A thread that waits says so before, and the collection does not wait for it.
-        Assert.Contains("CS2X_GC_SAFE(WaitForSingleObject(", text);
-
-        // Without the option the same program is stopped from outside, and has no polls.
-        (_, string scanned) = Generate("Threads/ThreadGarbage", "native-scanned", options => options.Platform = windows);
-        Assert.Contains("SuspendThread(thread->handle)", scanned);
-        Assert.DoesNotContain("yield_count", Function(scanned, "static void Worker_Run(Worker* self)"));
-        Assert.DoesNotContain("CS2X_GC_SAFE(", scanned);
-    }
-
-    [Fact]
-    public void A_platform_whose_stack_the_collector_cannot_read_gets_a_shadow_stack_by_itself()
+    public void A_platform_the_collector_has_no_part_for_yet_gets_a_shadow_stack_until_it_has()
     {
         NativePlatform bare = PlatformCatalog.ForHost(OperatingSystemFamily.Other, new Version(1, 0), CpuArchitecture.Other, 32, Endianness.Big);
         Assert.False(CPlatformSettings.For(bare).HasStackScan);
@@ -242,48 +173,75 @@ public sealed class ShadowStackTests
         }
     }
 
+    /// <summary>
+    /// A Native Client program is machine code with a stack and registers, which the collector
+    /// reads. A WebAssembly or asm.js function keeps its locals where nothing can read them,
+    /// and what Binaryen offers for that ("spill-pointers") misses two references that are
+    /// copied as one 64-bit value: those platforms have a shadow stack, and nothing turns it off.
+    /// </summary>
+    [Fact]
+    public void Of_the_hosted_platforms_only_Native_Client_has_a_stack_the_collector_reads()
+    {
+        foreach (string name in new[] { "nacl-37", "nacl-37-x86", "pnacl-37" })
+        {
+            CS2X.Core.Platforms.Platform platform = Assert.IsType<HostedPlatform>(PlatformCatalog.Find(name));
+            Assert.True(CPlatformSettings.For(platform).HasStackScan, name);
+            (CEmitResult emit, string text) = Generate("Apps/Classes", "scan-" + name, options => options.Platform = platform);
+            Assert.DoesNotContain(CEmitter.ShadowStackDefine, emit.Defines);
+
+            // Nothing tells where the stack ends there, so main says it and then calls the program.
+            Assert.Contains("cs2x_gc_stack_cold = (char*)(&cold + 1);", text);
+            Assert.Contains("return cs2x_program_call(argc, argv);", text);
+            foreach (string sign in new[] { "CS2X_SHADOW_PUSH", "cs2x_shadow_top", "cs2x_shadow_frame", "} roots;" })
+            {
+                Assert.False(text.Contains(sign, StringComparison.Ordinal), $"A program for {name} contains '{sign}'.");
+            }
+        }
+
+        foreach (string name in Platforms)
+        {
+            CS2X.Core.Platforms.Platform platform = Assert.IsType<HostedPlatform>(PlatformCatalog.Find(name));
+            Assert.False(CPlatformSettings.For(platform).HasStackScan, name);
+            (CEmitResult emit, string text) = Generate("Apps/Classes", "shadow-" + name, options => options.Platform = platform);
+            Assert.Contains(CEmitter.ShadowStackDefine, emit.Defines);
+            Assert.Contains("CS2X_SHADOW_PUSH(roots);", text);
+            Assert.Contains("Built with: a shadow stack", text);
+            Assert.DoesNotContain("cs2x_program_call", text);
+
+            // The shadow stack is the platform's, with any collector: BoehmGC finds the frames on the
+            // C stack in the program's memory. Where BoehmGC is not available there is nothing to build.
+            if (CPlatformSettings.For(platform).BoehmUnavailable != null) continue;
+            (CEmitResult boehm, string withBoehm) = Generate("Apps/Classes", "boehm-" + name, options => { options.Platform = platform; options.GarbageCollector = CEmitter.BoehmCollector; });
+            Assert.Contains(CEmitter.ShadowStackDefine, boehm.Defines);
+            Assert.Contains("CS2X_SHADOW_PUSH(roots);", withBoehm);
+        }
+    }
+
     // ---- The option -----------------------------------------------------------------------------------
 
     [Fact]
-    public void BoehmGC_has_no_use_for_a_shadow_stack_and_the_option_is_refused_with_it()
-    {
-        string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "shadow-stack", "boehm");
-        if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
-        CCompileResult compiled = CCompiler.Compile(
-            TestEnvironment.ProgramDirectory("Apps/HelloWorld"), directory, new CEmitterOptions { GarbageCollector = CEmitter.BoehmCollector, ShadowStack = true });
-        Assert.False(compiled.Success);
-        Assert.Null(compiled.Emit);
-        string message = Assert.Single(compiled.Diagnostics, diagnostic => diagnostic.IsError).ToString();
-        Assert.Contains(CCompiler.EmitErrorId, message);
-        Assert.Contains("A shadow stack (--shadow-stack) is a way PortableGC finds references; garbage collector 'boehm' has no use for it.", message);
-
-        string rejected = Path.Combine(TestEnvironment.ArtifactsDirectory, "cli", "shadow-stack-boehm");
-        if (Directory.Exists(rejected)) Directory.Delete(rejected, recursive: true);
-        // The command line refuses it as it refuses a wrong option: exit code 2 and nothing written.
-        // (Other tests replace Console.Error at the same time, so what it says is not read here.)
-        Assert.Contains(
-            "cs2x: --shadow-stack is a way PortableGC finds references; garbage collector 'boehm' has no use for it. Build with --gc portable.",
-            CommandLine(2, TestEnvironment.ProgramDirectory("Apps/HelloWorld"), "-o", rejected, "--gc", "boehm", "--shadow-stack").Error);
-        Assert.False(Directory.Exists(rejected), "A rejected command line must not write anything.");
-    }
-
-    [Fact]
-    public void The_command_line_has_the_option_and_lists_it_in_its_help()
+    public void The_platform_decides_and_the_command_line_has_no_option_for_it()
     {
         string help = CommandLine(0, "--help").Output;
         Assert.Contains("  --gc <name> ", help);
-        Assert.Contains("  --shadow-stack ", help);
+        Assert.DoesNotContain("--shadow-stack", help);
 
+        // What was an option once is refused like any word the command line does not know: exit code 2 and nothing written.
         string project = TestEnvironment.ProgramDirectory("Apps/HelloWorld");
-        foreach (bool shadow in new[] { false, true })
+        string rejected = Path.Combine(TestEnvironment.ArtifactsDirectory, "cli", "shadow-stack-option");
+        if (Directory.Exists(rejected)) Directory.Delete(rejected, recursive: true);
+        Assert.Contains("cs2x: unknown option '--shadow-stack'.", CommandLine(2, project, "-o", rejected, "--shadow-stack").Error);
+        Assert.False(Directory.Exists(rejected), "A rejected command line must not write anything.");
+
+        // The same command line writes a program with a shadow stack for a platform that has one, and without for one that has none.
+        foreach ((string platform, bool shadow) in new[] { ("win-10", false), ("nacl-37", false), ("pnacl-37", false), ("wasm-2.0", true), ("asmjs", true) })
         {
-            string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "cli", shadow ? "shadow-stack" : "shadow-stack-without");
+            string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "cli", "shadow-stack-" + platform);
             if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
-            string[] arguments = { project, "-o", directory, "--quiet", "--gc", "portable" };
-            CommandLine(0, shadow ? arguments.Append("--shadow-stack").ToArray() : arguments);
+            CommandLine(0, project, "-o", directory, "--quiet", "--gc", "portable", "--platform", platform);
             string text = TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(directory, "HelloWorld.c")));
-            Assert.Equal(shadow, text.Contains("#define CS2X_SHADOW_STACK 1\n", StringComparison.Ordinal));
-            Assert.Equal(shadow, text.Contains("CS2X_SHADOW_PUSH(roots);", StringComparison.Ordinal));
+            Assert.True(shadow == text.Contains("#define CS2X_SHADOW_STACK 1\n", StringComparison.Ordinal), platform);
+            Assert.True(shadow == text.Contains("CS2X_SHADOW_PUSH(roots);", StringComparison.Ordinal), platform);
         }
 
         string unknown = Path.Combine(TestEnvironment.ArtifactsDirectory, "cli", "gc-unknown");

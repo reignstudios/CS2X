@@ -207,11 +207,6 @@ const cs2x_uint32 cs2x_delegate_references[1] = { CS2X_REF_SLOT(offsetof(cs2x_de
 char* cs2x_gc_stack_cold = NULL;
 void (*cs2x_gc_other_stacks)(void) = 0;
 
-#if defined(CS2X_SHADOW_STACK) /* cs2x-feature: shadow-stack */
-CS2X_GC_PER_THREAD cs2x_shadow_frame* cs2x_shadow_top = NULL;
-#else /* cs2x-feature */
-#endif /* cs2x-feature */
-
 /* ---- Memory of the system -------------------------------------------------------------------- */
 
 /*
@@ -322,7 +317,32 @@ static void cs2x_gc_os_free(void* memory)
 }
 
 #if !defined(CS2X_SHADOW_STACK)
-#error "CS2X: PortableGC cannot read the registers and stacks of this platform. Build the program with a shadow stack (cs2x --shadow-stack)."
+#if defined(__native_client__)
+/*
+ * Native Client and Portable Native Client. A program there is machine code with one stack
+ * that grows down and registers like any other (a Portable Native Client program once its
+ * host has translated it), so the collector reads them as it does on Windows: setjmp stores
+ * the registers a function must preserve, and a call has stored the others. The stack is
+ * read word by word, and a word is 4 bytes there, also where a register has 8: two
+ * references that the compiler keeps in one register are both seen.
+ *
+ * Nothing tells where a stack ends, so the program's main has said it before anything else
+ * ran (CEmitter.WriteHooksAndMain, CPlatformSettings.MarksStackInMain).
+ *
+ * WebAssembly and asm.js are not here: a function there keeps its local variables where no
+ * code can read them. Binaryen has a pass that stores them in memory before each call
+ * ("spill-pointers"), but only those that are one pointer wide: two references that the
+ * compiler copies as one 64-bit value stay invisible, and the collector frees what they
+ * refer to. Those platforms have a shadow stack (CPlatformSettings.HasStackScan).
+ */
+char* cs2x_gc_find_stack_cold(void)
+{
+    if (cs2x_gc_stack_cold == NULL) cs2x_fatal("the garbage collector was not told where the stack of the program ends");
+    return cs2x_gc_stack_cold;
+}
+#else
+#error "CS2X: PortableGC cannot read the registers and stacks of this platform. The emitter builds a program for such a platform with a shadow stack (CS2X_SHADOW_STACK)."
+#endif
 #endif
 
 #endif

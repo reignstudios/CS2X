@@ -24,13 +24,47 @@ public sealed class CToolchain
 
     public CCompilerKind Kind { get; }
 
-    /// <summary>"gcc", "clang" or "msvc".</summary>
-    public string Name => Kind switch
+    /// <summary>
+    /// "gcc", "clang" or "msvc"; for the compiler of a hosted platform the name of that compiler
+    /// ("emcc", "emcc-fastcomp", "nacl-gcc", "pnacl-clang": <see cref="CToolchainLocator.HostedName"/>).
+    /// </summary>
+    public string Name => HostedName ?? Kind switch
     {
         CCompilerKind.Gcc => "gcc",
         CCompilerKind.Clang => "clang",
         _ => "msvc"
     };
+
+    /// <summary>The name of a compiler for a hosted platform, or null. <see cref="Kind"/> then says whose command line it has.</summary>
+    public string? HostedName { get; init; }
+
+    /// <summary>What the compiler produces when it is one for a hosted platform (WebAssembly, asm.js, Native Client), or null.</summary>
+    public HostedCode? Hosted { get; init; }
+
+    /// <summary>What a compiler for a hosted platform needs besides itself: its SDK, and what runs a program.</summary>
+    public HostedTools? Tools { get; init; }
+
+    /// <summary>
+    /// Arguments that come before all others on every command line. A compiler that is a script
+    /// is run through its interpreter: <see cref="CompilerPath"/> is then the interpreter, and
+    /// these name the script (the PNaCl drivers and Emscripten 1.39 are Python).
+    /// </summary>
+    public IReadOnlyList<string> CompilerArguments { get; init; } = Array.Empty<string>();
+
+    /// <summary>
+    /// True for a compiler that reads a backslash in a path as it likes (the Native Client GCC is
+    /// a Cygwin program): every path is given to it with forward slashes.
+    /// </summary>
+    public bool ForwardSlashes { get; init; }
+
+    /// <summary>A path as this compiler takes it on its command line.</summary>
+    public string PathArgument(string path) => ForwardSlashes ? path.Replace('\\', '/') : path;
+
+    /// <summary>Runs the compiler.</summary>
+    public ProcessResult Run(IEnumerable<string> arguments, string? workingDirectory, TimeSpan timeout)
+    {
+        return ProcessRunner.Run(CompilerPath, CompilerArguments.Concat(arguments).ToList(), workingDirectory, Environment, timeout);
+    }
 
     public string CompilerPath { get; }
 
@@ -68,7 +102,7 @@ public sealed class CToolchain
 
     /// <summary>
     /// What the search for another setup of this compiler found, when none can build for the
-    /// platform it was looked up for (<see cref="CToolchainLocator.Find(string, NativePlatform)"/>).
+    /// platform it was looked up for (<see cref="CToolchainLocator.Find(string, Platform)"/>).
     /// </summary>
     public string? SearchNote { get; init; }
 
@@ -94,6 +128,11 @@ public sealed class CToolchain
         return new CToolchain(Kind, CompilerPath, Version, Environment)
         {
             Triple = Triple,
+            HostedName = HostedName,
+            Hosted = Hosted,
+            Tools = Tools,
+            CompilerArguments = CompilerArguments,
+            ForwardSlashes = ForwardSlashes,
             OperatingSystem = OperatingSystem,
             Architecture = Architecture,
             Setup = Setup,
@@ -110,8 +149,30 @@ public sealed class CToolchain
     /// refused here, before anything is compiled, rather than turned into a program that would not
     /// start on the system it was made for.
     /// </summary>
-    public string? CannotBuildFor(NativePlatform platform)
+    public string? CannotBuildFor(Platform of)
     {
+        if (of is HostedPlatform hosted)
+        {
+            string compiler = CToolchainLocator.HostedName(hosted);
+            if (Hosted == null)
+            {
+                return $"{Name} cannot build for platform '{hosted.Name}': a program for {hosted.Description} is built with {compiler} ({CToolchainLocator.HostedDescription(hosted)}).";
+            }
+            if (Hosted != hosted.Code || (hosted.Architecture != null && hosted.Architecture != Architecture))
+            {
+                return $"{Name} cannot build for platform '{hosted.Name}': this compiler produces {Triple}, the platform is {hosted.Description}. Its compiler is {compiler}.";
+            }
+            if (Tools is { Version: > 0 } tools && int.TryParse(hosted.Version, out int wanted) && tools.Version < wanted)
+            {
+                return $"{Name} cannot build for platform '{hosted.Name}': the SDK in '{tools.Root}' is Pepper {tools.Version}, older than the platform.";
+            }
+            return null;
+        }
+        if (of is not NativePlatform platform) return $"{Name} cannot build for platform '{of.Name}'.";
+        if (Hosted != null)
+        {
+            return $"{Name} cannot build for platform '{platform.Name}': this compiler produces programs for a hosted platform ({Triple}), the platform is {platform.Description}.";
+        }
         if (OperatingSystem != platform.OperatingSystem)
         {
             return $"{Name} cannot build for platform '{platform.Name}': this compiler produces programs for {OperatingSystem}, the platform is {platform.Description}.";
@@ -146,11 +207,11 @@ public sealed class CToolchain
 /// built for. Visual C++ is different. A machine can have several versions side by side, each
 /// for several architectures, and an old one is the only way to reach an old Windows
 /// (<see cref="MsvcSetup"/>). So "msvc" is every Visual C++ on the machine, and the platform picks:
-/// <see cref="Find(string, NativePlatform)"/> returns the newest one that produces
+/// <see cref="Find(string, Platform)"/> returns the newest one that produces
 /// programs for the platform. Without a platform (<see cref="Find(string)"/>, <see cref="FindAll"/>)
 /// it is the newest one for the architecture of this machine.
 /// </summary>
-public static class CToolchainLocator
+public static partial class CToolchainLocator
 {
     private static readonly object Gate = new();
     private static IReadOnlyList<CToolchain>? _all;
@@ -186,8 +247,10 @@ public static class CToolchainLocator
     /// there is none, and for GCC and Clang always, it is the compiler as <see cref="Find(string)"/>
     /// returns it; <see cref="CToolchain.CannotBuildFor"/> then says why it cannot build.
     /// </summary>
-    public static CToolchain? Find(string name, NativePlatform platform)
+    public static CToolchain? Find(string name, Platform of)
     {
+        if (of is HostedPlatform hosted && string.Equals(name, HostedName(hosted), StringComparison.OrdinalIgnoreCase)) return FindHosted(hosted);
+        if (of is not NativePlatform platform) return Find(name);
         CToolchain? found = Find(name);
         if (found == null || found.Kind != CCompilerKind.Msvc || found.CannotBuildFor(platform) == null) return found;
 
@@ -235,11 +298,11 @@ public static class CToolchainLocator
 
     /// <summary>
     /// The newest Visual C++ setup that produces programs for a platform, or null. Unlike
-    /// <see cref="Find(string, NativePlatform)"/> this does not set a compiler up.
+    /// <see cref="Find(string, Platform)"/> this does not set a compiler up.
     /// </summary>
-    public static MsvcSetup? MsvcSetupFor(NativePlatform platform)
+    public static MsvcSetup? MsvcSetupFor(Platform of)
     {
-        if (platform.OperatingSystem != OperatingSystemFamily.Windows) return null;
+        if (of is not NativePlatform platform || platform.OperatingSystem != OperatingSystemFamily.Windows) return null;
         return MsvcSetups.FirstOrDefault(setup => setup.Architecture == platform.Architecture && setup.MinimumWindows <= platform.OperatingSystemVersion);
     }
 

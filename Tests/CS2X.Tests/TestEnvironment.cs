@@ -145,8 +145,8 @@ internal static class TestEnvironment
     /// null); a copy for a platform is named after it.
     /// <paramref name="threads"/> is how the threads of the program run (as the platform decides when
     /// null); a copy for a way of running threads is named after it.
-    /// The variant <see cref="ShadowVariant"/> is built with PortableGC, a shadow stack and the
-    /// collector's stress mode, whatever collector the test run asks for.
+    /// The variant <see cref="StressVariant"/> is built with PortableGC and the collector's
+    /// stress mode, whatever collector the test run asks for.
     /// </summary>
     public static CCompileResult Transpile(
         string program, COutputMode mode, BuildOptions options, string? variant = null, CS2X.Core.Platforms.Platform? platform = null, ThreadSetup? threads = null)
@@ -158,13 +158,13 @@ internal static class TestEnvironment
             + (threads == null ? "" : "-" + threads.Name)
             + (variant == null ? "" : "-" + variant)
             + (platform == null ? "" : "-" + platform.Name)
-            + (variant == ShadowVariant ? "" : CollectorSuffix);
+            + (variant == StressVariant ? "" : CollectorSuffix);
         return Transpiled.GetOrAdd(folder, _ => new Lazy<CCompileResult>(() =>
         {
             string output = Path.Combine(ArtifactsDirectory, folder);
             Directory.CreateDirectory(output);
-            var emitterOptions = variant == ShadowVariant
-                ? new CEmitterOptions { OutputMode = mode, Platform = platform, GarbageCollector = CEmitter.PortableCollector, ShadowStack = true, CollectorStress = 1 }
+            var emitterOptions = variant == StressVariant
+                ? new CEmitterOptions { OutputMode = mode, Platform = platform, GarbageCollector = CEmitter.PortableCollector, CollectorStress = 1 }
                 : WithCollector(new CEmitterOptions { OutputMode = mode, Platform = platform });
             threads?.Apply(emitterOptions);
             return CCompiler.Compile(directory, output, options.Apply(emitterOptions));
@@ -182,11 +182,6 @@ internal static class TestEnvironment
     /// </summary>
     public const string CollectorVariable = "CS2X_TEST_GC";
 
-    /// <summary>
-    /// The environment variable that, set to 1, builds the test programs with a shadow stack
-    /// ("cs2x --shadow-stack"): PortableGC then reads no stack and no register.
-    /// </summary>
-    public const string ShadowStackVariable = "CS2X_TEST_SHADOW_STACK";
 
     /// <summary>The collector the test run asks for, or null for the default of the emitter.</summary>
     public static string? Collector
@@ -198,8 +193,6 @@ internal static class TestEnvironment
         }
     }
 
-    /// <summary>True when the test run asks for a shadow stack.</summary>
-    public static bool ShadowStack => Environment.GetEnvironmentVariable(ShadowStackVariable)?.Trim() == "1";
 
     /// <summary>
     /// The environment variable that, set to a number n, builds the test programs so that
@@ -212,10 +205,11 @@ internal static class TestEnvironment
     public static int CollectorStress => int.TryParse(Environment.GetEnvironmentVariable(CollectorStressVariable), out int count) && count > 0 ? count : 0;
 
     /// <summary>
-    /// The variant of a program that ShadowStackTests builds in every test run: PortableGC with a
-    /// shadow stack, collecting at every allocation and overwriting what it frees.
+    /// The variant of a program that ShadowStackTests builds in every test run, for the
+    /// platforms that have a shadow stack: PortableGC, collecting at every allocation and
+    /// overwriting what it frees.
     /// </summary>
-    public const string ShadowVariant = "shadow-stack";
+    public const string StressVariant = "stress";
 
     /// <summary>The collector the test programs are built with.</summary>
     public static string CollectorName => Collector ?? new CEmitterOptions().GarbageCollector;
@@ -232,7 +226,7 @@ internal static class TestEnvironment
         get
         {
             var defines = new List<string> { CollectorDefine };
-            if (ShadowStack) defines.Add(CEmitter.ShadowStackDefine);
+
             if (Portable && CollectorStress > 0) defines.Add("CS2X_GC_STRESS=" + CollectorStress);
             return defines.ToArray();
         }
@@ -241,14 +235,14 @@ internal static class TestEnvironment
     /// <summary>A native file of that collector: cs2x_gc_&lt;name&gt;&lt;part&gt;.c.</summary>
     public static string CollectorFile(string part = "") => "cs2x_gc_" + CollectorName + part + ".c";
 
-    /// <summary>What the folder of a build is named after when the test run asks for another collector or a shadow stack.</summary>
-    private static string CollectorSuffix => (Collector == null ? "" : "-gc-" + Collector) + (ShadowStack ? "-shadow" : "") + (CollectorStress > 0 ? "-stress" + CollectorStress : "");
+    /// <summary>What the folder of a build is named after when the test run asks for another collector or for its stress mode.</summary>
+    private static string CollectorSuffix => (Collector == null ? "" : "-gc-" + Collector) + (CollectorStress > 0 ? "-stress" + CollectorStress : "");
 
-    /// <summary>Gives the options the collector, and the shadow stack, the test run asks for.</summary>
+    /// <summary>Gives the options the collector the test run asks for.</summary>
     public static CEmitterOptions WithCollector(CEmitterOptions options)
     {
         if (Collector != null) options.GarbageCollector = Collector;
-        if (ShadowStack) options.ShadowStack = true;
+
         if (CollectorStress > 0 && options.GarbageCollector == CEmitter.PortableCollector) options.CollectorStress = CollectorStress;
         return options;
     }
@@ -347,6 +341,33 @@ internal static class TestEnvironment
     {
         return platform == null || platform.Architecture == MachineProcessor;
     }
+
+    /// <summary>
+    /// The compiler of a hosted platform on this machine. The test is reported as skipped, with
+    /// what was looked for, when its SDK is not there. What the compiler builds on first use
+    /// (the C library of an Emscripten) goes below artifacts/cache of the repository unless
+    /// CS2X_CACHE names another place, so a test run writes nothing outside the repository.
+    /// </summary>
+    public static CToolchain HostedToolchain(HostedPlatform platform, bool withCollector = true)
+    {
+        // The collector the test run asks for is not one every hosted platform has (CPlatformSettings.BoehmUnavailable).
+        // A test that builds with PortableGC whatever the run asks for says so (withCollector: false).
+        string? unavailable = withCollector && Collector == CEmitter.BoehmCollector ? CPlatformSettings.For(platform).BoehmUnavailable : null;
+        Assert.SkipWhen(unavailable != null, $"Platform '{platform.Name}' is not built with BoehmGC: {unavailable}.");
+
+        lock (HostedGate)
+        {
+            if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("CS2X_CACHE")))
+            {
+                Environment.SetEnvironmentVariable("CS2X_CACHE", Path.Combine(RepositoryRoot, "artifacts", "cache"));
+            }
+        }
+        CToolchain? toolchain = CToolchainLocator.FindHosted(platform);
+        Assert.SkipWhen(toolchain == null, $"The compiler for platform '{platform.Name}' ({CToolchainLocator.HostedName(platform)}) was not found on this machine. {CToolchainLocator.HostedNote(platform)}");
+        return toolchain!;
+    }
+
+    private static readonly object HostedGate = new();
 
     /// <summary>
     /// What a CS2X program built for <paramref name="built"/> writes to standard error when it is

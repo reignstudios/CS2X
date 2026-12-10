@@ -26,7 +26,10 @@ public sealed class ProcessResult
     public string Output => StandardError.Length == 0 ? StandardOutput : StandardOutput + StandardError;
 }
 
-/// <summary>Runs a native tool and captures what it prints.</summary>
+/// <summary>
+/// Runs a native tool and captures what it prints. The tool inherits the environment, changed
+/// by <c>environment</c>: a variable with a value is set, one with an empty value is removed.
+/// </summary>
 public static class ProcessRunner
 {
     public static ProcessResult Run(
@@ -50,7 +53,12 @@ public static class ProcessRunner
         foreach (string argument in arguments) info.ArgumentList.Add(argument);
         if (environment != null)
         {
-            foreach (KeyValuePair<string, string> variable in environment) info.Environment[variable.Key] = variable.Value;
+            // An empty value takes the variable out of what the tool inherits.
+            foreach (KeyValuePair<string, string> variable in environment)
+            {
+                if (variable.Value.Length == 0) info.Environment.Remove(variable.Key);
+                else info.Environment[variable.Key] = variable.Value;
+            }
         }
 
         string commandLine = Quote(fileName) + string.Concat(info.ArgumentList.Select(argument => " " + Quote(argument)));

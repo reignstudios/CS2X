@@ -162,9 +162,6 @@ public static class Program
                 case "--stack-nulling":
                     emitterOptions.StackNulling = true;
                     break;
-                case "--shadow-stack":
-                    emitterOptions.ShadowStack = true;
-                    break;
                 case "--static-constructor-checks":
                     emitterOptions.StaticConstructorChecks = true;
                     break;
@@ -219,11 +216,6 @@ public static class Program
             return ExitUsage;
         }
 
-        if (emitterOptions.ShadowStack && !string.Equals(emitterOptions.GarbageCollector, CEmitter.PortableCollector, StringComparison.OrdinalIgnoreCase))
-        {
-            Console.Error.WriteLine($"cs2x: --shadow-stack is a way PortableGC finds references; garbage collector '{emitterOptions.GarbageCollector}' has no use for it. Build with --gc {CEmitter.PortableCollector}.");
-            return ExitUsage;
-        }
 
         // Without --platform the program is for this machine. The target says whether it has anything for the platform.
         emitterOptions.Platform ??= PlatformCatalog.Host();
@@ -276,13 +268,17 @@ public static class Program
 
         // Each compiler is looked up for the platform: of several Visual C++ versions on a machine,
         // the one that produces programs for the platform's system and architecture is used.
-        NativePlatform platform = compiled.Emit.PlatformSettings.Platform;
+        // A hosted platform has one compiler, its own; "auto" and "all" are that one.
+        Platform platform = compiled.Emit.PlatformSettings.Platform;
+        IEnumerable<string> SearchNotes() => platform is HostedPlatform hosted
+            ? new[] { CToolchainLocator.HostedNote(hosted) }.Where(note => note.Length > 0)
+            : CToolchainLocator.SearchNotes;
         var toolchains = new List<CToolchain>();
         foreach (string name in compilers)
         {
             if (name is "all")
             {
-                foreach (CToolchain each in CToolchainLocator.FindAll()) toolchains.Add(CToolchainLocator.Find(each.Name, platform) ?? each);
+                toolchains.AddRange(CToolchainLocator.FindAllFor(platform));
                 continue;
             }
 
@@ -290,7 +286,7 @@ public static class Program
             if (name == "auto")
             {
                 // The first compiler that can build for the platform; when none can, the first one says why.
-                var candidates = CToolchainLocator.FindAll().Select(each => CToolchainLocator.Find(each.Name, platform) ?? each).ToList();
+                IReadOnlyList<CToolchain> candidates = CToolchainLocator.FindAllFor(platform);
                 toolchain = candidates.FirstOrDefault(each => each.CannotBuildFor(platform) == null) ?? candidates.FirstOrDefault();
             }
             else
@@ -299,8 +295,10 @@ public static class Program
             }
             if (toolchain == null)
             {
-                Console.Error.WriteLine(name == "auto" ? "cs2x: no C compiler was found." : $"cs2x: C compiler '{name}' was not found.");
-                foreach (string note in CToolchainLocator.SearchNotes) Console.Error.WriteLine("  " + note);
+                Console.Error.WriteLine(name == "auto"
+                    ? (platform is HostedPlatform ? $"cs2x: the C compiler for platform '{platform.Name}' was not found." : "cs2x: no C compiler was found.")
+                    : $"cs2x: C compiler '{name}' was not found.");
+                foreach (string note in SearchNotes()) Console.Error.WriteLine("  " + note);
                 return ExitBuildError;
             }
             toolchains.Add(toolchain);
@@ -308,25 +306,34 @@ public static class Program
         toolchains = toolchains.Distinct().ToList();
         if (toolchains.Count == 0)
         {
-            Console.Error.WriteLine("cs2x: no C compiler was found.");
-            foreach (string note in CToolchainLocator.SearchNotes) Console.Error.WriteLine("  " + note);
+            Console.Error.WriteLine(platform is HostedPlatform ? $"cs2x: the C compiler for platform '{platform.Name}' was not found." : "cs2x: no C compiler was found.");
+            foreach (string note in SearchNotes()) Console.Error.WriteLine("  " + note);
             return ExitBuildError;
         }
 
         int exitCode = ExitSuccess;
         foreach (CToolchain toolchain in toolchains)
         {
-            CBuildResult built = CBuilder.Build(compiled.Emit, toolchain, new CBuildOptions { Optimize = optimize, BoehmDirectory = boehm });
+            CBuildResult built = CBuilder.Build(compiled.Emit, toolchain, new CBuildOptions { Optimize = optimize, BoehmDirectory = boehm, HostFiles = platform is HostedPlatform });
             if (!built.Success || built.ExecutablePath == null)
             {
                 Console.Error.WriteLine($"cs2x: building with {toolchain.Name} failed.");
                 Console.Error.Write(built.Log);
                 return ExitBuildError;
             }
-            if (!quiet) Console.WriteLine($"cs2x: built {built.ExecutablePath} with {toolchain.Name}");
+            if (!quiet)
+            {
+                Console.WriteLine($"cs2x: built {built.ExecutablePath} with {toolchain.Name}");
+                if (built.HostPage != null) Console.WriteLine($"cs2x: {built.HostPage} loads the program in its host");
+            }
 
             if (!run) continue;
-            ProcessResult result = ProcessRunner.Run(built.ExecutablePath, programArguments, timeout: TimeSpan.FromMinutes(10));
+            if (built.RunCommand.Count == 0)
+            {
+                Console.Error.WriteLine("cs2x: the program was built and cannot be run here. " + built.CannotRun);
+                return ExitBuildError;
+            }
+            ProcessResult result = built.Run(programArguments, TimeSpan.FromMinutes(10));
             Console.Out.Write(result.StandardOutput);
             Console.Error.Write(result.StandardError);
             if (result.TimedOut)
@@ -366,8 +373,31 @@ public static class Program
             }
         }
 
+        // The compilers of the hosted platforms: one each, found through its SDK.
+        var hostedShown = new List<string>();
+        var hostedLines = new List<string>();
+        var hostedNotes = new List<string>();
+        foreach (HostedPlatform hosted in PlatformCatalog.All.OfType<HostedPlatform>())
+        {
+            CToolchain? toolchain = CToolchainLocator.FindHosted(hosted);
+            string note = CToolchainLocator.HostedNote(hosted);
+            if (note.Length > 0 && !hostedNotes.Contains(note)) hostedNotes.Add(note);
+            if (toolchain != null && toolchain.CannotBuildFor(hosted) is string refusal && !hostedNotes.Contains(refusal)) hostedNotes.Add(refusal);
+            bool builds = toolchain != null && toolchain.CannotBuildFor(hosted) == null;
+            hostedLines.Add("  " + hosted.Name.PadRight(14) + (builds
+                ? toolchain!.Name + (toolchain.Tools is { RunCommand.Count: > 0 } tools ? "; run by " + Path.GetFileName(tools.RunCommand[0]) : "; built only, nothing here runs it")
+                : "none"));
+            if (builds && !toolchains.Contains(toolchain!) && !hostedShown.Contains(toolchain!.Name))
+            {
+                hostedShown.Add(toolchain.Name);
+                Console.WriteLine(toolchain);
+                Console.WriteLine($"  builds for {hosted.Description}");
+            }
+        }
+
         Console.WriteLine();
         Console.WriteLine("Platforms and the compilers that can build for them:");
+
         foreach (NativePlatform platform in PlatformCatalog.All.OfType<NativePlatform>())
         {
             var able = new List<string>();
@@ -385,9 +415,10 @@ public static class Program
             }
             Console.WriteLine("  " + platform.Name.PadRight(14) + (able.Count > 0 ? string.Join(", ", able) : "none"));
         }
+        foreach (string line in hostedLines) Console.WriteLine(line);
 
         Console.WriteLine();
-        foreach (string note in CToolchainLocator.SearchNotes) Console.WriteLine("note - " + note);
+        foreach (string note in CToolchainLocator.SearchNotes.Concat(hostedNotes)) Console.WriteLine("note - " + note);
         string? boehm = CBuilder.FindBoehm();
         Console.WriteLine(boehm != null
             ? "bdwgc: " + boehm + (CBuilder.BoehmVersion(boehm) is { } version ? " (" + version + ")" : "")
@@ -419,6 +450,10 @@ public static class Program
             {
                 line += native.CpuFeatures.Count > 0 ? "; CPU: " + string.Join(", ", native.CpuFeatures) : "; CPU: the base of the architecture";
             }
+            else if (platform is HostedPlatform hosted)
+            {
+                line += "; built with " + CToolchainLocator.HostedName(hosted);
+            }
             Console.WriteLine(line);
         }
         Console.WriteLine();
@@ -449,7 +484,10 @@ public static class Program
                   --platform <name>      the platform the program is for: win-xp, win-7, win-10,
                                          win-11 (x64, and 32-bit x86 for win-xp; add -x86, -x64
                                          or -arm64 for another architecture where the system has
-                                         one). Default: the system of this machine.
+                                         one), or a hosted platform, whose programs run inside
+                                         a host: wasm-2.0 (WebAssembly), asmjs (asm.js), nacl-37,
+                                         nacl-37-x86 (Native Client) and pnacl-37 (Portable
+                                         Native Client). Default: the system of this machine.
                                          The platform decides what the target may use: for C, the
                                          C standard (C89 always compiles; newer C only where the
                                          platform has it), the CPU features and the oldest system
@@ -466,17 +504,24 @@ public static class Program
                   --multi-file           write one header and one .c file per C# type, plus the
                                          native runtime as separate files
               -c, --compiler <names>     also build an executable: gcc, clang, msvc, all or auto
-                                         (comma separated for several)
+                                         (comma separated for several). A hosted platform has
+                                         one compiler of its own, from its SDK, and auto is that
+                                         one: emcc (wasm-2.0), emcc-fastcomp (asmjs), nacl-gcc
+                                         (nacl-37), pnacl-clang (pnacl-37). 'cs2x toolchains'
+                                         says what was found and what was looked for.
                   --run                  run the executable after building it (implies --compiler auto)
                   --debug                build without optimization and with debug information
                                          (an optimized GCC build for Windows has no symbol table)
                   --gc <name>            garbage collector: portable (the default, part of the
-                                         generated program) or boehm (BoehmGC, built from its source)
-                  --shadow-stack         PortableGC finds the references a function holds in a
-                                         list the generated code keeps, not by reading the stack
-                                         and the registers. It is what a platform gets whose stack
-                                         the collector cannot read; the option asks for it on
-                                         any platform, with or without threads, to compare the two.
+                                         generated program) or boehm (BoehmGC, built from its source).
+                                         How a collector finds the references running code holds
+                                         is decided by the platform: it reads the stack and the
+                                         registers, and only where a program cannot read its own
+                                         stack (asmjs, wasm-2.0) the generated code keeps them
+                                         in a list of its own (a shadow stack).
+                                         boehm is not available for asmjs and pnacl-37, and on a
+                                         hosted platform not for a program that starts threads,
+                                         unless they are emulated (--thread-emulation).
                   --bdwgc <dir>          BoehmGC source tree, for --gc boehm with a compiler
                                          (default: the one CS2X_BDWGC names, else ThirdParty/bdwgc)
 
@@ -504,8 +549,8 @@ public static class Program
 
             Threads (System.Threading: Thread, lock, Lock, Monitor, Interlocked, [ThreadStatic]).
             A program that starts threads gets threads of the system where the platform has them
-            (Windows), built for speed. A program that cannot start a thread pays nothing for
-            them, with or without these options.
+            (every platform but asmjs), built for speed. A program that cannot start a thread
+            pays nothing for them, with or without these options.
                   --static-constructor-checks
                                          with real threads: code of a type that runs on one thread
                                          while another still runs the type's static constructor

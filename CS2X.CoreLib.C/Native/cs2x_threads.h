@@ -115,10 +115,6 @@ typedef struct cs2x_thread {
     void* fiber;
     char* stack_base;           /* the cold end */
     char* stack_sp;             /* the hot end, while it does not run */
-#if defined(CS2X_SHADOW_STACK) /* cs2x-feature: shadow-stack */
-    void* shadow_top;           /* its shadow stack (cs2x_gc_portable.h), while it does not run */
-#else /* cs2x-feature */
-#endif /* cs2x-feature */
 
     /* CS2X_THREADS_NESTED: the thread on whose stack this one runs. */
     struct cs2x_thread* beneath;
@@ -294,7 +290,8 @@ void cs2x_thread_main(cs2x_thread* thread);
  * runs at a time. Each name is a macro for an instruction of the processor, through what the
  * compiler has for it:
  *
- *   GCC, Clang   the __atomic and __sync built-in functions
+ *   GCC, Clang   the __atomic and __sync built-in functions; a GCC before 4.7 (the one of
+ *                the Native Client SDK is 4.4) has the __sync ones only
  *   Visual C++   the _Interlocked intrinsics, declared here because <intrin.h> is not C89.
  *                On 32-bit x86 the only 64-bit one is _InterlockedCompareExchange64
  *                (Microsoft: "_InterlockedCompareExchange intrinsic functions" and the pages
@@ -304,7 +301,7 @@ void cs2x_thread_main(cs2x_thread* thread);
  * The macros cast the place, so a place of any reference type, or a volatile one, fits. The
  * "ref" operations take and return void*; the emitter casts the result.
  */
-#if defined(__GNUC__) || defined(__clang__)
+#if (defined(__clang__) && !defined(__pnacl__)) || (defined(__GNUC__) && !defined(__clang__) && (__GNUC__ > 4 || (__GNUC__ == 4 && __GNUC_MINOR__ >= 7)))
 
 #define cs2x_interlocked_increment_32(place) __atomic_add_fetch((cs2x_int32*)(place), 1, __ATOMIC_SEQ_CST)
 #define cs2x_interlocked_increment_64(place) __atomic_add_fetch((cs2x_int64*)(place), 1, __ATOMIC_SEQ_CST)
@@ -356,6 +353,73 @@ void cs2x_thread_main(cs2x_thread* thread);
 #define CS2X_VOLATILE_WRITE(type, place, value) \
     __extension__ ({ type cs2x_written; cs2x_written = (value); __asm__ __volatile__("" : : : "memory"); \
                      __atomic_store((type*)&(place), &cs2x_written, __ATOMIC_RELEASE); cs2x_written; })
+
+#elif defined(__GNUC__) && (defined(__i386__) || defined(__x86_64__) || defined(__pnacl__))
+
+/*
+ * The compilers of the Native Client SDK, with the __sync built-in functions only (GCC:
+ * "Legacy __sync Built-in Functions for Atomic Memory Access"). Each is a full barrier.
+ *
+ *   GCC before 4.7 (the SDK has 4.4) has no others. This part is for x86 and x64, which is
+ *   all that compiler builds for. A processor of that kind keeps the order of the writes of
+ *   a thread, so a read or a write of a volatile place is one move there, which is also
+ *   what the __atomic functions above are on it.
+ *
+ *   The Clang of Portable Native Client makes calls of a library it does not have out of
+ *   the __atomic functions. Its code is for no processor in particular, and a read or a
+ *   write of a volatile place is the strongest there is in it: Portable Native Client makes
+ *   each an atomic access in program order (Chromium: "PNaCl C/C++ Language Support",
+ *   "Volatile Memory Accesses").
+ */
+#define cs2x_interlocked_increment_32(place) __sync_add_and_fetch((cs2x_int32*)(place), 1)
+#define cs2x_interlocked_increment_64(place) __sync_add_and_fetch((cs2x_int64*)(place), 1)
+#define cs2x_interlocked_decrement_32(place) __sync_sub_and_fetch((cs2x_int32*)(place), 1)
+#define cs2x_interlocked_decrement_64(place) __sync_sub_and_fetch((cs2x_int64*)(place), 1)
+#define cs2x_interlocked_add_32(place, value) __sync_add_and_fetch((cs2x_int32*)(place), (cs2x_int32)(value))
+#define cs2x_interlocked_add_64(place, value) __sync_add_and_fetch((cs2x_int64*)(place), (cs2x_int64)(value))
+
+/* With these compilers this is an exchange of any value, and a full barrier (GCC: "__sync_lock_test_and_set"). */
+#define cs2x_interlocked_exchange_32(place, value) __sync_lock_test_and_set((cs2x_int32*)(place), (cs2x_int32)(value))
+#define cs2x_interlocked_exchange_64(place, value) __sync_lock_test_and_set((cs2x_int64*)(place), (cs2x_int64)(value))
+#define cs2x_interlocked_exchange_ref(place, value) __sync_lock_test_and_set((void**)(place), (void*)(value))
+#define cs2x_interlocked_compare_exchange_32(place, value, comparand) \
+    __sync_val_compare_and_swap((cs2x_int32*)(place), (cs2x_int32)(comparand), (cs2x_int32)(value))
+#define cs2x_interlocked_compare_exchange_64(place, value, comparand) \
+    __sync_val_compare_and_swap((cs2x_int64*)(place), (cs2x_int64)(comparand), (cs2x_int64)(value))
+#define cs2x_interlocked_compare_exchange_ref(place, value, comparand) \
+    __sync_val_compare_and_swap((void**)(place), (void*)(comparand), (void*)(value))
+#define cs2x_memory_barrier() __sync_synchronize()
+
+#define cs2x_volatile_read_bool(place) (*(cs2x_bool volatile*)(place))
+#define cs2x_volatile_read_32(place) (*(cs2x_int32 volatile*)(place))
+#define cs2x_volatile_read_ref(place) (*(void* volatile*)(place))
+#define cs2x_volatile_write_bool(place, value) ((void)(*(cs2x_bool volatile*)(place) = (cs2x_bool)(value)))
+#define cs2x_volatile_write_32(place, value) ((void)(*(cs2x_int32 volatile*)(place) = (cs2x_int32)(value)))
+#define cs2x_volatile_write_ref(place, value) ((void)(*(void* volatile*)(place) = (void*)(value)))
+
+#if defined(__x86_64__)
+/* A 64-bit read or write is one instruction of a 64-bit processor. */
+#define cs2x_interlocked_read_64(place) (*(cs2x_int64 volatile*)(place))
+#define cs2x_volatile_read_64(place) (*(cs2x_int64 volatile*)(place))
+#define cs2x_volatile_write_64(place, value) ((void)(*(cs2x_int64 volatile*)(place) = (cs2x_int64)(value)))
+#else
+/* It is two instructions here. Adding nothing reads the value in one step, and an exchange writes it in one. */
+#define cs2x_interlocked_read_64(place) __sync_add_and_fetch((cs2x_int64*)(place), 0)
+#define cs2x_volatile_read_64(place) cs2x_interlocked_read_64(place)
+#define cs2x_volatile_write_64(place, value) ((void)cs2x_interlocked_exchange_64((place), (value)))
+#endif
+
+/*
+ * A C# volatile field: see above. The read and the write are plain accesses, with the same
+ * statement between them and the rest. Portable Native Client has no assembly, and makes a
+ * full barrier of exactly this statement.
+ */
+#define CS2X_VOLATILE_READ(type, place) \
+    __extension__ ({ type cs2x_read; cs2x_read = *(type volatile*)&(place); \
+                     __asm__ __volatile__("" : : : "memory"); cs2x_read; })
+#define CS2X_VOLATILE_WRITE(type, place, value) \
+    __extension__ ({ type cs2x_written; cs2x_written = (value); __asm__ __volatile__("" : : : "memory"); \
+                     *(type volatile*)&(place) = cs2x_written; cs2x_written; })
 
 #elif defined(_MSC_VER)
 

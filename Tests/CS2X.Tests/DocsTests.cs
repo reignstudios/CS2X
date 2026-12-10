@@ -53,7 +53,7 @@ public sealed class DocsTests
         Assert.Contains("--target", options);
         Assert.Contains("-o", options);
         Assert.Contains("--thread-emulation=nested", options);
-        Assert.True(options.Count >= 26, "Options found: " + string.Join(" ", options));
+        Assert.True(options.Count >= 25, "Options found: " + string.Join(" ", options));
         Assert.Equal(
             new[] { "--help", "--version", "-h", "/?", "help", "platforms", "targets", "toolchains" },
             FirstArguments().OrderBy(word => word, StringComparer.Ordinal));
@@ -111,14 +111,18 @@ public sealed class DocsTests
         IEnumerable<string> names = CS2X.CLI.Program.Targets.Select(target => target.Name)
             .Concat(PlatformCatalog.Names)
             .Concat(CToolchainLocator.KnownNames)
+            .Concat(CToolchainLocator.HostedNames)
             .Concat(new[] { "all", "auto", CEmitter.PortableCollector, CEmitter.BoehmCollector, "stackful", "nested" });
         foreach (string name in names)
         {
             if (!docs.Contains("`" + name + "`", StringComparison.Ordinal)) missing.Add(name);
         }
 
-        // The platforms are a table: one row for each, and no row for a platform that does not exist.
-        string[] rows = Regex.Matches(docs, "^\\| `(win-[a-z0-9-]+)` \\|", RegexOptions.Multiline).Select(match => match.Groups[1].Value).ToArray();
+        // The platforms are two tables (native and hosted): one row for each, and no row for a platform that does not exist.
+        int start = docs.IndexOf("\n## Platforms\n", StringComparison.Ordinal);
+        int end = docs.IndexOf("\n## Compilers\n", StringComparison.Ordinal);
+        Assert.True(start >= 0 && end > start, "DOCS.md has no section \"Platforms\" before \"Compilers\".");
+        string[] rows = Regex.Matches(docs.Substring(start, end - start), "^\\| `([a-z0-9.-]+)` \\|", RegexOptions.Multiline).Select(match => match.Groups[1].Value).ToArray();
         Assert.Equal(PlatformCatalog.Names, rows);
         Assert.True(missing.Count == 0, "Not in DOCS.md: " + string.Join(" ", missing));
     }
@@ -141,9 +145,10 @@ public sealed class DocsTests
         foreach (string file in Directory.GetFiles(emitter, "*.cs", SearchOption.AllDirectories))
         {
             if (file.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar, StringComparison.Ordinal)) continue;
-            foreach (Match match in Regex.Matches(File.ReadAllText(file), "GetEnvironmentVariable\\(\"(CS2X_[A-Z0-9_]+|MSYS2_ROOT)\"\\)")) variables.Add(match.Groups[1].Value);
+            foreach (Match match in Regex.Matches(File.ReadAllText(file), "(?:GetEnvironmentVariable|Setting)\\(\"(CS2X_[A-Z0-9_]+|MSYS2_ROOT)\"\\)")) variables.Add(match.Groups[1].Value);
         }
         Assert.Contains("CS2X_BDWGC", variables);
+        Assert.Contains("CS2X_NACL_SDK", variables);
         foreach (string variable in variables)
         {
             if (!docs.Contains("`" + variable + "`", StringComparison.Ordinal)) missing.Add(variable);

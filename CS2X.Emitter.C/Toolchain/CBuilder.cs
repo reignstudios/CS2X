@@ -18,6 +18,15 @@ public sealed class CBuildOptions
     public string? ExecutablePath { get; set; }
 
     /// <summary>
+    /// For a hosted platform: also write what its host needs to load the program, next to what
+    /// the build makes anyway. For WebAssembly and asm.js that is a page (.html) that loads the
+    /// program. For Native Client it is a second program, linked as a Pepper plugin (the form
+    /// Chrome loads; the plain one is what the SDK's loader runs), its manifest (.nmf) and a
+    /// page. cs2x writes them; the tests leave them out where they only run the program.
+    /// </summary>
+    public bool HostFiles { get; set; }
+
+    /// <summary>
     /// The C standard to compile the program as. Null means the one of the platform
     /// (<see cref="CPlatformSettings.Standard"/>). Setting C89 compiles the same generated C the way
     /// a legacy platform will: as strict C89, where the compiler can check that.
@@ -35,7 +44,32 @@ public sealed class CBuildResult
     }
 
     public bool Success { get; }
+
+    /// <summary>
+    /// The program: an executable of the system, or for a hosted platform the file its host is
+    /// given (the .js of a WebAssembly or asm.js program, the .nexe of a Native Client one).
+    /// </summary>
     public string? ExecutablePath { get; }
+
+    /// <summary>
+    /// What starts the program, before the program's own arguments: the executable itself, or
+    /// for a hosted platform what runs it with the program's file (node.js, the Native Client
+    /// loader). Empty when nothing on this machine can run it; <see cref="CannotRun"/> says why.
+    /// </summary>
+    public IReadOnlyList<string> RunCommand { get; init; } = Array.Empty<string>();
+
+    /// <summary>Why the program cannot be run on this machine, or null when it can.</summary>
+    public string? CannotRun { get; init; }
+
+    /// <summary>For a hosted platform with <see cref="CBuildOptions.HostFiles"/>: the page that loads the program in its host.</summary>
+    public string? HostPage { get; init; }
+
+    /// <summary>Runs the program and returns what it printed and its exit code.</summary>
+    public ProcessResult Run(IEnumerable<string> arguments, TimeSpan timeout)
+    {
+        if (RunCommand.Count == 0) throw new InvalidOperationException(CannotRun ?? "The build produced no program.");
+        return ProcessRunner.Run(RunCommand[0], RunCommand.Skip(1).Concat(arguments), timeout: timeout);
+    }
 
     /// <summary>The command lines that were run and everything the tools printed.</summary>
     public string Log { get; }
@@ -65,7 +99,7 @@ public sealed class CBuildResult
 /// Every translation unit of an emit is compiled and linked by one compiler invocation, whether
 /// the emit is a single file or many.
 /// </summary>
-public static class CBuilder
+public static partial class CBuilder
 {
     private static readonly object Gate = new();
 
@@ -165,6 +199,7 @@ public static class CBuilder
         string? refusal = toolchain.CannotBuildFor(settings.Platform);
         if (refusal != null) return new CBuildResult(false, null, refusal + "\n");
         CStandard standard = options.Standard ?? settings.Standard;
+        if (toolchain.Hosted != null) return BuildHosted(emit, toolchain, options, standard, boehm, log);
 
         string? collector = null;
         IReadOnlyList<string> includes = Array.Empty<string>();
@@ -257,11 +292,11 @@ public static class CBuilder
             else if (toolchain.Kind == CCompilerKind.Gcc) arguments.Add("-static-libgcc");
         }
 
-        ProcessResult result = ProcessRunner.Run(toolchain.CompilerPath, arguments, emit.OutputDirectory, toolchain.Environment, TimeSpan.FromMinutes(10));
+        ProcessResult result = toolchain.Run(arguments, emit.OutputDirectory, TimeSpan.FromMinutes(10));
         Append(log, result);
         bool success = result.Success && File.Exists(executable);
         if (!success && result.Success) log.Append("The compiler reported success but produced no executable.\n");
-        return new CBuildResult(success, success ? executable : null, log.ToString());
+        return new CBuildResult(success, success ? executable : null, log.ToString()) { RunCommand = success ? new[] { executable } : Array.Empty<string>() };
     }
 
     /// <summary>
@@ -311,6 +346,8 @@ public static class CBuilder
                 _ => Array.Empty<string>()
             };
         }
+        // The GCC of the Native Client SDK (4.4.3) knows C11 by no name; it gets the newest it has.
+        if (toolchain.Hosted == HostedCode.NativeClient && standard > CStandard.C99) standard = CStandard.C99;
         return new[] { "-std=c" + ((int)standard % 100).ToString("00", System.Globalization.CultureInfo.InvariantCulture), "-pedantic-errors" };
     }
 
@@ -323,9 +360,12 @@ public static class CBuilder
     ///                Windows 11 is below the first step, and the other features have no option.
     ///                x86: /arch:SSE2 is the default; a platform without SSE2 (Windows 7) gets /arch:IA32.
     /// </summary>
-    public static IReadOnlyList<string> CpuOptions(CToolchain toolchain, NativePlatform platform)
+    public static IReadOnlyList<string> CpuOptions(CToolchain toolchain, Platform of)
     {
         var options = new List<string>();
+
+        // A hosted platform has no CPU baseline to select: its host defines what a program may contain.
+        if (of is not NativePlatform platform) return options;
         bool x86Family = platform.Architecture is CpuArchitecture.X86 or CpuArchitecture.X64;
         if (toolchain.Kind == CCompilerKind.Msvc)
         {
@@ -360,10 +400,15 @@ public static class CBuilder
     ///                  field as well (CS2X_VOLATILE_READ and CS2X_VOLATILE_WRITE in cs2x_threads.h),
     ///                  because C's volatile does not have the C# meaning with them on any processor.
     /// </summary>
-    public static IReadOnlyList<string> ThreadOptions(CToolchain toolchain, NativePlatform platform, CThreadModel model)
+    public static IReadOnlyList<string> ThreadOptions(CToolchain toolchain, Platform platform, CThreadModel model)
     {
         if (model != CThreadModel.Native) return Array.Empty<string>();
-        if (toolchain.Kind == CCompilerKind.Msvc && platform.Architecture == CpuArchitecture.Arm64) return new[] { "/volatile:ms" };
+        if (toolchain.Kind == CCompilerKind.Msvc && platform is NativePlatform { Architecture: CpuArchitecture.Arm64 }) return new[] { "/volatile:ms" };
+
+        // POSIX threads: the compiler defines what the C library needs for them and links the thread library.
+        // The program is compiled as standard C, where a C library declares nothing of POSIX unless it is
+        // asked to, and the thread runtime sleeps with nanosleep.
+        if (toolchain.Hosted != null) return new[] { "-pthread", "-D_POSIX_C_SOURCE=200809L" };
         return Array.Empty<string>();
     }
 
@@ -565,7 +610,7 @@ public static class CBuilder
             }
             arguments.AddRange(platformOptions);
 
-            ProcessResult result = ProcessRunner.Run(toolchain.CompilerPath, arguments, cache, toolchain.Environment, TimeSpan.FromMinutes(10));
+            ProcessResult result = toolchain.Run(arguments, cache, TimeSpan.FromMinutes(10));
             if (!result.Success || !File.Exists(temporary))
             {
                 log.Append("Building BoehmGC failed.\n");

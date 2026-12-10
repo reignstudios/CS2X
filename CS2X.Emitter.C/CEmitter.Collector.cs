@@ -40,12 +40,14 @@ public sealed partial class CEmitter
     // ---------------------------------------------------------------------------------------------
     // Shadow stack
     //
-    // How PortableGC finds what running code holds is chosen here. By default it reads the
-    // registers and the stacks of the program, and the generated code is what it is with any
-    // collector. With a shadow stack ("cs2x --shadow-stack", and every platform the collector
-    // cannot read the stack of) a function keeps the references it holds in a struct the
-    // collector walks; cs2x_gc_portable.h, "Shadow stack", says what is in it and who holds
-    // what across a call. In the emitter that is:
+    // How a collector finds what running code holds is decided by the platform, one way for
+    // each, and no option changes it (CPlatformSettings.HasStackScan). Where a program can
+    // read its registers and stacks the collector does, and the generated code has nothing
+    // for it. Where it cannot (WebAssembly and asm.js) the program has a shadow stack: a
+    // function keeps the references it holds in a struct on the C stack in the program's
+    // memory. PortableGC walks the chain of those structs; BoehmGC reads that stack as it
+    // reads any, and finds them there. cs2x_runtime.h, "Shadow stack", says what is in a
+    // struct and who holds what across a call. In the emitter that is:
     //
     //   locals, temporaries      one that is a reference, a struct with references or a pointer
     //                            is a member of the struct "roots" of its function (LocalName,
@@ -67,8 +69,9 @@ public sealed partial class CEmitter
     // ---------------------------------------------------------------------------------------------
 
     private const string ShadowStackFeature = "shadow-stack";
-    private const string ShadowThreadsFeature = "shadow-threads";
+    private const string CooperativeThreadsFeature = "threads-cooperative";
     public const string ShadowStackDefine = "CS2X_SHADOW_STACK";
+    public const string CooperativeThreadsDefine = "CS2X_GC_COOPERATIVE";
 
     /// <summary>The struct of a function that holds its references, and the prefix of the text of each.</summary>
     private const string Roots = "roots";
@@ -79,18 +82,12 @@ public sealed partial class CEmitter
     private readonly bool _shadow;
 
 
-    private bool SelectShadowStack()
-    {
-        if (!Portable)
-        {
-            if (_options.ShadowStack)
-            {
-                throw new CEmitException($"A shadow stack (--shadow-stack) is a way PortableGC finds references; garbage collector '{_options.GarbageCollector}' has no use for it. Build with --gc {PortableCollector}.");
-            }
-            return false;
-        }
-        return _options.ShadowStack || !_settings.HasStackScan;
-    }
+    /// <summary>
+    /// The platform decides, for any collector: a shadow stack where a program cannot read its
+    /// own stack. PortableGC walks the chain of frames. BoehmGC reads the C stack in the
+    /// program's memory, which is where the frames are, and so finds the same references.
+    /// </summary>
+    private bool SelectShadowStack() => !_settings.HasStackScan;
 
     private HashSet<string>? _slotStructs;
 

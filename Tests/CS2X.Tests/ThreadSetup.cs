@@ -113,10 +113,11 @@ internal sealed class ThreadSetup
     /// for one model ("expected.nested.txt") where that model cannot run the program.
     /// Standard error is only compared when the program has a file for it.
     /// <paramref name="expectedName"/> names another file than expected.txt to compare the output with.
+    /// A program for a hosted platform is run by what runs such a program on this machine.
     /// </summary>
     public static void BuildRunAndCompare(
         string program, ThreadSetup threads, BuildOptions options, COutputMode mode, CToolchain toolchain,
-        NativePlatform? platform = null, string? variant = null, CBuildOptions? buildOptions = null, string expectedName = "expected")
+        Platform? platform = null, string? variant = null, CBuildOptions? buildOptions = null, string expectedName = "expected")
     {
         CCompileResult compiled = TestEnvironment.Transpile(program, mode, options, variant, platform, threads);
         Assert.True(compiled.Success, "Transpiling failed:\n" + string.Join("\n", compiled.Diagnostics));
@@ -125,10 +126,19 @@ internal sealed class ThreadSetup
         Assert.True(built.Success, $"Building with {toolchain.Name} failed:\n{built.Log}");
         TestEnvironment.AssertNoUninitializedRead(built);
 
-        // A program for another processor than this machine's is built and not run: it says so and ends (TestEnvironment.RunsHere).
-        if (!TestEnvironment.RunsHere(platform))
+        if (platform is HostedPlatform)
         {
-            TestEnvironment.AssertRefusesToRun(built, platform!);
+            // A program nothing on this machine runs is built and not run (HostedAppTests).
+            if (built.RunCommand.Count == 0)
+            {
+                Assert.False(string.IsNullOrEmpty(built.CannotRun), "A program that cannot be run here says why.");
+                return;
+            }
+        }
+        else if (!TestEnvironment.RunsHere(platform as NativePlatform))
+        {
+            // A program for another processor than this machine's is built and not run: it says so and ends (TestEnvironment.RunsHere).
+            TestEnvironment.AssertRefusesToRun(built, (NativePlatform)platform!);
             return;
         }
 
@@ -140,7 +150,7 @@ internal sealed class ThreadSetup
 
         for (int i = 0; i < threads.Runs; i++)
         {
-            ProcessResult run = ProcessRunner.Run(built.ExecutablePath!, Array.Empty<string>(), timeout: TimeSpan.FromMinutes(2));
+            ProcessResult run = built.Run(Array.Empty<string>(), TimeSpan.FromMinutes(2));
             Assert.False(run.TimedOut, "The program did not finish in time.\n" + run.Output);
             Assert.Equal(expected, TestEnvironment.NormalizeNewlines(run.StandardOutput));
             Assert.True(expectedExitCode == run.ExitCode, $"Exit code {run.ExitCode}, expected {expectedExitCode}.\nStandard error:\n{run.StandardError}");

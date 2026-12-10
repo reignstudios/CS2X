@@ -79,14 +79,6 @@ public sealed class CEmitterOptions
     /// </summary>
     public string GarbageCollector { get; set; } = CEmitter.PortableCollector;
 
-    /// <summary>
-    /// With PortableGC: keep the references a function holds in a shadow stack, which the
-    /// collector walks, instead of letting it read the registers and stacks of the threads
-    /// ("cs2x --shadow-stack"). It is what a platform gets anyway for which the collector cannot
-    /// read them; asking for it on another platform is for comparing the two. The generated code
-    /// is slower and larger, and depends on nothing of the platform.
-    /// </summary>
-    public bool ShadowStack { get; set; }
 
     /// <summary>
     /// With PortableGC, for testing the collector and the code that shows it references: a

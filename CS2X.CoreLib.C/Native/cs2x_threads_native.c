@@ -8,9 +8,11 @@
  * the collector (cs2x_gc_thread_start, cs2x_gc_<name>_threads.c), which has to know every
  * thread that touches its memory.
  *
- * Windows only so far: its functions are declared here by hand, because <windows.h> is not C89
- * and the generated program does not include it either. A system with POSIX threads gets a
- * branch of its own next to them.
+ * What it needs of the system is little (see "The system"): an event a thread sleeps on, a
+ * clock, a sleep and giving the processor away. Windows has them as functions of its own,
+ * declared here by hand because <windows.h> is not C89 and the generated program does not
+ * include it either. Every other system gets them from POSIX threads, which is what the
+ * hosted platforms have (WebAssembly, Native Client).
  *
  * Speed comes first here, as everywhere outside the emulations:
  *   - A lock nobody else holds is taken and left with one atomic instruction each, in this
@@ -26,9 +28,22 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#if !defined(_WIN32)
-#error "CS2X: real threads are implemented for Windows only; use thread emulation (--thread-emulation) for this platform."
-#endif
+/* ---- The system -------------------------------------------------------------------------------- */
+
+/*
+ *   cs2x_os_event_new()               an event that is not set, or NULL when the system has none
+ *   cs2x_os_event_set(event)          sets it
+ *   cs2x_os_event_wait(event, time)   waits until it is set or "time" milliseconds are over (never
+ *                                     with CS2X_INFINITE). Returns 0 when it was set, which this
+ *                                     takes back: one Set ends one wait
+ *   cs2x_os_event_close(event)
+ *   cs2x_os_sleep(unused, time)       sleeps "time" milliseconds, for ever with CS2X_INFINITE
+ *   cs2x_os_yield()                   gives the processor to another thread; not 0 when one took it
+ *   cs2x_os_clock_init(), cs2x_now()  a time in microseconds from some fixed point
+ */
+#define CS2X_INFINITE 0xFFFFFFFFul
+
+#if defined(_WIN32)
 
 /*
  * Microsoft documents each of these for Windows XP and later (the oldest system CS2X has a
@@ -45,10 +60,152 @@ extern int __stdcall SwitchToThread(void);
 extern int __stdcall QueryPerformanceCounter(cs2x_int64* count);
 extern int __stdcall QueryPerformanceFrequency(cs2x_int64* frequency);
 
-#define CS2X_INFINITE 0xFFFFFFFFul
+/* It resets itself when a wait has been ended by it, and starts out not set. */
+#define cs2x_os_event_new() CreateEventA(NULL, 0, 0, NULL)
+#define cs2x_os_event_set(event) ((void)SetEvent(event))
+#define cs2x_os_event_wait(event, time) WaitForSingleObject((event), (time))
+#define cs2x_os_event_close(event) ((void)CloseHandle(event))
+#define cs2x_os_sleep(unused, time) Sleep(time)
+#define cs2x_os_yield() SwitchToThread()
+
+static cs2x_int64 cs2x_clock_frequency = 1;
+
+static void cs2x_os_clock_init(void)
+{
+    QueryPerformanceFrequency(&cs2x_clock_frequency);
+    if (cs2x_clock_frequency <= 0) cs2x_clock_frequency = 1;
+}
+
+static cs2x_int64 cs2x_now(void)
+{
+    cs2x_int64 count = 0;
+    QueryPerformanceCounter(&count);
+    return (count / cs2x_clock_frequency) * 1000000 + (count % cs2x_clock_frequency) * 1000000 / cs2x_clock_frequency;
+}
+
+#else
+
+/*
+ * POSIX threads (The Open Group Base Specifications: "pthread_cond_timedwait",
+ * "gettimeofday", "nanosleep", "sched_yield"). An event is a condition with its lock and a
+ * flag. The clock is the one a condition waits by, the time of day: these times are only
+ * ever used for how long a wait may last.
+ */
+#include <pthread.h>
+#include <sched.h>
+#include <sys/time.h>
+#include <time.h>
+
+typedef struct cs2x_os_event {
+    pthread_mutex_t lock;
+    pthread_cond_t condition;
+    int set;
+} cs2x_os_event;
+
+static void* cs2x_os_event_new(void)
+{
+    cs2x_os_event* event = (cs2x_os_event*)malloc(sizeof(cs2x_os_event));
+    if (event == NULL) return NULL;
+    if (pthread_mutex_init(&event->lock, NULL) != 0)
+    {
+        free(event);
+        return NULL;
+    }
+    if (pthread_cond_init(&event->condition, NULL) != 0)
+    {
+        (void)pthread_mutex_destroy(&event->lock);
+        free(event);
+        return NULL;
+    }
+    event->set = 0;
+    return event;
+}
+
+static void cs2x_os_event_set(void* handle)
+{
+    cs2x_os_event* event = (cs2x_os_event*)handle;
+    (void)pthread_mutex_lock(&event->lock);
+    event->set = 1;
+    (void)pthread_cond_signal(&event->condition);
+    (void)pthread_mutex_unlock(&event->lock);
+}
+
+static unsigned long cs2x_os_event_wait(void* handle, unsigned long milliseconds)
+{
+    cs2x_os_event* event = (cs2x_os_event*)handle;
+    unsigned long result = 0;
+    struct timespec end;
+    if (milliseconds != CS2X_INFINITE)
+    {
+        struct timeval now;
+        (void)gettimeofday(&now, NULL);
+        end.tv_sec = now.tv_sec + (time_t)(milliseconds / 1000);
+        end.tv_nsec = (long)now.tv_usec * 1000 + (long)(milliseconds % 1000) * 1000000;
+        if (end.tv_nsec >= 1000000000)
+        {
+            end.tv_nsec -= 1000000000;
+            end.tv_sec++;
+        }
+    }
+    (void)pthread_mutex_lock(&event->lock);
+    while (!event->set)
+    {
+        if (milliseconds == CS2X_INFINITE)
+        {
+            (void)pthread_cond_wait(&event->condition, &event->lock);
+        }
+        else if (pthread_cond_timedwait(&event->condition, &event->lock, &end) != 0 && !event->set)
+        {
+            /* The time is over (or the system refused to wait, which ends the wait in the same way). */
+            result = 1;
+            break;
+        }
+    }
+    if (result == 0) event->set = 0;
+    (void)pthread_mutex_unlock(&event->lock);
+    return result;
+}
+
+static void cs2x_os_event_close(void* handle)
+{
+    cs2x_os_event* event = (cs2x_os_event*)handle;
+    (void)pthread_cond_destroy(&event->condition);
+    (void)pthread_mutex_destroy(&event->lock);
+    free(event);
+}
+
+static unsigned long cs2x_os_sleep(void* unused, unsigned long milliseconds)
+{
+    struct timespec span;
+    (void)unused;
+    do
+    {
+        /* For ever is a day at a time. */
+        unsigned long part = milliseconds == CS2X_INFINITE ? 86400000ul : milliseconds;
+        span.tv_sec = (time_t)(part / 1000);
+        span.tv_nsec = (long)(part % 1000) * 1000000;
+        (void)nanosleep(&span, NULL);
+    } while (milliseconds == CS2X_INFINITE);
+    return 0;
+}
+
+#define cs2x_os_yield() (sched_yield() == 0)
+#define cs2x_os_clock_init() ((void)0)
+
+static cs2x_int64 cs2x_now(void)
+{
+    struct timeval now;
+    (void)gettimeofday(&now, NULL);
+    return (cs2x_int64)now.tv_sec * 1000000 + (cs2x_int64)now.tv_usec;
+}
+
+#endif
 
 /* Tells the processor that this is a loop that waits for another thread; it does nothing else. */
-#if (defined(__GNUC__) || defined(__clang__)) && (defined(__i386__) || defined(__x86_64__))
+#if defined(__GNUC__) && !defined(__clang__) && (__GNUC__ < 4 || (__GNUC__ == 4 && __GNUC_MINOR__ < 7)) && (defined(__i386__) || defined(__x86_64__))
+/* A GCC that old has no name for the instruction. */
+#define cs2x_pause() __asm__ __volatile__("pause")
+#elif (defined(__GNUC__) || defined(__clang__)) && (defined(__i386__) || defined(__x86_64__))
 #define cs2x_pause() __builtin_ia32_pause()
 #elif defined(_MSC_VER) && (defined(_M_IX86) || defined(_M_X64))
 void _mm_pause(void);
@@ -62,9 +219,13 @@ void _mm_pause(void);
  * constructor, of a thread): the write is seen by the reads that come after it, together with
  * everything the writing thread wrote before.
  */
-#if defined(__GNUC__) || defined(__clang__)
+#if (defined(__clang__) && !defined(__pnacl__)) || (defined(__GNUC__) && !defined(__clang__) && (__GNUC__ > 4 || (__GNUC__ == 4 && __GNUC_MINOR__ >= 7)))
 #define cs2x_shared_write(place, value) __atomic_store_n((place), (value), __ATOMIC_RELEASE)
 #define cs2x_shared_read(place) __atomic_load_n((place), __ATOMIC_ACQUIRE)
+#elif defined(__GNUC__)
+/* The compilers of the Native Client SDK: as a volatile field of the program is read and written (cs2x_threads.h). */
+#define cs2x_shared_write(place, value) ((void)CS2X_VOLATILE_WRITE(int, *(place), (value)))
+#define cs2x_shared_read(place) CS2X_VOLATILE_READ(int, *(place))
 #else
 #define cs2x_shared_write(place, value) ((void)(*(int volatile*)(place) = (value)))
 #define cs2x_shared_read(place) (*(int volatile*)(place))
@@ -91,17 +252,7 @@ static cs2x_thread* cs2x_main = NULL;
 
 /* ---- Time -------------------------------------------------------------------------------------- */
 
-static cs2x_int64 cs2x_clock_frequency = 1;
-
-/* A time in microseconds from some fixed point. */
-static cs2x_int64 cs2x_now(void)
-{
-    cs2x_int64 count = 0;
-    QueryPerformanceCounter(&count);
-    return (count / cs2x_clock_frequency) * 1000000 + (count % cs2x_clock_frequency) * 1000000 / cs2x_clock_frequency;
-}
-
-/* The milliseconds left until a time, at least 1. */
+/* The milliseconds left until a time (cs2x_now), at least 1. */
 static cs2x_int32 cs2x_time_left(cs2x_int64 end, cs2x_int64 now)
 {
     cs2x_int64 left = (end - now + 999) / 1000;
@@ -134,10 +285,10 @@ static void cs2x_short_enter(cs2x_short_lock* lock)
             }
             else
             {
-                /* SwitchToThread only gives way to a thread ready for this processor; now and then really wait. */
+                /* Giving the processor away only gives way to a thread that is ready for it; now and then really wait. */
                 tries = 0;
-                if (++yields < 16) (void)SwitchToThread();
-                else { yields = 0; Sleep(1); }
+                if (++yields < 16) (void)cs2x_os_yield();
+                else { yields = 0; (void)cs2x_os_sleep(NULL, 1); }
             }
         } while (cs2x_volatile_read_32(lock) != 0);
     }
@@ -200,11 +351,11 @@ static int cs2x_wait_sleep(cs2x_thread* self, cs2x_wait_queue* queue, cs2x_int32
     cs2x_thread** link;
     cs2x_thread* before = NULL;
 
-#if defined(CS2X_SHADOW_STACK) /* cs2x-feature: shadow-threads */
-    /* While it sleeps, a collection does not wait for this thread (cs2x_gc_portable.h, "Shadow stack and real threads"). */
-    if (CS2X_GC_SAFE(WaitForSingleObject(self->event, milliseconds < 0 ? CS2X_INFINITE : (unsigned long)milliseconds)) == 0) return 1;
+#if defined(CS2X_GC_COOPERATIVE) /* cs2x-feature: threads-cooperative */
+    /* While it sleeps, a collection does not wait for this thread (cs2x_gc_portable.h, "Real threads that stop when they are asked"). */
+    if (cs2x_gc_wait(cs2x_os_event_wait, self->event, milliseconds < 0 ? CS2X_INFINITE : (unsigned long)milliseconds) == 0) return 1;
 #else /* cs2x-feature */
-    if (WaitForSingleObject(self->event, milliseconds < 0 ? CS2X_INFINITE : (unsigned long)milliseconds) == 0) return 1;
+    if (cs2x_os_event_wait(self->event, milliseconds < 0 ? CS2X_INFINITE : (unsigned long)milliseconds) == 0) return 1;
 #endif /* cs2x-feature */
 
     /* The time is over. Still in the queue: leaves it. */
@@ -224,10 +375,10 @@ static int cs2x_wait_sleep(cs2x_thread* self, cs2x_wait_queue* queue, cs2x_int32
     cs2x_short_exit(&queue->lock);
 
     /* Not in the queue any more: a thread has taken it out and sets the event, now or in a moment. */
-#if defined(CS2X_SHADOW_STACK) /* cs2x-feature: shadow-threads */
-    (void)CS2X_GC_SAFE(WaitForSingleObject(self->event, CS2X_INFINITE));
+#if defined(CS2X_GC_COOPERATIVE) /* cs2x-feature: threads-cooperative */
+    (void)cs2x_gc_wait(cs2x_os_event_wait, self->event, CS2X_INFINITE);
 #else /* cs2x-feature */
-    (void)WaitForSingleObject(self->event, CS2X_INFINITE);
+    (void)cs2x_os_event_wait(self->event, CS2X_INFINITE);
 #endif /* cs2x-feature */
     return 1;
 }
@@ -295,7 +446,7 @@ static void cs2x_wake_taken(cs2x_thread* woken)
     while (woken != NULL)
     {
         cs2x_thread* next = woken->wait_next;
-        (void)SetEvent(woken->event);
+        cs2x_os_event_set(woken->event);
         woken = next;
     }
 }
@@ -419,8 +570,7 @@ static void* cs2x_new_statics(void)
 
 static void* cs2x_new_event(void)
 {
-    /* It resets itself when a wait has been ended by it, and starts out not set. */
-    void* event = CreateEventA(NULL, 0, 0, NULL);
+    void* event = cs2x_os_event_new();
     if (event == NULL) cs2x_fatal("a thread could not be started: the system has no event for it");
     return event;
 }
@@ -465,8 +615,7 @@ void cs2x_threads_init(const cs2x_type* thread_type, size_t statics_size)
 {
     cs2x_thread* thread = (cs2x_thread*)cs2x_gc_alloc(sizeof(cs2x_thread));
     if (thread == NULL) cs2x_fatal("out of memory");
-    QueryPerformanceFrequency(&cs2x_clock_frequency);
-    if (cs2x_clock_frequency <= 0) cs2x_clock_frequency = 1;
+    cs2x_os_clock_init();
     cs2x_statics_size = statics_size;
     thread->object.type = thread_type;
 #if defined(CS2X_GC_PORTABLE) /* cs2x-feature: gc-portable */
@@ -529,7 +678,7 @@ void cs2x_thread_main(cs2x_thread* thread)
     /* Nothing sets the event from here on: only a thread that waits is ever woken. */
     event = thread->event;
     thread->event = NULL;
-    (void)CloseHandle(event);
+    cs2x_os_event_close(event);
 }
 
 void cs2x_threads_exit(void)
@@ -585,18 +734,16 @@ cs2x_bool cs2x_thread_join_timeout(cs2x_thread* thread, cs2x_int32 milliseconds)
 
 void cs2x_thread_sleep(cs2x_int32 milliseconds)
 {
-#if defined(CS2X_SHADOW_STACK) /* cs2x-feature: shadow-threads */
-    cs2x_gc_safe_enter();
-    Sleep(milliseconds < 0 ? CS2X_INFINITE : (unsigned long)milliseconds);
-    cs2x_gc_safe_leave();
+#if defined(CS2X_GC_COOPERATIVE) /* cs2x-feature: threads-cooperative */
+    (void)cs2x_gc_wait(cs2x_os_sleep, NULL, milliseconds < 0 ? CS2X_INFINITE : (unsigned long)milliseconds);
 #else /* cs2x-feature */
-    Sleep(milliseconds < 0 ? CS2X_INFINITE : (unsigned long)milliseconds);
+    (void)cs2x_os_sleep(NULL, milliseconds < 0 ? CS2X_INFINITE : (unsigned long)milliseconds);
 #endif /* cs2x-feature */
 }
 
 cs2x_bool cs2x_thread_yield(void)
 {
-    return (cs2x_bool)(SwitchToThread() != 0);
+    return (cs2x_bool)(cs2x_os_yield() != 0);
 }
 
 /* ---- System.Threading.Lock --------------------------------------------------------------------- */
@@ -961,7 +1108,7 @@ cs2x_bool cs2x_monitor_wait(cs2x_object* object, cs2x_int32 milliseconds)
     if (wanted > 0) cs2x_wake(monitor, 0);
 
     if (milliseconds != 0) pulsed = cs2x_wait_sleep(self, queue, milliseconds);
-    else (void)SwitchToThread();
+    else (void)cs2x_os_yield();
 
     /* Pulsed or out of time: from here on it is a thread that wants the lock, like any other. */
     cs2x_short_enter(&part->lock);

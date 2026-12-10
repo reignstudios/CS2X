@@ -21,8 +21,8 @@ This file lists every command and argument of `cs2x` as they are now. It is chan
 ## What a build does
 
 1. The project and the projects it references are transpiled to C, written to the output directory. Without `--compiler` that is all.
-2. With `--compiler`, each compiler named builds an executable from that C: `<output>/<project>-<compiler>.exe`.
-3. With `--run`, each executable is run. What it prints is passed on, and so is its exit code.
+2. With `--compiler`, each compiler named builds an executable from that C: `<output>/<project>-<compiler>.exe`. For a hosted platform it is the program in the form of that platform (see "Platforms").
+3. With `--run`, each executable is run. What it prints is passed on, and so is its exit code. A program for a hosted platform is run by what runs such a program on this machine (see "Platforms").
 
 A command line with a project and nothing else gives: the target `c`, the platform of this machine, one `.c` file, PortableGC, no checks, no executable.
 
@@ -48,7 +48,7 @@ The output directory also gets `cs2x-output.txt`, which lists the files that wer
 
 | Option | Values | Default | What it does |
 |---|---|---|---|
-| `-c <names>`, `--compiler <names>` | `gcc`, `clang`, `msvc`, `all`, `auto`; several separated by commas | none: only C is written | Also builds an executable with each compiler named. `all` is every compiler found. `auto` is the first of `gcc`, `clang`, `msvc` that can build for the platform. |
+| `-c <names>`, `--compiler <names>` | `gcc`, `clang`, `msvc`, `all`, `auto`; several separated by commas | none: only C is written | Also builds an executable with each compiler named. `all` is every compiler found. `auto` is the first of `gcc`, `clang`, `msvc` that can build for the platform. A hosted platform has one compiler of its own (`emcc`, `emcc-fastcomp`, `nacl-gcc` or `pnacl-clang`): `auto` and `all` are that one, and no other compiler builds for it. |
 | `--run` | | off | Runs each executable after building it. Without `--compiler` it uses `auto`. A program that runs longer than 10 minutes is stopped. |
 | `--debug` | | off | Builds without optimization and with debug information. Without it the build is optimized (`-O2`, `/O2`). |
 | `-q`, `--quiet` | | off | Prints only diagnostics and what the program prints. |
@@ -57,9 +57,10 @@ The output directory also gets `cs2x-output.txt`, which lists the files that wer
 
 | Option | Values | Default | What it does |
 |---|---|---|---|
-| `--gc <name>` | `portable`, `boehm` | `portable` | `portable` is PortableGC, which is part of the generated program. `boehm` is BoehmGC, which is built from its source and linked in. |
-| `--shadow-stack` | | off | PortableGC finds the references a function holds in a list the generated code keeps, not by reading the stack and the registers. A platform whose stack the collector cannot read gets this without asking. The option asks for it on any platform, for comparing the two. It is slower. |
+| `--gc <name>` | `portable`, `boehm` | `portable` | `portable` is PortableGC, which is part of the generated program. `boehm` is BoehmGC, which is built from its source and linked in. BoehmGC is not available for every hosted platform; see "Hosted platforms". |
 | `--bdwgc <dir>` | a directory | the directory the environment variable `CS2X_BDWGC` names, else `ThirdParty/bdwgc` | The BoehmGC source tree. Only used with `--gc boehm` and a compiler. |
+
+How PortableGC finds the references that running code holds is decided by the platform, and there is no option for it. It reads the stack and the registers of the program. Only on a platform where a program cannot read its own stack (`asmjs` and `wasm-2.0`) the generated code keeps those references in a list of its own, a shadow stack, which is slower.
 
 ### Checks (off by default)
 
@@ -81,7 +82,7 @@ C# code can test these with `#if`. Each symbol is defined in every project exact
 
 ### Threads
 
-A program that starts threads gets threads of the system where the platform has them (every platform so far), built for speed. A program that cannot start a thread pays nothing for threads, with or without these options.
+A program that starts threads gets threads of the system where the platform has them (every platform but `asmjs`), built for speed. On `asmjs`, which has no threads, the threads of a program take turns on one thread (the `nested` kind below). A program that cannot start a thread pays nothing for threads, with or without these options.
 
 | Option | Default | What it does |
 |---|---|---|
@@ -96,7 +97,7 @@ A target is the output: what the program is transpiled to.
 
 | Target | What it is | For |
 |---|---|---|
-| `c` | C source with C89 as the baseline and, with a C compiler, a native program built from it. | native platforms |
+| `c` | C source with C89 as the baseline and, with a C compiler, a program built from it. | native platforms and hosted platforms |
 
 `c` is the only target so far and the default.
 
@@ -124,6 +125,30 @@ A platform is what the program runs on.
 - **A program runs only on the kind of processor it was built for.** Started on a machine with another kind (an x86 program on x64 or ARM64, an x64 program on ARM64), it says so and ends with exit code 70. No option changes that. Building for another processor is always allowed.
 - On Windows platforms a program allocates at least 1 MB between two garbage collections.
 
+### Hosted platforms
+
+A program for a hosted platform runs inside a host: a browser, node.js, or the loader of the Native Client SDK. Pointers have 32 bits on all of them.
+
+| Platform | What a program is | Compiler | What is built | Run here by | C standard | Threads | A collector finds references by |
+|---|---|---|---|---|---|---|---|
+| `wasm-2.0` | WebAssembly 2.0 with its JavaScript | `emcc` | `.js` and `.wasm` | node.js | C11 | threads of the host | a shadow stack |
+| `asmjs` | JavaScript in the asm.js subset | `emcc-fastcomp` | `.js` | node.js | C11 | none: they take turns on one | a shadow stack |
+| `nacl-37` | Native Client machine code for x64, Pepper 37 | `nacl-gcc` | `.nexe` | the loader of the SDK | C99 | threads of the host | reading the stack and the registers |
+| `nacl-37-x86` | Native Client machine code for x86, Pepper 37 | `nacl-gcc` | `.nexe` | nothing on a 64-bit Windows: it is built only | C99 | threads of the host | reading the stack and the registers |
+| `pnacl-37` | Portable Native Client bitcode, Pepper 37 | `pnacl-clang` | `.pexe`, and its translation for this machine (`.nexe`) | the loader of the SDK | C11 | threads of the host | reading the stack and the registers |
+
+- `wasm-2.0` is named by the version of the WebAssembly specification. A program that starts threads needs a host with the threads feature (shared memory and atomics), which today's browsers and node.js have.
+- `asmjs` has no version. Its heap has one size for the whole run: 256 MB.
+- `nacl-37` and `pnacl-37` are named by the Pepper version, which is the oldest Chrome that runs the program. `nacl-37-x64` is `nacl-37`.
+- The check of the processor at the start of a program is for native platforms. A hosted program has none: its host decides what it runs on.
+- No hosted platform lets one thread stop another, so the threads of a program stop for a garbage collection themselves: a program that starts threads checks in its loops, and in functions that can call themselves, whether a collection is waiting for it. A program that cannot start a thread has no such checks.
+- `--thread-emulation=stackful` is refused for every hosted platform: none has a way to switch stacks.
+- A build (`-c`) also writes a page, `<program>.html`, next to the program, and `cs2x` names it. A browser that loads the page runs the program; the page shows what the program prints, and when the program ends the title of the page ends with its exit code: `(exit code 0)`. The page is meant to come from a web server (`http://`): a browser loads neither a WebAssembly module nor a Native Client program from a file.
+- A `wasm-2.0` program that starts threads gets them in a browser only when the server sends the page with the headers `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`.
+- For `nacl-37`, `nacl-37-x86` and `pnacl-37` the page loads a second build of the program, `<program>_pepper.nexe` or `<program>_pepper.pexe`, which `<program>.nmf` names. Chrome loads a Native Client program only as a plugin, and the loader of the SDK only a program that is none, so there is one of each. Chrome runs it when it is started with that turned on (`chrome --enable-nacl`), and a `pnacl-37` program only when that Chrome has its PNaCl component.
+- BoehmGC (`--gc boehm`) builds programs for `wasm-2.0`, `nacl-37` and `nacl-37-x86`. It is refused for `asmjs` and `pnacl-37`, which it has no port for; PortableGC builds for all five.
+- BoehmGC cannot stop the threads of a program on a hosted platform. A program that starts threads is refused with `--gc boehm` there. It builds with PortableGC, or with `--gc boehm --thread-emulation`, where its threads take turns on one thread.
+
 ## Compilers
 
 | Name | Compiler | How it is found |
@@ -139,6 +164,19 @@ A platform is what the program runs on.
   - Windows XP: the Windows XP setup of Visual Studio 2017 (the v141 tools with "C++ Windows XP Support", which brings Windows SDK 7.1A).
 - A compiler that cannot build for the platform is refused with a message that says why. Nothing is compiled.
 - `cs2x toolchains` shows what this machine has, and which compiler builds for which platform.
+
+The compilers of the hosted platforms come with an SDK. `cs2x` finds an SDK and never installs or changes one. What it has to write for a compiler (Emscripten's settings file and cache) goes to its own cache directory.
+
+| Name | Compiler | For | How it is found |
+|---|---|---|---|
+| `emcc` | Emscripten 2.0 or later | `wasm-2.0` | `CS2X_EMSCRIPTEN` (the directory of `emcc`), then `emcc` on `PATH`, then the emsdk that `EMSDK` names |
+| `emcc-fastcomp` | Emscripten 1.x with the fastcomp backend (1.40.1 is the last) | `asmjs` | `CS2X_EMSCRIPTEN_FASTCOMP` (an emsdk, or the directory with `emscripten` and `fastcomp` in it), then the emsdk of `EMSDK` or `PATH`, then an emsdk next to that one |
+| `nacl-gcc` | GCC of the Native Client SDK | `nacl-37`, `nacl-37-x86` | `CS2X_NACL_SDK` (a `pepper_NN` directory), then `NACL_SDK_ROOT` |
+| `pnacl-clang` | Clang of the Native Client SDK | `pnacl-37` | as `nacl-gcc`; it also needs Python 2.7 |
+
+- Python 2.7, for `pnacl-clang`: `CS2X_PYTHON2`, then `python2` or `python` on `PATH` when it is 2.7, then the installation in the registry or `C:\Python27`.
+- node.js, which runs a `wasm-2.0` or `asmjs` program: `CS2X_NODE`, then the node.js of the Emscripten's own emsdk, then `node` on `PATH`.
+- A compiler that is not found is an error only for a build that needs it. The message says what was looked for.
 
 ## Exit codes
 
@@ -163,9 +201,8 @@ All of these end with exit code 2 and a message on standard error.
 | an option without its value | `--target`, `--platform`, `--output`, `--compiler`, `--gc` and `--bdwgc` need one. |
 | `--target` with a name that is no target | When the name is a platform, such as `--target win-11`, the message names `--platform`. |
 | `--platform` with a name that is no platform | When the name is a target, such as `--platform c`, the message names `--target`. |
-| a platform the target does not support | The target `c` supports native platforms, which is every platform so far. |
+| a platform the target does not support | The target `c` supports native platforms and hosted platforms, which is every platform so far. |
 | `--gc` with anything but `portable` or `boehm` | |
-| `--shadow-stack` with `--gc boehm` | A shadow stack is a way PortableGC finds references. BoehmGC has no use for it. |
 | `--thread-emulation=` with anything but `stackful` or `nested` | |
 
 Refused later, with another exit code:
@@ -174,7 +211,9 @@ Refused later, with another exit code:
 |---|---|---|
 | a project that does not exist, or a directory without a `.csproj` | 1 | |
 | C# the subset does not have | 1 | The errors name the file and the line. |
-| `--thread-emulation=stackful` for a platform without a way to switch stacks | 1 | No platform so far. |
+| `--thread-emulation=stackful` for a platform without a way to switch stacks | 1 | Every hosted platform. |
+| `--gc boehm` for a platform BoehmGC has no port for | 1 | `asmjs` and `pnacl-37`. The message names PortableGC. |
+| `--gc boehm` for a program that starts threads, on a hosted platform, without `--thread-emulation` | 1 | BoehmGC cannot stop threads there. The message names PortableGC and `--thread-emulation`. |
 | `--compiler` with a name that is no compiler, or a compiler that was not found | 3 | The C code was written before. |
 | a compiler that cannot build for the platform, such as a `gcc` for x64 with `--platform win-xp` | 3 | The message says what the compiler builds for. |
 | `--gc boehm` with a compiler, and no BoehmGC source | 3 | Run `ThirdParty/fetch-bdwgc.ps1`, or give the source with `--bdwgc` or `CS2X_BDWGC`. |
@@ -189,6 +228,12 @@ Refused later, with another exit code:
 | `MSYS2_ROOT` | Where MSYS2 is installed, when it is not `C:\msys64`. |
 | `CS2X_BDWGC` | The BoehmGC source tree, when `--bdwgc` is not given. |
 | `CS2X_LIBATOMIC_OPS` | The libatomic_ops source tree. Only BoehmGC with real threads and Visual C++ needs it. The default is `libatomic_ops` next to the BoehmGC source. |
+| `CS2X_EMSCRIPTEN` | The directory of `emcc` of an Emscripten 2.0 or later, for `wasm-2.0`. |
+| `CS2X_EMSCRIPTEN_FASTCOMP` | An Emscripten 1.x with the fastcomp backend, for `asmjs`: its emsdk, or the directory that has `emscripten` and `fastcomp` in it. |
+| `CS2X_NACL_SDK` | A `pepper_NN` directory of the Native Client SDK, for `nacl-37`, `nacl-37-x86` and `pnacl-37`. `NACL_SDK_ROOT`, the SDK's own variable, is read after it. |
+| `CS2X_PYTHON2` | Full path of a Python 2.7, which the `pnacl-clang` tools are written in. |
+| `CS2X_NODE` | Full path of the node.js that runs a `wasm-2.0` or `asmjs` program. |
+| `CS2X_CACHE` | Where `cs2x` keeps what a compiler of a hosted platform writes for itself. The default is the cache directory of the user (on Windows `%LOCALAPPDATA%\CS2X\cache`). |
 
 ## Examples
 
@@ -197,6 +242,8 @@ cs2x MyApp                                   write C for this machine to MyApp/o
 cs2x MyApp --run                             build with the first compiler found, and run
 cs2x MyApp -c gcc,msvc --run -- one two      build with both, run both with two arguments
 cs2x MyApp --platform win-xp -c msvc         a program for Windows XP
+cs2x MyApp --platform wasm-2.0 --run         WebAssembly, built with emcc and run by node.js
+cs2x MyApp --platform nacl-37 -c auto        a Native Client program (.nexe)
 cs2x MyApp --checks --debug --run            every check on, not optimized, for debugging
 cs2x MyApp --gc boehm -c clang               BoehmGC instead of PortableGC
 cs2x MyApp --multi-file -o out               one .c file per C# type, written to out

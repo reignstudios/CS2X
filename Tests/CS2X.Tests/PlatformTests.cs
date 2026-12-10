@@ -64,13 +64,25 @@ public sealed class PlatformTests
     // ---- The model and the catalog (CS2X.Core) ---------------------------------------------------
 
     [Fact]
-    public void The_catalog_has_the_Windows_profiles_and_nothing_else()
+    public void The_catalog_has_the_Windows_profiles_and_the_hosted_platforms_and_nothing_else()
     {
         Assert.Equal(
-            new[] { "win-xp", "win-xp-x64", "win-7", "win-7-x86", "win-10", "win-10-x86", "win-10-arm64", "win-11", "win-11-arm64" },
+            new[] { "win-xp", "win-xp-x64", "win-7", "win-7-x86", "win-10", "win-10-x86", "win-10-arm64", "win-11", "win-11-arm64", "wasm-2.0", "asmjs", "nacl-37", "nacl-37-x86", "pnacl-37" },
             PlatformCatalog.Names);
 
-        foreach (Platform each in PlatformCatalog.All)
+        // A hosted platform runs inside a host: it has no operating system and no executable format of its own, and pointers of 32 bits.
+        foreach (HostedPlatform hosted in PlatformCatalog.All.OfType<HostedPlatform>())
+        {
+            Assert.Equal("hosted platform", hosted.KindName);
+            Assert.Equal(32, hosted.PointerBits);
+            Assert.NotEmpty(hosted.Sources);
+            Assert.Same(hosted, PlatformCatalog.Find(hosted.Name));
+            Assert.Equal(hosted.Name != "asmjs", hosted.Threads == ThreadSupport.Preemptive);
+        }
+        Assert.Equal(5, PlatformCatalog.All.OfType<HostedPlatform>().Count());
+        Assert.Same(PlatformCatalog.Find("nacl-37"), PlatformCatalog.Find("nacl-37-x64"));
+
+        foreach (Platform each in PlatformCatalog.All.Where(platform => platform is not HostedPlatform))
         {
             NativePlatform platform = Assert.IsType<NativePlatform>(each);
             Assert.Equal("native platform", platform.KindName);
@@ -221,7 +233,11 @@ public sealed class PlatformTests
         // "-" separates the parts, so no part may contain it.
         Assert.Throws<ArgumentException>(() => new VirtualMachine("classic-mac", "os9", ""));
         Assert.Throws<ArgumentException>(() => new VirtualMachine("win", "10-x86", ""));
-        Assert.Throws<ArgumentException>(() => new VirtualMachine("win", "", ""));
+        Assert.Throws<ArgumentException>(() => new VirtualMachine("", "10", ""));
+
+        // A platform that never came in versions is its family alone.
+        Assert.Equal("asmjs", PlatformCatalog.Find("asmjs")!.Name);
+        Assert.Equal("", PlatformCatalog.Find("asmjs")!.Version);
     }
 
     // ---- The C target and platforms ----------------------------------------------------------------
@@ -240,7 +256,7 @@ public sealed class PlatformTests
         Assert.Null(CCompiler.Target.CannotBuildFor(Platform("win-11")));
         Assert.Null(CCompiler.Target.CannotBuildFor(ClassicMacOS9()));
         Assert.Equal(
-            "Target 'c' does not support platform 'vm-1.0', which is a virtual machine. It supports native platforms (an operating system on a CPU) only.",
+            "Target 'c' does not support platform 'vm-1.0', which is a virtual machine. It supports native platforms (an operating system on a CPU) and hosted platforms (WebAssembly, asm.js, Native Client) only.",
             CCompiler.Target.CannotBuildFor(OtherKind()));
     }
 
@@ -585,7 +601,7 @@ public sealed class PlatformTests
     // ---- The command line -------------------------------------------------------------------------
 
     [Theory]
-    [InlineData("--platform", "win-9", "cs2x: unknown platform 'win-9'. The platforms are: win-xp, win-xp-x64, win-7, win-7-x86, win-10, win-10-x86, win-10-arm64, win-11, win-11-arm64. Run 'cs2x platforms' for what each one is.")]
+    [InlineData("--platform", "win-9", "cs2x: unknown platform 'win-9'. The platforms are: win-xp, win-xp-x64, win-7, win-7-x86, win-10, win-10-x86, win-10-arm64, win-11, win-11-arm64, wasm-2.0, asmjs, nacl-37, nacl-37-x86, pnacl-37. Run 'cs2x platforms' for what each one is.")]
     [InlineData("--platform", "classic_mac-os9", "cs2x: unknown platform 'classic_mac-os9'.")]
     [InlineData("--platform", "win-11-x86", "cs2x: unknown platform 'win-11-x86'.")]
     [InlineData("--platform", null, "cs2x: option '--platform' needs a value.")]

@@ -93,6 +93,10 @@ public sealed partial class CEmitter
         _program = program;
         _options = options;
         _settings = CPlatformSettings.For(options.Platform ?? PlatformCatalog.Host());
+        if (string.Equals(options.GarbageCollector, BoehmCollector, StringComparison.OrdinalIgnoreCase) && _settings.BoehmUnavailable is { } unavailable)
+        {
+            throw new CEmitException($"BoehmGC (--gc boehm) is not available for platform '{_settings.Platform.Name}': {unavailable}. Build the program with PortableGC, which is the default.");
+        }
         _types = OrderTypes(program);
         _linkage = options.OutputMode == COutputMode.MultipleFiles ? "" : "static ";
         _threadModel = SelectThreadModel();
@@ -146,7 +150,7 @@ public sealed partial class CEmitter
 
         // Parts of the collector's files, not files of their own.
         if (_shadow) _nativeFeatures.Add(ShadowStackFeature);
-        if (_shadow && _threadModel == CThreadModel.Native) _nativeFeatures.Add(ShadowThreadsFeature);
+        if (CooperativeThreads) _nativeFeatures.Add(CooperativeThreadsFeature);
 
         foreach (string file in headers.Concat(sources).Concat(collectorSources))
         {
@@ -165,6 +169,7 @@ public sealed partial class CEmitter
             if (symbol.Value) result.Defines.Add(symbol.Key);
         }
         if (_shadow) result.Defines.Add(ShadowStackDefine);
+        if (CooperativeThreads) result.Defines.Add(CooperativeThreadsDefine);
         if (Portable && _options.CollectorStress > 0) result.Defines.Add("CS2X_GC_STRESS=" + _options.CollectorStress.ToString(System.Globalization.CultureInfo.InvariantCulture));
         AddThreadSettings(result);
         Directory.CreateDirectory(result.OutputDirectory);
@@ -993,7 +998,11 @@ public sealed partial class CEmitter
 
         IRMethod entry = _program.EntryPoint!;
         bool takesArguments = entry.Parameters.Count == 1;
-        w.Line("int main(int argc, char** argv)");
+
+        // Where PortableGC reads the stack and the platform does not say where the stack ends, main is two
+        // functions (CPlatformSettings.MarksStackInMain): this one is the program, and the one after it is main.
+        bool marksStack = Portable && !_shadow && _settings.MarksStackInMain;
+        w.Line(marksStack ? "static int cs2x_program(int argc, char** argv)" : "int main(int argc, char** argv)");
         w.Open();
         string arguments = _shadow ? RootsPrefix + "arguments" : "arguments";
         if (takesArguments)
@@ -1046,6 +1055,21 @@ public sealed partial class CEmitter
         }
         w.Close();
         w.Line();
+
+        if (marksStack)
+        {
+            w.Comment("Called through a pointer, so that it is a real call: the frame of the program lies below the frame of main.");
+            w.Line("static int (* volatile cs2x_program_call)(int, char**) = cs2x_program;");
+            w.Line();
+            w.Line("int main(int argc, char** argv)");
+            w.Open();
+            w.Comment("The collector reads the stack up to here, which is above everything the program holds.");
+            w.Line("void* volatile cold = NULL;");
+            w.Line("cs2x_gc_stack_cold = (char*)(&cold + 1);");
+            w.Line("return cs2x_program_call(argc, argv);");
+            w.Close();
+            w.Line();
+        }
     }
 
     private void WriteHook(CWriter w, string nativeName, string hookName, bool takesException, bool required)

@@ -129,9 +129,7 @@ public sealed class OptionTests
         Assert.Equal(Sorted(TestEnvironment.CollectorDefines), Sorted(emit.Defines));
         string header = ProgramHeader(emit);
         foreach (string define in OptionDefines) Assert.DoesNotContain(define, header);
-        // (A test run that asks for a shadow stack turns that one option on in every build.)
-        if (TestEnvironment.ShadowStack) Assert.Contains(" * Built with: a shadow stack.\n", header);
-        else Assert.DoesNotContain("Built with:", header);
+        Assert.DoesNotContain("Built with:", header);
     }
 
     /// <summary>
@@ -315,12 +313,9 @@ public sealed class OptionTests
         string shapes = File.ReadAllText(Path.Combine(TestEnvironment.OptionsDirectory, "Shapes", "Geometry.cs"));
         Assert.Contains("[module: System.Runtime.CompilerServices.SkipLocalsInit]", shapes);
 
-        // With a shadow stack a local that holds a reference is a member of the function's frame
-        // ("roots"), and the frame is what starts as zero.
-        bool shadow = TestEnvironment.ShadowStack;
-        string bareReference(string declaration) => shadow ? "    } roots;\n" : "    " + declaration + ";\n";
-        string zeroedReference(string declaration) => shadow ? "    } roots = {0};\n" : "    " + declaration + " = NULL;\n";
-        string buffer = shadow ? "roots.buffer" : "buffer";
+        string bareReference(string declaration) => "    " + declaration + ";\n";
+        string zeroedReference(string declaration) => "    " + declaration + " = NULL;\n";
+        const string buffer = "buffer";
 
         var expected = new (string File, string Project, string Bare, string Zeroed, string Unchecked, string Checked)[]
         {

@@ -8,14 +8,13 @@
  * (cs2x_threads.c), so the collector asks it: when it looks for roots it calls the function
  * the runtime has registered here, and that function hands over the other threads.
  *
- *   register scanning   The collector reads the running stack from where it stands to the
- *                       cold end the thread runtime has told it at the last switch
- *                       (cs2x_gc_set_stack), and the runtime passes the live part of every
- *                       other stack with cs2x_gc_scan. The registers of a thread that does
- *                       not run are in that part: it left them there when it handed over.
- *   CS2X_SHADOW_STACK   No stack is read, so the cold ends mean nothing. The runtime keeps
- *                       the shadow stack of every thread that does not run and passes each
- *                       with cs2x_gc_scan_shadow (cs2x_gc_portable.h).
+ * The collector reads the running stack from where it stands to the cold end the thread
+ * runtime has told it at the last switch (cs2x_gc_set_stack), and the runtime passes the live
+ * part of every other stack with cs2x_gc_scan. The registers of a thread that does not run
+ * are in that part: it left them there when it handed over.
+ *
+ * A platform with a shadow stack (cs2x_gc_portable.h) has no way to switch stacks, so a
+ * program never has both, and this file knows nothing of shadow stacks.
  */
 #include "cs2x_threads.h"
 

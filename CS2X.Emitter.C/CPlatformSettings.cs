@@ -27,6 +27,10 @@ public enum CStandard
 ///                                                             have it (MSVC from Visual Studio 2019 16.8, GCC
 ///                                                             from 4.9, Clang from 3.1)
 ///   Linux, macOS (the host, without a profile)   C11          the same compilers
+///   WebAssembly, asm.js, Portable Native Client  C11          their compilers are Clang (Emscripten; the PNaCl
+///                                                             toolchain of Pepper 37 is Clang 3.4)
+///   Native Client                                C99          its compiler in the SDK of Pepper 37 is GCC 4.4.3,
+///                                                             which has no C11 mode
 ///   anything else: Windows XP and Vista,         C89          legacy and unknown platforms get only what every C
 ///   classic Mac OS, ...                                       compiler has. The Visual C++ that builds for Windows
 ///                                                             XP (Visual Studio 2017, 19.16) has no C11 mode:
@@ -61,19 +65,32 @@ public enum CStandard
 /// </summary>
 public sealed class CPlatformSettings
 {
-    private CPlatformSettings(NativePlatform platform, CStandard standard, IReadOnlyList<string> defines, Version? subsystemVersion, int significantIdentifierLength)
+    private CPlatformSettings(Platform platform, CStandard standard, IReadOnlyList<string> defines, Version? subsystemVersion, int significantIdentifierLength)
     {
         Platform = platform;
+        Native = platform as NativePlatform;
+        Hosted = platform as HostedPlatform;
         Standard = standard;
         Defines = defines;
         SubsystemVersion = subsystemVersion;
         SignificantIdentifierLength = significantIdentifierLength;
     }
 
-    /// <summary>The C emitter produces programs for native platforms, and for nothing else (CCompiler.Target).</summary>
-    public static bool Supports(Platform platform) => platform is NativePlatform;
+    /// <summary>The C emitter produces programs for native platforms and for hosted platforms, and for nothing else (CCompiler.Target).</summary>
+    public static bool Supports(Platform platform) => platform is NativePlatform or HostedPlatform;
 
-    public NativePlatform Platform { get; }
+    public Platform Platform { get; }
+
+    /// <summary>The platform when it is an operating system on a CPU, or null.</summary>
+    public NativePlatform? Native { get; }
+
+    /// <summary>The platform when its programs run inside a host (WebAssembly, asm.js, Native Client), or null.</summary>
+    public HostedPlatform? Hosted { get; }
+
+    /// <summary>What the platform has for threads.</summary>
+    public ThreadSupport Threads => Native?.Threads ?? Hosted?.Threads ?? ThreadSupport.None;
+
+    private bool IsWindows => Native?.OperatingSystem == OperatingSystemFamily.Windows;
 
     /// <summary>The newest C standard the native runtime may use for this platform, and the one the C compiler is asked for.</summary>
     public CStandard Standard { get; }
@@ -96,28 +113,98 @@ public sealed class CPlatformSettings
     /// On Windows that is fibers, which every Windows version with a profile has (CreateFiber,
     /// SwitchToFiber: Windows XP and later, per Microsoft's documentation of those functions).
     /// Other platforms get an entry here when the runtime gets a stack switch for them; until
-    /// then their threads can only be emulated without one (CThreadModel.Nested).
+    /// then their threads can only be emulated without one (CThreadModel.Nested). No hosted
+    /// platform has one: a WebAssembly or asm.js program cannot reach its own stack, and Native
+    /// Client has no call for it.
     /// </summary>
-    public bool HasStackSwitch => Platform.OperatingSystem == OperatingSystemFamily.Windows;
+    public bool HasStackSwitch => IsWindows;
 
     /// <summary>
     /// True when the C runtime can run the threads of a program as threads of the system on this
     /// platform (CThreadModel.Native): the platform has them, and cs2x_threads_native.c and the
-    /// collector's adapter have a part for it. So far that is Windows, with functions every
-    /// Windows version with a profile has (Windows XP and later, per Microsoft's documentation
-    /// of each). A platform with POSIX threads gets an entry here when the runtime gets its part.
+    /// collector's adapter have a part for it. That is Windows, with functions every Windows
+    /// version with a profile has (Windows XP and later, per Microsoft's documentation of each),
+    /// and the hosted platforms that have threads, which all have POSIX threads: WebAssembly
+    /// (Emscripten's pthreads, each thread a worker of the host), Native Client and Portable
+    /// Native Client. Any other platform with POSIX threads gets an entry here when it is tested.
     /// </summary>
-    public bool HasNativeThreads => Platform.Threads == ThreadSupport.Preemptive && Platform.OperatingSystem == OperatingSystemFamily.Windows;
+    public bool HasNativeThreads => Threads == ThreadSupport.Preemptive && (IsWindows || Hosted != null);
+
+    /// <summary>
+    /// True when the system of this platform can stop a thread wherever it is and hand out its
+    /// registers, which is how PortableGC stops the threads of a program for a collection
+    /// (Windows: SuspendThread, GetThreadContext). No hosted platform can: a WebAssembly thread
+    /// is a worker of its host, and Native Client has no call for it. There the threads stop
+    /// when the collector asks them to (cs2x_gc_portable.h, "Real threads that stop when they
+    /// are asked"), which costs a poll in every loop.
+    /// </summary>
+    public bool HasThreadSuspend => IsWindows;
 
     /// <summary>
     /// True when PortableGC can find what running code holds by reading the registers and the
     /// stack of the program on this platform (register scanning): cs2x_gc_portable.c knows how
     /// to find the ends of a stack there, and cs2x_gc_portable_threads.c how to stop a thread
-    /// and read its registers. So far that is Windows on x86, x64 and ARM64. Every other
-    /// platform gets a shadow stack, which needs nothing from the platform (CEmitter.Shadow).
+    /// and read its registers. So far that is Windows on x86, x64 and ARM64, and Native Client
+    /// and Portable Native Client, whose programs are machine code with a stack and registers
+    /// like any other (measured there: equal to a shadow stack or faster, up to 1.3 times in
+    /// code that allocates and many times in recursion).
+    ///
+    /// A platform has one way, and this says which: the stack is read wherever it can be, and
+    /// a shadow stack (CEmitter.Collector.cs) is only for a platform that cannot run without
+    /// one. No option of a build changes it. A platform that is added gets its part of the
+    /// collector for reading its stack and an entry here; until it has, it is built with a
+    /// shadow stack, which needs nothing from the platform.
+    ///
+    /// WebAssembly and asm.js have a shadow stack. A function there keeps its locals where no
+    /// code of the program can read them. Binaryen can store them in memory before each call
+    /// (its pass "spill-pointers"), but only locals that are one pointer wide: two references
+    /// that the C compiler copies as one 64-bit value are not stored, and the collector frees
+    /// what they refer to. So reading the stack is not offered there.
     /// </summary>
-    public bool HasStackScan => Platform.OperatingSystem == OperatingSystemFamily.Windows
-        && Platform.Architecture is CpuArchitecture.X86 or CpuArchitecture.X64 or CpuArchitecture.Arm64;
+    public bool HasStackScan => IsWindows
+        ? Native!.Architecture is CpuArchitecture.X86 or CpuArchitecture.X64 or CpuArchitecture.Arm64
+        : Hosted is { Code: HostedCode.NativeClient or HostedCode.PortableNativeClient };
+
+    /// <summary>
+    /// Why a program for this platform cannot be built with BoehmGC, or null when it can.
+    /// BoehmGC is used as it is (AGENTS.md: it is changed only for a bug that blocks
+    /// something), so a platform it has no port for has PortableGC only:
+    ///
+    ///   asm.js                    the compiler of asm.js programs (Emscripten 1.x, "fastcomp")
+    ///                             takes no inline assembly, and BoehmGC's gc.h uses it for
+    ///                             every GCC and Clang (GC_reachable_here); the link fails
+    ///   Portable Native Client    the bitcode format forbids what BoehmGC's Native Client
+    ///                             port finds the static data and the stack with (the symbol
+    ///                             _end, __builtin_frame_address); the link fails
+    ///
+    /// WebAssembly and Native Client have a port, and a program there is built with a shadow
+    /// stack or without one as the platform says (HasStackScan), with either collector.
+    /// </summary>
+    public string? BoehmUnavailable => Hosted?.Code switch
+    {
+        HostedCode.AsmJs => "it does not compile with the compiler of asm.js programs (Emscripten 1.x), which takes no inline assembly",
+        HostedCode.PortableNativeClient => "it has no port for Portable Native Client, whose bitcode forbids what it finds the static data and the stack of a program with",
+        _ => null
+    };
+
+    /// <summary>
+    /// True when BoehmGC can stop the real threads of a program on this platform. On no hosted
+    /// platform as it is: its Emscripten port refuses a build for threads, and its Native Client
+    /// port stops a thread only around a system call that blocks and at a call the program has
+    /// to make itself (__nacl_suspend_thread_if_needed), which generated code does not make:
+    /// one way to stop threads per platform, and there it is PortableGC's. A program that
+    /// starts threads there is built with PortableGC, or with thread emulation.
+    /// </summary>
+    public bool BoehmHasThreads => Hosted == null;
+
+    /// <summary>
+    /// True when the main function of a program tells PortableGC where the stack it runs on
+    /// ends (register scanning only). Windows tells the collector where a stack ends; nothing
+    /// else does in a way every platform has, so there the program's main is two functions: the
+    /// outer one takes the address of a local variable of its own as the end and calls the
+    /// inner one, which is the program. Everything the program holds is then below that end.
+    /// </summary>
+    public bool MarksStackInMain => !IsWindows;
 
     /// <summary>
     /// The exit code of a program that ends, when it starts, because the processor of the machine
@@ -130,9 +217,16 @@ public sealed class CPlatformSettings
     /// </summary>
     public const int WrongSystemExitCode = 70;
 
-    /// <summary>True when cs2x_runtime.c knows how to ask the system of this platform for the processor of the machine. So far that is Windows.</summary>
-    public bool ChecksProcessorAtStart => Platform.OperatingSystem == OperatingSystemFamily.Windows
-        && Platform.Architecture is CpuArchitecture.X86 or CpuArchitecture.X64 or CpuArchitecture.Arm64;
+    /// <summary>
+    /// True when cs2x_runtime.c knows how to ask the system of this platform for the processor of
+    /// the machine. So far that is Windows. A hosted program has no such check, and needs none:
+    /// what it runs on is its host, and the host decides. WebAssembly, asm.js and Portable Native
+    /// Client programs have no processor of their own, so there is none to be wrong; the host
+    /// runs them on whatever it runs on. A Native Client program is machine code, and the Native
+    /// Client loader starts only one made for the processor it runs on itself.
+    /// </summary>
+    public bool ChecksProcessorAtStart => IsWindows
+        && Native!.Architecture is CpuArchitecture.X86 or CpuArchitecture.X64 or CpuArchitecture.Arm64;
 
     /// <summary>
     /// The least a program allocates between two collections, in bytes, or null for the
@@ -157,11 +251,16 @@ public sealed class CPlatformSettings
     /// It is a setting of the collector's build (CBuilder.BuildBoehm) and not of the program:
     /// the generated C is the same with any value.
     /// </summary>
-    public long? CollectorMinimumAllocation => Platform.OperatingSystem == OperatingSystemFamily.Windows ? 1024 * 1024 : null;
+    public long? CollectorMinimumAllocation => IsWindows ? 1024 * 1024 : null;
 
     /// <summary>The settings for a platform, or a <see cref="CEmitException"/> when the C emitter does not support it.</summary>
     public static CPlatformSettings For(Platform of)
     {
+        if (of is HostedPlatform hosted)
+        {
+            CStandard hostedStandard = hosted.Code == HostedCode.NativeClient ? CStandard.C99 : CStandard.C11;
+            return new CPlatformSettings(hosted, hostedStandard, Array.Empty<string>(), null, 63);
+        }
         if (of is not NativePlatform platform) throw new CEmitException(CCompiler.Target.CannotBuildFor(of) ?? "");
 
         CStandard standard = platform.OperatingSystem switch

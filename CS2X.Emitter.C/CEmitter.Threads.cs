@@ -36,7 +36,8 @@ namespace CS2X.Emitter.C;
 //   [ThreadStatic] fields   members of one struct, cs2x_thread_static_fields, of which every thread
 //                           has its own zeroed copy; cs2x_thread_statics points at the running
 //                           thread's. A constant initializer applies to the main thread's copy.
-//   yield checks            emulated threads only; see "Yield checks" below.
+//   yield checks            emulated threads, and real threads that stop for a collection when
+//                           they are asked (CooperativeThreads); see "Yield checks" below.
 //
 // And with real threads only:
 //
@@ -49,7 +50,8 @@ namespace CS2X.Emitter.C;
 //                           of the program and needs no build of its own).
 //
 // Emulated builds are the one place where behaving like the real thing comes before speed. A
-// build with real threads puts speed first again: no yield checks, and the static constructor
+// build with real threads puts speed first again: no yield checks (where the system can stop a
+// thread for a collection; elsewhere they are the polls of CooperativeThreads), and the static constructor
 // checks (see "Static constructors") only when asked for.
 // -------------------------------------------------------------------------------------------------
 public sealed partial class CEmitter
@@ -84,12 +86,21 @@ public sealed partial class CEmitter
     private bool NativeThreads => _threadModel == CThreadModel.Native;
 
     /// <summary>
-    /// True when generated code has yield checks: the program can start a thread and its threads
-    /// are emulated. With a shadow stack a program with real threads has them too: there a check
-    /// is where a thread stops for a collection that another thread wants (cs2x_gc_portable.h,
-    /// "Shadow stack with real threads").
+    /// True when the real threads of the program stop for a collection because the collector
+    /// asks them to, and not because the system suspends them: PortableGC on a platform whose
+    /// system cannot suspend a thread (every hosted platform), or with a shadow stack, where a
+    /// thread can only be stopped at a point where everything it holds is in its frames
+    /// (cs2x_gc_portable.h, "Real threads that stop when they are asked").
     /// </summary>
-    private bool Yields => _threaded && (!NativeThreads || _shadow);
+    private bool CooperativeThreads => Portable && NativeThreads && (_shadow || !_settings.HasThreadSuspend);
+
+    /// <summary>
+    /// True when generated code has yield checks: the program can start a thread and its threads
+    /// are emulated. A program whose real threads stop when the collector asks them to has them
+    /// too: there a check is the poll where a thread stops for a collection that another thread
+    /// wants.
+    /// </summary>
+    private bool Yields => _threaded && (!NativeThreads || CooperativeThreads);
 
     /// <summary>
     /// True when code of a type that can run while another thread runs the type's static
@@ -111,7 +122,7 @@ public sealed partial class CEmitter
         // No second thread can exist: the runtime only has to answer for the main thread.
         if (!_program.CanStartThreads) return CThreadModel.Nested;
 
-        NativePlatform platform = _settings.Platform;
+        Platform platform = _settings.Platform;
         switch (_options.ThreadEmulation)
         {
             case CThreadEmulation.Stackful:
@@ -130,12 +141,19 @@ public sealed partial class CEmitter
                 return _settings.HasStackSwitch ? CThreadModel.Stackful : CThreadModel.Nested;
 
             default:
-                if (platform.Threads == ThreadSupport.Preemptive)
+                if (_settings.Threads == ThreadSupport.Preemptive)
                 {
+                    if (!Portable && !_settings.BoehmHasThreads)
+                    {
+                        throw new CEmitException(
+                            $"The program starts threads (System.Threading.Thread.Start), and BoehmGC (--gc boehm) cannot stop the threads of a program for platform '{platform.Name}'. " +
+                            "Build it with PortableGC, which is the default, or with --thread-emulation, which runs every thread of the program on one thread of the system.");
+                    }
                     if (_settings.HasNativeThreads) return CThreadModel.Native;
 
-                    // Deferred: the native thread runtime is written for Windows (cs2x_threads_native.c);
-                    // POSIX threads are its next branch. Until then such a program says so.
+                    // Deferred: the native thread runtime is written for Windows and for the hosted
+                    // platforms (cs2x_threads_native.c); its POSIX part is not tested on another
+                    // system yet. Until then such a program says so.
                     throw new CEmitException(
                         $"The program starts threads (System.Threading.Thread.Start), and real threads are not implemented yet for platform '{platform.Name}'. " +
                         "Build it with --thread-emulation, which runs every thread of the program on one thread of the system.");

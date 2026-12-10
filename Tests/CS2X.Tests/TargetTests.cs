@@ -31,7 +31,7 @@ public sealed class TargetTests
         Target target = Assert.Single(CS2X.CLI.Program.Targets);
         Assert.Same(CCompiler.Target, target);
         Assert.Equal("c", target.Name);
-        Assert.Equal("native platforms (an operating system on a CPU)", target.SupportedPlatforms);
+        Assert.Equal("native platforms (an operating system on a CPU) and hosted platforms (WebAssembly, asm.js, Native Client)", target.SupportedPlatforms);
 
         Assert.Same(target, Target.Find(CS2X.CLI.Program.Targets, "c"));
         Assert.Same(target, Target.Find(CS2X.CLI.Program.Targets, "C"));
@@ -141,7 +141,7 @@ public sealed class TargetTests
     {
         TestEnvironment.CommandLineResult targets = TestEnvironment.CommandLine("targets");
         Assert.Equal(0, targets.ExitCode);
-        Assert.StartsWith("c             C source (C89 as the baseline) and, with a C compiler, a native program built from it; for native platforms (an operating system on a CPU)\n", targets.Output);
+        Assert.StartsWith("c             C source (C89 as the baseline) and, with a C compiler, a program built from it; for native platforms (an operating system on a CPU) and hosted platforms (WebAssembly, asm.js, Native Client)\n", targets.Output);
         Assert.Contains("\nWithout --target: c.\n", targets.Output);
         foreach (string platform in PlatformCatalog.Names) Assert.DoesNotContain(platform + " ", targets.Output);
 

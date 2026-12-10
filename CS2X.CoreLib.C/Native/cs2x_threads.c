@@ -522,12 +522,7 @@ static void cs2x_scan_stacks(void)
     cs2x_thread* thread;
     for (thread = cs2x_threads; thread != NULL; thread = thread->next)
     {
-#if defined(CS2X_SHADOW_STACK) /* cs2x-feature: shadow-stack */
-        /* No stack is read: what a thread holds is in its shadow stack, which it left here when it handed over. */
-        if (thread != cs2x_current) cs2x_gc_scan_shadow((cs2x_shadow_frame*)thread->shadow_top);
-#else /* cs2x-feature */
         if (thread != cs2x_current && thread->stack_base != NULL) cs2x_gc_scan(thread->stack_sp, thread->stack_base);
-#endif /* cs2x-feature */
     }
 }
 
@@ -574,12 +569,6 @@ static void cs2x_switch_to(cs2x_thread* to)
     cs2x_exception = to->exception;
     cs2x_thread_statics = to->statics;
     cs2x_current = to;
-#if defined(CS2X_SHADOW_STACK) /* cs2x-feature: shadow-stack */
-    /* A thread that has never run has no frame yet. */
-    from->shadow_top = cs2x_shadow_top;
-    cs2x_shadow_top = (cs2x_shadow_frame*)to->shadow_top;
-#else /* cs2x-feature */
-#endif /* cs2x-feature */
 
     /* A thread that has never run sets the cold end of its stack itself, in cs2x_fiber_main. */
     if (to->stack_base != NULL) cs2x_gc_set_stack(to->stack_base);

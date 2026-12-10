@@ -30,6 +30,24 @@ namespace CS2X.Core.Platforms;
 /// What is deliberately not claimed: Windows 11 version 24H2 does not start on a CPU without
 /// SSE4.2 and POPCNT, but Microsoft's published minimum for Windows 11 is SSE4.1, and "win-11"
 /// covers every Windows 11 version, so the baseline stays at SSE4.1.
+///
+/// Hosted platforms (<see cref="HostedPlatform"/>): a program for one of them runs inside a host.
+///
+///   name          what a program is                          pointers   threads
+///   wasm-2.0      a WebAssembly 2.0 module with JavaScript   32 bits    yes (the threads feature:
+///                                                                       shared memory and atomics)
+///   asmjs         JavaScript in the asm.js subset            32 bits    no
+///   nacl-37       Native Client machine code, Pepper 37:     32 bits    yes
+///                 x64; nacl-37-x86 is 32-bit x86
+///   pnacl-37      Portable Native Client bitcode, Pepper 37  32 bits    yes
+///
+/// WebAssembly is named by the version of its specification, because that is what tells what a
+/// module may contain. 2.0 is what today's engines all run and what today's compilers produce
+/// unless told otherwise. Threads are not part of any version of the specification; a program
+/// that starts threads needs a host with the threads feature, which today's hosts have.
+/// asm.js never came in versions. Native Client is named by its Pepper version, which is also
+/// the oldest Chrome that runs the program, the way a Windows version is the oldest Windows.
+/// Native Client on x64 has 32-bit pointers: the sandbox is 4 GB of addresses.
 /// </summary>
 public static class PlatformCatalog
 {
@@ -40,6 +58,10 @@ public static class PlatformCatalog
     private const string Windows11Requirements = "Minimum Hardware Requirements for Windows 11 (Microsoft, June 2021), section 3.5: x64 or ARM64, SSE4.1, CMPXCHG16b, LAHF/SAHF, PrefetchW; ARMv8.1 atomic instructions on ARM64";
 
     private const string WindowsOnArm = "Windows on Arm documentation (Microsoft): Windows 10 and Windows 11 run on Arm64 devices";
+
+    private const string WebAssemblySpecification = "WebAssembly Core Specification, version 2.0 (W3C): 32-bit linear memory. Threads are a separate proposal (shared memory and atomic instructions), which Emscripten's pthreads use";
+    private const string AsmJsSpecification = "asm.js, Working Draft of 18 August 2014 (asmjs.org), the last one: a typed-array heap of a fixed size, one thread";
+    private const string NativeClientDocumentation = "Native Client SDK, pepper_37 (Google): programs are built per architecture (x86-32, x86-64, ARM) or as portable bitcode, use ILP32 on every architecture, and have POSIX threads";
 
     private static readonly string[] None = Array.Empty<string>();
 
@@ -59,7 +81,18 @@ public static class PlatformCatalog
 
         Windows("11", "Windows 11", new Version(10, 0, 22000), CpuArchitecture.X64,
             new[] { CpuFeature.Sse2, CpuFeature.Sse41, CpuFeature.Cmpxchg16b, CpuFeature.LahfSahf, CpuFeature.PrefetchW }, Windows11Requirements),
-        Windows("11", "Windows 11", new Version(10, 0, 22000), CpuArchitecture.Arm64, new[] { CpuFeature.ArmV81Atomics }, Windows11Requirements)
+        Windows("11", "Windows 11", new Version(10, 0, 22000), CpuArchitecture.Arm64, new[] { CpuFeature.ArmV81Atomics }, Windows11Requirements),
+
+        new HostedPlatform("wasm", "2.0", null, "WebAssembly 2.0, in a browser or node.js",
+            HostedCode.WebAssembly, null, 32, ThreadSupport.Preemptive, new[] { WebAssemblySpecification }),
+        new HostedPlatform("asmjs", "", null, "asm.js, in a browser or node.js",
+            HostedCode.AsmJs, null, 32, ThreadSupport.None, new[] { AsmJsSpecification }),
+        new HostedPlatform("nacl", "37", null, "Native Client with Pepper 37 (Chrome 37 and later), x64",
+            HostedCode.NativeClient, CpuArchitecture.X64, 32, ThreadSupport.Preemptive, new[] { NativeClientDocumentation }),
+        new HostedPlatform("nacl", "37", "x86", "Native Client with Pepper 37 (Chrome 37 and later), x86",
+            HostedCode.NativeClient, CpuArchitecture.X86, 32, ThreadSupport.Preemptive, new[] { NativeClientDocumentation }),
+        new HostedPlatform("pnacl", "37", null, "Portable Native Client with Pepper 37 (Chrome 37 and later)",
+            HostedCode.PortableNativeClient, null, 32, ThreadSupport.Preemptive, new[] { NativeClientDocumentation })
     };
 
     /// <summary>The names "cs2x --platform" accepts, in catalog order.</summary>
@@ -76,6 +109,11 @@ public static class PlatformCatalog
             if (string.Equals(platform.Name, name, StringComparison.OrdinalIgnoreCase)) return platform;
             if (platform is NativePlatform { Variant: null } native
                 && string.Equals(native.Name + "-" + ArchitectureName(native.Architecture), name, StringComparison.OrdinalIgnoreCase))
+            {
+                return platform;
+            }
+            if (platform is HostedPlatform { Variant: null, Architecture: CpuArchitecture architecture }
+                && string.Equals(platform.Name + "-" + ArchitectureName(architecture), name, StringComparison.OrdinalIgnoreCase))
             {
                 return platform;
             }
