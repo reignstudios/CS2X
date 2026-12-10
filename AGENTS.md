@@ -126,6 +126,7 @@ The heap is precise and does not move. On a known target the roots are found by 
 - Visual Studio 2026, Passenger, Rider, or VS Code are acceptable.
 - IDE output generation is supported for Visual Studio first (planned, not yet implemented). Support for other IDEs can be added later.
 - Prefer clear project structure that matches the primary libraries listed above.
+- `DOCS.md` lists every `cs2x` command and argument. Update it, and the text of `cs2x --help`, in the same change whenever a command or argument is added, removed or changes meaning. `DocsTests` fails when the two and the code disagree.
 
 ## When in Doubt
 

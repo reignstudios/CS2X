@@ -439,6 +439,8 @@ public static class Program
               cs2x toolchains            list the C compilers and the BoehmGC source that were found
               cs2x targets               list the targets (the outputs)
               cs2x platforms             list the platforms
+              cs2x --version             print the version
+              cs2x --help                print this help (also -h, help and /?)
 
             Options:
                   --target <name>        the output the program is transpiled to: c (C source,
@@ -458,7 +460,8 @@ public static class Program
                                          built for: started on a machine with another (an x86
                                          program on x64, an x64 program on ARM64), it says so
                                          and ends.
-              -o, --output <dir>         where to write the C code (default: <project>/obj/cs2x)
+              -o, --output <dir>         where to write the C code, and the executable when one
+                                         is built (default: <project>/obj/cs2x)
                   --single-file          write the whole program as one .c file (the default)
                   --multi-file           write one header and one .c file per C# type, plus the
                                          native runtime as separate files
@@ -474,7 +477,8 @@ public static class Program
                                          and the registers. It is what a platform gets whose stack
                                          the collector cannot read; the option asks for it on
                                          any platform, with or without threads, to compare the two.
-                  --bdwgc <dir>          BoehmGC source tree (default: ThirdParty/bdwgc, or CS2X_BDWGC)
+                  --bdwgc <dir>          BoehmGC source tree, for --gc boehm with a compiler
+                                         (default: the one CS2X_BDWGC names, else ThirdParty/bdwgc)
 
             Performance and size options. A program is built for maximum performance by default:
             nothing is checked in order to raise an exception, and what a check would have caught
@@ -525,8 +529,10 @@ public static class Program
 
             Other:
               -q, --quiet                print only diagnostics and program output
-                  --version              print the version
-              -h, --help                 print this help
+
+            Exit codes: 0 success, 1 errors in the C# program or its project, 2 a command line
+            that is refused, 3 the native build failed or no C compiler was found. With --run,
+            the exit code of the program when that is not 0.
             """);
     }
 }
