@@ -23,8 +23,8 @@ This project will focus on transpiling a C# subset with a modified type system.
 * Targets that don't support unsafe code like JS or Java will give compiler errors if unsafe is used
 * Emitters for C89 supports producing a single .c file or multiple .c files with headers
 ---
-* Native C performance
-* C89: modern, legacy and embedded platforms (x86, x64, MIPS, SPARK, RISC-V, PPC, 68k, AVR, etc)
+* Native performance, faster or as close as we can get
+* C89+: modern, legacy and embedded platforms (x86, x64, MIPS, SPARK, RISC-V, PPC, 68k, AVR, etc)
 * CC65: 6502 platforms (Atari, C64, NES, Apple II, etc)
 * SDCC: Many targets (ColecoVision, etc)
 * z88dk: Z80 platforms
@@ -46,13 +46,11 @@ This project will focus on transpiling a C# subset with a modified type system.
 * CS2X.Core: Compiler lib
 * CS2X.CLI: CLI interface for CS2X.Core
 * CS2X.IntermediateSyntax: Agnostic pre-processed language subset
-* CS2X.Analyzer.C: C# syntax analyzer to limit unsupported features for C
-* CS2X.CoreLib.C: Portable CoreLib subset for C Emitters
+* CS2X.Emitter.C/JS/Java: Emitter logic for CS2X.IntermediateSyntax
+* CS2X.Analyzer.C/JS/Java: C# syntax analyzer to limit unsupported features
+* CS2X.CoreLib.C/JS/Java: CoreLib subset for Emitters
 
 ## Building
 * Prerequisites
-	* VS 2026, Passenger, Rider, vscode, etc
+	* VS 2026, Rider, Passenger, vscode, etc
 	* .NET 10
-
-## Is this project ready for general use?
-No still experimental.
