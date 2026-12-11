@@ -9,12 +9,14 @@ namespace CS2X.Core.Platforms;
 /// a subclass with the facts of that kind: an operating system exists for native platforms only
 /// (<see cref="NativePlatform"/>); a hosted platform (<see cref="HostedPlatform"/>) has a host
 /// instead, a program that runs its programs, and a CPU only where its programs are machine
-/// code. Another kind of platform is another subclass, and a target says which platforms it
-/// supports.
+/// code. A JavaScript platform (<see cref="JavaScriptPlatform"/>) is what a program written as
+/// JavaScript runs in: any engine of a language level, or one engine from a version on. Another
+/// kind of platform is another subclass, and a target says which platforms it supports.
 ///
 /// Names have the form family-version, or family-version-variant:
 ///   win-11, win-10-x86     Windows 11; Windows 10 on 32-bit x86
 ///   wasm-2.0, nacl-37      WebAssembly 2.0; Native Client with Pepper 37
+///   es-2015, chrome-41     JavaScript ES2015 in any engine; Chrome 41 and later only
 ///   classic_mac-os9        (future example) Mac OS 9
 /// The family may contain "_" but no "-". The variant is the CPU architecture where the platform
 /// has one, left out for the one most machines of that platform have. A platform that never
@@ -256,4 +258,122 @@ public sealed class HostedPlatform : Platform
 
     /// <summary>Where the facts of this profile come from.</summary>
     public IReadOnlyList<string> Sources { get; }
+}
+
+/// <summary>
+/// What a JavaScript engine has beyond the language of ECMAScript 5, named after the thing itself.
+/// An emitter may use a feature only when the platform lists it, and a program checks for each
+/// one it uses when it is loaded.
+/// </summary>
+public static class JavaScriptFeature
+{
+    /// <summary>Int8Array to Float64Array, ArrayBuffer.</summary>
+    public const string TypedArrays = "typed-arrays";
+    public const string MathImul = "Math.imul";
+    public const string MathFround = "Math.fround";
+
+    /// <summary>
+    /// The library of ECMAScript 2015 that programs use: String.prototype.repeat, includes, startsWith
+    /// and endsWith, Math.trunc, WeakMap, ArrayBuffer.isView.
+    /// </summary>
+    public const string Library2015 = "es2015-library";
+}
+
+/// <summary>The JavaScript engines that have a platform of their own.</summary>
+public enum JavaScriptEngine
+{
+    Chrome,
+    Firefox,
+    Safari,
+    Node
+}
+
+/// <summary>
+/// A platform whose programs are JavaScript source: what runs them is a JavaScript engine, in a
+/// browser, in node.js or inside another program. There is no operating system, no CPU and no
+/// pointer size here. There are two kinds:
+///
+///   general             a language level (<see cref="JavaScriptLanguagePlatform"/>): es-2015.
+///                       The program runs in every engine that has the features of that level.
+///   engine-specific     one engine from a version on (<see cref="JavaScriptEnginePlatform"/>):
+///                       chrome-41. The program runs in that engine, at that version or a later
+///                       one, and in no other.
+///
+/// Either way the platform is a minimum: a newer engine runs a program built for an older one.
+/// </summary>
+public abstract class JavaScriptPlatform : Platform
+{
+    protected JavaScriptPlatform(string family, string version, string description, IReadOnlyList<string> features, IReadOnlyList<string>? sources)
+        : base(family, version, description)
+    {
+        Features = features;
+        Sources = sources ?? Array.Empty<string>();
+    }
+
+    /// <summary>What every engine of this platform has beyond ECMAScript 5 (<see cref="JavaScriptFeature"/>).</summary>
+    public IReadOnlyList<string> Features { get; }
+
+    /// <summary>A JavaScript program has one thread; workers share no objects with it.</summary>
+    public ThreadSupport Threads => ThreadSupport.None;
+
+    /// <summary>Where the facts of this profile come from.</summary>
+    public IReadOnlyList<string> Sources { get; }
+
+    public bool Has(string feature) => Features.Contains(feature);
+}
+
+/// <summary>The general JavaScript platform of a language level: any engine that has its features.</summary>
+public sealed class JavaScriptLanguagePlatform : JavaScriptPlatform
+{
+    public JavaScriptLanguagePlatform(int year, string description, IReadOnlyList<string> features, IReadOnlyList<string>? sources = null)
+        : base("es", year.ToString(System.Globalization.CultureInfo.InvariantCulture), description, features, sources)
+    {
+        Year = year;
+    }
+
+    public override string KindName => "general JavaScript platform";
+
+    /// <summary>The edition of ECMAScript, by its year: 2015.</summary>
+    public int Year { get; }
+
+    /// <summary>The level as people write it: "ES2015".</summary>
+    public string LevelName => "ES" + Version;
+}
+
+/// <summary>One JavaScript engine from a version on: the programs of this platform run in no other engine.</summary>
+public sealed class JavaScriptEnginePlatform : JavaScriptPlatform
+{
+    public JavaScriptEnginePlatform(JavaScriptEngine engine, int minimumVersion, string description, IReadOnlyList<string> features, IReadOnlyList<string>? sources = null)
+        : base(FamilyOf(engine), minimumVersion.ToString(System.Globalization.CultureInfo.InvariantCulture), description, features, sources)
+    {
+        Engine = engine;
+        MinimumVersion = minimumVersion;
+    }
+
+    public override string KindName => "JavaScript engine platform";
+
+    public JavaScriptEngine Engine { get; }
+
+    /// <summary>The oldest major version of the engine that runs the program.</summary>
+    public int MinimumVersion { get; }
+
+    /// <summary>The engine as people write it: "Chrome", "node.js".</summary>
+    public string EngineName => NameOf(Engine);
+
+    /// <summary>The first part of the platform name: "chrome".</summary>
+    public static string FamilyOf(JavaScriptEngine engine) => engine switch
+    {
+        JavaScriptEngine.Chrome => "chrome",
+        JavaScriptEngine.Firefox => "firefox",
+        JavaScriptEngine.Safari => "safari",
+        _ => "node"
+    };
+
+    public static string NameOf(JavaScriptEngine engine) => engine switch
+    {
+        JavaScriptEngine.Chrome => "Chrome",
+        JavaScriptEngine.Firefox => "Firefox",
+        JavaScriptEngine.Safari => "Safari",
+        _ => "node.js"
+    };
 }

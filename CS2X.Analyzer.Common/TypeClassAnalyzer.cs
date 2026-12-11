@@ -7,7 +7,11 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 
+#if CS2X_ANALYZER_JS
+namespace CS2X.Analyzer.JS;
+#else
 namespace CS2X.Analyzer.C;
+#endif
 
 /// <summary>
 /// Enforces the CS2X rule that interfaces are type classes. A method that takes an interface is

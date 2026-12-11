@@ -1,0 +1,122 @@
+Fib: 610, 987
+Below: 64, 128
+Kept: 21, 42
+Rounds: 63, 64
+Even: 20, 16
+ViaDelegate: 22, 7
+Size: 6, 102
+Down: 5, 9
+Range: -2, 11
+Twist: 6, 10
+Deep: 6, 21
+WithLocalFunction: 18, 14
+Guarded: 11, 1
+finished: 5
+Caught: 101, 101
+p = p.Swapped(): 2, 1
+p = Identity(p): 2, 1
+p = Rotate(p): 1, 2
+p = new Pair(p.B, p.A): 2, 1
+p = p + p: 4, 2
+p = p.Plus(p).Plus(p): 12, 6
+q = Grow(p, 1): 13, 7
+p: 12, 6
+p = Grow(p, 1): 13, 7
+q = Grow(Grow(p, 1), 2) + Grow(p, 3): 32, 20
+q = Grow(q.A > 0 ? p : q, 5): 18, 12
+p += q: 31, 19
+swapped p: 18, 12
+swapped q: 31, 19
+both.Item1: 31, 19
+both.Item2: 18, 12
+p = Pick(p, q, false): 31, 19
+t = (t.Item2, t.Item1): 2, 1
+t = Flip(t): 1, 2
+(k, ++k, k): 1, 2, 2
+counted: 4, 7, 8
+failed: no second value
+t after a failed value: 1, 2
+named: one!, True, 2, one, True
+Shared = FromShared(): 6, 5
+Shared = Chain(): 5, 6
+Shared = Choose(false): 70, 80
+Shared = Choose(true): 70, 80
+Shared = SharedTwice(): 240, 160
+Other = Nothing(): 0, 0
+holder.Value: 4, 3
+holder.Value = holder.Twice: 8, 6
+holder[2]: 25, 19
+holder.Both.First: 14, 14
+holder.Both.Second: 6, 8
+wide.First: 14, 14
+holder.Both.First after Empty(): 0, 0
+array[1]: 36, 32
+  made
+Made(3).A: 3
+  first
+  second
+chain: 5003
+filled: 22, 21
+array[1] after Bump: 33, 37
+  element
+boxed: 19, 31
+made[0]: 62, 38
+made[1]: 8, 9
+made[2]: 31, 19
+sum: 225, 170
+Partial(Pair): 0, 0, 8, 9
+Partial(4): 4, 0, 0, 4
+Partial(5, 6): 5, 6, 0, 5
+partials[1]: 7, 0, 0, 7
+partials[1] = new Partial(): 0, 0, 0, 0
+Observed: 1, 2
+Observed again: 10, 21
+failed: negative
+Observed after a failed constructor: 10, 21
+local after a failed constructor: 3, 14
+local from itself: 14, 13
+failed: negative
+Exclusive: 813
+failed: too big
+Shared after Fails: 5, 6
+failed: too big
+array[2] after FailsInside: 4, 4
+Shared = Finally(Shared): 15, 6
+kept = Finally(Shared): 25, 6
+Shared: 15, 1006
+Shared = InUsing(): 15, 1006
+kept = InUsing(): 15, 1006
+Shared: 16, 1006
+element = call:
+  array
+  index
+  value
+array[3]: 30, 31
+field = call on an object:
+  target
+  receiver
+  argument
+holder.Value: 9, 7
+element = one of two:
+  array
+  index
+  condition
+  yes
+array[3]: 40, 41
+element = delegate call:
+  array
+  index
+  delegate
+  argument
+array[3]: 10, 7
+element = constructor:
+  array
+  index
+  first
+  second
+array[3]: 1, 2
+element = static method of a type that was not used:
+  slots
+  index
+  Lazy static constructor
+slots[1].V: 42

@@ -6,7 +6,7 @@ This file lists every command and argument of `cs2x` as they are now. It is chan
 
 | Command | What it does |
 |---|---|
-| `cs2x <project.csproj \| directory> [options] [-- program arguments]` | Transpiles a C# project to C. With `--compiler` it also builds an executable, and with `--run` it runs it. |
+| `cs2x <project.csproj \| directory> [options] [-- program arguments]` | Transpiles a C# project to C, or to JavaScript with `--target js`. With `--compiler` it also builds an executable from the C, and with `--run` it runs the program. |
 | `cs2x toolchains` | Lists the C compilers found on this machine, what each can build for, which compiler builds for which platform, and the BoehmGC source. |
 | `cs2x targets` | Lists the targets (the outputs). |
 | `cs2x platforms` | Lists the platforms, and says which one a command line without `--platform` gets. |
@@ -26,6 +26,8 @@ This file lists every command and argument of `cs2x` as they are now. It is chan
 
 A command line with a project and nothing else gives: the target `c`, the platform of this machine, one `.c` file, PortableGC, no checks, no executable.
 
+With `--target js` a build is one step: the project and the projects it references are written as one JavaScript file, `<output>/<project>.js`, and next to it a page that loads it in a browser, `<output>/<project>.html`. Nothing is compiled. With `--run` node.js runs the JavaScript file. Without `--platform` the program is for `es-2015`, and it has no checks, as with C. See "The JavaScript target".
+
 Messages of `cs2x` and errors in the C# program go to standard error. Standard output has the lines "cs2x: wrote …" and "cs2x: built …" (not with `--quiet`) and what the program prints.
 
 ## Options
@@ -36,11 +38,11 @@ Options and their values are written in lower case. The names of targets, platfo
 
 | Option | Values | Default | What it does |
 |---|---|---|---|
-| `--target <name>` | `c` | `c` | The output the program is transpiled to. See "Targets". |
-| `--platform <name>` | see "Platforms" | the system of this machine | What the program runs on. It decides the C standard, the CPU features the compiler may use, and the oldest system the executable starts on. |
-| `-o <dir>`, `--output <dir>` | a directory | `<project>/obj/cs2x` | Where the C code is written, and the executable when one is built. |
-| `--single-file` | | on | The whole program is one `.c` file. |
-| `--multi-file` | | off | One header and one `.c` file per C# type, and the native runtime as separate files. |
+| `--target <name>` | `c`, `js` | `c` | The output the program is transpiled to. See "Targets". |
+| `--platform <name>` | see "Platforms" | the system of this machine; `es-2015` for the target `js` | What the program runs on. For C it decides the C standard, the CPU features the compiler may use, and the oldest system the executable starts on. For JavaScript it decides what of the language the program may use and which engines run it. |
+| `-o <dir>`, `--output <dir>` | a directory | `<project>/obj/cs2x` | Where the C or JavaScript code is written, and the executable when one is built. |
+| `--single-file` | | on | The whole program is one `.c` file. A JavaScript program is one `.js` file with or without it. |
+| `--multi-file` | | off | One header and one `.c` file per C# type, and the native runtime as separate files. Only for the target `c`: it is refused for the target `js`, whose program is always one file, and that will not change. |
 
 The output directory also gets `cs2x-output.txt`, which lists the files that were written.
 
@@ -48,9 +50,9 @@ The output directory also gets `cs2x-output.txt`, which lists the files that wer
 
 | Option | Values | Default | What it does |
 |---|---|---|---|
-| `-c <names>`, `--compiler <names>` | `gcc`, `clang`, `msvc`, `all`, `auto`; several separated by commas | none: only C is written | Also builds an executable with each compiler named. `all` is every compiler found. `auto` is the first of `gcc`, `clang`, `msvc` that can build for the platform. A hosted platform has one compiler of its own (`emcc`, `emcc-fastcomp`, `nacl-gcc` or `pnacl-clang`): `auto` and `all` are that one, and no other compiler builds for it. |
-| `--run` | | off | Runs each executable after building it. Without `--compiler` it uses `auto`. A program that runs longer than 10 minutes is stopped. |
-| `--debug` | | off | Builds without optimization and with debug information. Without it the build is optimized (`-O2`, `/O2`). |
+| `-c <names>`, `--compiler <names>` | `gcc`, `clang`, `msvc`, `all`, `auto`; several separated by commas | none: only C is written | Also builds an executable with each compiler named. `all` is every compiler found. `auto` is the first of `gcc`, `clang`, `msvc` that can build for the platform. A hosted platform has one compiler of its own (`emcc`, `emcc-fastcomp`, `nacl-gcc` or `pnacl-clang`): `auto` and `all` are that one, and no other compiler builds for it. Refused for the target `js`: JavaScript is not compiled. |
+| `--run` | | off | Runs each executable after building it. Without `--compiler` it uses `auto`. A program that runs longer than 10 minutes is stopped. For the target `js` it runs the program with node.js. |
+| `--debug` | | off | Builds without optimization and with debug information. Without it the build is optimized (`-O2`, `/O2`). For the target `js` the generated code is the same; a program then says once for each method of `GC` it calls, on standard error, what that method does not do there. |
 | `-q`, `--quiet` | | off | Prints only diagnostics and what the program prints. |
 
 ### Garbage collector
@@ -59,6 +61,8 @@ The output directory also gets `cs2x-output.txt`, which lists the files that wer
 |---|---|---|---|
 | `--gc <name>` | `portable`, `boehm` | `portable` | `portable` is PortableGC, which is part of the generated program. `boehm` is BoehmGC, which is built from its source and linked in. BoehmGC is only for Windows, Linux and macOS; every other platform, the hosted ones among them, has PortableGC only, and `--gc boehm` is refused for it. |
 | `--bdwgc <dir>` | a directory | the directory the environment variable `CS2X_BDWGC` names, else `ThirdParty/bdwgc` | The BoehmGC source tree. Only used with `--gc boehm` and a compiler. `ThirdParty/fetch-bdwgc.ps1` puts the stable release of `https://github.com/bdwgc/bdwgc` there that CS2X is tested with. |
+
+Both options are for the target `c` and are refused for the target `js`: the collector of a JavaScript program is the one of the engine that runs it (see "The JavaScript target").
 
 How PortableGC finds the references that running code holds is decided by the platform, and there is no option for it. It reads the stack and the registers of the program. Only on a platform where a program cannot read its own stack (`asmjs` and `wasm-2.0`) the generated code keeps those references in a list of its own, a shadow stack, which is slower.
 
@@ -91,6 +95,8 @@ A program that starts threads gets threads of the system where the platform has 
 | `--thread-emulation=stackful` | | Emulation where every thread has its own stack (fibers on Windows). An error for a platform without a way to switch stacks. |
 | `--thread-emulation=nested` | | Emulation in plain C89 without stack switching. A started thread runs to its end on top of another thread's stack, and a program that needs more than that stops with a message. |
 
+The target `js` has no threads. A program that can start a thread is refused when it is transpiled, and these three options are refused for it.
+
 ## Targets
 
 A target is the output: what the program is transpiled to.
@@ -98,8 +104,22 @@ A target is the output: what the program is transpiled to.
 | Target | What it is | For |
 |---|---|---|
 | `c` | C source with C89 as the baseline and, with a C compiler, a program built from it. | native platforms and hosted platforms |
+| `js` | JavaScript source: one file that a browser or node.js runs. | JavaScript platforms |
 
-`c` is the only target so far and the default.
+`c` is the default. A target has its own platforms, and the platform does not choose the target: `--platform es-2015` without `--target js` is refused, and so is `--target js --platform win-11`.
+
+### The JavaScript target
+
+- The program is one file, `<project>.js`, in strict mode and inside one function, so it adds no name to the page or the module that loads it. The syntax is the one of ES5; what it needs beyond that is typed arrays and a few functions of the ES2015 library, which "JavaScript platforms" lists.
+- A project is compiled against `CS2X.CoreLib.JS`. A project file picks the core library by the property `CS2XTarget`, which `cs2x` sets to the name of the target, and every project of the build has the symbol `CS2X_JS`.
+- `long` and `ulong` are two 32-bit numbers each: two variables, two fields, two arguments, two elements of an `Int32Array`. No object is made for a value and `BigInt` is not used, and every operation gives what it gives in C. The other integers and `char` are numbers, `float` is a number kept at single precision, a string is a JavaScript string, and an array of numbers is a typed array.
+- The garbage collector is the one of the engine, which cannot be told to run and reports nothing. No method of `GC` throws: `GC.Collect()` does nothing, and `GC.GetTotalMemory()` and `GC.CollectionCount()` return 0. They are silent; in a build with `--debug` each says so once on standard error.
+- Next to the program `cs2x` writes a page, `<project>.html`, and names it. A browser that loads the page runs the program; the page shows what the program prints, and when the program ends the title of the page ends with its exit code: `(exit code 0)`. Everything is in the two files, so the page loads from a file as well as from a web server. `Main` runs while the page loads, so the page shows the output when `Main` has returned. A program for `node-4` has no page.
+- A page of its own loads the program with one `script` element. Before that it may define an object `cs2x_host` with any of `write(text)`, `error(text)`, `exit(code)` and `args` (an array of strings, the arguments of `Main`). Without it, what the program prints goes to the console of the browser.
+- Unsafe code, native code in a project, and a program that can start a thread are refused when the program is transpiled.
+- Refused on the command line for this target: `--compiler`, `--gc`, `--bdwgc`, `--multi-file`, `--static-constructor-checks` and `--thread-emulation`.
+- The checks (`--null-checks` and the others) and `--stack-nulling` are the same options as for C.
+- `--run` runs the program with node.js: the one `CS2X_NODE` names, else `node` on `PATH`. The exit code of the program is the one of `cs2x`.
 
 ## Platforms
 
@@ -148,6 +168,25 @@ A program for a hosted platform runs inside a host: a browser, node.js, or the l
 - For `nacl-37`, `nacl-37-x86` and `pnacl-37` the page loads a second build of the program, `<program>_pepper.nexe` or `<program>_pepper.pexe`, which `<program>.nmf` names. Chrome loads a Native Client program only as a plugin, and the loader of the SDK only a program that is none, so there is one of each. Chrome runs it when it is started with that turned on (`chrome --enable-nacl`), and a `pnacl-37` program only when that Chrome has its PNaCl component.
 - A hosted platform has PortableGC only. BoehmGC (`--gc boehm`) is refused for it, and nothing is written.
 
+### JavaScript platforms
+
+The platforms of the target `js`. A general platform is a level of the language, and the program runs in every browser and node.js that has it. An engine platform is one engine from a version on: the program may use what that engine has, runs in that version and every newer one, and refuses to run anywhere else.
+
+| Platform | What the program runs in | What it needs there |
+|---|---|---|
+| `es-2015` | any browser, and node.js, with JavaScript ES2015 | typed arrays, `Math.imul`, `Math.fround`, `Math.trunc`, `WeakMap`, `ArrayBuffer.isView`, and `repeat`, `includes`, `startsWith` and `endsWith` of a string |
+| `chrome-41` | Chrome 41 and later, and no other engine | the same |
+| `firefox-40` | Firefox 40 and later, and no other engine | the same |
+| `safari-9` | Safari 9 and later, and no other engine | the same |
+| `node-4` | node.js 4 and later, and no other engine | the same |
+
+- `es-2015` is what `--target js` gets without `--platform`. It is not this machine: JavaScript runs in an engine, not on a machine.
+- An engine may be named without its version: `--platform chrome` is `chrome-41`, the oldest Chrome there is a platform for.
+- A program checks where it runs before anything else. Where it cannot run it says why and ends with exit code 70: in node.js on standard error, in a browser as an error that is thrown, and the page `cs2x` wrote shows the message and the exit code.
+  - A general platform: `CS2X: this program needs JavaScript ES2015 and cannot run here: Math.imul is missing.`
+  - An engine platform: `CS2X: this program was built for Chrome 41 or later and cannot run in Firefox 147. Build it for this browser (cs2x --platform firefox-40) or for any browser (cs2x without --platform).`
+- Nothing a program uses is newer than ES2015: a 64-bit integer is two numbers and not a `BigInt`. Older levels of JavaScript, for engines without the ES2015 library, are not platforms yet.
+
 ## Compilers
 
 | Name | Compiler | How it is found |
@@ -174,7 +213,7 @@ The compilers of the hosted platforms come with an SDK. `cs2x` finds an SDK and 
 | `pnacl-clang` | Clang of the Native Client SDK | `pnacl-37` | as `nacl-gcc`; it also needs Python 2.7 |
 
 - Python 2.7, for `pnacl-clang`: `CS2X_PYTHON2`, then `python2` or `python` on `PATH` when it is 2.7, then the installation in the registry or `C:\Python27`.
-- node.js, which runs a `wasm-2.0` or `asmjs` program: `CS2X_NODE`, then the node.js of the Emscripten's own emsdk, then `node` on `PATH`.
+- node.js, which runs a `wasm-2.0` or `asmjs` program: `CS2X_NODE`, then the node.js of the Emscripten's own emsdk, then `node` on `PATH`. A program of the target `js` is run by the one `CS2X_NODE` names, then `node` on `PATH`, then the one `EMSDK_NODE` names.
 - A compiler that is not found is an error only for a build that needs it. The message says what was looked for.
 
 ## Exit codes
@@ -182,9 +221,9 @@ The compilers of the hosted platforms come with an SDK. `cs2x` finds an SDK and 
 | Code | Meaning |
 |---|---|
 | 0 | Success. |
-| 1 | Errors in the C# program or its project. No C code was written. |
+| 1 | Errors in the C# program or its project. No C or JavaScript code was written. |
 | 2 | The command line is refused. Nothing was written. |
-| 3 | The native build failed, a compiler was not found or cannot build for the platform, or the program ran past the time limit of `--run`. The C code was written. |
+| 3 | The native build failed, a compiler was not found or cannot build for the platform, no node.js was found to run a JavaScript program with, or the program ran past the time limit of `--run`. The C or JavaScript code was written. |
 | other | With `--run`: the exit code of the program, when it is not 0. With several compilers it is the one of the last program that did not end with 0. |
 
 `cs2x toolchains` ends with 3 when no C compiler was found.
@@ -200,7 +239,8 @@ All of these end with exit code 2 and a message on standard error.
 | an option without its value | `--target`, `--platform`, `--output`, `--compiler`, `--gc` and `--bdwgc` need one. |
 | `--target` with a name that is no target | When the name is a platform, such as `--target win-11`, the message names `--platform`. |
 | `--platform` with a name that is no platform | When the name is a target, such as `--platform c`, the message names `--target`. |
-| a platform the target does not support | The target `c` supports native platforms and hosted platforms, which is every platform so far. |
+| a platform the target does not support | The target `c` supports native platforms and hosted platforms, and the target `js` supports JavaScript platforms: `--target js --platform win-11` and `--platform es-2015` without `--target js` are refused. |
+| `--compiler`, `--gc`, `--bdwgc`, `--multi-file`, `--static-constructor-checks` or `--thread-emulation` with `--target js` | They are options of the target `c`. The message says why the option is not one of JavaScript. |
 | `--gc` with anything but `portable` or `boehm` | |
 | `--thread-emulation=` with anything but `stackful` or `nested` | |
 
@@ -210,6 +250,8 @@ Refused later, with another exit code:
 |---|---|---|
 | a project that does not exist, or a directory without a `.csproj` | 1 | |
 | C# the subset does not have | 1 | The errors name the file and the line. |
+| `--target js` for a program with unsafe code, with native code in a project, or one that can start a thread | 1 | No JavaScript is written. |
+| `--target js --run` and no node.js | 3 | The JavaScript was written before. |
 | `--thread-emulation=stackful` for a platform without a way to switch stacks | 1 | Every hosted platform. |
 | `--gc boehm` for a platform BoehmGC is not allowed on | 1 | Every platform but Windows, Linux and macOS, so every hosted platform. The message names PortableGC, and no C is written. |
 | `--compiler` with a name that is no compiler, or a compiler that was not found | 3 | The C code was written before. |
@@ -230,7 +272,7 @@ Refused later, with another exit code:
 | `CS2X_EMSCRIPTEN_FASTCOMP` | An Emscripten 1.x with the fastcomp backend, for `asmjs`: its emsdk, or the directory that has `emscripten` and `fastcomp` in it. |
 | `CS2X_NACL_SDK` | A `pepper_NN` directory of the Native Client SDK, for `nacl-37`, `nacl-37-x86` and `pnacl-37`. `NACL_SDK_ROOT`, the SDK's own variable, is read after it. |
 | `CS2X_PYTHON2` | Full path of a Python 2.7, which the `pnacl-clang` tools are written in. |
-| `CS2X_NODE` | Full path of the node.js that runs a `wasm-2.0` or `asmjs` program. |
+| `CS2X_NODE` | Full path of the node.js that runs a `wasm-2.0` or `asmjs` program, or a program of the target `js`. |
 | `CS2X_CACHE` | Where `cs2x` keeps what a compiler of a hosted platform writes for itself. The default is the cache directory of the user (on Windows `%LOCALAPPDATA%\CS2X\cache`). |
 
 ## Examples
@@ -245,4 +287,50 @@ cs2x MyApp --platform nacl-37 -c auto        a Native Client program (.nexe)
 cs2x MyApp --checks --debug --run            every check on, not optimized, for debugging
 cs2x MyApp --gc boehm -c clang               BoehmGC instead of PortableGC
 cs2x MyApp --multi-file -o out               one .c file per C# type, written to out
+cs2x MyApp --target js --run                 JavaScript for any engine with ES2015, run by node.js
+cs2x MyApp --target js --platform chrome-41  JavaScript for Chrome 41 and later only
 ```
+
+## Runtime differences from .NET
+
+What a program built by CS2X does differently from the same program on .NET when the program stays inside the subset: on every target, unless the heading names one.
+
+### When a static constructor runs
+
+.NET runs the static constructor of a type when the first member of the type is reached, which is after the arguments of that call, assignment or `new` have been evaluated. A CS2X program runs it before those arguments.
+
+```csharp
+Registry.Add(Argument());   // Registry has a static constructor, and this is the first use of Registry
+// .NET:  Argument, the static constructor of Registry, Add
+// CS2X:  the static constructor of Registry, Argument, Add
+```
+
+A program sees it only when the arguments and the static constructor both do something that can be told apart, such as writing to the console or changing the same static field. The test program is `Tests/Runtime/StaticConstructorOrder`.
+
+### A 64-bit integer to `double` or `float` with an older Visual C++ (C target)
+
+The C target writes a conversion between a 64-bit integer and a `double` or `float` as a plain C cast, which is the fastest form, and the C compiler decides what it does. Two older Visual C++ compilers give other results than .NET. `-c msvc` uses them for the older Windows platforms, because it takes the newest Visual C++ on the machine that builds for the platform (`cs2x toolchains` shows which). GCC, Clang, Visual C++ 14.52 (Visual Studio 2026), the compilers of `wasm-2.0`, `asmjs`, `nacl-37` and `pnacl-37`, and the JavaScript target give the results of .NET.
+
+**Visual C++ 14.16 (Visual Studio 2017), the compiler for `win-xp-x64`: a `ulong` of 2^63 or more is rounded twice on its way to a `double` or a `float`.** With and without `--debug`. A `ulong` below 2^63 and every `long` are converted as in .NET.
+
+```csharp
+ulong value = 0x8000000000000401;   // 2^63 + 1025
+double result = value;
+// .NET:              9223372036854777856   (2^63 + 2048, the double nearest to the value)
+// Visual C++ 14.16:  9223372036854775808   (2^63)
+```
+
+**Visual C++ 14.44 (Visual Studio 2022), the compiler for `win-7`: in some loops a `long` or `ulong` that is converted to `double` and straight back keeps its value**, where .NET gives the value rounded to the 53 bits a `double` holds. Only in an optimized build: with `--debug` the results are those of .NET. A conversion outside a loop was never seen to differ.
+
+```csharp
+int same = 0;
+for (int k = 0; k < 1000; k++)
+{
+    long value = (long)Next();                  // 1000 random 64-bit values
+    if ((long)(double)value == value) same++;   // true only for a value that a double holds exactly
+}
+// .NET:              same is 6
+// Visual C++ 14.44:  same is 1000
+```
+
+`win-xp` and `win-7-x86` are built with the same two compilers for x86 processors. They were not checked: the machine these results come from runs no x86 program. The conversions are in the test program `Tests/JS/LongRounding`, which runs on the JavaScript target only.

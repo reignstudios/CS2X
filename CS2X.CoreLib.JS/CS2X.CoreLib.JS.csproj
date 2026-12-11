@@ -1,0 +1,44 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    CS2X.CoreLib.JS is the core library for the JavaScript target. Like CS2X.CoreLib.C it replaces
+    the .NET base class library: System.Object and every other type come from this project's
+    source, so it is compiled with no framework references at all. Building it with MSBuild only
+    checks that it is valid C#; CS2X itself reads the sources and transpiles them together with
+    the application.
+
+    A core library is complete in itself: every file here is this project's own, and no core
+    library shares source with another (AGENTS.md, "Code shared between targets"). Much of it
+    began as a copy of CS2X.CoreLib.C, so that the two targets behave the same, and it is free
+    to differ wherever JavaScript does: String (the value is the JS string), Number
+    (formatting), Console (console, Environment, GC, Math), and the runtime file.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>System</RootNamespace>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <NoStdLib>true</NoStdLib>
+    <NoStandardLibraries>true</NoStandardLibraries>
+    <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <GenerateTargetFrameworkAttribute>false</GenerateTargetFrameworkAttribute>
+    <RuntimeMetadataVersion>v4.0.30319</RuntimeMetadataVersion>
+    <ProduceReferenceAssembly>false</ProduceReferenceAssembly>
+    <DefineConstants>$(DefineConstants);CS2X_JS</DefineConstants>
+    <NoWarn>$(NoWarn);CS0626;CS0649;CS0169;CS0414;CS0660;CS0661;CS0824</NoWarn>
+  </PropertyGroup>
+
+  <!-- CoreLib is transpiled like any other code, so it must stay inside the JS target's subset too. -->
+  <ItemGroup>
+    <ProjectReference Include="..\CS2X.Analyzer.JS\CS2X.Analyzer.JS.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+  <!-- The JavaScript runtime that CS2X writes into every generated program. -->
+  <ItemGroup>
+    <CS2XNativeSource Include="Native\cs2x_runtime.js" />
+    <None Include="Native\cs2x_runtime.js" />
+  </ItemGroup>
+
+</Project>

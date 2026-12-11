@@ -49,7 +49,10 @@ public sealed class BrowserRun
 ///     code and then post what it shows to the server. The page itself is what CS2X wrote;
 ///   - the browser is started with a profile of its own in a new folder, so it shares nothing
 ///     with a browser of the user, and is ended when the result is there or the time is up.
-///     Only that process and what it started are ended.
+///     Only that process and what it started are ended;
+///   - a browser that has asked the server for nothing 30 s after its start is ended and started
+///     again with another new profile, twice at most (see Run). The folder of the run then has
+///     a file started-again.txt that says when.
 ///
 /// The browsers are the ones the environment variables CS2X_FIREFOX and CS2X_CHROME name (the
 /// executable). Nothing is looked for: a test without its variable is skipped, so a test run
@@ -73,6 +76,10 @@ public static class BrowserHost
     public const string ChromeVariable = "CS2X_CHROME";
 
     private const string ResultPath = "cs2x-result";
+
+    /// <summary>How long a browser has to ask for the page before it is ended and started again, and how often it is started at most.</summary>
+    private static readonly TimeSpan StartLimit = TimeSpan.FromSeconds(30);
+    private const int StartAttempts = 3;
 
     /// <summary>The lines added to the page: they post "exit N" or "failed", a line break, and what the page shows.</summary>
     private const string Reporter =
@@ -127,19 +134,126 @@ public static class BrowserHost
         return Path.GetFullPath(value);
     }
 
-    /// <summary>Runs the page in the browser and returns what it reported. <paramref name="work"/> is a folder for the profile and the log; it is made new, and the profile is removed from it at the end.</summary>
-    public static BrowserRun Run(BrowserKind kind, string browser, string page, string work, TimeSpan limit)
+    /// <summary>Runs the page in the browser and returns what it reported. <paramref name="work"/> is a folder for the profile and the log; it is made new, and the profile is removed from it at the end. <paramref name="startLimit"/> is how long the browser has to ask for the page before it is started again (30 s; a test of that gives less).</summary>
+    public static BrowserRun Run(BrowserKind kind, string browser, string page, string work, TimeSpan limit, TimeSpan? startLimit = null)
     {
         string root = Path.GetDirectoryName(Path.GetFullPath(page))!;
         if (Directory.Exists(work)) Directory.Delete(work, recursive: true);
-        string profile = Path.Combine(work, "profile");
-        Directory.CreateDirectory(profile);
+        Directory.CreateDirectory(work);
+        TimeSpan silence = startLimit ?? StartLimit;
         string consoleLog = Path.Combine(work, "console.log");
 
         var requests = new List<string>();
         using HttpListener listener = Listen(out int port);
         string url = $"http://localhost:{port}/{Uri.EscapeDataString(Path.GetFileName(page))}";
 
+        string? posted = null;
+        var profiles = new List<string>();
+        var watch = Stopwatch.StartNew();
+        Task<HttpListenerContext>? next = null;
+        try
+        {
+            for (int attempt = 1; posted == null && watch.Elapsed < limit; attempt++)
+            {
+                string profile = Path.Combine(work, attempt == 1 ? "profile" : "profile-" + attempt);
+                Directory.CreateDirectory(profile);
+                profiles.Add(profile);
+
+                Process process = Process.Start(Start(kind, browser, profile, work, consoleLog, url)) ?? throw new InvalidOperationException($"'{browser}' did not start.");
+                try
+                {
+                    int asked = requests.Count;
+                    TimeSpan started = watch.Elapsed;
+                    while (posted == null && watch.Elapsed < limit)
+                    {
+                        next ??= listener.GetContextAsync();
+                        if (!next.Wait(100))
+                        {
+                            // Now and then a Firefox with a new profile shows its home page and never
+                            // opens the address it was started with (its session file says so, and
+                            // no request reaches the server). That is not what the program did, so a
+                            // browser that has asked for nothing by then is ended and started again.
+                            // A browser that asked for the page is never started again.
+                            if (attempt < StartAttempts && requests.Count == asked && watch.Elapsed - started >= silence)
+                            {
+                                requests.Add($"(nothing asked for within {silence.TotalSeconds:0} s of start {attempt}: the browser was ended and started again)");
+                                File.AppendAllText(Path.Combine(work, "started-again.txt"), DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " start " + attempt + " asked for nothing\n");
+                                break;
+                            }
+                            continue;
+                        }
+                        HttpListenerContext context = next.Result;
+                        next = null;
+                        posted = Answer(context, root, page, kind, requests);
+                    }
+
+                    // A Firefox whose page closed its window ends by itself, and writes its console when it does.
+                    if (posted != null && kind == BrowserKind.Firefox) process.WaitForExit(10000);
+                }
+                finally
+                {
+                    try
+                    {
+                        if (!process.HasExited) process.Kill(entireProcessTree: true);
+                        process.WaitForExit(10000);
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        // It has ended in between.
+                    }
+                    process.Dispose();
+                }
+            }
+        }
+        finally
+        {
+            listener.Stop();
+        }
+
+        string console = "";
+        try
+        {
+            if (File.Exists(consoleLog)) console = File.ReadAllText(consoleLog);
+        }
+        catch (IOException)
+        {
+            // Still held by a process that is ending; the console is only ever additional.
+        }
+
+        // The profile has done its work, and a browser fills it with tens of megabytes; the console stays.
+        // Of a browser that reported nothing the profiles stay too: they are what there is to look at.
+        if (posted != null)
+        {
+            foreach (string profile in profiles)
+            {
+                try
+                {
+                    Directory.Delete(profile, recursive: true);
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                    // A file of it is still held by a process that is ending; the next run of the test makes the folder new.
+                }
+            }
+        }
+
+        if (posted == null)
+        {
+            return new BrowserRun { Failure = $"the page reported nothing within {limit.TotalSeconds:0} s", Console = console, Requests = requests };
+        }
+
+        int lineEnd = posted.IndexOf('\n');
+        string head = lineEnd < 0 ? posted : posted.Substring(0, lineEnd);
+        string output = lineEnd < 0 ? "" : posted.Substring(lineEnd + 1);
+        Match exit = Regex.Match(head, @"^exit (-?\d+)$");
+        return exit.Success
+            ? new BrowserRun { Ended = true, ExitCode = int.Parse(exit.Groups[1].Value), Output = output, Console = console, Requests = requests }
+            : new BrowserRun { Failure = output.Trim(), Output = output, Console = console, Requests = requests };
+    }
+
+    /// <summary>How the browser is started: with a profile of its own, without a window, at the address of the page.</summary>
+    private static ProcessStartInfo Start(BrowserKind kind, string browser, string profile, string work, string consoleLog, string url)
+    {
         var start = new ProcessStartInfo(browser) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = work };
         if (kind == BrowserKind.Firefox)
         {
@@ -173,78 +287,7 @@ public static class BrowserHost
                 start.ArgumentList.Add(argument);
             }
         }
-
-        string? posted = null;
-        var watch = Stopwatch.StartNew();
-        Process? process = null;
-        try
-        {
-            process = Process.Start(start) ?? throw new InvalidOperationException($"'{browser}' did not start.");
-            while (posted == null && watch.Elapsed < limit)
-            {
-                Task<HttpListenerContext> next = listener.GetContextAsync();
-                while (!next.Wait(100))
-                {
-                    if (watch.Elapsed >= limit) break;
-                }
-                if (!next.IsCompletedSuccessfully) break;
-                posted = Answer(next.Result, root, page, kind, requests);
-            }
-
-            // A Firefox whose page closed its window ends by itself, and writes its console when it does.
-            if (posted != null && kind == BrowserKind.Firefox) process.WaitForExit(10000);
-        }
-        finally
-        {
-            listener.Stop();
-            if (process != null)
-            {
-                try
-                {
-                    if (!process.HasExited) process.Kill(entireProcessTree: true);
-                    process.WaitForExit(10000);
-                }
-                catch (InvalidOperationException)
-                {
-                    // It has ended in between.
-                }
-                process.Dispose();
-            }
-        }
-
-        string console = "";
-        try
-        {
-            if (File.Exists(consoleLog)) console = File.ReadAllText(consoleLog);
-        }
-        catch (IOException)
-        {
-            // Still held by a process that is ending; the console is only ever additional.
-        }
-
-        // The profile has done its work, and a browser fills it with tens of megabytes; the console stays.
-        // Of a browser that reported nothing the profile stays too: it is what there is to look at.
-        try
-        {
-            if (posted != null) Directory.Delete(profile, recursive: true);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            // A file of it is still held by a process that is ending; the next run of the test makes the folder new.
-        }
-
-        if (posted == null)
-        {
-            return new BrowserRun { Failure = $"the page reported nothing within {limit.TotalSeconds:0} s", Console = console, Requests = requests };
-        }
-
-        int lineEnd = posted.IndexOf('\n');
-        string head = lineEnd < 0 ? posted : posted.Substring(0, lineEnd);
-        string output = lineEnd < 0 ? "" : posted.Substring(lineEnd + 1);
-        Match exit = Regex.Match(head, @"^exit (-?\d+)$");
-        return exit.Success
-            ? new BrowserRun { Ended = true, ExitCode = int.Parse(exit.Groups[1].Value), Output = output, Console = console, Requests = requests }
-            : new BrowserRun { Failure = output.Trim(), Output = output, Console = console, Requests = requests };
+        return start;
     }
 
     /// <summary>A listener on a port of localhost that nothing else has.</summary>

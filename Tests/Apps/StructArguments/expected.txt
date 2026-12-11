@@ -1,0 +1,39 @@
+sum: 3
+sum of two: 10
+sum of one twice: 6
+weigh: 12
+depth: 22
+grow: 104
+after grow: 1 2
+replace: 15
+after replace: 1 2
+double: 6
+after double: 1 2
+grow inside: 1005
+after grow inside: 3 4
+same: 9 2
+after same: 1 2
+picked: 3 9
+after pick: 3 4
+second: 9 4
+after second: 3 4
+set shared: 506
+shared: 51 60
+set element: 1112
+element: 71 72
+set through: 2122
+target: 81 82
+move: 6232
+moved: 186 96
+copy: 372 96
+copy other: 186 96
+change later: 4142
+after change: 1041 42
+index later: 7172
+assign later: 104142
+after assign: 43 44
+field later: 4344
+double later: 264
+boxed: 43 45
+kept: 43 45
+kept twice: 43 45

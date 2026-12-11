@@ -48,6 +48,34 @@ namespace CS2X.Core.Platforms;
 /// asm.js never came in versions. Native Client is named by its Pepper version, which is also
 /// the oldest Chrome that runs the program, the way a Windows version is the oldest Windows.
 /// Native Client on x64 has 32-bit pointers: the sandbox is 4 GB of addresses.
+///
+/// JavaScript platforms (<see cref="JavaScriptPlatform"/>): a program for one of them is
+/// JavaScript source, which a JavaScript engine runs.
+///
+///   name          runs in                                      kind
+///   es-2015       any engine that has the features below       general: a language level
+///   chrome-41     Chrome 41 and later, and no other engine     engine-specific
+///   firefox-40    Firefox 40 and later                         engine-specific
+///   safari-9     Safari 9 and later                          engine-specific
+///   node-4       node.js 4 and later                         engine-specific
+///
+/// All five have the same features, and each engine version is the oldest that has all of them
+/// (the first version with each, from the engines' compatibility tables):
+///
+///   feature                                    Chrome   Firefox   Safari   node.js
+///   typed arrays                               7        4         5.1      0.10
+///   Math.imul                                  28       20        7        0.12
+///   Math.fround                                38       26        8        0.12
+///   Math.trunc                                 38       25        8        0.12
+///   WeakMap                                    36       6         8        0.12
+///   ArrayBuffer.isView                         32       29        7        4
+///   String repeat, startsWith and endsWith     41       24        9        4
+///   String includes                            41       40        9        4
+///
+/// Nothing a program uses is newer than ECMAScript 2015: a long is two 32-bit numbers and not a
+/// BigInt (JSEmitter.Wide.cs in CS2X.Emitter.JS). A bare engine name is its platform: "chrome"
+/// is "chrome-41". Lower language levels and older engines would be more entries, each without
+/// some of the features; none exists yet.
 /// </summary>
 public static class PlatformCatalog
 {
@@ -62,6 +90,15 @@ public static class PlatformCatalog
     private const string WebAssemblySpecification = "WebAssembly Core Specification, version 2.0 (W3C): 32-bit linear memory. Threads are a separate proposal (shared memory and atomic instructions), which Emscripten's pthreads use";
     private const string AsmJsSpecification = "asm.js, Working Draft of 18 August 2014 (asmjs.org), the last one: a typed-array heap of a fixed size, one thread";
     private const string NativeClientDocumentation = "Native Client SDK, pepper_37 (Google): programs are built per architecture (x86-32, x86-64, ARM) or as portable bitcode, use ILP32 on every architecture, and have POSIX threads";
+
+    private const string JavaScriptCompatibility = "MDN browser compatibility data (developer.mozilla.org): String.prototype.repeat, startsWith and endsWith in Chrome 41, Firefox 24, Safari 9, node.js 4; String.prototype.includes in Firefox 40; Math.imul, Math.fround, Math.trunc, WeakMap and ArrayBuffer.isView in older versions of each. ECMAScript 2015 (ECMA-262, 6th edition) is the edition that has them all";
+
+    /// <summary>What every JavaScript platform so far has.</summary>
+    private static readonly string[] JavaScript2015 =
+    {
+        JavaScriptFeature.TypedArrays, JavaScriptFeature.MathImul, JavaScriptFeature.MathFround,
+        JavaScriptFeature.Library2015
+    };
 
     private static readonly string[] None = Array.Empty<string>();
 
@@ -92,7 +129,13 @@ public static class PlatformCatalog
         new HostedPlatform("nacl", "37", "x86", "Native Client with Pepper 37 (Chrome 37 and later), x86",
             HostedCode.NativeClient, CpuArchitecture.X86, 32, ThreadSupport.Preemptive, new[] { NativeClientDocumentation }),
         new HostedPlatform("pnacl", "37", null, "Portable Native Client with Pepper 37 (Chrome 37 and later)",
-            HostedCode.PortableNativeClient, null, 32, ThreadSupport.Preemptive, new[] { NativeClientDocumentation })
+            HostedCode.PortableNativeClient, null, 32, ThreadSupport.Preemptive, new[] { NativeClientDocumentation }),
+
+        new JavaScriptLanguagePlatform(2015, "JavaScript ES2015, in any browser or node.js that has it", JavaScript2015, new[] { JavaScriptCompatibility }),
+        new JavaScriptEnginePlatform(JavaScriptEngine.Chrome, 41, "JavaScript for Chrome 41 and later only", JavaScript2015, new[] { JavaScriptCompatibility }),
+        new JavaScriptEnginePlatform(JavaScriptEngine.Firefox, 40, "JavaScript for Firefox 40 and later only", JavaScript2015, new[] { JavaScriptCompatibility }),
+        new JavaScriptEnginePlatform(JavaScriptEngine.Safari, 9, "JavaScript for Safari 9 and later only", JavaScript2015, new[] { JavaScriptCompatibility }),
+        new JavaScriptEnginePlatform(JavaScriptEngine.Node, 4, "JavaScript for node.js 4 and later only", JavaScript2015, new[] { JavaScriptCompatibility })
     };
 
     /// <summary>The names "cs2x --platform" accepts, in catalog order.</summary>
@@ -115,7 +158,8 @@ public static class PlatformCatalog
 
     /// <summary>
     /// The platform with this name, or null. Case does not matter, and the default architecture may be
-    /// spelled out: "win-11-x64" is "win-11", "win-xp-x86" is "win-xp".
+    /// spelled out: "win-11-x64" is "win-11", "win-xp-x86" is "win-xp". A JavaScript engine may be
+    /// named without its version: "chrome" is "chrome-41".
     /// </summary>
     public static Platform? Find(string name)
     {
@@ -132,6 +176,7 @@ public static class PlatformCatalog
             {
                 return platform;
             }
+            if (platform is JavaScriptEnginePlatform && string.Equals(platform.Family, name, StringComparison.OrdinalIgnoreCase)) return platform;
         }
         return null;
     }

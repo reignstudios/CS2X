@@ -26,6 +26,20 @@ NullReference
 Overflow
 NullReference
 NullReference
+DivideByZero
+DivideByZero
+DivideByZero
+DivideByZero
+Overflow
+-9223372036854775808 % -1 = 0
+IndexOutOfRange
+IndexOutOfRange
+NullReference
+NullReference
+InvalidCast
+InvalidCast
+9223372036854775807 1431655765 4
+4294967295
 plain
 False
 True

@@ -392,7 +392,8 @@ public static partial class CBuilder
 
     /// <summary>
     /// The options a program with real threads needs beyond those of every program.
-    ///   MSVC for ARM   /volatile:ms. A C# volatile field is a C volatile member there, and C# promises
+    ///   MSVC for ARM   /volatile:ms. A C# volatile field is read and written as a C volatile place
+    ///                  there (CS2X_VOLATILE_READ and CS2X_VOLATILE_WRITE), and C# promises
     ///                  that a volatile read sees what was written before a volatile write. Visual C++
     ///                  gives volatile that meaning on x86 and x64 by default; for ARM its default is
     ///                  the ISO meaning, without it (Microsoft: "/volatile (volatile Keyword

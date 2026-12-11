@@ -1,0 +1,59 @@
+forward
+100
+1
+111
+backward
+0
+10
+5050
+nested
+00 | 10 found
+00 | 10 11 | 20 21 22 | not found
+found
+crossing
+abcb
+bcb
+cbcb
+abcab
+machine
+a<1b<2c2>d1>e
+<1x open
+x unbalanced
+
+cases
+zero two one other end
+one other end
+two one other end
+three end
+other end
+other three end
+cases in a loop
+02 stopped
+ stopped
+both02 stopped
+[]
+retry
+103
+20
+99
+leaving
+  try 1
+  open r1
+  close r1
+  finally 1
+  try 2
+  open r2
+  close r2
+  finally 2
+  try 3
+  open r3
+  last round
+  close r3
+  finally 3
+  done after 3
+8
+in a loop
+0x1 1x3 3x1 end
+loops
+212
+-107

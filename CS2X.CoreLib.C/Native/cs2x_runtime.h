@@ -353,6 +353,27 @@ extern cs2x_double cs2x_double_infinity;
  *   using    cs2x_using_frame: no jmp_buf and no setjmp. cs2x_throw calls cleanup(resource),
  *            which is the Dispose of the resource, and goes on to the next frame. A NULL
  *            resource is skipped, as "using" does for a null reference.
+ *
+ * What a function must still have after the jump
+ *
+ *   The jump of an exception returns into a function in the middle of it, and C promises the
+ *   value of a local the function changed after setjmp only when the local is volatile. The
+ *   scalar locals of a function with a try statement are volatile (the C emitter writes them
+ *   so). Its struct locals are not, and no local whose address the function takes is: a
+ *   volatile object may not be used through a pointer that is not volatile, which is what a
+ *   method of the struct or a "ref" parameter has, and C does not say what a compiler makes of
+ *   a volatile struct that is copied or passed as a whole. Measured with Tests/Apps/TryStructs
+ *   when struct locals were volatile: the optimized build of every compiler tried used values
+ *   from before the try statement (GCC, Clang and MSVC on Windows, wasm-2.0, asmjs, nacl-37),
+ *   and pnacl-37 did not build a copy of a struct of 2, 4 or 8 bytes that is aligned to less.
+ *
+ *   Such locals are members of one struct of the function, "kept", or their addresses are, and
+ *   every try frame of the function holds its address in the member of that name. The frame is
+ *   on the chain cs2x_try_top, which any function may read, so a compiler has to take every
+ *   call as one that may read or change those locals: it stores them before a call and reads
+ *   them again after one, and setjmp, when it returns the second time, is such a call. No
+ *   "volatile" is involved, so the locals are copied, passed and used through pointers like
+ *   any other. Nothing reads the member; it is there for the compiler. (CEmitter.Kept.cs)
  */
 typedef struct cs2x_frame {
     struct cs2x_frame* previous;
@@ -361,6 +382,7 @@ typedef struct cs2x_frame {
 
 typedef struct cs2x_try_frame {
     cs2x_frame link;
+    void* kept; /* the struct "kept" of the function, when it has one: see above */
     jmp_buf buffer;
 } cs2x_try_frame;
 

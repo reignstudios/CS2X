@@ -306,7 +306,7 @@ public sealed class ThreadEmitTests
     }
 
     [Fact]
-    public void With_real_threads_Interlocked_is_an_operation_of_the_processor_and_a_volatile_field_is_volatile()
+    public void With_real_threads_Interlocked_is_an_operation_of_the_processor_and_a_volatile_field_is_read_and_written_as_one()
     {
         // ThreadSwitching has a volatile field (Spinner.Stop) and counts with Interlocked.
         string native = Generated("Threads/ThreadSwitching", ThreadSetup.Native);
@@ -326,12 +326,16 @@ public sealed class ThreadEmitTests
             Assert.Contains("    return cs2x_interlocked_increment_32(location);\n", Function(locks, "cs2x_int32 System_Threading_Interlocked_Increment__Int32(cs2x_int32* location)"));
         }
 
-        // A volatile field is a volatile member where threads run at the same time, and an ordinary one where they take turns.
-        Assert.Contains("    cs2x_bool volatile Stop;\n", native);
+        // A volatile field is declared as an ordinary member in both. Where threads run at the
+        // same time, what makes it volatile is how it is read and written (below); a member
+        // that is declared volatile would need a cast that takes the qualifier away for "ref"
+        // of the field, and using a volatile object through a plain pointer is undefined in C.
+        Assert.Contains("    cs2x_bool Stop;\n", native);
+        Assert.DoesNotContain(" volatile Stop;", native);
         Assert.Contains("    cs2x_bool Stop;\n", emulated);
         Assert.DoesNotContain(" volatile Stop;", emulated);
 
-        // Where it is volatile it is read and written through the two macros of cs2x_threads.h
+        // With real threads it is read and written through the two macros of cs2x_threads.h
         // that give it the C# meaning: a thread that has read the field sees what the other
         // stored before it wrote the field. C's volatile does not promise that (with it alone
         // GCC keeps Program.s_chain in a register while Player waits for its turn).
@@ -349,6 +353,11 @@ public sealed class ThreadEmitTests
         Assert.DoesNotContain("Program_s_volatile++", counted);
         Assert.DoesNotContain("Program_s_volatile +=", counted);
         Assert.DoesNotContain("Program_s_volatile = ", counted);
+
+        // Its address is taken as it is, with no cast.
+        Assert.Contains(" = &Program_s_volatile;\n", counted);
+        Assert.DoesNotContain("*)&Program_s_volatile", locks);
+        Assert.DoesNotContain(" volatile Program_s_volatile", locks);
     }
 
     [Fact]

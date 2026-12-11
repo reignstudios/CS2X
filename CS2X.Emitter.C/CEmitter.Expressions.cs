@@ -358,18 +358,6 @@ public sealed partial class CEmitter
         return old;
     }
 
-    private bool IsVolatileStorage(IRExpression expression)
-    {
-        // A C# volatile field is a C volatile member where threads are real (FieldCType).
-        if (expression is IRFieldAccess { Field: { } field } && IsVolatileField(field)) return true;
-        if (!_fn.IsVolatile) return false;
-        return IRWalk.Root(expression) switch
-        {
-            IRLocal => true,
-            IRParameter parameter => _fn.Scope.Incoming.ContainsKey(parameter),
-            _ => false
-        };
-    }
 
     /// <summary>
     /// A pointer to the storage of an expression. A value without storage is first copied to a
@@ -389,12 +377,12 @@ public sealed partial class CEmitter
             {
                 throw new CEmitException($"Internal error: the address of a local of '{_fn.Method.DisplayName}' that is not in the frame of the function is taken (CEmitter.Frames.cs).");
             }
+            // No cast: nothing the emitter declares volatile has its address taken. A C# volatile
+            // field is no C volatile member (CEmitter.Threads.cs, "volatile fields"), and a local
+            // of a function with a try statement whose address is taken is not declared volatile
+            // (CEmitter.Kept.cs). Using a volatile object through a plain pointer is undefined in C.
             address = "&" + Place(expression, effects);
-
-            // Locals of a method with a try statement are volatile, and so is a volatile field where
-            // threads are real; the callee takes a plain pointer (as in C#, where a "ref" to a
-            // volatile field is not volatile either).
-            if (IsVolatileStorage(expression)) address = $"(({CType(expression.Type)}*){address})";
+            if (_fn.IsVolatile && IRWalk.Root(expression) is { } variable) _fn.AddressTaken.Add(variable);
         }
         else
         {

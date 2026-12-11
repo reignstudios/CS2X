@@ -298,8 +298,10 @@ void cs2x_thread_main(cs2x_thread* thread);
  *                of the other intrinsics), so the other 64-bit operations are loops around
  *                it, in cs2x_threads_native.c.
  *
- * The macros cast the place, so a place of any reference type, or a volatile one, fits. The
- * "ref" operations take and return void*; the emitter casts the result.
+ * The macros cast the place, so a place of any reference type fits. No place the emitter
+ * passes is declared volatile (a C# volatile field is not: see CS2X_VOLATILE_READ), so no cast
+ * here takes the qualifier away. The "ref" operations take and return void*; the emitter casts
+ * the result.
  */
 #if (defined(__clang__) && !defined(__pnacl__)) || (defined(__GNUC__) && !defined(__clang__) && (__GNUC__ > 4 || (__GNUC__ == 4 && __GNUC_MINOR__ >= 7)))
 
@@ -332,8 +334,11 @@ void cs2x_thread_main(cs2x_thread* thread);
 #define cs2x_volatile_write_ref(place, value) __atomic_store_n((void**)(place), (void*)(value), __ATOMIC_RELEASE)
 
 /*
- * A C# volatile field, which the emitter reads and writes through these two (the field is a C
- * volatile member as well). C# promises that a thread which reads the field sees everything
+ * A C# volatile field, which the emitter reads and writes through these two. The field itself
+ * is declared without "volatile": these macros make each access what it must be, and "ref" of
+ * the field, which C# allows, is then the address of an ordinary object (using an object that
+ * is defined volatile through a plain pointer is undefined in C).
+ * C# promises that a thread which reads the field sees everything
  * the writing thread stored before it wrote the field, and C's volatile does not: it keeps the
  * order of the volatile accesses among themselves and no more. With the plain accesses GCC
  * stores an ordinary variable after the volatile one that hands it to another thread, and keeps

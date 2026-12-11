@@ -44,7 +44,7 @@ namespace CS2X.Emitter.C;
 //   Interlocked, Volatile   a call is the atomic operation the method names ([CS2X.NativeAtomic],
 //                           IRMethod.AtomicName), a macro of cs2x_threads.h for an instruction of
 //                           the processor, in place of the method's C# body.
-//   volatile fields         C volatile; see "volatile fields" below.
+//   volatile fields         read and written through macros; see "volatile fields" below.
 //   the collector           threads start through it (cs2x_gc_<name>_threads.c), and BoehmGC is
 //                           built for threads (CEmitResult.CollectorDefines; PortableGC is part
 //                           of the program and needs no build of its own).
@@ -232,19 +232,27 @@ public sealed partial class CEmitter
     // ---------------------------------------------------------------------------------------------
     // volatile fields
     //
-    // Where threads are real a C# volatile field is a C volatile member or variable, and it is
-    // read and written through CS2X_VOLATILE_READ and CS2X_VOLATILE_WRITE (cs2x_threads.h; Load
-    // and Store in CEmitter.Expressions.cs): C's volatile alone does not keep the order between
-    // the field and the ordinary fields around it, which is what C# promises. (For Visual C++
-    // on ARM see CBuilder.ThreadOptions.) Everywhere else it is an ordinary field: with one
-    // thread running at a time every read sees the last write anyway, and the compiler is free
-    // to keep the field in a register.
+    // Where threads are real a C# volatile field is read and written through CS2X_VOLATILE_READ
+    // and CS2X_VOLATILE_WRITE (cs2x_threads.h; Load and Store in CEmitter.Expressions.cs), which
+    // make every access a volatile or an atomic one, in the order C# promises between the field
+    // and the ordinary fields around it; C's volatile alone does not keep that order. (For
+    // Visual C++ on ARM see CBuilder.ThreadOptions.)
+    //
+    // The member or variable itself is declared without "volatile". The macros do not need it:
+    // each casts the place to what it reads or writes. And C# takes "ref" of such a field
+    // (Interlocked, Volatile, any method), for which the callee has a plain pointer: with a
+    // volatile member that needs a cast that drops the qualifier, and using an object that is
+    // defined volatile through a plain pointer is undefined in C. As it is, the address is
+    // taken as it is, and the casts in the macros only add the qualifier, which C allows.
+    //
+    // Everywhere else it is an ordinary field: with one thread running at a time every read
+    // sees the last write anyway, and the compiler is free to keep the field in a register.
     // ---------------------------------------------------------------------------------------------
 
     private bool IsVolatileField(IRField field) => NativeThreads && field.IsVolatile;
 
-    /// <summary>The C type a field is declared with. "T volatile": for a reference it is the pointer that is volatile.</summary>
-    private string FieldCType(IRField field) => CType(field.Type) + (IsVolatileField(field) ? " volatile" : "");
+    /// <summary>The C type a field is declared with: never volatile, also for a C# volatile field (above).</summary>
+    private string FieldCType(IRField field) => CType(field.Type);
 
     /// <summary>The C lvalue of a [ThreadStatic] field: the member of the running thread's copy.</summary>
     private string ThreadStaticPlace(IRField field)

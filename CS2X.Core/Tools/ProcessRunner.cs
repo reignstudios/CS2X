@@ -2,7 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
 
-namespace CS2X.Emitter.C.Toolchain;
+namespace CS2X.Core.Tools;
 
 public sealed class ProcessResult
 {
@@ -27,8 +27,10 @@ public sealed class ProcessResult
 }
 
 /// <summary>
-/// Runs a native tool and captures what it prints. The tool inherits the environment, changed
-/// by <c>environment</c>: a variable with a value is set, one with an empty value is removed.
+/// Runs a tool (a C compiler, node.js, a built program) and captures what it prints. The tool
+/// inherits the environment, changed by <c>environment</c>: a variable with a value is set, one
+/// with an empty value is removed. Nothing here belongs to one target: every emitter, the
+/// command line and the tests use it.
 /// </summary>
 public static class ProcessRunner
 {

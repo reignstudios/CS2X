@@ -2,25 +2,28 @@ using CS2X.Core;
 using CS2X.Core.Projects;
 using CS2X.Core.Platforms;
 using CS2X.Core.Targets;
+using CS2X.Core.Tools;
 using CS2X.Emitter.C;
 using CS2X.Emitter.C.Toolchain;
+using CS2X.Emitter.JS;
 
 namespace CS2X.CLI;
 
 /// <summary>
-/// The cs2x command line: transpiles a C# project to a target (C) for a platform and optionally
-/// builds and runs it. The target is the output ("--target c"), the platform is what the program
-/// runs on ("--platform win-11").
-/// Exit codes: 0 success, 1 errors in the C# program, 2 bad command line, 3 native build failed.
+/// The cs2x command line: transpiles a C# project to a target (C or JavaScript) for a platform
+/// and optionally builds and runs it. The target is the output ("--target c", "--target js"),
+/// the platform is what the program runs on ("--platform win-11", "--platform chrome-41").
+/// Exit codes: 0 success, 1 errors in the C# program, 2 bad command line, 3 native build failed
+/// or nothing was found that runs the program.
 /// With --run the exit code of the program is returned.
 /// </summary>
 public static class Program
 {
     /// <summary>
     /// The targets of this cs2x, one per emitter: what "--target" chooses among. The first is
-    /// the one a command line without "--target" gets. Phase 1 has the C target only.
+    /// the one a command line without "--target" gets: C.
     /// </summary>
-    public static IReadOnlyList<Target> Targets { get; } = new[] { CCompiler.Target };
+    public static IReadOnlyList<Target> Targets { get; } = new[] { CCompiler.Target, JSCompiler.Target };
 
     private const int ExitSuccess = 0;
     private const int ExitCompileError = 1;
@@ -65,6 +68,9 @@ public static class Program
         var emitterOptions = new CEmitterOptions();
         var programArguments = new List<string>();
 
+        // The options that only the C target has, as they were written, for a target that refuses them.
+        var onlyC = new List<string>();
+
         for (int i = 0; i < args.Length; i++)
         {
             string argument = args[i];
@@ -87,6 +93,7 @@ public static class Program
                         string? value = Next();
                         if (value == null) return ExitUsage;
                         compilers.AddRange(value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+                        onlyC.Add(argument);
                         break;
                     }
                 case "--gc":
@@ -94,10 +101,12 @@ public static class Program
                         string? value = Next();
                         if (value == null) return ExitUsage;
                         emitterOptions.GarbageCollector = value;
+                        onlyC.Add(argument);
                         break;
                     }
                 case "--bdwgc":
                     if ((boehm = Next()) == null) return ExitUsage;
+                    onlyC.Add(argument);
                     break;
                 case "--target":
                     {
@@ -131,6 +140,7 @@ public static class Program
                     }
                 case "--multi-file":
                     emitterOptions.OutputMode = COutputMode.MultipleFiles;
+                    onlyC.Add(argument);
                     break;
                 case "--single-file":
                     emitterOptions.OutputMode = COutputMode.SingleFile;
@@ -164,15 +174,19 @@ public static class Program
                     break;
                 case "--static-constructor-checks":
                     emitterOptions.StaticConstructorChecks = true;
+                    onlyC.Add(argument);
                     break;
                 case "--thread-emulation":
                     emitterOptions.ThreadEmulation = CThreadEmulation.Best;
+                    onlyC.Add(argument);
                     break;
                 case "--thread-emulation=stackful":
                     emitterOptions.ThreadEmulation = CThreadEmulation.Stackful;
+                    onlyC.Add(argument);
                     break;
                 case "--thread-emulation=nested":
                     emitterOptions.ThreadEmulation = CThreadEmulation.Nested;
+                    onlyC.Add(argument);
                     break;
                 case "-q":
                 case "--quiet":
@@ -209,6 +223,11 @@ public static class Program
             return ExitUsage;
         }
 
+        if (ReferenceEquals(target, JSCompiler.Target))
+        {
+            return BuildJavaScript(project, output, emitterOptions, onlyC, run, debug: !optimize, quiet, programArguments);
+        }
+
         if (!string.Equals(emitterOptions.GarbageCollector, CEmitter.PortableCollector, StringComparison.OrdinalIgnoreCase)
             && !string.Equals(emitterOptions.GarbageCollector, CEmitter.BoehmCollector, StringComparison.OrdinalIgnoreCase))
         {
@@ -216,9 +235,8 @@ public static class Program
             return ExitUsage;
         }
 
-
         // Without --platform the program is for this machine. The target says whether it has anything for the platform.
-        emitterOptions.Platform ??= PlatformCatalog.Host();
+        emitterOptions.Platform ??= target.DefaultPlatform ?? PlatformCatalog.Host();
         if (target.CannotBuildFor(emitterOptions.Platform) is string unsupported)
         {
             Console.Error.WriteLine("cs2x: " + unsupported);
@@ -346,6 +364,97 @@ public static class Program
         return exitCode;
     }
 
+    /// <summary>Why an option of the C target is not one of the JS target.</summary>
+    private static string NotForJavaScript(string option)
+    {
+        string reason = option switch
+        {
+            "-c" or "--compiler" => "JavaScript is not compiled. --run runs the program with node.js",
+            "--gc" or "--bdwgc" => "the garbage collector of a JavaScript program is the one of the JavaScript engine that runs it",
+            "--multi-file" => "a JavaScript program is always one file",
+            _ => "a JavaScript program has one thread"
+        };
+        return $"cs2x: option '{option}' is not for target 'js': {reason}.";
+    }
+
+    /// <summary>"cs2x --target js": writes the program as one JavaScript file, and runs it with node.js for --run.</summary>
+    private static int BuildJavaScript(string project, string? output, CEmitterOptions given, List<string> onlyC, bool run, bool debug, bool quiet, List<string> programArguments)
+    {
+        if (onlyC.Count > 0)
+        {
+            Console.Error.WriteLine(NotForJavaScript(onlyC[0]));
+            return ExitUsage;
+        }
+
+        // Without --platform the program is for any engine that has what it needs (es-2015), not for this machine.
+        Target target = JSCompiler.Target;
+        Platform platform = given.Platform ?? target.DefaultPlatform!;
+        if (target.CannotBuildFor(platform) is string unsupported)
+        {
+            Console.Error.WriteLine("cs2x: " + unsupported);
+            return ExitUsage;
+        }
+
+        var options = new JSEmitterOptions
+        {
+            Platform = platform,
+            Debug = debug,
+            NullChecks = given.NullChecks,
+            BoundsChecks = given.BoundsChecks,
+            CastChecks = given.CastChecks,
+            ArithmeticChecks = given.ArithmeticChecks,
+            ArgumentChecks = given.ArgumentChecks,
+            StackNulling = given.StackNulling
+        };
+
+        string projectFile;
+        try
+        {
+            projectFile = ProjectLoader.ResolveProjectFile(project);
+        }
+        catch (ProjectLoadException exception)
+        {
+            Console.Error.WriteLine(CompilerDiagnostic.Error(FrontEnd.ProjectErrorId, exception.Message));
+            return ExitCompileError;
+        }
+
+        output ??= Path.Combine(Path.GetDirectoryName(projectFile)!, "obj", "cs2x");
+
+        JSCompileResult compiled = JSCompiler.Compile(projectFile, output, options);
+        foreach (CompilerDiagnostic diagnostic in compiled.Diagnostics)
+        {
+            // Standard output is reserved for the program's own output when --run is used.
+            Console.Error.WriteLine(diagnostic);
+        }
+        if (!compiled.Success || compiled.Emit == null)
+        {
+            Console.Error.WriteLine($"cs2x: {compiled.Diagnostics.Count(d => d.IsError)} error(s). No JavaScript was generated.");
+            return ExitCompileError;
+        }
+
+        if (!quiet)
+        {
+            Console.WriteLine("cs2x: wrote " + compiled.Emit.ScriptFile);
+            if (compiled.Emit.PageFile != null) Console.WriteLine($"cs2x: {compiled.Emit.PageFile} loads the program in a browser");
+        }
+        if (!run) return ExitSuccess;
+
+        if (JSRunner.FindNode() == null)
+        {
+            Console.Error.WriteLine("cs2x: the program was written and cannot be run here. " + JSRunner.MissingNodeMessage());
+            return ExitBuildError;
+        }
+        ProcessResult result = JSRunner.Run(compiled.Emit, programArguments, TimeSpan.FromMinutes(10));
+        Console.Out.Write(result.StandardOutput);
+        Console.Error.Write(result.StandardError);
+        if (result.TimedOut)
+        {
+            Console.Error.WriteLine("cs2x: the program did not finish within the time limit.");
+            return ExitBuildError;
+        }
+        return result.ExitCode;
+    }
+
     private static int ListToolchains()
     {
         IReadOnlyList<CToolchain> toolchains = CToolchainLocator.FindAll();
@@ -454,12 +563,21 @@ public static class Program
             {
                 line += "; built with " + CToolchainLocator.HostedName(hosted);
             }
+            else if (platform is JavaScriptPlatform)
+            {
+                line += "; for the target " + JSCompiler.Target.Name;
+            }
             Console.WriteLine(line);
         }
         Console.WriteLine();
         Console.WriteLine(PlatformCatalog.Find(host.Name) != null
             ? $"Without --platform: {host.Name} (this machine)."
             : $"Without --platform: {host.Description}.");
+        foreach (Target target in Targets)
+        {
+            // A target whose programs do not run on a machine has a platform of its own for a command line that names none.
+            if (target.DefaultPlatform != null) Console.WriteLine($"Without --platform, for the target {target.Name}: {target.DefaultPlatform.Name}.");
+        }
         return ExitSuccess;
     }
 
@@ -467,7 +585,7 @@ public static class Program
     {
         Console.WriteLine(
             """
-            cs2x - C# subset transpiler: a target (the output, C) for a platform
+            cs2x - C# subset transpiler: a target (the output, C or JavaScript) for a platform
 
             Usage:
               cs2x <project.csproj | directory> [options] [-- program arguments]
@@ -479,8 +597,10 @@ public static class Program
 
             Options:
                   --target <name>        the output the program is transpiled to: c (C source,
-                                         and with --compiler a native program). Default: c, the
-                                         only target so far.
+                                         and with --compiler a native program) or js (JavaScript
+                                         source: one file that a browser or node.js runs, and a
+                                         page, <project>.html, that loads it in a browser).
+                                         Default: c.
                   --platform <name>      the platform the program is for: win-xp, win-7, win-10,
                                          win-11 (x64, and 32-bit x86 for win-xp; add -x86, -x64
                                          or -arm64 for another architecture where the system has
@@ -498,20 +618,34 @@ public static class Program
                                          built for: started on a machine with another (an x86
                                          program on x64, an x64 program on ARM64), it says so
                                          and ends.
-              -o, --output <dir>         where to write the C code, and the executable when one
-                                         is built (default: <project>/obj/cs2x)
+                                         The target js has platforms of its own, and no other:
+                                         es-2015 (any browser or node.js that has JavaScript
+                                         ES2015; the default for js), or one engine from a version
+                                         on: chrome-41, firefox-40, safari-9, node-4. A program
+                                         for one engine runs in newer versions of it and refuses
+                                         to run in another engine; a program started where it
+                                         cannot run says so and ends with exit code 70.
+              -o, --output <dir>         where to write the C or JavaScript code, and the
+                                         executable when one is built (default: <project>/obj/cs2x)
                   --single-file          write the whole program as one .c file (the default)
                   --multi-file           write one header and one .c file per C# type, plus the
-                                         native runtime as separate files
+                                         native runtime as separate files. Not for the target js:
+                                         a JavaScript program is always one file.
               -c, --compiler <names>     also build an executable: gcc, clang, msvc, all or auto
                                          (comma separated for several). A hosted platform has
                                          one compiler of its own, from its SDK, and auto is that
                                          one: emcc (wasm-2.0), emcc-fastcomp (asmjs), nacl-gcc
                                          (nacl-37), pnacl-clang (pnacl-37). 'cs2x toolchains'
                                          says what was found and what was looked for.
-                  --run                  run the executable after building it (implies --compiler auto)
+                                         Not for the target js: JavaScript is not compiled.
+                  --run                  run the executable after building it (implies --compiler
+                                         auto). For the target js: run the program with node.js
+                                         (CS2X_NODE, else node on PATH).
                   --debug                build without optimization and with debug information
-                                         (an optimized GCC build for Windows has no symbol table)
+                                         (an optimized GCC build for Windows has no symbol table).
+                                         For the target js: the program says once for each
+                                         method of GC it calls, on standard error, what that
+                                         method does not do there.
                   --gc <name>            garbage collector: portable (the default, part of the
                                          generated program) or boehm (BoehmGC, built from its source).
                                          boehm is only for Windows, Linux and macOS; every other
@@ -521,6 +655,10 @@ public static class Program
                                          registers, and only where a program cannot read its own
                                          stack (asmjs, wasm-2.0) the generated code keeps them
                                          in a list of its own (a shadow stack).
+                                         Not for the target js: its collector is the one of the
+                                         JavaScript engine. No method of GC throws: GC.Collect
+                                         does nothing, and what returns a number of the heap
+                                         returns 0.
                   --bdwgc <dir>          BoehmGC source tree, for --gc boehm with a compiler
                                          (default: the one CS2X_BDWGC names, else ThirdParty/bdwgc)
 
@@ -570,13 +708,16 @@ public static class Program
                                          stack, and a program that needs more than that can give
                                          stops with a message. Without a kind: stackful where
                                          the platform has it, nested otherwise.
+            The target js has no threads: a program that can start one is refused, and so are
+            these two options.
 
             Other:
               -q, --quiet                print only diagnostics and program output
 
             Exit codes: 0 success, 1 errors in the C# program or its project, 2 a command line
-            that is refused, 3 the native build failed or no C compiler was found. With --run,
-            the exit code of the program when that is not 0.
+            that is refused, 3 the native build failed, no C compiler was found or, for the
+            target js, no node.js to run the program with. With --run, the exit code of the
+            program when that is not 0.
             """);
     }
 }

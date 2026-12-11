@@ -8,10 +8,13 @@ namespace CS2X.Core.Targets;
 /// targets, find one by name and say whether it can produce a program for a platform.
 ///
 /// A target is not a platform. The platform ("cs2x --platform", <see cref="Platform"/>) is what
-/// the program runs on, such as win-11; the target is what is written for it, such as C. The C
-/// target is the only one so far.
+/// the program runs on, such as win-11; the target is what is written for it, such as C. There
+/// are two targets: C, which is the default, and JavaScript.
 ///
-/// Names. A target is named after its language, in lower case: "c". A language that comes in
+/// A target also says which platform a program gets when none is named: for C the machine CS2X
+/// runs on, for JavaScript its general platform.
+///
+/// Names. A target is named after its language, in lower case: "c", "js". A language that comes in
 /// versions an emitter has to tell apart has the version in the name, as platforms do: a shader
 /// language would be "hlsl-5.0" (a future example; nothing of it exists). No name of a target is
 /// the name of a platform, so the command line can say which of the two a word is.
@@ -20,7 +23,7 @@ public sealed class Target
 {
     private readonly Func<Platform, bool> _supports;
 
-    public Target(string name, string description, string supportedPlatforms, Func<Platform, bool> supports)
+    public Target(string name, string description, string supportedPlatforms, Func<Platform, bool> supports, Platform? defaultPlatform = null)
     {
         if (name.Length == 0 || name != name.ToLowerInvariant() || name.Contains(' ')) throw new ArgumentException("A target name is lower case, not empty and has no space.", nameof(name));
 
@@ -28,7 +31,14 @@ public sealed class Target
         Description = description;
         SupportedPlatforms = supportedPlatforms;
         _supports = supports;
+        DefaultPlatform = defaultPlatform;
     }
+
+    /// <summary>
+    /// The platform of a program that names none ("cs2x" without "--platform"), or null when that
+    /// is the machine CS2X runs on (<see cref="PlatformCatalog.Host"/>).
+    /// </summary>
+    public Platform? DefaultPlatform { get; }
 
     /// <summary>The name the user gives to "cs2x --target": "c".</summary>
     public string Name { get; }

@@ -10,6 +10,7 @@ It uses a modified type system and produces a single native binary. All source m
 **Primary long-term goals** (from README):
 - Transpile a C# subset suitable for GPU programs and other non-.NET targets.
 - Interfaces are treated as Type Classes: methods generate monomorphic permutations based on arguments (similar to generics). No casting to interfaces.
+- Generic types and generic methods never use a target language's own generics: in every emitter they unfold into one concrete type or method per combination of caller types, as interface-typed parameters do.
 - Primitives can represent non-standard bit widths on special targets (e.g. 10/12/16-bit bytes).
 - Properties are compiled as fields (getter/setter only; no other accessors).
 - Only basic C# features are supported. No async, LINQ, pattern matching, record structs, lambdas, etc.
@@ -22,11 +23,11 @@ It uses a modified type system and produces a single native binary. All source m
 
 Agents must prioritize the following. Everything else is deferred.
 
-- **Target language**: C only, with C89 as the baseline.  
+- **Target languages**: C, with C89 as the baseline, and JavaScript (see "JavaScript target").  
   It is the most capable initial target and the foundation for later backends.  
   The C emitter supports producing either a single `.c` file or multiple `.c` files with headers.  
   When targeting MSVC, `/bigobj` is allowed.  
-  Do not implement CC65, SDCC, z88dk, Intellivision, Java, JS, HLSL, GLSL, or any other emitter yet.
+  Do not implement CC65, SDCC, z88dk, Intellivision, Java, HLSL, GLSL, or any other emitter yet.
 
 - **Garbage Collector**: PortableGC is the default collector and BoehmGC is an option (`--gc boehm`).  
   The C emitter has a pluggable GC seam, and both collectors are adapters on it.  
@@ -44,6 +45,9 @@ Agents must prioritize the following. Everything else is deferred.
   - `CS2X.Analyzer.C` – C# syntax analyzer that limits unsupported features for the C emitter
   - `CS2X.Emitter.C` – C emitter and native build (C compilers, BoehmGC)
   - `CS2X.CoreLib.C` – C-specific core library (optimized for the C emitter)
+  - `CS2X.Analyzer.JS` – C# syntax analyzer that limits unsupported features for the JS emitter
+  - `CS2X.Emitter.JS` – JavaScript emitter, and running a program with node.js
+  - `CS2X.CoreLib.JS` – JavaScript-specific core library (optimized for the JS emitter)
 
 ## Architecture Rules
 
@@ -74,17 +78,18 @@ Agents must prioritize the following. Everything else is deferred.
 - Do not remove the BoehmGC adapter. PortableGC is the default collector, specified under "PortableGC", and BoehmGC stays available as an option.
 - Do not implement EmbeddedGC. It is deferred, and this file does not specify it.
 - Do not implement SIMD, `stackalloc`, or other advanced unsafe features.
-- Do not start other language backends (Java, JS, shader languages, 6502, Z80, Intellivision, etc.).
+- Do not start other language backends beyond C and JavaScript (Java, shader languages, 6502, Z80, Intellivision, etc.).
 - Do not add async, LINQ, pattern matching, records, lambdas, or any other advanced C# feature.
 - Do not optimize for platforms that require non-standard primitive sizes or multiple memory pools yet (those attributes can be parsed but should not drive special code generation).
 
 ## Performance & Size Options
    - Maximum performance is the default for all CS2X targets: checks and safety features are opt-in.
    - Bounds checks, null checks, stack nulling (memory zeroing) and other exception-throwing runtime checks are off by default. Only options to enable them exist, solution-wide, independent of project settings.
+   - Exceptions on the C target are the one place where safety comes before speed: `try`/`catch`/`finally` are inherently slower and are not hyper-optimized. They, and what is lowered to them or passes them (`using`, `lock`, `foreach`), take the safe form on every C platform even where a faster one exists, and nothing in a method with `try` depends on undefined C or on what one compiler happens to do, so that the locals survive the jump and the garbage collectors always find what the method holds.
    - SIMD support: compile IL paths in multiple ways depending on target architecture compatibility. (Future work, not in scope yet: do not implement SIMD until it is removed from the excluded features listed above.)
 
 ## Targets and Platforms
-   - A target is the output a program is transpiled to, and `--target <name>` names it. C (`--target c`) is the only target and the default. A platform is what the program runs on, and `--platform <name>` names it (`--platform win-11`). Without `--platform` the host machine is the platform. Neither option takes the other's names: `--target win-11` is an error that names `--platform`.
+   - A target is the output a program is transpiled to, and `--target <name>` names it. C (`--target c`) is the default, and JavaScript (`--target js`) is the other target. A platform is what the program runs on, and `--platform <name>` names it (`--platform win-11`). Without `--platform` the host machine is the platform, or the target's own default where its programs do not run on a machine (`es-2015` for JavaScript). Neither option takes the other's names: `--target win-11` is an error that names `--platform`.
    - CS2X is a platform targeter: every emitter chooses what is best for the platform a program is built for (language level, compiler flags, API use).
    - A platform is a name, a version and a kind (`win-11`, `win-10-x86`). The model lives in `CS2X.Core` and has no emitter-specific fields; OS and CPU facts belong to native platforms only. Platforms are not emitters, and a target says which platforms it supports. A platform the target does not support is an error.
    - Initial platforms: `win-xp`, `win-7`, `win-10`, `win-11`, defined from the platform's documentation. Hosted platforms, where a program runs inside a host (a browser, a script engine, a sandbox) and not on an operating system: `wasm-2.0`, `asmjs`, `nacl-37`, `nacl-37-x86`, `pnacl-37`. A hosted platform has its own compiler, found the way every compiler is, and a build for it that does not find the compiler says so; the tests of a hosted platform are skipped without it. The tests also run its programs in a browser (Firefox for `wasm-2.0` and `asmjs`, Chrome for `nacl-37` and `pnacl-37`) when the environment variable `CS2X_FIREFOX` or `CS2X_CHROME` names the executable of that browser, and are skipped without it.
@@ -107,8 +112,24 @@ Agents must prioritize the following. Everything else is deferred.
    - A tuple has two to seven elements. Only tuples are deconstructed: a `Deconstruct` method is not called (CS2X1008).
 
 ## Third-party code
-   - A program is compiled against `CS2X.CoreLib.C` as its core library, which its project references in source.
+   - A program is compiled against the core library of its target (`CS2X.CoreLib.C`, or `CS2X.CoreLib.JS` for JavaScript), which its project references in source.
    - CS2X gains basic language features that fit the subset (tuples and the like). Code that relies on anything else of .NET (reflection, a large library surface, what the subset excludes) is changed to fit CS2X; CS2X is not widened for it.
+
+## Code shared between targets
+ - Every target has its own projects: `CS2X.Analyzer.<Target>`, `CS2X.CoreLib.<Target>` and `CS2X.Emitter.<Target>`.
+ - Only analyzers share source. What they share lives in the folder `CS2X.Analyzer.Common` (a folder, not a project), and each analyzer project compiles those files as linked files. An analyzer keeps its own version of a file where its target differs too much, instead of bending the shared file with conditionals.
+ - Core libraries and emitters share no source. Each `CS2X.CoreLib.<Target>` and each `CS2X.Emitter.<Target>` is complete on its own. A new one may copy from another and adapt the copy; after that the two are kept apart.
+ - No project of one target references files inside a project folder of another target.
+ - `CS2X.Core`, `CS2X.IntermediateSyntax` and `CS2X.CLI` belong to no target, and every target uses them.
+
+## JavaScript target
+ - `--target js` writes a program as one JavaScript file that a browser or node.js runs, with `CS2X.Analyzer.JS`, `CS2X.Emitter.JS` and `CS2X.CoreLib.JS`. It has the same subset and the same performance rule as C: nothing is checked unless an option asks for it.
+ - JavaScript platforms are of two kinds. A general platform is a language level (`es-2015`, the default for `--target js`), and the program runs in every engine that has it. An engine platform is one engine from a version on (`chrome-41`, `firefox-40`, `safari-9`, `node-4`): the program runs in that version and in newer ones, and in no other engine. A program started where it cannot run says so and ends with exit code 70. The platform does not choose the target: a JavaScript platform without `--target js`, or any other platform with it, is an error.
+ - The collector is the one of the engine. PortableGC and BoehmGC are for C only. No method of `GC` throws: one that returns nothing does nothing, and one that returns a value JavaScript cannot give returns the default of its type (0, false, null). Both are silent, and warn only with `--debug`. A method JavaScript can really support does what it says.
+ - The program is always one file: `--multi-file` is refused for JavaScript, for good. For a platform a browser can run, a page that loads the program (`<project>.html`) is written next to it. `--gc`, `--bdwgc`, `--compiler` and the thread options are refused as well. Unsafe code and native code in a project are refused, and so is a program that can start a thread (thread emulation for JavaScript is deferred).
+ - `long` and `ulong` are two 32-bit numbers each, wherever a value is: two locals, two fields, two arguments, two array elements. No object is made for a value, nothing needs `BigInt`, and every operation gives what it gives in C. A legacy JavaScript platform that cannot emulate wider integers may fall back to 32 bits (a rule for later: no such platform exists yet).
+ - `goto` (labels, `goto case`, `goto default`) is supported: a state loop only in a function that uses `goto`, and a plain labeled `break` or `continue` where that maps.
+
 ## PortableGC
 
 PortableGC is the default collector. BoehmGC remains an option on the same `cs2x_gc_*` seam (`--gc boehm`).
@@ -139,6 +160,6 @@ The heap is precise and does not move. How the roots in running code are found i
 
 ## When in Doubt
 
-Stay inside the Phase 1 boundary: **C (C89 baseline) + PortableGC and BoehmGC + basic C# subset**.  
+Stay inside the Phase 1 boundary: **C (C89 baseline) + PortableGC and BoehmGC + basic C# subset**, and the JavaScript target as "JavaScript target" specifies it.  
 PortableGC, specified under "PortableGC", is the default collector and BoehmGC remains an option. EmbeddedGC is deferred.  
 If a feature is not required for the current step, defer it and note the deferral in a comment or issue rather than implementing it early.

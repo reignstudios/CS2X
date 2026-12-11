@@ -51,8 +51,10 @@ public sealed class CEmitException : Exception
 ///
 ///  * 64-bit literals are built with CS2X_INT64(high, low) because C89 has no 64-bit literal suffix.
 ///
-///  * Exceptions use setjmp/longjmp frames (cs2x_try_frame). Locals of a method that contains a try
-///    statement are declared volatile so their values survive the jump.
+///  * Exceptions use setjmp/longjmp frames (cs2x_try_frame). So that the locals of a method that
+///    contains a try statement survive the jump, the scalars are declared volatile, and the
+///    structs and what the method takes the address of are kept in memory the try frame points
+///    to, without volatile (CEmitter.Kept.cs).
 ///
 ///  * A using statement is no try statement: it pushes a frame without a jmp_buf that names the
 ///    Dispose call, and cs2x_throw makes that call on its way to the try statement it jumps to

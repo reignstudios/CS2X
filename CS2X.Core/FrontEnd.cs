@@ -55,12 +55,19 @@ public static class FrontEnd
     /// so code that only serves an option (<c>#if CS2X_NULL_CHECKS</c>) is not part of a program
     /// built without it.
     /// </param>
-    public static FrontEndResult Load(string projectPath, IEnumerable<DiagnosticAnalyzer>? analyzers = null, IReadOnlyDictionary<string, bool>? buildSymbols = null)
+    /// <param name="properties">
+    /// Properties of the build that every project file sees (ProjectLoader): a target names
+    /// itself with <see cref="ProjectLoader.TargetProperty"/>, so that a project references the
+    /// core library of the target it is built for.
+    /// </param>
+    public static FrontEndResult Load(
+        string projectPath, IEnumerable<DiagnosticAnalyzer>? analyzers = null, IReadOnlyDictionary<string, bool>? buildSymbols = null,
+        IReadOnlyDictionary<string, string>? properties = null)
     {
         ProjectInfo project;
         try
         {
-            project = ProjectLoader.Load(projectPath);
+            project = ProjectLoader.Load(projectPath, properties);
         }
         catch (ProjectLoadException exception)
         {

@@ -1,0 +1,9 @@
+<Project>
+
+  <!--
+    Programs of the tests of the JavaScript target (Tests\CS2X.Tests\JSTargetTests.cs): what only
+    that target does, and what it refuses. They share the settings of the test applications.
+  -->
+  <Import Project="$(MSBuildThisFileDirectory)..\Apps\Directory.Build.props" />
+
+</Project>

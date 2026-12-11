@@ -2,8 +2,12 @@
 
   <!--
     Shared settings of the CS2X test applications. Each application is an ordinary C# project that
-    uses CS2X.CoreLib.C as its core library instead of the .NET base class library, so it also
-    opens and compiles in Visual Studio.
+    uses a CS2X core library instead of the .NET base class library, so it also opens and
+    compiles in Visual Studio.
+
+    The core library is the one of the target the program is built for. CS2X says which that is
+    with the property CS2XTarget ("c", "js"). In the IDE and in "dotnet build" the property is
+    empty, and the project is checked against the C target.
   -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
@@ -22,11 +26,17 @@
     <NoWarn>$(NoWarn);CS0649;CS0169;CS0414</NoWarn>
   </PropertyGroup>
 
-  <ItemGroup>
+  <ItemGroup Condition="'$(CS2XTarget)' != 'js'">
     <ProjectReference Include="$(MSBuildThisFileDirectory)..\..\CS2X.CoreLib.C\CS2X.CoreLib.C.csproj" />
 
     <!-- Shows the CS2X1xxx errors of the C target in the IDE and in "dotnet build". -->
     <ProjectReference Include="$(MSBuildThisFileDirectory)..\..\CS2X.Analyzer.C\CS2X.Analyzer.C.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(CS2XTarget)' == 'js'">
+    <ProjectReference Include="$(MSBuildThisFileDirectory)..\..\CS2X.CoreLib.JS\CS2X.CoreLib.JS.csproj" />
+    <ProjectReference Include="$(MSBuildThisFileDirectory)..\..\CS2X.Analyzer.JS\CS2X.Analyzer.JS.csproj"
                       OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
 

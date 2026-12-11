@@ -7,10 +7,14 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 
+#if CS2X_ANALYZER_JS
+namespace CS2X.Analyzer.JS;
+#else
 namespace CS2X.Analyzer.C;
+#endif
 
 /// <summary>
-/// Rejects the C# features that are outside the CS2X subset for the C target. These checks look at
+/// Rejects the C# features that are outside the CS2X subset for the target. These checks look at
 /// syntax, so unsupported code is reported even where the compiler would never reach it.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]

@@ -19,15 +19,29 @@ public sealed class ProjectLoadException : Exception
 /// ItemGroup, Import of plain .props/.targets files, Directory.Build.props, default **/*.cs globbing,
 /// $(Property) expansion and simple == / != / Exists conditions. Anything else is ignored.
 /// Loading through MSBuild (MSBuildWorkspace) is deferred until a project needs more than this.
+///
+/// The caller can give properties of the build ("global properties" in MSBuild): each is set in
+/// every project that is loaded, the referenced ones included, and no project file changes it.
+/// CS2X sets one, <see cref="TargetProperty"/>.
 /// </summary>
 public sealed class ProjectLoader
 {
+    /// <summary>
+    /// The property that names the target a program is built for: "CS2XTarget", with the name
+    /// "cs2x --target" takes ("c", "js"). A project file tests it in a condition to reference
+    /// the core library of that target. In the IDE and in "dotnet build" it is empty.
+    /// </summary>
+    public const string TargetProperty = "CS2XTarget";
+
     private readonly Dictionary<string, ProjectInfo> _loaded = new(StringComparer.OrdinalIgnoreCase);
+    private readonly IReadOnlyDictionary<string, string>? _properties;
+
+    private ProjectLoader(IReadOnlyDictionary<string, string>? properties) => _properties = properties;
 
     /// <summary>Loads a project from a .csproj file, or from a directory that contains exactly one.</summary>
-    public static ProjectInfo Load(string path)
+    public static ProjectInfo Load(string path, IReadOnlyDictionary<string, string>? properties = null)
     {
-        return new ProjectLoader().LoadProject(ResolveProjectFile(path));
+        return new ProjectLoader(properties).LoadProject(ResolveProjectFile(path));
     }
 
     /// <summary>Creates a project from loose source files and already loaded references.</summary>
@@ -64,7 +78,7 @@ public sealed class ProjectLoader
         var project = new ProjectInfo(Path.GetFileNameWithoutExtension(projectFile), directory, projectFile);
         _loaded.Add(projectFile, project);
 
-        var evaluation = new Evaluation(projectFile);
+        var evaluation = new Evaluation(projectFile, _properties);
         string? directoryBuildProps = FindUpwards(directory, "Directory.Build.props");
         if (directoryBuildProps != null) evaluation.Evaluate(directoryBuildProps);
         evaluation.Evaluate(projectFile);
@@ -260,12 +274,22 @@ public sealed class ProjectLoader
     {
         private readonly Dictionary<string, string> _properties = new(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> _evaluated = new(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _fixed = new(StringComparer.OrdinalIgnoreCase);
         private string _currentFile;
 
         public List<Item> Items { get; } = new();
 
-        public Evaluation(string projectFile)
+        public Evaluation(string projectFile, IReadOnlyDictionary<string, string>? properties)
         {
+            if (properties != null)
+            {
+                // Properties of the build: a project file cannot set them, as with MSBuild's global properties.
+                foreach (KeyValuePair<string, string> property in properties)
+                {
+                    _properties[property.Key] = property.Value;
+                    _fixed.Add(property.Key);
+                }
+            }
             _currentFile = projectFile;
             _properties["MSBuildProjectFile"] = Path.GetFileName(projectFile);
             _properties["MSBuildProjectName"] = Path.GetFileNameWithoutExtension(projectFile);
@@ -304,7 +328,7 @@ public sealed class ProjectLoader
                         case "PropertyGroup":
                             foreach (XElement property in element.Elements())
                             {
-                                if (Condition(property)) _properties[property.Name.LocalName] = Expand(property.Value.Trim());
+                                if (Condition(property) && !_fixed.Contains(property.Name.LocalName)) _properties[property.Name.LocalName] = Expand(property.Value.Trim());
                             }
                             break;
 

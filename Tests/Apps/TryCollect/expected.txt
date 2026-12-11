@@ -1,0 +1,21 @@
+references 0: 512
+structs 0: 9357
+parameters 0: 793
+by reference 0: 1515
+nested 0: 1017
+statements 0: 305
+expressions 0: 89
+references 1: 877
+structs 1: 2259
+parameters 1: 2358
+by reference 1: 2554
+nested 1: 2146
+statements 1: 442
+expressions 1: 104
+references 2: 930
+structs 2: 2407
+parameters 2: 2454
+by reference 2: 2618
+nested 2: 2202
+statements 2: 564
+expressions 2: 119

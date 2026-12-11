@@ -64,10 +64,10 @@ public sealed class PlatformTests
     // ---- The model and the catalog (CS2X.Core) ---------------------------------------------------
 
     [Fact]
-    public void The_catalog_has_the_Windows_profiles_and_the_hosted_platforms_and_nothing_else()
+    public void The_catalog_has_the_Windows_profiles_the_hosted_platforms_and_the_JavaScript_platforms_and_nothing_else()
     {
         Assert.Equal(
-            new[] { "win-xp", "win-xp-x64", "win-7", "win-7-x86", "win-10", "win-10-x86", "win-10-arm64", "win-11", "win-11-arm64", "wasm-2.0", "asmjs", "nacl-37", "nacl-37-x86", "pnacl-37" },
+            new[] { "win-xp", "win-xp-x64", "win-7", "win-7-x86", "win-10", "win-10-x86", "win-10-arm64", "win-11", "win-11-arm64", "wasm-2.0", "asmjs", "nacl-37", "nacl-37-x86", "pnacl-37", "es-2015", "chrome-41", "firefox-40", "safari-9", "node-4" },
             PlatformCatalog.Names);
 
         // A hosted platform runs inside a host: it has no operating system and no executable format of its own, and pointers of 32 bits.
@@ -82,7 +82,10 @@ public sealed class PlatformTests
         Assert.Equal(5, PlatformCatalog.All.OfType<HostedPlatform>().Count());
         Assert.Same(PlatformCatalog.Find("nacl-37"), PlatformCatalog.Find("nacl-37-x64"));
 
-        foreach (Platform each in PlatformCatalog.All.Where(platform => platform is not HostedPlatform))
+        // The platforms of the JavaScript target are a kind of their own (JSTargetTests).
+        Assert.Equal(5, PlatformCatalog.All.OfType<JavaScriptPlatform>().Count());
+
+        foreach (Platform each in PlatformCatalog.All.Where(platform => platform is not HostedPlatform and not JavaScriptPlatform))
         {
             NativePlatform platform = Assert.IsType<NativePlatform>(each);
             Assert.Equal("native platform", platform.KindName);
@@ -245,7 +248,7 @@ public sealed class PlatformTests
     [Fact]
     public void The_C_target_supports_native_platforms_and_nothing_else()
     {
-        foreach (Platform platform in PlatformCatalog.All) Assert.True(CCompiler.Target.Supports(platform));
+        foreach (Platform platform in PlatformCatalog.All) Assert.Equal(platform is not JavaScriptPlatform, CCompiler.Target.Supports(platform));
         Assert.True(CCompiler.Target.Supports(ClassicMacOS9()));
         Assert.False(CCompiler.Target.Supports(OtherKind()));
     }
@@ -601,7 +604,7 @@ public sealed class PlatformTests
     // ---- The command line -------------------------------------------------------------------------
 
     [Theory]
-    [InlineData("--platform", "win-9", "cs2x: unknown platform 'win-9'. The platforms are: win-xp, win-xp-x64, win-7, win-7-x86, win-10, win-10-x86, win-10-arm64, win-11, win-11-arm64, wasm-2.0, asmjs, nacl-37, nacl-37-x86, pnacl-37. Run 'cs2x platforms' for what each one is.")]
+    [InlineData("--platform", "win-9", "cs2x: unknown platform 'win-9'. The platforms are: win-xp, win-xp-x64, win-7, win-7-x86, win-10, win-10-x86, win-10-arm64, win-11, win-11-arm64, wasm-2.0, asmjs, nacl-37, nacl-37-x86, pnacl-37, es-2015, chrome-41, firefox-40, safari-9, node-4. Run 'cs2x platforms' for what each one is.")]
     [InlineData("--platform", "classic_mac-os9", "cs2x: unknown platform 'classic_mac-os9'.")]
     [InlineData("--platform", "win-11-x86", "cs2x: unknown platform 'win-11-x86'.")]
     [InlineData("--platform", null, "cs2x: option '--platform' needs a value.")]

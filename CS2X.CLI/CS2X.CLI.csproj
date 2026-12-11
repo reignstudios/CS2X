@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -10,6 +10,7 @@
   <ItemGroup>
     <ProjectReference Include="..\CS2X.Core\CS2X.Core.csproj" />
     <ProjectReference Include="..\CS2X.Emitter.C\CS2X.Emitter.C.csproj" />
+    <ProjectReference Include="..\CS2X.Emitter.JS\CS2X.Emitter.JS.csproj" />
   </ItemGroup>
 
 </Project>

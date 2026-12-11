@@ -1,0 +1,11 @@
+a call:
+argument of Registry.Add
+static constructor of Registry
+Registry.Add
+an assignment to a static field:
+argument of Settings.Value
+static constructor of Settings
+a new object:
+argument of new Item
+static constructor of Item
+constructor of Item

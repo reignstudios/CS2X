@@ -36,6 +36,11 @@ public class Resource
     }
 }
 
+public sealed class WideCounter
+{
+    public long Total;
+}
+
 public static class Program
 {
     private static int Divide(int left, int right)
@@ -204,12 +209,22 @@ public static class Program
         }
     }
 
+    private static long DivideWide(long left, long right)
+    {
+        return left / right;
+    }
+
     private static string Runtime(int test)
     {
         int[] values = new int[3];
         string text = null;
         object boxed = "text";
         int zero = 0;
+        long[] wides = new long[3];
+        long wide = 0x100000000L;
+        long wideZero = zero;
+        ulong unsignedZero = 0;
+        WideCounter counter = null;
         try
         {
             switch (test)
@@ -225,6 +240,22 @@ public static class Program
                 case 8: return Divide(int.MinValue, zero - 1).ToString();
                 case 9: return text.ToUpper();
                 case 10: throw null;
+
+                // The same checks on 64-bit integers, which are two numbers each on the JavaScript target.
+                case 11: return DivideWide(wide, wideZero).ToString();
+                case 12: return (wide % wideZero).ToString();
+                case 13: return ((ulong)wide / unsignedZero).ToString();
+                case 14: return ((ulong)wide % unsignedZero).ToString();
+                case 15: return DivideWide(long.MinValue, wideZero - 1).ToString();
+                case 16: return (wide - wide + long.MinValue).ToString() + " % -1 = " + ((wide - wide + long.MinValue) % (wideZero - 1)).ToString();
+                case 17: wides[3] = wide; break;
+                case 18: wides[zero - 1]++; break;
+                case 19: wides = null; return wides[0].ToString();
+                case 20: counter.Total += wide; break;
+                case 21: return ((long)boxed).ToString();
+                case 22: boxed = 5; return ((long)boxed).ToString();
+                case 23: return DivideWide(long.MinValue + 1, wideZero - 1).ToString() + " " + (wide / 3).ToString() + " " + ((ulong)wide % 7).ToString();
+                case 24: wides[2] = wide; wides[zero]--; return (wides[2] + wides[0]).ToString();
             }
             return "no exception";
         }
@@ -282,7 +313,7 @@ public static class Program
         Console.WriteLine(ParseOrDefault("12x", -1));
         Console.WriteLine(ParseOrDefault("", -2));
 
-        for (int test = 0; test <= 10; test++) Console.WriteLine(Runtime(test));
+        for (int test = 0; test <= 24; test++) Console.WriteLine(Runtime(test));
 
         try
         {

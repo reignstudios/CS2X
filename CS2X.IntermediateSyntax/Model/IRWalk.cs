@@ -1,9 +1,7 @@
-using CS2X.IntermediateSyntax;
+namespace CS2X.IntermediateSyntax;
 
-namespace CS2X.Emitter.C;
-
-/// <summary>Tree walks over IR statements and expressions.</summary>
-internal static class IRWalk
+/// <summary>Tree walks over IR statements and expressions, for every emitter.</summary>
+public static class IRWalk
 {
     public static IEnumerable<IRExpression> Children(IRExpression expression)
     {

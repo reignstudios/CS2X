@@ -2,6 +2,7 @@ using System.Text.RegularExpressions;
 using CS2X.Core.Platforms;
 using CS2X.Emitter.C;
 using CS2X.Emitter.C.Toolchain;
+using CS2X.Emitter.JS;
 using Xunit;
 
 namespace CS2X.Tests;
@@ -118,7 +119,7 @@ public sealed class DocsTests
             if (!docs.Contains("`" + name + "`", StringComparison.Ordinal)) missing.Add(name);
         }
 
-        // The platforms are two tables (native and hosted): one row for each, and no row for a platform that does not exist.
+        // The platforms are three tables (native, hosted and JavaScript): one row for each, and no row for a platform that does not exist.
         int start = docs.IndexOf("\n## Platforms\n", StringComparison.Ordinal);
         int end = docs.IndexOf("\n## Compilers\n", StringComparison.Ordinal);
         Assert.True(start >= 0 && end > start, "DOCS.md has no section \"Platforms\" before \"Compilers\".");
@@ -134,15 +135,17 @@ public sealed class DocsTests
         var missing = new List<string>();
 
         // What C# code can test with #if.
-        foreach (string symbol in CEmitter.BuildSymbols(null).Keys)
+        foreach (string symbol in CEmitter.BuildSymbols(null).Keys.Concat(JSEmitter.BuildSymbols(null).Keys).Distinct())
         {
             if (!docs.Contains("`" + symbol + "`", StringComparison.Ordinal)) missing.Add(symbol);
         }
+        Assert.Contains(JSCompiler.TargetSymbol, JSEmitter.BuildSymbols(null).Keys);
 
         // The environment variables of CS2X that the compiler reads (those of the system, such as PATH, are not its own).
-        string emitter = Path.Combine(TestEnvironment.RepositoryRoot, "CS2X.Emitter.C");
-        var variables = new SortedSet<string>(StringComparer.Ordinal);
-        foreach (string file in Directory.GetFiles(emitter, "*.cs", SearchOption.AllDirectories))
+        var variables = new SortedSet<string>(StringComparer.Ordinal) { JSRunner.NodeVariable };
+        IEnumerable<string> sources = new[] { "CS2X.Emitter.C", "CS2X.Emitter.JS" }
+            .SelectMany(emitter => Directory.GetFiles(Path.Combine(TestEnvironment.RepositoryRoot, emitter), "*.cs", SearchOption.AllDirectories));
+        foreach (string file in sources)
         {
             if (file.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar, StringComparison.Ordinal)) continue;
             foreach (Match match in Regex.Matches(File.ReadAllText(file), "(?:GetEnvironmentVariable|Setting)\\(\"(CS2X_[A-Z0-9_]+|MSYS2_ROOT)\"\\)")) variables.Add(match.Groups[1].Value);
@@ -158,5 +161,8 @@ public sealed class DocsTests
         // The exit codes of the command line, and the one of a program on the wrong kind of processor.
         foreach (int code in new[] { 0, 1, 2, 3 }) Assert.Contains("\n| " + code + " | ", docs);
         Assert.Contains("exit code " + CPlatformSettings.WrongSystemExitCode, docs);
+
+        // A JavaScript program in an engine it was not built for ends with the same code.
+        Assert.Equal(CPlatformSettings.WrongSystemExitCode, JSEmitter.WrongEngineExitCode);
     }
 }

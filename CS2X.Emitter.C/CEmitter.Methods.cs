@@ -13,8 +13,8 @@ public sealed partial class CEmitter
 
         /// <summary>
         /// Signature names of parameters that are copied into a local of the real name: a volatile
-        /// one in a function with a try statement, and with a shadow stack a member of the
-        /// function's frame (see "Shadow stack" in CEmitter.Collector.cs).
+        /// one in a function with a try statement (a scalar the function assigns to), and with a
+        /// shadow stack a member of the function's frame (see "Shadow stack" in CEmitter.Collector.cs).
         /// </summary>
         public readonly Dictionary<IRParameter, string> Incoming = new();
         public readonly Dictionary<IRLocal, string> Locals = new();
@@ -58,8 +58,18 @@ public sealed partial class CEmitter
         /// <summary>Shadow stack: the statements <see cref="OffFrame"/> relies on to contain nothing that can collect.</summary>
         public HashSet<IRStatement>? Quiet;
 
-        /// <summary>True when the method has a try statement: locals must be volatile (setjmp/longjmp rule).</summary>
+        /// <summary>
+        /// True when the method has a try statement: its locals must survive the jump of an
+        /// exception into it (setjmp/longjmp rule). Scalars are volatile, structs are members of
+        /// "kept" (see "Locals of a function with a try statement" in CEmitter.Kept.cs).
+        /// </summary>
         public bool IsVolatile;
+
+        /// <summary>
+        /// In such a method: the locals and parameters (IRLocal, IRParameter) the code takes the
+        /// address of. They are not volatile; "kept" holds their addresses instead.
+        /// </summary>
+        public readonly HashSet<object> AddressTaken = new(ReferenceEqualityComparer.Instance);
         public readonly List<TryEntry> TryStack = new();
         public readonly Stack<int> BreakDepths = new();
         public readonly Stack<int> ContinueDepths = new();
@@ -106,6 +116,7 @@ public sealed partial class CEmitter
             scope.Used.Add(Roots);
             scope.Used.Add("link");
         }
+        if (method.HasTry) scope.Used.Add(Kept);
         _scopes.Add(method, scope);
 
         HashSet<IRParameter>? assigned = null;
@@ -121,7 +132,8 @@ public sealed partial class CEmitter
                     IRIncrement increment => increment.Target,
                     _ => null
                 };
-                if (target != null && IRWalk.Root(target) is IRParameter { IsByReference: false } parameter) assigned.Add(parameter);
+                // A struct needs no copy: the parameter itself is kept (CEmitter.Kept.cs).
+                if (target != null && IRWalk.Root(target) is IRParameter { IsByReference: false, Type.Kind: not IRTypeKind.Struct } parameter) assigned.Add(parameter);
             }
         }
         if (_shadow && HasBody(method) && !IsAtomicOperation(method))
@@ -159,7 +171,7 @@ public sealed partial class CEmitter
             name = UniqueLocal(scope, local.Name);
             scope.Locals.Add(local, name);
         }
-        return InFrame(local) ? RootsPrefix + name : name;
+        return InFrame(local) ? RootsPrefix + name : IsKept(local) ? KeptPrefix + name : name;
     }
 
     /// <summary>
@@ -348,8 +360,8 @@ public sealed partial class CEmitter
         w.Open();
         bool hasDeclarations = false;
         var members = new List<string>(); // of the frame (shadow stack)
+        var kept = new List<string>();    // of "kept" (a function with a try statement)
         var entry = new List<string>();
-        string qualifier = _fn.IsVolatile ? " volatile" : "";
         if (HasSelfShim(method) && IRWalk.AllExpressions(method.Body).Any(expression => expression is IRThis))
         {
             string type = CType(method.DeclaringType);
@@ -361,11 +373,11 @@ public sealed partial class CEmitter
             if (!scope.Incoming.TryGetValue(parameter, out string? incoming)) continue;
             if (IsSlotType(parameter.Type))
             {
-                members.Add($"{CType(parameter.Type)}{qualifier} {scope.Parameters[parameter]};");
+                members.Add($"{CType(parameter.Type)}{Qualifier(parameter.Type, parameter)} {scope.Parameters[parameter]};");
                 entry.Add($"{RootsPrefix}{scope.Parameters[parameter]} = {incoming};");
                 continue;
             }
-            w.Line($"{CType(parameter.Type)} volatile {scope.Parameters[parameter]} = {incoming};");
+            w.Line($"{CType(parameter.Type)}{Qualifier(parameter.Type, parameter)} {scope.Parameters[parameter]} = {incoming};");
             hasDeclarations = true;
         }
         foreach (KeyValuePair<IRLocal, string> local in scope.Locals)
@@ -374,11 +386,33 @@ public sealed partial class CEmitter
             string type = CType(local.Key.Type);
             if (InFrame(local.Key))
             {
-                members.Add($"{type}{qualifier} {local.Value};");
+                members.Add($"{type}{Qualifier(local.Key.Type, local.Key)} {local.Value};");
                 continue;
             }
-            w.Line($"{type}{qualifier} {local.Value}{StackNulling(type)};");
+            if (IsKept(local.Key))
+            {
+                kept.Add($"{type} {local.Value};");
+                continue;
+            }
+            w.Line($"{type}{Qualifier(local.Key.Type, local.Key)} {local.Value}{StackNulling(type)};");
             hasDeclarations = true;
+        }
+        if (_fn.IsVolatile)
+        {
+            // What is not a member of "kept" or of the frame, and must be kept as well: its address is a member.
+            foreach (IRParameter parameter in method.Parameters)
+            {
+                if (!KeptByAddress(parameter)) continue;
+                string name = scope.Parameters[parameter];
+                kept.Add($"{CType(parameter.Type)}* {name};");
+                entry.Add($"{KeptPrefix}{name} = &{name};");
+            }
+            foreach (KeyValuePair<IRLocal, string> local in scope.Locals)
+            {
+                if (!KeptByAddress(local.Key)) continue;
+                kept.Add($"{CType(local.Key.Type)}* {local.Value};");
+                entry.Add($"{KeptPrefix}{local.Value} = &{local.Value};");
+            }
         }
         foreach ((string type, string name, string text) in _fn.Temporaries)
         {
@@ -410,8 +444,16 @@ public sealed partial class CEmitter
         }
         if (_fn.YieldCounter != null)
         {
-            // Volatile in a function with a try statement, like every local there (setjmp/longjmp rule).
-            w.Line($"int{qualifier} {_fn.YieldCounter} = CS2X_YIELD_INTERVAL;");
+            // Volatile in a function with a try statement, like every scalar local there (setjmp/longjmp rule).
+            w.Line($"int{(_fn.IsVolatile ? " volatile" : "")} {_fn.YieldCounter} = CS2X_YIELD_INTERVAL;");
+            hasDeclarations = true;
+        }
+        if (kept.Count > 0)
+        {
+            w.Line("struct");
+            w.Open();
+            foreach (string member in kept) w.Line(member);
+            w.Close($" {Kept}{(_options.StackNulling ? " = {0}" : "")};");
             hasDeclarations = true;
         }
         if (hasDeclarations && _fn.Body.Length > 0) w.Line();
@@ -419,7 +461,7 @@ public sealed partial class CEmitter
         foreach (string line in entry) w.Line(line);
         if (ownTrigger != null) w.Line(ownTrigger);
         if (yieldEntry) w.Line("CS2X_YIELD_ENTRY();");
-        w.Raw(_shadow ? WithFrame(_fn.Body.ToString(), onChain) : _fn.Body.ToString());
+        w.Raw(WithFrame(_fn.Body.ToString(), onChain, kept.Count > 0));
         w.Close();
         w.Line();
         _fn = null!;
@@ -428,10 +470,13 @@ public sealed partial class CEmitter
     /// <summary>
     /// Shadow stack: a line of a function body that is there only when the function has a frame
     /// on the chain (<see cref="ChainMark"/>), or only when it has none (<see cref="PlainMark"/>).
-    /// Which it is, is known when the whole body has been emitted.
+    /// A function with a try statement: a line that is there only when the function has the
+    /// struct "kept" (<see cref="KeptMark"/>). Which it is, is known when the whole body has
+    /// been emitted.
     /// </summary>
     private const string ChainMark = "\u0001chain:";
     private const string PlainMark = "\u0001plain:";
+    private const string KeptMark = "\u0001kept:";
 
     /// <summary>Where a function returns: its frame goes off the chain.</summary>
     private void PopFrame()
@@ -439,7 +484,7 @@ public sealed partial class CEmitter
         if (_shadow) Line($"{ChainMark}CS2X_SHADOW_POP({Roots});");
     }
 
-    private static string WithFrame(string body, bool onChain)
+    private static string WithFrame(string body, bool onChain, bool hasKept)
     {
         if (!body.Contains('\u0001')) return body;
         var result = new StringBuilder(body.Length);
@@ -452,9 +497,19 @@ public sealed partial class CEmitter
                 continue;
             }
             string rest = line.Substring(mark);
-            bool forChain = rest.StartsWith(ChainMark, StringComparison.Ordinal);
-            if (forChain != onChain) continue;
-            result.Append(line, 0, mark).Append(rest, (forChain ? ChainMark : PlainMark).Length, rest.Length - (forChain ? ChainMark : PlainMark).Length).Append('\n');
+            string used;
+            if (rest.StartsWith(KeptMark, StringComparison.Ordinal))
+            {
+                if (!hasKept) continue;
+                used = KeptMark;
+            }
+            else
+            {
+                bool forChain = rest.StartsWith(ChainMark, StringComparison.Ordinal);
+                if (forChain != onChain) continue;
+                used = forChain ? ChainMark : PlainMark;
+            }
+            result.Append(line, 0, mark).Append(rest, used.Length, rest.Length - used.Length).Append('\n');
         }
         // The body ended with a line end, which the split turned into one empty line more.
         if (result.Length > 0) result.Length--;
@@ -727,10 +782,12 @@ public sealed partial class CEmitter
         return Value(expression);
     }
 
-    /// <summary>True when the text is a variable: a name, or with a shadow stack a member of the function's frame.</summary>
+    /// <summary>True when the text is a variable: a name, with a shadow stack a member of the function's frame, or a member of "kept".</summary>
     private bool IsIdentifier(string text)
     {
-        int start = _shadow && text.StartsWith(RootsPrefix, StringComparison.Ordinal) ? RootsPrefix.Length : 0;
+        int start = _shadow && text.StartsWith(RootsPrefix, StringComparison.Ordinal) ? RootsPrefix.Length
+            : _fn is { IsVolatile: true } && text.StartsWith(KeptPrefix, StringComparison.Ordinal) ? KeptPrefix.Length
+            : 0;
         for (int i = start; i < text.Length; i++)
         {
             char c = text[i];
@@ -931,7 +988,8 @@ public sealed partial class CEmitter
     //
     //   {
     //       frame f; pending = NULL;
-    //       push f;                                  (f.link.previous = cs2x_try_top; f.link.cleanup = NULL; cs2x_try_top = &f.link;)
+    //       push f;                                  (f.link.previous = cs2x_try_top; f.link.cleanup = NULL; cs2x_try_top = &f.link;
+    //                                                 and f.kept = &kept; when the function has that struct: CEmitter.Kept.cs)
     //       if (setjmp(f) == 0) {
     //           { frame g; push g;
     //             if (setjmp(g) == 0) { A; pop g; }
@@ -1110,6 +1168,7 @@ public sealed partial class CEmitter
     {
         Line($"{frame}.link.previous = cs2x_try_top;");
         Line($"{frame}.link.cleanup = NULL;");
+        Line($"{KeptMark}{frame}.kept = &{Kept};");
         Line($"cs2x_try_top = &{frame}.link;");
     }
 
@@ -1117,8 +1176,8 @@ public sealed partial class CEmitter
     // using
     //
     // C89 lowering: a using statement means "try { body } finally { resource.Dispose(); }", and it
-    // is not emitted as one. A try statement costs a setjmp on entry and makes every local of the
-    // function volatile, because longjmp returns into the function. A using statement needs neither:
+    // is not emitted as one. A try statement costs a setjmp on entry and makes every scalar local of
+    // the function volatile, because longjmp returns into the function. A using statement needs neither:
     // all that must happen when an exception passes is one call that is known at compile time. So it
     // pushes a cs2x_using_frame, which holds that call and the resource and has no jmp_buf, onto the
     // chain of try frames. cs2x_throw pops the frames above the try statement it jumps to and

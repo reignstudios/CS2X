@@ -1,0 +1,4 @@
+collected
+GetTotalMemory: 0 0
+CollectionCount: 0 0
+1000
