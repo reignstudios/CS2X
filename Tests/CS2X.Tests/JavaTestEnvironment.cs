@@ -69,6 +69,25 @@ internal static class JavaTestEnvironment
         })).Value;
     }
 
+    /// <summary>
+    /// The name of an environment variable of the tests: a file that gets one line for each
+    /// program the tests build and for each one they run, with the compiler or the virtual
+    /// machine that was used and, below the line of a build, what the Java compiler printed.
+    /// It shows which JDK a test run used (CS2X_JDK) and whether its compiler warns.
+    /// </summary>
+    public const string LogVariable = "CS2X_TEST_JAVA_LOG";
+
+    private static readonly object LogLock = new();
+
+    private static void Log(string line, string output)
+    {
+        string? file = Environment.GetEnvironmentVariable(LogVariable);
+        if (string.IsNullOrWhiteSpace(file)) return;
+        var text = new System.Text.StringBuilder(line).Append('\n');
+        foreach (string each in output.Replace("\r\n", "\n").Split('\n', StringSplitOptions.RemoveEmptyEntries)) text.Append("    | ").Append(each).Append('\n');
+        lock (LogLock) File.AppendAllText(file, text.ToString());
+    }
+
     public static void SkipWithoutJdk()
     {
         Assert.SkipWhen(JavaToolchain.Find() == null, JavaToolchain.MissingMessage());
@@ -78,7 +97,12 @@ internal static class JavaTestEnvironment
     public static JavaBuildResult Build(JavaCompileResult compiled)
     {
         Assert.True(compiled.Success, "Transpiling failed:\n" + string.Join("\n", compiled.Diagnostics));
-        JavaBuildResult built = Built.GetOrAdd(compiled.Emit!.OutputDirectory, _ => new Lazy<JavaBuildResult>(() => JavaBuilder.Build(compiled.Emit!))).Value;
+        JavaBuildResult built = Built.GetOrAdd(compiled.Emit!.OutputDirectory, _ => new Lazy<JavaBuildResult>(() =>
+        {
+            JavaBuildResult result = JavaBuilder.Build(compiled.Emit!);
+            Log($"build|{result.Toolchain?.Compiler}|Java {result.Toolchain?.Version}|{result.Toolchain?.Source}|{(result.Success ? "ok" : "failed")}|{compiled.Emit!.OutputDirectory}", result.Output);
+            return result;
+        })).Value;
         Assert.True(built.Success, "The Java compiler refused the program:\n" + built.CommandLine + "\n" + built.Output);
         return built;
     }
@@ -87,6 +111,7 @@ internal static class JavaTestEnvironment
     public static ProcessResult Run(JavaBuildResult built, params string[] arguments)
     {
         ProcessResult run = JavaRunner.Run(built, arguments, TimeSpan.FromMinutes(2));
+        Log($"run|{built.Toolchain?.Launcher}|Java {built.Toolchain?.Version}|{built.Toolchain?.Source}|exit {run.ExitCode}|{built.JarFile}", "");
         Assert.False(run.TimedOut, "The program did not finish in time.\n" + run.Output);
         return run;
     }
