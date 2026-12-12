@@ -118,9 +118,23 @@ public sealed partial class CEmitter
         if (program.EntryPoint == null) throw new CEmitException("The program has no entry point.");
         if (program.ObjectType == null || program.StringType == null) throw new CEmitException("The program has no core library (System.Object and System.String are required).");
 
+        IRWrittenOrder.UseLowered(program, NeedsWrittenOrder);
         var emitter = new CEmitter(program, options);
         return emitter.Write(project, outputDirectory);
     }
+
+    /// <summary>
+    /// The choice, for one call, between the two forms of a call whose arguments are written in
+    /// another order than the parameters (<see cref="IRWrittenOrder"/>); <see cref="Emit"/> asks
+    /// it for every such call before anything reads the method bodies. The C this
+    /// emitter writes evaluates the receiver of a call and then its arguments in parameter order
+    /// (what C leaves open between the arguments of a call is settled in Operands, CEmitter.Expressions.cs).
+    /// So the direct form is what C# does unless the program can tell parameter order from
+    /// written order, and only a call where it can needs the lowered form, whose locals hold what
+    /// the arguments written too early evaluate. Every other call keeps the direct form: the same
+    /// C as for arguments written in parameter order, with no local added.
+    /// </summary>
+    private static bool NeedsWrittenOrder(IRWrittenOrder call) => call.ParameterOrderCanBeObserved;
 
     // ---------------------------------------------------------------------------------------------
     // Output files

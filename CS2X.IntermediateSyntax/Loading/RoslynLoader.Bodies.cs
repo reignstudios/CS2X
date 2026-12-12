@@ -60,6 +60,9 @@ public sealed partial class RoslynLoader
         public bool IsLocalFunction;
         public IMethodSymbol? OwnerSymbol;
         public int TemporaryCount;
+
+        /// <summary>Counts the locals of lowered forms (IRWrittenOrder), which are apart from the temporaries.</summary>
+        public int ArgumentLocalCount;
     }
 
     private BodyContext _ctx = null!;

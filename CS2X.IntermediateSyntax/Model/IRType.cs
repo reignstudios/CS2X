@@ -331,6 +331,13 @@ public sealed class IRMethod
     /// <summary>True when the body contains a lock statement (<see cref="IRLock"/>).</summary>
     public bool HasLock { get; set; }
 
+    /// <summary>
+    /// The calls of the body whose arguments are written in another order than the parameters, each
+    /// in its direct and its lowered form. An emitter chooses between the two for each call
+    /// (<see cref="IRWrittenOrder.UseLowered(IRProgram, Func{IRWrittenOrder, bool})"/>).
+    /// </summary>
+    public List<IRWrittenOrder> WrittenOrders { get; } = new();
+
     public IRSourceLocation? Location { get; set; }
 
     public bool HasThis => !IsStatic && !IsNativeFactory;

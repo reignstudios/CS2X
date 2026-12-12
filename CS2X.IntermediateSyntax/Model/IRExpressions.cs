@@ -6,6 +6,12 @@ public abstract class IRExpression
 
     /// <summary>The concrete type of the value this expression produces.</summary>
     public IRType Type { get; }
+
+    /// <summary>
+    /// Set on a call whose arguments are written in another order than the parameters: the call in
+    /// both forms, this node being the direct one (<see cref="IRWrittenOrder"/>). Null on every other node.
+    /// </summary>
+    public IRWrittenOrder? WrittenOrder { get; internal set; }
 }
 
 /// <summary>
@@ -54,7 +60,7 @@ public sealed class IRFieldAccess : IRExpression
     }
 
     /// <summary>Null for static fields.</summary>
-    public IRExpression? Instance { get; }
+    public IRExpression? Instance { get; internal set; }
     public IRField Field { get; }
 }
 
@@ -66,8 +72,8 @@ public sealed class IRArrayElement : IRExpression
         Index = index;
     }
 
-    public IRExpression Array { get; }
-    public IRExpression Index { get; }
+    public IRExpression Array { get; internal set; }
+    public IRExpression Index { get; internal set; }
 }
 
 public sealed class IRCall : IRExpression
@@ -84,10 +90,10 @@ public sealed class IRCall : IRExpression
     public IRMethod Method { get; }
 
     /// <summary>The receiver. For value types it must be addressable or it is copied to a temporary.</summary>
-    public IRExpression? Instance { get; }
+    public IRExpression? Instance { get; internal set; }
 
     /// <summary>Arguments in parameter order. By-reference arguments are storage locations.</summary>
-    public IReadOnlyList<IRExpression> Arguments { get; }
+    public IReadOnlyList<IRExpression> Arguments { get; internal set; }
 
     /// <summary>True to dispatch through the receiver's virtual table.</summary>
     public bool IsVirtual { get; }
@@ -103,7 +109,7 @@ public sealed class IRNewObject : IRExpression
 
     /// <summary>The constructor to run on the new instance, or null to only allocate a zeroed instance.</summary>
     public IRMethod? Constructor { get; }
-    public IReadOnlyList<IRExpression> Arguments { get; }
+    public IReadOnlyList<IRExpression> Arguments { get; internal set; }
 }
 
 public sealed class IRNewArray : IRExpression
@@ -114,10 +120,10 @@ public sealed class IRNewArray : IRExpression
         Elements = elements;
     }
 
-    public IRExpression Length { get; }
+    public IRExpression Length { get; internal set; }
 
     /// <summary>Initial element values, or null for a zeroed array.</summary>
-    public IReadOnlyList<IRExpression>? Elements { get; }
+    public IReadOnlyList<IRExpression>? Elements { get; internal set; }
 }
 
 public enum IRUnaryOperator
@@ -137,7 +143,7 @@ public sealed class IRUnary : IRExpression
     }
 
     public IRUnaryOperator Operator { get; }
-    public IRExpression Operand { get; }
+    public IRExpression Operand { get; internal set; }
 }
 
 public enum IRBinaryOperator
@@ -176,8 +182,8 @@ public sealed class IRBinary : IRExpression
     }
 
     public IRBinaryOperator Operator { get; }
-    public IRExpression Left { get; }
-    public IRExpression Right { get; }
+    public IRExpression Left { get; internal set; }
+    public IRExpression Right { get; internal set; }
 }
 
 public sealed class IRAssignment : IRExpression
@@ -188,8 +194,8 @@ public sealed class IRAssignment : IRExpression
         Value = value;
     }
 
-    public IRExpression Target { get; }
-    public IRExpression Value { get; }
+    public IRExpression Target { get; internal set; }
+    public IRExpression Value { get; internal set; }
 }
 
 /// <summary><c>target op= value</c> with a built-in operator; the result is converted back to the target type.</summary>
@@ -203,8 +209,8 @@ public sealed class IRCompoundAssignment : IRExpression
     }
 
     public IRBinaryOperator Operator { get; }
-    public IRExpression Target { get; }
-    public IRExpression Value { get; }
+    public IRExpression Target { get; internal set; }
+    public IRExpression Value { get; internal set; }
 }
 
 public sealed class IRIncrement : IRExpression
@@ -216,7 +222,7 @@ public sealed class IRIncrement : IRExpression
         IsPostfix = isPostfix;
     }
 
-    public IRExpression Target { get; }
+    public IRExpression Target { get; internal set; }
     public bool IsDecrement { get; }
     public bool IsPostfix { get; }
 }
@@ -230,9 +236,9 @@ public sealed class IRConditional : IRExpression
         WhenFalse = whenFalse;
     }
 
-    public IRExpression Condition { get; }
-    public IRExpression WhenTrue { get; }
-    public IRExpression WhenFalse { get; }
+    public IRExpression Condition { get; internal set; }
+    public IRExpression WhenTrue { get; internal set; }
+    public IRExpression WhenFalse { get; internal set; }
 }
 
 public enum IRCastKind
@@ -261,7 +267,7 @@ public sealed class IRCast : IRExpression
         Kind = kind;
     }
 
-    public IRExpression Operand { get; }
+    public IRExpression Operand { get; internal set; }
     public IRCastKind Kind { get; }
 }
 
@@ -274,7 +280,7 @@ public sealed class IRIsInstance : IRExpression
         TargetType = targetType;
     }
 
-    public IRExpression Operand { get; }
+    public IRExpression Operand { get; internal set; }
     public IRType TargetType { get; }
 }
 
@@ -282,7 +288,7 @@ public sealed class IRIsInstance : IRExpression
 public sealed class IRAsInstance : IRExpression
 {
     public IRAsInstance(IRExpression operand, IRType targetType) : base(targetType) => Operand = operand;
-    public IRExpression Operand { get; }
+    public IRExpression Operand { get; internal set; }
 }
 
 /// <summary>Creates a delegate over a method, optionally bound to a target object.</summary>
@@ -295,7 +301,7 @@ public sealed class IRDelegateCreation : IRExpression
         IsVirtual = isVirtual;
     }
 
-    public IRExpression? Target { get; }
+    public IRExpression? Target { get; internal set; }
     public IRMethod Method { get; }
 
     /// <summary>True when the method must be looked up in the target's virtual table.</summary>
@@ -314,6 +320,6 @@ public sealed class IRSequence : IRExpression
         Value = value;
     }
 
-    public IReadOnlyList<IRExpression> Effects { get; }
-    public IRExpression Value { get; }
+    public IReadOnlyList<IRExpression> Effects { get; internal set; }
+    public IRExpression Value { get; internal set; }
 }

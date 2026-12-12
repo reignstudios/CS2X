@@ -118,6 +118,10 @@ Agents must prioritize the following. Everything else is deferred.
    - A tuple is a plain value struct, `System.ValueTuple` of `CS2X.CoreLib.C`: no heap allocation, no checks. Element names exist only in C#; `(int a, int b)` and `(int, int)` are one type in IntermediateSyntax, so emitters see ordinary structs and need no tuple support.
    - A tuple has two to seven elements. Only tuples are deconstructed: a `Deconstruct` method is not called (CS2X1008).
 
+## Named arguments
+   - Named arguments are part of the basic subset, in any order and on every form of call: methods, constructors and constructor initializers, delegates, local functions, extension methods and indexers. No such call is refused on any target, whatever its arguments do.
+   - C# evaluates the arguments in the order they are written and passes them in parameter order. For a call whose arguments are written in another order, `CS2X.IntermediateSyntax` has both forms: the direct one, an ordinary call with the arguments in parameter order, and a lowered one, where compiler-generated locals hold what is passed, evaluated in written order. It always offers the lowered form and never decides: each emitter chooses for each call, in its own code. A call that does not need the lowered form keeps the direct one, with the output and the speed of a call written in parameter order.
+
 ## Third-party code
    - A program is compiled against the core library of its target (`CS2X.CoreLib.C`, `CS2X.CoreLib.JS` for JavaScript, `CS2X.CoreLib.Java` for Java, or `CS2X.CoreLib.Python` for Python), which its project references in source.
    - CS2X gains basic language features that fit the subset (tuples and the like). Code that relies on anything else of .NET (reflection, a large library surface, what the subset excludes) is changed to fit CS2X; CS2X is not widened for it.

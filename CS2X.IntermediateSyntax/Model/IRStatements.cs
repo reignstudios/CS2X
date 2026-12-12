@@ -17,7 +17,7 @@ public sealed class IREmptyStatement : IRStatement
 public sealed class IRExpressionStatement : IRStatement
 {
     public IRExpressionStatement(IRExpression expression) => Expression = expression;
-    public IRExpression Expression { get; }
+    public IRExpression Expression { get; internal set; }
 }
 
 /// <summary>
@@ -33,7 +33,7 @@ public sealed class IRLocalDeclaration : IRStatement
     }
 
     public IRLocal Local { get; }
-    public IRExpression? Initializer { get; }
+    public IRExpression? Initializer { get; internal set; }
 }
 
 public sealed class IRIf : IRStatement
@@ -45,7 +45,7 @@ public sealed class IRIf : IRStatement
         WhenFalse = whenFalse;
     }
 
-    public IRExpression Condition { get; }
+    public IRExpression Condition { get; internal set; }
     public IRStatement WhenTrue { get; }
     public IRStatement? WhenFalse { get; }
 }
@@ -58,7 +58,7 @@ public sealed class IRWhile : IRStatement
         Body = body;
     }
 
-    public IRExpression Condition { get; }
+    public IRExpression Condition { get; internal set; }
     public IRStatement Body { get; }
 }
 
@@ -71,7 +71,7 @@ public sealed class IRDoWhile : IRStatement
     }
 
     public IRStatement Body { get; }
-    public IRExpression Condition { get; }
+    public IRExpression Condition { get; internal set; }
 }
 
 public sealed class IRFor : IRStatement
@@ -94,7 +94,7 @@ public sealed class IRSwitchSection
 public sealed class IRSwitch : IRStatement
 {
     public IRSwitch(IRExpression value) => Value = value;
-    public IRExpression Value { get; }
+    public IRExpression Value { get; internal set; }
     public List<IRSwitchSection> Sections { get; } = new();
 }
 
@@ -109,7 +109,7 @@ public sealed class IRContinue : IRStatement
 public sealed class IRReturn : IRStatement
 {
     public IRReturn(IRExpression? value) => Value = value;
-    public IRExpression? Value { get; }
+    public IRExpression? Value { get; internal set; }
 }
 
 public sealed class IRLabel : IRStatement
@@ -128,7 +128,7 @@ public sealed class IRGoto : IRStatement
 public sealed class IRThrow : IRStatement
 {
     public IRThrow(IRExpression? value) => Value = value;
-    public IRExpression? Value { get; }
+    public IRExpression? Value { get; internal set; }
 }
 
 public sealed class IRCatch
@@ -184,7 +184,7 @@ public sealed class IRUsing : IRStatement
     }
 
     /// <summary>The storage that holds the resource: a local, or a field of a closure environment.</summary>
-    public IRExpression Resource { get; }
+    public IRExpression Resource { get; internal set; }
 
     /// <summary>The Dispose implementation of the resource's static type.</summary>
     public IRMethod DisposeMethod { get; }
@@ -224,7 +224,7 @@ public sealed class IRLock : IRStatement
     }
 
     /// <summary>The temporary that holds the locked object.</summary>
-    public IRExpression Resource { get; }
+    public IRExpression Resource { get; internal set; }
 
     /// <summary>True when the object is a System.Threading.Lock, false when its monitor is used.</summary>
     public bool IsLockObject { get; }

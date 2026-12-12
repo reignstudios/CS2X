@@ -1,0 +1,540 @@
+Methods
+  Bump 6
+  Two 6 1
+61
+  Bump 11
+  Two 6 11
+71
+  second
+  first
+  Two 1 2
+12
+  first
+  second
+  Two 1 2
+12
+  a
+  b
+  c
+  Three 1 2 3
+123
+  a
+  c
+  b
+  Three 1 2 3
+123
+  b
+  a
+  c
+  Three 1 2 3
+123
+  b
+  c
+  a
+  Three 1 2 3
+123
+  c
+  a
+  b
+  Three 1 2 3
+123
+  c
+  b
+  a
+  Three 1 2 3
+123
+  a
+  c
+  b
+  Three 1 2 3
+123
+  c
+  a
+  Optional 1 7 3
+173
+  b
+  a
+  Optional 1 2 9
+129
+  a
+  c
+  Optional 1 7 3
+173
+  small
+  real
+  wide
+  text
+  Mixed t 5000000000 1.5 4
+t50000000004
+  NextLong 1
+  NextLong 2
+  Wide 2000000014 1000000007
+1002000007014
+  NextLong 3
+  NextLong 4
+  Wide 3000000021 4000000028
+4003000028021
+  v0
+  v1
+  start
+  Sum 3 -> 312
+312
+  s.s
+  s.f
+  Two 2 1
+  f.s
+  f.f
+  Two 4 3
+  Two 43 21
+451
+  c.f
+  c.s
+  Two 1 2
+  a.c
+  a.b
+  a.a
+  Three 5 4 3
+  b
+  Three 543 6 12
+54372
+  flag
+  second
+  first
+  Pick True
+f
+  second
+  first
+  Pick False
+2
+  scale
+  dot
+  Dot 3
+  square
+  Square 2
+  Areas 4 3 2
+86
+  square
+  Square 3
+  dot
+  Dot 4
+  Areas 4 9 1
+49
+Variables
+  Two 1 1
+11
+  Two 3 2
+32
+  Two 8 7
+87
+  Two 3 8
+38
+  Three 5 4 3
+543
+6
+  Two 20 10
+210
+  Two 30 20
+320
+  Two 5 40
+90
+3
+  Animal rex 4 3
+  Adopt tweety
+  Animal tweety 2 1
+  Two 3 4
+34
+  Adopt nemo
+  Animal nemo 2 1
+  Two 2 3
+23
+  Wrap x ab a
+abxa
+  Wrap x abc abc
+abcxabc
+  Vec 1 2
+  Change 3,4
+  Sizes 3,4 1,2
+3412
+  Change 4,5
+  Sizes 4,5 4,5
+4545
+  y
+  x
+  Vec 5 6
+  Sizes 4,5 5,6
+4556
+  Two 2 2
+  Two 6 6
+  Two 7 3
+226673
+7
+  yes
+  first
+  Two 3 1
+31
+  second throws
+caught second
+  c
+  b throws
+caught b
+  finally second
+  finally first
+  Two 1 2
+12
+Receivers
+  Animal rex 4 3
+  Animal tom 4 5
+  Find rex
+  meals
+  amount
+  Feed rex 3 2
+9
+  Find tom
+  times
+  word
+  Animal.Speak meow 2
+tom:meow*2
+  Adopt tweety
+  Animal tweety 2 1
+  amount
+  Feed rex 1 3
+12
+tweety 1
+  meals
+  Animal nemo 0 1
+  Feed tweety 1 2
+3
+nemo 1
+  base age
+  base legs
+  base name
+  Animal rex 4 3
+  Dog rex 2
+  times
+  word
+  Dog.Speak woof 1
+  base times
+  base word
+  Animal.Speak woof! 2
+rex:woof!*2
+  this tricks
+  Bump 16
+  this name
+  base age
+  base legs
+  base name
+  Animal pup16 4 7
+  Dog pup16 6
+  Dog 3
+pup16 4 7 6
+  Rotate 3 1 at 3
+32
+32
+  Vec 1 0
+  Next 2
+  Next 3
+  Grow 3 2 at 3
+9
+9
+  Vec 2 0
+  Next 3
+  by
+  Grow 10 3 at 3
+33
+33
+  Vec 1 0
+  Vec 5 0
+  Next 0
+  Next 1
+  Next 2
+  Grow 3 2 at 1
+7
+7 5
+  Next 10
+  Next 11
+  Grow 111 10 at 11
+1121
+1121
+  value
+  add
+  by
+  Scale 2 10 1
+21
+  add
+  value
+  by
+  Scale 3 10 1
+31
+  text
+  right
+  left
+  Wrap m < >
+<m>
+Delegates
+  second
+  first
+  Add 1 2
+3
+  second
+  first
+  Add 3 4
+7
+  UseSubtract
+  first
+  Add 5 1
+6
+  second
+  first
+  Subtract 5 1
+4
+  tail
+  count
+  head
+  Glue a 2 z
+a2z
+  weight
+  amount
+  Collect 2 3
+6
+  weight
+  amount
+  Collect 4 1
+  Collect 10 6
+70
+  right
+  left
+  Plain 1 2
+12
+  second
+  Collect 70 2
+210
+Creation
+  age
+  legs
+  name
+  Animal cat 4 2
+cat 4 2
+  legs
+  age
+  name
+  Animal bird 2 1
+  Age
+bird 2 9 cat
+  y
+  x
+  Vec 1 2
+1 2
+  second
+  first
+1 two
+  y
+  x
+  Vec 3 4
+  y
+  x
+  Vec 1 2
+  Sizes 1,2 3,4
+1234
+  value
+  add
+  by
+  Scale 2 10 1
+  Bump 6
+  by
+  Scale 6 100 6
+21 606
+  tricks
+  name
+  base age
+  base legs
+  base name
+  Animal fido 4 6
+  Dog fido 5
+fido 4 6 5
+  tricks
+  this tricks
+  Bump 5
+  this name
+  base age
+  base legs
+  base name
+  Animal pup5 4 3
+  Dog pup5 2
+  Dog 1
+pup5 4 3 2
+Indexers
+  column
+  row
+  value
+  set [2,1] 5
+  column
+  row
+  get [2,1]
+5
+  column
+  row
+  get [2,1]
+  value
+  set [2,1] 15
+  column
+  row
+  get [2,1]
+  set [2,1] 16
+  column
+  row
+  get [2,1]
+  set [2,1] 17
+16
+  column
+  row
+  get [2,1]
+  set [2,1] 16
+16
+  get [2,1]
+16
+6
+  Next 1
+  Next 2
+  Next 3
+  set [2,1] 3
+  Next 1
+  Next 2
+  get [2,1]
+3
+  Next 1
+  Next 2
+  get [2,1]
+  Next 3
+  set [2,1] 9
+  Next 1
+  Next 2
+  get [2,1]
+9
+  set [1,1] 4
+  get [3,2]
+  set [3,2] 3
+3
+3
+  get [1,1]
+  set [1,1] 9
+  get [2,2]
+  set [2,2] 1
+0
+1
+  get [1,1]
+  get [2,2]
+9 1
+  row
+  name
+  get n [2,1]
+n9
+  column
+  row
+  name
+  get m [1,2]
+m0
+  column
+  NewGrid
+  set [0,3] 8
+  get [0,3]
+8
+  get [0,3]
+0
+  Vec 1 2
+  column
+  row
+  Vec get [4,3]
+10
+  column
+  row
+  value
+  Vec set [4,3] 1
+5 4
+  column
+  row
+  Vec get [2,1]
+  value
+  Vec set [2,1] 15
+17 16
+References
+  seed
+  Fill 4 1
+8 5
+  Fill 5 5
+10 10
+  Next 0
+  Next 1
+  Swap 2 1
+2 1 3 4
+  Next 1
+  Next 2
+  Next 3
+  Fill 3 1
+2 4 6 4
+  Animal rex 4 3
+  Adopt tweety
+  Animal tweety 2 1
+  Fill 3 3
+6 6 1
+  Vec 1 2
+  Vec 3 4
+  Next 0
+  Next 1
+  Swap 4 1
+4,2 3,1
+  Vec 5 6
+  by
+  Change 6,7
+  by
+  Change 8,9
+  Sizes 8,9 6,7
+8967
+Flow
+  Next 1
+  Next 2
+  Two 2 1
+  Next 3
+  Two 1 3
+  Next 4
+  Two 11 4
+  Next 5
+  Two 0 5
+  step
+  zero
+  Two 0 9
+  Next 6
+  Next 7
+  Two 7 6
+  Next 8
+  Next 9
+  Two 1 8
+  length
+  tens
+  Two 0 2
+  Next 10
+  Two 0 10
+  Next 11
+  Next 12
+  Two 12 11
+  true
+  zero
+  Two 0 1
+  return
+  Two 0 211112
+  Next 13
+  Next 14
+  Two 14 13
+211265
+Forms
+  Next 1
+  Two 1 1
+  Next 2
+  Two 2 3
+  Next 3
+  Two 3 11
+  Two 4 3
+118
+  Next 4
+  Two 4 3
+43
+done

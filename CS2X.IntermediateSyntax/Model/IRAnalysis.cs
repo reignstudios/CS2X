@@ -79,4 +79,104 @@ public static class IRAnalysis
                 return true;
         }
     }
+
+    /// <summary>
+    /// True when a program can tell which of two expressions is evaluated first. It cannot when one
+    /// of them only computes with variables of its own method that the other does not change, or
+    /// when neither changes anything and they cannot fail in two different ways.
+    /// </summary>
+    public static bool OrderMatters(IRExpression first, IRExpression second)
+    {
+        if (IsApart(first, second) || IsApart(second, first)) return false;
+        if (HasSideEffects(first) || HasSideEffects(second)) return true;
+
+        Failures firstFailures = FailuresOf(first);
+        Failures secondFailures = FailuresOf(second);
+        if (firstFailures == Failures.None || secondFailures == Failures.None) return false;
+        // Both can fail. The same single way gives the same failure whichever comes first.
+        return firstFailures != secondFailures || (firstFailures & (firstFailures - 1)) != Failures.None;
+    }
+
+    /// <summary>
+    /// True when the expression changes nothing, cannot fail, and reads only locals and by-value
+    /// parameters that <paramref name="other"/> does not change: nothing <paramref name="other"/>
+    /// does reaches it, and it does nothing <paramref name="other"/> can see.
+    /// </summary>
+    private static bool IsApart(IRExpression expression, IRExpression other)
+    {
+        var variables = new List<object>();
+        if (!ReadsOnlyOwnVariables(expression, variables)) return false;
+        foreach (object variable in variables)
+        {
+            if (IRWalk.Writes(other, variable)) return false;
+        }
+        return true;
+    }
+
+    private static bool ReadsOnlyOwnVariables(IRExpression expression, List<object> variables)
+    {
+        switch (expression)
+        {
+            case IRLiteral:
+            case IRDefault:
+                return true;
+            case IRLocalReference local:
+                variables.Add(local.Local);
+                return true;
+            case IRParameterReference parameter:
+                // What a by-reference parameter refers to is storage of the caller.
+                if (parameter.Parameter.IsByReference) return false;
+                variables.Add(parameter.Parameter);
+                return true;
+            case IRThis:
+                // The reference itself. "this" of a struct is storage of the caller.
+                return expression.Type.IsReferenceType;
+            case IRFieldAccess { Instance: { } instance }:
+                return instance.Type.IsValueType && ReadsOnlyOwnVariables(instance, variables);
+            case IRUnary unary:
+                return ReadsOnlyOwnVariables(unary.Operand, variables);
+            case IRBinary binary:
+                return binary.Operator is not (IRBinaryOperator.Divide or IRBinaryOperator.Remainder)
+                    && ReadsOnlyOwnVariables(binary.Left, variables) && ReadsOnlyOwnVariables(binary.Right, variables);
+            case IRConditional conditional:
+                return ReadsOnlyOwnVariables(conditional.Condition, variables)
+                    && ReadsOnlyOwnVariables(conditional.WhenTrue, variables)
+                    && ReadsOnlyOwnVariables(conditional.WhenFalse, variables);
+            case IRCast { Kind: IRCastKind.Numeric or IRCastKind.Upcast } cast:
+                return ReadsOnlyOwnVariables(cast.Operand, variables);
+            default:
+                return false;
+        }
+    }
+
+    [Flags]
+    private enum Failures
+    {
+        None = 0,
+        Null = 1,
+        Range = 2,
+        Divide = 4
+    }
+
+    /// <summary>The ways an expression without side effects can fail: a null reference, an index out of range, a division by zero.</summary>
+    private static Failures FailuresOf(IRExpression expression)
+    {
+        Failures result = Failures.None;
+        foreach (IRExpression node in IRWalk.DescendantsAndSelf(expression))
+        {
+            switch (node)
+            {
+                case IRArrayElement:
+                    result |= Failures.Null | Failures.Range;
+                    break;
+                case IRFieldAccess { Instance: { } instance } when instance.Type.IsReferenceType && instance is not IRThis:
+                    result |= Failures.Null;
+                    break;
+                case IRBinary { Operator: IRBinaryOperator.Divide or IRBinaryOperator.Remainder }:
+                    result |= Failures.Divide;
+                    break;
+            }
+        }
+        return result;
+    }
 }
