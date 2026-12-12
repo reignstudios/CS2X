@@ -22,6 +22,7 @@ This project will focus on transpiling a C# subset with a modified type system.
 * For capable targets, C# features will include SIMD, pointers, stackalloc etc
 * Targets that don't support unsafe code like JS or Java will give compiler errors if unsafe is used
 * Emitters for C89 supports producing a single .c file or multiple .c files with headers
+* Embedded support to store/read string literals from ROM
 ---
 * Native performance, faster or as close as we can get
 * C89+: modern, legacy and embedded platforms (x86, x64, MIPS, SPARK, RISC-V, PPC, 68k, AVR, etc)
