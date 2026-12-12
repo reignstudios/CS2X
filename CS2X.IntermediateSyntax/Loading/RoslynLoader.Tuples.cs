@@ -15,7 +15,8 @@ namespace CS2X.IntermediateSyntax.Loading;
 ///  - a tuple written in source, "(x, y)", assigns the fields of a temporary. No constructor is
 ///    called and nothing is allocated;
 ///  - deconstruction, "var (a, b) = t" and "(a, b) = (b, a)", is plain assignments, with
-///    temporaries where C#'s order of evaluation needs them;
+///    temporaries where C#'s order of evaluation needs them, and where its value is used
+///    ("x = (a, b) = t") a tuple made of the values that were written;
 ///  - == and != compare the elements.
 /// </summary>
 public sealed partial class RoslynLoader
@@ -285,36 +286,88 @@ public sealed partial class RoslynLoader
     // Deconstruction
     // ---------------------------------------------------------------------------------------------
 
-    /// <summary>The left side of a deconstruction: a variable to assign, a discard, or nested targets.</summary>
+    /// <summary>The left side of a deconstruction: a target to write, a discard, or nested targets.</summary>
     private sealed class DeconstructionTarget
     {
-        /// <summary>Where the value goes; null for a discard and for nested targets.</summary>
-        public IRExpression? Storage;
+        /// <summary>The type of the target; null for a discard and for nested targets.</summary>
+        public IRType? Type;
+
+        /// <summary>The position of the target among the targets that are written, from the left.</summary>
+        public int Index;
+
+        /// <summary>The write of a value to the target in the direct form: an assignment, or the call of a set accessor.</summary>
+        public Func<IRExpression, IRExpression>? Write;
+
+        /// <summary>
+        /// Makes <see cref="WriteLowered"/>, with what the target is found with held by the given
+        /// holder. Null for a target that is found with nothing (a variable).
+        /// </summary>
+        public Action<Holder>? Lower;
+
+        /// <summary>The same write in the lowered form. It is <see cref="Write"/> for a target that is found with nothing.</summary>
+        public Func<IRExpression, IRExpression>? WriteLowered;
 
         public List<DeconstructionTarget>? Nested;
+
+        /// <summary>
+        /// Where the value of the deconstruction is used (<see cref="DeconstructionParts.KeepsValues"/>):
+        /// the value that was written to the target, or that a discard dropped, as something that
+        /// can be read again after the writes (a constant, a temporary, an element of a tuple
+        /// that a temporary holds).
+        /// </summary>
+        public IRExpression? Value;
+    }
+
+    /// <summary>What the targets of the deconstruction being lowered are, for its two forms (<see cref="IRDeconstruction"/>).</summary>
+    private sealed class DeconstructionParts
+    {
+        /// <summary>The targets that are written, from the left.</summary>
+        public readonly List<DeconstructionTarget> Targets = new();
+
+        /// <summary>What they are found with, in the order of C#.</summary>
+        public readonly List<IRDeconstruction.Part> Parts = new();
+
+        /// <summary>The values that are written, each with its target, in the order they are written.</summary>
+        public readonly List<(DeconstructionTarget Target, IRExpression Value)> Written = new();
+
+        /// <summary>True when the value of the deconstruction is used: every value is kept, the one of a discard too.</summary>
+        public bool KeepsValues;
+    }
+
+    private void AddStorageParts(IRExpression storage, int target, DeconstructionParts parts)
+    {
+        var operands = new List<IRExpression>();
+        IRWrittenArgument.AddStorageOperands(storage, operands);
+        foreach (IRExpression operand in operands)
+        {
+            // What StabilizeStorage leaves where it is: a static field is never copied to a temporary.
+            bool isInPlace = IRAnalysis.IsRepeatable(operand) || operand is IRFieldAccess { Instance: null };
+            parts.Parts.Add(new IRDeconstruction.Part(operand, target, isInPlace));
+        }
     }
 
     /// <summary>
     /// Reads the left side of a deconstruction. A target that is not a new variable is made safe
-    /// to assign later (<paramref name="effects"/> evaluates what it is made of now, as C# does
-    /// before the right side), and clears <paramref name="onlyNewVariables"/>.
+    /// to write later: <paramref name="effects"/> evaluates now, as C# does before the right side,
+    /// what it is found with and cannot be evaluated twice, and the rest stays where it is (the
+    /// direct form). It clears <paramref name="onlyNewVariables"/>.
     /// </summary>
-    private DeconstructionTarget DeconstructionTargetOf(IOperation operation, bool isDeclaration, List<IRExpression> effects, ref bool onlyNewVariables)
+    private DeconstructionTarget DeconstructionTargetOf(IOperation operation, bool isDeclaration, List<IRExpression> effects, DeconstructionParts parts, ref bool onlyNewVariables)
     {
         switch (operation)
         {
             case IDeclarationExpressionOperation declaration:
-                return DeconstructionTargetOf(declaration.Expression, true, effects, ref onlyNewVariables);
+                return DeconstructionTargetOf(declaration.Expression, true, effects, parts, ref onlyNewVariables);
 
             case IParenthesizedOperation parenthesized:
-                return DeconstructionTargetOf(parenthesized.Operand, isDeclaration, effects, ref onlyNewVariables);
+                return DeconstructionTargetOf(parenthesized.Operand, isDeclaration, effects, parts, ref onlyNewVariables);
 
             case ITupleOperation tuple:
                 {
                     var target = new DeconstructionTarget { Nested = new List<DeconstructionTarget>() };
                     foreach (IOperation element in tuple.Elements)
                     {
-                        target.Nested.Add(DeconstructionTargetOf(element, isDeclaration, effects, ref onlyNewVariables));
+                        target.Nested.Add(DeconstructionTargetOf(element, isDeclaration, effects, parts, ref onlyNewVariables));
                     }
                     return target;
                 }
@@ -323,43 +376,187 @@ public sealed partial class RoslynLoader
                 return new DeconstructionTarget();
 
             case ILocalReferenceOperation local when isDeclaration || local.IsDeclaration:
-                return new DeconstructionTarget { Storage = LocalStorage(local.Local) };
+                return StorageTarget(LocalStorage(local.Local), effects, parts);
 
             default:
                 onlyNewVariables = false;
-                if (IsAccessorProperty(operation, out _))
-                {
-                    Unsupported("Deconstruction into a property with accessors or an indexer", operation.Syntax);
-                    return new DeconstructionTarget();
-                }
-                return new DeconstructionTarget { Storage = StabilizeStorage(Expr(operation), effects) };
+                if (IsAccessorProperty(operation, out IPropertyReferenceOperation property)) return AccessorTarget(property, effects, parts);
+                return StorageTarget(Expr(operation), effects, parts);
         }
     }
 
-    private IRExpression LowerDeconstruction(IDeconstructionAssignmentOperation operation)
+    /// <summary>A target that is storage: a variable, a field, an array element.</summary>
+    private DeconstructionTarget StorageTarget(IRExpression storage, List<IRExpression> effects, DeconstructionParts parts)
     {
-        if (!IsResultUnused(operation))
+        var target = new DeconstructionTarget { Type = storage.Type, Index = parts.Targets.Count };
+        parts.Targets.Add(target);
+
+        IRExpression direct = StabilizeStorage(storage, effects);
+        target.Write = value => new IRAssignment(direct, value);
+        target.WriteLowered = target.Write;
+
+        int count = parts.Parts.Count;
+        AddStorageParts(storage, target.Index, parts);
+        if (parts.Parts.Count > count)
         {
-            Unsupported("Using the value of a deconstruction");
-            return new IRDefault(TypeOf(operation.Type));
+            target.Lower = held =>
+            {
+                IRExpression lowered = held.Storage(storage);
+                target.WriteLowered = value => new IRAssignment(lowered, value);
+            };
+        }
+        return target;
+    }
+
+    /// <summary>A target that is an indexer or a property with accessors: it is written by a call of its set accessor.</summary>
+    private DeconstructionTarget AccessorTarget(IPropertyReferenceOperation reference, List<IRExpression> effects, DeconstructionParts parts)
+    {
+        IPropertySymbol property = ResolveProperty(reference, out IRExpression? instance);
+        if (property.SetMethod == null)
+        {
+            Unsupported($"Writing property '{property.Name}'");
+            return new DeconstructionTarget();
         }
 
+        var target = new DeconstructionTarget { Type = GetType(property.Type), Index = parts.Targets.Count };
+        parts.Targets.Add(target);
+
+        IRExpression[] arguments = LowerIndexArguments(property, reference.Arguments, out _, out int[] written);
+        bool isVirtual = !IsBaseAccess(reference.Instance);
+        bool receiverIsStorage = instance != null && instance.Type.IsValueType && IsStorage(instance);
+
+        IRExpression Set(IRExpression? receiver, IRExpression[] indexArguments, IRExpression value)
+        {
+            var setterArguments = new IRExpression[indexArguments.Length + 1];
+            indexArguments.CopyTo(setterArguments, 0);
+            setterArguments[indexArguments.Length] = value;
+            return MakeCall(property.SetMethod!, receiver, setterArguments, ImmutableArray<ITypeSymbol>.Empty, isVirtual);
+        }
+
+        // The direct form: the receiver and the index arguments that cannot be evaluated twice go
+        // into temporaries now, in the order they are written, and the others stay where they are
+        // for the set call to read.
+        IRExpression? directInstance = instance == null ? null
+            : instance.Type.IsValueType ? StabilizeStorage(instance, effects) : Stabilize(instance, effects);
+        if (instance != null)
+        {
+            if (receiverIsStorage) AddStorageParts(instance, target.Index, parts);
+            else parts.Parts.Add(new IRDeconstruction.Part(instance, target.Index, IRAnalysis.IsRepeatable(instance)));
+        }
+        var directArguments = (IRExpression[])arguments.Clone();
+        foreach (int position in written)
+        {
+            directArguments[position] = Stabilize(arguments[position], effects);
+            parts.Parts.Add(new IRDeconstruction.Part(arguments[position], target.Index, ReferenceEquals(directArguments[position], arguments[position])));
+        }
+        target.Write = value => Set(directInstance, directArguments, value);
+
+        // The lowered form: the receiver, then the arguments as they are written, each in a local
+        // unless nothing in the deconstruction can change it.
+        target.Lower = held =>
+        {
+            IRExpression? loweredInstance = instance == null ? null : receiverIsStorage ? held.Storage(instance) : held.Value(instance);
+            var loweredArguments = (IRExpression[])arguments.Clone();
+            foreach (int position in written) loweredArguments[position] = held.Value(arguments[position]);
+            target.WriteLowered = value => Set(loweredInstance, loweredArguments, value);
+        };
+        return target;
+    }
+
+    /// <summary>
+    /// A deconstruction. Into variables only it has one form. Into anything that is found with
+    /// something it is an <see cref="IRDeconstruction"/>: the direct form is what is returned and
+    /// stays in the body, and the lowered form, with what the targets are found with separated into
+    /// locals in the order of C#, is built next to it for an emitter to take or leave. Nothing is
+    /// decided here.
+    ///
+    /// The value of a deconstruction ("x = (a, b) = t;", "F((a, b) = (b, a))") is a tuple of the
+    /// type of the targets, made of the values that were written: each as it was converted for
+    /// its target, and for a discard the value it dropped. No target is read again for it, so it
+    /// is what was written whatever a set accessor or another thread does to the target. Where
+    /// it is used every value is held until the writes are done (a constant stays one), and the
+    /// tuple is made after them, in both forms alike. No emitter is asked anything for it.
+    /// </summary>
+    private IRExpression LowerDeconstruction(IDeconstructionAssignmentOperation operation)
+    {
         var effects = new List<IRExpression>();
+        var parts = new DeconstructionParts { KeepsValues = !IsResultUnused(operation) };
         bool onlyNewVariables = true;
-        DeconstructionTarget target = DeconstructionTargetOf(operation.Target, false, effects, ref onlyNewVariables);
+        DeconstructionTarget target = DeconstructionTargetOf(operation.Target, false, effects, parts, ref onlyNewVariables);
+        int partEffects = effects.Count;
+        // C# declares no variable in a deconstruction whose value is used, so only discards are left here.
+        if (parts.KeepsValues) onlyNewVariables = false;
 
         // New variables cannot be read by the right side, so each is assigned as its value is
         // evaluated. Otherwise C# evaluates the whole right side before it assigns anything:
         // "(a, b) = (b, a)" swaps.
         List<IRExpression> assignments = onlyNewVariables ? effects : new List<IRExpression>();
-        Deconstruct(target, operation.Value, onlyNewVariables, effects, assignments);
+        Deconstruct(target, operation.Value, onlyNewVariables, effects, assignments, parts);
+        List<IRExpression> values = effects.GetRange(partEffects, effects.Count - partEffects);
         if (!onlyNewVariables) effects.AddRange(assignments);
 
-        return new IRSequence(effects, new IRLiteral(Int32Type, 0));
+        // What the deconstruction gives: nothing anyone reads, or the tuple of what was written,
+        // which is made after the writes.
+        var made = new List<IRExpression>();
+        IRExpression result = parts.KeepsValues ? DeconstructedValue(target, TypeOf(operation.Type), made) : new IRLiteral(Int32Type, 0);
+        effects.AddRange(made);
+
+        var direct = new IRSequence(effects, result);
+        if (onlyNewVariables || parts.Parts.Count == 0 || assignments.Count != parts.Targets.Count) return direct;
+
+        // The lowered form: what the targets are found with, in the order of C#, each in a local
+        // unless nothing the deconstruction evaluates or writes can change it; then the same
+        // values and the same writes.
+        var others = new List<IRExpression>(parts.Parts.Select(part => part.Expression));
+        others.AddRange(values);
+        others.AddRange(assignments);
+        var held = new Holder(this, others, isPart: true);
+        foreach (DeconstructionTarget written in parts.Targets) written.Lower?.Invoke(held);
+
+        IRExpression lowered = direct;
+        if (held.Effects.Count > 0)
+        {
+            var loweredEffects = new List<IRExpression>(held.Effects);
+            loweredEffects.AddRange(values);
+            foreach ((DeconstructionTarget written, IRExpression value) in parts.Written) loweredEffects.Add(written.WriteLowered!(value));
+            loweredEffects.AddRange(made);
+            lowered = new IRSequence(loweredEffects, result);
+        }
+
+        // The writes by target: a tuple written in source is written in the order of the targets.
+        var writes = new IRExpression[parts.Targets.Count];
+        for (int i = 0; i < parts.Written.Count; i++) writes[parts.Written[i].Target.Index] = assignments[i];
+
+        var offer = new IRDeconstruction(_ctx.Method, direct, lowered, held.Locals, parts.Parts, values, writes);
+        direct.Lowering = offer;
+        _ctx.Method.Deconstructions.Add(offer);
+        return direct;
+    }
+
+    /// <summary>
+    /// The value of a deconstruction: the values its targets kept (<see cref="DeconstructionTarget.Value"/>),
+    /// read again, as a tuple of the given type, nested as the targets are. The fields of a
+    /// temporary are assigned by <paramref name="effects"/>, which come after the writes.
+    /// </summary>
+    private IRExpression DeconstructedValue(DeconstructionTarget target, IRType type, List<IRExpression> effects)
+    {
+        if (target.Nested == null) return target.Value != null ? Repeat(target.Value) : new IRDefault(type);
+
+        IReadOnlyList<IRField>? fields = TupleFields(type);
+        if (fields == null || fields.Count != target.Nested.Count)
+        {
+            Unsupported("Using the value of this deconstruction");
+            return new IRDefault(type);
+        }
+
+        var values = new IRExpression[fields.Count];
+        for (int i = 0; i < values.Length; i++) values[i] = DeconstructedValue(target.Nested[i], fields[i].Type, effects);
+        var tuple = (IRSequence)MakeTuple(type, fields, values, effects, isExplicit: false);
+        return new IRLocalReference(((IRLocalReference)tuple.Value).Local);
     }
 
     /// <summary>Deconstructs the value of an operation, taking a tuple written in source apart element by element without making it.</summary>
-    private void Deconstruct(DeconstructionTarget target, IOperation value, bool direct, List<IRExpression> effects, List<IRExpression> assignments)
+    private void Deconstruct(DeconstructionTarget target, IOperation value, bool direct, List<IRExpression> effects, List<IRExpression> assignments, DeconstructionParts parts)
     {
         while (true)
         {
@@ -370,13 +567,13 @@ public sealed partial class RoslynLoader
 
         if (target.Nested != null && value is ITupleOperation tuple && tuple.Elements.Length == target.Nested.Count)
         {
-            for (int i = 0; i < target.Nested.Count; i++) Deconstruct(target.Nested[i], tuple.Elements[i], direct, effects, assignments);
+            for (int i = 0; i < target.Nested.Count; i++) Deconstruct(target.Nested[i], tuple.Elements[i], direct, effects, assignments, parts);
             return;
         }
 
         Location? saved = _currentLocation;
         _currentLocation = value.Syntax.GetLocation();
-        DeconstructValue(target, Expr(value), isStable: false, direct, effects, assignments);
+        DeconstructValue(target, Expr(value), isStable: false, direct, effects, assignments, parts);
         _currentLocation = saved;
     }
 
@@ -384,25 +581,45 @@ public sealed partial class RoslynLoader
     /// Assigns a value to a target, or its elements to the nested targets. <paramref name="isStable"/>
     /// says that the value is an element of a tuple that is already held and can be read at any time.
     /// </summary>
-    private void DeconstructValue(DeconstructionTarget target, IRExpression value, bool isStable, bool direct, List<IRExpression> effects, List<IRExpression> assignments)
+    private void DeconstructValue(DeconstructionTarget target, IRExpression value, bool isStable, bool direct, List<IRExpression> effects, List<IRExpression> assignments, DeconstructionParts parts)
     {
         if (target.Nested == null)
         {
-            if (target.Storage == null)
+            if (target.Write == null)
             {
+                if (parts.KeepsValues)
+                {
+                    // A discard whose value is part of the value of the deconstruction.
+                    if (!isStable && !IRAnalysis.IsConstant(value))
+                    {
+                        var kept = new IRLocalReference(NewTemporary(value.Type));
+                        effects.Add(new IRAssignment(kept, value));
+                        value = kept;
+                    }
+                    target.Value = value;
+                    return;
+                }
+
                 // A discard: the value is evaluated for what it does, and dropped.
                 if (!isStable && IRAnalysis.HasSideEffects(value)) effects.Add(value);
                 return;
             }
 
-            IRExpression converted = Coerce(value, target.Storage.Type);
-            if (!direct && !isStable && !IRAnalysis.IsConstant(converted))
+            IRExpression converted = Coerce(value, target.Type!);
+            // An element of a held tuple is read when it is written. Where the value of the
+            // deconstruction is used it is read again for that, so one that is converted in a
+            // way that must happen once (a box, a tuple that is made) is held as well.
+            bool isReadAgain = isStable && (!parts.KeepsValues || ReferenceEquals(converted, value)
+                || converted is IRCast { Kind: IRCastKind.Numeric or IRCastKind.Upcast } cast && ReferenceEquals(cast.Operand, value));
+            if (!direct && !isReadAgain && !IRAnalysis.IsConstant(converted))
             {
                 var held = new IRLocalReference(NewTemporary(converted.Type));
                 effects.Add(new IRAssignment(held, converted));
                 converted = held;
             }
-            assignments.Add(new IRAssignment(target.Storage, converted));
+            assignments.Add(target.Write(converted));
+            parts.Written.Add((target, converted));
+            if (parts.KeepsValues) target.Value = converted;
             return;
         }
 
@@ -435,7 +652,7 @@ public sealed partial class RoslynLoader
 
         for (int i = 0; i < fields.Count; i++)
         {
-            DeconstructValue(target.Nested[i], new IRFieldAccess(value, fields[i]), isStable: true, direct, effects, assignments);
+            DeconstructValue(target.Nested[i], new IRFieldAccess(value, fields[i]), isStable: true, direct, effects, assignments, parts);
         }
     }
 }

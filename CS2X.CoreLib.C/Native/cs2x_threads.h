@@ -523,6 +523,26 @@ void cs2x_memory_barrier(void);
 #error "CS2X: real threads need atomic operations, and cs2x_threads.h has none for this compiler."
 #endif
 
+/*
+ * The read and the write of "x = place += v", "x = ++place" and "x = place++" where another
+ * thread can write the place, which the emitter writes as
+ *
+ *     CS2X_WRITE_ONCE(type, place, written = CS2X_READ_ONCE(type, place) + v);
+ *
+ * and uses "written" for the value. In C# the place is read once and written once, and the
+ * value is the one that was written. A C compiler need not do that with ordinary accesses: it
+ * may add to the place where it is and read the sum back for the value (Visual C++ 14.44
+ * does), and the other thread's write then lies between the two. A volatile access is made
+ * where the program says and once, so the sum stays in the local. C promises that for an
+ * object that is declared volatile; for an access through a pointer to volatile, as here, it
+ * is what Visual C++, GCC and Clang do and document, and with them the compilers of the
+ * hosted platforms. A compiler that is added and does not needs its own definition of the
+ * two macros. On every processor each is the one move an ordinary access is: nothing is
+ * added for the processor, and the field is declared as it was. C89.
+ */
+#define CS2X_READ_ONCE(type, place) (*(type volatile*)&(place))
+#define CS2X_WRITE_ONCE(type, place, value) (*(type volatile*)&(place) = (value))
+
 #endif /* CS2X_THREADS_NATIVE */
 
 /* ---- Natives used by CoreLib ([CS2X.Native] methods of System.Threading) ----------------------- */

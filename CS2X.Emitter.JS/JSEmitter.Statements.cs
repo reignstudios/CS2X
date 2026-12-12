@@ -430,6 +430,17 @@ public sealed partial class JSEmitter
             case IRParameterReference:
             case IRThis:
                 return;
+            case IRConditional { Type.IsVoid: true } conditional:
+                // A conditional that is evaluated for what it does ("?." or "??=" as a statement) is an if statement.
+                w.Open($"if ({Unwrap(Val(conditional.Condition))})");
+                Effect(conditional.WhenTrue, w);
+                if (IRAnalysis.HasSideEffects(conditional.WhenFalse))
+                {
+                    w.Reopen("else");
+                    Effect(conditional.WhenFalse, w);
+                }
+                w.Close();
+                return;
             default:
                 {
                     if (IsWide(expression.Type))

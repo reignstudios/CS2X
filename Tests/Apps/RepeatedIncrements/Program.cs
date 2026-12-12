@@ -3,12 +3,13 @@ using System;
 // One field changed more than once in one statement, when the program has just given the field
 // a value the compiler can see.
 //
-// The C that CS2X writes for these is correct, and one compiler got it wrong: the Visual C++ of
-// the Windows XP platforms (the v141_xp toolset; seen with 14.16) passed the value after the
-// increment for the second "Number++" of two when its global optimizations were on. CS2X
-// builds without them for those platforms (CBuilder.OptimizeOptions), and this program is what
-// holds every compiler of every platform to the right answer: a compiler that keeps the value
-// of the field in mind across two changes of it prints another line here.
+// The C that CS2X writes for these is correct, and one compiler got it wrong: Visual C++ 14.1x
+// (Visual Studio 2017, which is also the compiler of the Windows XP platforms; seen with 14.16)
+// passed the value after the increment for the second "Number++" of two when its global
+// optimizations were on. CS2X builds without them with that compiler, whatever it builds for
+// (MsvcOptimizerFaults), and this program is what holds every compiler of every platform to
+// the right answer: a compiler that keeps the value of the field in mind across two changes
+// of it prints another line here.
 
 public sealed class Holder
 {

@@ -10,18 +10,22 @@ public enum IRAccessorWriteKind
     CompoundAssignment,
 
     /// <summary><c>box[i]++</c>, <c>--box[i]</c>: the current value is read, stepped and written.</summary>
-    Increment
+    Increment,
+
+    /// <summary><c>box[i] ??= value</c>: the current value is read, and only when it is null the value is evaluated and written.</summary>
+    CoalesceAssignment
 }
 
 /// <summary>
 /// A write through accessors that is more than one call: an indexer, or a property with accessor
 /// methods, that is read and written by one expression (a compound assignment, <c>++</c>,
-/// <c>--</c>) or written by an assignment whose value is used. In both forms an emitter can read
+/// <c>--</c>, <c>??=</c>) or written by an assignment whose value is used. In both forms an emitter can read
 /// (<see cref="IRLowering"/>).
 ///
 /// C# evaluates the parts of such a write once each and in this order: the receiver, the index
 /// arguments in the order they are written, the current value (a call of the get accessor, for a
-/// compound assignment or an increment), the right-hand value, and then it calls the set accessor.
+/// compound assignment, an increment or <c>??=</c>), the right-hand value, and then it calls the
+/// set accessor. For <c>??=</c> the last two happen only when the current value is null.
 /// No target language has that in one piece; it is a read, a computation and a write that share
 /// the receiver and the arguments.
 ///
@@ -123,7 +127,7 @@ public sealed class IRAccessorWrite : IRLowering
 
     /// <summary>
     /// The right-hand value as it is written: what is assigned, or the operand of a compound
-    /// assignment. Null for an increment.
+    /// assignment or of <c>??=</c>. Null for an increment.
     /// </summary>
     public IRExpression? Value { get; }
 

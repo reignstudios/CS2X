@@ -108,10 +108,12 @@ public sealed partial class CEmitter
                 return DefaultValue(defaultValue.Type);
 
             case IRLocalReference:
-            case IRParameterReference:
             case IRThis:
-            case IRArrayElement:
                 return Place(expression, effects);
+
+            case IRParameterReference:
+            case IRArrayElement:
+                return Load(expression, Place(expression, effects));
 
             case IRFieldAccess field:
                 if (field.Instance != null && field.Instance.Type.IsValueType && !IsLValue(field.Instance))
@@ -151,6 +153,11 @@ public sealed partial class CEmitter
                 }
 
             case IRConditional conditional:
+                if (conditional.Type.IsVoid)
+                {
+                    // Evaluated for what it does, where a statement cannot go (a for increment): C wants both sides void.
+                    return $"({ValueCore(conditional.Condition, effects)} ? (void)({Unwrap(Value(conditional.WhenTrue))}) : (void)({Unwrap(Value(conditional.WhenFalse))}))";
+                }
                 return $"({ValueCore(conditional.Condition, effects)} ? {Value(conditional.WhenTrue)} : {Value(conditional.WhenFalse)})";
 
             case IRCast cast:
@@ -330,15 +337,51 @@ public sealed partial class CEmitter
     /// <summary>The C expression that reads a storage location, from its lvalue.</summary>
     private string Load(IRExpression source, string place)
     {
-        return IsVolatileFieldPlace(source) ? $"CS2X_VOLATILE_READ({CType(source.Type)}, {Unwrap(place)})" : place;
+        if (IsVolatileFieldPlace(source)) return $"CS2X_VOLATILE_READ({CType(source.Type)}, {Unwrap(place)})";
+        return _readOnce.Contains(source) ? $"CS2X_READ_ONCE({CType(source.Type)}, {Unwrap(place)})" : place;
     }
 
-    /// <summary>The C expression that stores a value to a storage location, from its lvalue. Its value is the value stored.</summary>
+    /// <summary>
+    /// The C expression that stores a value to a storage location, from its lvalue. Its value is
+    /// the value stored, except for a place that is written once (below), where nothing uses it.
+    /// </summary>
     private string Store(IRExpression target, string place, string value)
     {
-        return IsVolatileFieldPlace(target)
-            ? $"CS2X_VOLATILE_WRITE({CType(target.Type)}, {Unwrap(place)}, {Unwrap(value)})"
+        if (IsVolatileFieldPlace(target)) return $"CS2X_VOLATILE_WRITE({CType(target.Type)}, {Unwrap(place)}, {Unwrap(value)})";
+        return _writtenOnce.Contains(target)
+            ? $"CS2X_WRITE_ONCE({CType(target.Type)}, {Unwrap(place)}, {Unwrap(value)})"
             : $"({place} = {Unwrap(value)})";
+    }
+
+    // The read and the write of a compound assignment, a "++" or a "--" in its lowered form
+    // (IRAssignedValue.Read and Write), which this emitter takes in a program that can start a
+    // thread (NeedsWrittenValue, CEmitter.cs). In C# the place is read once and written once and
+    // the value is the one that was written. The lowered form says exactly that, but a C
+    // compiler need not do what ordinary accesses say: Visual C++ 14.44 makes of
+    // "place = written0 = place + 1" an addition to the place where it is and then reads the sum
+    // back from the place into written0, and the write of another thread lies between the two.
+    // So where threads are real the two accesses are written through CS2X_READ_ONCE and
+    // CS2X_WRITE_ONCE of cs2x_threads.h, accesses through a pointer to volatile, which the
+    // compilers CS2X builds with make where the program says and once (see the comment there).
+    // They add nothing on the processor (one move each), and C89 has them. A C# volatile field
+    // is read and written through its own macros, which are volatile accesses as well. Where
+    // threads are emulated one thread runs at a time and no other thread runs between the
+    // read and the write, so the accesses stay ordinary.
+    private readonly HashSet<IRExpression> _readOnce = new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<IRExpression> _writtenOnce = new(ReferenceEqualityComparer.Instance);
+
+    private void FindAccessesMadeOnce(IRProgram program)
+    {
+        if (!_threaded || !NativeThreads) return;
+        foreach (IRMethod method in program.AllMethods)
+        {
+            foreach (IRAssignedValue value in method.AssignedValues)
+            {
+                if (!value.IsLowered || value.Read == null) continue;
+                _readOnce.Add(value.Read);
+                _writtenOnce.Add(value.Write.Target);
+            }
+        }
     }
 
     /// <summary>
@@ -1227,7 +1270,7 @@ public sealed partial class CEmitter
                 new[] { ArrayOperand(element, checkNull), IndexOperand(element), new Operand(value, hoist: true) },
                 effects,
                 ElementChecks(checkNull) || StoresInto(value, target));
-            return $"({ElementText(parts[0], parts[1], checkNull)} = {Unwrap(parts[2])})";
+            return Store(target, ElementText(parts[0], parts[1], checkNull), parts[2]);
         }
 
         if (target is IRFieldAccess { Instance: { Type.IsReferenceType: true } instance } access)

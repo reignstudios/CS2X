@@ -462,6 +462,11 @@ public sealed partial class JSEmitter
                 return Increment(increment, valueUsed: true);
 
             case IRConditional conditional:
+                if (conditional.Type.IsVoid)
+                {
+                    // Evaluated for what it does, where a statement cannot go (a for increment): either side can be of any type.
+                    return $"({Val(conditional.Condition)} ? ({EffectText(conditional.WhenTrue)}) : ({EffectText(conditional.WhenFalse)}))";
+                }
                 return $"({Val(conditional.Condition)} ? {Unwrap(Val(conditional.WhenTrue))} : {Unwrap(Val(conditional.WhenFalse))})";
 
             case IRCast cast:

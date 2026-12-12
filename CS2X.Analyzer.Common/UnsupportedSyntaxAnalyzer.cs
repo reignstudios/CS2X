@@ -6,6 +6,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
+using Microsoft.CodeAnalysis.Operations;
 
 #if CS2X_ANALYZER_JS
 namespace CS2X.Analyzer.JS;
@@ -41,8 +42,7 @@ public sealed class UnsupportedSyntaxAnalyzer : DiagnosticAnalyzer
         [SyntaxKind.InitAccessorDeclaration] = Rules.Record,
         [SyntaxKind.YieldReturnStatement] = Rules.Iterator,
         [SyntaxKind.YieldBreakStatement] = Rules.Iterator,
-        [SyntaxKind.ConditionalAccessExpression] = Rules.NullConditional,
-        [SyntaxKind.CoalesceAssignmentExpression] = Rules.NullConditional,
+
         [SyntaxKind.UnsafeStatement] = Rules.Unsafe,
         [SyntaxKind.PointerType] = Rules.Unsafe,
         [SyntaxKind.FunctionPointerType] = Rules.Unsafe,
@@ -63,7 +63,7 @@ public sealed class UnsupportedSyntaxAnalyzer : DiagnosticAnalyzer
         [SyntaxKind.AnonymousObjectCreationExpression] = Rules.AnonymousType,
         [SyntaxKind.IndexExpression] = Rules.IndexRange,
         [SyntaxKind.RangeExpression] = Rules.IndexRange,
-        [SyntaxKind.ThrowExpression] = Rules.ThrowExpression,
+
         [SyntaxKind.TypeOfExpression] = Rules.TypeOf,
         [SyntaxKind.DestructorDeclaration] = Rules.Finalizer,
         [SyntaxKind.GlobalStatement] = Rules.TopLevelStatement,
@@ -75,7 +75,7 @@ public sealed class UnsupportedSyntaxAnalyzer : DiagnosticAnalyzer
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } = ImmutableArray.Create(
         Rules.Async, Rules.Linq, Rules.Lambda, Rules.PatternMatching, Rules.Record, Rules.Iterator, Rules.Dynamic, Rules.Deconstruct,
         Rules.NullableValueType, Rules.NullConditional, Rules.Unsafe, Rules.Event, Rules.ExceptionFilter,
-        Rules.Checked, Rules.MultiDimensionalArray, Rules.RefLocal, Rules.AnonymousType, Rules.IndexRange, Rules.ThrowExpression,
+        Rules.Checked, Rules.MultiDimensionalArray, Rules.RefLocal, Rules.AnonymousType, Rules.IndexRange,
         Rules.TypeOf, Rules.Finalizer, Rules.TopLevelStatement, Rules.InterpolationFormat, Rules.CollectionExpression,
         Rules.InterfaceMember, Rules.PrimaryConstructor);
 
@@ -95,6 +95,7 @@ public sealed class UnsupportedSyntaxAnalyzer : DiagnosticAnalyzer
         context.RegisterSyntaxNodeAction(CheckDeconstruction, SyntaxKind.SimpleAssignmentExpression, SyntaxKind.ForEachVariableStatement);
         context.RegisterSyntaxNodeAction(CheckArrayRank, SyntaxKind.ArrayRankSpecifier);
         context.RegisterSyntaxNodeAction(CheckNullableType, SyntaxKind.NullableType);
+        context.RegisterSyntaxNodeAction(CheckConditionalAccess, SyntaxKind.ConditionalAccessExpression);
         context.RegisterSyntaxNodeAction(CheckDynamic, SyntaxKind.IdentifierName);
         context.RegisterSyntaxNodeAction(CheckInterface, SyntaxKind.InterfaceDeclaration);
         context.RegisterSyntaxNodeAction(CheckPrimaryConstructor, SyntaxKind.ClassDeclaration, SyntaxKind.StructDeclaration);
@@ -231,6 +232,33 @@ public sealed class UnsupportedSyntaxAnalyzer : DiagnosticAnalyzer
         var nullable = (NullableTypeSyntax)context.Node;
         ITypeSymbol? type = context.SemanticModel.GetTypeInfo(nullable.ElementType, context.CancellationToken).Type;
         if (type != null && type.IsValueType) context.ReportDiagnostic(Diagnostic.Create(Rules.NullableValueType, nullable.GetLocation()));
+    }
+
+    /// <summary>
+    /// "?." and "?[]" are supported. What is left of the rule is the value of one that ends in a
+    /// member of a value type ("node?.Count"), which is a nullable value type: it is supported
+    /// where no such value is made, as a statement and as the left side of "??".
+    /// </summary>
+    private static void CheckConditionalAccess(SyntaxNodeAnalysisContext context)
+    {
+        var access = (ConditionalAccessExpressionSyntax)context.Node;
+
+        // "a?.b?.c" is one expression, and the outermost "?." has its type.
+        if (access.Parent is ConditionalAccessExpressionSyntax outer && outer.WhenNotNull == access) return;
+
+        ITypeSymbol? type = context.SemanticModel.GetTypeInfo(access, context.CancellationToken).Type;
+        if (!IsNullableValue(type)) return;
+
+        IOperation? operation = context.SemanticModel.GetOperation(access, context.CancellationToken);
+        if (operation == null || operation.Parent is IExpressionStatementOperation) return;
+        if (operation.Parent is ICoalesceOperation coalesce && ReferenceEquals(coalesce.Value, operation) && !IsNullableValue(coalesce.Type)) return;
+
+        context.ReportDiagnostic(Diagnostic.Create(Rules.NullConditional, access.GetLocation()));
+    }
+
+    private static bool IsNullableValue(ITypeSymbol? type)
+    {
+        return type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T };
     }
 
     private static void CheckDynamic(SyntaxNodeAnalysisContext context)

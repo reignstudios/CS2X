@@ -8,7 +8,7 @@ namespace CS2X.Emitter.C.Toolchain;
 
 public sealed class CBuildOptions
 {
-    /// <summary>Optimize the generated program (-O2 or /O2; see <see cref="CBuilder.OptimizeOptions"/> for Windows XP). Without it a debug build is made.</summary>
+    /// <summary>Optimize the generated program (-O2 or /O2; see <see cref="CBuilder.OptimizeOptions"/> for a Visual C++ that is given less). Without it a debug build is made.</summary>
     public bool Optimize { get; set; } = true;
 
     /// <summary>Directory of the BoehmGC (bdwgc) source tree. Found automatically when null.</summary>
@@ -93,9 +93,9 @@ public sealed class CBuildResult
 ///   -fwrapv               C# integer arithmetic wraps; signed overflow is undefined in C
 ///   -fno-strict-aliasing  objects are accessed through pointers to their base structs
 /// MSVC gets /bigobj, because a whole program in one translation unit can exceed the default
-/// object file section limit. An optimized build is -O2 or /O2, except with the Windows XP setup
-/// of Visual C++, which is not given its global optimizations (OptimizeOptions). Optimized
-/// builds also get the options that let the linker leave out what nothing references
+/// object file section limit. An optimized build is -O2 or /O2, except with a Visual C++ whose
+/// optimizer is known to compile correct C wrongly, which is given /O2 without that part
+/// (OptimizeOptions, MsvcOptimizerFaults). Optimized builds also get the options that let the linker leave out what nothing references
 /// (SizeCompileOptions, SizeLinkOptions).
 ///
 /// Every translation unit of an emit is compiled and linked by one compiler invocation, whether
@@ -451,45 +451,17 @@ public static partial class CBuilder
     }
 
     /// <summary>
-    /// What a compiler is given for an optimized build: -O2 or /O2, for every compiler but one.
+    /// What a compiler is given for an optimized build: -O2, or /O2 for Visual C++.
     ///
-    /// The Windows XP setup of Visual C++ (the v141_xp platform toolset: the Visual Studio 2017
-    /// compiler, 14.1x) gets /O2 without /Og, its "global optimizations", because that optimizer
-    /// compiles correct C wrongly. With the address of an object in a local and a field of it
-    /// known to hold a constant, the second of two post-increments of that field gives the value
-    /// after the increment:
-    ///
-    ///     holder->Number = 1;
-    ///     self = holder;
-    ///     to = self->Number++;                /* 1 */
-    ///     Rotate(self, self->Number++, to);   /* passes 3; 2 is right */
-    ///
-    /// The same happens with two decrements, with three increments, and with both values stored
-    /// in locals before the call. /O1, /O2 and /Ox all contain /Og, and /Og alone shows it; each
-    /// of them without /Og is right in all twenty cases that were tried around the pattern.
-    /// Nothing narrower is the cause. Turning inlining off (/Ob0, /Ob1) hides it where a call had
-    /// to be inlined for the two increments to meet and does not where they are in one function
-    /// already. /d2SSAOptimizer-, which turns one part of the optimizer off, makes those cases
-    /// right and makes another one wrong that /O2 gets right ("to = ++self->Number" followed by
-    /// the same call passes 3 as well).
-    ///
-    /// Seen with 14.16.27023 (cl 19.16.27054), x64 and x86, which is the one 14.1x there was to
-    /// test. The rule is the setup and not that number: the fault is taken to be in every 14.1x.
-    /// Visual C++ 14.29, 14.44 and 14.52 are right with /O2 in all of the cases.
-    ///
-    /// /O2 is /Og /Oi /Ot /Oy /Ob2 /GF /Gy. The others are passed by name, which is /O2 /Og-
-    /// without the compiler's warning that /Og- is deprecated. The generated C is the same as for
-    /// every other platform, and it is slower without the optimizer: measured for win-xp-x64,
-    /// 1.5 to 3.3 times the time of /O2, and about 70 times in a program that does little but
-    /// copy structs, which the optimizer removes. BoehmGC is built the same way: it is C that the
-    /// same compiler would compile with the same fault.
+    /// A Visual C++ whose optimizer compiles correct C wrongly is given /O2 without the part
+    /// that does, whatever platform it builds for: <see cref="MsvcOptimizerFaults"/> is the list
+    /// of those versions and of what each is given. The generated C is the same either way, and
+    /// BoehmGC is built with the same options as the program.
     /// </summary>
     public static IReadOnlyList<string> OptimizeOptions(CToolchain toolchain)
     {
         if (toolchain.Kind != CCompilerKind.Msvc) return new[] { "-O2" };
-        return toolchain.WindowsXPSetup
-            ? new[] { "/Oi", "/Ot", "/Oy", "/Ob2", "/GF", "/Gy" }
-            : new[] { "/O2" };
+        return MsvcOptimizerFaults.Of(toolchain)?.OptimizeOptions ?? new[] { "/O2" };
     }
 
     /// <summary>The highest subsystem version a MinGW-w64 executable can carry and still start; see SubsystemOptions.</summary>

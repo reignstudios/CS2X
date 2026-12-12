@@ -269,11 +269,13 @@ public sealed class PlatformBuildTests
         Assert.Equal(!xp, built.Log.Contains(" /std:c11 ", StringComparison.Ordinal));
         Assert.Contains(" /D" + emit.PlatformSettings.Defines[0] + " ", built.Log);
 
-        // The compiler for Windows XP is not given its global optimizations (CBuilder.OptimizeOptions):
-        // the rest of /O2 by name, and never /Og or the level that contains it. Every other one gets /O2.
-        Assert.Equal(xp, toolchain.WindowsXPSetup);
-        Assert.Equal(xp, built.Log.Contains(" " + WithoutGlobalOptimizations + " ", StringComparison.Ordinal));
-        Assert.Equal(!xp, built.Log.Contains(" /O2 ", StringComparison.Ordinal));
+        // A Visual C++ whose optimizer is on the list (MsvcOptimizerFaults) is not given its global
+        // optimizations: the rest of /O2 by name, and never /Og or the level that contains it. Every
+        // other one gets /O2. The compiler for Windows XP is always one of the list.
+        bool withoutGlobal = MsvcOptimizerFaults.Of(toolchain) != null;
+        if (xp) Assert.True(withoutGlobal);
+        Assert.Equal(withoutGlobal, built.Log.Contains(" " + WithoutGlobalOptimizations + " ", StringComparison.Ordinal));
+        Assert.Equal(!withoutGlobal, built.Log.Contains(" /O2 ", StringComparison.Ordinal));
         Assert.DoesNotContain(" /Og", built.Log);
         Assert.DoesNotContain(" /O1 ", built.Log);
         Assert.DoesNotContain(" /Ox ", built.Log);
@@ -316,9 +318,9 @@ public sealed class PlatformBuildTests
         // BoehmGC was built by the same compiler for the same platform.
         // (PortableGC is part of the program, which was built by that compiler above.)
         if (TestEnvironment.Portable) return;
-        // It was optimized the way the program was: for Windows XP without the global optimizations.
+        // It was optimized the way the program was: without the global optimizations where the compiler is on the list.
         string cache = Path.Combine(Path.GetDirectoryName(CBuilder.FindBoehm()!)!, "bdwgc-build");
-        string optimized = xp ? " " + WithoutGlobalOptimizations + " " : " /O2 ";
+        string optimized = withoutGlobal ? " " + WithoutGlobalOptimizations + " " : " /O2 ";
         Assert.Contains(
             Directory.GetDirectories(cache, "msvc-*"),
             directory => File.Exists(Path.Combine(directory, "README.txt"))
@@ -329,31 +331,85 @@ public sealed class PlatformBuildTests
 
     private const string WithoutGlobalOptimizations = "/Oi /Ot /Oy /Ob2 /GF /Gy";
 
+    private static CToolchain VisualCPlusPlus(int version) => new(CCompilerKind.Msvc, "cl.exe", "test", null) { MsvcVersion = version };
+
     [Fact]
-    public void Only_the_Windows_XP_setup_of_Visual_C_plus_plus_is_optimized_without_its_global_optimizations()
+    public void A_Visual_C_plus_plus_with_a_faulty_optimizer_is_optimized_without_that_part_whatever_it_builds_for()
     {
         string[] withoutGlobal = WithoutGlobalOptimizations.Split(' ');
 
-        // The rule is the setup (the v141_xp platform toolset), whatever the version of its compiler is,
-        // and the same compiler in another setup keeps /O2.
-        foreach (int version in new[] { 0, 1910, 1914, 1916, 1929, 1944, 1952 })
+        // The rule is the version of the compiler: the whole 14.1x family (cl 19.10 to 19.19), and nothing else of the toolchain.
+        foreach (int version in new[] { 1910, 1911, 1914, 1916, 1919 })
         {
-            Assert.Equal(withoutGlobal, CBuilder.OptimizeOptions(new CToolchain(CCompilerKind.Msvc, "cl.exe", "test", null) { MsvcVersion = version, WindowsXPSetup = true }));
-            Assert.Equal(new[] { "/O2" }, CBuilder.OptimizeOptions(new CToolchain(CCompilerKind.Msvc, "cl.exe", "test", null) { MsvcVersion = version }));
+            Assert.Equal(withoutGlobal, CBuilder.OptimizeOptions(VisualCPlusPlus(version)));
+            Assert.Equal("/Og", MsvcOptimizerFaults.Of(version)!.TurnedOff);
+
+            // The Windows XP setup and a setup for a newer Windows are the same compiler, and get the same.
+            foreach (Version oldest in new[] { new Version(5, 1), new Version(5, 2), new Version(6, 0), new Version(10, 0) })
+            {
+                foreach (CpuArchitecture architecture in new[] { CpuArchitecture.X86, CpuArchitecture.X64 })
+                {
+                    var toolchain = new CToolchain(CCompilerKind.Msvc, "cl.exe", "test", null)
+                    {
+                        MsvcVersion = version,
+                        OperatingSystem = OperatingSystemFamily.Windows,
+                        Architecture = architecture,
+                        MinimumOperatingSystemVersion = oldest,
+                        Setup = oldest.Major == 5 ? "Windows XP setup" : "",
+                        Defines = oldest.Major == 5 ? new[] { "_USING_V110_SDK71_" } : Array.Empty<string>()
+                    };
+                    Assert.Equal(withoutGlobal, CBuilder.OptimizeOptions(toolchain));
+                }
+            }
         }
 
-        // /O2 is /Og and exactly these: nothing else of it is left out, and /Og is.
-        Assert.DoesNotContain("/Og", withoutGlobal);
-        Assert.DoesNotContain(withoutGlobal, option => option is "/O1" or "/O2" or "/Ox" or "/Od");
-        Assert.Equal(new[] { "/GF", "/Gy", "/Ob2", "/Oi", "/Ot", "/Oy" }, withoutGlobal.OrderBy(option => option, StringComparer.Ordinal));
+        // The versions that were tested and are right, the ones next to the family, and an unknown one keep /O2.
+        foreach (int version in new[] { 0, 1900, 1909, 1920, 1929, 1930, 1944, 1950, 1952 })
+        {
+            Assert.Null(MsvcOptimizerFaults.Of(version));
+            Assert.Equal(new[] { "/O2" }, CBuilder.OptimizeOptions(VisualCPlusPlus(version)));
+        }
 
-        // No other compiler has the rule.
+        // No other compiler has the rule: not GCC, and not a Clang that reports a Visual C++ version.
         Assert.Equal(new[] { "-O2" }, CBuilder.OptimizeOptions(new CToolchain(CCompilerKind.Gcc, "gcc", "test", null)));
         Assert.Equal(new[] { "-O2" }, CBuilder.OptimizeOptions(new CToolchain(CCompilerKind.Clang, "clang", "test", null)));
+        Assert.Equal(new[] { "-O2" }, CBuilder.OptimizeOptions(new CToolchain(CCompilerKind.Clang, "clang", "test", null) { MsvcVersion = 1916 }));
+        Assert.Null(MsvcOptimizerFaults.Of(new CToolchain(CCompilerKind.Clang, "clang", "test", null) { MsvcVersion = 1916 }));
     }
 
     [Fact]
-    public void The_Visual_C_plus_plus_of_this_machine_is_optimized_without_its_global_optimizations_for_Windows_XP_only()
+    public void The_list_of_faulty_optimizers_says_for_each_entry_what_is_turned_off_and_what_is_given()
+    {
+        Assert.NotEmpty(MsvcOptimizerFaults.All);
+        foreach (MsvcOptimizerFault fault in MsvcOptimizerFaults.All)
+        {
+            Assert.True(fault.FirstCompilerVersion <= fault.LastCompilerVersion);
+            Assert.NotEqual("", fault.Versions);
+            Assert.NotEqual("", fault.Tested);
+            Assert.NotEqual("", fault.Fault);
+            Assert.StartsWith("/O", fault.TurnedOff);
+
+            // What is given is an optimized build: neither the level that contains what is turned off, nor no optimization.
+            Assert.NotEmpty(fault.OptimizeOptions);
+            Assert.DoesNotContain(fault.TurnedOff, fault.OptimizeOptions);
+            Assert.DoesNotContain(fault.OptimizeOptions, option => option is "/O1" or "/O2" or "/Ox" or "/Od");
+
+            // One entry for a version: the first and the last find it, and no other entry covers them.
+            Assert.Same(fault, MsvcOptimizerFaults.Of(fault.FirstCompilerVersion));
+            Assert.Same(fault, MsvcOptimizerFaults.Of(fault.LastCompilerVersion));
+            Assert.DoesNotContain(MsvcOptimizerFaults.All, other => other != fault && (other.Covers(fault.FirstCompilerVersion) || other.Covers(fault.LastCompilerVersion)));
+        }
+
+        // The one entry there is. /O2 is /Og and exactly these: nothing else of it is left out, and /Og is.
+        MsvcOptimizerFault visualStudio2017 = Assert.Single(MsvcOptimizerFaults.All);
+        Assert.Equal((1910, 1919), (visualStudio2017.FirstCompilerVersion, visualStudio2017.LastCompilerVersion));
+        Assert.Equal("/Og", visualStudio2017.TurnedOff);
+        Assert.Equal(new[] { "/GF", "/Gy", "/Ob2", "/Oi", "/Ot", "/Oy" }, visualStudio2017.OptimizeOptions.OrderBy(option => option, StringComparer.Ordinal));
+        Assert.Equal(WithoutGlobalOptimizations.Split(' '), visualStudio2017.OptimizeOptions);
+    }
+
+    [Fact]
+    public void Every_Visual_C_plus_plus_of_this_machine_is_optimized_as_its_version_says()
     {
         Assert.SkipWhen(CToolchainLocator.Find("msvc") == null, "Visual C++ was not found on this machine.");
         Assert.SkipWhen(CToolchainLocator.MsvcSetups.Count == 0, "CS2X_VCVARS pins one Visual C++.");
@@ -366,18 +422,111 @@ public sealed class PlatformBuildTests
             CToolchain toolchain = CToolchainLocator.Find("msvc", platform)!;
             served++;
 
-            Assert.Equal(setup.WindowsXP, toolchain.WindowsXPSetup);
-            Assert.Equal(setup.WindowsXP ? WithoutGlobalOptimizations.Split(' ') : new[] { "/O2" }, CBuilder.OptimizeOptions(toolchain));
+            // The version decides, for every platform that compiler serves.
+            bool family = setup.ToolsVersion.Major == 14 && setup.ToolsVersion.Minor is >= 10 and <= 19;
+            Assert.Equal(family, MsvcOptimizerFaults.Of(toolchain) != null);
+            Assert.Equal(family ? WithoutGlobalOptimizations.Split(' ') : new[] { "/O2" }, CBuilder.OptimizeOptions(toolchain));
 
-            // Windows XP is served by that setup and by no other; a newer Windows by a newer Visual C++ where there is one.
-            if (platform.Name.StartsWith("win-xp", StringComparison.Ordinal)) Assert.True(setup.WindowsXP);
-            bool newer = CToolchainLocator.MsvcSetups.Any(other => !other.WindowsXP && other.Architecture == platform.Architecture && other.MinimumWindows <= platform.OperatingSystemVersion);
-            if (newer) Assert.False(setup.WindowsXP);
+            // The Windows XP setup exists for that family only, so Windows XP is always built without /Og.
+            if (setup.WindowsXP) Assert.True(family);
         }
         Assert.True(served > 0);
+    }
 
-        // The compiler that is used when no platform is named is never that setup.
-        Assert.Equal(new[] { "/O2" }, CBuilder.OptimizeOptions(CToolchainLocator.Find("msvc")!));
+    /// <summary>
+    /// The vcvars64.bat of a Visual Studio on this machine whose compiler is on the list of
+    /// faulty optimizers, or null: what CS2X_VCVARS would name to pin that compiler.
+    /// </summary>
+    private static string? VcvarsOfAFaultyOptimizer()
+    {
+        foreach (MsvcSetup setup in CToolchainLocator.MsvcSetups)
+        {
+            if (setup.WindowsXP || setup.Architecture != CpuArchitecture.X64 || MsvcOptimizerFaults.Of(setup.CompilerVersion) == null) continue;
+            string vcvars = Path.Combine(setup.InstallationPath, "VC", "Auxiliary", "Build", "vcvars64.bat");
+            if (File.Exists(vcvars)) return vcvars;
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// The compiler that has the fault builds for a newer Windows too: when the only Visual Studio
+    /// of a machine is 2017, or when CS2X_VCVARS pins it. This is that compiler, set up the way
+    /// CS2X_VCVARS sets it up, building the application of the pattern for Windows 7 and 11.
+    /// </summary>
+    [Theory]
+    [InlineData("win-7")]
+    [InlineData("win-10")]
+    [InlineData("win-11")]
+    public void A_pinned_Visual_C_plus_plus_with_a_faulty_optimizer_builds_a_newer_Windows_without_that_part(string name)
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Needs Windows.");
+        string? vcvars = VcvarsOfAFaultyOptimizer();
+        Assert.SkipWhen(vcvars == null, "No Visual C++ on this machine is on the list of faulty optimizers (Visual Studio 2017, 14.1x).");
+        CToolchain? toolchain = CToolchainLocator.MsvcAt(vcvars!);
+        Assert.NotNull(toolchain);
+        Assert.SkipWhen(MsvcOptimizerFaults.Of(toolchain) == null, $"'{vcvars}' sets up another compiler: {toolchain.Version}.");
+
+        // Not the Windows XP setup: the ordinary one of that compiler, for Windows Vista and later.
+        NativePlatform platform = Assert.IsType<NativePlatform>(PlatformCatalog.Find(name));
+        Assert.Equal("", toolchain.Setup);
+        Assert.Empty(toolchain.Defines);
+        Assert.Equal(new Version(6, 0), toolchain.MinimumOperatingSystemVersion);
+        Assert.Null(toolchain.CannotBuildFor(platform));
+
+        // With null checks the pattern is one the optimizer got wrong (29 lines of this program with /O2).
+        const string program = "Apps/RepeatedIncrements";
+        BuildOptions options = BuildOptions.NullChecksOnly;
+        CCompileResult compiled = TestEnvironment.Transpile(program, COutputMode.SingleFile, options, variant: "pinned-vc", platform: platform);
+        Assert.True(compiled.Success, "Transpiling failed:\n" + string.Join("\n", compiled.Diagnostics));
+
+        CBuildResult built = CBuilder.Build(compiled.Emit!, toolchain);
+        Assert.True(built.Success, $"Building for {platform} failed:\n{built.Log}");
+        Assert.Contains(" " + WithoutGlobalOptimizations + " ", built.Log);
+        Assert.DoesNotContain(" /O2 ", built.Log);
+        Assert.DoesNotContain(" /Og", built.Log);
+        Assert.DoesNotContain(" /D_USING_V110_SDK71_ ", built.Log);
+
+        ProcessResult run = ProcessRunner.Run(built.ExecutablePath!, Array.Empty<string>(), timeout: TimeSpan.FromMinutes(2));
+        Assert.Equal(TestEnvironment.ExpectedOutput(program, options), TestEnvironment.NormalizeNewlines(run.StandardOutput));
+        Assert.Equal(0, run.ExitCode);
+    }
+
+    /// <summary>
+    /// The same through the command line and the environment variable itself. CS2X_VCVARS is set
+    /// for the cs2x process this test starts and for nothing else: the compilers a process found
+    /// are kept for as long as it runs, so the test process, which other tests share, cannot
+    /// change its own.
+    /// </summary>
+    [Theory]
+    [InlineData("win-7", false)]
+    [InlineData("win-11", false)]
+    [InlineData("win-11", true)]
+    public void With_CS2X_VCVARS_naming_such_a_compiler_cs2x_builds_a_newer_Windows_right(string name, bool boehm)
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Needs Windows.");
+        string? vcvars = VcvarsOfAFaultyOptimizer();
+        Assert.SkipWhen(vcvars == null, "No Visual C++ on this machine is on the list of faulty optimizers (Visual Studio 2017, 14.1x).");
+        Assert.SkipWhen(boehm && CBuilder.FindBoehm() == null, "The BoehmGC source was not found.");
+
+        string commandLine = Path.Combine(AppContext.BaseDirectory, "CS2X.CLI.exe");
+        Assert.True(File.Exists(commandLine), $"'{commandLine}' was not found.");
+
+        const string program = "Apps/RepeatedIncrements";
+        string output = Path.Combine(TestEnvironment.ArtifactsDirectory, "platforms", "vcvars-" + name + (boehm ? "-boehm" : ""));
+        var arguments = new List<string> { TestEnvironment.ProgramDirectory(program), "--platform", name, "--compiler", "msvc", "--null-checks", "--run", "-o", output };
+        if (boehm) arguments.AddRange(new[] { "--gc", "boehm" });
+        var environment = new Dictionary<string, string> { ["CS2X_VCVARS"] = vcvars! };
+
+        // In that process "msvc" is that compiler and no other, and cs2x says what it does not give it.
+        ProcessResult toolchains = ProcessRunner.Run(commandLine, new[] { "toolchains" }, environment: environment, timeout: TimeSpan.FromMinutes(2));
+        Assert.Matches(@"(?m)^msvc: .* Version 19\.1\d\.", toolchains.StandardOutput);
+        Assert.Contains("\n  optimized without /Og: with it Visual C++ 14.10 to 14.16 (Visual Studio 2017) compiles correct C wrongly (", TestEnvironment.NormalizeNewlines(toolchains.StandardOutput));
+        Assert.DoesNotContain("Visual C++ on this machine", toolchains.StandardOutput);
+
+        // The program prints what .NET prints.
+        ProcessResult run = ProcessRunner.Run(commandLine, arguments, environment: environment, timeout: TimeSpan.FromMinutes(5));
+        Assert.True(run.ExitCode == 0, $"cs2x ended with {run.ExitCode}:\n{run.Output}");
+        Assert.Contains(TestEnvironment.ExpectedOutput(program, BuildOptions.NullChecksOnly), TestEnvironment.NormalizeNewlines(run.StandardOutput));
     }
 
     [Theory]

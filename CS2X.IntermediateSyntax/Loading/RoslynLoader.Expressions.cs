@@ -23,6 +23,7 @@ public sealed partial class RoslynLoader
         _currentLocation = operation.Syntax.GetLocation();
         try
         {
+            if (_throwTest != null && ReferenceEquals(_throwTest.Operation, operation)) return _throwTest.Value();
             if (operation.ConstantValue.HasValue)
             {
                 if (operation.Type == null) return new IRLiteral(_program.ObjectType!, null);
@@ -56,7 +57,7 @@ public sealed partial class RoslynLoader
             case IInstanceReferenceOperation instance:
                 if (instance.ReferenceKind == InstanceReferenceKind.ImplicitReceiver)
                 {
-                    if (_ctx.ImplicitReceivers.Count > 0) return _ctx.ImplicitReceivers.Peek();
+                    if (_ctx.ImplicitReceivers.Count > 0) return _ctx.ImplicitReceivers.Peek()();
                     Unsupported("This initializer");
                     return new IRDefault(TypeOf(instance.Type));
                 }
@@ -160,9 +161,8 @@ public sealed partial class RoslynLoader
                 Unsupported("Lambdas and anonymous methods (use a local function or a method instead)");
                 return new IRDefault(ErrorType());
 
-            case IThrowOperation:
-                Unsupported("Throw expressions (use a throw statement)");
-                return new IRDefault(ErrorType());
+            case IThrowOperation thrown:
+                return LowerThrowValue(thrown, ThrowValueType(thrown));
 
             case IAwaitOperation:
                 Unsupported("async/await");
@@ -182,9 +182,16 @@ public sealed partial class RoslynLoader
             case IDeconstructionAssignmentOperation deconstruction:
                 return LowerDeconstruction(deconstruction);
 
-            case IConditionalAccessOperation:
-                Unsupported("The null-conditional operator (?.)");
+            case IConditionalAccessOperation conditionalAccess:
+                return LowerConditionalAccess(conditionalAccess, null);
+
+            case IConditionalAccessInstanceOperation:
+                if (_ctx.ConditionalReceivers.Count > 0) return _ctx.ConditionalReceivers.Peek();
+                Unsupported("This use of '?.'");
                 return new IRDefault(ErrorType());
+
+            case ICoalesceAssignmentOperation coalesceAssignment:
+                return LowerCoalesceAssignment(coalesceAssignment);
 
             case ITypeOfOperation:
                 Unsupported("typeof");
@@ -256,6 +263,9 @@ public sealed partial class RoslynLoader
     {
         ITypeSymbol targetSymbol = Substitute(conversion.Type!, _ctx.TypeMap);
 
+        // "a ?? throw e": the throw has no type of its own, and C# converts it to the type of the value it stands for.
+        if (conversion.Operand is IThrowOperation thrown) return LowerThrowValue(thrown, ThrowValueType(thrown));
+
         if (conversion.OperatorMethod != null)
         {
             IMethodSymbol method = Substitute(conversion.OperatorMethod, _ctx.TypeMap);
@@ -294,8 +304,20 @@ public sealed partial class RoslynLoader
         return Convert(operand, target, !conversion.Conversion.IsImplicit);
     }
 
+    private static bool IsNullableValue(ITypeSymbol? type)
+    {
+        return type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T };
+    }
+
     private IRExpression LowerCoalesce(ICoalesceOperation coalesce)
     {
+        // "node?.Count ?? 0": the member of a value type has no null of its own (nullable value
+        // types are not part of the subset), so the right side is what "?." gives without a receiver.
+        if (coalesce.Value is IConditionalAccessOperation access && IsNullableValue(access.Type) && !IsNullableValue(coalesce.Type))
+        {
+            return LowerConditionalAccess(access, coalesce);
+        }
+
         IRExpression value = Expr(coalesce.Value);
         IRType type = TypeOf(coalesce.Type);
         if (!value.Type.IsReferenceType)
@@ -305,13 +327,317 @@ public sealed partial class RoslynLoader
         }
 
         var effects = new List<IRExpression>();
-        IRExpression stable = Stabilize(value, effects);
-        var result = new IRConditional(
-            type,
-            new IRBinary(BooleanType, IRBinaryOperator.NotEqual, stable, new IRLiteral(stable.Type, null)),
-            Coerce(stable, type),
-            Coerce(Expr(coalesce.WhenNull), type));
+        IRExpression test = LowerNullTest(IRNullTestKind.Coalesce, value, IRAnalysis.IsRepeatable(value), effects, out IRExpression use);
+        var result = new IRConditional(type, test, Coerce(use, type), Coerce(Expr(coalesce.WhenNull), type));
         return effects.Count > 0 ? new IRSequence(effects, result) : result;
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Values that are tested for null and then used: "??", "?.", "?[]", "??="
+    // ---------------------------------------------------------------------------------------------
+
+    /// <summary>What an expression that is evaluated for what it does gives where it does nothing.</summary>
+    private IRExpression Nothing() => new IRLiteral(Int32Type, 0);
+
+    /// <summary>True when another thread can change what the expression reads: it reads a field, an array element or what a by-reference parameter refers to.</summary>
+    private static bool ReadsSharedStorage(IRExpression expression)
+    {
+        switch (expression)
+        {
+            case IRFieldAccess { Instance: null }:
+            case IRArrayElement:
+            case IRParameterReference { Parameter.IsByReference: true }:
+                return true;
+            case IRFieldAccess { Instance: { } instance }:
+                // A field of a struct is where the struct is.
+                return !instance.Type.IsValueType || instance is IRThis || ReadsSharedStorage(instance);
+            case IRCast cast:
+                return ReadsSharedStorage(cast.Operand);
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>
+    /// The same expression in nodes of its own, for one that can be evaluated twice: a variable, a
+    /// field chain, an array element whose array and index are such. Where it reads the value of a
+    /// "?." before it in place, the copy of that read follows the form of its test as the read does.
+    /// </summary>
+    private static IRExpression Repeat(IRExpression expression)
+    {
+        IRExpression copy = expression switch
+        {
+            IRLiteral literal => new IRLiteral(literal.Type, literal.Value),
+            IRDefault defaultValue => new IRDefault(defaultValue.Type),
+            IRLocalReference local => new IRLocalReference(local.Local),
+            IRParameterReference parameter => new IRParameterReference(parameter.Parameter),
+            IRThis instance => new IRThis(instance.Type),
+            IRFieldAccess field => new IRFieldAccess(field.Instance != null ? Repeat(field.Instance) : null, field.Field),
+            IRArrayElement element => new IRArrayElement(Repeat(element.Array), Repeat(element.Index)),
+            IRCast cast => new IRCast(cast.Type, Repeat(cast.Operand), cast.Kind),
+            _ => throw new InvalidOperationException($"'{expression.GetType().Name}' cannot be evaluated twice.")
+        };
+        if (expression.Lowering is IRNullTest test && !ReferenceEquals(test.Direct, expression)) copy.Lowering = test;
+        return copy;
+    }
+
+    /// <summary>
+    /// The test "value != null" of a value that is used again when it is not null, and in
+    /// <paramref name="use"/> the expression that reads the value for that use. C# reads the value
+    /// once.
+    ///
+    /// A value that cannot be evaluated twice (<paramref name="isRepeatable"/> is false) is stored
+    /// in a temporary by <paramref name="effects"/>, and a variable of the method is read where it
+    /// is: one form each. A value another thread can reach is an <see cref="IRNullTest"/>: the
+    /// direct form, which is what is returned and stays in the body, reads it where it is for the
+    /// test and again for the use, and the lowered form, which reads it once into a local, is
+    /// built next to it for an emitter to take or leave. Nothing is decided here.
+    /// </summary>
+    private IRExpression LowerNullTest(IRNullTestKind kind, IRExpression value, bool isRepeatable, List<IRExpression> effects, out IRExpression use)
+    {
+        IRExpression Test(IRExpression tested)
+        {
+            return new IRBinary(BooleanType, IRBinaryOperator.NotEqual, tested, new IRLiteral(tested.Type, null));
+        }
+
+        if (!isRepeatable)
+        {
+            var temporary = new IRLocalReference(NewTemporary(value.Type));
+            effects.Add(new IRAssignment(temporary, value));
+            use = temporary;
+            return Test(temporary);
+        }
+
+        if (!ReadsSharedStorage(value))
+        {
+            use = value;
+            return Test(value);
+        }
+
+        IRExpression direct = Test(value);
+        use = Repeat(value);
+        var held = new IRLocal("held" + _ctx.HeldLocalCount++, value.Type, isTemporary: true);
+        IRExpression lowered = new IRSequence(
+            new IRExpression[] { new IRAssignment(new IRLocalReference(held), value) },
+            Test(new IRLocalReference(held)));
+
+        var offer = new IRNullTest(_ctx.Method, direct, lowered, held, kind, value, use);
+        direct.Lowering = offer;
+        use.Lowering = offer;
+        _ctx.Method.NullTests.Add(offer);
+        return direct;
+    }
+
+    /// <summary>
+    /// "value?.Member", "value?[index]" and chains of them ("a?.b?.c", "a?.b.c"): the access after
+    /// the operator when the value is not null. What it gives otherwise depends on where it stands:
+    /// nothing as a statement, null for a member of a reference type, and the right side of the
+    /// "??" it is the left side of (<paramref name="coalesce"/>) for a member of a value type.
+    /// A member of a value type anywhere else would be a nullable value type, which is not part
+    /// of the subset.
+    ///
+    /// The whole chain is one conditional: every "?." in it adds a test, and the tests are joined
+    /// with "&amp;&amp;" in the order they are written, so nothing after a null is evaluated.
+    /// </summary>
+    private IRExpression LowerConditionalAccess(IConditionalAccessOperation access, ICoalesceOperation? coalesce)
+    {
+        bool unused = coalesce == null && IsResultUnused(access);
+        if (!unused && coalesce == null && IsNullableValue(access.Type))
+        {
+            Unsupported("The value of '?.' or '?[]' on a member of a value type (a nullable value type; use the expression as a statement, or give it a value with '??')");
+            return new IRDefault(ErrorType());
+        }
+
+        IRExpression? condition = null;
+        IOperation current = access;
+        int pushed = 0;
+        try
+        {
+            while (current is IConditionalAccessOperation link)
+            {
+                if (IsNullableValue(link.Operation.Type))
+                {
+                    Unsupported("'?.' on a nullable value type");
+                    return new IRDefault(ErrorType());
+                }
+
+                IRExpression receiver = Expr(link.Operation);
+                if (!receiver.Type.IsReferenceType)
+                {
+                    // A struct where the code says an interface or a type parameter (this copy of
+                    // the method is the one for the struct): it is never null, so there is no test.
+                    _ctx.ConditionalReceivers.Push(receiver);
+                    pushed++;
+                    current = link.WhenNotNull;
+                    continue;
+                }
+
+                var effects = new List<IRExpression>();
+                IRExpression test = LowerNullTest(IRNullTestKind.ConditionalAccess, receiver, IRAnalysis.IsRepeatable(receiver), effects, out IRExpression use);
+                test = Sequence(effects, test);
+                condition = condition == null ? test : new IRBinary(BooleanType, IRBinaryOperator.LogicalAnd, condition, test);
+
+                _ctx.ConditionalReceivers.Push(use);
+                pushed++;
+                current = link.WhenNotNull;
+            }
+
+            IRExpression member = Expr(current);
+            if (condition == null) return unused || coalesce == null ? member : Coerce(member, TypeOf(coalesce.Type));
+            if (unused) return new IRConditional(VoidType, condition, member, Nothing());
+
+            IRType type = TypeOf(coalesce != null ? coalesce.Type : access.Type);
+            IRExpression whenNull;
+            if (coalesce != null)
+            {
+                // The right side is outside the chain: an "?." in it has its own value.
+                for (; pushed > 0; pushed--) _ctx.ConditionalReceivers.Pop();
+                whenNull = Coerce(Expr(coalesce.WhenNull), type);
+            }
+            else
+            {
+                whenNull = new IRLiteral(type, null);
+            }
+            return new IRConditional(type, condition, Coerce(member, type), whenNull);
+        }
+        finally
+        {
+            for (; pushed > 0; pushed--) _ctx.ConditionalReceivers.Pop();
+        }
+    }
+
+    /// <summary>
+    /// "target ??= value": the value is evaluated and assigned only when the target holds null.
+    /// A target with accessors (an indexer, a property) is an <see cref="IRAccessorWrite"/>. A
+    /// target that is storage is found once, tested, and written when the test says so; when the
+    /// value of the expression is used, what the target holds is read for the test and again as
+    /// that value, which is an <see cref="IRNullTest"/>.
+    /// </summary>
+    private IRExpression LowerCoalesceAssignment(ICoalesceAssignmentOperation assignment)
+    {
+        bool unused = IsResultUnused(assignment);
+        if (IsAccessorProperty(assignment.Target, out IPropertyReferenceOperation property))
+        {
+            return LowerAccessorWrite(
+                property, IRAccessorWriteKind.CoalesceAssignment, unused, isPostfix: false,
+                () => Expr(assignment.Value), (_, value) => value!);
+        }
+
+        IRExpression target = Expr(assignment.Target);
+        if (!target.Type.IsReferenceType)
+        {
+            Unsupported("'??=' on a nullable value type");
+            return new IRDefault(target.Type);
+        }
+
+        var effects = new List<IRExpression>();
+        IRExpression storage = StabilizeStorage(target, effects);
+        if (unused)
+        {
+            // "if (storage == null) storage = value;"
+            var isNull = new IRBinary(BooleanType, IRBinaryOperator.Equal, storage, new IRLiteral(storage.Type, null));
+            var write = new IRAssignment(Repeat(storage), Coerce(Expr(assignment.Value), storage.Type));
+            return Sequence(effects, new IRConditional(VoidType, isNull, write, Nothing()));
+        }
+
+        IRExpression test = LowerNullTest(IRNullTestKind.CoalesceAssignment, storage, isRepeatable: true, effects, out IRExpression use);
+        if (ReferenceEquals(use, storage)) use = Repeat(storage);
+        IRExpression store = AssignedValue(new IRAssignment(Repeat(storage), Coerce(Expr(assignment.Value), storage.Type)), isValueUsed: true);
+        return Sequence(effects, new IRConditional(storage.Type, test, use, store));
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // "throw" where a value stands: "a ?? throw e", "c ? x : throw e"
+    // ---------------------------------------------------------------------------------------------
+
+    private IRType? _throwExpressionType;
+    private readonly Dictionary<IRType, IRMethod> _throwExpressionMethods = new();
+
+    /// <summary>
+    /// The type of the value a throw stands for: that of the conversion C# puts around it, or of
+    /// the "??" or "?:" it is a side of.
+    /// </summary>
+    private IRType ThrowValueType(IThrowOperation thrown)
+    {
+        for (IOperation? parent = thrown.Parent; parent != null; parent = parent.Parent)
+        {
+            if (parent is IParenthesizedOperation) continue;
+            if (parent is IConversionOperation or ICoalesceOperation or IConditionalOperation && parent.Type != null)
+            {
+                ITypeSymbol symbol = Substitute(parent.Type, _ctx.TypeMap);
+                if (symbol.TypeKind is not (TypeKind.Interface or TypeKind.TypeParameter or TypeKind.Error) && symbol.SpecialType != SpecialType.System_Void)
+                {
+                    return GetType(symbol);
+                }
+            }
+            break;
+        }
+        return ErrorType();
+    }
+
+    /// <summary>
+    /// A throw where a value stands. No target language has one: in each of them "throw" is a
+    /// statement. So it is the call of a method that throws what it is given and returns the type
+    /// of the value the throw stands for, which every emitter can write as it stands: one form,
+    /// and no choice. Nothing is evaluated for it unless the throw is reached, so the side of the
+    /// "??" or "?:" that does not throw costs what it costs without the throw.
+    /// </summary>
+    private IRExpression LowerThrowValue(IThrowOperation thrown, IRType type)
+    {
+        if (thrown.Exception == null)
+        {
+            Unsupported("This throw expression");
+            return new IRDefault(type);
+        }
+
+        IRExpression value = Expr(thrown.Exception);
+        IRMethod method = ThrowExpressionMethod(type);
+        return new IRCall(method, null, new[] { Coerce(value, method.Parameters[0].Type) }, false);
+    }
+
+    /// <summary>
+    /// The method a throw expression of a type calls: <c>static T Of(Exception exception) { throw
+    /// exception; }</c>, one for each type T a throw stands for, made here because no source has
+    /// it. They are the static methods of one class the loader adds to the program,
+    /// <c>CS2X.ThrowExpression</c>, and each has T as its type argument, as a generic method
+    /// that was specialized has.
+    /// </summary>
+    private IRMethod ThrowExpressionMethod(IRType type)
+    {
+        if (_throwExpressionMethods.TryGetValue(type, out IRMethod? existing)) return existing;
+
+        if (_throwExpressionType == null)
+        {
+            var owner = new IRType(UniqueTypeName("CS2X.ThrowExpression"), "CS2X", "ThrowExpression", IRTypeKind.Class)
+            {
+                BaseType = _program.ObjectType,
+                IsAbstract = true,
+                IsSealed = true,
+                IsStatic = true,
+                IsSetUp = true
+            };
+            SetUp(_program.ObjectType!);
+            owner.VirtualTable.AddRange(_program.ObjectType!.VirtualTable);
+            _program.Types.Add(owner);
+            _throwExpressionType = owner;
+        }
+
+        var method = new IRMethod("Of", _throwExpressionType, IRMethodKind.Ordinary, isStatic: true)
+        {
+            ReturnType = type,
+            NeverReturns = true
+        };
+        method.TypeArguments.Add(type);
+        var exception = new IRParameter("exception", _program.ExceptionType ?? _program.ObjectType!, IRRefKind.None, 0);
+        method.Parameters.Add(exception);
+
+        var body = new IRBlock();
+        body.Statements.Add(new IRThrow(new IRParameterReference(exception)));
+        method.Body = body;
+
+        _throwExpressionType.Methods.Add(method);
+        _throwExpressionMethods.Add(type, method);
+        return method;
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -740,24 +1066,95 @@ public sealed partial class RoslynLoader
 
         var temporary = new IRLocalReference(NewTemporary(type));
         var effects = new List<IRExpression> { new IRAssignment(temporary, result) };
-        _ctx.ImplicitReceivers.Push(temporary);
+        _ctx.ImplicitReceivers.Push(() => temporary);
         try
         {
-            foreach (IOperation initializer in creation.Initializer.Initializers)
-            {
-                if (initializer is IMemberInitializerOperation)
-                {
-                    Unsupported("Nested object initializers", initializer.Syntax);
-                    continue;
-                }
-                effects.Add(Expr(initializer));
-            }
+            LowerInitializers(creation.Initializer, effects);
         }
         finally
         {
             _ctx.ImplicitReceivers.Pop();
         }
         return new IRSequence(effects, temporary);
+    }
+
+    /// <summary>
+    /// The members of an object initializer, as effects on the object on top of the receivers. A
+    /// nested initializer ("Inner = { A = 1, B = 2 }") makes no object: it initializes the one the
+    /// member holds, and C# reads the member once for each of its members ("temp.Inner.A = 1;
+    /// temp.Inner.B = 2;"). The index arguments of a member that is an indexer are evaluated once.
+    /// </summary>
+    private void LowerInitializers(IObjectOrCollectionInitializerOperation initializers, List<IRExpression> effects)
+    {
+        foreach (IOperation initializer in initializers.Initializers)
+        {
+            if (initializer is not IMemberInitializerOperation member)
+            {
+                effects.Add(Expr(initializer));
+                continue;
+            }
+
+            Func<IRExpression>? receiver = MemberReceiver(member.InitializedMember, effects);
+            if (receiver == null)
+            {
+                Unsupported("This nested initializer", initializer.Syntax);
+                continue;
+            }
+            _ctx.ImplicitReceivers.Push(receiver);
+            try
+            {
+                LowerInitializers(member.Initializer, effects);
+            }
+            finally
+            {
+                _ctx.ImplicitReceivers.Pop();
+            }
+        }
+    }
+
+    /// <summary>What reads the member a nested initializer initializes, each time it is asked: the member of the object the enclosing initializer writes to.</summary>
+    private Func<IRExpression>? MemberReceiver(IOperation member, List<IRExpression> effects)
+    {
+        Func<IRExpression> outer = _ctx.ImplicitReceivers.Peek();
+
+        // The member is lowered as any read of it, with the enclosing object as the implicit receiver.
+        T Read<T>(Func<T> read)
+        {
+            _ctx.ImplicitReceivers.Push(outer);
+            try
+            {
+                return read();
+            }
+            finally
+            {
+                _ctx.ImplicitReceivers.Pop();
+            }
+        }
+
+        switch (member)
+        {
+            case IFieldReferenceOperation:
+            case IPropertyReferenceOperation { Arguments.Length: 0 }:
+                return () => Read(() => Expr(member));
+
+            case IPropertyReferenceOperation indexer:
+                {
+                    IPropertySymbol property = Substitute(indexer.Property, _ctx.TypeMap);
+                    if (property.GetMethod == null) return null;
+                    IRExpression[] arguments = Read(() => LowerIndexArguments(property, indexer.Arguments, out _, out _));
+                    for (int i = 0; i < arguments.Length; i++) arguments[i] = Stabilize(arguments[i], effects);
+                    return () => Read(() =>
+                    {
+                        IPropertySymbol resolved = ResolveProperty(indexer, out IRExpression? instance);
+                        var held = new IRExpression[arguments.Length];
+                        for (int i = 0; i < held.Length; i++) held[i] = Repeat(arguments[i]);
+                        return MakeCall(resolved.GetMethod!, instance, held, ImmutableArray<ITypeSymbol>.Empty, !IsBaseAccess(indexer.Instance));
+                    });
+                }
+
+            default:
+                return null;
+        }
     }
 
     private IRExpression LowerArrayCreation(IArrayCreationOperation creation)
@@ -923,6 +1320,9 @@ public sealed partial class RoslynLoader
     /// value (null for an assignment) and that operand; it is called once for each form and must
     /// lower nothing itself.
     ///
+    /// For "??=" the current value is read, and the right-hand value is evaluated and written only
+    /// when the current value is null.
+    ///
     /// An assignment that is a statement is the call of the set accessor. Every other write is an
     /// <see cref="IRAccessorWrite"/>: the direct form is what is returned and stays in the body,
     /// and the lowered form, with the parts separated into locals in the order of C#, is built
@@ -1035,10 +1435,34 @@ public sealed partial class RoslynLoader
         var read = current != null ? new IRAccessorWrite.Evaluation(current, isRead: true) : null;
         read?.At(time++);
 
+        // "??=": the write, with what is read first, for one form. The value is evaluated and the
+        // set call made only when the current value is null.
+        bool isCoalesce = kind == IRAccessorWriteKind.CoalesceAssignment;
+        IRExpression Coalesce(List<IRExpression> formEffects, IRExpression? formInstance, IRExpression[] formArguments, IRExpression formCurrent, IRExpression value, IRLocalReference? held)
+        {
+            if (held == null)
+            {
+                var isNull = new IRBinary(BooleanType, IRBinaryOperator.Equal, formCurrent, new IRLiteral(propertyType, null));
+                return Sequence(formEffects, new IRConditional(VoidType, isNull, Setter(formInstance, formArguments, Stored(null, value)), Nothing()));
+            }
+            formEffects.Add(new IRAssignment(held, formCurrent));
+            var write = new IRSequence(
+                new[] { new IRAssignment(held, Stored(null, value)), Setter(formInstance, formArguments, held) },
+                held);
+            var isSet = new IRBinary(BooleanType, IRBinaryOperator.NotEqual, held, new IRLiteral(propertyType, null));
+            return new IRSequence(formEffects, new IRConditional(propertyType, isSet, held, write));
+        }
+
         IRExpression? operand;
         IRLocalReference? result = null;
         IRExpression direct;
-        if (resultUnused)
+        if (isCoalesce)
+        {
+            if (!resultUnused) result = new IRLocalReference(NewTemporary(propertyType));
+            operand = makeOperand!();
+            direct = Coalesce(effects, directInstance, directArguments, current!, operand, result);
+        }
+        else if (resultUnused)
         {
             operand = makeOperand?.Invoke();
             direct = Sequence(effects, Setter(directInstance, directArguments, Stored(current, operand)));
@@ -1064,9 +1488,9 @@ public sealed partial class RoslynLoader
         value?.At(time++);
         if (needsCurrent)
         {
-            // With the value of the expression used, the set call is a step of its own, after the
-            // value: it reads again what stayed in place.
-            if (!resultUnused)
+            // With the value of the expression used, and for "??=", the set call is a step of its
+            // own, after the value: it reads again what stayed in place.
+            if (!resultUnused || isCoalesce)
             {
                 foreach (IRAccessorWrite.Evaluation part in inPlace) part.At(time++);
             }
@@ -1101,7 +1525,11 @@ public sealed partial class RoslynLoader
             IRExpression? loweredCurrent = needsCurrent
                 ? MakeCall(property.GetMethod!, loweredInstance, (IRExpression[])loweredArguments.Clone(), ImmutableArray<ITypeSymbol>.Empty, isVirtual)
                 : null;
-            if (resultUnused)
+            if (isCoalesce)
+            {
+                lowered = Coalesce(loweredEffects, loweredInstance, loweredArguments, loweredCurrent!, operand!, result);
+            }
+            else if (resultUnused)
             {
                 lowered = new IRSequence(loweredEffects, Setter(loweredInstance, loweredArguments, Stored(loweredCurrent, operand)));
             }
@@ -1133,7 +1561,16 @@ public sealed partial class RoslynLoader
     // Assignments
     // ---------------------------------------------------------------------------------------------
 
-    private static bool IsResultUnused(IOperation operation) => operation.Parent is IExpressionStatementOperation;
+    /// <summary>
+    /// True when nothing uses the value of the expression: it is a statement, or what stands after
+    /// the "?." of one ("node?.Count++;").
+    /// </summary>
+    private static bool IsResultUnused(IOperation operation)
+    {
+        IOperation current = operation;
+        while (current.Parent is IConditionalAccessOperation access && ReferenceEquals(access.WhenNotNull, current)) current = access;
+        return current.Parent is IExpressionStatementOperation;
+    }
 
     private IRExpression LowerAssignment(ISimpleAssignmentOperation assignment)
     {
@@ -1149,7 +1586,104 @@ public sealed partial class RoslynLoader
         if (assignment.Target is IDiscardOperation) return Expr(assignment.Value);
 
         IRExpression target = Expr(assignment.Target);
-        return new IRAssignment(target, Coerce(Expr(assignment.Value), target.Type));
+        return AssignedValue(new IRAssignment(target, Coerce(Expr(assignment.Value), target.Type)), IsValueUsed(assignment));
+    }
+
+    /// <summary>
+    /// False for an expression that is a statement, and for the assignment of a member in an
+    /// object initializer, whose value nothing reads.
+    /// </summary>
+    private static bool IsValueUsed(IOperation operation)
+    {
+        return !IsResultUnused(operation) && operation.Parent is not IObjectOrCollectionInitializerOperation;
+    }
+
+    /// <summary>
+    /// An assignment that may be used as a value. In C# its value is the value that was written.
+    /// Where the place is one another thread can reach and the value is used, a target language
+    /// that takes the value from the place (C: a compiler may read it again) can give another one,
+    /// so the assignment is an <see cref="IRAssignedValue"/>: the direct form, which is what is
+    /// returned and stays in the body, is the assignment itself, and the lowered form, which takes
+    /// the value from a local or from the constant or variable that was written, is built next to
+    /// it for an emitter to take or leave. Nothing is decided here.
+    /// </summary>
+    private IRExpression AssignedValue(IRAssignment assignment, bool isValueUsed)
+    {
+        if (!isValueUsed || !ReadsSharedStorage(assignment.Target)) return assignment;
+
+        IRExpression value = assignment.Value;
+        IRLocal? held = null;
+        IRExpression lowered;
+        IRAssignment store;
+        bool isReadAgain = value is IRLiteral or IRLocalReference or IRThis or IRParameterReference { Parameter.IsByReference: false };
+        if (isReadAgain && ReferenceEquals(value.Type, assignment.Type))
+        {
+            store = new IRAssignment(assignment.Target, value);
+            lowered = new IRSequence(new IRExpression[] { store }, Repeat(value));
+        }
+        else
+        {
+            held = new IRLocal("written" + _ctx.WrittenLocalCount++, assignment.Type, isTemporary: true);
+            store = new IRAssignment(assignment.Target, new IRAssignment(new IRLocalReference(held), value));
+            lowered = new IRSequence(new IRExpression[] { store }, new IRLocalReference(held));
+        }
+
+        var offer = new IRAssignedValue(_ctx.Method, assignment, lowered, store, held);
+        assignment.Lowering = offer;
+        _ctx.Method.AssignedValues.Add(offer);
+        return assignment;
+    }
+
+    /// <summary>
+    /// A compound assignment or a "++"/"--" with a built-in operator (<paramref name="direct"/>,
+    /// one node) that may be used as a value. In C# the value of "place += v" and of "++place" is
+    /// the value that was written, and the value of "place++" the one the new value was made
+    /// from: the place is read once. Where the place is one another thread can reach and the
+    /// value is used, a target language that takes the value from the place, or reads the place
+    /// once for the value and once more for what it stores (C: a compiler may), can give another
+    /// one, so the node is an <see cref="IRAssignedValue"/>: the direct form, which is what is
+    /// returned and stays in the body, is the node itself, and the lowered form is built next to
+    /// it for an emitter to take or leave. Nothing is decided here.
+    ///
+    /// The lowered form names the place twice, to read it and to write it, so what the place is
+    /// found with is evaluated once, ahead of both, into locals of the lowered form where
+    /// <paramref name="value"/> could change it or it is no variable ("part0", ...). Then
+    /// "place = written0 = (T)next(place)", whose value is written0, or for "place++"
+    /// "read0 = place; place = (T)next(read0)", whose value is read0. <paramref name="next"/>
+    /// makes the new value from the one that is there and lowers nothing.
+    /// </summary>
+    private IRExpression CompoundValue(
+        IRExpression direct, IRAssignedValueKind kind, IRExpression target, IRExpression? value, bool isPostfix, bool isValueUsed,
+        Func<IRExpression, IRExpression> next)
+    {
+        if (!isValueUsed || !ReadsSharedStorage(target)) return direct;
+        if (target is not (IRFieldAccess or IRArrayElement or IRParameterReference)) return direct;
+
+        var parts = new Holder(this, value != null ? new List<IRExpression> { value } : new List<IRExpression>(), isPart: true);
+        IRExpression storage = parts.Storage(target);
+        var effects = new List<IRExpression>(parts.Effects);
+        IRLocal held;
+        IRExpression read = Repeat(storage);
+        IRAssignment write;
+        if (isPostfix)
+        {
+            held = new IRLocal("read" + _ctx.ReadLocalCount++, target.Type, isTemporary: true);
+            effects.Add(new IRAssignment(new IRLocalReference(held), read));
+            write = new IRAssignment(storage, Convert(next(new IRLocalReference(held)), target.Type, isExplicit: true));
+        }
+        else
+        {
+            held = new IRLocal("written" + _ctx.WrittenLocalCount++, target.Type, isTemporary: true);
+            IRExpression made = Convert(next(read), target.Type, isExplicit: true);
+            write = new IRAssignment(storage, new IRAssignment(new IRLocalReference(held), made));
+        }
+        effects.Add(write);
+
+        var locals = new List<IRLocal>(parts.Locals) { held };
+        var offer = new IRAssignedValue(_ctx.Method, direct, kind, target, new IRSequence(effects, new IRLocalReference(held)), read, write, held, locals);
+        direct.Lowering = offer;
+        _ctx.Method.AssignedValues.Add(offer);
+        return direct;
     }
 
     private static IRBinaryOperator? MapBinaryOperator(BinaryOperatorKind kind)
@@ -1320,12 +1854,15 @@ public sealed partial class RoslynLoader
                 Unsupported($"Operator '{compound.OperatorKind}'");
                 return target;
             }
-            return new IRCompoundAssignment(binaryOperator.Value, target, Expr(compound.Value));
+            IRExpression operand = Expr(compound.Value);
+            return CompoundValue(
+                new IRCompoundAssignment(binaryOperator.Value, target, operand), IRAssignedValueKind.CompoundAssignment, target, operand,
+                isPostfix: false, IsValueUsed(compound), current => CombineWith(current, operand));
         }
 
         var effects = new List<IRExpression>();
         IRExpression storage = StabilizeStorage(target, effects);
-        return Sequence(effects, new IRAssignment(storage, Convert(Combine(storage), storage.Type, isExplicit: true)));
+        return Sequence(effects, AssignedValue(new IRAssignment(storage, Convert(Combine(storage), storage.Type, isExplicit: true)), IsValueUsed(compound)));
     }
 
     private IRExpression LowerIncrement(IIncrementOrDecrementOperation increment)
@@ -1364,14 +1901,17 @@ public sealed partial class RoslynLoader
         IRExpression target = Expr(increment.Target);
         if (increment.OperatorMethod == null)
         {
-            return new IRIncrement(target, isDecrement, increment.IsPostfix && !unused);
+            bool isPostfix = increment.IsPostfix && !unused;
+            return CompoundValue(
+                new IRIncrement(target, isDecrement, isPostfix), IRAssignedValueKind.Increment, target, value: null,
+                isPostfix, IsValueUsed(increment), Step);
         }
 
         var effects = new List<IRExpression>();
         IRExpression storage = StabilizeStorage(target, effects);
         if (!increment.IsPostfix || unused)
         {
-            return Sequence(effects, new IRAssignment(storage, Convert(Step(storage), storage.Type, isExplicit: true)));
+            return Sequence(effects, AssignedValue(new IRAssignment(storage, Convert(Step(storage), storage.Type, isExplicit: true)), !unused));
         }
 
         var old = new IRLocalReference(NewTemporary(storage.Type));

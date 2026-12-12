@@ -695,6 +695,12 @@ public static class Program
             // What it can build for decides which platforms it is refused for (CToolchain.CannotBuildFor).
             string oldest = toolchain.MinimumOperatingSystemVersion != null ? $" {toolchain.MinimumOperatingSystemVersion} and later" : "";
             Console.WriteLine($"  builds for {toolchain.OperatingSystem}{oldest}, {PlatformCatalog.ArchitectureName(toolchain.Architecture)}");
+
+            // A compiler whose optimizer is known to compile correct C wrongly is used without that part of it.
+            if (MsvcOptimizerFaults.Of(toolchain) is MsvcOptimizerFault fault)
+            {
+                Console.WriteLine($"  optimized without {fault.TurnedOff}: with it {fault.Versions} compiles correct C wrongly ({fault.Fault})");
+            }
         }
 
         // "msvc" is every Visual C++ on the machine; the platform picks one of them.
@@ -708,7 +714,8 @@ public static class Program
                 // The oldest Windows can differ by architecture: Windows XP is 5.1 on x86 and 5.2 on x64.
                 string builds = string.Join("; ", group.GroupBy(setup => setup.MinimumWindows).Select(oldest =>
                     string.Join(", ", oldest.Select(setup => PlatformCatalog.ArchitectureName(setup.Architecture))) + $" for Windows {oldest.Key} and later"));
-                Console.WriteLine($"  {group.Key}: {builds}");
+                MsvcOptimizerFault? fault = MsvcOptimizerFaults.Of(group.First().CompilerVersion);
+                Console.WriteLine($"  {group.Key}: {builds}" + (fault != null ? $"; optimized without {fault.TurnedOff}" : ""));
             }
         }
 

@@ -51,8 +51,10 @@ public static partial class Rules
     public static readonly DiagnosticDescriptor Deconstruct = Rule("CS2X1008", "Only tuples can be deconstructed",
         "Deconstruction of a value of type '{0}' is not supported by the CS2X " + Target + " target: only tuples can be deconstructed, a Deconstruct method is not called");
     public static readonly DiagnosticDescriptor NullableValueType = Unsupported("CS2X1009", "Nullable value types");
-    public static readonly DiagnosticDescriptor NullConditional = Rule("CS2X1010", "Null-conditional operators are not supported",
-        "The operators ?. ?[] and ??= are not supported by the CS2X " + Target + " target; test for null explicitly");
+    // "?.", "?[]" and "??=" are supported. What is left of this rule is the value of a "?." or "?[]"
+    // that ends in a member of a value type, which C# makes a nullable value type.
+    public static readonly DiagnosticDescriptor NullConditional = Rule("CS2X1010", "The value of ?. on a member of a value type is not supported",
+        "The value of '?.' or '?[]' on a member of a value type is a nullable value type, which is not supported by the CS2X " + Target + " target; use the expression as a statement, or give it a value with '??'");
     // UnsafeOutlook is " yet" for a target that may get unsafe code later and nothing for one that never will.
     public static readonly DiagnosticDescriptor Unsafe = Rule("CS2X1011", "Unsafe code is not supported",
         "Unsafe code (pointers, stackalloc, fixed, sizeof) is not supported by the CS2X " + Target + " target" + UnsafeOutlook);
@@ -68,8 +70,8 @@ public static partial class Rules
     public static readonly DiagnosticDescriptor RefLocal = Unsupported("CS2X1017", "ref locals, ref returns and ref structs");
     public static readonly DiagnosticDescriptor AnonymousType = Unsupported("CS2X1018", "Anonymous types");
     public static readonly DiagnosticDescriptor IndexRange = Unsupported("CS2X1019", "Index (^) and range (..) expressions");
-    public static readonly DiagnosticDescriptor ThrowExpression = Rule("CS2X1020", "Throw expressions are not supported",
-        "'throw' as an expression is not supported by the CS2X " + Target + " target; use a throw statement");
+    // CS2X1020 is retired and must not be given to another rule. It rejected 'throw' as an
+    // expression ("a ?? throw e") until the loader made it the call of a method that throws.
     public static readonly DiagnosticDescriptor TypeOf = Rule("CS2X1021", "'typeof' is not supported",
         "'typeof' is not supported by the CS2X " + Target + " target; there is no reflection");
     public static readonly DiagnosticDescriptor Finalizer = Unsupported("CS2X1022", "Finalizers");

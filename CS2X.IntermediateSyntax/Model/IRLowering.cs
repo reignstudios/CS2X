@@ -6,7 +6,12 @@ namespace CS2X.IntermediateSyntax;
 /// C# writes some things in one piece that another language has to take apart to keep the order
 /// C# evaluates them in: arguments named out of parameter order (<see cref="IRWrittenOrder"/>),
 /// a write through an indexer or a property with accessors that is also read or whose value is
-/// used (<see cref="IRAccessorWrite"/>). The rule for all of them is the same, and every such
+/// used (<see cref="IRAccessorWrite"/>), a value that is tested for null and then used
+/// (<see cref="IRNullTest"/>: <c>??</c>, <c>?.</c>, <c>?[]</c>, <c>??=</c>), a deconstruction
+/// into targets that are found with something (<see cref="IRDeconstruction"/>), an assignment,
+/// a compound assignment or a <c>++</c> to a place another thread can reach whose value is used
+/// (<see cref="IRAssignedValue"/>). The
+/// rule for all of them is the same, and every such
 /// form of C# that an emitter cannot write down as it stands gets a helper of this kind here, in
 /// IntermediateSyntax, not a fix in one emitter:
 ///
@@ -72,6 +77,13 @@ public abstract class IRLowering
     private protected abstract bool ComputeOrderCanBeObserved();
 
     /// <summary>
+    /// For a node inside the place that is not the place itself and that the lowered form has in
+    /// another shape (it carries this lowering in <see cref="IRExpression.Lowering"/>): what stands
+    /// there in the lowered form. Null when the place has no such node.
+    /// </summary>
+    private protected virtual IRExpression? LoweredPart(IRExpression part) => null;
+
+    /// <summary>
     /// Puts the lowered form in the place of the direct form for every place of the program that
     /// <paramref name="useLowered"/> names, of whatever kind, and returns how many places that
     /// were. An emitter calls it, or the one of a kind (<see cref="IRWrittenOrder.UseLowered(IRProgram, Func{IRWrittenOrder, bool})"/>,
@@ -87,7 +99,7 @@ public abstract class IRLowering
     /// <summary>The same for the places in the body of one method.</summary>
     public static int UseLowered(IRMethod method, Func<IRLowering, bool> useLowered)
     {
-        if ((method.WrittenOrders.Count == 0 && method.AccessorWrites.Count == 0) || method.Body == null) return 0;
+        if (!method.HasLowerings || method.Body == null) return 0;
         var replacer = new Replacer(method, useLowered);
         replacer.Statement(method.Body);
         return replacer.Count;
@@ -108,7 +120,13 @@ public abstract class IRLowering
 
         private IRExpression Choose(IRExpression expression)
         {
-            if (expression.Lowering is not { } lowering || !ReferenceEquals(lowering.Direct, expression)) return expression;
+            if (expression.Lowering is not { } lowering) return expression;
+            if (!ReferenceEquals(lowering.Direct, expression))
+            {
+                // A node inside a place, which is reached after the place itself: it follows the
+                // form that was chosen there.
+                return lowering.IsLowered ? lowering.LoweredPart(expression) ?? expression : expression;
+            }
             if (ReferenceEquals(lowering.Lowered, lowering.Direct)) return expression;
             if (!lowering.IsLowered)
             {

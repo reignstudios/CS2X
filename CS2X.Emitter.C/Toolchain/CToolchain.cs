@@ -96,15 +96,11 @@ public sealed class CToolchain
     /// <summary>Macros this compiler needs on every command line, as NAME or NAME=value (_USING_V110_SDK71_ for the Windows XP setup).</summary>
     public IReadOnlyList<string> Defines { get; init; } = Array.Empty<string>();
 
-    /// <summary>The Microsoft compiler's version number (_MSC_VER: 1944 for 19.44), or 0 for other compilers.</summary>
-    public int MsvcVersion { get; init; }
-
     /// <summary>
-    /// True for the Windows XP setup of Visual C++ (<see cref="MsvcSetup.WindowsXP"/>, what Visual
-    /// Studio calls the v141_xp platform toolset). An optimized build with it is made without the
-    /// compiler's global optimizations: <see cref="CBuilder.OptimizeOptions"/>.
+    /// The Microsoft compiler's version number (_MSC_VER: 1944 for 19.44), or 0 for other compilers.
+    /// It decides what an optimized build is given (<see cref="MsvcOptimizerFaults"/>).
     /// </summary>
-    public bool WindowsXPSetup { get; init; }
+    public int MsvcVersion { get; init; }
 
 
     /// <summary>
@@ -145,7 +141,6 @@ public sealed class CToolchain
             Setup = Setup,
             Defines = Defines,
             MsvcVersion = MsvcVersion,
-            WindowsXPSetup = WindowsXPSetup,
             MinimumOperatingSystemVersion = MinimumOperatingSystemVersion,
             MinimumOperatingSystemReason = MinimumOperatingSystemReason,
             SearchNote = note
@@ -551,21 +546,7 @@ public static partial class CToolchainLocator
 
         // A pinned vcvars is the one Visual C++ there is: nothing else is looked for.
         string? vcvars = Environment.GetEnvironmentVariable("CS2X_VCVARS");
-        if (!string.IsNullOrEmpty(vcvars))
-        {
-            if (!File.Exists(vcvars))
-            {
-                Notes.Add($"msvc: '{vcvars}' does not exist.");
-                return null;
-            }
-            Dictionary<string, string>? pinned = MsvcSetup.CaptureEnvironment(vcvars, Array.Empty<string>());
-            if (pinned == null)
-            {
-                Notes.Add($"msvc: running '{vcvars}' failed.");
-                return null;
-            }
-            return MsvcToolchain(pinned, null);
-        }
+        if (!string.IsNullOrEmpty(vcvars)) return PinnedMsvc(vcvars);
 
         _setups = MsvcSetup.FindAll(Notes);
         if (_setups.Count == 0)
@@ -590,6 +571,33 @@ public static partial class CToolchainLocator
             }
         }
         return null;
+    }
+
+    /// <summary>
+    /// The Visual C++ a vcvars batch file sets up, as CS2X_VCVARS pins it: whatever version that
+    /// is, for the Windows its libraries reach. Null when the file is not there or does not run.
+    /// What <see cref="FindAll"/> found is not changed by it.
+    /// </summary>
+    public static CToolchain? MsvcAt(string vcvars)
+    {
+        if (!IsWindows) return null;
+        lock (Gate) return PinnedMsvc(vcvars);
+    }
+
+    private static CToolchain? PinnedMsvc(string vcvars)
+    {
+        if (!File.Exists(vcvars))
+        {
+            Notes.Add($"msvc: '{vcvars}' does not exist.");
+            return null;
+        }
+        Dictionary<string, string>? pinned = MsvcSetup.CaptureEnvironment(vcvars, Array.Empty<string>());
+        if (pinned == null)
+        {
+            Notes.Add($"msvc: running '{vcvars}' failed.");
+            return null;
+        }
+        return MsvcToolchain(pinned, null);
     }
 
     /// <summary>The toolchain of a setup; its environment is captured the first time it is asked for.</summary>
@@ -638,7 +646,6 @@ public static partial class CToolchainLocator
             Setup = setup?.Name ?? "",
             Defines = setup is { WindowsXP: true } ? new[] { "_USING_V110_SDK71_" } : Array.Empty<string>(),
             MsvcVersion = compilerVersion,
-            WindowsXPSetup = setup is { WindowsXP: true },
             MinimumOperatingSystemVersion = minimum,
             MinimumOperatingSystemReason = reason
         };

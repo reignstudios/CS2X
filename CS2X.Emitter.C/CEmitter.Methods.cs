@@ -258,8 +258,15 @@ public sealed partial class CEmitter
 
     private string Signature(IRMethod method)
     {
-        return $"{_linkage}{CType(method.ReturnType)} {_names.Method(method)}({ParameterList(method, withNames: true)})";
+        return $"{NeverReturns(method)}{_linkage}{CType(method.ReturnType)} {_names.Method(method)}({ParameterList(method, withNames: true)})";
     }
+
+    /// <summary>
+    /// What tells the C compiler that a method the loader made for a throw expression never
+    /// returns (IRMethod.NeverReturns): C11 _Noreturn through CS2X_NORETURN, which is nothing in
+    /// C89. A caller then keeps nothing for the side that throws, as with the statement.
+    /// </summary>
+    private static string NeverReturns(IRMethod method) => method.NeverReturns ? "CS2X_NORETURN " : "";
 
     private string Thunk(IRMethod method)
     {
@@ -735,6 +742,26 @@ public sealed partial class CEmitter
                 foreach (IRExpression effect in sequence.Effects) ExpressionStatement(effect);
                 if (IRAnalysis.HasSideEffects(sequence.Value)) ExpressionStatement(sequence.Value);
                 break;
+
+            case IRConditional { Type.IsVoid: true } conditional:
+                {
+                    // A conditional that is evaluated for what it does ("?." or "??=" as a statement) is an if statement.
+                    var effects = new List<string>();
+                    string condition = ValueCore(conditional.Condition, effects);
+                    Flush(effects);
+                    Line($"if ({Unwrap(condition)})");
+                    _fn.Body.Open();
+                    ExpressionStatement(conditional.WhenTrue);
+                    _fn.Body.Close();
+                    if (IRAnalysis.HasSideEffects(conditional.WhenFalse))
+                    {
+                        Line("else");
+                        _fn.Body.Open();
+                        ExpressionStatement(conditional.WhenFalse);
+                        _fn.Body.Close();
+                    }
+                    break;
+                }
 
             case IRIncrement increment:
                 {

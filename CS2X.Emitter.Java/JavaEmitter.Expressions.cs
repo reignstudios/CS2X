@@ -291,6 +291,20 @@ public sealed partial class JavaEmitter
             case IRThis:
                 return;
 
+            case IRConditional { Type.IsVoid: true } conditional:
+                {
+                    // A conditional that is evaluated for what it does ("?." or "??=" as a statement) is an if statement.
+                    string condition = Unwrap(Expr(conditional.Condition, statements));
+                    var whenTrue = new List<string>();
+                    var whenFalse = new List<string>();
+                    Effects(conditional.WhenTrue, whenTrue);
+                    Effects(conditional.WhenFalse, whenFalse);
+                    string text = $"if ({condition}) {{ {string.Join(" ", whenTrue)} }}";
+                    if (whenFalse.Count > 0) text += $" else {{ {string.Join(" ", whenFalse)} }}";
+                    statements.Add(text);
+                    return;
+                }
+
             default:
                 {
                     bool statement;

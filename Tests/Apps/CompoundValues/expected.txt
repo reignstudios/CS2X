@@ -1,0 +1,25 @@
+C1 the value of a compound assignment to a field
+  5 15 3 48 48 101 101 201 201
+C2 ++ and -- before and after
+  1 1 2 -1 -1 -2 3 3 4
+C3 every kind of number: the value is the one that was stored
+  4 -126 -32536 { 205032704 1553255926290448384 553255926290448384 0.375 -0.75
+  5 5 4 -32535 | 1553255926290448385 1553255926290448385 1553255926290448384 553255926290448383 1.375 -0.75 0.25
+  0 127 136 44 44
+C4 bool and enum
+  True False True 2 3 1 2 2 3
+C5 the target is found before the value, and read before it
+  pick target
+  value
+  index
+  element
+  pick counted
+  pick after
+  at
+  10 2 2 2 -4 -4 5 0 1 25 32 32
+C6 statics, elements, structs and by-reference parameters
+  total
+  11 11 -5000000000 7000000000 7000000000 7000000001 3 3 1 4 44 44 13 13 1 0 -1
+C7 chains, conditions and loops
+  zero
+  3 346 -1 0 16 16

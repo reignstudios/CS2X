@@ -45,9 +45,15 @@ public static class Program
         }
 
         string name = null;
-        string upper = name?.ToUpper(); // expect: CS2X1010
-        name ??= "x"; // expect: CS2X1010
-        string text = name ?? throw new Exception("missing"); // expect: CS2X1020
+        // "?.", "?[]" and "??=" are supported. The value of a "?." that ends in a member of a value
+        // type is a nullable value type, which is not: only as a statement and under "??".
+        string upper = name?.ToUpper();
+        name ??= "x";
+        int size = name?.Length ?? 0;
+        var length = name?.Length; // expect: CS2X1010
+        bool empty = name?.Length == 0; // expect: CS2X1010
+        Console.WriteLine(size + " " + (length == null) + " " + empty);
+        string text = name ?? throw new Exception("missing");
 
         try
         {

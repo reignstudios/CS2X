@@ -1,0 +1,22 @@
+rounds 30000 30000
+wrong 0 0
+A1 the value of an assignment to a field
+  same 7 text same 7
+A2 chains
+  555 allallall same
+A3 the target is found before the value
+  pick target
+  value
+  index
+  element
+  9 2 2 2 4 4
+A4 conversions and wide values
+  6 6 5000000006 5000000006 one box 6
+A5 structs, statics, elements and by-reference parameters
+  total
+  30 3 4 11 11 same 12 12 13 13
+A6 string += and ??=
+  all! all! set kept same
+A7 in conditions and loops
+  two steps
+  5 3 end

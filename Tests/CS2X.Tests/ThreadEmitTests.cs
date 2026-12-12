@@ -349,7 +349,12 @@ public sealed class ThreadEmitTests
         string counted = Function(locks, "void Program_Main(void)");
         Assert.Contains(" = CS2X_VOLATILE_READ(cs2x_int32, *", counted);
         Assert.Contains("    CS2X_VOLATILE_WRITE(cs2x_int32, *", counted);
-        Assert.Contains("    after = CS2X_VOLATILE_WRITE(cs2x_int32, *", counted);
+
+        // Where the value is used ("before = s_volatile--", "after = ++s_volatile") it comes
+        // from a local, and the field is not read again for it (CompoundValueTests).
+        Assert.Contains("    read0 = CS2X_VOLATILE_READ(cs2x_int32, Program_s_volatile);\n    CS2X_VOLATILE_WRITE(cs2x_int32, Program_s_volatile, read0 - 1);\n    before = read0;\n", counted);
+        Assert.Contains("    CS2X_VOLATILE_WRITE(cs2x_int32, Program_s_volatile, written0 = CS2X_VOLATILE_READ(cs2x_int32, Program_s_volatile) + 1);\n    after = written0;\n", counted);
+        Assert.DoesNotContain(" = CS2X_VOLATILE_WRITE(", counted);
         Assert.DoesNotContain("Program_s_volatile++", counted);
         Assert.DoesNotContain("Program_s_volatile +=", counted);
         Assert.DoesNotContain("Program_s_volatile = ", counted);

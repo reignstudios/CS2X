@@ -319,6 +319,14 @@ public sealed class IRMethod
     /// </summary>
     public string? AtomicName { get; set; }
 
+    /// <summary>
+    /// True for a method that is known never to return to its caller: one the loader made for a
+    /// throw expression (<c>a ?? throw e</c>), whose body is one throw. It has a return type all
+    /// the same, the type of the value the throw stands for. A target whose compiler can be told
+    /// tells it, so the code around the call is compiled as if nothing followed it.
+    /// </summary>
+    public bool NeverReturns { get; set; }
+
     public IRBlock? Body { get; set; }
     public List<IRLocal> Locals { get; } = new();
 
@@ -345,6 +353,34 @@ public sealed class IRMethod
     /// (<see cref="IRAccessorWrite.UseLowered(IRProgram, Func{IRAccessorWrite, bool})"/>).
     /// </summary>
     public List<IRAccessorWrite> AccessorWrites { get; } = new();
+
+    /// <summary>
+    /// The values of the body that are tested for null and then used (<c>??</c>, <c>?.</c>,
+    /// <c>?[]</c>, <c>??=</c>) and that another thread can reach, each in its direct and its
+    /// lowered form. An emitter chooses between the two for each test
+    /// (<see cref="IRNullTest.UseLowered(IRProgram, Func{IRNullTest, bool})"/>).
+    /// </summary>
+    public List<IRNullTest> NullTests { get; } = new();
+
+    /// <summary>
+    /// The deconstructions of the body into targets that are found with something (a field of an
+    /// object, an array element, an indexer, a property with accessors), each in its direct and
+    /// its lowered form. An emitter chooses between the two for each deconstruction
+    /// (<see cref="IRDeconstruction.UseLowered(IRProgram, Func{IRDeconstruction, bool})"/>).
+    /// </summary>
+    public List<IRDeconstruction> Deconstructions { get; } = new();
+
+    /// <summary>
+    /// The writes of the body to a place another thread can reach (a field, an array element,
+    /// what a by-reference parameter refers to) whose value is used (assignments, and with a
+    /// built-in operator compound assignments, "++" and "--"), each in its direct and its
+    /// lowered form. An emitter chooses between the two for each write
+    /// (<see cref="IRAssignedValue.UseLowered(IRProgram, Func{IRAssignedValue, bool})"/>).
+    /// </summary>
+    public List<IRAssignedValue> AssignedValues { get; } = new();
+
+    /// <summary>True when the body has a place in two forms (<see cref="IRLowering"/>), of whatever kind.</summary>
+    public bool HasLowerings => WrittenOrders.Count > 0 || AccessorWrites.Count > 0 || NullTests.Count > 0 || Deconstructions.Count > 0 || AssignedValues.Count > 0;
 
     public IRSourceLocation? Location { get; set; }
 

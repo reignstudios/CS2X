@@ -105,6 +105,7 @@ public sealed partial class CEmitter
         _linkage = options.OutputMode == COutputMode.MultipleFiles ? "" : "static ";
         _threadModel = SelectThreadModel();
         _threaded = program.CanStartThreads;
+        FindAccessesMadeOnce(program);
         _shadow = SelectShadowStack();
         _threadStatics = _threaded
             ? _types.SelectMany(type => type.StaticFields).Where(field => field.IsThreadStatic).ToList()
@@ -120,6 +121,9 @@ public sealed partial class CEmitter
 
         IRWrittenOrder.UseLowered(program, NeedsWrittenOrder);
         IRAccessorWrite.UseLowered(program, NeedsSeparatedParts);
+        IRNullTest.UseLowered(program, test => NeedsOneRead(test, program));
+        IRDeconstruction.UseLowered(program, NeedsSeparatedTargets);
+        IRAssignedValue.UseLowered(program, value => NeedsWrittenValue(value, program));
         var emitter = new CEmitter(program, options);
         return emitter.Write(project, outputDirectory);
     }
@@ -148,6 +152,50 @@ public sealed partial class CEmitter
     /// write keeps the direct form: the same C as it wrote before there were two forms, with no local added.
     /// </summary>
     private static bool NeedsSeparatedParts(IRAccessorWrite write) => write.OrderCanBeObserved;
+
+    /// <summary>
+    /// The choice of this emitter for a value that is tested for null and then used (<c>??</c>,
+    /// <c>?.</c>, <c>?[]</c>, <c>??=</c>) and that another thread can reach, which
+    /// IntermediateSyntax offers in two forms (<see cref="IRNullTest"/>). The direct form reads the
+    /// field or the array element where it is, for the test and again for the use, and nothing is
+    /// evaluated between the two reads. Only another thread can change
+    /// the value between them, so this emitter takes the lowered form, which reads the value once
+    /// into a local, in a program that can start a thread, and nowhere else: a program with one
+    /// thread keeps the direct form, the same C as before for <c>??</c>, with no local added.
+    /// </summary>
+    private static bool NeedsOneRead(IRNullTest test, IRProgram program) => program.CanStartThreads;
+
+    /// <summary>
+    /// The choice of this emitter for a deconstruction into targets that are found with something
+    /// (a field of an object, an array element, an indexer, a property with accessors), which
+    /// IntermediateSyntax offers in two forms (<see cref="IRDeconstruction"/>). The direct form
+    /// reads what a target is found with when the target is written, after the value was evaluated
+    /// and the targets before it were written. This emitter takes the lowered form, with those
+    /// parts in locals in the order of C#, where a program can tell the difference: the value, or
+    /// a write to an earlier target, changes what a later target is found with. Every other
+    /// deconstruction keeps the direct form, with no local added.
+    /// </summary>
+    private static bool NeedsSeparatedTargets(IRDeconstruction deconstruction) => deconstruction.OrderCanBeObserved;
+
+    /// <summary>
+    /// The choice of this emitter for a write to a place another thread can reach (a field, an
+    /// array element, what a by-reference parameter refers to) whose value is used, which
+    /// IntermediateSyntax offers in two forms (<see cref="IRAssignedValue"/>): an assignment, and
+    /// with a built-in operator a compound assignment, "++" and "--". In C# the value is the one
+    /// that was written, or for "place++" the one the new value was made from, and the place is
+    /// read once. In C the value of "place = v", "place += v" and "++place" is the value of the
+    /// place after the write, and a compiler may read the place again to get it, or read it once
+    /// for the value of "place++" and once more for what it stores (Visual C++ 14.16 without /Og
+    /// does both), which only another thread can tell from the value C# gives. So this emitter
+    /// takes the lowered form, which reads the place once and whose value comes from a local or
+    /// from the constant or variable that was written, in a program that can start a thread, and
+    /// nowhere else: a program with one thread keeps the direct form, the same C as before, with
+    /// no local added. The read and the write of a lowered compound assignment, "++" or "--" are
+    /// then accesses a compiler has to make once each (CS2X_READ_ONCE and CS2X_WRITE_ONCE: see
+    /// Load and Store in CEmitter.Expressions.cs), because an optimizing compiler otherwise
+    /// makes one instruction of the two and reads the place again all the same.
+    /// </summary>
+    private static bool NeedsWrittenValue(IRAssignedValue value, IRProgram program) => program.CanStartThreads;
 
     // ---------------------------------------------------------------------------------------------
     // Output files

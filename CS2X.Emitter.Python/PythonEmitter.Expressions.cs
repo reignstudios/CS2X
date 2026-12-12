@@ -369,6 +369,18 @@ public sealed partial class PythonEmitter
                 Increment(increment, block, used: false);
                 return;
 
+            case IRConditional { Type.IsVoid: true } conditional:
+                {
+                    // A conditional that is evaluated for what it does ("?." or "??=" as a statement) is an if statement.
+                    var choice = new PIf(Expr(conditional.Condition, block).Text);
+                    Effect(conditional.WhenTrue, choice.Then);
+                    var otherwise = new PBlock();
+                    Effect(conditional.WhenFalse, otherwise);
+                    if (otherwise.Count > 0) choice.Else = otherwise;
+                    block.Add(choice);
+                    return;
+                }
+
             default:
                 {
                     Py value = Expr(expression, block);

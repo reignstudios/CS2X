@@ -10,7 +10,11 @@ public abstract class IRExpression
     /// <summary>
     /// Set on a node that IntermediateSyntax has in two forms, this node being the direct one
     /// (<see cref="IRLowering"/>): a call whose arguments are written in another order than the
-    /// parameters, or a write through accessors that is more than one call. Null on every other node.
+    /// parameters, a write through accessors that is more than one call, the test of a value for
+    /// null, a deconstruction, an assignment to a place another thread can reach whose value is
+    /// used. Also set on the node that reads a tested value again
+    /// (<see cref="IRNullTest.Use"/>), which is no place of its own and follows its test. Null on
+    /// every other node.
     /// </summary>
     public IRLowering? Lowering { get; internal set; }
 
@@ -19,6 +23,15 @@ public abstract class IRExpression
 
     /// <summary><see cref="Lowering"/> of a write through accessors that is more than one call.</summary>
     public IRAccessorWrite? AccessorWrite => Lowering as IRAccessorWrite;
+
+    /// <summary><see cref="Lowering"/> of the test of a value for null, on the test and on the node that reads the value again.</summary>
+    public IRNullTest? NullTest => Lowering as IRNullTest;
+
+    /// <summary><see cref="Lowering"/> of a deconstruction into targets that are found with something.</summary>
+    public IRDeconstruction? Deconstruction => Lowering as IRDeconstruction;
+
+    /// <summary><see cref="Lowering"/> of an assignment, a compound assignment or a <c>++</c> to a place another thread can reach whose value is used.</summary>
+    public IRAssignedValue? AssignedValue => Lowering as IRAssignedValue;
 }
 
 /// <summary>
@@ -234,6 +247,11 @@ public sealed class IRIncrement : IRExpression
     public bool IsPostfix { get; }
 }
 
+/// <summary>
+/// <c>condition ? whenTrue : whenFalse</c>. One whose type is void is evaluated for what it does
+/// and has no value (a <c>?.</c> or a <c>??=</c> that is a statement): the two sides can then be
+/// of any type, and a side that does nothing is a literal.
+/// </summary>
 public sealed class IRConditional : IRExpression
 {
     public IRConditional(IRType type, IRExpression condition, IRExpression whenTrue, IRExpression whenFalse) : base(type)
