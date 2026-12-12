@@ -37,7 +37,7 @@ public sealed class JSTargetTests
         foreach (Platform platform in PlatformCatalog.All)
         {
             Assert.Equal(platform is JavaScriptPlatform, JSCompiler.Target.Supports(platform));
-            Assert.Equal(platform is not (JavaScriptPlatform or JavaPlatform), CCompiler.Target.Supports(platform));
+            Assert.Equal(platform is not (JavaScriptPlatform or JavaPlatform or PythonPlatform), CCompiler.Target.Supports(platform));
         }
 
         // JavaScript does not run on a machine, so a program that names no platform is not for this machine.

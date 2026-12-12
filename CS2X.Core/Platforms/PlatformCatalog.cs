@@ -86,6 +86,19 @@ namespace CS2X.Core.Platforms;
 /// The name is the Java SE release: the language and the library a program may use, and the
 /// version of its class files (69 for Java 25). Older releases would be more entries, each
 /// without what it lacks; none exists yet.
+///
+/// Python platforms (<see cref="PythonPlatform"/>): a program for one of them is Python source,
+/// which a Python interpreter runs.
+///
+///   name          runs in
+///   python-3.4    Python 3, version 3.4 or later (CPython), on a PC
+///   python-2.7    Python 2.7 (CPython), on a PC
+///
+/// Python 2 and Python 3 are different languages to a program, so each is a platform of its
+/// own and a program for one refuses to start on the other. Within a major version the name is
+/// a minimum, as everywhere. 3.4 has everything the runtime of a program uses (the newest is
+/// gc.get_stats, of 3.4; the "u" prefix of a string literal came back in 3.3); 2.7 is the last
+/// Python 2, and the one that shares enough syntax with Python 3 for one emitter.
 /// </summary>
 public static class PlatformCatalog
 {
@@ -104,6 +117,9 @@ public static class PlatformCatalog
     private const string JavaScriptCompatibility = "MDN browser compatibility data (developer.mozilla.org): String.prototype.repeat, startsWith and endsWith in Chrome 41, Firefox 24, Safari 9, node.js 4; String.prototype.includes in Firefox 40; Math.imul, Math.fround, Math.trunc, WeakMap and ArrayBuffer.isView in older versions of each. ECMAScript 2015 (ECMA-262, 6th edition) is the edition that has them all";
 
     private const string JavaSpecification = "The Java Language Specification and The Java Virtual Machine Specification, Java SE 25 Edition (Oracle): class files of version 69, which an older virtual machine refuses to load";
+
+    private const string Python3Documentation = "The Python Language Reference and The Python Standard Library, version 3.4 (python.org): gc.get_stats, the newest thing a program uses, is new in 3.4; threading.get_ident and the u prefix of a string literal are of 3.3. Programs are tested on CPython 3.7 and 3.14";
+    private const string Python2Documentation = "The Python Language Reference and The Python Standard Library, version 2.7 (python.org): the last release of Python 2, with the syntax Python 3 shares (except ... as, class decorators, the b and u prefixes of literals). Programs are tested on CPython 2.7.18";
 
     /// <summary>What every JavaScript platform so far has.</summary>
     private static readonly string[] JavaScript2015 =
@@ -149,7 +165,10 @@ public static class PlatformCatalog
         new JavaScriptEnginePlatform(JavaScriptEngine.Safari, 9, "JavaScript for Safari 9 and later only", JavaScript2015, new[] { JavaScriptCompatibility }),
         new JavaScriptEnginePlatform(JavaScriptEngine.Node, 4, "JavaScript for node.js 4 and later only", JavaScript2015, new[] { JavaScriptCompatibility }),
 
-        new JavaPlatform(25, "Java SE 25 and later, on a PC (Windows, Linux, macOS)", new[] { JavaSpecification })
+        new JavaPlatform(25, "Java SE 25 and later, on a PC (Windows, Linux, macOS)", new[] { JavaSpecification }),
+
+        new PythonPlatform(3, 4, "Python 3, version 3.4 and later, on a PC (Windows, Linux, macOS)", new[] { Python3Documentation }),
+        new PythonPlatform(2, 7, "Python 2.7, on a PC (Windows, Linux, macOS)", new[] { Python2Documentation })
     };
 
     /// <summary>The names "cs2x --platform" accepts, in catalog order.</summary>

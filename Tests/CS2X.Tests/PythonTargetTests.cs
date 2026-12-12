@@ -1,0 +1,762 @@
+using System.Text.RegularExpressions;
+using CS2X.Core.Platforms;
+using CS2X.Core.Projects;
+using CS2X.Core.Targets;
+using CS2X.Emitter.C;
+using CS2X.Emitter.Java;
+using CS2X.Emitter.JS;
+using CS2X.Emitter.Python;
+using Xunit;
+
+namespace CS2X.Tests;
+
+/// <summary>
+/// Tests of the Python target (AGENTS.md, "Python target") other than running the test
+/// applications, which PythonAppTests does: the target and its two platforms, the command line
+/// ("cs2x --target python"), what the target refuses, the one file of a program, the text that
+/// Python 2.7 and Python 3 share, the methods of GC, the checks, what the target leaves to
+/// Python (DOCS.md, "Runtime differences from .NET"), and what a program with and without
+/// threads has.
+/// </summary>
+public sealed class PythonTargetTests
+{
+    private const string Python3 = "python-3.4";
+    private const string Python2 = "python-2.7";
+
+    private static string Project => TestEnvironment.ProgramDirectory("Apps/HelloWorld");
+
+    private static string FreshDirectory(string name)
+    {
+        string directory = Path.Combine(PythonTestEnvironment.ArtifactsDirectory, "cli", name);
+        if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+        return directory;
+    }
+
+    private static string ProgramText(string program, BuildOptions options, string platform = Python3)
+    {
+        return PythonTestEnvironment.Program(PythonTestEnvironment.Transpile(program, options, platform));
+    }
+
+    // ---- The target and its platforms ---------------------------------------------------------------
+
+    [Fact]
+    public void The_Python_target_is_for_the_Python_platforms_and_no_other_target_is()
+    {
+        Assert.Equal(new[] { "c", "js", "java", "python" }, CS2X.CLI.Program.Targets.Select(target => target.Name));
+        Assert.Same(PythonCompiler.Target, Target.Find(CS2X.CLI.Program.Targets, "python"));
+        Assert.Same(PythonCompiler.Target, Target.Find(CS2X.CLI.Program.Targets, "PYTHON"));
+        Assert.Equal("Python platforms (Python 3 as python-3.4, Python 2.7 as python-2.7)", PythonCompiler.Target.SupportedPlatforms);
+
+        PythonPlatform python3 = Assert.IsType<PythonPlatform>(PlatformCatalog.Find(Python3));
+        PythonPlatform python2 = Assert.IsType<PythonPlatform>(PlatformCatalog.Find(Python2));
+        Assert.Equal(new[] { python3, python2 }, PlatformCatalog.All.OfType<PythonPlatform>());
+        Assert.Equal(PythonTestEnvironment.PlatformNames, PlatformCatalog.All.OfType<PythonPlatform>().Select(platform => platform.Name));
+        Assert.Equal("Python platform", python3.KindName);
+        Assert.Same(python2, PlatformCatalog.Find("PYTHON-2.7"));
+        Assert.Equal((3, 4, "Python 3.4"), (python3.Major, python3.Minor, python3.VersionName));
+        Assert.Equal((2, 7, "Python 2.7"), (python2.Major, python2.Minor, python2.VersionName));
+
+        foreach (Platform each in PlatformCatalog.All)
+        {
+            Assert.Equal(each is PythonPlatform, PythonCompiler.Target.Supports(each));
+            Assert.Equal(each is JavaPlatform, JavaCompiler.Target.Supports(each));
+            Assert.Equal(each is JavaScriptPlatform, JSCompiler.Target.Supports(each));
+            Assert.Equal(each is not (PythonPlatform or JavaPlatform or JavaScriptPlatform), CCompiler.Target.Supports(each));
+        }
+
+        // A Python program runs in a Python, so a program that names no platform is not for this machine: it is for Python 3.
+        Assert.Same(python3, PythonCompiler.Target.DefaultPlatform);
+        Assert.Same(python3, PythonCompiler.DefaultPlatform);
+
+        // BoehmGC is for C programs on a PC: no Python platform is on its list.
+        Assert.False(PlatformCatalog.AllowsBoehm(python3));
+        Assert.False(PlatformCatalog.AllowsBoehm(python2));
+
+        // Every thread of a program is a thread of Python.
+        Assert.Equal(ThreadSupport.Preemptive, python3.Threads);
+        Assert.Equal(ThreadSupport.Preemptive, python2.Threads);
+    }
+
+    [Fact]
+    public void A_Python_runs_the_programs_of_its_own_major_version_only()
+    {
+        PythonPlatform python3 = PythonTestEnvironment.Platform(Python3);
+        PythonPlatform python2 = PythonTestEnvironment.Platform(Python2);
+        (int Major, int Minor, bool Runs3, bool Runs2)[] cases =
+        {
+            (3, 14, true, false), (3, 4, true, false), (3, 3, false, false), (2, 7, false, true), (2, 6, false, false), (4, 0, false, false)
+        };
+        foreach ((int major, int minor, bool runs3, bool runs2) in cases)
+        {
+            var python = new PythonInterpreter("python", major, minor, 0);
+            Assert.Equal(runs3, python.Runs(python3));
+            Assert.Equal(runs2, python.Runs(python2));
+        }
+    }
+
+    [Fact]
+    public void A_project_gets_the_core_library_of_the_Python_target()
+    {
+        // The test applications pick it by the property CS2XTarget (Tests/Apps/Directory.Build.props).
+        ProjectInfo project = ProjectLoader.Load(ProjectLoader.ResolveProjectFile(Project), PythonCompiler.BuildProperties);
+        Assert.Equal(new[] { "CS2X.CoreLib.Python" }, project.References.Select(reference => reference.Name));
+        Assert.Equal("python", PythonCompiler.BuildProperties[ProjectLoader.TargetProperty]);
+
+        // Every project of a Python build has the symbol of the target, and those of the options.
+        Assert.True(PythonEmitter.BuildSymbols(null)[PythonCompiler.TargetSymbol]);
+        Assert.Equal("CS2X_PYTHON", PythonCompiler.TargetSymbol);
+        IReadOnlyDictionary<string, bool> symbols = PythonEmitter.BuildSymbols(PythonTestEnvironment.Options(BuildOptions.BoundsChecksOnly));
+        Assert.True(symbols["CS2X_BOUNDS_CHECKS"]);
+        Assert.False(symbols["CS2X_NULL_CHECKS"]);
+    }
+
+    // ---- The command line -----------------------------------------------------------------------------
+
+    [Fact]
+    public void The_command_line_writes_one_Python_file_and_runs_it()
+    {
+        string directory = FreshDirectory("hello");
+        string file = Path.Combine(directory, "HelloWorld.py");
+        TestEnvironment.CommandLineResult written = TestEnvironment.CommandLine(Project, "--target", "python", "-o", directory);
+        Assert.Equal(0, written.ExitCode);
+        Assert.Equal($"cs2x: wrote {file}\n", written.Output);
+        Assert.Equal(new[] { file }, Directory.GetFiles(directory, "*", SearchOption.AllDirectories));
+
+        // Without --platform the program is for Python 3, not for this machine; the name of the platform gives the same file.
+        string text = TestEnvironment.NormalizeNewlines(File.ReadAllText(file));
+        Assert.StartsWith(
+            "# HelloWorld: generated by CS2X (Python emitter). Do not edit; change the C# source instead.\n" +
+            "# Platform: python-3.4 (Python 3, version 3.4 and later, on a PC (Windows, Linux, macOS)).\n", text);
+        string named = FreshDirectory("hello-python-3.4");
+        Assert.Equal(0, TestEnvironment.CommandLine(Project, "--target", "PYTHON", "--platform", "python-3.4", "-o", named, "--quiet", "--single-file").ExitCode);
+        Assert.Equal(text, TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(named, "HelloWorld.py"))));
+
+        foreach (string platform in PythonTestEnvironment.PlatformNames)
+        {
+            if (PythonRunner.Find(PythonTestEnvironment.Platform(platform)) == null) continue;
+            string output = FreshDirectory("hello-run-" + platform);
+            TestEnvironment.CommandLineResult run = TestEnvironment.CommandLine(Project, "--target", "python", "--platform", platform, "-o", output, "--run", "--quiet");
+            Assert.Equal(0, run.ExitCode);
+            Assert.Equal(TestEnvironment.ExpectedOutput("Apps/HelloWorld", BuildOptions.Default), run.Output);
+            Assert.Equal("", run.Error);
+            Assert.Equal(new[] { Path.Combine(output, "HelloWorld.py") }, Directory.GetFiles(output, "*", SearchOption.AllDirectories));
+        }
+        PythonTestEnvironment.SkipWithoutPython(Python3);
+        PythonTestEnvironment.SkipWithoutPython(Python2);
+    }
+
+    [Theory]
+    [InlineData(Python3)]
+    [InlineData(Python2)]
+    public void The_command_line_passes_on_the_arguments_and_the_exit_code_of_the_program(string platform)
+    {
+        PythonTestEnvironment.SkipWithoutPython(platform);
+
+        // Apps/Using ends with an exception nothing catches: exit code 1, and the message on standard error.
+        TestEnvironment.CommandLineResult failed = TestEnvironment.CommandLine(
+            TestEnvironment.ProgramDirectory("Apps/Using"), "--target", "python", "--platform", platform, "-o", FreshDirectory("using-" + platform), "--run", "--quiet");
+        Assert.Equal(1, failed.ExitCode);
+        Assert.Equal(TestEnvironment.ExpectedOutput("Apps/Using", BuildOptions.Default), failed.Output);
+        Assert.Contains("Unhandled exception. System.InvalidOperationException: unhandled", failed.Error);
+
+        // What follows "--" is for the program.
+        TestEnvironment.CommandLineResult chosen = TestEnvironment.CommandLine(
+            TestEnvironment.ProgramDirectory("Python/FloatErrors"), "--target", "python", "--platform", platform, "-o", FreshDirectory("arguments-" + platform), "--run", "--quiet", "--", "single");
+        Assert.Equal(0, chosen.ExitCode);
+        Assert.Equal("before\nsingle: 1\nfinally\n", chosen.Output);
+    }
+
+    [Theory]
+    [InlineData("python", "win-11", "cs2x: Target 'python' does not support platform 'win-11', which is a native platform. It supports Python platforms (Python 3 as python-3.4, Python 2.7 as python-2.7) only.")]
+    [InlineData("python", "wasm-2.0", "cs2x: Target 'python' does not support platform 'wasm-2.0', which is a hosted platform.")]
+    [InlineData("python", "es-2015", "cs2x: Target 'python' does not support platform 'es-2015', which is a general JavaScript platform.")]
+    [InlineData("python", "java-25", "cs2x: Target 'python' does not support platform 'java-25', which is a Java platform.")]
+    [InlineData("js", "python-3.4", "cs2x: Target 'js' does not support platform 'python-3.4', which is a Python platform.")]
+    [InlineData("java", "python-2.7", "cs2x: Target 'java' does not support platform 'python-2.7', which is a Python platform.")]
+    [InlineData("c", "python-3.4", "cs2x: Target 'c' does not support platform 'python-3.4', which is a Python platform. It supports native platforms (an operating system on a CPU) and hosted platforms (WebAssembly, asm.js, Native Client) only.")]
+    [InlineData(null, "python-2.7", "cs2x: Target 'c' does not support platform 'python-2.7', which is a Python platform.")]
+    public void A_platform_of_another_target_is_refused(string? target, string platform, string message)
+    {
+        // The platform does not choose the target: each is given on its own, and the two must fit.
+        string directory = FreshDirectory("pair-" + (target ?? "none") + "-" + platform);
+        var arguments = new List<string> { Project, "-o", directory, "--platform", platform };
+        if (target != null) arguments.AddRange(new[] { "--target", target });
+
+        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(arguments.ToArray());
+        Assert.Equal(2, refused.ExitCode);
+        Assert.Contains(message, refused.Error);
+        Assert.False(Directory.Exists(directory), "A rejected command line must not write anything.");
+    }
+
+    [Theory]
+    [InlineData("--multi-file", null, "a Python program is always one file")]
+    [InlineData("--compiler", "gcc", "Python is not compiled. --run runs the program with Python")]
+    [InlineData("--compiler", "auto", "Python is not compiled. --run runs the program with Python")]
+    [InlineData("-c", "all", "Python is not compiled. --run runs the program with Python")]
+    [InlineData("--gc", "portable", "the garbage collector of a Python program is the one of the Python that runs it")]
+    [InlineData("--gc", "boehm", "the garbage collector of a Python program is the one of the Python that runs it")]
+    [InlineData("--bdwgc", "somewhere", "the garbage collector of a Python program is the one of the Python that runs it")]
+    [InlineData("--static-constructor-checks", null, "code of a type that another thread runs while the static constructor of the type still runs never waits for it in a Python program")]
+    [InlineData("--thread-emulation", null, "a Python program has the threads of Python and does not emulate threads")]
+    [InlineData("--thread-emulation=stackful", null, "a Python program has the threads of Python and does not emulate threads")]
+    [InlineData("--thread-emulation=nested", null, "a Python program has the threads of Python and does not emulate threads")]
+    public void An_option_of_another_target_is_refused_for_Python(string option, string? value, string reason)
+    {
+        foreach (bool targetFirst in new[] { true, false })
+        {
+            string directory = FreshDirectory("option-" + option.TrimStart('-').Replace('=', '-') + (value == null ? "" : "-" + value) + (targetFirst ? "" : "-after"));
+            var arguments = new List<string> { Project, "-o", directory };
+            if (targetFirst) arguments.AddRange(new[] { "--target", "python" });
+            arguments.Add(option);
+            if (value != null) arguments.Add(value);
+            if (!targetFirst) arguments.AddRange(new[] { "--target", "python" });
+
+            TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(arguments.ToArray());
+            Assert.Equal(2, refused.ExitCode);
+            Assert.Equal($"cs2x: option '{option}' is not for target 'python': {reason}.\n", refused.Error);
+            Assert.False(Directory.Exists(directory), "A rejected command line must not write anything.");
+        }
+    }
+
+    [Fact]
+    public void The_options_every_target_has_are_taken_for_Python()
+    {
+        string arrays = TestEnvironment.ProgramDirectory("Apps/Arrays");
+        string plain = FreshDirectory("no-options");
+        Assert.Equal(0, TestEnvironment.CommandLine(arrays, "--target", "python", "-o", plain, "-q").ExitCode);
+        string plainText = TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(plain, "Arrays.py")));
+        Assert.Contains("\ncs2x_debug = False\n", plainText);
+        Assert.Contains("\n" + PythonEmitter.ProgramMarker + "\n", plainText);
+
+        // --single-file is what a Python program always is, and a local of Python has no value before it is assigned: neither changes a line.
+        string same = FreshDirectory("same-options");
+        TestEnvironment.CommandLineResult written = TestEnvironment.CommandLine(arrays, "--target", "python", "--output", same, "--single-file", "--stack-nulling", "-q");
+        Assert.Equal(0, written.ExitCode);
+        Assert.Equal("", written.Output);
+        Assert.Equal(plainText, TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(same, "Arrays.py"))));
+
+        string all = FreshDirectory("common-options");
+        Assert.Equal(0, TestEnvironment.CommandLine(arrays, "--target", "python", "--output", all, "--checks", "--stack-nulling", "--debug", "-q").ExitCode);
+        string checkedText = TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(all, "Arrays.py")));
+        Assert.Contains("\ncs2x_debug = True\n", checkedText);
+        Assert.Matches(@"(?<!def )cs2x_(?:element|element_nn|index_nn)\(", checkedText);
+        Assert.DoesNotMatch(@"(?<!def )cs2x_(?:element|element_nn|index_nn)\(", plainText);
+    }
+
+    [Fact]
+    public void The_command_line_lists_the_Python_target_its_platforms_and_the_Pythons()
+    {
+        TestEnvironment.CommandLineResult targets = TestEnvironment.CommandLine("targets");
+        Assert.Equal(0, targets.ExitCode);
+        Assert.Contains("\npython        Python source: one file that Python 3 or Python 2.7 runs; for Python platforms (Python 3 as python-3.4, Python 2.7 as python-2.7)\n", targets.Output);
+        Assert.Contains("\nWithout --target: c.\n", targets.Output);
+
+        TestEnvironment.CommandLineResult platforms = TestEnvironment.CommandLine("platforms");
+        Assert.Equal(0, platforms.ExitCode);
+        Assert.Contains("\npython-3.4    Python 3, version 3.4 and later, on a PC (Windows, Linux, macOS); for the target python\n", platforms.Output);
+        Assert.Contains("\npython-2.7    Python 2.7, on a PC (Windows, Linux, macOS); for the target python\n", platforms.Output);
+        Assert.EndsWith("\nWithout --platform, for the target python: python-3.4.\n", platforms.Output);
+
+        TestEnvironment.CommandLineResult help = TestEnvironment.CommandLine("--help");
+        Assert.Contains("python (Python source: one file", help.Output);
+        Assert.Contains("python-3.4", help.Output);
+        Assert.Contains("python-2.7", help.Output);
+        Assert.Contains(PythonRunner.Python3Variable, help.Output);
+        Assert.Contains(PythonRunner.Python2Variable, help.Output);
+
+        TestEnvironment.CommandLineResult toolchains = TestEnvironment.CommandLine("toolchains");
+        foreach (PythonPlatform platform in PlatformCatalog.All.OfType<PythonPlatform>())
+        {
+            PythonInterpreter? python = PythonRunner.Find(platform);
+            if (python != null) Assert.Contains($"\npython ({platform.Name}): {python.Path} (Python {python.Version}); runs the target python\n", toolchains.Output);
+            else Assert.Contains($"\npython ({platform.Name}): not found. ", toolchains.Output);
+        }
+    }
+
+    // ---- What the target refuses ----------------------------------------------------------------------
+
+    private static void AssertRefused(string program, string id, string message)
+    {
+        PythonCompileResult compiled = PythonTestEnvironment.Transpile(program, BuildOptions.Default);
+        Assert.False(compiled.Success);
+        Assert.Null(compiled.Emit);
+        Assert.Contains(compiled.Diagnostics, diagnostic => diagnostic.IsError);
+        foreach (CS2X.Core.CompilerDiagnostic diagnostic in compiled.Diagnostics.Where(diagnostic => diagnostic.IsError))
+        {
+            Assert.Equal(id, diagnostic.Id);
+            Assert.Contains(message, diagnostic.ToString());
+        }
+
+        // Through the command line: errors in the program, and nothing is written.
+        string directory = FreshDirectory("refused-" + Path.GetFileName(program));
+        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(TestEnvironment.ProgramDirectory(program), "--target", "python", "-o", directory);
+        Assert.Equal(1, refused.ExitCode);
+        Assert.Contains("error " + id + ": ", refused.Error);
+        Assert.EndsWith(" error(s). No Python was generated.\n", refused.Error);
+        Assert.False(Directory.Exists(directory) && Directory.EnumerateFiles(directory, "*.py", SearchOption.AllDirectories).Any(), "A refused program must not be written.");
+    }
+
+    [Fact]
+    public void Unsafe_code_is_refused_for_good()
+    {
+        // The C target says "not supported ... yet"; a Python program has no memory to point into.
+        AssertRefused("Python/Unsafe", "CS2X1011", "Unsafe code (pointers, stackalloc, fixed, sizeof) is not supported by the CS2X Python target");
+        PythonCompileResult compiled = PythonTestEnvironment.Transpile("Python/Unsafe", BuildOptions.Default);
+        Assert.DoesNotContain(compiled.Diagnostics, diagnostic => diagnostic.ToString().Contains(" yet", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Native_code_in_a_project_is_refused()
+    {
+        AssertRefused("Python/NativeCode", "CS2X1040", "'Program.Now()' is extern: the CS2X Python target has native code in its core library only");
+    }
+
+    // ---- One file, and one text for Python 2.7 and Python 3 ---------------------------------------------
+
+    public static IEnumerable<TheoryDataRow<string>> EveryProgram()
+    {
+        IEnumerable<string> programs = TestEnvironment.AppNames().Select(app => "Apps/" + app)
+            .Concat(TestEnvironment.ThreadAppNames().Select(app => "Threads/" + app))
+            .Concat(TestEnvironment.ThreadOptionNames().Select(app => "ThreadOptions/" + app))
+            .Concat(OptionAppTests.OptionPrograms())
+            .Concat(new[] { "Python/ThreadPlaces", "Python/Locks", "Python/GarbageCollector", "Python/PythonErrors", "Python/FloatErrors", "Python/ArithmeticOrder" });
+        foreach (string program in programs) yield return new TheoryDataRow<string>(program);
+    }
+
+    /// <summary>The text of a program without what is in its string literals and comments.</summary>
+    private static string Code(string text)
+    {
+        return Regex.Replace(Regex.Replace(text, "\"(?:[^\"\\\\\\n]|\\\\.)*\"", "\"\""), "#[^\\n]*", "");
+    }
+
+    /// <summary>What Python 3 has and Python 2.7 does not, and the other way round: syntax that one of the two refuses.</summary>
+    private static readonly (string Name, string Pattern)[] NotShared =
+    {
+        ("nonlocal", @"\bnonlocal\b"),
+        ("async and await", @"\b(?:async|await)\b"),
+        ("yield from", @"\byield\s+from\b"),
+        ("an assignment expression", ":="),
+        ("an annotation of a result", "->"),
+        ("an annotation of a parameter or a variable", @"^\s*(?:def\b[^\n]*\b\w+: \w|\w+: \w+ =)"),
+        ("a formatted or a bytes literal", "\\b(?:[fFbB][rR]?|[rR][fFbB]?|[uU][rR])\""),
+        ("a string in single quotes", "'"),
+        ("print", @"\bprint\b"),
+        ("exec", @"\bexec\b"),
+        ("raise ... from", @"\braise\b[^\n]*\bfrom\b"),
+        ("except with a comma", @"\bexcept\b[^:\n]*,[^:\n]*:"),
+        ("except*", @"\bexcept\*"),
+        ("a number with an underscore", @"\b\d+_\d"),
+        ("a long literal of Python 2", @"\b\d+[lL]\b"),
+        ("an octal literal of Python 2", @"(?<![\w.])0\d"),
+        ("the operator <>", "<>"),
+        ("a back quote", "`"),
+        ("super() without arguments", @"\bsuper\(\)"),
+        ("a parameter after *", @"\bdef\b[^\n]*\(\*,|\bdef\b[^\n]*, \*, "),
+        ("a starred item", @"[\[{(=] ?\*\*?\w+[^\n]*\bfor\b|\[\*|\{\*"),
+        ("match", @"^\s*match\b[^\n]*:\s*$"),
+        ("the matrix operator", @"[\w)\]] @ ")
+    };
+
+    [Theory]
+    [MemberData(nameof(EveryProgram))]
+    public void The_program_part_is_the_same_text_for_both_platforms_and_has_nothing_newer_than_Python_2_7(string program)
+    {
+        BuildOptions[] builds = program.StartsWith("Apps/", StringComparison.Ordinal) || program.StartsWith("Options/", StringComparison.Ordinal)
+            ? new[] { TestEnvironment.RequiredOptions(program), BuildOptions.Checks.With(TestEnvironment.RequiredOptions(program)) }
+            : new[] { BuildOptions.Default, BuildOptions.Checks };
+        foreach (BuildOptions options in builds.Distinct())
+        {
+            PythonCompileResult python3 = PythonTestEnvironment.Transpile(program, options, Python3);
+            PythonCompileResult python2 = PythonTestEnvironment.Transpile(program, options, Python2);
+            PythonTestEnvironment.AssertFiles(python3.Emit!);
+            PythonTestEnvironment.AssertFiles(python2.Emit!);
+
+            // One emitter writes for both: what is made from the C# does not depend on the platform. Only the runtime above it does.
+            string text = PythonTestEnvironment.Program(python3);
+            Assert.Equal(text, PythonTestEnvironment.Program(python2));
+            Assert.NotEqual(PythonTestEnvironment.Runtime(python3), PythonTestEnvironment.Runtime(python2));
+
+            // Python 2 reads a file without a declared encoding as ASCII, so every other character is written as an escape.
+            foreach (PythonCompileResult compiled in new[] { python3, python2 })
+            {
+                string whole = PythonTestEnvironment.Source(compiled);
+                int other = whole.ToList().FindIndex(character => character > 126 || (character < 32 && character != '\n'));
+                Assert.True(other < 0, other < 0 ? "" : $"Character U+{(int)whole[other]:X4} in: {whole.Substring(Math.Max(0, other - 60), Math.Min(120, whole.Length - Math.Max(0, other - 60)))}");
+            }
+
+            // The program part is in the syntax both read. (That Python 2.7 runs it, PythonAppTests shows.)
+            string code = Code(text);
+            foreach ((string name, string pattern) in NotShared)
+            {
+                Match match = Regex.Match(code, pattern, RegexOptions.Multiline);
+                Assert.False(match.Success, !match.Success ? "" : $"{program} ({options.Name}) has {name}: {code.Substring(Math.Max(0, match.Index - 80), Math.Min(160, code.Length - Math.Max(0, match.Index - 80)))}");
+            }
+
+            // Every class is a new-style class of Python 2: it names its base.
+            Assert.DoesNotMatch(new Regex(@"^\s*class \w+:", RegexOptions.Multiline), code);
+        }
+    }
+
+    [Fact]
+    public void A_program_started_with_the_other_Python_says_so_and_ends_with_exit_code_70()
+    {
+        PythonInterpreter? python3 = PythonRunner.Find(PythonTestEnvironment.Platform(Python3));
+        PythonInterpreter? python2 = PythonRunner.Find(PythonTestEnvironment.Platform(Python2));
+        Assert.Equal(70, PythonEmitter.WrongPythonExitCode);
+
+        // The check is the first thing a program does, in syntax both Pythons read, so the other one gets as far as the check.
+        foreach (string platform in PythonTestEnvironment.PlatformNames)
+        {
+            string text = PythonTestEnvironment.Source(PythonTestEnvironment.Transpile("Apps/HelloWorld", BuildOptions.Default, platform));
+            string[] lines = text.Split('\n');
+            Assert.Equal("import sys", lines[2]);
+            Assert.Equal(platform == Python3 ? "if sys.version_info[0] != 3 or sys.version_info < (3, 4):" : "if sys.version_info[0] != 2 or sys.version_info < (2, 7):", lines[3]);
+            Assert.Equal("    sys.exit(70)", lines[5]);
+        }
+
+        Assert.SkipWhen(python3 == null || python2 == null, "Both Python 3 and Python 2.7 are needed to start a program with the wrong one.");
+        (string Platform, PythonInterpreter Other)[] cases = { (Python3, python2!), (Python2, python3!) };
+        foreach ((string platform, PythonInterpreter other) in cases)
+        {
+            foreach (string program in new[] { "Apps/HelloWorld", "Threads/ThreadBasics" })
+            {
+                PythonCompileResult compiled = PythonTestEnvironment.Transpile(program, BuildOptions.Default, platform);
+                ProcessResult run = PythonRunner.Run(other, compiled.Emit!, null, TimeSpan.FromMinutes(1));
+                Assert.Equal(70, run.ExitCode);
+                Assert.Equal("", run.StandardOutput);
+                Assert.Equal($"This program was built for {platform} and cannot run on Python {other.Major}.{other.Minor}.\n", TestEnvironment.NormalizeNewlines(run.StandardError));
+            }
+        }
+    }
+
+    // ---- The collector --------------------------------------------------------------------------------------
+
+    [Theory]
+    [InlineData(Python3)]
+    [InlineData(Python2)]
+    public void The_methods_of_GC_ask_Python_and_none_throws(string platform)
+    {
+        const string program = "Python/GarbageCollector";
+        PythonTestEnvironment.SkipWithoutPython(platform);
+
+        // Python 3 counts its collections. Python 2.7 does not, so CollectionCount is 0 there.
+        string expected = TestEnvironment.ExpectedOutput(program, BuildOptions.Default);
+        Assert.Contains("CollectionCount after a collection: more\n", expected);
+        if (platform == Python2) expected = expected.Replace("CollectionCount after a collection: more\n", "CollectionCount after a collection: the same\n");
+
+        ProcessResult run = PythonTestEnvironment.Run(PythonTestEnvironment.Transpile(program, BuildOptions.Default, platform));
+        Assert.Equal(expected, TestEnvironment.NormalizeNewlines(run.StandardOutput));
+        Assert.Equal(0, run.ExitCode);
+        Assert.Equal("", run.StandardError);
+
+        // A debug build prints the same, and says once for each method what Python cannot answer.
+        ProcessResult debug = PythonTestEnvironment.Run(PythonTestEnvironment.Transpile(program, BuildOptions.Default, platform, debug: true));
+        Assert.Equal(expected, TestEnvironment.NormalizeNewlines(debug.StandardOutput));
+        Assert.Equal(0, debug.ExitCode);
+        string memory = "CS2X: warning: GC.GetTotalMemory() returns 0 on the Python target: Python does not say how much memory is in use.\n";
+        string count = "CS2X: warning: GC.CollectionCount() returns 0 on Python 2.7: it does not count its collections.\n";
+        Assert.Equal(platform == Python2 ? memory + count : memory, TestEnvironment.NormalizeNewlines(debug.StandardError));
+    }
+
+    // ---- Checks ---------------------------------------------------------------------------------------------
+
+    private static readonly string[] CheckCalls =
+    {
+        "cs2x_not_null(", "cs2x_element(", "cs2x_element_nn(", "cs2x_index_nn(", "cs2x_cast(", "cs2x_unbox(", "cs2x_unbox_cast(", "cs2x_divide_check(", "cs2x_new_length(",
+        "cs2x_throw_null_reference(", "cs2x_throw_index_out_of_range(", "cs2x_throw_invalid_cast(", "cs2x_throw_divide_by_zero("
+    };
+
+    [Fact]
+    public void A_default_build_has_no_check_and_each_option_writes_its_own()
+    {
+        foreach (string program in new[] { "Apps/Exceptions", "Apps/Arrays", "Apps/Arithmetic", "Apps/Classes" })
+        {
+            string plain = ProgramText(program, BuildOptions.Default);
+            foreach (string call in CheckCalls) Assert.DoesNotMatch("(?<!def )" + Regex.Escape(call), plain);
+        }
+
+        // Python checks nothing the way C# means it, so a check is written where the C# has the operation.
+        string all = ProgramText("Apps/Exceptions", BuildOptions.Checks);
+        Assert.Contains("cs2x_not_null(", all);
+        Assert.Contains("cs2x_cast(", all);
+        Assert.Contains("cs2x_divide_check(", ProgramText("Apps/Arithmetic", BuildOptions.Checks));
+        Assert.Matches(@"cs2x_(?:element|element_nn|index_nn)\(", ProgramText("Apps/Arrays", BuildOptions.Checks));
+
+        // Only what an option asks for.
+        string bounds = ProgramText("Apps/Exceptions", BuildOptions.BoundsChecksOnly);
+        Assert.DoesNotContain("cs2x_not_null(", bounds);
+        Assert.DoesNotContain("cs2x_cast(", bounds);
+        Assert.DoesNotContain("cs2x_divide_check(", bounds);
+        Assert.DoesNotContain("cs2x_divide_check(", ProgramText("Apps/Arithmetic", BuildOptions.NullChecksOnly));
+        Assert.Contains("cs2x_divide_check(", ProgramText("Apps/Arithmetic", BuildOptions.ArithmeticChecksOnly));
+    }
+
+    [Theory]
+    [InlineData(Python3)]
+    [InlineData(Python2)]
+    public void Without_the_checks_an_error_of_Python_is_not_an_exception_of_the_program(string platform)
+    {
+        PythonTestEnvironment.SkipWithoutPython(platform);
+
+        // No catch of the program sees it, the finally blocks run, and Python ends the program with its traceback.
+        ProcessResult plain = PythonTestEnvironment.Run(PythonTestEnvironment.Transpile("Python/PythonErrors", BuildOptions.Default, platform));
+        Assert.Equal("0\nfinally\n", TestEnvironment.NormalizeNewlines(plain.StandardOutput));
+        Assert.Contains("Traceback (most recent call last):", plain.StandardError);
+        Assert.Contains("AttributeError: 'NoneType' object has no attribute 'Value'", plain.StandardError);
+        Assert.Equal(1, plain.ExitCode);
+
+        // With the check it is the exception of C#, at the same point.
+        ProcessResult check = PythonTestEnvironment.Run(PythonTestEnvironment.Transpile("Python/PythonErrors", BuildOptions.NullChecksOnly, platform));
+        Assert.Equal("0\nfinally\ncaught a NullReferenceException\n", TestEnvironment.NormalizeNewlines(check.StandardOutput));
+        Assert.Equal("", check.StandardError);
+        Assert.Equal(4, check.ExitCode);
+    }
+
+    [Theory]
+    [InlineData(Python3, "divide", "ZeroDivisionError")]
+    [InlineData(Python2, "divide", "ZeroDivisionError")]
+    [InlineData(Python3, "remainder", "ValueError")]
+    [InlineData(Python2, "remainder", "ValueError")]
+    [InlineData(Python3, "root", "ValueError")]
+    [InlineData(Python2, "root", "ValueError")]
+    [InlineData(Python3, "power", "OverflowError")]
+    [InlineData(Python2, "power", "OverflowError")]
+    [InlineData(Python3, "single", null)]
+    [InlineData(Python2, "single", null)]
+    [InlineData(Python3, "values", null)]
+    [InlineData(Python2, "values", null)]
+    public void A_floating_point_operation_that_NET_answers_with_infinity_or_NaN_is_an_error_of_Python(string platform, string operation, string? error)
+    {
+        // One of the differences from .NET that the target has for speed (DOCS.md, "Runtime differences from .NET"):
+        // nothing is tested before a division or a call of Math, with or without the check options.
+        PythonTestEnvironment.SkipWithoutPython(platform);
+        foreach (BuildOptions options in new[] { BuildOptions.Default, BuildOptions.Checks })
+        {
+            ProcessResult run = PythonTestEnvironment.Run(PythonTestEnvironment.Transpile("Python/FloatErrors", options, platform), operation);
+            if (error == null)
+            {
+                // Infinity and NaN are values of Python as of .NET: only those operations do not make them.
+                string values = operation == "values" ? "True\nFalse\nTrue\nTrue\n" : "";
+                Assert.Equal($"before\n{values}{operation}: 1\nfinally\n", TestEnvironment.NormalizeNewlines(run.StandardOutput));
+                Assert.Equal("", run.StandardError);
+                Assert.Equal(0, run.ExitCode);
+                continue;
+            }
+            Assert.Equal("before\nfinally\n", TestEnvironment.NormalizeNewlines(run.StandardOutput));
+            Assert.Contains("\n" + error + ": ", TestEnvironment.NormalizeNewlines(run.StandardError));
+            Assert.Equal(1, run.ExitCode);
+        }
+    }
+
+    [Theory]
+    [InlineData(Python3)]
+    [InlineData(Python2)]
+    public void What_follows_the_floating_point_part_of_the_arithmetic_application_runs_on_its_own(string platform)
+    {
+        // Apps/Arithmetic divides 0.0 by 0.0, which ends it on this target (expected.python.txt, exitcode.python.txt).
+        // The part of it that comes after that, the order of evaluation, is the program Python/ArithmeticOrder.
+        string[] whole = TestEnvironment.ExpectedOutput("Apps/Arithmetic", BuildOptions.Default).Split('\n');
+        string[] here = PythonTestEnvironment.ExpectedOutput("Apps/Arithmetic", BuildOptions.Default).Split('\n');
+        string[] rest = TestEnvironment.ExpectedOutput("Python/ArithmeticOrder", BuildOptions.Default).Split('\n');
+        Assert.Equal(whole.Take(here.Length - 1), here.Take(here.Length - 1));
+        Assert.Equal(whole.Skip(whole.Length - rest.Length), rest);
+        Assert.Equal(new[] { "True", "False", "True" }, whole.Skip(here.Length - 1).Take(whole.Length - rest.Length - here.Length + 1));
+        Assert.Equal(1, PythonTestEnvironment.ExpectedExitCode("Apps/Arithmetic", BuildOptions.Default));
+
+        PythonTestEnvironment.AssertRuns("Python/ArithmeticOrder", BuildOptions.Default, platform);
+        PythonTestEnvironment.AssertRuns("Python/ArithmeticOrder", BuildOptions.Checks, platform);
+
+        // The application itself ends with the error of Python, after everything before the division.
+        PythonTestEnvironment.SkipWithoutPython(platform);
+        ProcessResult run = PythonTestEnvironment.Run(PythonTestEnvironment.Transpile("Apps/Arithmetic", BuildOptions.Default, platform));
+        Assert.Contains("ZeroDivisionError", run.StandardError);
+        Assert.Equal(1, run.ExitCode);
+    }
+
+    [Theory]
+    [InlineData(Python3)]
+    [InlineData(Python2)]
+    public void A_debug_build_prints_the_same(string platform)
+    {
+        PythonCompileResult compiled = PythonTestEnvironment.Transpile("Apps/Exceptions", BuildOptions.Checks, platform, debug: true);
+        Assert.Contains("\ncs2x_debug = True\n", PythonTestEnvironment.Runtime(compiled));
+        Assert.Contains("\ncs2x_debug = False\n", PythonTestEnvironment.Runtime(PythonTestEnvironment.Transpile("Apps/Exceptions", BuildOptions.Checks, platform)));
+
+        // Nothing but the flag differs: the program part is the same.
+        Assert.Equal(ProgramText("Apps/Exceptions", BuildOptions.Checks, platform), PythonTestEnvironment.Program(compiled));
+
+        PythonTestEnvironment.SkipWithoutPython(platform);
+        ProcessResult run = PythonTestEnvironment.Run(compiled);
+        Assert.Equal(TestEnvironment.ExpectedOutput("Apps/Exceptions", BuildOptions.Checks), TestEnvironment.NormalizeNewlines(run.StandardOutput));
+        Assert.Equal(TestEnvironment.ExpectedExitCode("Apps/Exceptions"), run.ExitCode);
+    }
+
+    // ---- The fast forms -------------------------------------------------------------------------------------
+
+    [Fact]
+    public void A_signed_sum_that_is_stored_or_returned_is_tested_and_wrapped_only_out_of_range()
+    {
+        const string Test = " > 2147483647 or _t1 < -2147483648: _t1 = (_t1 + 0x80000000 & 0xFFFFFFFF) - 0x80000000\n";
+        string text = ProgramText("Apps/IntSums", BuildOptions.Default, Python3);
+
+        // Returned, stored into a field, and read from an element at an index that is a sum.
+        Assert.Contains("def Program_Add(a, b):\n    _t1 = a + b\n    if _t1" + Test + "    return _t1\n", text);
+        Assert.Contains("    _t1 = counter.Value + by\n    if _t1" + Test + "    counter.Value = _t1\n", text);
+        Assert.Contains("    _t1 = values[at] + values[at + 1]\n    if _t1" + Test + "    return _t1\n", text);
+
+        // An unsigned sum is one mask, which costs less than the test.
+        Assert.Contains("def Program_AddUnsigned(a, b):\n    return a + b & 0xFFFFFFFF\n", text);
+        Assert.Contains("    counter.Bits = counter.Bits - 5 & 0xFFFFFFFF\n", text);
+
+        // Both platforms and every check option print the same: PythonAppTests and PythonOptionAppTests run the program.
+        Assert.Equal(text, ProgramText("Apps/IntSums", BuildOptions.Default, Python2));
+    }
+
+    [Fact]
+    public void A_struct_argument_that_the_function_only_reads_is_not_copied()
+    {
+        string text = ProgramText("Apps/StructArguments", BuildOptions.Default, Python3);
+
+        // The function reads it: the object of the caller's variable is passed.
+        Assert.Contains("Program_Sum__Pair(value)", text);
+        Assert.Contains("Program_Weigh(value, 10)", text);
+
+        // The function changes it, or the call goes through a delegate: a copy.
+        Assert.Contains("Program_Grow(Pair_clone(value))", text);
+
+        // A later argument changes the caller's value: a copy, made before it.
+        Assert.Contains("Program_Take(Pair_clone(first), Program_Change(first))", text);
+        Assert.Contains("    _t3 = Pair_clone(first)\n    Pair_copy(first, Pair__ctor__Int32_Int32(Pair(), 43, 44))\n", text);
+
+        // What leaves the function is a new object, and never the caller's.
+        Assert.Contains("def Program_Same(pair):\n    return Pair_clone(pair)\n", text);
+        Assert.Contains("def Program_Box(pair):\n    return Pair_clone(pair)\n", text);
+        Assert.Contains("def Program_Keep(pair):\n    return [Pair_clone(pair), Pair_clone(pair)]\n", text);
+    }
+
+    [Fact]
+    public void A_struct_argument_is_copied_wherever_the_function_could_change_what_it_was_taken_from()
+    {
+        // What the program prints is the test that nobody can tell (PythonAppTests, Apps/StructAliases); this is where the copies are.
+        string text = ProgramText("Apps/StructAliases", BuildOptions.Default, Python3);
+
+        // The function stores into an object, a static, an array or a ref that it also has.
+        Assert.Contains("Program_ViaObject(box, Vec_clone(box.Value))", text);
+        Assert.Contains("Program_ViaWhole(box, Seg_clone(box.Line))", text);
+        Assert.Contains("Program_ViaStatic(Vec_clone(Program_shared))", text);
+        Assert.Contains("Program_ViaArray(values, Vec_clone(values[1]))", text);
+        Assert.Contains("Program_ViaRef(local, Vec_clone(local))", text);
+        Assert.Contains("Program_ViaRefAfter(Vec_clone(local), local)", text);
+        Assert.Contains("Box_Take(box, Vec_clone(box.Value))", text);
+
+        // Something the function calls does: a method, a virtual method, a delegate, a Dispose, a static constructor.
+        Assert.Contains("Program_ViaDeepCall(Vec_clone(Program_shared))", text);
+        Assert.Contains("Program_ViaVirtual(box, Vec_clone(box.Value))", text);
+        Assert.Contains("Program_ViaToString(Teller(), Vec_clone(Program_shared))", text);
+        Assert.Contains("Program_ViaDelegate(Program_ChangeShared, Vec_clone(Program_shared))", text);
+        Assert.Contains("Program_ViaMadeDelegate(Vec_clone(Program_shared))", text);
+        Assert.Contains("Program_ViaUsing(Vec_clone(Program_shared))", text);
+        Assert.Contains("Program_ViaStaticConstructor(Vec_clone(Program_shared))", text);
+        Assert.Contains("Program_ViaNewEmpty(Vec_clone(Program_shared))", text);
+
+        // The struct is its own argument, and the method changes the struct.
+        Assert.Contains("Vec_Absorb(local, Vec_clone(local))", text);
+        Assert.Contains("Seg_Turn(line, Seg_clone(line))", text);
+
+        // A constructor writes into a new object, so it can read the value that the new one is assigned over.
+        Assert.Contains("Seg_copy(line, Seg__ctor__Vec_Vec(Seg(), line.B, line.A))", text);
+
+        // A function that only reads gets the caller's object, and what it copies, keeps or gives back is a new one.
+        Assert.Contains("Program_LocalCopy(local)", text);
+        Assert.Contains("def Program_LocalCopy(value):\n    copy = Vec_new()\n    Vec_copy(copy, value)\n", text);
+        Assert.Contains("def Program_Lined(value):\n    line = Seg_new()\n    Vec_copy(line.A, value)\n    Vec_copy(line.B, value)\n    return line\n", text);
+        Assert.Contains("def Program_Paired(value):\n    temp0 = System_ValueTuple_Vec_System_Int32()\n    temp0.Item1 = Vec_clone(value)\n", text);
+        Assert.Contains("def Program_FieldGiven(line, first):\n    return Vec_clone(line.A if first else line.B)\n", text);
+
+        Assert.Equal(text, ProgramText("Apps/StructAliases", BuildOptions.Default, Python2));
+    }
+
+    // ---- Threads --------------------------------------------------------------------------------------------
+
+    private static readonly string[] ThreadForms =
+    {
+        "cs2x_monitor_enter(", "cs2x_monitor_exit(", "cs2x_lock_enter(", "cs2x_atomic_", "cs2x_cctor_run(", "_cctor_once", "_PerThread", "(threading.local)",
+        "cs2x_threads_begin()", "cs2x_threads_wait()", "def cs2x_thread_main("
+    };
+
+    [Theory]
+    [InlineData("Apps/HelloWorld", false)]
+    [InlineData("Apps/Classes", false)]
+    [InlineData("Python/Locks", false)]
+    [InlineData("Threads/ThreadNone", true)]
+    public void A_program_that_cannot_start_a_thread_pays_nothing_for_threads(string program, bool usesTheRuntime)
+    {
+        PythonCompileResult compiled = PythonTestEnvironment.Transpile(program, BuildOptions.Default);
+
+        // "lock" is its body, a [ThreadStatic] field is a variable of the module, a static constructor runs behind a plain
+        // flag, and Interlocked and Volatile are their C# code. (Monitor and Lock of the core library call the runtime
+        // in a program that uses them, as Threads/ThreadNone does, and such a program notes which thread is the main one.)
+        string text = PythonTestEnvironment.Program(compiled);
+        foreach (string form in ThreadForms)
+        {
+            if (usesTheRuntime && (form.StartsWith("cs2x_monitor_", StringComparison.Ordinal) || form.StartsWith("cs2x_lock_", StringComparison.Ordinal) || form.StartsWith("cs2x_threads_", StringComparison.Ordinal))) continue;
+            Assert.DoesNotContain(form, text);
+        }
+
+        // The part of the runtime that System.Threading is made of is only in a program that uses something native of it.
+        string runtime = PythonTestEnvironment.Runtime(compiled);
+        Assert.Equal(usesTheRuntime, runtime.Contains("\ndef cs2x_monitor_enter(", StringComparison.Ordinal));
+        Assert.Equal(usesTheRuntime, runtime.Contains("\ndef cs2x_thread_create(", StringComparison.Ordinal));
+        Assert.Equal(usesTheRuntime, runtime.Contains("\nimport threading\n", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_program_with_threads_has_the_locks_the_thread_statics_and_the_atomic_operations()
+    {
+        PythonCompileResult compiled = PythonTestEnvironment.Transpile("Python/ThreadPlaces", BuildOptions.Default);
+        string runtime = PythonTestEnvironment.Runtime(compiled);
+        string text = PythonTestEnvironment.Program(compiled);
+        Assert.Contains("\nimport threading\n", runtime);
+        Assert.Contains("\ndef cs2x_monitor_enter(", runtime);
+
+        // The program waits for the threads it started before it ends, and a thread that ends with an exception ends the program.
+        Assert.Contains("\n    cs2x_threads_begin()\n", text);
+        Assert.Contains("cs2x_threads_wait()\n", text);
+        Assert.Contains("\ndef cs2x_thread_main(thread):\n", text);
+
+        // "lock (x)" enters and leaves the monitor of the object, or the Lock itself, and leaves it whatever happens.
+        Assert.Matches(@"\n( +)cs2x_monitor_enter\((\w+)\)\n\1try:\n(?:\1 [^\n]*\n)+\1finally:\n\1    cs2x_monitor_exit\(\2\)\n", text);
+        Assert.Matches(@"\n( +)cs2x_lock_enter\((\w+)\)\n\1try:\n(?:\1 [^\n]*\n)+\1finally:\n\1    cs2x_lock_exit\(\2\)\n", text);
+
+        // A [ThreadStatic] field is a field of an object each thread has its own of; its initial value is that of the main thread.
+        Assert.Contains("\nclass Program_PerThread(threading.local):\n", text);
+        Assert.Contains("\nProgram_thread = Program_PerThread()\n", text);
+        Assert.Contains("        self.Program_t_count = 0\n", text);
+        Assert.Matches(@"\n        if cs2x_thread_is_main\(\):\n            self\.Program_t_initial = 7\n", text);
+        Assert.Contains("Program_thread.Program_t_count", text);
+        Assert.DoesNotMatch(new Regex(@"^Program_t_count = ", RegexOptions.Multiline), text);
+
+        // Interlocked works on the variable itself: a static field, a field, an element, a local in its holder.
+        Assert.Contains("cs2x_atomic_add_item(globals(), \"Program_s_count\", 1, 0x80000000)", text);
+        Assert.Contains("cs2x_atomic_add_item(globals(), \"Program_s_wide\", 3000000000, 0x8000000000000000)", text);
+        Assert.Contains("cs2x_atomic_add_field(Program_s_box, \"Count\", 1, 0x80000000)", text);
+        Assert.Contains("cs2x_atomic_add_field(Program_thread, \"Program_t_count\", 4, 0x80000000)", text);
+        Assert.Matches(@"cs2x_atomic_exchange_item\(\w+_h, 0, 100\)", text);
+        Assert.Contains("cs2x_atomic_compare_exchange_ref_item(globals(), \"Program_s_head\", node, head)", text);
+        Assert.DoesNotMatch(@"(?<!def )System_Threading_(?:Interlocked|Volatile)_\w+\(", text);
+
+        // A static constructor runs once: a thread that needs the type while another thread runs it waits for it.
+        string waits = ProgramText("ThreadOptions/StaticConstructorWait", BuildOptions.Default);
+        Assert.Matches(@"\n(\w+)_cctor_once = \[None, None, globals\(\), ""\1_cctor_done"", \1__cctor\]\n", waits);
+        Assert.Matches(@"if not (\w+)_cctor_done: cs2x_cctor_run\(\1_cctor_once\)", waits);
+    }
+
+    [Theory]
+    [InlineData(Python3)]
+    [InlineData(Python2)]
+    public void A_static_constructor_runs_before_the_arguments_of_the_first_use_of_its_type(string platform)
+    {
+        // The one order every target has (DOCS.md, "Runtime differences from .NET").
+        PythonTestEnvironment.AssertRuns("Runtime/StaticConstructorOrder", BuildOptions.Default, platform);
+    }
+}

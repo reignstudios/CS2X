@@ -11,6 +11,8 @@ using Microsoft.CodeAnalysis.Diagnostics;
 namespace CS2X.Analyzer.JS;
 #elif CS2X_ANALYZER_JAVA
 namespace CS2X.Analyzer.Java;
+#elif CS2X_ANALYZER_PYTHON
+namespace CS2X.Analyzer.Python;
 #else
 namespace CS2X.Analyzer.C;
 #endif

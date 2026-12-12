@@ -1,0 +1,130 @@
+object: 310320
+object after: 101 102
+nested: 33034
+nested after: 111 112
+whole: 224226
+whole after: 120 114
+tuple: 35036
+tuple after: 132
+take: 101102
+take after: 901 902
+set: 32 33
+operator: 32033
+operator after: 96 99
+static: 1002
+static after: 141 142
+static object: 21022
+static object after: 151 152
+array: 53054
+array after: 161 162
+static array: 15016
+static array after: 30 32
+spread 0: 52 103
+spread 1: 53 104
+spread 2: 54 104
+fill: 3
+fill 0: 54 104
+fill lines: 2
+fill lines 0: 16014
+ref local: 41042
+ref local after: 181 182
+ref after: 181182
+ref after after: 191 192
+ref field: 96099
+ref field after: 181 182
+ref element: 54104
+ref element after: 181 182
+ref static: 141142
+ref static after: 181 182
+out local: 191192
+out local after: 202 201
+ref int: 202201
+ref int after: 202 210
+ref int field: 181182
+ref int field after: 210 182
+ref seg: 61062
+ref seg after: 221 222
+ref seg field: 121122
+ref seg field after: 221 222
+call: 181182
+call after: 411 412
+deep call: 411412
+deep call after: 651 412
+method: 210182
+method after: 311 183
+virtual: 311183
+virtual after: 412 184
+override: 71072
+override after: -1 -2
+override shared: -3004
+interface: 412184
+interface after: 513 185
+interface struct: 513185
+generic: 523195
+generic after: 533 205
+to string: -2998
+to string after: 810 820
+self: 251252810
+delegate: 251251
+delegate after: 481 481
+delegate bound: 533205
+delegate bound after: 634 206
+delegate made: 481481
+delegate made bound: 634206
+using: 711711
+using value: 610620
+static constructor: 630643
+new object: 710724
+new empty: 730741
+value method: 750761
+concat: 770786
+lock: 810820
+finally: 2608202
+after all: 270 271
+absorb: 6 7
+absorb field: 10 11
+absorb element: 14 15
+made of itself: 8 7
+field made of itself: 13 12
+turned a: 63 64
+turned b: 221 222
+field turned a: 120 114
+field turned b: 221 222
+turn a: 221 222
+turn b: 63 64
+box of box: 13 12
+box of box other: 13 24
+box after: 501 502
+local copy: 108008
+local assigned: 8007
+inside local: 788007
+inside tuple: 968007
+field copy: 7125
+chosen: 5596
+self of: 44008
+wrapped: 90807
+copied local: 8 7
+copied a: 21 22
+copied b: 23 24
+paired: 91 7
+lined a: 8 92
+lined b: 93 7
+wrap: 9 94
+through: 95 7
+self given: 8 96
+field given: 97 24
+boxed: 8 7
+text: 9,7
+given local: 9 7
+given b: 23 24
+same: 501 502
+first: 120 114
+whole: 120 114
+either: 501 502
+stored: 501 502
+stored element: 120 114
+later: 501502
+later ref: 9007
+later element: 54104
+later struct: 10090075
+later after: 3009 7

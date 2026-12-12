@@ -23,7 +23,7 @@ It uses a modified type system and produces a single native binary. All source m
 
 Agents must prioritize the following. Everything else is deferred.
 
-- **Target languages**: C, with C89 as the baseline, JavaScript (see "JavaScript target") and Java (see "Java target").  
+- **Target languages**: C, with C89 as the baseline, JavaScript (see "JavaScript target"), Java (see "Java target") and Python (see "Python target").  
   It is the most capable initial target and the foundation for later backends.  
   The C emitter supports producing either a single `.c` file or multiple `.c` files with headers.  
   When targeting MSVC, `/bigobj` is allowed.  
@@ -51,6 +51,9 @@ Agents must prioritize the following. Everything else is deferred.
  - `CS2X.Analyzer.Java` – C# syntax analyzer that limits unsupported features for the Java emitter
  - `CS2X.Emitter.Java` – Java emitter, and building and running a program with a JDK
  - `CS2X.CoreLib.Java` – Java-specific core library (for the Java emitter)
+ - `CS2X.Analyzer.Python` – C# syntax analyzer that limits unsupported features for the Python emitter
+ - `CS2X.Emitter.Python` – Python emitter, and running a program with Python 3 or Python 2.7
+ - `CS2X.CoreLib.Python` – Python-specific core library (for the Python emitter)
 
 ## Architecture Rules
 
@@ -81,7 +84,7 @@ Agents must prioritize the following. Everything else is deferred.
 - Do not remove the BoehmGC adapter. PortableGC is the default collector, specified under "PortableGC", and BoehmGC stays available as an option.
 - Do not implement EmbeddedGC. It is deferred, and this file does not specify it.
 - Do not implement SIMD, `stackalloc`, or other advanced unsafe features.
-- Do not start other language backends beyond C, JavaScript and Java (shader languages, 6502, Z80, Intellivision, etc.).
+- Do not start other language backends beyond C, JavaScript, Java and Python (shader languages, 6502, Z80, Intellivision, etc.).
 - Do not add async, LINQ, pattern matching, records, lambdas, or any other advanced C# feature.
 - Do not optimize for platforms that require non-standard primitive sizes or multiple memory pools yet (those attributes can be parsed but should not drive special code generation).
 
@@ -89,10 +92,11 @@ Agents must prioritize the following. Everything else is deferred.
    - Maximum performance is the default for all CS2X targets: checks and safety features are opt-in.
    - Bounds checks, null checks, stack nulling (memory zeroing) and other exception-throwing runtime checks are off by default. Only options to enable them exist, solution-wide, independent of project settings.
    - Exceptions on the C target are the one place where safety comes before speed: `try`/`catch`/`finally` are inherently slower and are not hyper-optimized. They, and what is lowered to them or passes them (`using`, `lock`, `foreach`), take the safe form on every C platform even where a faster one exists, and nothing in a method with `try` depends on undefined C or on what one compiler happens to do, so that the locals survive the jump and the garbage collectors always find what the method holds.
+   - A target other than C (JavaScript, Java, Python and those added later) need not match C# on a primitive feature in a rare case, such as a division by zero: such a target is never made slower for one, and each difference is documented (`DOCS.md`, "Runtime differences from .NET"). The C target is different and matches C# more closely.
    - SIMD support: compile IL paths in multiple ways depending on target architecture compatibility. (Future work, not in scope yet: do not implement SIMD until it is removed from the excluded features listed above.)
 
 ## Targets and Platforms
-   - A target is the output a program is transpiled to, and `--target <name>` names it. C (`--target c`) is the default, and JavaScript (`--target js`) and Java (`--target java`) are the other targets. A platform is what the program runs on, and `--platform <name>` names it (`--platform win-11`). Without `--platform` the host machine is the platform, or the target's own default where its programs do not run on a machine (`es-2015` for JavaScript, `java-25` for Java). Neither option takes the other's names: `--target win-11` is an error that names `--platform`.
+   - A target is the output a program is transpiled to, and `--target <name>` names it. C (`--target c`) is the default, and JavaScript (`--target js`), Java (`--target java`) and Python (`--target python`) are the other targets. A platform is what the program runs on, and `--platform <name>` names it (`--platform win-11`). Without `--platform` the host machine is the platform, or the target's own default where its programs do not run on a machine (`es-2015` for JavaScript, `java-25` for Java, `python-3.4` for Python). Neither option takes the other's names: `--target win-11` is an error that names `--platform`.
    - CS2X is a platform targeter: every emitter chooses what is best for the platform a program is built for (language level, compiler flags, API use).
    - A platform is a name, a version and a kind (`win-11`, `win-10-x86`). The model lives in `CS2X.Core` and has no emitter-specific fields; OS and CPU facts belong to native platforms only. Platforms are not emitters, and a target says which platforms it supports. A platform the target does not support is an error.
    - Initial platforms: `win-xp`, `win-7`, `win-10`, `win-11`, defined from the platform's documentation. Hosted platforms, where a program runs inside a host (a browser, a script engine, a sandbox) and not on an operating system: `wasm-2.0`, `asmjs`, `nacl-37`, `nacl-37-x86`, `pnacl-37`. A hosted platform has its own compiler, found the way every compiler is, and a build for it that does not find the compiler says so; the tests of a hosted platform are skipped without it. The tests also run its programs in a browser (Firefox for `wasm-2.0` and `asmjs`, Chrome for `nacl-37` and `pnacl-37`) when the environment variable `CS2X_FIREFOX` or `CS2X_CHROME` names the executable of that browser, and are skipped without it.
@@ -115,7 +119,7 @@ Agents must prioritize the following. Everything else is deferred.
    - A tuple has two to seven elements. Only tuples are deconstructed: a `Deconstruct` method is not called (CS2X1008).
 
 ## Third-party code
-   - A program is compiled against the core library of its target (`CS2X.CoreLib.C`, `CS2X.CoreLib.JS` for JavaScript, or `CS2X.CoreLib.Java` for Java), which its project references in source.
+   - A program is compiled against the core library of its target (`CS2X.CoreLib.C`, `CS2X.CoreLib.JS` for JavaScript, `CS2X.CoreLib.Java` for Java, or `CS2X.CoreLib.Python` for Python), which its project references in source.
    - CS2X gains basic language features that fit the subset (tuples and the like). Code that relies on anything else of .NET (reflection, a large library surface, what the subset excludes) is changed to fit CS2X; CS2X is not widened for it.
 
 ## Code shared between targets
@@ -143,6 +147,19 @@ Agents must prioritize the following. Everything else is deferred.
  - The collector is the one of the Java virtual machine. PortableGC and BoehmGC are for C only: `--gc` and `--bdwgc` are refused. Unsafe code and native code in a project are refused.
  - Threads are real Java threads: `System.Threading.Thread`, `lock`, `Monitor`, `Interlocked`, `volatile`, `[ThreadStatic]` and the events. There is no thread emulation for Java, and a Java program always waits for a static constructor that another thread is running: `--thread-emulation` and `--static-constructor-checks` are refused. A program that cannot start a thread pays nothing for threads.
  - `goto` (labels, `goto case`, `goto default`) is supported as for JavaScript: a state loop only in a method that uses `goto`, and a plain labeled `break` or `continue` where that maps.
+
+## Python target
+ - `--target python` writes a program as one Python file that Python 3 or Python 2.7 runs, with `CS2X.Analyzer.Python`, `CS2X.Emitter.Python` and `CS2X.CoreLib.Python`. It has the same subset and the same performance rule as C: nothing is checked unless an option asks for it.
+ - One emitter and one core library serve both languages. The platforms are `python-3.4` (Python 3 from version 3.4 on, the default for `--target python`) and `python-2.7` (Python 2.7), on a PC. What is made from the C# is the same text for both, in the syntax the two share; only the hand-written runtime has parts for one or the other. A program started by the other Python says so and ends with exit code 70. The platform does not choose the target: a Python platform without `--target python`, or any other platform with it, is an error.
+ - Speed comes first, and exactness where programs rely on it. The rule for targets other than C applies ("Performance & Size Options"): no rare case of a primitive feature makes this target slower, and each difference is documented. So a `float` is a `double` inside, and a floating-point division by zero is Python's own error. Integer arithmetic is not a rare case: `int`, `long` and the others wrap as in C#.
+ - The program is always one file: `--multi-file` is refused for Python, for good, and `--single-file` is taken and changes nothing. Python is not compiled: `--compiler` is refused, and `--run` runs the program with the Python of its platform, found through `CS2X_PYTHON3` or `CS2X_PYTHON2`, the registry of Windows or `PATH`, and never installed or changed by CS2X.
+ - Generic types and generic methods are monomorphized from the C# types, as on every target. A struct is a class that is copied where C# copies the value. A `ref` or `out` parameter is passed in a list of one element; a field or an array element passed by reference is copied into it and copied back when the call ends.
+ - The checks are explicit, as on JavaScript: an option writes its check where the C# has the operation, and a default build has none. Without a check, what Python finds by itself is an error of Python, which no `catch` of the program sees.
+ - The collector is the one of Python. PortableGC and BoehmGC are for C only: `--gc` and `--bdwgc` are refused. No method of `GC` throws: `GC.Collect` asks Python for a collection, and a method that returns a value Python cannot give returns 0, silently, and warns only with `--debug`. Unsafe code and native code in a project are refused.
+ - Threads are real Python threads: `System.Threading.Thread`, `lock`, `Monitor`, `Interlocked`, `volatile`, `[ThreadStatic]` and the events. There is no thread emulation for Python, and no option makes code of a type wait for the static constructor of its own type that another thread is running: `--thread-emulation` and `--static-constructor-checks` are refused. A program that cannot start a thread pays nothing for threads.
+ - `goto` (labels, `goto case`, `goto default`) is supported: a state loop only in a function whose `goto` needs one, and a block or a loop that runs once where that maps.
+ - The tests run every program for both platforms, each with its own Python, and are skipped for a platform whose Python is not found. Where a program prints something else on Python because of a documented difference, its folder has `expected.python.txt` (and `exitcode.python.txt`), used for this target only.
+
 ## PortableGC
 
 PortableGC is the default collector. BoehmGC remains an option on the same `cs2x_gc_*` seam (`--gc boehm`).
@@ -173,6 +190,6 @@ The heap is precise and does not move. How the roots in running code are found i
 
 ## When in Doubt
 
-Stay inside the Phase 1 boundary: **C (C89 baseline) + PortableGC and BoehmGC + basic C# subset**, the JavaScript target as "JavaScript target" specifies it, and the Java target as "Java target" specifies it.  
+Stay inside the Phase 1 boundary: **C (C89 baseline) + PortableGC and BoehmGC + basic C# subset**, the JavaScript target as "JavaScript target" specifies it, the Java target as "Java target" specifies it, and the Python target as "Python target" specifies it.  
 PortableGC, specified under "PortableGC", is the default collector and BoehmGC remains an option. EmbeddedGC is deferred.  
 If a feature is not required for the current step, defer it and note the deferral in a comment or issue rather than implementing it early.

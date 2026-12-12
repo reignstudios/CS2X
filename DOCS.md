@@ -6,8 +6,8 @@ This file lists every command and argument of `cs2x` as they are now. It is chan
 
 | Command | What it does |
 |---|---|
-| `cs2x <project.csproj \| directory> [options] [-- program arguments]` | Transpiles a C# project to C, to JavaScript with `--target js`, or to Java with `--target java`. With `--compiler` it also builds an executable from the C, or a `.jar` from the Java, and with `--run` it runs the program. |
-| `cs2x toolchains` | Lists the C compilers found on this machine, what each can build for, which compiler builds for which platform, the BoehmGC source, and the JDK. |
+| `cs2x <project.csproj \| directory> [options] [-- program arguments]` | Transpiles a C# project to C, to JavaScript with `--target js`, to Java with `--target java`, or to Python with `--target python`. With `--compiler` it also builds an executable from the C, or a `.jar` from the Java, and with `--run` it runs the program. |
+| `cs2x toolchains` | Lists the C compilers found on this machine, what each can build for, which compiler builds for which platform, the BoehmGC source, the JDK, and the Pythons. |
 | `cs2x targets` | Lists the targets (the outputs). |
 | `cs2x platforms` | Lists the platforms, and says which one a command line without `--platform` gets. |
 | `cs2x --version` | Prints the version. |
@@ -30,6 +30,8 @@ With `--target js` a build is one step: the project and the projects it referenc
 
 With `--target java` the project and the projects it references are written as Java source: one `.java` file for each C# type, below `<output>/src` in the folders of their packages, and `<output>/<project>.sources.txt`, which lists them. Without `--compiler` that is all. With `--compiler javac` the Java compiler of a JDK builds them into one file, `<output>/<project>.jar` (the classes it is made of are in `<output>/classes`). With `--run` the Java virtual machine of the same JDK runs the `.jar`. Without `--platform` the program is for `java-25`, and it has no checks, as with C. See "The Java target".
 
+With `--target python` a build is one step: the project and the projects it references are written as one Python file, `<output>/<project>.py`. Nothing is compiled. With `--run` the Python of the platform runs the file: a Python 3 for `python-3.4`, a Python 2.7 for `python-2.7`. Without `--platform` the program is for `python-3.4`, and it has no checks, as with C. See "The Python target".
+
 Messages of `cs2x` and errors in the C# program go to standard error. Standard output has the lines "cs2x: wrote …" and "cs2x: built …" (not with `--quiet`) and what the program prints.
 
 ## Options
@@ -40,11 +42,11 @@ Options and their values are written in lower case. The names of targets, platfo
 
 | Option | Values | Default | What it does |
 |---|---|---|---|
-| `--target <name>` | `c`, `js`, `java` | `c` | The output the program is transpiled to. See "Targets". |
-| `--platform <name>` | see "Platforms" | the system of this machine; `es-2015` for the target `js`; `java-25` for the target `java` | What the program runs on. For C it decides the C standard, the CPU features the compiler may use, and the oldest system the executable starts on. For JavaScript it decides what of the language the program may use and which engines run it. For Java it is the Java SE release whose language and library the program may use. |
-| `-o <dir>`, `--output <dir>` | a directory | `<project>/obj/cs2x` | Where the C, JavaScript or Java code is written, and the executable or the `.jar` when one is built. |
-| `--single-file` | | on | The whole program is one `.c` file. A JavaScript program is one `.js` file with or without it. Refused for the target `java`: a Java program is one `.java` file for each type. |
-| `--multi-file` | | off | One header and one `.c` file per C# type, and the native runtime as separate files. Only for the target `c`: it is refused for the target `js`, whose program is always one file, and that will not change. The target `java` takes it and writes what it writes without it: one `.java` file for each C# type. |
+| `--target <name>` | `c`, `js`, `java`, `python` | `c` | The output the program is transpiled to. See "Targets". |
+| `--platform <name>` | see "Platforms" | the system of this machine; `es-2015` for the target `js`; `java-25` for the target `java`; `python-3.4` for the target `python` | What the program runs on. For C it decides the C standard, the CPU features the compiler may use, and the oldest system the executable starts on. For JavaScript it decides what of the language the program may use and which engines run it. For Java it is the Java SE release whose language and library the program may use. For Python it is the Python that runs the program: Python 3 from a version on, or Python 2.7. |
+| `-o <dir>`, `--output <dir>` | a directory | `<project>/obj/cs2x` | Where the C, JavaScript, Java or Python code is written, and the executable or the `.jar` when one is built. |
+| `--single-file` | | on | The whole program is one `.c` file. A JavaScript program is one `.js` file and a Python program one `.py` file, with or without it. Refused for the target `java`: a Java program is one `.java` file for each type. |
+| `--multi-file` | | off | One header and one `.c` file per C# type, and the native runtime as separate files. Only for the target `c`: it is refused for the targets `js` and `python`, whose programs are always one file, and that will not change. The target `java` takes it and writes what it writes without it: one `.java` file for each C# type. |
 
 The output directory of the target `c` also gets `cs2x-output.txt`, which lists the files that were written. For the target `java` that list is `<project>.sources.txt`.
 
@@ -52,9 +54,9 @@ The output directory of the target `c` also gets `cs2x-output.txt`, which lists 
 
 | Option | Values | Default | What it does |
 |---|---|---|---|
-| `-c <names>`, `--compiler <names>` | `gcc`, `clang`, `msvc`, `all`, `auto`; several separated by commas; `javac` for the target `java` | none: only source is written | Also builds an executable with each compiler named. `all` is every compiler found. `auto` is the first of `gcc`, `clang`, `msvc` that can build for the platform. A hosted platform has one compiler of its own (`emcc`, `emcc-fastcomp`, `nacl-gcc` or `pnacl-clang`): `auto` and `all` are that one, and no other compiler builds for it. Refused for the target `js`: JavaScript is not compiled. For the target `java` the one compiler is `javac`, the Java compiler of a JDK, which builds `<project>.jar`; `auto` is the same, and any other name is refused. |
-| `--run` | | off | Runs each executable after building it. Without `--compiler` it uses `auto`. A program that runs longer than 10 minutes is stopped. For the target `js` it runs the program with node.js. For the target `java` it runs the `.jar` with the Java virtual machine of the JDK that built it. |
-| `--debug` | | off | Builds without optimization and with debug information. Without it the build is optimized (`-O2`, `/O2`). For the target `js` the generated code is the same; a program then says once for each method of `GC` it calls, on standard error, what that method does not do there. For the target `java` the classes keep the names of locals and parameters (`javac -g`), and an exception of the program records where it was thrown, for a debugger. |
+| `-c <names>`, `--compiler <names>` | `gcc`, `clang`, `msvc`, `all`, `auto`; several separated by commas; `javac` for the target `java` | none: only source is written | Also builds an executable with each compiler named. `all` is every compiler found. `auto` is the first of `gcc`, `clang`, `msvc` that can build for the platform. A hosted platform has one compiler of its own (`emcc`, `emcc-fastcomp`, `nacl-gcc` or `pnacl-clang`): `auto` and `all` are that one, and no other compiler builds for it. Refused for the targets `js` and `python`: JavaScript and Python are not compiled. For the target `java` the one compiler is `javac`, the Java compiler of a JDK, which builds `<project>.jar`; `auto` is the same, and any other name is refused. |
+| `--run` | | off | Runs each executable after building it. Without `--compiler` it uses `auto`. A program that runs longer than 10 minutes is stopped. For the target `js` it runs the program with node.js. For the target `java` it runs the `.jar` with the Java virtual machine of the JDK that built it. For the target `python` it runs the program with the Python of its platform. |
+| `--debug` | | off | Builds without optimization and with debug information. Without it the build is optimized (`-O2`, `/O2`). For the target `js` the generated code is the same; a program then says once for each method of `GC` it calls, on standard error, what that method does not do there. For the target `java` the classes keep the names of locals and parameters (`javac -g`), and an exception of the program records where it was thrown, for a debugger. For the target `python` what is made from the C# is the same; a program then says once for each method of `GC` it calls, on standard error, what Python cannot answer. |
 | `-q`, `--quiet` | | off | Prints only diagnostics and what the program prints. |
 
 ### Garbage collector
@@ -64,7 +66,7 @@ The output directory of the target `c` also gets `cs2x-output.txt`, which lists 
 | `--gc <name>` | `portable`, `boehm` | `portable` | `portable` is PortableGC, which is part of the generated program. `boehm` is BoehmGC, which is built from its source and linked in. BoehmGC is only for Windows, Linux and macOS; every other platform, the hosted ones among them, has PortableGC only, and `--gc boehm` is refused for it. |
 | `--bdwgc <dir>` | a directory | the directory the environment variable `CS2X_BDWGC` names, else `ThirdParty/bdwgc` | The BoehmGC source tree. Only used with `--gc boehm` and a compiler. `ThirdParty/fetch-bdwgc.ps1` puts the stable release of `https://github.com/bdwgc/bdwgc` there that CS2X is tested with. |
 
-Both options are for the target `c` and are refused for the targets `js` and `java`: the collector of a JavaScript program is the one of the engine that runs it (see "The JavaScript target"), and the collector of a Java program is the one of the Java virtual machine (see "The Java target").
+Both options are for the target `c` and are refused for the targets `js`, `java` and `python`: the collector of a JavaScript program is the one of the engine that runs it (see "The JavaScript target"), the collector of a Java program is the one of the Java virtual machine (see "The Java target"), and the collector of a Python program is the one of the Python that runs it (see "The Python target").
 
 How PortableGC finds the references that running code holds is decided by the platform, and there is no option for it. It reads the stack and the registers of the program. Only on a platform where a program cannot read its own stack (`asmjs` and `wasm-2.0`) the generated code keeps those references in a list of its own, a shadow stack, which is slower.
 
@@ -101,6 +103,8 @@ The target `js` has no threads. A program that can start a thread is refused whe
 
 The target `java` has the threads of Java: every thread of a program is a thread of the Java virtual machine. These three options are refused for it. A Java program always waits for a static constructor that another thread is running, as in .NET, and it does not emulate threads.
 
+The target `python` has the threads of Python: every thread of a program is a thread of the Python that runs it, and Python lets one of them run at a time. These three options are refused for it. A Python program does what a C program with real threads does without `--static-constructor-checks`: a thread that comes to a type from outside while another thread runs the static constructor of the type waits for it, and code of the type itself does not. It does not emulate threads.
+
 ## Targets
 
 A target is the output: what the program is transpiled to.
@@ -110,8 +114,9 @@ A target is the output: what the program is transpiled to.
 | `c` | C source with C89 as the baseline and, with a C compiler, a program built from it. | native platforms and hosted platforms |
 | `js` | JavaScript source: one file that a browser or node.js runs. | JavaScript platforms |
 | `java` | Java source: one `.java` file for each C# type and, with the Java compiler of a JDK, one `.jar` that a Java virtual machine runs. | Java platforms |
+| `python` | Python source: one file that Python 3 or Python 2.7 runs. | Python platforms |
 
-`c` is the default. A target has its own platforms, and the platform does not choose the target: `--platform es-2015` without `--target js` is refused, and so are `--target js --platform win-11` and `--target java --platform win-11`.
+`c` is the default. A target has its own platforms, and the platform does not choose the target: `--platform es-2015` without `--target js` is refused, and so are `--target js --platform win-11`, `--target java --platform win-11` and `--target python --platform win-11`.
 
 ### The JavaScript target
 
@@ -140,6 +145,22 @@ A target is the output: what the program is transpiled to.
 - `--compiler javac` and `--run` need a JDK 25 or later: the one `CS2X_JDK` names, else the one `JAVA_HOME` names, else the one whose `javac` is on `PATH`. `cs2x` finds a JDK and never installs or changes one. The `.jar` is run outside `cs2x` with `java -jar <project>.jar`; what follows are the arguments of `Main`.
 - A method of Java can hold 64 KB of code. A C# method that needs more is refused by `javac`, with exit code 3.
 - Older Java releases and Android are not platforms yet.
+
+### The Python target
+
+- The program is one file, `<project>.py`, which needs nothing but the standard library of Python. It has three parts: a check of the Python that runs it, the runtime of the core library, and below the line `# ---- The program ----` what is made from the C#. That last part is the same text for both platforms, in the syntax Python 2.7 and Python 3 share; only the runtime above it has parts for one or the other.
+- A project is compiled against `CS2X.CoreLib.Python`. A project file picks the core library by the property `CS2XTarget`, which `cs2x` sets to the name of the target, and every project of the build has the symbol `CS2X_PYTHON`.
+- Generic types and generic methods are one class or one function for each combination of types they are used with. A class of C# is a class of Python with `__slots__`, and a method is a function of the module, so a call that is not virtual looks nothing up in a class.
+- An integer is the integer of Python, brought back into the range of its type after every operation that can leave it, so `int`, `long` and the others wrap as in C#. `char` is an integer, `bool` is `True` or `False`, and `double` and `float` are the `float` of Python (see "Floating point (Python target)"). A string is the Unicode string of Python with the UTF-16 units of .NET as its characters. An array is a `list`. A struct is a class whose objects are copied where C# copies the value. A `ref` or `out` parameter is passed in a list of one element; a field or an array element that is passed by reference is copied into it and copied back when the call ends. A delegate is a function, or a method bound to its object.
+- The garbage collector is the one of Python: reference counts, and a collector for objects that refer to each other. No method of `GC` throws. `GC.Collect()` asks Python for a collection. `GC.CollectionCount()` is what Python 3 has counted, and 0 on Python 2.7, which does not count. `GC.GetTotalMemory()` returns 0: Python does not say how much memory is in use. They are silent; in a build with `--debug` a method that returns 0 for that reason says so once on standard error.
+- Threads are threads of Python. `lock` is a lock the runtime keeps for the object while it is used, and a `System.Threading.Lock` has its own. `Interlocked` works on the variable itself, and a `[ThreadStatic]` field is a field of each thread. A program ends when `Main` has returned and its foreground threads have ended. A program that cannot start a thread has none of this: `lock` is its body alone.
+- The checks (`--null-checks` and the others) are the same options as for C, and a check raises the same exception at the same point. A check is written into the program where the C# has the operation, so a build without checks has none. Without them, what a check would have caught is not undefined: it is an error of Python, or the answer Python gives (see "Without the checks (Python target)").
+- `--single-file` and `--stack-nulling` are taken and change nothing: the program is always one file, and a local of Python has no value before it is assigned.
+- Unsafe code and native code in a project are refused when the program is transpiled.
+- Refused on the command line for this target: `--multi-file`, `--compiler`, `--gc`, `--bdwgc`, `--static-constructor-checks` and `--thread-emulation`.
+- `--run` needs the Python of the platform (see "Compilers"). `cs2x` finds a Python and never installs or changes one, and it runs it so that Python writes no cache files (`-B`). The program is run outside `cs2x` with `python <project>.py`; what follows are the arguments of `Main`. Its exit code is the one `Main` returns, 1 after an exception nothing caught, and 70 when the wrong Python started it.
+- `Main` runs on a thread with a large stack (255 MB, and 64 MB in a 32-bit Python), so calls can nest about 1,000,000 deep in Python 3.11 and later and about 130,000 deep in an older Python 3 and in Python 2.7 (65,000 in a 32-bit one). Deeper than that is an error of Python that ends the program. A thread the program starts has a stack of 16 MB (4 MB in a 32-bit Python), which is good for 20,000 nested calls.
+- Python runs a program far slower than the C target does: it is for where Python is what there is. The target is tested with CPython 3.7, 3.14 and 2.7.18. Other implementations of Python and versions of Python 3 before 3.4 are not platforms yet.
 
 ## Platforms
 
@@ -218,6 +239,19 @@ The platform of the target `java`: a Java SE release. The program may use the la
 - `java-25` is what `--target java` gets without `--platform`. It is not this machine: the same `.jar` runs on every machine that has such a Java virtual machine.
 - Older releases of Java are not platforms yet: a Java virtual machine older than 25 refuses the classes.
 
+### Python platforms
+
+The platforms of the target `python`. Python 2 and Python 3 are two languages to a program, so each is a platform, and a program is for one of them.
+
+| Platform | What the program runs in | What it needs there |
+|---|---|---|
+| `python-3.4` | Python 3, version 3.4 or later, on a PC (Windows, Linux, macOS) | the standard library of Python 3.4 (`sys`, `os`, `math`, `struct`, `time`, `functools`, `gc`, `threading`) |
+| `python-2.7` | Python 2.7, on a PC (Windows, Linux, macOS) | the standard library of Python 2.7 (the same modules) |
+
+- `python-3.4` is what `--target python` gets without `--platform`. It is not this machine: the same file runs on every machine that has such a Python.
+- A program checks which Python runs it before anything else. Started by the other one, it says so on standard error and ends with exit code 70: `This program was built for python-3.4 and cannot run on Python 2.7.`
+- What is made from the C# is the same text for both platforms. A program for the other platform is the same command line with the other `--platform`.
+
 ## Compilers
 
 | Name | Compiler | How it is found |
@@ -256,14 +290,24 @@ The target `java` has one compiler, which comes with a JDK. `cs2x` finds a JDK a
 - The Java virtual machine of the same JDK (`java`) runs the program for `--run`.
 - `cs2x toolchains` shows the JDK that was found, and its version.
 
+The target `python` has no compiler. For `--run` a program is run by a Python, one for each platform. `cs2x` finds a Python and never installs or changes one.
+
+| Runs programs for | Python | How it is found |
+|---|---|---|
+| `python-3.4` | Python 3.4 or later | `CS2X_PYTHON3` (the executable, or the folder it is in); without it the newest Python 3 that is registered on Windows (`Software\Python\PythonCore` in the registry), then `python3` and `python` on `PATH` |
+| `python-2.7` | Python 2.7 | `CS2X_PYTHON2` (the executable, or the folder it is in); without it a Python 2.7 that is registered on Windows, then `python2` and `python` on `PATH` |
+
+- When the variable is set, nothing else is looked at, and a Python that is not the one the platform needs is an error.
+- `cs2x toolchains` shows the Python that was found for each platform, and its version.
+
 ## Exit codes
 
 | Code | Meaning |
 |---|---|
 | 0 | Success. |
-| 1 | Errors in the C# program or its project. No C, JavaScript or Java code was written. |
+| 1 | Errors in the C# program or its project. No C, JavaScript, Java or Python code was written. |
 | 2 | The command line is refused. Nothing was written. |
-| 3 | The native build failed, a compiler was not found or cannot build for the platform, no node.js was found to run a JavaScript program with, no JDK was found to build a Java program with or `javac` refused it, or the program ran past the time limit of `--run`. The C, JavaScript or Java code was written. |
+| 3 | The native build failed, a compiler was not found or cannot build for the platform, no node.js was found to run a JavaScript program with, no JDK was found to build a Java program with or `javac` refused it, no Python of the platform was found to run a Python program with, or the program ran past the time limit of `--run`. The C, JavaScript, Java or Python code was written. |
 | other | With `--run`: the exit code of the program, when it is not 0. With several compilers it is the one of the last program that did not end with 0. |
 
 `cs2x toolchains` ends with 3 when no C compiler was found.
@@ -279,10 +323,11 @@ All of these end with exit code 2 and a message on standard error.
 | an option without its value | `--target`, `--platform`, `--output`, `--compiler`, `--gc` and `--bdwgc` need one. |
 | `--target` with a name that is no target | When the name is a platform, such as `--target win-11`, the message names `--platform`. |
 | `--platform` with a name that is no platform | When the name is a target, such as `--platform c`, the message names `--target`. |
-| a platform the target does not support | The target `c` supports native platforms and hosted platforms, the target `js` supports JavaScript platforms, and the target `java` supports Java platforms: `--target js --platform win-11`, `--platform es-2015` without `--target js` and `--platform java-25` without `--target java` are refused. |
+| a platform the target does not support | The target `c` supports native platforms and hosted platforms, the target `js` supports JavaScript platforms, the target `java` supports Java platforms, and the target `python` supports Python platforms: `--target js --platform win-11`, `--platform es-2015` without `--target js`, `--platform java-25` without `--target java` and `--platform python-2.7` without `--target python` are refused. |
 | `--compiler`, `--gc`, `--bdwgc`, `--multi-file`, `--static-constructor-checks` or `--thread-emulation` with `--target js` | They are options of the target `c`. The message says why the option is not one of JavaScript. |
 | `--single-file`, `--gc`, `--bdwgc`, `--static-constructor-checks` or `--thread-emulation` with `--target java` | The message says why the option is not one of Java. |
 | `--compiler` with anything but `javac` or `auto` with `--target java` | A Java program is compiled by the Java compiler of a JDK. |
+| `--multi-file`, `--compiler`, `--gc`, `--bdwgc`, `--static-constructor-checks` or `--thread-emulation` with `--target python` | The message says why the option is not one of Python. |
 | `--gc` with anything but `portable` or `boehm` | |
 | `--thread-emulation=` with anything but `stackful` or `nested` | |
 
@@ -296,6 +341,8 @@ Refused later, with another exit code:
 | `--target js --run` and no node.js | 3 | The JavaScript was written before. |
 | `--target java` for a program with unsafe code or with native code in a project | 1 | No Java is written. |
 | `--target java` with `--compiler javac` or `--run`, and no JDK | 3 | The Java was written before. The message says what was looked for. |
+| `--target python` for a program with unsafe code or with native code in a project | 1 | No Python is written. |
+| `--target python --run` and no Python of the platform | 3 | The Python was written before. The message says what was looked for. |
 | `--thread-emulation=stackful` for a platform without a way to switch stacks | 1 | Every hosted platform. |
 | `--gc boehm` for a platform BoehmGC is not allowed on | 1 | Every platform but Windows, Linux and macOS, so every hosted platform. The message names PortableGC, and no C is written. |
 | `--compiler` with a name that is no compiler, or a compiler that was not found | 3 | The C code was written before. |
@@ -315,7 +362,8 @@ Refused later, with another exit code:
 | `CS2X_EMSCRIPTEN` | The directory of `emcc` of an Emscripten 2.0 or later, for `wasm-2.0`. |
 | `CS2X_EMSCRIPTEN_FASTCOMP` | An Emscripten 1.x with the fastcomp backend, for `asmjs`: its emsdk, or the directory that has `emscripten` and `fastcomp` in it. |
 | `CS2X_NACL_SDK` | A `pepper_NN` directory of the Native Client SDK, for `nacl-37`, `nacl-37-x86` and `pnacl-37`. `NACL_SDK_ROOT`, the SDK's own variable, is read after it. |
-| `CS2X_PYTHON2` | Full path of a Python 2.7, which the `pnacl-clang` tools are written in. |
+| `CS2X_PYTHON2` | Full path of a Python 2.7, which the `pnacl-clang` tools are written in. It is also the Python 2.7 that runs a program of the target `python` for `python-2.7`; for that it may be the folder the executable is in as well. |
+| `CS2X_PYTHON3` | The Python 3 (3.4 or later) that runs a program of the target `python` for `python-3.4`: the executable, or the folder it is in. |
 | `CS2X_NODE` | Full path of the node.js that runs a `wasm-2.0` or `asmjs` program, or a program of the target `js`. |
 | `CS2X_JDK` | The folder of the JDK (25 or later) that builds and runs a program of the target `java`. `JAVA_HOME` is read after it, then `javac` on `PATH`. |
 | `CS2X_CACHE` | Where `cs2x` keeps what a compiler of a hosted platform writes for itself. The default is the cache directory of the user (on Windows `%LOCALAPPDATA%\CS2X\cache`). |
@@ -336,6 +384,8 @@ cs2x MyApp --target js --run                 JavaScript for any engine with ES20
 cs2x MyApp --target js --platform chrome-41  JavaScript for Chrome 41 and later only
 cs2x MyApp --target java                     Java source, one .java file per C# type, below MyApp/obj/cs2x/src
 cs2x MyApp --target java --run               Java, built into MyApp.jar with javac and run
+cs2x MyApp --target python --run             Python 3, one file (MyApp.py), run by the Python 3 that was found
+cs2x MyApp --target python --platform python-2.7   the same program for Python 2.7
 ```
 
 ## Runtime differences from .NET
@@ -356,7 +406,7 @@ A program sees it only when the arguments and the static constructor both do som
 
 ### A 64-bit integer to `double` or `float` with an older Visual C++ (C target)
 
-The C target writes a conversion between a 64-bit integer and a `double` or `float` as a plain C cast, which is the fastest form, and the C compiler decides what it does. Two older Visual C++ compilers give other results than .NET. `-c msvc` uses them for the older Windows platforms, because it takes the newest Visual C++ on the machine that builds for the platform (`cs2x toolchains` shows which). GCC, Clang, Visual C++ 14.52 (Visual Studio 2026), the compilers of `wasm-2.0`, `asmjs`, `nacl-37` and `pnacl-37`, the JavaScript target and the Java target give the results of .NET.
+The C target writes a conversion between a 64-bit integer and a `double` or `float` as a plain C cast, which is the fastest form, and the C compiler decides what it does. Two older Visual C++ compilers give other results than .NET. `-c msvc` uses them for the older Windows platforms, because it takes the newest Visual C++ on the machine that builds for the platform (`cs2x toolchains` shows which). GCC, Clang, Visual C++ 14.52 (Visual Studio 2026), the compilers of `wasm-2.0`, `asmjs`, `nacl-37` and `pnacl-37`, the JavaScript target and the Java target give the results of .NET. So does the Python target for a `double`; its `float` is another matter (see "Floating point (Python target)").
 
 **Visual C++ 14.16 (Visual Studio 2017), the compiler for `win-xp-x64`: a `ulong` of 2^63 or more is rounded twice on its way to a `double` or a `float`.** With and without `--debug`. A `ulong` below 2^63 and every `long` are converted as in .NET.
 
@@ -382,16 +432,16 @@ for (int k = 0; k < 1000; k++)
 
 `win-xp` and `win-7-x86` are built with the same two compilers for x86 processors. They were not checked: the machine these results come from runs no x86 program. The conversions are in the test program `Tests/JS/LongRounding`, which runs on the JavaScript target, and in its copy `Tests/Java/LongRounding`, which runs on the Java target.
 
-### A field or an array element passed by reference (Java target)
+### A field or an array element passed by reference (Java and Python targets)
 
-Java has no reference to a variable. A `ref` or `out` argument that is a local is kept in a holder object, and the method works on the local itself. A field, a static field or an array element is copied into a holder for the call and copied back when the call ends, however it ends. A program sees it when the variable is read or written by another way while the call runs:
+Java and Python have no reference to a variable. A `ref` or `out` argument that is a local is kept in a holder object (in Python a list of one element), and the method works on the local itself. A field, a static field or an array element is copied into a holder for the call and copied back when the call ends, however it ends. A program sees it when the variable is read or written by another way while the call runs:
 
 ```csharp
 static int total;
 static void Add(ref int sum) { sum += 5; Console.WriteLine(total); }
 Add(ref total);
-// .NET:         prints 5: sum is total
-// Java target:  prints 0: total is written when Add returns
+// .NET:                     prints 5: sum is total
+// Java and Python targets:  prints 0: total is written when Add returns
 ```
 
 `Interlocked` and `Volatile` are not such calls: they work on the field or the element itself. A method of the program that takes a `ref` parameter and passes it on to `Interlocked` works on the holder, so it is atomic for a local and not for a field of an object that several threads share.
@@ -400,3 +450,55 @@ Add(ref total);
 
 - An array of an unsigned integer type is the Java array of the signed type of that size: `object o = new int[1]; o is uint[]` is true, where .NET says false. The same holds for `byte[]` and `sbyte[]`, and for `long[]` and `ulong[]`. A `ushort[]` is the Java array of `char`, so it is a `char[]` as well, and not a `short[]`.
 - Two delegates are equal when they are the same object. .NET also calls two delegates equal that were made from the same method and the same target.
+
+### Where the Python target takes the fast form (Python target)
+
+A target other than C need not do what .NET does with a primitive in a rare case, and is never made slower for one. The Python target takes the fast form wherever the exact one would cost time in every operation and only tells in such a case. The five sections that follow are the list. What programs rely on all the time is exact: every operation on `int`, `long` and the other integers wraps as in C#, and a `double` is the same 64 bits.
+
+### Floating point (Python target)
+
+- **A `float` is a `double` inside.** Python has one floating-point type, so arithmetic on `float` is done in double precision and is not rounded to single precision after each operation. A `float` is rounded to single precision where it is written as a constant and where it becomes text (`ToString`, `Console.WriteLine`). So a `float` can hold more digits than in .NET, and one beyond the range of a `float` is not infinity before it is printed.
+
+```csharp
+float f = 16777216f;
+float g = f + 1f;
+Console.WriteLine(g == f);   // .NET: True (a float cannot hold 16777217).  Python target: False
+Console.WriteLine(g);        // both: 16777216
+float third = 1f / 3f;
+Console.WriteLine(third * 3f == 1f);   // .NET: True.  Python target: False
+```
+
+  A `long` or `ulong` converted to `float` is likewise the `double` nearest to it, not the `float`. The test application `Tests/Apps/Long` prints other digits in 16 of its lines for that reason, and has its own expected output for this target (`expected.python.txt`).
+- **What .NET answers with infinity or NaN is an error of Python** where Python has one: a floating-point division by zero (`ZeroDivisionError`), a floating-point remainder by zero and `Math.Sqrt` of a negative number (`ValueError`), and `Math.Pow` with a result too large for a `double` (`OverflowError`). Nothing is tested before the operation, with or without the check options. The error is not an exception of C#: no `catch` of the program sees it, `finally` blocks run, and a program it ends prints the traceback of Python and ends with exit code 1. Infinity and NaN themselves are values of Python as of .NET, and arithmetic that overflows gives infinity (`double.MaxValue * 2`). The test program is `Tests/Python/FloatErrors`; the test application `Tests/Apps/Arithmetic` divides 0.0 by 0.0 and ends there on this target (`expected.python.txt`, `exitcode.python.txt`).
+- **A `double` or `float` converted to `int`, `uint`, `long` or `ulong` that does not fit in it** is that whole number, outside the range of the type, until the next operation brings it back into the range; .NET gives the nearest value of the type. Infinity and NaN converted to an integer are `OverflowError` and `ValueError` of Python. A conversion to a smaller integer type (`byte`, `short`, `char` and the like) wraps as in .NET.
+
+### Without the checks (Python target)
+
+A build without a check option has no checks, as on every target. What the check would have caught is undefined behaviour in a C program. In a Python program it is one of these, and none of them is an exception of C#: an error of Python goes past every `catch` of the program, runs its `finally` blocks, and ends the program with the traceback of Python and exit code 1.
+
+| Without | What happens |
+|---|---|
+| `--null-checks` | Using a null reference is `AttributeError` or `TypeError` of Python. A call of a method that does not use its object runs; the error comes where a field is read. |
+| `--bounds-checks` | An index past the end of an array or a string is `IndexError` of Python. A negative index counts from the end, as in Python: `a[-1]` is the last element. A new array with a negative length is empty. The test program `Tests/Options/StringEnd`, which reads the character at the length of a string, has its own expected output for this target. |
+| `--cast-checks` | A wrong cast does nothing where it is written; the object is used as it is, and the error of Python comes where a member it does not have is used. Unboxing a null reference with `--cast-checks` and without `--null-checks` raises `InvalidCastException`, where .NET raises `NullReferenceException`. |
+| `--arithmetic-checks` | An integer division or remainder by zero is `ZeroDivisionError` of Python. The smallest `int` or `long` divided by -1 is the positive number, outside the range of the type, until the next operation brings it back into the range. |
+
+### What Python cannot tell apart (Python target)
+
+- A delegate is a function or a bound method of Python, which does not know the delegate type it was made for: `is`, `as` and a cast to a delegate type are true for every delegate, and `ToString()` of a delegate is `System.Delegate`. Two delegates are equal when they call the same method of the same object, as in .NET.
+- An array knows its element type only in a program that asks for the type of an array (`is`, `as` or a cast to an array type, or an array of a class stored in an array variable of a base class). `ToString()` of an array is `System.Object[]` in a program that does not.
+- Two strings with the same text may or may not be the same object, as in .NET, but not in the same cases: `ReferenceEquals` and `==` on two strings typed `object` are the identity of Python.
+- `GetHashCode()` is the hash of Python, in 32 bits: other numbers than in .NET.
+- `Thread.Yield()` always returns true.
+
+### Threads and a static constructor (Python target)
+
+Code of a type that one thread runs while another thread still runs the static constructor of the type does not wait for it, and sees the static fields as they are: what a C program with real threads does without `--static-constructor-checks`, an option the Python target does not have. A thread that reaches the type from outside waits, as in .NET. The test program is `Tests/ThreadOptions/StaticConstructorWait`, which prints its `expected.unchecked.txt` on this target.
+
+### A struct argument and another thread (Python target)
+
+A struct that is passed by value to a function that only reads it is not copied: the function reads the caller's value.
+
+One thread cannot tell that from a copy. The value is passed without a copy only where the function, and everything it calls, stores into nothing but its own variables, so that nothing it does can change what the argument was taken from: not through an object, a static, an array or a `ref` it also has, and not through a method, a delegate, a `Dispose` or a static constructor it runs. A later argument of the same call that changes anything, and a call through a delegate or a virtual method, get a copy as well. What such a function copies, keeps or returns is a value of its own. The test applications are `Tests/Apps/StructArguments` and `Tests/Apps/StructAliases`.
+
+Several threads cannot tell either, in a program whose threads take a lock around what they share. Where one thread passes a struct while another changes it without a lock, the function can see the change after the call began; in .NET it is the copy that can be half changed.

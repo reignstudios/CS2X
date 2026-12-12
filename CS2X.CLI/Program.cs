@@ -7,14 +7,15 @@ using CS2X.Emitter.C;
 using CS2X.Emitter.C.Toolchain;
 using CS2X.Emitter.JS;
 using CS2X.Emitter.Java;
+using CS2X.Emitter.Python;
 
 namespace CS2X.CLI;
 
 /// <summary>
-/// The cs2x command line: transpiles a C# project to a target (C, JavaScript or Java) for a
-/// platform and optionally builds and runs it. The target is the output ("--target c",
-/// "--target js", "--target java"), the platform is what the program runs on
-/// ("--platform win-11", "--platform chrome-41", "--platform java-25").
+/// The cs2x command line: transpiles a C# project to a target (C, JavaScript, Java or Python)
+/// for a platform and optionally builds and runs it. The target is the output ("--target c",
+/// "--target js", "--target java", "--target python"), the platform is what the program runs on
+/// ("--platform win-11", "--platform chrome-41", "--platform java-25", "--platform python-2.7").
 /// Exit codes: 0 success, 1 errors in the C# program, 2 bad command line, 3 native build failed
 /// or nothing was found that runs the program.
 /// With --run the exit code of the program is returned.
@@ -25,7 +26,7 @@ public static class Program
     /// The targets of this cs2x, one per emitter: what "--target" chooses among. The first is
     /// the one a command line without "--target" gets: C.
     /// </summary>
-    public static IReadOnlyList<Target> Targets { get; } = new[] { CCompiler.Target, JSCompiler.Target, JavaCompiler.Target };
+    public static IReadOnlyList<Target> Targets { get; } = new[] { CCompiler.Target, JSCompiler.Target, JavaCompiler.Target, PythonCompiler.Target };
 
     private const int ExitSuccess = 0;
     private const int ExitCompileError = 1;
@@ -76,6 +77,9 @@ public static class Program
         // The options the Java target refuses, as they were written.
         var notForJava = new List<string>();
 
+        // The options the Python target refuses, as they were written.
+        var notForPython = new List<string>();
+
         for (int i = 0; i < args.Length; i++)
         {
             string argument = args[i];
@@ -99,6 +103,7 @@ public static class Program
                         if (value == null) return ExitUsage;
                         compilers.AddRange(value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
                         onlyC.Add(argument);
+                        notForPython.Add(argument);
                         break;
                     }
                 case "--gc":
@@ -108,12 +113,14 @@ public static class Program
                         emitterOptions.GarbageCollector = value;
                         onlyC.Add(argument);
                         notForJava.Add(argument);
+                        notForPython.Add(argument);
                         break;
                     }
                 case "--bdwgc":
                     if ((boehm = Next()) == null) return ExitUsage;
                     onlyC.Add(argument);
                     notForJava.Add(argument);
+                    notForPython.Add(argument);
                     break;
                 case "--target":
                     {
@@ -148,6 +155,7 @@ public static class Program
                 case "--multi-file":
                     emitterOptions.OutputMode = COutputMode.MultipleFiles;
                     onlyC.Add(argument);
+                    notForPython.Add(argument);
                     break;
                 case "--single-file":
                     emitterOptions.OutputMode = COutputMode.SingleFile;
@@ -184,21 +192,25 @@ public static class Program
                     emitterOptions.StaticConstructorChecks = true;
                     onlyC.Add(argument);
                     notForJava.Add(argument);
+                    notForPython.Add(argument);
                     break;
                 case "--thread-emulation":
                     emitterOptions.ThreadEmulation = CThreadEmulation.Best;
                     onlyC.Add(argument);
                     notForJava.Add(argument);
+                    notForPython.Add(argument);
                     break;
                 case "--thread-emulation=stackful":
                     emitterOptions.ThreadEmulation = CThreadEmulation.Stackful;
                     onlyC.Add(argument);
                     notForJava.Add(argument);
+                    notForPython.Add(argument);
                     break;
                 case "--thread-emulation=nested":
                     emitterOptions.ThreadEmulation = CThreadEmulation.Nested;
                     onlyC.Add(argument);
                     notForJava.Add(argument);
+                    notForPython.Add(argument);
                     break;
                 case "-q":
                 case "--quiet":
@@ -243,6 +255,11 @@ public static class Program
         if (ReferenceEquals(target, JavaCompiler.Target))
         {
             return BuildJava(project, output, emitterOptions, notForJava, compilers, run, debug: !optimize, quiet, programArguments);
+        }
+
+        if (ReferenceEquals(target, PythonCompiler.Target))
+        {
+            return BuildPython(project, output, emitterOptions, notForPython, run, debug: !optimize, quiet, programArguments);
         }
 
         if (!string.Equals(emitterOptions.GarbageCollector, CEmitter.PortableCollector, StringComparison.OrdinalIgnoreCase)
@@ -579,6 +596,95 @@ public static class Program
         return result.ExitCode;
     }
 
+    /// <summary>Why an option is not one of the Python target.</summary>
+    private static string NotForPython(string option)
+    {
+        string reason = option switch
+        {
+            "-c" or "--compiler" => "Python is not compiled. --run runs the program with Python",
+            "--gc" or "--bdwgc" => "the garbage collector of a Python program is the one of the Python that runs it",
+            "--multi-file" => "a Python program is always one file",
+            "--static-constructor-checks" => "code of a type that another thread runs while the static constructor of the type still runs never waits for it in a Python program",
+            _ => "a Python program has the threads of Python and does not emulate threads"
+        };
+        return $"cs2x: option '{option}' is not for target 'python': {reason}.";
+    }
+
+    /// <summary>"cs2x --target python": writes the program as one Python file, and runs it with Python for --run.</summary>
+    private static int BuildPython(string project, string? output, CEmitterOptions given, List<string> refused, bool run, bool debug, bool quiet, List<string> programArguments)
+    {
+        if (refused.Count > 0)
+        {
+            Console.Error.WriteLine(NotForPython(refused[0]));
+            return ExitUsage;
+        }
+
+        // Without --platform the program is for Python 3 (python-3.4), not for this machine.
+        Target target = PythonCompiler.Target;
+        Platform platform = given.Platform ?? target.DefaultPlatform!;
+        if (target.CannotBuildFor(platform) is string unsupported)
+        {
+            Console.Error.WriteLine("cs2x: " + unsupported);
+            return ExitUsage;
+        }
+
+        var options = new PythonEmitterOptions
+        {
+            Platform = platform,
+            Debug = debug,
+            NullChecks = given.NullChecks,
+            BoundsChecks = given.BoundsChecks,
+            CastChecks = given.CastChecks,
+            ArithmeticChecks = given.ArithmeticChecks,
+            ArgumentChecks = given.ArgumentChecks,
+            StackNulling = given.StackNulling
+        };
+
+        string projectFile;
+        try
+        {
+            projectFile = ProjectLoader.ResolveProjectFile(project);
+        }
+        catch (ProjectLoadException exception)
+        {
+            Console.Error.WriteLine(CompilerDiagnostic.Error(FrontEnd.ProjectErrorId, exception.Message));
+            return ExitCompileError;
+        }
+
+        output ??= Path.Combine(Path.GetDirectoryName(projectFile)!, "obj", "cs2x");
+
+        PythonCompileResult compiled = PythonCompiler.Compile(projectFile, output, options);
+        foreach (CompilerDiagnostic diagnostic in compiled.Diagnostics)
+        {
+            // Standard output is reserved for the program's own output when --run is used.
+            Console.Error.WriteLine(diagnostic);
+        }
+        if (!compiled.Success || compiled.Emit == null)
+        {
+            Console.Error.WriteLine($"cs2x: {compiled.Diagnostics.Count(d => d.IsError)} error(s). No Python was generated.");
+            return ExitCompileError;
+        }
+
+        if (!quiet) Console.WriteLine("cs2x: wrote " + compiled.Emit.ScriptFile);
+        if (!run) return ExitSuccess;
+
+        PythonInterpreter? python = PythonRunner.Find(compiled.Emit.Platform);
+        if (python == null)
+        {
+            Console.Error.WriteLine("cs2x: the program was written and cannot be run here. " + PythonRunner.MissingMessage(compiled.Emit.Platform));
+            return ExitBuildError;
+        }
+        ProcessResult result = PythonRunner.Run(python, compiled.Emit, programArguments, TimeSpan.FromMinutes(10));
+        Console.Out.Write(result.StandardOutput);
+        Console.Error.Write(result.StandardError);
+        if (result.TimedOut)
+        {
+            Console.Error.WriteLine("cs2x: the program did not finish within the time limit.");
+            return ExitBuildError;
+        }
+        return result.ExitCode;
+    }
+
     private static int ListToolchains()
     {
         IReadOnlyList<CToolchain> toolchains = CToolchainLocator.FindAll();
@@ -662,6 +768,15 @@ public static class Program
         Console.WriteLine(jdk != null
             ? $"javac: {jdk.Compiler} (Java {jdk.Version ?? "of an unknown version"}, found through {jdk.Source}); builds and runs the target {JavaCompiler.Target.Name}"
             : "javac: not found. " + JavaToolchain.MissingMessage());
+
+        // The Pythons, which run a program of the target python: one for each of its platforms.
+        foreach (PythonPlatform each in PlatformCatalog.All.OfType<PythonPlatform>())
+        {
+            PythonInterpreter? python = PythonRunner.Find(each);
+            Console.WriteLine(python != null
+                ? $"python ({each.Name}): {python.Path} (Python {python.Version}); runs the target {PythonCompiler.Target.Name}"
+                : $"python ({each.Name}): not found. " + PythonRunner.MissingMessage(each));
+        }
         return toolchains.Count > 0 ? ExitSuccess : ExitBuildError;
     }
 
@@ -701,6 +816,10 @@ public static class Program
             {
                 line += "; for the target " + JavaCompiler.Target.Name;
             }
+            else if (platform is PythonPlatform)
+            {
+                line += "; for the target " + PythonCompiler.Target.Name;
+            }
             Console.WriteLine(line);
         }
         Console.WriteLine();
@@ -719,11 +838,13 @@ public static class Program
     {
         Console.WriteLine(
             """
-            cs2x - C# subset transpiler: a target (the output: C, JavaScript or Java) for a platform
+            cs2x - C# subset transpiler: a target (the output: C, JavaScript, Java or Python) for a
+            platform
 
             Usage:
               cs2x <project.csproj | directory> [options] [-- program arguments]
-              cs2x toolchains            list the C compilers, the BoehmGC source and the JDK that were found
+              cs2x toolchains            list the C compilers, the BoehmGC source, the JDK and the Pythons
+                                         that were found
               cs2x targets               list the targets (the outputs)
               cs2x platforms             list the platforms
               cs2x --version             print the version
@@ -733,10 +854,12 @@ public static class Program
                   --target <name>        the output the program is transpiled to: c (C source,
                                          and with --compiler a native program), js (JavaScript
                                          source: one file that a browser or node.js runs, and a
-                                         page, <project>.html, that loads it in a browser) or
+                                         page, <project>.html, that loads it in a browser),
                                          java (Java source: one .java file for each C# type, and
                                          with --compiler one .jar that a Java virtual machine
-                                         runs). Default: c.
+                                         runs) or python (Python source: one file,
+                                         <project>.py, that Python 3 or Python 2.7 runs).
+                                         Default: c.
                   --platform <name>      the platform the program is for: win-xp, win-7, win-10,
                                          win-11 (x64, and 32-bit x86 for win-xp; add -x86, -x64
                                          or -arm64 for another architecture where the system has
@@ -764,17 +887,24 @@ public static class Program
                                          The target java has one platform: java-25 (a Java
                                          virtual machine of Java SE 25 or later, on a PC; the
                                          default for java).
-              -o, --output <dir>         where to write the C, JavaScript or Java code, and the
-                                         executable or the .jar when one is built (default:
-                                         <project>/obj/cs2x)
+                                         The target python has two: python-3.4 (Python 3, from
+                                         version 3.4 on; the default for python) and python-2.7
+                                         (Python 2.7). Python 2 and Python 3 are two languages:
+                                         a program for one says so when the other starts it,
+                                         and ends with exit code 70.
+              -o, --output <dir>         where to write the C, JavaScript, Java or Python code,
+                                         and the executable or the .jar when one is built
+                                         (default: <project>/obj/cs2x)
                   --single-file          write the whole program as one .c file (the default).
                                          Not for the target java: a Java program is one .java
-                                         file for each type.
+                                         file for each type. The targets js and python always
+                                         write one file, with or without it.
                   --multi-file           write one header and one .c file per C# type, plus the
-                                         native runtime as separate files. Not for the target js:
-                                         a JavaScript program is always one file. The target java
-                                         always writes one .java file for each type, with or
-                                         without it.
+                                         native runtime as separate files. Not for the targets
+                                         js and python: a JavaScript program and a Python
+                                         program are always one file. The target java always
+                                         writes one .java file for each type, with or without
+                                         it.
               -c, --compiler <names>     also build an executable: gcc, clang, msvc, all or auto
                                          (comma separated for several). A hosted platform has
                                          one compiler of its own, from its SDK, and auto is that
@@ -785,10 +915,16 @@ public static class Program
                                          For the target java: javac (or auto), the Java compiler
                                          of a JDK 25 or later (CS2X_JDK, else JAVA_HOME, else
                                          javac on PATH), which builds <project>.jar.
+                                         Not for the target python: Python is not compiled.
                   --run                  run the executable after building it (implies --compiler
                                          auto). For the target js: run the program with node.js
                                          (CS2X_NODE, else node on PATH). For the target java: run
                                          the .jar with the Java virtual machine of the same JDK.
+                                         For the target python: run the program with the Python
+                                         of its platform, Python 3 or Python 2.7 (CS2X_PYTHON3 or
+                                         CS2X_PYTHON2, the executable or its folder; else the
+                                         Pythons registered on Windows; else python3 or python2,
+                                         then python, on PATH).
                   --debug                build without optimization and with debug information
                                          (an optimized GCC build for Windows has no symbol table).
                                          For the target js: the program says once for each
@@ -796,6 +932,9 @@ public static class Program
                                          method does not do there. For the target java: the
                                          classes keep the names of locals and parameters, and
                                          an exception a check raises says where the error was.
+                                         For the target python: the program says once for each
+                                         method of GC it calls, on standard error, what Python
+                                         cannot answer.
                   --gc <name>            garbage collector: portable (the default, part of the
                                          generated program) or boehm (BoehmGC, built from its source).
                                          boehm is only for Windows, Linux and macOS; every other
@@ -811,6 +950,11 @@ public static class Program
                                          returns 0.
                                          Not for the target java: its collector is the one of the
                                          Java virtual machine, and the methods of GC ask it.
+                                         Not for the target python: its collector is the one of
+                                         Python. No method of GC throws: GC.Collect asks Python
+                                         for a collection, GC.CollectionCount is what Python 3
+                                         has counted (0 on Python 2.7) and GC.GetTotalMemory
+                                         returns 0.
                   --bdwgc <dir>          BoehmGC source tree, for --gc boehm with a compiler
                                          (default: the one CS2X_BDWGC names, else ThirdParty/bdwgc)
 
@@ -818,7 +962,9 @@ public static class Program
             nothing is checked in order to raise an exception, and what a check would have caught
             is undefined behaviour, as in C. These options turn checks on. Each one applies to the
             whole build: every project, the core library included. They are not read from project
-            files. throw, try, catch and finally work in every build.
+            files. throw, try, catch and finally work in every build. (In a Python program what a
+            check would have caught is an error of Python, or the answer of Python: no catch of
+            the program sees the error, and it ends the program with exit code 1.)
                   --null-checks          using a null reference raises NullReferenceException
                   --bounds-checks        an array or string index out of range raises
                                          IndexOutOfRangeException, a negative length of a new
@@ -831,7 +977,8 @@ public static class Program
                                          Parse)
                   --checks               all of the checks above, for debugging
                   --stack-nulling        zero the locals of generated functions on entry
-                                         ([SkipLocalsInit] in source has no effect either way)
+                                         ([SkipLocalsInit] in source has no effect either way).
+                                         It changes nothing in a Python program.
             C# code can test an option with #if: CS2X_NULL_CHECKS, CS2X_BOUNDS_CHECKS,
             CS2X_CAST_CHECKS, CS2X_ARITHMETIC_CHECKS, CS2X_ARGUMENT_CHECKS and CS2X_STACK_NULLING
             are defined in every project exactly when the option is on.
@@ -865,15 +1012,18 @@ public static class Program
             The target java has the threads of Java. Both options are refused for it: a Java
             program always waits for a static constructor another thread is running, and it
             does not emulate threads.
+            The target python has the threads of Python, which run one at a time. Both options
+            are refused for it: a Python program is what a C program with real threads is
+            without --static-constructor-checks, and it does not emulate threads.
 
             Other:
               -q, --quiet                print only diagnostics and program output
 
             Exit codes: 0 success, 1 errors in the C# program or its project, 2 a command line
             that is refused, 3 the native build failed, no C compiler was found, for the
-            target js no node.js to run the program with or, for the target java, no JDK or
-            javac refused the program. With --run, the exit code of the program when that is
-            not 0.
+            target js no node.js to run the program with, for the target java no JDK or
+            javac refused the program or, for the target python, no Python of the platform to
+            run the program with. With --run, the exit code of the program when that is not 0.
             """);
     }
 }

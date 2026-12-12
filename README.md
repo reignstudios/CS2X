@@ -20,7 +20,7 @@ This project will focus on transpiling a C# subset with a modified type system.
 * Advanced C# features are not supported. Only the basics. No async, Linq, pattern-matching, record structs or lambdas etc.
 * Common features are supported like operators, extension methods, delegates, closures, virtual methods, threads, try/catch/finally/using etc
 * For capable targets, C# features will include SIMD, pointers, stackalloc etc
-* Targets that don't support unsafe code like JS or Java will give compiler errors if unsafe is used
+* Targets that don't support unsafe code like JS, Java or Python will give compiler errors if unsafe is used
 * Emitters for C89 supports producing a single .c file or multiple .c files with headers
 ---
 * Native performance, faster or as close as we can get
@@ -31,7 +31,7 @@ This project will focus on transpiling a C# subset with a modified type system.
 * Assembly: CP1610 (Intellivision)
 * Retarget: Custom assembly targets (FPGA CPU, 16bit bytes, etc)
 * Custom Standard lib(s) for various targets.
-* Other lang targets: Java, JS, ActionScript, etc (portability or framework targeting through CS2X.IntermediateSyntax)
+* Other lang targets: Java, JS, Python, ActionScript, etc (portability or framework targeting through CS2X.IntermediateSyntax)
 
 * HLSL (DirectX Shader Assembly Language) [D3D9.0c +]
 * ALS (DirectX Shader Assembly Language) [D3D8.0 - D3D9.0c]
@@ -46,9 +46,9 @@ This project will focus on transpiling a C# subset with a modified type system.
 * CS2X.Core: Compiler lib
 * CS2X.CLI: CLI interface for CS2X.Core
 * CS2X.IntermediateSyntax: Agnostic pre-processed language subset
-* CS2X.Emitter.C/JS/Java: Emitter logic for CS2X.IntermediateSyntax
-* CS2X.Analyzer.C/JS/Java: C# syntax analyzer to limit unsupported features
-* CS2X.CoreLib.C/JS/Java: CoreLib subset for Emitters
+* CS2X.Emitter.C/JS/Java/Python: Emitter logic for CS2X.IntermediateSyntax
+* CS2X.Analyzer.C/JS/Java/Python: C# syntax analyzer to limit unsupported features
+* CS2X.CoreLib.C/JS/Java/Python: CoreLib subset for Emitters
 
 ## Building
 * Prerequisites

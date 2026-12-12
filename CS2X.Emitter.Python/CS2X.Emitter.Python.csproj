@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\CS2X.Core\CS2X.Core.csproj" />
+    <ProjectReference Include="..\CS2X.Analyzer.Python\CS2X.Analyzer.Python.csproj" />
+  </ItemGroup>
+
+</Project>
