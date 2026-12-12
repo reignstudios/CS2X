@@ -2,6 +2,7 @@ using System.Text.RegularExpressions;
 using CS2X.Core.Platforms;
 using CS2X.Emitter.C;
 using CS2X.Emitter.C.Toolchain;
+using CS2X.Emitter.Java;
 using CS2X.Emitter.JS;
 using Xunit;
 
@@ -113,13 +114,13 @@ public sealed class DocsTests
             .Concat(PlatformCatalog.Names)
             .Concat(CToolchainLocator.KnownNames)
             .Concat(CToolchainLocator.HostedNames)
-            .Concat(new[] { "all", "auto", CEmitter.PortableCollector, CEmitter.BoehmCollector, "stackful", "nested" });
+            .Concat(new[] { "all", "auto", JavaToolchain.CompilerName, CEmitter.PortableCollector, CEmitter.BoehmCollector, "stackful", "nested" });
         foreach (string name in names)
         {
             if (!docs.Contains("`" + name + "`", StringComparison.Ordinal)) missing.Add(name);
         }
 
-        // The platforms are three tables (native, hosted and JavaScript): one row for each, and no row for a platform that does not exist.
+        // The platforms are four tables (native, hosted, JavaScript and Java): one row for each, and no row for a platform that does not exist.
         int start = docs.IndexOf("\n## Platforms\n", StringComparison.Ordinal);
         int end = docs.IndexOf("\n## Compilers\n", StringComparison.Ordinal);
         Assert.True(start >= 0 && end > start, "DOCS.md has no section \"Platforms\" before \"Compilers\".");
@@ -135,15 +136,16 @@ public sealed class DocsTests
         var missing = new List<string>();
 
         // What C# code can test with #if.
-        foreach (string symbol in CEmitter.BuildSymbols(null).Keys.Concat(JSEmitter.BuildSymbols(null).Keys).Distinct())
+        foreach (string symbol in CEmitter.BuildSymbols(null).Keys.Concat(JSEmitter.BuildSymbols(null).Keys).Concat(JavaEmitter.BuildSymbols(null).Keys).Distinct())
         {
             if (!docs.Contains("`" + symbol + "`", StringComparison.Ordinal)) missing.Add(symbol);
         }
         Assert.Contains(JSCompiler.TargetSymbol, JSEmitter.BuildSymbols(null).Keys);
+        Assert.Contains(JavaCompiler.TargetSymbol, JavaEmitter.BuildSymbols(null).Keys);
 
         // The environment variables of CS2X that the compiler reads (those of the system, such as PATH, are not its own).
-        var variables = new SortedSet<string>(StringComparer.Ordinal) { JSRunner.NodeVariable };
-        IEnumerable<string> sources = new[] { "CS2X.Emitter.C", "CS2X.Emitter.JS" }
+        var variables = new SortedSet<string>(StringComparer.Ordinal) { JSRunner.NodeVariable, JavaToolchain.JdkVariable };
+        IEnumerable<string> sources = new[] { "CS2X.Emitter.C", "CS2X.Emitter.JS", "CS2X.Emitter.Java" }
             .SelectMany(emitter => Directory.GetFiles(Path.Combine(TestEnvironment.RepositoryRoot, emitter), "*.cs", SearchOption.AllDirectories));
         foreach (string file in sources)
         {

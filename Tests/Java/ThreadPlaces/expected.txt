@@ -1,0 +1,14 @@
+static: 80000 240000000000000
+field: 80000 -80000
+field of a struct: 80000 160000
+elements: 20000 20000 20000 20000, 399960000 400000000
+stacks: 2000 4000 6000
+queue: 20200 True
+thread statics of worker 0: 20000, initial 0
+thread statics of worker 1: 20000, initial 0
+thread statics of worker 2: 20000, initial 0
+thread statics of worker 3: 20000, initial 0
+thread statics of main: 5, initial 7
+locals: 12 100 101 10000000000 9999999999
+references: 1 2 2 True
+volatile: True -1 9000000000

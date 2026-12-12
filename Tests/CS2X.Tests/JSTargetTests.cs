@@ -29,7 +29,7 @@ public sealed class JSTargetTests
     [Fact]
     public void The_JavaScript_target_is_for_JavaScript_platforms_and_the_C_target_for_the_others()
     {
-        Assert.Equal(new[] { "c", "js" }, CS2X.CLI.Program.Targets.Select(target => target.Name));
+        Assert.Equal("js", CS2X.CLI.Program.Targets[1].Name);
         Assert.Same(JSCompiler.Target, Target.Find(CS2X.CLI.Program.Targets, "js"));
         Assert.Same(JSCompiler.Target, Target.Find(CS2X.CLI.Program.Targets, "JS"));
         Assert.Equal("JavaScript platforms (a language level such as es-2015, or one engine such as chrome-41)", JSCompiler.Target.SupportedPlatforms);
@@ -37,7 +37,7 @@ public sealed class JSTargetTests
         foreach (Platform platform in PlatformCatalog.All)
         {
             Assert.Equal(platform is JavaScriptPlatform, JSCompiler.Target.Supports(platform));
-            Assert.Equal(platform is not JavaScriptPlatform, CCompiler.Target.Supports(platform));
+            Assert.Equal(platform is not (JavaScriptPlatform or JavaPlatform), CCompiler.Target.Supports(platform));
         }
 
         // JavaScript does not run on a machine, so a program that names no platform is not for this machine.
@@ -223,10 +223,10 @@ public sealed class JSTargetTests
         Assert.Contains("\nfirefox-40    JavaScript for Firefox 40 and later only; for the target js\n", platforms.Output);
         Assert.Contains("\nsafari-9      JavaScript for Safari 9 and later only; for the target js\n", platforms.Output);
         Assert.Contains("\nnode-4        JavaScript for node.js 4 and later only; for the target js\n", platforms.Output);
-        Assert.EndsWith("\nWithout --platform, for the target js: es-2015.\n", platforms.Output);
+        Assert.Contains("\nWithout --platform, for the target js: es-2015.\n", platforms.Output);
 
         TestEnvironment.CommandLineResult help = TestEnvironment.CommandLine("--help");
-        Assert.Contains("or js (JavaScript", help.Output);
+        Assert.Contains(" js (JavaScript", help.Output);
         Assert.Contains("es-2015", help.Output);
         foreach (string platform in new[] { "chrome-41", "firefox-40", "safari-9", "node-4" }) Assert.Contains(platform, help.Output);
     }

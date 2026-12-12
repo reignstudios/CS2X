@@ -9,12 +9,12 @@ namespace CS2X.Core.Targets;
 ///
 /// A target is not a platform. The platform ("cs2x --platform", <see cref="Platform"/>) is what
 /// the program runs on, such as win-11; the target is what is written for it, such as C. There
-/// are two targets: C, which is the default, and JavaScript.
+/// are three targets: C, which is the default, JavaScript and Java.
 ///
 /// A target also says which platform a program gets when none is named: for C the machine CS2X
-/// runs on, for JavaScript its general platform.
+/// runs on, for JavaScript its general platform, for Java its release of Java SE.
 ///
-/// Names. A target is named after its language, in lower case: "c", "js". A language that comes in
+/// Names. A target is named after its language, in lower case: "c", "js", "java". A language that comes in
 /// versions an emitter has to tell apart has the version in the name, as platforms do: a shader
 /// language would be "hlsl-5.0" (a future example; nothing of it exists). No name of a target is
 /// the name of a platform, so the command line can say which of the two a word is.
