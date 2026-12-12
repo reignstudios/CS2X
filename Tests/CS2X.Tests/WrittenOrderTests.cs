@@ -131,7 +131,7 @@ public sealed class WrittenOrderTests
         }
 
         // One for each call of Tests/Lowering/WrittenOrder.cs that is written out of parameter order.
-        Assert.Equal(34, count);
+        Assert.Equal(32, count);
     }
 
     [Theory]
@@ -170,6 +170,7 @@ public sealed class WrittenOrderTests
     [InlineData("Local", false, false)]          // a variable the call does not change
     [InlineData("LocalWritten", true, true)]     // a variable the other argument changes
     [InlineData("Field", true, true)]            // a field, which a call may change
+    [InlineData("FieldAndIncrement", false, true)] // a field next to "local++", which cannot change it
     [InlineData("Sum", false, true)]             // arithmetic on variables of the method
     [InlineData("Quotient", true, true)]         // a division can fail, and then the call was not made
     [InlineData("TwoFields", false, true)]       // two reads that can only fail the same way
@@ -262,6 +263,7 @@ public sealed class WrittenOrderTests
         Assert.Equal(2, Assert.IsType<IRSequence>(order.Lowered).Effects.Count);
 
         // An indexer that is read, and one that is written: the value is the last argument of the setter.
+        // (One that is read and written by one expression is an IRAccessorWrite: AccessorWriteTests.)
         order = Only(program, "IndexerRead");
         Assert.Equal(2, Assert.IsType<IRCall>(order.Direct).Arguments.Count);
         Assert.Equal(new[] { 1, 0 }, order.Arguments.Select(argument => argument.Position));
@@ -272,57 +274,6 @@ public sealed class WrittenOrderTests
         IRSequence loweredSetter = Assert.IsType<IRSequence>(order.Lowered);
         Held(Assert.Single(loweredSetter.Effects), setter.Arguments[1]);
         Assert.Same(setter.Arguments[2], Assert.IsType<IRCall>(loweredSetter.Value).Arguments[2]);
-    }
-
-    [Theory]
-    [InlineData("IndexerCompound")]
-    [InlineData("IndexerIncrement")]
-    public void An_indexer_that_is_read_and_written_has_its_temporaries_filled_in_either_order(string name)
-    {
-        // The receiver and the arguments are evaluated once, into temporaries, for the read and
-        // the write. That sequence is what has two forms: the same temporaries, the same read and
-        // write, and the two arguments stored in parameter order or in written order.
-        IRMethod method = Method(Loaded.Value, name);
-        IRWrittenOrder order = Assert.Single(method.WrittenOrders);
-        IRSequence direct = Assert.IsType<IRSequence>(order.Direct);
-        IRSequence lowered = Assert.IsType<IRSequence>(order.Lowered);
-        Assert.NotSame(direct, lowered);
-        Assert.Empty(order.Locals);
-        Assert.True(order.ParameterOrderCanBeObserved);
-        Assert.Equal(new[] { 1, 0 }, order.Arguments.Select(argument => argument.Position));
-
-        Assert.Same(direct.Value, lowered.Value);
-        Assert.Equal(direct.Effects.Count, lowered.Effects.Count);
-        Assert.Same(direct.Effects[0], lowered.Effects[1]);
-        Assert.Same(direct.Effects[1], lowered.Effects[0]);
-        for (int i = 2; i < direct.Effects.Count; i++) Assert.Same(direct.Effects[i], lowered.Effects[i]);
-
-        // In parameter order "row" is stored first; it is written second.
-        Assert.Same(order.Arguments[1].Value, Assert.IsType<IRAssignment>(direct.Effects[0]).Value);
-        Assert.Same(order.Arguments[0].Value, Assert.IsType<IRAssignment>(lowered.Effects[0]).Value);
-    }
-
-    [Fact]
-    public void A_variable_that_is_an_argument_of_such_an_indexer_gets_a_temporary_when_its_turn_matters()
-    {
-        // "box[column: at, row: at++] += 1". Written in parameter order, "at" would be read by the
-        // two calls where it is. Here it is written before "at++", so it has a temporary, which
-        // the lowered form fills first.
-        IRMethod method = Method(Loaded.Value, "IndexerCompoundLocal");
-        IRWrittenOrder order = Assert.Single(method.WrittenOrders);
-        IRSequence direct = Assert.IsType<IRSequence>(order.Direct);
-        IRSequence lowered = Assert.IsType<IRSequence>(order.Lowered);
-        Assert.True(order.ParameterOrderCanBeObserved);
-        Assert.Empty(order.Locals);
-
-        Assert.IsType<IRIncrement>(Assert.IsType<IRAssignment>(direct.Effects[0]).Value);
-        Assert.IsType<IRParameterReference>(Assert.IsType<IRAssignment>(direct.Effects[1]).Value);
-        Assert.Same(direct.Effects[1], lowered.Effects[0]);
-        Assert.Same(direct.Effects[0], lowered.Effects[1]);
-
-        // The read passes the two temporaries, not the variable.
-        IRCall read = Assert.Single(IRWalk.AllExpressions(method.Body).OfType<IRCall>(), call => call.Method.Name == "get_Item");
-        Assert.All(read.Arguments, argument => Assert.True(Assert.IsType<IRLocalReference>(argument).Local.IsTemporary));
     }
 
     // ---- The choice ------------------------------------------------------------------------------
@@ -389,7 +340,7 @@ public sealed class WrittenOrderTests
         IRProgram program = Load();
         var orders = program.AllMethods.SelectMany(method => method.WrittenOrders).ToList();
         int different = orders.Count(order => !ReferenceEquals(order.Lowered, order.Direct));
-        Assert.Equal(31, different);
+        Assert.Equal(29, different);
         Assert.Equal(different, IRWrittenOrder.UseLowered(program, _ => true));
 
         foreach (IRMethod method in program.AllMethods)

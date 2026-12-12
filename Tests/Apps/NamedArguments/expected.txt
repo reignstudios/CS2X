@@ -227,9 +227,9 @@ rex:woof!*2
   Dog pup16 6
   Dog 3
 pup16 4 7 6
-  Rotate 3 1 at 3
-32
-32
+  Rotate 2 1 at 3
+31
+31
   Vec 1 0
   Next 2
   Next 3

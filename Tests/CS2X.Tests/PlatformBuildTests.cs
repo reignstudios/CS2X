@@ -269,6 +269,15 @@ public sealed class PlatformBuildTests
         Assert.Equal(!xp, built.Log.Contains(" /std:c11 ", StringComparison.Ordinal));
         Assert.Contains(" /D" + emit.PlatformSettings.Defines[0] + " ", built.Log);
 
+        // The compiler for Windows XP is not given its global optimizations (CBuilder.OptimizeOptions):
+        // the rest of /O2 by name, and never /Og or the level that contains it. Every other one gets /O2.
+        Assert.Equal(xp, toolchain.WindowsXPSetup);
+        Assert.Equal(xp, built.Log.Contains(" " + WithoutGlobalOptimizations + " ", StringComparison.Ordinal));
+        Assert.Equal(!xp, built.Log.Contains(" /O2 ", StringComparison.Ordinal));
+        Assert.DoesNotContain(" /Og", built.Log);
+        Assert.DoesNotContain(" /O1 ", built.Log);
+        Assert.DoesNotContain(" /Ox ", built.Log);
+
         // The executable: its CPU, and the oldest Windows it starts on.
         PortableExecutable executable = PortableExecutable.Read(built.ExecutablePath!);
         Assert.Equal(x86 ? 0x014C : 0x8664, executable.Machine);
@@ -307,12 +316,68 @@ public sealed class PlatformBuildTests
         // BoehmGC was built by the same compiler for the same platform.
         // (PortableGC is part of the program, which was built by that compiler above.)
         if (TestEnvironment.Portable) return;
+        // It was optimized the way the program was: for Windows XP without the global optimizations.
         string cache = Path.Combine(Path.GetDirectoryName(CBuilder.FindBoehm()!)!, "bdwgc-build");
+        string optimized = xp ? " " + WithoutGlobalOptimizations + " " : " /O2 ";
         Assert.Contains(
             Directory.GetDirectories(cache, "msvc-*"),
             directory => File.Exists(Path.Combine(directory, "README.txt"))
                 && File.ReadAllText(Path.Combine(directory, "README.txt")).Contains($"Platform: {platform}\n", StringComparison.Ordinal)
-                && File.ReadAllText(Path.Combine(directory, "README.txt")).Contains("Setup: " + toolchain.Setup, StringComparison.Ordinal));
+                && File.ReadAllText(Path.Combine(directory, "README.txt")).Contains("Setup: " + toolchain.Setup, StringComparison.Ordinal)
+                && File.ReadAllText(Path.Combine(directory, "README.txt")).Contains(optimized, StringComparison.Ordinal));
+    }
+
+    private const string WithoutGlobalOptimizations = "/Oi /Ot /Oy /Ob2 /GF /Gy";
+
+    [Fact]
+    public void Only_the_Windows_XP_setup_of_Visual_C_plus_plus_is_optimized_without_its_global_optimizations()
+    {
+        string[] withoutGlobal = WithoutGlobalOptimizations.Split(' ');
+
+        // The rule is the setup (the v141_xp platform toolset), whatever the version of its compiler is,
+        // and the same compiler in another setup keeps /O2.
+        foreach (int version in new[] { 0, 1910, 1914, 1916, 1929, 1944, 1952 })
+        {
+            Assert.Equal(withoutGlobal, CBuilder.OptimizeOptions(new CToolchain(CCompilerKind.Msvc, "cl.exe", "test", null) { MsvcVersion = version, WindowsXPSetup = true }));
+            Assert.Equal(new[] { "/O2" }, CBuilder.OptimizeOptions(new CToolchain(CCompilerKind.Msvc, "cl.exe", "test", null) { MsvcVersion = version }));
+        }
+
+        // /O2 is /Og and exactly these: nothing else of it is left out, and /Og is.
+        Assert.DoesNotContain("/Og", withoutGlobal);
+        Assert.DoesNotContain(withoutGlobal, option => option is "/O1" or "/O2" or "/Ox" or "/Od");
+        Assert.Equal(new[] { "/GF", "/Gy", "/Ob2", "/Oi", "/Ot", "/Oy" }, withoutGlobal.OrderBy(option => option, StringComparer.Ordinal));
+
+        // No other compiler has the rule.
+        Assert.Equal(new[] { "-O2" }, CBuilder.OptimizeOptions(new CToolchain(CCompilerKind.Gcc, "gcc", "test", null)));
+        Assert.Equal(new[] { "-O2" }, CBuilder.OptimizeOptions(new CToolchain(CCompilerKind.Clang, "clang", "test", null)));
+    }
+
+    [Fact]
+    public void The_Visual_C_plus_plus_of_this_machine_is_optimized_without_its_global_optimizations_for_Windows_XP_only()
+    {
+        Assert.SkipWhen(CToolchainLocator.Find("msvc") == null, "Visual C++ was not found on this machine.");
+        Assert.SkipWhen(CToolchainLocator.MsvcSetups.Count == 0, "CS2X_VCVARS pins one Visual C++.");
+
+        int served = 0;
+        foreach (NativePlatform platform in PlatformCatalog.All.OfType<NativePlatform>())
+        {
+            MsvcSetup? setup = CToolchainLocator.MsvcSetupFor(platform);
+            if (setup == null) continue;
+            CToolchain toolchain = CToolchainLocator.Find("msvc", platform)!;
+            served++;
+
+            Assert.Equal(setup.WindowsXP, toolchain.WindowsXPSetup);
+            Assert.Equal(setup.WindowsXP ? WithoutGlobalOptimizations.Split(' ') : new[] { "/O2" }, CBuilder.OptimizeOptions(toolchain));
+
+            // Windows XP is served by that setup and by no other; a newer Windows by a newer Visual C++ where there is one.
+            if (platform.Name.StartsWith("win-xp", StringComparison.Ordinal)) Assert.True(setup.WindowsXP);
+            bool newer = CToolchainLocator.MsvcSetups.Any(other => !other.WindowsXP && other.Architecture == platform.Architecture && other.MinimumWindows <= platform.OperatingSystemVersion);
+            if (newer) Assert.False(setup.WindowsXP);
+        }
+        Assert.True(served > 0);
+
+        // The compiler that is used when no platform is named is never that setup.
+        Assert.Equal(new[] { "/O2" }, CBuilder.OptimizeOptions(CToolchainLocator.Find("msvc")!));
     }
 
     [Theory]

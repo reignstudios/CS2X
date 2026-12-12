@@ -264,10 +264,7 @@ public class Holder
 
     public int Spin()
     {
-        // Not "Number++" twice: Visual C++ 14.16, the compiler of win-xp-x64, gets two of them on
-        // one field wrong in an optimized build when it knows the value of the field, with or
-        // without named arguments, and this application is about the order of the arguments.
-        return Rotate(to: Number++, from: ++Number);
+        return Rotate(to: Number++, from: Number++);
     }
 }
 

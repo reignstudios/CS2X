@@ -507,7 +507,7 @@ public sealed partial class RoslynLoader
     private void AddWrittenOrder(IRExpression direct, IRExpression lowered, List<IRWrittenArgument> order, List<IRLocal> locals)
     {
         var offer = new IRWrittenOrder(_ctx.Method, direct, lowered, order, locals);
-        direct.WrittenOrder = offer;
+        direct.Lowering = offer;
         _ctx.Method.WrittenOrders.Add(offer);
     }
 
@@ -517,18 +517,21 @@ public sealed partial class RoslynLoader
     }
 
     /// <summary>
-    /// Stores what a lowered form (<see cref="IRWrittenOrder.Lowered"/>) evaluates ahead of its call.
+    /// Stores what a lowered form (<see cref="IRLowering.Lowered"/>) evaluates ahead of its call.
     /// Its locals are not locals of the method until an emitter takes the lowered form, and they
-    /// have names of their own ("arg0", "arg1", ...), so a method whose calls all stay direct is
-    /// exactly what it was.
+    /// have names of their own ("arg0", "arg1", ... for the arguments of a call, "part0", "part1",
+    /// ... for the parts of a write through accessors), so a method whose places all stay direct
+    /// is exactly what it was.
     /// </summary>
     private sealed class Holder
     {
         private readonly RoslynLoader _loader;
+        private readonly bool _isPart;
 
-        public Holder(RoslynLoader loader, List<IRExpression> others, List<IRLocal>? locals = null)
+        public Holder(RoslynLoader loader, List<IRExpression> others, List<IRLocal>? locals = null, bool isPart = false)
         {
             _loader = loader;
+            _isPart = isPart;
             Others = others;
             Locals = locals ?? new List<IRLocal>();
         }
@@ -552,7 +555,8 @@ public sealed partial class RoslynLoader
             };
             if (variable != null && !Others.Any(other => IRWalk.Writes(other, variable))) return expression;
 
-            var held = new IRLocal("arg" + _loader._ctx.ArgumentLocalCount++, expression.Type, isTemporary: true);
+            string name = _isPart ? "part" + _loader._ctx.PartLocalCount++ : "arg" + _loader._ctx.ArgumentLocalCount++;
+            var held = new IRLocal(name, expression.Type, isTemporary: true);
             Locals.Add(held);
             var reference = new IRLocalReference(held);
             Effects.Add(new IRAssignment(reference, expression));
@@ -852,6 +856,16 @@ public sealed partial class RoslynLoader
 
     private IRExpression[] LowerIndexArguments(IPropertySymbol property, ImmutableArray<IArgumentOperation> arguments, out int[]? writtenOrder)
     {
+        return LowerIndexArguments(property, arguments, out writtenOrder, out _);
+    }
+
+    /// <summary>
+    /// The index arguments in parameter order. <paramref name="writtenPositions"/> is the positions of
+    /// those that are written, in the order they are written; <paramref name="writtenOrder"/> is the
+    /// same when that is not parameter order, and null when it is.
+    /// </summary>
+    private IRExpression[] LowerIndexArguments(IPropertySymbol property, ImmutableArray<IArgumentOperation> arguments, out int[]? writtenOrder, out int[] writtenPositions)
+    {
         var result = new IRExpression[property.Parameters.Length];
         var written = new List<int>();
         foreach (IArgumentOperation argument in arguments)
@@ -863,6 +877,7 @@ public sealed partial class RoslynLoader
         }
         for (int i = 0; i < result.Length; i++) result[i] ??= new IRDefault(GetType(property.Parameters[i].Type));
         writtenOrder = OutOfParameterOrder(written);
+        writtenPositions = written.ToArray();
         return result;
     }
 
@@ -902,84 +917,57 @@ public sealed partial class RoslynLoader
     }
 
     /// <summary>
-    /// Writes a property that has accessor methods (indexers). <paramref name="makeValue"/> receives the
-    /// current value when <paramref name="needsCurrent"/> is set and returns the value to store.
+    /// Writes a property that has accessor methods (an indexer, or a property with a get and a set
+    /// method of its own). <paramref name="makeOperand"/> lowers the right-hand value, once; null
+    /// for an increment. <paramref name="combine"/> makes the value to store from the current
+    /// value (null for an assignment) and that operand; it is called once for each form and must
+    /// lower nothing itself.
+    ///
+    /// An assignment that is a statement is the call of the set accessor. Every other write is an
+    /// <see cref="IRAccessorWrite"/>: the direct form is what is returned and stays in the body,
+    /// and the lowered form, with the parts separated into locals in the order of C#, is built
+    /// next to it for an emitter to take or leave. Nothing is decided here.
     /// </summary>
     private IRExpression LowerAccessorWrite(
         IPropertyReferenceOperation reference,
+        IRAccessorWriteKind kind,
         bool resultUnused,
-        bool needsCurrent,
         bool isPostfix,
-        Func<IRExpression?, IRExpression> makeValue)
+        Func<IRExpression>? makeOperand,
+        Func<IRExpression?, IRExpression?, IRExpression> combine)
     {
         IPropertySymbol property = ResolveProperty(reference, out IRExpression? instance);
         IRType propertyType = GetType(property.Type);
+        bool needsCurrent = kind != IRAccessorWriteKind.Assignment;
         if (property.SetMethod == null || (needsCurrent && property.GetMethod == null))
         {
             Unsupported($"Writing property '{property.Name}'");
             return new IRDefault(propertyType);
         }
 
-        IRExpression[] arguments = LowerIndexArguments(property, reference.Arguments, out int[]? written);
-        IRExpression[] writtenArguments = (IRExpression[])arguments.Clone();
+        IRExpression[] arguments = LowerIndexArguments(property, reference.Arguments, out int[]? written, out int[] writtenPositions);
         bool isVirtual = !IsBaseAccess(reference.Instance);
-        var effects = new List<IRExpression>();
 
-        // With the current value needed, the receiver and the arguments are evaluated once, into
-        // temporaries, for the read and the write. This is where their order is fixed, so this is
-        // what has the two forms then (ReadAndWriteInWrittenOrder), not the two calls.
-        var argumentEffects = new IRExpression?[arguments.Length];
-        int firstArgumentEffect = 0;
-        if (needsCurrent)
+        IRMethod? setter = null;
+        IRExpression Setter(IRExpression? receiver, IRExpression[] indexArguments, IRExpression value)
         {
-            if (instance != null)
-            {
-                instance = instance.Type.IsValueType ? StabilizeStorage(instance, effects) : Stabilize(instance, effects);
-            }
-            firstArgumentEffect = effects.Count;
-            for (int i = 0; i < arguments.Length; i++)
-            {
-                int before = effects.Count;
-                if (IRAnalysis.IsRepeatable(arguments[i]) && IsWrittenOutOfTurn(i))
-                {
-                    var held = new IRLocalReference(NewTemporary(arguments[i].Type));
-                    effects.Add(new IRAssignment(held, arguments[i]));
-                    arguments[i] = held;
-                }
-                else
-                {
-                    arguments[i] = Stabilize(arguments[i], effects);
-                }
-                if (effects.Count > before) argumentEffects[i] = effects[before];
-            }
+            var setterArguments = new IRExpression[indexArguments.Length + 1];
+            indexArguments.CopyTo(setterArguments, 0);
+            setterArguments[indexArguments.Length] = value;
+            IRExpression call = MakeCall(property.SetMethod!, receiver, setterArguments, ImmutableArray<ITypeSymbol>.Empty, isVirtual);
+            setter = (call as IRCall)?.Method;
+            return call;
         }
 
-        // An argument that could stay where it is (a variable, a field) is read by the two calls,
-        // after every temporary has its value. Written in another place than its parameter has,
-        // next to an argument a program can tell the order with ("at" in [column: at, row: at++]),
-        // it needs a temporary too, so that the lowered form can give it its value in its turn.
-        bool IsWrittenOutOfTurn(int position)
+        IRExpression Stored(IRExpression? currentValue, IRExpression? operandValue)
         {
-            if (written == null) return false;
-            int turn = Array.IndexOf(written, position);
-            if (turn < 0) return false;
-            for (int other = 0; other < written.Length; other++)
-            {
-                if (other == turn) continue;
-                bool changesPlaces = (position < written[other]) != (turn < other);
-                if (changesPlaces && IRAnalysis.OrderMatters(writtenArguments[position], writtenArguments[written[other]])) return true;
-            }
-            return false;
+            return Convert(combine(currentValue, operandValue), propertyType, isExplicit: true);
         }
-        int argumentEffectCount = effects.Count - firstArgumentEffect;
 
-        IRExpression Setter(IRExpression value)
+        if (!needsCurrent && resultUnused)
         {
-            var setterArguments = new IRExpression[arguments.Length + 1];
-            arguments.CopyTo(setterArguments, 0);
-            setterArguments[arguments.Length] = value;
-            IRExpression call = MakeCall(property.SetMethod!, instance, setterArguments, ImmutableArray<ITypeSymbol>.Empty, isVirtual);
-            if (needsCurrent || written == null) return call;
+            IRExpression call = Setter(instance, arguments, Stored(null, makeOperand!()));
+            if (written == null) return call;
 
             // The value is the last parameter of the setter, and it is written last.
             var setterWritten = new int[written.Length + 1];
@@ -988,61 +976,157 @@ public sealed partial class RoslynLoader
             return OfferWrittenOrder(call, setterWritten);
         }
 
-        IRExpression ReadAndWriteInWrittenOrder(IRExpression direct)
+        // What the write evaluates, in the order of C#: the receiver (for a struct, what its storage
+        // is found with), the index arguments as they are written, the current value, the operand.
+        // Each is given the time the direct form evaluates it at, below.
+        var receiverParts = new List<IRAccessorWrite.Evaluation>();
+        bool receiverIsStorage = instance != null && instance.Type.IsValueType && IsStorage(instance);
+        if (instance != null)
         {
-            if (!needsCurrent || written == null) return direct;
+            var operands = new List<IRExpression>();
+            if (receiverIsStorage) IRWrittenArgument.AddStorageOperands(instance, operands);
+            else operands.Add(instance);
+            foreach (IRExpression part in operands) receiverParts.Add(new IRAccessorWrite.Evaluation(part));
+        }
+        var argumentParts = new IRAccessorWrite.Evaluation?[arguments.Length];
+        var order = new List<IRWrittenArgument>();
+        foreach (int position in writtenPositions)
+        {
+            argumentParts[position] = new IRAccessorWrite.Evaluation(arguments[position]);
+            order.Add(new IRWrittenArgument(position, arguments[position], isByReference: false));
+        }
 
-            var order = new List<IRWrittenArgument>();
-            foreach (int position in written) order.Add(new IRWrittenArgument(position, writtenArguments[position], isByReference: false));
-
-            // The lowered form is the same sequence with the same temporaries, given their values
-            // in written order.
-            IRExpression lowered = direct;
-            if (direct is IRSequence sequence && argumentEffectCount > 1)
+        // The direct form. With the current value needed, the receiver and the arguments that
+        // cannot be evaluated twice go into temporaries, in parameter order, and the others stay
+        // where they are for the two calls to read. Without it (an assignment whose value is used)
+        // the value is computed first and the set call made with it.
+        int time = 0;
+        var effects = new List<IRExpression>();
+        IRExpression? directInstance = instance;
+        IRExpression[] directArguments = (IRExpression[])arguments.Clone();
+        var inPlace = new List<IRAccessorWrite.Evaluation>();
+        if (needsCurrent)
+        {
+            if (instance != null)
             {
-                var inWrittenOrder = new List<IRExpression>();
-                foreach (int position in written)
+                directInstance = instance.Type.IsValueType ? StabilizeStorage(instance, effects) : Stabilize(instance, effects);
+                foreach (IRAccessorWrite.Evaluation part in receiverParts)
                 {
-                    if (argumentEffects[position] is { } effect) inWrittenOrder.Add(effect);
-                }
-                bool changed = false;
-                for (int i = 0; i < inWrittenOrder.Count; i++)
-                {
-                    if (!ReferenceEquals(inWrittenOrder[i], effects[firstArgumentEffect + i])) changed = true;
-                }
-                if (changed && inWrittenOrder.Count == argumentEffectCount)
-                {
-                    var loweredEffects = new List<IRExpression>(effects);
-                    for (int i = 0; i < inWrittenOrder.Count; i++) loweredEffects[firstArgumentEffect + i] = inWrittenOrder[i];
-                    lowered = new IRSequence(loweredEffects, sequence.Value);
+                    // A static field that is the storage of a struct is never copied to a temporary.
+                    bool staysInPlace = IRAnalysis.IsRepeatable(part.Expression)
+                        || (receiverIsStorage && part.Expression is IRFieldAccess { Instance: null });
+                    if (staysInPlace) inPlace.Add(part);
+                    else part.At(time++);
                 }
             }
-
-            AddWrittenOrder(direct, lowered, order, new List<IRLocal>());
-            return direct;
+            for (int i = 0; i < arguments.Length; i++)
+            {
+                directArguments[i] = Stabilize(arguments[i], effects);
+                if (argumentParts[i] is not { } part) continue;
+                if (ReferenceEquals(directArguments[i], arguments[i])) inPlace.Add(part);
+                else part.At(time++);
+            }
+            foreach (IRAccessorWrite.Evaluation part in inPlace) part.At(time++);
         }
 
         IRExpression? current = needsCurrent
-            ? MakeCall(property.GetMethod!, instance, (IRExpression[])arguments.Clone(), ImmutableArray<ITypeSymbol>.Empty, isVirtual)
+            ? MakeCall(property.GetMethod!, directInstance, (IRExpression[])directArguments.Clone(), ImmutableArray<ITypeSymbol>.Empty, isVirtual)
             : null;
+        var read = current != null ? new IRAccessorWrite.Evaluation(current, isRead: true) : null;
+        read?.At(time++);
 
+        IRExpression? operand;
+        IRLocalReference? result = null;
+        IRExpression direct;
         if (resultUnused)
         {
-            return ReadAndWriteInWrittenOrder(Sequence(effects, Setter(Convert(makeValue(current), propertyType, isExplicit: true))));
+            operand = makeOperand?.Invoke();
+            direct = Sequence(effects, Setter(directInstance, directArguments, Stored(current, operand)));
         }
-
-        if (isPostfix && current != null)
+        else if (isPostfix && current != null)
         {
-            var old = new IRLocalReference(NewTemporary(propertyType));
-            effects.Add(new IRAssignment(old, current));
-            effects.Add(Setter(Convert(makeValue(old), propertyType, isExplicit: true)));
-            return ReadAndWriteInWrittenOrder(new IRSequence(effects, old));
+            result = new IRLocalReference(NewTemporary(propertyType));
+            effects.Add(new IRAssignment(result, current));
+            operand = makeOperand?.Invoke();
+            effects.Add(Setter(directInstance, directArguments, Stored(result, operand)));
+            direct = new IRSequence(effects, result);
+        }
+        else
+        {
+            result = new IRLocalReference(NewTemporary(propertyType));
+            operand = makeOperand?.Invoke();
+            effects.Add(new IRAssignment(result, Stored(current, operand)));
+            effects.Add(Setter(directInstance, directArguments, result));
+            direct = new IRSequence(effects, result);
         }
 
-        var stored = new IRLocalReference(NewTemporary(propertyType));
-        effects.Add(new IRAssignment(stored, Convert(makeValue(current), propertyType, isExplicit: true)));
-        effects.Add(Setter(stored));
-        return ReadAndWriteInWrittenOrder(new IRSequence(effects, stored));
+        var value = operand != null ? new IRAccessorWrite.Evaluation(operand) : null;
+        value?.At(time++);
+        if (needsCurrent)
+        {
+            // With the value of the expression used, the set call is a step of its own, after the
+            // value: it reads again what stayed in place.
+            if (!resultUnused)
+            {
+                foreach (IRAccessorWrite.Evaluation part in inPlace) part.At(time++);
+            }
+        }
+        else
+        {
+            // The set call, after the value: its receiver, then its arguments in parameter order.
+            foreach (IRAccessorWrite.Evaluation part in receiverParts) part.At(time++);
+            foreach (IRAccessorWrite.Evaluation? part in argumentParts) part?.At(time++);
+        }
+
+        var evaluations = new List<IRAccessorWrite.Evaluation>(receiverParts);
+        foreach (int position in writtenPositions) evaluations.Add(argumentParts[position]!);
+        if (read != null) evaluations.Add(read);
+        if (value != null) evaluations.Add(value);
+
+        // The lowered form: the receiver, then the arguments as they are written, each in a local
+        // unless nothing in the write can change it, then the same read, value and write.
+        var parts = new List<IRExpression>();
+        if (instance != null) parts.Add(instance);
+        foreach (int position in writtenPositions) parts.Add(arguments[position]);
+        if (operand != null) parts.Add(operand);
+        var held = new Holder(this, parts, isPart: true);
+        IRExpression? loweredInstance = instance == null ? null : receiverIsStorage ? held.Storage(instance) : held.Value(instance);
+        IRExpression[] loweredArguments = (IRExpression[])arguments.Clone();
+        foreach (int position in writtenPositions) loweredArguments[position] = held.Value(arguments[position]);
+
+        IRExpression lowered = direct;
+        if (held.Effects.Count > 0)
+        {
+            var loweredEffects = new List<IRExpression>(held.Effects);
+            IRExpression? loweredCurrent = needsCurrent
+                ? MakeCall(property.GetMethod!, loweredInstance, (IRExpression[])loweredArguments.Clone(), ImmutableArray<ITypeSymbol>.Empty, isVirtual)
+                : null;
+            if (resultUnused)
+            {
+                lowered = new IRSequence(loweredEffects, Setter(loweredInstance, loweredArguments, Stored(loweredCurrent, operand)));
+            }
+            else if (isPostfix && loweredCurrent != null)
+            {
+                loweredEffects.Add(new IRAssignment(result!, loweredCurrent));
+                loweredEffects.Add(Setter(loweredInstance, loweredArguments, Stored(result, operand)));
+                lowered = new IRSequence(loweredEffects, result!);
+            }
+            else
+            {
+                loweredEffects.Add(new IRAssignment(result!, Stored(loweredCurrent, operand)));
+                loweredEffects.Add(Setter(loweredInstance, loweredArguments, result!));
+                lowered = new IRSequence(loweredEffects, result!);
+            }
+        }
+
+        // Without the accessors as methods (an error that was reported) there is nothing to offer.
+        if (setter == null || (needsCurrent && current is not IRCall)) return direct;
+
+        var offer = new IRAccessorWrite(
+            _ctx.Method, direct, lowered, held.Locals, kind, !resultUnused, (current as IRCall)?.Method, setter, instance, order, operand, evaluations);
+        direct.Lowering = offer;
+        _ctx.Method.AccessorWrites.Add(offer);
+        return direct;
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -1057,7 +1141,9 @@ public sealed partial class RoslynLoader
 
         if (IsAccessorProperty(assignment.Target, out IPropertyReferenceOperation property))
         {
-            return LowerAccessorWrite(property, IsResultUnused(assignment), needsCurrent: false, isPostfix: false, _ => Expr(assignment.Value));
+            return LowerAccessorWrite(
+                property, IRAccessorWriteKind.Assignment, IsResultUnused(assignment), isPostfix: false,
+                () => Expr(assignment.Value), (_, value) => value!);
         }
 
         if (assignment.Target is IDiscardOperation) return Expr(assignment.Value);
@@ -1193,26 +1279,36 @@ public sealed partial class RoslynLoader
             return new IRDefault(resultType);
         }
 
-        IRExpression Combine(IRExpression current)
+        // The right-hand value, lowered once, and what the operator makes of the current value
+        // and it. The second lowers nothing, so a write through accessors can make it twice.
+        IRExpression Operand()
         {
-            if (compound.OperatorMethod != null) return CallOperator(compound.OperatorMethod, current, Expr(compound.Value));
-            if (isStringConcat) return StringConcat(current, ToStringOperand(compound.Value));
+            return isStringConcat ? ToStringOperand(compound.Value) : Expr(compound.Value);
+        }
+
+        IRExpression CombineWith(IRExpression current, IRExpression value)
+        {
+            if (compound.OperatorMethod != null) return CallOperator(compound.OperatorMethod, current, value);
+            if (isStringConcat) return StringConcat(current, value);
             IRBinaryOperator? binaryOperator = MapBinaryOperator(compound.OperatorKind);
             if (binaryOperator == null)
             {
                 Unsupported($"Operator '{compound.OperatorKind}'");
                 return current;
             }
-            IRExpression value = Expr(compound.Value);
             IRType operationType = value.Type.IsScalar && current.Type.IsScalar && binaryOperator is not (IRBinaryOperator.ShiftLeft or IRBinaryOperator.ShiftRight)
                 ? value.Type
                 : current.Type;
             return new IRBinary(operationType, binaryOperator.Value, Convert(current, operationType, isExplicit: true), value);
         }
 
+        IRExpression Combine(IRExpression current) => CombineWith(current, Operand());
+
         if (IsAccessorProperty(compound.Target, out IPropertyReferenceOperation property))
         {
-            return LowerAccessorWrite(property, IsResultUnused(compound), needsCurrent: true, isPostfix: false, current => Combine(current!));
+            return LowerAccessorWrite(
+                property, IRAccessorWriteKind.CompoundAssignment, IsResultUnused(compound), isPostfix: false,
+                Operand, (current, value) => CombineWith(current!, value!));
         }
 
         IRExpression target = Expr(compound.Target);
@@ -1260,7 +1356,9 @@ public sealed partial class RoslynLoader
 
         if (IsAccessorProperty(increment.Target, out IPropertyReferenceOperation property))
         {
-            return LowerAccessorWrite(property, unused, needsCurrent: true, isPostfix: increment.IsPostfix, current => Step(current!));
+            return LowerAccessorWrite(
+                property, IRAccessorWriteKind.Increment, unused, increment.IsPostfix,
+                makeOperand: null, (current, _) => Step(current!));
         }
 
         IRExpression target = Expr(increment.Target);

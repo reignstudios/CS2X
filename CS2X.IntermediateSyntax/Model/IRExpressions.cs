@@ -8,10 +8,17 @@ public abstract class IRExpression
     public IRType Type { get; }
 
     /// <summary>
-    /// Set on a call whose arguments are written in another order than the parameters: the call in
-    /// both forms, this node being the direct one (<see cref="IRWrittenOrder"/>). Null on every other node.
+    /// Set on a node that IntermediateSyntax has in two forms, this node being the direct one
+    /// (<see cref="IRLowering"/>): a call whose arguments are written in another order than the
+    /// parameters, or a write through accessors that is more than one call. Null on every other node.
     /// </summary>
-    public IRWrittenOrder? WrittenOrder { get; internal set; }
+    public IRLowering? Lowering { get; internal set; }
+
+    /// <summary><see cref="Lowering"/> of a call whose arguments are written in another order than the parameters.</summary>
+    public IRWrittenOrder? WrittenOrder => Lowering as IRWrittenOrder;
+
+    /// <summary><see cref="Lowering"/> of a write through accessors that is more than one call.</summary>
+    public IRAccessorWrite? AccessorWrite => Lowering as IRAccessorWrite;
 }
 
 /// <summary>

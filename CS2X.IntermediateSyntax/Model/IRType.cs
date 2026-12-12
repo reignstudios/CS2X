@@ -338,6 +338,14 @@ public sealed class IRMethod
     /// </summary>
     public List<IRWrittenOrder> WrittenOrders { get; } = new();
 
+    /// <summary>
+    /// The writes of the body through an indexer or a property with accessors that are more than
+    /// one call (a compound assignment, an increment, an assignment whose value is used), each in
+    /// its direct and its lowered form. An emitter chooses between the two for each write
+    /// (<see cref="IRAccessorWrite.UseLowered(IRProgram, Func{IRAccessorWrite, bool})"/>).
+    /// </summary>
+    public List<IRAccessorWrite> AccessorWrites { get; } = new();
+
     public IRSourceLocation? Location { get; set; }
 
     public bool HasThis => !IsStatic && !IsNativeFactory;

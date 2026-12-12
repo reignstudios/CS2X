@@ -81,13 +81,153 @@ public static class IRAnalysis
     }
 
     /// <summary>
+    /// True when a call of the method changes nothing its caller can see afterwards: its body is
+    /// known and writes only its own locals and by-value parameters, and what it calls
+    /// (non-virtually) is of the same kind. It may create objects whose constructors do no more
+    /// than fill in the new object, as <c>throw new ...</c> does.
+    /// </summary>
+    public static bool ChangesNothing(IRMethod method)
+    {
+        return ChangesNothing(method, new Dictionary<IRMethod, bool>());
+    }
+
+    private static bool ChangesNothing(IRMethod method, Dictionary<IRMethod, bool> known)
+    {
+        if (known.TryGetValue(method, out bool result)) return result;
+        // A method that is reached again while it is looked into counts as changing something.
+        known[method] = false;
+        result = ComputeChangesNothing(method, known);
+        known[method] = result;
+        return result;
+    }
+
+    private static bool ComputeChangesNothing(IRMethod method, Dictionary<IRMethod, bool> known)
+    {
+        if (method.Body == null || method.Kind is IRMethodKind.StaticConstructor or IRMethodKind.DelegateInvoke) return false;
+        // A constructor of a class fills in an object nothing else has seen yet, and nothing else
+        // sees it unless something that is not the object is written, which is refused below.
+        bool fillsThis = method.Kind == IRMethodKind.Constructor && method.DeclaringType.IsReferenceType;
+
+        bool IsOwn(IRExpression storage)
+        {
+            switch (storage)
+            {
+                case IRLocalReference:
+                    return true;
+                case IRParameterReference parameter:
+                    return !parameter.Parameter.IsByReference;
+                case IRFieldAccess { Instance: IRThis } when fillsThis:
+                    return true;
+                case IRFieldAccess { Instance: { } instance }:
+                    return instance.Type.IsValueType && IsOwn(instance);
+                default:
+                    return false;
+            }
+        }
+
+        bool RunsNoStaticConstructor(IRType type) => type.StaticConstructor == null;
+
+        foreach (IRExpression expression in IRWalk.AllExpressions(method.Body))
+        {
+            switch (expression)
+            {
+                case IRCall call:
+                    if (call.IsVirtual || !RunsNoStaticConstructor(call.Method.DeclaringType)) return false;
+                    // A constructor called by a constructor (base, this) fills in the same new object.
+                    if (call.Method.Kind == IRMethodKind.Constructor && !(fillsThis && call.Instance is IRThis)) return false;
+                    if (!ChangesNothing(call.Method, known)) return false;
+                    break;
+                case IRNewObject creation:
+                    if (!creation.Type.IsReferenceType || !RunsNoStaticConstructor(creation.Type)) return false;
+                    if (creation.Constructor != null && !ChangesNothing(creation.Constructor, known)) return false;
+                    break;
+                case IRAssignment assignment:
+                    if (!IsOwn(assignment.Target)) return false;
+                    break;
+                case IRCompoundAssignment compound:
+                    if (!IsOwn(compound.Target)) return false;
+                    break;
+                case IRIncrement increment:
+                    if (!IsOwn(increment.Target)) return false;
+                    break;
+                case IRFieldAccess { Instance: null } field:
+                    // Reading it can run the static constructor of its type.
+                    if (!RunsNoStaticConstructor(field.Field.DeclaringType)) return false;
+                    break;
+            }
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// True when the expression changes nothing but locals and by-value parameters of its own
+    /// method, which are added to <paramref name="written"/>: it makes no call, creates nothing and
+    /// writes no field, no array element and nothing a parameter refers to.
+    /// </summary>
+    private static bool WritesOnlyOwnVariables(IRExpression expression, List<object> written)
+    {
+        foreach (IRExpression node in IRWalk.DescendantsAndSelf(expression))
+        {
+            IRExpression? target = node switch
+            {
+                IRAssignment assignment => assignment.Target,
+                IRCompoundAssignment compound => compound.Target,
+                IRIncrement increment => increment.Target,
+                _ => null
+            };
+            switch (node)
+            {
+                case IRCall:
+                case IRNewObject:
+                case IRNewArray:
+                case IRDelegateCreation:
+                    return false;
+                case IRFieldAccess { Instance: null } field when field.Field.DeclaringType.StaticConstructor != null:
+                    return false;
+            }
+            if (target == null) continue;
+            // The variable itself, or a field of a struct that is in it.
+            object? variable = target is IRSequence ? null : IRWalk.Root(target);
+            if (variable == null || variable is IRParameter { IsByReference: true }) return false;
+            written.Add(variable);
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// True when the expression only reads (no side effect, no way to fail) and
+    /// <paramref name="other"/> changes nothing but variables of the method that the expression
+    /// does not read: a field read next to <c>i++</c>.
+    /// </summary>
+    private static bool OnlyReadsBeside(IRExpression expression, IRExpression other)
+    {
+        if (HasSideEffects(expression) || FailuresOf(expression) != Failures.None) return false;
+        var written = new List<object>();
+        if (!WritesOnlyOwnVariables(other, written)) return false;
+        foreach (IRExpression node in IRWalk.DescendantsAndSelf(expression))
+        {
+            object? variable = node switch
+            {
+                IRLocalReference local => local.Local,
+                IRParameterReference parameter => parameter.Parameter,
+                _ => null
+            };
+            if (variable is IRParameter { IsByReference: true }) return false;
+            if (variable != null && written.Contains(variable)) return false;
+        }
+        return true;
+    }
+
+    /// <summary>
     /// True when a program can tell which of two expressions is evaluated first. It cannot when one
-    /// of them only computes with variables of its own method that the other does not change, or
+    /// of them only computes with variables of its own method that the other does not change, when
+    /// one only reads and the other changes nothing but variables of the method it does not read, or
     /// when neither changes anything and they cannot fail in two different ways.
     /// </summary>
     public static bool OrderMatters(IRExpression first, IRExpression second)
     {
         if (IsApart(first, second) || IsApart(second, first)) return false;
+        if (OnlyReadsBeside(first, second) || OnlyReadsBeside(second, first)) return false;
         if (HasSideEffects(first) || HasSideEffects(second)) return true;
 
         Failures firstFailures = FailuresOf(first);

@@ -99,6 +99,13 @@ public sealed class CToolchain
     /// <summary>The Microsoft compiler's version number (_MSC_VER: 1944 for 19.44), or 0 for other compilers.</summary>
     public int MsvcVersion { get; init; }
 
+    /// <summary>
+    /// True for the Windows XP setup of Visual C++ (<see cref="MsvcSetup.WindowsXP"/>, what Visual
+    /// Studio calls the v141_xp platform toolset). An optimized build with it is made without the
+    /// compiler's global optimizations: <see cref="CBuilder.OptimizeOptions"/>.
+    /// </summary>
+    public bool WindowsXPSetup { get; init; }
+
 
     /// <summary>
     /// What the search for another setup of this compiler found, when none can build for the
@@ -138,6 +145,7 @@ public sealed class CToolchain
             Setup = Setup,
             Defines = Defines,
             MsvcVersion = MsvcVersion,
+            WindowsXPSetup = WindowsXPSetup,
             MinimumOperatingSystemVersion = MinimumOperatingSystemVersion,
             MinimumOperatingSystemReason = MinimumOperatingSystemReason,
             SearchNote = note
@@ -630,6 +638,7 @@ public static partial class CToolchainLocator
             Setup = setup?.Name ?? "",
             Defines = setup is { WindowsXP: true } ? new[] { "_USING_V110_SDK71_" } : Array.Empty<string>(),
             MsvcVersion = compilerVersion,
+            WindowsXPSetup = setup is { WindowsXP: true },
             MinimumOperatingSystemVersion = minimum,
             MinimumOperatingSystemReason = reason
         };

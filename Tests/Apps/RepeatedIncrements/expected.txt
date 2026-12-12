@@ -1,0 +1,95 @@
+  Rotate 1 2 at 3
+30102
+29
+  Rotate 2 1 at 3
+30201
+31
+  Rotate 4 5 at 3
+30405
+29
+  Rotate 12 3 at 4
+41203
+49
+  Rotate 2 1 at 3
+30201
+31
+  Rotate 2 2 at 3
+30202
+30
+  Rotate 2 1 at 3
+30201
+31
+  Rotate 5 4 at 3
+30504
+31
+  Rotate 1 2 at 3
+30102
+29
+  Rotate 2 1 at 3
+30201
+31
+  Rotate 4 5 at 3
+30405
+29
+  Rotate 12 3 at 4
+41203
+49
+  Rotate 2 1 at 3
+30201
+31
+  Rotate 2 2 at 3
+30202
+30
+  Rotate 2 1 at 3
+30201
+31
+  Rotate 5 4 at 3
+30504
+31
+  Rotate 1 2 at 3
+two increments: 30102 29
+  Rotate 2 1 at 3
+two increments, named: 30201 31
+  Rotate 4 5 at 3
+two decrements: 30405 29
+  Rotate 12 3 at 4
+three increments: 41203 49
+  Rotate 2 1 at 3
+into locals first: 30201 31
+  Rotate 2 2 at 3
+before and after: 30202 30
+  Read 2 1 at 30
+a short: 300201 3
+  ReadWide 2 1 at 3
+a long: 30201 3
+  Read 2 1 at 30
+a uint: 300201 3
+  Read 2 1 at 30
+an array element: 300201 3
+  Rotate 1 2 at 3
+in place: 30102 29
+  Rotate 2 1 at 3
+in place, named: 30201 31
+  Rotate 4 5 at 3
+in place, down: 30405 29
+  Pair 1 2
+in place, no object: 102 3
+in one expression: 321 4
+added to itself: 2 0
+as index and value: 2 3
+  Rotate 2 1 at 3
+a static object: 30201 31
+  Rotate 2 1 at 3
+a static object, in place: 30201 31
+  Pair 1 2
+a static field: 102 3
+a struct: 102 3
+  Pair 1 2
+a struct in an array: 102 3
+  Pair 1 2
+a local: 102 3
+  Rotate 1 0 at 2
+  Rotate 2 1 at 3
+  Rotate 3 2 at 4
+  Rotate 4 3 at 5
+in a loop: 8715726 51

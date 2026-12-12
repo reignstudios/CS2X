@@ -167,6 +167,7 @@ public sealed partial class JSEmitter
         if (program.ObjectType == null || program.StringType == null) throw new JSEmitException("The program has no core library (System.Object and System.String are required).");
 
         IRWrittenOrder.UseLowered(program, NeedsWrittenOrder);
+        IRAccessorWrite.UseLowered(program, NeedsSeparatedParts);
         var emitter = new JSEmitter(program, options);
         return emitter.Write(project, outputDirectory);
     }
@@ -183,6 +184,18 @@ public sealed partial class JSEmitter
     /// JavaScript as for arguments written in parameter order, with no local added.
     /// </summary>
     private static bool NeedsWrittenOrder(IRWrittenOrder call) => call.ParameterOrderCanBeObserved;
+
+    /// <summary>
+    /// The choice of this emitter for a write through an indexer or a property with accessors that
+    /// is more than one call (a compound assignment, <c>++</c>, <c>--</c>, an assignment whose value
+    /// is used), which IntermediateSyntax offers in two forms (<see cref="IRAccessorWrite"/>). The
+    /// direct form reads the receiver and the index arguments where they are, for the get call and
+    /// again for the set call, and computes an assigned value before them. This emitter takes the
+    /// lowered form, with the receiver and the index arguments in locals in the order of C#, where
+    /// a program can tell the difference: a part changes what a part before it reads. Every other
+    /// write keeps the direct form: the same JavaScript as it wrote before there were two forms, with no local added.
+    /// </summary>
+    private static bool NeedsSeparatedParts(IRAccessorWrite write) => write.OrderCanBeObserved;
 
     // ---------------------------------------------------------------------------------------------
     // The output file

@@ -1,0 +1,453 @@
+A1 compound, index changed by a later index
+  get 1,1
+  set 1,1 3
+2
+A2 compound, index changed by the value
+  get shared[1]
+  set shared[1] 1
+2
+A3 assignment, result used
+  row
+  column
+  value
+  set 1,2 5
+5
+A4 increments
+  get 1,1
+  set 1,1 4
+3 2
+  get 1,2
+  set 1,2 6
+6 2
+  get 1,2
+  set 1,2 4
+4 2
+  get 1,1
+  set 1,1 3
+2
+A5 assignment, receiver from a call
+  pick shared
+  index
+  value
+  set shared[1] 2
+  pick other
+  index
+  value
+  set other[1] 3
+3
+  pick shared
+  index
+  get shared[2]
+  value
+  set shared[2] 4
+  pick other
+  index
+  get other[2]
+  set other[2] 1
+0
+A6 receiver in a static field that the index or the value replaces
+  swap
+  get shared[1]
+  set shared[1] 3
+  get other[1]
+  swap
+  set other[1] 8
+  swap
+  set shared[2] 6
+  swap
+  set other[3] 7
+7
+  swap
+  get shared[4]
+  set shared[4] 1
+  swap
+  get other[4]
+  set other[4] -1
+0
+A7 receiver in a local that the index replaces
+  replace
+  get shared[5]
+  set shared[5] 2
+other
+  replace
+  set shared[5] 3
+other
+  replace
+  set shared[5] 4
+other 4
+A8 a string
+  set name 1 a
+  get name 1
+  step text
+  set name 1 a+
+2
+  get name 1
+  set name 1 a+b2
+a+b2 2
+A9 nested and chained
+  set shared[1] 2
+  get 2,2
+  get shared[2]
+  set 2,2 6
+2
+  set shared[2] 3
+  set shared[1] 3
+3 3
+  set shared[1] 1
+2
+  get shared[1]
+  set shared[1] 2
+  get shared[1]
+  get shared[1]
+  set shared[1] 3
+  set shared[1] 4
+A10 struct receivers
+  get cell 1:1
+  set cell 1:1 1
+2
+  get cell 2:1
+  set cell 2:1 2
+  set cell 2:2 2
+2 3
+  get cell 3:2
+  set cell 3:2 1
+  get cell 3:1
+  set cell 3:1 1
+0 2
+  get cell 1:2
+  set cell 1:2 2
+3
+  index
+  get cell 2:1
+  swap accounts
+  set cell 2:1 3
+  swap accounts
+B1 compound
+  get 1,1
+  set 1,1 3
+2
+  get 1,1
+  set 1,1 4
+2
+B2 assignment, result used
+  column
+  row
+  value
+  set 1,2 6
+6
+  set 1,1 2
+2 3
+B3 increments
+  get 2,1
+  set 2,1 1
+0 2
+  get 1,1
+  set 1,1 1
+1 2
+B4 assignment as a statement
+  set 1,1 2
+2
+  column
+  row
+  value
+  set 2,1 7
+C1 compound
+  get Total of shared
+  value
+  set Total of shared 2
+  find shared
+  get Total of shared
+  value
+  set Total of shared 5
+C2 assignment, result used
+  find other
+  value
+  set Total of other 4
+4
+  find other
+  value
+  set Total of other 5
+  set Total of shared 5
+5
+C3 increments
+  find shared
+  get Total of shared
+  set Total of shared 6
+  find other
+  get Total of other
+  set Total of other 4
+5
+  find other
+  get Total of other
+  set Total of other 5
+5
+C4 receiver in a static field that the value replaces
+  get Total of shared
+  swap accounts
+  set Total of shared 10
+  swap accounts
+  set Total of other 5
+  swap accounts
+  set Total of shared 6
+6
+  get Total of other
+  swap accounts
+  set Total of other 4
+4
+D1 array element, compound
+1 0 2
+3 0 2
+D2 array element, assignment
+3 3 0 4
+6 0 6
+  index
+  value
+  array a
+  index
+  value
+3
+2 2 0
+D3 a static field the value changes
+  bump
+2
+  bump
+2 11
+  next
+t?
+D4 a field of an object the value changes
+  change number
+2
+  find shared
+  value
+  find shared
+  value
+7
+D5 a local the value changes
+  change
+2
+3
+2
+D6 an operator of the program
+  step
+11 2 2
+12 2 2
+12 13 2 2
+  step text
+a+ b 2
+E1 object initializers
+  new Shape
+  width
+  height
+  area
+  set Area 3
+1 2 3
+  argument
+  new Shape 4
+  height
+  label
+4 5 label
+2 1 3
+E2 an indexer in an initializer
+  row
+  column
+  value
+  set 0,1 5
+  set 1,1 2
+  get 0,1
+5 2
+E3 array initializers
+1 2 3
+  first
+  second
+3
+F1 deconstruction into elements with side effects
+  first
+  second
+1 2 3
+  array a
+  index
+  first
+  second
+4 5 shared
+F2 deconstruction into elements and locals
+2 6
+2 1
+F4 comparison
+  a
+  b
+  c
+  d
+False
+G1 a delegate
+  choose add
+  first
+  second
+  add 1 2
+3
+G2 text
+  first
+  second
+1 and 2
+  a
+  b
+  c
+abc
+G3 null
+  maybe x
+  maybe y
+y
+  maybe x
+x
+G4 operators
+7 4
+  a
+  b
+  c
+-5
+  left
+  right
+  then
+  last
+True
+2 2 3
+H1 statements whose value replaces a receiver that stays in place
+  swap quiet
+  swap quiet
+  swap quiet
+  swap quiet
+quiet: 0 5 0 1 0 0 0 0 /0 0
+spare: 0 0 6 0 -2 0 0 0 /0 0
+  move
+  move
+  move
+quiet: 0 12 0 1 0 0 0 0 /0 0
+spare: 0 0 7 0 -2 1 0 0 /0 0
+6
+H2 the same with the value used
+  swap quiet
+  swap quiet
+  swap quiet
+  swap quiet
+10
+quiet: 0 5 0 1 0 0 0 0 /0 0
+spare: 0 0 6 0 -1 0 0 0 /0 0
+  move
+  move
+18
+quiet: 0 12 0 1 0 0 0 0 /0 0
+spare: 0 0 7 0 0 0 0 0 /0 0
+H3 quiet accessors with indexes that change
+6 8 9
+quiet: 0 1 3 3 2 0 0 0 /2 7
+453
+quiet: 0 2 4 3 4 0 0 3 /2 7
+H4 a get accessor that changes the index and the receiver
+  get first[1]
+  set first[1] 5
+2
+  get first[1]
+  set first[1] 6
+5 2
+  get first[1]
+  set first[1] 4
+4 2
+  get first[1]
+  set first[1] 3
+  get Level of first
+  set Level of first 3
+  get Level of first
+  set Level of first 4
+  get Level of first
+  set Level of first 5
+8
+H5 a write among named arguments, in a loop, returned
+  get shared[1]
+  set shared[1] 1
+  pair 2 1
+  set shared[2] 2
+  pair 2 2
+  get shared[3]
+  set shared[3] 1
+  get shared[3]
+  set shared[3] 5
+  pair 0 5
+  loop 1
+  get shared[1]
+  set shared[1] 3
+  loop 2
+  get shared[2]
+  set shared[2] 5
+  get shared[2]
+  set shared[2] 7
+7
+  get shared[3]
+  set shared[3] 8
+  get shared[4]
+  set shared[4] 1
+0 5
+H6 base, override, generic and interface
+  derived get 1
+  derived set 1 101
+  derived get 2
+  derived set 2 101
+100 3
+  base get 1
+  base set 1 102
+  base get 2
+  base set 2 102
+104
+  bag set 1
+  bag get 1
+  bag set 1
+  bag set 2
+  bag get 1
+a1 b3 3
+  bag get 1
+  bag set 1
+  bag get 2
+  bag set 2
+  bag set 3
+  bag get 1
+1 3 4
+  counted get 1
+  counted set 1 1
+  counted get 2
+  counted set 2 1
+  get Size
+  set Size 3
+  set Size 4
+45
+H7 locals with the names of the compiler, a local function, a try
+  set shared[1] 5
+  get shared[1]
+  set shared[1] 10
+  set shared[2] 2
+  pair 3 2
+10 3 3 4
+  get shared[1]
+  set shared[1] 13
+  get shared[2]
+  set shared[2] 3
+4 3
+  get shared[1]
+  set shared[1] 14
+  get shared[2]
+  set shared[2] 2
+  get shared[1]
+thrown 17 3 14
+  set shared[3] 3
+4
+H8 a static property
+  get Value
+  value
+  set Value 2
+  value
+  set Value 3
+  get Value
+  set Value 4
+  get Value
+  set Value 3
+9
+H9 the two methods the tests read
+1 6
+quiet: 0 6 1 3 4 0 0 3 /2 7

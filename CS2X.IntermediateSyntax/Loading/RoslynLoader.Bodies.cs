@@ -63,6 +63,9 @@ public sealed partial class RoslynLoader
 
         /// <summary>Counts the locals of lowered forms (IRWrittenOrder), which are apart from the temporaries.</summary>
         public int ArgumentLocalCount;
+
+        /// <summary>Counts the locals of lowered writes through accessors (IRAccessorWrite), apart from both.</summary>
+        public int PartLocalCount;
     }
 
     private BodyContext _ctx = null!;

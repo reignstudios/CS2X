@@ -8,7 +8,7 @@ namespace CS2X.Emitter.C.Toolchain;
 
 public sealed class CBuildOptions
 {
-    /// <summary>Optimize the generated program (-O2 or /O2). Without it a debug build is made.</summary>
+    /// <summary>Optimize the generated program (-O2 or /O2; see <see cref="CBuilder.OptimizeOptions"/> for Windows XP). Without it a debug build is made.</summary>
     public bool Optimize { get; set; } = true;
 
     /// <summary>Directory of the BoehmGC (bdwgc) source tree. Found automatically when null.</summary>
@@ -93,8 +93,10 @@ public sealed class CBuildResult
 ///   -fwrapv               C# integer arithmetic wraps; signed overflow is undefined in C
 ///   -fno-strict-aliasing  objects are accessed through pointers to their base structs
 /// MSVC gets /bigobj, because a whole program in one translation unit can exceed the default
-/// object file section limit. Optimized builds also get the options that let the linker leave
-/// out what nothing references (SizeCompileOptions, SizeLinkOptions).
+/// object file section limit. An optimized build is -O2 or /O2, except with the Windows XP setup
+/// of Visual C++, which is not given its global optimizations (OptimizeOptions). Optimized
+/// builds also get the options that let the linker leave out what nothing references
+/// (SizeCompileOptions, SizeLinkOptions).
 ///
 /// Every translation unit of an emit is compiled and linked by one compiler invocation, whether
 /// the emit is a single file or many.
@@ -232,7 +234,8 @@ public static partial class CBuilder
             string objects = Path.Combine(emit.OutputDirectory, "obj-" + toolchain.Name);
             Directory.CreateDirectory(objects);
             arguments.Add("/nologo");
-            arguments.Add(options.Optimize ? "/O2" : "/Od");
+            if (options.Optimize) arguments.AddRange(OptimizeOptions(toolchain));
+            else arguments.Add("/Od");
             if (!options.Optimize) arguments.Add("/Zi");
             arguments.Add("/W3");
             arguments.Add("/bigobj");
@@ -271,7 +274,7 @@ public static partial class CBuilder
             arguments.Add("-Wno-unused-function");
             arguments.Add("-fwrapv");
             arguments.Add("-fno-strict-aliasing");
-            arguments.Add(options.Optimize ? "-O2" : "-O0");
+            if (options.Optimize) arguments.AddRange(OptimizeOptions(toolchain)); else arguments.Add("-O0");
             if (!options.Optimize) arguments.Add("-g");
             if (options.Optimize)
             {
@@ -447,6 +450,48 @@ public static partial class CBuilder
         return toolchain.Kind == CCompilerKind.Msvc ? new[] { microsoft } : new[] { "-Xlinker", microsoft };
     }
 
+    /// <summary>
+    /// What a compiler is given for an optimized build: -O2 or /O2, for every compiler but one.
+    ///
+    /// The Windows XP setup of Visual C++ (the v141_xp platform toolset: the Visual Studio 2017
+    /// compiler, 14.1x) gets /O2 without /Og, its "global optimizations", because that optimizer
+    /// compiles correct C wrongly. With the address of an object in a local and a field of it
+    /// known to hold a constant, the second of two post-increments of that field gives the value
+    /// after the increment:
+    ///
+    ///     holder->Number = 1;
+    ///     self = holder;
+    ///     to = self->Number++;                /* 1 */
+    ///     Rotate(self, self->Number++, to);   /* passes 3; 2 is right */
+    ///
+    /// The same happens with two decrements, with three increments, and with both values stored
+    /// in locals before the call. /O1, /O2 and /Ox all contain /Og, and /Og alone shows it; each
+    /// of them without /Og is right in all twenty cases that were tried around the pattern.
+    /// Nothing narrower is the cause. Turning inlining off (/Ob0, /Ob1) hides it where a call had
+    /// to be inlined for the two increments to meet and does not where they are in one function
+    /// already. /d2SSAOptimizer-, which turns one part of the optimizer off, makes those cases
+    /// right and makes another one wrong that /O2 gets right ("to = ++self->Number" followed by
+    /// the same call passes 3 as well).
+    ///
+    /// Seen with 14.16.27023 (cl 19.16.27054), x64 and x86, which is the one 14.1x there was to
+    /// test. The rule is the setup and not that number: the fault is taken to be in every 14.1x.
+    /// Visual C++ 14.29, 14.44 and 14.52 are right with /O2 in all of the cases.
+    ///
+    /// /O2 is /Og /Oi /Ot /Oy /Ob2 /GF /Gy. The others are passed by name, which is /O2 /Og-
+    /// without the compiler's warning that /Og- is deprecated. The generated C is the same as for
+    /// every other platform, and it is slower without the optimizer: measured for win-xp-x64,
+    /// 1.5 to 3.3 times the time of /O2, and about 70 times in a program that does little but
+    /// copy structs, which the optimizer removes. BoehmGC is built the same way: it is C that the
+    /// same compiler would compile with the same fault.
+    /// </summary>
+    public static IReadOnlyList<string> OptimizeOptions(CToolchain toolchain)
+    {
+        if (toolchain.Kind != CCompilerKind.Msvc) return new[] { "-O2" };
+        return toolchain.WindowsXPSetup
+            ? new[] { "/Oi", "/Ot", "/Oy", "/Ob2", "/GF", "/Gy" }
+            : new[] { "/O2" };
+    }
+
     /// <summary>The highest subsystem version a MinGW-w64 executable can carry and still start; see SubsystemOptions.</summary>
     public static readonly Version MinGWSubsystemLimit = new(6, 2);
 
@@ -576,9 +621,14 @@ public static partial class CBuilder
         // setup of the compiler (the same Visual C++ with other Windows libraries is another), and
         // which BoehmGC the source tree is, so another commit of it is never served from an object
         // of the one before.
+        // A compiler that is not given its usual optimization (OptimizeOptions) has that in the
+        // key as well: an object built before the rule was there is not one built by it.
         string? boehmVersion = BoehmVersion(boehm);
+        IReadOnlyList<string> optimize = OptimizeOptions(toolchain);
+        bool usual = optimize.Count == 1 && optimize[0] is "/O2" or "-O2";
         string identity = toolchain.CompilerPath + "|" + toolchain.Version + (platformOptions.Count > 0 ? "|" + string.Join(" ", platformOptions) : "")
-            + (toolchain.Setup.Length > 0 ? "|" + toolchain.Setup : "") + atomicOpsVersion + (boehmVersion != null ? "|bdwgc " + boehmVersion : "");
+            + (toolchain.Setup.Length > 0 ? "|" + toolchain.Setup : "") + atomicOpsVersion + (boehmVersion != null ? "|bdwgc " + boehmVersion : "")
+            + (usual ? "" : "|" + string.Join(" ", optimize));
         string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity))).Substring(0, 12).ToLowerInvariant();
         string cache = Path.Combine(Path.GetDirectoryName(boehm.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))!, "bdwgc-build", toolchain.Name + "-" + hash);
         string extension = toolchain.Kind == CCompilerKind.Msvc ? ".obj" : ".o";
@@ -605,11 +655,13 @@ public static partial class CBuilder
             }
             if (toolchain.Kind == CCompilerKind.Msvc)
             {
-                arguments.AddRange(new[] { "/nologo", "/O2", "/W0", "/DGC_NOT_DLL", "/DDONT_USE_USER32_DLL", "/I" + include, "/c", source, "/Fo" + temporary });
+                arguments.Add("/nologo");
+                arguments.AddRange(optimize);
+                arguments.AddRange(new[] { "/W0", "/DGC_NOT_DLL", "/DDONT_USE_USER32_DLL", "/I" + include, "/c", source, "/Fo" + temporary });
             }
             else
             {
-                arguments.AddRange(new[] { "-O2", "-w", "-DGC_NOT_DLL", "-DDONT_USE_USER32_DLL", "-I", include, "-c", source, "-o", temporary });
+                arguments.AddRange(optimize); arguments.AddRange(new[] { "-w", "-DGC_NOT_DLL", "-DDONT_USE_USER32_DLL", "-I", include, "-c", source, "-o", temporary });
             }
             arguments.AddRange(platformOptions);
 

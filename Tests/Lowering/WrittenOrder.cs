@@ -2,6 +2,7 @@ using System;
 
 // The program of WrittenOrderTests: one method for each call the tests look at in the
 // IntermediateSyntax. It is loaded, not run; Tests/Apps/NamedArguments is the program that runs.
+// An indexer that is read and written by one expression is in Tests/Lowering/AccessorWrite.cs.
 
 public struct Vec
 {
@@ -165,6 +166,11 @@ public static class Program
         return Two(second: field, first: Next());
     }
 
+    private static int FieldAndIncrement(int local)
+    {
+        return Two(second: field, first: local++);
+    }
+
     private static int TwoFields(Box box)
     {
         return Two(second: box.A, first: box.B);
@@ -249,20 +255,6 @@ public static class Program
         box[column: Next(), row: Next()] = Next();
     }
 
-    private static void IndexerCompound(Box box)
-    {
-        box[column: Next(), row: Next()] += Next();
-    }
-
-    private static int IndexerIncrement(Box box)
-    {
-        return box[column: Next(), row: Next()]++;
-    }
-
-    private static void IndexerCompoundLocal(Box box, int at)
-    {
-        box[column: at, row: at++] += 1;
-    }
 
     private static void References(int[] items)
     {
@@ -275,12 +267,10 @@ public static class Program
         Vec vec = new Vec();
         int[] items = new int[8];
         int total = InOrder() + Swapped() + TwoCalls() + Nested() + ThreeBackwards() + ThreeRotated() + ThreeLastTwo() + LeftOut();
-        total = total + Constant() + Local(1) + LocalWritten(1) + Field() + TwoFields(box) + FieldAndElement(box, items, 0) + Sum(1, 2) + Quotient(4, 2);
+        total = total + Constant() + Local(1) + LocalWritten(1) + Field() + FieldAndIncrement(1) + TwoFields(box) + FieldAndElement(box, items, 0) + Sum(1, 2) + Quotient(4, 2);
         total = total + OutLocal() + OutElement(items) + Receiver() + ReceiverLocal(box) + ReceiverStruct(vec) + Creation().A + box.Own();
-        total = total + Delegate(Two) + LocalFunction() + Extension() + IndexerRead(box) + IndexerIncrement(box);
+        total = total + Delegate(Two) + LocalFunction() + Extension() + IndexerRead(box);
         IndexerWrite(box);
-        IndexerCompound(box);
-        IndexerCompoundLocal(box, 1);
         References(items);
         Console.WriteLine(total);
     }
