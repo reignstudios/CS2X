@@ -10,13 +10,15 @@ namespace CS2X.Core.Platforms;
 /// (<see cref="NativePlatform"/>); a hosted platform (<see cref="HostedPlatform"/>) has a host
 /// instead, a program that runs its programs, and a CPU only where its programs are machine
 /// code. A JavaScript platform (<see cref="JavaScriptPlatform"/>) is what a program written as
-/// JavaScript runs in: any engine of a language level, or one engine from a version on. Another
-/// kind of platform is another subclass, and a target says which platforms it supports.
+/// JavaScript runs in: any engine of a language level, or one engine from a version on. A Java
+/// platform (<see cref="JavaPlatform"/>) is a release of Java SE, whose virtual machines run a
+/// program written as Java. Another kind of platform is another subclass, and a target says which platforms it supports.
 ///
 /// Names have the form family-version, or family-version-variant:
 ///   win-11, win-10-x86     Windows 11; Windows 10 on 32-bit x86
 ///   wasm-2.0, nacl-37      WebAssembly 2.0; Native Client with Pepper 37
 ///   es-2015, chrome-41     JavaScript ES2015 in any engine; Chrome 41 and later only
+///   java-25                Java SE 25 and later
 ///   classic_mac-os9        (future example) Mac OS 9
 /// The family may contain "_" but no "-". The variant is the CPU architecture where the platform
 /// has one, left out for the one most machines of that platform have. A platform that never
@@ -376,4 +378,32 @@ public sealed class JavaScriptEnginePlatform : JavaScriptPlatform
         JavaScriptEngine.Safari => "Safari",
         _ => "node.js"
     };
+}
+
+/// <summary>
+/// A platform whose programs are Java classes: what runs them is a Java virtual machine of a
+/// Java SE release or a later one. There is no operating system and no CPU here: the same
+/// classes run on every machine that has such a virtual machine. The name is the release:
+/// java-25. So far the machine is a PC (Windows, Linux, macOS); a Java platform that is not
+/// (Android) would be another kind.
+/// </summary>
+public sealed class JavaPlatform : Platform
+{
+    public JavaPlatform(int release, string description, IReadOnlyList<string>? sources = null)
+        : base("java", release.ToString(System.Globalization.CultureInfo.InvariantCulture), description)
+    {
+        Release = release;
+        Sources = sources ?? Array.Empty<string>();
+    }
+
+    public override string KindName => "Java platform";
+
+    /// <summary>The Java SE release whose language and library a program may use, and the oldest that runs it: 25.</summary>
+    public int Release { get; }
+
+    /// <summary>A Java virtual machine has threads of its own on every machine.</summary>
+    public ThreadSupport Threads => ThreadSupport.Preemptive;
+
+    /// <summary>Where the facts of this profile come from.</summary>
+    public IReadOnlyList<string> Sources { get; }
 }

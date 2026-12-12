@@ -1,0 +1,5 @@
+collected
+GetTotalMemory: True, more with 8 MB kept: True
+CollectionCount: True, more after a collection: True
+1.6 GB allocated and dropped
+20000

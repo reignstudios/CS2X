@@ -11,6 +11,7 @@
     <ProjectReference Include="..\CS2X.Core\CS2X.Core.csproj" />
     <ProjectReference Include="..\CS2X.Emitter.C\CS2X.Emitter.C.csproj" />
     <ProjectReference Include="..\CS2X.Emitter.JS\CS2X.Emitter.JS.csproj" />
+    <ProjectReference Include="..\CS2X.Emitter.Java\CS2X.Emitter.Java.csproj" />
   </ItemGroup>
 
 </Project>

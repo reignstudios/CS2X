@@ -1,12 +1,15 @@
 <Solution>
   <Project Path="CS2X.Analyzer.C/CS2X.Analyzer.C.csproj" />
   <Project Path="CS2X.Analyzer.JS/CS2X.Analyzer.JS.csproj" />
+  <Project Path="CS2X.Analyzer.Java/CS2X.Analyzer.Java.csproj" />
   <Project Path="CS2X.CLI/CS2X.CLI.csproj" Id="c271e9df-c90f-47e5-b467-f3648b5a4ef3" />
   <Project Path="CS2X.Core/CS2X.Core.csproj" />
   <Project Path="CS2X.CoreLib.C/CS2X.CoreLib.C.csproj" Id="fbbbe7f1-1c73-46bb-8531-689c78a8acd1" />
   <Project Path="CS2X.CoreLib.JS/CS2X.CoreLib.JS.csproj" />
+  <Project Path="CS2X.CoreLib.Java/CS2X.CoreLib.Java.csproj" />
   <Project Path="CS2X.Emitter.C/CS2X.Emitter.C.csproj" Id="3261d64e-6d7f-4d77-981e-6ec7df0dedfb" />
   <Project Path="CS2X.Emitter.JS/CS2X.Emitter.JS.csproj" />
+  <Project Path="CS2X.Emitter.Java/CS2X.Emitter.Java.csproj" />
   <Project Path="CS2X.IntermediateSyntax/CS2X.IntermediateSyntax.csproj" Id="68f6e01c-1857-48da-b1e1-3defbd4fa185" />
   <Folder Name="/Tests/">
     <Project Path="Tests/CS2X.Tests/CS2X.Tests.csproj" />

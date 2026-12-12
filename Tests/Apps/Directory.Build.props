@@ -6,7 +6,7 @@
     compiles in Visual Studio.
 
     The core library is the one of the target the program is built for. CS2X says which that is
-    with the property CS2XTarget ("c", "js"). In the IDE and in "dotnet build" the property is
+    with the property CS2XTarget ("c", "js", "java"). In the IDE and in "dotnet build" the property is
     empty, and the project is checked against the C target.
   -->
   <PropertyGroup>
@@ -26,7 +26,7 @@
     <NoWarn>$(NoWarn);CS0649;CS0169;CS0414</NoWarn>
   </PropertyGroup>
 
-  <ItemGroup Condition="'$(CS2XTarget)' != 'js'">
+  <ItemGroup Condition="'$(CS2XTarget)' != 'js' And '$(CS2XTarget)' != 'java'">
     <ProjectReference Include="$(MSBuildThisFileDirectory)..\..\CS2X.CoreLib.C\CS2X.CoreLib.C.csproj" />
 
     <!-- Shows the CS2X1xxx errors of the C target in the IDE and in "dotnet build". -->
@@ -37,6 +37,12 @@
   <ItemGroup Condition="'$(CS2XTarget)' == 'js'">
     <ProjectReference Include="$(MSBuildThisFileDirectory)..\..\CS2X.CoreLib.JS\CS2X.CoreLib.JS.csproj" />
     <ProjectReference Include="$(MSBuildThisFileDirectory)..\..\CS2X.Analyzer.JS\CS2X.Analyzer.JS.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(CS2XTarget)' == 'java'">
+    <ProjectReference Include="$(MSBuildThisFileDirectory)..\..\CS2X.CoreLib.Java\CS2X.CoreLib.Java.csproj" />
+    <ProjectReference Include="$(MSBuildThisFileDirectory)..\..\CS2X.Analyzer.Java\CS2X.Analyzer.Java.csproj"
                       OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
 

@@ -76,6 +76,16 @@ namespace CS2X.Core.Platforms;
 /// BigInt (JSEmitter.Wide.cs in CS2X.Emitter.JS). A bare engine name is its platform: "chrome"
 /// is "chrome-41". Lower language levels and older engines would be more entries, each without
 /// some of the features; none exists yet.
+///
+/// Java platforms (<see cref="JavaPlatform"/>): a program for one of them is Java classes, which
+/// a Java virtual machine runs.
+///
+///   name          runs in
+///   java-25       a Java virtual machine of Java SE 25 or later, on a PC
+///
+/// The name is the Java SE release: the language and the library a program may use, and the
+/// version of its class files (69 for Java 25). Older releases would be more entries, each
+/// without what it lacks; none exists yet.
 /// </summary>
 public static class PlatformCatalog
 {
@@ -92,6 +102,8 @@ public static class PlatformCatalog
     private const string NativeClientDocumentation = "Native Client SDK, pepper_37 (Google): programs are built per architecture (x86-32, x86-64, ARM) or as portable bitcode, use ILP32 on every architecture, and have POSIX threads";
 
     private const string JavaScriptCompatibility = "MDN browser compatibility data (developer.mozilla.org): String.prototype.repeat, startsWith and endsWith in Chrome 41, Firefox 24, Safari 9, node.js 4; String.prototype.includes in Firefox 40; Math.imul, Math.fround, Math.trunc, WeakMap and ArrayBuffer.isView in older versions of each. ECMAScript 2015 (ECMA-262, 6th edition) is the edition that has them all";
+
+    private const string JavaSpecification = "The Java Language Specification and The Java Virtual Machine Specification, Java SE 25 Edition (Oracle): class files of version 69, which an older virtual machine refuses to load";
 
     /// <summary>What every JavaScript platform so far has.</summary>
     private static readonly string[] JavaScript2015 =
@@ -135,7 +147,9 @@ public static class PlatformCatalog
         new JavaScriptEnginePlatform(JavaScriptEngine.Chrome, 41, "JavaScript for Chrome 41 and later only", JavaScript2015, new[] { JavaScriptCompatibility }),
         new JavaScriptEnginePlatform(JavaScriptEngine.Firefox, 40, "JavaScript for Firefox 40 and later only", JavaScript2015, new[] { JavaScriptCompatibility }),
         new JavaScriptEnginePlatform(JavaScriptEngine.Safari, 9, "JavaScript for Safari 9 and later only", JavaScript2015, new[] { JavaScriptCompatibility }),
-        new JavaScriptEnginePlatform(JavaScriptEngine.Node, 4, "JavaScript for node.js 4 and later only", JavaScript2015, new[] { JavaScriptCompatibility })
+        new JavaScriptEnginePlatform(JavaScriptEngine.Node, 4, "JavaScript for node.js 4 and later only", JavaScript2015, new[] { JavaScriptCompatibility }),
+
+        new JavaPlatform(25, "Java SE 25 and later, on a PC (Windows, Linux, macOS)", new[] { JavaSpecification })
     };
 
     /// <summary>The names "cs2x --platform" accepts, in catalog order.</summary>

@@ -23,11 +23,11 @@ It uses a modified type system and produces a single native binary. All source m
 
 Agents must prioritize the following. Everything else is deferred.
 
-- **Target languages**: C, with C89 as the baseline, and JavaScript (see "JavaScript target").  
+- **Target languages**: C, with C89 as the baseline, JavaScript (see "JavaScript target") and Java (see "Java target").  
   It is the most capable initial target and the foundation for later backends.  
   The C emitter supports producing either a single `.c` file or multiple `.c` files with headers.  
   When targeting MSVC, `/bigobj` is allowed.  
-  Do not implement CC65, SDCC, z88dk, Intellivision, Java, HLSL, GLSL, or any other emitter yet.
+  Do not implement CC65, SDCC, z88dk, Intellivision, HLSL, GLSL, or any other emitter yet.
 
 - **Garbage Collector**: PortableGC is the default collector and BoehmGC is an option (`--gc boehm`).  
   The C emitter has a pluggable GC seam, and both collectors are adapters on it.  
@@ -48,6 +48,9 @@ Agents must prioritize the following. Everything else is deferred.
   - `CS2X.Analyzer.JS` – C# syntax analyzer that limits unsupported features for the JS emitter
   - `CS2X.Emitter.JS` – JavaScript emitter, and running a program with node.js
   - `CS2X.CoreLib.JS` – JavaScript-specific core library (optimized for the JS emitter)
+ - `CS2X.Analyzer.Java` – C# syntax analyzer that limits unsupported features for the Java emitter
+ - `CS2X.Emitter.Java` – Java emitter, and building and running a program with a JDK
+ - `CS2X.CoreLib.Java` – Java-specific core library (for the Java emitter)
 
 ## Architecture Rules
 
@@ -78,7 +81,7 @@ Agents must prioritize the following. Everything else is deferred.
 - Do not remove the BoehmGC adapter. PortableGC is the default collector, specified under "PortableGC", and BoehmGC stays available as an option.
 - Do not implement EmbeddedGC. It is deferred, and this file does not specify it.
 - Do not implement SIMD, `stackalloc`, or other advanced unsafe features.
-- Do not start other language backends beyond C and JavaScript (Java, shader languages, 6502, Z80, Intellivision, etc.).
+- Do not start other language backends beyond C, JavaScript and Java (shader languages, 6502, Z80, Intellivision, etc.).
 - Do not add async, LINQ, pattern matching, records, lambdas, or any other advanced C# feature.
 - Do not optimize for platforms that require non-standard primitive sizes or multiple memory pools yet (those attributes can be parsed but should not drive special code generation).
 
@@ -89,7 +92,7 @@ Agents must prioritize the following. Everything else is deferred.
    - SIMD support: compile IL paths in multiple ways depending on target architecture compatibility. (Future work, not in scope yet: do not implement SIMD until it is removed from the excluded features listed above.)
 
 ## Targets and Platforms
-   - A target is the output a program is transpiled to, and `--target <name>` names it. C (`--target c`) is the default, and JavaScript (`--target js`) is the other target. A platform is what the program runs on, and `--platform <name>` names it (`--platform win-11`). Without `--platform` the host machine is the platform, or the target's own default where its programs do not run on a machine (`es-2015` for JavaScript). Neither option takes the other's names: `--target win-11` is an error that names `--platform`.
+   - A target is the output a program is transpiled to, and `--target <name>` names it. C (`--target c`) is the default, and JavaScript (`--target js`) and Java (`--target java`) are the other targets. A platform is what the program runs on, and `--platform <name>` names it (`--platform win-11`). Without `--platform` the host machine is the platform, or the target's own default where its programs do not run on a machine (`es-2015` for JavaScript, `java-25` for Java). Neither option takes the other's names: `--target win-11` is an error that names `--platform`.
    - CS2X is a platform targeter: every emitter chooses what is best for the platform a program is built for (language level, compiler flags, API use).
    - A platform is a name, a version and a kind (`win-11`, `win-10-x86`). The model lives in `CS2X.Core` and has no emitter-specific fields; OS and CPU facts belong to native platforms only. Platforms are not emitters, and a target says which platforms it supports. A platform the target does not support is an error.
    - Initial platforms: `win-xp`, `win-7`, `win-10`, `win-11`, defined from the platform's documentation. Hosted platforms, where a program runs inside a host (a browser, a script engine, a sandbox) and not on an operating system: `wasm-2.0`, `asmjs`, `nacl-37`, `nacl-37-x86`, `pnacl-37`. A hosted platform has its own compiler, found the way every compiler is, and a build for it that does not find the compiler says so; the tests of a hosted platform are skipped without it. The tests also run its programs in a browser (Firefox for `wasm-2.0` and `asmjs`, Chrome for `nacl-37` and `pnacl-37`) when the environment variable `CS2X_FIREFOX` or `CS2X_CHROME` names the executable of that browser, and are skipped without it.
@@ -112,7 +115,7 @@ Agents must prioritize the following. Everything else is deferred.
    - A tuple has two to seven elements. Only tuples are deconstructed: a `Deconstruct` method is not called (CS2X1008).
 
 ## Third-party code
-   - A program is compiled against the core library of its target (`CS2X.CoreLib.C`, or `CS2X.CoreLib.JS` for JavaScript), which its project references in source.
+   - A program is compiled against the core library of its target (`CS2X.CoreLib.C`, `CS2X.CoreLib.JS` for JavaScript, or `CS2X.CoreLib.Java` for Java), which its project references in source.
    - CS2X gains basic language features that fit the subset (tuples and the like). Code that relies on anything else of .NET (reflection, a large library surface, what the subset excludes) is changed to fit CS2X; CS2X is not widened for it.
 
 ## Code shared between targets
@@ -130,6 +133,16 @@ Agents must prioritize the following. Everything else is deferred.
  - `long` and `ulong` are two 32-bit numbers each, wherever a value is: two locals, two fields, two arguments, two array elements. No object is made for a value, nothing needs `BigInt`, and every operation gives what it gives in C. A legacy JavaScript platform that cannot emulate wider integers may fall back to 32 bits (a rule for later: no such platform exists yet).
  - `goto` (labels, `goto case`, `goto default`) is supported: a state loop only in a function that uses `goto`, and a plain labeled `break` or `continue` where that maps.
 
+## Java target
+ - `--target java` writes a program as Java source for Java SE on a PC, with `CS2X.Analyzer.Java`, `CS2X.Emitter.Java` and `CS2X.CoreLib.Java`. It has the same subset as C, and nothing is checked unless an option asks for it.
+ - Compatibility comes before speed on this target: some performance cost is accepted where it makes the target more compatible, and only minor optimizations that matter are done. Java output is not hyper-optimized, and where a choice is close the more compatible one is taken.
+ - The one platform is `java-25` (Java SE 25 and later), the default for `--target java`, and what is built and tested is the installed JDK 25. Workarounds for older Java releases are later work, and so is Android, which is not considered yet. The platform does not choose the target: `java-25` without `--target java`, or any other platform with it, is an error.
+ - Every C# type is a `.java` file of its own: `--multi-file` is the only form, and `--single-file` is refused for Java, for good. A namespace is a package in lower case. With `--compiler javac` or `--run` the program is built into one `.jar` with a JDK, found through `CS2X_JDK`, `JAVA_HOME` or `PATH` and never installed or changed by CS2X.
+ - Generic types and generic methods are monomorphized from the C# types, as on every target: the generated code uses no Java generics. The primitive types of Java are used for the primitives of C#, and beyond them only the basic Java type system: a struct is a final class that is copied where C# copies the value, and an operator is a plain static method.
+ - A `ref` or `out` parameter is boxed: the argument is passed in a small holder object. A field or an array element passed by reference is copied into the holder and copied back when the call ends.
+ - The collector is the one of the Java virtual machine. PortableGC and BoehmGC are for C only: `--gc` and `--bdwgc` are refused. Unsafe code and native code in a project are refused.
+ - Threads are real Java threads: `System.Threading.Thread`, `lock`, `Monitor`, `Interlocked`, `volatile`, `[ThreadStatic]` and the events. There is no thread emulation for Java, and a Java program always waits for a static constructor that another thread is running: `--thread-emulation` and `--static-constructor-checks` are refused. A program that cannot start a thread pays nothing for threads.
+ - `goto` (labels, `goto case`, `goto default`) is supported as for JavaScript: a state loop only in a method that uses `goto`, and a plain labeled `break` or `continue` where that maps.
 ## PortableGC
 
 PortableGC is the default collector. BoehmGC remains an option on the same `cs2x_gc_*` seam (`--gc boehm`).
@@ -160,6 +173,6 @@ The heap is precise and does not move. How the roots in running code are found i
 
 ## When in Doubt
 
-Stay inside the Phase 1 boundary: **C (C89 baseline) + PortableGC and BoehmGC + basic C# subset**, and the JavaScript target as "JavaScript target" specifies it.  
+Stay inside the Phase 1 boundary: **C (C89 baseline) + PortableGC and BoehmGC + basic C# subset**, the JavaScript target as "JavaScript target" specifies it, and the Java target as "Java target" specifies it.  
 PortableGC, specified under "PortableGC", is the default collector and BoehmGC remains an option. EmbeddedGC is deferred.  
 If a feature is not required for the current step, defer it and note the deferral in a comment or issue rather than implementing it early.

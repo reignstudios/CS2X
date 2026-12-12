@@ -1,0 +1,619 @@
+using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
+using CS2X.Core.Platforms;
+using CS2X.Core.Projects;
+using CS2X.IntermediateSyntax;
+
+namespace CS2X.Emitter.Java;
+
+/// <summary>
+/// Lowers IntermediateSyntax to Java source: one .java file for each C# type, in a package made
+/// from its namespace, plus the Java runtime of the core library and two generated classes
+/// (cs2x.Start, which has "main", and cs2x.runtime.Hooks).
+///
+/// Only the basic type system of Java is used to build what C# has:
+///
+///   class       a Java class. Its fields are public fields, its instance methods are Java
+///               instance methods, so a virtual call is a Java virtual call. A constructor is
+///               a static method ("$ctor") that takes the new object and returns it, because
+///               a C# constructor can run before and after the constructor of its base class.
+///   struct      a final Java class whose objects are never shared: a variable, a field and an
+///               array element of a struct type each own one object, and assigning copies the
+///               fields into it ("$set"). See JavaEmitter.Expressions.cs, "Structs".
+///   primitive,  the Java primitive of the same size. Java has no unsigned types: byte, ushort,
+///   enum        uint and ulong are the signed primitive with the same bits, and the operations
+///               that differ (division, comparison, shift right, widening) are written for
+///               that. A boxed value is an object of the class the type has in Java
+///               ("system.Int32"), which also holds its methods as static methods.
+///   string,     java.lang.String and java.lang.Object themselves. The classes "system.String"
+///   object      and "system.Object" only hold their methods, as static methods that take the
+///               receiver first ("static form").
+///   array       a Java array of the Java type of its element.
+///   delegate    a Java interface with one method, "Invoke". A delegate is a method reference
+///               or a lambda.
+///   generics    nothing of Java's: IntermediateSyntax has one concrete type or method for each
+///               combination of type arguments, and each is a class or a method of its own.
+///   ref, out    a non-struct variable passed by reference lives in a holder object
+///               (cs2x.runtime.RefInt and the like), which is what is passed.
+///
+/// The Java type of every expression the emitter writes is exactly the Java type of its C#
+/// type: a conversion is always a cast in the text, also where Java would convert by itself.
+/// That is what keeps Java's own rules (which overload, what "+" means, what a ternary gives)
+/// from deciding anything.
+/// </summary>
+public sealed partial class JavaEmitter
+{
+    /// <summary>The class "java" starts: it calls Main.</summary>
+    public const string MainClass = JavaNames.RuntimeRoot + ".Start";
+
+    /// <summary>The package of the Java runtime of the core library.</summary>
+    private const string Runtime = JavaNames.RuntimeRoot + ".runtime";
+
+    private readonly IRProgram _program;
+    private readonly JavaEmitterOptions _options;
+    private readonly JavaPlatform _platform;
+
+    /// <summary>The types that are a Java class or interface, a base class before the classes that derive from it.</summary>
+    private readonly List<IRType> _types;
+    private readonly JavaNames _names;
+
+    /// <summary>System.Delegate and System.MulticastDelegate.</summary>
+    private readonly HashSet<IRType> _delegateBases = new();
+    private readonly IRType? _enumType;
+
+    private JavaEmitter(IRProgram program, JavaEmitterOptions options)
+    {
+        _program = program;
+        _options = options;
+        Platform platform = options.Platform ?? JavaCompiler.DefaultPlatform;
+        _platform = platform as JavaPlatform
+            ?? throw new JavaEmitException($"Platform '{platform.Name}' is a {platform.KindName}; the Java target builds for Java platforms only.");
+        _types = OrderTypes(program);
+        _names = new JavaNames(program, IsStaticForm);
+
+        foreach (IRType type in _types)
+        {
+            if (type.FullName == "System.Enum") _enumType = type;
+            if (type.Kind != IRTypeKind.Delegate) continue;
+            for (IRType? ancestor = type.BaseType; ancestor != null && !ReferenceEquals(ancestor, program.ObjectType); ancestor = ancestor.BaseType)
+            {
+                _delegateBases.Add(ancestor);
+            }
+        }
+        FindThreadSettings();
+    }
+
+    // Each is a conditional compilation symbol of every project when the program is built with the option of that name.
+    public const string NullChecksSymbol = "CS2X_NULL_CHECKS";
+    public const string BoundsChecksSymbol = "CS2X_BOUNDS_CHECKS";
+    public const string CastChecksSymbol = "CS2X_CAST_CHECKS";
+    public const string ArithmeticChecksSymbol = "CS2X_ARITHMETIC_CHECKS";
+    public const string ArgumentChecksSymbol = "CS2X_ARGUMENT_CHECKS";
+    public const string StackNullingSymbol = "CS2X_STACK_NULLING";
+
+    /// <summary>
+    /// The symbols C# source of a Java build is compiled with, each on or off: the target
+    /// (CS2X_JAVA) and the build-wide options, so that code which only serves an option is left
+    /// out of a build without it.
+    /// </summary>
+    public static IReadOnlyDictionary<string, bool> BuildSymbols(JavaEmitterOptions? options)
+    {
+        options ??= new JavaEmitterOptions();
+        return new Dictionary<string, bool>
+        {
+            [JavaCompiler.TargetSymbol] = true,
+            [NullChecksSymbol] = options.NullChecks,
+            [BoundsChecksSymbol] = options.BoundsChecks,
+            [CastChecksSymbol] = options.CastChecks,
+            [ArithmeticChecksSymbol] = options.ArithmeticChecks,
+            [ArgumentChecksSymbol] = options.ArgumentChecks,
+            [StackNullingSymbol] = options.StackNulling
+        };
+    }
+
+    /// <summary>Writes the Java sources of <paramref name="program"/> into <paramref name="outputDirectory"/>.</summary>
+    public static JavaEmitResult Emit(IRProgram program, ProjectInfo project, string outputDirectory, JavaEmitterOptions? options = null)
+    {
+        options ??= new JavaEmitterOptions();
+        if (program.EntryPoint == null) throw new JavaEmitException("The program has no entry point.");
+        if (program.ObjectType == null || program.StringType == null) throw new JavaEmitException("The program has no core library (System.Object and System.String are required).");
+
+        var emitter = new JavaEmitter(program, options);
+        return emitter.Write(project, outputDirectory);
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // The output files
+    //
+    //   <output>/src/<package>/<Class>.java    one for each type, and the runtime
+    //   <output>/<Program>.sources.txt         the list of them, which the Java compiler reads
+    //
+    // The list is also what the next emit into the same folder reads first: a source file of
+    // the last build that this one does not write is removed, because the compiler would
+    // compile it into the program. Nothing else in the folder is touched.
+    // ---------------------------------------------------------------------------------------------
+
+    private static readonly Regex PackageLine = new(@"^\s*package\s+([A-Za-z_][A-Za-z0-9_.]*)\s*;", RegexOptions.Multiline | RegexOptions.CultureInvariant);
+
+    private const string SourceFolder = "src";
+
+    private JavaEmitResult Write(ProjectInfo project, string outputDirectory)
+    {
+        // The native code of a Java program is the Java runtime of its core library and nothing else.
+        var runtime = new List<string>();
+        (ProjectInfo Project, string File)? foreign = null;
+        foreach (ProjectInfo dependency in project.GetBuildOrder())
+        {
+            foreach (string file in dependency.NativeSources)
+            {
+                if (file.EndsWith(".java", StringComparison.OrdinalIgnoreCase)) runtime.Add(file);
+                else foreign ??= (dependency, file);
+            }
+            foreach (string file in dependency.NativeHeaders.Concat(dependency.NativeGCSources.Values)) foreign ??= (dependency, file);
+        }
+
+        if (runtime.Count == 0)
+        {
+            throw new JavaEmitException(foreign != null
+                ? $"The program is built against a core library for another target: '{foreign.Value.Project.Name}' has native code that is not Java ('{Path.GetFileName(foreign.Value.File)}'). " +
+                  "A Java program needs CS2X.CoreLib.Java: reference it in the project where the property CS2XTarget is 'java'."
+                : "The core library of the program has no Java runtime. A Java program needs CS2X.CoreLib.Java: reference it in the project where the property CS2XTarget is 'java'.");
+        }
+        if (foreign != null)
+        {
+            throw new JavaEmitException(
+                $"Project '{foreign.Value.Project.Name}' has native code ('{Path.GetFileName(foreign.Value.File)}'). " +
+                "The Java target has native code in its core library only; a project cannot add its own yet.");
+        }
+        if (_program.CanStartThreads || _program.UsesThreadingRuntime)
+        {
+            // What System.Threading is made of: only a program that uses it has these files.
+            foreach (ProjectInfo dependency in project.GetBuildOrder())
+            {
+                if (dependency.NativeFeatures.TryGetValue(ThreadsFeature, out NativeFeature? feature)) runtime.AddRange(feature.Sources);
+            }
+        }
+
+        // Every file of the program, by its path below the source folder.
+        var files = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        void Add(string path, string text, string what)
+        {
+            foreach (string existing in files.Keys)
+            {
+                if (string.Equals(existing, path, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new JavaEmitException($"Two source files of the program would have the same name: '{existing}' and '{path}' ({what}).");
+                }
+            }
+            files.Add(path, text);
+        }
+
+        foreach (string file in runtime)
+        {
+            if (!File.Exists(file)) throw new JavaEmitException($"Runtime file '{file}' does not exist.");
+            string text = File.ReadAllText(file).Replace("\r\n", "\n");
+            Match package = PackageLine.Match(text);
+            if (!package.Success) throw new JavaEmitException($"Runtime file '{file}' does not say which package it is in.");
+            Add(package.Groups[1].Value.Replace('.', '/') + "/" + Path.GetFileName(file), text, "a file of the Java runtime");
+        }
+
+        AssignNames();
+        foreach (IRType type in _types)
+        {
+            Add(_names.Package(type).Replace('.', '/') + "/" + _names.Class(type) + ".java", GenerateType(type), $"the type '{type.FullName}'");
+        }
+        if (GenerateHandles() is string handles) Add(HandlesClass.Replace('.', '/') + ".java", handles, "the fields of atomic operations");
+        Add(Runtime.Replace('.', '/') + "/Hooks.java", GenerateHooks(), "the hooks of the runtime");
+        Add(MainClass.Replace('.', '/') + ".java", GenerateStart(project), "the class that starts the program");
+
+        string programName = JavaNames.Sanitize(project.Name);
+        string directory = Path.GetFullPath(outputDirectory);
+        string source = Path.Combine(directory, SourceFolder);
+        string list = Path.Combine(directory, programName + ".sources.txt");
+        Directory.CreateDirectory(source);
+
+        var written = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var paths = new List<string>();
+        var listText = new StringBuilder();
+        var encoding = new UTF8Encoding(false);
+        foreach (KeyValuePair<string, string> file in files)
+        {
+            string relative = SourceFolder + "/" + file.Key;
+            string path = Path.Combine(directory, relative.Replace('/', Path.DirectorySeparatorChar));
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+
+            // A file that is what it was is left alone.
+            if (!File.Exists(path) || File.ReadAllText(path) != file.Value) File.WriteAllText(path, file.Value, encoding);
+            written.Add(relative);
+            paths.Add(path);
+            listText.Append('"').Append(relative).Append("\"\n");
+        }
+
+        RemoveStaleSources(directory, list, written);
+        File.WriteAllText(list, listText.ToString(), encoding);
+
+        return new JavaEmitResult(directory, programName, _platform, source, paths) { SourceList = list, Debug = _options.Debug };
+    }
+
+    /// <summary>
+    /// Removes the source files the last emit into this folder wrote and this one did not. Only
+    /// files the list names are removed, and only .java files below the source folder.
+    /// </summary>
+    private static void RemoveStaleSources(string directory, string list, HashSet<string> written)
+    {
+        if (!File.Exists(list)) return;
+        string root = Path.GetFullPath(Path.Combine(directory, SourceFolder)) + Path.DirectorySeparatorChar;
+        foreach (string line in File.ReadAllLines(list))
+        {
+            string relative = line.Trim().Trim('"');
+            if (relative.Length == 0 || written.Contains(relative)) continue;
+            if (!relative.EndsWith(".java", StringComparison.OrdinalIgnoreCase)) continue;
+
+            string path = Path.GetFullPath(Path.Combine(directory, relative.Replace('/', Path.DirectorySeparatorChar)));
+            if (!path.StartsWith(root, StringComparison.OrdinalIgnoreCase) || !File.Exists(path)) continue;
+            File.Delete(path);
+
+            // The folder of a package that has no class left.
+            string? folder = Path.GetDirectoryName(path);
+            while (folder != null && (folder + Path.DirectorySeparatorChar).StartsWith(root, StringComparison.OrdinalIgnoreCase) && folder.Length >= root.Length
+                && !Directory.EnumerateFileSystemEntries(folder).Any())
+            {
+                Directory.Delete(folder);
+                folder = Path.GetDirectoryName(folder);
+            }
+        }
+    }
+
+    /// <summary>The head of cs2x/Start.java, which says what the program was written for.</summary>
+    private string StartHeader(ProjectInfo project)
+    {
+        return FileHeader(JavaNames.RuntimeRoot, project.Name + ": the class that starts the program")
+            + "/*\n * Platform: " + JavaWriter.SafeComment($"{_platform.Name} ({_platform.Description})") + ".\n */\n";
+    }
+
+    private string FileHeader(string package, string what)
+    {
+        var builder = new StringBuilder();
+        builder.Append("/* ").Append(JavaWriter.SafeComment(what)).Append(" - generated by CS2X (Java emitter). Do not edit; change the C# source instead. */\n");
+        builder.Append("package ").Append(package).Append(";\n\n");
+        return builder.ToString();
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // What a type is in Java
+    // ---------------------------------------------------------------------------------------------
+
+    /// <summary>Orders types so that a base class comes before the classes that derive from it. Arrays have no class of their own.</summary>
+    private static List<IRType> OrderTypes(IRProgram program)
+    {
+        var result = new List<IRType>();
+        var visited = new HashSet<IRType>();
+
+        void Visit(IRType type)
+        {
+            if (!visited.Add(type)) return;
+            if (type.BaseType != null) Visit(type.BaseType);
+            if (type.Kind is not (IRTypeKind.Void or IRTypeKind.Array)) result.Add(type);
+        }
+
+        foreach (IRType type in program.Types) Visit(type);
+        return result;
+    }
+
+    private void AssignNames()
+    {
+        _names.AddTypes(_types);
+
+        // A class first, then the classes that derive from it: a name is used once in a line of classes.
+        foreach (IRType type in _types)
+        {
+            foreach (IRField field in type.Fields) _names.Field(field);
+            foreach (IRField field in type.StaticFields) _names.Field(field);
+            foreach (IRMethod method in type.Methods)
+            {
+                if (!method.IsExtern && method.Kind != IRMethodKind.DelegateInvoke) _names.Method(method);
+            }
+        }
+    }
+
+    /// <summary>
+    /// True for a type whose values are not objects of a class the emitter writes: a type the
+    /// core library says is a class of Java (object, string, the bases of arrays, delegates and
+    /// value types), a primitive and an enum. Its instance methods are static methods in Java
+    /// that take the receiver as their first parameter, "$this".
+    /// </summary>
+    private static bool IsStaticForm(IRType type) => type.NativeName != null || type.Kind is IRTypeKind.Primitive or IRTypeKind.Enum;
+
+    /// <summary>True for a class the emitter writes whose objects are instances of it: its instance methods are Java instance methods.</summary>
+    private static bool IsEmittedClass(IRType type) => type.Kind == IRTypeKind.Class && type.NativeName == null;
+
+    /// <summary>True for a type whose instance methods are Java instance methods: a class the emitter writes, and a struct.</summary>
+    private static bool IsInstanceForm(IRType type) => IsEmittedClass(type) || type.Kind == IRTypeKind.Struct;
+
+    /// <summary>True for a method that is an instance method in Java.</summary>
+    private static bool IsInstanceMethod(IRMethod method) => !method.IsStatic && method.Kind == IRMethodKind.Ordinary && IsInstanceForm(method.DeclaringType);
+
+    private static bool HasBody(IRMethod method) => !method.IsExtern && !method.IsAbstract && method.Body != null;
+
+    private static bool HasStaticConstructor(IRType type) => type.StaticConstructor is { Body: not null };
+
+    private bool IsString(IRType type) => ReferenceEquals(type, _program.StringType);
+
+    /// <summary>The Java type of a variable of a C# type.</summary>
+    private string JType(IRType type)
+    {
+        switch (type.Kind)
+        {
+            case IRTypeKind.Void:
+                return "void";
+            case IRTypeKind.Primitive:
+            case IRTypeKind.Enum:
+                return JavaName(Kind(type));
+            case IRTypeKind.Array:
+                return JType(type.ElementType!) + "[]";
+            case IRTypeKind.Class:
+                return type.NativeName ?? _names.Type(type);
+            default:
+                return _names.Type(type);
+        }
+    }
+
+    /// <summary>The class of the runtime that holds a variable of a type that is passed by reference: the variable is its field "v".</summary>
+    private static string HolderClass(IRType type)
+    {
+        return Runtime + "." + Kind(type) switch
+        {
+            Number.Bool => "RefBoolean",
+            Number.I8 or Number.U8 => "RefByte",
+            Number.I16 => "RefShort",
+            Number.U16 => "RefChar",
+            Number.I32 or Number.U32 => "RefInt",
+            Number.I64 or Number.U64 => "RefLong",
+            Number.F32 => "RefFloat",
+            Number.F64 => "RefDouble",
+            _ => "RefObject"
+        };
+    }
+
+    /// <summary>True when the holder of a variable of this type keeps it as a java.lang.Object, so reading it needs a cast.</summary>
+    private static bool IsErased(IRType type) => Kind(type) == Number.None;
+
+    /// <summary>
+    /// True for a parameter that is a holder object in Java: "ref" and "out" of anything but a
+    /// struct. A struct passed by reference is its object, which the callee changes in place,
+    /// and "in" of any other type is passed by value: the callee cannot assign it.
+    /// </summary>
+    private static bool IsHolder(IRParameter parameter) => parameter.RefKind is IRRefKind.Ref or IRRefKind.Out && parameter.Type.Kind != IRTypeKind.Struct;
+
+    private string ParameterType(IRParameter parameter) => IsHolder(parameter) ? HolderClass(parameter.Type) : JType(parameter.Type);
+
+    // ---------------------------------------------------------------------------------------------
+    // Static constructors
+    //
+    // A class of Java has an initializer of its own, which Java runs when the class is first
+    // used. It is not what runs a static constructor of C#: Java initializes a base class
+    // before a derived one and a struct when its first object is made (the object of a local,
+    // an element of a new array), turns an exception into an error of its own, and C# does
+    // none of that. So a static constructor is a method, "$cctor", that "$init" runs once, and
+    // the code asks for it where the C and JavaScript targets ask: at a use of a static member
+    // from outside the type.
+    //
+    // "$init" returns null as an object of the class. Java lets a static member be named
+    // through an expression, which it evaluates and drops, so "T.$init().field" and
+    // "T.$init().method(a)" run the static constructor first, wherever the expression is, and
+    // nothing has to be written before the statement.
+    // ---------------------------------------------------------------------------------------------
+
+    /// <summary>What code does with a static member of a type: reads or writes a field, calls a static method or a constructor, makes a delegate from a static method.</summary>
+    private enum StaticUse
+    {
+        Field,
+        Call,
+        Delegate
+    }
+
+    /// <summary>
+    /// True when code in <paramref name="method"/> must make sure, at a use of a static member
+    /// of <paramref name="type"/>, that the static constructor of the type has run. The rules
+    /// are those of the C emitter: code outside the type always asks. Code of the type itself
+    /// does not, because its static methods and constructors are only reached through a caller
+    /// that asked. Its instance methods are the exception, in two cases:
+    ///
+    ///   - The type is a value type. A value needs no constructor, so an instance method can
+    ///     be the first code of the type that runs: with a declared static constructor the
+    ///     method asks when it is entered, with initializers only at every use.
+    ///   - The program can start a thread. The method can then run on another thread while the
+    ///     static constructor still runs, and it waits where .NET makes it wait: at a call of a
+    ///     static method or a constructor when the static constructor is declared, at a static
+    ///     field as well when the type has initializers only (JavaEmitter.Threads.cs).
+    /// </summary>
+    private bool NeedsStaticConstructor(IRType type, IRMethod method, StaticUse use)
+    {
+        if (!HasStaticConstructor(type)) return false;
+        if (!ReferenceEquals(type, method.DeclaringType)) return true;
+        if (!method.HasThis || method.Kind == IRMethodKind.Constructor) return false;
+        if (type.IsValueType) return !type.HasExplicitStaticConstructor;
+        if (!Threaded) return false;
+
+        // The static method a delegate is made from asks when it is entered.
+        if (use == StaticUse.Delegate) return false;
+        return use == StaticUse.Call || !type.HasExplicitStaticConstructor;
+    }
+
+    /// <summary>The class that holds the static members of a type, as a use of one names it: with the call that runs its static constructor where that is asked for.</summary>
+    private string StaticOwner(IRType type)
+    {
+        return NeedsStaticConstructor(type, _fn.Method, StaticUse.Field) ? _names.Type(type) + ".$init()" : _names.Type(type);
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Native code: static methods of the Java runtime, and Java text
+    // ---------------------------------------------------------------------------------------------
+
+    /// <summary>The native name of an extern method, without the mark that says its result is never null.</summary>
+    private static string NativeText(IRMethod method)
+    {
+        string? name = method.NativeName;
+        if (string.IsNullOrEmpty(name))
+        {
+            throw new JavaEmitException($"'{method.DisplayName}' is extern and has no [CS2X.Native] attribute that says what implements it in Java.");
+        }
+        return name[0] == '!' ? name.Substring(1) : name;
+    }
+
+    /// <summary>True for the qualified name of a static Java method ("cs2x.runtime.Strings.equal"): anything else is Java text with operands in it.</summary>
+    private static bool IsQualifiedName(string text)
+    {
+        if (text.Length == 0 || char.IsAsciiDigit(text[0]) || text[0] == '.' || text[^1] == '.') return false;
+        foreach (char c in text)
+        {
+            if (!(char.IsAsciiLetterOrDigit(c) || c == '_' || c == '.')) return false;
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// Expands the Java text of an extern member. "$0", "$1" ... stand for its operands (the
+    /// receiver of an instance member first); "$s0" for an operand that is a string where null
+    /// counts as the empty string. Every operand is used once and in order, so that the text
+    /// evaluates them as a call would.
+    /// </summary>
+    private static string ExpandNative(string member, string template, int operandCount, Func<int, bool, string> operand)
+    {
+        var builder = new StringBuilder();
+        int next = 0;
+        for (int i = 0; i < template.Length; i++)
+        {
+            char c = template[i];
+            int digits = i + 1;
+            bool asString = c == '$' && digits < template.Length && template[digits] == 's';
+            if (asString) digits++;
+            if (c != '$' || digits >= template.Length || !char.IsAsciiDigit(template[digits]))
+            {
+                builder.Append(c);
+                continue;
+            }
+
+            int end = digits;
+            while (end < template.Length && char.IsAsciiDigit(template[end])) end++;
+            int index = int.Parse(template.AsSpan(digits, end - digits), NumberStyles.None, CultureInfo.InvariantCulture);
+            if (index != next || index >= operandCount)
+            {
+                throw new JavaEmitException($"Internal error: the Java of '{member}' ('{template}') must use each of its {operandCount} operands once, in order.");
+            }
+            builder.Append(operand(index, asString));
+            next++;
+            i = end - 1;
+        }
+        if (next != operandCount)
+        {
+            throw new JavaEmitException($"Internal error: the Java of '{member}' ('{template}') must use each of its {operandCount} operands once, in order.");
+        }
+        return builder.ToString();
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Generated classes: the hooks of the runtime, and main
+    // ---------------------------------------------------------------------------------------------
+
+    /// <summary>The method of CS2X.RuntimeHooks with this name, when the build has it.</summary>
+    private IRMethod? Hook(string name, int parameters)
+    {
+        return _program.RuntimeHooks.TryGetValue(name, out IRMethod? hook) && HasBody(hook) && hook.Parameters.Count == parameters ? hook : null;
+    }
+
+    /// <summary>
+    /// cs2x.runtime.Hooks: what the hand-written runtime asks of the generated program. A failed
+    /// check raises the exception of C# through the method of CS2X.RuntimeHooks, which a build
+    /// only has with an option whose checks raise that exception.
+    /// </summary>
+    private string GenerateHooks()
+    {
+        var w = new JavaWriter();
+        w.Open("public final class Hooks");
+        w.Comment("True in a debug build (cs2x --debug): an exception records the stack it was made on.");
+        w.Line($"public static final boolean DEBUG = {(_options.Debug ? "true" : "false")};");
+        w.Line();
+        w.Open("private Hooks()");
+        w.Close();
+
+        void Failure(string name, string hook, string fallback)
+        {
+            w.Line();
+            w.Open($"public static void {name}()");
+            if (Hook(hook, 0) is IRMethod method) w.Line($"{_names.Type(method.DeclaringType)}.{_names.Method(method)}();");
+            w.Line($"throw new {fallback}();");
+            w.Close();
+        }
+
+        Failure("indexOutOfRange", "ThrowIndexOutOfRange", "java.lang.IndexOutOfBoundsException");
+        Failure("nullReference", "ThrowNullReference", "java.lang.NullPointerException");
+        Failure("invalidCast", "ThrowInvalidCast", "java.lang.ClassCastException");
+        Failure("divideByZero", "ThrowDivideByZero", "java.lang.ArithmeticException");
+        Failure("overflow", "ThrowOverflow", "java.lang.ArithmeticException");
+        GenerateTranslate(w);
+        GenerateThreadHooks(w);
+        w.Close();
+        return FileHeader(Runtime, "The hooks of the runtime") + w;
+    }
+
+    /// <summary>cs2x.Start: "main", which calls Main of the program and ends it with its exit code.</summary>
+    private string GenerateStart(ProjectInfo project)
+    {
+        IRMethod entry = _program.EntryPoint!;
+        string owner = _names.Type(entry.DeclaringType) + (HasStaticConstructor(entry.DeclaringType) ? ".$init()" : "");
+        string call = $"{owner}.{_names.Method(entry)}({(entry.Parameters.Count == 1 ? "args" : "")})";
+
+        var w = new JavaWriter();
+        w.Open("public final class Start");
+        w.Open("private Start()");
+        w.Close();
+        w.Line();
+        w.Open("public static void main(java.lang.String[] args)");
+        if (Threaded)
+        {
+            // The program ends when its foreground threads have, and an exception nothing catches ends it from any thread (cs2x.runtime.Threads).
+            w.Line($"{Runtime}.Threads.begin();");
+            w.Line("int code = 0;");
+            w.Open("try");
+            w.Line(entry.ReturnType.IsVoid ? call + ";" : $"code = {call};");
+            w.Reopen("catch (java.lang.Throwable error)");
+            w.Line($"{Runtime}.Threads.unhandled(error);");
+            w.Close();
+            w.Line($"{Runtime}.Threads.exit(code);");
+            w.Close();
+            w.Close();
+            return StartHeader(project) + w;
+        }
+        w.Line("int code = 0;");
+        w.Open("try");
+        bool translates = TranslatesErrors && _program.ExceptionType != null && IsEmittedClass(_program.ExceptionType);
+        if (translates) w.Open("try");
+        w.Line(entry.ReturnType.IsVoid ? call + ";" : $"code = {call};");
+        if (translates)
+        {
+            w.Reopen("catch (java.lang.RuntimeException error)");
+            w.Line($"throw {Runtime}.Hooks.translate(error);");
+            w.Close();
+        }
+        if (_program.ExceptionType != null && IsEmittedClass(_program.ExceptionType))
+        {
+            // An error of Java itself (the use of a null reference in a build without null checks) is not caught: the virtual machine reports it.
+            w.Reopen($"catch ({_names.Type(_program.ExceptionType)} error)");
+            if (Hook("UnhandledException", 1) is IRMethod hook) w.Line($"{_names.Type(hook.DeclaringType)}.{_names.Method(hook)}(error);");
+            else w.Line($"{Runtime}.Console.errorWriteLine(\"Unhandled exception.\");");
+            w.Line("code = 1;");
+        }
+        else
+        {
+            w.Reopen("finally");
+        }
+        w.Close();
+        w.Line($"{Runtime}.Console.flush();");
+        w.Line("if (code != 0) java.lang.System.exit(code);");
+        w.Close();
+        w.Close();
+        return StartHeader(project) + w;
+    }
+}

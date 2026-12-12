@@ -30,7 +30,7 @@ public sealed class TargetTests
     {
         Target target = CS2X.CLI.Program.Targets[0];
         Assert.Same(CCompiler.Target, target);
-        Assert.Equal(2, CS2X.CLI.Program.Targets.Count);
+        Assert.Equal(new[] { "c", "js", "java" }, CS2X.CLI.Program.Targets.Select(each => each.Name));
         Assert.Equal("c", target.Name);
         Assert.Equal("native platforms (an operating system on a CPU) and hosted platforms (WebAssembly, asm.js, Native Client)", target.SupportedPlatforms);
 
@@ -86,6 +86,7 @@ public sealed class TargetTests
     [InlineData("win-xp")]
     [InlineData("WIN-7")]
     [InlineData("win-11-x64")] // the default architecture spelled out is a platform too
+    [InlineData("java-25")] // the platform of the target java is not that target
     public void A_platform_given_as_the_target_is_an_error_that_names_the_platform_option(string platform)
     {
         // "--target" took the platform once. It is not an alias: the command line says where the platform goes.
@@ -94,14 +95,14 @@ public sealed class TargetTests
 
         Assert.Equal(2, refused.ExitCode);
         Assert.Contains(
-            $"cs2x: '{platform}' is a platform, not a target. Give it with --platform: --platform {platform}. --target names the output; the targets are: c, js.",
+            $"cs2x: '{platform}' is a platform, not a target. Give it with --platform: --platform {platform}. --target names the output; the targets are: c, js, java.",
             refused.Error);
         Assert.False(Directory.Exists(directory), "A rejected command line must not write anything.");
     }
 
     [Theory]
     [InlineData("hlsl-5.0")] // a target of the future: nothing of it exists
-    [InlineData("java")]
+    [InlineData("jvm")]
     [InlineData("c89")]
     [InlineData("win-9")] // neither a target nor a platform
     public void The_command_line_rejects_a_target_it_does_not_know(string name)
@@ -111,7 +112,7 @@ public sealed class TargetTests
 
         Assert.Equal(2, refused.ExitCode);
         Assert.Contains(
-            $"cs2x: unknown target '{name}'. The targets are: c, js. Run 'cs2x targets' for what each one is. A platform, such as win-11, is given with --platform.",
+            $"cs2x: unknown target '{name}'. The targets are: c, js, java. Run 'cs2x targets' for what each one is. A platform, such as win-11, is given with --platform.",
             refused.Error);
         Assert.False(Directory.Exists(directory), "A rejected command line must not write anything.");
     }

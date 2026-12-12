@@ -6,8 +6,8 @@ This file lists every command and argument of `cs2x` as they are now. It is chan
 
 | Command | What it does |
 |---|---|
-| `cs2x <project.csproj \| directory> [options] [-- program arguments]` | Transpiles a C# project to C, or to JavaScript with `--target js`. With `--compiler` it also builds an executable from the C, and with `--run` it runs the program. |
-| `cs2x toolchains` | Lists the C compilers found on this machine, what each can build for, which compiler builds for which platform, and the BoehmGC source. |
+| `cs2x <project.csproj \| directory> [options] [-- program arguments]` | Transpiles a C# project to C, to JavaScript with `--target js`, or to Java with `--target java`. With `--compiler` it also builds an executable from the C, or a `.jar` from the Java, and with `--run` it runs the program. |
+| `cs2x toolchains` | Lists the C compilers found on this machine, what each can build for, which compiler builds for which platform, the BoehmGC source, and the JDK. |
 | `cs2x targets` | Lists the targets (the outputs). |
 | `cs2x platforms` | Lists the platforms, and says which one a command line without `--platform` gets. |
 | `cs2x --version` | Prints the version. |
@@ -28,6 +28,8 @@ A command line with a project and nothing else gives: the target `c`, the platfo
 
 With `--target js` a build is one step: the project and the projects it references are written as one JavaScript file, `<output>/<project>.js`, and next to it a page that loads it in a browser, `<output>/<project>.html`. Nothing is compiled. With `--run` node.js runs the JavaScript file. Without `--platform` the program is for `es-2015`, and it has no checks, as with C. See "The JavaScript target".
 
+With `--target java` the project and the projects it references are written as Java source: one `.java` file for each C# type, below `<output>/src` in the folders of their packages, and `<output>/<project>.sources.txt`, which lists them. Without `--compiler` that is all. With `--compiler javac` the Java compiler of a JDK builds them into one file, `<output>/<project>.jar` (the classes it is made of are in `<output>/classes`). With `--run` the Java virtual machine of the same JDK runs the `.jar`. Without `--platform` the program is for `java-25`, and it has no checks, as with C. See "The Java target".
+
 Messages of `cs2x` and errors in the C# program go to standard error. Standard output has the lines "cs2x: wrote …" and "cs2x: built …" (not with `--quiet`) and what the program prints.
 
 ## Options
@@ -38,21 +40,21 @@ Options and their values are written in lower case. The names of targets, platfo
 
 | Option | Values | Default | What it does |
 |---|---|---|---|
-| `--target <name>` | `c`, `js` | `c` | The output the program is transpiled to. See "Targets". |
-| `--platform <name>` | see "Platforms" | the system of this machine; `es-2015` for the target `js` | What the program runs on. For C it decides the C standard, the CPU features the compiler may use, and the oldest system the executable starts on. For JavaScript it decides what of the language the program may use and which engines run it. |
-| `-o <dir>`, `--output <dir>` | a directory | `<project>/obj/cs2x` | Where the C or JavaScript code is written, and the executable when one is built. |
-| `--single-file` | | on | The whole program is one `.c` file. A JavaScript program is one `.js` file with or without it. |
-| `--multi-file` | | off | One header and one `.c` file per C# type, and the native runtime as separate files. Only for the target `c`: it is refused for the target `js`, whose program is always one file, and that will not change. |
+| `--target <name>` | `c`, `js`, `java` | `c` | The output the program is transpiled to. See "Targets". |
+| `--platform <name>` | see "Platforms" | the system of this machine; `es-2015` for the target `js`; `java-25` for the target `java` | What the program runs on. For C it decides the C standard, the CPU features the compiler may use, and the oldest system the executable starts on. For JavaScript it decides what of the language the program may use and which engines run it. For Java it is the Java SE release whose language and library the program may use. |
+| `-o <dir>`, `--output <dir>` | a directory | `<project>/obj/cs2x` | Where the C, JavaScript or Java code is written, and the executable or the `.jar` when one is built. |
+| `--single-file` | | on | The whole program is one `.c` file. A JavaScript program is one `.js` file with or without it. Refused for the target `java`: a Java program is one `.java` file for each type. |
+| `--multi-file` | | off | One header and one `.c` file per C# type, and the native runtime as separate files. Only for the target `c`: it is refused for the target `js`, whose program is always one file, and that will not change. The target `java` takes it and writes what it writes without it: one `.java` file for each C# type. |
 
-The output directory also gets `cs2x-output.txt`, which lists the files that were written.
+The output directory of the target `c` also gets `cs2x-output.txt`, which lists the files that were written. For the target `java` that list is `<project>.sources.txt`.
 
 ### Building and running
 
 | Option | Values | Default | What it does |
 |---|---|---|---|
-| `-c <names>`, `--compiler <names>` | `gcc`, `clang`, `msvc`, `all`, `auto`; several separated by commas | none: only C is written | Also builds an executable with each compiler named. `all` is every compiler found. `auto` is the first of `gcc`, `clang`, `msvc` that can build for the platform. A hosted platform has one compiler of its own (`emcc`, `emcc-fastcomp`, `nacl-gcc` or `pnacl-clang`): `auto` and `all` are that one, and no other compiler builds for it. Refused for the target `js`: JavaScript is not compiled. |
-| `--run` | | off | Runs each executable after building it. Without `--compiler` it uses `auto`. A program that runs longer than 10 minutes is stopped. For the target `js` it runs the program with node.js. |
-| `--debug` | | off | Builds without optimization and with debug information. Without it the build is optimized (`-O2`, `/O2`). For the target `js` the generated code is the same; a program then says once for each method of `GC` it calls, on standard error, what that method does not do there. |
+| `-c <names>`, `--compiler <names>` | `gcc`, `clang`, `msvc`, `all`, `auto`; several separated by commas; `javac` for the target `java` | none: only source is written | Also builds an executable with each compiler named. `all` is every compiler found. `auto` is the first of `gcc`, `clang`, `msvc` that can build for the platform. A hosted platform has one compiler of its own (`emcc`, `emcc-fastcomp`, `nacl-gcc` or `pnacl-clang`): `auto` and `all` are that one, and no other compiler builds for it. Refused for the target `js`: JavaScript is not compiled. For the target `java` the one compiler is `javac`, the Java compiler of a JDK, which builds `<project>.jar`; `auto` is the same, and any other name is refused. |
+| `--run` | | off | Runs each executable after building it. Without `--compiler` it uses `auto`. A program that runs longer than 10 minutes is stopped. For the target `js` it runs the program with node.js. For the target `java` it runs the `.jar` with the Java virtual machine of the JDK that built it. |
+| `--debug` | | off | Builds without optimization and with debug information. Without it the build is optimized (`-O2`, `/O2`). For the target `js` the generated code is the same; a program then says once for each method of `GC` it calls, on standard error, what that method does not do there. For the target `java` the classes keep the names of locals and parameters (`javac -g`), and an exception of the program records where it was thrown, for a debugger. |
 | `-q`, `--quiet` | | off | Prints only diagnostics and what the program prints. |
 
 ### Garbage collector
@@ -62,7 +64,7 @@ The output directory also gets `cs2x-output.txt`, which lists the files that wer
 | `--gc <name>` | `portable`, `boehm` | `portable` | `portable` is PortableGC, which is part of the generated program. `boehm` is BoehmGC, which is built from its source and linked in. BoehmGC is only for Windows, Linux and macOS; every other platform, the hosted ones among them, has PortableGC only, and `--gc boehm` is refused for it. |
 | `--bdwgc <dir>` | a directory | the directory the environment variable `CS2X_BDWGC` names, else `ThirdParty/bdwgc` | The BoehmGC source tree. Only used with `--gc boehm` and a compiler. `ThirdParty/fetch-bdwgc.ps1` puts the stable release of `https://github.com/bdwgc/bdwgc` there that CS2X is tested with. |
 
-Both options are for the target `c` and are refused for the target `js`: the collector of a JavaScript program is the one of the engine that runs it (see "The JavaScript target").
+Both options are for the target `c` and are refused for the targets `js` and `java`: the collector of a JavaScript program is the one of the engine that runs it (see "The JavaScript target"), and the collector of a Java program is the one of the Java virtual machine (see "The Java target").
 
 How PortableGC finds the references that running code holds is decided by the platform, and there is no option for it. It reads the stack and the registers of the program. Only on a platform where a program cannot read its own stack (`asmjs` and `wasm-2.0`) the generated code keeps those references in a list of its own, a shadow stack, which is slower.
 
@@ -97,6 +99,8 @@ A program that starts threads gets threads of the system where the platform has 
 
 The target `js` has no threads. A program that can start a thread is refused when it is transpiled, and these three options are refused for it.
 
+The target `java` has the threads of Java: every thread of a program is a thread of the Java virtual machine. These three options are refused for it. A Java program always waits for a static constructor that another thread is running, as in .NET, and it does not emulate threads.
+
 ## Targets
 
 A target is the output: what the program is transpiled to.
@@ -105,8 +109,9 @@ A target is the output: what the program is transpiled to.
 |---|---|---|
 | `c` | C source with C89 as the baseline and, with a C compiler, a program built from it. | native platforms and hosted platforms |
 | `js` | JavaScript source: one file that a browser or node.js runs. | JavaScript platforms |
+| `java` | Java source: one `.java` file for each C# type and, with the Java compiler of a JDK, one `.jar` that a Java virtual machine runs. | Java platforms |
 
-`c` is the default. A target has its own platforms, and the platform does not choose the target: `--platform es-2015` without `--target js` is refused, and so is `--target js --platform win-11`.
+`c` is the default. A target has its own platforms, and the platform does not choose the target: `--platform es-2015` without `--target js` is refused, and so are `--target js --platform win-11` and `--target java --platform win-11`.
 
 ### The JavaScript target
 
@@ -120,6 +125,21 @@ A target is the output: what the program is transpiled to.
 - Refused on the command line for this target: `--compiler`, `--gc`, `--bdwgc`, `--multi-file`, `--static-constructor-checks` and `--thread-emulation`.
 - The checks (`--null-checks` and the others) and `--stack-nulling` are the same options as for C.
 - `--run` runs the program with node.js: the one `CS2X_NODE` names, else `node` on `PATH`. The exit code of the program is the one of `cs2x`.
+
+### The Java target
+
+- The program is Java source for Java SE 25, one `.java` file for each C# type. A namespace is a package in lower case: `MyApp.Models.Item` is `src/myapp/models/Item.java`. A type without a namespace is in the package `program`. What CS2X adds is in the package `cs2x`: `cs2x.Start` has `main`, and `cs2x.runtime` is the runtime of the core library. A namespace `CS2X` is the package `cs2x_`.
+- A project is compiled against `CS2X.CoreLib.Java`. A project file picks the core library by the property `CS2XTarget`, which `cs2x` sets to the name of the target, and every project of the build has the symbol `CS2X_JAVA`.
+- Generic types and generic methods are one class or one method for each combination of types they are used with. The generated code uses no generics of Java.
+- The integers, `char`, `bool`, `float` and `double` are the primitive types of Java; an unsigned integer is the signed type of its size with unsigned operations. A string is a `java.lang.String`. A struct is a final class whose objects are copied where C# copies the value. A `ref` or `out` parameter is passed in a small holder object; a field or an array element that is passed by reference is copied into the holder and copied back when the call ends. An operator is a static method.
+- The garbage collector is the one of the Java virtual machine. `GC.Collect()` asks it for a collection, `GC.GetTotalMemory()` is what the heap holds, and `GC.CollectionCount()` is what the collectors of the virtual machine have counted.
+- Threads are threads of Java. `lock` is the monitor of the Java object; in a program that calls `Monitor.Enter`, `Monitor.Exit` or `Monitor.TryEnter` itself, every lock of an object is a lock the runtime keeps for it. A `System.Threading.Lock` is a `ReentrantLock`. `Interlocked` and `Volatile` are atomic operations on the variable itself, and a `[ThreadStatic]` field is a field of each thread. A program ends when `Main` has returned and its foreground threads have ended; `IsBackground` counts as it is when the thread is started. A program that cannot start a thread has none of this: `lock` is its body alone.
+- The checks (`--null-checks` and the others) and `--stack-nulling` are the same options as for C, and a check raises the same exception at the same point. Without them, what Java itself finds (a null reference, an index out of range, a wrong cast, an integer division by zero) is an error of Java: no `catch` of the C# program sees it, `finally` blocks run, and a program it ends prints the stack of Java and ends with exit code 1.
+- Unsafe code and native code in a project are refused when the program is transpiled.
+- Refused on the command line for this target: `--single-file`, `--gc`, `--bdwgc`, `--static-constructor-checks`, `--thread-emulation`, and a compiler other than `javac`.
+- `--compiler javac` and `--run` need a JDK 25 or later: the one `CS2X_JDK` names, else the one `JAVA_HOME` names, else the one whose `javac` is on `PATH`. `cs2x` finds a JDK and never installs or changes one. The `.jar` is run outside `cs2x` with `java -jar <project>.jar`; what follows are the arguments of `Main`.
+- A method of Java can hold 64 KB of code. A C# method that needs more is refused by `javac`, with exit code 3.
+- Older Java releases and Android are not platforms yet.
 
 ## Platforms
 
@@ -187,6 +207,17 @@ The platforms of the target `js`. A general platform is a level of the language,
   - An engine platform: `CS2X: this program was built for Chrome 41 or later and cannot run in Firefox 147. Build it for this browser (cs2x --platform firefox-40) or for any browser (cs2x without --platform).`
 - Nothing a program uses is newer than ES2015: a 64-bit integer is two numbers and not a `BigInt`. Older levels of JavaScript, for engines without the ES2015 library, are not platforms yet.
 
+### Java platforms
+
+The platform of the target `java`: a Java SE release. The program may use the language and the library of that release, and runs in a Java virtual machine of that release or a later one.
+
+| Platform | What the program runs in | What it needs there |
+|---|---|---|
+| `java-25` | a Java virtual machine of Java SE 25 or later, on a PC (Windows, Linux, macOS) | the language and the library of Java SE 25 (`java.base` and `java.management`) |
+
+- `java-25` is what `--target java` gets without `--platform`. It is not this machine: the same `.jar` runs on every machine that has such a Java virtual machine.
+- Older releases of Java are not platforms yet: a Java virtual machine older than 25 refuses the classes.
+
 ## Compilers
 
 | Name | Compiler | How it is found |
@@ -216,14 +247,23 @@ The compilers of the hosted platforms come with an SDK. `cs2x` finds an SDK and 
 - node.js, which runs a `wasm-2.0` or `asmjs` program: `CS2X_NODE`, then the node.js of the Emscripten's own emsdk, then `node` on `PATH`. A program of the target `js` is run by the one `CS2X_NODE` names, then `node` on `PATH`, then the one `EMSDK_NODE` names.
 - A compiler that is not found is an error only for a build that needs it. The message says what was looked for.
 
+The target `java` has one compiler, which comes with a JDK. `cs2x` finds a JDK and never installs or changes one.
+
+| Name | Compiler | For | How it is found |
+|---|---|---|---|
+| `javac` | the Java compiler of a JDK 25 or later | the target `java` | `CS2X_JDK` (the folder of the JDK), then `JAVA_HOME`, then `javac` on `PATH` |
+
+- The Java virtual machine of the same JDK (`java`) runs the program for `--run`.
+- `cs2x toolchains` shows the JDK that was found, and its version.
+
 ## Exit codes
 
 | Code | Meaning |
 |---|---|
 | 0 | Success. |
-| 1 | Errors in the C# program or its project. No C or JavaScript code was written. |
+| 1 | Errors in the C# program or its project. No C, JavaScript or Java code was written. |
 | 2 | The command line is refused. Nothing was written. |
-| 3 | The native build failed, a compiler was not found or cannot build for the platform, no node.js was found to run a JavaScript program with, or the program ran past the time limit of `--run`. The C or JavaScript code was written. |
+| 3 | The native build failed, a compiler was not found or cannot build for the platform, no node.js was found to run a JavaScript program with, no JDK was found to build a Java program with or `javac` refused it, or the program ran past the time limit of `--run`. The C, JavaScript or Java code was written. |
 | other | With `--run`: the exit code of the program, when it is not 0. With several compilers it is the one of the last program that did not end with 0. |
 
 `cs2x toolchains` ends with 3 when no C compiler was found.
@@ -239,8 +279,10 @@ All of these end with exit code 2 and a message on standard error.
 | an option without its value | `--target`, `--platform`, `--output`, `--compiler`, `--gc` and `--bdwgc` need one. |
 | `--target` with a name that is no target | When the name is a platform, such as `--target win-11`, the message names `--platform`. |
 | `--platform` with a name that is no platform | When the name is a target, such as `--platform c`, the message names `--target`. |
-| a platform the target does not support | The target `c` supports native platforms and hosted platforms, and the target `js` supports JavaScript platforms: `--target js --platform win-11` and `--platform es-2015` without `--target js` are refused. |
+| a platform the target does not support | The target `c` supports native platforms and hosted platforms, the target `js` supports JavaScript platforms, and the target `java` supports Java platforms: `--target js --platform win-11`, `--platform es-2015` without `--target js` and `--platform java-25` without `--target java` are refused. |
 | `--compiler`, `--gc`, `--bdwgc`, `--multi-file`, `--static-constructor-checks` or `--thread-emulation` with `--target js` | They are options of the target `c`. The message says why the option is not one of JavaScript. |
+| `--single-file`, `--gc`, `--bdwgc`, `--static-constructor-checks` or `--thread-emulation` with `--target java` | The message says why the option is not one of Java. |
+| `--compiler` with anything but `javac` or `auto` with `--target java` | A Java program is compiled by the Java compiler of a JDK. |
 | `--gc` with anything but `portable` or `boehm` | |
 | `--thread-emulation=` with anything but `stackful` or `nested` | |
 
@@ -252,6 +294,8 @@ Refused later, with another exit code:
 | C# the subset does not have | 1 | The errors name the file and the line. |
 | `--target js` for a program with unsafe code, with native code in a project, or one that can start a thread | 1 | No JavaScript is written. |
 | `--target js --run` and no node.js | 3 | The JavaScript was written before. |
+| `--target java` for a program with unsafe code or with native code in a project | 1 | No Java is written. |
+| `--target java` with `--compiler javac` or `--run`, and no JDK | 3 | The Java was written before. The message says what was looked for. |
 | `--thread-emulation=stackful` for a platform without a way to switch stacks | 1 | Every hosted platform. |
 | `--gc boehm` for a platform BoehmGC is not allowed on | 1 | Every platform but Windows, Linux and macOS, so every hosted platform. The message names PortableGC, and no C is written. |
 | `--compiler` with a name that is no compiler, or a compiler that was not found | 3 | The C code was written before. |
@@ -273,6 +317,7 @@ Refused later, with another exit code:
 | `CS2X_NACL_SDK` | A `pepper_NN` directory of the Native Client SDK, for `nacl-37`, `nacl-37-x86` and `pnacl-37`. `NACL_SDK_ROOT`, the SDK's own variable, is read after it. |
 | `CS2X_PYTHON2` | Full path of a Python 2.7, which the `pnacl-clang` tools are written in. |
 | `CS2X_NODE` | Full path of the node.js that runs a `wasm-2.0` or `asmjs` program, or a program of the target `js`. |
+| `CS2X_JDK` | The folder of the JDK (25 or later) that builds and runs a program of the target `java`. `JAVA_HOME` is read after it, then `javac` on `PATH`. |
 | `CS2X_CACHE` | Where `cs2x` keeps what a compiler of a hosted platform writes for itself. The default is the cache directory of the user (on Windows `%LOCALAPPDATA%\CS2X\cache`). |
 
 ## Examples
@@ -289,6 +334,8 @@ cs2x MyApp --gc boehm -c clang               BoehmGC instead of PortableGC
 cs2x MyApp --multi-file -o out               one .c file per C# type, written to out
 cs2x MyApp --target js --run                 JavaScript for any engine with ES2015, run by node.js
 cs2x MyApp --target js --platform chrome-41  JavaScript for Chrome 41 and later only
+cs2x MyApp --target java                     Java source, one .java file per C# type, below MyApp/obj/cs2x/src
+cs2x MyApp --target java --run               Java, built into MyApp.jar with javac and run
 ```
 
 ## Runtime differences from .NET
@@ -309,7 +356,7 @@ A program sees it only when the arguments and the static constructor both do som
 
 ### A 64-bit integer to `double` or `float` with an older Visual C++ (C target)
 
-The C target writes a conversion between a 64-bit integer and a `double` or `float` as a plain C cast, which is the fastest form, and the C compiler decides what it does. Two older Visual C++ compilers give other results than .NET. `-c msvc` uses them for the older Windows platforms, because it takes the newest Visual C++ on the machine that builds for the platform (`cs2x toolchains` shows which). GCC, Clang, Visual C++ 14.52 (Visual Studio 2026), the compilers of `wasm-2.0`, `asmjs`, `nacl-37` and `pnacl-37`, and the JavaScript target give the results of .NET.
+The C target writes a conversion between a 64-bit integer and a `double` or `float` as a plain C cast, which is the fastest form, and the C compiler decides what it does. Two older Visual C++ compilers give other results than .NET. `-c msvc` uses them for the older Windows platforms, because it takes the newest Visual C++ on the machine that builds for the platform (`cs2x toolchains` shows which). GCC, Clang, Visual C++ 14.52 (Visual Studio 2026), the compilers of `wasm-2.0`, `asmjs`, `nacl-37` and `pnacl-37`, the JavaScript target and the Java target give the results of .NET.
 
 **Visual C++ 14.16 (Visual Studio 2017), the compiler for `win-xp-x64`: a `ulong` of 2^63 or more is rounded twice on its way to a `double` or a `float`.** With and without `--debug`. A `ulong` below 2^63 and every `long` are converted as in .NET.
 
@@ -333,4 +380,23 @@ for (int k = 0; k < 1000; k++)
 // Visual C++ 14.44:  same is 1000
 ```
 
-`win-xp` and `win-7-x86` are built with the same two compilers for x86 processors. They were not checked: the machine these results come from runs no x86 program. The conversions are in the test program `Tests/JS/LongRounding`, which runs on the JavaScript target only.
+`win-xp` and `win-7-x86` are built with the same two compilers for x86 processors. They were not checked: the machine these results come from runs no x86 program. The conversions are in the test program `Tests/JS/LongRounding`, which runs on the JavaScript target, and in its copy `Tests/Java/LongRounding`, which runs on the Java target.
+
+### A field or an array element passed by reference (Java target)
+
+Java has no reference to a variable. A `ref` or `out` argument that is a local is kept in a holder object, and the method works on the local itself. A field, a static field or an array element is copied into a holder for the call and copied back when the call ends, however it ends. A program sees it when the variable is read or written by another way while the call runs:
+
+```csharp
+static int total;
+static void Add(ref int sum) { sum += 5; Console.WriteLine(total); }
+Add(ref total);
+// .NET:         prints 5: sum is total
+// Java target:  prints 0: total is written when Add returns
+```
+
+`Interlocked` and `Volatile` are not such calls: they work on the field or the element itself. A method of the program that takes a `ref` parameter and passes it on to `Interlocked` works on the holder, so it is atomic for a local and not for a field of an object that several threads share.
+
+### What Java cannot tell apart (Java target)
+
+- An array of an unsigned integer type is the Java array of the signed type of that size: `object o = new int[1]; o is uint[]` is true, where .NET says false. The same holds for `byte[]` and `sbyte[]`, and for `long[]` and `ulong[]`. A `ushort[]` is the Java array of `char`, so it is a `char[]` as well, and not a `short[]`.
+- Two delegates are equal when they are the same object. .NET also calls two delegates equal that were made from the same method and the same target.

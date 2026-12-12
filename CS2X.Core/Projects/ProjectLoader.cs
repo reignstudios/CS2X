@@ -397,6 +397,33 @@ public sealed class ProjectLoader
             if (string.IsNullOrWhiteSpace(condition)) return true;
             string expanded = Expand(condition).Trim();
 
+            // "a Or b And c": true when one of the parts between "Or" is, and such a part when all of its parts between "And" are.
+            return SplitCondition(expanded, "Or").Any(alternative => SplitCondition(alternative, "And").All(ConditionPart));
+        }
+
+        /// <summary>The parts of a condition between a word ("And", "Or") that stands outside the quoted texts.</summary>
+        private static List<string> SplitCondition(string condition, string word)
+        {
+            var parts = new List<string>();
+            bool quoted = false;
+            int start = 0;
+            for (int i = 0; i < condition.Length; i++)
+            {
+                if (condition[i] == '\'') quoted = !quoted;
+                if (quoted || i == 0 || !char.IsWhiteSpace(condition[i - 1])) continue;
+                int end = i + word.Length;
+                if (end >= condition.Length || !char.IsWhiteSpace(condition[end])) continue;
+                if (string.Compare(condition, i, word, 0, word.Length, StringComparison.OrdinalIgnoreCase) != 0) continue;
+                parts.Add(condition.Substring(start, i - start).Trim());
+                start = end;
+                i = end;
+            }
+            parts.Add(condition.Substring(start).Trim());
+            return parts;
+        }
+
+        private bool ConditionPart(string expanded)
+        {
             Match exists = Regex.Match(expanded, @"^(!)?\s*Exists\(\s*'([^']*)'\s*\)$", RegexOptions.IgnoreCase);
             if (exists.Success)
             {

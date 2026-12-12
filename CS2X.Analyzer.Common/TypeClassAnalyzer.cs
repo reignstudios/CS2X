@@ -9,6 +9,8 @@ using Microsoft.CodeAnalysis.Diagnostics;
 
 #if CS2X_ANALYZER_JS
 namespace CS2X.Analyzer.JS;
+#elif CS2X_ANALYZER_JAVA
+namespace CS2X.Analyzer.Java;
 #else
 namespace CS2X.Analyzer.C;
 #endif

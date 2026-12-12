@@ -6,13 +6,15 @@ using CS2X.Core.Tools;
 using CS2X.Emitter.C;
 using CS2X.Emitter.C.Toolchain;
 using CS2X.Emitter.JS;
+using CS2X.Emitter.Java;
 
 namespace CS2X.CLI;
 
 /// <summary>
-/// The cs2x command line: transpiles a C# project to a target (C or JavaScript) for a platform
-/// and optionally builds and runs it. The target is the output ("--target c", "--target js"),
-/// the platform is what the program runs on ("--platform win-11", "--platform chrome-41").
+/// The cs2x command line: transpiles a C# project to a target (C, JavaScript or Java) for a
+/// platform and optionally builds and runs it. The target is the output ("--target c",
+/// "--target js", "--target java"), the platform is what the program runs on
+/// ("--platform win-11", "--platform chrome-41", "--platform java-25").
 /// Exit codes: 0 success, 1 errors in the C# program, 2 bad command line, 3 native build failed
 /// or nothing was found that runs the program.
 /// With --run the exit code of the program is returned.
@@ -23,7 +25,7 @@ public static class Program
     /// The targets of this cs2x, one per emitter: what "--target" chooses among. The first is
     /// the one a command line without "--target" gets: C.
     /// </summary>
-    public static IReadOnlyList<Target> Targets { get; } = new[] { CCompiler.Target, JSCompiler.Target };
+    public static IReadOnlyList<Target> Targets { get; } = new[] { CCompiler.Target, JSCompiler.Target, JavaCompiler.Target };
 
     private const int ExitSuccess = 0;
     private const int ExitCompileError = 1;
@@ -71,6 +73,9 @@ public static class Program
         // The options that only the C target has, as they were written, for a target that refuses them.
         var onlyC = new List<string>();
 
+        // The options the Java target refuses, as they were written.
+        var notForJava = new List<string>();
+
         for (int i = 0; i < args.Length; i++)
         {
             string argument = args[i];
@@ -102,11 +107,13 @@ public static class Program
                         if (value == null) return ExitUsage;
                         emitterOptions.GarbageCollector = value;
                         onlyC.Add(argument);
+                        notForJava.Add(argument);
                         break;
                     }
                 case "--bdwgc":
                     if ((boehm = Next()) == null) return ExitUsage;
                     onlyC.Add(argument);
+                    notForJava.Add(argument);
                     break;
                 case "--target":
                     {
@@ -144,6 +151,7 @@ public static class Program
                     break;
                 case "--single-file":
                     emitterOptions.OutputMode = COutputMode.SingleFile;
+                    notForJava.Add(argument);
                     break;
                 case "--run":
                     run = true;
@@ -175,18 +183,22 @@ public static class Program
                 case "--static-constructor-checks":
                     emitterOptions.StaticConstructorChecks = true;
                     onlyC.Add(argument);
+                    notForJava.Add(argument);
                     break;
                 case "--thread-emulation":
                     emitterOptions.ThreadEmulation = CThreadEmulation.Best;
                     onlyC.Add(argument);
+                    notForJava.Add(argument);
                     break;
                 case "--thread-emulation=stackful":
                     emitterOptions.ThreadEmulation = CThreadEmulation.Stackful;
                     onlyC.Add(argument);
+                    notForJava.Add(argument);
                     break;
                 case "--thread-emulation=nested":
                     emitterOptions.ThreadEmulation = CThreadEmulation.Nested;
                     onlyC.Add(argument);
+                    notForJava.Add(argument);
                     break;
                 case "-q":
                 case "--quiet":
@@ -226,6 +238,11 @@ public static class Program
         if (ReferenceEquals(target, JSCompiler.Target))
         {
             return BuildJavaScript(project, output, emitterOptions, onlyC, run, debug: !optimize, quiet, programArguments);
+        }
+
+        if (ReferenceEquals(target, JavaCompiler.Target))
+        {
+            return BuildJava(project, output, emitterOptions, notForJava, compilers, run, debug: !optimize, quiet, programArguments);
         }
 
         if (!string.Equals(emitterOptions.GarbageCollector, CEmitter.PortableCollector, StringComparison.OrdinalIgnoreCase)
@@ -455,6 +472,113 @@ public static class Program
         return result.ExitCode;
     }
 
+    /// <summary>Why an option is not one of the Java target.</summary>
+    private static string NotForJava(string option)
+    {
+        string reason = option switch
+        {
+            "--gc" or "--bdwgc" => "the garbage collector of a Java program is the one of the Java virtual machine that runs it",
+            "--single-file" => "a Java program is one .java file for each type, which is what --multi-file means",
+            "--static-constructor-checks" => "a Java program always waits for a static constructor that another thread is running",
+            _ => "a Java program does not emulate threads"
+        };
+        return $"cs2x: option '{option}' is not for target 'java': {reason}.";
+    }
+
+    /// <summary>
+    /// "cs2x --target java": writes the program as Java source, one file for each type. With
+    /// --compiler javac (or auto) the JDK compiles it into one .jar, and --run runs that.
+    /// </summary>
+    private static int BuildJava(string project, string? output, CEmitterOptions given, List<string> refused, List<string> compilers, bool run, bool debug, bool quiet, List<string> programArguments)
+    {
+        if (refused.Count > 0)
+        {
+            Console.Error.WriteLine(NotForJava(refused[0]));
+            return ExitUsage;
+        }
+        foreach (string name in compilers)
+        {
+            if (name is JavaToolchain.CompilerName or "auto") continue;
+            Console.Error.WriteLine($"cs2x: compiler '{name}' is not for target 'java': a Java program is compiled by the Java compiler of a JDK. It is --compiler javac, or auto.");
+            return ExitUsage;
+        }
+
+        // Without --platform the program is for Java SE (java-25), not for this machine.
+        Target target = JavaCompiler.Target;
+        Platform platform = given.Platform ?? target.DefaultPlatform!;
+        if (target.CannotBuildFor(platform) is string unsupported)
+        {
+            Console.Error.WriteLine("cs2x: " + unsupported);
+            return ExitUsage;
+        }
+
+        var options = new JavaEmitterOptions
+        {
+            Platform = platform,
+            Debug = debug,
+            NullChecks = given.NullChecks,
+            BoundsChecks = given.BoundsChecks,
+            CastChecks = given.CastChecks,
+            ArithmeticChecks = given.ArithmeticChecks,
+            ArgumentChecks = given.ArgumentChecks,
+            StackNulling = given.StackNulling
+        };
+
+        string projectFile;
+        try
+        {
+            projectFile = ProjectLoader.ResolveProjectFile(project);
+        }
+        catch (ProjectLoadException exception)
+        {
+            Console.Error.WriteLine(CompilerDiagnostic.Error(FrontEnd.ProjectErrorId, exception.Message));
+            return ExitCompileError;
+        }
+
+        output ??= Path.Combine(Path.GetDirectoryName(projectFile)!, "obj", "cs2x");
+
+        JavaCompileResult compiled = JavaCompiler.Compile(projectFile, output, options);
+        foreach (CompilerDiagnostic diagnostic in compiled.Diagnostics)
+        {
+            // Standard output is reserved for the program's own output when --run is used.
+            Console.Error.WriteLine(diagnostic);
+        }
+        if (!compiled.Success || compiled.Emit == null)
+        {
+            Console.Error.WriteLine($"cs2x: {compiled.Diagnostics.Count(d => d.IsError)} error(s). No Java code was generated.");
+            return ExitCompileError;
+        }
+
+        if (!quiet)
+        {
+            Console.WriteLine($"cs2x: wrote {compiled.Emit.SourceFiles.Count} Java files to {compiled.Emit.SourceDirectory}");
+            Console.WriteLine($"cs2x: they are listed in {compiled.Emit.SourceList}");
+        }
+        if (!run && compilers.Count == 0) return ExitSuccess;
+
+        JavaBuildResult built = JavaBuilder.Build(compiled.Emit);
+        if (!built.Success || built.JarFile == null)
+        {
+            // Without a JDK nothing was compiled: the message says what was looked for.
+            if (built.Toolchain == null) Console.Error.WriteLine("cs2x: the program was written and cannot be built here.");
+            else Console.Error.WriteLine("cs2x: building with javac failed.");
+            Console.Error.Write(built.Output);
+            return ExitBuildError;
+        }
+        if (!quiet) Console.WriteLine($"cs2x: built {built.JarFile} with javac");
+        if (!run) return ExitSuccess;
+
+        ProcessResult result = JavaRunner.Run(built, programArguments, TimeSpan.FromMinutes(10));
+        Console.Out.Write(result.StandardOutput);
+        Console.Error.Write(result.StandardError);
+        if (result.TimedOut)
+        {
+            Console.Error.WriteLine("cs2x: the program did not finish within the time limit.");
+            return ExitBuildError;
+        }
+        return result.ExitCode;
+    }
+
     private static int ListToolchains()
     {
         IReadOnlyList<CToolchain> toolchains = CToolchainLocator.FindAll();
@@ -532,6 +656,12 @@ public static class Program
         Console.WriteLine(boehm != null
             ? "bdwgc: " + boehm + (CBuilder.BoehmVersion(boehm) is { } version ? " (" + version + ")" : "")
             : "bdwgc: not found (run ThirdParty/fetch-bdwgc.ps1 or set CS2X_BDWGC)");
+
+        // The JDK, which compiles and runs a program of the target java.
+        JavaToolchain? jdk = JavaToolchain.Find();
+        Console.WriteLine(jdk != null
+            ? $"javac: {jdk.Compiler} (Java {jdk.Version ?? "of an unknown version"}, found through {jdk.Source}); builds and runs the target {JavaCompiler.Target.Name}"
+            : "javac: not found. " + JavaToolchain.MissingMessage());
         return toolchains.Count > 0 ? ExitSuccess : ExitBuildError;
     }
 
@@ -567,6 +697,10 @@ public static class Program
             {
                 line += "; for the target " + JSCompiler.Target.Name;
             }
+            else if (platform is JavaPlatform)
+            {
+                line += "; for the target " + JavaCompiler.Target.Name;
+            }
             Console.WriteLine(line);
         }
         Console.WriteLine();
@@ -585,11 +719,11 @@ public static class Program
     {
         Console.WriteLine(
             """
-            cs2x - C# subset transpiler: a target (the output, C or JavaScript) for a platform
+            cs2x - C# subset transpiler: a target (the output: C, JavaScript or Java) for a platform
 
             Usage:
               cs2x <project.csproj | directory> [options] [-- program arguments]
-              cs2x toolchains            list the C compilers and the BoehmGC source that were found
+              cs2x toolchains            list the C compilers, the BoehmGC source and the JDK that were found
               cs2x targets               list the targets (the outputs)
               cs2x platforms             list the platforms
               cs2x --version             print the version
@@ -597,10 +731,12 @@ public static class Program
 
             Options:
                   --target <name>        the output the program is transpiled to: c (C source,
-                                         and with --compiler a native program) or js (JavaScript
+                                         and with --compiler a native program), js (JavaScript
                                          source: one file that a browser or node.js runs, and a
-                                         page, <project>.html, that loads it in a browser).
-                                         Default: c.
+                                         page, <project>.html, that loads it in a browser) or
+                                         java (Java source: one .java file for each C# type, and
+                                         with --compiler one .jar that a Java virtual machine
+                                         runs). Default: c.
                   --platform <name>      the platform the program is for: win-xp, win-7, win-10,
                                          win-11 (x64, and 32-bit x86 for win-xp; add -x86, -x64
                                          or -arm64 for another architecture where the system has
@@ -625,12 +761,20 @@ public static class Program
                                          for one engine runs in newer versions of it and refuses
                                          to run in another engine; a program started where it
                                          cannot run says so and ends with exit code 70.
-              -o, --output <dir>         where to write the C or JavaScript code, and the
-                                         executable when one is built (default: <project>/obj/cs2x)
-                  --single-file          write the whole program as one .c file (the default)
+                                         The target java has one platform: java-25 (a Java
+                                         virtual machine of Java SE 25 or later, on a PC; the
+                                         default for java).
+              -o, --output <dir>         where to write the C, JavaScript or Java code, and the
+                                         executable or the .jar when one is built (default:
+                                         <project>/obj/cs2x)
+                  --single-file          write the whole program as one .c file (the default).
+                                         Not for the target java: a Java program is one .java
+                                         file for each type.
                   --multi-file           write one header and one .c file per C# type, plus the
                                          native runtime as separate files. Not for the target js:
-                                         a JavaScript program is always one file.
+                                         a JavaScript program is always one file. The target java
+                                         always writes one .java file for each type, with or
+                                         without it.
               -c, --compiler <names>     also build an executable: gcc, clang, msvc, all or auto
                                          (comma separated for several). A hosted platform has
                                          one compiler of its own, from its SDK, and auto is that
@@ -638,14 +782,20 @@ public static class Program
                                          (nacl-37), pnacl-clang (pnacl-37). 'cs2x toolchains'
                                          says what was found and what was looked for.
                                          Not for the target js: JavaScript is not compiled.
+                                         For the target java: javac (or auto), the Java compiler
+                                         of a JDK 25 or later (CS2X_JDK, else JAVA_HOME, else
+                                         javac on PATH), which builds <project>.jar.
                   --run                  run the executable after building it (implies --compiler
                                          auto). For the target js: run the program with node.js
-                                         (CS2X_NODE, else node on PATH).
+                                         (CS2X_NODE, else node on PATH). For the target java: run
+                                         the .jar with the Java virtual machine of the same JDK.
                   --debug                build without optimization and with debug information
                                          (an optimized GCC build for Windows has no symbol table).
                                          For the target js: the program says once for each
                                          method of GC it calls, on standard error, what that
-                                         method does not do there.
+                                         method does not do there. For the target java: the
+                                         classes keep the names of locals and parameters, and
+                                         an exception a check raises says where the error was.
                   --gc <name>            garbage collector: portable (the default, part of the
                                          generated program) or boehm (BoehmGC, built from its source).
                                          boehm is only for Windows, Linux and macOS; every other
@@ -659,6 +809,8 @@ public static class Program
                                          JavaScript engine. No method of GC throws: GC.Collect
                                          does nothing, and what returns a number of the heap
                                          returns 0.
+                                         Not for the target java: its collector is the one of the
+                                         Java virtual machine, and the methods of GC ask it.
                   --bdwgc <dir>          BoehmGC source tree, for --gc boehm with a compiler
                                          (default: the one CS2X_BDWGC names, else ThirdParty/bdwgc)
 
@@ -710,14 +862,18 @@ public static class Program
                                          the platform has it, nested otherwise.
             The target js has no threads: a program that can start one is refused, and so are
             these two options.
+            The target java has the threads of Java. Both options are refused for it: a Java
+            program always waits for a static constructor another thread is running, and it
+            does not emulate threads.
 
             Other:
               -q, --quiet                print only diagnostics and program output
 
             Exit codes: 0 success, 1 errors in the C# program or its project, 2 a command line
-            that is refused, 3 the native build failed, no C compiler was found or, for the
-            target js, no node.js to run the program with. With --run, the exit code of the
-            program when that is not 0.
+            that is refused, 3 the native build failed, no C compiler was found, for the
+            target js no node.js to run the program with or, for the target java, no JDK or
+            javac refused the program. With --run, the exit code of the program when that is
+            not 0.
             """);
     }
 }

@@ -1,0 +1,49 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    CS2X.CoreLib.Java is the core library for the Java target. Like CS2X.CoreLib.C it replaces
+    the .NET base class library: System.Object and every other type come from this project's
+    source, so it is compiled with no framework references at all. Building it with MSBuild only
+    checks that it is valid C#; CS2X itself reads the sources and transpiles them together with
+    the application.
+
+    A core library is complete in itself: every file here is this project's own, and no core
+    library shares source with another (AGENTS.md, "Code shared between targets"). Much of it
+    began as a copy of CS2X.CoreLib.JS, so that the targets behave the same, and it is free to
+    differ wherever Java does: String (the value is java.lang.String), Object (java.lang.Object),
+    Number (formatting), Console (console, Environment, GC, Math), and the runtime in Native.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>System</RootNamespace>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <NoStdLib>true</NoStdLib>
+    <NoStandardLibraries>true</NoStandardLibraries>
+    <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <GenerateTargetFrameworkAttribute>false</GenerateTargetFrameworkAttribute>
+    <RuntimeMetadataVersion>v4.0.30319</RuntimeMetadataVersion>
+    <ProduceReferenceAssembly>false</ProduceReferenceAssembly>
+    <DefineConstants>$(DefineConstants);CS2X_JAVA</DefineConstants>
+    <NoWarn>$(NoWarn);CS0626;CS0649;CS0169;CS0414;CS0660;CS0661;CS0824</NoWarn>
+  </PropertyGroup>
+
+  <!-- CoreLib is transpiled like any other code, so it must stay inside the Java target's subset too. -->
+  <ItemGroup>
+    <ProjectReference Include="..\CS2X.Analyzer.Java\CS2X.Analyzer.Java.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+  <!--
+    The Java runtime that CS2X writes into a generated program: hand-written classes of the package
+    cs2x.runtime. Those in Native\threads are what System.Threading is made of (the feature "threads"),
+    and only a program that uses it has them.
+  -->
+  <ItemGroup>
+    <CS2XNativeSource Include="Native\cs2x\runtime\*.java" />
+    <CS2XNativeSource Include="Native\threads\cs2x\runtime\*.java" Feature="threads" />
+    <None Include="Native\**\*.java" />
+  </ItemGroup>
+
+</Project>
