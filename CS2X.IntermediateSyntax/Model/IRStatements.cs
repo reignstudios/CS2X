@@ -260,6 +260,9 @@ public sealed class IRTry : IRStatement
     public IRBlock Body { get; }
     public List<IRCatch> Catches { get; } = new();
     public IRBlock? Finally { get; set; }
+
+    /// <summary>The statement in both forms: this one, and the one of a build without try and catch.</summary>
+    public IRWithoutCatch? WithoutCatch { get; internal set; }
 }
 
 /// <summary>
@@ -305,6 +308,9 @@ public sealed class IRUsing : IRStatement
 
     /// <summary>What runs when the body is left: the call of <see cref="DisposeMethod"/> on <see cref="Resource"/>, null-tested where needed.</summary>
     public IRStatement Dispose { get; }
+
+    /// <summary>The statement in both forms: this one, and the one of a build without try and catch.</summary>
+    public IRWithoutCatch? WithoutCatch { get; internal set; }
 }
 
 /// <summary>
@@ -339,4 +345,10 @@ public sealed class IRLock : IRStatement
     public bool IsLockObject { get; }
 
     public IRBlock Body { get; } = new();
+
+    /// <summary>
+    /// The statement in both forms: this one, and the one of a build without try and catch,
+    /// where no jump leaves the body (the lock statement of that form names the same helper).
+    /// </summary>
+    public IRWithoutCatch? WithoutCatch { get; internal set; }
 }

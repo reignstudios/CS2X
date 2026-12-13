@@ -192,6 +192,62 @@ public static class IRWalk
         }
     }
 
+    /// <summary>
+    /// Replaces statements where they stand, in a list or as the body of an "if" or of a loop:
+    /// <paramref name="replace"/> is asked for every statement of the list and for every
+    /// statement nested in one, the nested ones first, and what it returns stands there.
+    /// </summary>
+    internal static void Replace(List<IRStatement> statements, Func<IRStatement, IRStatement> replace)
+    {
+        for (int i = 0; i < statements.Count; i++) statements[i] = Replace(statements[i], replace);
+    }
+
+    /// <summary>Replaces what is nested in a statement, then the statement itself.</summary>
+    internal static IRStatement Replace(IRStatement statement, Func<IRStatement, IRStatement> replace)
+    {
+        switch (statement)
+        {
+            case IRBlock block:
+                Replace(block.Statements, replace);
+                break;
+            case IRJumpBlock block:
+                Replace(block.Statements, replace);
+                break;
+            case IRJumpStates states:
+                foreach (IRBlock part in states.Parts) Replace(part.Statements, replace);
+                break;
+            case IRIf conditional:
+                conditional.WhenTrue = Replace(conditional.WhenTrue, replace);
+                if (conditional.WhenFalse != null) conditional.WhenFalse = Replace(conditional.WhenFalse, replace);
+                break;
+            case IRWhile loop:
+                loop.Body = Replace(loop.Body, replace);
+                break;
+            case IRDoWhile loop:
+                loop.Body = Replace(loop.Body, replace);
+                break;
+            case IRFor loop:
+                Replace(loop.Initializers, replace);
+                loop.Body = Replace(loop.Body, replace);
+                break;
+            case IRSwitch switchStatement:
+                foreach (IRSwitchSection section in switchStatement.Sections) Replace(section.Body, replace);
+                break;
+            case IRTry tryStatement:
+                Replace(tryStatement.Body.Statements, replace);
+                foreach (IRCatch handler in tryStatement.Catches) Replace(handler.Body.Statements, replace);
+                if (tryStatement.Finally != null) Replace(tryStatement.Finally.Statements, replace);
+                break;
+            case IRUsing usingStatement:
+                Replace(usingStatement.Body.Statements, replace);
+                break;
+            case IRLock lockStatement:
+                Replace(lockStatement.Body.Statements, replace);
+                break;
+        }
+        return replace(statement);
+    }
+
     public static IEnumerable<IRExpression> AllExpressions(IRStatement? statement)
     {
         foreach (IRExpression top in TopLevelExpressions(statement))

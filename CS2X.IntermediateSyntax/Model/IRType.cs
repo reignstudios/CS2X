@@ -417,6 +417,14 @@ public sealed class IRMethod
     /// </summary>
     public List<IRSwitchChain> SwitchChains { get; } = new();
 
+    /// <summary>
+    /// The try, using and lock statements of the body, each as the program has it and as a
+    /// build without try and catch has it. An emitter for such a build takes the second form
+    /// (<see cref="IRWithoutCatch.UseLowered(IRProgram, Func{IRWithoutCatch, bool})"/>), after
+    /// it chose for the jumps and the switches. Every other emitter leaves them as they are.
+    /// </summary>
+    public List<IRWithoutCatch> WithoutCatch { get; } = new();
+
     /// <summary>True when the body has a place that is an expression in two forms (<see cref="IRExpressionLowering"/>), of whatever kind.</summary>
     public bool HasLowerings => WrittenOrders.Count > 0 || AccessorWrites.Count > 0 || NullTests.Count > 0 || Deconstructions.Count > 0 || AssignedValues.Count > 0 || CompoundWrites.Count > 0;
 
