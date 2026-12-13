@@ -12,11 +12,12 @@ namespace CS2X.IntermediateSyntax;
 /// a compound assignment or a <c>++</c> to a place another thread can reach whose value is used
 /// (<see cref="IRAssignedValue"/>), any other compound assignment, <c>++</c> or <c>--</c>,
 /// which a language without the operator writes as a read, an operation and a write
-/// (<see cref="IRCompoundWrite"/>). The
+/// (<see cref="IRCompoundWrite"/>).
 /// Those are places that are an expression (<see cref="IRExpressionLowering"/>). A place can
 /// also be statements: the labels of a list of statements and the jumps to them, which a
 /// language without <c>goto</c> writes as blocks and loops it can leave and repeat
-/// (<see cref="IRJumps"/>). The
+/// (<see cref="IRJumps"/>), and a switch, which a language without one writes as a chain of
+/// tests (<see cref="IRSwitchChain"/>). The
 /// rule for all of them is the same, and every such
 /// form of C# that an emitter cannot write down as it stands gets a helper of this kind here, in
 /// IntermediateSyntax, not a fix in one emitter:
@@ -43,7 +44,7 @@ public abstract class IRLowering
     /// The locals only the lowered form uses. They are not in <see cref="IRMethod.Locals"/> until the
     /// lowered form is used.
     /// </summary>
-    public IReadOnlyList<IRLocal> Locals { get; }
+    public virtual IReadOnlyList<IRLocal> Locals { get; }
 
     /// <summary>True once the lowered form has taken the place of the direct form in the method body.</summary>
     public bool IsLowered { get; private protected set; }
@@ -53,6 +54,7 @@ public abstract class IRLowering
     /// <paramref name="useLowered"/> names, of whatever kind, and returns how many places that
     /// were. An emitter calls it, or the one of a kind (<see cref="IRWrittenOrder.UseLowered(IRProgram, Func{IRWrittenOrder, bool})"/>,
     /// <see cref="IRJumps.UseLowered(IRProgram, Func{IRJumps, bool})"/>), before it reads the method bodies.
+    /// Jumps are lowered before switches (<see cref="IRSwitchChain"/>).
     /// </summary>
     public static int UseLowered(IRProgram program, Func<IRLowering, bool> useLowered)
     {
@@ -64,7 +66,7 @@ public abstract class IRLowering
     /// <summary>The same for the places in the body of one method.</summary>
     public static int UseLowered(IRMethod method, Func<IRLowering, bool> useLowered)
     {
-        return IRExpressionLowering.UseLowered(method, useLowered) + IRJumps.UseLowered(method, useLowered);
+        return IRExpressionLowering.UseLowered(method, useLowered) + IRJumps.UseLowered(method, useLowered) + IRSwitchChain.UseLowered(method, useLowered);
     }
 }
 

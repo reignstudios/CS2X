@@ -7,7 +7,12 @@ public abstract class IRStatement
 
 public sealed class IRBlock : IRStatement
 {
-    public List<IRStatement> Statements { get; } = new();
+    public IRBlock() => Statements = new List<IRStatement>();
+
+    /// <summary>A block over a list that something else holds as well: the body of a switch section as a branch of its chain (<see cref="IRSwitchChain"/>).</summary>
+    internal IRBlock(List<IRStatement> statements) => Statements = statements;
+
+    public List<IRStatement> Statements { get; }
 
     /// <summary>
     /// True for a block the program wrote as a statement of its own ("{ ... }" between other
@@ -55,8 +60,8 @@ public sealed class IRIf : IRStatement
     }
 
     public IRExpression Condition { get; internal set; }
-    public IRStatement WhenTrue { get; }
-    public IRStatement? WhenFalse { get; }
+    public IRStatement WhenTrue { get; internal set; }
+    public IRStatement? WhenFalse { get; internal set; }
 }
 
 public sealed class IRWhile : IRStatement
@@ -68,7 +73,7 @@ public sealed class IRWhile : IRStatement
     }
 
     public IRExpression Condition { get; internal set; }
-    public IRStatement Body { get; }
+    public IRStatement Body { get; internal set; }
 }
 
 public sealed class IRDoWhile : IRStatement
@@ -79,7 +84,7 @@ public sealed class IRDoWhile : IRStatement
         Condition = condition;
     }
 
-    public IRStatement Body { get; }
+    public IRStatement Body { get; internal set; }
     public IRExpression Condition { get; internal set; }
 }
 
@@ -99,12 +104,22 @@ public sealed class IRSwitchSection
     public List<IRStatement> Body { get; } = new();
 }
 
-/// <summary>A switch over an integral value. Sections never fall through.</summary>
+/// <summary>
+/// A switch over an integral value. Sections never fall through. It is the direct form of its
+/// place; the lowered form is a chain of tests (<see cref="Chain"/>), for a language that has no
+/// switch, or none over the type of the value.
+/// </summary>
 public sealed class IRSwitch : IRStatement
 {
     public IRSwitch(IRExpression value) => Value = value;
     public IRExpression Value { get; internal set; }
     public List<IRSwitchSection> Sections { get; } = new();
+
+    /// <summary>
+    /// The switch in both forms (<see cref="IRSwitchChain"/>). Null only for a switch that was
+    /// not made by the loader.
+    /// </summary>
+    public IRSwitchChain? Chain { get; internal set; }
 
     /// <summary>
     /// True once the jumps into the sections of this switch ("goto case", "goto default") are in
@@ -115,8 +130,18 @@ public sealed class IRSwitch : IRStatement
     public bool IsReentered { get; internal set; }
 }
 
+/// <summary>
+/// Leaves the nearest loop or switch of C# around it. Once the switch it leaves is a chain of
+/// tests (<see cref="IRSwitchChain"/>), which is nothing a break can leave, <see cref="Target"/>
+/// names the block it leaves.
+/// </summary>
 public sealed class IRBreak : IRStatement
 {
+    /// <summary>
+    /// Null for a break of a loop or of a switch that is a switch. For a break of a switch in
+    /// its lowered form, the block around the chain: the break continues after that block.
+    /// </summary>
+    public IRJumpBlock? Target { get; internal set; }
 }
 
 public sealed class IRContinue : IRStatement
@@ -162,13 +187,16 @@ public sealed class IRGoto : IRStatement
 
 /// <summary>
 /// Statements that a jump leaves or starts again: what a label is in the lowered form of its
-/// jumps (<see cref="IRJumps"/>). It stands in a method body only where an emitter took that form.
+/// jumps (<see cref="IRJumps"/>), and what a switch is in its lowered form, where its "break"
+/// leaves the chain of tests and its "goto case" starts the chain again
+/// (<see cref="IRSwitchChain"/>). It stands in a method body only where an emitter took that form.
 ///
 /// A block that is not a loop runs its statements, and a goto whose <see cref="IRGoto.Target"/>
 /// it is continues with the statement after the block: the label stood there. A block that is a
 /// loop runs its statements once, and such a goto starts them again: the label stood at its
-/// start. A "break" or "continue" of C# inside never means this block; it means the loop or the
-/// switch of C# it meant before.
+/// start. A "break" or "continue" of C# inside never means this block, unless it is a break
+/// that names it (<see cref="IRBreak.Target"/>); it means the loop or the switch of C# it meant
+/// before.
 /// </summary>
 public sealed class IRJumpBlock : IRStatement
 {

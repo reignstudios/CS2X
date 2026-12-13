@@ -364,6 +364,19 @@ public sealed partial class JavaEmitter
             }
         }
 
+        // The same for a switch that is a chain of tests: its sections are the branches.
+        foreach (IRSwitchChain chain in method.SwitchChains)
+        {
+            if (!chain.IsLowered) continue;
+            foreach (IRSwitchSection section in chain.Switch.Sections)
+            {
+                foreach (IRStatement child in section.Body)
+                {
+                    if (child is IRLocalDeclaration declaration) fixedLocals.Add(declaration.Local);
+                }
+            }
+        }
+
         foreach (IRExpression expression in IRWalk.AllExpressions(method.Body))
         {
             switch (expression)
@@ -534,6 +547,11 @@ public sealed partial class JavaEmitter
                 WriteSwitch(switchStatement, block);
                 break;
 
+            case IRBreak { Target: { } left }:
+                // The break of a switch that is a chain of tests: it leaves the block around the chain.
+                block.Add(new JJump(JJumpKind.Break, null, _fn.JumpTargets[left]));
+                break;
+
             case IRBreak:
                 if (_fn.Breaks.Count == 0) throw new JavaEmitException($"Internal error: a break outside a loop in '{_fn.Method.DisplayName}'.");
                 block.Add(new JJump(JJumpKind.Break, null, _fn.Breaks[^1]));
@@ -563,7 +581,12 @@ public sealed partial class JavaEmitter
 
             case IRJumpBlock jumpBlock:
                 {
-                    JTarget target = _fn.JumpTargets[jumpBlock];
+                    // The blocks of labels were made by the list they are in; the ones of a switch that is a chain are made here.
+                    if (!_fn.JumpTargets.TryGetValue(jumpBlock, out JTarget? target))
+                    {
+                        target = jumpBlock.IsLoop ? new JLoop(JLoopKind.While, null) : new JLabeled();
+                        _fn.JumpTargets.Add(jumpBlock, target);
+                    }
                     StatementList(jumpBlock.Statements, target.Body, own: jumpBlock.IsLoop);
 
                     // The loop runs once unless a goto continues it. Where Java cannot reach this, it is taken out again.
@@ -589,6 +612,9 @@ public sealed partial class JavaEmitter
                             block.Add(new JJump(JJumpKind.Continue, null, again));
                             break;
                         }
+                    case IRSwitch { Chain.IsLowered: true }:
+                        // The chain has no value that reaches "default" (IRSwitchChain).
+                        throw new JavaEmitException("A switch that has a case for every value of its type and a 'goto default' is not supported by the Java target.");
                     case IRSwitch entered:
                         {
                             (string selector, JLoop again, Func<IRSwitchSection, string> entry) = _fn.Reentered[entered];
@@ -874,7 +900,9 @@ public sealed partial class JavaEmitter
     //
     //   "goto case" and "goto default": the goto names the switch and the section. The value
     //   the switch is over is kept in a variable, the goto sets it to the value of that case and
-    //   runs the switch again.
+    //   runs the switch again. That is for a switch Java has. One over a type it has no switch
+    //   for is a chain of tests (IRSwitchChain) in a block that "break" leaves, and its "goto
+    //   case" is a store and a jump to a loop around that block, as any other jump is.
     //
     // "break"/"continue" with a label reach their statement from any depth, through try blocks
     // too (Java runs their finally blocks). A method without goto has none of this: its code is
@@ -954,15 +982,19 @@ public sealed partial class JavaEmitter
         throw new JavaEmitException("A switch that has a case for every value of its type and a 'goto default' is not supported by the Java target.");
     }
 
+    /// <summary>
+    /// True for a type Java has a switch over: byte, short, char and int. A switch over anything
+    /// else reaches the emitter as a chain of tests (the lowered form, IRSwitchChain).
+    /// </summary>
+    private static bool HasJavaSwitch(IRType type) => Kind(type) is Number.I8 or Number.U8 or Number.I16 or Number.U16 or Number.I32 or Number.U32;
+
     private void WriteSwitch(IRSwitch switchStatement, JBlock block)
     {
         IRType valueType = switchStatement.Value.Type;
+        if (!HasJavaSwitch(valueType)) throw new JavaEmitException($"Internal error: a switch over '{valueType.FullName}' in '{_fn.Method.DisplayName}' that is not a chain of tests.");
 
         // A label is written in the type of the value, whatever type the constant has.
         Func<IRLiteral, string> caseLabel = label => Unwrap(Literal(valueType, label.Value));
-
-        // Java has a switch over byte, short, char and int. Over anything else it is a chain of ifs.
-        bool native = Kind(valueType) is Number.I8 or Number.U8 or Number.I16 or Number.U16 or Number.I32 or Number.U32;
 
         var before = new List<string>();
         string value = Unwrap(Expr(switchStatement.Value, before));
@@ -970,64 +1002,31 @@ public sealed partial class JavaEmitter
 
         JBlock into = block;
         JLoop? loop = null;
-        if (switchStatement.IsReentered || !native)
-        {
-            string selector = NewTemporary(JType(valueType), ZeroText(valueType));
-            block.Add($"{selector} = {value};");
-            value = selector;
-        }
         if (switchStatement.IsReentered)
         {
             // "goto case" and "goto default" in it: the value is kept, and the switch can run again.
             // A value that is no case of the switch reaches "default".
+            string selector = NewTemporary(JType(valueType), ZeroText(valueType));
+            block.Add($"{selector} = {value};");
+            value = selector;
             loop = new JLoop(JLoopKind.While, null);
             _fn.Reentered[switchStatement] = (value, loop, section => section.Labels.Count > 0 ? caseLabel(section.Labels[0]) : UnusedLabel(switchStatement, caseLabel));
             into = loop.Body;
         }
 
-        if (native)
+        // With arrows: no section falls into the next, as in C#.
+        var choice = new JSwitch(value, arrows: true);
+        _fn.Breaks.Add(choice);
+        for (int i = 0; i < switchStatement.Sections.Count; i++)
         {
-            // With arrows: no section falls into the next, as in C#.
-            var choice = new JSwitch(value, arrows: true);
-            _fn.Breaks.Add(choice);
-            for (int i = 0; i < switchStatement.Sections.Count; i++)
-            {
-                IRSwitchSection section = switchStatement.Sections[i];
-                var each = new JCase { IsDefault = section.IsDefault };
-                foreach (IRLiteral label in section.Labels) each.Labels.Add(caseLabel(label));
-                StatementList(section.Body, each.Body);
-                choice.Cases.Add(each);
-            }
-            _fn.Breaks.RemoveAt(_fn.Breaks.Count - 1);
-            if (choice.Cases.Count > 0) into.Add(choice);
+            IRSwitchSection section = switchStatement.Sections[i];
+            var each = new JCase { IsDefault = section.IsDefault };
+            foreach (IRLiteral label in section.Labels) each.Labels.Add(caseLabel(label));
+            StatementList(section.Body, each.Body);
+            choice.Cases.Add(each);
         }
-        else
-        {
-            // A block that "break" leaves, with one if for each section; "default" is what is left.
-            var choice = new JLabeled();
-            _fn.Breaks.Add(choice);
-            JBlock current = choice.Body;
-            int fallback = -1;
-            for (int i = 0; i < switchStatement.Sections.Count; i++)
-            {
-                IRSwitchSection section = switchStatement.Sections[i];
-                if (section.IsDefault)
-                {
-                    fallback = i;
-                    continue;
-                }
-                var test = new JIf(section.Labels.Count == 1
-                    ? $"{value} == {Literal(valueType, section.Labels[0].Value)}"
-                    : string.Join(" || ", section.Labels.Select(label => $"({value} == {Literal(valueType, label.Value)})")));
-                StatementList(section.Body, test.Then);
-                test.Else = new JBlock();
-                current.Add(test);
-                current = test.Else;
-            }
-            if (fallback >= 0) StatementList(switchStatement.Sections[fallback].Body, current, own: !ReferenceEquals(current, choice.Body));
-            _fn.Breaks.RemoveAt(_fn.Breaks.Count - 1);
-            into.Add(choice);
-        }
+        _fn.Breaks.RemoveAt(_fn.Breaks.Count - 1);
+        if (choice.Cases.Count > 0) into.Add(choice);
 
         if (loop != null)
         {

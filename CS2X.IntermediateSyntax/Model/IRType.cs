@@ -384,6 +384,14 @@ public sealed class IRMethod
     /// </summary>
     public IReadOnlyList<IRJumps> Jumps => _jumps ??= IRJumps.Find(this);
 
+    /// <summary>
+    /// The switches of the body, each in its direct form (the switch) and its lowered form (a
+    /// chain of tests). An emitter chooses between the two for each
+    /// (<see cref="IRSwitchChain.UseLowered(IRProgram, Func{IRSwitchChain, bool})"/>), after it
+    /// chose for the jumps.
+    /// </summary>
+    public List<IRSwitchChain> SwitchChains { get; } = new();
+
     /// <summary>True when the body has a place that is an expression in two forms (<see cref="IRExpressionLowering"/>), of whatever kind.</summary>
     public bool HasLowerings => WrittenOrders.Count > 0 || AccessorWrites.Count > 0 || NullTests.Count > 0 || Deconstructions.Count > 0 || AssignedValues.Count > 0 || CompoundWrites.Count > 0;
 

@@ -136,6 +136,10 @@ public sealed partial class PythonEmitter
         // Python has no goto: every label and every jump to it is taken in the lowered form
         // (IRJumps), blocks and loops that a jump leaves or repeats (PythonEmitter.Statements.cs).
         IRJumps.UseLowered(program, jumps => true);
+
+        // Python has no switch that is in every version: every switch is taken in the lowered
+        // form (IRSwitchChain), a chain of tests.
+        IRSwitchChain.UseLowered(program, chain => true);
         var emitter = new PythonEmitter(program, options);
         return emitter.Write(project, outputDirectory);
     }

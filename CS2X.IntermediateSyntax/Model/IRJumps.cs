@@ -27,7 +27,9 @@ namespace CS2X.IntermediateSyntax;
 ///
 ///   <c>goto case</c> and <c>goto default</c>: the label is the start of a switch section. The
 ///   place is the switch (<see cref="Switch"/>), which stays the statement it is, and the jump
-///   names the switch and the section: the switch runs again as if its value selected it.
+///   names the switch and the section: the switch runs again as if its value selected it. An
+///   emitter that then takes the switch as a chain of tests (<see cref="IRSwitchChain"/>) gets
+///   the jump as a store of a value of that section and a jump that starts the chain again.
 ///
 /// In the lowered form the labels that are jumped to are gone and every jump says what it does
 /// (<see cref="IRGoto.Target"/>). A label's scope is the block it is in, so every jump to it is
@@ -116,13 +118,25 @@ public sealed class IRJumps : IRLowering
 
     private void Apply()
     {
+        // A switch that is a chain already stands in the lists as its tests, and its jumps name the chain.
+        foreach (IRSwitchChain chain in Method.SwitchChains)
+        {
+            if (chain.IsLowered) throw new InvalidOperationException($"The jumps of '{Method.Name}' are lowered before one of its switches is read as a chain of tests.");
+        }
+
         IsLowered = true;
         if (_list != null)
         {
             _list.Clear();
             _list.AddRange(Lowered);
         }
-        if (Switch != null) Switch.IsReentered = true;
+        if (Switch != null)
+        {
+            Switch.IsReentered = true;
+
+            // The chain of a switch that runs again holds its value in a local and is a loop.
+            Switch.Chain?.Reset();
+        }
         foreach (Resolved resolved in _resolved)
         {
             resolved.Jump.Target = resolved.Target;

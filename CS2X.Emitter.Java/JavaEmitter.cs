@@ -129,6 +129,10 @@ public sealed partial class JavaEmitter
         // Java has no goto: every label and every jump to it is taken in the lowered form
         // (IRJumps), blocks and loops that a jump leaves or repeats (JavaEmitter.Statements.cs).
         IRJumps.UseLowered(program, jumps => true);
+
+        // Java has a switch over byte, short, char and int. Over anything else (long, bool) the
+        // switch is taken in the lowered form (IRSwitchChain), a chain of tests.
+        IRSwitchChain.UseLowered(program, chain => !HasJavaSwitch(chain.Switch.Value.Type));
         var emitter = new JavaEmitter(program, options);
         return emitter.Write(project, outputDirectory);
     }

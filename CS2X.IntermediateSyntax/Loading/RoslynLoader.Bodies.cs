@@ -1472,6 +1472,10 @@ public sealed partial class RoslynLoader
 
         var result = new IRSwitch(selector);
         result.Sections.AddRange(sections);
+
+        // The switch in its other form, a chain of tests, for an emitter whose language lacks the switch.
+        result.Chain = new IRSwitchChain(_ctx.Method, result, boolean);
+        _ctx.Method.SwitchChains.Add(result.Chain);
         return result;
     }
 }

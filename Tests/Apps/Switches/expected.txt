@@ -1,0 +1,47 @@
+-- int and long
+69
+69
+441
+-- other types
+zero
+max
+half
+other
+1
+28
+low
+not low
+none
+red
+other
+blue
+-79
+-- the value is read once
+11111
+22222
+8
+2
+30
+-3
+-- break and continue
+41104
+72106
+111
+3112
+119
+2005
+111
+112
+109
+108
+100
+7
+-- goto case and goto default
+zero two one other 
+one other 
+two one other 
+three 
+other three 
+other 
+1011
+85

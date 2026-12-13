@@ -91,8 +91,6 @@ public sealed partial class PythonEmitter
         /// <summary>The state variable and the loop of the parts of a list that is being written.</summary>
         public Dictionary<IRJumpStates, (string State, PLoop Loop)> JumpStates { get; } = new();
 
-        /// <summary>The selector, the loop and the value that enters a section of a switch that a "goto case" runs again and that is being written.</summary>
-        public Dictionary<IRSwitch, (string Selector, PLoop Loop, Func<IRSwitchSection, string> Entry)> Reentered { get; } = new();
     }
 
     private FunctionState _fn = null!;
@@ -307,16 +305,19 @@ public sealed partial class PythonEmitter
                     declared.Add(declaration.Local);
                     NoteAssignment(declaration.Local, initializer);
                     break;
-                case IRSwitch switchStatement:
-                    // A local declared in one section is in scope in the others, where its declaration has not run.
-                    foreach (IRSwitchSection section in switchStatement.Sections)
-                    {
-                        foreach (IRStatement child in section.Body)
-                        {
-                            if (child is IRLocalDeclaration declaration) fixedLocals.Add(declaration.Local);
-                        }
-                    }
-                    break;
+            }
+        }
+
+        // A local declared in one section of a switch is in scope in the others, where its declaration
+        // has not run. Every switch is a chain of tests (IRSwitchChain), and its sections are the branches.
+        foreach (IRSwitchChain chain in method.SwitchChains)
+        {
+            foreach (IRSwitchSection section in chain.Switch.Sections)
+            {
+                foreach (IRStatement child in section.Body)
+                {
+                    if (child is IRLocalDeclaration declaration) fixedLocals.Add(declaration.Local);
+                }
             }
         }
 
@@ -520,7 +521,12 @@ public sealed partial class PythonEmitter
                 }
 
             case IRSwitch switchStatement:
-                WriteSwitch(switchStatement, block);
+                // Every switch is a chain of tests by now (IRSwitchChain).
+                throw new PythonEmitException($"Internal error: a switch over '{switchStatement.Value.Type.FullName}' in '{_fn.Method.DisplayName}' that is not a chain of tests.");
+
+            case IRBreak { Target: { } left }:
+                // The break of a switch: it leaves the block around the chain of tests.
+                block.Add(new PJump(PJumpKind.Break, null, _fn.JumpTargets[left]));
                 break;
 
             case IRBreak:
@@ -547,7 +553,12 @@ public sealed partial class PythonEmitter
 
             case IRJumpBlock jumpBlock:
                 {
-                    PTarget target = _fn.JumpTargets[jumpBlock];
+                    // The blocks of labels were made by the list they are in; the ones of a switch are made here.
+                    if (!_fn.JumpTargets.TryGetValue(jumpBlock, out PTarget? target))
+                    {
+                        target = jumpBlock.IsLoop ? new PLoop(null) : new PLabeled();
+                        _fn.JumpTargets.Add(jumpBlock, target);
+                    }
                     StatementList(jumpBlock.Statements, target.Body);
 
                     // The loop runs once unless a goto continues it.
@@ -573,13 +584,9 @@ public sealed partial class PythonEmitter
                             block.Add(new PJump(PJumpKind.Continue, null, again));
                             break;
                         }
-                    case IRSwitch entered:
-                        {
-                            (string selector, PLoop again, Func<IRSwitchSection, string> entry) = _fn.Reentered[entered];
-                            block.Add($"{selector} = {entry(jump.Section!)}");
-                            block.Add(new PJump(PJumpKind.Continue, null, again));
-                            break;
-                        }
+                    case IRSwitch:
+                        // The chain has no value that reaches "default" (IRSwitchChain).
+                        throw new PythonEmitException("A switch that has a case for every value of its type and a 'goto default' is not supported by the Python target.");
                     default:
                         throw new PythonEmitException(
                             $"'{_fn.Method.DisplayName}' has a goto to the label '{jump.Label}', which is inside another switch section and not at its start. The Python target does not support that jump yet.");
@@ -698,9 +705,9 @@ public sealed partial class PythonEmitter
     //               ...
     //           break
     //
-    //   "goto case" and "goto default": the goto names the switch and the section. The value
-    //   the switch is over is kept in a variable, the goto sets it to the value of that case and
-    //   runs the switch again.
+    //   A switch is a chain of tests (IRSwitchChain) in a block that "break" leaves. "goto
+    //   case" and "goto default" are a store to the local that holds the value of the switch
+    //   and a jump to a loop around that block, as any other jump is.
     //
     // A function without goto has none of this: its code is what it would be if the emitter
     // knew no goto. How a jump out of several loops is written is decided afterwards
@@ -734,82 +741,5 @@ public sealed partial class PythonEmitter
         block.Add($"{state} = 0");
         loop.Body.Add(new PJump(PJumpKind.Break, null, loop));
         block.Add(loop);
-    }
-    /// <summary>A value of the type a switch is over that is none of its cases: what "goto default" sets.</summary>
-    private static string UnusedLabel(IRSwitch switchStatement, Func<IRLiteral, string> caseLabel)
-    {
-        IRType type = switchStatement.Value.Type;
-        var taken = new HashSet<string>(StringComparer.Ordinal);
-        foreach (IRSwitchSection section in switchStatement.Sections)
-        {
-            foreach (IRLiteral label in section.Labels) taken.Add(caseLabel(label));
-        }
-        for (long candidate = 0; candidate < 70000; candidate++)
-        {
-            string text = Literal(type, candidate).Text;
-            if (!taken.Contains(text)) return text;
-            if (Kind(type) == Number.Bool && candidate == 1) break;
-        }
-        throw new PythonEmitException("A switch that has a case for every value of its type and a 'goto default' is not supported by the Python target.");
-    }
-
-    private void WriteSwitch(IRSwitch switchStatement, PBlock block)
-    {
-        IRType valueType = switchStatement.Value.Type;
-
-        // A label is written in the type of the value, whatever type the constant has.
-        Func<IRLiteral, string> caseLabel = label => Literal(valueType, label.Value).Text;
-
-        // The value is tested once for each section, so it is a name.
-        Py value = Expr(switchStatement.Value, block);
-        string selector = value.Text;
-        if (switchStatement.IsReentered || !IsSimpleText(value))
-        {
-            selector = NewTemporary();
-            block.Add($"{selector} = {value.Text}");
-        }
-
-        PBlock into = block;
-        PLoop? loop = null;
-        if (switchStatement.IsReentered)
-        {
-            // "goto case" and "goto default" in it: the value is kept, and the switch can run again.
-            // A value that is no case of the switch reaches "default".
-            loop = new PLoop(null);
-            _fn.Reentered[switchStatement] = (selector, loop, section => section.Labels.Count > 0 ? caseLabel(section.Labels[0]) : UnusedLabel(switchStatement, caseLabel));
-            into = loop.Body;
-        }
-
-        // A block that "break" leaves, with one test for each section; "default" is what is left.
-        var choice = new PLabeled();
-        _fn.Breaks.Add(choice);
-        PBlock current = choice.Body;
-        int fallback = -1;
-        for (int i = 0; i < switchStatement.Sections.Count; i++)
-        {
-            IRSwitchSection section = switchStatement.Sections[i];
-            if (section.IsDefault)
-            {
-                fallback = i;
-                continue;
-            }
-            string condition = section.Labels.Count == 1
-                ? $"{selector} == {P(Literal(valueType, section.Labels[0].Value), PrecCompare + 1)}"
-                : $"{selector} in ({string.Join(", ", section.Labels.Select(caseLabel))})";
-            var test = new PIf(condition);
-            StatementList(section.Body, test.Then);
-            test.Else = new PBlock();
-            current.Add(test);
-            current = test.Else;
-        }
-        if (fallback >= 0) StatementList(switchStatement.Sections[fallback].Body, current);
-        _fn.Breaks.RemoveAt(_fn.Breaks.Count - 1);
-        into.Add(choice);
-
-        if (loop != null)
-        {
-            loop.Body.Add(new PJump(PJumpKind.Break, null, loop));
-            block.Add(loop);
-        }
     }
 }
