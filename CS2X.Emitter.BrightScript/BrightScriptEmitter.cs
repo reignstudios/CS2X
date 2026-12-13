@@ -145,6 +145,8 @@ public sealed partial class BrightScriptEmitter
     //                                     "Exceptions" in BrightScriptEmitter.Statements.cs).
     //   continue for, continue while      Roku OS 11.5. Before it a loop is written so that the
     //                                     round ends where "continue" stood (BrightScriptCode.cs).
+    //   ++, --, += to >>=, LongInteger    Roku OS 7.1 (LongInteger: 7.0). Every program is written
+    //                                     with them, so no platform is older than Roku OS 7.1.
     //
     // The platform model has no such fields (it has no fields of any emitter): the version is all
     // it says, and what follows from it is here.

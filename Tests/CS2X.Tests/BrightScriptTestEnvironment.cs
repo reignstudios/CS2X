@@ -43,7 +43,7 @@ internal static class BrightScriptTestEnvironment
     public const string WithoutContinue = "roku-9.4";
 
     /// <summary>The newest platform whose BrightScript has no "try", "catch" and "throw" either: a program for it is built without them.</summary>
-    public const string WithoutTryCatch = "roku-7.0";
+    public const string WithoutTryCatch = "roku-7.1";
 
     /// <summary>
     /// How the emulated threads of a program take turns (BrightScriptEmitterOptions): by the
@@ -90,7 +90,7 @@ internal static class BrightScriptTestEnvironment
     /// <summary>
     /// Transpiles a program ("Apps/Name", "Options/Name") to BrightScript, once per combination
     /// of options, debug, platform and --no-try-catch: artifacts/tests/brightscript/Arrays-bounds-checks,
-    /// artifacts/tests/brightscript/Arrays-roku-7.0.
+    /// artifacts/tests/brightscript/Arrays-roku-7.1.
     /// </summary>
     public static BrightScriptCompileResult Transpile(string program, BuildOptions options, bool debug = false, string platform = PlatformName, bool noTryCatch = false, string threads = ByTheClock)
     {

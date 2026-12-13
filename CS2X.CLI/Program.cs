@@ -1051,9 +1051,10 @@ public static class Program
                                          with a Roku OS or a later one: roku-11.5 (Roku OS 11.5;
                                          the default for brightscript), roku-9.4 (Roku OS 9.4,
                                          whose BrightScript has no continue: a loop is written
-                                         without it) and roku-7.0 (Roku OS 7.0, whose
+                                         without it) and roku-7.1 (Roku OS 7.1, whose
                                          BrightScript has no try, catch and throw either: the
-                                         program is built as with --no-try-catch).
+                                         program is built as with --no-try-catch). Roku OS 7.1
+                                         is the oldest the target supports.
               -o, --output <dir>         where to write the C, JavaScript, Java, Python or
                                          BrightScript code, and the executable or the .jar when
                                          one is built
@@ -1189,7 +1190,7 @@ public static class Program
                                          as an unhandled exception and ends the program with
                                          exit code 1, and no finally block runs for it. A
                                          platform whose BrightScript has no try and catch is
-                                         always built this way (roku-7.0); the option does the
+                                         always built this way (roku-7.1); the option does the
                                          same on a newer one. Not for the targets c, js, java
                                          and python.
 

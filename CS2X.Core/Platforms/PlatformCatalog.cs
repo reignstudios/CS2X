@@ -106,13 +106,15 @@ namespace CS2X.Core.Platforms;
 ///   name          runs on
 ///   roku-11.5     Roku OS 11.5 or later, on a Roku streaming player or television
 ///   roku-9.4      Roku OS 9.4 or later
-///   roku-7.0      Roku OS 7.0 or later
+///   roku-7.1      Roku OS 7.1 or later
 ///
 /// The name is a minimum, as everywhere, and a program is written with what the BrightScript of
 /// that Roku OS has. 11.5 is the first Roku OS with everything a program can be written with:
 /// "continue while" is the newest of it. 9.4 is the first with try, catch and throw: a program
-/// for it has no "continue". 7.0 is the first with the 64-bit integer, which every program
-/// needs: a program for it has no try, catch or throw either, so nothing it throws is caught.
+/// for it has no "continue". 7.1 is the oldest Roku OS the target supports: the first with
+/// "++", "--" and the assignments "+=" to ">>=", which a program is written with, after 7.0
+/// brought the 64-bit integer, which every program needs. A program for it has no try, catch
+/// or throw either, so nothing it throws is caught.
 /// Which statement is of which Roku OS is not a field here (the model has no fields of an
 /// emitter): the version is, and the BrightScript emitter knows what follows from it.
 /// </summary>
@@ -137,7 +139,7 @@ public static class PlatformCatalog
     private const string Python3Documentation = "The Python Language Reference and The Python Standard Library, version 3.4 (python.org): gc.get_stats, the newest thing a program uses, is new in 3.4; threading.get_ident and the u prefix of a string literal are of 3.3. Programs are tested on CPython 3.7 and 3.14";
     private const string Python2Documentation = "The Python Language Reference and The Python Standard Library, version 2.7 (python.org): the last release of Python 2, with the syntax Python 3 shares (except ... as, class decorators, the b and u prefixes of literals). Programs are tested on CPython 2.7.18";
 
-    private const string RokuDocumentation = "BrightScript Language Reference and Roku OS release notes (developer.roku.com): TRY, CATCH and THROW are of Roku OS 9.4 (September 2020), CONTINUE FOR and CONTINUE WHILE of Roku OS 11.5 (September 2022), the LongInteger type of Roku OS 7.0 (November 2015); the call stack is 1024 calls deep before Roku OS 16.0 and 8192 from it on. Programs are tested in the BrightScript Simulation Engine (brs-node), which simulates Roku OS 16.0 and has the whole language whatever the platform is, and not on a device";
+    private const string RokuDocumentation = "BrightScript Language Reference and Roku OS release notes (developer.roku.com): TRY, CATCH and THROW are of Roku OS 9.4 (September 2020), CONTINUE FOR and CONTINUE WHILE of Roku OS 11.5 (September 2022), the LongInteger type of Roku OS 7.0 (November 2015), the operators ++ and -- and the assignments += to >>= of Roku OS 7.1 (April 2016), the oldest Roku OS a program can be built for; the call stack is 1024 calls deep before Roku OS 16.0 and 8192 from it on. Programs are tested in the BrightScript Simulation Engine (brs-node), which simulates Roku OS 16.0 and has the whole language whatever the platform is, and not on a device";
 
     /// <summary>What every JavaScript platform so far has.</summary>
     private static readonly string[] JavaScript2015 =
@@ -190,7 +192,7 @@ public static class PlatformCatalog
 
         new RokuPlatform(11, 5, "Roku OS 11.5 and later, on a Roku streaming player or television", new[] { RokuDocumentation }),
         new RokuPlatform(9, 4, "Roku OS 9.4 and later: BrightScript without continue", new[] { RokuDocumentation }),
-        new RokuPlatform(7, 0, "Roku OS 7.0 and later: BrightScript without continue and without try, catch and throw", new[] { RokuDocumentation })
+        new RokuPlatform(7, 1, "Roku OS 7.1 and later, the oldest Roku OS: BrightScript without continue and without try, catch and throw", new[] { RokuDocumentation })
     };
 
     /// <summary>The names "cs2x --platform" accepts, in catalog order.</summary>

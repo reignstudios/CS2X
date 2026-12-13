@@ -206,7 +206,7 @@ public sealed class BrightScriptThreadTests
             Function(older, "Counter_Count"));
         Assert.Equal(new[] { "sub cs2x_thread_main(thread as object)", "    System_Threading_Thread_Run(thread)", "end sub" }, Function(older, "cs2x_thread_main"));
 
-        // The whole file, thread runtime included, has nothing roku-7.0 lacks.
+        // The whole file, thread runtime included, has nothing roku-7.1 lacks.
         Assert.Empty(BrightScriptTestEnvironment.StatementsWith(older, "try", "catch", "throw", "endtry", "continue"));
     }
 

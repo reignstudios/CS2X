@@ -55,10 +55,16 @@ public sealed class BrightScriptNoTryCatchTests
     public void A_Roku_platform_is_Roku_OS_from_a_version_on_and_the_version_says_what_its_BrightScript_has()
     {
         RokuPlatform[] platforms = PlatformCatalog.All.OfType<RokuPlatform>().ToArray();
-        Assert.Equal(new[] { "roku-11.5", "roku-9.4", "roku-7.0" }, platforms.Select(platform => platform.Name));
-        Assert.Equal(new[] { (11, 5), (9, 4), (7, 0) }, platforms.Select(platform => (platform.Major, platform.Minor)));
+        Assert.Equal(new[] { "roku-11.5", "roku-9.4", "roku-7.1" }, platforms.Select(platform => platform.Name));
+        Assert.Equal(new[] { (11, 5), (9, 4), (7, 1) }, platforms.Select(platform => (platform.Major, platform.Minor)));
         Assert.Same(platforms[0], BrightScriptCompiler.DefaultPlatform);
         Assert.Equal(new[] { Newest, WithoutContinue, WithoutTryCatch }, platforms.Select(platform => platform.Name));
+
+        // Roku OS 7.1 is the oldest the target supports: every program is written with its "++"
+        // and "+=", and with the 64-bit integer of Roku OS 7.0. Nothing older is a platform.
+        Assert.Equal((7, 1), platforms.Min(platform => (platform.Major, platform.Minor)));
+        Assert.Null(PlatformCatalog.Find("roku-7.0"));
+        Assert.Contains("the oldest Roku OS", platforms[2].Description);
 
         // "continue for" and "continue while": Roku OS 11.5. "try", "catch" and "throw": Roku OS 9.4.
         Assert.Equal(new[] { true, false, false }, platforms.Select(BrightScriptEmitter.HasContinue));
@@ -442,7 +448,7 @@ public sealed class BrightScriptNoTryCatchTests
 /// roku-11.5.
 ///
 /// roku-9.4 has try and catch, and every application prints what it prints on roku-11.5. A
-/// program for roku-7.0 is built without try and catch: an application that never throws
+/// program for roku-7.1 is built without try and catch: an application that never throws
 /// prints the same, and one that throws prints the same up to its first throw and ends there
 /// with the exception as one nothing caught and exit code 1 (<see cref="EndsAtItsFirstThrow"/>).
 /// No program has a statement its platform lacks: the simulator would run it all the same, so
