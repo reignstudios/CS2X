@@ -785,6 +785,8 @@ function cs2x_array_resize_typed(array, length)
     if (array.$w !== undefined) length *= 2;
     result = new array.constructor(length);
     if (array.$w !== undefined) result.$w = array.$w;
+    /* The name of the array type, which a build with --cast-checks gives every array. */
+    if (array.$t !== undefined) result.$t = array.$t;
     result.set(length < array.length ? array.subarray(0, length) : array);
     return result;
 }

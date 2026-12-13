@@ -526,7 +526,7 @@ public int Count { get; }
 
   Each part of the path is the name of a field, in C# or as `[CS2X.Native]` names it for the target. A property that has the attribute and is not an instance property written `{ get; }` is an error (CS2X1038), and so are a path that names no field and an assignment to the property.
 
-The test programs are `Tests/Apps/Collections`, `Tests/Runtime/ListChanges` (with what .NET prints in `dotnet.txt`) and `Tests/Runtime/ListArrays`.
+The test programs are `Tests/Apps/Lists`, `Tests/Runtime/ListChanges` (with what .NET prints in `dotnet.txt`) and `Tests/Runtime/ListArrays`.
 
 ### Numbers on each target
 

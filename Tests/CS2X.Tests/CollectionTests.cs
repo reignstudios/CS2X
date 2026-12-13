@@ -13,7 +13,7 @@ namespace CS2X.Tests;
 /// <summary>
 /// Tests of collections: <c>List&lt;T&gt;</c>, <c>foreach</c> over a collection, the modified
 /// <c>IEnumerable&lt;T&gt;</c> and <c>IEnumerator&lt;T&gt;</c>, and <c>[CS2X.NativeFieldName]</c>.
-/// Tests/Apps/Collections is the program every target runs against the output of .NET; here the
+/// Tests/Apps/Lists is the program every target runs against the output of .NET; here the
 /// IntermediateSyntax and the code of the emitters are read, and the two programs .NET cannot
 /// stand for are run: Tests/Runtime/ListArrays (<c>GetBackingArray()</c> and
 /// <c>[NativeFieldName]</c>, which .NET does not have) and Tests/Runtime/ListChanges (a list
@@ -32,7 +32,7 @@ namespace CS2X.Tests;
 /// </summary>
 public sealed class CollectionTests
 {
-    private const string App = "Apps/Collections";
+    private const string App = "Apps/Lists";
     private const string ListArrays = "Runtime/ListArrays";
     private const string ListChanges = "Runtime/ListChanges";
 
@@ -44,7 +44,7 @@ public sealed class CollectionTests
     {
         string source = Path.Combine(TestEnvironment.ProgramDirectory(App), "Program.cs");
         ProjectInfo coreLib = ProjectLoader.Load(TestEnvironment.CoreLibProject);
-        ProjectInfo project = ProjectLoader.FromSources("Collections", Path.GetDirectoryName(source)!, new[] { source }, new[] { coreLib });
+        ProjectInfo project = ProjectLoader.FromSources("Lists", Path.GetDirectoryName(source)!, new[] { source }, new[] { coreLib });
         FrontEndResult result = FrontEnd.Load(project, CCompiler.Analyzers?.Invoke());
         Assert.True(result.Success, "Loading failed:\n" + string.Join("\n", result.Diagnostics));
         Assert.Empty(result.Errors);
@@ -81,7 +81,7 @@ public sealed class CollectionTests
 
     // ---- The four emitters -----------------------------------------------------------------------
     //
-    // Program.Sum of Tests/Apps/Collections, called with a List<int> and with an int[]:
+    // Program.Sum of Tests/Apps/Lists, called with a List<int> and with an int[]:
     //
     //     private static int Sum(IEnumerable<int> items)
     //     {
@@ -95,7 +95,7 @@ public sealed class CollectionTests
     {
         CCompileResult compiled = TestEnvironment.Transpile(App, COutputMode.SingleFile, BuildOptions.Default);
         Assert.True(compiled.Success, "Transpiling failed:\n" + string.Join("\n", compiled.Diagnostics));
-        string source = TestEnvironment.NormalizeNewlines(File.ReadAllText(Assert.Single(compiled.Emit!.SourceFiles, file => Path.GetFileName(file) == "Collections.c")));
+        string source = TestEnvironment.NormalizeNewlines(File.ReadAllText(Assert.Single(compiled.Emit!.SourceFiles, file => Path.GetFileName(file) == "Lists.c")));
 
         // No count and no capacity: the array is exactly as long as the list.
         Assert.Contains(

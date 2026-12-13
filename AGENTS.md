@@ -244,7 +244,7 @@ Agents must prioritize the following. Everything else is deferred.
 
 PortableGC is the default collector. BoehmGC remains an option on the same `cs2x_gc_*` seam (`--gc boehm`).
 
-PortableGC is a first-party collector with its own source in `CS2X.CoreLib.C`. It is another `cs2x_gc_<name>.c` adapter on the existing seam (`cs2x_gc_init`, `cs2x_gc_alloc`, `cs2x_gc_alloc_atomic`, `cs2x_gc_collect`, `cs2x_gc_heap_size`, `cs2x_gc_collection_count`, and the thread and stack hooks). BoehmGC stays a separate adapter. PortableGC does not call, wrap, configure, or compile against Boehm.
+PortableGC is a first-party collector with its own source in `CS2X.CoreLib.C`. It is another `cs2x_gc_<name>.c` adapter on the existing seam (`cs2x_gc_init`, `cs2x_gc_alloc`, `cs2x_gc_alloc_atomic`, `cs2x_gc_resize`, `cs2x_gc_collect`, `cs2x_gc_heap_size`, `cs2x_gc_collection_count`, and the thread and stack hooks). BoehmGC stays a separate adapter. PortableGC does not call, wrap, configure, or compile against Boehm.
 
 The heap is precise and does not move. How the roots in running code are found is decided by the platform: one way for each platform, and no option changes it. Registers and stacks are scanned conservatively on every platform whose programs can read them. A shadow stack is used only on a platform that cannot run without one (`asmjs` and `wasm-2.0`). EmbeddedGC is deferred and is not this design.
 
