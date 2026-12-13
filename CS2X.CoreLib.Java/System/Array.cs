@@ -19,6 +19,42 @@ namespace System
         {
             Copy(sourceArray, 0, destinationArray, 0, length);
         }
+        /// <summary>
+        /// Gives the array <paramref name="newSize"/> elements: those it has stay, and new ones are
+        /// zero or null. Unlike .NET, which always makes a new array and copies, the array is
+        /// resized as Java resizes one: java.util.Arrays.copyOf, which makes a new array (a Java array has a fixed size) and for structs is a new array the values are copied into. So after the call every other reference to the array is one of
+        /// two things, and code must not rely on which: a reference to the resized array, or a
+        /// reference to an array that is no longer in use. Only the variable passed here is good
+        /// to use afterwards.
+        /// </summary>
+        public static void Resize<T>(ref T[] array, int newSize)
+        {
+#if CS2X_ARGUMENT_CHECKS
+            if (newSize < 0)
+            {
+                CS2X.ArgumentChecks.Failed();
+                throw new ArgumentOutOfRangeException("newSize");
+            }
+#endif
+            if (array == null)
+            {
+                array = new T[newSize];
+                return;
+            }
+            int length = array.Length;
+            if (newSize == length) return;
+            T[] resized = (T[])CopyOf(array, newSize);
+            if (resized == null)
+            {
+                // An array of structs holds an object for each element: a new array has its own, and gets the values.
+                resized = new T[newSize];
+                Copy(array, resized, length < newSize ? length : newSize);
+            }
+            array = resized;
+        }
+
+        [CS2X.Native("cs2x.runtime.Arrays.copyOf")]
+        private static extern Array CopyOf(Array array, int newSize);
     }
 
     /// <summary>Base of all delegate types. A delegate type is a Java interface, and a variable of this type is a java.lang.Object.</summary>

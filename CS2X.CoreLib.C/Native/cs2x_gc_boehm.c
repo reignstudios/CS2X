@@ -28,6 +28,34 @@ void* cs2x_gc_alloc_atomic(size_t size)
     return memory;
 }
 
+/*
+ * The resize function of the collector (Array.Resize), which is GC_REALLOC. BoehmGC keeps the
+ * object where it is while it fits the memory it has (GC_size) and at least half of that stays
+ * in use; otherwise it allocates another one, copies and frees the old one at once, so nothing
+ * may use a reference to the old object afterwards. An object that grows by less than its size
+ * is taken to be one of many steps and gets half as much room again. What is new in the object
+ * is zero: GC_REALLOC clears what an object gives up, but not what an atomic one gains.
+ */
+void* cs2x_gc_resize(void* object, size_t old_size, size_t size)
+{
+    void* result = object;
+    if (size > GC_size(object))
+    {
+        size_t room = size;
+        if (size - old_size < old_size && size <= (size_t)-1 - size / 2) room = size + size / 2;
+        result = GC_REALLOC(object, room);
+        if (result == NULL && room != size) result = GC_REALLOC(object, size);
+        if (result == NULL) return NULL;
+    }
+    else if (size < old_size)
+    {
+        result = GC_REALLOC(object, size);
+        if (result == NULL) return NULL;
+    }
+    if (size > old_size) memset((char*)result + old_size, 0, size - old_size);
+    return result;
+}
+
 void cs2x_gc_collect(void)
 {
     GC_gcollect();

@@ -1240,6 +1240,116 @@ void* cs2x_gc_alloc_atomic(size_t size)
     return cs2x_gc_allocate(size, 1);
 }
 
+/*
+ * Takes the free blocks behind a large object into it, so that it has "want" blocks: those the
+ * segment has had in use and, at its end, blocks it has not had yet. Returns 0 when a block
+ * behind it is in use or the segment ends. The caller holds the lock of the heap.
+ */
+static int cs2x_gc_grow_run(cs2x_gc_segment* segment, size_t index, size_t want)
+{
+    cs2x_gc_block* first = &segment->blocks[index];
+    size_t run = first->run;
+    size_t end = index + want;
+    size_t each;
+    if (want > segment->count - index) return 0;
+    for (each = index + run; each < end && each < segment->committed; each++)
+    {
+        if (segment->blocks[each].kind > CS2X_GC_FREE_DIRTY) return 0;
+    }
+    if (end > segment->committed)
+    {
+        size_t need = end - segment->committed;
+        size_t step = need > CS2X_GC_COMMIT_STEP ? need : CS2X_GC_COMMIT_STEP;
+        if (step > segment->count - segment->committed) step = segment->count - segment->committed;
+        if (!cs2x_gc_commit(segment, segment->committed + step))
+        {
+            if (step == need || !cs2x_gc_commit(segment, segment->committed + need)) return 0;
+        }
+    }
+    for (each = index + run; each < end; each++)
+    {
+        if (segment->blocks[each].kind == CS2X_GC_FREE_DIRTY) memset(segment->base + each * CS2X_GC_BLOCK, 0, CS2X_GC_BLOCK);
+        segment->blocks[each].kind = CS2X_GC_REST;
+        segment->blocks[each].run = (cs2x_uint32)(each - index);
+    }
+    segment->free_blocks -= want - run;
+    first->run = (cs2x_uint32)want;
+    cs2x_gc_allocated += (want - run) * CS2X_GC_BLOCK;
+    return 1;
+}
+
+/*
+ * The resize function of the collector (Array.Resize): the object with room for "size" bytes,
+ * of which the first "old_size" are in use. It is the same object wherever that can be:
+ *
+ *   - a cell has the size of its class, so an object grows in it up to that size, and stays
+ *     in it while at least half of the cell is in use (always, in a cell of 8 granules or less);
+ *   - an object of whole blocks takes the free blocks behind it when it grows, and gives the
+ *     blocks it no longer reaches back when it shrinks.
+ *
+ * Otherwise the object moves: a new one is allocated, what the old one held is copied, and the
+ * old one is left to the next collection, so a reference something else still has to it stays
+ * valid (and sees an object nothing writes to any more). An object that grows by less than its
+ * size is taken to be one of many steps and gets half as much room again, which the following
+ * steps grow into without a copy. What is new in the object is zero. NULL when there is no memory.
+ */
+void* cs2x_gc_resize(void* object, size_t old_size, size_t size)
+{
+    cs2x_gc_segment* segment;
+    size_t capacity = 0;
+    size_t room;
+    int atomic = 0;
+    int stays = 0;
+    void* moved;
+
+    CS2X_GC_LOCK();
+    segment = cs2x_gc_find((size_t)object);
+    if (segment != NULL)
+    {
+        size_t index = ((size_t)object - (size_t)segment->base) >> CS2X_GC_BLOCK_SHIFT;
+        cs2x_gc_block* block = &segment->blocks[index];
+        atomic = block->kind & 1;
+        if (block->kind == CS2X_GC_SMALL || block->kind == CS2X_GC_SMALL_ATOMIC)
+        {
+            capacity = cs2x_gc_class_size[block->size_class];
+            stays = size <= capacity && (size >= old_size || size >= capacity / 2 || capacity <= 8 * CS2X_GC_GRANULE);
+        }
+        else if (size > CS2X_GC_SMALL_LIMIT && size <= (size_t)-1 - CS2X_GC_BLOCK)
+        {
+            size_t run = block->run;
+            size_t want = (size + (CS2X_GC_BLOCK - 1)) >> CS2X_GC_BLOCK_SHIFT;
+            if (want < run)
+            {
+                size_t each;
+                for (each = index + want; each < index + run; each++) segment->blocks[each].kind = CS2X_GC_FREE_DIRTY;
+                segment->free_blocks += run - want;
+                segment->no_run = 0;
+                block->run = (cs2x_uint32)want;
+                stays = 1;
+            }
+            else
+            {
+                stays = want == run || cs2x_gc_grow_run(segment, index, want);
+            }
+        }
+    }
+    CS2X_GC_UNLOCK();
+
+    if (stays)
+    {
+        if (size > old_size) memset((char*)object + old_size, 0, size - old_size);
+        return object;
+    }
+
+    room = size;
+    if (size > old_size && size - old_size < old_size && size <= (size_t)-1 - size / 2) room = size + size / 2;
+    moved = cs2x_gc_allocate(room, atomic);
+    if (moved == NULL && room != size) moved = cs2x_gc_allocate(size, atomic);
+    if (moved == NULL) return NULL;
+    memcpy(moved, object, old_size < size ? old_size : size);
+    return moved;
+}
+
 void cs2x_gc_collect(void)
 {
     CS2X_GC_LOCK();

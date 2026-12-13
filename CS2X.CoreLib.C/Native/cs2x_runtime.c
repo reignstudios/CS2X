@@ -193,6 +193,29 @@ cs2x_array* cs2x_array_new(const cs2x_type* type, cs2x_int32 length)
     return array;
 }
 
+/*
+ * Array.Resize. .NET always makes a new array and copies; here the array is resized by the
+ * collector, as realloc does, and is the same object wherever the collector has the room: then
+ * every reference to it sees the new length. Where it has to move, the result is another
+ * object, and a reference to the old one must not be used any more. Elements that are new are
+ * zero. The length is written while the array holds that many elements: before the array
+ * shrinks and after it has grown, so a collection in between reads none it does not have.
+ */
+cs2x_array* cs2x_array_resize(cs2x_array* array, cs2x_int32 length)
+{
+    const cs2x_type* type = array->object.type;
+    size_t old_size = (size_t)type->data_offset + (size_t)type->size * (size_t)array->length;
+    size_t size = (size_t)type->data_offset + (size_t)type->size * (size_t)length;
+    cs2x_array* result;
+    if (old_size < sizeof(cs2x_array)) old_size = sizeof(cs2x_array);
+    if (size < sizeof(cs2x_array)) size = sizeof(cs2x_array);
+    if (length < array->length) array->length = length;
+    result = (cs2x_array*)cs2x_gc_resize(array, old_size, size);
+    if (result == NULL) cs2x_fatal("out of memory");
+    result->length = length;
+    return result;
+}
+
 cs2x_object* cs2x_box(const cs2x_type* type, const void* value)
 {
     cs2x_object* object = (cs2x_object*)cs2x_alloc(type, (size_t)type->data_offset + (size_t)type->size);

@@ -30,6 +30,25 @@ public final class Arrays
         java.lang.System.arraycopy(source, sourceIndex, destination, destinationIndex, length);
     }
 
+    /**
+     * Array.Resize: java.util.Arrays.copyOf, which is how Java resizes an array (a Java array
+     * has a fixed size, so the result is a new one). Null for an array of structs, which holds
+     * one object per element: the caller makes the new array and copies the values.
+     */
+    public static java.lang.Object copyOf(java.lang.Object array, int length)
+    {
+        if (array instanceof int[] values) return java.util.Arrays.copyOf(values, length);
+        if (array instanceof Value[]) return null;
+        if (array instanceof java.lang.Object[] values) return java.util.Arrays.copyOf(values, length);
+        if (array instanceof byte[] values) return java.util.Arrays.copyOf(values, length);
+        if (array instanceof char[] values) return java.util.Arrays.copyOf(values, length);
+        if (array instanceof long[] values) return java.util.Arrays.copyOf(values, length);
+        if (array instanceof double[] values) return java.util.Arrays.copyOf(values, length);
+        if (array instanceof float[] values) return java.util.Arrays.copyOf(values, length);
+        if (array instanceof short[] values) return java.util.Arrays.copyOf(values, length);
+        return java.util.Arrays.copyOf((boolean[])array, length);
+    }
+
     /** Array.Copy with --argument-checks. */
     public static void copyChecked(java.lang.Object source, int sourceIndex, java.lang.Object destination, int destinationIndex, int length)
     {

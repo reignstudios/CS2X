@@ -19,6 +19,46 @@ namespace System
         {
             Copy(sourceArray, 0, destinationArray, 0, length);
         }
+        /// <summary>
+        /// Gives the array <paramref name="newSize"/> elements: those it has stay, and new ones are
+        /// zero or null. Unlike .NET, which always makes a new array and copies, the array is
+        /// resized as JavaScript resizes one: an array of references or structs in place (its "length", and "push"), and an array of numbers, which is a typed array and has a fixed size, as a new one. So after the call every other reference to the array is one of
+        /// two things, and code must not rely on which: a reference to the resized array, or a
+        /// reference to an array that is no longer in use. Only the variable passed here is good
+        /// to use afterwards.
+        /// </summary>
+        public static void Resize<T>(ref T[] array, int newSize)
+        {
+#if CS2X_ARGUMENT_CHECKS
+            if (newSize < 0)
+            {
+                CS2X.ArgumentChecks.Failed();
+                throw new ArgumentOutOfRangeException("newSize");
+            }
+#endif
+            if (array == null)
+            {
+                array = new T[newSize];
+                return;
+            }
+            int length = array.Length;
+            if (newSize == length) return;
+            if (IsTyped(array)) array = (T[])ResizeTyped(array, newSize);
+            else if (newSize < length) Truncate(array, newSize);
+            else Append(array, new T[newSize - length]);
+        }
+
+        [CS2X.Native("cs2x_array_is_typed")]
+        private static extern bool IsTyped(Array array);
+
+        [CS2X.Native("cs2x_array_resize_typed")]
+        private static extern Array ResizeTyped(Array array, int newSize);
+
+        [CS2X.Native("cs2x_array_truncate")]
+        private static extern void Truncate(Array array, int newSize);
+
+        [CS2X.Native("cs2x_array_append")]
+        private static extern void Append(Array array, Array added);
     }
 
     /// <summary>Base of all delegate types. The layout is owned by the native runtime (cs2x_delegate).</summary>

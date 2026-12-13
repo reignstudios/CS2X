@@ -15,6 +15,35 @@ namespace System
         {
             Copy(sourceArray, 0, destinationArray, 0, length);
         }
+
+        /// <summary>
+        /// Gives the array <paramref name="newSize"/> elements: those it has stay, and new ones are
+        /// zero or null. Unlike .NET, which always makes a new array and copies, the array is
+        /// resized by the garbage collector, as realloc does in C, and stays the same object
+        /// wherever the collector has the room. So after the call every other reference to the
+        /// array is one of two things, and code must not rely on which: a reference to the
+        /// resized array, or a reference to an array that is no longer in use (with BoehmGC its
+        /// memory is freed at once). Only the variable passed here is good to use afterwards.
+        /// </summary>
+        public static void Resize<T>(ref T[] array, int newSize)
+        {
+#if CS2X_ARGUMENT_CHECKS
+            if (newSize < 0)
+            {
+                CS2X.ArgumentChecks.Failed();
+                throw new ArgumentOutOfRangeException("newSize");
+            }
+#endif
+            if (array == null)
+            {
+                array = new T[newSize];
+                return;
+            }
+            if (array.Length != newSize) array = (T[])ResizeNative(array, newSize);
+        }
+
+        [CS2X.Native("cs2x_array_resize")]
+        private static extern Array ResizeNative(Array array, int newSize);
     }
 
     /// <summary>Base of all delegate types. The layout is owned by the native runtime (cs2x_delegate).</summary>

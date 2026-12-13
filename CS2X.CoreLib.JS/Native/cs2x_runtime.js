@@ -828,6 +828,38 @@ function cs2x_array_new_struct(length, type)
     return result;
 }
 
+/*
+ * Array.Resize. An array of numbers is a typed array, which has a fixed size: the resized one is
+ * a new typed array of the same kind with the elements that stay. Every other array is a
+ * JavaScript array and is resized in place: "length" takes elements off its end, and the new
+ * elements of one that grows are those of an array made for them (null, or a struct each).
+ */
+function cs2x_array_is_typed(array)
+{
+    return ArrayBuffer.isView(array);
+}
+
+function cs2x_array_resize_typed(array, length)
+{
+    var result;
+    if (array.$w !== undefined) length *= 2;
+    result = new array.constructor(length);
+    if (array.$w !== undefined) result.$w = array.$w;
+    result.set(length < array.length ? array.subarray(0, length) : array);
+    return result;
+}
+
+function cs2x_array_truncate(array, length)
+{
+    array.length = length;
+}
+
+function cs2x_array_append(array, added)
+{
+    var i, length = added.length;
+    for (i = 0; i < length; i++) array.push(added[i]);
+}
+
 /* "is System.Array". */
 function cs2x_is_array(value)
 {

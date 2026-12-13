@@ -366,6 +366,15 @@ def cs2x_array_copy(source, source_index, destination, destination_index, length
     else:
         destination[destination_index:destination_index + length] = source[source_index:source_index + length]
 
+# Array.Resize: a list is resized in place. The new elements of one that grows are those of a
+# list made for them (zeros, None, or a struct each).
+
+def cs2x_array_truncate(array, length):
+    del array[length:]
+
+def cs2x_array_extend(array, added):
+    array.extend(added)
+
 def cs2x_array_copy_check(source, source_index, destination, destination_index, length):
     if source is None or destination is None:
         cs2x_argument_check_failed()

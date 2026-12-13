@@ -259,6 +259,14 @@ typedef struct cs2x_delegate {
 void cs2x_gc_init(void);
 void* cs2x_gc_alloc(size_t size);        /* zeroed memory that may hold references */
 void* cs2x_gc_alloc_atomic(size_t size); /* zeroed memory that never holds references */
+/*
+ * The collector's resize function: the object, of which "old_size" bytes are in use, with room
+ * for "size" bytes. It is the same object where the collector can grow or shrink it in place,
+ * else another one with a copy of what the old one held; what is new in it is zero. Whether a
+ * reference to an object that moved stays usable is the collector's choice (PortableGC: yes,
+ * BoehmGC: no), so nothing may rely on it.
+ */
+void* cs2x_gc_resize(void* object, size_t old_size, size_t size);
 void cs2x_gc_collect(void);
 cs2x_int64 cs2x_gc_heap_size(void);
 cs2x_int32 cs2x_gc_collection_count(void);
@@ -270,6 +278,8 @@ CS2X_NORETURN void cs2x_fatal(const char* message);
 
 cs2x_object* cs2x_object_new(const cs2x_type* type);
 cs2x_array* cs2x_array_new(const cs2x_type* type, cs2x_int32 length);
+/* Array.Resize: the array with "length" elements, through the collector's resize function. It is the same array where the collector can resize it in place. */
+cs2x_array* cs2x_array_resize(cs2x_array* array, cs2x_int32 length);
 cs2x_object* cs2x_box(const cs2x_type* type, const void* value);
 /* The value inside a box, after the null check and the type check the build has enabled. */
 void* cs2x_unbox(cs2x_object* object, const cs2x_type* type);
