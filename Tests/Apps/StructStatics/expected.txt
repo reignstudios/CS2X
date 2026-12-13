@@ -9,7 +9,7 @@ before the first call
 a default value of a generic type
 before the first call
 16
-a virtual method
+an overridden method
 before the first call
 no. 7
 initializers only

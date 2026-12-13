@@ -535,22 +535,19 @@ False
 4294967296
 True
 False
--- boxes
+-- copies
 4294967297
 4294967295
 True
-False
+True
 False
 False
 True
-False
 True
-False
 True
-False
 42949672964294967296
 True
-19
+104
 7
 8
 -- tuples

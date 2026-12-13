@@ -80,7 +80,7 @@ Each option applies to the whole build: every project, the core library included
 |---|---|---|
 | `--null-checks` | off | Using a null reference raises `NullReferenceException`. |
 | `--bounds-checks` | off | An array or string index out of range raises `IndexOutOfRangeException`. A negative length of a new array raises `OverflowException`. |
-| `--cast-checks` | off | A wrong cast or unboxing raises `InvalidCastException`. `is` and `as` test the type in every build. |
+| `--cast-checks` | off | A wrong cast raises `InvalidCastException`. `is` and `as` test the type in every build. |
 | `--arithmetic-checks` | off | Integer division by zero raises `DivideByZeroException`. The smallest integer divided by -1 raises `OverflowException`. |
 | `--argument-checks` | off | Library routines validate their arguments: `Substring`, `Array.Copy`, `new string(...)`, null passed to `Format` and `Parse`. |
 | `--checks` | off | All five checks above, for debugging. It does not turn on `--stack-nulling`. |
@@ -425,23 +425,37 @@ What differs from .NET:
 
 The test programs are `Tests/Runtime/StaticConstructorOrder` and `Tests/Runtime/StaticConstructorThread`, each with what CS2X prints (`expected.txt`) and what .NET prints (`dotnet.txt`).
 
+### A value type is not an object
+
+A value type (a primitive, an enum, a struct, a tuple, a nullable value) is not an object in CS2X, and nothing is boxed. What .NET does by boxing is an error when the program is built:
+
+```csharp
+object held = 5;                  // CS2X1033: a value type is not an object
+Console.WriteLine(point);         // CS2X1033: write Console.WriteLine(point.ToString())
+string.Format("{0}", 5);          // CS2X1033: write 5.ToString()
+int back = (int)held;             // CS2X1034: an object never holds a value type
+bool same = point.Equals(held);   // CS2X1035: a value type has no Equals(object)
+string name = day.ToString();     // CS2X1036: an enum has no ToString()
+int hash = plain.GetHashCode();   // CS2X1036: a struct that declares no GetHashCode() has none
+```
+
+- **What a value type has.** The methods it declares, `==`, and typed equality (`Equals(T)`). `ToString()` and `GetHashCode()` are called on the value itself. A struct that declares no `ToString()` gives the name of its type, as in .NET. `Equals(object)` may be declared in a struct where C# asks for it; it is not part of the program that is built.
+- **`value is object`.** Answered when the program is built: true for a value, and whether there is a value for a nullable one. A test of an object for a value type (`held is int`) is CS2X1034.
+- **Generic code.** `EqualityComparer<T>.Default.Equals(a, b)` and `.GetHashCode(a)` compare and hash values of a type parameter. They are written out for each type argument: `==` for a primitive or an enum, `Equals(T)` for a struct, the text for strings, `object.Equals` for a class. For `double` and `float` that is `==`, so `NaN` is not equal to `NaN`, where .NET says it is.
+- **A value in an object.** A program that needs one puts the value into an instance of a class it declares.
+
 ### A nullable value type
 
-A nullable value type (`int?`, `Nullable<T>`) is a boxing type: `null` is no value, and a value is a box, the same one `object o = 5;` makes. A value that goes into a nullable type is boxed, which allocates, and a value that comes out is read from its box. Where speed matters, keep the value in its own type and test for null at the edge (`x ?? 0`, `x.GetValueOrDefault()`, `if (x.HasValue)`).
+A nullable value type (`int?`, `Nullable<T>`) is a struct of a flag and a value, as in .NET: `null` is the struct with the flag off. It is kept where it is declared, nothing is allocated for it, and a copy is a value of its own. Like every value type it is not an object: it is not converted to or from `object`.
 
 ```csharp
 int? none = null;
 int a = none.Value;        // .NET: InvalidOperationException
 int b = (int)none;         // .NET: InvalidOperationException
-object text = "text";
-int? c = (int?)text;       // .NET: InvalidCastException
-int d = c.Value;
 ```
 
-- **The value of one that has none.** Nothing is checked by default: `none.Value` and `(int)none` read through null, as a member of a null reference does. With `--null-checks` they throw `NullReferenceException`, where .NET throws `InvalidOperationException`.
-- **An object of another type.** A cast from `object` to a nullable type is the object itself and is never checked. With `--cast-checks` the wrong type is found where the value is read (`c.Value` above), with `InvalidCastException`, and not at the cast.
-- **What is not there.** `&` and `|` on `bool?`, a conversion operator of a struct applied to a nullable value, `switch` over a nullable value, `+=` and `++` on a nullable value that an indexer or a property with accessors holds, and the static class `System.Nullable`. Each is an error when the program is built, and says what to write.
-- **A generic method.** `ToString`, `Equals` and `GetHashCode` called on a value of a type parameter that is a nullable type holding no value are calls on null, as for a reference; .NET gives `""`, a comparison with null, and `0`. Called on a nullable type that is written out (`int? x; x.ToString()`), they give what .NET gives.
+- **The value of one that has none.** Nothing is checked by default: `none.Value` and `(int)none` give the default of the type (0, false, a struct of zeroes). With `--null-checks` they throw `InvalidOperationException`, as in .NET.
+- **What is not there.** `&` and `|` on `bool?`, a conversion operator of a struct applied to a nullable value, `switch` over a nullable value, `+=` and `++` on a nullable value that an indexer or a property with accessors holds, `Equals(object)`, and the static class `System.Nullable`. Each is an error when the program is built, and says what to write.
 
 Nullable reference types (`string?`, `#nullable enable`, `<Nullable>enable</Nullable>`, the `!` operator) are not part of CS2X and are refused when the program is built: every reference can be null.
 
@@ -579,7 +593,7 @@ A build without a check option has no checks, as on every target. What the check
 |---|---|
 | `--null-checks` | Using a null reference is `AttributeError` or `TypeError` of Python. A call of a method that does not use its object runs; the error comes where a field is read. |
 | `--bounds-checks` | An index past the end of an array or a string is `IndexError` of Python. A negative index counts from the end, as in Python: `a[-1]` is the last element. A new array with a negative length is empty. The test program `Tests/Options/StringEnd`, which reads the character at the length of a string, has its own expected output for this target. |
-| `--cast-checks` | A wrong cast does nothing where it is written; the object is used as it is, and the error of Python comes where a member it does not have is used. Unboxing a null reference with `--cast-checks` and without `--null-checks` raises `InvalidCastException`, where .NET raises `NullReferenceException`. |
+| `--cast-checks` | A wrong cast does nothing where it is written; the object is used as it is, and the error of Python comes where a member it does not have is used. |
 | `--arithmetic-checks` | An integer division or remainder by zero is `ZeroDivisionError` of Python. The smallest `int` or `long` divided by -1 is the positive number, outside the range of the type. |
 
 ### What Python cannot tell apart (Python target)

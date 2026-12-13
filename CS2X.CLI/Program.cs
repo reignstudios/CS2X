@@ -971,7 +971,7 @@ public static class Program
                   --bounds-checks        an array or string index out of range raises
                                          IndexOutOfRangeException, a negative length of a new
                                          array OverflowException
-                  --cast-checks          a wrong cast or unboxing raises InvalidCastException
+                  --cast-checks          a wrong cast raises InvalidCastException
                   --arithmetic-checks    integer division by zero raises DivideByZeroException,
                                          and the smallest integer divided by -1 OverflowException
                   --argument-checks      library routines validate their arguments (Substring,

@@ -106,7 +106,7 @@ public static class Program
 
     private static void Work(object argument)
     {
-        int worker = (int)argument;
+        int worker = ((Argument)argument).Number;
         s_initial[worker] = t_initial;
         t_name = "worker " + worker.ToString();
         for (int i = 0; i < Rounds; i++)
@@ -186,7 +186,7 @@ public static class Program
         for (int i = 0; i < Workers; i++)
         {
             threads[i] = new Thread(Work);
-            threads[i].Start(i);
+            threads[i].Start(new Argument(i));
         }
         for (int i = 0; i < Workers; i++) threads[i].Join();
         taker.Join();
@@ -227,5 +227,16 @@ public static class Program
         Volatile.Write(ref s_box.Wide, 9000000000L);
         Interlocked.MemoryBarrier();
         Console.WriteLine("volatile: " + Volatile.Read(ref s_box.Done).ToString() + " " + Volatile.Read(ref s_ints[0]).ToString() + " " + Volatile.Read(ref s_box.Wide).ToString());
+    }
+}
+
+// What a thread is started with: a value type is not an object in CS2X, so a number is given in an instance of a class.
+public sealed class Argument
+{
+    public readonly int Number;
+
+    public Argument(int number)
+    {
+        Number = number;
     }
 }

@@ -192,7 +192,7 @@ public sealed partial class RoslynLoader
         {
             values[i] = new IRFieldAccess(stable, sourceFields[i]);
 
-            // An element that is or becomes a nullable value: the types of C# say what is boxed.
+            // An element that is or becomes a nullable value.
             ITypeSymbol? from = TupleElementSymbol(expression.Type, i);
             ITypeSymbol? to = TupleElementSymbol(target, i);
             if (to != null && (NullableUnderlying(from) != null || NullableUnderlying(to) != null))
@@ -203,7 +203,7 @@ public sealed partial class RoslynLoader
         return MakeTuple(target, targetFields, values, effects, isExplicit);
     }
 
-    /// <summary>The type C# gives an element of a tuple type, which tells "int?" from object.</summary>
+    /// <summary>The type C# gives an element of a tuple type.</summary>
     private static ITypeSymbol? TupleElementSymbol(IRType type, int index)
     {
         return type.Symbol is INamedTypeSymbol { IsTupleType: true } symbol && index < symbol.TupleElements.Length ? symbol.TupleElements[index].Type : null;
@@ -266,7 +266,7 @@ public sealed partial class RoslynLoader
             {
                 return underlying == null
                     ? new Lifted { Value = element }
-                    : new Lifted { Test = HasValue(element), Value = UnboxValue(Repeat(element), underlying), Box = element };
+                    : new Lifted { Test = HasValue(element), Value = ValueOf(Repeat(element)), Nullable = element };
             }
             return LiftedEquality(
                 Element(left, leftValue), Element(right, rightValue), isEquality,
@@ -658,7 +658,7 @@ public sealed partial class RoslynLoader
             IRExpression converted = isNullable ? ConvertNullable(value, symbol, target.Symbol!, false) : Coerce(value, target.Type!);
             // An element of a held tuple is read when it is written. Where the value of the
             // deconstruction is used it is read again for that, so one that is converted in a
-            // way that must happen once (a box, a tuple that is made) is held as well.
+            // way that must happen once (a nullable value or a tuple that is made) is held as well.
             bool isReadAgain = isStable && (!parts.KeepsValues || ReferenceEquals(converted, value)
                 || converted is IRCast { Kind: IRCastKind.Numeric or IRCastKind.Upcast } cast && ReferenceEquals(cast.Operand, value));
             if (!direct && !isReadAgain && !IRAnalysis.IsConstant(converted))

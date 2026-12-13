@@ -31,7 +31,6 @@ public static class Program
     private static (int, int) FromCall(int a, int b) { return (a, b) = Both(); }
     private static (int, int) FromTuple(int a, int b, (int, int) pair) { return (a, b) = pair; }
     private static (long, long) Widened(long a, long b, int c) { return (a, b) = (c, 2); }
-    private static (object, int) Boxed(object a, int b, (int, int) pair) { return (a, b) = pair; }
     private static (int, int) Discard(int b) { return (_, b) = (Next(), 2); }
     private static (int, int) Discards() { return (_, _) = Both(); }
     private static (int, (int, int)) InNested(int a, int b, int c) { return (a, (b, c)) = Nested(); }
@@ -51,7 +50,7 @@ public static class Program
         int[] items = new int[4];
         Statement(1, 2);
         Console.WriteLine(Constants(1, 2).Item1 + Swap(1, 2).Item1 + FromCall(1, 2).Item1 + FromTuple(1, 2, (3, 4)).Item1 + Widened(1, 2, 3).Item1
-            + (int)Boxed(null, 1, (3, 4)).Item1 + Discard(1).Item1 + Discards().Item1 + InNested(1, 2, 3).Item1 + Chain(1, 2, 3, 4).Item1
+            + Discard(1).Item1 + Discards().Item1 + InNested(1, 2, 3).Item1 + Chain(1, 2, 3, 4).Item1
             + Field(node, 1).Item1 + Element(items, 0).Item1 + Property(node, 1).Item1);
     }
 }

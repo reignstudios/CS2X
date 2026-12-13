@@ -62,8 +62,8 @@ public static class Program
         Console.WriteLine("null: [" + null + "]");
         string nothing = null;
         Console.WriteLine("null: [" + nothing + "]");
-        object boxed = 99;
-        Console.WriteLine("boxed: " + boxed);
+        object held = "99";
+        Console.WriteLine("object: " + held);
 
         int answer = 42;
         string name = "CS2X";

@@ -61,12 +61,12 @@ public static class Program
 
     private static void ReadBusy(object argument)
     {
-        s_seen[(int)argument] = Busy.Value;
+        s_seen[((Argument)argument).Number] = Busy.Value;
     }
 
     private static void AddTable(object argument)
     {
-        int index = (int)argument;
+        int index = ((Argument)argument).Number;
         for (int round = 0; round < 1000; round++)
         {
             lock (Shared.Gate)
@@ -82,7 +82,7 @@ public static class Program
         for (int i = 0; i < threads.Length; i++)
         {
             threads[i] = new Thread(ReadBusy);
-            threads[i].Start(i);
+            threads[i].Start(new Argument(i));
         }
         int mine = Busy.Value;
         for (int i = 0; i < threads.Length; i++) threads[i].Join();
@@ -99,10 +99,21 @@ public static class Program
         for (int i = 0; i < adders.Length; i++)
         {
             adders[i] = new Thread(AddTable);
-            adders[i].Start(i);
+            adders[i].Start(new Argument(i));
         }
         for (int i = 0; i < adders.Length; i++) adders[i].Join();
         Console.WriteLine("constructed " + Counter.Shared + " time(s), a lock and a table made by a static constructor: " + Shared.Total);
         Console.WriteLine("done");
+    }
+}
+
+// What a thread is started with: a value type is not an object in CS2X, so a number is given in an instance of a class.
+public sealed class Argument
+{
+    public readonly int Number;
+
+    public Argument(int number)
+    {
+        Number = number;
     }
 }

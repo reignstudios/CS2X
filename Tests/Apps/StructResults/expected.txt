@@ -59,7 +59,6 @@ chain: 5003
 filled: 22, 21
 array[1] after Bump: 33, 37
   element
-boxed: 19, 31
 made[0]: 62, 38
 made[1]: 8, 9
 made[2]: 31, 19

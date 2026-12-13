@@ -42,16 +42,14 @@ namespace System
     }
 
     /// <summary>
-    /// Base of structs and enums. Its methods run on boxed values: the defaults compare and hash the
-    /// bytes of the value, which is exact for enums; structs that are compared should override them.
+    /// What C# names as the base of structs and enums. In CS2X a value type is not an object and
+    /// has no base: it has the methods it declares and no other, it is never boxed, and no
+    /// variable of this type or of System.Enum ever holds a value. Equals(object) belongs to
+    /// classes only: no value type of the core library declares it, one a program declares is
+    /// never compiled, and calling it on a value is an error.
     /// </summary>
     public abstract class ValueType
     {
-        [CS2X.Native("cs2x_value_equals")]
-        public override extern bool Equals(object obj);
-
-        [CS2X.Native("cs2x_value_get_hash_code")]
-        public override extern int GetHashCode();
     }
 
     public abstract class Enum : ValueType
@@ -71,9 +69,11 @@ namespace System
     }
 
     /// <summary>
-    /// A nullable value type, "T?". CS2X compiles it as a boxing type: the value in a box, or null
-    /// for no value. The compiler writes every use of these members itself (a test for null, an
-    /// unboxing), so they are declared here for C# to know them and none of them is compiled.
+    /// A nullable value type, "T?": a value and a flag that says whether there is one. It is a
+    /// plain struct, kept where it is declared like any other struct, and nothing is allocated
+    /// for it. The compiler reads the two fields itself for "x == null", "x.HasValue", "x.Value",
+    /// "x ?? y", "x?.M()" and the lifted operators, so they must be the first two fields, in this
+    /// order. Like every value type it is not an object and has no Equals(object).
     /// </summary>
     public struct Nullable<T> where T : struct
     {
@@ -94,11 +94,22 @@ namespace System
 
         public T GetValueOrDefault(T defaultValue) { return hasValue ? value : defaultValue; }
 
-        public override bool Equals(object other) { return hasValue ? value.Equals(other) : other == null; }
-
         public override int GetHashCode() { return hasValue ? value.GetHashCode() : 0; }
 
         public override string ToString() { return hasValue ? value.ToString() : ""; }
+
+#if CS2X_NULL_CHECKS
+        /// <summary>
+        /// What "x.Value" and "(T)x" read in a build with --null-checks: no value is an
+        /// InvalidOperationException, as in .NET. Without the option the method does not exist
+        /// and the value field is read.
+        /// </summary>
+        internal T CheckedValue()
+        {
+            if (!hasValue) throw new InvalidOperationException("Nullable object must have a value.");
+            return value;
+        }
+#endif
     }
 
     public abstract class Type

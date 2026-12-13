@@ -25,7 +25,7 @@ namespace CS2X.Emitter.Python;
 ///               into it. See PythonEmitter.Expressions.cs, "Structs".
 ///   primitive,  bool is bool, double and float are float (a float is a double inside), and
 ///   enum        every integer type is an int that the code keeps in the range of its C# type
-///               (PythonEmitter.Numbers.cs). A boxed value is an object of a small class.
+///               (PythonEmitter.Numbers.cs). A value type is not an object and is never boxed.
 ///   string      the text type of Python (str, or unicode on Python 2.7), a char a number.
 ///   object      the root class of the program. A string, an array and a delegate in a
 ///               variable of type object are the Python values themselves.

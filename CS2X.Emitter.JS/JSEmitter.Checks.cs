@@ -83,7 +83,6 @@ public sealed partial class JSEmitter
             case IRNewArray:
             case IRDelegateCreation:
             case IRLiteral { Value: not null }:
-            case IRCast { Kind: IRCastKind.Box }:
                 return false;
             case IRCast { Kind: IRCastKind.Upcast } cast:
                 return NeedsNullCheck(cast.Operand);
@@ -335,24 +334,6 @@ public sealed partial class JSEmitter
         if (IRAnalysis.IsRepeatable(operand)) return $"((({value} === null) || {TypeTest(value, cast.Type)}) ? {value} : {ThrowInvalidCast}())";
         string temporary = NewTemporary();
         return $"(((({temporary} = {Unwrap(value)}) === null) || {TypeTest(temporary, cast.Type)}) ? {temporary} : {ThrowInvalidCast}())";
-    }
-
-    /// <summary>
-    /// Unboxing: the box the value is in ("v", and "v$hi" for a long or ulong), after the checks
-    /// of the build (the box is not null, and is one of the type).
-    /// </summary>
-    private string UnboxedFrom(IRCast cast)
-    {
-        IRExpression operand = cast.Operand;
-        if (!_options.CastChecks) return NotNull(operand);
-
-        string failed = Helper("$ub", "Unboxing what is not a box of the type.", "o",
-            _options.NullChecks ? $"if (o === null) {ThrowNullReference}();" : "",
-            $"{ThrowInvalidCast}();");
-        string value = Val(operand);
-        if (IRAnalysis.IsRepeatable(operand)) return $"({TypeTest(value, cast.Type)} ? {value} : {failed}({Unwrap(value)}))";
-        string temporary = NewTemporary();
-        return $"({TypeTest($"({temporary} = {Unwrap(value)})", cast.Type)} ? {temporary} : {failed}({temporary}))";
     }
 
     /// <summary>

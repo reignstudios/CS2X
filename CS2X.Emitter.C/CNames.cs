@@ -10,7 +10,7 @@ namespace CS2X.Emitter.C;
 ///   type            Namespace_Type            (generic arguments are appended)
 ///   method          Type_Method               (+ type arguments, + "__" parameter types when overloaded)
 ///   static field    Type_Field
-///   synthesized     Type__vtable, Type__vt, Type__box, Type__default, Type__cctor
+///   synthesized     Type__vtable, Type__vt, Type__default, Type__cctor
 /// Every global name goes through one table, so two C# names that sanitize to the same C identifier
 /// get a numeric suffix. C89's 31-character significance limit for identifiers is not handled yet.
 /// </summary>
@@ -135,7 +135,6 @@ internal sealed class CNames
             // Reserve the synthesized names that belong to this type.
             _globals.Add(name + "__vtable");
             _globals.Add(name + "__vt");
-            _globals.Add(name + "__box");
             _globals.Add(name + "__default");
 
         }
@@ -198,7 +197,6 @@ internal sealed class CNames
 
     public string VTableStruct(IRType type) => Type(type) + "__vtable";
     public string VTableInstance(IRType type) => Type(type) + "__vt";
-    public string BoxStruct(IRType type) => Type(type) + "__box";
     public string DefaultValue(IRType type) => Type(type) + "__default";
 
 }

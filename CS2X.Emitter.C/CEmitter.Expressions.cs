@@ -663,7 +663,6 @@ public sealed partial class CEmitter
             case IRNewArray:
             case IRDelegateCreation:
             case IRLiteral { Value: not null }:
-            case IRCast { Kind: IRCastKind.Box }:
                 return false;
             case IRCast { Kind: IRCastKind.Upcast } cast:
                 return NeedsNullCheck(cast.Operand);
@@ -1150,34 +1149,6 @@ public sealed partial class CEmitter
                     string value = ValueCore(operand, effects);
                     if (!_options.CastChecks) return CType(operand.Type) == cType && !cast.IsWritten ? value : $"(({cType}){value})";
                     return $"(({cType})cs2x_cast({AsObject(operand.Type, value)}, {TypeInfo(cast.Type)}))";
-                }
-
-            case IRCastKind.Box:
-                {
-                    Safepoint();
-                    string address;
-                    if (_shadow && IsLValue(operand) && !HeldAddress(operand, Array.Empty<Operand>()))
-                    {
-                        // The value is in an object nothing holds while the box is allocated: a copy is boxed.
-                        string copy = NewTemporary(CType(operand.Type));
-                        effects.Add($"{copy} = {Unwrap(ValueCore(operand, effects))}");
-                        address = "&" + copy;
-                    }
-                    else
-                    {
-                        address = Address(operand, effects);
-                    }
-                    string boxed = $"cs2x_box({TypeInfo(operand.Type)}, {address})";
-                    return cType == "cs2x_object*" ? boxed : $"(({cType}){boxed})";
-                }
-
-            case IRCastKind.Unbox:
-                {
-                    // cs2x_unbox makes the null check and the type check that the build has enabled;
-                    // with neither, the value is read straight out of the box.
-                    string value = ValueCore(operand, effects);
-                    string unbox = _options.CastChecks || NeedsNullCheck(operand) ? "cs2x_unbox" : "CS2X_BOX_VALUE";
-                    return $"(*({cType}*){unbox}({AsObject(operand.Type, value)}, {TypeInfo(cast.Type)}))";
                 }
 
             default:

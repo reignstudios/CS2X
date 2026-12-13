@@ -148,12 +148,11 @@ public static class Program
         Console.WriteLine("before the first call");
         Console.WriteLine(slot.Width());
 
-        Console.WriteLine("a virtual method");
+        Console.WriteLine("an overridden method");
         Label label = default(Label);
         label.Number = 7;
-        object boxed = label;
         Console.WriteLine("before the first call");
-        Console.WriteLine(boxed.ToString());
+        Console.WriteLine(label.ToString());
 
         Console.WriteLine("initializers only");
         holder.Rate.Amount = 200;

@@ -16,10 +16,11 @@ namespace CS2X.Tests;
 /// Nothing is run here: Tests/Apps/Nullables is the program every target runs against the output
 /// of .NET.
 ///
-/// A nullable value type (<c>int?</c>) is a boxing type: null is no value, and a value is the box
-/// of the target, the one <c>object o = 5;</c> makes. IntermediateSyntax has no type for it. The
-/// loader gives it the type <c>object</c> and writes every use with the nodes that existed before:
-/// a boxing, an unboxing, a test for null, a conditional. No emitter knows a nullable type.
+/// A nullable value type (<c>int?</c>) is a value and a flag: the struct <c>System.Nullable</c>
+/// of the core library, made once for each type it is used with like every generic struct. It is
+/// kept where it is declared, nothing is allocated for it, and it is never an object: CS2X has no
+/// boxing. The loader reads its two fields for <c>x == null</c>, <c>x.Value</c>, <c>x ?? y</c>
+/// and the lifted operators, so every emitter sees an ordinary struct and knows no nullable type.
 ///
 /// A nullable reference type (<c>string?</c>) does not exist in CS2X, and a program that asks for
 /// one is refused: in its project file, in a directive, in an annotation and with <c>!</c>.
@@ -59,78 +60,93 @@ public sealed class NullableTests
     // ---- What the loader gives ------------------------------------------------------------------
 
     [Fact]
-    public void A_nullable_value_type_has_no_type_of_its_own()
+    public void A_nullable_value_type_is_a_struct_of_a_flag_and_a_value()
     {
         IRProgram program = Loaded.Value;
-        Assert.DoesNotContain(program.Types, type => type.Name.Contains("Nullable", StringComparison.Ordinal));
 
         // "int? Add(int? a, int? b)", and the field "int? Limit".
         IRMethod add = Method("Add");
-        Assert.Equal("Object", add.ReturnType.Name);
-        Assert.All(add.Parameters, parameter => Assert.Equal("Object", parameter.Type.Name));
+        IRType nullable = add.ReturnType;
+        Assert.Equal("System.Nullable<System.Int32>", nullable.FullName);
+        Assert.Equal(IRTypeKind.Struct, nullable.Kind);
+        Assert.True(nullable.IsNullable);
+        Assert.Equal("Int32", nullable.NullableUnderlying!.Name);
+        Assert.All(add.Parameters, parameter => Assert.Same(nullable, parameter.Type));
         IRType leaf = Assert.Single(program.Types, type => type.Name == "Leaf");
-        Assert.Equal("Object", Assert.Single(leaf.Fields, field => field.Name == "Limit").Type.Name);
+        Assert.Same(nullable, Assert.Single(leaf.Fields, field => field.Name == "Limit").Type);
+
+        // The flag, then the value, and nothing else: no type record, no base type, no virtual method.
+        Assert.Equal(new[] { "Boolean hasValue", "Int32 value" }, nullable.Fields.Select(field => field.Type.Name + " " + field.Name));
+        Assert.Same(nullable.Fields[0], nullable.NullableHasValue);
+        Assert.Same(nullable.Fields[1], nullable.NullableValue);
+        Assert.Null(nullable.BaseType);
+
+        // One struct for each type it is used with.
+        Assert.Equal(
+            new[] { "System.Nullable<Point>", "System.Nullable<System.Int32>", "System.Nullable<System.Int64>" },
+            program.Types.Where(type => type.IsNullable).Select(type => type.FullName).OrderBy(name => name, StringComparer.Ordinal));
     }
 
     [Theory]
-    // A value becomes a box, and no value is null.
-    [InlineData("Box", "return (Object)value;")]
-    [InlineData("Nothing", "return null;")]
-    [InlineData("Created", "return (Object)value;")]
-    [InlineData("WidenValue", "return (Object)(Int64)value;")]
-    // The value of a nullable is what is in the box: nothing is tested.
-    [InlineData("Unbox", "return (Int32)value;")]
-    [InlineData("Cast", "return (Int32)value;")]
-    [InlineData("CastWide", "return (Int64)(Int32)value;")]
-    // Whether there is a value is a test for null.
-    [InlineData("Has", "return (value != null);")]
-    [InlineData("IsNull", "return (value == null);")]
-    [InlineData("IsNotNull", "return (null != value);")]
-    // To another nullable type the value is converted and boxed again; to object and back it is the same box.
-    [InlineData("Widen", "return ((value != null) ? (Object)(Int64)(Int32)value : null);")]
-    [InlineData("AsObject", "return value;")]
-    [InlineData("FromObject", "return value;")]
-    [InlineData("As", "return ((value is Int32) ? value : null);")]
-    [InlineData("Is", "return (value is Int32);")]
-    [InlineData("IsValue", "return (value is Int32);")]
-    public void A_value_is_a_box_and_no_value_is_null(string name, string body)
+    // A value becomes the struct with its flag set, and no value is the default of the struct.
+    [InlineData("Wrap", "return new Nullable<System.Int32>(value);")]
+    [InlineData("Nothing", "return default;")]
+    [InlineData("Created", "return new Nullable<System.Int32>(value);")]
+    [InlineData("WidenValue", "return new Nullable<System.Int64>((Int64)value);")]
+    // The value of a nullable is its second field: nothing is tested.
+    [InlineData("Value", "return value.value;")]
+    [InlineData("Cast", "return value.value;")]
+    [InlineData("CastWide", "return (Int64)value.value;")]
+    // Whether there is a value is its first field.
+    [InlineData("Has", "return value.hasValue;")]
+    [InlineData("IsNull", "return LogicalNot(value.hasValue);")]
+    [InlineData("IsNotNull", "return value.hasValue;")]
+    // To another nullable type the value is converted and the struct is made again.
+    [InlineData("Widen", "return (value.hasValue ? new Nullable<System.Int64>((Int64)value.value) : default);")]
+    // "is" asks whether there is a value where the type fits, and is known where it does not.
+    [InlineData("IsValue", "return value.hasValue;")]
+    [InlineData("IsNullable", "return value.hasValue;")]
+    [InlineData("IsObject", "return value.hasValue;")]
+    [InlineData("IsOther", "return false;")]
+    public void A_value_is_the_struct_and_no_value_is_its_default(string name, string body)
     {
         Assert.Equal(body, Body(Method(name)));
     }
 
     [Theory]
     // An operator gives no value when an operand has none.
-    [InlineData("Add", "return (((a != null) && (b != null)) ? (Object)((Int32)a + (Int32)b) : null);")]
-    [InlineData("AddOne", "return ((a != null) ? (Object)((Int32)a + 1) : null);")]
-    [InlineData("AddWide", "return (((a != null) && (b != null)) ? (Object)((Int64)(Int32)a + (Int64)b) : null);")]
-    [InlineData("Negate", "return ((a != null) ? (Object)Negate((Int32)a) : null);")]
+    [InlineData("Add", "return ((a.hasValue && b.hasValue) ? new Nullable<System.Int32>((a.value + b.value)) : default);")]
+    [InlineData("AddOne", "return (a.hasValue ? new Nullable<System.Int32>((a.value + 1)) : default);")]
+    [InlineData("AddWide", "return ((a.hasValue && b.hasValue) ? new Nullable<System.Int64>(((Int64)a.value + b.value)) : default);")]
+    [InlineData("Negate", "return (a.hasValue ? new Nullable<System.Int32>(Negate(a.value)) : default);")]
     // A comparison is false then, and "==" compares having a value first.
-    [InlineData("Less", "return (((a != null) && (b != null)) && ((Int32)a LessThan (Int32)b));")]
-    [InlineData("LessValue", "return ((a != null) && ((Int32)a LessThan b));")]
-    [InlineData("Equal", "return ((a != null) ? ((b != null) && ((Int32)a == (Int32)b)) : (b == null));")]
-    [InlineData("EqualValue", "return ((a != null) && ((Int32)a == b));")]
-    [InlineData("NotEqual", "return ((a != null) ? ((b == null) || ((Int32)a != (Int32)b)) : (b != null));")]
-    [InlineData("NotEqualValue", "return ((b == null) || (a != (Int32)b));")]
+    [InlineData("Less", "return ((a.hasValue && b.hasValue) && (a.value LessThan b.value));")]
+    [InlineData("LessValue", "return (a.hasValue && (a.value LessThan b));")]
+    [InlineData("Equal", "return (a.hasValue ? (b.hasValue && (a.value == b.value)) : LogicalNot(b.hasValue));")]
+    [InlineData("EqualValue", "return (a.hasValue && (a.value == b));")]
+    [InlineData("NotEqual", "return (a.hasValue ? (LogicalNot(b.hasValue) || (a.value != b.value)) : b.hasValue);")]
+    [InlineData("NotEqualValue", "return (LogicalNot(b.hasValue) || (a != b.value));")]
     public void A_lifted_operator_tests_its_operands_and_works_on_the_values(string name, string body)
     {
         Assert.Equal(body, Body(Method(name)));
     }
 
     [Theory]
-    // Under "??" nothing is boxed: the value is used where it is.
-    [InlineData("Or", "return ((a != null) ? (Int32)a : 0);")]
-    [InlineData("OrOther", "return ((a != null) ? a : b);")]
-    [InlineData("SumOr", "return ((a != null) ? ((Int32)a + 1) : -1);")]
+    // Under "??" no struct is made: the value is used where it is.
+    [InlineData("Or", "return (a.hasValue ? a.value : 0);")]
+    [InlineData("OrOther", "return (a.hasValue ? a : b);")]
+    [InlineData("SumOr", "return (a.hasValue ? (a.value + 1) : -1);")]
     [InlineData("CountOr", "return ((leaf != null) ? leaf.Count : -1);")]
-    [InlineData("LimitOr", "return { temp0 = ((leaf != null) ? leaf.Limit : null); => ((temp0 != null) ? (Int32)temp0 : -1) };")]
-    // The members of Nullable<T> are a test and the value.
-    [InlineData("Default", "return ((a != null) ? (Int32)a : default);")]
-    [InlineData("DefaultOf", "return ((a != null) ? (Int32)a : other);")]
-    [InlineData("Text", "return ((a != null) ? a.ToString() : \"\");")]
-    // "?." that ends in a member of a value type gives a nullable value: the member in a box, or null.
-    [InlineData("Count", "return ((leaf != null) ? (Object)leaf.Count : null);")]
-    [InlineData("Limit", "return ((leaf != null) ? leaf.Limit : null);")]
-    [InlineData("X", "return ((point != null) ? (Object)(Point)point.X : null);")]
+    [InlineData("LimitOr", "return { temp0 = ((leaf != null) ? leaf.Limit : default); => (temp0.hasValue ? temp0.value : -1) };")]
+    // GetValueOrDefault() is the value field, which is the default where there is no value. The
+    // other members of Nullable<T> are methods of the struct.
+    [InlineData("Default", "return a.value;")]
+    [InlineData("DefaultOf", "return a.GetValueOrDefault(other);")]
+    [InlineData("Text", "return a.ToString();")]
+    // "?." that ends in a member of a value type gives a nullable value: the member in the struct, or its default.
+    [InlineData("Count", "return ((leaf != null) ? new Nullable<System.Int32>(leaf.Count) : default);")]
+    [InlineData("Limit", "return ((leaf != null) ? leaf.Limit : default);")]
+    [InlineData("X", "return (point.hasValue ? new Nullable<System.Int32>(point.value.X) : default);")]
     public void Coalescing_members_and_conditional_access(string name, string body)
     {
         Assert.Equal(body, Body(Method(name)));
@@ -138,32 +154,28 @@ public sealed class NullableTests
 
     [Theory]
     // An operand that is not a variable of the method is read once, into a temporary.
-    [InlineData("Field", "return { temp0 = leaf.Limit; => ((temp0 != null) ? (Object)((Int32)temp0 + 1) : null) };")]
-    [InlineData("Computed", "return { temp0 = Find(); => ((temp0 != null) ? (Object)((Int32)temp0 + 1) : null) };")]
-    // "++" and "+=" write a new box, or null.
-    [InlineData("Increment", "a = ((a != null) ? (Object)((Int32)a + 1) : null);")]
-    [InlineData("IncrementField", "{ temp0 = leaf.Limit; => leaf.Limit = ((temp0 != null) ? (Object)((Int32)temp0 + 1) : null) };")]
-    [InlineData("PostIncrement", "return { temp0 = leaf.Limit; leaf.Limit = ((temp0 != null) ? (Object)((Int32)temp0 + 1) : null); => temp0 };")]
-    [InlineData("Compound", "{ temp0 = leaf.Limit; => leaf.Limit = (((temp0 != null) && (step != null)) ? (Object)((Int32)temp0 + (Int32)step) : null) };")]
-    [InlineData("Coalesced", "return (Int32)((leaf.Limit != null) ? leaf.Limit : leaf.Limit = (Object)5);")]
-    public void An_operand_is_read_once_and_a_write_makes_a_new_box(string name, string body)
+    [InlineData("Field", "return { temp0 = leaf.Limit; => (temp0.hasValue ? new Nullable<System.Int32>((temp0.value + 1)) : default) };")]
+    [InlineData("Computed", "return { temp0 = Find(); => (temp0.hasValue ? new Nullable<System.Int32>((temp0.value + 1)) : default) };")]
+    // "++" and "+=" write a new value, or none.
+    [InlineData("Increment", "a = (a.hasValue ? new Nullable<System.Int32>((a.value + 1)) : default);")]
+    [InlineData("IncrementField", "{ temp0 = leaf.Limit; => leaf.Limit = (temp0.hasValue ? new Nullable<System.Int32>((temp0.value + 1)) : default) };")]
+    [InlineData("PostIncrement", "return { temp0 = leaf.Limit; leaf.Limit = (temp0.hasValue ? new Nullable<System.Int32>((temp0.value + 1)) : default); => temp0 };")]
+    [InlineData("Compound", "{ temp0 = leaf.Limit; => leaf.Limit = ((temp0.hasValue && step.hasValue) ? new Nullable<System.Int32>((temp0.value + step.value)) : default) };")]
+    [InlineData("Coalesced", "return (leaf.Limit.hasValue ? leaf.Limit : leaf.Limit = new Nullable<System.Int32>(5)).value;")]
+    public void An_operand_is_read_once_and_a_write_makes_a_new_value(string name, string body)
     {
         Assert.Equal(body, Body(Method(name)));
     }
 
     [Fact]
-    public void The_boxing_and_unboxing_are_the_casts_every_emitter_already_writes()
+    public void Nothing_is_boxed_and_no_cast_stands_for_a_nullable()
     {
-        IRCast box = Assert.IsType<IRCast>(Assert.IsType<IRReturn>(Assert.Single(Method("Box").Body!.Statements)).Value);
-        Assert.Equal(IRCastKind.Box, box.Kind);
-        Assert.Equal("Object", box.Type.Name);
+        // The only casts IntermediateSyntax has are between numbers and between classes.
+        Assert.Equal(new[] { "Downcast", "Numeric", "Upcast" }, Enum.GetNames<IRCastKind>().OrderBy(name => name, StringComparer.Ordinal));
 
-        IRCast unbox = Assert.IsType<IRCast>(Assert.IsType<IRReturn>(Assert.Single(Method("Unbox").Body!.Statements)).Value);
-        Assert.Equal(IRCastKind.Unbox, unbox.Kind);
-        Assert.Equal("Int32", unbox.Type.Name);
-
-        // Nothing of Nullable<T> is called: its members are declared for C# to bind to, and not compiled.
-        Assert.DoesNotContain(Loaded.Value.AllMethods, method => method.DeclaringType.Name.Contains("Nullable", StringComparison.Ordinal));
+        // Of Nullable<T> only what the program calls is compiled, and never an Equals(object).
+        Assert.DoesNotContain(Loaded.Value.AllMethods, method => method.DeclaringType.IsNullable && method.Name == "Equals");
+        Assert.All(Loaded.Value.AllMethods.Where(method => method.DeclaringType.IsNullable), method => Assert.Contains(method.Name, new[] { ".ctor", "ToString", "GetValueOrDefault" }));
     }
 
     // ---- The four emitters -----------------------------------------------------------------------
@@ -176,59 +188,97 @@ public sealed class NullableTests
     private const string App = "Apps/Nullables";
 
     [Fact]
-    public void The_C_emitter_writes_the_box_of_the_collector()
+    public void The_C_emitter_writes_a_struct_held_by_value()
     {
         CCompileResult compiled = TestEnvironment.Transpile(App, COutputMode.SingleFile, BuildOptions.Default);
         Assert.True(compiled.Success, "Transpiling failed:\n" + string.Join("\n", compiled.Diagnostics));
         string source = TestEnvironment.NormalizeNewlines(File.ReadAllText(Assert.Single(compiled.Emit!.SourceFiles, file => Path.GetFileName(file) == "Nullables.c")));
         Assert.Contains(
-            "static cs2x_int32 Program_Or(cs2x_object* value, cs2x_int32 otherwise)\n" +
+            "struct System_Nullable_System_Int32\n" +
             "{\n" +
-            "    return (value != NULL) ? (*(cs2x_int32*)CS2X_BOX_VALUE(value, ((const cs2x_type*)&System_Int32__vt))) : otherwise;\n" +
+            "    cs2x_bool hasValue;\n" +
+            "    cs2x_int32 value;\n" +
+            "};\n",
+            source);
+        Assert.Contains(
+            "static cs2x_int32 Program_Or(System_Nullable_System_Int32 value, cs2x_int32 otherwise)\n" +
+            "{\n" +
+            "    return value.hasValue ? value.value : otherwise;\n" +
             "}\n",
             source);
-        Assert.Contains("            return cs2x_box(((const cs2x_type*)&System_Int32__vt), &i);\n", source);
-        // Nullable<T> itself is no type of the program; only a generic type or a tuple made with one carries the name.
-        Assert.DoesNotMatch(@"\bSystem_Nullable_\w+", source);
+        Assert.Contains(
+            "            t1 = System_Nullable_System_Int32__default;\n" +
+            "            System_Nullable_System_Int32__ctor__Int32(&t1, i);\n" +
+            "            return t1;\n",
+            source);
+        Assert.Contains("    return System_Nullable_System_Int32__default;\n", source);
+
+        // Nothing is allocated for a value type, and none has a type record: there is no box.
+        Assert.DoesNotContain("cs2x_box", source);
+        Assert.DoesNotContain("cs2x_unbox", source);
+        Assert.DoesNotMatch(@"\bSystem_Int32__vt\b", source);
+        Assert.DoesNotMatch(@"\bSystem_Nullable_System_Int32__vt\b", source);
     }
 
     [Fact]
-    public void The_JavaScript_emitter_writes_its_box_object()
+    public void The_JavaScript_emitter_writes_the_object_of_a_struct()
     {
+        // JavaScript has no value types: a struct is an object with its fields, and so is this one.
+        // The caller of a method that returns one passes the object to fill ($r).
         string script = JSTestEnvironment.Script(JSTestEnvironment.Transpile(App, BuildOptions.Default));
         Assert.Equal(
             "function Program_Or(value, otherwise) {\n" +
-            "    return (value !== null) ? value.v : otherwise;\n" +
+            "    return value.hasValue ? value.value : otherwise;\n" +
             "}\n",
             JSTestEnvironment.Function(script, "Program_Or"));
-        Assert.Contains("            return new System_Int32$box(i);\n", JSTestEnvironment.Function(script, "Program_Find"));
+        string find = JSTestEnvironment.Function(script, "Program_Find");
+        Assert.Contains("            return System_Nullable_System_Int32__ctor__Int32($r, i);\n", find);
+        Assert.Contains("    return System_Nullable_System_Int32$zero($r);\n", find);
+        Assert.Contains(
+            "function System_Nullable_System_Int32() {\n" +
+            "    this.hasValue = false;\n" +
+            "    this.value = 0;\n" +
+            "}\n",
+            script);
+        Assert.DoesNotContain("$box", script);
     }
 
     [Fact]
-    public void The_Java_emitter_writes_its_box_class()
+    public void The_Java_emitter_writes_the_class_of_a_struct()
     {
-        string source = JavaTestEnvironment.Source(JavaTestEnvironment.Transpile(App, BuildOptions.Default), "program/Program.java");
+        // Java has no value types: a struct is a final class with its fields, and so is this one.
+        JavaCompileResult compiled = JavaTestEnvironment.Transpile(App, BuildOptions.Default);
+        string source = JavaTestEnvironment.Source(compiled, "program/Program.java");
         Assert.Contains(
-            "    public static int Or(java.lang.Object value, int otherwise) {\n" +
-            "        return (value != null) ? ((system.Int32) value).v : otherwise;\n" +
+            "    public static int Or(system.Nullable_Int32 value, int otherwise) {\n" +
+            "        return value.hasValue ? value.value : otherwise;\n" +
             "    }\n",
             source);
-        Assert.Contains("                return new system.Int32(i);\n", source);
+        Assert.Contains("                return system.Nullable_Int32.$ctor__Int32(new system.Nullable_Int32(), i);\n", source);
+        Assert.Contains("        return new system.Nullable_Int32();\n", source);
+        string nullable = JavaTestEnvironment.Source(compiled, "system/Nullable_Int32.java");
+        Assert.Contains("public final class Nullable_Int32 implements cs2x.runtime.Value {\n", nullable);
+        Assert.Contains("    public boolean hasValue;\n    public int value;\n", nullable);
     }
 
     [Theory]
     [InlineData("python-3.4")]
     [InlineData("python-2.7")]
-    public void The_Python_emitter_writes_its_box_class(string platform)
+    public void The_Python_emitter_writes_the_class_of_a_struct(string platform)
     {
+        // Python has no value types: a struct is an object with slots for its fields, and so is this one.
         string text = PythonTestEnvironment.Program(PythonTestEnvironment.Transpile(App, BuildOptions.Default, platform));
         Assert.Contains(
             "def Program_Or(value, otherwise):\n" +
-            "    return value.v if (value is not None) else otherwise\n",
+            "    return value.value if value.hasValue else otherwise\n",
             text);
-        Assert.Contains("            return System_Int32(i)\n", text);
+        Assert.Contains("            return System_Nullable_System_Int32__ctor__Int32(System_Nullable_System_Int32(), i)\n", text);
+        Assert.Contains("    return System_Nullable_System_Int32_new()\n", text);
+        Assert.Contains(
+            "class System_Nullable_System_Int32(object):\n" +
+            "    __slots__ = (\"hasValue\", \"value\")\n",
+            text);
     }
-
     // ---- Nullable reference types are refused ----------------------------------------------------
 
     public static IEnumerable<TheoryDataRow<string>> Targets()

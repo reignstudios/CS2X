@@ -78,7 +78,6 @@ public sealed partial class RoslynLoader
         _program.ObjectType = GetType(_main.GetSpecialType(SpecialType.System_Object));
         _program.StringType = GetType(_main.GetSpecialType(SpecialType.System_String));
         _program.ArrayType = GetType(_main.GetSpecialType(SpecialType.System_Array));
-        _program.ValueTypeType = GetType(_main.GetSpecialType(SpecialType.System_ValueType));
 
         INamedTypeSymbol? exception = _main.GetTypeByMetadataName("System.Exception");
         if (exception != null) _program.ExceptionType = GetType(exception);
@@ -239,14 +238,6 @@ public sealed partial class RoslynLoader
     {
         if (_types.TryGetValue(symbol, out IRType? existing)) return existing;
 
-        // A nullable value type is a boxing type: the value in a box, or null (RoslynLoader.Nullables.cs).
-        if (NullableUnderlying(symbol) is { } underlying)
-        {
-            GetType(underlying);
-            IRType boxed = ErrorType();
-            _types[symbol] = boxed;
-            return boxed;
-        }
 
         // A tuple type with element names is the same type as the one without them.
         ITypeSymbol plain = StripTupleNames(symbol);
@@ -379,8 +370,11 @@ public sealed partial class RoslynLoader
         Register(symbol, type);
         if (type.NativeName != null && @namespace == ThreadingNamespace) _program.UsesThreadingRuntime = true;
 
-        if (symbol.BaseType != null) type.BaseType = GetType(symbol.BaseType);
+        // A value type is not an object: what C# says it inherits from (System.ValueType,
+        // System.Enum, System.Object) is not part of it here (IRType.BaseType).
+        if (symbol.BaseType != null && !symbol.IsValueType) type.BaseType = GetType(symbol.BaseType);
         if (kind == IRTypeKind.Enum && symbol.EnumUnderlyingType != null) type.EnumUnderlyingType = GetType(symbol.EnumUnderlyingType);
+        if (NullableUnderlying(symbol) is { } underlying) type.NullableUnderlying = GetType(underlying);
         return type;
     }
 
@@ -460,6 +454,8 @@ public sealed partial class RoslynLoader
 
         foreach (IMethodSymbol method in symbol.GetMembers().OfType<IMethodSymbol>())
         {
+            // A value type has no virtual table: a method it declares with "override" is a method of its own.
+            if (type.IsValueType) break;
             if (!(method.IsVirtual || method.IsAbstract || method.IsOverride)) continue;
             if (method.MethodKind is not (MethodKind.Ordinary or MethodKind.PropertyGet or MethodKind.PropertySet)) continue;
             if (method.IsGenericMethod)

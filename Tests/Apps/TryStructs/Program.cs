@@ -777,7 +777,7 @@ public static class Program
             a += Next(ref a);
             c = c + n;
             text = text + n;
-            boxed = a;
+            boxed = a.ToString();
             counter += Next(ref counter) + Next(ref counter);
             Fail(n);
             a = -1;
@@ -839,7 +839,7 @@ public static class Program
             Set(ref flag, true);
             Set(ref c, (char)('b' + n));
             Give(out text, "u" + n);
-            Give(out boxed, n);
+            Give(out boxed, n.ToString());
             Give(out array, new int[n + 1]);
             plain += n;
             Fail(n);
@@ -852,7 +852,7 @@ public static class Program
             Set(ref flag, false);
             Set(ref c, 'z');
             Give(out text, "none");
-            Give(out boxed, -1);
+            Give(out boxed, (-1).ToString());
             Give(out array, null);
             plain = 0;
         }

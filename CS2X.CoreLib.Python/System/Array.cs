@@ -60,7 +60,7 @@ namespace System
     {
         /// <summary>
         /// True for a delegate that calls the same method of the same object, as "==" is. (A
-        /// delegate of a method of a struct or of a boxed value is only equal to itself.)
+        /// delegate of a method of a struct is only equal to itself.)
         /// </summary>
         [CS2X.Native("($0 == $1)")]
         public override extern bool Equals(object obj);

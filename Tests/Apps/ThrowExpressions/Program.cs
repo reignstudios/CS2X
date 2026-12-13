@@ -147,7 +147,7 @@ public static class Throws
     private static Pair Filled(Pair value) { return value.A != 0 ? value : throw new Missing("empty pair", 12); }
     private static (int, string) Both(int number, string text) { return text != null ? (number, text) : throw new Missing("no text", 13); }
     private static int[] Some(int[] items) { return items.Length > 0 ? items : throw new Missing("no items", 14); }
-    private static object Boxed(object value) { return value ?? throw new Missing("no object", 15); }
+    private static object Held(object value) { return value ?? throw new Missing("no object", 15); }
     private static Func<int, int> Callable(Func<int, int> function) { return function ?? throw new Missing("no function", 16); }
     private static int Twice(int value) { return value * 2; }
 
@@ -236,7 +236,7 @@ public static class Throws
         Pair pair = Filled(new Pair(1, 2));
         (int number, string text) = Both(7, "seven");
         Console.WriteLine("  " + PositiveWide(5000000000L) + " " + PositiveReal(1.5) + " " + True(true) + " " + Letter('q') + " " + (int)Shaded(Shade.Dark)
-            + " " + pair.A + pair.B + " " + number + text + " " + Some(node.Items).Length + " " + (int)Boxed(8) + " " + Callable(Twice)(9));
+            + " " + pair.A + pair.B + " " + number + text + " " + Some(node.Items).Length + " " + (string)Held("8") + " " + Callable(Twice)(9));
         int failed = 0;
         try { PositiveWide(-5000000000L); } catch (Missing missing) { failed += missing.Code; Console.WriteLine("  " + Caught(missing)); }
         try { PositiveReal(-1.5); } catch (Missing missing) { failed += missing.Code; }
@@ -246,7 +246,7 @@ public static class Throws
         try { Filled(new Pair()); } catch (Missing missing) { failed += missing.Code; }
         try { Both(1, null); } catch (Missing missing) { failed += missing.Code; }
         try { Some(new int[0]); } catch (Missing missing) { failed += missing.Code; }
-        try { Boxed(null); } catch (Missing missing) { failed += missing.Code; }
+        try { Held(null); } catch (Missing missing) { failed += missing.Code; }
         try { Callable(null); } catch (Missing missing) { failed += missing.Code; }
         Console.WriteLine("  " + failed);
     }
@@ -418,7 +418,7 @@ public static class Throws
         Pair pair = new Pair(1, 2);
         string text = "seven";
         Func<int, int> function = Twice;
-        object boxed = 8;
+        object held = "12345678";
 
         long wideSum = 1L + (wide > 0 ? wide : throw new Missing("wide", 90));
         double realSum = 0.5 + (real > 0 ? real : throw new Missing("real", 91));
@@ -429,8 +429,8 @@ public static class Throws
         int first = FirstOf(text != null ? (7, text) : throw new Missing("tuple", 96));
         int length = (node.Items ?? throw new Missing("items", 97)).Length;
         int called = (function ?? throw new Missing("function", 98))(9);
-        int unboxed = 1 + (int)(boxed ?? throw new Missing("boxed", 99));
-        Console.WriteLine("  " + wideSum + " " + realSum + " " + not + " " + upper + " " + dark + " " + pairSum + " " + first + " " + length + " " + called + " " + unboxed);
+        int counted = 1 + ((string)(held ?? throw new Missing("held", 99))).Length;
+        Console.WriteLine("  " + wideSum + " " + realSum + " " + not + " " + upper + " " + dark + " " + pairSum + " " + first + " " + length + " " + called + " " + counted);
 
         wide = -wide;
         real = -real;
@@ -440,7 +440,7 @@ public static class Throws
         pair = new Pair();
         text = null;
         function = null;
-        boxed = null;
+        held = null;
         int failed = 0;
         try { wideSum = 1L + (wide > 0 ? wide : throw new Missing("wide", 90)); } catch (Missing missing) { failed += missing.Code; Console.WriteLine("  " + Caught(missing) + " " + wideSum); }
         try { realSum = 0.5 + (real > 0 ? real : throw new Missing("real", 91)); } catch (Missing missing) { failed += missing.Code; }
@@ -451,8 +451,8 @@ public static class Throws
         try { first = FirstOf(text != null ? (7, text) : throw new Missing("tuple", 96)); } catch (Missing missing) { failed += missing.Code; Console.WriteLine("  " + Caught(missing) + " " + first); }
         try { length = (empty.Items ?? throw new Missing("items", 97)).Length; } catch (Missing missing) { failed += missing.Code; }
         try { called = (function ?? throw new Missing("function", 98))(9); } catch (Missing missing) { failed += missing.Code; }
-        try { unboxed = 1 + (int)(boxed ?? throw new Missing("boxed", 99)); } catch (Missing missing) { failed += missing.Code; }
-        Console.WriteLine("  " + failed + " " + realSum + " " + not + " " + upper + " " + dark + " " + length + " " + called + " " + unboxed);
+        try { counted = 1 + ((string)(held ?? throw new Missing("held", 99))).Length; } catch (Missing missing) { failed += missing.Code; }
+        Console.WriteLine("  " + failed + " " + realSum + " " + not + " " + upper + " " + dark + " " + length + " " + called + " " + counted);
     }
 
     private static void Statements(Node node, Node empty)

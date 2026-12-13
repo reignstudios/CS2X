@@ -40,8 +40,8 @@ namespace CS2X.Emitter.JS;
 ///    writes into the object the caller gives it, which is the object the value is assigned
 ///    to; a value that is only needed for a moment is in an object that is made once
 ///    (JSEmitter.Results.cs). A function that only reads a struct parameter is given the
-///    caller's object (JSEmitter.Borrow.cs). Only a value that is kept elsewhere (a box, an
-///    element of a new array) is a new object (Type$clone).
+///    caller's object (JSEmitter.Borrow.cs). Only a value that is kept elsewhere (an element
+///    of a new array) is a new object (Type$clone).
 ///
 ///  * By reference. A "ref", "out" or "in" parameter of a type that is not a struct is two
 ///    JavaScript parameters, an object and a key: the storage is object[key]. A field is passed
@@ -49,9 +49,9 @@ namespace CS2X.Emitter.JS;
 ///    reference anywhere lives in a holder object from the start: (holder, "v"). A long or
 ///    ulong has a key for each half.
 ///
-///  * Boxes. A boxed value is an object with the field "v" ("v" and "v$hi" for a long or
-///    ulong), of a constructor per value type whose prototype has the virtual methods (they
-///    take the value out of the box).
+///  * No boxes. A value type is not an object: a number is a JavaScript number and never an
+///    object, and a struct has no virtual methods and no type test. A nullable value ("int?")
+///    is the struct System.Nullable of the core library, the flag and the value.
 ///
 ///  * Arrays. An array of numbers is the typed array of its element type (bool is Uint8Array,
 ///    char is Uint16Array; long and ulong are an Int32Array with two numbers for each
@@ -95,8 +95,7 @@ public sealed partial class JSEmitter
     /// <summary>True when the program makes an array of long or ulong: Array.Length of a System.Array then asks the runtime.</summary>
     private bool _wideArrays;
 
-    /// <summary>The value types the program boxes, unboxes or tests an object for: only these have a box.</summary>
-    private readonly HashSet<IRType> _boxed = new();
+
 
     /// <summary>The array and delegate types the program tests an object for: values of these carry the name of their type.</summary>
     private readonly HashSet<IRType> _tagged = new();
@@ -480,7 +479,7 @@ public sealed partial class JSEmitter
 
     /// <summary>
     /// One pass over every expression of the program, for what has to be known before the first
-    /// function is written: which value types have a box, which array and delegate types are
+    /// function is written: which array and delegate types are
     /// tested for, and which static fields are passed by reference.
     /// </summary>
     private void Scan()
@@ -492,12 +491,7 @@ public sealed partial class JSEmitter
             {
                 switch (expression)
                 {
-                    case IRCast { Kind: IRCastKind.Box } box:
-                        _boxed.Add(box.Operand.Type);
-                        break;
-                    case IRCast { Kind: IRCastKind.Unbox } unbox:
-                        _boxed.Add(unbox.Type);
-                        break;
+
                     case IRCast { Kind: IRCastKind.Downcast } downcast when _options.CastChecks:
                         NoteTest(downcast.Type);
                         break;
@@ -523,8 +517,7 @@ public sealed partial class JSEmitter
 
     private void NoteTest(IRType type)
     {
-        if (type.IsValueType) _boxed.Add(type);
-        else if (type.Kind is IRTypeKind.Array or IRTypeKind.Delegate) _tagged.Add(type);
+        if (type.Kind is IRTypeKind.Array or IRTypeKind.Delegate) _tagged.Add(type);
     }
 
     private void NoteHeldStatics(IRMethod method, IReadOnlyList<IRExpression> arguments)
@@ -604,10 +597,6 @@ public sealed partial class JSEmitter
             if (type.Kind == IRTypeKind.Struct) WriteStruct(w, type);
             else if (HasConstructor(type)) WriteClass(w, type);
         }
-        foreach (IRType type in _types)
-        {
-            if (type.IsValueType && _boxed.Contains(type)) WriteBox(w, type);
-        }
         return w.ToString();
     }
 
@@ -649,7 +638,7 @@ public sealed partial class JSEmitter
         w.Close();
         if (type.BaseType != null && HasConstructor(type.BaseType)) w.Line($"{name}.prototype = Object.create({_names.Type(type.BaseType)}.prototype);");
         w.Line($"{name}.prototype.$n = {StringLiteral(type.FullName)};");
-        WriteSlots(w, type, name, boxed: false);
+        WriteSlots(w, type, name);
         w.Line();
     }
 
@@ -697,25 +686,6 @@ public sealed partial class JSEmitter
         w.Line();
     }
 
-    /// <summary>
-    /// The box of a value type: an object that holds the value in "v" (a long or ulong in "v"
-    /// and "v$hi") and has the virtual methods, which take the value out.
-    /// </summary>
-    private void WriteBox(JSWriter w, IRType type)
-    {
-        string name = _names.Box(type);
-        w.Comment("boxed " + type.FullName);
-        w.Open(IsWide(type) ? $"function {name}(v, v$hi)" : $"function {name}(v)");
-        w.Line("this.v = v;");
-        if (IsWide(type)) w.Line("this.v$hi = v$hi;");
-        w.Close();
-        if (type.BaseType != null && HasConstructor(type.BaseType)) w.Line($"{name}.prototype = Object.create({_names.Type(type.BaseType)}.prototype);");
-        w.Line($"{name}.prototype.$n = {StringLiteral(type.FullName)};");
-        if (type.Kind == IRTypeKind.Enum) w.Line($"{name}.prototype.$b = {Bits(Canon(type.ScalarPrimitive)) / 8};");
-        WriteSlots(w, type, name, boxed: true);
-        w.Line();
-    }
-
     /// <summary>The name of a virtual slot on a prototype. No field has it: "$v" is in no name made from C#.</summary>
     private static string SlotName(IRMethod method)
     {
@@ -724,7 +694,7 @@ public sealed partial class JSEmitter
     }
 
     /// <summary>Puts on a prototype the virtual methods the type implements itself; the others are inherited from the prototype of its base class.</summary>
-    private void WriteSlots(JSWriter w, IRType type, string owner, bool boxed)
+    private void WriteSlots(JSWriter w, IRType type, string owner)
     {
         for (int slot = 0; slot < type.VirtualTable.Count; slot++)
         {
@@ -732,18 +702,7 @@ public sealed partial class JSEmitter
             if (!ReferenceEquals(implementation.DeclaringType, type)) continue;
             if (!HasBody(implementation) && !implementation.IsExtern) continue;
 
-            string function = FunctionReference(implementation);
-            if (!boxed)
-            {
-                w.Line($"{owner}.prototype.{SlotName(implementation)} = {function};");
-                continue;
-            }
-
-            // The method takes the value; a virtual call passes the box.
-            var parameters = new List<string> { "box" };
-            for (int i = 0; i < JSParameterCount(implementation); i++) parameters.Add("a" + i.ToString(CultureInfo.InvariantCulture));
-            string arguments = (IsWide(type) ? "box.v, box.v$hi" : "box.v") + string.Concat(parameters.Skip(1).Select(parameter => ", " + parameter));
-            w.Line($"{owner}.prototype.{SlotName(implementation)} = function ({string.Join(", ", parameters)}) {{ return {function}({arguments}); }};");
+            w.Line($"{owner}.prototype.{SlotName(implementation)} = {FunctionReference(implementation)};");
         }
     }
 

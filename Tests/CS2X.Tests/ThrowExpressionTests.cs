@@ -223,7 +223,7 @@ public sealed class ThrowExpressionTests
         Assert.True(thrower >= 0, "The definition of the method that throws was not found.");
         Assert.Equal(new[] { "{", "    cs2x_throw(((cs2x_object*)exception));", "}" }, lines[(thrower + 1)..(thrower + 4)]);
         Assert.Contains(lines, line => line.Contains("wideSum = ((cs2x_int64)1) + ((wide > 0) ? wide : (", StringComparison.Ordinal)
-            && line.EndsWith("m_CS2X_ThrowExpression_Of_Int64((System_Exception*)t3)));", StringComparison.Ordinal));
+            && line.EndsWith("m_CS2X_ThrowExpression_Of_Int64((System_Exception*)t2)));", StringComparison.Ordinal));
 
         // No other function of the program is marked.
         Assert.All(lines.Where(line => line.StartsWith("CS2X_NORETURN static ", StringComparison.Ordinal)), line => Assert.Contains(" m_CS2X_ThrowExpression_Of_", line));

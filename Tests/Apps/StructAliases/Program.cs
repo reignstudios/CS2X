@@ -587,8 +587,6 @@ public static class Program
 
     private static Vec FieldGiven(Seg line, bool first) { return first ? line.A : line.B; }
 
-    private static object Boxed(Vec value) { return value; }
-
     private static string Text(Vec value) { return value.ToString(); }
 
     private static int Later(Vec value, int ignored) { return value.Code(); }
@@ -774,7 +772,6 @@ public static class Program
         self.Y = 96;
         Vec field = FieldGiven(line, false);
         field.X = 97;
-        object boxed = Boxed(local);
         local.X = local.X + 1;
         Show("paired", paired.Item1);
         Show("lined a", lined.A);
@@ -783,7 +780,6 @@ public static class Program
         Show("through", through);
         Show("self given", self);
         Show("field given", field);
-        Show("boxed", (Vec)boxed);
         Console.WriteLine("text: " + Text(local));
         Show("given local", local);
         Show("given b", line.B);

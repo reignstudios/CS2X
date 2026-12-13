@@ -1361,7 +1361,7 @@ public sealed partial class RoslynLoader
         {
             IRExpression storage = LocalStorage(loopVariable!);
 
-            // "foreach (int? x in numbers)": the types of C# say what is boxed.
+            // "foreach (int? x in numbers)": an element that is or becomes a nullable value.
             ITypeSymbol? elementSymbol = SymbolOf(collectionOperation) is IArrayTypeSymbol arraySymbol ? arraySymbol.ElementType : null;
             ITypeSymbol variableSymbol = Substitute(loopVariable!.Type, _ctx.TypeMap);
             IRExpression value = elementSymbol != null && (NullableUnderlying(elementSymbol) != null || NullableUnderlying(variableSymbol) != null)

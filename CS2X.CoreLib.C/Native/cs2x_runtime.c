@@ -216,34 +216,6 @@ cs2x_array* cs2x_array_resize(cs2x_array* array, cs2x_int32 length)
     return result;
 }
 
-cs2x_object* cs2x_box(const cs2x_type* type, const void* value)
-{
-    cs2x_object* object = (cs2x_object*)cs2x_alloc(type, (size_t)type->data_offset + (size_t)type->size);
-    object->type = type;
-    memcpy((char*)object + type->data_offset, value, (size_t)type->size);
-    return object;
-}
-
-void* cs2x_unbox(cs2x_object* object, const cs2x_type* type)
-{
-#if defined(CS2X_NULL_CHECKS)
-    if (object == NULL)
-    {
-        CS2X_AUDIT("--null-checks");
-        cs2x_throw_null_reference();
-        return NULL;
-    }
-#endif
-#if defined(CS2X_CAST_CHECKS)
-    if (object->type != type)
-    {
-        CS2X_AUDIT("--cast-checks");
-        cs2x_throw_invalid_cast();
-    }
-#endif
-    return CS2X_BOX_VALUE(object, type);
-}
-
 cs2x_delegate* cs2x_delegate_new(const cs2x_type* type, cs2x_object* target, cs2x_function method)
 {
     cs2x_delegate* result = (cs2x_delegate*)cs2x_object_new(type);
@@ -675,52 +647,6 @@ cs2x_int32 cs2x_object_get_hash_code(cs2x_object* object)
 {
     size_t address = (size_t)object;
     return (cs2x_int32)((address >> 4) * 2654435761u);
-}
-
-/*
- * System.ValueType.Equals for value types that do not override it (always enums, sometimes structs):
- * the same type and the same bytes. Padding bytes inside a struct take part in the comparison, so
- * structs that are compared should define their own Equals, as they should in .NET.
- */
-cs2x_bool cs2x_value_equals(cs2x_object* object, cs2x_object* other)
-{
-    const cs2x_type* type = object->type;
-    if (other == NULL || other->type != type) return 0;
-    if ((type->flags & CS2X_TYPE_KIND_MASK) != CS2X_TYPE_VALUE) return (cs2x_bool)(object == other);
-    return (cs2x_bool)(memcmp((const char*)object + type->data_offset, (const char*)other + type->data_offset, type->size) == 0);
-}
-
-/* System.ValueType.GetHashCode: the value itself for small values (enums), a hash of the bytes otherwise. */
-cs2x_int32 cs2x_value_get_hash_code(cs2x_object* object)
-{
-    const cs2x_type* type = object->type;
-    const unsigned char* bytes = (const unsigned char*)object + type->data_offset;
-    cs2x_uint32 hash = 2166136261u;
-    cs2x_uint32 i;
-    if ((type->flags & CS2X_TYPE_KIND_MASK) != CS2X_TYPE_VALUE) return cs2x_object_get_hash_code(object);
-
-    if (type->size == 1) return (cs2x_int32)bytes[0];
-    if (type->size == 2)
-    {
-        cs2x_uint16 value;
-        memcpy(&value, bytes, sizeof(value));
-        return (cs2x_int32)value;
-    }
-    if (type->size == 4)
-    {
-        cs2x_int32 value;
-        memcpy(&value, bytes, sizeof(value));
-        return value;
-    }
-    if (type->size == 8)
-    {
-        cs2x_uint64 value;
-        memcpy(&value, bytes, sizeof(value));
-        return (cs2x_int32)(cs2x_uint32)(value ^ (value >> 32));
-    }
-
-    for (i = 0; i < type->size; i++) hash = (hash ^ bytes[i]) * 16777619u;
-    return (cs2x_int32)hash;
 }
 
 /* ---- Console ------------------------------------------------------------------------------ */

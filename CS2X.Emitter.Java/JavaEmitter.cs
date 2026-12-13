@@ -24,8 +24,8 @@ namespace CS2X.Emitter.Java;
 ///   primitive,  the Java primitive of the same size. Java has no unsigned types: byte, ushort,
 ///   enum        uint and ulong are the signed primitive with the same bits, and the operations
 ///               that differ (division, comparison, shift right, widening) are written for
-///               that. A boxed value is an object of the class the type has in Java
-///               ("system.Int32"), which also holds its methods as static methods.
+///               that. A value type is not an object and is never boxed: the class the type
+///               has in Java ("system.Int32") only holds its methods, as static methods.
 ///   string,     java.lang.String and java.lang.Object themselves. The classes "system.String"
 ///   object      and "system.Object" only hold their methods, as static methods that take the
 ///               receiver first ("static form").
@@ -60,7 +60,6 @@ public sealed partial class JavaEmitter
 
     /// <summary>System.Delegate and System.MulticastDelegate.</summary>
     private readonly HashSet<IRType> _delegateBases = new();
-    private readonly IRType? _enumType;
 
     private JavaEmitter(IRProgram program, JavaEmitterOptions options)
     {
@@ -74,7 +73,6 @@ public sealed partial class JavaEmitter
 
         foreach (IRType type in _types)
         {
-            if (type.FullName == "System.Enum") _enumType = type;
             if (type.Kind != IRTypeKind.Delegate) continue;
             for (IRType? ancestor = type.BaseType; ancestor != null && !ReferenceEquals(ancestor, program.ObjectType); ancestor = ancestor.BaseType)
             {

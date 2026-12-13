@@ -27,7 +27,7 @@ public sealed class JSEmitterOptions
     /// <summary>Check the index of array element access and string indexing, and the length of a new array.</summary>
     public bool BoundsChecks { get; set; }
 
-    /// <summary>Check casts to a class and unboxing, so a cast the object does not satisfy raises InvalidCastException.</summary>
+    /// <summary>Check casts to a class, so a cast the object does not satisfy raises InvalidCastException.</summary>
     public bool CastChecks { get; set; }
 
     /// <summary>Check integer division and remainder (DivideByZeroException, OverflowException).</summary>

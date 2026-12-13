@@ -48,6 +48,13 @@ public struct Vector
         return !(left == right);
     }
 
+    public bool Equals(Vector other)
+    {
+        return other == this;
+    }
+
+    // C# asks for this next to ==. A value type is not an object in CS2X: this method is never compiled,
+    // and no value reaches it.
     public override bool Equals(object obj)
     {
         return obj is Vector && (Vector)obj == this;
@@ -155,33 +162,33 @@ public static class Program
         Console.WriteLine(a.LengthSquared);
 
         a.Scale(2);
-        Console.WriteLine(a);
-        Console.WriteLine(a.Plus(b));
-        Console.WriteLine(a + b);
-        Console.WriteLine(-a);
+        Console.WriteLine(a.ToString());
+        Console.WriteLine(a.Plus(b).ToString());
+        Console.WriteLine((a + b).ToString());
+        Console.WriteLine((-a).ToString());
         Console.WriteLine(a == b);
         Console.WriteLine(a != b);
         Console.WriteLine(a == new Vector(6, 8));
         Console.WriteLine(a.Equals(new Vector(6, 8)));
-        Console.WriteLine(a.Equals("text"));
+        Console.WriteLine(a.Equals(b));
         Console.WriteLine(a.GetHashCode());
 
         Vector zero = new Vector();
-        Console.WriteLine(zero);
+        Console.WriteLine(zero.ToString());
         Vector defaulted = default(Vector);
         Console.WriteLine(defaulted == zero);
-        Console.WriteLine(origin);
+        Console.WriteLine(origin.ToString());
 
         Swap(ref a, ref b);
-        Console.WriteLine(a);
-        Console.WriteLine(b);
+        Console.WriteLine(a.ToString());
+        Console.WriteLine(b.ToString());
 
         ScaleCopy(a);
-        Console.WriteLine(a);
+        Console.WriteLine(a.ToString());
         ScaleInPlace(ref a);
-        Console.WriteLine(a);
+        Console.WriteLine(a.ToString());
         Reset(out a);
-        Console.WriteLine(a);
+        Console.WriteLine(a.ToString());
 
         int quotient, remainder;
         if (TryDivide(17, 5, out quotient, out remainder)) Console.WriteLine(quotient * 10 + remainder);
@@ -201,13 +208,13 @@ public static class Program
         Console.WriteLine(box.Area);
         box.Move(new Vector(10, 10));
         box.Max.X += 1;
-        Console.WriteLine(box.Min);
-        Console.WriteLine(box.Max);
+        Console.WriteLine(box.Min.ToString());
+        Console.WriteLine(box.Max.ToString());
         Console.WriteLine(box.Area);
         Rectangle other = box;
         other.Min.Scale(0);
         other.Name += "2";
-        Console.WriteLine(box.Min);
+        Console.WriteLine(box.Min.ToString());
         Console.WriteLine(other.Area);
         Console.WriteLine(box.Name + " " + other.Name);
 
@@ -215,38 +222,38 @@ public static class Program
         holder.Position.X = 7;
         holder.Position.Scale(3);
         Bump(ref holder.Position.Y, 9);
-        Console.WriteLine(holder.Position);
+        Console.WriteLine(holder.Position.ToString());
         holder.Counter.Increment();
         holder.Counter.Increment();
         Console.WriteLine(holder.Counter.Increment());
         holder.Velocity = new Vector(1, 2);
         Vector velocity = holder.Velocity;
         velocity.Scale(5);
-        Console.WriteLine(holder.Velocity);
-        Console.WriteLine(velocity);
+        Console.WriteLine(holder.Velocity.ToString());
+        Console.WriteLine(velocity.ToString());
         ScaleInPlace(ref holder.Position);
-        Console.WriteLine(holder.Position);
+        Console.WriteLine(holder.Position.ToString());
 
         shared.Increment();
         Console.WriteLine(shared.Increment());
 
-        object boxed = a;
+        Vector kept = a;
         a.X = 50;
-        Console.WriteLine(boxed);
-        Console.WriteLine((Vector)boxed == a);
-        Console.WriteLine(boxed.Equals(new Vector(1, 1)));
-        Console.WriteLine(boxed.GetHashCode());
-        Vector unboxed = (Vector)boxed;
-        unboxed.Y = 9;
-        Console.WriteLine(unboxed);
-        Console.WriteLine(boxed);
+        Console.WriteLine(kept.ToString());
+        Console.WriteLine(kept == a);
+        Console.WriteLine(kept.Equals(new Vector(1, 1)));
+        Console.WriteLine(kept.GetHashCode());
+        Vector second = kept;
+        second.Y = 9;
+        Console.WriteLine(second.ToString());
+        Console.WriteLine(kept.ToString());
 
         Vector[] path = { new Vector(1, 2), new Vector(3, 4) };
         path[0].Scale(2);
         path[1] = path[0] + path[1];
         ScaleInPlace(ref path[0]);
-        Console.WriteLine(path[0]);
-        Console.WriteLine(path[1]);
+        Console.WriteLine(path[0].ToString());
+        Console.WriteLine(path[1].ToString());
         Console.WriteLine(new Vector(2, 2).LengthSquared);
         Console.WriteLine(new Vector(5, 6).ToString().Length);
     }

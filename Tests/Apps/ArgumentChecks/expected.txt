@@ -28,7 +28,7 @@ Copy negative index: rejected
 Copy from null: rejected
 Copy to null: rejected
 Copy to another element type: rejected
-  [1-two]
+  [one-two]
 Format: accepted
 Format null: rejected
   [42]

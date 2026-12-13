@@ -11,9 +11,11 @@ public sealed partial class RoslynLoader
     private IRType Int32Type => GetType(_main.GetSpecialType(SpecialType.System_Int32));
     private IRType VoidType => GetType(_main.GetSpecialType(SpecialType.System_Void));
 
-    private static IRExpression MakeLiteral(IRType type, object? value)
+    private IRExpression MakeLiteral(IRType type, object? value)
     {
         if (value == null) return type.IsReferenceType ? new IRLiteral(type, null) : new IRDefault(type);
+        // A constant of a nullable value type ("int? limit = 5" as the default of a parameter).
+        if (type.IsNullable) return MakeNullable(new IRLiteral(type.NullableUnderlying!, value), type);
         return new IRLiteral(type, value);
     }
 
@@ -139,12 +141,33 @@ public sealed partial class RoslynLoader
                 {
                     IRExpression operand = Expr(isType.ValueOperand);
 
-                    // "o is int?" asks what "o is int" asks, and a nullable value is a box or null.
+                    // "x is int?" asks what "x is int" asks: whether there is a value of the type.
                     ITypeSymbol tested = Substitute(isType.TypeOperand, _ctx.TypeMap);
                     IRType target = GetType(NullableUnderlying(tested) ?? tested);
-                    IRExpression result = operand.Type.IsValueType
-                        ? new IRLiteral(BooleanType, ReferenceEquals(operand.Type, target))
-                        : new IRIsInstance(BooleanType, operand, target);
+                    IRExpression result;
+                    if (operand.Type.IsValueType)
+                    {
+                        // The type of a value is known where it is used: it is no object that could be
+                        // of another type. What C# answers for "value is object" is known as well, and
+                        // nothing is boxed for it: any value is one, and "T?" is one when it has a value.
+                        IRType held = operand.Type.NullableUnderlying ?? operand.Type;
+                        bool matches = tested.TypeKind == TypeKind.Class
+                            ? tested.SpecialType is SpecialType.System_Object or SpecialType.System_ValueType || (tested.SpecialType == SpecialType.System_Enum && held.Kind == IRTypeKind.Enum)
+                            : ReferenceEquals(held, target);
+                        if (matches && operand.Type.IsNullable) result = HasValue(operand);
+                        else if (IRAnalysis.HasSideEffects(operand)) result = new IRSequence(new[] { operand }, new IRLiteral(BooleanType, matches));
+                        else result = new IRLiteral(BooleanType, matches);
+                    }
+                    else if (target.IsValueType)
+                    {
+                        // "o is int": no object is an int.
+                        ReportBoxing(operand.Type.FullName, target.FullName, unboxing: true);
+                        result = new IRLiteral(BooleanType, false);
+                    }
+                    else
+                    {
+                        result = new IRIsInstance(BooleanType, operand, target);
+                    }
                     return isType.IsNegated ? new IRUnary(BooleanType, IRUnaryOperator.LogicalNot, result) : result;
                 }
 
@@ -232,6 +255,7 @@ public sealed partial class RoslynLoader
         if (ReferenceEquals(source, target) || target.IsVoid) return expression;
 
         if (expression is IRLiteral { Value: null } && target.IsReferenceType) return new IRLiteral(target, null);
+        if (expression is IRLiteral { Value: null } && target.IsNullable) return NoValue(target);
 
         if (source.IsScalar && target.IsScalar)
         {
@@ -250,18 +274,38 @@ public sealed partial class RoslynLoader
             return new IRLiteral(target, null);
         }
 
+        // CS2X has no boxing: a value type is not an object, so a value does not become a
+        // reference ("object o = 5") and a reference does not become a value ("(int)o").
         if (source.IsValueType && target.IsReferenceType)
         {
-            if (ReferenceEquals(target, _program.ObjectType) || ReferenceEquals(target, _program.ValueTypeType) || source.IsSubclassOf(target))
-            {
-                return new IRCast(target, expression, IRCastKind.Box);
-            }
+            ReportBoxing(source.FullName, target.FullName);
+            return new IRLiteral(target, null);
         }
-        else if (source.IsReferenceType && target.IsValueType)
+        if (source.IsReferenceType && target.IsValueType)
         {
-            return new IRCast(target, expression, IRCastKind.Unbox);
+            ReportBoxing(source.FullName, target.FullName, unboxing: true);
+            return new IRDefault(target);
         }
-        else if (ConvertTuple(expression, target, isExplicit) is { } tuple)
+
+        // A value that becomes a nullable value, and the value of one (RoslynLoader.Nullables.cs).
+        if (target.IsNullable && source.IsNullable)
+        {
+            // "int?" to "long?": the value is converted, and no value stays no value.
+            var effects = new List<IRExpression>();
+            IRExpression held = Hold(expression, effects);
+            IRExpression converted = MakeNullable(Convert(ValueOf(Repeat(held)), target.NullableUnderlying!, isExplicit), target);
+            return Sequence(effects, new IRConditional(target, HasValue(held), converted, NoValue(target)));
+        }
+        if (target.IsNullable && !source.IsNullable)
+        {
+            return MakeNullable(Convert(expression, target.NullableUnderlying!, isExplicit), target);
+        }
+        if (source.IsNullable && !target.IsNullable)
+        {
+            return Convert(ValueOf(expression), target, isExplicit);
+        }
+
+        if (ConvertTuple(expression, target, isExplicit) is { } tuple)
         {
             // (int, string) to (long, object): the elements are converted.
             return tuple;
@@ -370,7 +414,7 @@ public sealed partial class RoslynLoader
         ITypeSymbol? resultSymbol = SymbolOf(coalesce);
 
         // "node?.Count ?? 0": the member of a value type has no null of its own, so the right side
-        // is what "?." gives without a receiver, and no box is made for the member.
+        // is what "?." gives without a receiver, and no nullable value is made of the member.
         if (coalesce.Value is IConditionalAccessOperation access && NullableUnderlying(valueSymbol) != null && NullableUnderlying(resultSymbol) == null
             && NullableUnderlying(SymbolOf(LastOfChain(access))) == null)
         {
@@ -379,7 +423,7 @@ public sealed partial class RoslynLoader
 
         IRExpression value = Expr(coalesce.Value);
         IRType type = TypeOf(coalesce.Type);
-        if (!value.Type.IsReferenceType)
+        if (!value.Type.IsReferenceType && !value.Type.IsNullable)
         {
             Unsupported("'??' on this value");
             return new IRDefault(type);
@@ -387,7 +431,7 @@ public sealed partial class RoslynLoader
 
         bool isNullable = resultSymbol != null && (NullableUnderlying(valueSymbol) != null || NullableUnderlying(resultSymbol) != null);
 
-        // "(a + b) ?? 0": the value was boxed where it has one, only to be taken out here.
+        // "(a + b) ?? 0": the value was made nullable where there is one, only to be taken out here.
         if (isNullable && NullableUnderlying(resultSymbol) == null && resultSymbol!.IsValueType)
         {
             var before = new List<IRExpression>();
@@ -397,18 +441,17 @@ public sealed partial class RoslynLoader
                 before.AddRange(sequence.Effects);
                 made = sequence.Value;
             }
-            if (made is IRConditional { WhenTrue: IRCast { Kind: IRCastKind.Box } boxed, WhenFalse: IRLiteral { Value: null } } conditional
-                && boxed.Operand.Type.IsValueType)
+            if (made is IRConditional { WhenFalse: IRDefault } conditional && IsMadeNullable(conditional.WhenTrue, out _))
             {
-                IRExpression unboxed = ConvertNullable(boxed, valueSymbol, resultSymbol, isExplicit: false);
-                return Sequence(before, new IRConditional(type, conditional.Condition, unboxed, Coerce(Expr(coalesce.WhenNull), type)));
+                IRExpression taken = ConvertNullable(conditional.WhenTrue, valueSymbol, resultSymbol, isExplicit: false);
+                return Sequence(before, new IRConditional(type, conditional.Condition, taken, Coerce(Expr(coalesce.WhenNull), type)));
             }
         }
 
         var effects = new List<IRExpression>();
         IRExpression test = LowerNullTest(IRNullTestKind.Coalesce, value, IRAnalysis.IsRepeatable(value), effects, out IRExpression use);
-        IRExpression taken = isNullable ? ConvertNullable(use, valueSymbol, resultSymbol!, isExplicit: false) : Coerce(use, type);
-        var result = new IRConditional(type, test, taken, Coerce(Expr(coalesce.WhenNull), type));
+        IRExpression kept = isNullable ? ConvertNullable(use, valueSymbol, resultSymbol!, isExplicit: false) : Coerce(use, type);
+        var result = new IRConditional(type, test, kept, Coerce(Expr(coalesce.WhenNull), type));
         return effects.Count > 0 ? new IRSequence(effects, result) : result;
     }
 
@@ -477,6 +520,8 @@ public sealed partial class RoslynLoader
     {
         IRExpression Test(IRExpression tested)
         {
+            // A nullable value has a flag for it; a reference is compared with null.
+            if (tested.Type.IsNullable) return HasValue(tested);
             return new IRBinary(BooleanType, IRBinaryOperator.NotEqual, tested, new IRLiteral(tested.Type, null));
         }
 
@@ -513,9 +558,9 @@ public sealed partial class RoslynLoader
     /// the operator when the value is not null. What it gives otherwise depends on where it stands:
     /// nothing as a statement, null for a member of a reference type, and the right side of the
     /// "??" it is the left side of (<paramref name="coalesce"/>) for a member of a value type.
-    /// A member of a value type anywhere else is a nullable value: the member in a box, or null.
-    /// A receiver that is a nullable value is tested as any other, and the member is asked of
-    /// the value in its box.
+    /// A member of a value type anywhere else is a nullable value: the member, or no value.
+    /// A receiver that is a nullable value is tested for its flag, and the member is asked of
+    /// its value.
     ///
     /// The whole chain is one conditional: every "?." in it adds a test, and the tests are joined
     /// with "&amp;&amp;" in the order they are written, so nothing after a null is evaluated.
@@ -533,7 +578,7 @@ public sealed partial class RoslynLoader
             {
                 ITypeSymbol? underlying = NullableUnderlying(SymbolOf(link.Operation));
                 IRExpression receiver = Expr(link.Operation);
-                if (!receiver.Type.IsReferenceType)
+                if (!receiver.Type.IsReferenceType && !receiver.Type.IsNullable)
                 {
                     // A struct where the code says an interface or a type parameter (this copy of
                     // the method is the one for the struct): it is never null, so there is no test.
@@ -548,7 +593,7 @@ public sealed partial class RoslynLoader
                 test = Sequence(effects, test);
                 condition = condition == null ? test : new IRBinary(BooleanType, IRBinaryOperator.LogicalAnd, condition, test);
 
-                _ctx.ConditionalReceivers.Push(underlying != null ? UnboxValue(use, underlying) : use);
+                _ctx.ConditionalReceivers.Push(underlying != null ? ValueOf(use) : use);
                 pushed++;
                 current = link.WhenNotNull;
             }
@@ -567,7 +612,7 @@ public sealed partial class RoslynLoader
             }
             else
             {
-                whenNull = new IRLiteral(type, null);
+                whenNull = type.IsNullable ? NoValue(type) : new IRLiteral(type, null);
             }
             return new IRConditional(type, condition, Coerce(member, type), whenNull);
         }
@@ -595,13 +640,13 @@ public sealed partial class RoslynLoader
         }
 
         IRExpression target = Expr(assignment.Target);
-        if (!target.Type.IsReferenceType)
+        if (!target.Type.IsReferenceType && !target.Type.IsNullable)
         {
             Unsupported("'??=' on this value");
             return new IRDefault(target.Type);
         }
 
-        // "x ??= 5" on an "int?": the value is boxed, and the value of the expression is an int.
+        // "x ??= 5" on an "int?": the value is made nullable, and the value of the expression is an int.
         ITypeSymbol? targetSymbol = SymbolOf(assignment.Target);
         ITypeSymbol? nullable = NullableUnderlying(targetSymbol);
         IRExpression Value()
@@ -615,7 +660,9 @@ public sealed partial class RoslynLoader
         if (unused)
         {
             // "if (storage == null) storage = value;"
-            var isNull = new IRBinary(BooleanType, IRBinaryOperator.Equal, storage, new IRLiteral(storage.Type, null));
+            IRExpression isNull = storage.Type.IsNullable
+                ? HasNoValue(storage)
+                : new IRBinary(BooleanType, IRBinaryOperator.Equal, storage, new IRLiteral(storage.Type, null));
             var write = new IRAssignment(Repeat(storage), Value());
             return Sequence(effects, new IRConditional(VoidType, isNull, write, Nothing()));
         }
@@ -1042,13 +1089,19 @@ public sealed partial class RoslynLoader
     /// <summary>
     /// Resolves which concrete method a call binds to: an interface (Type Class) member becomes the
     /// receiver type's implementation, and calls on value types bind statically.
+    ///
+    /// A value type is not an object, so it has the methods it declares and no other: a call C#
+    /// binds to a member of System.Object, System.ValueType or System.Enum ("point.ToString()",
+    /// "value.GetHashCode()" where the type parameter is a struct) is the method of that name the
+    /// value type declares with "override", and an error when it declares none. False is
+    /// returned for such an error.
     /// </summary>
-    private void ResolveDispatch(ref IMethodSymbol target, ref IRExpression? instance, ref bool isVirtual)
+    private bool ResolveDispatch(ref IMethodSymbol target, ref IRExpression? instance, ref bool isVirtual)
     {
         if (instance == null || target.IsStatic)
         {
             isVirtual = false;
-            return;
+            return true;
         }
 
         var receiverSymbol = instance.Type.Symbol as ITypeSymbol;
@@ -1061,7 +1114,7 @@ public sealed partial class RoslynLoader
                 Report(TypeClassId,
                     $"Type '{instance.Type.FullName}' does not implement '{target.ToDisplayString()}'. Default interface methods are not supported.",
                     _currentLocation);
-                return;
+                return true;
             }
             if (target.IsGenericMethod) implementation = implementation.Construct(target.TypeArguments.ToArray());
             target = implementation;
@@ -1073,23 +1126,184 @@ public sealed partial class RoslynLoader
             isVirtual = false;
             if (target.ContainingType.TypeKind == TypeKind.Class && receiverSymbol != null)
             {
-                IMethodSymbol resolved = FindOverride(receiverSymbol, target) ?? target;
-                target = resolved;
-                if (resolved.ContainingType.TypeKind == TypeKind.Class)
+                // The hash code of an enum value is that of the number it is, as in .NET.
+                if (receiverSymbol is INamedTypeSymbol { TypeKind: TypeKind.Enum, EnumUnderlyingType: { } number } && target.Name == "GetHashCode" && target.Parameters.Length == 0)
                 {
-                    instance = new IRCast(GetType(resolved.ContainingType), instance, IRCastKind.Box);
+                    instance = new IRCast(GetType(number), instance, IRCastKind.Numeric);
+                    receiverSymbol = number;
                 }
+                IMethodSymbol? resolved = FindOverride(receiverSymbol, target);
+                if (resolved == null || resolved.ContainingType.TypeKind == TypeKind.Class)
+                {
+                    Report(UnsupportedId,
+                        $"'{instance.Type.FullName}' has no method '{target.Name}': a value type is not an object in CS2X and does not inherit the members of " +
+                        $"'{target.ContainingType.ToDisplayString()}'. " +
+                        (receiverSymbol.TypeKind == TypeKind.Enum
+                            ? "An enum has no methods: convert the value to its number."
+                            : "Declare the method in the type."),
+                        _currentLocation);
+                    return false;
+                }
+                target = resolved;
             }
         }
         else
         {
             isVirtual = isVirtual && IsVirtualMember(target);
         }
+        return true;
+    }
+
+    /// <summary>
+    /// "value.Equals(something)" where C# binds the call to Equals(object): the method of
+    /// System.Object, or the override a value type declares to satisfy C#. Equals(object) is for
+    /// classes. A value type is not an object, so the method is not part of a program: it is
+    /// never compiled, for no target, and calling it on a value is an error. This reports the
+    /// error and returns true. What is called instead names the type: "==", the
+    /// "bool Equals(T other)" the type declares, or EqualityComparer&lt;T&gt;.Default where the
+    /// type is a type parameter.
+    /// </summary>
+    private bool RefusesObjectEquals(IMethodSymbol target, ITypeSymbol? receiver)
+    {
+        if (receiver == null || !receiver.IsValueType || target.IsStatic) return false;
+        if (target.Name != "Equals" || target.Parameters.Length != 1 || target.Parameters[0].Type.SpecialType != SpecialType.System_Object) return false;
+        string name = receiver.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
+        Report(UnsupportedId,
+            $"'{name}.Equals(object)' cannot be called: a value type is not an object in CS2X, so it has no Equals(object). " +
+            $"Compare with '==', with a method 'bool Equals({name} other)' of the type, or with " +
+            "System.Collections.Generic.EqualityComparer<T>.Default.Equals(a, b) where the type is a type parameter.",
+            _currentLocation);
+        return true;
+    }
+
+    /// <summary>
+    /// "ToString()" of a struct that does not declare it: the name of the type, as in .NET. It
+    /// needs nothing of an object. Null for every other call.
+    /// </summary>
+    private IRExpression? InheritedToString(IMethodSymbol target, IRExpression? instance)
+    {
+        if (instance == null || target.IsStatic || instance.Type.Kind != IRTypeKind.Struct || instance.Type.IsNullable) return null;
+        if (target.Name != "ToString" || target.Parameters.Length != 0) return null;
+        if (target.ContainingType.TypeKind != TypeKind.Class || instance.Type.Symbol is not ITypeSymbol receiver) return null;
+        if (FindOverride(receiver, target) is { ContainingType.TypeKind: not TypeKind.Class }) return null;
+
+        var name = new IRLiteral(_program.StringType!, instance.Type.FullName);
+        return IRAnalysis.HasSideEffects(instance) ? new IRSequence(new[] { instance }, name) : name;
+    }
+
+    /// <summary>
+    /// EqualityComparer&lt;T&gt;.Default.Equals(a, b) and .GetHashCode(a): how two values of a type
+    /// parameter are compared and hashed, since a value type has no Equals(object). There is no
+    /// comparer object. In each copy of the calling method the type is known, and the call
+    /// becomes what that type has: for a number or an enum "==" and the hash of the number, for
+    /// a nullable value the test of both flags and then the values, for a struct the
+    /// "bool Equals(T other)" and the "GetHashCode()" it declares, which are errors when it has
+    /// none, and for a class object.Equals(a, b) and the virtual GetHashCode of a non-null
+    /// object. Null for every other call.
+    /// </summary>
+    private IRExpression? LowerEqualityComparerCall(IInvocationOperation invocation, IMethodSymbol target)
+    {
+        if (target.IsStatic || invocation.Instance == null) return null;
+        INamedTypeSymbol comparer = target.ContainingType;
+        if (comparer.Name != "EqualityComparer" || comparer.TypeArguments.Length != 1 || comparer.ContainingNamespace.ToDisplayString() != "System.Collections.Generic") return null;
+        bool isEquals = target.Name == "Equals" && invocation.Arguments.Length == 2;
+        if (!isEquals && !(target.Name == "GetHashCode" && invocation.Arguments.Length == 1)) return null;
+
+        var effects = new List<IRExpression>();
+        if (invocation.Instance is not IPropertyReferenceOperation { Property.Name: "Default" })
+        {
+            IRExpression instance = Expr(invocation.Instance);
+            if (IRAnalysis.HasSideEffects(instance)) effects.Add(instance);
+        }
+
+        IRType type = GetType(Substitute(comparer.TypeArguments[0], _ctx.TypeMap));
+        var arguments = new IRExpression[invocation.Arguments.Length];
+        foreach (IArgumentOperation argument in invocation.Arguments)
+        {
+            int index = argument.Parameter?.Ordinal ?? 0;
+            arguments[index] = Coerce(Expr(argument.Value), type);
+        }
+        if (!isEquals) return Sequence(effects, HashOf(arguments[0], effects));
+
+        // Both arguments are evaluated once and in order before anything is compared.
+        IRExpression left = Hold(arguments[0], effects);
+        IRExpression right = Hold(arguments[1], effects);
+        return Sequence(effects, ValuesEqual(left, right));
+    }
+
+    /// <summary>Whether two values of one type are equal, for EqualityComparer&lt;T&gt;. Both expressions can be repeated.</summary>
+    private IRExpression ValuesEqual(IRExpression left, IRExpression right)
+    {
+        IRType type = left.Type;
+        if (ReferenceEquals(type, _program.StringType)) return StringEquals(left, right, BooleanType);
+        if (type.IsReferenceType)
+        {
+            // As in .NET: the same object, or two objects whose Equals(object) says they are equal.
+            IMethodSymbol? equals = _main.GetSpecialType(SpecialType.System_Object).GetMembers("Equals")
+                .OfType<IMethodSymbol>().FirstOrDefault(method => method.IsStatic && method.Parameters.Length == 2);
+            if (equals == null)
+            {
+                Report(InternalId, "CoreLib is missing 'object.Equals(object, object)'.", _currentLocation);
+                return new IRLiteral(BooleanType, false);
+            }
+            return new IRCall(GetMethod(equals), null, new[] { Coerce(left, _program.ObjectType!), Coerce(right, _program.ObjectType!) }, false);
+        }
+
+        if (type.IsNullable)
+        {
+            // Both have a value and the values are equal, or neither has one.
+            IRExpression same = new IRBinary(BooleanType, IRBinaryOperator.Equal, HasValue(left), HasValue(Repeat(right)));
+            IRExpression values = ValuesEqual(ValueOf(Repeat(left)), ValueOf(Repeat(right)));
+            return new IRBinary(BooleanType, IRBinaryOperator.LogicalAnd, same,
+                new IRBinary(BooleanType, IRBinaryOperator.LogicalOr, HasNoValue(Repeat(left)), values));
+        }
+
+        if (type.IsScalar) return new IRBinary(BooleanType, IRBinaryOperator.Equal, left, right);
+
+        if (TypedEquals(type.Symbol as ITypeSymbol) is { } own) return MakeCall(own, left, new[] { right }, ImmutableArray<ITypeSymbol>.Empty, false);
+
+        Report(UnsupportedId,
+            $"Two values of '{type.FullName}' cannot be compared here: the struct has no method 'bool Equals({type.Name} other)'. " +
+            "A value type has no Equals(object) in CS2X. Declare the method.",
+            _currentLocation);
+        return new IRLiteral(BooleanType, false);
+    }
+
+    /// <summary>The method "bool Equals(T other)" a value type declares for values of its own type, or null.</summary>
+    private static IMethodSymbol? TypedEquals(ITypeSymbol? type)
+    {
+        return type?.GetMembers("Equals").OfType<IMethodSymbol>().FirstOrDefault(candidate =>
+            !candidate.IsStatic && candidate.Parameters.Length == 1 && candidate.Parameters[0].RefKind == RefKind.None
+            && candidate.ReturnType.SpecialType == SpecialType.System_Boolean
+            && SymbolComparer.Equals(candidate.Parameters[0].Type, type));
+    }
+
+    /// <summary>The hash code of a value, for EqualityComparer&lt;T&gt;: 0 for null.</summary>
+    private IRExpression HashOf(IRExpression value, List<IRExpression> effects)
+    {
+        IMethodSymbol? getHashCode = _main.GetSpecialType(SpecialType.System_Object).GetMembers("GetHashCode")
+            .OfType<IMethodSymbol>().FirstOrDefault(method => !method.IsStatic && method.Parameters.Length == 0);
+        IRType int32 = GetType(_main.GetSpecialType(SpecialType.System_Int32));
+        if (getHashCode == null)
+        {
+            Report(InternalId, "CoreLib is missing 'object.GetHashCode()'.", _currentLocation);
+            return new IRLiteral(int32, 0);
+        }
+        if (value.Type.IsValueType) return MakeCall(getHashCode, value, Array.Empty<IRExpression>(), ImmutableArray<ITypeSymbol>.Empty, false);
+
+        IRExpression stable = Stabilize(value, effects);
+        return new IRConditional(int32,
+            new IRBinary(BooleanType, IRBinaryOperator.Equal, stable, new IRLiteral(stable.Type, null)),
+            new IRLiteral(int32, 0),
+            MakeCall(getHashCode, Repeat(stable), Array.Empty<IRExpression>(), ImmutableArray<ITypeSymbol>.Empty, true));
     }
 
     private IRExpression MakeCall(IMethodSymbol target, IRExpression? instance, IRExpression[] arguments, ImmutableArray<ITypeSymbol> typeClassArguments, bool isVirtual)
     {
-        ResolveDispatch(ref target, ref instance, ref isVirtual);
+
+        if (instance != null && RefusesObjectEquals(target, instance.Type.Symbol as ITypeSymbol)) return new IRLiteral(BooleanType, false);
+        if (InheritedToString(target, instance) is { } inherited) return inherited;
+        if (!ResolveDispatch(ref target, ref instance, ref isVirtual)) return new IRDefault(GetType(target.ReturnType));
         if (target.ContainingType.TypeKind == TypeKind.Interface)
         {
             if (target.IsStatic) Unsupported("Static interface members");
@@ -1117,7 +1331,10 @@ public sealed partial class RoslynLoader
                 localWritten);
         }
 
-        if (NullableUnderlying(target.ContainingType) != null) return LowerNullableCall(invocation, target);
+        if (NullableUnderlying(target.ContainingType) != null && LowerNullableCall(invocation, target) is { } nullableCall) return nullableCall;
+
+        if (invocation.Instance != null && RefusesObjectEquals(target, SymbolOf(invocation.Instance))) return new IRLiteral(BooleanType, false);
+        if (LowerEqualityComparerCall(invocation, target) is { } compared) return compared;
 
         bool reduced = original.ReducedFrom != null && invocation.Instance != null;
         IRExpression? instance = invocation.Instance != null ? Expr(invocation.Instance) : null;
@@ -1901,6 +2118,11 @@ public sealed partial class RoslynLoader
             return new IRDefault(type);
         }
 
+        if (op is IRBinaryOperator.Equal or IRBinaryOperator.NotEqual && LowerValueNullComparison(binary, op == IRBinaryOperator.Equal) is { } known)
+        {
+            return known;
+        }
+
         IRExpression left = Expr(binary.LeftOperand);
         IRExpression right = Expr(binary.RightOperand);
         if (op is IRBinaryOperator.Equal or IRBinaryOperator.NotEqual
@@ -1919,6 +2141,39 @@ public sealed partial class RoslynLoader
             right = Coerce(right, _program.ObjectType!);
         }
         return new IRBinary(type, op.Value, left, right);
+    }
+
+    /// <summary>
+    /// "value == null" where the value is of a type parameter that is a value type in this copy of
+    /// the method. C# compares such a value as an object; here it is no object: a nullable value
+    /// is asked for its flag, and any other value type is never null. Null for every other comparison.
+    /// </summary>
+    private IRExpression? LowerValueNullComparison(IBinaryOperation binary, bool isEqual)
+    {
+        static IOperation Plain(IOperation operation)
+        {
+            while (true)
+            {
+                if (operation is IParenthesizedOperation parenthesized) operation = parenthesized.Operand;
+                else if (operation is IConversionOperation { OperatorMethod: null, IsTryCast: false } conversion && conversion.Conversion.IsImplicit
+                    && conversion.Type?.SpecialType == SpecialType.System_Object) operation = conversion.Operand;
+                else return operation;
+            }
+        }
+
+        static bool IsNull(IOperation operation) => operation.Type == null || (operation.ConstantValue.HasValue && operation.ConstantValue.Value == null);
+
+        IOperation left = Plain(binary.LeftOperand);
+        IOperation right = Plain(binary.RightOperand);
+        IOperation? other = IsNull(right) ? left : IsNull(left) ? right : null;
+        if (other == null || IsNull(other)) return null;
+        ITypeSymbol? symbol = SymbolOf(other);
+        if (symbol == null || !symbol.IsValueType) return null;
+
+        IRExpression value = Expr(other);
+        if (value.Type.IsNullable) return isEqual ? HasNoValue(value) : HasValue(value);
+        var result = new IRLiteral(BooleanType, !isEqual);
+        return IRAnalysis.HasSideEffects(value) ? new IRSequence(new[] { value }, result) : result;
     }
 
     private IRExpression LowerUnary(IUnaryOperation unary)

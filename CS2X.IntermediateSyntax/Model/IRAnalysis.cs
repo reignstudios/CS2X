@@ -129,7 +129,7 @@ public static class IRAnalysis
             case IRConditional conditional:
                 return HasSideEffects(conditional.Condition) || HasSideEffects(conditional.WhenTrue) || HasSideEffects(conditional.WhenFalse);
             case IRCast cast:
-                return cast.Kind is IRCastKind.Box or IRCastKind.Unbox or IRCastKind.Downcast || HasSideEffects(cast.Operand);
+                return cast.Kind is IRCastKind.Downcast || HasSideEffects(cast.Operand);
             case IRIsInstance isInstance:
                 return HasSideEffects(isInstance.Operand);
             case IRAsInstance asInstance:

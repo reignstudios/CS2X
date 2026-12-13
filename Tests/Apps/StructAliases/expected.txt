@@ -111,7 +111,6 @@ wrap: 9 94
 through: 95 7
 self given: 8 96
 field given: 97 24
-boxed: 8 7
 text: 9,7
 given local: 9 7
 given b: 23 24

@@ -117,11 +117,10 @@ public static class Program
         }
         Console.WriteLine(weekend);
 
-        object boxed = Day.Tuesday;
-        Console.WriteLine(boxed is Day);
-        Console.WriteLine(boxed is int);
-        Console.WriteLine((Day)boxed == Day.Tuesday);
-        Console.WriteLine(Day.Tuesday.Equals(Day.Tuesday));
-        Console.WriteLine(Day.Tuesday.GetHashCode() == ((Day)boxed).GetHashCode());
+        // An enum is its number: it converts to it and back, compares with ==, and has its hash code.
+        Day second = Day.Tuesday;
+        Console.WriteLine((Day)(int)second == Day.Tuesday);
+        Console.WriteLine(second == Day.Tuesday);
+        Console.WriteLine(second.GetHashCode() == ((int)second).GetHashCode());
     }
 }

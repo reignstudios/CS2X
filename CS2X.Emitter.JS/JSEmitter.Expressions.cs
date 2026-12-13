@@ -603,7 +603,7 @@ public sealed partial class JSEmitter
     }
 
     /// <summary>
-    /// A value that is kept by what it is handed to (a boxed value, an element of a new array, an
+    /// A value that is kept by what it is handed to (an element of a new array, an
     /// argument of native code): a struct as a new object, a 64-bit value as its two halves
     /// (two arguments, two elements).
     /// </summary>
@@ -1315,11 +1315,6 @@ public sealed partial class JSEmitter
                 // Without cast checks a cast to a derived class tests nothing.
                 return _options.CastChecks ? CheckedCast(cast) : Val(operand);
 
-            case IRCastKind.Box:
-                return $"new {_names.Box(operand.Type)}({Own(operand)})";
-
-            case IRCastKind.Unbox:
-                return UnboxedFrom(cast) + ".v";
 
             default:
                 throw new JSEmitException($"Cast kind '{cast.Kind}' is not handled by the JS emitter.");
@@ -1331,7 +1326,7 @@ public sealed partial class JSEmitter
     {
         if (ReferenceEquals(type, _program.ObjectType)) return $"({value} !== null)";
         if (IsString(type)) return $"((typeof {value}) === \"string\")";
-        if (type.IsValueType) return $"({value} instanceof {_names.Box(type)})";
+
         if (type.Kind is IRTypeKind.Array or IRTypeKind.Delegate) return $"cs2x_has_tag({Unwrap(value)}, {StringLiteral(type.FullName)})";
         if (ReferenceEquals(type, _program.ArrayType)) return $"cs2x_is_array({Unwrap(value)})";
         if (_delegateBases.Contains(type)) return $"((typeof {value}) === \"function\")";

@@ -277,22 +277,6 @@ public sealed partial class CEmitter
     /// </summary>
     private static string NeverReturns(IRMethod method) => method.NeverReturns ? "CS2X_NORETURN " : "";
 
-    private string Thunk(IRMethod method)
-    {
-        if (!_thunks.TryGetValue(method, out string? name))
-        {
-            name = _names.Global(_names.Method(method) + "__boxed");
-            _thunks.Add(method, name);
-        }
-        return name;
-    }
-
-    private string ThunkSignature(IRMethod method)
-    {
-        string self = CType(SelfType(method));
-        return $"{_linkage}{CType(method.ReturnType)} {Thunk(method)}({ParameterList(method, withNames: true, selfOverride: self)})";
-    }
-
     // ---------------------------------------------------------------------------------------------
     // Functions
     // ---------------------------------------------------------------------------------------------
@@ -305,7 +289,7 @@ public sealed partial class CEmitter
         return w.ToString();
     }
 
-    /// <summary>The functions of one type: its methods, then the boxed-call thunks of a value type.</summary>
+    /// <summary>The functions of one type.</summary>
     private void WriteTypeCode(CWriter w, IRType type)
     {
         foreach (IRMethod method in type.Methods)
@@ -313,12 +297,6 @@ public sealed partial class CEmitter
             if (method.Kind == IRMethodKind.DelegateInvoke) WriteDelegateInvoke(w, method);
             else if (IsAtomicOperation(method)) WriteAtomicFunction(w, method);
             else if (HasBody(method)) WriteFunction(w, method);
-        }
-
-        if (!type.IsValueType) return;
-        foreach (IRMethod method in type.VirtualTable)
-        {
-            if (ReferenceEquals(method.DeclaringType, type) && HasBody(method)) WriteThunk(w, method);
         }
     }
 
@@ -533,30 +511,6 @@ public sealed partial class CEmitter
         // The body ended with a line end, which the split turned into one empty line more.
         if (result.Length > 0) result.Length--;
         return result.ToString();
-    }
-
-    /// <summary>
-    /// The virtual table entry of a value type method: "self" arrives as the boxed object, the real
-    /// method wants the value (a pointer to it for structs, a copy for primitives and enums).
-    /// </summary>
-    private void WriteThunk(CWriter w, IRMethod method)
-    {
-        Scope scope = GetScope(method);
-        IRType type = method.DeclaringType;
-        string value = $"((struct {_names.BoxStruct(type)}*)self)->value";
-        var arguments = new List<string> { type.Kind == IRTypeKind.Struct ? "&" + value : value };
-        foreach (IRParameter parameter in method.Parameters)
-        {
-            arguments.Add(scope.Incoming.TryGetValue(parameter, out string? incoming) ? incoming : scope.Parameters[parameter]);
-        }
-
-        w.Comment(method.DisplayName + " called on a boxed value");
-        w.Line(ThunkSignature(method));
-        w.Open();
-        string call = $"{_names.Method(method)}({string.Join(", ", arguments)});";
-        w.Line(method.ReturnType.IsVoid ? call : "return " + call);
-        w.Close();
-        w.Line();
     }
 
     /// <summary>
@@ -1095,7 +1049,7 @@ public sealed partial class CEmitter
     {
         foreach (IRExpression part in IRWalk.DescendantsAndSelf(expression))
         {
-            if (part is IRCall or IRNewObject or IRNewArray or IRDelegateCreation or IRCast { Kind: IRCastKind.Box }) return true;
+            if (part is IRCall or IRNewObject or IRNewArray or IRDelegateCreation) return true;
         }
         return false;
     }

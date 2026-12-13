@@ -462,7 +462,7 @@ public sealed class PythonTargetTests
 
     private static readonly string[] CheckCalls =
     {
-        "cs2x_not_null(", "cs2x_element(", "cs2x_element_nn(", "cs2x_index_nn(", "cs2x_cast(", "cs2x_unbox(", "cs2x_unbox_cast(", "cs2x_divide_check(", "cs2x_new_length(",
+        "cs2x_not_null(", "cs2x_element(", "cs2x_element_nn(", "cs2x_index_nn(", "cs2x_cast(", "cs2x_divide_check(", "cs2x_new_length(",
         "cs2x_throw_null_reference(", "cs2x_throw_index_out_of_range(", "cs2x_throw_invalid_cast(", "cs2x_throw_divide_by_zero("
     };
 
@@ -636,7 +636,6 @@ public sealed class PythonTargetTests
 
         // What leaves the function is a new object, and never the caller's.
         Assert.Contains("def Program_Same(pair):\n    return Pair_clone(pair)\n", text);
-        Assert.Contains("def Program_Box(pair):\n    return Pair_clone(pair)\n", text);
         Assert.Contains("def Program_Keep(pair):\n    return [Pair_clone(pair), Pair_clone(pair)]\n", text);
     }
 

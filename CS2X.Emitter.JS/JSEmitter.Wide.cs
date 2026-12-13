@@ -13,7 +13,6 @@ namespace CS2X.Emitter.JS;
 //   a field, a static field    two fields: f and f$hi
 //   an array element           two elements of an Int32Array that has two for each element of
 //                              the C# array: a[2 * i] and a[2 * i + 1] (cs2x_runtime.js, "Arrays")
-//   a boxed value              the fields v and v$hi of the box
 //   an argument                two arguments, the low half first
 //   by reference               an object and two keys: (owner, "f", "f$hi"), (array, 2 * i, 2 * i + 1),
 //                              (holder, "v", "v$hi")
@@ -273,12 +272,6 @@ public sealed partial class JSEmitter
             case IRCast { Kind: IRCastKind.Numeric } cast:
                 return ToWide(cast.Operand, cast.Type, pre);
 
-            case IRCast { Kind: IRCastKind.Unbox } cast:
-                {
-                    string box = NewTemporary();
-                    pre.Add($"{box} = {Unwrap(UnboxedFrom(cast))}");
-                    return new Pair($"{box}.v", $"{box}.v$hi", false);
-                }
 
             case IRSequence sequence:
                 foreach (IRExpression effect in sequence.Effects) AddEffect(effect, pre);

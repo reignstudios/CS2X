@@ -242,8 +242,6 @@ public static class Program
     {
         if (value == null) return "null";
         if (value is string) return "string";
-        if (value is int) return "int";
-        if (value is bool) return "bool";
         if (value is Square) return "square";
         if (value is Rectangle) return "rectangle";
         if (value is Shape) return "shape";
@@ -302,33 +300,29 @@ public static class Program
 
         Console.WriteLine(Kind(null));
         Console.WriteLine(Kind("text"));
-        Console.WriteLine(Kind(42));
-        Console.WriteLine(Kind(true));
-        Console.WriteLine(Kind(4.5));
         Console.WriteLine(Kind(new Square(1)));
         Console.WriteLine(Kind(new Rectangle(1, 2)));
         Console.WriteLine(Kind(new Circle(1)));
         Console.WriteLine(Kind(new int[1]));
         Console.WriteLine(Kind(new Money(1)));
 
-        object boxedInt = 42;
-        object boxedBool = true;
-        object boxedChar = 'x';
-        object boxedLong = 1L << 40;
-        object boxedDouble = 2.5;
-        Console.WriteLine((int)boxedInt + 1);
-        Console.WriteLine(!(bool)boxedBool);
-        Console.WriteLine((char)boxedChar);
-        Console.WriteLine((long)boxedLong);
-        Console.WriteLine((double)boxedDouble * 2);
-        Console.WriteLine(boxedInt.Equals(42));
-        Console.WriteLine(boxedInt.Equals(43));
-        Console.WriteLine(boxedInt.Equals(42L));
-        Console.WriteLine(boxedInt.ToString() + boxedBool + boxedChar);
-        Console.WriteLine(boxedInt.GetHashCode() == 42.GetHashCode());
-        Console.WriteLine(boxedInt is int);
-        Console.WriteLine(boxedInt is long);
-        object[] mixed = { 1, "two", 3.5, 'c', null, new Money(250) };
+        // An object holds an instance of a class, never a value: Equals(object), ToString() and
+        // GetHashCode() are those of the class.
+        string fortyTwo = "4";
+        fortyTwo += "2";
+        object held = fortyTwo;
+        object other = new Money(42);
+        Console.WriteLine(((string)held).Length + 1);
+        Console.WriteLine(held.Equals("42"));
+        Console.WriteLine(held.Equals("43"));
+        Console.WriteLine(held.Equals(other));
+        Console.WriteLine(other.Equals(other));
+        Console.WriteLine(other.Equals(new Money(42)));
+        Console.WriteLine(held.ToString() + held + other);
+        Console.WriteLine(held.GetHashCode() == "42".GetHashCode());
+        Console.WriteLine(held is string);
+        Console.WriteLine(held is Money);
+        object[] mixed = { "one", "two", null, new Money(250) };
         string joined = "";
         foreach (object item in mixed) joined += (item == null ? "null" : item.ToString()) + ";";
         Console.WriteLine(joined);

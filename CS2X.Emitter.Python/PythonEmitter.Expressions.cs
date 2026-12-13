@@ -47,7 +47,7 @@ internal readonly struct Py
 //   - Storing copies the fields into the object of the place: "S_copy(place, value)".
 //   - What is kept by something else is a new object ("S_clone(value)"), unless the value is
 //     one that nothing else has (the result of a call, "new S(...)"): an argument passed by
-//     value, a boxed value, an element of a new array (Own).
+//     value, an element of a new array (Own).
 //   - An argument of a function that only reads it is the caller's object, without a copy
 //     (PythonEmitter.Borrow.cs).
 //   - A local that is only ever assigned new values takes the object of each instead of
@@ -1416,13 +1416,6 @@ public sealed partial class PythonEmitter
             case IRCastKind.Downcast:
                 return Downcast(cast, pre);
 
-            case IRCastKind.Box:
-                // A struct is boxed as an object of its own; a primitive or an enum as an object of its class.
-                if (operand.Type.Kind == IRTypeKind.Struct) return Own(operand, pre);
-                return Atom($"{_names.Type(operand.Type)}({Expr(operand, pre).Text})");
-
-            case IRCastKind.Unbox:
-                return Unbox(cast, pre);
 
             default:
                 throw new PythonEmitException($"Cast kind '{cast.Kind}' is not handled by the Python emitter.");

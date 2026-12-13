@@ -177,7 +177,7 @@ public static class Program
 
     private static void Player(object argument)
     {
-        int me = (int)argument;
+        int me = ((Argument)argument).Number;
         for (int i = 0; i < 250; i++)
         {
             while (s_turn != me)
@@ -198,7 +198,7 @@ public static class Program
 
     private static void Produce(object argument)
     {
-        int first = (int)argument;
+        int first = ((Argument)argument).Number;
         for (int i = 0; i < 5000; i++)
         {
             while (!s_queue.TryAdd(first + i)) Thread.Yield();
@@ -242,7 +242,7 @@ public static class Program
 
     private static void SleepFor(object argument)
     {
-        int milliseconds = (int)argument;
+        int milliseconds = ((Argument)argument).Number;
         Thread.Sleep(milliseconds);
         lock (s_gate)
         {
@@ -256,7 +256,7 @@ public static class Program
 
     private static void Contend(object argument)
     {
-        int me = (int)argument;
+        int me = ((Argument)argument).Number;
         for (int i = 0; i < 20000; i++)
         {
             lock (s_lock)
@@ -316,8 +316,8 @@ public static class Program
         // Two threads take strict turns.
         Thread first = new Thread(Player);
         Thread second = new Thread(Player);
-        first.Start(0);
-        second.Start(1);
+        first.Start(new Argument(0));
+        second.Start(new Argument(1));
         first.Join();
         second.Join();
         Console.WriteLine("passes: " + s_passes + ", order " + s_order + ", chain " + s_chain);
@@ -328,7 +328,7 @@ public static class Program
         for (int i = 0; i < 3; i++)
         {
             workers[i] = new Thread(Produce);
-            workers[i].Start(i * 100000);
+            workers[i].Start(new Argument(i * 100000));
         }
         for (int i = 3; i < 5; i++)
         {
@@ -344,7 +344,7 @@ public static class Program
         for (int i = 0; i < 3; i++)
         {
             sleepers[i] = new Thread(SleepFor);
-            sleepers[i].Start(times[i]);
+            sleepers[i].Start(new Argument(times[i]));
         }
         bool early = sleepers[0].Join(20);
         for (int i = 0; i < 3; i++) sleepers[i].Join();
@@ -353,8 +353,8 @@ public static class Program
         // Two threads and one lock.
         Thread left = new Thread(Contend);
         Thread right = new Thread(Contend);
-        left.Start(0);
-        right.Start(1);
+        left.Start(new Argument(0));
+        right.Start(new Argument(1));
         left.Join();
         right.Join();
         Console.WriteLine("entered: " + s_entered[0] + " " + s_entered[1]);
@@ -366,5 +366,16 @@ public static class Program
         while (!s_background) Thread.Sleep(1);
         Console.WriteLine("background thread ran: " + s_background + " " + s_backgroundSeen + ", alive " + background.IsAlive);
         Console.WriteLine("done");
+    }
+}
+
+// What a thread is started with: a value type is not an object in CS2X, so a number is given in an instance of a class.
+public sealed class Argument
+{
+    public readonly int Number;
+
+    public Argument(int number)
+    {
+        Number = number;
     }
 }

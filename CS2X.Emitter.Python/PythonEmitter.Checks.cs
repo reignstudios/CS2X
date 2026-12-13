@@ -98,7 +98,6 @@ public sealed partial class PythonEmitter
             case IRNewArray:
             case IRDelegateCreation:
             case IRLiteral { Value: not null }:
-            case IRCast { Kind: IRCastKind.Box }:
                 return false;
             case IRCast { Kind: IRCastKind.Upcast } cast:
                 return NeedsNullCheck(cast.Operand);
@@ -164,15 +163,6 @@ public sealed partial class PythonEmitter
         if (!_options.CastChecks || ReferenceEquals(cast.Type, _program.ObjectType)) return value;
         if (cast.Type.Kind == IRTypeKind.Delegate || _delegateBases.Contains(cast.Type)) return Atom($"cs2x_cast_delegate({value.Text})");
         return Atom($"cs2x_cast({value.Text}, {TestClass(cast.Type)})");
-    }
-
-    private Py Unbox(IRCast cast, PBlock pre)
-    {
-        Py value = Expr(cast.Operand, pre);
-        if (_options.CastChecks) value = Atom($"{(_options.NullChecks ? "cs2x_unbox" : "cs2x_unbox_cast")}({value.Text}, {_names.Type(cast.Type)})");
-        else if (NeedsNullCheck(cast.Operand)) value = Atom($"cs2x_not_null({value.Text})");
-        if (cast.Type.Kind == IRTypeKind.Struct) return value;
-        return new Py($"{P(value, PrecAtom)}.v", PrecAtom);
     }
 
     /// <summary>What "throw" raises.</summary>

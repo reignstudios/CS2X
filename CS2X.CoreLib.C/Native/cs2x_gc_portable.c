@@ -742,12 +742,6 @@ static void cs2x_gc_trace(cs2x_object* object, size_t resume)
         case CS2X_TYPE_CLASS:
             if (type->references != NULL) cs2x_gc_mark_slots((void**)object, type->references, type->size / sizeof(void*));
             break;
-        case CS2X_TYPE_VALUE:
-            if (type->references != NULL)
-            {
-                cs2x_gc_mark_slots((void**)((char*)object + type->data_offset), type->references, type->size / sizeof(void*));
-            }
-            break;
         default:
         {
             cs2x_int32 length = ((cs2x_array*)object)->length;

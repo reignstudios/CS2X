@@ -79,11 +79,11 @@ public static class Program
     }
     private static void CopyOtherType() { Array.Copy(numbers, letters, 2); }
 
-    private static void FormatValue() { Show(string.Format("{0}-{1}", 1, "two")); }
+    private static void FormatValue() { Show(string.Format("{0}-{1}", "one", "two")); }
     private static void FormatNull()
     {
         string none = null;
-        Show(string.Format(none, 1));
+        Show(string.Format(none, "one"));
     }
     private static void ParseValue() { Show(int.Parse(" 42 ").ToString()); }
     private static void ParseNull()

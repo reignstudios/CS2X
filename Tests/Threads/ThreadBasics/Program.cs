@@ -85,7 +85,7 @@ public static class Program
 
     private static void UseStatics(object argument)
     {
-        int index = (int)argument;
+        int index = ((Argument)argument).Number;
 
         // A new thread starts with its own zeroed copies.
         s_seenCounter[index] = t_counter;
@@ -118,12 +118,12 @@ public static class Program
 
     private static void ReadSlow(object argument)
     {
-        s_slowValue[(int)argument] = Slow.Value;
+        s_slowValue[((Argument)argument).Number] = Slow.Value;
     }
 
     private static void Throws(object argument)
     {
-        int index = (int)argument;
+        int index = ((Argument)argument).Number;
         try
         {
             try
@@ -210,7 +210,7 @@ public static class Program
         for (int i = 0; i < users.Length; i++)
         {
             users[i] = new Thread(UseStatics);
-            users[i].Start(i);
+            users[i].Start(new Argument(i));
         }
         for (int i = 0; i < users.Length; i++) users[i].Join();
         for (int i = 0; i < users.Length; i++)
@@ -224,7 +224,7 @@ public static class Program
         for (int i = 0; i < readers.Length; i++)
         {
             readers[i] = new Thread(ReadSlow);
-            readers[i].Start(i);
+            readers[i].Start(new Argument(i));
         }
         int mine = Slow.Value;
         for (int i = 0; i < readers.Length; i++) readers[i].Join();
@@ -242,7 +242,7 @@ public static class Program
             for (int i = 0; i < throwers.Length; i++)
             {
                 throwers[i] = new Thread(Throws);
-                throwers[i].Start(i);
+                throwers[i].Start(new Argument(i));
             }
             for (int i = 0; i < throwers.Length; i++) throwers[i].Join();
             Console.WriteLine("caught in threads: " + s_caught[0] + " " + s_caught[1] + " " + s_caught[2] + " " + s_caught[3]
@@ -282,5 +282,16 @@ public static class Program
         Thread.Yield();
         Thread.SpinWait(100);
         Console.WriteLine("done");
+    }
+}
+
+// What a thread is started with: a value type is not an object in CS2X, so a number is given in an instance of a class.
+public sealed class Argument
+{
+    public readonly int Number;
+
+    public Argument(int number)
+    {
+        Number = number;
     }
 }

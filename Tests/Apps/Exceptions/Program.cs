@@ -235,7 +235,7 @@ public static class Program
                 case 3: return ((Resource)boxed).ToString();
                 case 4: return Divide(10, zero).ToString();
                 case 5: return (10 % zero).ToString();
-                case 6: return ((int)boxed).ToString();
+                case 6: return ((Exception)boxed).ToString();
                 case 7: values = null; return values[0].ToString();
                 case 8: return Divide(int.MinValue, zero - 1).ToString();
                 case 9: return text.ToUpper();
@@ -252,8 +252,8 @@ public static class Program
                 case 18: wides[zero - 1]++; break;
                 case 19: wides = null; return wides[0].ToString();
                 case 20: counter.Total += wide; break;
-                case 21: return ((long)boxed).ToString();
-                case 22: boxed = 5; return ((long)boxed).ToString();
+                case 21: return ((WideCounter)boxed).Total.ToString();
+                case 22: boxed = values; return ((string)boxed).Length.ToString();
                 case 23: return DivideWide(long.MinValue + 1, wideZero - 1).ToString() + " " + (wide / 3).ToString() + " " + ((ulong)wide % 7).ToString();
                 case 24: wides[2] = wide; wides[zero]--; return (wides[2] + wides[0]).ToString();
             }

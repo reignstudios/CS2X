@@ -128,8 +128,8 @@ public static class Program
         Color color = Color.Green;
         int code = (int)color;
         color = (Color)a;
-        object boxed = a;
-        int back = (int)boxed;
+        long widened = a;
+        int back = (int)widened;
         return i + pick + grouped + flat + right + neg + twice + half + shifted + code + back + (not ? 1 : 0) + (int)color;
     }
 

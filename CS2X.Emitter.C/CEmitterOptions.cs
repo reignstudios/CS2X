@@ -106,7 +106,7 @@ public sealed class CEmitterOptions
 
     /// <summary>
     /// Check references before they are used (a field, an array element, a call, a delegate,
-    /// unboxing, "throw null"), so a null reference raises NullReferenceException.
+    /// "throw null"), so a null reference raises NullReferenceException.
     /// </summary>
     public bool NullChecks { get; set; }
 
@@ -118,7 +118,7 @@ public sealed class CEmitterOptions
     public bool BoundsChecks { get; set; }
 
     /// <summary>
-    /// Check casts to a class and unboxing, so a cast the object does not satisfy raises
+    /// Check casts to a class, so a cast the object does not satisfy raises
     /// InvalidCastException. The operators "is" and "as" test the type in every build.
     /// </summary>
     public bool CastChecks { get; set; }

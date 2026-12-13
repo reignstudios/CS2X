@@ -22,7 +22,7 @@ namespace CS2X.Emitter.Python;
 //      that take anything but numbers and strings are not quiet.
 //   3. Nothing changes the caller's value between the argument and the call: the arguments
 //      after a borrowed one have no assignment and call only quiet functions.
-//   4. The object does not leave the callee. What is stored, boxed or bound to a delegate is
+//   4. The object does not leave the callee. What is stored or bound to a delegate is
 //      written into another object (Own), and a borrowed parameter that is returned is
 //      returned as a new object (ReturnValue), where any other parameter passed by value
 //      hands over the object it has.

@@ -46,7 +46,7 @@ public sealed partial class PythonEmitter
                     w.Open($"class {_names.Type(type)}({bases})");
                     w.Line("__slots__ = " + TupleText(type.Fields.Select(_names.Field)));
                     w.Line("cs2x_name = " + StringLiteral(type.FullName));
-                    if (ReferenceEquals(type, _program.ValueTypeType)) w.Line("cs2x_enum = False");
+
                     w.Close();
                     break;
                 }
@@ -55,23 +55,11 @@ public sealed partial class PythonEmitter
                 w.Open($"class {_names.Type(type)}({BaseClass(type)})");
                 w.Line("__slots__ = " + TupleText(type.Fields.Select(_names.Field)));
                 w.Line("cs2x_name = " + StringLiteral(type.FullName));
-                w.Line("cs2x_fields = " + TupleText(type.Fields.Select(_names.Field)));
                 w.Close();
                 break;
 
-            case IRTypeKind.Primitive:
-            case IRTypeKind.Enum:
-                // The class of a boxed value. The methods of the type are functions that take the value itself.
-                w.Open($"class {_names.Type(type)}({BaseClass(type)})");
-                w.Line("__slots__ = (\"v\",)");
-                w.Line("cs2x_name = " + StringLiteral(type.FullName));
-                w.Line("cs2x_fields = (\"v\",)");
-                if (type.Kind == IRTypeKind.Enum) w.Line("cs2x_enum = True");
-                w.Open("def __init__(self, v)");
-                w.Line("self.v = v");
-                w.Close();
-                w.Close();
-                break;
+            // A primitive or an enum has no class: a value of one is a Python number and never an
+            // object, and the methods of the type are functions that take the value itself.
 
             case IRTypeKind.Array:
                 WriteArrayClass(w, type);
@@ -189,9 +177,7 @@ public sealed partial class PythonEmitter
 
     private void WriteSlots(PythonWriter w, IRType type)
     {
-        bool box = type.Kind is IRTypeKind.Primitive or IRTypeKind.Enum;
-        bool instance = IsInstanceForm(type) && !type.IsStatic;
-        if (!box && !instance) return;
+        if (!IsInstanceForm(type) || type.IsStatic) return;
         string name = _names.Type(type);
 
         if (type.Kind == IRTypeKind.Struct) w.Line($"{name}.cs2x_copy = {_names.OfType(type, "copy")}");
@@ -202,20 +188,20 @@ public sealed partial class PythonEmitter
             if (!method.IsExtern && !HasBody(method)) continue;
             string slot = _names.Slot(method);
 
-            if (!box && !method.IsExtern)
+            if (!method.IsExtern)
             {
                 w.Line($"{name}.{slot} = {_names.Method(method)}");
                 continue;
             }
-            if (!box && IsIdentifier(NativeText(method)))
+            if (IsIdentifier(NativeText(method)))
             {
                 w.Line($"{name}.{slot} = {RuntimeFunction(method.DisplayName, NativeText(method))}");
                 continue;
             }
 
-            // A method of a primitive or an enum takes the value, which the boxed object has as "v"; text of the core library takes its operands.
+            // Text of the core library takes its operands.
             List<string> arguments = ArgumentNames(method);
-            var operands = new List<string> { box ? "self.v" : "self" };
+            var operands = new List<string> { "self" };
             operands.AddRange(arguments);
             string? call = StaticCall(method, operands.ToArray());
             if (call == null) continue;

@@ -27,7 +27,6 @@ public sealed class IRProgram
     public IRType? ObjectType { get; set; }
     public IRType? StringType { get; set; }
     public IRType? ArrayType { get; set; }
-    public IRType? ValueTypeType { get; set; }
     public IRType? ExceptionType { get; set; }
 
     /// <summary>

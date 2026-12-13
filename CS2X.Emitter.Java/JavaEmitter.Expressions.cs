@@ -29,8 +29,8 @@ namespace CS2X.Emitter.Java;
 //   - Reading a struct gives the object it is in.
 //   - Storing writes the fields into the object of the place: "place.$set(value)".
 //   - What is kept by something else is a new object, unless the value is one that nothing
-//     else has (the result of a call, "new S(...)"): an argument passed by value, a boxed
-//     value, an element of a new array (Own).
+//     else has (the result of a call, "new S(...)"): an argument passed by value, an element
+//     of a new array (Own).
 //   - A local that is only ever assigned new values takes the object of each instead of
 //     copying it; it has no object before (JavaEmitter.Statements.cs, Analyze).
 //   - Passed by reference (ref, out, in, and "this" of its methods) it is the object itself.
@@ -595,7 +595,7 @@ public sealed partial class JavaEmitter
         {
             IRThis or IRNewObject or IRNewArray or IRDelegateCreation => false,
             IRLiteral { Value: not null } => false,
-            IRCast { Kind: IRCastKind.Box } => false,
+
             IRCast { Kind: IRCastKind.Upcast } cast => CanBeNull(cast.Operand),
             IRSequence sequence => CanBeNull(sequence.Value),
             _ => true
@@ -1181,14 +1181,6 @@ public sealed partial class JavaEmitter
                     return $"(({java}) {value})";
                 }
 
-            case IRCastKind.Box:
-                // A struct is boxed as an object of its own; a primitive or an enum as an object of its class.
-                if (operand.Type.Kind == IRTypeKind.Struct) return Own(operand, pre);
-                return $"new {_names.Type(operand.Type)}({Unwrap(Expr(operand, pre))})";
-
-            case IRCastKind.Unbox:
-                if (cast.Type.Kind == IRTypeKind.Struct) return $"(({_names.Type(cast.Type)}) {Expr(operand, pre)})";
-                return $"(({_names.Type(cast.Type)}) {Expr(operand, pre)}).v";
 
             default:
                 throw new JavaEmitException($"Cast kind '{cast.Kind}' is not handled by the Java emitter.");
@@ -1198,8 +1190,7 @@ public sealed partial class JavaEmitter
     /// <summary>The Java class an object is tested against for a C# type; null for a type that is no single class.</summary>
     private string? TestClass(IRType type)
     {
-        if (ReferenceEquals(type, _program.ValueTypeType)) return Runtime + ".Value";
-        if (ReferenceEquals(type, _enumType)) return Runtime + ".EnumValue";
+
         if (_delegateBases.Contains(type)) return Runtime + ".Delegate";
         if (ReferenceEquals(type, _program.ArrayType) || ReferenceEquals(type, _program.ObjectType)) return null;
         return type.IsValueType ? _names.Type(type) : JType(type);

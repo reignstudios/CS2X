@@ -83,13 +83,15 @@ public static class Program
         double real;
         var converted = (wide, any, real) = (1, "text", 2);
         Console.WriteLine("  " + (converted.Item1 + 5000000000L) + " " + converted.Item2 + " " + (converted.Item3 / 4) + " " + wide + any + real);
-        var boxed = (any, wide) = (5, 6);
-        Console.WriteLine("  " + (int)boxed.Item1 + " " + boxed.Item2 + " " + (ReferenceEquals(boxed.Item1, any) ? "one box" : "two boxes"));
+        string five = "five";
+        var held = (any, wide) = (five, 6);
+        Console.WriteLine("  " + (string)held.Item1 + " " + held.Item2 + " " + (ReferenceEquals(held.Item1, any) ? "one object" : "two objects"));
         (int, int) small = (3, 4);
         var fromSmall = (wide, real) = small;
-        var boxedFromSmall = (any, node.Any) = small;
-        Console.WriteLine("  " + fromSmall.Item1 + " " + (fromSmall.Item2 / 8) + " " + (ReferenceEquals(boxedFromSmall.Item1, any) ? "one box" : "two boxes")
-            + " " + (ReferenceEquals(boxedFromSmall.Item2, node.Any) ? "one box" : "two boxes") + " " + (int)any + (int)node.Any);
+        (string, string) texts = ("three", "four");
+        var heldFromTexts = (any, node.Any) = texts;
+        Console.WriteLine("  " + fromSmall.Item1 + " " + (fromSmall.Item2 / 8) + " " + (ReferenceEquals(heldFromTexts.Item1, any) ? "one object" : "two objects")
+            + " " + (ReferenceEquals(heldFromTexts.Item2, node.Any) ? "one object" : "two objects") + " " + (string)any + (string)node.Any);
         (long, (int, int)) tuples = (wide, small) = (9, (5, 6));
         Console.WriteLine("  " + tuples.Item1 + " " + tuples.Item2.Item1 + tuples.Item2.Item2 + " " + small.Item1 + small.Item2);
 

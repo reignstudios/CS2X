@@ -21,11 +21,8 @@ public sealed partial class JavaEmitter
             case IRTypeKind.Struct:
                 WriteStruct(w, type);
                 break;
-            case IRTypeKind.Primitive:
-            case IRTypeKind.Enum:
-                WriteBox(w, type);
-                break;
             default:
+                // A primitive or an enum is no class in Java: its file holds its methods, which take the value first.
                 if (IsEmittedClass(type) && !type.IsStatic) WriteClass(w, type);
                 else WriteHolder(w, type);
                 break;
@@ -93,7 +90,7 @@ public sealed partial class JavaEmitter
         {
             w.Line();
             w.Open("public boolean equals(java.lang.Object other)");
-            w.Line($"return {StaticCall(equals, ReceiverOf(equals, type, self), "other") ?? "$valueEquals(other)"};");
+            w.Line($"return {StaticCall(equals, ReceiverOf(equals, type, self), "other") ?? "this == other"};");
             w.Close();
         }
 
@@ -102,7 +99,7 @@ public sealed partial class JavaEmitter
         {
             w.Line();
             w.Open("public int hashCode()");
-            w.Line($"return {StaticCall(hash, ReceiverOf(hash, type, self)) ?? "$valueHash()"};");
+            w.Line($"return {StaticCall(hash, ReceiverOf(hash, type, self)) ?? "java.lang.System.identityHashCode(this)"};");
             w.Close();
         }
     }
@@ -310,125 +307,6 @@ public sealed partial class JavaEmitter
         w.Line($"$set(({name}) other);");
         w.Close();
 
-        w.Line();
-        w.Comment("ValueType.Equals of a struct that does not override it: the same type, and every field the same.");
-        w.Open("public boolean $valueEquals(java.lang.Object other)");
-        if (type.Fields.Count == 0)
-        {
-            w.Line($"return other instanceof {name};");
-        }
-        else
-        {
-            w.Line($"if (!(other instanceof {name} value)) return false;");
-            var tests = new List<string>();
-            foreach (IRField field in type.Fields)
-            {
-                string member = _names.Field(field);
-                tests.Add(field.Type.Kind == IRTypeKind.Struct ? $"this.{member}.$valueEquals(value.{member})"
-                    : Kind(field.Type) == Number.F32 ? $"java.lang.Float.floatToRawIntBits(this.{member}) == java.lang.Float.floatToRawIntBits(value.{member})"
-                    : Kind(field.Type) == Number.F64 ? $"java.lang.Double.doubleToRawLongBits(this.{member}) == java.lang.Double.doubleToRawLongBits(value.{member})"
-                    : $"this.{member} == value.{member}");
-            }
-            w.Line($"return {string.Join(" && ", tests)};");
-        }
-        w.Close();
-
-        w.Line();
-        w.Comment("ValueType.GetHashCode of a struct that does not override it: a hash of the fields.");
-        w.Open("public int $valueHash()");
-        w.Line("int hash = (int) 2166136261L;");
-        foreach (IRField field in type.Fields)
-        {
-            string member = "this." + _names.Field(field);
-            Number kind = Kind(field.Type);
-            if (field.Type.Kind == IRTypeKind.Struct)
-            {
-                w.Line($"hash = (hash ^ {member}.$valueHash()) * 16777619;");
-            }
-            else if (kind is Number.I64 or Number.U64 or Number.F64)
-            {
-                string bits = kind == Number.F64 ? $"java.lang.Double.doubleToRawLongBits({member})" : member;
-                w.Line($"hash = (hash ^ (int) {bits}) * 16777619;");
-                w.Line($"hash = (hash ^ (int) ({bits} >>> 32)) * 16777619;");
-            }
-            else
-            {
-                string part = kind switch
-                {
-                    Number.None => $"java.lang.System.identityHashCode({member})",
-                    Number.Bool => $"({member} ? 1 : 0)",
-                    Number.F32 => $"java.lang.Float.floatToRawIntBits({member})",
-                    _ => Convert(kind, Number.I32, member)
-                };
-                w.Line($"hash = (hash ^ {part}) * 16777619;");
-            }
-        }
-        w.Line("return hash;");
-        w.Close();
-
-        WriteObjectMethods(w, type, "this", all: true);
-        WriteMethods(w, type);
-        w.Close();
-    }
-
-    // ---------------------------------------------------------------------------------------------
-    // Primitives and enums
-    // ---------------------------------------------------------------------------------------------
-
-    /// <summary>
-    /// The class of a primitive or an enum. A boxed value is an object of it, and it holds the
-    /// methods of the type as static methods that take the value first.
-    /// </summary>
-    private void WriteBox(JavaWriter w, IRType type)
-    {
-        string name = _names.Type(type);
-        Number kind = Kind(type);
-        string primitive = JavaName(kind);
-        string marker = type.Kind == IRTypeKind.Enum ? "EnumValue" : "Value";
-        w.Open($"public final class {_names.Class(type)} implements {Runtime}.{marker}");
-        WriteName(w, type);
-
-        w.Line();
-        w.Comment("The value of a boxed object.");
-        w.Line($"public {primitive} v;");
-        w.Line();
-        w.Open($"public {_names.Class(type)}({primitive} v)");
-        w.Line("this.v = v;");
-        w.Close();
-        if (type.StaticFields.Count > 0) w.Line();
-        WriteStatics(w, type);
-
-        w.Line();
-        w.Open("public java.lang.Object $copy()");
-        w.Line($"return new {name}(this.v);");
-        w.Close();
-
-        w.Line();
-        w.Open("public void $assign(java.lang.Object other)");
-        w.Line($"this.v = (({name}) other).v;");
-        w.Close();
-
-        w.Line();
-        w.Open("public boolean $valueEquals(java.lang.Object other)");
-        string same = kind == Number.F32 ? "java.lang.Float.floatToRawIntBits(value.v) == java.lang.Float.floatToRawIntBits(this.v)"
-            : kind == Number.F64 ? "java.lang.Double.doubleToRawLongBits(value.v) == java.lang.Double.doubleToRawLongBits(this.v)"
-            : "value.v == this.v";
-        w.Line($"return other instanceof {name} value && {same};");
-        w.Close();
-
-        w.Line();
-        w.Open("public int $valueHash()");
-        w.Line("return " + kind switch
-        {
-            Number.Bool => "this.v ? 1 : 0",
-            Number.I64 or Number.U64 => "(int) this.v ^ (int) (this.v >>> 32)",
-            Number.F32 => "java.lang.Float.floatToRawIntBits(this.v)",
-            Number.F64 => "java.lang.Long.hashCode(java.lang.Double.doubleToRawLongBits(this.v))",
-            _ => Unwrap(Convert(kind, Number.I32, "this.v"))
-        } + ";");
-        w.Close();
-
-        WriteObjectMethods(w, type, "this.v", all: true);
         WriteMethods(w, type);
         w.Close();
     }

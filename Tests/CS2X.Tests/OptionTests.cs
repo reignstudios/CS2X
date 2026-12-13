@@ -14,7 +14,7 @@ namespace CS2X.Tests;
 ///   bounds checks       array[CS2X_INDEX(array, index)] instead of array[index]. The string
 ///                       indexer is the native cs2x_string_get_char either way; its range check
 ///                       is compiled in by the CS2X_BOUNDS_CHECKS macro.
-///   cast checks         cs2x_cast(...) instead of a C cast, cs2x_unbox(...) instead of CS2X_BOX_VALUE(...).
+///   cast checks         cs2x_cast(...) instead of a C cast.
 ///   arithmetic checks   cs2x_int32_divide(...) and its relatives instead of the C operators / and %.
 ///   argument checks     calls of CS2X.ArgumentChecks in library code written in C#, which is inside
 ///                       "#if CS2X_ARGUMENT_CHECKS" there, and the CS2X_ARGUMENT_CHECKS macro for
@@ -171,7 +171,6 @@ public sealed class OptionTests
                     Assert.True(!source.Value.Contains(text, StringComparison.Ordinal), $"{source.Key} contains '{text}', a check of {option}, in a default build.");
                 }
             }
-            Assert.True(!source.Value.Contains("cs2x_unbox(", StringComparison.Ordinal), $"{source.Key} unboxes with a check in a default build.");
             Assert.True(CountDeclarations(source.Value).Zeroed == 0, $"{source.Key} zeroes locals in a default build.");
         }
     }
@@ -216,9 +215,11 @@ public sealed class OptionTests
             }
         }
 
-        // Every program has null and bounds checks to add: the core library code it uses indexes arrays.
+        // Every program has null checks to add, and bounds checks where it or the core library code
+        // it uses indexes an array. (A value type has no type record, so a program has the methods of
+        // the value types it calls and no others: one that formats no number indexes no array.)
         Assert.True(Count(all, new[] { "CS2X_NOT_NULL(" }) > 0, "The output with --checks has no null check at all.");
-        Assert.True(Count(all, new[] { "CS2X_INDEX(" }) > 0, "The output with --checks has no bounds check at all.");
+        if (Count(plain, new[] { "->items[" }) > 0) Assert.True(Count(all, new[] { "CS2X_INDEX(" }) > 0, "The output with --checks has no bounds check at all.");
     }
 
     [Fact]
@@ -250,13 +251,9 @@ public sealed class OptionTests
     {
         Dictionary<string, string> Sources(string program, BuildOptions options) => GeneratedSources(Emit(program, COutputMode.MultipleFiles, options));
 
-        // Apps/Inheritance casts objects to classes and unboxes; Apps/Arithmetic divides.
+        // Apps/Inheritance casts objects to classes; Apps/Arithmetic divides.
         Assert.True(Count(Sources("Apps/Inheritance", BuildOptions.CastChecksOnly), new[] { "cs2x_cast(" }) > 0);
-        Assert.True(Count(Sources("Apps/Inheritance", BuildOptions.CastChecksOnly), new[] { "cs2x_unbox(" }) > 0);
-        Assert.True(Count(Sources("Apps/Inheritance", BuildOptions.Default), new[] { "CS2X_BOX_VALUE(" }) > 0);
-        Assert.Equal(
-            Count(Sources("Apps/Inheritance", BuildOptions.CastChecksOnly), new[] { "cs2x_unbox(" }),
-            Count(Sources("Apps/Inheritance", BuildOptions.Default), new[] { "CS2X_BOX_VALUE(" }));
+        Assert.Equal(0, Count(Sources("Apps/Inheritance", BuildOptions.Default), new[] { "cs2x_cast(" }));
 
         Assert.True(Count(Sources("Apps/Arithmetic", BuildOptions.ArithmeticChecksOnly), new[] { "cs2x_int32_divide(", "cs2x_int32_remainder(" }) > 0);
         Assert.Equal(0, Count(Sources("Apps/Arithmetic", BuildOptions.Default), new[] { "cs2x_int32_divide(", "cs2x_int32_remainder(" }));

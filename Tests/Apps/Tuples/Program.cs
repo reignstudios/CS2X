@@ -1,8 +1,8 @@
 using System;
 
 // Tuples: plain structs with the fields Item1, Item2, ... whatever C# calls them. Values, names,
-// methods that take and return them, deconstruction, conversions, == and !=, and what a boxed
-// tuple does.
+// methods that take and return them, deconstruction, conversions, == and !=, and the text and
+// hash code of a tuple.
 public sealed class Node
 {
     public int Value;
@@ -335,7 +335,7 @@ public static class Program
 
         (object, (long, double)) nested = ("x", (1, 2));
         (int a, int b) inner = (7, 8);
-        nested = (inner.a, inner);
+        nested = (inner.a.ToString(), inner);
         Console.WriteLine(nested.Item1 + " " + nested.Item2.Item1 + " " + nested.Item2.Item2);
 
         (string name, object value) entry = (null, null);
@@ -378,23 +378,20 @@ public static class Program
         Console.WriteLine((Count("left 1"), Count("left 2")) == (Count("right 1"), Count("right 2")));
     }
 
-    private static void Boxed()
+    private static void Texts()
     {
-        Console.WriteLine("Boxed:");
+        Console.WriteLine("Texts:");
         var pair = (1, "one");
         Console.WriteLine(pair.ToString());
-        Console.WriteLine(pair);
         Console.WriteLine("" + (1, 2L, 'c') + (true, 2.5) + ("a", (string)null, new Point(1, 2)));
         Console.WriteLine((1, (2, 3), (4, (5, 6), 7, 8, 9)).ToString());
 
-        object boxed = pair;
-        Console.WriteLine(boxed.ToString() + " " + (boxed is ValueTuple<int, string>) + " " + (boxed is ValueTuple<int, int>));
-        var unboxed = ((int number, string name))boxed;
-        Console.WriteLine(unboxed.number + " " + unboxed.name);
+        (int number, string name) named = pair;
+        Console.WriteLine(named.number + " " + named.name);
 
         string one = "on";
         one += "e";
-        Console.WriteLine(pair.Equals((1, one)) + " " + pair.Equals((2, "one")) + " " + boxed.Equals((1, one)) + " " + boxed.Equals("one"));
+        Console.WriteLine(pair.Equals((1, one)) + " " + pair.Equals((2, "one")));
         Console.WriteLine((pair.GetHashCode() == (1, one).GetHashCode()) + " " + ((1, 2, 3).GetHashCode() == (1, 2, 3).GetHashCode()));
         Console.WriteLine(((byte)1, 2L).Equals(((byte)1, 2L)) + " " + ((string)null, 1).Equals(((string)null, 1)));
     }
@@ -433,7 +430,7 @@ public static class Program
         Deconstruction();
         Conversions();
         Comparisons();
-        Boxed();
+        Texts();
         Closures();
     }
 }

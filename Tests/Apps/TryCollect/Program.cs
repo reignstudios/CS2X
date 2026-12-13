@@ -149,9 +149,9 @@ public static class Program
             Node junk = Chain(7000 + i * 7, 4);
             int[] numbers = Numbers(-1000 - i);
             string text = "junk" + (i * 37 % 1000) + "x";
-            object boxed = -5000 - i;
+            object held = new Node(-5000 - i, null);
             Exception exception = new InvalidOperationException("junk " + i);
-            Junk += junk.Value + numbers[0] + text.Length + (int)boxed + exception.Message.Length;
+            Junk += junk.Value + numbers[0] + text.Length + ((Node)held).Value + exception.Message.Length;
         }
         GC.Collect();
     }
@@ -189,7 +189,7 @@ public static class Program
         Node list = Chain(10, 3);
         string text = "start" + n;
         int[] numbers = Numbers(3);
-        object boxed = 40 + n;
+        object held = new Node(40 + n, null);
         int result = 0;
         try
         {
@@ -197,7 +197,7 @@ public static class Program
             text = "inside" + n;
             Collect();
             numbers = Numbers(5 + n);
-            boxed = 50 + n;
+            held = new Node(50 + n, null);
             result += Total(list) + text.Length;
             Fail(n);
             list = Chain(30, 2);
@@ -207,15 +207,15 @@ public static class Program
         catch (InvalidOperationException e)
         {
             Collect();
-            result += Total(list) + text.Length + Total(numbers) + (int)boxed + e.Message.Length;
+            result += Total(list) + text.Length + Total(numbers) + ((Node)held).Value + e.Message.Length;
         }
         finally
         {
             Collect();
-            result += Total(list) * 2 + text.Length + Total(numbers) + (int)boxed;
+            result += Total(list) * 2 + text.Length + Total(numbers) + ((Node)held).Value;
         }
         Collect();
-        return result + Total(list) + text.Length + Total(numbers) + (int)boxed;
+        return result + Total(list) + text.Length + Total(numbers) + ((Node)held).Value;
     }
 
     // Struct locals with references in them.

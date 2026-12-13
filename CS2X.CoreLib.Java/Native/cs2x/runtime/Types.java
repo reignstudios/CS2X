@@ -67,16 +67,4 @@ public final class Types
     {
         return value instanceof java.lang.String text ? Strings.hash(text) : value.hashCode();
     }
-
-    /** ValueType.Equals of a value type that does not override it: the same type and the same value. */
-    public static boolean valueEquals(java.lang.Object value, java.lang.Object other)
-    {
-        return ((Value)value).$valueEquals(other);
-    }
-
-    /** ValueType.GetHashCode of a value type that does not override it. */
-    public static int valueHash(java.lang.Object value)
-    {
-        return ((Value)value).$valueHash();
-    }
 }

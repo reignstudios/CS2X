@@ -4,8 +4,4 @@ cast 5 5
 no value
 member 1 2
 no value
-unboxed 5
-nothing
-InvalidCastException
-InvalidCastException
 False 0 3 4 []

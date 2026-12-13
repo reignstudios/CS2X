@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+
 namespace System
 {
     // Tuples. A C# tuple type "(T1 a, T2 b)" is System.ValueTuple<T1, T2> with other names for its
@@ -8,16 +10,9 @@ namespace System
     // Tuples have two to seven elements. C# makes a longer one by nesting an eighth type argument
     // (TRest), which CS2X does not have: C# reports such a tuple as an error (CS8179).
     //
-    // == and != on tuples compare the elements and never come here. Equals and GetHashCode are
-    // what a boxed tuple gets, and they box the elements that are value types.
-
-    internal static class TupleHelpers
-    {
-        public static int Hash(object value)
-        {
-            return value == null ? 0 : value.GetHashCode();
-        }
-    }
+    // == and != on tuples compare the elements and never come here. Equals and GetHashCode compare
+    // and hash the elements through EqualityComparer<T>, which boxes nothing. A tuple is a value
+    // type and no object, so it has no Equals(object).
 
     public struct ValueTuple<T1, T2>
     {
@@ -32,17 +27,12 @@ namespace System
 
         public bool Equals(ValueTuple<T1, T2> other)
         {
-            return object.Equals(Item1, other.Item1) && object.Equals(Item2, other.Item2);
-        }
-
-        public override bool Equals(object obj)
-        {
-            return obj is ValueTuple<T1, T2> && Equals((ValueTuple<T1, T2>)obj);
+            return EqualityComparer<T1>.Default.Equals(Item1, other.Item1) && EqualityComparer<T2>.Default.Equals(Item2, other.Item2);
         }
 
         public override int GetHashCode()
         {
-            return TupleHelpers.Hash(Item1) * 31 + TupleHelpers.Hash(Item2);
+            return EqualityComparer<T1>.Default.GetHashCode(Item1) * 31 + EqualityComparer<T2>.Default.GetHashCode(Item2);
         }
 
         public override string ToString()
@@ -66,17 +56,12 @@ namespace System
 
         public bool Equals(ValueTuple<T1, T2, T3> other)
         {
-            return object.Equals(Item1, other.Item1) && object.Equals(Item2, other.Item2) && object.Equals(Item3, other.Item3);
-        }
-
-        public override bool Equals(object obj)
-        {
-            return obj is ValueTuple<T1, T2, T3> && Equals((ValueTuple<T1, T2, T3>)obj);
+            return EqualityComparer<T1>.Default.Equals(Item1, other.Item1) && EqualityComparer<T2>.Default.Equals(Item2, other.Item2) && EqualityComparer<T3>.Default.Equals(Item3, other.Item3);
         }
 
         public override int GetHashCode()
         {
-            return (TupleHelpers.Hash(Item1) * 31 + TupleHelpers.Hash(Item2)) * 31 + TupleHelpers.Hash(Item3);
+            return (EqualityComparer<T1>.Default.GetHashCode(Item1) * 31 + EqualityComparer<T2>.Default.GetHashCode(Item2)) * 31 + EqualityComparer<T3>.Default.GetHashCode(Item3);
         }
 
         public override string ToString()
@@ -102,18 +87,13 @@ namespace System
 
         public bool Equals(ValueTuple<T1, T2, T3, T4> other)
         {
-            return object.Equals(Item1, other.Item1) && object.Equals(Item2, other.Item2) && object.Equals(Item3, other.Item3)
-                && object.Equals(Item4, other.Item4);
-        }
-
-        public override bool Equals(object obj)
-        {
-            return obj is ValueTuple<T1, T2, T3, T4> && Equals((ValueTuple<T1, T2, T3, T4>)obj);
+            return EqualityComparer<T1>.Default.Equals(Item1, other.Item1) && EqualityComparer<T2>.Default.Equals(Item2, other.Item2) && EqualityComparer<T3>.Default.Equals(Item3, other.Item3)
+                && EqualityComparer<T4>.Default.Equals(Item4, other.Item4);
         }
 
         public override int GetHashCode()
         {
-            return ((TupleHelpers.Hash(Item1) * 31 + TupleHelpers.Hash(Item2)) * 31 + TupleHelpers.Hash(Item3)) * 31 + TupleHelpers.Hash(Item4);
+            return ((EqualityComparer<T1>.Default.GetHashCode(Item1) * 31 + EqualityComparer<T2>.Default.GetHashCode(Item2)) * 31 + EqualityComparer<T3>.Default.GetHashCode(Item3)) * 31 + EqualityComparer<T4>.Default.GetHashCode(Item4);
         }
 
         public override string ToString()
@@ -141,19 +121,14 @@ namespace System
 
         public bool Equals(ValueTuple<T1, T2, T3, T4, T5> other)
         {
-            return object.Equals(Item1, other.Item1) && object.Equals(Item2, other.Item2) && object.Equals(Item3, other.Item3)
-                && object.Equals(Item4, other.Item4) && object.Equals(Item5, other.Item5);
-        }
-
-        public override bool Equals(object obj)
-        {
-            return obj is ValueTuple<T1, T2, T3, T4, T5> && Equals((ValueTuple<T1, T2, T3, T4, T5>)obj);
+            return EqualityComparer<T1>.Default.Equals(Item1, other.Item1) && EqualityComparer<T2>.Default.Equals(Item2, other.Item2) && EqualityComparer<T3>.Default.Equals(Item3, other.Item3)
+                && EqualityComparer<T4>.Default.Equals(Item4, other.Item4) && EqualityComparer<T5>.Default.Equals(Item5, other.Item5);
         }
 
         public override int GetHashCode()
         {
-            return (((TupleHelpers.Hash(Item1) * 31 + TupleHelpers.Hash(Item2)) * 31 + TupleHelpers.Hash(Item3)) * 31 + TupleHelpers.Hash(Item4)) * 31
-                + TupleHelpers.Hash(Item5);
+            return (((EqualityComparer<T1>.Default.GetHashCode(Item1) * 31 + EqualityComparer<T2>.Default.GetHashCode(Item2)) * 31 + EqualityComparer<T3>.Default.GetHashCode(Item3)) * 31 + EqualityComparer<T4>.Default.GetHashCode(Item4)) * 31
+                + EqualityComparer<T5>.Default.GetHashCode(Item5);
         }
 
         public override string ToString()
@@ -183,19 +158,14 @@ namespace System
 
         public bool Equals(ValueTuple<T1, T2, T3, T4, T5, T6> other)
         {
-            return object.Equals(Item1, other.Item1) && object.Equals(Item2, other.Item2) && object.Equals(Item3, other.Item3)
-                && object.Equals(Item4, other.Item4) && object.Equals(Item5, other.Item5) && object.Equals(Item6, other.Item6);
-        }
-
-        public override bool Equals(object obj)
-        {
-            return obj is ValueTuple<T1, T2, T3, T4, T5, T6> && Equals((ValueTuple<T1, T2, T3, T4, T5, T6>)obj);
+            return EqualityComparer<T1>.Default.Equals(Item1, other.Item1) && EqualityComparer<T2>.Default.Equals(Item2, other.Item2) && EqualityComparer<T3>.Default.Equals(Item3, other.Item3)
+                && EqualityComparer<T4>.Default.Equals(Item4, other.Item4) && EqualityComparer<T5>.Default.Equals(Item5, other.Item5) && EqualityComparer<T6>.Default.Equals(Item6, other.Item6);
         }
 
         public override int GetHashCode()
         {
-            return ((((TupleHelpers.Hash(Item1) * 31 + TupleHelpers.Hash(Item2)) * 31 + TupleHelpers.Hash(Item3)) * 31 + TupleHelpers.Hash(Item4)) * 31
-                + TupleHelpers.Hash(Item5)) * 31 + TupleHelpers.Hash(Item6);
+            return ((((EqualityComparer<T1>.Default.GetHashCode(Item1) * 31 + EqualityComparer<T2>.Default.GetHashCode(Item2)) * 31 + EqualityComparer<T3>.Default.GetHashCode(Item3)) * 31 + EqualityComparer<T4>.Default.GetHashCode(Item4)) * 31
+                + EqualityComparer<T5>.Default.GetHashCode(Item5)) * 31 + EqualityComparer<T6>.Default.GetHashCode(Item6);
         }
 
         public override string ToString()
@@ -227,20 +197,15 @@ namespace System
 
         public bool Equals(ValueTuple<T1, T2, T3, T4, T5, T6, T7> other)
         {
-            return object.Equals(Item1, other.Item1) && object.Equals(Item2, other.Item2) && object.Equals(Item3, other.Item3)
-                && object.Equals(Item4, other.Item4) && object.Equals(Item5, other.Item5) && object.Equals(Item6, other.Item6)
-                && object.Equals(Item7, other.Item7);
-        }
-
-        public override bool Equals(object obj)
-        {
-            return obj is ValueTuple<T1, T2, T3, T4, T5, T6, T7> && Equals((ValueTuple<T1, T2, T3, T4, T5, T6, T7>)obj);
+            return EqualityComparer<T1>.Default.Equals(Item1, other.Item1) && EqualityComparer<T2>.Default.Equals(Item2, other.Item2) && EqualityComparer<T3>.Default.Equals(Item3, other.Item3)
+                && EqualityComparer<T4>.Default.Equals(Item4, other.Item4) && EqualityComparer<T5>.Default.Equals(Item5, other.Item5) && EqualityComparer<T6>.Default.Equals(Item6, other.Item6)
+                && EqualityComparer<T7>.Default.Equals(Item7, other.Item7);
         }
 
         public override int GetHashCode()
         {
-            return (((((TupleHelpers.Hash(Item1) * 31 + TupleHelpers.Hash(Item2)) * 31 + TupleHelpers.Hash(Item3)) * 31 + TupleHelpers.Hash(Item4)) * 31
-                + TupleHelpers.Hash(Item5)) * 31 + TupleHelpers.Hash(Item6)) * 31 + TupleHelpers.Hash(Item7);
+            return (((((EqualityComparer<T1>.Default.GetHashCode(Item1) * 31 + EqualityComparer<T2>.Default.GetHashCode(Item2)) * 31 + EqualityComparer<T3>.Default.GetHashCode(Item3)) * 31 + EqualityComparer<T4>.Default.GetHashCode(Item4)) * 31
+                + EqualityComparer<T5>.Default.GetHashCode(Item5)) * 31 + EqualityComparer<T6>.Default.GetHashCode(Item6)) * 31 + EqualityComparer<T7>.Default.GetHashCode(Item7);
         }
 
         public override string ToString()

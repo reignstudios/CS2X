@@ -8,20 +8,24 @@ namespace CS2X.IntermediateSyntax.Loading;
 /// <summary>
 /// Nullable value types: "int?", System.Nullable&lt;T&gt;.
 ///
-/// A nullable value is a boxing type: the value in a box, or null for no value. IntermediateSyntax
-/// has no type for it. "T?" is the type of <c>object</c> wherever a type is asked for, and what
-/// C# does with one is written with what every emitter already has:
+/// A nullable value is a value with a flag: the struct System.Nullable&lt;T&gt; of the core library,
+/// with the two fields "hasValue" and "value" (<see cref="IRType.NullableUnderlying"/>). It is a
+/// value type as any other struct: nothing is allocated for one, it is copied when it is assigned,
+/// and no value is the default of the struct. CS2X has no boxing, so a nullable value is never an
+/// object and never null; what C# writes with null is written here with the flag:
 ///
-///  - a value that becomes nullable is boxed (<see cref="IRCastKind.Box"/>), and null is the null reference;
-///  - "x.Value" and a cast to T unbox (<see cref="IRCastKind.Unbox"/>), "x.HasValue" is "x != null";
-///  - "x ?? y", "x.GetValueOrDefault()" and "leaf?.Count" are a test for null and a conditional;
-///  - an operator on nullable operands (a lifted operator) tests them, works on the values and boxes
-///    the result: "a + b" is "a != null &amp;&amp; b != null ? box(unbox(a) + unbox(b)) : null". An operand
-///    that is no variable is held in a temporary, so it is evaluated once;
-///  - a nullable that becomes an <c>object</c> is the box itself, as in C#.
+///  - a value that becomes nullable is the struct made from it, and null is its default;
+///  - "x.HasValue" and "x == null" read the flag, "x.Value" and a cast to T read the value;
+///  - "x ?? y", "x.GetValueOrDefault()" and "leaf?.Count" are a test of the flag and a conditional;
+///  - an operator on nullable operands (a lifted operator) tests them, works on the values and
+///    makes a nullable of the result: "a + b" is "a.hasValue &amp;&amp; b.hasValue ? new int?(a.value +
+///    b.value) : default". An operand that is no variable is held in a temporary, so it is
+///    evaluated once;
+///  - the other members (ToString, GetHashCode, GetValueOrDefault(T)) are the methods the struct
+///    has in the core library, called as those of any struct;
+///  - a nullable value does not become an <c>object</c>, and no object becomes one: both are errors.
 ///
-/// A box is never written to, so two variables that hold the same box cannot tell. Emitters see
-/// objects, boxes and null tests, and need nothing for nullable value types.
+/// Emitters see a struct with two fields and need nothing for nullable value types.
 ///
 /// Nullable reference types ("string?", "#nullable enable") are not part of CS2X: the analyzers
 /// and the front end refuse them, so a "?" after a type always means this.
@@ -40,34 +44,82 @@ public sealed partial class RoslynLoader
         return operation?.Type == null ? null : Substitute(operation.Type, _ctx.TypeMap);
     }
 
-    /// <summary>The name a nullable value type has as a type argument ("List&lt;int?&gt;"), where its type alone would say object.</summary>
-    private string TypeArgumentName(ITypeSymbol argument)
+    /// <summary>The name a type has as a type argument ("List&lt;int?&gt;").</summary>
+    private string TypeArgumentName(ITypeSymbol argument) => GetType(argument).FullName;
+
+    /// <summary>The two fields of a nullable value type, which the core library declares: the flag, then the value.</summary>
+    private bool HasNullableFields(IRType nullable)
     {
-        return NullableUnderlying(argument) is { } underlying
-            ? "System.Nullable<" + TypeArgumentName(underlying) + ">"
-            : GetType(argument).FullName;
+        SetUp(nullable);
+        if (nullable.IsNullable && nullable.Fields.Count == 2 && nullable.Fields[0].Type.Primitive == IRPrimitive.Boolean
+            && ReferenceEquals(nullable.Fields[1].Type, nullable.NullableUnderlying))
+        {
+            return true;
+        }
+        Report(InternalId, "CoreLib must declare System.Nullable<T> with the two fields 'bool hasValue' and 'T value', in this order.", _currentLocation);
+        return false;
     }
 
-    private IRExpression NoValue() => new IRLiteral(_program.ObjectType!, null);
+    /// <summary>The nullable value that has no value: the default of its struct.</summary>
+    private static IRExpression NoValue(IRType nullable) => new IRDefault(nullable);
 
-    private IRExpression BoxValue(IRExpression value) => new IRCast(_program.ObjectType!, value, IRCastKind.Box);
-
-    /// <summary>The value in a box that is known not to be null.</summary>
-    private IRExpression UnboxValue(IRExpression box, ITypeSymbol underlying)
+    /// <summary>The nullable value that holds <paramref name="value"/>: "new T?(value)".</summary>
+    private IRExpression MakeNullable(IRExpression value, IRType nullable)
     {
-        IRType type = GetType(underlying);
-        if (box is IRCast { Kind: IRCastKind.Box } made && ReferenceEquals(made.Operand.Type, type)) return made.Operand;
-        return new IRCast(type, box, IRCastKind.Unbox);
+        IMethodSymbol? constructor = (nullable.Symbol as INamedTypeSymbol)?.InstanceConstructors
+            .FirstOrDefault(candidate => candidate.Parameters.Length == 1 && !candidate.IsImplicitlyDeclared);
+        if (constructor == null || !HasNullableFields(nullable))
+        {
+            Report(InternalId, "CoreLib is missing the constructor 'System.Nullable<T>(T value)'.", _currentLocation);
+            return new IRDefault(nullable);
+        }
+        return new IRNewObject(nullable, GetMethod(constructor), new[] { Coerce(value, nullable.NullableUnderlying!) });
     }
 
-    private IRExpression HasValue(IRExpression box)
+    /// <summary>True for the nullable value <see cref="MakeNullable"/> makes of a value.</summary>
+    private static bool IsMadeNullable(IRExpression expression, out IRExpression value)
     {
-        return new IRBinary(BooleanType, IRBinaryOperator.NotEqual, box, NoValue());
+        if (expression is IRNewObject { Type.IsNullable: true, Arguments.Count: 1 } made)
+        {
+            value = made.Arguments[0];
+            return true;
+        }
+        value = expression;
+        return false;
     }
 
-    private IRExpression HasNoValue(IRExpression box)
+    /// <summary>The value of a nullable value that is known to have one.</summary>
+    private IRExpression ValueOf(IRExpression nullable)
     {
-        return new IRBinary(BooleanType, IRBinaryOperator.Equal, box, NoValue());
+        if (IsMadeNullable(nullable, out IRExpression value)) return value;
+        if (!HasNullableFields(nullable.Type)) return new IRDefault(nullable.Type.NullableUnderlying ?? nullable.Type);
+        return new IRFieldAccess(nullable, nullable.Type.NullableValue);
+    }
+
+    /// <summary>
+    /// The value a program reads with "x.Value" or a cast, "(int)x", without a test of its own.
+    /// It is the value field, as everywhere. Only a build with --null-checks reads it through the
+    /// method the core library then has for it (System.Nullable&lt;T&gt;.CheckedValue), which
+    /// throws when there is no value; the loader takes the method when it is there and knows no option.
+    /// </summary>
+    private IRExpression ReadValue(IRExpression nullable)
+    {
+        if (IsMadeNullable(nullable, out IRExpression value)) return value;
+        IMethodSymbol? check = (nullable.Type.Symbol as INamedTypeSymbol)?.GetMembers("CheckedValue").OfType<IMethodSymbol>()
+            .FirstOrDefault(candidate => !candidate.IsStatic && candidate.Parameters.Length == 0);
+        if (check == null) return ValueOf(nullable);
+        return MakeCall(check, nullable, Array.Empty<IRExpression>(), ImmutableArray<ITypeSymbol>.Empty, false);
+    }
+
+    private IRExpression HasValue(IRExpression nullable)
+    {
+        if (!HasNullableFields(nullable.Type)) return new IRLiteral(BooleanType, false);
+        return new IRFieldAccess(nullable, nullable.Type.NullableHasValue);
+    }
+
+    private IRExpression HasNoValue(IRExpression nullable)
+    {
+        return new IRUnary(BooleanType, IRUnaryOperator.LogicalNot, HasValue(nullable));
     }
 
     /// <summary>
@@ -77,7 +129,7 @@ public sealed partial class RoslynLoader
     /// </summary>
     private IRExpression Hold(IRExpression value, List<IRExpression> effects)
     {
-        if (value is IRLiteral or IRLocalReference or IRParameterReference { Parameter.IsByReference: false }) return value;
+        if (value is IRLiteral or IRDefault or IRLocalReference or IRParameterReference { Parameter.IsByReference: false }) return value;
         var temporary = new IRLocalReference(NewTemporary(value.Type));
         effects.Add(new IRAssignment(temporary, value));
         return temporary;
@@ -90,38 +142,61 @@ public sealed partial class RoslynLoader
             || (operation.ConstantValue.HasValue && operation.ConstantValue.Value == null);
     }
 
+    /// <summary>
+    /// What CS2X says where a value type would have to become an object, or an object a value
+    /// type: there is no boxing, so the conversion does not exist.
+    /// </summary>
+    private void ReportBoxing(string from, string to, bool unboxing = false)
+    {
+        Report(UnsupportedId,
+            unboxing
+                ? $"'{from}' cannot be converted to the value type '{to}': CS2X has no boxing, so an object never holds a value type."
+                : $"A value of type '{from}' cannot be converted to '{to}': CS2X has no boxing, and a value type is not an object.",
+            _currentLocation);
+    }
+
     // ---------------------------------------------------------------------------------------------
     // Conversions
     // ---------------------------------------------------------------------------------------------
 
-    /// <summary>
-    /// A conversion where the type before or after it is a nullable value type. The two types are
-    /// those of C#: the types of IntermediateSyntax cannot tell "int?" from "long?".
-    /// </summary>
+    /// <summary>A conversion where the type before or after it is a nullable value type.</summary>
     /// <param name="isWritten">True for a cast the program wrote: a conversion between two number types is marked as one (IRCast.IsWritten).</param>
     private IRExpression ConvertNullable(IRExpression expression, ITypeSymbol? from, ITypeSymbol to, bool isExplicit, bool isWritten = false)
     {
         ITypeSymbol? source = NullableUnderlying(from);
         ITypeSymbol? target = NullableUnderlying(to);
+        IRType type = GetType(to);
 
-        IRExpression Value(IRExpression value, IRType type)
+        IRExpression Value(IRExpression value, IRType valueType)
         {
-            IRExpression converted = Convert(value, type, isExplicit);
-            return isWritten ? WrittenCast(converted, value, type, keepSameType: false) : converted;
+            IRExpression converted = Convert(value, valueType, isExplicit);
+            return isWritten ? WrittenCast(converted, value, valueType, keepSameType: false) : converted;
         }
 
         if (target == null)
         {
-            // "(int)x", "(long)x": the value in the box. "(object)x": the box.
-            if (source == null || !to.IsValueType) return Convert(expression, GetType(to), isExplicit);
-            return Value(UnboxValue(expression, source), GetType(to));
+            if (source == null) return Convert(expression, type, isExplicit);
+            if (!to.IsValueType)
+            {
+                // "(object)x": a nullable value is no object either.
+                ReportBoxing(from!.ToDisplayString(), to.ToDisplayString());
+                return new IRDefault(type);
+            }
+            // "(int)x", "(long)x": the value.
+            return Value(isExplicit ? ReadValue(expression) : ValueOf(expression), type);
         }
 
         if (source == null)
         {
-            // An object that is unboxed to "T?" is the box it is; null stays null.
-            if (from == null || !from.IsValueType) return Convert(expression, _program.ObjectType!, isExplicit);
-            return BoxValue(Value(expression, GetType(target)));
+            // "int? x = null;"
+            if (from == null || expression is IRLiteral { Value: null }) return NoValue(type);
+            if (!from.IsValueType)
+            {
+                // "(int?)o"
+                ReportBoxing(from.ToDisplayString(), to.ToDisplayString(), unboxing: true);
+                return NoValue(type);
+            }
+            return MakeNullable(Value(expression, GetType(target)), type);
         }
 
         if (SymbolComparer.Equals(source, target)) return expression;
@@ -129,8 +204,8 @@ public sealed partial class RoslynLoader
         // "int?" to "long?": the value is converted, and no value stays no value.
         var effects = new List<IRExpression>();
         IRExpression held = Hold(expression, effects);
-        IRExpression converted = BoxValue(Value(UnboxValue(Repeat(held), source), GetType(target)));
-        return Sequence(effects, new IRConditional(_program.ObjectType!, HasValue(held), converted, NoValue()));
+        IRExpression converted = MakeNullable(Value(ValueOf(Repeat(held)), GetType(target)), type);
+        return Sequence(effects, new IRConditional(type, HasValue(held), converted, NoValue(type)));
     }
 
     private IRExpression LowerNullableConversion(IConversionOperation conversion, ITypeSymbol? from, ITypeSymbol to)
@@ -141,58 +216,43 @@ public sealed partial class RoslynLoader
             return new IRDefault(GetType(to));
         }
 
-        IRExpression operand = Expr(conversion.Operand);
-        if (!conversion.IsTryCast)
+        if (conversion.IsTryCast)
         {
-            bool isWritten = !conversion.IsImplicit && conversion.Syntax is CastExpressionSyntax;
-            return ConvertNullable(operand, from, to, !conversion.Conversion.IsImplicit, isWritten);
-        }
-
-        // "o as int?": the box when it holds an int, else null.
-        ITypeSymbol? target = NullableUnderlying(to);
-        if (target == null || NullableUnderlying(from) != null || !operand.Type.IsReferenceType)
-        {
-            if (target != null && NullableUnderlying(from) is { } same && SymbolComparer.Equals(same, target)) return operand;
-            Unsupported("This use of 'as' with a nullable value type");
+            // "o as int?" asks an object whether it is a boxed int.
+            ITypeSymbol? target = NullableUnderlying(to);
+            if (target != null && NullableUnderlying(from) is { } same && SymbolComparer.Equals(same, target)) return Expr(conversion.Operand);
+            if (target != null && from != null && !from.IsValueType) ReportBoxing(from.ToDisplayString(), to.ToDisplayString(), unboxing: true);
+            else Unsupported("This use of 'as' with a nullable value type");
             return new IRDefault(GetType(to));
         }
 
-        var effects = new List<IRExpression>();
-        IRExpression held = Hold(Coerce(operand, _program.ObjectType!), effects);
-        var test = new IRIsInstance(BooleanType, held, GetType(target));
-        return Sequence(effects, new IRConditional(_program.ObjectType!, test, Repeat(held), NoValue()));
+        IRExpression operand = Expr(conversion.Operand);
+        bool isWritten = !conversion.IsImplicit && conversion.Syntax is CastExpressionSyntax;
+        return ConvertNullable(operand, from, to, !conversion.Conversion.IsImplicit, isWritten);
     }
 
     // ---------------------------------------------------------------------------------------------
     // Members of System.Nullable<T>
     // ---------------------------------------------------------------------------------------------
 
-    private IMethodSymbol? FindObjectMethod(string name, int parameterCount)
-    {
-        IMethodSymbol? method = _main.GetSpecialType(SpecialType.System_Object).GetMembers(name)
-            .OfType<IMethodSymbol>().FirstOrDefault(candidate => !candidate.IsStatic && candidate.Parameters.Length == parameterCount);
-        if (method == null) Report(InternalId, $"CoreLib is missing 'object.{name}'.", _currentLocation);
-        return method;
-    }
-
-    /// <summary>"new int?(5)" is the box of 5, and "new int?()" is null.</summary>
+    /// <summary>"new int?(5)" is the nullable value of 5, and "new int?()" has no value.</summary>
     private IRExpression LowerNullableCreation(IObjectCreationOperation creation, ITypeSymbol underlying)
     {
-        if (creation.Arguments.Length == 0) return NoValue();
-        return BoxValue(Coerce(Expr(creation.Arguments[0].Value), GetType(underlying)));
+        IRType type = TypeOf(creation.Type);
+        if (creation.Arguments.Length == 0) return NoValue(type);
+        return MakeNullable(Coerce(Expr(creation.Arguments[0].Value), GetType(underlying)), type);
     }
 
-    /// <summary>"x.HasValue" and "x.Value".</summary>
+    /// <summary>"x.HasValue" and "x.Value": the two fields.</summary>
     private IRExpression LowerNullableProperty(IPropertyReferenceOperation reference, IPropertySymbol property)
     {
-        ITypeSymbol underlying = property.ContainingType.TypeArguments[0];
-        IRExpression box = reference.Instance != null ? Expr(reference.Instance) : NoValue();
+        IRExpression nullable = reference.Instance != null ? Expr(reference.Instance) : NoValue(GetType(property.ContainingType));
         switch (property.Name)
         {
             case "HasValue":
-                return HasValue(box);
+                return HasValue(nullable);
             case "Value":
-                return UnboxValue(box, underlying);
+                return ReadValue(nullable);
             default:
                 Unsupported($"'{property.Name}' of a nullable value type");
                 return new IRDefault(TypeOf(reference.Type));
@@ -200,53 +260,17 @@ public sealed partial class RoslynLoader
     }
 
     /// <summary>
-    /// The methods of a nullable value: GetValueOrDefault, ToString, GetHashCode and Equals. Each
-    /// tests for null and then asks the value in the box, which is an object as any other.
+    /// "x.GetValueOrDefault()" is the value field, which holds the default of its type when there
+    /// is no value. Every other method of a nullable value is a method of the struct in the core
+    /// library and is called as one: null is returned for it.
     /// </summary>
-    private IRExpression LowerNullableCall(IInvocationOperation invocation, IMethodSymbol target)
+    private IRExpression? LowerNullableCall(IInvocationOperation invocation, IMethodSymbol target)
     {
-        ITypeSymbol underlying = target.ContainingType.TypeArguments[0];
-        IRType type = GetType(underlying);
-        var effects = new List<IRExpression>();
-        IRExpression held = Hold(invocation.Instance != null ? Expr(invocation.Instance) : NoValue(), effects);
-
-        IRExpression Argument(IRType parameterType)
-        {
-            IRExpression argument = Coerce(Expr(invocation.Arguments[0].Value), parameterType);
-            return IRAnalysis.IsRepeatable(argument) ? argument : Hold(argument, effects);
-        }
-
-        IRExpression Ask(string name, params IRExpression[] arguments)
-        {
-            IMethodSymbol? method = FindObjectMethod(name, arguments.Length);
-            if (method == null) return new IRDefault(TypeOf(invocation.Type));
-            return MakeCall(method, Repeat(held), arguments, ImmutableArray<ITypeSymbol>.Empty, true);
-        }
-
-        switch (target.Name)
-        {
-            case "GetValueOrDefault" when invocation.Arguments.Length <= 1:
-                {
-                    IRExpression otherwise = invocation.Arguments.Length == 1 ? Argument(type) : MakeLiteral(type, null);
-                    return Sequence(effects, new IRConditional(type, HasValue(held), UnboxValue(Repeat(held), underlying), otherwise));
-                }
-
-            case "ToString" when invocation.Arguments.Length == 0:
-                return Sequence(effects, new IRConditional(_program.StringType!, HasValue(held), Ask("ToString"), new IRLiteral(_program.StringType!, "")));
-
-            case "GetHashCode" when invocation.Arguments.Length == 0:
-                return Sequence(effects, new IRConditional(Int32Type, HasValue(held), Ask("GetHashCode"), new IRLiteral(Int32Type, 0)));
-
-            case "Equals" when invocation.Arguments.Length == 1:
-                {
-                    IRExpression other = Argument(_program.ObjectType!);
-                    return Sequence(effects, new IRConditional(BooleanType, HasValue(held), Ask("Equals", other), HasNoValue(Repeat(other))));
-                }
-
-            default:
-                Unsupported($"'{target.Name}' of a nullable value type");
-                return new IRDefault(TypeOf(invocation.Type));
-        }
+        if (target.Name != "GetValueOrDefault" || invocation.Arguments.Length != 0 || invocation.Instance == null) return null;
+        IRExpression nullable = Expr(invocation.Instance);
+        if (IsMadeNullable(nullable, out IRExpression value)) return value;
+        if (!HasNullableFields(nullable.Type)) return new IRDefault(TypeOf(invocation.Type));
+        return new IRFieldAccess(nullable, nullable.Type.NullableValue);
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -259,20 +283,20 @@ public sealed partial class RoslynLoader
         /// <summary>True for the null literal: the operand never has a value.</summary>
         public bool IsNull;
 
-        /// <summary>"box != null", or null for an operand that always has a value ("x + 1").</summary>
+        /// <summary>"x.hasValue", or null for an operand that always has a value ("x + 1").</summary>
         public IRExpression? Test;
 
         /// <summary>The value of the operand, of the type the operator works on. It is evaluated only where <see cref="Test"/> holds.</summary>
         public IRExpression Value = null!;
 
-        /// <summary>The box that <see cref="Test"/> tests.</summary>
-        public IRExpression? Box;
+        /// <summary>The nullable value that <see cref="Test"/> tests.</summary>
+        public IRExpression? Nullable;
     }
 
     /// <summary>
     /// An operand of a lifted operator: its test and its value. C# converts an operand that is not
     /// nullable to the nullable type first ("x + 1" is "x + (int?)1"); such an operand is not
-    /// boxed here, it has its value and no test. What an operand does is done by
+    /// made nullable here, it has its value and no test. What an operand does is done by
     /// <paramref name="effects"/>, in the order the operands are written.
     /// </summary>
     private Lifted Lift(IOperation operation, List<IRExpression> effects)
@@ -313,8 +337,10 @@ public sealed partial class RoslynLoader
             }
         }
 
-        IRExpression held = Hold(Expr(operation), effects);
-        return new Lifted { Test = HasValue(held), Value = UnboxValue(Repeat(held), underlying), Box = held };
+        IRExpression made = Expr(operation);
+        if (IsMadeNullable(made, out IRExpression always)) return new Lifted { Value = Always(always) };
+        IRExpression held = Hold(made, effects);
+        return new Lifted { Test = HasValue(held), Value = ValueOf(Repeat(held)), Nullable = held };
     }
 
     private IRExpression? BothHaveValues(Lifted left, Lifted right)
@@ -348,24 +374,25 @@ public sealed partial class RoslynLoader
         bool isComparison = kind is BinaryOperatorKind.LessThan or BinaryOperatorKind.LessThanOrEqual
             or BinaryOperatorKind.GreaterThan or BinaryOperatorKind.GreaterThanOrEqual;
         ITypeSymbol? resultUnderlying = NullableUnderlying(SymbolOf(binary));
+        IRType resultType = TypeOf(binary.Type);
 
         IRBinaryOperator? op = MapBinaryOperator(kind);
         if (binary.OperatorMethod == null && (op == null || op is IRBinaryOperator.LogicalAnd or IRBinaryOperator.LogicalOr))
         {
             Unsupported($"Operator '{kind}' on nullable value types");
-            return new IRDefault(TypeOf(binary.Type));
+            return new IRDefault(resultType);
         }
         if (binary.OperatorMethod == null && kind is BinaryOperatorKind.And or BinaryOperatorKind.Or
             && resultUnderlying?.SpecialType == SpecialType.System_Boolean)
         {
             // "null & false" is false in C#: three-valued logic, which is not part of the subset.
             Unsupported("'&' and '|' on 'bool?' (test the values with '==')");
-            return NoValue();
+            return new IRDefault(resultType);
         }
         if (!isEquality && !isComparison && resultUnderlying == null)
         {
             Unsupported($"Operator '{kind}' on nullable value types");
-            return new IRDefault(TypeOf(binary.Type));
+            return new IRDefault(resultType);
         }
 
         var effects = new List<IRExpression>();
@@ -383,7 +410,7 @@ public sealed partial class RoslynLoader
 
         if (left.IsNull || right.IsNull)
         {
-            return Sequence(effects, isComparison ? new IRLiteral(BooleanType, false) : NoValue());
+            return Sequence(effects, isComparison ? new IRLiteral(BooleanType, false) : NoValue(resultType));
         }
 
         IRExpression? test = BothHaveValues(left, right);
@@ -393,8 +420,8 @@ public sealed partial class RoslynLoader
             return Sequence(effects, test == null ? value : new IRBinary(BooleanType, IRBinaryOperator.LogicalAnd, test, value));
         }
 
-        IRExpression boxed = BoxValue(Convert(value, GetType(resultUnderlying!), isExplicit: true));
-        return Sequence(effects, test == null ? boxed : new IRConditional(_program.ObjectType!, test, boxed, NoValue()));
+        IRExpression made = MakeNullable(Convert(value, GetType(resultUnderlying!), isExplicit: true), resultType);
+        return Sequence(effects, test == null ? made : new IRConditional(resultType, test, made, NoValue(resultType)));
     }
 
     /// <summary>
@@ -408,7 +435,7 @@ public sealed partial class RoslynLoader
             // "x == null" / "x != null"
             if (operand.IsNull) return new IRLiteral(BooleanType, isEqual);
             if (operand.Test == null) return new IRLiteral(BooleanType, !isEqual);
-            return isEqual ? HasNoValue(Repeat(operand.Box!)) : HasValue(Repeat(operand.Box!));
+            return isEqual ? HasNoValue(Repeat(operand.Nullable!)) : HasValue(Repeat(operand.Nullable!));
         }
 
         if (left.IsNull) return Missing(right);
@@ -422,15 +449,15 @@ public sealed partial class RoslynLoader
             // Equal: both have a value and the values are equal, or neither has one.
             IRExpression whenLeft = isEqual
                 ? new IRBinary(BooleanType, IRBinaryOperator.LogicalAnd, right.Test, compared)
-                : new IRBinary(BooleanType, IRBinaryOperator.LogicalOr, HasNoValue(Repeat(right.Box!)), compared);
-            IRExpression whenNoLeft = isEqual ? HasNoValue(Repeat(right.Box!)) : HasValue(Repeat(right.Box!));
+                : new IRBinary(BooleanType, IRBinaryOperator.LogicalOr, HasNoValue(Repeat(right.Nullable!)), compared);
+            IRExpression whenNoLeft = isEqual ? HasNoValue(Repeat(right.Nullable!)) : HasValue(Repeat(right.Nullable!));
             return new IRConditional(BooleanType, left.Test, whenLeft, whenNoLeft);
         }
 
         Lifted nullable = left.Test != null ? left : right;
         return isEqual
             ? new IRBinary(BooleanType, IRBinaryOperator.LogicalAnd, nullable.Test!, compared)
-            : new IRBinary(BooleanType, IRBinaryOperator.LogicalOr, HasNoValue(Repeat(nullable.Box!)), compared);
+            : new IRBinary(BooleanType, IRBinaryOperator.LogicalOr, HasNoValue(Repeat(nullable.Nullable!)), compared);
     }
 
     /// <summary>"-x", "!x", "~x" on a nullable operand: no value stays no value.</summary>
@@ -438,29 +465,30 @@ public sealed partial class RoslynLoader
     {
         ITypeSymbol? underlying = NullableUnderlying(SymbolOf(unary));
         IRUnaryOperator? op = MapUnaryOperator(unary.OperatorKind);
+        IRType resultType = TypeOf(unary.Type);
         if (underlying == null || (unary.OperatorMethod == null && op == null))
         {
             Unsupported($"Operator '{unary.OperatorKind}' on a nullable value type");
-            return new IRDefault(TypeOf(unary.Type));
+            return new IRDefault(resultType);
         }
 
         var effects = new List<IRExpression>();
         Lifted operand = Lift(unary.Operand, effects);
-        if (operand.IsNull) return Sequence(effects, NoValue());
+        if (operand.IsNull) return Sequence(effects, NoValue(resultType));
 
         IRType type = GetType(underlying);
         IRExpression value = unary.OperatorMethod != null
             ? CallOperator(unary.OperatorMethod, operand.Value)
             : new IRUnary(type, op!.Value, operand.Value);
-        IRExpression boxed = BoxValue(Convert(value, type, isExplicit: true));
-        return Sequence(effects, operand.Test == null ? boxed : new IRConditional(_program.ObjectType!, operand.Test, boxed, NoValue()));
+        IRExpression made = MakeNullable(Convert(value, type, isExplicit: true), resultType);
+        return Sequence(effects, operand.Test == null ? made : new IRConditional(resultType, operand.Test, made, NoValue(resultType)));
     }
 
     /// <summary>
     /// "x += v", "x++" and "--x" on a nullable variable: the variable is read once, and given the
-    /// box of the new value, or null when it or the operand has no value. The value of "x++" is
-    /// what the variable held. <paramref name="operand"/> lowers the right side (null for "++"),
-    /// and <paramref name="next"/> makes the new value from the one that is there and it.
+    /// nullable of the new value, or no value when it or the operand has none. The value of "x++"
+    /// is what the variable held. <paramref name="operand"/> lowers the right side (null for
+    /// "++"), and <paramref name="next"/> makes the new value from the one that is there and it.
     /// </summary>
     private IRExpression LowerLiftedWrite(
         IOperation targetOperation, ITypeSymbol underlying, bool isValueUsed, bool isPostfix,
@@ -469,10 +497,11 @@ public sealed partial class RoslynLoader
         if (IsAccessorProperty(targetOperation, out _))
         {
             Unsupported("An operator that writes a nullable value through an indexer or a property with accessors (read the value, and assign the new one)");
-            return NoValue();
+            return new IRDefault(TypeOf(targetOperation.Type));
         }
 
         IRExpression target = Expr(targetOperation);
+        IRType type = target.Type;
         var effects = new List<IRExpression>();
         IRExpression storage = StabilizeStorage(target, effects);
 
@@ -493,14 +522,14 @@ public sealed partial class RoslynLoader
         IRExpression made;
         if (right is { IsNull: true })
         {
-            made = NoValue();
+            made = NoValue(type);
         }
         else
         {
             IRExpression test = HasValue(held);
             if (right?.Test != null) test = new IRBinary(BooleanType, IRBinaryOperator.LogicalAnd, test, right.Test);
-            IRExpression value = next(UnboxValue(Repeat(held), underlying), right?.Value);
-            made = new IRConditional(_program.ObjectType!, test, BoxValue(Convert(value, GetType(underlying), isExplicit: true)), NoValue());
+            IRExpression value = next(ValueOf(Repeat(held)), right?.Value);
+            made = new IRConditional(type, test, MakeNullable(Convert(value, GetType(underlying), isExplicit: true), type), NoValue(type));
         }
 
         IRExpression write = AssignedValue(new IRAssignment(storage, made), isValueUsed && !isPostfix);

@@ -603,10 +603,8 @@ public static class Program
         Show("array[1] after Bump", array[1]);
 
         // Values that are kept are their own.
-        object boxed = p.Swapped();
         Pair[] made = new Pair[] { p + p, Made("element", 8), p };
         p = new Pair(0, 0);
-        Show("boxed", (Pair)boxed);
         Show("made[0]", made[0]);
         Show("made[1]", made[1]);
         Show("made[2]", made[2]);

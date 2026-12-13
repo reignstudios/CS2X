@@ -28,8 +28,9 @@ public sealed class CEmitException : Exception
 ///    structs nest the same way object structs do, so the table of a derived class can be used as
 ///    the table of its base. An object header is just a pointer to that record.
 ///
-///  * Value types on the heap. Boxing copies the value into "struct T__box { cs2x_object base; T value; }".
-///    The virtual table of a value type holds thunks that unbox "self" and call the real method.
+///  * Value types are not objects. A struct, an enum or a primitive has no virtual table and no
+///    type record, and a value of one is never on the heap by itself: there is no boxing. Its
+///    methods, those it declares with "override" included, are plain functions.
 ///
 ///  * Methods are C functions named Type_Method. Instance methods take "self" first: a pointer for
 ///    classes and structs, the value itself for primitives and enums. An override takes "self" with
@@ -92,7 +93,6 @@ public sealed partial class CEmitter
     private readonly CNames _names = new();
     private readonly List<IRType> _types;
     private readonly Dictionary<IRMethod, Scope> _scopes = new();
-    private readonly Dictionary<IRMethod, string> _thunks = new();
     private readonly Dictionary<IRMethod, string> _slotNames = new();
     private readonly Dictionary<string, string> _stringLiterals = new(StringComparer.Ordinal);
     private readonly CWriter _literals = new();
@@ -569,8 +569,8 @@ public sealed partial class CEmitter
     /// <summary>True for types that own a virtual table struct (arrays share System.Array's).</summary>
     private static bool HasVTableStruct(IRType type)
     {
-        return type.Kind is IRTypeKind.Class or IRTypeKind.Delegate or IRTypeKind.Struct or IRTypeKind.Enum or IRTypeKind.Primitive
-            && !IsStaticClass(type);
+        // A value type is not an object: it has no virtual table and no type information.
+        return type.Kind is IRTypeKind.Class or IRTypeKind.Delegate && !IsStaticClass(type);
     }
 
     private static bool HasTypeInfo(IRType type) => HasVTableStruct(type) || type.Kind == IRTypeKind.Array;
@@ -730,13 +730,6 @@ public sealed partial class CEmitter
             }
         }
 
-        w.Comment("Boxed value types");
-        foreach (IRType type in _types)
-        {
-            if (!type.IsValueType) continue;
-            w.Line($"struct {_names.BoxStruct(type)} {{ cs2x_object base; {CType(type)} value; }};");
-        }
-        w.Line();
 
         w.Comment("Virtual tables");
         foreach (IRType type in _types)
@@ -763,13 +756,6 @@ public sealed partial class CEmitter
             foreach (IRMethod method in type.Methods)
             {
                 if (HasBody(method) || method.Kind == IRMethodKind.DelegateInvoke) w.Line(Signature(method) + ";");
-            }
-            if (type.IsValueType)
-            {
-                foreach (IRMethod method in type.VirtualTable)
-                {
-                    if (ReferenceEquals(method.DeclaringType, type) && HasBody(method)) w.Line(ThunkSignature(method) + ";");
-                }
             }
         }
         foreach ((_, _, string name) in _disposerOrder) w.Line(DisposerSignature(name) + ";");
@@ -841,7 +827,13 @@ public sealed partial class CEmitter
 
     private void WriteTypeInfo(CWriter w, IRType type)
     {
-        if (!HasTypeInfo(type)) return;
+        if (!HasTypeInfo(type))
+        {
+            // A struct is no object and has no type record. The table of its references is what
+            // the record of an array of it names.
+            if (type.Kind == IRTypeKind.Struct) WriteReferenceTable(w, type);
+            return;
+        }
         IRType owner = VTableOwner(type);
         WriteReferenceTable(w, type);
         w.Line($"{_linkage}const struct {_names.VTableStruct(owner)} {_names.VTableInstance(type)} =");
@@ -967,7 +959,6 @@ public sealed partial class CEmitter
                     ? "0"
                     : $"({CType(slotMethod.ReturnType)} (*)({ParameterList(slotMethod, withNames: false)})){implementation.NativeName}";
             }
-            else if (implementation.DeclaringType.IsValueType) entry = Thunk(implementation);
             else entry = _names.Method(implementation);
             w.Line(entry + (slot + 1 < level.VirtualTable.Count ? "," : ""));
         }
@@ -987,12 +978,6 @@ public sealed partial class CEmitter
             size = $"(cs2x_uint32)sizeof({CType(type.ElementType!)})";
             offset = $"(cs2x_uint32)offsetof({_names.Type(type)}, items)";
             flags = "CS2X_TYPE_ARRAY";
-        }
-        else if (type.IsValueType)
-        {
-            size = $"(cs2x_uint32)sizeof({CType(type)})";
-            offset = $"(cs2x_uint32)offsetof(struct {_names.BoxStruct(type)}, value)";
-            flags = "CS2X_TYPE_VALUE";
         }
         else
         {

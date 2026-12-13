@@ -19,10 +19,10 @@ public static class Program
 {
     private static int? Find() { return 3; }
 
-    public static int? Box(int value) { return value; }
+    public static int? Wrap(int value) { return value; }
     public static int? Nothing() { return null; }
     public static int? Created(int value) { return new int?(value); }
-    public static int Unbox(int? value) { return value.Value; }
+    public static int Value(int? value) { return value.Value; }
     public static int Cast(int? value) { return (int)value; }
     public static long CastWide(int? value) { return (long)value; }
     public static bool Has(int? value) { return value.HasValue; }
@@ -30,11 +30,11 @@ public static class Program
     public static bool IsNotNull(int? value) { return null != value; }
     public static long? Widen(int? value) { return value; }
     public static long? WidenValue(int value) { return value; }
-    public static object AsObject(int? value) { return value; }
-    public static int? FromObject(object value) { return (int?)value; }
-    public static int? As(object value) { return value as int?; }
-    public static bool Is(object value) { return value is int?; }
     public static bool IsValue(int? value) { return value is int; }
+    public static bool IsNullable(int? value) { return value is int?; }
+    public static bool IsObject(int? value) { return value is object; }
+    public static bool IsOther(int? value) { return value is long; }
+    public static int? Copy(int? value) { int? copy = value; return copy; }
 
     public static int? Add(int? a, int? b) { return a + b; }
     public static int? AddOne(int? a) { return a + 1; }
@@ -72,9 +72,9 @@ public static class Program
     {
         Leaf leaf = new Leaf();
         Point? point = new Point();
-        object boxed = Box(1);
-        Console.WriteLine(Unbox(Nothing() ?? Created(2)) + Cast(3) + CastWide(4));
-        Console.WriteLine(Has(1) + " " + IsNull(1) + " " + IsNotNull(1) + " " + Widen(1) + WidenValue(1) + AsObject(1) + FromObject(boxed) + As(boxed) + Is(boxed) + IsValue(1));
+        int? wrapped = Wrap(1);
+        Console.WriteLine(Value(Nothing() ?? Created(2)) + Cast(3) + CastWide(4));
+        Console.WriteLine(Has(1) + " " + IsNull(1) + " " + IsNotNull(1) + " " + Widen(1) + WidenValue(1) + IsValue(wrapped) + IsNullable(wrapped) + IsObject(wrapped) + IsOther(wrapped) + Copy(wrapped));
         Console.WriteLine(Add(1, 2) + " " + AddOne(1) + AddWide(1, 2) + Negate(1) + Less(1, 2) + LessValue(1, 2) + Equal(1, 2) + EqualValue(1, 2) + NotEqual(1, 2) + NotEqualValue(1, 2));
         Console.WriteLine(Or(1) + " " + OrOther(1, 2) + SumOr(1) + Default(1) + DefaultOf(1, 2) + Text(1));
         Console.WriteLine(Count(leaf) + " " + CountOr(leaf) + Limit(leaf) + LimitOr(leaf) + X(point));

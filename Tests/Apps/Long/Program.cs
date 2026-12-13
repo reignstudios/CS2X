@@ -3,7 +3,7 @@ using System.Threading;
 
 // 64-bit integers: every operation on long and ulong, with operands that carry between the two
 // halves of a value, and every place a value can be in (local, field, static, array element,
-// argument, result, box, tuple, enum). The JavaScript target has no 64-bit integer and prints
+// argument, result, nullable, tuple, enum). The JavaScript target has no 64-bit integer and prints
 // the same as the C target.
 //
 // Where a signed number leaves its range the program computes with the unsigned type and casts
@@ -806,9 +806,9 @@ public static class Program
         Console.WriteLine(long.Parse("-9223372036854775808"));
         Console.WriteLine(long.Parse("9223372036854775807"));
         Console.WriteLine(long.Parse("+42") + long.Parse("0000000000000000000017") + long.Parse("  -5 "));
-        object boxed = 1234567890123L;
-        Console.WriteLine(boxed.ToString());
-        Console.WriteLine(boxed);
+        long printed = 1234567890123L;
+        Console.WriteLine(printed.ToString());
+        Console.WriteLine(printed);
 
         ulong text2 = 0;
         for (int i = 0; i < 3000; i++)
@@ -834,10 +834,10 @@ public static class Program
         Console.WriteLine(0L.GetHashCode() == (value - same).GetHashCode());
         long least = long.MinValue;
         Console.WriteLine(long.MinValue.GetHashCode() == least.GetHashCode());
-        object boxed = value;
-        Console.WriteLine(boxed.GetHashCode() == same.GetHashCode());
+        long? kept = value;
+        Console.WriteLine(kept.GetHashCode() == same.GetHashCode());
         ulong high = 0xFEDCBA9876543210UL;
-        object unsigned = high;
+        ulong? unsigned = high;
         Console.WriteLine(unsigned.GetHashCode() == 0xFEDCBA9876543210UL.GetHashCode());
         Console.WriteLine(ulong.MaxValue.GetHashCode() == (high | ~high).GetHashCode());
         int equal = 0, different = 0;
@@ -845,8 +845,8 @@ public static class Program
         {
             ulong raw = Operand();
             ulong copy = raw;
-            object box = (long)raw;
-            if (raw.GetHashCode() == copy.GetHashCode() && ((long)raw).GetHashCode() == box.GetHashCode()) equal++;
+            long? signed = (long)raw;
+            if (raw.GetHashCode() == copy.GetHashCode() && ((long)raw).GetHashCode() == signed.GetHashCode()) equal++;
             if (raw.GetHashCode() != (raw + 1).GetHashCode()) different++;
         }
         Console.WriteLine(equal);
@@ -1267,46 +1267,43 @@ public static class Program
         bits ^= Bits.High;
         Console.WriteLine((ulong)bits);
         Console.WriteLine((ulong)~bits);
-        object boxed = Size.Wide;
-        Console.WriteLine((long)(Size)boxed);
-        Console.WriteLine(boxed.Equals(Size.Wide));
-        Console.WriteLine(boxed.Equals(Size.Small));
+        Size? chosen = Size.Wide;
+        Console.WriteLine((long)chosen.Value);
+        Console.WriteLine(chosen == Size.Wide);
+        Console.WriteLine(chosen == Size.Small);
     }
 
-    private static void Boxes()
+    // A long that may be missing is a value and a flag, and a copy of it is a value of its own.
+    private static void Copies()
     {
-        Console.WriteLine("-- boxes");
-        object a = 0x100000000L;
-        object b = 0x100000000L;
-        object c = 0x100000000UL;
-        object d = 1L;
-        Console.WriteLine((long)a + 1);
-        Console.WriteLine((ulong)c - 1);
-        Console.WriteLine(a.Equals(b));
-        Console.WriteLine(a.Equals(c));
-        Console.WriteLine(a.Equals(d));
-        Console.WriteLine(a.Equals(1));
-        Console.WriteLine(d.Equals(1L));
+        Console.WriteLine("-- copies");
+        long? a = 0x100000000L;
+        long? b = 0x100000000L;
+        ulong? c = 0x100000000UL;
+        long? d = 1L;
+        Console.WriteLine(a.Value + 1);
+        Console.WriteLine(c.Value - 1);
+        Console.WriteLine(a.Value.Equals(b.Value));
+        Console.WriteLine(a.Value.Equals((long)c.Value));
+        Console.WriteLine(a.Value.Equals(d.Value));
+        Console.WriteLine(a.Value.Equals(1));
+        Console.WriteLine(d.Value.Equals(1L));
         Console.WriteLine(a == b);
-        Console.WriteLine(a is long);
-        Console.WriteLine(a is ulong);
-        Console.WriteLine(c is ulong);
-        Console.WriteLine(a is int);
+        Console.WriteLine(a.HasValue);
         Console.WriteLine(a.ToString() + c.ToString());
         Console.WriteLine(a.GetHashCode() == 0x100000000L.GetHashCode());
-        object[] mixed = { long.MinValue, ulong.MaxValue, 5, "text", 0x7FFFFFFFFFFFFFFFL };
+        long?[] mixed = { long.MinValue, null, 5, 0x7FFFFFFFFFFFFFFFL };
         long total = 0;
-        foreach (object each in mixed)
+        foreach (long? each in mixed)
         {
-            if (each is long) total += (long)each;
-            else if (each is ulong) total += (long)((ulong)each >> 60);
-            else if (each is int) total += (int)each;
+            if (each != null) total += each.Value;
+            else total += 100;
         }
         Console.WriteLine(total);
         long value = 7;
-        object boxed = value;
+        long? kept = value;
         value++;
-        Console.WriteLine((long)boxed);
+        Console.WriteLine(kept.Value);
         Console.WriteLine(value);
     }
 
@@ -1492,7 +1489,7 @@ public static class Program
         Places();
         Arrays();
         Enumerations();
-        Boxes();
+        Copies();
         Tuples();
         Tries();
         Atomic();

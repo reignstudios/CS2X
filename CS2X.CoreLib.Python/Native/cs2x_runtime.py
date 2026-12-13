@@ -240,9 +240,8 @@ def cs2x_random_seed():
 
 # ---- Objects ---------------------------------------------------------------------------------
 #
-# A class of the program has the attribute cs2x_name, the name of its C# type. A struct and the
-# class of a boxed primitive or enum also have cs2x_fields, the names of their fields, and a
-# struct has cs2x_copy, which copies a value into an object of the struct.
+# A class of the program has the attribute cs2x_name, the name of its C# type. A struct also
+# has cs2x_copy, which copies a value into an object of the struct.
 
 # A delegate over a method of something that is no object of a class of the program: the
 # function with its receiver.
@@ -269,68 +268,6 @@ def cs2x_hash32(value):
     # Object.GetHashCode and String.GetHashCode: the hash of Python, in 32 bits.
     return ((hash(value) + 0x80000000) & 0xFFFFFFFF) - 0x80000000
 
-def cs2x_same_value(a, b):
-    if isinstance(a, float):
-        # The same bits, as .NET compares the fields of a value: NaN is NaN, and 0.0 is not -0.0.
-        return isinstance(b, float) and struct.pack("<d", a) == struct.pack("<d", b)
-    if isinstance(a, cs2x_text) or isinstance(a, cs2x_integers):
-        return a == b
-    fields = getattr(a, "cs2x_fields", None)
-    if fields is not None:
-        if type(a) is not type(b):
-            return False
-        for field in fields:
-            if not cs2x_same_value(getattr(a, field), getattr(b, field)):
-                return False
-        return True
-    return a is b
-
-def cs2x_value_equals(value, other):
-    # ValueType.Equals of a type that does not override it: the same type, and every field the same.
-    if other is None or type(other) is not type(value):
-        return False
-    return cs2x_same_value(value, other)
-
-def cs2x_hash_part(value):
-    if value is None:
-        return [0]
-    if value is True:
-        return [1]
-    if value is False:
-        return [0]
-    if isinstance(value, cs2x_integers):
-        if -0x80000000 <= value <= 0xFFFFFFFF:
-            return [value & 0xFFFFFFFF]
-        return [value & 0xFFFFFFFF, (value >> 32) & 0xFFFFFFFF]
-    if isinstance(value, float):
-        return list(struct.unpack("<II", struct.pack("<d", value)))
-    if isinstance(value, cs2x_text):
-        return [cs2x_hash32(value) & 0xFFFFFFFF]
-    if getattr(value, "cs2x_fields", None) is not None:
-        return [cs2x_value_hash(value) & 0xFFFFFFFF]
-    return [cs2x_hash32(value) & 0xFFFFFFFF]
-
-def cs2x_value_hash(value):
-    # ValueType.GetHashCode of a type that does not override it: a hash of the fields (FNV-1a).
-    # An enum has the hash of its number.
-    if value.cs2x_enum:
-        number = value.v
-        if number > 0x7FFFFFFF or number < -0x80000000:
-            number = ((number ^ (number >> 32)) + 0x80000000 & 0xFFFFFFFF) - 0x80000000
-        return number
-    result = 2166136261
-    for field in value.cs2x_fields:
-        for part in cs2x_hash_part(getattr(value, field)):
-            result = ((result ^ part) * 16777619) & 0xFFFFFFFF
-    return result - 0x100000000 if result >= 0x80000000 else result
-
-# [python2]
-cs2x_integers = (int, long)
-
-# [python3]
-cs2x_integers = int
-
-# [both]
 # ---- Arrays ----------------------------------------------------------------------------------
 #
 # An array is a list. An element of a struct array is an object the array owns: copying
@@ -452,19 +389,6 @@ def cs2x_cast(value, kind):
 
 def cs2x_cast_delegate(value):
     if value is not None and (not callable(value) or isinstance(value, type)):
-        cs2x_throw_invalid_cast()
-    return value
-
-def cs2x_unbox(value, kind):
-    if value is None:
-        cs2x_throw_null_reference()
-    if type(value) is not kind:
-        cs2x_throw_invalid_cast()
-    return value
-
-def cs2x_unbox_cast(value, kind):
-    # In a build that does not test for null, null is no box of the type.
-    if type(value) is not kind:
         cs2x_throw_invalid_cast()
     return value
 

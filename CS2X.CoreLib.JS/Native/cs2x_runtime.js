@@ -647,13 +647,12 @@ function cs2x_string_get_hash_code(text)
  * What generated code puts on objects, always under a name with a "$" so that no C# name can be
  * the same:
  *
- *     $n   on the prototype of a class and of a box: the full name of the C# type
+ *     $n   on the prototype of a class: the full name of the C# type
  *     $t   on an array or a delegate, only in a program that tests an object for an array or a
  *          delegate type: the full name of the C# type
- *     v    the value of a box (a box is an object with this one field; the box of a long or
- *          ulong has two, v and v$hi)
+
  *     $w   on an array of long (1) or ulong (2): see "Arrays"
- *     $b   on the prototype of the box of an enum: the size of the value in bytes
+
  *     $copy  on the prototype of a struct: copies the fields of one value into another
  */
 
@@ -707,65 +706,6 @@ function cs2x_object_get_hash_code(value)
         cs2x_hash_codes.set(value, code);
     }
     return code;
-}
-
-function cs2x_values_equal(left, right)
-{
-    var name;
-    if (left === right) return true;
-    if (left === null || right === null || typeof left !== "object" || typeof right !== "object") return false;
-    if (typeof left.$copy !== "function" || left.$copy !== right.$copy) return false;
-    for (name in left)
-    {
-        if (Object.prototype.hasOwnProperty.call(left, name) && !cs2x_values_equal(left[name], right[name])) return false;
-    }
-    return true;
-}
-
-/*
- * System.ValueType.Equals for value types that do not override it (always enums, sometimes
- * structs): the same type and the same value, field by field.
- */
-function cs2x_value_equals(value, other)
-{
-    if (other === null || typeof other !== "object" || Object.getPrototypeOf(other) !== Object.getPrototypeOf(value)) return false;
-    return cs2x_values_equal(value.v, other.v) && value.v$hi === other.v$hi;
-}
-
-function cs2x_value_hash(value, bytes)
-{
-    var hash, name;
-    switch (typeof value)
-    {
-        case "number":
-            if (bytes === 1) return value & 255;
-            if (bytes === 2) return value & 65535;
-            if (value === (value | 0) || value === (value >>> 0)) return value | 0;
-            return cs2x_string_get_hash_code("" + value);
-        case "boolean":
-            return value ? 1 : 0;
-        case "string":
-            return cs2x_string_get_hash_code(value);
-        case "object":
-            if (value === null) return 0;
-            if (typeof value.$copy !== "function") return cs2x_object_get_hash_code(value);
-            hash = 2166136261 | 0;
-            for (name in value)
-            {
-                if (Object.prototype.hasOwnProperty.call(value, name)) hash = Math.imul(hash ^ cs2x_value_hash(value[name], 4), 16777619);
-            }
-            return hash | 0;
-        default:
-            return cs2x_object_get_hash_code(value);
-    }
-}
-
-/* System.ValueType.GetHashCode: the value itself for an enum (as the C runtime gives), a hash of the fields for a struct. */
-function cs2x_value_get_hash_code(value)
-{
-    /* An enum over long or ulong: the two halves, as Int64.GetHashCode combines them. */
-    if (value.$b === 8) return value.v ^ value.v$hi;
-    return cs2x_value_hash(value.v, typeof value.$b === "number" ? value.$b : 4);
 }
 
 /* Marks an array or a delegate with its C# type, in a program that tests for such types. */

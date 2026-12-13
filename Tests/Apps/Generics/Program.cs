@@ -98,7 +98,7 @@ public class List<T>
     {
         for (int i = 0; i < count; i++)
         {
-            if (items[i].Equals(item)) return i;
+            if (System.Collections.Generic.EqualityComparer<T>.Default.Equals(items[i], item)) return i;
         }
         return -1;
     }
@@ -320,13 +320,13 @@ public static class Program
         Console.WriteLine(texts[3]);
 
         Pair<int, string> pair = new Pair<int, string>(1, "one");
-        Console.WriteLine(pair);
-        Console.WriteLine(pair.Swap());
+        Console.WriteLine(pair.ToString());
+        Console.WriteLine(pair.Swap().ToString());
         Console.WriteLine(pair.Swap().Swap().First);
-        Console.WriteLine(Twice(3.5));
+        Console.WriteLine(Twice(3.5).ToString());
         Pair<Pair<int, int>, bool> nested = new Pair<Pair<int, int>, bool>(new Pair<int, int>(1, 2), true);
         nested.First.Second = 20;
-        Console.WriteLine(nested);
+        Console.WriteLine(nested.ToString());
 
         List<Pair<int, int>> pairs = new List<Pair<int, int>>();
         pairs.Add(new Pair<int, int>(1, 2));

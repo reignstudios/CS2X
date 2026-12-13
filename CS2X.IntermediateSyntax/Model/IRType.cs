@@ -55,10 +55,35 @@ public sealed class IRType
     public IRTypeKind Kind { get; }
     public IRPrimitive Primitive { get; set; }
 
+    /// <summary>
+    /// The class a class, an array or a delegate type inherits from. Null for <c>object</c> and
+    /// for every value type: in CS2X a struct, an enum or a primitive is not an object. C# says a
+    /// value type inherits from System.ValueType and System.Object so that its own syntax
+    /// compiles; here it inherits nothing, has no virtual table and no type information at run
+    /// time, and no value of one is ever converted to a reference (there is no boxing). A method
+    /// a struct declares with "override" (ToString, GetHashCode) is a plain method of the struct.
+    /// </summary>
     public IRType? BaseType { get; set; }
 
     /// <summary>Element type of an array.</summary>
     public IRType? ElementType { get; set; }
+
+    /// <summary>
+    /// For "T?" (System.Nullable&lt;T&gt;): T. A nullable value type is a struct as any other, with
+    /// two fields, in this order: the flag that says whether it has a value
+    /// (<see cref="NullableHasValue"/>) and the value (<see cref="NullableValue"/>). No value is
+    /// the default of the struct. Nothing is allocated for one and nothing about it needs an
+    /// emitter to know this property; it is here for what reads the tree.
+    /// </summary>
+    public IRType? NullableUnderlying { get; set; }
+
+    public bool IsNullable => NullableUnderlying != null;
+
+    /// <summary>The field of a nullable value type that is true when it has a value.</summary>
+    public IRField NullableHasValue => Fields[0];
+
+    /// <summary>The field of a nullable value type that holds the value; the default of its type when there is none.</summary>
+    public IRField NullableValue => Fields[1];
 
     /// <summary>Underlying primitive of an enum.</summary>
     public IRType? EnumUnderlyingType { get; set; }

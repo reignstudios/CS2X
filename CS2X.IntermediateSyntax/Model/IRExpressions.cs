@@ -292,13 +292,10 @@ public enum IRCastKind
     Upcast,
 
     /// <summary>Reference conversion to a derived type. Fails at run time when the object is not an instance.</summary>
-    Downcast,
+    Downcast
 
-    /// <summary>Value type to object.</summary>
-    Box,
-
-    /// <summary>Object to value type. Fails at run time when the object is not a boxed instance of the type.</summary>
-    Unbox
+    // There is no conversion between a value type and a reference type: CS2X has no boxing. A
+    // value type is not an object (IRType.BaseType), so a value never becomes one.
 }
 
 public sealed class IRCast : IRExpression

@@ -12,11 +12,6 @@ namespace System
             return this ? 1 : 0;
         }
 
-        public override bool Equals(object obj)
-        {
-            return obj is bool && (bool)obj == this;
-        }
-
         public bool Equals(bool other)
         {
             return this == other;
@@ -36,11 +31,6 @@ namespace System
         public override int GetHashCode()
         {
             return this;
-        }
-
-        public override bool Equals(object obj)
-        {
-            return obj is char && (char)obj == this;
         }
 
         public bool Equals(char other)
@@ -109,11 +99,6 @@ namespace System
             return this;
         }
 
-        public override bool Equals(object obj)
-        {
-            return obj is sbyte && (sbyte)obj == this;
-        }
-
         public bool Equals(sbyte other)
         {
             return this == other;
@@ -138,11 +123,6 @@ namespace System
         public override int GetHashCode()
         {
             return this;
-        }
-
-        public override bool Equals(object obj)
-        {
-            return obj is byte && (byte)obj == this;
         }
 
         public bool Equals(byte other)
@@ -171,11 +151,6 @@ namespace System
             return this;
         }
 
-        public override bool Equals(object obj)
-        {
-            return obj is short && (short)obj == this;
-        }
-
         public bool Equals(short other)
         {
             return this == other;
@@ -202,11 +177,6 @@ namespace System
             return this;
         }
 
-        public override bool Equals(object obj)
-        {
-            return obj is ushort && (ushort)obj == this;
-        }
-
         public bool Equals(ushort other)
         {
             return this == other;
@@ -231,11 +201,6 @@ namespace System
         public override int GetHashCode()
         {
             return this;
-        }
-
-        public override bool Equals(object obj)
-        {
-            return obj is int && (int)obj == this;
         }
 
         public bool Equals(int other)
@@ -271,11 +236,6 @@ namespace System
             return (int)this;
         }
 
-        public override bool Equals(object obj)
-        {
-            return obj is uint && (uint)obj == this;
-        }
-
         public bool Equals(uint other)
         {
             return this == other;
@@ -302,11 +262,6 @@ namespace System
         public override int GetHashCode()
         {
             return (int)this ^ (int)(this >> 32);
-        }
-
-        public override bool Equals(object obj)
-        {
-            return obj is long && (long)obj == this;
         }
 
         public bool Equals(long other)
@@ -342,11 +297,6 @@ namespace System
             return (int)this ^ (int)(this >> 32);
         }
 
-        public override bool Equals(object obj)
-        {
-            return obj is ulong && (ulong)obj == this;
-        }
-
         public bool Equals(ulong other)
         {
             return this == other;
@@ -374,11 +324,6 @@ namespace System
         public override int GetHashCode()
         {
             return (int)this;
-        }
-
-        public override bool Equals(object obj)
-        {
-            return obj is float && (float)obj == this;
         }
 
         public bool Equals(float other)
@@ -415,11 +360,6 @@ namespace System
         public override int GetHashCode()
         {
             return (int)this;
-        }
-
-        public override bool Equals(object obj)
-        {
-            return obj is double && (double)obj == this;
         }
 
         public bool Equals(double other)

@@ -94,5 +94,17 @@ public static partial class Rules
     public static readonly DiagnosticDescriptor InterfaceParameter = Rule("CS2X1032", "This member cannot take an interface",
         "Interface '{0}' cannot be the type of a parameter of {1}: only non-virtual methods are compiled once per argument type");
 
+    // A value type is not an object: there is no boxing, in either direction, and Equals(object)
+    // is a method of classes only. {0} and {1} are the two types.
+    public static readonly DiagnosticDescriptor Boxing = Rule("CS2X1033", "A value type cannot be converted to an object",
+        "A value of type '{0}' cannot be converted to '{1}': CS2X has no boxing, and a value type is not an object");
+    public static readonly DiagnosticDescriptor Unboxing = Rule("CS2X1034", "An object is never a value type",
+        "A value of type '{0}' cannot be converted to or tested for the value type '{1}': CS2X has no boxing, so an object never holds a value type");
+    public static readonly DiagnosticDescriptor ValueEquals = Rule("CS2X1035", "A value type has no Equals(object)",
+        "'{0}.Equals(object)' cannot be called: a value type is not an object in CS2X and has no Equals(object); compare with '==', with a method 'bool Equals({0} other)' of the type, or with EqualityComparer<T>.Default in generic code");
+    // {0} is the value type, {1} the member of System.Object, {2} what to do instead.
+    public static readonly DiagnosticDescriptor ValueMember = Rule("CS2X1036", "A value type has only the methods it declares",
+        "'{0}' has no method '{1}': a value type is not an object in CS2X and does not inherit the members of 'object'; {2}");
+
     // CS2X1040 and up are for rules that one target alone has; they are in that target's half of this class.
 }

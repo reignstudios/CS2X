@@ -12,8 +12,8 @@ V2 as an argument, a condition, an operand and a return value
   9 3
 V3 the value has the types of the targets
   5000000001 text 0.5 1text2
-  5 6 one box
-  3 0.5 one box one box 34
+  five 6 one object
+  3 0.5 one object one object threefour
   9 56 56
 V4 fields, elements, properties and indexers: no target is read again
   index

@@ -26,7 +26,7 @@ namespace CS2X.Emitter.JS;
 //      store of a quiet function reaches the object of the caller while the callee reads it.
 //   3. Nothing changes the caller's value between the argument and the call: the arguments
 //      after a borrowed one have no assignment and call only quiet functions.
-//   4. The object does not leave the callee: a value that is returned, stored or boxed is
+//   4. The object does not leave the callee: a value that is returned or stored is
 //      written into another object.
 //
 // Quiet is found for the whole program at once, starting from "every function is quiet" and

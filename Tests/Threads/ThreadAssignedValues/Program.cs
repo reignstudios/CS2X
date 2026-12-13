@@ -79,8 +79,9 @@ public static class Values
         long wide = holder.Wide = small;
         double real = holder.Real = small;
         long big = holder.Wide = 5000000000L + small;
-        object any = holder.Any = small;
-        Console.WriteLine("  " + wide + " " + real + " " + big + " " + holder.Wide + " " + (any == holder.Any ? "one box" : "two boxes") + " " + (int)any);
+        string six = "six";
+        object any = holder.Any = six;
+        Console.WriteLine("  " + wide + " " + real + " " + big + " " + holder.Wide + " " + (any == holder.Any ? "one object" : "two objects") + " " + (string)any);
 
         Console.WriteLine("A5 structs, statics, elements and by-reference parameters");
         Pair pair = holder.Pair = new Pair(3, 4);

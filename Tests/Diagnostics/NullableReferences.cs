@@ -43,10 +43,10 @@ public static class Program
         Node node = new Node();
         string text = node.Find(node);
         Console.WriteLine(text!.Length); // expect: CS2X1009
-        object? boxed = Value(true, 5); // expect: CS2X1009
+        object? held = node.Find(node); // expect: CS2X1009
         string?[] names = new string?[2]; // expect: CS2X1009
         int? count = node.Count ?? Value(false, 1);
-        Console.WriteLine(boxed + " " + names.Length + " " + count + Reference(text));
+        Console.WriteLine(held + " " + names.Length + " " + count + Reference(text));
 #nullable enable annotations // expect: CS2X1009
         Console.WriteLine(node.Next!); // expect: CS2X1009
     }

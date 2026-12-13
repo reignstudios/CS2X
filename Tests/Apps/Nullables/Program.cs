@@ -85,7 +85,7 @@ public static class Program
     private static T OrDefault<T>(T? value) where T : struct { return value ?? default(T); }
     private static T? First<T>(T[] values) where T : struct { return values.Length > 0 ? values[0] : (T?)null; }
     private static string Describe<T>(T? value) where T : struct { return value.HasValue ? value.Value.ToString() : "none"; }
-    private static bool Same<T>(T? a, T? b) where T : struct { return a.HasValue == b.HasValue && (!a.HasValue || a.Value.Equals(b.Value)); }
+    private static bool Same<T>(T? a, T? b) where T : struct { return a.HasValue == b.HasValue && (!a.HasValue || System.Collections.Generic.EqualityComparer<T>.Default.Equals(a.Value, b.Value)); }
 
     private static void Basics()
     {
@@ -127,18 +127,12 @@ public static class Program
         int? cut = (int?)half;
         Console.WriteLine(back + " " + narrow + " " + Show(narrowed) + " " + Show(cut) + " " + ShowLong(big) + " " + ShowLong(big * 2));
 
-        object boxed = a;
-        object boxedNone = none;
-        Console.WriteLine((boxed != null) + " " + (boxedNone == null) + " " + boxed + " " + (boxed is int) + " " + (boxed is int?) + " " + (boxed is long?));
-        int? unboxed = (int?)boxed;
-        int? unboxedNone = (int?)boxedNone;
-        int direct = (int)boxed;
-        Console.WriteLine(Show(unboxed) + " " + Show(unboxedNone) + " " + direct);
-        object text = "text";
-        int? asInt = boxed as int?;
-        int? asNone = text as int?;
-        long? asLong = boxed as long?;
-        Console.WriteLine(Show(asInt) + " " + Show(asNone) + " " + ShowLong(asLong));
+        // A copy is a value of its own, and "is" asks whether there is a value.
+        int? copy = a;
+        int? copyNone = none;
+        a = 7;
+        int direct = (int)copy;
+        Console.WriteLine(Show(copy) + " " + Show(copyNone) + " " + direct + " " + Show(a));
         Console.WriteLine((a is int) + " " + (none is int) + " " + (a is object));
     }
 
@@ -309,12 +303,10 @@ public static class Program
         Console.WriteLine(a.ToString() + "|" + none.ToString() + "|" + place.ToString() + "|" + nowhere.ToString() + "|");
         Console.WriteLine("a=" + a + " none=" + none + " place=" + place + " nowhere=" + nowhere + ".");
         Console.WriteLine($"a={a} none={none} sum={a + 1} missing={none + 1}.");
-        Console.WriteLine(a);
-        Console.WriteLine(none);
-        Console.WriteLine(a.Equals(42) + " " + a.Equals(43) + " " + a.Equals(null) + " " + none.Equals(null) + " " + none.Equals(0) + " " + a.Equals(none) + " " + a.Equals((int?)42));
-        Console.WriteLine((a.GetHashCode() == 42.GetHashCode()) + " " + none.GetHashCode() + " " + place.Equals(new Point(3, 4)) + " " + (place.GetHashCode() == new Point(3, 4).GetHashCode()));
-        object boxed = a;
-        Console.WriteLine(boxed.Equals(42) + " " + object.Equals(boxed, a) + " " + object.Equals(none, null));
+        Console.WriteLine(a.ToString());
+        Console.WriteLine(none.ToString());
+        Console.WriteLine((a == 42) + " " + (a == 43) + " " + (a == null) + " " + (none == null) + " " + (none == 0) + " " + (a == none) + " " + (a == (int?)42));
+        Console.WriteLine((a.GetHashCode() == 42.GetHashCode()) + " " + none.GetHashCode() + " " + (place == new Point(3, 4)) + " " + (nowhere == place) + " " + (place.GetHashCode() == new Point(3, 4).GetHashCode()));
     }
 
     private static void Places()
@@ -362,10 +354,10 @@ public static class Program
         Console.WriteLine(ShowLong(wide) + " " + Show(same));
         (int?, int) mixed = (5, 6);
         (wide, holder.Items[1]) = mixed;
-        object kept;
+        int? kept;
         string name;
         (kept, name) = full;
-        Console.WriteLine(ShowLong(wide) + " " + Show(holder.Items[1]) + " " + kept + " " + name);
+        Console.WriteLine(ShowLong(wide) + " " + Show(holder.Items[1]) + " " + Show(kept) + " " + name);
         var both = ((wide, same) = (same, 9));
         Console.WriteLine(ShowLong(both.Item1) + " " + Show(both.Item2) + " " + ShowLong(wide) + " " + Show(same));
         (int?, long)[] pairs = new (int?, long)[] { (1, 2), (null, 4) };

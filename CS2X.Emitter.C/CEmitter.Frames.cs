@@ -31,7 +31,7 @@ namespace CS2X.Emitter.C;
 //   - "Can collect" is everything but the few expressions that are known to be plain C:
 //     constants, variables, fields, array elements, arithmetic and comparisons,
 //     conversions that make no object, assignments, "?:" and sequences. A call, a new object
-//     or array, a box and anything not in that list
+//     or array and anything not in that list
 //     count, before their operands as well as after: where the emitter puts what they do is
 //     its own business. With threads a return in a function with a loop counts too (the yield
 //     check or poll in front of it), and so does a return in a function with a try, using or

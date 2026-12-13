@@ -55,7 +55,7 @@ namespace CS2X.Emitter.C;
 // it without volatile.
 //
 // Which scalars have their address taken is known when the body has been emitted (a "ref"
-// argument, a box of the local, a compound assignment that must fix its target first), so the
+// argument, a compound assignment that must fix its target first), so the
 // declarations, which are written after the body, decide between volatile and "kept" then. A
 // function with a try statement and nothing to keep has no such struct.
 //

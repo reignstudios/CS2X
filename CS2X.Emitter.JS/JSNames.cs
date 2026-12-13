@@ -14,7 +14,7 @@ namespace CS2X.Emitter.JS;
 /// a numeric suffix. The whole program is inside one function, so "global" means the top level
 /// of that function and nothing leaks into the page.
 ///
-/// Names the emitter invents contain a "$", which no name made from C# does ($this, $t1, T$box,
+/// Names the emitter invents contain a "$", which no name made from C# does ($this, $t1, T$copy,
 /// p$o): the two kinds cannot meet. The runtime file owns the prefixes cs2x_ and CS2X_.
 /// </summary>
 internal sealed class JSNames
@@ -207,7 +207,6 @@ internal sealed class JSNames
         return name;
     }
 
-    public string Box(IRType type) => Type(type) + "$box";
     public string Copy(IRType type) => Type(type) + "$copy";
     public string Clone(IRType type) => Type(type) + "$clone";
 

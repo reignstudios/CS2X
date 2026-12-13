@@ -1,6 +1,5 @@
-# This program reads the value of a nullable value type that has none, and unboxes an object of
-# another type, on purpose, and expects an exception. CS2X builds without run-time checks by
-# default; without the options below this program would be undefined behaviour. The tests add
-# them to every build of it (see CheckAuditTests).
+# This program reads the value of a nullable value type that has none, on purpose, and expects
+# an exception. CS2X builds without run-time checks by default; without the option below the
+# program would read the value that is not there. The tests add it to every build of it (see
+# CheckAuditTests).
 --null-checks
---cast-checks

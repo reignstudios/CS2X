@@ -145,8 +145,6 @@ public static class Program
         return Depth(new Pair(pair.A + pair.B, pair.B), levels - 1) + Sum(pair);
     }
 
-    private static object Box(Pair pair) { return pair; }
-
     private static Pair[] Keep(Pair pair) { return new Pair[] { pair, pair }; }
 
     public static void Main()
@@ -216,10 +214,8 @@ public static class Program
         Show("double later", Sum(first, Same(first) + first));
 
         // The value is kept.
-        object boxed = Box(first);
         Pair[] kept = Keep(first);
         first.A = 0;
-        Show("boxed", (Pair)boxed);
         Show("kept", kept[0]);
         kept[0].A = 1;
         Show("kept twice", kept[1]);

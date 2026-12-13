@@ -56,8 +56,6 @@ public sealed class DeconstructionValueTests
     [InlineData("FromTuple", "{ temp0 = pair; a = temp0.Item1; b = temp0.Item2; temp1.Item1 = temp0.Item1; temp1.Item2 = temp0.Item2; => temp1 }")]
     // The value has the types of the targets: what is held is the converted value.
     [InlineData("Widened", "{ temp0 = (Int64)c; a = temp0; b = 2; temp1.Item1 = temp0; temp1.Item2 = 2; => temp1 }")]
-    // A box is made once: the object that is written is the one in the value.
-    [InlineData("Boxed", "{ temp0 = pair; temp1 = (Object)temp0.Item1; a = temp1; b = temp0.Item2; temp2.Item1 = temp1; temp2.Item2 = temp0.Item2; => temp2 }")]
     // The value of a discard is part of the value.
     [InlineData("Discard", "{ temp0 = Next(); b = 2; temp1.Item1 = temp0; temp1.Item2 = 2; => temp1 }")]
     [InlineData("Discards", "{ temp0 = Both(); temp1.Item1 = temp0.Item1; temp1.Item2 = temp0.Item2; => temp1 }")]

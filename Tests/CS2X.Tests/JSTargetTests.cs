@@ -592,7 +592,6 @@ public sealed class JSTargetTests
         // The callee hands its parameter on: the copy is made there, into the object the value is kept in.
         Assert.Contains("return Pair$copy($r, pair);", JSTestEnvironment.Function(script, "Program_Same"));
         Assert.Contains("return first ? Pair$copy($r, left) : Pair$copy($r, right);", JSTestEnvironment.Function(script, "Program_Pick"));
-        Assert.Contains("return new Pair$box(Pair$clone(pair));", JSTestEnvironment.Function(script, "Program_Box"));
         Assert.Contains("return [Pair$clone(pair), Pair$clone(pair)];", JSTestEnvironment.Function(script, "Program_Keep"));
 
         // Inside a function that is not given the caller's object, the parameter is the function's own.
@@ -622,9 +621,8 @@ public sealed class JSTargetTests
         Assert.Contains("Program_Grow(Program_Main$$q, Pair$copy(Program_Main$$1, Program_Main$$p), 1);", main);
         Assert.DoesNotMatch(@"var [^;]*\b(p|q|sum|kept|wide|filled)\b", main.Substring(0, main.IndexOf('\n', main.IndexOf('\n') + 1)));
 
-        // Only a value that is kept is a new object: the box and the two new elements of the array.
-        Assert.Equal(3, Regex.Matches(main, @"new Pair\(\)").Count);
-        Assert.Contains("boxed = new Pair$box(Pair_Swapped(Program_Main$$p, new Pair()));", main);
+        // Only a value that is kept is a new object: the two new elements of the array.
+        Assert.Equal(2, Regex.Matches(main, @"new Pair\(\)").Count);
         Assert.Contains("made = [Pair_op_Addition(new Pair(), Program_Main$$p, Program_Main$$p), Program_Made(new Pair(), \"element\", 8), Pair$clone(Program_Main$$p)];", main);
 
         // A function writes its result as the last thing it does, in one step.

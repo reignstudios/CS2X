@@ -8,6 +8,6 @@ public static class JSAnalyzers
 {
     public static ImmutableArray<DiagnosticAnalyzer> Create()
     {
-        return ImmutableArray.Create<DiagnosticAnalyzer>(new UnsupportedSyntaxAnalyzer(), new TypeClassAnalyzer(), new NativeCodeAnalyzer());
+        return ImmutableArray.Create<DiagnosticAnalyzer>(new UnsupportedSyntaxAnalyzer(), new TypeClassAnalyzer(), new BoxingAnalyzer(), new NativeCodeAnalyzer());
     }
 }

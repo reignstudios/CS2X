@@ -105,14 +105,14 @@
  * its exception class, when the check is off.
  *
  *   CS2X_NULL_CHECKS         cs2x --null-checks. Using a null reference (a field, an array
- *                            element, a call, a delegate, unboxing, "throw null") raises
+ *                            element, a call, a delegate, "throw null") raises
  *                            NullReferenceException.
  *   CS2X_BOUNDS_CHECKS       cs2x --bounds-checks. An array or string index out of range raises
  *                            IndexOutOfRangeException, and a negative length of a new array
  *                            raises OverflowException. Without it generated code addresses
  *                            array elements directly and CS2X_INDEX does not exist.
  *   CS2X_CAST_CHECKS         cs2x --cast-checks. A cast to a class the object is not an instance
- *                            of, and unboxing to another type, raise InvalidCastException.
+ *                            of raises InvalidCastException.
  *   CS2X_ARITHMETIC_CHECKS   cs2x --arithmetic-checks. Integer division and remainder by zero
  *                            raise DivideByZeroException, and the smallest integer divided by -1
  *                            raises OverflowException. Without it generated code uses the C
@@ -144,6 +144,10 @@ void cs2x_audit_check(const char* option);
 
 /* An argument check of library code written in C# failed (CS2X.ArgumentChecks.Failed). */
 #define cs2x_argument_check_failed() CS2X_AUDIT("--argument-checks")
+
+/* A null check of library code written in C# failed (CS2X.NullChecks.Failed): the value of a
+ * nullable value type that has none was read. */
+#define cs2x_null_check_failed() CS2X_AUDIT("--null-checks")
 
 /* ---- Primitive types ------------------------------------------------------------------- */
 
@@ -197,7 +201,6 @@ typedef char cs2x_check_double[sizeof(cs2x_double) == 8 ? 1 : -1];
 
 #define CS2X_TYPE_CLASS 0u
 #define CS2X_TYPE_ARRAY 1u
-#define CS2X_TYPE_VALUE 2u  /* a value type; instances on the heap are boxes */
 #define CS2X_TYPE_KIND_MASK 3u
 #define CS2X_TYPE_ATOMIC 4u /* instances hold no references, so the collector need not scan them */
 
@@ -205,15 +208,15 @@ typedef char cs2x_check_double[sizeof(cs2x_double) == 8 ? 1 : -1];
 typedef struct cs2x_type {
     const struct cs2x_type* base;
     const char* name;
-    cs2x_uint32 size;        /* class: instance size. array: element size. value type: size of the value */
-    cs2x_uint32 data_offset; /* array: offset of the first element. value type: offset of the value in its box */
+    cs2x_uint32 size;        /* class: instance size. array: element size */
+    cs2x_uint32 data_offset; /* array: offset of the first element */
     cs2x_uint32 flags;
 #if defined(CS2X_GC_PORTABLE) /* cs2x-feature: gc-portable */
     /*
      * Where the references are: one bit per pointer-sized slot, bit (i % 32) of word (i / 32)
      * for slot i, set when the slot holds a reference. The slots of a class are counted from
-     * the start of the object and cover "size" bytes; those of a value type from the start of
-     * the value; those of an array of values from the start of one element. NULL when there
+     * the start of the object and cover "size" bytes; those of an array of values from the
+     * start of one element. NULL when there
      * are none (CS2X_TYPE_ATOMIC), and for an array of references, which is "length"
      * references from data_offset on.
      */
@@ -280,11 +283,6 @@ cs2x_object* cs2x_object_new(const cs2x_type* type);
 cs2x_array* cs2x_array_new(const cs2x_type* type, cs2x_int32 length);
 /* Array.Resize: the array with "length" elements, through the collector's resize function. It is the same array where the collector can resize it in place. */
 cs2x_array* cs2x_array_resize(cs2x_array* array, cs2x_int32 length);
-cs2x_object* cs2x_box(const cs2x_type* type, const void* value);
-/* The value inside a box, after the null check and the type check the build has enabled. */
-void* cs2x_unbox(cs2x_object* object, const cs2x_type* type);
-/* The value inside a box, unchecked: what generated code uses when neither check is enabled. */
-#define CS2X_BOX_VALUE(object, type) ((void*)((char*)(object) + (type)->data_offset))
 cs2x_delegate* cs2x_delegate_new(const cs2x_type* type, cs2x_object* target, cs2x_function method);
 
 /* cs2x_is_instance and cs2x_as ("is", "as") are among the small functions at the end of this file. */
@@ -450,8 +448,6 @@ cs2x_string* cs2x_single_to_string(cs2x_single value);
 
 cs2x_string* cs2x_object_get_type_name(cs2x_object* object);
 cs2x_int32 cs2x_object_get_hash_code(cs2x_object* object);
-cs2x_bool cs2x_value_equals(cs2x_object* object, cs2x_object* other);
-cs2x_int32 cs2x_value_get_hash_code(cs2x_object* object);
 
 void cs2x_console_write(cs2x_string* text);
 void cs2x_console_write_line(cs2x_string* text);
