@@ -1,0 +1,11 @@
+backing array: 15 100 True
+the array is as long as the list: True
+taken again: 66 6
+references: one zwei
+stack: 3 9 2 3 inner
+pair: 2
+ring: 3412 3 4 1 2 b a 100 2 3 4 5 66 4 2 2
+index 6 of 6 items: ArgumentOutOfRangeException
+insert at 8 of 6 items: ArgumentOutOfRangeException
+remove at -1: ArgumentOutOfRangeException
+insert at the end: 7 7

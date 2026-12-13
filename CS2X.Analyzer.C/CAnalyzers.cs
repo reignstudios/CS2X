@@ -8,6 +8,6 @@ public static class CAnalyzers
 {
     public static ImmutableArray<DiagnosticAnalyzer> Create()
     {
-        return ImmutableArray.Create<DiagnosticAnalyzer>(new UnsupportedSyntaxAnalyzer(), new TypeClassAnalyzer(), new BoxingAnalyzer());
+        return ImmutableArray.Create<DiagnosticAnalyzer>(new UnsupportedSyntaxAnalyzer(), new TypeClassAnalyzer(), new BoxingAnalyzer(), new CollectionAnalyzer());
     }
 }

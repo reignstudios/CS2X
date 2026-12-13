@@ -1,0 +1,3 @@
+added while walking: stopped after 1 
+removed while walking: stopped after 1 2 
+by index: walked 2 3 10 4 of 4

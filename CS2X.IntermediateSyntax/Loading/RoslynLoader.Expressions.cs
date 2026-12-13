@@ -1589,6 +1589,17 @@ public sealed partial class RoslynLoader
         if (NullableUnderlying(member.ContainingType) != null) return LowerNullableProperty(reference, member);
 
         IPropertySymbol property = ResolveProperty(reference, out IRExpression? instance);
+        if (GetNativeFieldName(property) is string path)
+        {
+            // C# lets a constructor assign a property written "{ get; }". This one has no storage, and
+            // an assignment through the path would change the field it names (the length of an array).
+            if (IsWritten(reference))
+            {
+                Report(UnsupportedId, $"Property '{property.ToDisplayString()}' is the field '{path}' under another name ([NativeFieldName]) and has no storage of its own: it cannot be assigned. Assign the field it names.", _currentLocation);
+                return new IRDefault(GetType(property.Type));
+            }
+            return NativeField(property, instance, path);
+        }
         IRField? field = BackingField(property);
         if (field != null) return new IRFieldAccess(field.IsStatic ? null : instance, field);
 
@@ -1600,6 +1611,99 @@ public sealed partial class RoslynLoader
 
         IRExpression[] arguments = LowerIndexArguments(property, reference.Arguments, out int[]? written);
         return OfferWrittenOrder(MakeCall(property.GetMethod, instance, arguments, ImmutableArray<ITypeSymbol>.Empty, !IsBaseAccess(reference.Instance)), written);
+    }
+
+    /// <summary>
+    /// Reads a property that has no index arguments, of an instance that is already lowered: its
+    /// field when it is one, the field its [NativeFieldName] names, or a call of its get method.
+    /// </summary>
+    private IRExpression ReadProperty(IPropertySymbol property, IRExpression instance)
+    {
+        if (GetNativeFieldName(property) is string path) return NativeField(property, instance, path);
+        IRField? field = BackingField(property);
+        if (field != null) return new IRFieldAccess(field.IsStatic ? null : instance, field);
+        if (property.GetMethod == null)
+        {
+            Unsupported($"Reading property '{property.Name}'");
+            return new IRDefault(GetType(property.Type));
+        }
+        return MakeCall(property.GetMethod, instance, Array.Empty<IRExpression>(), ImmutableArray<ITypeSymbol>.Empty, isVirtual: true);
+    }
+
+    /// <summary>
+    /// A property with [CS2X.NativeFieldName("a.b")] is another field under its own name: it has no
+    /// storage and no accessor, and reading it reads field "a" of the instance and field "b" of that.
+    /// Each part of the path is the name of a field (or of a property that is a field), in C# or
+    /// as [CS2X.Native] names it for the target: "_items.length" is the length field of the array
+    /// in "_items". The path is resolved here, so every emitter writes ordinary field accesses its
+    /// own way and none knows the attribute.
+    /// </summary>
+    private IRExpression NativeField(IPropertySymbol property, IRExpression? instance, string path)
+    {
+        if (property.IsStatic || instance == null)
+        {
+            Report(UnsupportedId, $"[NativeFieldName] on the static property '{property.ToDisplayString()}' is not supported by CS2X: the path starts at an instance.", _currentLocation);
+            return new IRDefault(GetType(property.Type));
+        }
+
+        IRExpression current = instance;
+        foreach (string part in path.Split('.'))
+        {
+            IRExpression? next = NativeFieldPart(current, part.Trim());
+            if (next == null)
+            {
+                Report(UnsupportedId, $"[NativeFieldName(\"{path}\")] on '{property.ToDisplayString()}': '{current.Type.FullName}' has no field '{part.Trim()}'.", _currentLocation);
+                return new IRDefault(GetType(property.Type));
+            }
+            current = next;
+        }
+
+        IRType type = GetType(property.Type);
+        if (!ReferenceEquals(current.Type, type) && !(current.Type.IsScalar && type.IsScalar))
+        {
+            Report(UnsupportedId, $"[NativeFieldName(\"{path}\")] on '{property.ToDisplayString()}': the field is a '{current.Type.FullName}', and the property a '{type.FullName}'.", _currentLocation);
+            return new IRDefault(type);
+        }
+        return Coerce(current, type);
+    }
+
+    /// <summary>True for the target of an assignment of any kind, of "++" or "--", or of a deconstruction.</summary>
+    private static bool IsWritten(IOperation operation)
+    {
+        IOperation child = operation;
+        IOperation? parent = operation.Parent;
+        while (parent is IParenthesizedOperation or ITupleOperation or IConversionOperation { IsImplicit: true })
+        {
+            child = parent;
+            parent = parent.Parent;
+        }
+        return parent switch
+        {
+            IAssignmentOperation assignment => ReferenceEquals(assignment.Target, child),
+            IIncrementOrDecrementOperation increment => ReferenceEquals(increment.Target, child),
+            _ => false
+        };
+    }
+
+    private IRExpression? NativeFieldPart(IRExpression target, string name)
+    {
+        ITypeSymbol? owner = target.Type.Kind == IRTypeKind.Array ? _main.GetSpecialType(SpecialType.System_Array) : target.Type.Symbol as ITypeSymbol;
+        for (; owner != null; owner = owner.BaseType)
+        {
+            foreach (ISymbol member in owner.GetMembers())
+            {
+                if (member.IsStatic) continue;
+                if (member.Name != name && GetNativeName(member.OriginalDefinition) != name) continue;
+                IRField? field = member switch
+                {
+                    IFieldSymbol { IsImplicitlyDeclared: false, IsConst: false } declared => GetField(declared),
+                    IPropertySymbol { IsIndexer: false } property when GetNativeFieldName(property) == null => BackingField(property),
+                    _ => null
+                };
+                if (field != null) return new IRFieldAccess(target, field);
+            }
+        }
+        return null;
     }
 
     private bool IsAccessorProperty(IOperation target, out IPropertyReferenceOperation reference)

@@ -105,6 +105,12 @@ public static partial class Rules
     // {0} is the value type, {1} the member of System.Object, {2} what to do instead.
     public static readonly DiagnosticDescriptor ValueMember = Rule("CS2X1036", "A value type has only the methods it declares",
         "'{0}' has no method '{1}': a value type is not an object in CS2X and does not inherit the members of 'object'; {2}");
+    // {0} is the type.
+    public static readonly DiagnosticDescriptor NonGenericCollection = Rule("CS2X1037", "Non-generic collections are not supported",
+        "'{0}' is a non-generic collection type: a collection of objects cannot hold a value type, and CS2X has the generic collections of System.Collections.Generic only");
+    // {0} is the property, {1} what is wrong with it.
+    public static readonly DiagnosticDescriptor NativeFieldName = Rule("CS2X1038", "[NativeFieldName] is for a property written '{ get; }'",
+        "'{0}' cannot have [NativeFieldName]: {1}; a property with it is another field under its own name, has no storage and no accessor, and is written '{{ get; }}' in a class or struct");
 
     // CS2X1040 and up are for rules that one target alone has; they are in that target's half of this class.
 }

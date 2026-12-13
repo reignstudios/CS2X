@@ -1,0 +1,3 @@
+added while walking: walked 1 2 3 10 20 of 5
+removed while walking: walked 1 2 10 20 of 4
+by index: walked 2 3 10 20 4 of 5

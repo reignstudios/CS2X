@@ -398,6 +398,12 @@ public sealed partial class RoslynLoader
 
     private static string? GetNativeName(ISymbol symbol) => GetNameAttribute(symbol, "NativeAttribute");
 
+    /// <summary>
+    /// The path given by [CS2X.NativeFieldName("path")] on a property, or null. Such a property has
+    /// no storage and no accessor: reading it reads the field the path names (<see cref="NativeField"/>).
+    /// </summary>
+    private static string? GetNativeFieldName(IPropertySymbol property) => GetNameAttribute(property.OriginalDefinition, "NativeFieldNameAttribute");
+
     /// <summary>The name given by a [CS2X.Native("name")] or [CS2X.NativeAtomic("name")] attribute, or null.</summary>
     private static string? GetNameAttribute(ISymbol symbol, string attributeName)
     {
@@ -448,6 +454,8 @@ public sealed partial class RoslynLoader
             {
                 if (field.IsConst) continue;
                 if (type.Kind == IRTypeKind.Primitive && !field.IsStatic) continue;
+                // A property that is another field under its own name has no storage ([NativeFieldName]).
+                if (field.AssociatedSymbol is IPropertySymbol named && GetNativeFieldName(named) != null) continue;
                 CreateField(type, field);
             }
         }
@@ -518,6 +526,12 @@ public sealed partial class RoslynLoader
         IRType declaringType = GetType(symbol.ContainingType);
         SetUp(declaringType);
         if (_fields.TryGetValue(symbol, out IRField? field)) return field;
+        if (symbol.AssociatedSymbol is IPropertySymbol named && GetNativeFieldName(named) is string path)
+        {
+            // Only an assignment gets here: every read is the field the path names.
+            Report(UnsupportedId, $"Property '{named.ToDisplayString()}' is the field '{path}' under another name ([NativeFieldName]) and has no storage of its own: it cannot be assigned. Assign the field it names.", _currentLocation);
+            return new IRField(named.Name, GetType(symbol.Type), declaringType, symbol.IsStatic);
+        }
         Report(InternalId, $"Field '{symbol.ToDisplayString()}' was not found.", _currentLocation);
         return CreateField(declaringType, symbol);
     }

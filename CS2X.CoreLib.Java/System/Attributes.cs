@@ -123,7 +123,8 @@ namespace System.Runtime.CompilerServices
 namespace System.Collections
 {
     // The C# compiler requires these members to exist before it accepts any foreach statement.
-    // CS2X lowers foreach over arrays and strings to an index loop and does not use them.
+    // CS2X lowers foreach over arrays and strings to an index loop and does not use them, and
+    // a program cannot: non-generic collections are not supported (System.Collections.Generic).
     public interface IEnumerator
     {
         object Current { get; }
@@ -134,12 +135,5 @@ namespace System.Collections
     public interface IEnumerable
     {
         IEnumerator GetEnumerator();
-    }
-}
-
-namespace System.Collections.Generic
-{
-    public interface IEnumerable<T> : IEnumerable
-    {
     }
 }

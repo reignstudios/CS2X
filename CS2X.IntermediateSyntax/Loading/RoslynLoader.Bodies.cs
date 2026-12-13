@@ -1326,11 +1326,8 @@ public sealed partial class RoslynLoader
 
         bool isArray = collection.Type.Kind == IRTypeKind.Array;
         bool isString = ReferenceEquals(collection.Type, _program.StringType);
-        if (!isArray && !isString)
-        {
-            Unsupported($"foreach over '{collection.Type.FullName}' (only arrays and strings can be enumerated)");
-            return new IREmptyStatement();
-        }
+        if (!isArray && !isString) return LowerForEachOverCollection(loop, collection, deconstructs, loopVariable);
+        ITypeSymbol? elementSymbol = SymbolOf(collectionOperation) is IArrayTypeSymbol arraySymbol ? arraySymbol.ElementType : null;
 
         IRLocal collectionLocal = NewTemporary(collection.Type);
         IRLocal indexLocal = NewTemporary(int32);
@@ -1347,6 +1344,16 @@ public sealed partial class RoslynLoader
         result.Condition = new IRBinary(boolean, IRBinaryOperator.LessThan, indexReference, LengthOf(collectionReference));
         result.Increments.Add(new IRIncrement(indexReference, isDecrement: false, isPostfix: false) { IsWrittenPostfix = true });
 
+        result.Body = ForEachBody(loop, element, elementSymbol, deconstructs, loopVariable);
+        return result;
+    }
+
+    /// <summary>
+    /// The body of a foreach loop: the element goes into the loop variable, or is deconstructed
+    /// into the variables of the loop, and the statements of the loop follow.
+    /// </summary>
+    private IRBlock ForEachBody(IForEachLoopOperation loop, IRExpression element, ITypeSymbol? elementSymbol, bool deconstructs, ILocalSymbol? loopVariable)
+    {
         var body = new IRBlock();
         if (deconstructs)
         {
@@ -1354,7 +1361,7 @@ public sealed partial class RoslynLoader
             bool onlyNewVariables = true;
             var parts = new DeconstructionParts();
             DeconstructionTarget target = DeconstructionTargetOf(loop.LoopControlVariable, true, effects, parts, ref onlyNewVariables);
-            DeconstructValue(target, element, SymbolOf(collectionOperation) is IArrayTypeSymbol tuples ? tuples.ElementType : null, isStable: false, direct: true, effects, effects, parts);
+            DeconstructValue(target, element, elementSymbol, isStable: false, direct: true, effects, effects, parts);
             foreach (IRExpression effect in effects) body.Statements.Add(new IRExpressionStatement(effect));
         }
         else
@@ -1362,7 +1369,6 @@ public sealed partial class RoslynLoader
             IRExpression storage = LocalStorage(loopVariable!);
 
             // "foreach (int? x in numbers)": an element that is or becomes a nullable value.
-            ITypeSymbol? elementSymbol = SymbolOf(collectionOperation) is IArrayTypeSymbol arraySymbol ? arraySymbol.ElementType : null;
             ITypeSymbol variableSymbol = Substitute(loopVariable!.Type, _ctx.TypeMap);
             IRExpression value = elementSymbol != null && (NullableUnderlying(elementSymbol) != null || NullableUnderlying(variableSymbol) != null)
                 ? ConvertNullable(element, elementSymbol, variableSymbol, isExplicit: true)
@@ -1378,8 +1384,79 @@ public sealed partial class RoslynLoader
         }
         body.Statements.Add(Block(loop.Body));
         BeginLoopIteration(loop.Syntax, body);
-        result.Body = body;
+        return body;
+    }
+
+    /// <summary>
+    /// foreach over a collection, which is any class or struct with a public GetEnumerator() whose
+    /// result is a class or struct with "bool MoveNext()" and "Current": the pattern of C#, bound
+    /// to the type the collection has here. A parameter of an interface type (IEnumerable&lt;T&gt;)
+    /// has the type of its argument, as in every method that is compiled per argument type, so
+    /// the loop is
+    ///
+    ///     enumerator = collection.GetEnumerator();
+    ///     while (enumerator.MoveNext()) { T item = enumerator.Current; ... }
+    ///
+    /// with direct calls of the methods of the collection and of its enumerator. The enumerator
+    /// is the struct or class itself and is never an interface, so nothing is boxed and nothing is
+    /// dispatched. "Current" is a field read when the enumerator declares it as a property that
+    /// is a field. An enumerator that implements IDisposable is disposed when the loop ends, as
+    /// by a using statement.
+    /// </summary>
+    private IRStatement LowerForEachOverCollection(IForEachLoopOperation loop, IRExpression collection, bool deconstructs, ILocalSymbol? loopVariable)
+    {
+        ITypeSymbol? type = collection.Type.Symbol as ITypeSymbol;
+        IMethodSymbol? getEnumerator = type == null || type.TypeKind == TypeKind.Interface ? null : FindEnumerationMethod(type, "GetEnumerator");
+        ITypeSymbol? enumeratorType = getEnumerator?.ReturnType;
+        if (enumeratorType != null && enumeratorType.TypeKind is not (TypeKind.Class or TypeKind.Struct)) enumeratorType = null;
+        IMethodSymbol? moveNext = enumeratorType == null ? null : FindEnumerationMethod(enumeratorType, "MoveNext");
+        IPropertySymbol? current = enumeratorType == null ? null : FindEnumerationCurrent(enumeratorType);
+        if (getEnumerator == null || moveNext == null || current == null || moveNext.ReturnType.SpecialType != SpecialType.System_Boolean)
+        {
+            Unsupported($"foreach over '{collection.Type.FullName}' (what can be enumerated is an array, a string, and a class or struct with a public 'GetEnumerator()' whose result is a class or struct with 'bool MoveNext()' and 'Current')");
+            return new IREmptyStatement();
+        }
+
+        IRExpression made = MakeCall(getEnumerator, collection, Array.Empty<IRExpression>(), ImmutableArray<ITypeSymbol>.Empty, isVirtual: true);
+        var enumerator = new IRLocalReference(NewTemporary(made.Type));
+        var result = new IRBlock();
+        List<IRStatement> statements = result.Statements;
+        statements.Add(new IRExpressionStatement(new IRAssignment(enumerator, made)));
+        if (enumeratorType!.AllInterfaces.Contains(_main.GetSpecialType(SpecialType.System_IDisposable), SymbolComparer))
+        {
+            statements = AddUsing(enumerator, IsNeverNull(made), statements);
+        }
+
+        IRExpression condition = MakeCall(moveNext, enumerator, Array.Empty<IRExpression>(), ImmutableArray<ITypeSymbol>.Empty, isVirtual: true);
+        IRBlock body = ForEachBody(loop, ReadProperty(current, enumerator), current.Type, deconstructs, loopVariable);
+        statements.Add(new IRWhile(condition, body));
         return result;
+    }
+
+    /// <summary>The public method without parameters that the foreach pattern of C# finds in a type or in a class it derives from.</summary>
+    private static IMethodSymbol? FindEnumerationMethod(ITypeSymbol type, string name)
+    {
+        for (ITypeSymbol? owner = type; owner != null; owner = owner.BaseType)
+        {
+            foreach (IMethodSymbol method in owner.GetMembers(name).OfType<IMethodSymbol>())
+            {
+                if (!method.IsStatic && method.Parameters.Length == 0 && !method.IsGenericMethod
+                    && method.MethodKind == MethodKind.Ordinary && method.DeclaredAccessibility == Accessibility.Public) return method;
+            }
+        }
+        return null;
+    }
+
+    private static IPropertySymbol? FindEnumerationCurrent(ITypeSymbol type)
+    {
+        for (ITypeSymbol? owner = type; owner != null; owner = owner.BaseType)
+        {
+            foreach (IPropertySymbol property in owner.GetMembers("Current").OfType<IPropertySymbol>())
+            {
+                if (!property.IsStatic && !property.IsIndexer && property.GetMethod != null && property.DeclaredAccessibility == Accessibility.Public) return property;
+            }
+        }
+        return null;
     }
 
     private IRStatement LowerSwitch(ISwitchOperation operation)

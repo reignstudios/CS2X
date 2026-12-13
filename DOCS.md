@@ -461,6 +461,73 @@ Nullable reference types (`string?`, `#nullable enable`, `<Nullable>enable</Null
 
 The test programs are `Tests/Apps/Nullables` and, with the checks, `Tests/Apps/NullableChecks`.
 
+### `Array.Resize`
+
+.NET always makes a new array, copies the items and leaves the old array as it was. CS2X resizes the array itself, the way the target resizes one, so growing an array item by item is cheap:
+
+| Target | What `Array.Resize(ref array, n)` does |
+|---|---|
+| C | The garbage collector resizes the array, as `realloc` does: in place wherever the block of the array has the room, and as a new block with the items copied where it has not. With PortableGC and with BoehmGC. |
+| JavaScript | An array of references or structs is resized in place. An array of numbers is a typed array, which has a fixed size: it is a new array with the items copied. |
+| Java | A new array with the items copied: a Java array has a fixed size. |
+| Python | The array is resized in place. |
+
+```csharp
+int[] first = new int[4];
+int[] second = first;
+Array.Resize(ref first, 8);
+second[0] = 1;             // .NET: the old array of 4 items. CS2X: the resized array, or an array that is no longer in use.
+```
+
+After the call only the variable that was passed is good to use. Any other reference to the array is to the resized array or to an array that is no longer in use, and a program must not rely on which. A negative size throws `ArgumentOutOfRangeException` only with `--argument-checks`.
+
+### Collections
+
+Collections are the generic ones of `System.Collections.Generic`. Nothing is boxed in CS2X, so a collection of objects could not hold a value type, and non-generic collections are not supported: naming a type of the namespace `System.Collections` (`IEnumerable`, `IEnumerator`) is an error when the program is built (CS2X1037).
+
+- **`IEnumerable<T>` and `IEnumerator<T>`.** Modified from .NET: they have no non-generic base, and `IEnumerator<T>` is not an `IDisposable` and has no `object Current` and no `Reset`. What is left is `T Current { get; }` and `bool MoveNext()`, and `IEnumerator<T> GetEnumerator()`. Like every interface they are parameter types and constraints, never the type of a value.
+- **`foreach` over a collection.** It calls the public `GetEnumerator()` of the collection and the `MoveNext()` of the enumerator directly and reads `Current`: no interface is called and nothing is allocated for an enumerator that is a struct. The enumerator is a struct or a class of its own, and one that is an `IDisposable` is disposed when the loop ends. A method with a parameter of the type `IEnumerable<T>` is compiled once for each type it is called with, and an array given for it is walked by index. `foreach` over a type without a public `GetEnumerator()` of its own (an extension method, or only the method of the interface) is an error when the program is built.
+- **A collection of a program.** It needs the public `GetEnumerator()`, and implements the method of the interface only where it is to be passed as an `IEnumerable<T>`:
+
+```csharp
+public sealed class Ring<T> : IEnumerable<T>
+{
+    public Turn GetEnumerator() { return new Turn(this); }                      // what foreach calls
+    IEnumerator<T> IEnumerable<T>.GetEnumerator() { return GetEnumerator(); }   // C# asks for it; never compiled
+
+    public struct Turn : IEnumerator<T>
+    {
+        public T Current { get; private set; }                                  // a field
+        public bool MoveNext() { ... }
+    }
+}
+```
+
+- **`List<T>`.** `Add`, `Insert`, `RemoveAt`, `Remove`, `Clear`, `Contains`, `IndexOf`, `ToArray`, `Count`, the indexer, and `foreach`. `Contains`, `IndexOf` and `Remove` compare with `EqualityComparer<T>.Default` (see "A value type is not an object"). How a list keeps its items is the target's:
+
+| Target | The array of a list | `Count` | `Add` |
+|---|---|---|---|
+| C | exactly as long as the list | the length field of the array | resizes the array by one item (`Array.Resize`) |
+| Python | exactly as long as the list | `len()` of the array | `append` of the array |
+| JavaScript | spare capacity, doubled when it is full | a field | stores the item and counts |
+| Java | spare capacity, doubled when it is full | a field | stores the item and counts |
+
+- **A list that is changed while a `foreach` walks it.** .NET throws `InvalidOperationException` at the next step of the loop. CS2X checks nothing, on every target: the loop goes on over the list as it now is.
+- **An index outside the list.** .NET throws `ArgumentOutOfRangeException`. CS2X checks nothing by default; with `--argument-checks` it throws `ArgumentOutOfRangeException` as well.
+- **`GetBackingArray()`.** Not in .NET. It returns the array a collection keeps its items in, itself and not a copy: the fastest way to the items, and unsafe. What is written into it is written into the collection. On JavaScript and Java it is longer than the list, and only its first `Count` items are items of the list. It is the array of the collection only until the collection is next changed (`Array.Resize`): take it again after every change.
+- **`[CS2X.NativeFieldName("path")]`.** Not in .NET. It makes a property written `{ get; }` another field under its own name: the property has no storage and no accessor, and reading it reads the field the path names. This is how `Count` of a list is the length field of its array on C:
+
+```csharp
+private T[] _items;
+
+[CS2X.NativeFieldName("_items.length")]
+public int Count { get; }
+```
+
+  Each part of the path is the name of a field, in C# or as `[CS2X.Native]` names it for the target. A property that has the attribute and is not an instance property written `{ get; }` is an error (CS2X1038), and so are a path that names no field and an assignment to the property.
+
+The test programs are `Tests/Apps/Collections`, `Tests/Runtime/ListChanges` (with what .NET prints in `dotnet.txt`) and `Tests/Runtime/ListArrays`.
+
 ### Numbers on each target
 
 A number of a CS2X program is the number of its target, and it does what that number does. Nothing is written into a program to make a number overflow the way the C# type does, or to make `&`, `|`, `^`, `~`, `<<` and `>>` give what they give in C#: where a target has the type and the operator, the two agree, and where it has not, a value can leave the range of its C# type. This holds for every target, C included, and for those that are added. Where it matters, the program says so with a cast (see "By hand" below).
