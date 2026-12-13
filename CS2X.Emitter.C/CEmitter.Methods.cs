@@ -40,6 +40,9 @@ public sealed partial class CEmitter
         public Scope Scope = null!;
         public CWriter Body = new();
 
+        /// <summary>The conversions C# made in this method that C makes by itself, and that are therefore not written (FindUnwrittenConversions).</summary>
+        public HashSet<IRExpression>? Unwritten;
+
         /// <summary>The temporaries, with the text each is used by: its name, or "roots.name" for one in the frame of the function (shadow stack).</summary>
         public readonly List<(string Type, string Name, string Text)> Temporaries = new();
 
@@ -87,6 +90,12 @@ public sealed partial class CEmitter
 
         /// <summary>The labels emitted so far: a goto to one of them jumps backward.</summary>
         public readonly HashSet<string> EmittedLabels = new(StringComparer.Ordinal);
+
+        /// <summary>The locals that can be declared in the block the program declared them in (FindBlockLocals); null when there are none.</summary>
+        public HashSet<IRLocal>? Scoped;
+
+        /// <summary>The locals that were declared at the top of a block of the function, not at the top of the function.</summary>
+        public readonly HashSet<IRLocal> InBlock = new();
     }
 
     private FunctionState _fn = null!;
@@ -342,12 +351,14 @@ public sealed partial class CEmitter
     {
         Scope scope = GetScope(method);
         _fn = new FunctionState { Method = method, Scope = scope, IsVolatile = method.HasTry };
+        _fn.Unwritten = FindUnwrittenConversions(method);
         _fn.Body.Indent();
         if (method.HasTry || method.HasUsing || method.HasLock) ComputeLabelDepths(method.Body!, 0);
 
         // Shadow stack: a catch or a finally block sets the top of the chain to the frame of its function, so there is one.
         if (_shadow && method.HasTry) _fn.Safepoint = true;
         if (_shadow) _fn.OffFrame = LocalsOffFrame(method, out _fn.Quiet);
+        FindBlockLocals(method);
 
         foreach (IRLocal local in method.Locals) LocalName(local);
         Statements(method.Body!.Statements);
@@ -358,7 +369,7 @@ public sealed partial class CEmitter
             YieldFlush();
             PopFrame();
         }
-        string? ownTrigger = OwnStaticConstructorTrigger(method);
+
         bool yieldEntry = Yields && RecursiveMethods().Contains(method);
         if (yieldEntry) Safepoint();
 
@@ -390,6 +401,7 @@ public sealed partial class CEmitter
         foreach (KeyValuePair<IRLocal, string> local in scope.Locals)
         {
             // "T volatile name" rather than "volatile T name": for pointer types the pointer itself must be volatile.
+            if (_fn.InBlock.Contains(local.Key)) continue;
             string type = CType(local.Key.Type);
             if (InFrame(local.Key))
             {
@@ -466,7 +478,7 @@ public sealed partial class CEmitter
         if (hasDeclarations && _fn.Body.Length > 0) w.Line();
         if (onChain) w.Line($"CS2X_SHADOW_PUSH({Roots});");
         foreach (string line in entry) w.Line(line);
-        if (ownTrigger != null) w.Line(ownTrigger);
+
         if (yieldEntry) w.Line("CS2X_YIELD_ENTRY();");
         w.Raw(WithFrame(_fn.Body.ToString(), onChain, kept.Count > 0));
         w.Close();
@@ -583,6 +595,66 @@ public sealed partial class CEmitter
 
     private void Line(string text) => _fn.Body.Line(text);
 
+    // ---------------------------------------------------------------------------------------------
+    // Locals in their blocks
+    //
+    // A local of C# belongs to the block it is declared in, and the C follows the blocks of the
+    // program: the local is declared at the top of the C block its declaration is written in,
+    // which is where C89 wants a declaration (C99 could declare it at the statement; the same C
+    // must compile as C89).
+    //
+    //     for (i = 0; i < n; i++)            for (int i = 0; i < n; i++)
+    //     {                                  {
+    //         cs2x_int32 item;                   int item = items[i];
+    //         item = items->data[i];             ...
+    //         ...
+    //
+    // IntermediateSyntax says which locals are named only from their declaration on
+    // (IRLocalScope). The variable of a "for" is declared in the block the loop is in: a "for"
+    // of C89 declares nothing. The names stay unique in the function, so a block never hides a
+    // variable of another.
+    //
+    // What stays at the top of the function, declared once for all of it:
+    //
+    //  * every local of a function with a try statement. Its locals must survive the jump of an
+    //    exception (volatile scalars, the struct "kept" with the addresses of the others,
+    //    CEmitter.Kept.cs), and that form is the safe one, not the one that follows the program;
+    //  * a local in the frame of the function (shadow stack): the frame is one struct;
+    //  * the temporaries, and the locals IntermediateSyntax does not return (no declaration
+    //    statement, or named outside the statements that follow it).
+    //
+    // With stack nulling a local starts as zero where it is declared, so every time its block is
+    // entered. The one block that is entered without passing its top is a section of a switch
+    // that a "goto case" jumps to: in such a build a local of a section is declared in the block
+    // the switch is in, and nothing skips its zero.
+    //
+    // The compilers give a local the same register or stack slot wherever it is declared, so
+    // this costs nothing when the program runs.
+    // ---------------------------------------------------------------------------------------------
+
+    private void FindBlockLocals(IRMethod method)
+    {
+        if (_fn.IsVolatile) return;
+        foreach (IRLocal local in IRLocalScope.Of(method).Keys)
+        {
+            if (InFrame(local)) continue;
+            _fn.Scoped ??= new HashSet<IRLocal>();
+            _fn.Scoped.Add(local);
+        }
+    }
+
+    /// <summary>Declares a local at the top of the block that is open, where it is one of those (FindBlockLocals). At the top of the function otherwise, with the others.</summary>
+    private void DeclareInBlock(IRLocal local)
+    {
+        if (_fn.Scoped == null || !_fn.Scoped.Contains(local)) return;
+        if (_fn.InBlock.Contains(local))
+        {
+            throw new CEmitException($"Internal error: the declaration of the local '{local.Name}' of '{_fn.Method.DisplayName}' is written twice.");
+        }
+        string type = CType(local.Type);
+        if (_fn.Body.Declare($"{type} {LocalName(local)}{StackNulling(type)};")) _fn.InBlock.Add(local);
+    }
+
     private void Statements(IEnumerable<IRStatement> statements)
     {
         foreach (IRStatement statement in statements) Statement(statement);
@@ -625,6 +697,14 @@ public sealed partial class CEmitter
         switch (statement)
         {
             case IRBlock block:
+                if (block.IsWritten)
+                {
+                    // A block the program wrote between other statements: its braces are a scope in C as well.
+                    _fn.Body.Open();
+                    Statements(block.Statements);
+                    _fn.Body.Close();
+                    break;
+                }
                 Statements(block.Statements);
                 break;
 
@@ -636,6 +716,7 @@ public sealed partial class CEmitter
                 break;
 
             case IRLocalDeclaration declaration:
+                DeclareInBlock(declaration.Local);
                 if (declaration.Initializer != null)
                 {
                     var effects = new List<string>();
@@ -661,7 +742,11 @@ public sealed partial class CEmitter
                 break;
 
             case IRFor loop:
-                Statements(loop.Initializers);
+                // "for (i = 0; ...)": what the program wrote in the header stays there, where each part is one
+                // expression of C. (The declaration itself is at the top of the block the loop is in, as C89
+                // wants it.) A loop with yield checks is rebuilt below, and starts after its initializers.
+                string initializers = Yields ? "" : ForInitializers(loop);
+                if (initializers.Length == 0) Statements(loop.Initializers);
                 bool checkEveryRound = Yields;
                 if (Yields && CountedLoop(loop) is { } counted)
                 {
@@ -676,7 +761,7 @@ public sealed partial class CEmitter
                 }
                 string condition = loop.Condition != null ? Unwrap(Value(loop.Condition)) : "";
                 string increments = string.Join(", ", loop.Increments.Select(increment => Unwrap(StatementExpression(increment))));
-                Line($"for (; {condition}; {increments})".Replace("; )", ";)"));
+                Line($"for ({initializers}; {condition}; {increments})".Replace("; )", ";)"));
                 Loop(loop.Body, yieldCheck: checkEveryRound);
                 break;
 
@@ -776,7 +861,7 @@ public sealed partial class CEmitter
                     }
                     string target = Place(increment.Target, effects);
                     Flush(effects);
-                    Line($"{target}{(increment.IsDecrement ? "--" : "++")};");
+                    Line(Step(increment, target) + ";");
                     break;
                 }
 
@@ -804,9 +889,48 @@ public sealed partial class CEmitter
                 return Comma(effects, write);
             }
             string target = Place(increment.Target, effects);
-            return Comma(effects, $"{target}{(increment.IsDecrement ? "--" : "++")}");
+            return Comma(effects, Step(increment, target));
         }
         return Value(expression);
+    }
+
+    /// <summary>
+    /// The initializers of a "for" as the first part of its header ("i = 0, n = count"), where
+    /// every one is a variable that gets a value which is one expression. Otherwise they are
+    /// written as statements, here, and the text that comes back is empty.
+    /// </summary>
+    private string ForInitializers(IRFor loop)
+    {
+        if (loop.Initializers.Count == 0) return "";
+        foreach (IRStatement initializer in loop.Initializers)
+        {
+            if (initializer is not IRLocalDeclaration { Initializer: not null }) return "";
+        }
+
+        var parts = new List<(List<string> Effects, string Text)>();
+        foreach (IRStatement initializer in loop.Initializers)
+        {
+            var declaration = (IRLocalDeclaration)initializer;
+            DeclareInBlock(declaration.Local);
+            var effects = new List<string>();
+            string value = ValueCore(declaration.Initializer!, effects);
+            parts.Add((effects, $"{LocalName(declaration.Local)} = {Unwrap(value)}"));
+        }
+        if (parts.TrueForAll(part => part.Effects.Count == 0)) return string.Join(", ", parts.Select(part => part.Text));
+
+        foreach ((List<string> effects, string text) in parts)
+        {
+            Flush(effects);
+            Line(text + ";");
+        }
+        return " ";
+    }
+
+    /// <summary>A step whose value is not used, as the program wrote it: "x++" or "++x".</summary>
+    private static string Step(IRIncrement increment, string target)
+    {
+        string op = increment.IsDecrement ? "--" : "++";
+        return increment.IsWrittenPostfix ? target + op : op + target;
     }
 
     /// <summary>True when the text is a variable: a name, with a shadow stack a member of the function's frame, or a member of "kept".</summary>
@@ -893,15 +1017,21 @@ public sealed partial class CEmitter
         string value = ValueCore(switchStatement.Value, effects);
         Flush(effects);
         Line($"switch ({Unwrap(value)})");
-        _fn.Body.Open();
+
+        // The braces of the switch take no declaration: what stands in front of the first "case"
+        // is never run, so a local that starts as zero would not.
+        _fn.Body.Open(declares: false);
         _fn.BreakDepths.Push(_fn.TryStack.Count);
         _fn.BreakLabels.Push(null);
         foreach (IRSwitchSection section in switchStatement.Sections)
         {
             foreach (IRLiteral label in section.Labels) Line($"case {Unwrap(Literal(label))}:");
             if (section.IsDefault) Line("default:");
-            _fn.Body.Open();
-            Statements(section.Body);
+            _fn.Body.Open(declares: !_options.StackNulling);
+
+            // "case 1: { ... }": the braces of the section are the ones the program wrote.
+            if (section.Body.Count == 1 && section.Body[0] is IRBlock { IsWritten: true } only) Statements(only.Statements);
+            else Statements(section.Body);
 
             // C# sections never fall through; make that explicit unless the section already jumps away.
             IRStatement? last = LastStatement(section.Body);

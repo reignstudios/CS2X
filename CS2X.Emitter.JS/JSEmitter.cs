@@ -18,9 +18,10 @@ namespace CS2X.Emitter.JS;
 ///    program does is check that the engine is one the platform names.
 ///
 ///  * Values. bool is a boolean; char, the integers up to 32 bits and the enums over them are
-///    numbers; float and double are numbers (a float is rounded with Math.fround after every
-///    operation); a string is a JavaScript string and null is null. Integer arithmetic wraps
-///    as unchecked C# does: "| 0", ">>> 0", Math.imul.
+///    numbers; float and double are numbers (a float is a double inside); a string is a
+///    JavaScript string and null is null. An int is kept a 32-bit integer ("| 0", Math.imul),
+///    because that is the fast form of a number; no other type is brought back into its range
+///    but by a cast the program wrote (JSEmitter.Expressions.cs, "Numbers").
 ///
 ///  * long and ulong are two numbers, the low and the high 32 bits: two variables, two fields,
 ///    two array elements, two arguments. No object is made for a value, and BigInt is not
@@ -58,8 +59,8 @@ namespace CS2X.Emitter.JS;
 ///
 ///  * Delegates are functions. One over an instance method is a closure that passes the object.
 ///
-///  * Static constructors run lazily, as in the C emitter: code that touches the statics of
-///    another type first evaluates (Type$cctor || Type$cctor_run()).
+///  * Static constructors run when the program starts: each is called once, in the order of
+///    IRProgram.StaticConstructorOrder, before Main. No code asks whether one has run.
 ///
 ///  * Evaluation order is that of C#, which JavaScript shares: left to right. What an
 ///    expression has to do first is written into it with the comma operator, and temporaries
@@ -69,7 +70,8 @@ namespace CS2X.Emitter.JS;
 ///    throws on what it does not catch, so an error of the engine itself (a null reference is a
 ///    TypeError: nothing is checked by default) passes every catch clause of the program.
 ///
-///  * goto. JavaScript has none. A jump forward is a "break" out of a labeled block, a jump
+///  * goto. JavaScript has none, so the emitter takes the lowered form of every jump, which
+///    IntermediateSyntax has (IRJumps). A jump forward is a "break" out of a labeled block, a jump
 ///    backward a "continue" of a labeled loop, where the jumps of a statement list nest. Where
 ///    they do not, that one list becomes a loop around a switch over a state variable. "goto
 ///    case" sets the value the switch is over and runs the switch again. A function without
@@ -171,6 +173,18 @@ public sealed partial class JSEmitter
         IRNullTest.UseLowered(program, test => NeedsOneRead(test, program));
         IRDeconstruction.UseLowered(program, NeedsSeparatedTargets);
         IRAssignedValue.UseLowered(program, value => NeedsWrittenValue(value, program));
+
+        // JavaScript has no goto: every label and every jump to it is taken in the lowered form
+        // (IRJumps), blocks and loops that a jump leaves or repeats (JSEmitter.Statements.cs).
+        IRJumps.UseLowered(program, jumps => true);
+
+        // Every other compound assignment, "++" and "--" (IRCompoundWrite) keeps the direct form:
+        // JavaScript has no operator that keeps an "int" a 32-bit integer, so the place is written
+        // twice here as well, but by this emitter (CompoundAssignment, Increment, WideCompound),
+        // which tests an index or a reference once and uses the tested index for the read and
+        // the write, holds a 64-bit number in two halves, and writes a path that nothing changes
+        // twice with no local. The lowered form runs as fast in node (95 and 95 ms, and 157 and
+        // 156 ms with every check, for 40 million writes) and is longer, so it is not taken.
         var emitter = new JSEmitter(program, options);
         return emitter.Write(project, outputDirectory);
     }
@@ -556,7 +570,7 @@ public sealed partial class JSEmitter
 
     private static bool HasBody(IRMethod method) => !method.IsExtern && !method.IsAbstract && method.Body != null;
 
-    private static bool HasStaticConstructor(IRType type) => type.StaticConstructor is { Body: not null };
+
 
     private bool IsString(IRType type) => ReferenceEquals(type, _program.StringType);
 
@@ -751,7 +765,7 @@ public sealed partial class JSEmitter
     }
 
     // ---------------------------------------------------------------------------------------------
-    // Static fields and static constructors
+    // Static fields
     // ---------------------------------------------------------------------------------------------
 
     private string StaticName(IRField field) => _heldStatics.Contains(field) ? _names.StaticField(field) + "$h" : _names.StaticField(field);
@@ -773,41 +787,9 @@ public sealed partial class JSEmitter
                 string value = field.ConstantInitializer != null ? Literal(field.ConstantInitializer) : ZeroValue(field.Type);
                 w.Line(_heldStatics.Contains(field) ? $"var {StaticName(field)} = {{ v: {Unwrap(value)} }};" : $"var {StaticName(field)} = {Unwrap(value)};");
             }
-            if (!HasStaticConstructor(type)) continue;
-
-            // The flag is set first, as in .NET, so a cycle sees partly initialized statics instead of recursing forever.
-            w.Line($"var {_names.StaticConstructorState(type)} = false;");
-            w.Open($"function {_names.StaticConstructorRun(type)}()");
-            w.Line($"{_names.StaticConstructorState(type)} = true;");
-            w.Line($"{_names.Method(type.StaticConstructor!)}();");
-            w.Line("return true;");
-            w.Close();
         }
         w.Line();
         return w.ToString();
-    }
-
-    private string StaticConstructorTrigger(IRType type)
-    {
-        return $"{_names.StaticConstructorState(type)} || {_names.StaticConstructorRun(type)}()";
-    }
-
-    /// <summary>
-    /// True when code in the current method must make sure, at a use of a static member of
-    /// <paramref name="type"/>, that the static constructor of the type has run. The rules are
-    /// those of the C emitter for a program with one thread: code outside the type always asks;
-    /// code of the type itself only in an instance method of a value type whose static
-    /// constructor is not declared (one that is declared runs when the method is entered).
-    /// </summary>
-    private bool NeedsStaticConstructor(IRType type) => NeedsStaticConstructor(type, _fn.Method);
-
-    /// <summary>The same for code in <paramref name="method"/>.</summary>
-    private static bool NeedsStaticConstructor(IRType type, IRMethod method)
-    {
-        if (!HasStaticConstructor(type)) return false;
-        if (!ReferenceEquals(type, method.DeclaringType)) return true;
-        if (!method.HasThis || method.Kind == IRMethodKind.Constructor) return false;
-        return type.IsValueType && !type.HasExplicitStaticConstructor;
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -858,7 +840,9 @@ public sealed partial class JSEmitter
     /// Expands the JavaScript text of an extern method. "$0", "$1" ... stand for its operands
     /// (the receiver of an instance method first); "$s0" for an operand that is a string where
     /// null counts as the empty string. Every operand is used once and in order, so that the
-    /// text evaluates them as a call would.
+    /// text evaluates them as a call would. An operand between two delimiters of the text stands
+    /// alone, as an argument or an index does, and has no parentheses of its own; anywhere else
+    /// it is an operand of the text and keeps them.
     /// </summary>
     private static string ExpandNative(IRMethod method, string template, int operandCount, Func<int, bool, string> operand)
     {
@@ -883,7 +867,13 @@ public sealed partial class JSEmitter
             {
                 throw new JSEmitException($"Internal error: the JavaScript of '{method.DisplayName}' ('{template}') must use each of its {operandCount} operands once, in order.");
             }
-            builder.Append(operand(index, asString));
+            int before = i - 1;
+            while (before >= 0 && template[before] == ' ') before--;
+            int after = end;
+            while (after < template.Length && template[after] == ' ') after++;
+            bool alone = before >= 0 && template[before] is '(' or '[' or ',' && after < template.Length && template[after] is ')' or ']' or ',';
+            string value = operand(index, asString);
+            builder.Append(alone ? Unwrap(value) : value);
             next++;
             i = end - 1;
         }
@@ -919,7 +909,7 @@ public sealed partial class JSEmitter
                 throw new JSEmitException($"Internal error: '{method.DisplayName}' is JavaScript text and takes a parameter by reference.");
             }
             var parameters = Enumerable.Range(0, count).Select(i => "a" + i.ToString(CultureInfo.InvariantCulture)).ToList();
-            string body = ExpandNative(method, native, count, (index, asString) => asString ? $"({parameters[index]} === null ? \"\" : {parameters[index]})" : parameters[index]);
+            string body = ExpandNative(method, native, count, (index, asString) => asString ? $"(({parameters[index]} === null) ? \"\" : {parameters[index]})" : parameters[index]);
             _helpers.Comment(method.DisplayName + " as a function");
             _helpers.Open($"function {name}({string.Join(", ", parameters)})");
             _helpers.Line(method.ReturnType.IsVoid && !method.IsNativeFactory ? $"{body};" : $"return {body};");
@@ -1019,7 +1009,8 @@ public sealed partial class JSEmitter
         w.Comment("Main, and what the program ends with. Environment.Exit arrives here as a cs2x_exit_signal where the engine cannot end the program itself.");
         w.Line("var cs2x_exit_code = 0;");
         w.Open("try");
-        if (HasStaticConstructor(entry.DeclaringType)) w.Line(StaticConstructorTrigger(entry.DeclaringType) + ";");
+        // Every static constructor, once, in the order the program has for them (IRStartup).
+        foreach (IRType type in _program.StaticConstructorOrder) w.Line($"{_names.Method(type.StaticConstructor!)}();");
         w.Line(entry.ReturnType.IsVoid ? call + ";" : $"cs2x_exit_code = {call};");
         w.Reopen("catch (error)");
         w.Open("if (error instanceof cs2x_exit_signal)");

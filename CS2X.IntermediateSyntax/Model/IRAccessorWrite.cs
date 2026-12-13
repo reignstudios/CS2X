@@ -29,13 +29,13 @@ public enum IRAccessorWriteKind
 /// No target language has that in one piece; it is a read, a computation and a write that share
 /// the receiver and the arguments.
 ///
-/// <see cref="IRLowering.Direct"/> is the form in the method body, the cheap one. It holds in a
+/// <see cref="IRExpressionLowering.Direct"/> is the form in the method body, the cheap one. It holds in a
 /// temporary only what cannot be evaluated twice (a call, an increment), in parameter order, and
 /// leaves a variable or a field where it is, to be read by the get call and again by the set call;
 /// an assignment whose value is used computes the value first and then makes the set call. So it
 /// evaluates in another order than C# when a part changes what a part after it reads.
 ///
-/// <see cref="IRLowering.Lowered"/> is the statement with its parts separated: an
+/// <see cref="IRExpressionLowering.Lowered"/> is the statement with its parts separated: an
 /// <see cref="IRSequence"/> whose effects store the receiver, then the index arguments in written
 /// order, in locals of its own (<see cref="IRLowering.Locals"/>), then read, compute and write
 /// with those locals. A part that nothing in the write can change (a constant, a variable that no
@@ -53,7 +53,7 @@ public enum IRAccessorWriteKind
 /// of the set accessor and nothing else, an <see cref="IRWrittenOrder"/> when its index arguments
 /// are named out of parameter order.
 /// </summary>
-public sealed class IRAccessorWrite : IRLowering
+public sealed class IRAccessorWrite : IRExpressionLowering
 {
     /// <summary>One thing the write evaluates, and when the direct form evaluates it.</summary>
     internal sealed class Evaluation
@@ -180,6 +180,6 @@ public sealed class IRAccessorWrite : IRLowering
     public static int UseLowered(IRMethod method, Func<IRAccessorWrite, bool> useLowered)
     {
         if (method.AccessorWrites.Count == 0) return 0;
-        return IRLowering.UseLowered(method, lowering => lowering is IRAccessorWrite write && useLowered(write));
+        return IRExpressionLowering.UseLowered(method, lowering => lowering is IRAccessorWrite write && useLowered(write));
     }
 }

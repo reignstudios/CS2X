@@ -332,9 +332,9 @@ public sealed partial class JSEmitter
     {
         IRExpression operand = cast.Operand;
         string value = Val(operand);
-        if (IRAnalysis.IsRepeatable(operand)) return $"(({value} === null || {TypeTest(value, cast.Type)}) ? {value} : {ThrowInvalidCast}())";
+        if (IRAnalysis.IsRepeatable(operand)) return $"((({value} === null) || {TypeTest(value, cast.Type)}) ? {value} : {ThrowInvalidCast}())";
         string temporary = NewTemporary();
-        return $"((({temporary} = {Unwrap(value)}) === null || {TypeTest(temporary, cast.Type)}) ? {temporary} : {ThrowInvalidCast}())";
+        return $"(((({temporary} = {Unwrap(value)}) === null) || {TypeTest(temporary, cast.Type)}) ? {temporary} : {ThrowInvalidCast}())";
     }
 
     /// <summary>

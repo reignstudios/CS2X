@@ -22,7 +22,7 @@
 #define CS2X_WAIT_JOIN 2    /* wait_object: the cs2x_thread that must end */
 #define CS2X_WAIT_LOCK 3    /* wait_object: the cs2x_lock */
 #define CS2X_WAIT_MONITOR 4 /* wait_object: the cs2x_monitor */
-#define CS2X_WAIT_CCTOR 5   /* wait_object: the state (int) of the type being initialized */
+
 #define CS2X_WAIT_EXIT 6    /* the main thread, after Main: every foreground thread must end */
 #define CS2X_WAIT_ENDED 7   /* the thread has ended; nothing ends this */
 #define CS2X_WAIT_PULSE 8   /* Monitor.Wait. wait_object: the cs2x_monitor; a pulse ends it (cs2x_thread.signaled) */
@@ -54,7 +54,7 @@ static int cs2x_thread_count = 0;
 
 static cs2x_monitor* cs2x_monitors[CS2X_MONITOR_BUCKETS];
 static cs2x_monitor* cs2x_unused_monitors = NULL;
-static cs2x_cctor_frame* cs2x_cctors = NULL;
+
 
 /* How many waits the program has begun (cs2x_thread.wait_order). */
 static cs2x_int64 cs2x_waits = 0;
@@ -266,16 +266,6 @@ static int cs2x_foreground_threads(void)
     return 0;
 }
 
-static cs2x_thread* cs2x_cctor_owner(int* state)
-{
-    cs2x_cctor_frame* frame;
-    for (frame = cs2x_cctors; frame != NULL; frame = frame->next)
-    {
-        if (frame->state == state) return frame->owner;
-    }
-    return NULL;
-}
-
 /* True when what the thread waits for has happened (a time limit is not looked at). */
 static int cs2x_wait_is_over(cs2x_thread* thread)
 {
@@ -285,7 +275,7 @@ static int cs2x_wait_is_over(cs2x_thread* thread)
         case CS2X_WAIT_JOIN: return ((cs2x_thread*)thread->wait_object)->state == CS2X_THREAD_STOPPED;
         case CS2X_WAIT_LOCK: return ((cs2x_lock*)thread->wait_object)->owner == NULL;
         case CS2X_WAIT_MONITOR: return ((cs2x_monitor*)thread->wait_object)->owner == NULL;
-        case CS2X_WAIT_CCTOR: return *(int*)thread->wait_object == 2;
+
         case CS2X_WAIT_EXIT: return !cs2x_foreground_threads();
         case CS2X_WAIT_PULSE:
         case CS2X_WAIT_EVENT: return thread->signaled;
@@ -388,10 +378,7 @@ static void cs2x_print_wait(cs2x_thread* thread)
             cs2x_print_thread(other);
             if (other != NULL && other->state == CS2X_THREAD_STOPPED) fputs(", which has ended without leaving it", stderr);
             break;
-        case CS2X_WAIT_CCTOR:
-            fputs(" waits for a static constructor run by ", stderr);
-            cs2x_print_thread(cs2x_cctor_owner((int*)thread->wait_object));
-            break;
+
         case CS2X_WAIT_EXIT:
             fputs(" has returned from Main and waits for the end of every foreground thread", stderr);
             break;
@@ -830,7 +817,7 @@ static int cs2x_wait(cs2x_int32 kind, void* object, cs2x_int32 milliseconds)
                 next = cs2x_first_to_begin(0);
                 break;
             default:
-                /* A lock or a static constructor: its holder has begun, so no thread that has not can help. */
+                /* A lock: its holder has begun, so no thread that has not can help. */
                 break;
         }
 
@@ -859,9 +846,9 @@ void cs2x_thread_start(cs2x_thread* thread)
 
 /*
  * A yield check may begin a thread that waits to begin: that is as close as this model gets
- * to threads that run at the same time. It does not while the running thread holds a lock or
- * a static constructor runs (the new thread might need the lock or the type, and waiting for
- * a thread beneath it could not be served), and it does not begin a background thread, which
+ * to threads that run at the same time. It does not while the running thread holds a lock
+ * (the new thread might need the lock, and waiting for a thread beneath it could not be
+ * served), and it does not begin a background thread, which
  * typically never ends and would then keep every thread beneath it from running; those begin
  * where a thread waits (Sleep, Yield, Join).
  */
@@ -870,7 +857,7 @@ void cs2x_yield_check(void)
     cs2x_thread* next;
     if (cs2x_waiting_to_begin == 0) return;
     if (!cs2x_slice_is_over()) return;
-    if (cs2x_current->locks_held > 0 || cs2x_cctors != NULL) return;
+    if (cs2x_current->locks_held > 0) return;
     next = cs2x_first_to_begin(0);
     if (next != NULL) cs2x_run_on_top(next);
     else cs2x_slice_begin();
@@ -1184,57 +1171,4 @@ cs2x_bool cs2x_event_wait(cs2x_int32* state, cs2x_bool manual_reset, cs2x_int32 
     }
     if (milliseconds == 0) return 0;
     return (cs2x_bool)cs2x_wait(CS2X_WAIT_EVENT, state, milliseconds);
-}
-
-/* ---- Static constructors ------------------------------------------------------------------------ */
-
-static void cs2x_cctor_done(cs2x_cctor_frame* frame)
-{
-    cs2x_cctor_frame** link = &cs2x_cctors;
-    while (*link != NULL && *link != frame) link = &(*link)->next;
-    if (*link != NULL) *link = frame->next;
-    *frame->state = 2;
-}
-
-/* The static constructor threw: cs2x_throw has taken the frame off the chain and calls this. */
-static void cs2x_cctor_cleanup(void* frame)
-{
-    cs2x_cctor_done((cs2x_cctor_frame*)frame);
-}
-
-int cs2x_cctor_begin(int* state, cs2x_cctor_frame* frame)
-{
-    cs2x_thread* self = cs2x_current;
-    for (;;)
-    {
-        cs2x_thread* other;
-        if (*state == 2) return 0;
-        if (*state == 0) break;
-
-        /* It is running. On this thread: a cycle, go on with what is there. */
-        other = cs2x_cctor_owner(state);
-        if (other == NULL || other == self) return 0;
-
-        /* On another thread. If that thread waits, directly or not, for a constructor this thread runs, waiting would never end. */
-        while (other != NULL && other != self && other->wait == CS2X_WAIT_CCTOR) other = cs2x_cctor_owner((int*)other->wait_object);
-        if (other == self) return 0;
-        (void)cs2x_wait(CS2X_WAIT_CCTOR, state, -1);
-    }
-
-    *state = 1;
-    frame->state = state;
-    frame->owner = self;
-    frame->next = cs2x_cctors;
-    cs2x_cctors = frame;
-    frame->frame.link.previous = cs2x_try_top;
-    frame->frame.link.cleanup = cs2x_cctor_cleanup;
-    frame->frame.resource = frame;
-    cs2x_try_top = &frame->frame.link;
-    return 1;
-}
-
-void cs2x_cctor_end(cs2x_cctor_frame* frame)
-{
-    cs2x_try_top = frame->frame.link.previous;
-    cs2x_cctor_done(frame);
 }

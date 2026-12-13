@@ -43,8 +43,7 @@ public sealed class IRWrittenArgument
             case IRParameterReference:
             case IRThis:
                 break;
-            case IRFieldAccess { Instance: null } field:
-                if (field.Field.DeclaringType.StaticConstructor != null) result.Add(storage);
+            case IRFieldAccess { Instance: null }:
                 break;
             case IRFieldAccess { Instance: { } instance }:
                 if (instance.Type.IsValueType) AddStorageOperands(instance, result);
@@ -66,10 +65,10 @@ public sealed class IRWrittenArgument
 /// in both forms an emitter can read (<see cref="IRLowering"/>). C# evaluates the receiver and
 /// then the arguments in the order they are written; the call takes them in parameter order.
 ///
-/// <see cref="IRLowering.Direct"/> is the form in the method body, and it is an ordinary node:
+/// <see cref="IRExpressionLowering.Direct"/> is the form in the method body, and it is an ordinary node:
 /// the receiver and the arguments in parameter order, as for any other call, so whatever
 /// evaluates them in that order evaluates them in another order than C#.
-/// <see cref="IRLowering.Lowered"/> is the same call with nothing left to the order of its
+/// <see cref="IRExpressionLowering.Lowered"/> is the same call with nothing left to the order of its
 /// argument list: an <see cref="IRSequence"/> whose effects store, in written order, what the
 /// arguments written before their turn evaluate (and the receiver before them, where it is not a
 /// variable that stays what it is), in locals of its own, and whose value is the call with those
@@ -89,7 +88,7 @@ public sealed class IRWrittenArgument
 /// is read and written by one expression, or written by an assignment whose value is used, is
 /// an <see cref="IRAccessorWrite"/>, with named arguments and without.
 /// </summary>
-public sealed class IRWrittenOrder : IRLowering
+public sealed class IRWrittenOrder : IRExpressionLowering
 {
     internal IRWrittenOrder(
         IRMethod method,
@@ -152,6 +151,6 @@ public sealed class IRWrittenOrder : IRLowering
     public static int UseLowered(IRMethod method, Func<IRWrittenOrder, bool> useLowered)
     {
         if (method.WrittenOrders.Count == 0) return 0;
-        return IRLowering.UseLowered(method, lowering => lowering is IRWrittenOrder order && useLowered(order));
+        return IRExpressionLowering.UseLowered(method, lowering => lowering is IRWrittenOrder order && useLowered(order));
     }
 }

@@ -11,6 +11,9 @@ namespace System
     ///
     /// The methods are not virtual, unlike .NET's: a call costs what the arithmetic costs. An
     /// instance must not be used by two threads at once, as in .NET.
+    ///
+    /// A sum or a difference of two uint is not brought back into the range of uint on this
+    /// target: the "(uint)" in front of one below is the cast that does it.
     /// </summary>
     public class Random
     {
@@ -113,7 +116,7 @@ namespace System
                 if (range <= int.MaxValue) return (int)(SeededSample() * (1.0 / int.MaxValue) * range) + minValue;
                 return (int)((long)(SeededSampleForLargeRange() * range) + minValue);
             }
-            return (int)((uint)minValue + NextUInt32((uint)maxValue - (uint)minValue));
+            return (int)((uint)minValue + NextUInt32((uint)((uint)maxValue - (uint)minValue)));
         }
 
         /// <summary>A number from 0.0 up to, but not including, 1.0.</summary>
@@ -163,7 +166,7 @@ namespace System
         /// <summary>One step of the generator that spreads a seed over the state (splitmix32).</summary>
         private static uint Mix(ref uint x)
         {
-            x += 0x9e3779b9;
+            x = (uint)(x + 0x9e3779b9);
             uint z = x;
             z = (z ^ (z >> 16)) * 0x85ebca6b;
             z = (z ^ (z >> 13)) * 0xc2b2ae35;
@@ -202,7 +205,7 @@ namespace System
             uint low = (uint)product;
             if (low < range)
             {
-                uint threshold = (0 - range) % range;
+                uint threshold = (uint)(0 - range) % range;
                 while (low < threshold)
                 {
                     product = (ulong)NextUInt32() * range;

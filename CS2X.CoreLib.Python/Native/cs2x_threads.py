@@ -153,59 +153,6 @@ def cs2x_console_flush():
     with cs2x_console_gate:
         cs2x_console_flush_unlocked()
 
-# ---- Static constructors ---------------------------------------------------------------------
-
-#
-# In a program that can start a thread a static constructor runs once, and a thread that needs
-# the type while another thread runs it waits until it has run. What code tests where it uses
-# the type is a flag of the file, which is set when the static constructor has run: until then
-# every use comes here.
-
-cs2x_cctor_gate = threading.Lock()
-
-# What each thread that waits for a static constructor waits for.
-cs2x_cctor_waits = {}
-
-def cs2x_cctor_run(once):
-    # "once" is what the emitter wrote for the type: the thread that runs the static
-    # constructor, the lock the others wait for, the names of the file, the name of the flag,
-    # and the static constructor.
-    me = cs2x_thread_id()
-    with cs2x_cctor_gate:
-        if once[2][once[3]]:
-            return
-        other = once[0]
-        if other is None:
-            once[0] = me
-            lock = once[1] = threading.Lock()
-            lock.acquire()
-        else:
-            # It is running. On this thread: a cycle, which goes on with what is there, as in
-            # .NET. So does a thread that the one that runs it waits for, directly or not:
-            # waiting would never end.
-            while other != me:
-                waits = cs2x_cctor_waits.get(other)
-                if waits is None or waits[2][waits[3]]:
-                    break
-                other = waits[0]
-            if other == me:
-                return
-            cs2x_cctor_waits[me] = once
-            lock = None
-    if lock is not None:
-        try:
-            once[4]()
-        finally:
-            with cs2x_cctor_gate:
-                once[2][once[3]] = True
-            lock.release()
-        return
-    lock = once[1]
-    lock.acquire()
-    lock.release()
-    with cs2x_cctor_gate:
-        del cs2x_cctor_waits[me]
-
 # ---- System.Threading.Monitor ----------------------------------------------------------------
 #
 # The lock of any object. An object of Python has no room for one, so the lock is kept in a

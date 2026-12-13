@@ -124,80 +124,6 @@ public sealed class MsvcThreadReportTests : ThreadReportTests
 }
 
 /// <summary>
-/// Thread programs that show what a thread option of the build is for (Tests/ThreadOptions).
-/// They print what .NET prints (expected.txt) in every emulated build, and with real threads in a
-/// build that has the option ("native-waiting": cs2x --static-constructor-checks).
-///
-/// A build with real threads and without the option is the fast one, and what it does instead is
-/// part of what CS2X promises too: expected.unchecked.txt, written by hand, is what such a
-/// program prints then.
-/// </summary>
-public abstract class ThreadOptionTests
-{
-    protected abstract string Compiler { get; }
-
-    public static IEnumerable<TheoryDataRow<string, string, string, bool>> Builds()
-    {
-        foreach (string app in TestEnvironment.ThreadOptionNames())
-        {
-            yield return new TheoryDataRow<string, string, string, bool>(app, ThreadSetup.NativeWaiting.Name, BuildOptions.Default.Name, false);
-            yield return new TheoryDataRow<string, string, string, bool>(app, ThreadSetup.NativeWaiting.Name, BuildOptions.Checks.Name, false);
-            yield return new TheoryDataRow<string, string, string, bool>(app, ThreadSetup.NativeWaiting.Name, BuildOptions.Default.Name, true);
-            foreach (ThreadSetup model in ThreadSetup.Models)
-            {
-                yield return new TheoryDataRow<string, string, string, bool>(app, model.Name, BuildOptions.Default.Name, false);
-                yield return new TheoryDataRow<string, string, string, bool>(app, model.AsDeterministic().Name, BuildOptions.Default.Name, false);
-                yield return new TheoryDataRow<string, string, string, bool>(app, model.AsInterleaved().Name, BuildOptions.Default.Name, false);
-                yield return new TheoryDataRow<string, string, string, bool>(app, model.Name, BuildOptions.Checks.Name, false);
-                yield return new TheoryDataRow<string, string, string, bool>(app, model.Name, BuildOptions.Default.Name, true);
-            }
-        }
-    }
-
-    private CToolchain Toolchain()
-    {
-        CToolchain? toolchain = CToolchainLocator.Find(Compiler);
-        Assert.SkipWhen(toolchain == null, $"C compiler '{Compiler}' was not found on this machine.");
-        Assert.SkipUnless(OperatingSystem.IsWindows(), "Real threads and thread emulation with a stack per thread need Windows, and the other kind is tested together with them.");
-        return toolchain!;
-    }
-
-    [Theory]
-    [MemberData(nameof(Builds))]
-    public void Runs_and_prints_what_dotnet_prints(string app, string threads, string optionsName, bool multiFile)
-    {
-        ThreadSetup.BuildRunAndCompare(
-            "ThreadOptions/" + app, ThreadSetup.Parse(threads), BuildOptions.Parse(optionsName),
-            multiFile ? COutputMode.MultipleFiles : COutputMode.SingleFile, Toolchain());
-    }
-
-    public static IEnumerable<TheoryDataRow<string>> Programs() => TestEnvironment.ThreadOptionNames().Select(app => new TheoryDataRow<string>(app));
-
-    [Theory]
-    [MemberData(nameof(Programs))]
-    public void With_real_threads_and_without_the_option_it_does_not_wait(string app)
-    {
-        ThreadSetup.BuildRunAndCompare(
-            "ThreadOptions/" + app, ThreadSetup.Native, BuildOptions.Default, COutputMode.SingleFile, Toolchain(), expectedName: "expected.unchecked");
-    }
-}
-
-public sealed class GccThreadOptionTests : ThreadOptionTests
-{
-    protected override string Compiler => "gcc";
-}
-
-public sealed class ClangThreadOptionTests : ThreadOptionTests
-{
-    protected override string Compiler => "clang";
-}
-
-public sealed class MsvcThreadOptionTests : ThreadOptionTests
-{
-    protected override string Compiler => "msvc";
-}
-
-/// <summary>
 /// The thread applications compiled as strict C89 (see StrictC89AppTests): -std=c89
 /// -pedantic-errors with GCC and Clang, /Za with MSVC. The nested kind of emulation is C89 with
 /// nothing but the standard library, which this is the proof of; the kind with a stack per thread
@@ -282,14 +208,7 @@ public sealed class ThreadPlatformTests
                     yield return new TheoryDataRow<string, string, string, string>(platform, "Threads/" + app, model.AsInterleaved().Name, BuildOptions.Checks.Name);
                 }
             }
-            foreach (string app in TestEnvironment.ThreadOptionNames())
-            {
-                yield return new TheoryDataRow<string, string, string, string>(platform, "ThreadOptions/" + app, ThreadSetup.NativeWaiting.Name, BuildOptions.Default.Name);
-                foreach (ThreadSetup model in ThreadSetup.Models)
-                {
-                    yield return new TheoryDataRow<string, string, string, string>(platform, "ThreadOptions/" + app, model.Name, BuildOptions.Default.Name);
-                }
-            }
+
         }
     }
 
@@ -308,9 +227,9 @@ public sealed class ThreadPlatformTests
 
     /// <summary>
     /// ARM64 is where real threads differ most in the C: reads and writes of memory may be seen in
-    /// another order by another processor, so volatile fields and the state of a static
-    /// constructor are read and written with the ordering C# asks for (CBuilder.ThreadOptions,
-    /// CS2X_CCTOR_STATE), and the collector is built with libatomic_ops for that processor.
+    /// another order by another processor, so volatile fields are read and written with the
+    /// ordering C# asks for (CBuilder.ThreadOptions), and the collector is built with
+    /// libatomic_ops for that processor.
     /// The programs are built, not run: an x64 machine cannot run them.
     /// </summary>
     [Theory]
@@ -319,7 +238,7 @@ public sealed class ThreadPlatformTests
     [InlineData("Threads/ThreadStaticConstructor", "native")]
     [InlineData("Threads/ThreadSignals", "native")]
     [InlineData("Threads/ThreadEvents", "native")]
-    [InlineData("ThreadOptions/StaticConstructorWait", "native-waiting")]
+
     public void Builds_for_ARM64_with_real_threads(string program, string threads)
     {
         Assert.SkipUnless(OperatingSystem.IsWindows(), "Needs Windows.");

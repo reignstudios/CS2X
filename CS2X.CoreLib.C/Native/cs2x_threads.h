@@ -94,7 +94,7 @@ typedef struct cs2x_thread {
     void* event;                /* what the thread sleeps on while it waits; of the operating system */
     void* wait_key;             /* what it waits for, while it is in a queue of waiting threads */
     struct cs2x_thread* wait_next;
-    int* cctor_wait;            /* the state of the type whose static constructor it waits for */
+
 #else
     struct cs2x_thread* next;   /* the threads that have started and not ended, in the order they started */
     void* statics;              /* this thread's [ThreadStatic] fields */
@@ -174,51 +174,6 @@ extern CS2X_THREAD_LOCAL void* cs2x_thread_statics;
 #else
 extern void* cs2x_thread_statics;
 #endif
-
-/*
- * Static constructors, in a program that can start a thread. The state of a type is 0 before
- * its static constructor has run, 1 while it runs and 2 afterwards. As in .NET, a thread that
- * needs a type another thread is initializing waits for it; a thread that needs a type it is
- * initializing itself (a cycle within one thread), or one that a thread is initializing which
- * in turn waits for this thread (a cycle across threads), goes on with what is there.
- *
- * <type>__cctor_run is, for such a program:
- *
- *     cs2x_cctor_frame frame;
- *     if (cs2x_cctor_begin(&<type>__cctor_state, &frame)) { <type>__cctor(); cs2x_cctor_end(&frame); }
- *     return 1;
- *
- * The frame is on the chain of try frames, so a static constructor that throws still ends as
- * "has run" (state 2), which is what a program without threads does too.
- */
-typedef struct cs2x_cctor_frame {
-    cs2x_using_frame frame;
-    int* state;
-    cs2x_thread* owner;
-    struct cs2x_cctor_frame* next;
-} cs2x_cctor_frame;
-
-int cs2x_cctor_begin(int* state, cs2x_cctor_frame* frame);
-void cs2x_cctor_end(cs2x_cctor_frame* frame);
-
-/*
- * With real threads the test reads a variable another thread may be writing. On x86 and x64
- * the plain read is right as it is: a thread that sees 2 also sees everything the static
- * constructor wrote before, because those processors keep the order of one thread's writes.
- * A processor that does not (ARM) needs the read to say so (an "acquire" read).
- */
-#if defined(CS2X_THREADS_NATIVE) && !(defined(__i386__) || defined(__x86_64__) || defined(_M_IX86) || defined(_M_X64))
-#if defined(__GNUC__) || defined(__clang__)
-#define CS2X_CCTOR_STATE(state) __atomic_load_n(&(state), __ATOMIC_ACQUIRE)
-#else
-/* Visual C++: a volatile read is an acquire read with /volatile:ms, which CS2X passes for ARM. */
-#define CS2X_CCTOR_STATE(state) (*(int volatile*)&(state))
-#endif
-#else
-#define CS2X_CCTOR_STATE(state) (state)
-#endif
-
-#define CS2X_CCTOR_THREADED(type) ((void)(CS2X_CCTOR_STATE(type##__cctor_state) == 2 || type##__cctor_run()))
 
 #if !defined(CS2X_THREADS_NATIVE)
 

@@ -3,7 +3,7 @@
     Runs the test applications on the real .NET runtime and compares their output with expected.txt.
 
 .DESCRIPTION
-    The applications under Tests\Apps, Tests\Threads and Tests\ThreadOptions use only APIs that also exist in .NET, so
+    The applications under Tests\Apps and Tests\Threads use only APIs that also exist in .NET, so
     .NET itself is the reference for what they must print. This script builds each application against the .NET base
     class library (instead of CS2X.CoreLib.C), runs it and reports differences from expected.txt.
 
@@ -23,8 +23,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-# The applications are under Tests\Apps and, those for threads, under Tests\Threads and Tests\ThreadOptions.
-$sets = @((Join-Path $PSScriptRoot 'Apps'), (Join-Path $PSScriptRoot 'Threads'), (Join-Path $PSScriptRoot 'ThreadOptions'))
+# The applications are under Tests\Apps and, those for threads, under Tests\Threads.
+$sets = @((Join-Path $PSScriptRoot 'Apps'), (Join-Path $PSScriptRoot 'Threads'))
 $work = Join-Path $root 'artifacts\reference'
 
 if ($App) { $App = @($App | ForEach-Object { $_ -split ',' } | Where-Object { $_ }) }

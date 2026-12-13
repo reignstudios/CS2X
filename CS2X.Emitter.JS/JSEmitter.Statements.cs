@@ -41,6 +41,12 @@ public sealed partial class JSEmitter
         /// <summary>Struct locals that take over the object of a new value instead of copying it into an object of their own.</summary>
         public HashSet<IRLocal> Adopting { get; } = new();
 
+        /// <summary>The locals whose "var" can stand where the program declared them (FindScopes).</summary>
+        public Dictionary<IRLocal, IRLocalScope> Scoped { get; } = new();
+
+        /// <summary>Those of them whose "var" was written there; every other local is declared at the top of the function.</summary>
+        public HashSet<IRLocal> DeclaredInPlace { get; } = new();
+
         /// <summary>True when the function can be running more than once at the same time (JSEmitter.Results.cs).</summary>
         public bool Reentrant;
 
@@ -87,8 +93,17 @@ public sealed partial class JSEmitter
 
         public List<JumpTarget> Targets { get; } = new();
 
-        /// <summary>What a goto to a label is, for the labels in scope.</summary>
-        public Dictionary<string, string> Gotos { get; } = new(StringComparer.Ordinal);
+        /// <summary>The lists of statements whose labels are blocks and loops (the lowered form of their jumps, <see cref="IRJumps"/>).</summary>
+        public Dictionary<IReadOnlyList<IRStatement>, IRJumps> JumpLists { get; } = new(ReferenceEqualityComparer.Instance);
+
+        /// <summary>The label of each such block and loop.</summary>
+        public Dictionary<IRJumpBlock, string> JumpLabels { get; } = new();
+
+        /// <summary>The state variable and the loop of the parts of a list that is being written.</summary>
+        public Dictionary<IRJumpStates, (string State, string Loop)> JumpStates { get; } = new();
+
+        /// <summary>The selector, the loop and the case labels of a switch that a "goto case" runs again and that is being written.</summary>
+        public Dictionary<IRSwitch, (string Selector, string Loop, Func<IRLiteral, string> CaseLabel)> Reentered { get; } = new();
     }
 
     private FunctionState _fn = null!;
@@ -136,6 +151,7 @@ public sealed partial class JSEmitter
     {
         _fn = new FunctionState(method) { Reentrant = IsReentrant(method) };
         Analyze(method);
+        FindScopes(method);
 
         // The body of a function that returns a struct and has a try statement returns an object of its own (JSEmitter.Results.cs, 1).
         string function = _names.Method(method);
@@ -189,16 +205,14 @@ public sealed partial class JSEmitter
             _fn.Locals.Add(local, name);
         }
 
-        IRType owner = method.DeclaringType;
-        if (method.HasThis && method.Kind != IRMethodKind.Constructor && owner.IsValueType && owner.HasExplicitStaticConstructor && HasStaticConstructor(owner))
-        {
-            // An instance method of a value type can be the first code of the type that runs.
-            body.Line($"if (!{_names.StaticConstructorState(owner)}) {_names.StaticConstructorRun(owner)}();");
-        }
         if (method.Kind == IRMethodKind.Constructor && ZeroesFirst(method))
         {
             // The object may have held another value, and the constructor does not store every field.
-            body.Line($"{Zero(owner)}($this);");
+            body.Line($"{Zero(method.DeclaringType)}($this);");
+        }
+        foreach (IRJumps jumps in method.Jumps)
+        {
+            if (jumps.IsLowered && jumps.Statements != null) _fn.JumpLists.Add(jumps.Statements, jumps);
         }
         StatementList(method.Body!.Statements, body);
         if (method.Kind == IRMethodKind.Constructor && !EndsWithJump(method.Body.Statements)) body.Line("return $this;");
@@ -208,7 +222,7 @@ public sealed partial class JSEmitter
             _fn.Variables.Add("$rh");
         }
 
-        // All variables of a function are declared at its top: "var" has no block scope.
+        // A variable that is not declared where the program declared it (FindScopes) is declared at the top.
         string code = body.ToString();
         var declarations = new List<string>();
         foreach (IRParameter parameter in method.Parameters)
@@ -220,9 +234,9 @@ public sealed partial class JSEmitter
         foreach (IRLocal local in method.Locals)
         {
             string name = _fn.Locals[local];
-            if (_fn.StaticLocals.Contains(local))
+            if (_fn.StaticLocals.Contains(local) || _fn.DeclaredInPlace.Contains(local))
             {
-                // Not a variable of the function.
+                // Not a variable of the function, or declared in it already.
             }
             else if (_fn.Held.Contains(local))
             {
@@ -283,6 +297,103 @@ public sealed partial class JSEmitter
             w.Close();
             w.Line();
         }
+    }
+
+    /// <summary>
+    /// The locals whose declaration stands where the program declared them: "var over = ...;" in
+    /// the block of C# it is in, so that the code reads as the program does.
+    ///
+    /// It is "var", which belongs to the whole function whatever block it stands in, and not
+    /// "let": the file is ES5 syntax, so that an engine too old for the program can read it and
+    /// say so, and "let" is missing or not the one of the standard in engines the platforms name
+    /// (Safari 9, Firefox 40). So the names stay unique in the function, and nothing changes
+    /// when the program runs: an engine gives "var" its place when it reads the function.
+    ///
+    /// IntermediateSyntax says which locals are named only from their declaration on
+    /// (IRLocalScope). Of those, not a local in a holder object or with an object of its own that
+    /// is made once: the top of the function is where that object is made. The temporaries and
+    /// every other local are declared at the top as well.
+    /// </summary>
+    private void FindScopes(IRMethod method)
+    {
+        foreach ((IRLocal local, IRLocalScope scope) in IRLocalScope.Of(method))
+        {
+            if (_fn.Held.Contains(local) || _fn.StaticLocals.Contains(local)) continue;
+            if (local.Type.Kind == IRTypeKind.Struct && !_fn.Adopting.Contains(local)) continue;
+            _fn.Scoped.Add(local, scope);
+        }
+    }
+
+    /// <summary>
+    /// Writes the declaration of a local where it stands: the statement that gives the local its
+    /// first value becomes "var x = ...;". Where no statement is that, "var x;" comes first.
+    /// </summary>
+    private void Declare(IRLocalDeclaration declaration, IRLocalScope scope, JSWriter w)
+    {
+        IRLocal local = declaration.Local;
+        string name = _fn.Locals[local];
+        bool wide = IsWide(local.Type);
+        var lines = new List<string>();
+        if (declaration.Initializer != null)
+        {
+            var assignment = new IRAssignment(new IRLocalReference(local), declaration.Initializer);
+            if (wide)
+            {
+                var effects = new List<string>();
+                WideEffect(assignment, effects);
+                foreach (string effect in effects) lines.Add(UnwrapAll(effect));
+            }
+            else
+            {
+                string text = EffectText(assignment);
+                if (!IsIdentifier(text)) lines.Add(text);
+            }
+        }
+        else if (!scope.IsUsed)
+        {
+            // Nothing names it.
+            _fn.DeclaredInPlace.Add(local);
+            return;
+        }
+
+        var bare = new List<string>();
+        foreach (string each in wide ? new[] { name, High(name) } : new[] { name })
+        {
+            int at = lines.FindIndex(line => IsFirstValue(line, each));
+            if (at >= 0 && !lines.Take(at).Any(line => NamesVariable(line, each))) lines[at] = "var " + lines[at];
+            else bare.Add(_options.StackNulling && declaration.Initializer == null ? $"{each} = {(wide ? "0" : ZeroValue(local.Type))}" : each);
+        }
+        if (bare.Count > 0) w.Line("var " + string.Join(", ", bare) + ";");
+        foreach (string line in lines) w.Line(line + ";");
+        _fn.DeclaredInPlace.Add(local);
+    }
+
+    /// <summary>True for "x = value" that is one expression: with "var" in front it declares x and nothing else.</summary>
+    private static bool IsFirstValue(string text, string name)
+    {
+        if (!text.StartsWith(name + " = ", StringComparison.Ordinal)) return false;
+        int depth = 0;
+        for (int i = name.Length + 3; i < text.Length; i++)
+        {
+            char c = text[i];
+            if (c == '"' || c == '\'')
+            {
+                // A string: to the quote that ends it.
+                for (i++; i < text.Length && text[i] != c; i++)
+                {
+                    if (text[i] == '\\') i++;
+                }
+            }
+            else if (c is '(' or '[' or '{') depth++;
+            else if (c is ')' or ']' or '}') depth--;
+            else if (c == ',' && depth == 0) return false;
+        }
+        return true;
+    }
+
+    private static bool NamesVariable(string text, string name)
+    {
+        return Regex.IsMatch(text, @"(?<![\w$])" + Regex.Escape(name) + @"(?![\w$])");
     }
 
     /// <summary>
@@ -485,6 +596,11 @@ public sealed partial class JSEmitter
                     return true;
                 case IRBlock block:
                     return EndsWithJump(block.Statements);
+                case IRJumpBlock { IsLoop: true } loop:
+                    // A block that is left by a jump goes on after it; a loop goes on where its statements do.
+                    return EndsWithJump(loop.Statements);
+                case IRJumpStates states:
+                    return EndsWithJump(states.Parts[^1].Statements);
                 default:
                     return false;
             }
@@ -505,7 +621,16 @@ public sealed partial class JSEmitter
         switch (statement)
         {
             case IRBlock block:
-                // No braces: every variable is declared at the top of the function.
+                if (block.IsWritten)
+                {
+                    // A block the program wrote between other statements keeps its braces.
+                    w.Line("{");
+                    w.Indent();
+                    StatementList(block.Statements, w);
+                    w.Unindent();
+                    w.Line("}");
+                    break;
+                }
                 StatementList(block.Statements, w);
                 break;
 
@@ -519,7 +644,11 @@ public sealed partial class JSEmitter
                 break;
 
             case IRLocalDeclaration declaration:
-                if (declaration.Initializer != null)
+                if (_fn.Scoped.TryGetValue(declaration.Local, out IRLocalScope? scope) && !_fn.DeclaredInPlace.Contains(declaration.Local))
+                {
+                    Declare(declaration, scope, w);
+                }
+                else if (declaration.Initializer != null)
                 {
                     Effect(new IRAssignment(new IRLocalReference(declaration.Local), declaration.Initializer), w);
                 }
@@ -531,8 +660,7 @@ public sealed partial class JSEmitter
 
             case IRWhile loop:
                 {
-                    bool forever = loop.Condition is IRLiteral { Value: true };
-                    int line = w.Open(forever ? "for (;;)" : $"while ({Unwrap(Val(loop.Condition))})");
+                    int line = w.Open($"while ({Unwrap(Val(loop.Condition))})");
                     Loop(loop.Body, line, w);
                     w.Close();
                     break;
@@ -548,10 +676,36 @@ public sealed partial class JSEmitter
 
             case IRFor loop:
                 {
-                    foreach (IRStatement initializer in loop.Initializers) Statement(initializer, w);
+                    // "for (var i = 0; ...)": what the program wrote in the header stays there, where each part is a
+                    // variable that gets a number.
+                    string initializers = "";
+                    if (loop.Initializers.Count > 0 && loop.Initializers.All(initializer => initializer is IRLocalDeclaration { Initializer: { Type.IsScalar: true } value } && !IsWide(value.Type)))
+                    {
+                        var parts = new List<string>();
+                        bool declares = true;
+                        foreach (IRStatement initializer in loop.Initializers)
+                        {
+                            var declaration = (IRLocalDeclaration)initializer;
+                            string part = EffectText(new IRAssignment(new IRLocalReference(declaration.Local), declaration.Initializer!));
+                            declares = declares && _fn.Scoped.ContainsKey(declaration.Local) && !_fn.DeclaredInPlace.Contains(declaration.Local)
+                                && IsFirstValue(part, _fn.Locals[declaration.Local]);
+                            parts.Add(part);
+                        }
+                        initializers = string.Join(", ", parts);
+                        if (declares)
+                        {
+                            // Every part declares its variable: one "var" for all of them.
+                            initializers = "var " + initializers;
+                            foreach (IRStatement initializer in loop.Initializers) _fn.DeclaredInPlace.Add(((IRLocalDeclaration)initializer).Local);
+                        }
+                    }
+                    else
+                    {
+                        foreach (IRStatement initializer in loop.Initializers) Statement(initializer, w);
+                    }
                     string condition = loop.Condition == null ? "" : " " + Unwrap(Val(loop.Condition));
                     string increments = loop.Increments.Count == 0 ? "" : " " + string.Join(", ", loop.Increments.Select(EffectText));
-                    int line = w.Open($"for (;{condition};{increments})");
+                    int line = w.Open($"for ({initializers};{condition};{increments})");
                     Loop(loop.Body, line, w);
                     w.Close();
                     break;
@@ -575,13 +729,37 @@ public sealed partial class JSEmitter
                 else w.Line($"return {ReturnValue(returned.Value)};");
                 break;
 
+            case IRJumpBlock block:
+                WriteJumpBlock(block, w);
+                break;
+
+            case IRJumpStates states:
+                WriteJumpStates(states, w);
+                break;
+
             case IRGoto jump:
-                if (!_fn.Gotos.TryGetValue(jump.Label, out string? text))
+                switch (jump.Target)
                 {
-                    throw new JSEmitException(
-                        $"'{_fn.Method.DisplayName}' has a goto to the label '{jump.Label}', which is inside another switch section and not at its start. The JS target does not support that jump yet.");
+                    case IRJumpBlock block:
+                        w.Line($"{(block.IsLoop ? "continue" : "break")} {_fn.JumpLabels[block]};");
+                        break;
+                    case IRJumpStates states:
+                        (string state, string again) = _fn.JumpStates[states];
+                        w.Line($"{state} = {jump.Part.ToString(CultureInfo.InvariantCulture)}; continue {again};");
+                        break;
+                    case IRSwitch entered:
+                        {
+                            (string selector, string loop, Func<IRLiteral, string> caseLabel) = _fn.Reentered[entered];
+
+                            // A value that is no case of the switch reaches "default".
+                            string target = jump.Section!.Labels.Count > 0 ? caseLabel(jump.Section.Labels[0]) : "void 0";
+                            w.Line($"{selector} = {target}; continue {loop};");
+                            break;
+                        }
+                    default:
+                        throw new JSEmitException(
+                            $"'{_fn.Method.DisplayName}' has a goto to the label '{jump.Label}', which is inside another switch section and not at its start. The JS target does not support that jump yet.");
                 }
-                w.Line(text);
                 break;
 
             case IRThrow thrown:
@@ -768,19 +946,20 @@ public sealed partial class JSEmitter
     // ---------------------------------------------------------------------------------------------
     // switch, and goto
     //
-    // JavaScript has no goto. What a goto becomes depends on where its label is:
+    // JavaScript has no goto. This emitter takes the lowered form of every jump, which
+    // IntermediateSyntax has (IRJumps) and which says what a goto is by where its label is:
     //
     //   forward, to a label later in the same list of statements (or out of statements nested in
-    //   that list): the statements from the goto up to the label are a labeled block, and the
-    //   goto is a "break" out of it.
+    //   that list): the statements from the goto up to the label are a block (IRJumpBlock),
+    //   written as a labeled block, and the goto is a "break" out of it.
     //
     //       $j1: {                         if (x) goto done;
     //           if (x) break $j1;          work();
     //           work();                done:
     //       }                              ...
     //
-    //   backward: the statements from the label on are a labeled loop that runs once, and the
-    //   goto is a "continue" of it.
+    //   backward: the statements from the label on are a block that is a loop and runs once,
+    //   written as a labeled loop, and the goto is a "continue" of it.
     //
     //       $j1: for (;;) {            again:
     //           work();                    work();
@@ -788,11 +967,9 @@ public sealed partial class JSEmitter
     //           break;
     //       }
     //
-    //   Blocks and loops of several labels must nest. A block is made to begin early enough for
-    //   that, so jumps forward always nest, and so does a jump forward out of a loop. Where they
-    //   still do not (a jump into the statements a backward jump repeats), that one list becomes
-    //   a loop around a switch over a state variable: every label is a case, and a goto sets
-    //   the state and continues the loop.
+    //   Where the blocks and loops of a list do not nest (a jump into the statements a backward
+    //   jump repeats), the list is parts (IRJumpStates), written as a loop around a switch over a
+    //   state variable: every part is a case, and a goto sets the state and continues the loop.
     //
     //       $g1 = 0;
     //       $j1: for (;;) {
@@ -803,240 +980,62 @@ public sealed partial class JSEmitter
     //           break;
     //       }
     //
-    //   "goto case" and "goto default": the label is the start of a switch section. The value
+    //   "goto case" and "goto default": the goto names the switch and the section. The value
     //   the switch is over is kept in a variable, the goto sets it to the value of that case and
     //   runs the switch again.
     //
-    // A label's scope is the block it is in, so every goto to it is in that list of statements
-    // or nested in it, and "break"/"continue" with a label reach it from any depth, through try
-    // blocks too (JavaScript runs their finally blocks). A function without goto has none of
-    // this: its code is what it would be if the emitter knew no goto.
+    // "break"/"continue" with a label reach their statement from any depth, through try blocks
+    // too (JavaScript runs their finally blocks). A function without goto has none of this: its
+    // code is what it would be if the emitter knew no goto.
     // ---------------------------------------------------------------------------------------------
-
-    /// <summary>The statements of a list, with a labeled statement (a block of a label and its statement) taken apart so the label is in the list.</summary>
-    private static List<IRStatement> Flatten(IReadOnlyList<IRStatement> statements)
-    {
-        var result = new List<IRStatement>(statements.Count);
-        void Add(IRStatement statement)
-        {
-            if (statement is IRBlock { Statements.Count: 2 } block && block.Statements[0] is IRLabel)
-            {
-                result.Add(block.Statements[0]);
-                Add(block.Statements[1]);
-            }
-            else
-            {
-                result.Add(statement);
-            }
-        }
-        foreach (IRStatement statement in statements) Add(statement);
-        return result;
-    }
-
-    private sealed class Interval
-    {
-        public int Start;
-        public int End;
-        public bool IsLoop;
-        public string Label = "";
-    }
-
-    /// <summary>
-    /// True when <paramref name="b"/> begins inside <paramref name="a"/> and does not end inside
-    /// it. A block leads to the statement after its end, so a block that ends where a loop ends
-    /// leads out of the loop: it is not inside it either.
-    /// </summary>
-    private static bool Crosses(Interval a, Interval b)
-    {
-        if (!(a.Start < b.Start && b.Start <= a.End)) return false;
-        return a.End < b.End || (a.End == b.End && a.IsLoop && !b.IsLoop);
-    }
 
     private void StatementList(IReadOnlyList<IRStatement> statements, JSWriter w)
     {
-        if (!_fn.HasGoto)
+        // The blocks and loops of a list get their labels before anything in the list is written.
+        if (_fn.JumpLists.Count > 0 && _fn.JumpLists.TryGetValue(statements, out IRJumps? jumps))
         {
-            foreach (IRStatement statement in statements) Statement(statement, w);
-            return;
+            foreach (IRJumpBlock block in jumps.Blocks) _fn.JumpLabels[block] = NewLabel();
         }
-
-        List<IRStatement> list = Flatten(statements);
-        var positions = new Dictionary<string, int>(StringComparer.Ordinal);
-        for (int i = 0; i < list.Count; i++)
-        {
-            // A label a switch already took as the start of one of its sections is not this list's.
-            if (list[i] is IRLabel label && !_fn.Gotos.ContainsKey(label.Name)) positions[label.Name] = i;
-        }
-
-        var intervals = new List<Interval>();
-        var blocks = new Dictionary<string, Interval>(StringComparer.Ordinal);
-        var loops = new Dictionary<string, Interval>(StringComparer.Ordinal);
-        if (positions.Count > 0)
-        {
-            for (int i = 0; i < list.Count; i++)
-            {
-                foreach (IRStatement nested in IRWalk.StatementsAndSelf(list[i]))
-                {
-                    if (nested is not IRGoto jump || !positions.TryGetValue(jump.Label, out int position)) continue;
-                    if (i < position)
-                    {
-                        if (!blocks.TryGetValue(jump.Label, out Interval? block))
-                        {
-                            block = new Interval { Start = i, End = position - 1 };
-                            blocks.Add(jump.Label, block);
-                            intervals.Add(block);
-                        }
-                    }
-                    else
-                    {
-                        if (!loops.TryGetValue(jump.Label, out Interval? loop))
-                        {
-                            loop = new Interval { Start = position, End = i, IsLoop = true };
-                            loops.Add(jump.Label, loop);
-                            intervals.Add(loop);
-                        }
-                        loop.End = Math.Max(loop.End, i);
-                    }
-                }
-            }
-        }
-
-        if (intervals.Count == 0)
-        {
-            foreach (IRStatement statement in list) Statement(statement, w);
-            return;
-        }
-
-        // A block may begin earlier than the first jump out of it: where it crosses something
-        // that begins before it (another block, or a loop the jump leaves), it begins there
-        // instead, and the two nest. Jumps forward alone therefore always nest. What is left
-        // crossing is a jump into a loop of a backward jump, which only a state expresses.
-        bool moved = true;
-        while (moved)
-        {
-            moved = false;
-            foreach (Interval a in intervals)
-            {
-                foreach (Interval b in intervals)
-                {
-                    if (b.IsLoop || !Crosses(a, b)) continue;
-                    b.Start = a.Start;
-                    moved = true;
-                }
-            }
-        }
-
-        var saved = new Dictionary<string, string>(_fn.Gotos, StringComparer.Ordinal);
-        bool nests = true;
-        foreach (Interval a in intervals)
-        {
-            foreach (Interval b in intervals)
-            {
-                if (Crosses(a, b)) nests = false;
-            }
-        }
-
-        if (nests) WriteNestedJumps(list, intervals, blocks, loops, w);
-        else WriteStateMachine(list, blocks.Keys.Concat(loops.Keys).Distinct().OrderBy(name => positions[name]).ToList(), positions, w);
-
-        _fn.Gotos.Clear();
-        foreach (KeyValuePair<string, string> entry in saved) _fn.Gotos.Add(entry.Key, entry.Value);
+        foreach (IRStatement statement in statements) Statement(statement, w);
     }
 
-    private void WriteNestedJumps(List<IRStatement> list, List<Interval> intervals, Dictionary<string, Interval> blocks, Dictionary<string, Interval> loops, JSWriter w)
+    private void WriteJumpBlock(IRJumpBlock block, JSWriter w)
     {
-        foreach (Interval interval in intervals) interval.Label = NewLabel();
-
-        // Which goto means what depends on where it is: before the label it leaves the block, after it it continues the loop.
-        void SetGotos(int index)
+        string label = _fn.JumpLabels[block];
+        if (block.IsLoop)
         {
-            foreach (KeyValuePair<string, Interval> block in blocks)
-            {
-                if (index <= block.Value.End) _fn.Gotos[block.Key] = $"break {block.Value.Label};";
-            }
-            foreach (KeyValuePair<string, Interval> loop in loops)
-            {
-                if (index >= loop.Value.Start) _fn.Gotos[loop.Key] = $"continue {loop.Value.Label};";
-            }
+            w.Open($"{label}: for (;;)");
+            _fn.Targets.Add(new JumpTarget { Synthetic = true, IsLoop = true, Label = label });
+            StatementList(block.Statements, w);
+            _fn.Targets.RemoveAt(_fn.Targets.Count - 1);
+            if (!EndsWithJump(block.Statements)) w.Line("break;");
         }
-
-        var open = new HashSet<Interval>();
-        void Range(int from, int to)
+        else
         {
-            int i = from;
-            while (i <= to)
-            {
-                Interval? next = null;
-                foreach (Interval interval in intervals)
-                {
-                    if (interval.Start != i || open.Contains(interval)) continue;
-
-                    // The longest first; of a block and a loop with the same end the block, which leads out of the loop.
-                    if (next == null || interval.End > next.End || (interval.End == next.End && next.IsLoop && !interval.IsLoop)) next = interval;
-                }
-
-                if (next == null)
-                {
-                    SetGotos(i);
-                    Statement(list[i], w);
-                    i++;
-                    continue;
-                }
-
-                open.Add(next);
-                if (next.IsLoop)
-                {
-                    w.Open($"{next.Label}: for (;;)");
-                    _fn.Targets.Add(new JumpTarget { Synthetic = true, IsLoop = true, Label = next.Label });
-                    Range(next.Start, next.End);
-                    _fn.Targets.RemoveAt(_fn.Targets.Count - 1);
-                    if (!EndsWithJump(list.GetRange(next.Start, next.End - next.Start + 1))) w.Line("break;");
-                }
-                else
-                {
-                    w.Open($"{next.Label}:");
-                    Range(next.Start, next.End);
-                }
-                w.Close();
-                i = next.End + 1;
-            }
+            w.Open($"{label}:");
+            StatementList(block.Statements, w);
         }
-
-        Range(0, list.Count - 1);
+        w.Close();
     }
 
-    private void WriteStateMachine(List<IRStatement> list, List<string> labels, Dictionary<string, int> positions, JSWriter w)
+    private void WriteJumpStates(IRJumpStates states, JSWriter w)
     {
         string state = NewState("$g");
         string loop = NewLabel();
-        var cases = new Dictionary<int, int>();
-        for (int i = 0; i < labels.Count; i++)
-        {
-            cases[positions[labels[i]]] = i + 1;
-            _fn.Gotos[labels[i]] = $"{state} = {(i + 1).ToString(CultureInfo.InvariantCulture)}; continue {loop};";
-        }
+        _fn.JumpStates[states] = (state, loop);
 
         w.Line($"{state} = 0;");
         w.Open($"{loop}: for (;;)");
         w.Open($"switch ({state})");
         _fn.Targets.Add(new JumpTarget { Synthetic = true, IsLoop = true, Label = loop });
         _fn.Targets.Add(new JumpTarget { Synthetic = true });
-        w.Line("case 0:");
-        w.Indent();
-        for (int i = 0; i < list.Count; i++)
+        for (int i = 0; i < states.Parts.Count; i++)
         {
-            if (cases.TryGetValue(i, out int number))
-            {
-                w.Unindent();
-                w.Line($"case {number.ToString(CultureInfo.InvariantCulture)}:");
-                w.Indent();
-            }
-            else
-            {
-                Statement(list[i], w);
-            }
+            w.Line($"case {i.ToString(CultureInfo.InvariantCulture)}:");
+            w.Indent();
+            StatementList(states.Parts[i].Statements, w);
+            w.Unindent();
         }
-        w.Unindent();
         _fn.Targets.RemoveRange(_fn.Targets.Count - 2, 2);
         w.Close();
         w.Line("break;");
@@ -1045,50 +1044,19 @@ public sealed partial class JSEmitter
 
     private void WriteSwitch(IRSwitch switchStatement, JSWriter w)
     {
-        // The labels at the start of a section that something in the switch jumps to: "goto case" and "goto default".
-        var bodies = new List<List<IRStatement>>();
-        var entries = new Dictionary<string, IRSwitchSection>(StringComparer.Ordinal);
-        if (_fn.HasGoto)
-        {
-            var used = new HashSet<string>(StringComparer.Ordinal);
-            foreach (IRStatement nested in IRWalk.StatementsAndSelf(switchStatement))
-            {
-                if (nested is IRGoto jump) used.Add(jump.Label);
-            }
-            foreach (IRSwitchSection section in switchStatement.Sections)
-            {
-                List<IRStatement> body = Flatten(section.Body);
-                bodies.Add(body);
-                for (int i = 0; i < body.Count && body[i] is IRLabel label; i++)
-                {
-                    if (used.Contains(label.Name) && !_fn.Gotos.ContainsKey(label.Name)) entries[label.Name] = section;
-                }
-            }
-        }
-        else
-        {
-            foreach (IRSwitchSection section in switchStatement.Sections) bodies.Add(section.Body);
-        }
-
-        var saved = new Dictionary<string, string>(_fn.Gotos, StringComparer.Ordinal);
-
         // A switch over a long or ulong is over one number that says which case the value is (JSEmitter.Wide.cs).
         Func<IRLiteral, string> caseLabel = label => Unwrap(Literal(label));
         string value = IsWide(switchStatement.Value.Type) ? Unwrap(WideSwitchValue(switchStatement, out caseLabel)) : Unwrap(Val(switchStatement.Value));
         string? loop = null;
-        if (entries.Count > 0)
+        if (switchStatement.IsReentered)
         {
+            // "goto case" and "goto default" in it: the value is kept, and the switch can run again.
             string selector = NewState("$s");
             loop = NewLabel();
             w.Line($"{selector} = {value};");
             w.Open($"{loop}: for (;;)");
             _fn.Targets.Add(new JumpTarget { Synthetic = true, IsLoop = true, Label = loop });
-            foreach (KeyValuePair<string, IRSwitchSection> entry in entries)
-            {
-                // A value that is no case of the switch reaches "default".
-                string target = entry.Value.Labels.Count > 0 ? caseLabel(entry.Value.Labels[0]) : "void 0";
-                _fn.Gotos[entry.Key] = $"{selector} = {target}; continue {loop};";
-            }
+            _fn.Reentered[switchStatement] = (selector, loop, caseLabel);
             value = selector;
         }
 
@@ -1100,10 +1068,10 @@ public sealed partial class JSEmitter
             foreach (IRLiteral label in section.Labels) w.Line($"case {caseLabel(label)}:");
             if (section.IsDefault) w.Line("default:");
             w.Indent();
-            StatementList(bodies[i], w);
+            StatementList(section.Body, w);
 
             // Sections never fall through in C#.
-            if (!EndsWithJump(bodies[i])) w.Line("break;");
+            if (!EndsWithJump(section.Body)) w.Line("break;");
             w.Unindent();
         }
         _fn.Targets.RemoveAt(_fn.Targets.Count - 1);
@@ -1115,8 +1083,5 @@ public sealed partial class JSEmitter
             w.Line("break;");
             w.Close();
         }
-
-        _fn.Gotos.Clear();
-        foreach (KeyValuePair<string, string> entry in saved) _fn.Gotos.Add(entry.Key, entry.Value);
     }
 }

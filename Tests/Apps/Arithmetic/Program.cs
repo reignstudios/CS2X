@@ -31,16 +31,19 @@ public static class Program
         Console.WriteLine(a / -b);
         Console.WriteLine(a % -b);
 
+        // An int that leaves its range: by hand, on the unsigned type, which gives the bits C#
+        // gives on every target. As it comes, a signed overflow is undefined behaviour in C
+        // (DOCS.md, "Numbers on each target"; Tests/Runtime/Numbers prints both ways).
         int max = int.MaxValue;
-        max++;
+        max = (int)((uint)max + 1);
         Console.WriteLine(max);
         int min = int.MinValue;
-        min--;
+        min = (int)((uint)min - 1);
         Console.WriteLine(min);
         Console.WriteLine(unchecked(int.MaxValue * 2));
         Console.WriteLine(unchecked(-int.MinValue));
-        Console.WriteLine(max * 2);
-        Console.WriteLine(-max);
+        Console.WriteLine((int)((uint)max * 2));
+        Console.WriteLine((int)(0 - (uint)max));
 
         uint u = 0;
         u--;
@@ -102,23 +105,23 @@ public static class Program
         Console.WriteLine(1234567890123456789L + 1);
 
         long wrap = long.MaxValue;
-        wrap++;
+        wrap = (long)((ulong)wrap + 1);
         Console.WriteLine(wrap);
 
         int i = 2000000000;
         long widened = i;
         Console.WriteLine(widened * 4);
         Console.WriteLine((long)i * i);
-        Console.WriteLine(i * i);
+        Console.WriteLine((int)((uint)i * (uint)i));
     }
 
     private static void Bits()
     {
         int one = 1;
         int count = 33;
-        Console.WriteLine(one << count);
+        Console.WriteLine(one << (count & 31));   // the count of C#, by hand: one outside the width is undefined behaviour in C
         Console.WriteLine(-8 >> 1);
-        Console.WriteLine(-8 >> count);
+        Console.WriteLine(-8 >> (count & 31));
         Console.WriteLine(0x80000000u >> 31);
         Console.WriteLine(1 << 31);
         Console.WriteLine(1L << 63);

@@ -194,7 +194,7 @@ public sealed class JavaTargetTests
     [InlineData("--gc", "portable", "the garbage collector of a Java program is the one of the Java virtual machine that runs it")]
     [InlineData("--gc", "boehm", "the garbage collector of a Java program is the one of the Java virtual machine that runs it")]
     [InlineData("--bdwgc", "somewhere", "the garbage collector of a Java program is the one of the Java virtual machine that runs it")]
-    [InlineData("--static-constructor-checks", null, "a Java program always waits for a static constructor that another thread is running")]
+
     [InlineData("--thread-emulation", null, "a Java program does not emulate threads")]
     [InlineData("--thread-emulation=stackful", null, "a Java program does not emulate threads")]
     [InlineData("--thread-emulation=nested", null, "a Java program does not emulate threads")]
@@ -501,13 +501,12 @@ public sealed class JavaTargetTests
         JavaCompileResult compiled = JavaTestEnvironment.Transpile(program, BuildOptions.Default);
         string all = string.Join("\n", Generated(compiled).Select(file => file.Text));
 
-        // "lock" is its body, a [ThreadStatic] field is a static field, a static constructor runs behind a plain flag,
-        // and Interlocked and Volatile are their C# code.
+        // "lock" is its body, a [ThreadStatic] field is a static field, and Interlocked and Volatile are their C# code.
         Assert.DoesNotContain("synchronized", all);
         Assert.DoesNotContain("VarHandle", all);
         Assert.DoesNotContain("ThreadLocal", all);
         Assert.DoesNotContain("$PerThread", all);
-        Assert.DoesNotContain("volatile boolean $done", all);
+
         Assert.DoesNotContain("cs2x.runtime.Threads.begin", all);
         Assert.DoesNotContain("cs2x.runtime.Threads.exit", all);
         Assert.DoesNotContain(Generated(compiled), file => file.Name == "cs2x/Handles.java");
@@ -561,10 +560,22 @@ public sealed class JavaTargetTests
         Assert.DoesNotContain("system.threading.Interlocked.", program);
         Assert.DoesNotContain("system.threading.Volatile.", program);
 
-        // A static constructor runs once, and a thread that comes while another runs it waits.
-        string waits = AllGenerated("ThreadOptions/StaticConstructorWait", BuildOptions.Default);
-        Assert.Contains("public static volatile boolean $done;", waits);
-        Assert.Contains("synchronized ($lock)", waits);
+    }
+
+    [Theory]
+    [InlineData("Apps/Classes", @"            program\.Registry\.\$cctor\(\);\n            program\.Lazy\.\$cctor\(\);\n")]
+    [InlineData("Threads/ThreadStaticConstructor", @"            program\.Busy\.\$cctor\(\);\n            program\.Second\.\$cctor\(\);\n            program\.First\.\$cctor\(\);\n            program\.Shared\.\$cctor\(\);\n            program\.Program\.\$cctor\(\);\n")]
+    public void Static_constructors_are_called_by_main_before_Main_and_nothing_asks_whether_one_has_run(string program, string calls)
+    {
+        JavaCompileResult compiled = JavaTestEnvironment.Transpile(program, BuildOptions.Default);
+        string start = Generated(compiled).Single(file => file.Name == "cs2x/Start.java").Text;
+        Assert.Matches(calls + @"            (code = )?program\.Program\.Main\(", start);
+
+        string all = string.Join("\n", Generated(compiled).Select(file => file.Text));
+        foreach (string sign in new[] { "$init", "$ready", "$done", "$lock" })
+        {
+            Assert.False(all.Contains(sign, StringComparison.Ordinal), $"The program contains '{sign}'.");
+        }
     }
 
     [Fact]
@@ -577,9 +588,9 @@ public sealed class JavaTargetTests
     }
 
     [Fact]
-    public void A_static_constructor_runs_before_the_arguments_of_the_first_use_of_its_type()
+    public void Static_constructors_run_before_Main_in_the_order_every_target_has()
     {
-        // The one order every target has (DOCS.md, "Runtime differences from .NET").
+        // The one order every target has (DOCS.md, "When a static constructor runs").
         JavaTestEnvironment.SkipWithoutJdk();
         JavaTestEnvironment.AssertRuns("Runtime/StaticConstructorOrder", BuildOptions.Default);
     }

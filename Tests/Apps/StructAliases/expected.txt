@@ -73,11 +73,9 @@ delegate made: 481481
 delegate made bound: 634206
 using: 711711
 using value: 610620
-static constructor: 630643
-new object: 710724
-new empty: 730741
-value method: 750761
-concat: 770786
+new object: 630644
+value method: 630641
+concat: 630646
 lock: 810820
 finally: 2608202
 after all: 270 271

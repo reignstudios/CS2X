@@ -131,6 +131,11 @@ public sealed partial class PythonEmitter
         IRNullTest.UseLowered(program, test => NeedsOneRead(test, program));
         IRDeconstruction.UseLowered(program, NeedsSeparatedTargets);
         IRAssignedValue.UseLowered(program, value => NeedsWrittenValue(value, program));
+        IRCompoundWrite.UseLowered(program, NeedsPlainWrite);
+
+        // Python has no goto: every label and every jump to it is taken in the lowered form
+        // (IRJumps), blocks and loops that a jump leaves or repeats (PythonEmitter.Statements.cs).
+        IRJumps.UseLowered(program, jumps => true);
         var emitter = new PythonEmitter(program, options);
         return emitter.Write(project, outputDirectory);
     }
@@ -191,20 +196,126 @@ public sealed partial class PythonEmitter
     /// with a built-in operator a compound assignment, "++" and "--". In C# the value is the one
     /// that was written, or for "place++" the one the new value was made from. Python has no
     /// assignment that is a value, so for a number or a reference this emitter already writes
-    /// the value into a temporary of its own, stores that and uses it, and for a compound
-    /// assignment, "++" and "--", which are of numbers only, it reads the place once and makes
-    /// the new value in such a temporary: the place is not read again. A struct is an object in
+    /// the value into a temporary of its own, stores that and uses it. A struct is an object in
     /// Python: assigning
     /// one copies its fields into the object of the place, the value of that is the place, and
     /// the place is read again when the value is copied on, which only another thread can tell
     /// from the value that was written. So this emitter takes the lowered form, whose value comes
     /// from a local or from the variable that was written, for the assignment of a struct in a
-    /// program that can start a thread, and nowhere else: every other write keeps the direct
-    /// form, the same Python as before, with no local added.
+    /// program that can start a thread: every other assignment keeps the direct form, the same
+    /// Python as before, with no local added. Python has no compound assignment that is a
+    /// value and no "++" at all, so every compound assignment, "++" and "--" among these takes
+    /// the lowered form: the place is read once, the new value is made in a local, and that
+    /// local is stored and used, which is what this emitter wrote for itself before.
     /// </summary>
     private static bool NeedsWrittenValue(IRAssignedValue value, IRProgram program)
     {
+        if (value.Kind != IRAssignedValueKind.Assignment) return true;
         return program.CanStartThreads && value.Direct.Type.Kind == IRTypeKind.Struct;
+    }
+
+    /// <summary>
+    /// The choice of this emitter for any other compound assignment, "++" or "--" with a
+    /// built-in operator, which IntermediateSyntax offers in two forms
+    /// (<see cref="IRCompoundWrite"/>). Python has "+=" as a statement only, with the arithmetic
+    /// of Python (an integer division that rounds down), and no "++". A write that is a
+    /// statement keeps the direct form where the statement of Python does what the one of C#
+    /// does and costs no more (IsPythonWrite): "total += x" stays "total += x", and "i++;" is "i += 1". For every
+    /// other one this emitter takes the lowered form, a read, the operation of C# and a plain
+    /// assignment, with what the place is found with evaluated once: it writes that with what
+    /// it has for an assignment and builds nothing of its own.
+    /// </summary>
+    private static bool NeedsPlainWrite(IRCompoundWrite write) => !IsPythonWrite(write.Direct, write.IsValueUsed);
+
+    /// <summary>
+    /// True for a compound assignment, "++" or "--" that is a statement and that the augmented
+    /// assignment of Python does as C# does and as fast as a plain assignment: the operator is
+    /// one Python has with the same result ("/" and "%" of integers are not, and "%" of
+    /// floating point numbers), the place is a variable of the method or a static field, and
+    /// the value is evaluated in the statement itself. A field of an object, an element of an
+    /// array and a whole number added to a floating-point place are slower as "+=" in Python
+    /// (measured), so they are written in the lowered form, as they were.
+    /// </summary>
+    private static bool IsPythonWrite(IRExpression direct, bool isValueUsed)
+    {
+        if (isValueUsed) return false;
+        IRExpression target;
+        IRExpression? value;
+        IRBinaryOperator op;
+        switch (direct)
+        {
+            case IRIncrement increment:
+                target = increment.Target;
+                value = null;
+                op = increment.IsDecrement ? IRBinaryOperator.Subtract : IRBinaryOperator.Add;
+                break;
+            case IRCompoundAssignment compound:
+                target = compound.Target;
+                value = compound.Value;
+                op = compound.Operator;
+                break;
+            default:
+                return false;
+        }
+
+        Number kind = Kind(target.Type);
+        if (IsInteger(kind))
+        {
+            if (op is not (IRBinaryOperator.Add or IRBinaryOperator.Subtract or IRBinaryOperator.Multiply or IRBinaryOperator.BitwiseAnd
+                or IRBinaryOperator.BitwiseOr or IRBinaryOperator.ExclusiveOr or IRBinaryOperator.ShiftLeft or IRBinaryOperator.ShiftRight)) return false;
+        }
+        else if (IsReal(kind))
+        {
+            if (op is not (IRBinaryOperator.Add or IRBinaryOperator.Subtract or IRBinaryOperator.Multiply or IRBinaryOperator.Divide)) return false;
+        }
+        else
+        {
+            return false;
+        }
+        if (value != null && Kind(value.Type) is Number.None or Number.Bool) return false;
+
+        // A whole number added to a floating-point place: "real += k" is slower in Python than "real = real + k"
+        // (3.5 ns of 13 in Python 3.14, which has a fast path for the second only), so that one stays a plain write.
+        if (value != null && IsReal(kind) && IsConvertedInteger(value)) return false;
+
+        // A variable of the method is read when the statement runs, after everything the value needs in front
+        // of it: the same as in C# where the value does not change the variable.
+        if (target is IRLocalReference or IRParameterReference { Parameter.IsByReference: false }) return value == null || IRAnalysis.IsUnchangedBy(target, value);
+
+        // A static field is a variable of the module. A field of an object and an element are not written with
+        // "+=": Python finds the place once for it, but the statement is slower than "place = place + value" (in
+        // Python 3.14 by 1 ns for a field and 2.5 ns for an element, in 2.7 by as much or more).
+        return target is IRFieldAccess { Instance: null, Field.IsThreadStatic: false } && (value == null || IsWrittenInline(value));
+    }
+
+    /// <summary>True for an expression that does nothing but give a value and that this emitter writes as one expression, with no statement in front.</summary>
+    private static bool IsWrittenInline(IRExpression expression)
+    {
+        if (IRAnalysis.HasSideEffects(expression)) return false;
+        foreach (IRExpression part in IRWalk.DescendantsAndSelf(expression))
+        {
+            switch (part)
+            {
+                case IRLiteral:
+                case IRLocalReference:
+                case IRParameterReference:
+                case IRThis:
+                case IRArrayElement:
+                case IRUnary:
+                    break;
+                case IRFieldAccess access:
+                    if (access.Field.IsThreadStatic || (access.Instance != null && !access.Instance.Type.IsReferenceType)) return false;
+                    break;
+                case IRCast { Kind: IRCastKind.Numeric or IRCastKind.Upcast }:
+                    break;
+                case IRBinary binary:
+                    if (IsLogical(binary.Operator) || (binary.Operator is IRBinaryOperator.Divide or IRBinaryOperator.Remainder && !IsReal(Kind(binary.Type)))) return false;
+                    break;
+                default:
+                    return false;
+            }
+        }
+        return true;
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -373,7 +484,7 @@ public sealed partial class PythonEmitter
             {
                 if (!method.IsExtern && method.Kind != IRMethodKind.DelegateInvoke) _names.Method(method);
             }
-            if (HasStaticConstructor(type)) _names.OfType(type, "cctor_done");
+
             if (type.Kind == IRTypeKind.Struct)
             {
                 _names.OfType(type, "new");
@@ -409,7 +520,6 @@ public sealed partial class PythonEmitter
 
     private static bool HasBody(IRMethod method) => !method.IsExtern && !method.IsAbstract && method.Body != null;
 
-    private static bool HasStaticConstructor(IRType type) => type.StaticConstructor is { Body: not null };
 
     private bool IsString(IRType type) => ReferenceEquals(type, _program.StringType);
 
@@ -419,51 +529,6 @@ public sealed partial class PythonEmitter
     /// and "in" of any other type is passed by value: the callee cannot assign it.
     /// </summary>
     private static bool IsHolder(IRParameter parameter) => parameter.RefKind is IRRefKind.Ref or IRRefKind.Out && parameter.Type.Kind != IRTypeKind.Struct;
-
-    // ---------------------------------------------------------------------------------------------
-    // Static constructors
-    //
-    // A static constructor is a function that sets the flag of its type and runs. Code asks for
-    // it where the C and JavaScript targets ask, with a statement of its own before the
-    // statement that uses the static member:
-    //
-    //     if not Type_cctor_done: Type_cctor()
-    //
-    // A program that can start a thread asks the runtime instead (PythonEmitter.Threads.cs).
-    // ---------------------------------------------------------------------------------------------
-
-    /// <summary>
-    /// True when code in <paramref name="method"/> must make sure, at a use of a static member
-    /// of <paramref name="type"/>, that the static constructor of the type has run. The rules
-    /// are those of the C emitter: code outside the type always asks. Code of the type itself
-    /// does not, because its static methods and constructors are only reached through a caller
-    /// that asked. The exception is an instance method of a value type: a value needs no
-    /// constructor, so the method can be the first code of the type that runs. With a declared
-    /// static constructor it asks when it is entered, with initializers only at every use.
-    /// </summary>
-    private static bool NeedsStaticConstructor(IRType type, IRMethod method)
-    {
-        if (!HasStaticConstructor(type)) return false;
-        if (!ReferenceEquals(type, method.DeclaringType)) return true;
-        if (!method.HasThis || method.Kind == IRMethodKind.Constructor) return false;
-        return type.IsValueType && !type.HasExplicitStaticConstructor;
-    }
-
-    /// <summary>True for a method that asks for the static constructor of its type when it is entered.</summary>
-    private static bool AsksOnEntry(IRMethod method)
-    {
-        IRType type = method.DeclaringType;
-        if (!HasStaticConstructor(type) || ReferenceEquals(method, type.StaticConstructor) || method.IsStatic) return false;
-        return method.HasThis && method.Kind != IRMethodKind.Constructor && type.IsValueType && type.HasExplicitStaticConstructor;
-    }
-
-    /// <summary>The statement that runs the static constructor of a type when it has not run.</summary>
-    private string AskText(IRType type)
-    {
-        // With threads the runtime runs it: once, and a thread that comes while another runs it waits.
-        if (Threaded) return $"if not {_names.OfType(type, "cctor_done")}: cs2x_cctor_run({_names.OfType(type, "cctor_once")})";
-        return $"if not {_names.OfType(type, "cctor_done")}: {_names.Method(type.StaticConstructor!)}()";
-    }
 
     // ---------------------------------------------------------------------------------------------
     // Native code: functions of the Python runtime, and Python text
@@ -558,14 +623,15 @@ public sealed partial class PythonEmitter
             int index = int.Parse(template.AsSpan(digits, end - digits), NumberStyles.None, CultureInfo.InvariantCulture);
             Py value = operand(index, asString);
 
-            // Between two delimiters any expression can stand; anywhere else only a name, a call or something in parentheses.
+            // Between two delimiters an expression stands alone, as an argument or an index does, and has no
+            // parentheses of its own; anywhere else it is an operand: a name, a call or something in parentheses.
             int before = i - 1;
             while (before >= 0 && template[before] == ' ') before--;
             int after = end;
             while (after < template.Length && template[after] == ' ') after++;
             bool open = before < 0 || template[before] is '(' or '[' or ',' or ':';
             bool close = after >= template.Length || template[after] is ')' or ']' or ',' or ':';
-            builder.Append(open && close ? P(value, PrecConditional) : P(value, PrecAtom));
+            builder.Append(open && close && value.Prec >= PrecConditional ? value.Text : P(value, PrecAtom));
             i = end - 1;
         }
         return builder.ToString();
@@ -614,7 +680,8 @@ public sealed partial class PythonEmitter
         if (HasThreadsRuntime) w.Line("cs2x_threads_begin()");
         bool catches = _program.ExceptionType != null && IsEmittedClass(_program.ExceptionType);
         if (catches) w.Open("try");
-        if (HasStaticConstructor(entry.DeclaringType)) w.Line(AskText(entry.DeclaringType));
+        // Every static constructor, once, in the order the program has for them (IRStartup). No code asks whether one has run.
+        foreach (IRType type in _program.StaticConstructorOrder) w.Line($"{_names.Method(type.StaticConstructor!)}()");
         w.Line(entry.ReturnType.IsVoid ? call : $"code = {call}");
 
         // Main has returned: the program ends when its foreground threads have.

@@ -235,9 +235,11 @@ public sealed class AccessorWriteTests
         {
             method = Method(program, name);
             Assert.Empty(method.AccessorWrites);
-            Assert.All(IRWalk.AllExpressions(method.Body), expression => Assert.Null(expression.Lowering));
+            Assert.All(IRWalk.AllExpressions(method.Body), expression => Assert.True(expression.Lowering is null or IRCompoundWrite));
         }
-        Assert.IsType<IRCompoundAssignment>(Statement(Method(program, "Field")));
+
+        // The compound assignment to a field is a write of another kind (IRCompoundWrite).
+        Assert.IsType<IRCompoundWrite>(Assert.IsType<IRCompoundAssignment>(Statement(Method(program, "Field"))).Lowering);
     }
 
     [Theory]
@@ -424,8 +426,10 @@ public sealed class AccessorWriteTests
         program = Load();
         method = Method(program, "InsideCall");
         var asked = new List<IRLowering>();
-        Assert.Equal(2, IRLowering.UseLowered(method, lowering => { asked.Add(lowering); return true; }));
-        Assert.Equal(new IRLowering[] { method.WrittenOrders[0], method.AccessorWrites[0] }, asked);
+        Assert.Equal(3, IRLowering.UseLowered(method, lowering => { asked.Add(lowering); return true; }));
+
+        // The third is the "at++" among the index arguments (IRCompoundWrite).
+        Assert.Equal(new IRLowering[] { method.WrittenOrders[0], method.AccessorWrites[0], method.CompoundWrites[0] }, asked);
         Assert.Equal(new[] { "arg0", "part0", "part1" }, method.WrittenOrders[0].Locals.Concat(method.AccessorWrites[0].Locals).Select(local => local.Name));
     }
 
@@ -510,15 +514,15 @@ public sealed class AccessorWriteTests
         Assert.Equal(
             "function Program_Still(box, at) {\n" +
             "    var temp0;\n" +
-            "    Quiet_set_Item__Int32_Int32(box, at, (Quiet_get_Item__Int32(box, at) | 0) + 2 | 0);\n" +
-            "    Quiet_set_Item__Int32_Int32(box, at, (Quiet_get_Item__Int32(box, at) | 0) + 1 | 0);\n" +
-            "    return (temp0 = at, Quiet_set_Item__Int32_Int32(box, (at | 0) + 1 | 0, temp0), temp0);\n" +
+            "    Quiet_set_Item__Int32_Int32(box, at, ((Quiet_get_Item__Int32(box, at) | 0) + 2) | 0);\n" +
+            "    Quiet_set_Item__Int32_Int32(box, at, ((Quiet_get_Item__Int32(box, at) | 0) + 1) | 0);\n" +
+            "    return (temp0 = at, Quiet_set_Item__Int32_Int32(box, ((at | 0) + 1) | 0, temp0), temp0);\n" +
             "}\n",
             JSTestEnvironment.Function(script, "Program_Still"));
         Assert.Equal(
             "function Program_Moved(box, at) {\n" +
             "    var temp0, part0, $t1;\n" +
-            "    return (part0 = at, temp0 = (Quiet_get_Item__Int32(box, part0) | 0) + ($t1 = at, at = ($t1 | 0) + 1 | 0, $t1) | 0, Quiet_set_Item__Int32_Int32(box, part0, temp0), temp0);\n" +
+            "    return (part0 = at, temp0 = ((Quiet_get_Item__Int32(box, part0) | 0) + ($t1 = at, at = (($t1 | 0) + 1) | 0, $t1)) | 0, Quiet_set_Item__Int32_Int32(box, part0, temp0), temp0);\n" +
             "}\n",
             JSTestEnvironment.Function(script, "Program_Moved"));
     }
@@ -557,21 +561,19 @@ public sealed class AccessorWriteTests
         string text = PythonTestEnvironment.Program(PythonTestEnvironment.Transpile(App, BuildOptions.Default, platform));
         Assert.Contains(
             "def Program_Still(box, at):\n" +
-            "    Quiet_set_Item__Int32_Int32(box, at, (Quiet_get_Item__Int32(box, at) + 2 + 0x80000000 & 0xFFFFFFFF) - 0x80000000)\n" +
-            "    Quiet_set_Item__Int32_Int32(box, at, (Quiet_get_Item__Int32(box, at) + 1 + 0x80000000 & 0xFFFFFFFF) - 0x80000000)\n" +
+            "    Quiet_set_Item__Int32_Int32(box, at, Quiet_get_Item__Int32(box, at) + 2)\n" +
+            "    Quiet_set_Item__Int32_Int32(box, at, Quiet_get_Item__Int32(box, at) + 1)\n" +
             "    temp0 = at\n" +
-            "    Quiet_set_Item__Int32_Int32(box, (at + 1 + 0x80000000 & 0xFFFFFFFF) - 0x80000000, temp0)\n" +
+            "    Quiet_set_Item__Int32_Int32(box, at + 1, temp0)\n" +
             "    return temp0\n",
             text);
         Assert.Contains(
             "def Program_Moved(box, at):\n" +
             "    part0 = at\n" +
-            "    _t2 = Quiet_get_Item__Int32(box, part0)\n" +
-            "    _t1 = at\n" +
-            "    at = _t1 + 1\n" +
-            "    if at > 2147483647 or at < -2147483648: at = (at + 0x80000000 & 0xFFFFFFFF) - 0x80000000\n" +
-            "    temp0 = _t2 + _t1\n" +
-            "    if temp0 > 2147483647 or temp0 < -2147483648: temp0 = (temp0 + 0x80000000 & 0xFFFFFFFF) - 0x80000000\n" +
+            "    _t1 = Quiet_get_Item__Int32(box, part0)\n" +
+            "    old0 = at\n" +
+            "    at = old0 + 1\n" +
+            "    temp0 = _t1 + old0\n" +
             "    Quiet_set_Item__Int32_Int32(box, part0, temp0)\n" +
             "    return temp0\n",
             text);

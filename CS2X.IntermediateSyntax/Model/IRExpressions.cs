@@ -12,11 +12,11 @@ public abstract class IRExpression
     /// (<see cref="IRLowering"/>): a call whose arguments are written in another order than the
     /// parameters, a write through accessors that is more than one call, the test of a value for
     /// null, a deconstruction, an assignment to a place another thread can reach whose value is
-    /// used. Also set on the node that reads a tested value again
+    /// used, a compound assignment, a "++" or a "--". Also set on the node that reads a tested value again
     /// (<see cref="IRNullTest.Use"/>), which is no place of its own and follows its test. Null on
     /// every other node.
     /// </summary>
-    public IRLowering? Lowering { get; internal set; }
+    public IRExpressionLowering? Lowering { get; internal set; }
 
     /// <summary><see cref="Lowering"/> of a call whose arguments are written in another order than the parameters.</summary>
     public IRWrittenOrder? WrittenOrder => Lowering as IRWrittenOrder;
@@ -32,6 +32,9 @@ public abstract class IRExpression
 
     /// <summary><see cref="Lowering"/> of an assignment, a compound assignment or a <c>++</c> to a place another thread can reach whose value is used.</summary>
     public IRAssignedValue? AssignedValue => Lowering as IRAssignedValue;
+
+    /// <summary><see cref="Lowering"/> of any other compound assignment, <c>++</c> or <c>--</c> with a built-in operator.</summary>
+    public IRCompoundWrite? CompoundWrite => Lowering as IRCompoundWrite;
 }
 
 /// <summary>
@@ -42,6 +45,15 @@ public sealed class IRLiteral : IRExpression
 {
     public IRLiteral(IRType type, object? value) : base(type) => Value = value;
     public object? Value { get; }
+
+    /// <summary>
+    /// The type the program wrote the constant in, where C# converted it to <see cref="IRExpression.Type"/>
+    /// by itself: int for the 1 of "wide + 1" (a long), char for the '0' of "c - '0'" (an int).
+    /// Null for a constant that has the type it was written in. A target language that makes
+    /// the same conversion by itself is given the constant as the program wrote it
+    /// (<see cref="IRConversions"/>).
+    /// </summary>
+    public IRType? WrittenType { get; internal set; }
 }
 
 /// <summary>The zero value of a type (<c>default(T)</c>, or <c>new S()</c> for a struct without a constructor).</summary>
@@ -244,7 +256,12 @@ public sealed class IRIncrement : IRExpression
 
     public IRExpression Target { get; internal set; }
     public bool IsDecrement { get; }
+
+    /// <summary>True where the value of the expression is the value before the step. A step whose value is not used is not one of those, however it was written.</summary>
     public bool IsPostfix { get; }
+
+    /// <summary>True where the program wrote "x++" or "x--", and false for "++x" and "--x": how an emitter writes a step that is a statement.</summary>
+    public bool IsWrittenPostfix { get; internal set; }
 }
 
 /// <summary>
@@ -294,6 +311,19 @@ public sealed class IRCast : IRExpression
 
     public IRExpression Operand { get; internal set; }
     public IRCastKind Kind { get; }
+
+    /// <summary>
+    /// True for a conversion between numbers that the program wrote as a cast: "(byte)x", "(uint)x",
+    /// and "(int)x" where x is an int already, which is kept for this (for every number type but
+    /// double, which has no range to bring a value into). Every other one is a
+    /// conversion of C# itself: a widening one, or the narrowing one C# puts around "x += y" and
+    /// "x++" of a type smaller than int.
+    ///
+    /// No target makes its integers overflow as those of C# do, and a cast the program wrote is
+    /// how a program says where it needs the value in the range of a type: on a target whose
+    /// integers have no size (Python) only a written cast brings a value into range.
+    /// </summary>
+    public bool IsWritten { get; internal set; }
 }
 
 /// <summary><c>operand is T</c> for a reference operand. The result is a boolean.</summary>

@@ -81,15 +81,17 @@ namespace System
 
             if (index >= end) throw new FormatException("The input string was not in a correct format.");
 
-            long result = 0;
+            // Unsigned, so that the digits of the smallest number (and of one that is too long)
+            // wrap around: a signed sum that leaves its range is undefined behaviour in C.
+            ulong result = 0;
             while (index < end)
             {
                 char c = s[index];
                 if (c < '0' || c > '9') throw new FormatException("The input string was not in a correct format.");
-                result = result * 10 + (c - '0');
+                result = result * 10 + (ulong)(c - '0');
                 index++;
             }
-            return negative ? -result : result;
+            return negative ? (long)(0 - result) : (long)result;
         }
     }
 }

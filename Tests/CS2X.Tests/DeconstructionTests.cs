@@ -279,7 +279,7 @@ public sealed class DeconstructionTests
         Assert.Equal(
             "function Program_Still(items, at, node) {\n" +
             "    var temp0, temp1;\n" +
-            "    temp0 = (at | 0) + 1 | 0;\n" +
+            "    temp0 = ((at | 0) + 1) | 0;\n" +
             "    items[at] = 1;\n" +
             "    items[temp0] = 2;\n" +
             "    temp1 = items[at];\n" +
@@ -291,7 +291,7 @@ public sealed class DeconstructionTests
             "function Program_Moved(items, at) {\n" +
             "    var temp0, part0;\n" +
             "    part0 = at;\n" +
-            "    temp0 = (at | 0) + 2 | 0;\n" +
+            "    temp0 = ((at | 0) + 2) | 0;\n" +
             "    at = temp0;\n" +
             "    items[part0] = 7;\n" +
             "    return at;\n" +
@@ -337,7 +337,6 @@ public sealed class DeconstructionTests
         Assert.Contains(
             "def Program_Still(items, at, node):\n" +
             "    temp0 = at + 1\n" +
-            "    if temp0 > 2147483647 or temp0 < -2147483648: temp0 = (temp0 + 0x80000000 & 0xFFFFFFFF) - 0x80000000\n" +
             "    items[at] = 1\n" +
             "    items[temp0] = 2\n" +
             "    temp1 = items[at]\n" +
@@ -348,7 +347,6 @@ public sealed class DeconstructionTests
             "def Program_Moved(items, at):\n" +
             "    part0 = at\n" +
             "    temp0 = at + 2\n" +
-            "    if temp0 > 2147483647 or temp0 < -2147483648: temp0 = (temp0 + 0x80000000 & 0xFFFFFFFF) - 0x80000000\n" +
             "    at = temp0\n" +
             "    items[part0] = 7\n" +
             "    return at\n",

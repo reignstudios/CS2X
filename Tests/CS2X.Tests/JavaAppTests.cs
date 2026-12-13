@@ -23,7 +23,7 @@ public sealed class JavaAppTests
 
     public static IEnumerable<TheoryDataRow<string>> Apps()
     {
-        foreach (string app in TestEnvironment.AppNames()) yield return new TheoryDataRow<string>(app);
+        foreach (string app in TestEnvironment.AllAppNames()) yield return new TheoryDataRow<string>(app);
     }
 
     [TheoryWhen(nameof(InThisRun))]
@@ -58,7 +58,7 @@ public sealed class JavaOptionAppTests
 
     public static IEnumerable<TheoryDataRow<string, string>> Programs()
     {
-        foreach (string app in TestEnvironment.AppNames())
+        foreach (string app in TestEnvironment.AllAppNames())
         {
             string program = "Apps/" + app;
             foreach (BuildOptions options in TestEnvironment.Combinations(program).Skip(1))
@@ -87,13 +87,10 @@ public sealed class JavaOptionAppTests
 }
 
 /// <summary>
-/// The test applications for threads on the Java target (Tests/Threads and Tests/ThreadOptions,
-/// the ones ThreadAppTests runs on the C target, and the programs of Tests/Java that are about
+/// The test applications for threads on the Java target (Tests/Threads, the ones
+/// ThreadAppTests runs on the C target, and the programs of Tests/Java that are about
 /// threads): every thread of a program is a thread of Java. Each is built without checks and
 /// with all of them, and prints what .NET prints (expected.txt).
-///
-/// A Java program always waits for a static constructor that another thread is running, so
-/// the programs of Tests/ThreadOptions print what .NET prints without any option.
 /// </summary>
 public sealed class JavaThreadAppTests
 {
@@ -103,7 +100,7 @@ public sealed class JavaThreadAppTests
     public static IEnumerable<TheoryDataRow<string, string>> Programs()
     {
         IEnumerable<string> programs = TestEnvironment.ThreadAppNames().Select(app => "Threads/" + app)
-            .Concat(TestEnvironment.ThreadOptionNames().Select(app => "ThreadOptions/" + app))
+
             .Concat(new[] { "Java/ThreadPlaces", "Java/Locks" });
         foreach (string program in programs)
         {

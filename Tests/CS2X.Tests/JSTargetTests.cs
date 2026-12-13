@@ -169,7 +169,7 @@ public sealed class JSTargetTests
     [InlineData("--gc", "portable", "the garbage collector of a JavaScript program is the one of the JavaScript engine that runs it")]
     [InlineData("--gc", "boehm", "the garbage collector of a JavaScript program is the one of the JavaScript engine that runs it")]
     [InlineData("--bdwgc", "somewhere", "the garbage collector of a JavaScript program is the one of the JavaScript engine that runs it")]
-    [InlineData("--static-constructor-checks", null, "a JavaScript program has one thread")]
+
     [InlineData("--thread-emulation", null, "a JavaScript program has one thread")]
     [InlineData("--thread-emulation=stackful", null, "a JavaScript program has one thread")]
     [InlineData("--thread-emulation=nested", null, "a JavaScript program has one thread")]
@@ -634,7 +634,10 @@ public sealed class JSTargetTests
         Assert.Contains("return Pair__ctor__Int32_Int32($r, Program_Shared.B, Program_Shared.A);", JSTestEnvironment.Function(script, "Program_FromShared"));
         Assert.Contains("return Pair$copy($r, Program_Rotate$$result);", JSTestEnvironment.Function(script, "Program_Rotate"));
         Assert.Contains("return first ? Pair$copy($r, Program_Shared) : Pair$copy($r, Program_Other);", JSTestEnvironment.Function(script, "Program_Choose"));
-        Assert.Equal("function Holder_Make($this, $r, n) {\n    return Pair__ctor__Int32_Int32($r, (n | 0) + ($this.Value.A | 0) | 0, (n | 0) + ($this.Value.B | 0) | 0);\n}\n", JSTestEnvironment.Function(script, "Holder_Make"));
+        Assert.Equal(
+            "function Holder_Make($this, $r, n) {\n" +
+            "    return Pair__ctor__Int32_Int32($r, ((n | 0) + ($this.Value.A | 0)) | 0, ((n | 0) + ($this.Value.B | 0)) | 0);\n" +
+            "}\n", JSTestEnvironment.Function(script, "Holder_Make"));
 
         // A tuple literal is evaluated, and then stored in the object it goes into; the local it is made in is gone.
         Assert.Contains("return ($t1 = values[from], $t2 = values[from], $r.Item1 = $t1, $r.Item2 = $t2, $r);", JSTestEnvironment.Function(script, "Program_Range"));
@@ -646,7 +649,7 @@ public sealed class JSTargetTests
         Assert.Contains("return Lazy__ctor__Int32($r, v);", JSTestEnvironment.Function(script, "Lazy_Make"));
         Assert.Matches(@"\n    Risky\$copy\(Program_Observed, Risky__ctor__Int32_Int32\(Program_Main\$\$\d+, 1, 2\)\);\n", main);
         Assert.Contains("Risky$copy(Program_LocalInTry$$local, Risky__ctor__Int32_Int32(Program_LocalInTry$$1, 9, -1));", JSTestEnvironment.Function(script, "Program_LocalInTry"));
-        Assert.Contains("\n    Risky__ctor__Int32_Int32(Program_Exclusive$$local, n, (n | 0) - 5 | 0);\n", JSTestEnvironment.Function(script, "Program_Exclusive"));
+        Assert.Contains("\n    Risky__ctor__Int32_Int32(Program_Exclusive$$local, n, ((n | 0) - 5) | 0);\n", JSTestEnvironment.Function(script, "Program_Exclusive"));
 
         // A constructor that leaves a field out sets the object to zero first: it held another value.
         Assert.Contains("\n    Partial$zero($this);\n", JSTestEnvironment.Function(script, "Partial__ctor__Pair"));
@@ -661,24 +664,36 @@ public sealed class JSTargetTests
 
         // A function that can run again before it has returned: a value that is alive across that call is a
         // new object, one that the call itself writes is not.
-        Assert.Contains("return Pair_op_Addition($r, Program_Fib(new Pair(), (n | 0) - 1 | 0), Program_Fib(Program_Fib$$1, (n | 0) - 2 | 0));", JSTestEnvironment.Function(script, "Program_Fib"));
-        Assert.Contains("\n    Program_Below(Program_Below$$below, (n | 0) - 1 | 0);\n", JSTestEnvironment.Function(script, "Program_Below"));
+        Assert.Contains("return Pair_op_Addition($r, Program_Fib(new Pair(), ((n | 0) - 1) | 0), Program_Fib(Program_Fib$$1, ((n | 0) - 2) | 0));", JSTestEnvironment.Function(script, "Program_Fib"));
+        Assert.Contains("\n    Program_Below(Program_Below$$below, ((n | 0) - 1) | 0);\n", JSTestEnvironment.Function(script, "Program_Below"));
         Assert.DoesNotContain("new ", JSTestEnvironment.Function(script, "Program_Below"));
         Assert.Contains("\n        Program_Rounds(Program_Rounds$$round, i);\n", JSTestEnvironment.Function(script, "Program_Rounds"));
         Assert.Contains("mine = Pair__ctor__Int32_Int32(new Pair(), n, Math.imul(n, 2));", JSTestEnvironment.Function(script, "Program_Kept"));
-        Assert.Contains("Program_Down(Program_Down$$below, Pair$clone(value), (n | 0) - 1 | 0);", JSTestEnvironment.Function(script, "Program_Down"));
-        Assert.Contains("return Pair_op_Addition($r, Pair$clone(here), Program_maker(Program_ViaDelegate$$1, (n | 0) - 1 | 0));", JSTestEnvironment.Function(script, "Program_ViaDelegate"));
+        Assert.Contains("Program_Down(Program_Down$$below, Pair$clone(value), ((n | 0) - 1) | 0);", JSTestEnvironment.Function(script, "Program_Down"));
+        Assert.Contains("return Pair_op_Addition($r, Pair$clone(here), Program_maker(Program_ViaDelegate$$1, ((n | 0) - 1) | 0));", JSTestEnvironment.Function(script, "Program_ViaDelegate"));
         Assert.Contains("$this.Inner.Size$v", JSTestEnvironment.Function(script, "Box_Size"));
         Assert.Contains("own = Pair__ctor__Int32_Int32(new Pair(), depth, 1);", JSTestEnvironment.Function(script, "Box_Size"));
-        Assert.Contains("value = Program_Caught(new Pair(), (n | 0) - 1 | 0);", JSTestEnvironment.Function(script, "Program_Caught$t"));
+        Assert.Contains("value = Program_Caught(new Pair(), ((n | 0) - 1) | 0);", JSTestEnvironment.Function(script, "Program_Caught$t"));
         Assert.Contains("return Pair__ctor__Int32_Int32(new Pair(), 1, 1);", JSTestEnvironment.Function(script, "Program_Guarded$t"));
 
         // The target is evaluated before what C# evaluates after it.
         Assert.Contains("\n    Program_Made(Program_Elements(\"array\")[Program_Note(\"index\", 3)], \"value\", 30);\n", main);
         Assert.Matches(@"\n    (\$t\d+) = Holder_Named\(holder, ""target""\)\.Value, Holder_Make\(Holder_Named\(holder, ""receiver""\), \1, Program_Note\(""argument"", 1\)\);\n", main);
         Assert.Matches(@"\n    (\$t\d+) = Program_Elements\(""array""\)\[Program_Note\(""index"", 3\)\], Program_Delegate\(""delegate""\)\(\1, Program_Note\(""argument"", 2\)\);\n", main);
-        Assert.Matches(@"\n    (\$t\d+) = Program_Slots\(""slots"", slots\)\[Program_Note\(""index"", 1\)\], Lazy\$cctor \|\| Lazy\$cctor_run\(\), Lazy_Make\(\1, 2\);\n", main);
+        Assert.Contains("\n    Lazy_Make(Program_Slots(\"slots\", slots)[Program_Note(\"index\", 1)], 2);\n", main);
     }
+
+    [Fact]
+    public void Static_constructors_are_called_before_Main_and_nothing_asks_whether_one_has_run()
+    {
+        string script = JSTestEnvironment.Script(JSTestEnvironment.Transpile("Apps/Classes", BuildOptions.Default));
+        Assert.Matches(@"\n +Registry__cctor\(\);\n +Lazy__cctor\(\);\n( +\w+__cctor\(\);\n)* +(\w+ = )?Program_Main\(", script);
+        foreach (string sign in new[] { "$cctor", "cctor_run" })
+        {
+            Assert.False(script.Contains(sign, StringComparison.Ordinal), $"The program contains '{sign}'.");
+        }
+    }
+
     [Theory]
     [InlineData("Apps/Arithmetic")]
     [InlineData("Apps/Classes")]
@@ -690,37 +705,42 @@ public sealed class JSTargetTests
     }
 
     [Fact]
-    public void What_a_sum_of_int_or_uint_reads_is_written_as_a_32_bit_integer()
+    public void What_a_sum_of_int_reads_is_written_as_a_32_bit_integer_and_a_sum_of_uint_is_the_sum()
     {
         string script = JSTestEnvironment.Script(JSTestEnvironment.Transpile("Apps/IntSums", BuildOptions.Default));
 
-        // An argument, on both sides. A uint is read the same way, and the sum is brought back into its range.
-        Assert.Contains("\n    return (a | 0) + (b | 0) | 0;\n", JSTestEnvironment.Function(script, "Program_Add"));
-        Assert.Contains("\n    return (a | 0) - (b | 0) | 0;\n", JSTestEnvironment.Function(script, "Program_Subtract"));
-        Assert.Contains("\n    return (a | 0) + (b | 0) >>> 0;\n", JSTestEnvironment.Function(script, "Program_AddUnsigned"));
-        Assert.Contains("\n    return (a | 0) - (b | 0) >>> 0;\n", JSTestEnvironment.Function(script, "Program_SubtractUnsigned"));
+        // An argument, on both sides. A sum of uint is the sum of two numbers: nothing brings it back into the range of
+        // uint but a cast of the program (DOCS.md, "Numbers on each target"; WrittenCastTests).
+        Assert.Contains("\n    return ((a | 0) + (b | 0)) | 0;\n", JSTestEnvironment.Function(script, "Program_Add"));
+        Assert.Contains("\n    return ((a | 0) - (b | 0)) | 0;\n", JSTestEnvironment.Function(script, "Program_Subtract"));
+        Assert.Contains("\n    return a + b;\n", JSTestEnvironment.Function(script, "Program_AddUnsigned"));
+        Assert.Contains("\n    return a - b;\n", JSTestEnvironment.Function(script, "Program_SubtractUnsigned"));
 
         // A number and the result of an operation are left as they are; an element and the result of a call are not.
-        Assert.Contains("\n    return (Math.imul(a, 31) + (b | 0) | 0) - (a >> 3) | 0;\n", JSTestEnvironment.Function(script, "Program_Mixed"));
-        Assert.Contains("\n    return (values[at] | 0) + (values[(at | 0) + 1 | 0] | 0) | 0;\n", JSTestEnvironment.Function(script, "Program_Elements"));
-        Assert.Contains("\n    return (Program_Add(a, a) | 0) + (Program_Subtract(a, 1) | 0) | 0;\n", JSTestEnvironment.Function(script, "Program_Calls"));
+        Assert.Contains("\n    return (((Math.imul(a, 31) + (b | 0)) | 0) - (a >> 3)) | 0;\n", JSTestEnvironment.Function(script, "Program_Mixed"));
+        Assert.Contains("\n    return ((values[at] | 0) + (values[((at | 0) + 1) | 0] | 0)) | 0;\n", JSTestEnvironment.Function(script, "Program_Elements"));
+        Assert.Contains("\n    return ((Program_Add(a, a) | 0) + (Program_Subtract(a, 1) | 0)) | 0;\n", JSTestEnvironment.Function(script, "Program_Calls"));
 
         // A field, with += and -=, ++ and --.
         string step = JSTestEnvironment.Function(script, "Program_Step");
-        Assert.Contains("\n    counter.Value = (counter.Value | 0) + (by | 0) | 0;\n", step);
-        Assert.Contains("\n    counter.Value = (counter.Value | 0) + 1 | 0;\n", step);
-        Assert.Contains("\n    counter.Bits = (counter.Bits | 0) - 5 >>> 0;\n", step);
-        Assert.Contains("\n    counter.Bits = (counter.Bits | 0) - 1 >>> 0;\n", step);
+        Assert.Contains("\n    counter.Value = ((counter.Value | 0) + (by | 0)) | 0;\n", step);
+        Assert.Contains("\n    counter.Value = ((counter.Value | 0) + 1) | 0;\n", step);
+        Assert.Contains("\n    counter.Bits -= 5;\n", step);
+        Assert.Contains("\n    counter.Bits--;\n", step);
 
         // n++ whose value is used: the value before it is kept, and is what the sum reads.
         string count = JSTestEnvironment.Function(script, "Program_Count");
-        Assert.Contains("n = ($t1 | 0) + 1 | 0", count);
-        Assert.Contains("n = (n | 0) - 1 | 0", count);
+        Assert.Contains("var before = ($t1 = n, n = (($t1 | 0) + 1) | 0, $t1);", count);
+        Assert.Contains("var after = n = ((n | 0) - 1) | 0;", count);
 
         // A comparison and a shift read their operands as they are.
         string main = JSTestEnvironment.Function(script, "Program_Main");
-        Assert.Contains("for (; k < 20000; k = (k | 0) + 1 | 0) {", main);
+        Assert.Contains("for (var k = 0; k < 20000; k = ((k | 0) + 1) | 0) {", main);
         Assert.Contains("ua = raw >>> shift;", main);
+
+        // A total the program casts by hand: the cast to int is "| 0", also around an int, and the one to uint is ">>> 0".
+        Assert.Contains("sum = ((Math.imul(sum, 31) + (Program_Add(a, b) | 0)) | 0) | 0;", main);
+        Assert.Contains("unsignedSum = ((Math.imul(unsignedSum, 31) >>> 0) + Program_AddUnsigned(ua, ub)) >>> 0;", main);
     }
 
     [Fact]
@@ -739,9 +759,9 @@ public sealed class JSTargetTests
 
         // Locals are two variables each, and a sum carries from the low halves into the high ones.
         string fibonacci = JSTestEnvironment.Function(script, "Program_Fibonacci");
-        Assert.Contains("\n    var a, a$hi, b, b$hi, i, next, next$hi, $t1, $t2;\n", fibonacci);
+        Assert.Contains("\n    var $t1, $t2;\n", fibonacci);
         Assert.Contains("\n        $t1 = ((a | 0) + (b | 0)) | 0;\n", fibonacci);
-        Assert.Contains("\n        $t2 = ((a$hi | 0) + (b$hi | 0) + (((a & b) | ((a | b) & ~$t1)) >>> 31)) | 0;\n", fibonacci);
+        Assert.Contains("\n        $t2 = (((a$hi | 0) + (b$hi | 0)) + (((a & b) | ((a | b) & (~$t1))) >>> 31)) | 0;\n", fibonacci);
         Assert.Contains("\n    return (cs2x_hi = a$hi, a);\n", fibonacci);
         Assert.DoesNotContain("new ", fibonacci);
         Assert.DoesNotContain("{ v:", fibonacci);
@@ -754,7 +774,7 @@ public sealed class JSTargetTests
 
         // A comparison is one expression, and a mask that keeps one half computes nothing.
         string collatz = JSTestEnvironment.Function(script, "Program_Collatz");
-        Assert.Contains("while (n !== 1 || n$hi !== 0) {", collatz);
+        Assert.Contains("while ((n !== 1) || (n$hi !== 0)) {", collatz);
         Assert.Contains("\n        ((n & 1) === 0) ? (", collatz);
 
         // Multiplication and division are functions of the runtime.
@@ -765,10 +785,16 @@ public sealed class JSTargetTests
         // A field is two fields, and an array is an Int32Array with two elements for each value.
         string deposit = JSTestEnvironment.Function(script, "Account_Deposit");
         Assert.Contains("\n    $t1 = $this.Balance;\n    $t2 = $this.Balance$hi;\n", deposit);
-        Assert.Contains("\n    $this.Visits = (($this.Visits | 0) + 1) | 0;\n    $this.Visits$hi = (($this.Visits$hi | 0) + ($this.Visits === 0 ? 1 : 0)) | 0;\n", deposit);
+        Assert.Contains(
+            "\n" +
+            "    $this.Visits = (($this.Visits | 0) + 1) | 0;\n" +
+            "    $this.Visits$hi = (($this.Visits$hi | 0) + (($this.Visits === 0) ? 1 : 0)) | 0;\n", deposit);
         string total = JSTestEnvironment.Function(script, "Program_Total");
         Assert.Contains("temp1 < (temp0.length >> 1);", total);
-        Assert.Contains("\n        value = temp0[temp1 << 1];\n        value$hi = temp0[temp1 << 1 | 1];\n", total);
+        Assert.Contains(
+            "\n" +
+            "        var value = temp0[temp1 << 1];\n" +
+            "        var value$hi = temp0[(temp1 << 1) | 1];\n", total);
         Assert.Contains("cs2x_array_new_wide(5, 1)", JSTestEnvironment.Function(script, "Program_Arrays"));
 
         // By reference it is what holds the two halves and their two names.
@@ -783,7 +809,7 @@ public sealed class JSTargetTests
         Assert.EndsWith("\n    cs2x_hi = $rh;\n    return $rl;\n}\n", guarded);
 
         // A switch whose labels all fit in 32 bits looks at the low half.
-        Assert.Contains("switch (value$hi === value >> 31 ? value : NaN) {", JSTestEnvironment.Function(script, "Program_Narrow"));
+        Assert.Contains("switch ((value$hi === (value >> 31)) ? value : NaN) {", JSTestEnvironment.Function(script, "Program_Narrow"));
     }
 
     [Fact]

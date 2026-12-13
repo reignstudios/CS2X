@@ -25,12 +25,23 @@ namespace CS2X.Tests;
 public sealed class OptionTests
 {
     /// <summary>
-    /// A declaration at the top of a generated function: four spaces, a type, a name, and maybe an
-    /// initializer. Statements at that depth are assignments, calls and keywords, which do not have
-    /// the shape "word word"; "return x;" and "goto x;" are the two that do and are excluded.
+    /// A declaration of a local in a generated function, at the top of the function or of a block
+    /// in it: a type, a name, and maybe an initializer. Statements are assignments, calls and
+    /// keywords, which do not have the shape "word word"; "return x;" and "goto x;" are the two
+    /// that do and are excluded. So are the frame of a "try" or a "using" and the exception a
+    /// "finally" holds while it runs, which are the runtime's and not locals of the program: they
+    /// are the same in every build.
     /// </summary>
     private static readonly Regex Declaration = new(
-        @"^    (?!return |goto )[A-Za-z_][A-Za-z0-9_]*\**(?: volatile)? [A-Za-z_][A-Za-z0-9_]*(?<initializer> = [^;]+)?;$",
+        @"^(?:    )+(?!return |goto |cs2x_try_frame |cs2x_using_frame |cs2x_object\* volatile pending(?:_[0-9]+)? = NULL;)[A-Za-z_][A-Za-z0-9_]*\**(?: volatile)? [A-Za-z_][A-Za-z0-9_]*(?<initializer> = [^;]+)?;$",
+        RegexOptions.Multiline | RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// The struct that holds the struct locals of a function with "try": its members are declared
+    /// inside it, and the whole of it starts as zero with the option ("} kept = {0};").
+    /// </summary>
+    private static readonly Regex KeptMembers = new(
+        @"^    struct\n    \{\n(?:        [^\n]*\n)+(?=    \} kept)",
         RegexOptions.Multiline | RegexOptions.CultureInvariant);
 
     private static readonly string[] ZeroInitializers = { " = 0", " = NULL", " = {0}" };
@@ -100,7 +111,7 @@ public sealed class OptionTests
     {
         int zeroed = 0;
         int uninitialized = 0;
-        foreach (Match match in Declaration.Matches(source))
+        foreach (Match match in Declaration.Matches(KeptMembers.Replace(source, "")))
         {
             Group initializer = match.Groups["initializer"];
             if (!initializer.Success) uninitialized++;

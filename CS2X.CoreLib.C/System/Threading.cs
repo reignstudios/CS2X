@@ -6,8 +6,8 @@ namespace System.Threading
     //
     // A program can only get a second thread through Thread.Start. CS2X sees whether that call is
     // reachable, and a program in which it is not is built without anything threads cost: no
-    // yield checks, plain static constructors, [ThreadStatic] fields that are ordinary statics,
-    // and "lock" statements that are only their body.
+    // yield checks, [ThreadStatic] fields that are ordinary statics, and "lock" statements that
+    // are only their body.
     //
     // Waiting for another thread: Monitor.Wait, Pulse and PulseAll on the lock of an object, and
     // the events (ManualResetEvent, AutoResetEvent, EventWaitHandle, ManualResetEventSlim).
@@ -549,21 +549,21 @@ namespace System.Threading
     public static class Interlocked
     {
         [CS2X.NativeAtomic("cs2x_interlocked_increment_32")]
-        public static int Increment(ref int location) { return ++location; }
+        public static int Increment(ref int location) { return location = (int)((uint)location + 1); }
 
         [CS2X.NativeAtomic("cs2x_interlocked_increment_64")]
-        public static long Increment(ref long location) { return ++location; }
+        public static long Increment(ref long location) { return location = (long)((ulong)location + 1); }
 
         [CS2X.NativeAtomic("cs2x_interlocked_decrement_32")]
-        public static int Decrement(ref int location) { return --location; }
+        public static int Decrement(ref int location) { return location = (int)((uint)location - 1); }
 
         [CS2X.NativeAtomic("cs2x_interlocked_decrement_64")]
-        public static long Decrement(ref long location) { return --location; }
+        public static long Decrement(ref long location) { return location = (long)((ulong)location - 1); }
 
         [CS2X.NativeAtomic("cs2x_interlocked_add_32")]
         public static int Add(ref int location1, int value)
         {
-            int result = location1 + value;
+            int result = (int)((uint)location1 + (uint)value);
             location1 = result;
             return result;
         }
@@ -571,7 +571,7 @@ namespace System.Threading
         [CS2X.NativeAtomic("cs2x_interlocked_add_64")]
         public static long Add(ref long location1, long value)
         {
-            long result = location1 + value;
+            long result = (long)((ulong)location1 + (ulong)value);
             location1 = result;
             return result;
         }

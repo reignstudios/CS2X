@@ -123,7 +123,6 @@ public class Lazy
     public static int Created = Announce("Lazy.Created");
     public int Value = 5;
 
-    // An explicit static constructor makes the initialization point exact: the first use of the type.
     static Lazy()
     {
     }
@@ -235,7 +234,6 @@ public static class Program
         while (!stack.IsEmpty) sum = sum * 2 + stack.Pop();
         Console.WriteLine(sum);
 
-        Console.WriteLine(Registry.Log);
         Console.WriteLine(Registry.Lookup(3));
         Console.WriteLine(Registry.Initialized);
         Console.WriteLine(new Lazy().Value + Lazy.Created);

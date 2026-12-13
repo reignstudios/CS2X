@@ -63,14 +63,16 @@ public sealed class CompoundValueTests
     [InlineData("Parameter", "++place")]
     [InlineData("StructLocal", "pair.A += 3")]
     [InlineData("Loop", null)]
-    public void A_write_whose_value_nothing_uses_or_whose_place_no_other_thread_reaches_has_one_form(string name, string? shape)
+    public void A_write_whose_value_nothing_uses_or_whose_place_no_other_thread_reaches_is_not_one_of_these(string name, string? shape)
     {
         // A statement, what a "for" does after each round, a variable of the method and a field
-        // of a struct that is one: no emitter is asked anything.
+        // of a struct that is one: no emitter is asked about a value that is held. They are
+        // writes of the other kind (IRCompoundWrite, CompoundWriteTests), which an emitter of a
+        // language without the operator takes apart.
         IRMethod method = Method(Loaded.Value, name);
         Assert.Empty(method.AssignedValues);
-        Assert.False(method.HasLowerings);
-        Assert.DoesNotContain(Nodes(method), expression => expression.Lowering != null);
+        Assert.NotEmpty(method.CompoundWrites);
+        Assert.All(Nodes(method), expression => Assert.True(expression.Lowering is null or IRCompoundWrite));
         if (shape != null) Assert.Equal(shape, IRShape.Of(Body(method)));
     }
 
@@ -105,6 +107,7 @@ public sealed class CompoundValueTests
         Assert.Same(method, value.Method);
         Assert.False(value.IsLowered);
         Assert.Single(Nodes(method), expression => expression.Lowering != null);
+        Assert.Empty(method.CompoundWrites);
 
         CheckWritten(method, value, compound.Target);
 
@@ -301,13 +304,14 @@ public sealed class CompoundValueTests
     [Theory]
     [InlineData(false, "a.Count += b.Count += 2")]
     [InlineData(true, "a.Count += { b.Count = written0 = (b.Count + 2); => written0 }")]
-    public void A_compound_assignment_that_is_a_statement_has_one_form_and_the_one_it_adds_has_two(bool inner, string shape)
+    public void A_compound_assignment_that_is_a_statement_is_not_one_of_these_and_the_one_it_adds_is(bool inner, string shape)
     {
         // "a.Count += b.Count += 2;": the first is a statement, the one after it is a value.
         IRProgram program = Load();
         IRMethod method = Method(program, "Both");
         IRAssignedValue value = Assert.Single(method.AssignedValues);
-        Assert.Null(Body(method).Lowering);
+        Assert.Null(Body(method).AssignedValue);
+        Assert.Same(Assert.Single(method.CompoundWrites), Body(method).Lowering);
         Assert.Same(value.Direct, Assert.IsType<IRCompoundAssignment>(Body(method)).Value);
 
         Assert.Equal(inner ? 1 : 0, IRAssignedValue.UseLowered(method, _ => inner));
@@ -364,10 +368,11 @@ public sealed class CompoundValueTests
     // Holder.Add, "return Number += value;", Holder.Up, "return ++Count;", and Holder.Later,
     // "return Count++;", are in Tests/Apps/CompoundValues, which has one thread, and in
     // Tests/Threads/ThreadCompoundValues, a program that can start a thread. With one thread every
-    // emitter keeps the direct form, which is the code it wrote before there were two forms. With
+    // emitter but Python's keeps the direct form, which is the code it wrote before there were two forms. With
     // threads the C emitter takes the lowered form. Java gives the value it stored or read without
-    // reading the field again, and the Python emitter makes the new value in a temporary of its
-    // own, so both keep the direct form. A JavaScript program has one thread, always.
+    // reading the field again, so it keeps the direct form. Python has no compound assignment
+    // that is a value and no "++": its emitter takes the lowered form always, which is the three
+    // statements it wrote itself before. A JavaScript program has one thread, always.
 
     private const string App = "Apps/CompoundValues";
     private const string ThreadApp = "Threads/ThreadCompoundValues";
@@ -486,18 +491,18 @@ public sealed class CompoundValueTests
         string script = JSTestEnvironment.Script(JSTestEnvironment.Transpile(App, BuildOptions.Default));
         Assert.Equal(
             "function Holder_Add($this, value) {\n" +
-            "    return $this.Number = ($this.Number | 0) + (value | 0) | 0;\n" +
+            "    return $this.Number = (($this.Number | 0) + (value | 0)) | 0;\n" +
             "}\n",
             JSTestEnvironment.Function(script, "Holder_Add"));
         Assert.Equal(
             "function Holder_Up($this) {\n" +
-            "    return $this.Count = ($this.Count | 0) + 1 | 0;\n" +
+            "    return $this.Count = (($this.Count | 0) + 1) | 0;\n" +
             "}\n",
             JSTestEnvironment.Function(script, "Holder_Up"));
         Assert.Equal(
             "function Holder_Later($this) {\n" +
             "    var $t1;\n" +
-            "    return ($t1 = $this.Count, $this.Count = ($t1 | 0) + 1 | 0, $t1);\n" +
+            "    return ($t1 = $this.Count, $this.Count = (($t1 | 0) + 1) | 0, $t1);\n" +
             "}\n",
             JSTestEnvironment.Function(script, "Holder_Later"));
         Assert.DoesNotContain("written0", script);
@@ -535,26 +540,29 @@ public sealed class CompoundValueTests
     [InlineData(ThreadApp, "python-3.4")]
     [InlineData(App, "python-2.7")]
     [InlineData(ThreadApp, "python-2.7")]
-    public void The_Python_emitter_keeps_the_direct_form_with_and_without_threads(string app, string platform)
+    public void The_Python_emitter_takes_the_lowered_form_with_and_without_threads(string app, string platform)
     {
-        // The new value is made in a temporary of the emitter, stored from it and used from it.
+        // Python has no compound assignment that is a value and no "++": the read, the new value
+        // in the local of the lowered form and the write are three statements, and that is all
+        // the emitter has for such a write.
         string text = PythonTestEnvironment.Program(PythonTestEnvironment.Transpile(app, BuildOptions.Default, platform));
         Assert.Contains(
+            "def Holder_Add(self, value):\n" +
+            "    written0 = self.Number + value\n" +
+            "    self.Number = written0\n" +
+            "    return written0\n",
+            text);
+        Assert.Contains(
             "def Holder_Up(self):\n" +
-            "    _t1 = self.Count + 1\n" +
-            "    if _t1 > 2147483647 or _t1 < -2147483648: _t1 = (_t1 + 0x80000000 & 0xFFFFFFFF) - 0x80000000\n" +
-            "    self.Count = _t1\n" +
-            "    return _t1\n",
+            "    written0 = self.Count + 1\n" +
+            "    self.Count = written0\n" +
+            "    return written0\n",
             text);
         Assert.Contains(
             "def Holder_Later(self):\n" +
-            "    _t1 = self.Count\n" +
-            "    _t2 = _t1 + 1\n" +
-            "    if _t2 > 2147483647 or _t2 < -2147483648: _t2 = (_t2 + 0x80000000 & 0xFFFFFFFF) - 0x80000000\n" +
-            "    self.Count = _t2\n" +
-            "    return _t1\n",
+            "    read0 = self.Count\n" +
+            "    self.Count = read0 + 1\n" +
+            "    return read0\n",
             text);
-        Assert.DoesNotContain("written0", text);
-        Assert.DoesNotContain("read0", text);
     }
 }

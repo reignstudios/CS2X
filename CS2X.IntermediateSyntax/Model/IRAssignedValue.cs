@@ -28,12 +28,12 @@ public enum IRAssignedValueKind
 /// and once more for the value it stores. Another thread can write the place between the two,
 /// and then the value is not the one C# gives.
 ///
-/// <see cref="IRLowering.Direct"/> is the form in the method body, the cheap one: the
+/// <see cref="IRExpressionLowering.Direct"/> is the form in the method body, the cheap one: the
 /// <see cref="IRAssignment"/>, <see cref="IRCompoundAssignment"/> or <see cref="IRIncrement"/>
 /// itself, used as a value. A program with one thread cannot tell it from what C# does
 /// (<see cref="IRLowering.OrderCanBeObserved"/> is false).
 ///
-/// <see cref="IRLowering.Lowered"/> takes the value from where nothing else writes: an
+/// <see cref="IRExpressionLowering.Lowered"/> takes the value from where nothing else writes: an
 /// <see cref="IRSequence"/> whose value is a local of its own (<see cref="Held"/>).
 /// For an assignment it makes the same assignment with the value stored in the local on the way
 /// (<c>place = (written0 = value)</c>). The assignment stays in one piece, so its parts are
@@ -64,7 +64,7 @@ public enum IRAssignedValueKind
 /// <c>+=</c> on a string, are an assignment of what the operator gives, and are among these as
 /// an assignment.
 /// </summary>
-public sealed class IRAssignedValue : IRLowering
+public sealed class IRAssignedValue : IRExpressionLowering
 {
     internal IRAssignedValue(IRMethod method, IRAssignment direct, IRExpression lowered, IRAssignment write, IRLocal? held)
         : base(method, direct, lowered, held != null ? new[] { held } : Array.Empty<IRLocal>())
@@ -136,6 +136,6 @@ public sealed class IRAssignedValue : IRLowering
     public static int UseLowered(IRMethod method, Func<IRAssignedValue, bool> useLowered)
     {
         if (method.AssignedValues.Count == 0) return 0;
-        return IRLowering.UseLowered(method, lowering => lowering is IRAssignedValue value && useLowered(value));
+        return IRExpressionLowering.UseLowered(method, lowering => lowering is IRAssignedValue value && useLowered(value));
     }
 }

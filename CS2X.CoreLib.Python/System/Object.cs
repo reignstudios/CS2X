@@ -74,8 +74,35 @@ namespace System
     {
     }
 
+    /// <summary>
+    /// A nullable value type, "T?". CS2X compiles it as a boxing type: the value in a box, or null
+    /// for no value. The compiler writes every use of these members itself (a test for null, an
+    /// unboxing), so they are declared here for C# to know them and none of them is compiled.
+    /// </summary>
     public struct Nullable<T> where T : struct
     {
+        private readonly bool hasValue;
+        private readonly T value;
+
+        public Nullable(T value)
+        {
+            hasValue = true;
+            this.value = value;
+        }
+
+        public bool HasValue { get { return hasValue; } }
+
+        public T Value { get { return value; } }
+
+        public T GetValueOrDefault() { return value; }
+
+        public T GetValueOrDefault(T defaultValue) { return hasValue ? value : defaultValue; }
+
+        public override bool Equals(object other) { return hasValue ? value.Equals(other) : other == null; }
+
+        public override int GetHashCode() { return hasValue ? value.GetHashCode() : 0; }
+
+        public override string ToString() { return hasValue ? value.ToString() : ""; }
     }
 
     public abstract class Type

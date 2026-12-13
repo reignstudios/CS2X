@@ -83,7 +83,7 @@ Each option applies to the whole build: every project, the core library included
 | `--cast-checks` | off | A wrong cast or unboxing raises `InvalidCastException`. `is` and `as` test the type in every build. |
 | `--arithmetic-checks` | off | Integer division by zero raises `DivideByZeroException`. The smallest integer divided by -1 raises `OverflowException`. |
 | `--argument-checks` | off | Library routines validate their arguments: `Substring`, `Array.Copy`, `new string(...)`, null passed to `Format` and `Parse`. |
-| `--checks` | off | All five checks above, for debugging. It does not turn on `--stack-nulling` or `--static-constructor-checks`. |
+| `--checks` | off | All five checks above, for debugging. It does not turn on `--stack-nulling`. |
 | `--stack-nulling` | off | The locals of generated functions start as zero. Without it they start uninitialized. `[SkipLocalsInit]` in source has no effect either way. |
 
 C# code can test these with `#if`. Each symbol is defined in every project exactly when its option is on: `CS2X_NULL_CHECKS`, `CS2X_BOUNDS_CHECKS`, `CS2X_CAST_CHECKS`, `CS2X_ARITHMETIC_CHECKS`, `CS2X_ARGUMENT_CHECKS`, `CS2X_STACK_NULLING`.
@@ -94,16 +94,15 @@ A program that starts threads gets threads of the system where the platform has 
 
 | Option | Default | What it does |
 |---|---|---|
-| `--static-constructor-checks` | off | With real threads: code of a type that runs on one thread while another thread still runs the type's static constructor waits for it when it uses a static member, as in .NET. Without the option such code sees the statics as they are. Emulated threads always wait. |
 | `--thread-emulation` | off | Runs every thread of the program on one thread of the system, taking turns. A platform without threads gets this without asking; on other platforms it is for testing. Emulated threads behave like real ones before they are fast. Without a kind it is `stackful` where the platform has it, and `nested` otherwise. |
 | `--thread-emulation=stackful` | | Emulation where every thread has its own stack (fibers on Windows). An error for a platform without a way to switch stacks. |
 | `--thread-emulation=nested` | | Emulation in plain C89 without stack switching. A started thread runs to its end on top of another thread's stack, and a program that needs more than that stops with a message. |
 
-The target `js` has no threads. A program that can start a thread is refused when it is transpiled, and these three options are refused for it.
+The target `js` has no threads. A program that can start a thread is refused when it is transpiled, and these options are refused for it.
 
-The target `java` has the threads of Java: every thread of a program is a thread of the Java virtual machine. These three options are refused for it. A Java program always waits for a static constructor that another thread is running, as in .NET, and it does not emulate threads.
+The target `java` has the threads of Java: every thread of a program is a thread of the Java virtual machine. These options are refused for it: it does not emulate threads.
 
-The target `python` has the threads of Python: every thread of a program is a thread of the Python that runs it, and Python lets one of them run at a time. These three options are refused for it. A Python program does what a C program with real threads does without `--static-constructor-checks`: a thread that comes to a type from outside while another thread runs the static constructor of the type waits for it, and code of the type itself does not. It does not emulate threads.
+The target `python` has the threads of Python: every thread of a program is a thread of the Python that runs it, and Python lets one of them run at a time. These options are refused for it: it does not emulate threads.
 
 ## Targets
 
@@ -122,12 +121,12 @@ A target is the output: what the program is transpiled to.
 
 - The program is one file, `<project>.js`, in strict mode and inside one function, so it adds no name to the page or the module that loads it. The syntax is the one of ES5; what it needs beyond that is typed arrays and a few functions of the ES2015 library, which "JavaScript platforms" lists.
 - A project is compiled against `CS2X.CoreLib.JS`. A project file picks the core library by the property `CS2XTarget`, which `cs2x` sets to the name of the target, and every project of the build has the symbol `CS2X_JS`.
-- `long` and `ulong` are two 32-bit numbers each: two variables, two fields, two arguments, two elements of an `Int32Array`. No object is made for a value and `BigInt` is not used, and every operation gives what it gives in C. The other integers and `char` are numbers, `float` is a number kept at single precision, a string is a JavaScript string, and an array of numbers is a typed array.
+- `long` and `ulong` are two 32-bit numbers each: two variables, two fields, two arguments, two elements of an `Int32Array`. No object is made for a value and `BigInt` is not used, and every operation gives what it gives in C. The other integers, `char` and `float` are numbers of JavaScript: an `int` is kept a 32-bit integer, which is its fast form in an engine, and the others are in the range of their type where the program casts them (see "Numbers on each target"). A string is a JavaScript string, and an array of numbers is a typed array.
 - The garbage collector is the one of the engine, which cannot be told to run and reports nothing. No method of `GC` throws: `GC.Collect()` does nothing, and `GC.GetTotalMemory()` and `GC.CollectionCount()` return 0. They are silent; in a build with `--debug` each says so once on standard error.
 - Next to the program `cs2x` writes a page, `<project>.html`, and names it. A browser that loads the page runs the program; the page shows what the program prints, and when the program ends the title of the page ends with its exit code: `(exit code 0)`. Everything is in the two files, so the page loads from a file as well as from a web server. `Main` runs while the page loads, so the page shows the output when `Main` has returned. A program for `node-4` has no page.
 - A page of its own loads the program with one `script` element. Before that it may define an object `cs2x_host` with any of `write(text)`, `error(text)`, `exit(code)` and `args` (an array of strings, the arguments of `Main`). Without it, what the program prints goes to the console of the browser.
 - Unsafe code, native code in a project, and a program that can start a thread are refused when the program is transpiled.
-- Refused on the command line for this target: `--compiler`, `--gc`, `--bdwgc`, `--multi-file`, `--static-constructor-checks` and `--thread-emulation`.
+- Refused on the command line for this target: `--compiler`, `--gc`, `--bdwgc`, `--multi-file` and `--thread-emulation`.
 - The checks (`--null-checks` and the others) and `--stack-nulling` are the same options as for C.
 - `--run` runs the program with node.js: the one `CS2X_NODE` names, else `node` on `PATH`. The exit code of the program is the one of `cs2x`.
 
@@ -141,7 +140,7 @@ A target is the output: what the program is transpiled to.
 - Threads are threads of Java. `lock` is the monitor of the Java object; in a program that calls `Monitor.Enter`, `Monitor.Exit` or `Monitor.TryEnter` itself, every lock of an object is a lock the runtime keeps for it. A `System.Threading.Lock` is a `ReentrantLock`. `Interlocked` and `Volatile` are atomic operations on the variable itself, and a `[ThreadStatic]` field is a field of each thread. A program ends when `Main` has returned and its foreground threads have ended; `IsBackground` counts as it is when the thread is started. A program that cannot start a thread has none of this: `lock` is its body alone.
 - The checks (`--null-checks` and the others) and `--stack-nulling` are the same options as for C, and a check raises the same exception at the same point. Without them, what Java itself finds (a null reference, an index out of range, a wrong cast, an integer division by zero) is an error of Java: no `catch` of the C# program sees it, `finally` blocks run, and a program it ends prints the stack of Java and ends with exit code 1.
 - Unsafe code and native code in a project are refused when the program is transpiled.
-- Refused on the command line for this target: `--single-file`, `--gc`, `--bdwgc`, `--static-constructor-checks`, `--thread-emulation`, and a compiler other than `javac`.
+- Refused on the command line for this target: `--single-file`, `--gc`, `--bdwgc`, `--thread-emulation`, and a compiler other than `javac`.
 - `--compiler javac` and `--run` need a JDK 25 or later: the one `CS2X_JDK` names, else the one `JAVA_HOME` names, else the one whose `javac` is on `PATH`. `cs2x` finds a JDK and never installs or changes one. The `.jar` is run outside `cs2x` with `java -jar <project>.jar`; what follows are the arguments of `Main`.
 - A method of Java can hold 64 KB of code. A C# method that needs more is refused by `javac`, with exit code 3.
 - Older Java releases and Android are not platforms yet.
@@ -151,13 +150,13 @@ A target is the output: what the program is transpiled to.
 - The program is one file, `<project>.py`, which needs nothing but the standard library of Python. It has three parts: a check of the Python that runs it, the runtime of the core library, and below the line `# ---- The program ----` what is made from the C#. That last part is the same text for both platforms, in the syntax Python 2.7 and Python 3 share; only the runtime above it has parts for one or the other.
 - A project is compiled against `CS2X.CoreLib.Python`. A project file picks the core library by the property `CS2XTarget`, which `cs2x` sets to the name of the target, and every project of the build has the symbol `CS2X_PYTHON`.
 - Generic types and generic methods are one class or one function for each combination of types they are used with. A class of C# is a class of Python with `__slots__`, and a method is a function of the module, so a call that is not virtual looks nothing up in a class.
-- An integer is the integer of Python, brought back into the range of its type after every operation that can leave it, so `int`, `long` and the others wrap as in C#. `char` is an integer, `bool` is `True` or `False`, and `double` and `float` are the `float` of Python (see "Floating point (Python target)"). A string is the Unicode string of Python with the UTF-16 units of .NET as its characters. An array is a `list`. A struct is a class whose objects are copied where C# copies the value. A `ref` or `out` parameter is passed in a list of one element; a field or an array element that is passed by reference is copied into it and copied back when the call ends. A delegate is a function, or a method bound to its object.
+- An integer is the integer of Python, which has no size: a sum or a product that leaves the range of its C# type is that number, and a cast of the program brings it back (see "Numbers on each target"). `char` is an integer, `bool` is `True` or `False`, and `double` and `float` are the `float` of Python (see "Floating point (Python target)"). A string is the Unicode string of Python with the UTF-16 units of .NET as its characters. An array is a `list`. A struct is a class whose objects are copied where C# copies the value. A `ref` or `out` parameter is passed in a list of one element; a field or an array element that is passed by reference is copied into it and copied back when the call ends. A delegate is a function, or a method bound to its object.
 - The garbage collector is the one of Python: reference counts, and a collector for objects that refer to each other. No method of `GC` throws. `GC.Collect()` asks Python for a collection. `GC.CollectionCount()` is what Python 3 has counted, and 0 on Python 2.7, which does not count. `GC.GetTotalMemory()` returns 0: Python does not say how much memory is in use. They are silent; in a build with `--debug` a method that returns 0 for that reason says so once on standard error.
 - Threads are threads of Python. `lock` is a lock the runtime keeps for the object while it is used, and a `System.Threading.Lock` has its own. `Interlocked` works on the variable itself, and a `[ThreadStatic]` field is a field of each thread. A program ends when `Main` has returned and its foreground threads have ended. A program that cannot start a thread has none of this: `lock` is its body alone.
 - The checks (`--null-checks` and the others) are the same options as for C, and a check raises the same exception at the same point. A check is written into the program where the C# has the operation, so a build without checks has none. Without them, what a check would have caught is not undefined: it is an error of Python, or the answer Python gives (see "Without the checks (Python target)").
 - `--single-file` and `--stack-nulling` are taken and change nothing: the program is always one file, and a local of Python has no value before it is assigned.
 - Unsafe code and native code in a project are refused when the program is transpiled.
-- Refused on the command line for this target: `--multi-file`, `--compiler`, `--gc`, `--bdwgc`, `--static-constructor-checks` and `--thread-emulation`.
+- Refused on the command line for this target: `--multi-file`, `--compiler`, `--gc`, `--bdwgc` and `--thread-emulation`.
 - `--run` needs the Python of the platform (see "Compilers"). `cs2x` finds a Python and never installs or changes one, and it runs it so that Python writes no cache files (`-B`). The program is run outside `cs2x` with `python <project>.py`; what follows are the arguments of `Main`. Its exit code is the one `Main` returns, 1 after an exception nothing caught, and 70 when the wrong Python started it.
 - `Main` runs on a thread with a large stack (255 MB, and 64 MB in a 32-bit Python), so calls can nest about 1,000,000 deep in Python 3.11 and later and about 130,000 deep in an older Python 3 and in Python 2.7 (65,000 in a 32-bit one). Deeper than that is an error of Python that ends the program. A thread the program starts has a stack of 16 MB (4 MB in a 32-bit Python), which is good for 20,000 nested calls.
 - Python runs a program far slower than the C target does: it is for where Python is what there is. The target is tested with CPython 3.7, 3.14 and 2.7.18. Other implementations of Python and versions of Python 3 before 3.4 are not platforms yet.
@@ -272,6 +271,7 @@ The platforms of the target `python`. Python 2 and Python 3 are two languages to
   - What was tested: Visual C++ 14.16.27023 (`cl` 19.16.27054), for x64 and x86, has the fault, and the whole 14.1x family is taken to have it. Visual C++ 14.29, 14.44 and 14.52 do not have it and keep `/O2`. Visual C++ older than 14.10 was not tested.
   - What it costs: a program for `win-xp-x64` took 1.5 to 3.3 times as long in five measured programs, and about 70 times as long in one that does little but copy structs. The executable is 3% to 8% larger. The generated C is the same as for every other compiler.
   - `cs2x toolchains` says "optimized without /Og" for such a compiler.
+- No C compiler is told that a signed integer wraps around: `-fwrapv` and the like are not passed, to GCC, to Clang or to the compiler of a hosted platform. In generated C a signed integer that leaves its range is undefined behaviour, as in any C ("Numbers on each target").
 - A compiler that cannot build for the platform is refused with a message that says why. Nothing is compiled.
 - `cs2x toolchains` shows what this machine has, and which compiler builds for which platform.
 
@@ -331,10 +331,10 @@ All of these end with exit code 2 and a message on standard error.
 | `--target` with a name that is no target | When the name is a platform, such as `--target win-11`, the message names `--platform`. |
 | `--platform` with a name that is no platform | When the name is a target, such as `--platform c`, the message names `--target`. |
 | a platform the target does not support | The target `c` supports native platforms and hosted platforms, the target `js` supports JavaScript platforms, the target `java` supports Java platforms, and the target `python` supports Python platforms: `--target js --platform win-11`, `--platform es-2015` without `--target js`, `--platform java-25` without `--target java` and `--platform python-2.7` without `--target python` are refused. |
-| `--compiler`, `--gc`, `--bdwgc`, `--multi-file`, `--static-constructor-checks` or `--thread-emulation` with `--target js` | They are options of the target `c`. The message says why the option is not one of JavaScript. |
-| `--single-file`, `--gc`, `--bdwgc`, `--static-constructor-checks` or `--thread-emulation` with `--target java` | The message says why the option is not one of Java. |
+| `--compiler`, `--gc`, `--bdwgc`, `--multi-file` or `--thread-emulation` with `--target js` | They are options of the target `c`. The message says why the option is not one of JavaScript. |
+| `--single-file`, `--gc`, `--bdwgc` or `--thread-emulation` with `--target java` | The message says why the option is not one of Java. |
 | `--compiler` with anything but `javac` or `auto` with `--target java` | A Java program is compiled by the Java compiler of a JDK. |
-| `--multi-file`, `--compiler`, `--gc`, `--bdwgc`, `--static-constructor-checks` or `--thread-emulation` with `--target python` | The message says why the option is not one of Python. |
+| `--multi-file`, `--compiler`, `--gc`, `--bdwgc` or `--thread-emulation` with `--target python` | The message says why the option is not one of Python. |
 | `--gc` with anything but `portable` or `boehm` | |
 | `--thread-emulation=` with anything but `stackful` or `nested` | |
 
@@ -344,6 +344,7 @@ Refused later, with another exit code:
 |---|---|---|
 | a project that does not exist, or a directory without a `.csproj` | 1 | |
 | C# the subset does not have | 1 | The errors name the file and the line. |
+| a project that turns nullable reference types on: `<Nullable>enable</Nullable>`, or any value but `disable` | 1 | CS2X has no nullable reference types (CS2X1009). The message names the project, and nothing is compiled or written. Remove the property, or set it to `disable`. |
 | `--target js` for a program with unsafe code, with native code in a project, or one that can start a thread | 1 | No JavaScript is written. |
 | `--target js --run` and no node.js | 3 | The JavaScript was written before. |
 | `--target java` for a program with unsafe code or with native code in a project | 1 | No Java is written. |
@@ -401,15 +402,106 @@ What a program built by CS2X does differently from the same program on .NET when
 
 ### When a static constructor runs
 
-.NET runs the static constructor of a type when the first member of the type is reached, which is after the arguments of that call, assignment or `new` have been evaluated. A CS2X program runs it before those arguments.
+.NET runs the static constructor of a type (and its static field initializers, which are part of it) when the type is first used. A CS2X program runs every static constructor of the program once when the program starts, before `Main`, on every target. No code asks whether one has run, so the use of a static member costs what the use of a variable costs.
+
+The order is the same on every target, and the text of the program decides it:
+
+1. Types run in the order in which they are declared: the core library first, then each project after the projects it references, the files of a project by path, the types of a file from top to bottom. The types made from one generic type run in the order of their full names.
+2. A type that the static constructor of another type uses runs before that one. A static constructor uses a type when it, or anything it calls, reads or writes a static field of the type, calls a static method or a constructor of it, or makes a delegate from one of its static methods. Calls are followed through every method that can be reached: every override of a virtual method, and the method a delegate is made from.
+3. Where types use each other in a circle, the type of the circle that rule 1 puts first runs last. The others find its static fields as they are before it has run: zero or null, or the value where the initializer is a constant (`static int Size = 8;`).
 
 ```csharp
-Registry.Add(Argument());   // Registry has a static constructor, and this is the first use of Registry
-// .NET:  Argument, the static constructor of Registry, Add
-// CS2X:  the static constructor of Registry, Argument, Add
+public static class Needs { public static int Value = Later.Value + 1; }   // runs second: it uses Later
+public static class Later { public static int Value = 10; }                // runs first
 ```
 
-A program sees it only when the arguments and the static constructor both do something that can be told apart, such as writing to the console or changing the same static field. The test program is `Tests/Runtime/StaticConstructorOrder`.
+What differs from .NET:
+
+- **Every static constructor runs, and before `Main`.** Also the one of a type that the program only uses on a path it never takes. What a static constructor prints comes before what `Main` prints, and it cannot depend on anything `Main` does. Only the types of the program count: a type nothing can reach from `Main` is not part of it.
+- **The order does not depend on what the program does.** .NET runs them in the order of first use at run time. Two types that do not use each other run in the order they are declared, whichever `Main` uses first.
+- **A circle.** .NET lets the type that is used first begin first; in CS2X the type declared first runs last (rule 3). Each type of the circle still sees the default values of the one that has not run.
+- **An exception in a static constructor** is an unhandled exception at the start of the program. There is no `TypeInitializationException`, and no `try` in `Main` can catch it.
+- **Threads.** They all run on the first thread, before any other thread exists, so no thread ever waits for a static constructor. A static constructor that starts a thread and waits for it, while the thread uses the type, hangs a .NET program for ever; in CS2X the thread reads the static fields as they are then, and the program goes on.
+
+The test programs are `Tests/Runtime/StaticConstructorOrder` and `Tests/Runtime/StaticConstructorThread`, each with what CS2X prints (`expected.txt`) and what .NET prints (`dotnet.txt`).
+
+### A nullable value type
+
+A nullable value type (`int?`, `Nullable<T>`) is a boxing type: `null` is no value, and a value is a box, the same one `object o = 5;` makes. A value that goes into a nullable type is boxed, which allocates, and a value that comes out is read from its box. Where speed matters, keep the value in its own type and test for null at the edge (`x ?? 0`, `x.GetValueOrDefault()`, `if (x.HasValue)`).
+
+```csharp
+int? none = null;
+int a = none.Value;        // .NET: InvalidOperationException
+int b = (int)none;         // .NET: InvalidOperationException
+object text = "text";
+int? c = (int?)text;       // .NET: InvalidCastException
+int d = c.Value;
+```
+
+- **The value of one that has none.** Nothing is checked by default: `none.Value` and `(int)none` read through null, as a member of a null reference does. With `--null-checks` they throw `NullReferenceException`, where .NET throws `InvalidOperationException`.
+- **An object of another type.** A cast from `object` to a nullable type is the object itself and is never checked. With `--cast-checks` the wrong type is found where the value is read (`c.Value` above), with `InvalidCastException`, and not at the cast.
+- **What is not there.** `&` and `|` on `bool?`, a conversion operator of a struct applied to a nullable value, `switch` over a nullable value, `+=` and `++` on a nullable value that an indexer or a property with accessors holds, and the static class `System.Nullable`. Each is an error when the program is built, and says what to write.
+- **A generic method.** `ToString`, `Equals` and `GetHashCode` called on a value of a type parameter that is a nullable type holding no value are calls on null, as for a reference; .NET gives `""`, a comparison with null, and `0`. Called on a nullable type that is written out (`int? x; x.ToString()`), they give what .NET gives.
+
+Nullable reference types (`string?`, `#nullable enable`, `<Nullable>enable</Nullable>`, the `!` operator) are not part of CS2X and are refused when the program is built: every reference can be null.
+
+The test programs are `Tests/Apps/Nullables` and, with the checks, `Tests/Apps/NullableChecks`.
+
+### Numbers on each target
+
+A number of a CS2X program is the number of its target, and it does what that number does. Nothing is written into a program to make a number overflow the way the C# type does, or to make `&`, `|`, `^`, `~`, `<<` and `>>` give what they give in C#: where a target has the type and the operator, the two agree, and where it has not, a value can leave the range of its C# type. This holds for every target, C included, and for those that are added. Where it matters, the program says so with a cast (see "By hand" below).
+
+| | C | Java | JavaScript | Python |
+|---|---|---|---|---|
+| `int`: `+` `-` `*`, unary `-` | undefined behaviour where the result leaves the range | wraps around | wraps around | the number as it is |
+| `uint`: `+` `-` | wraps around | wraps around | the number as it is | the number as it is |
+| `uint`: `*` | wraps around | wraps around | wraps around | the number as it is |
+| `byte`, `sbyte`, `short`, `ushort`, `char`: `+=`, `-=`, `++`, `--` and the like | wraps around | wraps around | the number as it is | the number as it is |
+| `long`: `+` `-` `*`, unary `-` | undefined behaviour where the result leaves the range | wraps around | wraps around | the number as it is |
+| `ulong`: `+` `-` `*` | wraps around | wraps around | wraps around | the number as it is |
+| `<<` | the low bits; of `int` and `long` undefined behaviour where a bit is moved into or past the sign | the low bits | the low bits, as a signed 32-bit integer for `int` and `uint` | the number as it is |
+| `&` `\|` `^` `~` | the value of the type | the value of the type | a signed 32-bit integer for `int` and `uint`: below zero where the highest bit is set | those of Python; `~` of an unsigned type is the value of its type |
+| `>>` | the value of the type | the value of the type | the value of the type | that of Python |
+| A shift count of the size of the type or more, or below zero | undefined behaviour (a count that is a constant: modulo the size) | the count modulo the size | the count modulo the size | the count as it is: `1 << 40` is 2^40, and a count below zero is `ValueError` of Python |
+| `float`: arithmetic | single precision | single precision | double precision | double precision |
+| A cast the program writes: `(int)x`, `(byte)x`, `(uint)x` | the value of the type | the value of the type | the value of the type | the value of the type |
+| `(float)x` | single precision | single precision | single precision | changes nothing |
+
+- **C** has the integers and the `float` of C#, with the rules of C. An unsigned integer wraps around as in C#. Three things are undefined behaviour, and nothing is written or passed to a compiler to change that (no `-fwrapv`, no mask on a shift count):
+  - an `int` or a `long` that leaves its range in `+`, `-`, `*`, the unary `-`, `+=`, `++` and the like;
+  - a shift by a count that is the size of the type or more, or below zero (a count that is a constant is written as the count C# uses);
+  - a left shift of an `int` or a `long` that moves a bit into or past the sign. GCC documents that it gives the low bits, and Clang and Visual C++ gave them in every test.
+
+  What a program gets there depends on the compiler and on the code around it: in the tests a product of `int` that left its range was printed as 2147483650 by Clang, and `1 << 33` with the count in a variable gave 0 where C# gives 2. A program that relies on such a number computes it by hand, on the unsigned type (below). A small type (`byte`, `sbyte`, `short`, `ushort`, `char`) is computed as `int`, as in C#, and `+=` and `++` on it wrap around.
+- **Java** has the integers and the `float` of C#, with unsigned operations for the unsigned types, and prints what .NET prints.
+- **JavaScript** has one number, a double. An `int` is kept a 32-bit integer (`(x + y) | 0`, `Math.imul`), because that is the form in which an engine computes with integers: it is faster than the plain sum, so an `int` wraps around as in C#. A `long` or `ulong` is two such integers and wraps around as well. A product of `uint` is `Math.imul` too, since a double cannot hold the low bits of a large product. Every other result is the number as it is: `0u - 1` is -1, `uint.MaxValue + 1` is 4294967296, a `byte` of 250 plus 10 is 260, and a `float` has the digits of a double. A number is exact up to 2^53. `&`, `|`, `^`, `~` and `<<` are the operators of JavaScript, whose result is a signed 32-bit integer (adding `>>> 0` for a `uint` made a generator of shifts and exclusive ors three times as slow). For an `int` that is the value of C#. For a `uint` it is below zero where the highest bit is set: `flags | 0x80000000u` is a number below zero, and `(flags & 0x80000000u) == 0x80000000u` is false; write `(flags & 0x80000000u) != 0`, or cast (`(uint)(flags & 0x80000000u)`). `>>` of a `uint` is `>>>`, which reads its operand as a `uint` and gives one, and integer division gives a value in the range of its type. An element of an array is always in the range of its type, because an array of numbers is a typed array: the value is brought into range when it is stored.
+- **Python** has one integer, which has no size, and one floating-point type, a double. A sum, a difference, a product, a negation and a left shift are the number as it is, however large. So a loop that relies on numbers that wrap around (a hash, a random number generator) computes with numbers that grow in every round: it gets slower and slower, and Python refuses to print a number of more than 4300 digits. `/` and `%` round towards zero as in C#, for values in the range of their type. `&`, `|`, `^` and `>>` are those of Python, which treats a negative number as one with endless leading ones, and `~` of an unsigned type is the value of its type.
+
+What reads a value that has left its range sees it as it is: a comparison, a division, a remainder, a right shift, a conversion to `double`, and `ToString`.
+
+**By hand.** A cast of the program always gives a value of its type, on every target, also a cast to the type the value has already. That is how a program says where it relies on a number that wraps around. A signed number is computed on the unsigned type and cast back: an unsigned integer wraps around in C, and a cast after a signed overflow comes too late there, because the overflow itself is what is undefined.
+
+```csharp
+hash = (int)((uint)hash * 31 + (uint)value);     // a hash in an int
+total = (long)((ulong)total * 31 + (ulong)item); // the same in a long
+state = (uint)(state ^ (state << 13));           // a random number generator in a uint
+seed = (ulong)(seed * 6364136223846793005UL + 1442695040888963407UL);
+level = (byte)(level + 10);                      // instead of: level += 10;
+int low = (total + ten) & 0xFF;                  // a mask does the same
+int bit = 1 << (count & 31);                     // a shift count: the mask C# applies
+int top = (int)((uint)value << 4);               // a left shift that reaches the sign
+float product = (float)(a * b);                  // single precision (not on the Python target)
+```
+
+On the Java, JavaScript and Python targets the cast alone is enough for a signed number as well (`hash = (int)(hash * 31 + value);`), since nothing is undefined there; it is the C target that needs the unsigned type. One cast at the end of a sum of products is enough: the low bits of `+`, `-`, `*`, `<<`, `&`, `|` and `^` do not depend on the bits above them. `/`, `%`, `>>`, a comparison and a conversion need the value in range, so cast before them. On the JavaScript target a total of `uint` values that is never cast loses its low bits beyond 2^53. The unsigned form costs nothing on C and Java; on JavaScript a cast to `uint` is `>>> 0` and one to `int` is `| 0`, and on Python each cast that can change the value is a mask (one that cannot, such as `(long)k` of an `int`, is `int(k)`).
+
+`unchecked(...)` is accepted and changes nothing, on every target: no target has numbers that are checked, so there is nothing to turn off (`checked` is refused when the program is built).
+
+A hash code (`GetHashCode`) is the one of its target as well. It need not be the number .NET gives, nor the one another target gives: equal values have equal hash codes while a program runs, and that is all a program can rely on.
+
+The options that turn checks on are not part of this: `--arithmetic-checks` still raises the exceptions of C# for a division by zero and for the smallest integer divided by -1.
+
+The test program is `Tests/Runtime/Numbers`: the same computations as they come and by hand, with what .NET prints (`dotnet.txt`, which is also what Java prints, `expected.txt`) and what the JavaScript and the Python target print (`expected.js.txt`, `expected.python.txt`). Its part by hand prints the same on every target. For the C target the program is built without its first part (`Tests/Runtime/NumbersByHand`), which has no expected output there. The test applications `Arithmetic`, `CompoundValues`, `IntSums` and `Nullables` have their own expected output for the JavaScript and the Python target for the same reason, `Arrays` and `Threads/ThreadCompoundValues` for the Python target. `Tests/Apps/IntSums`, which is about sums of `int` that leave their range, is not run on the C target, and `Tests/Apps/Long`, which is about 64-bit integers from its first line to its last, is not run on the Python target. The other test applications compute a signed number that wraps around by hand.
 
 ### A 64-bit integer to `double` or `float` with an older Visual C++ (C target)
 
@@ -460,7 +552,7 @@ Add(ref total);
 
 ### Where the Python target takes the fast form (Python target)
 
-A target other than C need not do what .NET does with a primitive in a rare case, and is never made slower for one. The Python target takes the fast form wherever the exact one would cost time in every operation and only tells in such a case. The five sections that follow are the list. What programs rely on all the time is exact: every operation on `int`, `long` and the other integers wraps as in C#, and a `double` is the same 64 bits.
+No target has to do what .NET does with a primitive in a rare case, and none is made slower for one. The Python target takes the fast form wherever the exact one would cost time in every operation and only tells in such a case. "Numbers on each target" and the five sections that follow are the list. A `double` is the same 64 bits as in .NET, and integer division and remainder round towards zero as in C#.
 
 ### Floating point (Python target)
 
@@ -475,9 +567,9 @@ float third = 1f / 3f;
 Console.WriteLine(third * 3f == 1f);   // .NET: True.  Python target: False
 ```
 
-  A `long` or `ulong` converted to `float` is likewise the `double` nearest to it, not the `float`. The test application `Tests/Apps/Long` prints other digits in 16 of its lines for that reason, and has its own expected output for this target (`expected.python.txt`).
+  A `long` or `ulong` converted to `float` is likewise the `double` nearest to it, not the `float`, and a cast to `float` changes nothing. The test program is `Tests/Runtime/Numbers`.
 - **What .NET answers with infinity or NaN is an error of Python** where Python has one: a floating-point division by zero (`ZeroDivisionError`), a floating-point remainder by zero and `Math.Sqrt` of a negative number (`ValueError`), and `Math.Pow` with a result too large for a `double` (`OverflowError`). Nothing is tested before the operation, with or without the check options. The error is not an exception of C#: no `catch` of the program sees it, `finally` blocks run, and a program it ends prints the traceback of Python and ends with exit code 1. Infinity and NaN themselves are values of Python as of .NET, and arithmetic that overflows gives infinity (`double.MaxValue * 2`). The test program is `Tests/Python/FloatErrors`; the test application `Tests/Apps/Arithmetic` divides 0.0 by 0.0 and ends there on this target (`expected.python.txt`, `exitcode.python.txt`).
-- **A `double` or `float` converted to `int`, `uint`, `long` or `ulong` that does not fit in it** is that whole number, outside the range of the type, until the next operation brings it back into the range; .NET gives the nearest value of the type. Infinity and NaN converted to an integer are `OverflowError` and `ValueError` of Python. A conversion to a smaller integer type (`byte`, `short`, `char` and the like) wraps as in .NET.
+- **A `double` or `float` converted to `int`, `uint`, `long` or `ulong` that does not fit in it** is that whole number, outside the range of the type, as every integer of this target can be; .NET gives the nearest value of the type. Infinity and NaN converted to an integer are `OverflowError` and `ValueError` of Python. A cast to a smaller integer type (`byte`, `short`, `char` and the like) keeps the low bits, as in .NET.
 
 ### Without the checks (Python target)
 
@@ -488,7 +580,7 @@ A build without a check option has no checks, as on every target. What the check
 | `--null-checks` | Using a null reference is `AttributeError` or `TypeError` of Python. A call of a method that does not use its object runs; the error comes where a field is read. |
 | `--bounds-checks` | An index past the end of an array or a string is `IndexError` of Python. A negative index counts from the end, as in Python: `a[-1]` is the last element. A new array with a negative length is empty. The test program `Tests/Options/StringEnd`, which reads the character at the length of a string, has its own expected output for this target. |
 | `--cast-checks` | A wrong cast does nothing where it is written; the object is used as it is, and the error of Python comes where a member it does not have is used. Unboxing a null reference with `--cast-checks` and without `--null-checks` raises `InvalidCastException`, where .NET raises `NullReferenceException`. |
-| `--arithmetic-checks` | An integer division or remainder by zero is `ZeroDivisionError` of Python. The smallest `int` or `long` divided by -1 is the positive number, outside the range of the type, until the next operation brings it back into the range. |
+| `--arithmetic-checks` | An integer division or remainder by zero is `ZeroDivisionError` of Python. The smallest `int` or `long` divided by -1 is the positive number, outside the range of the type. |
 
 ### What Python cannot tell apart (Python target)
 
@@ -498,14 +590,10 @@ A build without a check option has no checks, as on every target. What the check
 - `GetHashCode()` is the hash of Python, in 32 bits: other numbers than in .NET.
 - `Thread.Yield()` always returns true.
 
-### Threads and a static constructor (Python target)
-
-Code of a type that one thread runs while another thread still runs the static constructor of the type does not wait for it, and sees the static fields as they are: what a C program with real threads does without `--static-constructor-checks`, an option the Python target does not have. A thread that reaches the type from outside waits, as in .NET. The test program is `Tests/ThreadOptions/StaticConstructorWait`, which prints its `expected.unchecked.txt` on this target.
-
 ### A struct argument and another thread (Python target)
 
 A struct that is passed by value to a function that only reads it is not copied: the function reads the caller's value.
 
-One thread cannot tell that from a copy. The value is passed without a copy only where the function, and everything it calls, stores into nothing but its own variables, so that nothing it does can change what the argument was taken from: not through an object, a static, an array or a `ref` it also has, and not through a method, a delegate, a `Dispose` or a static constructor it runs. A later argument of the same call that changes anything, and a call through a delegate or a virtual method, get a copy as well. What such a function copies, keeps or returns is a value of its own. The test applications are `Tests/Apps/StructArguments` and `Tests/Apps/StructAliases`.
+One thread cannot tell that from a copy. The value is passed without a copy only where the function, and everything it calls, stores into nothing but its own variables, so that nothing it does can change what the argument was taken from: not through an object, a static, an array or a `ref` it also has, and not through a method, a delegate or a `Dispose` it runs. A later argument of the same call that changes anything, and a call through a delegate or a virtual method, get a copy as well. What such a function copies, keeps or returns is a value of its own. The test applications are `Tests/Apps/StructArguments` and `Tests/Apps/StructAliases`.
 
 Several threads cannot tell either, in a program whose threads take a lock around what they share. Where one thread passes a struct while another changes it without a lock, the function can see the change after the call began; in .NET it is the copy that can be half changed.

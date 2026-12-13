@@ -188,12 +188,7 @@ public static class Program
                 case "--stack-nulling":
                     emitterOptions.StackNulling = true;
                     break;
-                case "--static-constructor-checks":
-                    emitterOptions.StaticConstructorChecks = true;
-                    onlyC.Add(argument);
-                    notForJava.Add(argument);
-                    notForPython.Add(argument);
-                    break;
+
                 case "--thread-emulation":
                     emitterOptions.ThreadEmulation = CThreadEmulation.Best;
                     onlyC.Add(argument);
@@ -496,7 +491,7 @@ public static class Program
         {
             "--gc" or "--bdwgc" => "the garbage collector of a Java program is the one of the Java virtual machine that runs it",
             "--single-file" => "a Java program is one .java file for each type, which is what --multi-file means",
-            "--static-constructor-checks" => "a Java program always waits for a static constructor that another thread is running",
+
             _ => "a Java program does not emulate threads"
         };
         return $"cs2x: option '{option}' is not for target 'java': {reason}.";
@@ -604,7 +599,7 @@ public static class Program
             "-c" or "--compiler" => "Python is not compiled. --run runs the program with Python",
             "--gc" or "--bdwgc" => "the garbage collector of a Python program is the one of the Python that runs it",
             "--multi-file" => "a Python program is always one file",
-            "--static-constructor-checks" => "code of a type that another thread runs while the static constructor of the type still runs never waits for it in a Python program",
+
             _ => "a Python program has the threads of Python and does not emulate threads"
         };
         return $"cs2x: option '{option}' is not for target 'python': {reason}.";
@@ -993,15 +988,8 @@ public static class Program
             Threads (System.Threading: Thread, lock, Lock, Monitor, Interlocked, [ThreadStatic]).
             A program that starts threads gets threads of the system where the platform has them
             (every platform but asmjs), built for speed. A program that cannot start a thread
-            pays nothing for them, with or without these options.
-                  --static-constructor-checks
-                                         with real threads: code of a type that runs on one thread
-                                         while another still runs the type's static constructor
-                                         waits for it when it uses a static member, as in .NET.
-                                         Only a static constructor that hands its type to another
-                                         thread before it has finished can tell the difference;
-                                         without the option such code sees the statics as they
-                                         are. Emulated threads always wait.
+            pays nothing for them, with or without this option.
+
                   --thread-emulation[=stackful|nested]
                                          run every thread of the program on one thread of the
                                          system, taking turns. It is what a platform without threads
@@ -1014,14 +1002,11 @@ public static class Program
                                          stack, and a program that needs more than that can give
                                          stops with a message. Without a kind: stackful where
                                          the platform has it, nested otherwise.
-            The target js has no threads: a program that can start one is refused, and so are
-            these two options.
-            The target java has the threads of Java. Both options are refused for it: a Java
-            program always waits for a static constructor another thread is running, and it
-            does not emulate threads.
-            The target python has the threads of Python, which run one at a time. Both options
-            are refused for it: a Python program is what a C program with real threads is
-            without --static-constructor-checks, and it does not emulate threads.
+            The target js has no threads: a program that can start one is refused, and so is
+            this option.
+            The target java has the threads of Java, and the target python has the threads of
+            Python, which run one at a time. The option is refused for both: they do not
+            emulate threads.
 
             Other:
               -q, --quiet                print only diagnostics and program output

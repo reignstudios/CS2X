@@ -87,7 +87,7 @@ public abstract class JSBrowserTests
         BrowserRun run = Run(program, forThisBrowserOnly ? OwnPlatform : null, out BuildOptions options);
         Assert.True(run.Ended, "The program did not end in the browser.\n" + run.Describe());
 
-        string expected = TestEnvironment.ExpectedOutput(program, options);
+        string expected = JSTestEnvironment.ExpectedOutput(program, options);
         int expectedExitCode = TestEnvironment.ExpectedExitCode(program);
         string shown = TestEnvironment.NormalizeNewlines(run.Output);
         if (expectedExitCode == 0) Assert.Equal(expected, shown);

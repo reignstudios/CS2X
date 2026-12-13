@@ -56,7 +56,7 @@ public sealed class DocsTests
         Assert.Contains("--target", options);
         Assert.Contains("-o", options);
         Assert.Contains("--thread-emulation=nested", options);
-        Assert.True(options.Count >= 25, "Options found: " + string.Join(" ", options));
+        Assert.True(options.Count >= 24, "Options found: " + string.Join(" ", options));
         Assert.Equal(
             new[] { "--help", "--version", "-h", "/?", "help", "platforms", "targets", "toolchains" },
             FirstArguments().OrderBy(word => word, StringComparer.Ordinal));

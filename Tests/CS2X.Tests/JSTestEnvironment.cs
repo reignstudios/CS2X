@@ -120,7 +120,24 @@ internal static class JSTestEnvironment
         Assert.Equal(page ? Path.Combine(emit.OutputDirectory, emit.ProgramName + ".html") : null, emit.PageFile);
     }
 
-    /// <summary>Runs a program and compares what it printed and its exit code with expected.txt and exitcode.txt.</summary>
+    /// <summary>
+    /// The expected standard output of a program on the JavaScript target. A program prints the
+    /// same on every target, so the file is expected.txt, or expected.&lt;option&gt;.txt with an
+    /// option that changes the output. Where the JavaScript target differs from .NET (DOCS.md,
+    /// "Numbers on each target": a uint, a byte or a short that leaves the range of its type),
+    /// the folder of the program has expected.js.txt, which is used before expected.txt and
+    /// after the file of an option.
+    /// </summary>
+    public static string ExpectedOutput(string program, BuildOptions options)
+    {
+        string directory = TestEnvironment.ProgramDirectory(program);
+        string own = Path.Combine(directory, "expected.js.txt");
+        bool ofOption = options.CheckArguments().Any(argument => File.Exists(Path.Combine(directory, "expected." + argument.TrimStart('-') + ".txt")));
+        if (!ofOption && File.Exists(own)) return TestEnvironment.NormalizeNewlines(File.ReadAllText(own));
+        return TestEnvironment.ExpectedOutput(program, options);
+    }
+
+    /// <summary>Runs a program and compares what it printed and its exit code with the expected output and exitcode.txt.</summary>
     public static void AssertRuns(string program, BuildOptions options, string? platform = null)
     {
         JSCompileResult compiled = Transpile(program, options, platform);
@@ -130,7 +147,7 @@ internal static class JSTestEnvironment
 
         ProcessResult run = Run(compiled);
         int expectedExitCode = TestEnvironment.ExpectedExitCode(program);
-        Assert.Equal(TestEnvironment.ExpectedOutput(program, options), TestEnvironment.NormalizeNewlines(run.StandardOutput));
+        Assert.Equal(ExpectedOutput(program, options), TestEnvironment.NormalizeNewlines(run.StandardOutput));
         Assert.True(expectedExitCode == run.ExitCode, $"Exit code {run.ExitCode}, expected {expectedExitCode}.\nStandard error:\n{run.StandardError}");
     }
 }

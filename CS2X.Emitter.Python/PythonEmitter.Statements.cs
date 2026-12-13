@@ -37,14 +37,37 @@ public sealed partial class PythonEmitter
         /// </summary>
         public Dictionary<IRLocal, IRAssignment> Made { get; } = new();
 
+        /// <summary>
+        /// The locals a lowered compound assignment, "++" or "--" takes its value from
+        /// (IRCompoundWrite.Old, IRAssignedValue.Held): written once, where the write is, and
+        /// read after it, so nothing that is evaluated later changes them.
+        /// </summary>
+        public HashSet<IRLocal> Settled { get; } = new();
+
+        /// <summary>
+        /// For a lowered compound assignment, "++" or "--" to a field of a struct that is itself
+        /// in a field or an array element: the first assignment of the lowered form that reads
+        /// or writes the place, and the two nodes that name the struct there (HoldStructPlace).
+        /// </summary>
+        public Dictionary<IRAssignment, (IRExpression First, IRExpression Second)> StructPlaces { get; } = new(ReferenceEqualityComparer.Instance);
+
+        /// <summary>Nodes whose value is in a temporary already, and the name of that temporary.</summary>
+        public Dictionary<IRExpression, string> Kept { get; } = new(ReferenceEqualityComparer.Instance);
+
+        /// <summary>
+        /// Locals of a lowered compound write that hold what a struct place is found with and are
+        /// read only where the object of that struct is taken: what each holds is written there,
+        /// and the assignment that fills it (<see cref="Skipped"/>) is not.
+        /// </summary>
+        public Dictionary<IRLocal, IRExpression> Inlined { get; } = new();
+
+        public HashSet<IRExpression> Skipped { get; } = new(ReferenceEqualityComparer.Instance);
+
         /// <summary>The locals the code names.</summary>
         public HashSet<IRLocal> Used { get; } = new();
 
         /// <summary>The statics the function assigns: Python has to be told that they are not locals.</summary>
         public SortedSet<string> Globals { get; } = new(StringComparer.Ordinal);
-
-        /// <summary>The steps of for loops that cannot take their counter out of the range of its type.</summary>
-        public HashSet<IRIncrement> Counters { get; } = new();
 
         public int Temporaries;
         public int Catches;
@@ -59,8 +82,17 @@ public sealed partial class PythonEmitter
         /// <summary>What "continue" of C# continues, innermost last.</summary>
         public List<PLoop> Continues { get; } = new();
 
-        /// <summary>What a goto to a label is, for the labels in scope.</summary>
-        public Dictionary<string, Action<PBlock>> Gotos { get; } = new(StringComparer.Ordinal);
+        /// <summary>The lists of statements whose labels are blocks and loops (the lowered form of their jumps, <see cref="IRJumps"/>).</summary>
+        public Dictionary<IReadOnlyList<IRStatement>, IRJumps> JumpLists { get; } = new(ReferenceEqualityComparer.Instance);
+
+        /// <summary>The block or the loop of each such block and loop.</summary>
+        public Dictionary<IRJumpBlock, PTarget> JumpTargets { get; } = new();
+
+        /// <summary>The state variable and the loop of the parts of a list that is being written.</summary>
+        public Dictionary<IRJumpStates, (string State, PLoop Loop)> JumpStates { get; } = new();
+
+        /// <summary>The selector, the loop and the value that enters a section of a switch that a "goto case" runs again and that is being written.</summary>
+        public Dictionary<IRSwitch, (string Selector, PLoop Loop, Func<IRSwitchSection, string> Entry)> Reentered { get; } = new();
     }
 
     private FunctionState _fn = null!;
@@ -89,6 +121,7 @@ public sealed partial class PythonEmitter
         bool constructor = method.Kind == IRMethodKind.Constructor;
         IRType owner = method.DeclaringType;
         _fn = new FunctionState(method);
+        FindLoweredWrites(method);
         Analyze(method);
 
         var parameters = new List<string>();
@@ -107,17 +140,13 @@ public sealed partial class PythonEmitter
         }
 
         var body = new PBlock();
-        if (AsksOnEntry(method))
-        {
-            // An instance method of a value type can be the first code of the type that runs.
-            body.Add(AskText(owner));
-        }
-        if (method.Kind == IRMethodKind.StaticConstructor)
-        {
-            WriteStaticConstructorStart(owner, body);
-        }
+
         if (constructor) WriteFieldDefaults(method, body);
         WriteEntryChecks(method, body);
+        foreach (IRJumps jumps in method.Jumps)
+        {
+            if (jumps.IsLowered && jumps.Statements != null) _fn.JumpLists.Add(jumps.Statements, jumps);
+        }
         StatementList(method.Body!.Statements, body);
         if (constructor && !(body.Nodes.Count > 0 && body.Nodes[^1] is PJump { Kind: PJumpKind.Return })) body.Add(new PJump(PJumpKind.Return, "self", null));
 
@@ -213,8 +242,7 @@ public sealed partial class PythonEmitter
     ///    takes the object of each instead, and has none before. It cannot when something
     ///    refers to its object across an assignment (it is passed by reference), or when its
     ///    fields can be stored before it has an object (a local that is assigned field by field);
-    ///  * which temporaries are a struct made field by field (FunctionState.Made);
-    ///  * which for loops count in a way that cannot leave the range of the counter.
+    ///  * which temporaries are a struct made field by field (FunctionState.Made).
     /// </summary>
     private void Analyze(IRMethod method)
     {
@@ -222,7 +250,6 @@ public sealed partial class PythonEmitter
         var declared = new HashSet<IRLocal>();
         var fixedLocals = new HashSet<IRLocal>();
         var storedByField = new HashSet<IRLocal>();
-        var loops = new List<IRFor>();
         FindMade(method);
 
         void NoteAssignment(IRLocal local, IRExpression value)
@@ -280,9 +307,6 @@ public sealed partial class PythonEmitter
                     declared.Add(declaration.Local);
                     NoteAssignment(declaration.Local, initializer);
                     break;
-                case IRFor loop:
-                    loops.Add(loop);
-                    break;
                 case IRSwitch switchStatement:
                     // A local declared in one section is in scope in the others, where its declaration has not run.
                     foreach (IRSwitchSection section in switchStatement.Sections)
@@ -336,31 +360,6 @@ public sealed partial class PythonEmitter
             if (storedByField.Contains(local) && !declared.Contains(local) && !local.IsTemporary) continue;
             _fn.Adopting.Add(local);
         }
-
-        foreach (IRFor loop in loops) FindCounter(loop);
-    }
-
-    /// <summary>
-    /// "for (...; i &lt; n; i++)" where the body leaves i alone: i + 1 is at most n, which is a
-    /// value of the type of i, so the step needs nothing that brings it back into range. The
-    /// same holds for "i--" under "i &gt; n".
-    /// </summary>
-    private void FindCounter(IRFor loop)
-    {
-        if (loop.Increments.Count != 1 || loop.Increments[0] is not IRIncrement { Target: IRLocalReference { Local: var local } } step) return;
-        if (_fn.Held.Contains(local) || !IsInteger(Kind(local.Type))) return;
-        if (loop.Condition is not IRBinary { Left: IRLocalReference { Local: var tested } } condition || !ReferenceEquals(tested, local)) return;
-
-        bool bounded = step.IsDecrement
-            ? condition.Operator == IRBinaryOperator.GreaterThan
-                || (condition.Operator == IRBinaryOperator.GreaterThanOrEqual && IsSigned(Kind(local.Type)) && condition.Right is IRLiteral { Value: not null } low && ToInt64(low.Value!) > int.MinValue)
-            : condition.Operator == IRBinaryOperator.LessThan;
-        if (!bounded || IRWalk.Writes(condition.Right, local)) return;
-        foreach (IRExpression expression in IRWalk.TopLevelExpressions(loop.Body))
-        {
-            if (IRWalk.Writes(expression, local)) return;
-        }
-        _fn.Counters.Add(step);
     }
 
     /// <summary>
@@ -531,7 +530,7 @@ public sealed partial class PythonEmitter
 
             case IRContinue:
                 if (_fn.Continues.Count == 0) throw new PythonEmitException($"Internal error: a continue outside a loop in '{_fn.Method.DisplayName}'.");
-                block.Add(new PJump(PJumpKind.Continue, null, _fn.Continues[^1]));
+                block.Add(new PJump(PJumpKind.Continue, null, _fn.Continues[^1]) { IsWritten = true });
                 break;
 
             case IRReturn returned:
@@ -546,13 +545,45 @@ public sealed partial class PythonEmitter
                 }
                 break;
 
-            case IRGoto jump:
-                if (!_fn.Gotos.TryGetValue(jump.Label, out Action<PBlock>? write))
+            case IRJumpBlock jumpBlock:
                 {
-                    throw new PythonEmitException(
-                        $"'{_fn.Method.DisplayName}' has a goto to the label '{jump.Label}', which is inside another switch section and not at its start. The Python target does not support that jump yet.");
+                    PTarget target = _fn.JumpTargets[jumpBlock];
+                    StatementList(jumpBlock.Statements, target.Body);
+
+                    // The loop runs once unless a goto continues it.
+                    if (jumpBlock.IsLoop) target.Body.Add(new PJump(PJumpKind.Break, null, target));
+                    block.Add(target);
+                    break;
                 }
-                write(block);
+
+            case IRJumpStates states:
+                WriteJumpStates(states, block);
+                break;
+
+            case IRGoto jump:
+                switch (jump.Target)
+                {
+                    case IRJumpBlock jumpBlock:
+                        block.Add(new PJump(jumpBlock.IsLoop ? PJumpKind.Continue : PJumpKind.Break, null, _fn.JumpTargets[jumpBlock]));
+                        break;
+                    case IRJumpStates states:
+                        {
+                            (string state, PLoop again) = _fn.JumpStates[states];
+                            block.Add($"{state} = {jump.Part.ToString(CultureInfo.InvariantCulture)}");
+                            block.Add(new PJump(PJumpKind.Continue, null, again));
+                            break;
+                        }
+                    case IRSwitch entered:
+                        {
+                            (string selector, PLoop again, Func<IRSwitchSection, string> entry) = _fn.Reentered[entered];
+                            block.Add($"{selector} = {entry(jump.Section!)}");
+                            block.Add(new PJump(PJumpKind.Continue, null, again));
+                            break;
+                        }
+                    default:
+                        throw new PythonEmitException(
+                            $"'{_fn.Method.DisplayName}' has a goto to the label '{jump.Label}', which is inside another switch section and not at its start. The Python target does not support that jump yet.");
+                }
                 break;
 
             case IRThrow thrown:
@@ -643,21 +674,21 @@ public sealed partial class PythonEmitter
     //
     // Python has no switch that fits and no goto. A switch is a chain of "if" and "elif" inside
     // a block that "break" leaves (PythonCode.cs drops a "break" at the end of a section, which
-    // is nearly all of them). What a goto becomes depends on where its label is:
+    // is nearly all of them). For a goto this emitter takes the lowered form of every jump,
+    // which IntermediateSyntax has (IRJumps) and which says what a goto is by where its label is:
     //
     //   forward, to a label later in the same list of statements (or out of statements nested in
-    //   that list): the statements from the goto up to the label are a block, and the goto
-    //   leaves it.
+    //   that list): the statements from the goto up to the label are a block (IRJumpBlock), and
+    //   the goto leaves it.
     //
-    //   backward: the statements from the label on are a loop that runs once, and the goto
-    //   continues it.
+    //   backward: the statements from the label on are a block that is a loop and runs once, and
+    //   the goto continues it.
     //
-    //   Blocks and loops of several labels must nest. A block is made to begin early enough for
-    //   that, so jumps forward always nest, and so does a jump forward out of a loop. Where they
-    //   still do not (a jump into the statements a backward jump repeats), that one list becomes
-    //   a loop over a state variable: the statements after each label are an "if" that is
-    //   entered when the state is at most the number of the label, so that the code runs on
-    //   from one part into the next as it did, and a goto sets the state and continues the loop.
+    //   Where the blocks and loops of a list do not nest (a jump into the statements a backward
+    //   jump repeats), the list is parts (IRJumpStates), written as a loop over a state
+    //   variable: each part is an "if" that is entered when the state is at most the number of
+    //   the part, so that the code runs on from one part into the next as it did, and a goto
+    //   sets the state and continues the loop.
     //
     //       _t1 = 0
     //       while True:
@@ -667,238 +698,43 @@ public sealed partial class PythonEmitter
     //               ...
     //           break
     //
-    //   "goto case" and "goto default": the label is the start of a switch section. The value
+    //   "goto case" and "goto default": the goto names the switch and the section. The value
     //   the switch is over is kept in a variable, the goto sets it to the value of that case and
     //   runs the switch again.
     //
-    // A label's scope is the block it is in, so every goto to it is in that list of statements
-    // or nested in it. A function without goto has none of this: its code is what it would be if
-    // the emitter knew no goto. How a jump out of several loops is written is decided afterwards
+    // A function without goto has none of this: its code is what it would be if the emitter
+    // knew no goto. How a jump out of several loops is written is decided afterwards
     // (PythonCode.cs).
     // ---------------------------------------------------------------------------------------------
 
-    /// <summary>The statements of a list, with a labeled statement (a block of a label and its statement) taken apart so the label is in the list.</summary>
-    private static List<IRStatement> Flatten(IReadOnlyList<IRStatement> statements)
-    {
-        var result = new List<IRStatement>(statements.Count);
-        void Add(IRStatement statement)
-        {
-            if (statement is IRBlock { Statements.Count: 2 } block && block.Statements[0] is IRLabel)
-            {
-                result.Add(block.Statements[0]);
-                Add(block.Statements[1]);
-            }
-            else
-            {
-                result.Add(statement);
-            }
-        }
-        foreach (IRStatement statement in statements) Add(statement);
-        return result;
-    }
-
-    private sealed class Interval
-    {
-        public int Start;
-        public int End;
-        public bool IsLoop;
-        public PTarget Target = null!;
-    }
-
-    /// <summary>
-    /// True when <paramref name="b"/> begins inside <paramref name="a"/> and does not end inside
-    /// it. A block leads to the statement after its end, so a block that ends where a loop ends
-    /// leads out of the loop: it is not inside it either.
-    /// </summary>
-    private static bool Crosses(Interval a, Interval b)
-    {
-        if (!(a.Start < b.Start && b.Start <= a.End)) return false;
-        return a.End < b.End || (a.End == b.End && a.IsLoop && !b.IsLoop);
-    }
-
     private void StatementList(IReadOnlyList<IRStatement> statements, PBlock block)
     {
-        if (!_fn.HasGoto)
+        // The blocks and loops of a list are made before anything in the list is written.
+        if (_fn.JumpLists.Count > 0 && _fn.JumpLists.TryGetValue(statements, out IRJumps? jumps))
         {
-            foreach (IRStatement statement in statements) Statement(statement, block);
-            return;
+            foreach (IRJumpBlock jumpBlock in jumps.Blocks) _fn.JumpTargets[jumpBlock] = jumpBlock.IsLoop ? new PLoop(null) : new PLabeled();
         }
-
-        List<IRStatement> list = Flatten(statements);
-        var positions = new Dictionary<string, int>(StringComparer.Ordinal);
-        for (int i = 0; i < list.Count; i++)
-        {
-            // A label a switch already took as the start of one of its sections is not this list's.
-            if (list[i] is IRLabel label && !_fn.Gotos.ContainsKey(label.Name)) positions[label.Name] = i;
-        }
-
-        var intervals = new List<Interval>();
-        var blocks = new Dictionary<string, Interval>(StringComparer.Ordinal);
-        var loops = new Dictionary<string, Interval>(StringComparer.Ordinal);
-        if (positions.Count > 0)
-        {
-            for (int i = 0; i < list.Count; i++)
-            {
-                foreach (IRStatement nested in IRWalk.StatementsAndSelf(list[i]))
-                {
-                    if (nested is not IRGoto jump || !positions.TryGetValue(jump.Label, out int position)) continue;
-                    if (i < position)
-                    {
-                        if (!blocks.TryGetValue(jump.Label, out Interval? forward))
-                        {
-                            forward = new Interval { Start = i, End = position - 1 };
-                            blocks.Add(jump.Label, forward);
-                            intervals.Add(forward);
-                        }
-                    }
-                    else
-                    {
-                        if (!loops.TryGetValue(jump.Label, out Interval? backward))
-                        {
-                            backward = new Interval { Start = position, End = i, IsLoop = true };
-                            loops.Add(jump.Label, backward);
-                            intervals.Add(backward);
-                        }
-                        backward.End = Math.Max(backward.End, i);
-                    }
-                }
-            }
-        }
-
-        if (intervals.Count == 0)
-        {
-            foreach (IRStatement statement in list) Statement(statement, block);
-            return;
-        }
-
-        // A block may begin earlier than the first jump out of it: where it crosses something
-        // that begins before it (another block, or a loop the jump leaves), it begins there
-        // instead, and the two nest. Jumps forward alone therefore always nest. What is left
-        // crossing is a jump into a loop of a backward jump, which only a state expresses.
-        bool moved = true;
-        while (moved)
-        {
-            moved = false;
-            foreach (Interval a in intervals)
-            {
-                foreach (Interval b in intervals)
-                {
-                    if (b.IsLoop || !Crosses(a, b)) continue;
-                    b.Start = a.Start;
-                    moved = true;
-                }
-            }
-        }
-
-        var saved = new Dictionary<string, Action<PBlock>>(_fn.Gotos, StringComparer.Ordinal);
-        bool nests = true;
-        foreach (Interval a in intervals)
-        {
-            foreach (Interval b in intervals)
-            {
-                if (Crosses(a, b)) nests = false;
-            }
-        }
-
-        if (nests) WriteNestedJumps(list, intervals, blocks, loops, block);
-        else WriteStateMachine(list, blocks.Keys.Concat(loops.Keys).Distinct().OrderBy(name => positions[name]).ToList(), positions, block);
-
-        _fn.Gotos.Clear();
-        foreach (KeyValuePair<string, Action<PBlock>> entry in saved) _fn.Gotos.Add(entry.Key, entry.Value);
+        foreach (IRStatement statement in statements) Statement(statement, block);
     }
 
-    private void WriteNestedJumps(List<IRStatement> list, List<Interval> intervals, Dictionary<string, Interval> blocks, Dictionary<string, Interval> loops, PBlock block)
-    {
-        foreach (Interval interval in intervals) interval.Target = interval.IsLoop ? new PLoop(null) : new PLabeled();
-
-        // Which goto means what depends on where it is: before the label it leaves the block, after it it continues the loop.
-        void SetGotos(int index)
-        {
-            foreach (KeyValuePair<string, Interval> forward in blocks)
-            {
-                PTarget target = forward.Value.Target;
-                if (index <= forward.Value.End) _fn.Gotos[forward.Key] = into => into.Add(new PJump(PJumpKind.Break, null, target));
-            }
-            foreach (KeyValuePair<string, Interval> backward in loops)
-            {
-                PTarget target = backward.Value.Target;
-                if (index >= backward.Value.Start) _fn.Gotos[backward.Key] = into => into.Add(new PJump(PJumpKind.Continue, null, target));
-            }
-        }
-
-        var open = new HashSet<Interval>();
-        void Range(int from, int to, PBlock into)
-        {
-            int i = from;
-            while (i <= to)
-            {
-                Interval? next = null;
-                foreach (Interval interval in intervals)
-                {
-                    if (interval.Start != i || open.Contains(interval)) continue;
-
-                    // The longest first; of a block and a loop with the same end the block, which leads out of the loop.
-                    if (next == null || interval.End > next.End || (interval.End == next.End && next.IsLoop && !interval.IsLoop)) next = interval;
-                }
-
-                if (next == null)
-                {
-                    SetGotos(i);
-                    Statement(list[i], into);
-                    i++;
-                    continue;
-                }
-
-                open.Add(next);
-                Range(next.Start, next.End, next.Target.Body);
-
-                // The loop runs once unless a goto continues it.
-                if (next.IsLoop) next.Target.Body.Add(new PJump(PJumpKind.Break, null, next.Target));
-                into.Add(next.Target);
-                i = next.End + 1;
-            }
-        }
-
-        Range(0, list.Count - 1, block);
-    }
-
-    private void WriteStateMachine(List<IRStatement> list, List<string> labels, Dictionary<string, int> positions, PBlock block)
+    private void WriteJumpStates(IRJumpStates states, PBlock block)
     {
         string state = NewTemporary();
         var loop = new PLoop(null);
-        var cases = new Dictionary<int, int>();
-        for (int i = 0; i < labels.Count; i++)
-        {
-            string number = (i + 1).ToString(CultureInfo.InvariantCulture);
-            cases[positions[labels[i]]] = i + 1;
-            _fn.Gotos[labels[i]] = into =>
-            {
-                into.Add($"{state} = {number}");
-                into.Add(new PJump(PJumpKind.Continue, null, loop));
-            };
-        }
+        _fn.JumpStates[states] = (state, loop);
 
         // Each part is entered from the part before it, or by a goto to its label.
-        var current = new PIf($"{state} <= 0");
-        loop.Body.Add(current);
-        for (int i = 0; i < list.Count; i++)
+        for (int i = 0; i < states.Parts.Count; i++)
         {
-            if (cases.TryGetValue(i, out int number))
-            {
-                current = new PIf($"{state} <= {number.ToString(CultureInfo.InvariantCulture)}");
-                loop.Body.Add(current);
-            }
-            else
-            {
-                Statement(list[i], current.Then);
-            }
+            var current = new PIf($"{state} <= {i.ToString(CultureInfo.InvariantCulture)}");
+            loop.Body.Add(current);
+            StatementList(states.Parts[i].Statements, current.Then);
         }
 
         block.Add($"{state} = 0");
         loop.Body.Add(new PJump(PJumpKind.Break, null, loop));
         block.Add(loop);
     }
-
     /// <summary>A value of the type a switch is over that is none of its cases: what "goto default" sets.</summary>
     private static string UnusedLabel(IRSwitch switchStatement, Func<IRLiteral, string> caseLabel)
     {
@@ -919,32 +755,6 @@ public sealed partial class PythonEmitter
 
     private void WriteSwitch(IRSwitch switchStatement, PBlock block)
     {
-        // The labels at the start of a section that something in the switch jumps to: "goto case" and "goto default".
-        var bodies = new List<IReadOnlyList<IRStatement>>();
-        var entries = new Dictionary<string, IRSwitchSection>(StringComparer.Ordinal);
-        if (_fn.HasGoto)
-        {
-            var used = new HashSet<string>(StringComparer.Ordinal);
-            foreach (IRStatement nested in IRWalk.StatementsAndSelf(switchStatement))
-            {
-                if (nested is IRGoto jump) used.Add(jump.Label);
-            }
-            foreach (IRSwitchSection section in switchStatement.Sections)
-            {
-                List<IRStatement> body = Flatten(section.Body);
-                bodies.Add(body);
-                for (int i = 0; i < body.Count && body[i] is IRLabel label; i++)
-                {
-                    if (used.Contains(label.Name) && !_fn.Gotos.ContainsKey(label.Name)) entries[label.Name] = section;
-                }
-            }
-        }
-        else
-        {
-            foreach (IRSwitchSection section in switchStatement.Sections) bodies.Add(section.Body);
-        }
-
-        var saved = new Dictionary<string, Action<PBlock>>(_fn.Gotos, StringComparer.Ordinal);
         IRType valueType = switchStatement.Value.Type;
 
         // A label is written in the type of the value, whatever type the constant has.
@@ -953,7 +763,7 @@ public sealed partial class PythonEmitter
         // The value is tested once for each section, so it is a name.
         Py value = Expr(switchStatement.Value, block);
         string selector = value.Text;
-        if (entries.Count > 0 || !IsSimpleText(value))
+        if (switchStatement.IsReentered || !IsSimpleText(value))
         {
             selector = NewTemporary();
             block.Add($"{selector} = {value.Text}");
@@ -961,19 +771,12 @@ public sealed partial class PythonEmitter
 
         PBlock into = block;
         PLoop? loop = null;
-        if (entries.Count > 0)
+        if (switchStatement.IsReentered)
         {
-            PLoop again = loop = new PLoop(null);
-            foreach (KeyValuePair<string, IRSwitchSection> entry in entries)
-            {
-                // A value that is no case of the switch reaches "default".
-                string target = entry.Value.Labels.Count > 0 ? caseLabel(entry.Value.Labels[0]) : UnusedLabel(switchStatement, caseLabel);
-                _fn.Gotos[entry.Key] = jump =>
-                {
-                    jump.Add($"{selector} = {target}");
-                    jump.Add(new PJump(PJumpKind.Continue, null, again));
-                };
-            }
+            // "goto case" and "goto default" in it: the value is kept, and the switch can run again.
+            // A value that is no case of the switch reaches "default".
+            loop = new PLoop(null);
+            _fn.Reentered[switchStatement] = (selector, loop, section => section.Labels.Count > 0 ? caseLabel(section.Labels[0]) : UnusedLabel(switchStatement, caseLabel));
             into = loop.Body;
         }
 
@@ -991,15 +794,15 @@ public sealed partial class PythonEmitter
                 continue;
             }
             string condition = section.Labels.Count == 1
-                ? $"{selector} == {caseLabel(section.Labels[0])}"
+                ? $"{selector} == {P(Literal(valueType, section.Labels[0].Value), PrecCompare + 1)}"
                 : $"{selector} in ({string.Join(", ", section.Labels.Select(caseLabel))})";
             var test = new PIf(condition);
-            StatementList(bodies[i], test.Then);
+            StatementList(section.Body, test.Then);
             test.Else = new PBlock();
             current.Add(test);
             current = test.Else;
         }
-        if (fallback >= 0) StatementList(bodies[fallback], current);
+        if (fallback >= 0) StatementList(switchStatement.Sections[fallback].Body, current);
         _fn.Breaks.RemoveAt(_fn.Breaks.Count - 1);
         into.Add(choice);
 
@@ -1008,8 +811,5 @@ public sealed partial class PythonEmitter
             loop.Body.Add(new PJump(PJumpKind.Break, null, loop));
             block.Add(loop);
         }
-
-        _fn.Gotos.Clear();
-        foreach (KeyValuePair<string, Action<PBlock>> entry in saved) _fn.Gotos.Add(entry.Key, entry.Value);
     }
 }

@@ -45,13 +45,13 @@ public static class Program
         }
 
         string name = null;
-        // "?.", "?[]" and "??=" are supported. The value of a "?." that ends in a member of a value
-        // type is a nullable value type, which is not: only as a statement and under "??".
+        // "?.", "?[]" and "??=" are supported, and so is the value of a "?." that ends in a member
+        // of a value type, which is a nullable value type.
         string upper = name?.ToUpper();
         name ??= "x";
         int size = name?.Length ?? 0;
-        var length = name?.Length; // expect: CS2X1010
-        bool empty = name?.Length == 0; // expect: CS2X1010
+        var length = name?.Length;
+        bool empty = name?.Length == 0;
         Console.WriteLine(size + " " + (length == null) + " " + empty);
         string text = name ?? throw new Exception("missing");
 
@@ -70,8 +70,10 @@ public static class Program
         ref int first = ref numbers[0]; // expect: CS2X1017
         first = more[0] + grid[0, 0];
 
-        int? maybe = null; // expect: CS2X1009
-        Console.WriteLine(maybe == null);
+        // A nullable value type is supported; a nullable reference type is not.
+        int? maybe = null;
+        string? unknown = null; // expect: CS2X1009
+        Console.WriteLine((maybe == null) + unknown);
 
         unsafe // expect: CS2X1011
         {

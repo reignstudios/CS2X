@@ -206,7 +206,7 @@ public sealed class ThrowExpressionTests
             new[]
             {
                 "Missing* t1;",
-                "if (!(value > ((cs2x_int64)0)))",
+                "if (!(value > 0))",
                 "{",
                 "t1 = (Missing*)cs2x_object_new(((const cs2x_type*)&Missing__vt));",
                 "Missing__ctor(t1, cs2x_string_concat((cs2x_string*)&String_N, System_Int64_ToString(value)), 7);",
@@ -222,7 +222,7 @@ public sealed class ThrowExpressionTests
         int thrower = Array.IndexOf(lines, signature);
         Assert.True(thrower >= 0, "The definition of the method that throws was not found.");
         Assert.Equal(new[] { "{", "    cs2x_throw(((cs2x_object*)exception));", "}" }, lines[(thrower + 1)..(thrower + 4)]);
-        Assert.Contains(lines, line => line.Contains("wideSum = ((cs2x_int64)1) + ((wide > ((cs2x_int64)0)) ? wide : (", StringComparison.Ordinal)
+        Assert.Contains(lines, line => line.Contains("wideSum = ((cs2x_int64)1) + ((wide > 0) ? wide : (", StringComparison.Ordinal)
             && line.EndsWith("m_CS2X_ThrowExpression_Of_Int64((System_Exception*)t3)));", StringComparison.Ordinal));
 
         // No other function of the program is marked.
@@ -244,8 +244,8 @@ public sealed class ThrowExpressionTests
         Assert.Equal(
             "function Throws_PositiveWide(value, value$hi) {\n" +
             "    var $t1;\n" +
-            "    if (!(0 < value$hi || (0 === value$hi && 0 < (value >>> 0)))) {\n" +
-            "        throw Missing__ctor(new Missing(), \"not positive \" + (($t1 = System_Int64_ToString(value, value$hi)) === null ? \"\" : $t1), 7);\n" +
+            "    if (!((0 < value$hi) || ((0 === value$hi) && (0 < (value >>> 0))))) {\n" +
+            "        throw Missing__ctor(new Missing(), \"not positive \" + ((($t1 = System_Int64_ToString(value, value$hi)) === null) ? \"\" : $t1), 7);\n" +
             "    }\n" +
             "    return (cs2x_hi = value$hi, value);\n" +
             "}\n",
@@ -265,13 +265,13 @@ public sealed class ThrowExpressionTests
         string source = JavaTestEnvironment.Source(compiled, "program/Throws.java");
         Assert.Contains(
             "    public static long PositiveWide(long value) {\n" +
-            "        if (!(value > 0L)) {\n" +
+            "        if (!(value > 0)) {\n" +
             "            throw program.Missing.$ctor(new program.Missing(), \"not positive \" + cs2x.runtime.Strings.text(system.Int64.ToString(value)), 7);\n" +
             "        }\n" +
             "        return value;\n" +
             "    }\n",
             source);
-        Assert.Contains("wideSum = 1L + ((wide > 0L) ? wide : cs2x_.ThrowExpression.Of_Int64(program.Missing.$ctor(new program.Missing(), \"wide\", 90)));", source);
+        Assert.Contains("wideSum = 1L + ((wide > 0) ? wide : cs2x_.ThrowExpression.Of_Int64(program.Missing.$ctor(new program.Missing(), \"wide\", 90)));", source);
         Assert.Contains(
             "    public static long Of_Int64(system.Exception exception) {\n" +
             "        throw exception;\n" +
@@ -287,7 +287,7 @@ public sealed class ThrowExpressionTests
         string text = PythonTestEnvironment.Program(PythonTestEnvironment.Transpile(App, BuildOptions.Default, platform));
         Assert.Contains(
             "def Throws_PositiveWide(value):\n" +
-            "    if not value > 0:\n" +
+            "    if not (value > 0):\n" +
             "        raise Missing__ctor(Missing(), u\"not positive \" + (System_Int64_ToString(value) or u\"\"), 7)\n" +
             "    return value\n",
             text);
@@ -295,6 +295,6 @@ public sealed class ThrowExpressionTests
             "def CS2X_ThrowExpression_Of_Int64(exception):\n" +
             "    raise exception\n",
             text);
-        Assert.Contains("wideSum = 1 + (wide if wide > 0 else CS2X_ThrowExpression_Of_Int64(Missing__ctor(Missing(), u\"wide\", 90)))\n", text);
+        Assert.Contains("wideSum = 1 + (wide if (wide > 0) else CS2X_ThrowExpression_Of_Int64(Missing__ctor(Missing(), u\"wide\", 90)))\n", text);
     }
 }

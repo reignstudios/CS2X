@@ -410,11 +410,10 @@ public sealed class WrittenOrderTests
         string script = JSTestEnvironment.Script(JSTestEnvironment.Transpile(App, BuildOptions.Default));
         Assert.Equal(
             "function Program_Quiet(local, other) {\n" +
-            "    var result;\n" +
-            "    result = Program_Two(Program_Next(), 1);\n" +
-            "    result = (result | 0) + (Program_Two(Program_Next(), local) | 0) | 0;\n" +
-            "    result = (result | 0) + (Program_Two(Program_Next(), (local | 0) + Math.imul(other, 2) | 0) | 0) | 0;\n" +
-            "    result = (result | 0) + (Program_Two(other, local) | 0) | 0;\n" +
+            "    var result = Program_Two(Program_Next(), 1);\n" +
+            "    result = ((result | 0) + (Program_Two(Program_Next(), local) | 0)) | 0;\n" +
+            "    result = ((result | 0) + (Program_Two(Program_Next(), ((local | 0) + Math.imul(other, 2)) | 0) | 0)) | 0;\n" +
+            "    result = ((result | 0) + (Program_Two(other, local) | 0)) | 0;\n" +
             "    return result;\n" +
             "}\n",
             JSTestEnvironment.Function(script, "Program_Quiet"));
@@ -432,8 +431,7 @@ public sealed class WrittenOrderTests
         string source = JavaTestEnvironment.Source(JavaTestEnvironment.Transpile(App, BuildOptions.Default), "program/Program.java");
         Assert.Contains(
             "    public static int Quiet(int local, int other) {\n" +
-            "        int result = 0;\n" +
-            "        result = program.Program.Two(program.Program.Next(), 1);\n" +
+            "        int result = program.Program.Two(program.Program.Next(), 1);\n" +
             "        result = result + program.Program.Two(program.Program.Next(), local);\n" +
             "        result = result + program.Program.Two(program.Program.Next(), local + (other * 2));\n" +
             "        result = result + program.Program.Two(other, local);\n" +
@@ -459,11 +457,8 @@ public sealed class WrittenOrderTests
             "def Program_Quiet(local, other):\n" +
             "    result = Program_Two(Program_Next(), 1)\n" +
             "    result = result + Program_Two(Program_Next(), local)\n" +
-            "    if result > 2147483647 or result < -2147483648: result = (result + 0x80000000 & 0xFFFFFFFF) - 0x80000000\n" +
-            "    result = result + Program_Two(Program_Next(), (local + other * 2 + 0x80000000 & 0xFFFFFFFF) - 0x80000000)\n" +
-            "    if result > 2147483647 or result < -2147483648: result = (result + 0x80000000 & 0xFFFFFFFF) - 0x80000000\n" +
+            "    result = result + Program_Two(Program_Next(), local + (other * 2))\n" +
             "    result = result + Program_Two(other, local)\n" +
-            "    if result > 2147483647 or result < -2147483648: result = (result + 0x80000000 & 0xFFFFFFFF) - 0x80000000\n" +
             "    return result\n",
             text);
         Assert.Contains(

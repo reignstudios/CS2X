@@ -42,7 +42,7 @@ namespace System
 
         public override int GetHashCode()
         {
-            return TupleHelpers.Hash(Item1) * 31 + TupleHelpers.Hash(Item2);
+            return (int)(TupleHelpers.Hash(Item1) * 31 + TupleHelpers.Hash(Item2));
         }
 
         public override string ToString()
@@ -76,7 +76,7 @@ namespace System
 
         public override int GetHashCode()
         {
-            return (TupleHelpers.Hash(Item1) * 31 + TupleHelpers.Hash(Item2)) * 31 + TupleHelpers.Hash(Item3);
+            return (int)((TupleHelpers.Hash(Item1) * 31 + TupleHelpers.Hash(Item2)) * 31 + TupleHelpers.Hash(Item3));
         }
 
         public override string ToString()
@@ -113,7 +113,7 @@ namespace System
 
         public override int GetHashCode()
         {
-            return ((TupleHelpers.Hash(Item1) * 31 + TupleHelpers.Hash(Item2)) * 31 + TupleHelpers.Hash(Item3)) * 31 + TupleHelpers.Hash(Item4);
+            return (int)(((TupleHelpers.Hash(Item1) * 31 + TupleHelpers.Hash(Item2)) * 31 + TupleHelpers.Hash(Item3)) * 31 + TupleHelpers.Hash(Item4));
         }
 
         public override string ToString()
@@ -152,8 +152,8 @@ namespace System
 
         public override int GetHashCode()
         {
-            return (((TupleHelpers.Hash(Item1) * 31 + TupleHelpers.Hash(Item2)) * 31 + TupleHelpers.Hash(Item3)) * 31 + TupleHelpers.Hash(Item4)) * 31
-                + TupleHelpers.Hash(Item5);
+            return (int)((((TupleHelpers.Hash(Item1) * 31 + TupleHelpers.Hash(Item2)) * 31 + TupleHelpers.Hash(Item3)) * 31 + TupleHelpers.Hash(Item4)) * 31
+                + TupleHelpers.Hash(Item5));
         }
 
         public override string ToString()
@@ -194,8 +194,8 @@ namespace System
 
         public override int GetHashCode()
         {
-            return ((((TupleHelpers.Hash(Item1) * 31 + TupleHelpers.Hash(Item2)) * 31 + TupleHelpers.Hash(Item3)) * 31 + TupleHelpers.Hash(Item4)) * 31
-                + TupleHelpers.Hash(Item5)) * 31 + TupleHelpers.Hash(Item6);
+            return (int)(((((TupleHelpers.Hash(Item1) * 31 + TupleHelpers.Hash(Item2)) * 31 + TupleHelpers.Hash(Item3)) * 31 + TupleHelpers.Hash(Item4)) * 31
+                + TupleHelpers.Hash(Item5)) * 31 + TupleHelpers.Hash(Item6));
         }
 
         public override string ToString()
@@ -239,8 +239,8 @@ namespace System
 
         public override int GetHashCode()
         {
-            return (((((TupleHelpers.Hash(Item1) * 31 + TupleHelpers.Hash(Item2)) * 31 + TupleHelpers.Hash(Item3)) * 31 + TupleHelpers.Hash(Item4)) * 31
-                + TupleHelpers.Hash(Item5)) * 31 + TupleHelpers.Hash(Item6)) * 31 + TupleHelpers.Hash(Item7);
+            return (int)((((((TupleHelpers.Hash(Item1) * 31 + TupleHelpers.Hash(Item2)) * 31 + TupleHelpers.Hash(Item3)) * 31 + TupleHelpers.Hash(Item4)) * 31
+                + TupleHelpers.Hash(Item5)) * 31 + TupleHelpers.Hash(Item6)) * 31 + TupleHelpers.Hash(Item7));
         }
 
         public override string ToString()

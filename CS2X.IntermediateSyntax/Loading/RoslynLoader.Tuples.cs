@@ -188,8 +188,25 @@ public sealed partial class RoslynLoader
         var effects = new List<IRExpression>();
         IRExpression stable = StabilizeTuple(expression, effects);
         var values = new IRExpression[sourceFields.Count];
-        for (int i = 0; i < values.Length; i++) values[i] = new IRFieldAccess(stable, sourceFields[i]);
+        for (int i = 0; i < values.Length; i++)
+        {
+            values[i] = new IRFieldAccess(stable, sourceFields[i]);
+
+            // An element that is or becomes a nullable value: the types of C# say what is boxed.
+            ITypeSymbol? from = TupleElementSymbol(expression.Type, i);
+            ITypeSymbol? to = TupleElementSymbol(target, i);
+            if (to != null && (NullableUnderlying(from) != null || NullableUnderlying(to) != null))
+            {
+                values[i] = ConvertNullable(values[i], from, to, isExplicit);
+            }
+        }
         return MakeTuple(target, targetFields, values, effects, isExplicit);
+    }
+
+    /// <summary>The type C# gives an element of a tuple type, which tells "int?" from object.</summary>
+    private static ITypeSymbol? TupleElementSymbol(IRType type, int index)
+    {
+        return type.Symbol is INamedTypeSymbol { IsTupleType: true } symbol && index < symbol.TupleElements.Length ? symbol.TupleElements[index].Type : null;
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -226,7 +243,9 @@ public sealed partial class RoslynLoader
         IRExpression? result = null;
         for (int i = 0; i < leftFields.Count; i++)
         {
-            IRExpression element = CompareTupleElements(new IRFieldAccess(left, leftFields[i]), new IRFieldAccess(right, rightFields[i]), isEquality);
+            IRExpression element = CompareTupleElements(
+                new IRFieldAccess(left, leftFields[i]), new IRFieldAccess(right, rightFields[i]), isEquality,
+                TupleElementSymbol(left.Type, i), TupleElementSymbol(right.Type, i));
             result = result == null
                 ? element
                 : new IRBinary(BooleanType, isEquality ? IRBinaryOperator.LogicalAnd : IRBinaryOperator.LogicalOr, result, element);
@@ -234,9 +253,25 @@ public sealed partial class RoslynLoader
         return result ?? new IRLiteral(BooleanType, isEquality);
     }
 
-    private IRExpression CompareTupleElements(IRExpression left, IRExpression right, bool isEquality)
+    private IRExpression CompareTupleElements(IRExpression left, IRExpression right, bool isEquality, ITypeSymbol? leftSymbol = null, ITypeSymbol? rightSymbol = null)
     {
         IRBinaryOperator op = isEquality ? IRBinaryOperator.Equal : IRBinaryOperator.NotEqual;
+
+        // Elements that are nullable values: equal when neither has a value, or both have the same one.
+        ITypeSymbol? leftValue = NullableUnderlying(leftSymbol);
+        ITypeSymbol? rightValue = NullableUnderlying(rightSymbol);
+        if (leftValue != null || rightValue != null)
+        {
+            Lifted Element(IRExpression element, ITypeSymbol? underlying)
+            {
+                return underlying == null
+                    ? new Lifted { Value = element }
+                    : new Lifted { Test = HasValue(element), Value = UnboxValue(Repeat(element), underlying), Box = element };
+            }
+            return LiftedEquality(
+                Element(left, leftValue), Element(right, rightValue), isEquality,
+                (leftElement, rightElement) => CompareTupleElements(leftElement, rightElement, isEquality));
+        }
 
         if (TupleFields(left.Type) != null && TupleFields(right.Type) != null) return CompareTuples(left, right, isEquality);
 
@@ -291,6 +326,12 @@ public sealed partial class RoslynLoader
     {
         /// <summary>The type of the target; null for a discard and for nested targets.</summary>
         public IRType? Type;
+
+        /// <summary>
+        /// The type of the target as C# has it, which says what its IntermediateSyntax type does
+        /// not: that it is a nullable value type, and of what (see RoslynLoader.Nullables.cs).
+        /// </summary>
+        public ITypeSymbol? Symbol;
 
         /// <summary>The position of the target among the targets that are written, from the left.</summary>
         public int Index;
@@ -376,12 +417,18 @@ public sealed partial class RoslynLoader
                 return new DeconstructionTarget();
 
             case ILocalReferenceOperation local when isDeclaration || local.IsDeclaration:
-                return StorageTarget(LocalStorage(local.Local), effects, parts);
+                return Typed(StorageTarget(LocalStorage(local.Local), effects, parts));
 
             default:
                 onlyNewVariables = false;
-                if (IsAccessorProperty(operation, out IPropertyReferenceOperation property)) return AccessorTarget(property, effects, parts);
-                return StorageTarget(Expr(operation), effects, parts);
+                if (IsAccessorProperty(operation, out IPropertyReferenceOperation property)) return Typed(AccessorTarget(property, effects, parts));
+                return Typed(StorageTarget(Expr(operation), effects, parts));
+        }
+
+        DeconstructionTarget Typed(DeconstructionTarget target)
+        {
+            target.Symbol = SymbolOf(operation);
+            return target;
         }
     }
 
@@ -573,15 +620,16 @@ public sealed partial class RoslynLoader
 
         Location? saved = _currentLocation;
         _currentLocation = value.Syntax.GetLocation();
-        DeconstructValue(target, Expr(value), isStable: false, direct, effects, assignments, parts);
+        DeconstructValue(target, Expr(value), SymbolOf(value), isStable: false, direct, effects, assignments, parts);
         _currentLocation = saved;
     }
 
     /// <summary>
     /// Assigns a value to a target, or its elements to the nested targets. <paramref name="isStable"/>
     /// says that the value is an element of a tuple that is already held and can be read at any time.
+    /// <paramref name="symbol"/> is the type of the value as C# has it, where that is known.
     /// </summary>
-    private void DeconstructValue(DeconstructionTarget target, IRExpression value, bool isStable, bool direct, List<IRExpression> effects, List<IRExpression> assignments, DeconstructionParts parts)
+    private void DeconstructValue(DeconstructionTarget target, IRExpression value, ITypeSymbol? symbol, bool isStable, bool direct, List<IRExpression> effects, List<IRExpression> assignments, DeconstructionParts parts)
     {
         if (target.Nested == null)
         {
@@ -605,7 +653,9 @@ public sealed partial class RoslynLoader
                 return;
             }
 
-            IRExpression converted = Coerce(value, target.Type!);
+            // A nullable value type on either side is converted as one: "(long? a, int b) = (1, 2)".
+            bool isNullable = target.Symbol != null && symbol != null && (NullableUnderlying(target.Symbol) != null || NullableUnderlying(symbol) != null);
+            IRExpression converted = isNullable ? ConvertNullable(value, symbol, target.Symbol!, false) : Coerce(value, target.Type!);
             // An element of a held tuple is read when it is written. Where the value of the
             // deconstruction is used it is read again for that, so one that is converted in a
             // way that must happen once (a box, a tuple that is made) is held as well.
@@ -652,7 +702,7 @@ public sealed partial class RoslynLoader
 
         for (int i = 0; i < fields.Count; i++)
         {
-            DeconstructValue(target.Nested[i], new IRFieldAccess(value, fields[i]), isStable: true, direct, effects, assignments, parts);
+            DeconstructValue(target.Nested[i], new IRFieldAccess(value, fields[i]), TupleElementSymbol(value.Type, i), isStable: true, direct, effects, assignments, parts);
         }
     }
 }

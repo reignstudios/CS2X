@@ -8,6 +8,13 @@ public abstract class IRStatement
 public sealed class IRBlock : IRStatement
 {
     public List<IRStatement> Statements { get; } = new();
+
+    /// <summary>
+    /// True for a block the program wrote as a statement of its own ("{ ... }" between other
+    /// statements), which is a scope of its own in C#. False for the body of another statement
+    /// and for a block the loader made. A target with block scope writes braces for it.
+    /// </summary>
+    public bool IsWritten { get; internal set; }
 }
 
 public sealed class IREmptyStatement : IRStatement
@@ -22,7 +29,9 @@ public sealed class IRExpressionStatement : IRStatement
 
 /// <summary>
 /// Declares a source local. The local itself lives in <see cref="IRMethod.Locals"/>; this statement
-/// only marks where it is initialized. Without an initializer it is a no-op for most targets.
+/// marks where the program declared it and where it is initialized. A target that declares its
+/// variables at the top of a function writes nothing for one without an initializer; a target
+/// with block scope can declare the local here (<see cref="IRLocalScope.Of"/>).
 /// </summary>
 public sealed class IRLocalDeclaration : IRStatement
 {
@@ -96,6 +105,14 @@ public sealed class IRSwitch : IRStatement
     public IRSwitch(IRExpression value) => Value = value;
     public IRExpression Value { get; internal set; }
     public List<IRSwitchSection> Sections { get; } = new();
+
+    /// <summary>
+    /// True once the jumps into the sections of this switch ("goto case", "goto default") are in
+    /// their lowered form (<see cref="IRJumps"/>): a goto then names this switch and the section
+    /// it enters (<see cref="IRGoto.Target"/>, <see cref="IRGoto.Section"/>), which means that
+    /// the switch runs again as if its value selected that section.
+    /// </summary>
+    public bool IsReentered { get; internal set; }
 }
 
 public sealed class IRBreak : IRStatement
@@ -118,10 +135,67 @@ public sealed class IRLabel : IRStatement
     public string Name { get; }
 }
 
+/// <summary>
+/// A jump to a label. In the direct form the label is an <see cref="IRLabel"/> somewhere in the
+/// method. Once the place of the label is in its lowered form (<see cref="IRJumps"/>) the label
+/// is gone and <see cref="Target"/> says what the jump does.
+/// </summary>
 public sealed class IRGoto : IRStatement
 {
     public IRGoto(string label) => Label = label;
     public string Label { get; }
+
+    /// <summary>
+    /// Null in the direct form. In the lowered form the statement the jump is about, which is
+    /// always around the jump: an <see cref="IRJumpBlock"/> that it leaves (or starts again when
+    /// the block is a loop), an <see cref="IRJumpStates"/> that it continues at
+    /// <see cref="Part"/>, or an <see cref="IRSwitch"/> that it runs again at <see cref="Section"/>.
+    /// </summary>
+    public IRStatement? Target { get; internal set; }
+
+    /// <summary>The part of an <see cref="IRJumpStates"/> the jump continues at.</summary>
+    public int Part { get; internal set; }
+
+    /// <summary>The section of an <see cref="IRSwitch"/> the jump enters.</summary>
+    public IRSwitchSection? Section { get; internal set; }
+}
+
+/// <summary>
+/// Statements that a jump leaves or starts again: what a label is in the lowered form of its
+/// jumps (<see cref="IRJumps"/>). It stands in a method body only where an emitter took that form.
+///
+/// A block that is not a loop runs its statements, and a goto whose <see cref="IRGoto.Target"/>
+/// it is continues with the statement after the block: the label stood there. A block that is a
+/// loop runs its statements once, and such a goto starts them again: the label stood at its
+/// start. A "break" or "continue" of C# inside never means this block; it means the loop or the
+/// switch of C# it meant before.
+/// </summary>
+public sealed class IRJumpBlock : IRStatement
+{
+    internal IRJumpBlock(bool isLoop) => IsLoop = isLoop;
+
+    /// <summary>True when a jump to the block starts it again, false when a jump leaves it.</summary>
+    public bool IsLoop { get; }
+
+    public List<IRStatement> Statements { get; } = new();
+}
+
+/// <summary>
+/// The lowered form of the labels of one list of statements whose jumps cannot be nested blocks
+/// and loops (a jump into statements that a jump backward repeats). The list is cut at every
+/// label into <see cref="Parts"/>: the first part is what stood before the first label, and part
+/// n is what stood after the n-th label. The parts run one after the other, as the statements
+/// did, and the statement ends after the last. A goto whose <see cref="IRGoto.Target"/> this is
+/// continues at the start of the part <see cref="IRGoto.Part"/> says. A target writes it with a
+/// variable for the part and a loop (a switch that falls through in a loop, or a chain of tests).
+/// </summary>
+public sealed class IRJumpStates : IRStatement
+{
+    internal IRJumpStates()
+    {
+    }
+
+    public List<IRBlock> Parts { get; } = new();
 }
 
 /// <summary>Throws an exception object. A null value rethrows the exception of the enclosing catch.</summary>

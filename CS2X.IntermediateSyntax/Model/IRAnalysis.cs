@@ -37,11 +37,71 @@ public static class IRAnalysis
             case IRThis:
                 return true;
             case IRFieldAccess field:
-                return field.Instance == null
-                    ? field.Field.DeclaringType.StaticConstructor == null
-                    : IsRepeatable(field.Instance);
+                // A static field is read where it is: static constructors ran when the program started.
+                return field.Instance == null || IsRepeatable(field.Instance);
             case IRCast { Kind: IRCastKind.Numeric or IRCastKind.Upcast } cast:
                 return IsRepeatable(cast.Operand);
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>
+    /// True when evaluating <paramref name="other"/> cannot change the value the expression gives:
+    /// a constant, <c>this</c> where it is no struct (a reference, or the value of a primitive
+    /// type, which no method of one assigns), or a local or by-value parameter of the method that
+    /// <paramref name="other"/> does not write (it does not assign it, pass it by reference or
+    /// call a method of a struct on it), also behind a numeric conversion or an upcast. Anything
+    /// else can be changed by something this does not see.
+    ///
+    /// This is the question behind "one operand changes what another reads", asked wherever a
+    /// part of an expression is evaluated at another moment than C# evaluates it: by the lowered
+    /// forms of the loader, which hold a part in a local only where the answer is no, and by every
+    /// emitter where its target evaluates in an order of its own or needs a statement for a
+    /// later part. An emitter adds what only its target knows (a variable it keeps in a holder,
+    /// a struct that is an object) and asks here for the rest.
+    /// </summary>
+    public static bool IsUnchangedBy(IRExpression expression, IRExpression other)
+    {
+        switch (expression)
+        {
+            case IRLiteral:
+            case IRDefault:
+                return true;
+            case IRThis:
+                // "this" of a struct is storage of the caller.
+                return expression.Type.Kind != IRTypeKind.Struct;
+            case IRLocalReference local:
+                return !IRWalk.Writes(other, local.Local);
+            case IRParameterReference parameter:
+                // What a by-reference parameter refers to is storage of the caller.
+                return !parameter.Parameter.IsByReference && !IRWalk.Writes(other, parameter.Parameter);
+            case IRCast { Kind: IRCastKind.Numeric or IRCastKind.Upcast } cast:
+                return IsUnchangedBy(cast.Operand, other);
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>The same for everything in <paramref name="others"/>.</summary>
+    public static bool IsUnchangedBy(IRExpression expression, IReadOnlyList<IRExpression> others)
+    {
+        switch (expression)
+        {
+            case IRLiteral:
+            case IRDefault:
+                return true;
+            case IRThis:
+                return expression.Type.Kind != IRTypeKind.Struct;
+            case IRCast { Kind: IRCastKind.Numeric or IRCastKind.Upcast } cast:
+                return IsUnchangedBy(cast.Operand, others);
+            case IRLocalReference:
+            case IRParameterReference:
+                foreach (IRExpression other in others)
+                {
+                    if (!IsUnchangedBy(expression, other)) return false;
+                }
+                return true;
             default:
                 return false;
         }
@@ -59,8 +119,7 @@ public static class IRAnalysis
             case IRThis:
                 return false;
             case IRFieldAccess field:
-                if (field.Instance == null) return field.Field.DeclaringType.StaticConstructor != null;
-                return HasSideEffects(field.Instance);
+                return field.Instance != null && HasSideEffects(field.Instance);
             case IRArrayElement element:
                 return HasSideEffects(element.Array) || HasSideEffects(element.Index);
             case IRUnary unary:
@@ -125,20 +184,19 @@ public static class IRAnalysis
             }
         }
 
-        bool RunsNoStaticConstructor(IRType type) => type.StaticConstructor == null;
 
         foreach (IRExpression expression in IRWalk.AllExpressions(method.Body))
         {
             switch (expression)
             {
                 case IRCall call:
-                    if (call.IsVirtual || !RunsNoStaticConstructor(call.Method.DeclaringType)) return false;
+                    if (call.IsVirtual) return false;
                     // A constructor called by a constructor (base, this) fills in the same new object.
                     if (call.Method.Kind == IRMethodKind.Constructor && !(fillsThis && call.Instance is IRThis)) return false;
                     if (!ChangesNothing(call.Method, known)) return false;
                     break;
                 case IRNewObject creation:
-                    if (!creation.Type.IsReferenceType || !RunsNoStaticConstructor(creation.Type)) return false;
+                    if (!creation.Type.IsReferenceType) return false;
                     if (creation.Constructor != null && !ChangesNothing(creation.Constructor, known)) return false;
                     break;
                 case IRAssignment assignment:
@@ -150,10 +208,7 @@ public static class IRAnalysis
                 case IRIncrement increment:
                     if (!IsOwn(increment.Target)) return false;
                     break;
-                case IRFieldAccess { Instance: null } field:
-                    // Reading it can run the static constructor of its type.
-                    if (!RunsNoStaticConstructor(field.Field.DeclaringType)) return false;
-                    break;
+
             }
         }
         return true;
@@ -181,8 +236,6 @@ public static class IRAnalysis
                 case IRNewObject:
                 case IRNewArray:
                 case IRDelegateCreation:
-                    return false;
-                case IRFieldAccess { Instance: null } field when field.Field.DeclaringType.StaticConstructor != null:
                     return false;
             }
             if (target == null) continue;

@@ -364,14 +364,14 @@ public sealed class NullTestTests
         string text = PythonTestEnvironment.Program(PythonTestEnvironment.Transpile(App, BuildOptions.Default, platform));
         Assert.Contains(
             "def Leaf_NameOr(self, other):\n" +
-            "    return self.Name if self.Name is not None else other\n",
+            "    return self.Name if (self.Name is not None) else other\n",
             text);
 
         text = PythonTestEnvironment.Program(PythonTestEnvironment.Transpile(ThreadApp, BuildOptions.Default, platform));
         Assert.Contains(
             "def Holder_TextOr(self, other):\n" +
             "    held0 = self.Text\n" +
-            "    return held0 if held0 is not None else other\n",
+            "    return held0 if (held0 is not None) else other\n",
             text);
     }
 }

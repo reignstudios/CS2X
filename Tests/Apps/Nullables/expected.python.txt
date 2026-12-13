@@ -1,0 +1,114 @@
+-- basics
+5 none 7 none none
+True False True True False
+5 5 0 9 5
+6 5
+none
+6 7
+-- conversions
+40 none 40 3 7
+40 44 40 2 5000000000 10000000000
+True True 40 True True False
+40 none 40
+40 none none
+True False True
+-- operators
+17 7 60 2 2
+13 13 none none none
+48 6 4 13 9
+-12 -13 12 none
+True False True False False False False
+False True True True False False True
+True False True False False True
+3000000012 12000000000 True True none
+18 none True True
+no none True False True no
+x True 121
+260
+-- writes
+5
+none
+12 12 13 14 14 12
+none none
+6 10 10 9
+none 7 6
+15
+-- coalesce
+3 0 8 3 none 8
+4 -1 2 -1
+5000000000 3
+4 3
+6 6 6
+11 -1 2 5 none 3
+caught no value
+-- members
+4 none 8 7 none 4 none
+True False True True False
+4 -1 14 -1
+9 none none 9 -1 -1
+2 none none
+2 none 5 -1 (2, 3)||
+3 none 3 none
+9||1
+-- kinds
+1 True False (2, 4) False
+False True True True False True
+1 50 2 0
+True True False 1 2 True
+2.5 1.25 -9000000000 18000000000000000000 3.75 True
+-- text
+42||(3, 4)||
+a=42 none= place=(3, 4) nowhere=.
+a=42 none= sum=43 missing=.
+42
+
+True False False True False False True
+True 0 True True
+True True True
+-- places
+4 1 3 none 3
+22
+True none
+False 4 8 none True False
+5 none 2.5 1 0 none
+7 0 False 3 0
+4 none x True False True False
+none 5 False True True True
+3 5 pair
+6 7
+8 none
+5 6 5 pair
+none 9 none 9
+1 2
+none 4
+-- order
+  maybe 1
+  next 2
+3
+  maybe 3
+  next 4
+none
+  next 5
+  maybe 6
+none
+  maybe 7
+  maybe 8
+True
+  maybe 9
+  maybe 10
+True
+  maybe 11
+  next 12
+12
+  maybe 13
+13
+  maybe 14
+  next 15
+15
+  next 16
+  maybe 17
+  next 18
+  next 19
+  next 20
+  next 21
+38 none none 21

@@ -92,7 +92,7 @@ public sealed class AssignedValueTests
         Assert.Same(value, value.Direct.AssignedValue);
         Assert.Same(method, value.Method);
         Assert.False(value.IsLowered);
-        Assert.Single(Nodes(method), expression => expression.Lowering != null);
+        Assert.Single(Nodes(method), expression => expression.AssignedValue != null);
 
         // No local: the lowered form makes the same assignment and reads the value where it is.
         Assert.Null(value.Held);

@@ -6,8 +6,8 @@ using System;
 // from one that copies. Three kinds of program could tell:
 //
 //   - The callee, or something it calls, changes what the argument was taken from by another
-//     path (an object it also has, a static, an array, a ref, a method, a delegate, a Dispose,
-//     a static constructor) and then reads its parameter: it must read the value of the call.
+//     path (an object it also has, a static, an array, a ref, a method, a delegate, a Dispose)
+//     and then reads its parameter: it must read the value of the call.
 //   - The callee only reads its parameter, but copies it, keeps it or gives it back: every
 //     such copy is a value of its own.
 //   - A struct is the argument of a method or a constructor that changes the struct itself.
@@ -168,43 +168,14 @@ public struct ResetterValue : IDisposable
     public void Dispose() { Program.shared = new Vec(630, 640); }
 }
 
-public static class Late
-{
-    public static int Count;
-
-    static Late()
-    {
-        Count = 3;
-        Program.shared = new Vec(710, 720);
-    }
-}
-
-public class LateObject
+public class Plain
 {
     public int Number = 4;
-
-    static LateObject()
-    {
-        Program.shared = new Vec(730, 740);
-    }
 }
 
-public class LateEmpty
-{
-    static LateEmpty()
-    {
-        Program.shared = new Vec(750, 760);
-    }
-}
-
-public struct LateValue
+public struct PlainValue
 {
     public int Number;
-
-    static LateValue()
-    {
-        Program.shared = new Vec(770, 780);
-    }
 
     public int Read(Vec value) { return value.Code() + Number; }
 }
@@ -467,29 +438,17 @@ public static class Program
         return value.Code();
     }
 
-    private static int ViaStaticConstructor(Vec value)
-    {
-        int count = Late.Count;
-        return value.Code() + count;
-    }
-
     private static int ViaNewObject(Vec value)
     {
-        LateObject made = new LateObject();
+        Plain made = new Plain();
         return value.Code() + made.Number;
-    }
-
-    private static int ViaNewEmpty(Vec value)
-    {
-        LateEmpty made = new LateEmpty();
-        return value.Code() + (made != null ? 1 : 0);
     }
 
     private static int ViaValueMethod(Vec value)
     {
-        LateValue late = default;
-        late.Number = 1;
-        return late.Read(value);
+        PlainValue plain = default;
+        plain.Number = 1;
+        return plain.Read(value);
     }
 
     private static int ViaConcat(object teller, Vec value)
@@ -751,9 +710,7 @@ public static class Program
         // What runs without a call being written.
         Show("using", ViaUsing(shared));
         Show("using value", ViaUsingValue(shared));
-        Show("static constructor", ViaStaticConstructor(shared));
         Show("new object", ViaNewObject(shared));
-        Show("new empty", ViaNewEmpty(shared));
         Show("value method", ViaValueMethod(shared));
         Show("concat", ViaConcat(new Teller(), shared));
         Show("lock", ViaLock(shared));

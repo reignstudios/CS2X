@@ -21,16 +21,8 @@ namespace CS2X.Emitter.Python;
 //                                   An object of Python has no lock of its own: the runtime
 //                                   keeps one in a table while a thread holds it or waits.
 //   lock (x), x a Lock              cs2x_lock_enter(x), "try: A finally: cs2x_lock_exit(x)".
-//   static constructors             a thread that needs a type whose static constructor another
-//                                   thread is running waits for it, as in .NET: the flag of
-//                                   the type is set when the static constructor has run, not
-//                                   when it begins, and until then every use goes through
-//                                   cs2x_cctor_run. A use of an initialized type costs what it
-//                                   costs without threads, the test of one flag. Code of the
-//                                   type itself does not ask, as on the C target without
-//                                   "--static-constructor-checks": a static constructor that
-//                                   hands its type to another thread before it has finished
-//                                   lets that thread see the statics as they are then.
+//   static constructors             nothing: they all run on the first thread before Main, so
+//                                   no thread finds a type another thread is initializing.
 //   [ThreadStatic] fields           attributes of one object for each type, which is a
 //                                   threading.local of Python: every thread has its own. A
 //                                   constant initializer applies on the main thread, as on
@@ -71,7 +63,6 @@ public sealed partial class PythonEmitter
     /// <summary>A [ThreadStatic] field as a storage location: an attribute of the object of its type that every thread has its own values in.</summary>
     private string PerThreadPlace(IRField field, PBlock pre)
     {
-        Ask(field.DeclaringType, pre);
         return $"{_names.OfType(field.DeclaringType, "thread")}.{_names.StaticField(field)}";
     }
 
@@ -99,31 +90,6 @@ public sealed partial class PythonEmitter
         w.Close();
         w.Close();
         w.Line($"{_names.OfType(type, "thread")} = {name}()");
-    }
-
-    // ---------------------------------------------------------------------------------------------
-    // Static constructors
-    // ---------------------------------------------------------------------------------------------
-
-    /// <summary>
-    /// The first statement of a static constructor: it sets the flag of its type, as in .NET,
-    /// so that a cycle sees statics that are not set up yet instead of running forever. In a
-    /// program with threads the runtime sets the flag, when the static constructor has run
-    /// (cs2x_cctor_run), and lets a cycle through itself.
-    /// </summary>
-    private void WriteStaticConstructorStart(IRType owner, PBlock body)
-    {
-        if (Threaded) return;
-        string flag = _names.OfType(owner, "cctor_done");
-        _fn.Globals.Add(flag);
-        body.Add($"{flag} = True");
-    }
-
-    /// <summary>What cs2x_cctor_run takes for a type: who runs its static constructor, the lock the others wait for, and where the flag and the static constructor are.</summary>
-    private void WriteStaticConstructorOnce(PythonWriter w, IRType type)
-    {
-        if (!Threaded) return;
-        w.Line($"{_names.OfType(type, "cctor_once")} = [None, None, globals(), \"{_names.OfType(type, "cctor_done")}\", {_names.Method(type.StaticConstructor!)}]");
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -232,7 +198,6 @@ public sealed partial class PythonEmitter
                 break;
 
             case IRFieldAccess { Instance: null } access when IsPerThread(access.Field):
-                Ask(access.Field.DeclaringType, pre);
                 parts.Add(operands.AddText(Atom(_names.OfType(access.Field.DeclaringType, "thread"))));
                 parts.Add(operands.AddText(Atom($"\"{_names.StaticField(access.Field)}\"")));
                 item = false;
@@ -240,7 +205,6 @@ public sealed partial class PythonEmitter
 
             case IRFieldAccess { Instance: null } access:
                 // A static is a name of the file.
-                Ask(access.Field.DeclaringType, pre);
                 parts.Add(operands.AddText(Atom("globals()")));
                 parts.Add(operands.AddText(Atom($"\"{_names.StaticField(access.Field)}\"")));
                 break;
@@ -306,7 +270,6 @@ public sealed partial class PythonEmitter
         bool catches = _program.ExceptionType != null && IsEmittedClass(_program.ExceptionType);
         w.Open("def cs2x_thread_main(thread)");
         if (catches) w.Open("try");
-        if (HasStaticConstructor(entry.DeclaringType)) w.Line(AskText(entry.DeclaringType));
         w.Line($"{_names.Method(entry)}(thread)");
         if (catches)
         {

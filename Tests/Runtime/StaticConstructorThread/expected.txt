@@ -1,0 +1,3 @@
+the static constructor starts a thread and waits for it
+the thread reads the value as it is then: 0
+Main reads the value: 1

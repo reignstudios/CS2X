@@ -89,7 +89,8 @@ public sealed class ProjectLoader
         project.IsExecutable = string.Equals(evaluation.Get("OutputType"), "Exe", StringComparison.OrdinalIgnoreCase)
             || string.Equals(evaluation.Get("OutputType"), "WinExe", StringComparison.OrdinalIgnoreCase);
         project.AllowUnsafe = IsTrue(evaluation.Get("AllowUnsafeBlocks"));
-        project.NullableEnabled = string.Equals(evaluation.Get("Nullable"), "enable", StringComparison.OrdinalIgnoreCase);
+        string nullable = (evaluation.Get("Nullable") ?? "").Trim();
+        if (nullable.Length > 0 && !string.Equals(nullable, "disable", StringComparison.OrdinalIgnoreCase)) project.NullableSetting = nullable;
         project.LanguageVersion = evaluation.Get("LangVersion") is { Length: > 0 } langVersion ? langVersion : null;
 
         foreach (string define in (evaluation.Get("DefineConstants") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))

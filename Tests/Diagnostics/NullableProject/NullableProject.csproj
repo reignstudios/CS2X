@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    A program whose project file turns nullable reference types on. CS2X has none, and refuses
+    the project before it compiles anything (CS2X1009). The source itself is a program CS2X
+    compiles: with the property removed it builds and prints "refused".
+  -->
+  <Import Project="..\..\Apps\Directory.Build.props" />
+
+  <PropertyGroup>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+</Project>

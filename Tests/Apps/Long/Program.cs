@@ -5,6 +5,12 @@ using System.Threading;
 // halves of a value, and every place a value can be in (local, field, static, array element,
 // argument, result, box, tuple, enum). The JavaScript target has no 64-bit integer and prints
 // the same as the C target.
+//
+// Where a signed number leaves its range the program computes with the unsigned type and casts
+// the result ("(long)((ulong)a * (ulong)b)"), and it brings a shift count into the width of
+// the type itself ("count & 63"): in C a signed overflow and a count outside the width are
+// undefined behaviour, and no target is made to do what C# does there (DOCS.md, "Numbers on
+// each target"). The unsigned form gives the bits C# gives, on every target.
 
 public enum Size : long
 {
@@ -180,23 +186,23 @@ public static class Program
         Console.WriteLine(a - (a + b));
         Console.WriteLine(-a - b);
         Console.WriteLine(a + b - 1);
-        Console.WriteLine(max + b);
-        Console.WriteLine(min - b);
-        Console.WriteLine(-min);
+        Console.WriteLine((long)((ulong)max + (ulong)b));
+        Console.WriteLine((long)((ulong)min - (ulong)b));
+        Console.WriteLine((long)(0 - (ulong)min));
         Console.WriteLine(-max);
         Console.WriteLine(-(a + b));
         Console.WriteLine(-zero);
         Console.WriteLine(~a);
         Console.WriteLine(~zero);
-        Console.WriteLine(a * a);
-        Console.WriteLine(a * -a);
-        Console.WriteLine(max * 2);
-        Console.WriteLine(min * -1);
-        Console.WriteLine(root * root);
+        Console.WriteLine((long)((ulong)a * (ulong)a));
+        Console.WriteLine((long)((ulong)a * (ulong)(-a)));
+        Console.WriteLine((long)((ulong)max * 2));
+        Console.WriteLine((long)((ulong)min * ulong.MaxValue));
+        Console.WriteLine((long)((ulong)root * (ulong)root));
         Console.WriteLine((root - 1) * (root - 1));
-        Console.WriteLine(max * max);
-        Console.WriteLine(min * min);
-        Console.WriteLine(max * min);
+        Console.WriteLine((long)((ulong)max * (ulong)max));
+        Console.WriteLine((long)((ulong)min * (ulong)min));
+        Console.WriteLine((long)((ulong)max * (ulong)min));
         Console.WriteLine(zero - a - a - a);
         Console.WriteLine(zero + 0x80000000L + 0x80000000L);
         Console.WriteLine(zero - 0x80000000L - 0x80000000L - 1);
@@ -235,9 +241,9 @@ public static class Program
         m--;
         Console.WriteLine(m);
         m = long.MaxValue;
-        m++;
+        m = (long)((ulong)m + 1);
         Console.WriteLine(m);
-        m--;
+        m = (long)((ulong)m - 1);
         Console.WriteLine(m);
         ulong z = 0;
         z--;
@@ -249,7 +255,7 @@ public static class Program
         c += 0xFFFFFFFFL;
         c -= 10;
         c *= 3;
-        c <<= 33;
+        c = (long)((ulong)c << 33);
         c >>= 2;
         c |= 0xFF;
         c &= ~0xFL;
@@ -299,8 +305,8 @@ public static class Program
             mul = mul * 31 + a * b;
             bits = bits * 31 + ((a & b) ^ (a | ~b));
             neg = neg * 31 + (ulong)(-(long)a) + ~b;
-            sadd = sadd * 31 + ((long)a + (long)b) - ((long)b - (long)a);
-            smul = smul * 31 + (long)a * (long)b;
+            sadd = (long)((ulong)sadd * 31 + (a + b) - (b - a));
+            smul = (long)((ulong)smul * 31 + a * b);
         }
         Console.WriteLine(add);
         Console.WriteLine(sub);
@@ -441,8 +447,8 @@ public static class Program
             long sq = sa / sb;
             long sr = sa % sb;
             if (sq * sb + sr == sa) checkedPairs++;
-            signedQuotients = signedQuotients * 31 + sq;
-            signedRemainders = signedRemainders * 31 + sr;
+            signedQuotients = (long)((ulong)signedQuotients * 31 + (ulong)sq);
+            signedRemainders = (long)((ulong)signedRemainders * 31 + (ulong)sr);
         }
         Console.WriteLine(quotients);
         Console.WriteLine(remainders);
@@ -474,10 +480,10 @@ public static class Program
         Console.WriteLine(a << 0);
         Console.WriteLine(a << 1);
         Console.WriteLine(a << 4);
-        Console.WriteLine(a << 31);
-        Console.WriteLine(a << 32);
-        Console.WriteLine(a << 33);
-        Console.WriteLine(a << 63);
+        Console.WriteLine((long)((ulong)a << 31));
+        Console.WriteLine((long)((ulong)a << 32));
+        Console.WriteLine((long)((ulong)a << 33));
+        Console.WriteLine((long)((ulong)a << 63));
         Console.WriteLine(a >> 1);
         Console.WriteLine(a >> 31);
         Console.WriteLine(a >> 32);
@@ -503,21 +509,22 @@ public static class Program
         Console.WriteLine(-1L << 32);
         Console.WriteLine(-1L >> 32);
 
-        // The count is taken modulo 64, whatever its sign.
+        // C# takes the count modulo 64, whatever its sign. The program does that by hand: a
+        // count outside the width of the type is undefined behaviour in C.
         ulong left = 0, right = 0;
         long arithmetic = 0;
         for (int count = -70; count <= 140; count++)
         {
-            left = left * 31 + (u << count);
-            right = right * 31 + (u >> count);
-            arithmetic = arithmetic * 31 + (n >> count) + (a << count);
+            left = left * 31 + (u << (count & 63));
+            right = right * 31 + (u >> (count & 63));
+            arithmetic = (long)((ulong)arithmetic * 31 + (ulong)(n >> (count & 63)) + ((ulong)a << (count & 63)));
         }
         Console.WriteLine(left);
         Console.WriteLine(right);
         Console.WriteLine(arithmetic);
         int by = 64;
-        Console.WriteLine(a << by);
-        Console.WriteLine(a >> (by + 4));
+        Console.WriteLine((long)((ulong)a << (by & 63)));
+        Console.WriteLine(a >> ((by + 4) & 63));
         Console.WriteLine(u >> (by - 1));
         Console.WriteLine(n >> -1);
 
@@ -525,7 +532,7 @@ public static class Program
         for (int i = 0; i < 200; i++)
         {
             int count = i & 63;
-            rotated = (rotated << count) | (rotated >> (64 - count));
+            rotated = (rotated << count) | (rotated >> ((64 - count) & 63));
             rotated += (ulong)i;
         }
         Console.WriteLine(rotated);
@@ -571,8 +578,8 @@ public static class Program
             {
                 string signed = Order(values[i], values[j]);
                 string unsigned = Order((ulong)values[i], (ulong)values[j]);
-                signedCount = signedCount * 7 + signed.Length + (signed[0] == '<' ? 3 : 0);
-                unsignedCount = unsignedCount * 7 + unsigned.Length + (unsigned[0] == '<' ? 3 : 0);
+                signedCount = (int)((uint)signedCount * 7 + (uint)signed.Length + (signed[0] == '<' ? 3u : 0u));
+                unsignedCount = (int)((uint)unsignedCount * 7 + (uint)unsigned.Length + (unsigned[0] == '<' ? 3u : 0u));
                 if (j == i + 1) line += signed + unsigned + " ";
             }
         }
@@ -753,12 +760,12 @@ public static class Program
             ulong raw = Operand();
             long signed = (long)raw >> 1;
             ulong unsigned = raw >> 1;
-            doubles = doubles * 31 + (long)((double)signed / 3.0);
-            floats = floats * 31 + (long)(float)signed;
+            doubles = (long)((ulong)doubles * 31 + (ulong)(long)((double)signed / 3.0));
+            floats = (long)((ulong)floats * 31 + (ulong)(long)(float)signed);
             unsignedDoubles = unsignedDoubles * 31 + (ulong)((double)unsigned / 5.0);
             unsignedFloats = unsignedFloats * 31 + (ulong)(float)unsigned;
             double fraction = (double)(signed >> 11) / 1024.0;
-            doubles = doubles * 31 + (long)fraction + (long)(fraction * 0.001);
+            doubles = (long)((ulong)doubles * 31 + (ulong)(long)fraction + (ulong)(long)(fraction * 0.001));
             unsignedDoubles = unsignedDoubles * 31 + (ulong)((double)(unsigned >> 12) / 3.0);
         }
         Console.WriteLine(doubles);
@@ -818,26 +825,32 @@ public static class Program
     private static void Hashes()
     {
         Console.WriteLine("-- hashes");
-        Console.WriteLine(0L.GetHashCode());
-        Console.WriteLine(1L.GetHashCode());
-        Console.WriteLine((-1L).GetHashCode());
-        Console.WriteLine(0x100000000L.GetHashCode());
-        Console.WriteLine(0x123456789ABCDEFL.GetHashCode());
-        Console.WriteLine(long.MinValue.GetHashCode());
-        Console.WriteLine(long.MaxValue.GetHashCode());
-        Console.WriteLine(ulong.MaxValue.GetHashCode());
-        Console.WriteLine(0xFEDCBA9876543210UL.GetHashCode());
-        object boxed = 0x123456789ABCDEFL;
-        Console.WriteLine(boxed.GetHashCode());
-        object unsigned = 0xFEDCBA9876543210UL;
-        Console.WriteLine(unsigned.GetHashCode());
-        int all = 0;
+        // A hash code is the one of its target and need not be the one of .NET: what counts is
+        // that equal values have equal hash codes, wherever the value is, and that different
+        // values mostly have different ones.
+        long value = 0x123456789ABCDEFL;
+        long same = 0x123456789ABCDEFL;
+        Console.WriteLine(value.GetHashCode() == same.GetHashCode());
+        Console.WriteLine(0L.GetHashCode() == (value - same).GetHashCode());
+        long least = long.MinValue;
+        Console.WriteLine(long.MinValue.GetHashCode() == least.GetHashCode());
+        object boxed = value;
+        Console.WriteLine(boxed.GetHashCode() == same.GetHashCode());
+        ulong high = 0xFEDCBA9876543210UL;
+        object unsigned = high;
+        Console.WriteLine(unsigned.GetHashCode() == 0xFEDCBA9876543210UL.GetHashCode());
+        Console.WriteLine(ulong.MaxValue.GetHashCode() == (high | ~high).GetHashCode());
+        int equal = 0, different = 0;
         for (int i = 0; i < 2000; i++)
         {
             ulong raw = Operand();
-            all = all * 31 + raw.GetHashCode() + ((long)raw).GetHashCode();
+            ulong copy = raw;
+            object box = (long)raw;
+            if (raw.GetHashCode() == copy.GetHashCode() && ((long)raw).GetHashCode() == box.GetHashCode()) equal++;
+            if (raw.GetHashCode() != (raw + 1).GetHashCode()) different++;
         }
-        Console.WriteLine(all);
+        Console.WriteLine(equal);
+        Console.WriteLine(different > 1900);
     }
 
     private static long Pass(long value)
@@ -876,7 +889,7 @@ public static class Program
 
     private static long Factorial(int n)
     {
-        return n <= 1 ? 1 : n * Factorial(n - 1);
+        return n <= 1 ? 1 : (long)((ulong)n * (ulong)Factorial(n - 1));
     }
 
     private static ulong Fibonacci(int n)
@@ -905,14 +918,14 @@ public static class Program
 
     private static long Weigh(long a, ulong b)
     {
-        return a * 3 + (long)(b >> 1);
+        return (long)((ulong)a * 3 + (b >> 1));
     }
 
     private static void Calls()
     {
         Console.WriteLine("-- calls");
         Console.WriteLine(Pass(-0x100000000L));
-        Console.WriteLine(Pass(Pass(long.MinValue)) + Pass(-1));
+        Console.WriteLine((long)((ulong)Pass(Pass(long.MinValue)) + (ulong)Pass(-1)));
         Console.WriteLine(Twice(0x8000000000000001UL));
         Console.WriteLine(Twice(Twice(0x3FFFFFFFFFFFFFFFUL)) + Twice(1));
         Console.WriteLine(Pass(5) * Pass(0x100000000L) - Pass(7) / Pass(2));
@@ -1109,7 +1122,7 @@ public static class Program
         for (int i = 0; i < rows.Length; i++)
         {
             rows[i] = new long[i + 1];
-            for (int j = 0; j <= i; j++) rows[i][j] = (long)i << (j * 31);
+            for (int j = 0; j <= i; j++) rows[i][j] = (long)((ulong)i << (j * 31));
         }
         rows[2][2] += rows[1][1];
         Console.WriteLine(rows[2][2]);
@@ -1335,7 +1348,7 @@ public static class Program
         try
         {
             if (mode == 1) throw new InvalidOperationException("thrown");
-            if (mode == 2) return value * 3;
+            if (mode == 2) return (long)((ulong)value * 3);
             value += 0x100000000L;
         }
         catch (InvalidOperationException)
@@ -1344,7 +1357,7 @@ public static class Program
         }
         finally
         {
-            Account.Shared += value;
+            Account.Shared = (long)((ulong)Account.Shared + (ulong)value);
         }
         return value;
     }

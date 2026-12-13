@@ -10,35 +10,84 @@ namespace CS2X.IntermediateSyntax;
 /// (<see cref="IRNullTest"/>: <c>??</c>, <c>?.</c>, <c>?[]</c>, <c>??=</c>), a deconstruction
 /// into targets that are found with something (<see cref="IRDeconstruction"/>), an assignment,
 /// a compound assignment or a <c>++</c> to a place another thread can reach whose value is used
-/// (<see cref="IRAssignedValue"/>). The
+/// (<see cref="IRAssignedValue"/>), any other compound assignment, <c>++</c> or <c>--</c>,
+/// which a language without the operator writes as a read, an operation and a write
+/// (<see cref="IRCompoundWrite"/>). The
+/// Those are places that are an expression (<see cref="IRExpressionLowering"/>). A place can
+/// also be statements: the labels of a list of statements and the jumps to them, which a
+/// language without <c>goto</c> writes as blocks and loops it can leave and repeat
+/// (<see cref="IRJumps"/>). The
 /// rule for all of them is the same, and every such
 /// form of C# that an emitter cannot write down as it stands gets a helper of this kind here, in
 /// IntermediateSyntax, not a fix in one emitter:
 ///
-/// <see cref="Direct"/> is the form in the method body, the simple one, which costs nothing and
-/// which evaluates its parts in an order of its own. <see cref="Lowered"/> is the same thing with
-/// its parts taken apart: what has to be evaluated early is stored in compiler-generated locals
-/// (<see cref="Locals"/>), in the order C# evaluates it, and the rest uses those locals. Both
+/// The direct form is the one in the method body, the simple one, which costs nothing. The
+/// lowered form is the same thing with its parts taken apart. Both
 /// forms always exist, and neither is refused. IntermediateSyntax does not choose between them
 /// and knows no target: an emitter does, place by place, with <c>UseLowered</c>, which puts the
 /// lowered form where the direct form was for the places the emitter names. A place it does not
-/// name stays exactly as it is, with no local added. <see cref="OrderCanBeObserved"/> tells an
-/// emitter whether a program can tell the two forms apart.
+/// name stays exactly as it is, with no local added.
 /// </summary>
 public abstract class IRLowering
 {
-    private bool? _canBeObserved;
-
-    internal IRLowering(IRMethod method, IRExpression direct, IRExpression lowered, IReadOnlyList<IRLocal> locals)
+    internal IRLowering(IRMethod method, IReadOnlyList<IRLocal> locals)
     {
         Method = method;
-        Direct = direct;
-        Lowered = lowered;
         Locals = locals;
     }
 
     /// <summary>The method whose body contains the place.</summary>
     public IRMethod Method { get; }
+
+    /// <summary>
+    /// The locals only the lowered form uses. They are not in <see cref="IRMethod.Locals"/> until the
+    /// lowered form is used.
+    /// </summary>
+    public IReadOnlyList<IRLocal> Locals { get; }
+
+    /// <summary>True once the lowered form has taken the place of the direct form in the method body.</summary>
+    public bool IsLowered { get; private protected set; }
+
+    /// <summary>
+    /// Puts the lowered form in the place of the direct form for every place of the program that
+    /// <paramref name="useLowered"/> names, of whatever kind, and returns how many places that
+    /// were. An emitter calls it, or the one of a kind (<see cref="IRWrittenOrder.UseLowered(IRProgram, Func{IRWrittenOrder, bool})"/>,
+    /// <see cref="IRJumps.UseLowered(IRProgram, Func{IRJumps, bool})"/>), before it reads the method bodies.
+    /// </summary>
+    public static int UseLowered(IRProgram program, Func<IRLowering, bool> useLowered)
+    {
+        int count = 0;
+        foreach (IRMethod method in program.AllMethods) count += UseLowered(method, useLowered);
+        return count;
+    }
+
+    /// <summary>The same for the places in the body of one method.</summary>
+    public static int UseLowered(IRMethod method, Func<IRLowering, bool> useLowered)
+    {
+        return IRExpressionLowering.UseLowered(method, useLowered) + IRJumps.UseLowered(method, useLowered);
+    }
+}
+
+/// <summary>
+/// A place that is an expression, in two forms (<see cref="IRLowering"/>).
+///
+/// <see cref="Direct"/> is the form in the method body, the simple one, which costs nothing and
+/// which evaluates its parts in an order of its own. <see cref="Lowered"/> is the same thing with
+/// its parts taken apart: what has to be evaluated early is stored in compiler-generated locals
+/// (<see cref="IRLowering.Locals"/>), in the order C# evaluates it, and the rest uses those
+/// locals. <see cref="OrderCanBeObserved"/> tells an emitter whether a program can tell the two
+/// forms apart.
+/// </summary>
+public abstract class IRExpressionLowering : IRLowering
+{
+    private bool? _canBeObserved;
+
+    internal IRExpressionLowering(IRMethod method, IRExpression direct, IRExpression lowered, IReadOnlyList<IRLocal> locals)
+        : base(method, locals)
+    {
+        Direct = direct;
+        Lowered = lowered;
+    }
 
     /// <summary>The form in the method body.</summary>
     public IRExpression Direct { get; }
@@ -48,15 +97,6 @@ public abstract class IRLowering
     /// needs a local (constants, and variables that nothing in the place changes).
     /// </summary>
     public IRExpression Lowered { get; }
-
-    /// <summary>
-    /// The locals only the lowered form uses. They are not in <see cref="IRMethod.Locals"/> until the
-    /// lowered form is used.
-    /// </summary>
-    public IReadOnlyList<IRLocal> Locals { get; }
-
-    /// <summary>True once <see cref="Lowered"/> has taken the place of <see cref="Direct"/> in the method body.</summary>
-    public bool IsLowered { get; private set; }
 
     /// <summary>
     /// True when a program can tell the order the direct form evaluates its parts in from the order
@@ -84,20 +124,11 @@ public abstract class IRLowering
     private protected virtual IRExpression? LoweredPart(IRExpression part) => null;
 
     /// <summary>
-    /// Puts the lowered form in the place of the direct form for every place of the program that
-    /// <paramref name="useLowered"/> names, of whatever kind, and returns how many places that
-    /// were. An emitter calls it, or the one of a kind (<see cref="IRWrittenOrder.UseLowered(IRProgram, Func{IRWrittenOrder, bool})"/>,
-    /// <see cref="IRAccessorWrite.UseLowered(IRProgram, Func{IRAccessorWrite, bool})"/>), before it reads the method bodies.
+    /// Puts the lowered form in the place of the direct form for every place of the method that
+    /// is an expression and that <paramref name="useLowered"/> names, and returns how many places
+    /// that were.
     /// </summary>
-    public static int UseLowered(IRProgram program, Func<IRLowering, bool> useLowered)
-    {
-        int count = 0;
-        foreach (IRMethod method in program.AllMethods) count += UseLowered(method, useLowered);
-        return count;
-    }
-
-    /// <summary>The same for the places in the body of one method.</summary>
-    public static int UseLowered(IRMethod method, Func<IRLowering, bool> useLowered)
+    internal static int UseLowered(IRMethod method, Func<IRExpressionLowering, bool> useLowered)
     {
         if (!method.HasLowerings || method.Body == null) return 0;
         var replacer = new Replacer(method, useLowered);
@@ -108,9 +139,9 @@ public abstract class IRLowering
     private sealed class Replacer
     {
         private readonly IRMethod _method;
-        private readonly Func<IRLowering, bool> _useLowered;
+        private readonly Func<IRExpressionLowering, bool> _useLowered;
 
-        public Replacer(IRMethod method, Func<IRLowering, bool> useLowered)
+        public Replacer(IRMethod method, Func<IRExpressionLowering, bool> useLowered)
         {
             _method = method;
             _useLowered = useLowered;
@@ -228,6 +259,12 @@ public abstract class IRLowering
             {
                 case IRBlock block:
                     foreach (IRStatement child in block.Statements) Statement(child);
+                    break;
+                case IRJumpBlock block:
+                    foreach (IRStatement child in block.Statements) Statement(child);
+                    break;
+                case IRJumpStates states:
+                    foreach (IRBlock part in states.Parts) Statement(part);
                     break;
                 case IRExpressionStatement expressionStatement:
                     expressionStatement.Expression = Expression(expressionStatement.Expression);

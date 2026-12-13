@@ -91,7 +91,7 @@ public static class Values
         int small = holder.Small += 1000;
         char letter = holder.Letter += (char)3;
         uint unsigned = holder.Unsigned += 500000000;
-        long wide = holder.Wide *= 4000000000L;
+        long wide = holder.Wide *= 400000000L;
         ulong huge = holder.Huge += 1000000000000000000UL;
         float single = holder.Single /= 4;
         double real = holder.Real -= 1;

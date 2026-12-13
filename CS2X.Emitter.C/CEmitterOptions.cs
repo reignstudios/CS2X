@@ -145,20 +145,8 @@ public sealed class CEmitterOptions
     public bool StackNulling { get; set; }
 
     /// <summary>
-    /// In a program with real threads: make code of a type that runs on one thread while another
-    /// thread still runs the type's static constructor wait for it at its first use of a static
-    /// of the type, as .NET does. That can only happen when the static constructor itself lets
-    /// the type out before it has finished: it hands an object of the type, or a delegate to one
-    /// of the type's static methods, to another thread. Without the option such code reads the
-    /// statics as they are at that moment. A program with emulated threads always has these
-    /// checks (behaving like the real thing comes first there); a program that cannot start a
-    /// thread never needs them. See "Static constructors" in CEmitter.Threads.cs.
-    /// </summary>
-    public bool StaticConstructorChecks { get; set; }
-
-    /// <summary>
-    /// Turns every check on: what "cs2x --checks" does. Stack nulling and the static constructor
-    /// checks are not checks that raise an exception and are left alone.
+    /// Turns every check on: what "cs2x --checks" does. Stack nulling is not a check that raises
+    /// an exception and is left alone.
     /// </summary>
     public void EnableAllChecks()
     {

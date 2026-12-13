@@ -54,6 +54,8 @@ internal static class IRShape
                 return "(" + Of(conditional.Condition) + " ? " + Of(conditional.WhenTrue) + " : " + Of(conditional.WhenFalse) + ")";
             case IRCast cast:
                 return "(" + cast.Type.Name + ")" + Of(cast.Operand);
+            case IRIsInstance instance:
+                return "(" + Of(instance.Operand) + " is " + instance.TargetType.Name + ")";
             case IRSequence sequence:
                 return "{ " + string.Concat(sequence.Effects.Select(effect => Of(effect) + "; ")) + "=> " + Of(sequence.Value) + " }";
             default:

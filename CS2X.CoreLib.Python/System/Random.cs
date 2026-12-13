@@ -11,6 +11,10 @@ namespace System
     ///
     /// The methods are not virtual, unlike .NET's: a call costs what the arithmetic costs. An
     /// instance must not be used by two threads at once, as in .NET.
+    ///
+    /// Both generators need numbers that wrap around at 32 bits, and no number of this target
+    /// does that by itself: every "(uint)" and "(int)" below in front of a value that has that
+    /// type already is the cast that brings the value back into the range of its type.
     /// </summary>
     public class Random
     {
@@ -51,7 +55,7 @@ namespace System
             {
                 if ((ii += 21) >= 55) ii -= 55;
                 seedArray[ii] = mk;
-                mk = mj - mk;
+                mk = (int)(mj - mk);
                 if (mk < 0) mk += int.MaxValue;
                 mj = seedArray[ii];
             }
@@ -62,7 +66,7 @@ namespace System
                 {
                     int n = i + 30;
                     if (n >= 55) n -= 55;
-                    seedArray[i] -= seedArray[1 + n];
+                    seedArray[i] = (int)(seedArray[i] - seedArray[1 + n]);
                     if (seedArray[i] < 0) seedArray[i] += int.MaxValue;
                 }
             }
@@ -113,7 +117,7 @@ namespace System
                 if (range <= int.MaxValue) return (int)(SeededSample() * (1.0 / int.MaxValue) * range) + minValue;
                 return (int)((long)(SeededSampleForLargeRange() * range) + minValue);
             }
-            return (int)((uint)minValue + NextUInt32((uint)maxValue - (uint)minValue));
+            return (int)((uint)minValue + NextUInt32((uint)((uint)maxValue - (uint)minValue)));
         }
 
         /// <summary>A number from 0.0 up to, but not including, 1.0.</summary>
@@ -163,10 +167,10 @@ namespace System
         /// <summary>One step of the generator that spreads a seed over the state (splitmix32).</summary>
         private static uint Mix(ref uint x)
         {
-            x += 0x9e3779b9;
+            x = (uint)(x + 0x9e3779b9);
             uint z = x;
-            z = (z ^ (z >> 16)) * 0x85ebca6b;
-            z = (z ^ (z >> 13)) * 0xc2b2ae35;
+            z = (uint)((z ^ (z >> 16)) * 0x85ebca6b);
+            z = (uint)((z ^ (z >> 13)) * 0xc2b2ae35);
             return z ^ (z >> 16);
         }
 
@@ -177,16 +181,16 @@ namespace System
             uint s2 = _s2;
             uint s3 = _s3;
 
-            uint x = s1 * 5;
-            uint result = ((x << 7) | (x >> 25)) * 9;
-            uint t = s1 << 9;
+            uint x = (uint)(s1 * 5);
+            uint result = (uint)((uint)((x << 7) | (x >> 25)) * 9);
+            uint t = (uint)(s1 << 9);
 
             s2 ^= s0;
             s3 ^= s1;
             s1 ^= s2;
             s0 ^= s3;
             s2 ^= t;
-            s3 = (s3 << 11) | (s3 >> 21);
+            s3 = (uint)((s3 << 11) | (s3 >> 21));
 
             _s0 = s0;
             _s1 = s1;
@@ -202,7 +206,7 @@ namespace System
             uint low = (uint)product;
             if (low < range)
             {
-                uint threshold = (0 - range) % range;
+                uint threshold = (uint)(0 - range) % range;
                 while (low < threshold)
                 {
                     product = (ulong)NextUInt32() * range;

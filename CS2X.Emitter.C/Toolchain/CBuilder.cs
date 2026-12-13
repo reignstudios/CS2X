@@ -90,8 +90,10 @@ public sealed class CBuildResult
 ///
 /// The generated code is compiled strictly (-pedantic-errors) as the C standard of the platform, or
 /// as C89 when asked. GCC and Clang also get:
-///   -fwrapv               C# integer arithmetic wraps; signed overflow is undefined in C
 ///   -fno-strict-aliasing  objects are accessed through pointers to their base structs
+/// No compiler is told that a signed integer wraps around (-fwrapv and the like): an overflow
+/// of int or long is undefined behaviour in the generated C, which is accepted (AGENTS.md,
+/// "Numbers"), and code that needs a number to wrap computes with the unsigned type.
 /// MSVC gets /bigobj, because a whole program in one translation unit can exceed the default
 /// object file section limit. An optimized build is -O2 or /O2, except with a Visual C++ whose
 /// optimizer is known to compile correct C wrongly, which is given /O2 without that part
@@ -272,7 +274,6 @@ public static partial class CBuilder
             arguments.Add("-Wno-unused-variable");
             arguments.Add("-Wno-unused-but-set-variable");
             arguments.Add("-Wno-unused-function");
-            arguments.Add("-fwrapv");
             arguments.Add("-fno-strict-aliasing");
             if (options.Optimize) arguments.AddRange(OptimizeOptions(toolchain)); else arguments.Add("-O0");
             if (!options.Optimize) arguments.Add("-g");

@@ -39,8 +39,19 @@ public sealed class CEmitException : Exception
 ///    Where the difference could be observed, operands are first copied to temporaries, sequenced
 ///    with the comma operator. All locals and temporaries are declared at the top of the function.
 ///
-///  * Integer arithmetic wraps like unchecked C#. Signed overflow is undefined in C, so GCC and Clang
-///    builds must use -fwrapv. Shift counts are masked and left shifts are done on the unsigned type.
+///  * Numbers are those of C, which have the sizes of those of C#, and nothing is written to make
+///    one behave like C# (AGENTS.md, "Numbers"). That includes what C leaves undefined: a signed
+///    integer that leaves its range (no compiler is passed -fwrapv or the like), a shift by a
+///    count outside the width of its type (no mask; a count that is a constant is the count C#
+///    uses, which costs nothing) and a left shift of a signed integer into its sign (the shift
+///    is written on the type the program has, not on the unsigned one). A program that relies
+///    on such a number computes it on the unsigned type, "(int)((uint)hash * 31 + c)", which is
+///    written as unsigned C arithmetic. Measured, best of 9 to 15 runs, before and after: loops
+///    of sums, products, indexes and a hash took the same time without -fwrapv (GCC 16.2: 82/82,
+///    28/28, 39/39 and 81/82 ms, Clang 22.1: 81/83, 21/21, 28/29 and 64/66 ms); a loop of
+///    rotations and bit tests by a count that is no constant took 112/123 ms with GCC, which
+///    recognised a rotation by the mask, 93/91 ms with Clang and 212/135 ms with Visual C++
+///    14.52.
 ///
 ///  * Run-time checks. Performance comes first: by default nothing is checked in order to raise a
 ///    C# exception. A reference is used as a C pointer, an element is addressed as "a->items[i]",
@@ -60,8 +71,9 @@ public sealed class CEmitException : Exception
 ///    Dispose call, and cs2x_throw makes that call on its way to the try statement it jumps to
 ///    (see "using" in CEmitter.Methods.cs). It costs no setjmp and no volatile locals.
 ///
-///  * Static constructors run lazily: code outside a type that touches its statics first evaluates
-///    CS2X_CCTOR(Type).
+///  * Static constructors run when the program starts: main calls each of them once, in the
+///    order of IRProgram.StaticConstructorOrder, before Main. No code asks whether one has run,
+///    so a static field is a plain C global and a static method a plain C function.
 ///
 ///  * Only C comments of the /* */ form are produced.
 ///
@@ -124,6 +136,9 @@ public sealed partial class CEmitter
         IRNullTest.UseLowered(program, test => NeedsOneRead(test, program));
         IRDeconstruction.UseLowered(program, NeedsSeparatedTargets);
         IRAssignedValue.UseLowered(program, value => NeedsWrittenValue(value, program));
+
+        // Every other compound assignment, "++" and "--" (IRCompoundWrite) keeps the direct form:
+        // C has the operators, and they find the place once.
         var emitter = new CEmitter(program, options);
         return emitter.Write(project, outputDirectory);
     }
@@ -756,7 +771,6 @@ public sealed partial class CEmitter
                     if (ReferenceEquals(method.DeclaringType, type) && HasBody(method)) w.Line(ThunkSignature(method) + ";");
                 }
             }
-            if (HasStaticConstructor(type)) w.Line($"{_linkage}int {_names.StaticConstructorRun(type)}(void);");
         }
         foreach ((_, _, string name) in _disposerOrder) w.Line(DisposerSignature(name) + ";");
         w.Line();
@@ -769,7 +783,6 @@ public sealed partial class CEmitter
 
     private static bool HasBody(IRMethod method) => !method.IsExtern && !method.IsAbstract && method.Body != null;
 
-    private static bool HasStaticConstructor(IRType type) => type.StaticConstructor is { Body: not null };
 
     /// <summary>The member name of a virtual slot inside the table struct of the type that introduced it.</summary>
     private string SlotName(IRMethod slotMethod)
@@ -850,7 +863,6 @@ public sealed partial class CEmitter
             string? initializer = field.ConstantInitializer != null ? StaticInitializer(field, field.ConstantInitializer) : null;
             w.Line(initializer != null ? $"{declaration} = {initializer};" : declaration + ";");
         }
-        if (HasStaticConstructor(type)) w.Line($"{_linkage}int {_names.StaticConstructorState(type)};");
     }
 
     /// <summary>
@@ -890,7 +902,6 @@ public sealed partial class CEmitter
             {
                 if (!IsThreadStaticField(field)) w.Line($"extern {FieldCType(field)} {_names.StaticField(field)};");
             }
-            if (HasStaticConstructor(type)) w.Line($"extern int {_names.StaticConstructorState(type)};");
         }
         w.Line();
         return w.ToString();
@@ -1030,33 +1041,14 @@ public sealed partial class CEmitter
     }
 
     // ---------------------------------------------------------------------------------------------
-    // Startup: static constructor triggers, runtime hooks, main
+    // Startup: runtime hooks, and main, which runs the static constructors and then Main
     // ---------------------------------------------------------------------------------------------
 
     private string GenerateStartup()
     {
         var w = new CWriter();
-        foreach (IRType type in _types) WriteStaticConstructorRun(w, type);
         WriteHooksAndMain(w);
         return w.ToString();
-    }
-
-    private void WriteStaticConstructorRun(CWriter w, IRType type)
-    {
-        if (!HasStaticConstructor(type)) return;
-        if (_threaded)
-        {
-            WriteThreadedStaticConstructorRun(w, type);
-            return;
-        }
-        w.Comment($"Runs the static constructor of {type.FullName} once. The flag is set first, as in .NET, so a cycle sees partly initialized statics instead of recursing forever.");
-        w.Line($"{_linkage}int {_names.StaticConstructorRun(type)}(void)");
-        w.Open();
-        w.Line($"{_names.StaticConstructorState(type)} = 1;");
-        w.Line($"{_names.Method(type.StaticConstructor!)}();");
-        w.Line("return 1;");
-        w.Close();
-        w.Line();
     }
 
     private void WriteHooksAndMain(CWriter w)
@@ -1113,7 +1105,8 @@ public sealed partial class CEmitter
             w.Line("(void)argc;");
             w.Line("(void)argv;");
         }
-        if (HasStaticConstructor(entry.DeclaringType)) w.Line(StaticConstructorTrigger(entry.DeclaringType) + ";");
+        // Every static constructor, once, in the order the program has for them (IRStartup).
+        foreach (IRType type in _program.StaticConstructorOrder) w.Line($"{_names.Method(type.StaticConstructor!)}();");
 
         string call = $"{_names.Method(entry)}({(takesArguments ? arguments : "")})";
         if (_threaded)

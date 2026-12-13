@@ -128,6 +128,20 @@ internal static class PythonTestEnvironment
         Assert.Equal(new[] { emit.ScriptFile }, Directory.GetFiles(emit.OutputDirectory, "*", SearchOption.AllDirectories));
     }
 
+    /// <summary>
+    /// Applications of Tests/Apps that are not for this target. Apps/Long is about the 64 bits of
+    /// long and ulong from its first line to its last: sums and products that wrap around,
+    /// shifts whose count is taken modulo 64, hashes of thousands of values that rely on both. An
+    /// integer of Python has no size (DOCS.md, "Numbers on each target"), so the program would
+    /// compute with numbers of thousands of digits and end at the first negative shift count.
+    /// What a long is on this target, and how a program wraps one by hand, is tested with
+    /// Runtime/IntegerMath.
+    /// </summary>
+    private static readonly HashSet<string> NotForPython = new(StringComparer.Ordinal) { "Long" };
+
+    /// <summary>The applications of Tests/Apps the Python target runs.</summary>
+    public static IEnumerable<string> AppNames() => TestEnvironment.AllAppNames().Where(app => !NotForPython.Contains(app));
+
     /// <summary>The file with the Python target's own expected output of a program, or null: most programs have none.</summary>
     private static string? OwnExpected(string program)
     {

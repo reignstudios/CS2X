@@ -17,7 +17,7 @@ namespace CS2X.Emitter.JS;
 //   2. Nothing changes the caller's value while the callee runs. The callee is "quiet": it
 //      stores only into its own variables, into the object its result goes into and, in a
 //      constructor, into the object it constructs, and it calls only quiet functions. Calls
-//      through a delegate or a virtual slot, static constructors that may run, and native
+//      through a delegate or a virtual slot, and native
 //      functions that take anything but numbers and strings are not quiet.
 //      The object of a result, and the one a constructor runs on, can be the caller's, and
 //      even the borrowed one ("a = f(a)"). A result is written when nothing of the callee is
@@ -53,9 +53,6 @@ public sealed partial class JSEmitter
         {
             if (!HasBody(method) || method.Kind == IRMethodKind.StaticConstructor) continue;
 
-            // An instance method of a value type can be the first code of the type that runs: it may run the static constructor.
-            IRType owner = method.DeclaringType;
-            if (method.HasThis && method.Kind != IRMethodKind.Constructor && owner.IsValueType && owner.HasExplicitStaticConstructor && HasStaticConstructor(owner)) continue;
 
             bodies.Add(method, IRWalk.AllExpressions(method.Body).ToList());
             _quiet.Add(method);
@@ -99,9 +96,6 @@ public sealed partial class JSEmitter
             case IRIncrement increment:
                 return IsOwnStorage(increment.Target, method);
 
-            case IRFieldAccess { Instance: null } access:
-                // The static constructor of the type may run here.
-                return !NeedsStaticConstructor(access.Field.DeclaringType, method);
 
             case IRCall call:
                 {
@@ -127,7 +121,6 @@ public sealed partial class JSEmitter
             if (target.HasThis && !IsPlainValue(target.DeclaringType)) return false;
             return target.Parameters.All(parameter => !parameter.IsByReference && IsPlainValue(parameter.Type));
         }
-        if ((target.IsStatic || target.Kind == IRMethodKind.Constructor) && NeedsStaticConstructor(target.DeclaringType, caller)) return false;
         return _quiet.Contains(target);
     }
 

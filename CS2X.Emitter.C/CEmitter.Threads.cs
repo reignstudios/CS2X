@@ -15,9 +15,9 @@ namespace CS2X.Emitter.C;
 //                                                  no thread runtime, no macro, not one changed line
 //   uses it, cannot start a thread                 the thread runtime in its smallest form
 //   (Thread.CurrentThread, Lock.Enter, ...)        (CThreadModel.Nested, which then never has a second
-//                                                  thread); "lock" is its body alone, statics and
-//                                                  static constructors are the ordinary ones, and
-//                                                  there are no yield checks
+//                                                  thread); "lock" is its body alone, statics are
+//                                                  the ordinary ones, and there are no yield
+//                                                  checks
 //   can start a thread                             the thread runtime of the model the platform and
 //                                                  options select (SelectThreadModel), and everything
 //                                                  below
@@ -31,8 +31,8 @@ namespace CS2X.Emitter.C;
 //   lock (x) { A }          enter; a cs2x_using_frame whose cleanup is the exit; A; exit. As with
 //                           "using", no try statement is entered: cs2x_throw exits the lock when an
 //                           exception passes, and code that leaves A another way exits it there.
-//   static constructors     CS2X_CCTOR_THREADED and cs2x_cctor_begin/end: a thread that needs a type
-//                           another thread is initializing waits for it (cs2x_threads.h).
+//   static constructors     nothing: they all run on the first thread before Main, so no thread
+//                           ever finds a type that another thread is initializing.
 //   [ThreadStatic] fields   members of one struct, cs2x_thread_static_fields, of which every thread
 //                           has its own zeroed copy; cs2x_thread_statics points at the running
 //                           thread's. A constant initializer applies to the main thread's copy.
@@ -51,8 +51,7 @@ namespace CS2X.Emitter.C;
 //
 // Emulated builds are the one place where behaving like the real thing comes before speed. A
 // build with real threads puts speed first again: no yield checks (where the system can stop a
-// thread for a collection; elsewhere they are the polls of CooperativeThreads), and the static constructor
-// checks (see "Static constructors") only when asked for.
+// thread for a collection; elsewhere they are the polls of CooperativeThreads).
 // -------------------------------------------------------------------------------------------------
 public sealed partial class CEmitter
 {
@@ -102,18 +101,12 @@ public sealed partial class CEmitter
     /// </summary>
     private bool Yields => _threaded && (!NativeThreads || CooperativeThreads);
 
-    /// <summary>
-    /// True when code of a type that can run while another thread runs the type's static
-    /// constructor waits for it (see "Static constructors"): always with emulated threads, with
-    /// real threads only when the build asks for it (CEmitterOptions.StaticConstructorChecks).
-    /// </summary>
-    private bool StaticConstructorChecks => _threaded && (!NativeThreads || _options.StaticConstructorChecks);
 
     /// <summary>The [ThreadStatic] fields of a program that can start a thread; empty otherwise (they are ordinary statics then).</summary>
     private readonly List<IRField> _threadStatics;
 
     private HashSet<IRMethod>? _recursiveMethods;
-    private HashSet<IRMethod>? _unguardedDelegateTargets;
+
 
     private CThreadModel SelectThreadModel()
     {
@@ -214,8 +207,7 @@ public sealed partial class CEmitter
         if (!_threaded) return "Threads: the program cannot start one, so it has none of what threads cost.";
         if (NativeThreads)
         {
-            return "Threads: threads of the system, which run at the same time."
-                + (_options.StaticConstructorChecks ? " Built with: static constructor checks." : "");
+            return "Threads: threads of the system, which run at the same time.";
         }
         string text = _threadModel == CThreadModel.Stackful
             ? "Threads: emulated on one thread of the system, each with a stack of its own (fibers)."
@@ -307,7 +299,6 @@ public sealed partial class CEmitter
         w.Open();
         if (entry != null && HasBody(entry) && entry.Parameters.Count == 1)
         {
-            if (HasStaticConstructor(entry.DeclaringType)) w.Line(StaticConstructorTrigger(entry.DeclaringType) + ";");
             w.Line($"{_names.Method(entry)}(({CType(entry.Parameters[0].Type)})thread);");
         }
         else
@@ -390,101 +381,6 @@ public sealed partial class CEmitter
         Line($"cs2x_try_top = {frame}.link.previous;");
         Line(exit);
         _fn.Body.Close();
-    }
-
-    // ---------------------------------------------------------------------------------------------
-    // Static constructors
-    // ---------------------------------------------------------------------------------------------
-
-    private void WriteThreadedStaticConstructorRun(CWriter w, IRType type)
-    {
-        w.Comment($"Runs the static constructor of {type.FullName} once. A thread that comes here while another thread runs it waits (cs2x_cctor_begin); a cycle sees partly initialized statics, as in .NET.");
-        w.Line($"{_linkage}int {_names.StaticConstructorRun(type)}(void)");
-        w.Open();
-        w.Line("cs2x_cctor_frame frame;");
-        w.Line($"if (cs2x_cctor_begin(&{_names.StaticConstructorState(type)}, &frame))");
-        w.Open();
-        w.Line($"{_names.Method(type.StaticConstructor!)}();");
-        w.Line("cs2x_cctor_end(&frame);");
-        w.Close();
-        w.Line("return 1;");
-        w.Close();
-        w.Line();
-    }
-
-    /// <summary>
-    /// Code of a type runs without asking whether the type's static constructor has run: whoever
-    /// called it from outside has asked. With threads there are two ways in that nobody guards,
-    /// and both are opened by the static constructor itself (or by what it calls) while it still
-    /// runs:
-    ///
-    ///   - a delegate is made from a static method of the type, and another thread invokes it;
-    ///   - an object of the type is handed to another thread, which calls an instance method.
-    ///
-    /// What .NET does with that other thread was measured on .NET 10 (the program is
-    /// Tests/ThreadOptions/StaticConstructorWait), and it depends on how the type is written:
-    ///
-    ///   - With a declared static constructor the thread waits where it calls a static method or
-    ///     a constructor of the type. It does not wait where it reads or writes a static field:
-    ///     it sees the field as the static constructor has left it so far.
-    ///   - With initializers only the thread waits where it reads or writes a static field.
-    ///
-    /// With the static constructor checks (StaticConstructorChecks) CS2X does the same:
-    ///
-    ///   - a static method that a delegate is made from asks on entry (these are those methods);
-    ///   - an instance method asks at those places, as code outside the type does
-    ///     (NeedsStaticConstructor). It does not ask on entry: that would make a thread wait
-    ///     that .NET lets run, and a static constructor that waits for that thread would then
-    ///     never end.
-    ///
-    /// Two differences from .NET remain, both on the side of waiting. In a type with initializers
-    /// only, .NET lets the other thread call a static method or a constructor and makes it wait
-    /// at the first static field in there; CS2X makes it wait at the call, because the code
-    /// called does not ask. And .NET only makes a call wait when the method called has never run
-    /// before; CS2X does not keep track of that.
-    ///
-    /// An emulated build always has these checks, because behaving like real threads comes first
-    /// there. A build with real threads has them only when it asks for them
-    /// ("cs2x --static-constructor-checks"): speed comes first, the checks cost a test at those
-    /// places in instance methods of types with a static constructor, and only a static
-    /// constructor that lets its type out before it has finished can tell the difference.
-    /// Without them such code goes on with the statics as they are at that moment.
-    /// </summary>
-    private HashSet<IRMethod> UnguardedDelegateTargets()
-    {
-        if (_unguardedDelegateTargets != null) return _unguardedDelegateTargets;
-        var result = new HashSet<IRMethod>();
-        foreach (IRMethod method in _types.SelectMany(type => type.Methods))
-        {
-            if (!HasBody(method)) continue;
-            foreach (IRExpression expression in IRWalk.AllExpressions(method.Body))
-            {
-                // A delegate made outside the type asks there; that does not help when the thread
-                // that makes it is the one that runs the static constructor.
-                if (expression is IRDelegateCreation { Target: null, Method: { IsStatic: true } target } && HasStaticConstructor(target.DeclaringType)) result.Add(target);
-            }
-        }
-        _unguardedDelegateTargets = result;
-        return result;
-    }
-
-    /// <summary>
-    /// The line a function starts with when it must make sure its own type is initialized, or null:
-    /// an instance method of a value type with a declared static constructor, in every program
-    /// (C# runs the static constructor at the first call of such a method, and a value needs no
-    /// constructor); and, with the static constructor checks, a static method that a delegate is
-    /// made from.
-    /// </summary>
-    private string? OwnStaticConstructorTrigger(IRMethod method)
-    {
-        IRType type = method.DeclaringType;
-        if (!HasStaticConstructor(type) || ReferenceEquals(method, type.StaticConstructor)) return null;
-        string trigger = StaticConstructorTrigger(type) + ";";
-        if (!method.IsStatic)
-        {
-            return method.HasThis && method.Kind != IRMethodKind.Constructor && type.IsValueType && type.HasExplicitStaticConstructor ? trigger : null;
-        }
-        return StaticConstructorChecks && UnguardedDelegateTargets().Contains(method) ? trigger : null;
     }
 
     // ---------------------------------------------------------------------------------------------

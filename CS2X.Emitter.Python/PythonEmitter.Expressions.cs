@@ -20,8 +20,12 @@ internal readonly struct Py
 
 // Expressions.
 //
-// An expression is written as text with the precedence of its outermost operator (Py), and
-// parentheses are added where the place it is put binds tighter.
+// An expression is written as text with the precedence of its outermost operator (Py). An
+// operation that is an operand of another operation is in parentheses, whatever the two bind
+// like: "(a * b) + c", "(a > 0) and (b > 0)", "x if (a > b) else y". That is how C# reads its
+// own code, every target writes it so, and nobody has to know the precedence of Python to
+// check the order of operations against the program. What stands alone has none: the right
+// side of "=", an argument, an index, a condition.
 //
 // Statements. An assignment is a statement in Python, and so is everything that needs more
 // than one line: a store, "++", a call that is followed by something, a choice between two
@@ -66,8 +70,13 @@ public sealed partial class PythonEmitter
     internal const int PrecUnary = 12;
     internal const int PrecAtom = 15;
 
-    /// <summary>The text of an expression where an operator of precedence <paramref name="min"/> takes it as an operand.</summary>
-    private static string P(Py value, int min) => value.Prec >= min ? value.Text : "(" + value.Text + ")";
+    /// <summary>
+    /// The text of an expression where an operator takes it as an operand: in parentheses unless
+    /// it is a name, a number, a call or a member of one. <paramref name="min"/> is the
+    /// precedence of the operator, which says what Python would need; it is not asked, so that
+    /// the parentheses are the same wherever an operation is an operand.
+    /// </summary>
+    private static string P(Py value, int min) => value.Prec >= PrecAtom ? value.Text : "(" + value.Text + ")";
 
     private static Py Atom(string text) => new Py(text, PrecAtom);
 
@@ -117,19 +126,25 @@ public sealed partial class PythonEmitter
     {
         switch (earlier)
         {
-            case IRLiteral:
             case IRThis:
+                // A reference in Python, of a struct too.
                 return true;
             case IRDefault:
+                // The default of a struct is a new object each time it is written.
                 return earlier.Type.Kind != IRTypeKind.Struct;
-            case IRLocalReference local:
-                return !_fn.Held.Contains(local.Local) && !IRWalk.Writes(later, local.Local);
-            case IRParameterReference reference:
-                return !IsHolder(reference.Parameter) && !_fn.Held.Contains(reference.Parameter) && !IRWalk.Writes(later, reference.Parameter);
-            case IRCast { Kind: IRCastKind.Numeric or IRCastKind.Upcast } cast when Kind(cast.Type) == Kind(cast.Operand.Type) || cast.Kind == IRCastKind.Upcast:
-                return IsHoistSafe(cast.Operand, later);
-            default:
+            case IRLocalReference local when _fn.Held.Contains(local.Local):
+            case IRParameterReference reference when IsHolder(reference.Parameter) || _fn.Held.Contains(reference.Parameter):
+                // In a list of one element, which a call that has it can write.
                 return false;
+            case IRParameterReference reference:
+                // Also a struct passed by reference: the parameter is its object, whatever is done to the object.
+                return !IRWalk.Writes(later, reference.Parameter);
+            case IRCast { Kind: IRCastKind.Numeric or IRCastKind.Upcast } cast:
+                // A conversion that computes something is written where it stands.
+                return (Kind(cast.Type) == Kind(cast.Operand.Type) || cast.Kind == IRCastKind.Upcast) && IsHoistSafe(cast.Operand, later);
+            default:
+                // The rule of IntermediateSyntax for the rest.
+                return IRAnalysis.IsUnchangedBy(earlier, later);
         }
     }
 
@@ -189,7 +204,7 @@ public sealed partial class PythonEmitter
             for (int i = 0; i < count; i++)
             {
                 Operand item = _items[i];
-                if (item.Kept || item.Source == null || IsConstantText(item.Value)) continue;
+                if (item.Kept || item.Source == null || IsConstantText(item.Value) || _owner.IsSettled(item.Source)) continue;
                 bool effects = IRAnalysis.HasSideEffects(item.Source);
                 bool move = loud ? later == null || !_owner.IsHoistSafe(item.Source, later) : effects;
                 if (!move) continue;
@@ -226,7 +241,7 @@ public sealed partial class PythonEmitter
         public void Before(int index, IRExpression later)
         {
             Operand item = _items[index];
-            if (item.Kept || item.Source == null || IsConstantText(item.Value)) return;
+            if (item.Kept || item.Source == null || IsConstantText(item.Value) || _owner.IsSettled(item.Source)) return;
             IRExpression earlier = item.Source;
             if (_owner.IsHoistSafe(earlier, later) || _owner.IsHoistSafe(later, earlier)) return;
             if (!IRAnalysis.HasSideEffects(earlier) && !IRAnalysis.HasSideEffects(later)) return;
@@ -265,17 +280,18 @@ public sealed partial class PythonEmitter
 
     /// <summary>
     /// The Python expression for the value of an IR expression. Statements that have to run
-    /// before it go to <paramref name="pre"/>. An integer is in the range of its type.
+    /// before it go to <paramref name="pre"/>.
     /// </summary>
     private Py Expr(IRExpression expression, PBlock pre)
     {
-        Number kind = Kind(expression.Type);
-        if (IsInteger(kind)) return Wrap(Int(expression, pre, Bits(kind)), kind);
+        if (IsInteger(Kind(expression.Type))) return Int(expression, pre).Value;
         return ExprCore(expression, pre);
     }
 
     private Py ExprCore(IRExpression expression, PBlock pre)
     {
+        if (_fn.Kept.Count > 0 && _fn.Kept.TryGetValue(expression, out string? kept)) return Atom(kept);
+        if (_fn.Inlined.Count > 0 && expression is IRLocalReference held && _fn.Inlined.TryGetValue(held.Local, out IRExpression? found)) return ExprCore(found, pre);
         switch (expression)
         {
             case IRLiteral literal:
@@ -301,7 +317,7 @@ public sealed partial class PythonEmitter
                 return NewArray(array, pre);
 
             case IRUnary unary:
-                if (IsInteger(Kind(unary.Type)) && IsInteger(Kind(unary.Operand.Type))) return Wrap(Int(unary, pre, Bits(Kind(unary.Type))), Kind(unary.Type));
+                if (IsInteger(Kind(unary.Type)) && IsInteger(Kind(unary.Operand.Type))) return Int(unary, pre).Value;
                 return Unary(unary, pre);
 
             case IRBinary binary:
@@ -310,11 +326,9 @@ public sealed partial class PythonEmitter
             case IRAssignment assignment:
                 return Assignment(assignment, pre, used: true);
 
-            case IRCompoundAssignment compound:
-                return Compound(compound, pre, used: true);
-
-            case IRIncrement increment:
-                return Increment(increment, pre, used: true);
+            case IRCompoundAssignment:
+            case IRIncrement:
+                throw new PythonEmitException($"A compound assignment, \"++\" or \"--\" whose value is used has no lowered form (in '{_fn.Method.DisplayName}').");
 
             case IRConditional conditional:
                 return Conditional(conditional, pre);
@@ -343,6 +357,7 @@ public sealed partial class PythonEmitter
     /// <summary>Writes an expression that is evaluated for what it does, not for its value, as statements.</summary>
     private void Effect(IRExpression expression, PBlock block)
     {
+        if (_fn.Skipped.Count > 0 && _fn.Skipped.Contains(expression)) return;
         switch (expression)
         {
             case IRSequence sequence:
@@ -361,12 +376,9 @@ public sealed partial class PythonEmitter
                 Assignment(assignment, block, used: false);
                 return;
 
-            case IRCompoundAssignment compound:
-                Compound(compound, block, used: false);
-                return;
-
-            case IRIncrement increment:
-                Increment(increment, block, used: false);
+            case IRCompoundAssignment:
+            case IRIncrement:
+                CounterStep(expression, block);
                 return;
 
             case IRConditional { Type.IsVoid: true } conditional:
@@ -461,12 +473,6 @@ public sealed partial class PythonEmitter
         return _fn.Held.Contains(parameter) ? _fn.Holders[parameter] + "[0]" : name;
     }
 
-    /// <summary>The statement that runs the static constructor of a type, where code of the method that is written has to ask for it.</summary>
-    private void Ask(IRType type, PBlock pre)
-    {
-        if (NeedsStaticConstructor(type, _fn.Method)) pre.Add(AskText(type));
-    }
-
     /// <summary>The variable of the file a static field is.</summary>
     private string StaticPlace(IRField field, bool stored)
     {
@@ -491,7 +497,6 @@ public sealed partial class PythonEmitter
 
             case IRFieldAccess { Instance: null } access:
                 if (IsPerThread(access.Field)) return PerThreadRead(access.Field, pre);
-                Ask(access.Field.DeclaringType, pre);
                 return Atom(StaticPlace(access.Field, stored: false));
 
             case IRFieldAccess { Instance: { } owner, Field.NativeName: { Length: > 0 } native } access:
@@ -510,7 +515,7 @@ public sealed partial class PythonEmitter
                 {
                     var operands = new Operands(this, pre);
                     int array = operands.Add(element.Array);
-                    int index = operands.Add(element.Index, Index);
+                    int index = operands.Add(element.Index, Expr);
                     return Element(operands, array, index);
                 }
 
@@ -519,147 +524,138 @@ public sealed partial class PythonEmitter
         }
     }
 
-    /// <summary>True for an expression that can be written twice and gives the same object or value both times, whatever <paramref name="between"/> does.</summary>
-    private bool IsFixed(IRExpression expression, IRExpression between)
-    {
-        return expression switch
-        {
-            IRThis => true,
-            IRLiteral => true,
-            IRLocalReference or IRParameterReference => IsHoistSafe(expression, between),
-            _ => false
-        };
-    }
-
-    /// <summary>A variable of the method that the emitter needs, as a local of the IR: code that is made of IR can name it.</summary>
-    private IRLocal NewTemporaryLocal(IRType type)
-    {
-        string name = NewTemporary();
-        var local = new IRLocal(name, type, isTemporary: true);
-        _fn.Locals.Add(local, name);
-        return local;
-    }
-
-    /// <summary>
-    /// A storage location that is read and then written: the same location as IR that can be
-    /// evaluated twice. What it is reached through (the object of a field, the array and the
-    /// index of an element) is evaluated once, into temporaries.
-    /// </summary>
-    private IRExpression Stabilize(IRExpression target, PBlock pre, IRExpression between)
-    {
-        IRExpression Once(IRExpression expression)
-        {
-            if (IsFixed(expression, between)) return expression;
-            Py value = Expr(expression, pre);
-            IRLocal temporary = NewTemporaryLocal(expression.Type);
-            string line = $"{_fn.Locals[temporary]} = {value.Text}";
-            if (IRAnalysis.HasSideEffects(expression)) pre.Add(line);
-            else pre.AddQuiet(line);
-            return new IRLocalReference(temporary);
-        }
-
-        switch (target)
-        {
-            case IRFieldAccess { Instance: { } instance } access when string.IsNullOrEmpty(access.Field.NativeName):
-                {
-                    IRExpression owner = Once(instance);
-                    return ReferenceEquals(owner, instance) ? target : new IRFieldAccess(owner, access.Field);
-                }
-
-            case IRArrayElement element:
-                {
-                    IRExpression array = Once(element.Array);
-                    IRExpression index = Once(element.Index);
-                    return ReferenceEquals(array, element.Array) && ReferenceEquals(index, element.Index) ? target : new IRArrayElement(array, index);
-                }
-
-            case IRSequence sequence:
-                foreach (IRExpression effect in sequence.Effects) Effect(effect, pre);
-                return Stabilize(sequence.Value, pre, between);
-
-            default:
-                return target;
-        }
-    }
-
     // ---------------------------------------------------------------------------------------------
     // Assignment
     // ---------------------------------------------------------------------------------------------
 
-    /// <summary>Stores a value into a variable of the function that is a plain name. An integer sum gets a test in place of the wrap.</summary>
+    /// <summary>Stores a value into a variable of the function that is a plain name.</summary>
+    /// <summary>The name of a variable of the function that is assigned as a name of Python; null for any other place.</summary>
+    private string? VariableName(IRExpression target)
+    {
+        return target switch
+        {
+            IRLocalReference local when !_fn.Held.Contains(local.Local) => LocalName(local.Local),
+            IRParameterReference reference when !IsHolder(reference.Parameter) && !_fn.Held.Contains(reference.Parameter) => _fn.Parameters[reference.Parameter],
+            IRThis => "self",
+            _ => null
+        };
+    }
+
+    /// <summary>
+    /// "x = y = value" between variables of the function is the same statement in Python: the value is
+    /// evaluated once and every name gets it (Python assigns the names from the left, C# from the right,
+    /// which nothing can tell between names). False where the value is no such assignment.
+    /// </summary>
+    private bool StoreChained(string name, IRExpression value, PBlock pre)
+    {
+        var names = new List<string> { name };
+        while (value is IRAssignment { Type.Kind: not IRTypeKind.Struct, Target: IRLocalReference or IRParameterReference } inner && VariableName(inner.Target) is string next && !names.Contains(next))
+        {
+            names.Add(next);
+            value = inner.Value;
+        }
+        if (names.Count == 1) return false;
+        pre.Add($"{string.Join(" = ", names)} = {Expr(value, pre).Text}");
+        return true;
+    }
+
     private void StoreVariable(string name, IRExpression value, PBlock pre)
     {
-        Number kind = Kind(value.Type);
-        if (!IsInteger(kind))
-        {
-            Py text = Expr(value, pre);
-            if (text.Text != name) pre.Add($"{name} = {text.Text}");
-            return;
-        }
-
-        Raw raw = Int(value, pre, Bits(kind));
-        if (raw.Exact)
-        {
-            if (raw.Value.Text != name) pre.Add($"{name} = {raw.Value.Text}");
-        }
-        else if (raw.Sum && IsSigned(kind) && Bits(kind) >= 32)
-        {
-            pre.Add($"{name} = {raw.Value.Text}");
-            pre.AddQuiet(RangeTest(name, kind));
-        }
-        else
-        {
-            pre.Add($"{name} = {Wrap(raw, kind).Text}");
-        }
+        Py text = Expr(value, pre);
+        if (text.Text != name) pre.Add($"{name} = {text.Text}");
     }
 
     /// <summary>
-    /// A value that the statement being written stores or returns. A signed sum of 32 or 64 bits
-    /// goes into a temporary that is tested, and wrapped only when it left the range of its type
-    /// (as StoreVariable does for a variable); anything else is the value as Expr gives it.
+    /// Notes what this emitter does of its own with the compound assignments, "++" and "--" of
+    /// the method that are in their lowered form (NeedsPlainWrite and NeedsWrittenValue,
+    /// PythonEmitter.cs). The local such a form takes its value from is settled. And where the
+    /// place is a field of a struct that is itself in a field or an array element, the lowered
+    /// form names that struct twice, to read the place and to write it, because in
+    /// IntermediateSyntax a local of a struct type is a copy. In Python a struct is an object,
+    /// which a temporary can hold, so this emitter finds it once (HoldStructPlace).
     /// </summary>
-    private Py Tested(IRExpression value, PBlock pre)
+    private void FindLoweredWrites(IRMethod method)
     {
-        Number kind = Kind(value.Type);
-        if (!IsInteger(kind) || !IsSigned(kind) || Bits(kind) < 32) return Expr(value, pre);
-        Raw raw = Int(value, pre, Bits(kind));
-        if (raw.Exact || !raw.Sum) return Wrap(raw, kind);
+        void Note(IRExpression lowered, IRExpression read, IRAssignment write, IRLocal? value)
+        {
+            if (value != null) _fn.Settled.Add(value);
+            if (write.Target is not IRFieldAccess { Instance: { Type.IsValueType: true } first } || first is not (IRFieldAccess or IRArrayElement)) return;
+            if (read is not IRFieldAccess { Instance: { } second }) return;
+
+            // "old0 = place" comes before the write of "place++" whose value is used.
+            IRAssignment start = write;
+            int before = 0;
+            if (lowered is IRSequence sequence)
+            {
+                before = sequence.Effects.Count;
+                for (int i = 0; i < sequence.Effects.Count; i++)
+                {
+                    if (sequence.Effects[i] is IRAssignment early && ReferenceEquals(early.Value, read))
+                    {
+                        start = early;
+                        before = i;
+                        break;
+                    }
+                    if (ReferenceEquals(sequence.Effects[i], write))
+                    {
+                        before = i;
+                        break;
+                    }
+                }
+
+                // What the struct is found with was put in locals just before ("place0 =
+                // holder.Pairs", then the object of "place0[1]"). The object is taken once, so
+                // those locals are read once: what they hold is written where the object is
+                // taken, in the same order, and Python stores one local less.
+                for (int i = before - 1; i >= 0; i--)
+                {
+                    if (sequence.Effects[i] is not IRAssignment { Target: IRLocalReference { Local: { IsTemporary: true } local } } fill) break;
+                    if (CountReads(first, local) != 1 || CountReads(lowered, local) != 3) break;
+                    _fn.Inlined[local] = fill.Value;
+                    _fn.Skipped.Add(fill);
+                }
+            }
+            _fn.StructPlaces[start] = (first, second);
+        }
+
+        // In the whole lowered form: the assignment that fills it, and the object in the read and in the write.
+        static int CountReads(IRExpression expression, IRLocal local) => IRWalk.DescendantsAndSelf(expression).Count(node => node is IRLocalReference reference && reference.Local == local);
+
+        foreach (IRCompoundWrite write in method.CompoundWrites)
+        {
+            if (write.IsLowered) Note(write.Lowered, write.Read, write.Write, write.Old);
+        }
+        foreach (IRAssignedValue value in method.AssignedValues)
+        {
+            if (value.IsLowered && value.Read != null) Note(value.Lowered, value.Read, value.Write, value.Held);
+        }
+    }
+
+    /// <summary>True for the value of a lowered compound assignment, "++" or "--": a local nothing writes after it.</summary>
+    private bool IsSettled(IRExpression source) => StripSequences(source) is IRLocalReference reference && _fn.Settled.Contains(reference.Local);
+
+    /// <summary>Before the first assignment of a lowered compound write to a field of a struct in a field or an element: the object of that struct, in a temporary.</summary>
+    private void HoldStructPlace(IRAssignment assignment, PBlock pre)
+    {
+        if (_fn.StructPlaces.Count == 0 || !_fn.StructPlaces.TryGetValue(assignment, out (IRExpression First, IRExpression Second) place)) return;
+        Py value = Expr(place.First, pre);
         string temporary = NewTemporary();
-        string line = $"{temporary} = {raw.Value.Text}";
-        if (IRAnalysis.HasSideEffects(value)) pre.Add(line);
-        else pre.AddQuiet(line);
-        pre.AddQuiet(RangeTest(temporary, kind));
-        return Atom(temporary);
-    }
-
-    /// <summary>
-    /// The index of an element. One sum or difference of two values that are in the range of
-    /// int (or long) is not wrapped: where it leaves the range it is past every array wrapped
-    /// or not, and no array is long enough for the two to differ.
-    /// </summary>
-    private Py Index(IRExpression index, PBlock pre)
-    {
-        Number kind = Kind(index.Type);
-        if (kind is Number.I32 or Number.I64
-            && index is IRBinary { Operator: IRBinaryOperator.Add or IRBinaryOperator.Subtract } sum
-            && IsStoredValue(sum.Left, kind) && IsStoredValue(sum.Right, kind))
+        string line = $"{temporary} = {value.Text}";
+        bool hasEffects = IRAnalysis.HasSideEffects(place.First);
+        if (!hasEffects && _fn.Inlined.Count > 0)
         {
-            Raw raw = Int(index, pre, Bits(kind));
-            return raw.Value;
+            hasEffects = IRWalk.DescendantsAndSelf(place.First).Any(node => node is IRLocalReference reference && _fn.Inlined.TryGetValue(reference.Local, out IRExpression? found) && IRAnalysis.HasSideEffects(found));
         }
-        return Expr(index, pre);
-    }
-
-    /// <summary>True for a constant and for what is read from a variable, a field or an element of the type: a value in the range of the type.</summary>
-    private static bool IsStoredValue(IRExpression expression, Number kind)
-    {
-        return Kind(expression.Type) == kind
-            && expression is IRLiteral or IRLocalReference or IRParameterReference or IRFieldAccess or IRArrayElement;
+        if (hasEffects) pre.Add(line);
+        else pre.AddQuiet(line);
+        _fn.Kept[place.First] = temporary;
+        _fn.Kept[place.Second] = temporary;
     }
 
     /// <param name="used">False when the value of the assignment itself is not used.</param>
     private Py Assignment(IRAssignment assignment, PBlock pre, bool used)
     {
+        HoldStructPlace(assignment, pre);
         IRExpression target = assignment.Target;
         while (target is IRSequence effects)
         {
@@ -670,18 +666,12 @@ public sealed partial class PythonEmitter
         bool isStruct = assignment.Type.Kind == IRTypeKind.Struct;
 
         // A variable that is a name of the function.
-        string? variable = target switch
-        {
-            IRLocalReference local when !_fn.Held.Contains(local.Local) => LocalName(local.Local),
-            IRParameterReference reference when !IsHolder(reference.Parameter) && !_fn.Held.Contains(reference.Parameter) => _fn.Parameters[reference.Parameter],
-            IRThis => "self",
-            _ => null
-        };
+        string? variable = VariableName(target);
         if (variable != null)
         {
             if (!isStruct)
             {
-                StoreVariable(variable, value, pre);
+                if (!StoreChained(variable, value, pre)) StoreVariable(variable, value, pre);
             }
             else if (target is IRLocalReference adopting && _fn.Adopting.Contains(adopting.Local))
             {
@@ -730,7 +720,6 @@ public sealed partial class PythonEmitter
                         place = () => slot;
                         break;
                     }
-                    Ask(access.Field.DeclaringType, pre);
                     string name = StaticPlace(access.Field, stored: !isStruct);
                     place = () => name;
                     break;
@@ -739,7 +728,7 @@ public sealed partial class PythonEmitter
             case IRFieldAccess { Instance: { } instance } access:
                 {
                     int owner = operands.Add(instance);
-                    int stored = operands.Add(value, Tested);
+                    int stored = operands.Add(value, Expr);
                     if (!isStruct) operands.Before(owner, value);
 
                     // Python evaluates the place of a store after the value; a struct is copied by a call, which takes the place first.
@@ -750,8 +739,8 @@ public sealed partial class PythonEmitter
             case IRArrayElement element:
                 {
                     int array = operands.Add(element.Array);
-                    int index = operands.Add(element.Index, Index);
-                    int stored = operands.Add(value, Tested);
+                    int index = operands.Add(element.Index, Expr);
+                    int stored = operands.Add(value, Expr);
                     if (!isStruct)
                     {
                         operands.Before(array, value);
@@ -769,7 +758,7 @@ public sealed partial class PythonEmitter
                 throw new PythonEmitException($"Expression '{target.GetType().Name}' is not a storage location (in '{_fn.Method.DisplayName}').");
         }
 
-        int only = operands.Add(value, Tested);
+        int only = operands.Add(value, Expr);
         return Store(place, operands, only, assignment.Type, pre, used);
     }
 
@@ -795,46 +784,54 @@ public sealed partial class PythonEmitter
         return stored;
     }
 
-    private Py Compound(IRCompoundAssignment compound, PBlock pre, bool used)
+    /// <summary>
+    /// A compound assignment, "++" or "--" this emitter keeps in its direct form: a statement
+    /// on a variable or a static field that the augmented assignment of Python does as C# does
+    /// (IsPythonWrite, PythonEmitter.cs), so "total += x" is "total += x" and "i++;" is
+    /// "i += 1". Every other one reaches this emitter in its lowered form, as plain assignments.
+    /// </summary>
+    private void CounterStep(IRExpression direct, PBlock pre)
     {
-        IRExpression value = compound.Value;
-        IRBinaryOperator op = compound.Operator;
-        bool isShift = op is IRBinaryOperator.ShiftLeft or IRBinaryOperator.ShiftRight;
-        IRExpression target = Stabilize(compound.Target, pre, value);
-        IRType targetType = target.Type;
-
-        // The operation is computed in the type of the (already converted) right operand, then converted back.
-        IRType operationType = value.Type.IsScalar && targetType.IsScalar && !isShift ? value.Type : targetType;
-        bool converts = !ReferenceEquals(operationType, targetType);
-        IRExpression current = converts ? new IRCast(operationType, target, IRCastKind.Numeric) : target;
-        IRExpression combined = new IRBinary(operationType, op, current, value);
-        if (converts) combined = new IRCast(targetType, combined, IRCastKind.Numeric);
-        return Assignment(new IRAssignment(target, combined), pre, used);
-    }
-
-    private Py Increment(IRIncrement increment, PBlock pre, bool used)
-    {
-        IRType type = increment.Target.Type;
-        if (!used && _fn.Counters.Contains(increment) && increment.Target is IRLocalReference counter)
+        if (!IsPythonWrite(direct, isValueUsed: false))
         {
-            // The counter of a loop that ends before the counter can leave the range of its type.
-            string name = LocalName(counter.Local);
-            pre.Add($"{name} {(increment.IsDecrement ? "-" : "+")}= 1");
-            return Atom(name);
+            throw new PythonEmitException($"A compound assignment, \"++\" or \"--\" to '{direct.GetType().Name}' has no lowered form (in '{_fn.Method.DisplayName}').");
         }
-        var one = new IRLiteral(type, 1);
-        IRExpression target = Stabilize(increment.Target, pre, one);
-        IRBinaryOperator op = increment.IsDecrement ? IRBinaryOperator.Subtract : IRBinaryOperator.Add;
-        if (!increment.IsPostfix || !used)
+        IRExpression target = direct is IRIncrement step ? step.Target : ((IRCompoundAssignment)direct).Target;
+        string place;
+        switch (target)
         {
-            return Assignment(new IRAssignment(target, new IRBinary(type, op, target, one)), pre, used);
+            case IRLocalReference local:
+                place = LocalPlace(local.Local);
+                break;
+            case IRParameterReference reference:
+                place = ParameterPlace(reference.Parameter);
+                break;
+            default:
+                place = StaticPlace(((IRFieldAccess)target).Field, stored: true);
+                break;
         }
 
-        // The value is the one from before.
-        IRLocal old = NewTemporaryLocal(type);
-        pre.AddQuiet($"{_fn.Locals[old]} = {Expr(target, pre).Text}");
-        Assignment(new IRAssignment(target, new IRBinary(type, op, new IRLocalReference(old), one)), pre, used: false);
-        return Atom(_fn.Locals[old]);
+        if (direct is IRIncrement increment)
+        {
+            pre.Add($"{place} {(increment.IsDecrement ? "-" : "+")}= 1");
+            return;
+        }
+        var compound = (IRCompoundAssignment)direct;
+        string symbol = compound.Operator switch
+        {
+            IRBinaryOperator.Add => "+",
+            IRBinaryOperator.Subtract => "-",
+            IRBinaryOperator.Multiply => "*",
+            IRBinaryOperator.Divide => "/",
+            IRBinaryOperator.BitwiseAnd => "&",
+            IRBinaryOperator.BitwiseOr => "|",
+            IRBinaryOperator.ExclusiveOr => "^",
+            IRBinaryOperator.ShiftLeft => "<<",
+            _ => ">>"
+        };
+
+        Py value = IsReal(Kind(target.Type)) ? RealOperand(compound.Value, pre, otherIsFloat: true) : Expr(compound.Value, pre);
+        pre.Add($"{place} {symbol}= {value.Text}");
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -875,7 +872,7 @@ public sealed partial class PythonEmitter
     /// <summary>The result of a method. The object of a local dies with the method, so it is handed over as it is.</summary>
     private Py ReturnValue(IRExpression value, PBlock pre)
     {
-        if (value.Type.Kind != IRTypeKind.Struct) return Tested(value, pre);
+        if (value.Type.Kind != IRTypeKind.Struct) return Expr(value, pre);
 
         // A finally block can still change the local after the result was taken.
         bool keeps = _fn.Method.HasTry || _fn.Method.HasUsing;
@@ -1014,7 +1011,7 @@ public sealed partial class PythonEmitter
             if (target.Kind == IRMethodKind.Constructor && receiver is IRThis && IsTrivialConstructor(target)) return Atom("");
 
             // A function of the file; the receiver is its first argument. A constructor returns the object.
-            if (target.IsStatic || target.Kind == IRMethodKind.Constructor) Ask(target.DeclaringType, pre);
+
             if (receiver != null) parts.Add(operands.Add(receiver));
             else if (rawReceiver != null) parts.Add(operands.AddText(Atom(rawReceiver)));
             parts.AddRange(Arguments(target, arguments, operands, copies, known: true));
@@ -1236,7 +1233,6 @@ public sealed partial class PythonEmitter
 
             case IRFieldAccess { Instance: null } access when !IsPerThread(access.Field):
                 {
-                    Ask(access.Field.DeclaringType, pre);
                     string name = StaticPlace(access.Field, stored: true);
                     string holder = NewTemporary();
                     pre.AddQuiet($"{holder} = [{name}]");
@@ -1306,7 +1302,6 @@ public sealed partial class PythonEmitter
         string instance = type.Kind is IRTypeKind.Struct or IRTypeKind.Class ? _names.Type(type) + "()" : ZeroText(type);
         if (creation.Arguments.Count == 0 && IsTrivialConstructor(constructor))
         {
-            Ask(type, pre);
             return Atom(instance);
         }
         return CallText(constructor, null, instance, creation.Arguments, false, pre);
@@ -1353,8 +1348,6 @@ public sealed partial class PythonEmitter
         {
             if (!method.IsExtern)
             {
-                // The method may run long after this point, from anywhere, so its statics are set up now.
-                Ask(method.DeclaringType, pre);
                 return Atom(_names.Method(method));
             }
             string native = NativeText(method);
@@ -1414,7 +1407,7 @@ public sealed partial class PythonEmitter
         switch (cast.Kind)
         {
             case IRCastKind.Numeric:
-                if (IsInteger(Kind(cast.Type))) return Wrap(IntCast(cast, pre, Bits(Kind(cast.Type))), Kind(cast.Type));
+                if (IsInteger(Kind(cast.Type))) return IntCast(cast, pre).Value;
                 return RealCast(cast, pre);
 
             case IRCastKind.Upcast:
@@ -1468,6 +1461,6 @@ public sealed partial class PythonEmitter
 
         var operands = new Operands(this, pre);
         Py value = operands.Name(operands.Add(asInstance.Operand));
-        return new Py($"{value.Text} if {P(TypeTest(value, type), PrecOr)} else None", PrecConditional);
+        return new Py($"{P(value, PrecOr)} if {P(TypeTest(value, type), PrecOr)} else None", PrecConditional);
     }
 }

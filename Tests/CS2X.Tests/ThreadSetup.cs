@@ -21,16 +21,14 @@ namespace CS2X.Tests;
 ///                             every loop round of the program. This finds what only works as long
 ///                             as it is not interrupted, in the program, the core library and the
 ///                             runtime.
-///   native-waiting            real threads built with "cs2x --static-constructor-checks": a thread
-///                             waits for a static constructor that another thread runs wherever
-///                             an emulated thread does (Tests/ThreadOptions)
+
 ///
 /// The name is used in test names and output folders.
 /// </summary>
 internal sealed class ThreadSetup
 {
     public static readonly ThreadSetup Native = new(CThreadEmulation.None, false, 0);
-    public static readonly ThreadSetup NativeWaiting = new(CThreadEmulation.None, false, 0) { StaticConstructorChecks = true };
+
     public static readonly ThreadSetup Stackful = new(CThreadEmulation.Stackful, false, 0);
     public static readonly ThreadSetup Nested = new(CThreadEmulation.Nested, false, 0);
 
@@ -50,7 +48,7 @@ internal sealed class ThreadSetup
     public CThreadEmulation Emulation { get; }
     public bool Deterministic { get; }
     public int YieldInterval { get; }
-    public bool StaticConstructorChecks { get; private init; }
+
 
     public ThreadSetup AsDeterministic() => new(Emulation, true, 0);
     public ThreadSetup AsInterleaved() => new(Emulation, true, 1);
@@ -75,7 +73,7 @@ internal sealed class ThreadSetup
     /// <summary>How many times a program built this way is run.</summary>
     public int Runs => IsNative ? NativeRuns : 1;
 
-    public string Name => ModelName + (StaticConstructorChecks ? "-waiting" : !Deterministic ? "" : YieldInterval == 1 ? "-interleaved" : "-deterministic");
+    public string Name => ModelName + (!Deterministic ? "" : YieldInterval == 1 ? "-interleaved" : "-deterministic");
 
     public static ThreadSetup Parse(string name)
     {
@@ -92,7 +90,7 @@ internal sealed class ThreadSetup
         {
             "deterministic" => model.AsDeterministic(),
             "interleaved" => model.AsInterleaved(),
-            "waiting" when model.IsNative => NativeWaiting,
+
             _ => throw new ArgumentException($"'{name}' is not a way of running threads.")
         };
     }
@@ -102,7 +100,7 @@ internal sealed class ThreadSetup
         options.ThreadEmulation = Emulation;
         options.DeterministicThreads = Deterministic;
         options.YieldInterval = YieldInterval;
-        options.StaticConstructorChecks = StaticConstructorChecks;
+
     }
 
     public override string ToString() => Name;

@@ -140,6 +140,9 @@ internal sealed class PJump : PNode
 
     /// <summary>What a break leaves or a continue continues.</summary>
     public PTarget? Target { get; }
+
+    /// <summary>True for a "continue" the program wrote: it is written where Python has it, also at the end of a loop.</summary>
+    public bool IsWritten { get; set; }
 }
 
 internal sealed class PythonCode
@@ -248,25 +251,26 @@ internal sealed class PythonCode
     }
 
     /// <summary>Drops the jumps to <paramref name="target"/> that stand where the block ends anyway.</summary>
-    private void DropLast(PBlock block, PTarget target, PJumpKind kind)
+    /// <param name="keepWritten">True where a jump the program wrote stays: it is the jump of Python there.</param>
+    private void DropLast(PBlock block, PTarget target, PJumpKind kind, bool keepWritten = false)
     {
         if (block.Nodes.Count == 0) return;
         switch (block.Nodes[^1])
         {
             case PJump jump when ReferenceEquals(jump.Target, target) && jump.Kind == kind:
-                _dropped.Add(jump);
+                if (!(keepWritten && jump.IsWritten)) _dropped.Add(jump);
                 break;
             case PIf choice:
-                DropLast(choice.Then, target, kind);
-                if (choice.Else != null) DropLast(choice.Else, target, kind);
+                DropLast(choice.Then, target, kind, keepWritten);
+                if (choice.Else != null) DropLast(choice.Else, target, kind, keepWritten);
                 break;
             case PTry attempt:
                 // The finally block runs either way, and then the statement after the try: the same place.
-                DropLast(attempt.Body, target, kind);
-                foreach ((string _, PBlock handler) in attempt.Handlers) DropLast(handler, target, kind);
+                DropLast(attempt.Body, target, kind, keepWritten);
+                foreach ((string _, PBlock handler) in attempt.Handlers) DropLast(handler, target, kind, keepWritten);
                 break;
             case PLabeled labeled when !_loops.Contains(labeled):
-                DropLast(labeled.Body, target, kind);
+                DropLast(labeled.Body, target, kind, keepWritten);
                 break;
         }
     }
@@ -295,8 +299,9 @@ internal sealed class PythonCode
 
     private void Decide(PLoop loop)
     {
-        // A "continue" at the end of the body is where the round ends anyway.
-        DropLast(loop.Body, loop, PJumpKind.Continue);
+        // A "continue" at the end of the body is where the round ends anyway. One the program wrote stays where
+        // it is the "continue" of Python: in a loop with nothing to do after each round.
+        DropLast(loop.Body, loop, PJumpKind.Continue, keepWritten: loop.Tail == null || loop.Tail.Count == 0);
         if (loop.Tail == null || loop.Tail.Count == 0) return;
 
         int count = 0;

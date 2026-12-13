@@ -196,7 +196,7 @@ public sealed class PythonTargetTests
     [InlineData("--gc", "portable", "the garbage collector of a Python program is the one of the Python that runs it")]
     [InlineData("--gc", "boehm", "the garbage collector of a Python program is the one of the Python that runs it")]
     [InlineData("--bdwgc", "somewhere", "the garbage collector of a Python program is the one of the Python that runs it")]
-    [InlineData("--static-constructor-checks", null, "code of a type that another thread runs while the static constructor of the type still runs never waits for it in a Python program")]
+
     [InlineData("--thread-emulation", null, "a Python program has the threads of Python and does not emulate threads")]
     [InlineData("--thread-emulation=stackful", null, "a Python program has the threads of Python and does not emulate threads")]
     [InlineData("--thread-emulation=nested", null, "a Python program has the threads of Python and does not emulate threads")]
@@ -315,9 +315,9 @@ public sealed class PythonTargetTests
 
     public static IEnumerable<TheoryDataRow<string>> EveryProgram()
     {
-        IEnumerable<string> programs = TestEnvironment.AppNames().Select(app => "Apps/" + app)
+        IEnumerable<string> programs = TestEnvironment.AllAppNames().Select(app => "Apps/" + app)
             .Concat(TestEnvironment.ThreadAppNames().Select(app => "Threads/" + app))
-            .Concat(TestEnvironment.ThreadOptionNames().Select(app => "ThreadOptions/" + app))
+
             .Concat(OptionAppTests.OptionPrograms())
             .Concat(new[] { "Python/ThreadPlaces", "Python/Locks", "Python/GarbageCollector", "Python/PythonErrors", "Python/FloatErrors", "Python/ArithmeticOrder" });
         foreach (string program in programs) yield return new TheoryDataRow<string>(program);
@@ -558,7 +558,11 @@ public sealed class PythonTargetTests
         string[] whole = TestEnvironment.ExpectedOutput("Apps/Arithmetic", BuildOptions.Default).Split('\n');
         string[] here = PythonTestEnvironment.ExpectedOutput("Apps/Arithmetic", BuildOptions.Default).Split('\n');
         string[] rest = TestEnvironment.ExpectedOutput("Python/ArithmeticOrder", BuildOptions.Default).Split('\n');
-        Assert.Equal(whole.Take(here.Length - 1), here.Take(here.Length - 1));
+        // Before the division the two differ only where a number leaves the range of its type (DOCS.md, "Numbers on each
+        // target"): 8 lines of integers that wrap around in .NET and are the number as it is here. What the program
+        // wraps by hand, on the unsigned type, is the same on both.
+        Assert.Equal(8, Enumerable.Range(0, here.Length - 1).Count(line => whole[line] != here[line]));
+        Assert.Equal(whole.Take(9), here.Take(9));
         Assert.Equal(whole.Skip(whole.Length - rest.Length), rest);
         Assert.Equal(new[] { "True", "False", "True" }, whole.Skip(here.Length - 1).Take(whole.Length - rest.Length - here.Length + 1));
         Assert.Equal(1, PythonTestEnvironment.ExpectedExitCode("Apps/Arithmetic", BuildOptions.Default));
@@ -594,19 +598,21 @@ public sealed class PythonTargetTests
     // ---- The fast forms -------------------------------------------------------------------------------------
 
     [Fact]
-    public void A_signed_sum_that_is_stored_or_returned_is_tested_and_wrapped_only_out_of_range()
+    public void A_sum_is_the_sum_of_Python_and_only_a_cast_of_the_program_brings_it_into_range()
     {
-        const string Test = " > 2147483647 or _t1 < -2147483648: _t1 = (_t1 + 0x80000000 & 0xFFFFFFFF) - 0x80000000\n";
         string text = ProgramText("Apps/IntSums", BuildOptions.Default, Python3);
 
-        // Returned, stored into a field, and read from an element at an index that is a sum.
-        Assert.Contains("def Program_Add(a, b):\n    _t1 = a + b\n    if _t1" + Test + "    return _t1\n", text);
-        Assert.Contains("    _t1 = counter.Value + by\n    if _t1" + Test + "    counter.Value = _t1\n", text);
-        Assert.Contains("    _t1 = values[at] + values[at + 1]\n    if _t1" + Test + "    return _t1\n", text);
+        // Returned, stored into a field, and read from an element at an index that is a sum: no test and no mask.
+        Assert.Contains("def Program_Add(a, b):\n    return a + b\n", text);
+        Assert.Contains("def Program_AddUnsigned(a, b):\n    return a + b\n", text);
+        Assert.Contains("def Program_Mixed(a, b):\n    return ((a * 31) + b) - (a >> 3)\n", text);
+        Assert.Contains("def Program_Elements(values, at):\n    return values[at] + values[at + 1]\n", text);
+        Assert.Contains("    counter.Value = counter.Value + by\n    counter.Value = counter.Value + 1\n    counter.Bits = counter.Bits - 5\n    counter.Bits = counter.Bits - 1\n", text);
 
-        // An unsigned sum is one mask, which costs less than the test.
-        Assert.Contains("def Program_AddUnsigned(a, b):\n    return a + b & 0xFFFFFFFF\n", text);
-        Assert.Contains("    counter.Bits = counter.Bits - 5 & 0xFFFFFFFF\n", text);
+        // What the program casts by hand: one mask for an unsigned type, the low bits moved to both sides of zero for a signed one.
+        Assert.Contains("    Program_state = (Program_state ^ (Program_state << 13)) & 0xFFFFFFFF\n", text);
+        Assert.Contains(" = ((((sum_2 * 31) + Program_Add(a, b)) + 0x80000000) & 0xFFFFFFFF) - 0x80000000\n", text);
+        Assert.Contains(" = ((unsignedSum * 31) + Program_AddUnsigned(ua, ub)) & 0xFFFFFFFF\n", text);
 
         // Both platforms and every check option print the same: PythonAppTests and PythonOptionAppTests run the program.
         Assert.Equal(text, ProgramText("Apps/IntSums", BuildOptions.Default, Python2));
@@ -626,7 +632,7 @@ public sealed class PythonTargetTests
 
         // A later argument changes the caller's value: a copy, made before it.
         Assert.Contains("Program_Take(Pair_clone(first), Program_Change(first))", text);
-        Assert.Contains("    _t3 = Pair_clone(first)\n    Pair_copy(first, Pair__ctor__Int32_Int32(Pair(), 43, 44))\n", text);
+        Assert.Contains("    _t2 = Pair_clone(first)\n    Pair_copy(first, Pair__ctor__Int32_Int32(Pair(), 43, 44))\n", text);
 
         // What leaves the function is a new object, and never the caller's.
         Assert.Contains("def Program_Same(pair):\n    return Pair_clone(pair)\n", text);
@@ -649,15 +655,14 @@ public sealed class PythonTargetTests
         Assert.Contains("Program_ViaRefAfter(Vec_clone(local), local)", text);
         Assert.Contains("Box_Take(box, Vec_clone(box.Value))", text);
 
-        // Something the function calls does: a method, a virtual method, a delegate, a Dispose, a static constructor.
+        // Something the function calls does: a method, a virtual method, a delegate, a Dispose.
         Assert.Contains("Program_ViaDeepCall(Vec_clone(Program_shared))", text);
         Assert.Contains("Program_ViaVirtual(box, Vec_clone(box.Value))", text);
         Assert.Contains("Program_ViaToString(Teller(), Vec_clone(Program_shared))", text);
         Assert.Contains("Program_ViaDelegate(Program_ChangeShared, Vec_clone(Program_shared))", text);
         Assert.Contains("Program_ViaMadeDelegate(Vec_clone(Program_shared))", text);
         Assert.Contains("Program_ViaUsing(Vec_clone(Program_shared))", text);
-        Assert.Contains("Program_ViaStaticConstructor(Vec_clone(Program_shared))", text);
-        Assert.Contains("Program_ViaNewEmpty(Vec_clone(Program_shared))", text);
+
 
         // The struct is its own argument, and the method changes the struct.
         Assert.Contains("Vec_Absorb(local, Vec_clone(local))", text);
@@ -680,7 +685,7 @@ public sealed class PythonTargetTests
 
     private static readonly string[] ThreadForms =
     {
-        "cs2x_monitor_enter(", "cs2x_monitor_exit(", "cs2x_lock_enter(", "cs2x_atomic_", "cs2x_cctor_run(", "_cctor_once", "_PerThread", "(threading.local)",
+        "cs2x_monitor_enter(", "cs2x_monitor_exit(", "cs2x_lock_enter(", "cs2x_atomic_", "_PerThread", "(threading.local)",
         "cs2x_threads_begin()", "cs2x_threads_wait()", "def cs2x_thread_main("
     };
 
@@ -693,8 +698,8 @@ public sealed class PythonTargetTests
     {
         PythonCompileResult compiled = PythonTestEnvironment.Transpile(program, BuildOptions.Default);
 
-        // "lock" is its body, a [ThreadStatic] field is a variable of the module, a static constructor runs behind a plain
-        // flag, and Interlocked and Volatile are their C# code. (Monitor and Lock of the core library call the runtime
+        // "lock" is its body, a [ThreadStatic] field is a variable of the module,
+        // and Interlocked and Volatile are their C# code. (Monitor and Lock of the core library call the runtime
         // in a program that uses them, as Threads/ThreadNone does, and such a program notes which thread is the main one.)
         string text = PythonTestEnvironment.Program(compiled);
         foreach (string form in ThreadForms)
@@ -744,19 +749,28 @@ public sealed class PythonTargetTests
         Assert.Matches(@"cs2x_atomic_exchange_item\(\w+_h, 0, 100\)", text);
         Assert.Contains("cs2x_atomic_compare_exchange_ref_item(globals(), \"Program_s_head\", node, head)", text);
         Assert.DoesNotMatch(@"(?<!def )System_Threading_(?:Interlocked|Volatile)_\w+\(", text);
+    }
 
-        // A static constructor runs once: a thread that needs the type while another thread runs it waits for it.
-        string waits = ProgramText("ThreadOptions/StaticConstructorWait", BuildOptions.Default);
-        Assert.Matches(@"\n(\w+)_cctor_once = \[None, None, globals\(\), ""\1_cctor_done"", \1__cctor\]\n", waits);
-        Assert.Matches(@"if not (\w+)_cctor_done: cs2x_cctor_run\(\1_cctor_once\)", waits);
+    [Theory]
+    [InlineData("Apps/Classes", @"\n +Registry__cctor\(\)\n +Lazy__cctor\(\)\n")]
+    [InlineData("Threads/ThreadStaticConstructor", @"\n +Busy__cctor\(\)\n +Second__cctor\(\)\n +First__cctor\(\)\n +Shared__cctor\(\)\n +Program__cctor\(\)\n")]
+    public void Static_constructors_are_called_before_Main_and_nothing_asks_whether_one_has_run(string program, string calls)
+    {
+        string text = ProgramText(program, BuildOptions.Default);
+        Assert.Matches(calls + @" +(code = )?Program_Main\(", text);
+        foreach (string sign in new[] { "_cctor_done", "_cctor_once", "cs2x_cctor_run" })
+        {
+            Assert.False(text.Contains(sign, StringComparison.Ordinal), $"The program contains '{sign}'.");
+        }
+        Assert.DoesNotContain("cs2x_cctor", PythonTestEnvironment.Runtime(PythonTestEnvironment.Transpile(program, BuildOptions.Default)));
     }
 
     [Theory]
     [InlineData(Python3)]
     [InlineData(Python2)]
-    public void A_static_constructor_runs_before_the_arguments_of_the_first_use_of_its_type(string platform)
+    public void Static_constructors_run_before_Main_in_the_order_every_target_has(string platform)
     {
-        // The one order every target has (DOCS.md, "Runtime differences from .NET").
+        // The one order every target has (DOCS.md, "When a static constructor runs").
         PythonTestEnvironment.AssertRuns("Runtime/StaticConstructorOrder", BuildOptions.Default, platform);
     }
 }

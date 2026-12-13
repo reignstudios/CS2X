@@ -6,7 +6,7 @@ using Xunit;
 namespace CS2X.Tests;
 
 /// <summary>
-/// The thread applications (Tests/Threads, Tests/ThreadOptions) built for a hosted platform and
+/// The thread applications (Tests/Threads) built for a hosted platform and
 /// run by what runs such a program on this machine (see HostedAppTests), with the threads the
 /// platform has:
 ///
@@ -53,11 +53,7 @@ public abstract class HostedThreadTests
             yield return new TheoryDataRow<string, string, string>("Threads/" + app, "own-stress", BuildOptions.Default.Name);
             yield return new TheoryDataRow<string, string, string>("Threads/" + app, "emulated", BuildOptions.Default.Name);
         }
-        foreach (string app in TestEnvironment.ThreadOptionNames())
-        {
-            yield return new TheoryDataRow<string, string, string>("ThreadOptions/" + app, "own-waiting", BuildOptions.Default.Name);
-            yield return new TheoryDataRow<string, string, string>("ThreadOptions/" + app, "emulated", BuildOptions.Default.Name);
-        }
+
     }
 
     [TheoryWhen(nameof(InThisRun))]
@@ -72,7 +68,7 @@ public abstract class HostedThreadTests
         ThreadSetup setup = threads switch
         {
             "emulated" => own.IsNative ? ThreadSetup.Nested : ThreadSetup.Nested.AsInterleaved(),
-            "own-waiting" => own.IsNative ? ThreadSetup.NativeWaiting : own,
+
             _ => own
         };
 

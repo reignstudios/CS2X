@@ -12,14 +12,14 @@ namespace CS2X.IntermediateSyntax;
 /// is taken apart. Then it writes the targets from the left, a set accessor being called where
 /// the target has one. No target language has that in one piece.
 ///
-/// <see cref="IRLowering.Direct"/> is the form in the method body, the cheap one. It holds in a
+/// <see cref="IRExpressionLowering.Direct"/> is the form in the method body, the cheap one. It holds in a
 /// temporary only what cannot be evaluated twice (a call, an increment), and leaves a variable or
 /// a field where it is, to be read when its target is written: after the value was evaluated and
 /// after the targets before it were written. So it finds another target than C# when the value,
 /// or a write to an earlier target, changes what a later target is found with:
 /// <c>(i, a[i]) = (5, 7);</c> writes <c>a[5]</c>.
 ///
-/// <see cref="IRLowering.Lowered"/> is the deconstruction with those parts separated: an
+/// <see cref="IRExpressionLowering.Lowered"/> is the deconstruction with those parts separated: an
 /// <see cref="IRSequence"/> whose effects first store what the targets are found with in locals
 /// of its own (<see cref="IRLowering.Locals"/>), in the order of C#, and then evaluate the value
 /// and write the targets with those locals. A part that nothing in the deconstruction can change
@@ -36,7 +36,7 @@ namespace CS2X.IntermediateSyntax;
 /// A deconstruction into variables only (<c>(a, b) = (b, a);</c>, <c>var (x, y) = t;</c>) is not
 /// one of these: its targets are found with nothing, and it has one form.
 /// </summary>
-public sealed class IRDeconstruction : IRLowering
+public sealed class IRDeconstruction : IRExpressionLowering
 {
     /// <summary>One thing a target is found with.</summary>
     internal sealed class Part
@@ -134,6 +134,6 @@ public sealed class IRDeconstruction : IRLowering
     public static int UseLowered(IRMethod method, Func<IRDeconstruction, bool> useLowered)
     {
         if (method.Deconstructions.Count == 0) return 0;
-        return IRLowering.UseLowered(method, lowering => lowering is IRDeconstruction deconstruction && useLowered(deconstruction));
+        return IRExpressionLowering.UseLowered(method, lowering => lowering is IRDeconstruction deconstruction && useLowered(deconstruction));
     }
 }

@@ -152,13 +152,6 @@ public sealed partial class PythonEmitter
             w.Line($"{_names.StaticField(field)} = {value}");
         }
         WritePerThread(w, type);
-
-        // The flag is set first, as in .NET, so a cycle sees partly initialized statics instead of recursing forever.
-        if (HasStaticConstructor(type))
-        {
-            w.Line($"{_names.OfType(type, "cctor_done")} = False");
-            WriteStaticConstructorOnce(w, type);
-        }
     }
 
     // ---------------------------------------------------------------------------------------------

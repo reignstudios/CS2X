@@ -16,6 +16,14 @@ public sealed class IRProgram
     /// <summary>The program entry point (<c>static Main</c>).</summary>
     public IRMethod? EntryPoint { get; set; }
 
+    /// <summary>
+    /// The types that have a static constructor (<see cref="IRType.StaticConstructor"/>), in the
+    /// order the program runs them when it starts, before <see cref="EntryPoint"/>. An emitter
+    /// calls them in this order and nowhere else: no code asks whether a static constructor has
+    /// run. <see cref="IRStartup"/> has the rules of the order, which is the same for every target.
+    /// </summary>
+    public List<IRType> StaticConstructorOrder { get; } = new();
+
     public IRType? ObjectType { get; set; }
     public IRType? StringType { get; set; }
     public IRType? ArrayType { get; set; }

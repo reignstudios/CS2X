@@ -78,7 +78,7 @@ public static partial class CBuilder
         compile.AddRange(new[]
         {
             "-Wall", "-Wextra", "-Wno-unused-parameter", "-Wno-unused-variable", "-Wno-unused-function",
-            "-fwrapv", "-fno-strict-aliasing", options.Optimize ? "-O2" : "-O0"
+            "-fno-strict-aliasing", options.Optimize ? "-O2" : "-O0"
         });
 
         // The Clang of Emscripten 1.x (6.0) and of PNaCl (3.4) do not know this warning, and say so on every build.

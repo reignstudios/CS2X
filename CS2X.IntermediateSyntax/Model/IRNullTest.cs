@@ -21,14 +21,14 @@ public enum IRNullTestKind
 /// C# reads such a value once. A target language need not have the test and the use in one
 /// piece, so it is a test and, after it, a use of the same value.
 ///
-/// The place with two forms is the test. <see cref="IRLowering.Direct"/> is the form in the
+/// The place with two forms is the test. <see cref="IRExpressionLowering.Direct"/> is the form in the
 /// method body, the cheap one: <c>value != null</c>, with the value read where it is, and the
 /// use (<see cref="Use"/>) reads it there a second time. Nothing is evaluated between the two
 /// reads, so a program with one thread cannot tell (<see cref="IRLowering.OrderCanBeObserved"/>
 /// is false); another thread can change the value between them, and then the use sees a null the
 /// test did not see.
 ///
-/// <see cref="IRLowering.Lowered"/> reads the value once: an <see cref="IRSequence"/> that
+/// <see cref="IRExpressionLowering.Lowered"/> reads the value once: an <see cref="IRSequence"/> that
 /// stores it in a local of its own (<see cref="Held"/>, the only one of
 /// <see cref="IRLowering.Locals"/>) and tests the local. <c>UseLowered</c> puts that test in the
 /// place of the direct one and, with it, a reference to the local wherever the use reads the
@@ -46,7 +46,7 @@ public enum IRNullTestKind
 /// The write of a <c>??=</c> whose value is used is a place of its own, an
 /// <see cref="IRAssignedValue"/>.
 /// </summary>
-public sealed class IRNullTest : IRLowering
+public sealed class IRNullTest : IRExpressionLowering
 {
     internal IRNullTest(IRMethod method, IRExpression direct, IRExpression lowered, IRLocal held, IRNullTestKind kind, IRExpression tested, IRExpression use)
         : base(method, direct, lowered, new[] { held })
@@ -93,6 +93,6 @@ public sealed class IRNullTest : IRLowering
     public static int UseLowered(IRMethod method, Func<IRNullTest, bool> useLowered)
     {
         if (method.NullTests.Count == 0) return 0;
-        return IRLowering.UseLowered(method, lowering => lowering is IRNullTest test && useLowered(test));
+        return IRExpressionLowering.UseLowered(method, lowering => lowering is IRNullTest test && useLowered(test));
     }
 }

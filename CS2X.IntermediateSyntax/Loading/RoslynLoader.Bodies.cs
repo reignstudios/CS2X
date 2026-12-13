@@ -84,6 +84,12 @@ public sealed partial class RoslynLoader
 
         /// <summary>Counts the locals that hold the value a lowered "place++" read (IRAssignedValue), apart from all five.</summary>
         public int ReadLocalCount;
+
+        /// <summary>Counts the locals that hold what the place of a lowered compound assignment, "++" or "--" is found with (IRCompoundWrite), apart from all six.</summary>
+        public int PlaceLocalCount;
+
+        /// <summary>Counts the locals that hold the value a lowered "place++" read (IRCompoundWrite), apart from all seven.</summary>
+        public int OldLocalCount;
     }
 
     private BodyContext _ctx = null!;
@@ -815,7 +821,12 @@ public sealed partial class RoslynLoader
         switch (operation)
         {
             case IBlockOperation:
-                return Block(operation);
+                {
+                    // A block that is a statement of its own: the program wrote these braces.
+                    IRBlock written = Block(operation);
+                    written.IsWritten = !operation.IsImplicit;
+                    return written;
+                }
 
             case IExpressionStatementOperation { Operation: IThrowOperation thrown }:
                 return LowerThrow(thrown);
@@ -1334,7 +1345,7 @@ public sealed partial class RoslynLoader
         result.Initializers.Add(new IRExpressionStatement(new IRAssignment(collectionReference, collection)));
         result.Initializers.Add(new IRExpressionStatement(new IRAssignment(indexReference, new IRLiteral(int32, 0))));
         result.Condition = new IRBinary(boolean, IRBinaryOperator.LessThan, indexReference, LengthOf(collectionReference));
-        result.Increments.Add(new IRIncrement(indexReference, isDecrement: false, isPostfix: false));
+        result.Increments.Add(new IRIncrement(indexReference, isDecrement: false, isPostfix: false) { IsWrittenPostfix = true });
 
         var body = new IRBlock();
         if (deconstructs)
@@ -1343,13 +1354,19 @@ public sealed partial class RoslynLoader
             bool onlyNewVariables = true;
             var parts = new DeconstructionParts();
             DeconstructionTarget target = DeconstructionTargetOf(loop.LoopControlVariable, true, effects, parts, ref onlyNewVariables);
-            DeconstructValue(target, element, isStable: false, direct: true, effects, effects, parts);
+            DeconstructValue(target, element, SymbolOf(collectionOperation) is IArrayTypeSymbol tuples ? tuples.ElementType : null, isStable: false, direct: true, effects, effects, parts);
             foreach (IRExpression effect in effects) body.Statements.Add(new IRExpressionStatement(effect));
         }
         else
         {
             IRExpression storage = LocalStorage(loopVariable!);
-            IRExpression value = Coerce(element, storage.Type);
+
+            // "foreach (int? x in numbers)": the types of C# say what is boxed.
+            ITypeSymbol? elementSymbol = SymbolOf(collectionOperation) is IArrayTypeSymbol arraySymbol ? arraySymbol.ElementType : null;
+            ITypeSymbol variableSymbol = Substitute(loopVariable!.Type, _ctx.TypeMap);
+            IRExpression value = elementSymbol != null && (NullableUnderlying(elementSymbol) != null || NullableUnderlying(variableSymbol) != null)
+                ? ConvertNullable(element, elementSymbol, variableSymbol, isExplicit: true)
+                : Coerce(element, storage.Type);
             if (storage is IRLocalReference local)
             {
                 body.Statements.Add(new IRLocalDeclaration(local.Local, value));
@@ -1367,6 +1384,12 @@ public sealed partial class RoslynLoader
 
     private IRStatement LowerSwitch(ISwitchOperation operation)
     {
+        if (NullableUnderlying(SymbolOf(operation.Value)) != null)
+        {
+            Unsupported("switch over a nullable value type (switch over its value: 'x.Value', or 'x ?? other')");
+            return new IREmptyStatement();
+        }
+
         IRExpression value = Expr(operation.Value);
         bool isString = ReferenceEquals(value.Type, _program.StringType);
         if (!isString && !value.Type.IsIntegral && value.Type.ScalarPrimitive != IRPrimitive.Boolean)

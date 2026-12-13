@@ -50,11 +50,13 @@ public static partial class Rules
     // which C# does by calling a Deconstruct method.
     public static readonly DiagnosticDescriptor Deconstruct = Rule("CS2X1008", "Only tuples can be deconstructed",
         "Deconstruction of a value of type '{0}' is not supported by the CS2X " + Target + " target: only tuples can be deconstructed, a Deconstruct method is not called");
-    public static readonly DiagnosticDescriptor NullableValueType = Unsupported("CS2X1009", "Nullable value types");
-    // "?.", "?[]" and "??=" are supported. What is left of this rule is the value of a "?." or "?[]"
-    // that ends in a member of a value type, which C# makes a nullable value type.
-    public static readonly DiagnosticDescriptor NullConditional = Rule("CS2X1010", "The value of ?. on a member of a value type is not supported",
-        "The value of '?.' or '?[]' on a member of a value type is a nullable value type, which is not supported by the CS2X " + Target + " target; use the expression as a statement, or give it a value with '??'");
+    // Nullable value types ("int?") are supported. This rule, which rejected them, now rejects
+    // what is left: nullable reference types, in every way a program can ask for them. {0} is
+    // what was found ("'string?'", "'#nullable enable'", "The '!' operator").
+    public static readonly DiagnosticDescriptor NullableReference = Rule("CS2X1009", "Nullable reference types are not supported",
+        "{0} is not supported by the CS2X " + Target + " target: there are no nullable reference types, every reference can be null and only a value type takes '?'");
+    // CS2X1010 is retired and must not be given to another rule. It rejected the value of a "?."
+    // or "?[]" that ends in a member of a value type until nullable value types joined the subset.
     // UnsafeOutlook is " yet" for a target that may get unsafe code later and nothing for one that never will.
     public static readonly DiagnosticDescriptor Unsafe = Rule("CS2X1011", "Unsafe code is not supported",
         "Unsafe code (pointers, stackalloc, fixed, sizeof) is not supported by the CS2X " + Target + " target" + UnsafeOutlook);

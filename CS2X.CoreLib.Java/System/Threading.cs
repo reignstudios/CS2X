@@ -5,9 +5,9 @@ namespace System.Threading
     // when it uses something of this file that is native.
     //
     // A program can only get a second thread through Thread.Start. CS2X sees whether that call is
-    // reachable, and a program in which it is not is built without anything threads cost: plain
-    // static constructors, [ThreadStatic] fields that are ordinary statics, "lock" statements
-    // that are only their body, and Interlocked and Volatile as the C# code below.
+    // reachable, and a program in which it is not is built without anything threads cost:
+    // [ThreadStatic] fields that are ordinary statics, "lock" statements that are only their
+    // body, and Interlocked and Volatile as the C# code below.
     //
     // Waiting for another thread: Monitor.Wait, Pulse and PulseAll on the lock of an object, and
     // the events (ManualResetEvent, AutoResetEvent, EventWaitHandle, ManualResetEventSlim), which

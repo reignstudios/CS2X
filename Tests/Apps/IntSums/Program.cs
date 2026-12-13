@@ -1,11 +1,18 @@
 using System;
 
 // Sums and differences of int and uint, in every place a value is read from: a local, an
-// argument, a field, an element, the result of a call. They wrap as in C#, on every target.
+// argument, a field, an element, the result of a call. expected.txt is what .NET 10 prints,
+// and what Java prints, whose integers wrap around as those of C# do. The program is not run
+// on the C target: a sum of int that leaves its range is undefined behaviour there, and that
+// is what this program is about (TestEnvironment.NotForC).
+//
 // The JavaScript emitter writes what is read as a 32-bit integer ("x | 0") in a sum or a
-// difference, which is what makes them fast in an engine (JSEmitter.Expressions.cs,
-// Int32Operand); JSTargetTests looks at that form in the functions of this program.
-// expected.txt is what .NET 10 prints.
+// difference of int, which is what makes them fast in an engine (JSEmitter.Expressions.cs,
+// Int32Operand); JSTargetTests looks at that form in the functions of this program. So an
+// int wraps around there, and a uint does not (expected.js.txt). On the Python target no
+// integer does (expected.python.txt). What the program carries from one round to the next
+// (the random numbers and the totals) it casts by hand, so those stay in their range on every
+// target (DOCS.md, "Numbers on each target").
 public sealed class Counter
 {
     public int Value;
@@ -18,9 +25,9 @@ public static class Program
 
     private static uint Next()
     {
-        state ^= state << 13;
+        state = (uint)(state ^ (state << 13));
         state ^= state >> 17;
-        state ^= state << 5;
+        state = (uint)(state ^ (state << 5));
         return state;
     }
 
@@ -129,11 +136,11 @@ public static class Program
             int b = (int)Next();
             uint ua = raw >> shift;
             uint ub = Next();
-            sum = sum * 31 + Add(a, b);
-            difference = difference * 31 + Subtract(a, b);
-            mixed = Mixed(mixed, a) + Calls(b);
-            unsignedSum = unsignedSum * 31u + AddUnsigned(ua, ub);
-            unsignedDifference = unsignedDifference * 31u + SubtractUnsigned(ua, ub);
+            sum = (int)(sum * 31 + Add(a, b));
+            difference = (int)(difference * 31 + Subtract(a, b));
+            mixed = (int)(Mixed(mixed, a) + Calls(b));
+            unsignedSum = (uint)(unsignedSum * 31u + AddUnsigned(ua, ub));
+            unsignedDifference = (uint)(unsignedDifference * 31u + SubtractUnsigned(ua, ub));
             cells[k & 7] += a;
             cells[(k + 3) & 7] -= b;
             counter.Value -= a;

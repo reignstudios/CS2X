@@ -123,7 +123,12 @@ public sealed partial class JavaEmitter
         IRAccessorWrite.UseLowered(program, NeedsSeparatedParts);
         IRNullTest.UseLowered(program, test => NeedsOneRead(test, program));
         IRDeconstruction.UseLowered(program, NeedsSeparatedTargets);
-        IRAssignedValue.UseLowered(program, value => NeedsWrittenValue(value, program));
+        IRAssignedValue.UseLowered(program, value => NeedsWrittenValue(value, program, options));
+        IRCompoundWrite.UseLowered(program, write => HasNoJavaOperator(write.Direct, options));
+
+        // Java has no goto: every label and every jump to it is taken in the lowered form
+        // (IRJumps), blocks and loops that a jump leaves or repeats (JavaEmitter.Statements.cs).
+        IRJumps.UseLowered(program, jumps => true);
         var emitter = new JavaEmitter(program, options);
         return emitter.Write(project, outputDirectory);
     }
@@ -191,12 +196,44 @@ public sealed partial class JavaEmitter
     /// the place is read again when the value is copied on, which only another thread can tell
     /// from the value that was written. So this emitter takes the lowered form, whose value comes
     /// from a local or from the variable that was written, for the assignment of a struct in a
-    /// program that can start a thread, and nowhere else: every other write keeps the direct
-    /// form, the same Java as before, with no local added.
+    /// program that can start a thread, and for a compound assignment Java has no operator for
+    /// (HasNoJavaOperator), and nowhere else: every other write keeps the direct form, the same
+    /// Java as before, with no local added.
     /// </summary>
-    private static bool NeedsWrittenValue(IRAssignedValue value, IRProgram program)
+    private static bool NeedsWrittenValue(IRAssignedValue value, IRProgram program, JavaEmitterOptions options)
     {
+        if (HasNoJavaOperator(value.Direct, options)) return true;
         return program.CanStartThreads && value.Direct.Type.Kind == IRTypeKind.Struct;
+    }
+
+    /// <summary>
+    /// The choice of this emitter for any other compound assignment, "++" or "--" with a
+    /// built-in operator, which IntermediateSyntax offers in two forms
+    /// (<see cref="IRCompoundWrite"/>). Java has "op=", "++" and "--", which compute with the
+    /// sign of the Java type and convert back to the type of the variable: the operation of C#,
+    /// written as it is, the direct form. Java's operator is another operation only where the
+    /// sign matters and Java has the other one: "/=" and "%=" on an unsigned type, which in Java
+    /// are methods (Integer.divideUnsigned), ">>=" on a byte, and "/=" in a build that turns a
+    /// division into the exception of C#. For those this emitter takes the lowered form, a
+    /// read, the operation and a plain assignment, and writes it with what it has for each.
+    /// </summary>
+    private static bool HasNoJavaOperator(IRExpression direct, JavaEmitterOptions options)
+    {
+        if (direct is not IRCompoundAssignment compound) return false;
+        IRBinaryOperator op = compound.Operator;
+        IRType targetType = compound.Target.Type;
+        IRExpression value = compound.Value;
+        bool isShift = op is IRBinaryOperator.ShiftLeft or IRBinaryOperator.ShiftRight;
+
+        // The operation is computed in the type of the (already converted) right operand, then converted back.
+        IRType operationType = value.Type.IsScalar && targetType.IsScalar && !isShift ? value.Type : targetType;
+        Number targetKind = Kind(targetType);
+        Number operationKind = Kind(operationType);
+        if (op == IRBinaryOperator.ShiftRight) return targetKind == Number.U8;
+        if (op is not (IRBinaryOperator.Divide or IRBinaryOperator.Remainder)) return false;
+        if (targetKind is Number.U8 or Number.U32 or Number.U64 || operationKind is Number.U32 or Number.U64) return true;
+        return options.ArithmeticChecks && op == IRBinaryOperator.Divide && operationKind is Number.I32 or Number.I64
+            && !(value is IRLiteral { Value: not null } constant && ToInt64(constant.Value) != -1);
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -412,7 +449,7 @@ public sealed partial class JavaEmitter
 
     private static bool HasBody(IRMethod method) => !method.IsExtern && !method.IsAbstract && method.Body != null;
 
-    private static bool HasStaticConstructor(IRType type) => type.StaticConstructor is { Body: not null };
+
 
     private bool IsString(IRType type) => ReferenceEquals(type, _program.StringType);
 
@@ -469,58 +506,16 @@ public sealed partial class JavaEmitter
     //
     // A class of Java has an initializer of its own, which Java runs when the class is first
     // used. It is not what runs a static constructor of C#: Java initializes a base class
-    // before a derived one and a struct when its first object is made (the object of a local,
-    // an element of a new array), turns an exception into an error of its own, and C# does
-    // none of that. So a static constructor is a method, "$cctor", that "$init" runs once, and
-    // the code asks for it where the C and JavaScript targets ask: at a use of a static member
-    // from outside the type.
-    //
-    // "$init" returns null as an object of the class. Java lets a static member be named
-    // through an expression, which it evaluates and drops, so "T.$init().field" and
-    // "T.$init().method(a)" run the static constructor first, wherever the expression is, and
-    // nothing has to be written before the statement.
+    // before a derived one and a struct when its first object is made, and turns an exception
+    // into an error of its own. So a static constructor is a method, "$cctor", and "main"
+    // calls each of them once, in the order of IRProgram.StaticConstructorOrder, before Main.
+    // No code asks whether one has run: a static member is named through its class.
     // ---------------------------------------------------------------------------------------------
 
-    /// <summary>What code does with a static member of a type: reads or writes a field, calls a static method or a constructor, makes a delegate from a static method.</summary>
-    private enum StaticUse
+    /// <summary>The calls that run every static constructor of the program, in its order.</summary>
+    private void WriteStaticConstructors(JavaWriter w)
     {
-        Field,
-        Call,
-        Delegate
-    }
-
-    /// <summary>
-    /// True when code in <paramref name="method"/> must make sure, at a use of a static member
-    /// of <paramref name="type"/>, that the static constructor of the type has run. The rules
-    /// are those of the C emitter: code outside the type always asks. Code of the type itself
-    /// does not, because its static methods and constructors are only reached through a caller
-    /// that asked. Its instance methods are the exception, in two cases:
-    ///
-    ///   - The type is a value type. A value needs no constructor, so an instance method can
-    ///     be the first code of the type that runs: with a declared static constructor the
-    ///     method asks when it is entered, with initializers only at every use.
-    ///   - The program can start a thread. The method can then run on another thread while the
-    ///     static constructor still runs, and it waits where .NET makes it wait: at a call of a
-    ///     static method or a constructor when the static constructor is declared, at a static
-    ///     field as well when the type has initializers only (JavaEmitter.Threads.cs).
-    /// </summary>
-    private bool NeedsStaticConstructor(IRType type, IRMethod method, StaticUse use)
-    {
-        if (!HasStaticConstructor(type)) return false;
-        if (!ReferenceEquals(type, method.DeclaringType)) return true;
-        if (!method.HasThis || method.Kind == IRMethodKind.Constructor) return false;
-        if (type.IsValueType) return !type.HasExplicitStaticConstructor;
-        if (!Threaded) return false;
-
-        // The static method a delegate is made from asks when it is entered.
-        if (use == StaticUse.Delegate) return false;
-        return use == StaticUse.Call || !type.HasExplicitStaticConstructor;
-    }
-
-    /// <summary>The class that holds the static members of a type, as a use of one names it: with the call that runs its static constructor where that is asked for.</summary>
-    private string StaticOwner(IRType type)
-    {
-        return NeedsStaticConstructor(type, _fn.Method, StaticUse.Field) ? _names.Type(type) + ".$init()" : _names.Type(type);
+        foreach (IRType type in _program.StaticConstructorOrder) w.Line($"{_names.Type(type)}.{_names.Method(type.StaticConstructor!)}();");
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -638,8 +633,7 @@ public sealed partial class JavaEmitter
     private string GenerateStart(ProjectInfo project)
     {
         IRMethod entry = _program.EntryPoint!;
-        string owner = _names.Type(entry.DeclaringType) + (HasStaticConstructor(entry.DeclaringType) ? ".$init()" : "");
-        string call = $"{owner}.{_names.Method(entry)}({(entry.Parameters.Count == 1 ? "args" : "")})";
+        string call = $"{_names.Type(entry.DeclaringType)}.{_names.Method(entry)}({(entry.Parameters.Count == 1 ? "args" : "")})";
 
         var w = new JavaWriter();
         w.Open("public final class Start");
@@ -653,6 +647,7 @@ public sealed partial class JavaEmitter
             w.Line($"{Runtime}.Threads.begin();");
             w.Line("int code = 0;");
             w.Open("try");
+            WriteStaticConstructors(w);
             w.Line(entry.ReturnType.IsVoid ? call + ";" : $"code = {call};");
             w.Reopen("catch (java.lang.Throwable error)");
             w.Line($"{Runtime}.Threads.unhandled(error);");
@@ -666,6 +661,7 @@ public sealed partial class JavaEmitter
         w.Open("try");
         bool translates = TranslatesErrors && _program.ExceptionType != null && IsEmittedClass(_program.ExceptionType);
         if (translates) w.Open("try");
+        WriteStaticConstructors(w);
         w.Line(entry.ReturnType.IsVoid ? call + ";" : $"code = {call};");
         if (translates)
         {

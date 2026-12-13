@@ -69,12 +69,13 @@ public sealed class UnsupportedSyntaxAnalyzer : DiagnosticAnalyzer
         [SyntaxKind.GlobalStatement] = Rules.TopLevelStatement,
         [SyntaxKind.InterpolationFormatClause] = Rules.InterpolationFormat,
         [SyntaxKind.InterpolationAlignmentClause] = Rules.InterpolationFormat,
-        [SyntaxKind.CollectionExpression] = Rules.CollectionExpression
+        [SyntaxKind.CollectionExpression] = Rules.CollectionExpression,
+        [SyntaxKind.SuppressNullableWarningExpression] = Rules.NullableReference
     }.ToImmutableDictionary();
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } = ImmutableArray.Create(
         Rules.Async, Rules.Linq, Rules.Lambda, Rules.PatternMatching, Rules.Record, Rules.Iterator, Rules.Dynamic, Rules.Deconstruct,
-        Rules.NullableValueType, Rules.NullConditional, Rules.Unsafe, Rules.Event, Rules.ExceptionFilter,
+        Rules.NullableReference, Rules.Unsafe, Rules.Event, Rules.ExceptionFilter,
         Rules.Checked, Rules.MultiDimensionalArray, Rules.RefLocal, Rules.AnonymousType, Rules.IndexRange,
         Rules.TypeOf, Rules.Finalizer, Rules.TopLevelStatement, Rules.InterpolationFormat, Rules.CollectionExpression,
         Rules.InterfaceMember, Rules.PrimaryConstructor);
@@ -95,7 +96,7 @@ public sealed class UnsupportedSyntaxAnalyzer : DiagnosticAnalyzer
         context.RegisterSyntaxNodeAction(CheckDeconstruction, SyntaxKind.SimpleAssignmentExpression, SyntaxKind.ForEachVariableStatement);
         context.RegisterSyntaxNodeAction(CheckArrayRank, SyntaxKind.ArrayRankSpecifier);
         context.RegisterSyntaxNodeAction(CheckNullableType, SyntaxKind.NullableType);
-        context.RegisterSyntaxNodeAction(CheckConditionalAccess, SyntaxKind.ConditionalAccessExpression);
+        context.RegisterSyntaxTreeAction(CheckNullableDirectives);
         context.RegisterSyntaxNodeAction(CheckDynamic, SyntaxKind.IdentifierName);
         context.RegisterSyntaxNodeAction(CheckInterface, SyntaxKind.InterfaceDeclaration);
         context.RegisterSyntaxNodeAction(CheckPrimaryConstructor, SyntaxKind.ClassDeclaration, SyntaxKind.StructDeclaration);
@@ -117,8 +118,14 @@ public sealed class UnsupportedSyntaxAnalyzer : DiagnosticAnalyzer
             DestructorDeclarationSyntax destructor => destructor.Identifier.GetLocation(),
             AnonymousFunctionExpressionSyntax or SwitchExpressionSyntax or QueryExpressionSyntax or UnsafeStatementSyntax
                 or FixedStatementSyntax or CheckedStatementSyntax or GlobalStatementSyntax => node.GetFirstToken().GetLocation(),
+            PostfixUnaryExpressionSyntax suppression when node.IsKind(SyntaxKind.SuppressNullableWarningExpression) => suppression.OperatorToken.GetLocation(),
             _ => node.GetLocation()
         };
+        if (ReferenceEquals(rule, Rules.NullableReference))
+        {
+            context.ReportDiagnostic(Diagnostic.Create(rule, location, "The '!' operator after a value"));
+            return;
+        }
         context.ReportDiagnostic(Diagnostic.Create(rule, location));
     }
 
@@ -226,41 +233,30 @@ public sealed class UnsupportedSyntaxAnalyzer : DiagnosticAnalyzer
         if (rank.Rank > 1) context.ReportDiagnostic(Diagnostic.Create(Rules.MultiDimensionalArray, rank.GetLocation()));
     }
 
+    /// <summary>
+    /// "int?" is a nullable value type, System.Nullable&lt;int&gt;, which is supported. "string?" is
+    /// an annotation of nullable reference types, which are not: every reference can be null.
+    /// </summary>
     private static void CheckNullableType(SyntaxNodeAnalysisContext context)
     {
-        // "string?" is only an annotation; "int?" is System.Nullable<int>.
         var nullable = (NullableTypeSyntax)context.Node;
         ITypeSymbol? type = context.SemanticModel.GetTypeInfo(nullable.ElementType, context.CancellationToken).Type;
-        if (type != null && type.IsValueType) context.ReportDiagnostic(Diagnostic.Create(Rules.NullableValueType, nullable.GetLocation()));
+        if (type == null || type.TypeKind == TypeKind.Error || type.IsValueType) return;
+        context.ReportDiagnostic(Diagnostic.Create(Rules.NullableReference, nullable.GetLocation(), "'" + nullable + "'"));
     }
 
-    /// <summary>
-    /// "?." and "?[]" are supported. What is left of the rule is the value of one that ends in a
-    /// member of a value type ("node?.Count"), which is a nullable value type: it is supported
-    /// where no such value is made, as a statement and as the left side of "??".
-    /// </summary>
-    private static void CheckConditionalAccess(SyntaxNodeAnalysisContext context)
+    /// <summary>"#nullable enable" (and "#nullable enable annotations", "#nullable enable warnings") turns nullable reference types on for the lines after it.</summary>
+    private static void CheckNullableDirectives(SyntaxTreeAnalysisContext context)
     {
-        var access = (ConditionalAccessExpressionSyntax)context.Node;
-
-        // "a?.b?.c" is one expression, and the outermost "?." has its type.
-        if (access.Parent is ConditionalAccessExpressionSyntax outer && outer.WhenNotNull == access) return;
-
-        ITypeSymbol? type = context.SemanticModel.GetTypeInfo(access, context.CancellationToken).Type;
-        if (!IsNullableValue(type)) return;
-
-        IOperation? operation = context.SemanticModel.GetOperation(access, context.CancellationToken);
-        if (operation == null || operation.Parent is IExpressionStatementOperation) return;
-        if (operation.Parent is ICoalesceOperation coalesce && ReferenceEquals(coalesce.Value, operation) && !IsNullableValue(coalesce.Type)) return;
-
-        context.ReportDiagnostic(Diagnostic.Create(Rules.NullConditional, access.GetLocation()));
+        SyntaxNode root = context.Tree.GetRoot(context.CancellationToken);
+        if (!root.ContainsDirectives) return;
+        foreach (SyntaxTrivia trivia in root.DescendantTrivia(descendIntoTrivia: false))
+        {
+            if (!trivia.IsKind(SyntaxKind.NullableDirectiveTrivia)) continue;
+            if (trivia.GetStructure() is not NullableDirectiveTriviaSyntax directive || !directive.SettingToken.IsKind(SyntaxKind.EnableKeyword)) continue;
+            context.ReportDiagnostic(Diagnostic.Create(Rules.NullableReference, directive.GetLocation(), "'#nullable enable'"));
+        }
     }
-
-    private static bool IsNullableValue(ITypeSymbol? type)
-    {
-        return type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T };
-    }
-
     private static void CheckDynamic(SyntaxNodeAnalysisContext context)
     {
         var name = (IdentifierNameSyntax)context.Node;

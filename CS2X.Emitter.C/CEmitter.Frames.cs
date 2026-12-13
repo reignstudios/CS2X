@@ -29,9 +29,9 @@ namespace CS2X.Emitter.C;
 //     an assignment of every field of a struct), and nothing can collect from the read to the
 //     end of the statement it is in, where what was read has been stored or dropped.
 //   - "Can collect" is everything but the few expressions that are known to be plain C:
-//     constants, variables, instance fields, array elements, arithmetic and comparisons,
+//     constants, variables, fields, array elements, arithmetic and comparisons,
 //     conversions that make no object, assignments, "?:" and sequences. A call, a new object
-//     or array, a box, a static field (its static constructor) and anything not in that list
+//     or array, a box and anything not in that list
 //     count, before their operands as well as after: where the emitter puts what they do is
 //     its own business. With threads a return in a function with a loop counts too (the yield
 //     check or poll in front of it), and so does a return in a function with a try, using or
@@ -364,6 +364,7 @@ public sealed partial class CEmitter
                 case IRDefault:
                 case IRParameterReference:
                 case IRThis:
+                case IRFieldAccess { Instance: null }:
                     return;
 
                 case IRLocalReference local:

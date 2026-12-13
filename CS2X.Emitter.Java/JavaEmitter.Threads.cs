@@ -26,9 +26,8 @@ namespace CS2X.Emitter.Java;
 //                                   and "lock (x)" is enter, try { A } finally { exit }.
 //   lock (x), x a Lock              x.lock(); try { A } finally { x.unlock(); }: a
 //                                   System.Threading.Lock is a ReentrantLock of Java.
-//   static constructors             a thread that needs a type whose static constructor another
-//                                   thread is running waits for it, as in .NET. The use of an
-//                                   initialized type costs the read of one volatile flag.
+//   static constructors             nothing: they all run on the first thread before Main, so
+//                                   no thread finds a type another thread is initializing.
 //   [ThreadStatic] fields           fields of one object for each thread and type, which a
 //                                   ThreadLocal of the type holds. A constant initializer
 //                                   applies on the main thread, as on the C target.
@@ -78,10 +77,10 @@ public sealed partial class JavaEmitter
     /// <summary>True for a static field every thread has its own of.</summary>
     private bool IsPerThread(IRField field) => Threaded && field.IsThreadStatic;
 
-    /// <summary>A static field as a storage location, with the call that runs the static constructor of its type where that is asked for.</summary>
-    private string StaticField(IRField field, bool ask = true)
+    /// <summary>A static field as a storage location.</summary>
+    private string StaticField(IRField field)
     {
-        string owner = ask ? StaticOwner(field.DeclaringType) : _names.Type(field.DeclaringType);
+        string owner = _names.Type(field.DeclaringType);
         return IsPerThread(field) ? $"{owner}.$thread().{_names.Field(field)}" : $"{owner}.{_names.Field(field)}";
     }
 
@@ -119,77 +118,6 @@ public sealed partial class JavaEmitter
         w.Open("public static $PerThread $thread()");
         w.Line("return ($PerThread) $perThread.get();");
         w.Close();
-    }
-
-    // ---------------------------------------------------------------------------------------------
-    // Static constructors
-    // ---------------------------------------------------------------------------------------------
-
-    /// <summary>
-    /// "$init" of a type in a program that can start a thread. The static constructor runs
-    /// once, inside a lock: another thread that needs the type waits there until it has run,
-    /// and the thread that runs it passes (the lock is its own), so a cycle sees statics that
-    /// are partly initialized, as in .NET. Once it has run, a use reads one volatile flag.
-    /// </summary>
-    private void WriteThreadedInit(JavaWriter w, IRType type)
-    {
-        w.Line();
-        w.Line("public static boolean $ready;");
-        w.Line("public static volatile boolean $done;");
-        w.Line("public static final java.lang.Object $lock = new java.lang.Object();");
-        w.Line();
-        w.Comment("Runs the static constructor once; a thread that comes while another runs it waits. The result is null: a use of a static member is written through it.");
-        w.Open($"public static {_names.Type(type)} $init()");
-        w.Open("if (!$done)");
-        w.Open("synchronized ($lock)");
-        w.Open("if (!$ready)");
-        w.Line("$ready = true;");
-        w.Open("try");
-        w.Line($"{_names.Method(type.StaticConstructor!)}();");
-        w.Reopen("finally");
-        w.Line("$done = true;");
-        w.Close();
-        w.Close();
-        w.Close();
-        w.Close();
-        w.Line("return null;");
-        w.Close();
-    }
-
-    /// <summary>
-    /// The static methods a delegate is made from, of types with a static constructor. In a
-    /// program with threads such a method asks for the static constructor when it is entered:
-    /// the delegate may be made by the static constructor itself, which does not ask, and
-    /// invoked by another thread while the static constructor still runs. .NET makes that
-    /// thread wait at the call.
-    /// </summary>
-    private HashSet<IRMethod> DelegateTargets()
-    {
-        if (_delegateTargets != null) return _delegateTargets;
-        var result = new HashSet<IRMethod>();
-        foreach (IRMethod method in _types.SelectMany(type => type.Methods))
-        {
-            if (!HasBody(method)) continue;
-            foreach (IRExpression expression in IRWalk.AllExpressions(method.Body))
-            {
-                if (expression is IRDelegateCreation { Target: null, Method: { IsStatic: true } target } && HasStaticConstructor(target.DeclaringType)) result.Add(target);
-            }
-        }
-        _delegateTargets = result;
-        return result;
-    }
-
-    private HashSet<IRMethod>? _delegateTargets;
-
-    /// <summary>True for a method that makes sure, when it is entered, that the static constructor of its own type has run.</summary>
-    private bool AsksOnEntry(IRMethod method)
-    {
-        IRType type = method.DeclaringType;
-        if (!HasStaticConstructor(type) || ReferenceEquals(method, type.StaticConstructor)) return false;
-        if (method.IsStatic) return Threaded && DelegateTargets().Contains(method);
-
-        // An instance method of a value type can be the first code of the type that runs.
-        return method.HasThis && method.Kind != IRMethodKind.Constructor && type.IsValueType && type.HasExplicitStaticConstructor;
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -302,11 +230,6 @@ public sealed partial class JavaEmitter
                 return true;
 
             case IRFieldAccess { Instance: null } access when !IsPerThread(access.Field):
-                if (NeedsStaticConstructor(access.Field.DeclaringType, _fn.Method, StaticUse.Field))
-                {
-                    pre.Add($"{_names.Type(access.Field.DeclaringType)}.$init();");
-                    sequence.Block();
-                }
                 handle = FieldHandle(access.Field);
                 return true;
 

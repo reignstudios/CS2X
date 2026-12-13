@@ -30,7 +30,16 @@ public sealed partial class RoslynLoader
                 ITypeSymbol constantType = Substitute(operation.Type, _ctx.TypeMap);
                 if (constantType.TypeKind != TypeKind.Interface && constantType.TypeKind != TypeKind.TypeParameter)
                 {
-                    return MakeLiteral(GetType(constantType), operation.ConstantValue.Value);
+                    IRExpression constant = MakeLiteral(GetType(constantType), operation.ConstantValue.Value);
+
+                    // "wide + 1", "c - '0'": a constant C# converted by itself keeps the type it was written in.
+                    if (constant is IRLiteral { Value: not null and not string } converted && converted.Type.Kind == IRTypeKind.Primitive
+                        && operation is IConversionOperation { IsImplicit: true, Operand: { ConstantValue.HasValue: true, Type: { } writtenSymbol } }
+                        && GetType(Substitute(writtenSymbol, _ctx.TypeMap)) is { Kind: IRTypeKind.Primitive } written && !ReferenceEquals(written, converted.Type))
+                    {
+                        converted.WrittenType = written;
+                    }
+                    return constant;
                 }
             }
             return ExprCore(operation);
@@ -129,7 +138,10 @@ public sealed partial class RoslynLoader
             case IIsTypeOperation isType:
                 {
                     IRExpression operand = Expr(isType.ValueOperand);
-                    IRType target = TypeOf(isType.TypeOperand);
+
+                    // "o is int?" asks what "o is int" asks, and a nullable value is a box or null.
+                    ITypeSymbol tested = Substitute(isType.TypeOperand, _ctx.TypeMap);
+                    IRType target = GetType(NullableUnderlying(tested) ?? tested);
                     IRExpression result = operand.Type.IsValueType
                         ? new IRLiteral(BooleanType, ReferenceEquals(operand.Type, target))
                         : new IRIsInstance(BooleanType, operand, target);
@@ -274,6 +286,10 @@ public sealed partial class RoslynLoader
                 Unsupported("Static interface members");
                 return new IRDefault(GetType(targetSymbol));
             }
+            if (NullableUnderlying(targetSymbol) != null || NullableUnderlying(SymbolOf(conversion.Operand)) != null)
+            {
+                return LowerNullableConversion(conversion, SymbolOf(conversion.Operand), targetSymbol);
+            }
             IRMethod irMethod = GetMethod(method);
             IRExpression argument = Convert(Expr(conversion.Operand), irMethod.Parameters[0].Type, isExplicit: true);
             return Convert(new IRCall(irMethod, null, new[] { argument }, false), GetType(targetSymbol), isExplicit: true);
@@ -285,6 +301,12 @@ public sealed partial class RoslynLoader
                 $"Cannot convert a value to interface '{targetSymbol.ToDisplayString()}'. Interfaces are Type Classes: pass the value to a parameter of the interface type instead.",
                 _currentLocation);
             return Expr(conversion.Operand);
+        }
+
+        ITypeSymbol? sourceSymbol = SymbolOf(conversion.Operand);
+        if (NullableUnderlying(targetSymbol) != null || NullableUnderlying(sourceSymbol) != null)
+        {
+            return LowerNullableConversion(conversion, sourceSymbol, targetSymbol);
         }
 
         IRExpression operand = Expr(conversion.Operand);
@@ -301,7 +323,32 @@ public sealed partial class RoslynLoader
             return new IRAsInstance(operand, target);
         }
 
-        return Convert(operand, target, !conversion.Conversion.IsImplicit);
+        IRExpression converted = Convert(operand, target, !conversion.Conversion.IsImplicit);
+        // A conversion C# adds has the syntax of what it converts, which can be a cast too: "long x = (int)y;".
+        return !conversion.IsImplicit && conversion.Syntax is CastExpressionSyntax ? WrittenCast(converted, operand, target, keepSameType: true) : converted;
+    }
+
+    /// <summary>
+    /// Marks the conversion of a cast the program wrote (IRCast.IsWritten): an emitter writes
+    /// such a cast where the program has it, also where its target does not need it. "(int)x"
+    /// where x is an int is no conversion in C#; it stays in the tree as one, since the program
+    /// wrote it, and since it is how a program asks for a value in the range of int on a target
+    /// whose integers do not overflow. The same holds for a cast to the type a reference has
+    /// already. A struct has no such cast: C has no cast to a struct type.
+    /// </summary>
+    private static IRExpression WrittenCast(IRExpression converted, IRExpression operand, IRType target, bool keepSameType)
+    {
+        if (converted is IRCast cast && ReferenceEquals(cast.Operand, operand))
+        {
+            cast.IsWritten = true;
+            return cast;
+        }
+        if (keepSameType && ReferenceEquals(converted, operand) && ReferenceEquals(operand.Type, target) && operand is not IRLiteral)
+        {
+            if (target.IsScalar) return new IRCast(target, operand, IRCastKind.Numeric) { IsWritten = true };
+            if (target.IsReferenceType) return new IRCast(target, operand, IRCastKind.Upcast) { IsWritten = true };
+        }
+        return converted;
     }
 
     private static bool IsNullableValue(ITypeSymbol? type)
@@ -309,11 +356,23 @@ public sealed partial class RoslynLoader
         return type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T };
     }
 
+    /// <summary>The member a "?." chain ends in: what it gives when no receiver is null.</summary>
+    private static IOperation LastOfChain(IConditionalAccessOperation access)
+    {
+        IOperation current = access;
+        while (current is IConditionalAccessOperation link) current = link.WhenNotNull;
+        return current;
+    }
+
     private IRExpression LowerCoalesce(ICoalesceOperation coalesce)
     {
-        // "node?.Count ?? 0": the member of a value type has no null of its own (nullable value
-        // types are not part of the subset), so the right side is what "?." gives without a receiver.
-        if (coalesce.Value is IConditionalAccessOperation access && IsNullableValue(access.Type) && !IsNullableValue(coalesce.Type))
+        ITypeSymbol? valueSymbol = SymbolOf(coalesce.Value);
+        ITypeSymbol? resultSymbol = SymbolOf(coalesce);
+
+        // "node?.Count ?? 0": the member of a value type has no null of its own, so the right side
+        // is what "?." gives without a receiver, and no box is made for the member.
+        if (coalesce.Value is IConditionalAccessOperation access && NullableUnderlying(valueSymbol) != null && NullableUnderlying(resultSymbol) == null
+            && NullableUnderlying(SymbolOf(LastOfChain(access))) == null)
         {
             return LowerConditionalAccess(access, coalesce);
         }
@@ -322,13 +381,34 @@ public sealed partial class RoslynLoader
         IRType type = TypeOf(coalesce.Type);
         if (!value.Type.IsReferenceType)
         {
-            Unsupported("'??' on a nullable value type");
+            Unsupported("'??' on this value");
             return new IRDefault(type);
+        }
+
+        bool isNullable = resultSymbol != null && (NullableUnderlying(valueSymbol) != null || NullableUnderlying(resultSymbol) != null);
+
+        // "(a + b) ?? 0": the value was boxed where it has one, only to be taken out here.
+        if (isNullable && NullableUnderlying(resultSymbol) == null && resultSymbol!.IsValueType)
+        {
+            var before = new List<IRExpression>();
+            IRExpression made = value;
+            if (made is IRSequence sequence)
+            {
+                before.AddRange(sequence.Effects);
+                made = sequence.Value;
+            }
+            if (made is IRConditional { WhenTrue: IRCast { Kind: IRCastKind.Box } boxed, WhenFalse: IRLiteral { Value: null } } conditional
+                && boxed.Operand.Type.IsValueType)
+            {
+                IRExpression unboxed = ConvertNullable(boxed, valueSymbol, resultSymbol, isExplicit: false);
+                return Sequence(before, new IRConditional(type, conditional.Condition, unboxed, Coerce(Expr(coalesce.WhenNull), type)));
+            }
         }
 
         var effects = new List<IRExpression>();
         IRExpression test = LowerNullTest(IRNullTestKind.Coalesce, value, IRAnalysis.IsRepeatable(value), effects, out IRExpression use);
-        var result = new IRConditional(type, test, Coerce(use, type), Coerce(Expr(coalesce.WhenNull), type));
+        IRExpression taken = isNullable ? ConvertNullable(use, valueSymbol, resultSymbol!, isExplicit: false) : Coerce(use, type);
+        var result = new IRConditional(type, test, taken, Coerce(Expr(coalesce.WhenNull), type));
         return effects.Count > 0 ? new IRSequence(effects, result) : result;
     }
 
@@ -367,14 +447,14 @@ public sealed partial class RoslynLoader
     {
         IRExpression copy = expression switch
         {
-            IRLiteral literal => new IRLiteral(literal.Type, literal.Value),
+            IRLiteral literal => new IRLiteral(literal.Type, literal.Value) { WrittenType = literal.WrittenType },
             IRDefault defaultValue => new IRDefault(defaultValue.Type),
             IRLocalReference local => new IRLocalReference(local.Local),
             IRParameterReference parameter => new IRParameterReference(parameter.Parameter),
             IRThis instance => new IRThis(instance.Type),
             IRFieldAccess field => new IRFieldAccess(field.Instance != null ? Repeat(field.Instance) : null, field.Field),
             IRArrayElement element => new IRArrayElement(Repeat(element.Array), Repeat(element.Index)),
-            IRCast cast => new IRCast(cast.Type, Repeat(cast.Operand), cast.Kind),
+            IRCast cast => new IRCast(cast.Type, Repeat(cast.Operand), cast.Kind) { IsWritten = cast.IsWritten },
             _ => throw new InvalidOperationException($"'{expression.GetType().Name}' cannot be evaluated twice.")
         };
         if (expression.Lowering is IRNullTest test && !ReferenceEquals(test.Direct, expression)) copy.Lowering = test;
@@ -433,8 +513,9 @@ public sealed partial class RoslynLoader
     /// the operator when the value is not null. What it gives otherwise depends on where it stands:
     /// nothing as a statement, null for a member of a reference type, and the right side of the
     /// "??" it is the left side of (<paramref name="coalesce"/>) for a member of a value type.
-    /// A member of a value type anywhere else would be a nullable value type, which is not part
-    /// of the subset.
+    /// A member of a value type anywhere else is a nullable value: the member in a box, or null.
+    /// A receiver that is a nullable value is tested as any other, and the member is asked of
+    /// the value in its box.
     ///
     /// The whole chain is one conditional: every "?." in it adds a test, and the tests are joined
     /// with "&amp;&amp;" in the order they are written, so nothing after a null is evaluated.
@@ -442,11 +523,6 @@ public sealed partial class RoslynLoader
     private IRExpression LowerConditionalAccess(IConditionalAccessOperation access, ICoalesceOperation? coalesce)
     {
         bool unused = coalesce == null && IsResultUnused(access);
-        if (!unused && coalesce == null && IsNullableValue(access.Type))
-        {
-            Unsupported("The value of '?.' or '?[]' on a member of a value type (a nullable value type; use the expression as a statement, or give it a value with '??')");
-            return new IRDefault(ErrorType());
-        }
 
         IRExpression? condition = null;
         IOperation current = access;
@@ -455,12 +531,7 @@ public sealed partial class RoslynLoader
         {
             while (current is IConditionalAccessOperation link)
             {
-                if (IsNullableValue(link.Operation.Type))
-                {
-                    Unsupported("'?.' on a nullable value type");
-                    return new IRDefault(ErrorType());
-                }
-
+                ITypeSymbol? underlying = NullableUnderlying(SymbolOf(link.Operation));
                 IRExpression receiver = Expr(link.Operation);
                 if (!receiver.Type.IsReferenceType)
                 {
@@ -477,13 +548,13 @@ public sealed partial class RoslynLoader
                 test = Sequence(effects, test);
                 condition = condition == null ? test : new IRBinary(BooleanType, IRBinaryOperator.LogicalAnd, condition, test);
 
-                _ctx.ConditionalReceivers.Push(use);
+                _ctx.ConditionalReceivers.Push(underlying != null ? UnboxValue(use, underlying) : use);
                 pushed++;
                 current = link.WhenNotNull;
             }
 
             IRExpression member = Expr(current);
-            if (condition == null) return unused || coalesce == null ? member : Coerce(member, TypeOf(coalesce.Type));
+            if (condition == null) return unused ? member : Coerce(member, TypeOf(coalesce != null ? coalesce.Type : access.Type));
             if (unused) return new IRConditional(VoidType, condition, member, Nothing());
 
             IRType type = TypeOf(coalesce != null ? coalesce.Type : access.Type);
@@ -526,8 +597,17 @@ public sealed partial class RoslynLoader
         IRExpression target = Expr(assignment.Target);
         if (!target.Type.IsReferenceType)
         {
-            Unsupported("'??=' on a nullable value type");
+            Unsupported("'??=' on this value");
             return new IRDefault(target.Type);
+        }
+
+        // "x ??= 5" on an "int?": the value is boxed, and the value of the expression is an int.
+        ITypeSymbol? targetSymbol = SymbolOf(assignment.Target);
+        ITypeSymbol? nullable = NullableUnderlying(targetSymbol);
+        IRExpression Value()
+        {
+            IRExpression value = Expr(assignment.Value);
+            return nullable != null ? ConvertNullable(value, SymbolOf(assignment.Value), targetSymbol!, isExplicit: false) : Coerce(value, target.Type);
         }
 
         var effects = new List<IRExpression>();
@@ -536,14 +616,20 @@ public sealed partial class RoslynLoader
         {
             // "if (storage == null) storage = value;"
             var isNull = new IRBinary(BooleanType, IRBinaryOperator.Equal, storage, new IRLiteral(storage.Type, null));
-            var write = new IRAssignment(Repeat(storage), Coerce(Expr(assignment.Value), storage.Type));
+            var write = new IRAssignment(Repeat(storage), Value());
             return Sequence(effects, new IRConditional(VoidType, isNull, write, Nothing()));
         }
 
         IRExpression test = LowerNullTest(IRNullTestKind.CoalesceAssignment, storage, isRepeatable: true, effects, out IRExpression use);
         if (ReferenceEquals(use, storage)) use = Repeat(storage);
-        IRExpression store = AssignedValue(new IRAssignment(Repeat(storage), Coerce(Expr(assignment.Value), storage.Type)), isValueUsed: true);
-        return Sequence(effects, new IRConditional(storage.Type, test, use, store));
+        IRExpression store = AssignedValue(new IRAssignment(Repeat(storage), Value()), isValueUsed: true);
+        IRExpression result = Sequence(effects, new IRConditional(storage.Type, test, use, store));
+        ITypeSymbol? resultSymbol = SymbolOf(assignment);
+        if (nullable != null && resultSymbol != null && NullableUnderlying(resultSymbol) == null && resultSymbol.IsValueType)
+        {
+            result = ConvertNullable(result, targetSymbol, resultSymbol, isExplicit: false);
+        }
+        return result;
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -846,18 +932,21 @@ public sealed partial class RoslynLoader
     /// Stores what a lowered form (<see cref="IRLowering.Lowered"/>) evaluates ahead of its call.
     /// Its locals are not locals of the method until an emitter takes the lowered form, and they
     /// have names of their own ("arg0", "arg1", ... for the arguments of a call, "part0", "part1",
-    /// ... for the parts of a write through accessors), so a method whose places all stay direct
-    /// is exactly what it was.
+    /// ... for the parts of a write through accessors, "place0", "place1", ... for what the
+    /// place of a compound assignment is found with), so a method whose places all stay direct
+    /// is exactly what it was, and the names of one kind do not depend on the places of another.
     /// </summary>
     private sealed class Holder
     {
         private readonly RoslynLoader _loader;
         private readonly bool _isPart;
+        private readonly bool _isPlace;
 
-        public Holder(RoslynLoader loader, List<IRExpression> others, List<IRLocal>? locals = null, bool isPart = false)
+        public Holder(RoslynLoader loader, List<IRExpression> others, List<IRLocal>? locals = null, bool isPart = false, bool isPlace = false)
         {
             _loader = loader;
             _isPart = isPart;
+            _isPlace = isPlace;
             Others = others;
             Locals = locals ?? new List<IRLocal>();
         }
@@ -870,18 +959,13 @@ public sealed partial class RoslynLoader
         /// <summary>The value as it is where it is evaluated now: itself when nothing can change it, a local that is given it otherwise.</summary>
         public IRExpression Value(IRExpression expression)
         {
+            // A conversion of a variable is computed where it is evaluated, into the local.
             if (IRAnalysis.IsConstant(expression)) return expression;
-            if (expression is IRThis && expression.Type.IsReferenceType) return expression;
+            if (expression is IRThis ? expression.Type.IsReferenceType : expression is not IRCast && IRAnalysis.IsUnchangedBy(expression, Others)) return expression;
 
-            object? variable = expression switch
-            {
-                IRLocalReference local => local.Local,
-                IRParameterReference { Parameter.IsByReference: false } parameter => parameter.Parameter,
-                _ => null
-            };
-            if (variable != null && !Others.Any(other => IRWalk.Writes(other, variable))) return expression;
-
-            string name = _isPart ? "part" + _loader._ctx.PartLocalCount++ : "arg" + _loader._ctx.ArgumentLocalCount++;
+            string name = _isPlace ? "place" + _loader._ctx.PlaceLocalCount++
+                : _isPart ? "part" + _loader._ctx.PartLocalCount++
+                : "arg" + _loader._ctx.ArgumentLocalCount++;
             var held = new IRLocal(name, expression.Type, isTemporary: true);
             Locals.Add(held);
             var reference = new IRLocalReference(held);
@@ -1033,6 +1117,8 @@ public sealed partial class RoslynLoader
                 localWritten);
         }
 
+        if (NullableUnderlying(target.ContainingType) != null) return LowerNullableCall(invocation, target);
+
         bool reduced = original.ReducedFrom != null && invocation.Instance != null;
         IRExpression? instance = invocation.Instance != null ? Expr(invocation.Instance) : null;
         IRExpression[] arguments = reduced
@@ -1045,6 +1131,8 @@ public sealed partial class RoslynLoader
 
     private IRExpression LowerObjectCreation(IObjectCreationOperation creation)
     {
+        if (NullableUnderlying(SymbolOf(creation)) is { } nullable) return LowerNullableCreation(creation, nullable);
+
         IRType type = TypeOf(creation.Type);
         IRExpression result;
         if (creation.Constructor == null || (type.IsValueType && creation.Constructor.IsImplicitlyDeclared))
@@ -1280,6 +1368,9 @@ public sealed partial class RoslynLoader
 
     private IRExpression LowerPropertyRead(IPropertyReferenceOperation reference)
     {
+        IPropertySymbol member = Substitute(reference.Property, _ctx.TypeMap);
+        if (NullableUnderlying(member.ContainingType) != null) return LowerNullableProperty(reference, member);
+
         IPropertySymbol property = ResolveProperty(reference, out IRExpression? instance);
         IRField? field = BackingField(property);
         if (field != null) return new IRFieldAccess(field.IsStatic ? null : instance, field);
@@ -1651,13 +1742,18 @@ public sealed partial class RoslynLoader
     /// "place = written0 = (T)next(place)", whose value is written0, or for "place++"
     /// "read0 = place; place = (T)next(read0)", whose value is read0. <paramref name="next"/>
     /// makes the new value from the one that is there and lowers nothing.
+    ///
+    /// Every other such write (a statement, a write to a variable of the method) is an
+    /// <see cref="IRCompoundWrite"/>, built by <see cref="CompoundWrite"/>.
     /// </summary>
     private IRExpression CompoundValue(
         IRExpression direct, IRAssignedValueKind kind, IRExpression target, IRExpression? value, bool isPostfix, bool isValueUsed,
         Func<IRExpression, IRExpression> next)
     {
-        if (!isValueUsed || !ReadsSharedStorage(target)) return direct;
-        if (target is not (IRFieldAccess or IRArrayElement or IRParameterReference)) return direct;
+        if (!isValueUsed || !ReadsSharedStorage(target) || target is not (IRFieldAccess or IRArrayElement or IRParameterReference))
+        {
+            return CompoundWrite(direct, target, value, isPostfix && isValueUsed, isValueUsed, next);
+        }
 
         var parts = new Holder(this, value != null ? new List<IRExpression> { value } : new List<IRExpression>(), isPart: true);
         IRExpression storage = parts.Storage(target);
@@ -1683,6 +1779,64 @@ public sealed partial class RoslynLoader
         var offer = new IRAssignedValue(_ctx.Method, direct, kind, target, new IRSequence(effects, new IRLocalReference(held)), read, write, held, locals);
         direct.Lowering = offer;
         _ctx.Method.AssignedValues.Add(offer);
+        return direct;
+    }
+
+    /// <summary>
+    /// A compound assignment or a "++"/"--" with a built-in operator (<paramref name="direct"/>,
+    /// one node) that is a statement, or that writes a place no other thread reaches. A target
+    /// language that has the operator writes the node as it is. One that has not, or whose
+    /// operator computes something else, writes the read, the operation and the write, so the
+    /// node is an <see cref="IRCompoundWrite"/>: the direct form, which is what is returned and
+    /// stays in the body, is the node itself, and the lowered form is built next to it for an
+    /// emitter to take or leave. Nothing is decided here.
+    ///
+    /// The lowered form names the place twice, so what the place is found with is evaluated
+    /// once, ahead of both, into locals of the lowered form where <paramref name="value"/> could
+    /// change it or it is no variable ("place0", ...). Then "place = (T)next(place)", a plain
+    /// assignment, or for a "place++" whose value is used "old0 = place; place = (T)next(old0)",
+    /// whose value is old0. What a target evaluates before it names the place (a sequence) is
+    /// evaluated first in both forms.
+    /// </summary>
+    private IRExpression CompoundWrite(
+        IRExpression direct, IRExpression target, IRExpression? value, bool isPostfix, bool isValueUsed,
+        Func<IRExpression, IRExpression> next)
+    {
+        var effects = new List<IRExpression>();
+        IRExpression place = target;
+        while (place is IRSequence sequence)
+        {
+            effects.AddRange(sequence.Effects);
+            place = sequence.Value;
+        }
+        if (place is not (IRLocalReference or IRParameterReference or IRFieldAccess or IRArrayElement)) return direct;
+
+        var parts = new Holder(this, value != null ? new List<IRExpression> { value } : new List<IRExpression>(), isPlace: true);
+        IRExpression storage = parts.Storage(place);
+        effects.AddRange(parts.Effects);
+        var locals = new List<IRLocal>(parts.Locals);
+        IRExpression read = Repeat(storage);
+        IRAssignment write;
+        IRLocal? old = null;
+        IRExpression lowered;
+        if (isPostfix)
+        {
+            old = new IRLocal("old" + _ctx.OldLocalCount++, place.Type, isTemporary: true);
+            locals.Add(old);
+            effects.Add(new IRAssignment(new IRLocalReference(old), read));
+            write = new IRAssignment(storage, Convert(next(new IRLocalReference(old)), place.Type, isExplicit: true));
+            effects.Add(write);
+            lowered = new IRSequence(effects, new IRLocalReference(old));
+        }
+        else
+        {
+            write = new IRAssignment(storage, Convert(next(read), place.Type, isExplicit: true));
+            lowered = effects.Count > 0 ? new IRSequence(effects, write) : write;
+        }
+
+        var offer = new IRCompoundWrite(_ctx.Method, direct, target, lowered, read, write, old, isValueUsed, locals);
+        direct.Lowering = offer;
+        _ctx.Method.CompoundWrites.Add(offer);
         return direct;
     }
 
@@ -1727,13 +1881,9 @@ public sealed partial class RoslynLoader
 
     private IRExpression LowerBinary(IBinaryOperation binary)
     {
-        IRType type = TypeOf(binary.Type);
-        if (binary.IsLifted)
-        {
-            Unsupported("Operators on nullable value types");
-            return new IRDefault(type);
-        }
+        if (binary.IsLifted) return LowerLiftedBinary(binary);
 
+        IRType type = TypeOf(binary.Type);
         if (binary.OperatorMethod != null)
         {
             return CallOperator(binary.OperatorMethod, Expr(binary.LeftOperand), Expr(binary.RightOperand));
@@ -1773,22 +1923,12 @@ public sealed partial class RoslynLoader
 
     private IRExpression LowerUnary(IUnaryOperation unary)
     {
+        if (unary.IsLifted) return LowerLiftedUnary(unary);
+
         IRType type = TypeOf(unary.Type);
-        if (unary.IsLifted)
-        {
-            Unsupported("Operators on nullable value types");
-            return new IRDefault(type);
-        }
         if (unary.OperatorMethod != null) return CallOperator(unary.OperatorMethod, Expr(unary.Operand));
 
-        IRUnaryOperator? op = unary.OperatorKind switch
-        {
-            UnaryOperatorKind.Plus => IRUnaryOperator.Plus,
-            UnaryOperatorKind.Minus => IRUnaryOperator.Negate,
-            UnaryOperatorKind.Not => IRUnaryOperator.LogicalNot,
-            UnaryOperatorKind.BitwiseNegation => IRUnaryOperator.BitwiseNot,
-            _ => null
-        };
+        IRUnaryOperator? op = MapUnaryOperator(unary.OperatorKind);
         if (op == null)
         {
             Unsupported($"Operator '{unary.OperatorKind}'");
@@ -1800,12 +1940,6 @@ public sealed partial class RoslynLoader
     private IRExpression LowerCompoundAssignment(ICompoundAssignmentOperation compound)
     {
         IRType resultType = TypeOf(compound.Type);
-        if (compound.IsLifted)
-        {
-            Unsupported("Operators on nullable value types");
-            return new IRDefault(resultType);
-        }
-
         bool isStringConcat = compound.OperatorMethod == null && compound.OperatorKind == BinaryOperatorKind.Add && ReferenceEquals(resultType, _program.StringType);
         if (resultType.Kind == IRTypeKind.Delegate && compound.OperatorMethod == null)
         {
@@ -1838,6 +1972,13 @@ public sealed partial class RoslynLoader
 
         IRExpression Combine(IRExpression current) => CombineWith(current, Operand());
 
+        if (compound.IsLifted && NullableUnderlying(SymbolOf(compound.Target)) is { } nullable)
+        {
+            return LowerLiftedWrite(
+                compound.Target, nullable, IsValueUsed(compound), isPostfix: false,
+                compound.Value, (current, value) => CombineWith(current, value!));
+        }
+
         if (IsAccessorProperty(compound.Target, out IPropertyReferenceOperation property))
         {
             return LowerAccessorWrite(
@@ -1869,13 +2010,6 @@ public sealed partial class RoslynLoader
     {
         bool isDecrement = increment.Kind == OperationKind.Decrement;
         bool unused = IsResultUnused(increment);
-        IRType type = TypeOf(increment.Type);
-        if (increment.IsLifted)
-        {
-            Unsupported("Operators on nullable value types");
-            return new IRDefault(type);
-        }
-
         IRExpression Step(IRExpression current)
         {
             if (increment.OperatorMethod != null) return CallOperator(increment.OperatorMethod, current);
@@ -1891,6 +2025,11 @@ public sealed partial class RoslynLoader
             return new IRBinary(stepType, isDecrement ? IRBinaryOperator.Subtract : IRBinaryOperator.Add, Convert(current, stepType, isExplicit: true), new IRLiteral(stepType, one));
         }
 
+        if (increment.IsLifted && NullableUnderlying(SymbolOf(increment.Target)) is { } nullable)
+        {
+            return LowerLiftedWrite(increment.Target, nullable, IsValueUsed(increment), increment.IsPostfix, operand: null, (current, _) => Step(current));
+        }
+
         if (IsAccessorProperty(increment.Target, out IPropertyReferenceOperation property))
         {
             return LowerAccessorWrite(
@@ -1903,7 +2042,7 @@ public sealed partial class RoslynLoader
         {
             bool isPostfix = increment.IsPostfix && !unused;
             return CompoundValue(
-                new IRIncrement(target, isDecrement, isPostfix), IRAssignedValueKind.Increment, target, value: null,
+                new IRIncrement(target, isDecrement, isPostfix) { IsWrittenPostfix = increment.IsPostfix }, IRAssignedValueKind.Increment, target, value: null,
                 isPostfix, IsValueUsed(increment), Step);
         }
 

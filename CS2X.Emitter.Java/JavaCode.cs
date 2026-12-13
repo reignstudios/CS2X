@@ -137,6 +137,12 @@ internal sealed class JBlock : JStatement
 {
     public List<JStatement> Statements { get; } = new();
 
+    /// <summary>
+    /// True for a block that is a statement and is written with braces: a block the program
+    /// wrote between other statements, or a scope the emitter needs for a variable it declares.
+    /// </summary>
+    public bool Braces { get; set; }
+
     public void Add(JStatement statement) => Statements.Add(statement);
     public void Add(string line) => Statements.Add(new JLine(line));
 }
@@ -186,6 +192,9 @@ internal sealed class JLoop : JTarget
 
     /// <summary>What "for" does after each round.</summary>
     public string Update { get; set; } = "";
+
+    /// <summary>A "for": what its header starts with ("i = 0"); empty where the initializers are statements in front of the loop.</summary>
+    public string Initializers { get; set; } = "";
 }
 
 /// <summary>A block with a label: what a goto forward leaves.</summary>
@@ -463,7 +472,16 @@ internal static class JavaCode
                 break;
 
             case JBlock block:
-                // No braces: every variable is declared at the top of the method.
+                if (block.Braces && !IsEmpty(block))
+                {
+                    w.Line("{");
+                    w.Indent();
+                    Write(block, w, ref labels);
+                    w.Unindent();
+                    w.Line("}");
+                    break;
+                }
+                // No braces: the statements are where they would be without the block.
                 Write(block, w, ref labels);
                 break;
 
@@ -506,7 +524,7 @@ internal static class JavaCode
                             w.Close($" while ({loop.Condition ?? "true"});");
                             break;
                         default:
-                            w.Open($"{prefix}for (;{(loop.Condition == null ? "" : " " + loop.Condition)};{(loop.Update.Length == 0 ? "" : " " + loop.Update)})");
+                            w.Open($"{prefix}for ({loop.Initializers};{(loop.Condition == null ? "" : " " + loop.Condition)};{(loop.Update.Length == 0 ? "" : " " + loop.Update)})");
                             Write(loop.Body, w, ref labels);
                             w.Close();
                             break;
