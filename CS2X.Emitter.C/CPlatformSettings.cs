@@ -233,8 +233,8 @@ public sealed class CPlatformSettings
     /// programs then have the memory layout without asking (CCollectionLayout.Memory).
     /// Measured on Windows with Visual C++ 14.52 and PortableGC: 22 million List.Add calls
     /// and a foreach over the items take 37 ms with the speed layout and 94 ms with the memory
-    /// layout (45 and 87 ms with BoehmGC), and 200,000 lists of 20 numbers each take 59 MB of
-    /// heap with the speed layout and 33 MB with the memory layout (54 and 29 MB).
+    /// layout (45 and 87 ms with BoehmGC), and 200,000 lists of 20 numbers each take 57 MB of
+    /// heap with the speed layout and 32 MB with the memory layout (53 and 29 MB).
     /// </summary>
     public CCollectionLayout Collections => CCollectionLayout.Speed;
 

@@ -16,8 +16,8 @@ namespace System.Collections.Generic
     /// array has the room, as realloc does in C. Nothing is copied where it has, so adding
     /// stays cheap; what it costs against the speed layout is the call of the collector for
     /// every item (measured: two to three times the time of an Add), and what it saves is
-    /// the spare capacity (measured: 200,000 lists of 20 numbers each take 33 MB of heap, and
-    /// 59 MB in the speed layout).
+    /// the spare capacity (measured: 200,000 lists of 20 numbers each take 32 MB of heap, and
+    /// 57 MB in the speed layout).
     ///
     /// Nothing is checked by default, as everywhere in CS2X: an index outside the list is found
     /// with --argument-checks (ArgumentOutOfRangeException, as in .NET) or --bounds-checks, and a
