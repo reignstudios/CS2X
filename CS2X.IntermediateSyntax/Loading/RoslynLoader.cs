@@ -95,6 +95,57 @@ public sealed partial class RoslynLoader
         _program.EntryPoint = GetMethod(entry);
         Drain();
         LoadThreadEntry();
+        OrderStaticConstructors();
+    }
+
+    /// <summary>
+    /// Fills in <see cref="IRProgram.StaticConstructorOrder"/> once everything reachable is loaded.
+    /// The loader says in which order the program declares its types, which only the C# has
+    /// (<see cref="IRStartup"/>, rule 1); the rest of the order comes from the IntermediateSyntax.
+    /// </summary>
+    private void OrderStaticConstructors()
+    {
+        var projects = new Dictionary<SyntaxTree, int>();
+        for (int i = 0; i < _compilations.Count; i++)
+        {
+            foreach (SyntaxTree tree in _compilations[i].SyntaxTrees) projects[tree] = i;
+        }
+
+        (int Project, string File, int Position) Declared(IRType type)
+        {
+            (int Project, string File, int Position) first = (int.MaxValue, "", 0);
+            if (type.Symbol is not ISymbol symbol) return first;
+            // A partial type is declared where its first part is.
+            foreach (Location location in symbol.OriginalDefinition.Locations)
+            {
+                if (location.SourceTree == null || !projects.TryGetValue(location.SourceTree, out int project)) continue;
+                var candidate = (project, location.SourceTree.FilePath, location.SourceSpan.Start);
+                if (candidate.project < first.Project
+                    || candidate.project == first.Project && (first.File.Length == 0
+                        || string.Compare(candidate.FilePath, first.File, StringComparison.OrdinalIgnoreCase) < 0
+                        || string.Equals(candidate.FilePath, first.File, StringComparison.OrdinalIgnoreCase) && candidate.Start < first.Position))
+                {
+                    first = candidate;
+                }
+            }
+            return first;
+        }
+
+        var declared = new List<(IRType Type, (int Project, string File, int Position) Place)>();
+        foreach (IRType type in _program.Types)
+        {
+            if (IRStartup.HasStaticConstructor(type)) declared.Add((type, Declared(type)));
+        }
+        declared.Sort((a, b) =>
+        {
+            int order = a.Place.Project.CompareTo(b.Place.Project);
+            if (order == 0) order = string.Compare(a.Place.File, b.Place.File, StringComparison.OrdinalIgnoreCase);
+            if (order == 0) order = a.Place.Position.CompareTo(b.Place.Position);
+            // The types made from one generic type.
+            return order != 0 ? order : string.CompareOrdinal(a.Type.FullName, b.Type.FullName);
+        });
+
+        _program.StaticConstructorOrder.AddRange(IRStartup.Order(declared.Select(entry => entry.Type).ToList(), _program.AllMethods));
     }
 
     private const string ThreadingNamespace = "System.Threading";
@@ -187,6 +238,15 @@ public sealed partial class RoslynLoader
     private IRType GetType(ITypeSymbol symbol)
     {
         if (_types.TryGetValue(symbol, out IRType? existing)) return existing;
+
+        // A nullable value type is a boxing type: the value in a box, or null (RoslynLoader.Nullables.cs).
+        if (NullableUnderlying(symbol) is { } underlying)
+        {
+            GetType(underlying);
+            IRType boxed = ErrorType();
+            _types[symbol] = boxed;
+            return boxed;
+        }
 
         // A tuple type with element names is the same type as the one without them.
         ITypeSymbol plain = StripTupleNames(symbol);
@@ -337,7 +397,7 @@ public sealed partial class RoslynLoader
         string name = symbol.Name;
         if (symbol.TypeArguments.Length > 0)
         {
-            name += "<" + string.Join(", ", symbol.TypeArguments.Select(a => GetType(a).FullName)) + ">";
+            name += "<" + string.Join(", ", symbol.TypeArguments.Select(TypeArgumentName)) + ">";
         }
         return symbol.ContainingType != null ? TypeDisplayName(symbol.ContainingType) + "." + name : name;
     }
@@ -469,7 +529,7 @@ public sealed partial class RoslynLoader
     /// <summary>
     /// Decides how the statics of a type are initialized. Constant initializers become static data;
     /// anything else (or an explicit static constructor) makes the type get a static constructor method
-    /// that emitters must run before the first access from outside the type.
+    /// that the program runs when it starts (<see cref="IRProgram.StaticConstructorOrder"/>).
     /// </summary>
     private void SetUpStaticInitialization(IRType type, INamedTypeSymbol symbol)
     {
@@ -513,7 +573,6 @@ public sealed partial class RoslynLoader
             Location = ToSourceLocation(symbol.Locations.FirstOrDefault())
         };
         type.StaticConstructor = constructor;
-        type.HasExplicitStaticConstructor = explicitConstructor != null;
         type.Methods.Add(constructor);
         _pendingBodies.Enqueue(new PendingBody(constructor, explicitConstructor, symbol, ImmutableArray<ITypeSymbol>.Empty, initializers));
     }

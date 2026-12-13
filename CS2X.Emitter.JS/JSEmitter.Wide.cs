@@ -373,7 +373,7 @@ public sealed partial class JSEmitter
                     // -x is ~x + 1: the 1 reaches the high half when the low half is 0.
                     Pair operand = Wide(unary.Operand, pre);
                     string lo = IntegerTemporary($"(0 - {Int(operand.Lo)}) | 0", pre);
-                    string hi = IntegerTemporary($"(~{operand.Hi} + ({lo} === 0 ? 1 : 0)) | 0", pre);
+                    string hi = IntegerTemporary($"((~{operand.Hi}) + (({lo} === 0) ? 1 : 0)) | 0", pre);
                     return new Pair(lo, hi, true);
                 }
 
@@ -445,8 +445,8 @@ public sealed partial class JSEmitter
                     // The carry out of the low halves is the top bit of (a & b) | ((a | b) & ~sum).
                     if (b.Lo == "0") return new Pair(a.Lo, IntegerTemporary($"({Int(a.Hi)} + {Int(b.Hi)}) | 0", pre), a.Fixed);
                     string lo = IntegerTemporary($"({Int(a.Lo)} + {Int(b.Lo)}) | 0", pre);
-                    string carry = $"((({a.Lo} & {b.Lo}) | (({a.Lo} | {b.Lo}) & ~{lo})) >>> 31)";
-                    string hi = IntegerTemporary(b.Hi == "0" ? $"({Int(a.Hi)} + {carry}) | 0" : $"({Int(a.Hi)} + {Int(b.Hi)} + {carry}) | 0", pre);
+                    string carry = $"((({a.Lo} & {b.Lo}) | (({a.Lo} | {b.Lo}) & (~{lo}))) >>> 31)";
+                    string hi = IntegerTemporary(b.Hi == "0" ? $"({Int(a.Hi)} + {carry}) | 0" : $"(({Int(a.Hi)} + {Int(b.Hi)}) + {carry}) | 0", pre);
                     return new Pair(lo, hi, true);
                 }
 
@@ -455,8 +455,8 @@ public sealed partial class JSEmitter
                     // The borrow out of the low halves is the top bit of (~a & b) | ((~a | b) & difference).
                     if (b.Lo == "0") return new Pair(a.Lo, IntegerTemporary($"({Int(a.Hi)} - {Int(b.Hi)}) | 0", pre), a.Fixed);
                     string lo = IntegerTemporary($"({Int(a.Lo)} - {Int(b.Lo)}) | 0", pre);
-                    string borrow = $"(((~{a.Lo} & {b.Lo}) | ((~{a.Lo} | {b.Lo}) & {lo})) >>> 31)";
-                    string hi = IntegerTemporary(b.Hi == "0" ? $"({Int(a.Hi)} - {borrow}) | 0" : $"({Int(a.Hi)} - {Int(b.Hi)} - {borrow}) | 0", pre);
+                    string borrow = $"((((~{a.Lo}) & {b.Lo}) | (((~{a.Lo}) | {b.Lo}) & {lo})) >>> 31)";
+                    string hi = IntegerTemporary(b.Hi == "0" ? $"({Int(a.Hi)} - {borrow}) | 0" : $"(({Int(a.Hi)} - {Int(b.Hi)}) - {borrow}) | 0", pre);
                     return new Pair(lo, hi, true);
                 }
 
@@ -541,8 +541,8 @@ public sealed partial class JSEmitter
         string Less(Pair x, Pair y, string symbol)
         {
             if (sameHigh) return $"({Unsigned(x.Lo)} {symbol} {Unsigned(y.Lo)})";
-            string high = signed ? $"{x.Hi} < {y.Hi}" : $"{Unsigned(x.Hi)} < {Unsigned(y.Hi)}";
-            return $"({high} || ({x.Hi} === {y.Hi} && {Unsigned(x.Lo)} {symbol} {Unsigned(y.Lo)}))";
+            string high = signed ? $"({x.Hi} < {y.Hi})" : $"({Unsigned(x.Hi)} < {Unsigned(y.Hi)})";
+            return $"({high} || (({x.Hi} === {y.Hi}) && ({Unsigned(x.Lo)} {symbol} {Unsigned(y.Lo)})))";
         }
 
         string Same(string symbol, string joined, string both)
@@ -550,7 +550,7 @@ public sealed partial class JSEmitter
             if (sameHigh && sameLow) return both;
             if (sameHigh) return $"({a.Lo} {symbol} {b.Lo})";
             if (sameLow) return $"({a.Hi} {symbol} {b.Hi})";
-            return $"({a.Lo} {symbol} {b.Lo} {joined} {a.Hi} {symbol} {b.Hi})";
+            return $"(({a.Lo} {symbol} {b.Lo}) {joined} ({a.Hi} {symbol} {b.Hi}))";
         }
 
         string text = op switch
@@ -567,7 +567,7 @@ public sealed partial class JSEmitter
     }
 
     /// <summary>A 64-bit value converted to a type that is one JavaScript value, as unchecked C# does it.</summary>
-    private string FromWide(IRExpression operand, IRType toType)
+    private string FromWide(IRExpression operand, IRType toType, bool written = false)
     {
         var pre = new List<string>();
         Pair pair = Wide(operand, pre);
@@ -580,7 +580,8 @@ public sealed partial class JSEmitter
             // One rounding, as C does it: the runtime does not go through a double where that would round twice.
             IRPrimitive.Single => $"{(signed ? "cs2x_int64_to_single" : "cs2x_uint64_to_single")}({Unwrap(pair.Lo)}, {Unwrap(pair.Hi)})",
 
-            // The low half is the value modulo 2^32, as a signed integer.
+            // The low half is the value modulo 2^32, as a signed integer. A cast the program wrote has the form of every cast to int.
+            IRPrimitive.Int32 when written => Fit(to, pair.Lo),
             IRPrimitive.Int32 or IRPrimitive.None or IRPrimitive.Boolean => pair.Lo,
             _ => Fit(to, pair.Lo)
         };
@@ -591,7 +592,7 @@ public sealed partial class JSEmitter
     private static string WideToDouble(Pair pair, bool signed)
     {
         if (ConstantOf(pair) is { } constant) return RealText(signed ? constant : unchecked((ulong)constant));
-        return signed ? $"({pair.Hi} * 4294967296 + {Unsigned(pair.Lo)})" : $"({Unsigned(pair.Hi)} * 4294967296 + {Unsigned(pair.Lo)})";
+        return signed ? $"(({pair.Hi} * 4294967296) + {Unsigned(pair.Lo)})" : $"(({Unsigned(pair.Hi)} * 4294967296) + {Unsigned(pair.Lo)})";
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -629,7 +630,6 @@ public sealed partial class JSEmitter
             case IRFieldAccess { Instance: null } access:
                 {
                     IRField field = access.Field;
-                    if (NeedsStaticConstructor(field.DeclaringType)) pre.Add(StaticConstructorTrigger(field.DeclaringType));
                     string name = StaticName(field);
                     return _heldStatics.Contains(field) ? ($"{name}.v", $"{name}.v$hi") : (name, High(name));
                 }
@@ -668,7 +668,7 @@ public sealed partial class JSEmitter
                     }
 
                     string indexText = IndexOperand(element.Index);
-                    if (IsIdentifier(indexText) && IsStable(element.Index, between)) return ($"{array}[{indexText} << 1]", $"{array}[{indexText} << 1 | 1]");
+                    if (IsIdentifier(indexText) && IsStable(element.Index, between)) return ($"{array}[{indexText} << 1]", $"{array}[({indexText} << 1) | 1]");
                     string doubled = NewTemporary();
                     pre.Add($"{doubled} = {indexText} << 1");
                     return ($"{array}[{doubled}]", $"{array}[{doubled} + 1]");
@@ -796,11 +796,11 @@ public sealed partial class JSEmitter
         // What crosses into the high half: a carry when the low half becomes 0, a borrow when it becomes -1.
         (string lo, string hi) = WidePlace(increment.Target, pre, null);
         string op = increment.IsDecrement ? "-" : "+";
-        string wrapped = increment.IsDecrement ? "-1" : "0";
+        string wrapped = increment.IsDecrement ? "(-1)" : "0";
         if (!valueUsed)
         {
             pre.Add($"{lo} = ({Int(lo)} {op} 1) | 0");
-            pre.Add($"{hi} = ({Int(hi)} {op} ({lo} === {wrapped} ? 1 : 0)) | 0");
+            pre.Add($"{hi} = ({Int(hi)} {op} (({lo} === {wrapped}) ? 1 : 0)) | 0");
             return WideZero;
         }
 
@@ -812,12 +812,12 @@ public sealed partial class JSEmitter
             pre.Add($"{oldHi} = {hi}");
             string next = IntegerTemporary($"({Int(oldLo)} {op} 1) | 0", pre);
             pre.Add($"{lo} = {next}");
-            pre.Add($"{hi} = ({Int(oldHi)} {op} ({next} === {wrapped} ? 1 : 0)) | 0");
+            pre.Add($"{hi} = ({Int(oldHi)} {op} (({next} === {wrapped}) ? 1 : 0)) | 0");
             return new Pair(oldLo, oldHi, true);
         }
 
         string newLo = IntegerTemporary($"({Int(lo)} {op} 1) | 0", pre);
-        string newHi = IntegerTemporary($"({Int(hi)} {op} ({newLo} === {wrapped} ? 1 : 0)) | 0", pre);
+        string newHi = IntegerTemporary($"({Int(hi)} {op} (({newLo} === {wrapped}) ? 1 : 0)) | 0", pre);
         pre.Add($"{lo} = {newLo}");
         pre.Add($"{hi} = {newHi}");
         return new Pair(newLo, newHi, true);
@@ -859,7 +859,6 @@ public sealed partial class JSEmitter
                 break;
 
             case IRFieldAccess { Instance: null } access when _heldStatics.Contains(access.Field):
-                if (NeedsStaticConstructor(access.Field.DeclaringType)) pre.Add(StaticConstructorTrigger(access.Field.DeclaringType));
                 owner = StaticName(access.Field);
                 break;
 
@@ -933,7 +932,7 @@ public sealed partial class JSEmitter
         {
             // Every case is a 32-bit integer: a value that is not one is no case (NaN equals nothing).
             label = literal => Unwrap(IntegerText(unchecked((int)Value(literal))));
-            return Comma(pre, $"({pair.Hi} === {pair.Lo} >> 31 ? {pair.Lo} : NaN)");
+            return Comma(pre, $"(({pair.Hi} === ({pair.Lo} >> 31)) ? {pair.Lo} : NaN)");
         }
 
         // The switch is over the number of the case the value is.
@@ -944,7 +943,7 @@ public sealed partial class JSEmitter
             long value = Value(labels[i]);
             numbers[value] = i;
             Pair constant = WideConstant(value);
-            text = $"({pair.Lo} === {constant.Lo} && {pair.Hi} === {constant.Hi} ? {i.ToString(CultureInfo.InvariantCulture)} : {Unwrap(text)})";
+            text = $"((({pair.Lo} === {constant.Lo}) && ({pair.Hi} === {constant.Hi})) ? {i.ToString(CultureInfo.InvariantCulture)} : {text})";
         }
         label = literal => numbers[Value(literal)].ToString(CultureInfo.InvariantCulture);
         return Comma(pre, text);

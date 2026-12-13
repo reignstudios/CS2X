@@ -184,7 +184,7 @@ public static class Program
             {
             }
             s_passes++;
-            s_chain = s_chain * 31 + me + 1;
+            s_chain = (long)((ulong)s_chain * 31 + (ulong)me + 1);   // by hand, on the unsigned type: the chain relies on a number that wraps around
             if (i < 4) s_order += me;
             s_turn = 1 - me;
         }

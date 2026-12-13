@@ -1,0 +1,120 @@
+A1 ?? on a local, a parameter, a field, an array element and a static field
+  none present
+  default given
+  none leaf
+  none one
+  none
+  title
+  (no name) leaf
+  other leaf other second
+A2 ?? evaluates its left side once and its right side only when needed
+  left
+  right
+  r
+  left
+  l
+  first
+  second
+  third
+  t
+  first
+  second
+  s
+  index
+  index
+  none one
+  find
+  none
+A3 ?? on a field of a struct and on objects
+  none leaf
+  first second
+B1 ?. as a statement
+  Bump leaf
+  Bump second
+  find none
+  find leaf
+  Bump leaf
+  5 9
+B2 ?. with a value that is an object
+  null 'leaf'
+  'second' null
+  find none
+  find leaf
+  null 'leaf'
+  'second' True
+B3 ?. in a chain
+  'second' null null
+  null 'second'
+  called
+  called again
+  null 'leaf'
+  second
+  null
+  second (no next)
+B4 ?. on a member of a value type, under ??
+  -1 5 9 -1
+  -1 5 0 4
+  no bump
+  Bump leaf
+  -1 6
+  106
+B5 ?[]
+  -1 20 -1 30
+  'second' null null
+  index
+  10 -1
+  index
+  'second' 9
+B6 ?. in a condition and in a loop
+  has next
+  has none
+  names
+  2
+  round 0
+  Bump second
+  round 1
+  Bump second
+B7 ?. on a delegate
+  shown 2
+  shown 4
+C1 ??= as a statement
+  value
+  value
+  value
+  value
+  set named zero one leaf
+C2 ??= as a value
+  a a
+  c c c
+  index
+  value
+  index
+  f f
+  find
+  h null
+C3 ??= on a property with accessors and on an indexer
+  get Label
+  value
+  set Label label
+  get Label
+  index
+  get [2]
+  value
+  set [2] slot
+  index
+  get [2]
+  get [1]
+  set [1] one
+  get [1]
+  one one
+  find
+  get Label
+  label
+C4 ??= after ?.
+  value
+  third
+D1 an assignment after ?.
+  value
+  set Label written
+  40 13
+done 1

@@ -1,3 +1,4 @@
+static initializer: +static -static static:6
 statement: +a body -a
 nested: +a +b +c inner -c outer -b -a
 three in one: +a +b +c abc -c -b -a
@@ -60,7 +61,7 @@ interface parameter: +h type class -h +s type class -s#0 type class -hidden
 generic class: +held release -held +held release -held#0
 closure: +captured name:captured -captured
 closure in a loop: +loop0 count:0 -loop0#0 +loop1 count:1 -loop1#0
-constructors: +static -static static:6 +ctor +kept -ctor kept
+constructors: static:6 +ctor +kept -ctor kept
 loud is open
 loud is disposed
 before unhandled

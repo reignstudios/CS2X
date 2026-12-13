@@ -1,33 +1,27 @@
 using System;
 
 // Uses of tuples that pass the analyzer but that the IntermediateSyntax loader rejects (CS2X2xxx).
-public class Holder
+
+public struct Meters
 {
-    private int _value;
-
-    public int Value
-    {
-        get { return _value; }
-        set { _value = value; }
-    }
-
-    public int this[int index]
-    {
-        get { return _value + index; }
-        set { _value = value - index; }
-    }
+    public int Value;
+    public static implicit operator Meters(int value) { Meters meters = new Meters(); meters.Value = value; return meters; }
 }
 
 public static class Program
 {
     public static void Main()
     {
+        // The value of a deconstruction is part of the subset.
         int a, b;
-        var both = ((a, b) = (1, 2)); // expect: CS2X2001
+        var both = ((a, b) = (1, 2));
         Console.WriteLine(both.Item1);
 
-        Holder holder = new Holder();
-        (holder.Value, a) = (3, 4); // expect: CS2X2001
-        (holder[1], b) = (5, 6); // expect: CS2X2001
+        // A tuple is converted element by element with the conversions of the language, not with
+        // one a type declares. A tuple written in source is: each element is converted where it is.
+        (int, int) pair = (1, 2);
+        (Meters, int) converted = pair; // expect: CS2X2001
+        (Meters, int) written = (1, 2);
+        Console.WriteLine(converted.Item1.Value + written.Item1.Value);
     }
 }

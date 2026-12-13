@@ -325,7 +325,7 @@ public static class Program
         Console.WriteLine(boxedInt.Equals(43));
         Console.WriteLine(boxedInt.Equals(42L));
         Console.WriteLine(boxedInt.ToString() + boxedBool + boxedChar);
-        Console.WriteLine(boxedInt.GetHashCode());
+        Console.WriteLine(boxedInt.GetHashCode() == 42.GetHashCode());
         Console.WriteLine(boxedInt is int);
         Console.WriteLine(boxedInt is long);
         object[] mixed = { 1, "two", 3.5, 'c', null, new Money(250) };

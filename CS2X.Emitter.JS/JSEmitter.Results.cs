@@ -53,7 +53,7 @@ namespace CS2X.Emitter.JS;
 //    A function can run again before it has returned: it calls itself, directly or through
 //    others. The second run would use the same objects. What can call what is known for the
 //    whole program (a virtual call can reach every implementation of its slot, a delegate every
-//    method a delegate is made of, a use of a static member the static constructor, and
+//    method a delegate is made of, and
 //    anything the hooks of the core library that a failed check calls), so the
 //    emitter knows the functions that can be running twice and, in them, the calls that can
 //    lead back into the function ("calls back" below).
@@ -133,34 +133,13 @@ public sealed partial class JSEmitter
                         break;
                     }
                     yield return bound;
-                    if ((bound.IsStatic || bound.Kind == IRMethodKind.Constructor) && TriggeredStaticConstructor(bound.DeclaringType, within) is { } run) yield return run;
                     break;
                 }
 
             case IRNewObject { Constructor: { } constructor }:
-                {
-                    yield return constructor;
-                    if (TriggeredStaticConstructor(constructor.DeclaringType, within) is { } run) yield return run;
-                    break;
-                }
-
-            case IRFieldAccess { Instance: null } access:
-                {
-                    if (TriggeredStaticConstructor(access.Field.DeclaringType, within) is { } run) yield return run;
-                    break;
-                }
-
-            case IRDelegateCreation { Target: null } creation:
-                {
-                    if (TriggeredStaticConstructor(creation.Method.DeclaringType, within) is { } run) yield return run;
-                    break;
-                }
+                yield return constructor;
+                break;
         }
-    }
-
-    private static IRMethod? TriggeredStaticConstructor(IRType type, IRMethod within)
-    {
-        return NeedsStaticConstructor(type, within) ? type.StaticConstructor : null;
     }
 
     private IReadOnlyList<IRMethod> Implementations(IRMethod method)
@@ -218,13 +197,6 @@ public sealed partial class JSEmitter
                 {
                     if (HasBody(callee)) callees.Add(callee);
                 }
-            }
-
-            // An instance method of a value type can be the first code of the type that runs.
-            IRType owner = method.DeclaringType;
-            if (method.HasThis && method.Kind != IRMethodKind.Constructor && owner.IsValueType && owner.HasExplicitStaticConstructor && HasStaticConstructor(owner))
-            {
-                callees.Add(owner.StaticConstructor!);
             }
             edges.Add(method, callees.ToList());
         }
@@ -324,7 +296,7 @@ public sealed partial class JSEmitter
             case IRParameterReference { Parameter.IsByReference: false }:
                 return expression.Type.Kind != IRTypeKind.Struct;
             case IRFieldAccess { Instance: null } access:
-                return expression.Type.Kind != IRTypeKind.Struct && !NeedsStaticConstructor(access.Field.DeclaringType, constructor);
+                return expression.Type.Kind != IRTypeKind.Struct;
             case IRUnary unary:
                 return IsPlainOperand(unary.Operand, constructor);
             case IRBinary binary:

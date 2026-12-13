@@ -91,24 +91,10 @@ public sealed class IRType
 
     /// <summary>
     /// Runs static field initializers and the static constructor. Null when the type needs no runtime
-    /// static initialization.
+    /// static initialization. The program runs it once when it starts, before Main, in the order
+    /// of <see cref="IRProgram.StaticConstructorOrder"/>; it is called from nowhere else.
     /// </summary>
     public IRMethod? StaticConstructor { get; set; }
-
-    /// <summary>
-    /// True when the type declares a static constructor itself, false when <see cref="StaticConstructor"/>
-    /// only runs field initializers. C# gives the two different rules, and emitters must keep them
-    /// apart where code of the type can run before the static constructor has ended (an instance
-    /// method of a value type that was never constructed; another thread):
-    ///
-    ///   - declared: the static constructor runs at the first call of a static method or a
-    ///     constructor of the type, at the first call of an instance method when the type is a
-    ///     value type, and at the first access to a static field from outside the type. Code of
-    ///     the type itself reads and writes its static fields without asking.
-    ///   - initializers only (beforefieldinit): it runs at, or some time before, the first access
-    ///     to a static field, wherever that access is. Calls do not ask.
-    /// </summary>
-    public bool HasExplicitStaticConstructor { get; set; }
 
     /// <summary>For delegate types: the Invoke method. Its body is provided by the emitter.</summary>
     public IRMethod? DelegateInvoke { get; set; }
@@ -319,6 +305,14 @@ public sealed class IRMethod
     /// </summary>
     public string? AtomicName { get; set; }
 
+    /// <summary>
+    /// True for a method that is known never to return to its caller: one the loader made for a
+    /// throw expression (<c>a ?? throw e</c>), whose body is one throw. It has a return type all
+    /// the same, the type of the value the throw stands for. A target whose compiler can be told
+    /// tells it, so the code around the call is compiled as if nothing followed it.
+    /// </summary>
+    public bool NeverReturns { get; set; }
+
     public IRBlock? Body { get; set; }
     public List<IRLocal> Locals { get; } = new();
 
@@ -330,6 +324,76 @@ public sealed class IRMethod
 
     /// <summary>True when the body contains a lock statement (<see cref="IRLock"/>).</summary>
     public bool HasLock { get; set; }
+
+    /// <summary>
+    /// The calls of the body whose arguments are written in another order than the parameters, each
+    /// in its direct and its lowered form. An emitter chooses between the two for each call
+    /// (<see cref="IRWrittenOrder.UseLowered(IRProgram, Func{IRWrittenOrder, bool})"/>).
+    /// </summary>
+    public List<IRWrittenOrder> WrittenOrders { get; } = new();
+
+    /// <summary>
+    /// The writes of the body through an indexer or a property with accessors that are more than
+    /// one call (a compound assignment, an increment, an assignment whose value is used), each in
+    /// its direct and its lowered form. An emitter chooses between the two for each write
+    /// (<see cref="IRAccessorWrite.UseLowered(IRProgram, Func{IRAccessorWrite, bool})"/>).
+    /// </summary>
+    public List<IRAccessorWrite> AccessorWrites { get; } = new();
+
+    /// <summary>
+    /// The values of the body that are tested for null and then used (<c>??</c>, <c>?.</c>,
+    /// <c>?[]</c>, <c>??=</c>) and that another thread can reach, each in its direct and its
+    /// lowered form. An emitter chooses between the two for each test
+    /// (<see cref="IRNullTest.UseLowered(IRProgram, Func{IRNullTest, bool})"/>).
+    /// </summary>
+    public List<IRNullTest> NullTests { get; } = new();
+
+    /// <summary>
+    /// The deconstructions of the body into targets that are found with something (a field of an
+    /// object, an array element, an indexer, a property with accessors), each in its direct and
+    /// its lowered form. An emitter chooses between the two for each deconstruction
+    /// (<see cref="IRDeconstruction.UseLowered(IRProgram, Func{IRDeconstruction, bool})"/>).
+    /// </summary>
+    public List<IRDeconstruction> Deconstructions { get; } = new();
+
+    /// <summary>
+    /// The writes of the body to a place another thread can reach (a field, an array element,
+    /// what a by-reference parameter refers to) whose value is used (assignments, and with a
+    /// built-in operator compound assignments, "++" and "--"), each in its direct and its
+    /// lowered form. An emitter chooses between the two for each write
+    /// (<see cref="IRAssignedValue.UseLowered(IRProgram, Func{IRAssignedValue, bool})"/>).
+    /// </summary>
+    public List<IRAssignedValue> AssignedValues { get; } = new();
+
+    /// <summary>
+    /// The other compound assignments, "++" and "--" of the body with a built-in operator (a
+    /// statement, a write to a variable of the method), each in its direct and its lowered form.
+    /// An emitter chooses between the two for each write
+    /// (<see cref="IRCompoundWrite.UseLowered(IRProgram, Func{IRCompoundWrite, bool})"/>).
+    /// </summary>
+    public List<IRCompoundWrite> CompoundWrites { get; } = new();
+
+    private IReadOnlyList<IRJumps>? _jumps;
+
+    /// <summary>
+    /// The lists of statements of the body with labels that are jumped to, and the switches with
+    /// a "goto case" or "goto default", each in its direct and its lowered form, the outer ones
+    /// first. An emitter chooses between the two for each
+    /// (<see cref="IRJumps.UseLowered(IRProgram, Func{IRJumps, bool})"/>). They are found when
+    /// this is first read, so a target that has goto pays nothing for them.
+    /// </summary>
+    public IReadOnlyList<IRJumps> Jumps => _jumps ??= IRJumps.Find(this);
+
+    /// <summary>
+    /// The switches of the body, each in its direct form (the switch) and its lowered form (a
+    /// chain of tests). An emitter chooses between the two for each
+    /// (<see cref="IRSwitchChain.UseLowered(IRProgram, Func{IRSwitchChain, bool})"/>), after it
+    /// chose for the jumps.
+    /// </summary>
+    public List<IRSwitchChain> SwitchChains { get; } = new();
+
+    /// <summary>True when the body has a place that is an expression in two forms (<see cref="IRExpressionLowering"/>), of whatever kind.</summary>
+    public bool HasLowerings => WrittenOrders.Count > 0 || AccessorWrites.Count > 0 || NullTests.Count > 0 || Deconstructions.Count > 0 || AssignedValues.Count > 0 || CompoundWrites.Count > 0;
 
     public IRSourceLocation? Location { get; set; }
 

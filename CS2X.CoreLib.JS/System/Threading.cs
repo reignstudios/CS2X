@@ -6,7 +6,7 @@ namespace System.Threading
     //
     // A program can only get a second thread through Thread.Start. CS2X sees whether that call is
     // reachable, and a program in which it is not is built without anything threads cost: no
-    // yield checks, plain static constructors, [ThreadStatic] fields that are ordinary statics,
+    // yield checks, [ThreadStatic] fields that are ordinary statics,
     // and "lock" statements that are only their body.
     //
     // Waiting for another thread: Monitor.Wait, Pulse and PulseAll on the lock of an object, and

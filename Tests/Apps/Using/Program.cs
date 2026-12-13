@@ -879,6 +879,10 @@ public static class Program
 
     public static void Main()
     {
+        // A "using" in a static initializer. CS2X runs it before Main, and .NET at this first use of the type.
+        Log.Add("static:" + Owner.Created);
+        Log.Flush("static initializer");
+
         Order();
         Kinds();
         Nulls();

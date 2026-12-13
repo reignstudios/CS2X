@@ -135,6 +135,129 @@ public sealed partial class JavaEmitter
     }
 
     // ---------------------------------------------------------------------------------------------
+    // Conversions C# made
+    // ---------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// The conversions between numbers of a method that the program did not write and that Java
+    /// makes by itself with the same result: they are not written, so "hash * 31 + c" of an int
+    /// and a char stays "(hash * 31) + c". A cast the program wrote is always written.
+    ///
+    /// Java widens a byte, a short, a char, an int, a long and a float by itself where one is
+    /// stored and where it is an operand, as C# does. It does not for a number that has no sign
+    /// in C# and one in Java (uint, ulong), whose conversion is a mask or a method (of a byte
+    /// the mask is written, and no more); where
+    /// the type C# computes in is not the one Java finds for the operands ("int + uint" is a
+    /// long in C#); for a value of "?:", whose type Java finds by rules of its own; and for an
+    /// argument of a method of the runtime, which Java chooses by the type of the argument.
+    /// </summary>
+    private static HashSet<IRExpression>? FindUnwrittenConversions(IRMethod method)
+    {
+        HashSet<IRExpression>? unwritten = null;
+        foreach (IRImplicitConversion conversion in IRConversions.Implicit(method))
+        {
+            if (!IsWidenedByJava(Kind(conversion.From), Kind(conversion.To), conversion.Expression is IRLiteral) || !IsMadeByJava(conversion)) continue;
+            unwritten ??= new HashSet<IRExpression>(ReferenceEqualityComparer.Instance);
+            unwritten.Add(conversion.Expression);
+        }
+        return unwritten;
+    }
+
+    /// <summary>
+    /// True for a conversion C# made that is a widening conversion of Java with the same value.
+    /// A byte of C# is one once it is masked (Operand): the mask is all that is written of its
+    /// conversion. A constant has the value in both types.
+    /// </summary>
+    private static bool IsWidenedByJava(Number from, Number to, bool isConstant)
+    {
+        switch (from)
+        {
+            case Number.I8:
+                return to is Number.I16 or Number.I32 or Number.I64 or Number.F32 or Number.F64;
+            case Number.U8:
+                return !isConstant && to is Number.I32 or Number.U32 or Number.I64 or Number.U64 or Number.F32 or Number.F64;
+            case Number.I16:
+                return to is Number.I32 or Number.I64 or Number.F32 or Number.F64;
+            case Number.U16:
+                // A char is the one number without a sign in Java, so it widens to an unsigned type of C# as well.
+                return to is Number.I32 or Number.U32 or Number.I64 or Number.U64 or Number.F32 or Number.F64;
+            case Number.I32:
+                return to is Number.I64 or Number.F32 or Number.F64 || (isConstant && to is Number.U32 or Number.U64);
+            case Number.I64:
+                return to is Number.F32 or Number.F64 || (isConstant && to == Number.U64);
+            case Number.F32:
+                return to == Number.F64;
+            default:
+                return false;
+        }
+    }
+
+    private static bool IsMadeByJava(IRImplicitConversion conversion)
+    {
+        IRExpression cast = conversion.Expression;
+        Number from = Masked(Kind(conversion.From));
+        Number to = Kind(conversion.To);
+        switch (conversion.Use)
+        {
+            case IRConversionUse.Stored:
+                return true;
+
+            case IRConversionUse.ShiftCount:
+            case IRConversionUse.Index:
+                return to == Number.I32;
+
+            case IRConversionUse.Argument:
+                // The methods of a program have one name each; those of the runtime are chosen by the types of their arguments.
+                return conversion.Parent is IRNewObject { Constructor.IsExtern: false } || conversion.Parent is IRCall { Method.IsExtern: false, Method.Kind: not IRMethodKind.DelegateInvoke };
+
+            case IRConversionUse.Operand:
+                switch (conversion.Parent)
+                {
+                    case IRUnary { Operator: not IRUnaryOperator.LogicalNot } unary:
+                        return ReferenceEquals(unary.Type, cast.Type) && JavaName(Promote(from)) == JavaName(to);
+                    case IRBinary binary when conversion.Other == null:
+                        // The left operand of a shift.
+                        return ReferenceEquals(binary.Type, cast.Type) && JavaName(Promote(from)) == JavaName(to);
+                    case IRBinary binary:
+                        // The operation is made in the type both operands were converted to.
+                        if (!ReferenceEquals(conversion.Other!.Type, cast.Type)) return false;
+                        if (!ReferenceEquals(binary.Type, cast.Type) && !IsComparison(binary.Operator)) return false;
+                        return Common(from, Unconverted(conversion.Other)) == JavaName(to);
+                    case IRCompoundAssignment compound:
+                        return Kind(compound.Target.Type) != Number.None && Common(from, Masked(Kind(compound.Target.Type))) == JavaName(to);
+                    default:
+                        return false;
+                }
+
+            case IRConversionUse.CastOperand:
+                return (!IsReal(from) && !IsReal(to)) || (from == Number.F32 && to == Number.F64);
+
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>A byte of C# is an int in Java once it is masked.</summary>
+    private static Number Masked(Number kind) => kind == Number.U8 ? Number.I32 : kind;
+
+    /// <summary>The kind the other operand has in Java: the one it had before a conversion that Java is left to make.</summary>
+    private static Number Unconverted(IRExpression operand)
+    {
+        if (IRConversions.Unconverted(operand) is { } before && IsWidenedByJava(Kind(before), Kind(operand.Type), operand is IRLiteral)) return Masked(Kind(before));
+        return Masked(Kind(operand.Type));
+    }
+
+    /// <summary>The Java type an operator of two operands is computed in (binary numeric promotion); null where a kind is no number.</summary>
+    private static string? Common(Number left, Number right)
+    {
+        if (left is Number.None or Number.Bool || right is Number.None or Number.Bool) return null;
+        if (left == Number.F64 || right == Number.F64) return "double";
+        if (left == Number.F32 || right == Number.F32) return "float";
+        if (left is Number.I64 or Number.U64 || right is Number.I64 or Number.U64) return "long";
+        return "int";
+    }
+
+    // ---------------------------------------------------------------------------------------------
     // Literals
     // ---------------------------------------------------------------------------------------------
 
@@ -268,7 +391,12 @@ public sealed partial class JavaEmitter
         return IntegerLiteral(kind, ToInt64(value));
     }
 
-    private static string Literal(IRLiteral literal) => Literal(literal.Type, literal.Value);
+    private string Literal(IRLiteral literal)
+    {
+        // A constant C# converted is written as the program wrote it where Java converts it by itself: the 1 of "wide + 1".
+        if (literal.WrittenType != null && _fn?.Unwritten != null && _fn.Unwritten.Contains(literal)) return Literal(literal.WrittenType, literal.Value);
+        return Literal(literal.Type, literal.Value);
+    }
 
     /// <summary>The value a variable starts with, where the place it is written says its type: a declaration, a return.</summary>
     private static string ZeroText(IRType type)
@@ -408,7 +536,8 @@ public sealed partial class JavaEmitter
         switch (op)
         {
             case IRUnaryOperator.Plus:
-                return Convert(kind, Kind(resultType), operand);
+                // "+x" does nothing to a number, in Java as in C#, and is written because the program wrote it.
+                return Convert(Promote(kind), Kind(resultType), $"(+{Operand(kind, operand)})");
             case IRUnaryOperator.LogicalNot:
                 return $"(!{operand})";
             case IRUnaryOperator.Negate:

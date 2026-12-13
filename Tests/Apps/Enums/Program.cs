@@ -122,6 +122,6 @@ public static class Program
         Console.WriteLine(boxed is int);
         Console.WriteLine((Day)boxed == Day.Tuesday);
         Console.WriteLine(Day.Tuesday.Equals(Day.Tuesday));
-        Console.WriteLine(Day.Tuesday.GetHashCode());
+        Console.WriteLine(Day.Tuesday.GetHashCode() == ((Day)boxed).GetHashCode());
     }
 }

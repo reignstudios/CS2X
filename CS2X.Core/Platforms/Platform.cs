@@ -12,13 +12,16 @@ namespace CS2X.Core.Platforms;
 /// code. A JavaScript platform (<see cref="JavaScriptPlatform"/>) is what a program written as
 /// JavaScript runs in: any engine of a language level, or one engine from a version on. A Java
 /// platform (<see cref="JavaPlatform"/>) is a release of Java SE, whose virtual machines run a
-/// program written as Java. Another kind of platform is another subclass, and a target says which platforms it supports.
+/// program written as Java. A Python platform (<see cref="PythonPlatform"/>) is a major version
+/// of Python from a minor version on, whose interpreters run a program written as Python.
+/// Another kind of platform is another subclass, and a target says which platforms it supports.
 ///
 /// Names have the form family-version, or family-version-variant:
 ///   win-11, win-10-x86     Windows 11; Windows 10 on 32-bit x86
 ///   wasm-2.0, nacl-37      WebAssembly 2.0; Native Client with Pepper 37
 ///   es-2015, chrome-41     JavaScript ES2015 in any engine; Chrome 41 and later only
 ///   java-25                Java SE 25 and later
+///   python-3.4, python-2.7 Python 3 from 3.4 on; Python 2.7
 ///   classic_mac-os9        (future example) Mac OS 9
 /// The family may contain "_" but no "-". The variant is the CPU architecture where the platform
 /// has one, left out for the one most machines of that platform have. A platform that never
@@ -402,6 +405,45 @@ public sealed class JavaPlatform : Platform
     public int Release { get; }
 
     /// <summary>A Java virtual machine has threads of its own on every machine.</summary>
+    public ThreadSupport Threads => ThreadSupport.Preemptive;
+
+    /// <summary>Where the facts of this profile come from.</summary>
+    public IReadOnlyList<string> Sources { get; }
+}
+
+/// <summary>
+/// A platform whose programs are Python source: what runs them is a Python interpreter of one
+/// major version, at a minor version or a later one. Python 2 and Python 3 are two languages
+/// to a program (text, integers, the library), so each is a platform and a program for one
+/// does not run on the other: python-3.4 is Python 3 from 3.4 on, python-2.7 is Python 2.7.
+/// There is no operating system and no CPU here: the same file runs on every machine that has
+/// such an interpreter. So far the machine is a PC (Windows, Linux, macOS).
+/// </summary>
+public sealed class PythonPlatform : Platform
+{
+    public PythonPlatform(int major, int minor, string description, IReadOnlyList<string>? sources = null)
+        : base("python", major.ToString(System.Globalization.CultureInfo.InvariantCulture) + "." + minor.ToString(System.Globalization.CultureInfo.InvariantCulture), description)
+    {
+        Major = major;
+        Minor = minor;
+        Sources = sources ?? Array.Empty<string>();
+    }
+
+    public override string KindName => "Python platform";
+
+    /// <summary>The major version of the language, which is the only one that runs the program: 2 or 3.</summary>
+    public int Major { get; }
+
+    /// <summary>The oldest minor version of that major version that runs the program: 7 for Python 2, 4 for Python 3.</summary>
+    public int Minor { get; }
+
+    /// <summary>The version as people write it: "Python 3.4".</summary>
+    public string VersionName => "Python " + Version;
+
+    /// <summary>
+    /// A Python interpreter has threads of the system on every machine. One of them runs Python
+    /// code at a time (the interpreter lock), so they behave like threads and add no speed.
+    /// </summary>
     public ThreadSupport Threads => ThreadSupport.Preemptive;
 
     /// <summary>Where the facts of this profile come from.</summary>

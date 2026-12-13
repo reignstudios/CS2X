@@ -1,0 +1,45 @@
+V1 into variables
+  12 12
+  21 21
+  both
+  56 56 65
+  11 1 11 1
+V2 as an argument, a condition, an operand and a return value
+  15 78
+  swapped 87
+  4 34
+  9 10 9 10 11 12 12
+  9 3
+V3 the value has the types of the targets
+  5000000001 text 0.5 1text2
+  5 6 one box
+  3 0.5 one box one box 34
+  9 56 56
+V4 fields, elements, properties and indexers: no target is read again
+  index
+  grid
+  first
+  second
+  set Total 30
+  set [2] 40
+  3 4 30 40
+  get Total
+  3 4 15 41
+  12 2
+V5 discards and nested targets
+  dropped
+  one
+  two
+  12 23 2
+  12two 12two
+  34four 34four
+  567 89nine 87
+V6 chains
+  56 5656
+  6565
+  78 878
+V7 a struct, and a target that the deconstruction moves
+  21 21
+  27 2 70
+  set [2] 9
+  39 3 100

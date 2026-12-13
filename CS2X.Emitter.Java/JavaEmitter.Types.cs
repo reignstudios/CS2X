@@ -145,25 +145,6 @@ public sealed partial class JavaEmitter
             w.Line($"public static {(field.IsVolatile ? "volatile " : "")}{JType(field.Type)} {_names.Field(field)}{value};");
         }
         if (perThread.Count > 0) WritePerThread(w, type, perThread);
-        if (!HasStaticConstructor(type)) return;
-        if (Threaded)
-        {
-            WriteThreadedInit(w, type);
-            return;
-        }
-
-        // The flag is set first, as in .NET, so a cycle sees partly initialized statics instead of recursing forever.
-        w.Line();
-        w.Line("public static boolean $ready;");
-        w.Line();
-        w.Comment("Runs the static constructor once. The result is null: a use of a static member is written through it.");
-        w.Open($"public static {_names.Type(type)} $init()");
-        w.Open("if (!$ready)");
-        w.Line("$ready = true;");
-        w.Line($"{_names.Method(type.StaticConstructor!)}();");
-        w.Close();
-        w.Line("return null;");
-        w.Close();
     }
 
     private void WriteMethods(JavaWriter w, IRType type)

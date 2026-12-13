@@ -55,11 +55,41 @@ public sealed partial class RoslynLoader
 
         /// <summary>Case labels that a 'goto case' or 'goto default' jumps to and that still need an IRLabel.</summary>
         public readonly HashSet<ILabelSymbol> CaseLabelTargets = new(SymbolComparer);
-        public readonly Stack<IRExpression> ImplicitReceivers = new();
+
+        /// <summary>
+        /// The objects the initializers being lowered write to, innermost last: each gives the
+        /// expression for its object, anew every time, since a nested initializer
+        /// ("Inner = { A = 1, B = 2 }") reads the member it initializes once for each member.
+        /// </summary>
+        public readonly Stack<Func<IRExpression>> ImplicitReceivers = new();
+
+        /// <summary>The values that "?." and "?[]" being lowered have tested, innermost last: what the access after the operator reads.</summary>
+        public readonly Stack<IRExpression> ConditionalReceivers = new();
         public ClosureInfo? Closure;
         public bool IsLocalFunction;
         public IMethodSymbol? OwnerSymbol;
         public int TemporaryCount;
+
+        /// <summary>Counts the locals of lowered forms (IRWrittenOrder), which are apart from the temporaries.</summary>
+        public int ArgumentLocalCount;
+
+        /// <summary>Counts the locals of lowered writes through accessors (IRAccessorWrite) and deconstructions (IRDeconstruction), apart from both.</summary>
+        public int PartLocalCount;
+
+        /// <summary>Counts the locals of lowered null tests (IRNullTest), apart from all three.</summary>
+        public int HeldLocalCount;
+
+        /// <summary>Counts the locals that hold what a lowered assignment, compound assignment or "++place" wrote (IRAssignedValue), apart from all four.</summary>
+        public int WrittenLocalCount;
+
+        /// <summary>Counts the locals that hold the value a lowered "place++" read (IRAssignedValue), apart from all five.</summary>
+        public int ReadLocalCount;
+
+        /// <summary>Counts the locals that hold what the place of a lowered compound assignment, "++" or "--" is found with (IRCompoundWrite), apart from all six.</summary>
+        public int PlaceLocalCount;
+
+        /// <summary>Counts the locals that hold the value a lowered "place++" read (IRCompoundWrite), apart from all seven.</summary>
+        public int OldLocalCount;
     }
 
     private BodyContext _ctx = null!;
@@ -670,7 +700,11 @@ public sealed partial class RoslynLoader
     // Statements
     // ---------------------------------------------------------------------------------------------
 
-    private void LowerInto(IOperation operation, List<IRStatement> statements)
+    /// <param name="isInBlock">
+    /// False where the statements are not those of a block (the initializers of "for"), so that
+    /// none may be added before the one that is lowered.
+    /// </param>
+    private void LowerInto(IOperation operation, List<IRStatement> statements, bool isInBlock = true)
     {
         Location? saved = _currentLocation;
         _currentLocation = operation.Syntax.GetLocation();
@@ -683,7 +717,7 @@ public sealed partial class RoslynLoader
                     {
                         foreach (IVariableDeclaratorOperation declarator in declaration.Declarators)
                         {
-                            LowerDeclarator(declarator, declaration, statements);
+                            LowerDeclarator(declarator, declaration, statements, isInBlock);
                         }
                     }
                     break;
@@ -691,7 +725,7 @@ public sealed partial class RoslynLoader
                 case IVariableDeclarationOperation declaration:
                     foreach (IVariableDeclaratorOperation declarator in declaration.Declarators)
                     {
-                        LowerDeclarator(declarator, declaration, statements);
+                        LowerDeclarator(declarator, declaration, statements, isInBlock);
                     }
                     break;
 
@@ -700,9 +734,18 @@ public sealed partial class RoslynLoader
                     break;
 
                 default:
-                    IRStatement statement = Stmt(operation);
-                    statement.Location ??= ToSourceLocation(operation.Syntax.GetLocation());
-                    statements.Add(statement);
+                    ThrowTest? outerTest = _throwTest;
+                    if (isInBlock) TestThrowOfStatement(operation, statements);
+                    try
+                    {
+                        IRStatement statement = Stmt(operation);
+                        statement.Location ??= ToSourceLocation(operation.Syntax.GetLocation());
+                        statements.Add(statement);
+                    }
+                    finally
+                    {
+                        _throwTest = outerTest;
+                    }
                     break;
             }
         }
@@ -712,15 +755,27 @@ public sealed partial class RoslynLoader
         }
     }
 
-    private void LowerDeclarator(IVariableDeclaratorOperation declarator, IVariableDeclarationOperation declaration, List<IRStatement> statements)
+    private void LowerDeclarator(IVariableDeclaratorOperation declarator, IVariableDeclarationOperation declaration, List<IRStatement> statements, bool isInBlock = true)
     {
         ILocalSymbol symbol = declarator.Symbol;
         if (symbol.IsConst) return;
 
         IOperation? initializer = (declarator.Initializer ?? declaration.Initializer)?.Value;
         IRExpression storage = LocalStorage(symbol);
-        IRExpression? value = initializer != null ? Coerce(Expr(initializer), storage.Type) : null;
         IRSourceLocation? location = ToSourceLocation(declarator.Syntax.GetLocation());
+        if (isInBlock && initializer != null && storage is IRLocalReference tested && DeclareTested(tested.Local, initializer, location, statements)) return;
+
+        ThrowTest? outerTest = _throwTest;
+        if (isInBlock && initializer != null) TestThrow(initializer, statements);
+        IRExpression? value;
+        try
+        {
+            value = initializer != null ? Coerce(Expr(initializer), storage.Type) : null;
+        }
+        finally
+        {
+            _throwTest = outerTest;
+        }
 
         if (storage is IRLocalReference local)
         {
@@ -766,7 +821,12 @@ public sealed partial class RoslynLoader
         switch (operation)
         {
             case IBlockOperation:
-                return Block(operation);
+                {
+                    // A block that is a statement of its own: the program wrote these braces.
+                    IRBlock written = Block(operation);
+                    written.IsWritten = !operation.IsImplicit;
+                    return written;
+                }
 
             case IExpressionStatementOperation { Operation: IThrowOperation thrown }:
                 return LowerThrow(thrown);
@@ -796,7 +856,7 @@ public sealed partial class RoslynLoader
 
             case IForLoopOperation loop:
                 var forLoop = new IRFor();
-                foreach (IOperation before in loop.Before) LowerInto(before, forLoop.Initializers);
+                foreach (IOperation before in loop.Before) LowerInto(before, forLoop.Initializers, isInBlock: false);
                 if (loop.Condition != null) forLoop.Condition = Expr(loop.Condition);
                 foreach (IOperation bottom in loop.AtLoopBottom)
                 {
@@ -840,6 +900,8 @@ public sealed partial class RoslynLoader
                     Unsupported("Iterators (yield)");
                     return new IREmptyStatement();
                 }
+                // "int F() => throw e;": the throw is the whole statement.
+                if (returned.ReturnedValue != null && ThrowOf(returned.ReturnedValue) is { } only) return LowerThrow(only);
                 return new IRReturn(returned.ReturnedValue != null ? Coerce(Expr(returned.ReturnedValue), _ctx.Method.ReturnType) : null);
 
             case IEmptyOperation:
@@ -865,6 +927,172 @@ public sealed partial class RoslynLoader
             default:
                 Unsupported($"This statement ({operation.Kind})");
                 return new IREmptyStatement();
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Throw expressions that a statement tests first
+    // ---------------------------------------------------------------------------------------------
+
+    /// <summary>The "??" or "?:" whose throw a statement has tested, and what it gives after the test.</summary>
+    private sealed class ThrowTest
+    {
+        public ThrowTest(IOperation operation, Func<IRExpression> value)
+        {
+            Operation = operation;
+            Value = value;
+        }
+
+        public IOperation Operation { get; }
+        public Func<IRExpression> Value { get; }
+    }
+
+    /// <summary>Set while the statement that tested a throw expression is lowered: <see cref="Expr"/> gives the value of that test for its operation.</summary>
+    private ThrowTest? _throwTest;
+
+    /// <summary>The throw that the operation is, behind parentheses and the conversion C# gives a throw expression.</summary>
+    private static IThrowOperation? ThrowOf(IOperation operation)
+    {
+        while (true)
+        {
+            switch (operation)
+            {
+                case IThrowOperation thrown:
+                    return thrown;
+                case IParenthesizedOperation parenthesized:
+                    operation = parenthesized.Operand;
+                    break;
+                case IConversionOperation { OperatorMethod: null } conversion:
+                    operation = conversion.Operand;
+                    break;
+                default:
+                    return null;
+            }
+        }
+    }
+
+    /// <summary>"if (condition) throw e;" for a throw expression.</summary>
+    private IRStatement ThrowWhen(IRExpression condition, IThrowOperation thrown)
+    {
+        IRSourceLocation? location = ToSourceLocation(thrown.Syntax.GetLocation());
+        var block = new IRBlock { Location = location };
+        IRStatement statement = LowerThrow(thrown);
+        statement.Location = location;
+        block.Statements.Add(statement);
+        return new IRIf(condition, block, null) { Location = location };
+    }
+
+    /// <summary>
+    /// A throw expression that is one side of the "??" or "?:" a statement takes its value from:
+    /// "return c ? a : throw e;", "name = given ?? throw e;", "var x = a ?? throw e;". The test
+    /// comes first as a statement of its own, "if (!c) throw e;", and the statement follows with
+    /// the other side as its value. That is the same code without a throw expression: nothing is
+    /// evaluated in another order, the side that does not throw pays for the test alone, and
+    /// every target has the statements. One form, no choice. A throw expression anywhere else in
+    /// an expression is the call of a method that throws (LowerThrowValue).
+    ///
+    /// The value is looked for behind parentheses and conversions, which do nothing before their
+    /// operand is evaluated. When it is found the tests are added to
+    /// <paramref name="statements"/> and <see cref="_throwTest"/> is set, which the caller puts
+    /// back when its statement is lowered.
+    /// </summary>
+    private void TestThrow(IOperation value, List<IRStatement> statements)
+    {
+        IOperation node = value;
+        while (true)
+        {
+            if (node is IParenthesizedOperation parenthesized) node = parenthesized.Operand;
+            else if (node is IConversionOperation { OperatorMethod: null } conversion) node = conversion.Operand;
+            else break;
+        }
+
+        switch (node)
+        {
+            case IConditionalOperation { WhenFalse: { } whenFalse } conditional:
+                {
+                    IThrowOperation? whenTrueThrows = ThrowOf(conditional.WhenTrue);
+                    IThrowOperation? whenFalseThrows = ThrowOf(whenFalse);
+                    if ((whenTrueThrows == null) == (whenFalseThrows == null)) return;
+
+                    IRExpression condition = Expr(conditional.Condition);
+                    if (whenFalseThrows != null) condition = new IRUnary(BooleanType, IRUnaryOperator.LogicalNot, condition);
+                    statements.Add(ThrowWhen(condition, whenTrueThrows ?? whenFalseThrows!));
+
+                    IOperation kept = whenTrueThrows != null ? whenFalse : conditional.WhenTrue;
+                    IRType type = TypeOf(conditional.Type);
+                    _throwTest = new ThrowTest(node, () => Coerce(Expr(kept), type));
+                    return;
+                }
+
+            case ICoalesceOperation coalesce when ThrowOf(coalesce.WhenNull) is { } thrown && IsTestedForNull(coalesce):
+                {
+                    IRExpression tested = Expr(coalesce.Value);
+                    if (!IRAnalysis.IsRepeatable(tested) || ReadsSharedStorage(tested))
+                    {
+                        // The value is read once, as C# reads it.
+                        var temporary = new IRLocalReference(NewTemporary(tested.Type));
+                        statements.Add(new IRExpressionStatement(new IRAssignment(temporary, tested)) { Location = ToSourceLocation(coalesce.Syntax.GetLocation()) });
+                        tested = temporary;
+                    }
+                    statements.Add(ThrowWhen(new IRBinary(BooleanType, IRBinaryOperator.Equal, Repeat(tested), new IRLiteral(tested.Type, null)), thrown));
+
+                    IRType type = TypeOf(coalesce.Type);
+                    _throwTest = new ThrowTest(node, () => Coerce(Repeat(tested), type));
+                    return;
+                }
+        }
+    }
+
+    /// <summary>True for a "??" whose left side is a reference that is compared with null: not the value of a "?." on a member of a value type.</summary>
+    private bool IsTestedForNull(ICoalesceOperation coalesce)
+    {
+        if (coalesce.Value.Type == null || coalesce.Value.ConstantValue.HasValue) return false;
+        if (coalesce.Value is IConditionalAccessOperation || IsNullableValue(coalesce.Value.Type)) return false;
+        ITypeSymbol type = Substitute(coalesce.Value.Type, _ctx.TypeMap);
+        return type.IsReferenceType && type.TypeKind is not (TypeKind.Interface or TypeKind.TypeParameter or TypeKind.Error);
+    }
+
+    /// <summary>
+    /// "var x = a ?? throw e;" for a local of the type of "a": the local is declared with "a" and
+    /// then tested, "T x = a; if (x == null) throw e;", so nothing else holds the value. Nothing
+    /// can read the local after the throw: it is declared here.
+    /// </summary>
+    private bool DeclareTested(IRLocal local, IOperation initializer, IRSourceLocation? location, List<IRStatement> statements)
+    {
+        IOperation node = initializer;
+        while (node is IParenthesizedOperation parenthesized) node = parenthesized.Operand;
+        if (node is not ICoalesceOperation coalesce || ThrowOf(coalesce.WhenNull) is not { } thrown || !IsTestedForNull(coalesce)) return false;
+        if (!ReferenceEquals(TypeOf(coalesce.Value.Type), local.Type) || !ReferenceEquals(TypeOf(coalesce.Type), local.Type)) return false;
+
+        statements.Add(new IRLocalDeclaration(local, Expr(coalesce.Value)) { Location = location });
+        statements.Add(ThrowWhen(new IRBinary(BooleanType, IRBinaryOperator.Equal, new IRLocalReference(local), new IRLiteral(local.Type, null)), thrown));
+        return true;
+    }
+
+    /// <summary>
+    /// The statements whose value can be tested for its throw first (<see cref="TestThrow"/>): a
+    /// return, and an assignment that is a statement and whose target takes nothing to find (a
+    /// local, a parameter, a member of "this", a discard), so that nothing of the statement comes
+    /// before its value.
+    /// </summary>
+    private void TestThrowOfStatement(IOperation operation, List<IRStatement> statements)
+    {
+        switch (operation)
+        {
+            case IReturnOperation { Kind: OperationKind.Return, ReturnedValue: { } returned } when ThrowOf(returned) == null:
+                TestThrow(returned, statements);
+                break;
+
+            case IExpressionStatementOperation { Operation: ISimpleAssignmentOperation { IsRef: false } assignment }:
+                bool takesNothing = assignment.Target switch
+                {
+                    ILocalReferenceOperation or IParameterReferenceOperation or IDiscardOperation => true,
+                    IFieldReferenceOperation { Instance: IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } } => true,
+                    IPropertyReferenceOperation { Arguments.Length: 0, Instance: IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } } => true,
+                    _ => false
+                };
+                if (takesNothing) TestThrow(assignment.Value, statements);
+                break;
         }
     }
 
@@ -997,7 +1225,7 @@ public sealed partial class RoslynLoader
             foreach (IVariableDeclaratorOperation declarator in declaration.Declarators)
             {
                 int before = statements.Count;
-                LowerDeclarator(declarator, declaration, statements);
+                LowerDeclarator(declarator, declaration, statements, isInBlock: false);
                 bool neverNull = statements.Count > before && statements[^1] switch
                 {
                     IRLocalDeclaration { Initializer: { } initializer } => IsNeverNull(initializer),
@@ -1117,21 +1345,28 @@ public sealed partial class RoslynLoader
         result.Initializers.Add(new IRExpressionStatement(new IRAssignment(collectionReference, collection)));
         result.Initializers.Add(new IRExpressionStatement(new IRAssignment(indexReference, new IRLiteral(int32, 0))));
         result.Condition = new IRBinary(boolean, IRBinaryOperator.LessThan, indexReference, LengthOf(collectionReference));
-        result.Increments.Add(new IRIncrement(indexReference, isDecrement: false, isPostfix: false));
+        result.Increments.Add(new IRIncrement(indexReference, isDecrement: false, isPostfix: false) { IsWrittenPostfix = true });
 
         var body = new IRBlock();
         if (deconstructs)
         {
             var effects = new List<IRExpression>();
             bool onlyNewVariables = true;
-            DeconstructionTarget target = DeconstructionTargetOf(loop.LoopControlVariable, true, effects, ref onlyNewVariables);
-            DeconstructValue(target, element, isStable: false, direct: true, effects, effects);
+            var parts = new DeconstructionParts();
+            DeconstructionTarget target = DeconstructionTargetOf(loop.LoopControlVariable, true, effects, parts, ref onlyNewVariables);
+            DeconstructValue(target, element, SymbolOf(collectionOperation) is IArrayTypeSymbol tuples ? tuples.ElementType : null, isStable: false, direct: true, effects, effects, parts);
             foreach (IRExpression effect in effects) body.Statements.Add(new IRExpressionStatement(effect));
         }
         else
         {
             IRExpression storage = LocalStorage(loopVariable!);
-            IRExpression value = Coerce(element, storage.Type);
+
+            // "foreach (int? x in numbers)": the types of C# say what is boxed.
+            ITypeSymbol? elementSymbol = SymbolOf(collectionOperation) is IArrayTypeSymbol arraySymbol ? arraySymbol.ElementType : null;
+            ITypeSymbol variableSymbol = Substitute(loopVariable!.Type, _ctx.TypeMap);
+            IRExpression value = elementSymbol != null && (NullableUnderlying(elementSymbol) != null || NullableUnderlying(variableSymbol) != null)
+                ? ConvertNullable(element, elementSymbol, variableSymbol, isExplicit: true)
+                : Coerce(element, storage.Type);
             if (storage is IRLocalReference local)
             {
                 body.Statements.Add(new IRLocalDeclaration(local.Local, value));
@@ -1149,6 +1384,12 @@ public sealed partial class RoslynLoader
 
     private IRStatement LowerSwitch(ISwitchOperation operation)
     {
+        if (NullableUnderlying(SymbolOf(operation.Value)) != null)
+        {
+            Unsupported("switch over a nullable value type (switch over its value: 'x.Value', or 'x ?? other')");
+            return new IREmptyStatement();
+        }
+
         IRExpression value = Expr(operation.Value);
         bool isString = ReferenceEquals(value.Type, _program.StringType);
         if (!isString && !value.Type.IsIntegral && value.Type.ScalarPrimitive != IRPrimitive.Boolean)
@@ -1231,6 +1472,10 @@ public sealed partial class RoslynLoader
 
         var result = new IRSwitch(selector);
         result.Sections.AddRange(sections);
+
+        // The switch in its other form, a chain of tests, for an emitter whose language lacks the switch.
+        result.Chain = new IRSwitchChain(_ctx.Method, result, boolean);
+        _ctx.Method.SwitchChains.Add(result.Chain);
         return result;
     }
 }

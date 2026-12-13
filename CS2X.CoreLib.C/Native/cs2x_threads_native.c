@@ -4,7 +4,7 @@
  *
  * Every C# thread is a thread of the operating system. This file is the part of the thread
  * runtime that is the same for every garbage collector: what a thread owns, waiting, locks,
- * Join, Sleep, the end of the program and static constructors. Starting a thread goes through
+ * Join, Sleep and the end of the program. Starting a thread goes through
  * the collector (cs2x_gc_thread_start, cs2x_gc_<name>_threads.c), which has to know every
  * thread that touches its memory.
  *
@@ -299,7 +299,7 @@ static void cs2x_short_enter(cs2x_short_lock* lock)
 /* ---- Waiting ----------------------------------------------------------------------------------- */
 
 /*
- * A thread that has to wait (for a lock, for a thread to end, for a static constructor, for a
+ * A thread that has to wait (for a lock, for a thread to end, for a
  * pulse, for an event of the program) sleeps on its own event, an object of the operating system that it has from Start to its
  * end. What it waits for is a key, any address, and the threads that wait are in queues found
  * by their key. So a lock needs nothing of the operating system and has no room for a queue:
@@ -1192,112 +1192,6 @@ cs2x_bool cs2x_event_wait(cs2x_int32* state, cs2x_bool manual_reset, cs2x_int32 
     if (manual_reset ? cs2x_volatile_read_32(state) != 0 : cs2x_interlocked_compare_exchange_32(state, 0, 1) == 1) return 1;
     if (milliseconds == 0) return 0;
     return (cs2x_bool)cs2x_wait(state, manual_reset ? cs2x_event_is_not_set : cs2x_event_is_not_taken, state, milliseconds);
-}
-
-/* ---- Static constructors ------------------------------------------------------------------------ */
-
-/*
- * See "Static constructors" in cs2x_threads.h. The static constructors that are running are
- * in one list, with the thread that runs each; the list, and what each thread waits for
- * (cs2x_thread.cctor_wait), is guarded by one short lock. The lock is not held while a static
- * constructor runs: one that waits for a thread which needs another type must not stop that
- * thread.
- */
-static cs2x_short_lock cs2x_cctors_lock = 0;
-static cs2x_cctor_frame* cs2x_cctors = NULL;
-
-/* The list is locked. */
-static cs2x_thread* cs2x_cctor_owner(int* state)
-{
-    cs2x_cctor_frame* frame;
-    for (frame = cs2x_cctors; frame != NULL; frame = frame->next)
-    {
-        if (frame->state == state) return frame->owner;
-    }
-    return NULL;
-}
-
-static int cs2x_cctor_is_running(void* state)
-{
-    return cs2x_shared_read((int*)state) == 1;
-}
-
-static void cs2x_cctor_done(cs2x_cctor_frame* frame)
-{
-    cs2x_cctor_frame** link;
-    cs2x_short_enter(&cs2x_cctors_lock);
-    link = &cs2x_cctors;
-    while (*link != NULL && *link != frame) link = &(*link)->next;
-    if (*link != NULL) *link = frame->next;
-    cs2x_shared_write(frame->state, 2);
-    cs2x_short_exit(&cs2x_cctors_lock);
-    cs2x_wake(frame->state, 1);
-}
-
-/* The static constructor threw: cs2x_throw has taken the frame off the chain and calls this. */
-static void cs2x_cctor_cleanup(void* frame)
-{
-    cs2x_cctor_done((cs2x_cctor_frame*)frame);
-}
-
-int cs2x_cctor_begin(int* state, cs2x_cctor_frame* frame)
-{
-    cs2x_thread* self = cs2x_self;
-    for (;;)
-    {
-        cs2x_thread* other;
-        int current;
-        cs2x_short_enter(&cs2x_cctors_lock);
-        self->cctor_wait = NULL;
-        current = cs2x_shared_read(state);
-        if (current == 0) break;
-        if (current == 2)
-        {
-            cs2x_short_exit(&cs2x_cctors_lock);
-            return 0;
-        }
-
-        /* It is running. On this thread: a cycle, go on with what is there. */
-        other = cs2x_cctor_owner(state);
-
-        /* On another thread. If that thread waits, directly or not, for a constructor this thread runs, waiting would never end. */
-        if (other != NULL && other != self)
-        {
-            while (other != NULL && other != self && other->cctor_wait != NULL) other = cs2x_cctor_owner(other->cctor_wait);
-            if (other != self) other = NULL;
-        }
-        else
-        {
-            other = self;
-        }
-        if (other == self)
-        {
-            cs2x_short_exit(&cs2x_cctors_lock);
-            return 0;
-        }
-        self->cctor_wait = state;
-        cs2x_short_exit(&cs2x_cctors_lock);
-        (void)cs2x_wait(state, cs2x_cctor_is_running, state, -1);
-    }
-
-    cs2x_shared_write(state, 1);
-    frame->state = state;
-    frame->owner = self;
-    frame->next = cs2x_cctors;
-    cs2x_cctors = frame;
-    cs2x_short_exit(&cs2x_cctors_lock);
-
-    frame->frame.link.previous = cs2x_try_top;
-    frame->frame.link.cleanup = cs2x_cctor_cleanup;
-    frame->frame.resource = frame;
-    cs2x_try_top = &frame->frame.link;
-    return 1;
-}
-
-void cs2x_cctor_end(cs2x_cctor_frame* frame)
-{
-    cs2x_try_top = frame->frame.link.previous;
-    cs2x_cctor_done(frame);
 }
 
 /* ---- Atomic operations the compiler has no instruction for -------------------------------------- */

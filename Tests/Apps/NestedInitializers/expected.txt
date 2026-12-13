@@ -1,0 +1,41 @@
+A1 the members of an object in a field
+  one 1 2
+A2 the members of an object in a property
+  two 3 auto
+A3 a property with a get accessor is read for every member
+  get Logged
+  get Logged
+  get Logged
+  set Checked 6
+  get Logged
+  4
+A4 the values are evaluated in the order they are written
+  new Outer four
+  a
+  b
+  get Logged
+  c
+  d
+  four4 1 2
+B1 initializers inside nested initializers
+  1 2 3 4
+B2 a new object inside a nested initializer
+  7 8 9
+B3 a property with a get accessor, two levels
+  get Logged
+  get Logged
+  get Logged
+  get Logged
+  2
+C1 the members of what an indexer returns
+  index
+  get [1]
+  get [1]
+  get [2]
+  10 11 row
+D1 the fields of a struct in a field
+  3 4
+E1 as an argument, a return value and in a loop
+  21 30
+  6
+done

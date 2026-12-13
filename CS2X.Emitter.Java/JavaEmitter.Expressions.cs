@@ -124,19 +124,21 @@ public sealed partial class JavaEmitter
     {
         switch (earlier)
         {
-            case IRLiteral:
             case IRThis:
+                // A reference in Java, of a struct too.
                 return true;
             case IRDefault:
+                // The default of a struct is a new object each time it is written.
                 return earlier.Type.Kind != IRTypeKind.Struct;
-            case IRLocalReference local:
-                return !_fn.Held.Contains(local.Local) && !IRWalk.Writes(later, local.Local);
-            case IRParameterReference reference:
-                return !reference.Parameter.IsByReference && !_fn.Held.Contains(reference.Parameter) && !IRWalk.Writes(later, reference.Parameter);
+            case IRLocalReference local when _fn.Held.Contains(local.Local):
+            case IRParameterReference reference when _fn.Held.Contains(reference.Parameter):
+                // In a holder, which a call that has it can write.
+                return false;
             case IRCast { Kind: IRCastKind.Numeric or IRCastKind.Upcast } cast:
                 return IsHoistSafe(cast.Operand, later);
             default:
-                return false;
+                // The rule of IntermediateSyntax for the rest.
+                return IRAnalysis.IsUnchangedBy(earlier, later);
         }
     }
 
@@ -253,7 +255,7 @@ public sealed partial class JavaEmitter
                 return Cast(cast, pre);
 
             case IRIsInstance isInstance:
-                return TypeTest(Expr(isInstance.Operand, pre), isInstance.TargetType);
+                return TypeTest(Expr(isInstance.Operand, pre), isInstance.TargetType, Tested(isInstance.Operand));
 
             case IRAsInstance asInstance:
                 return AsInstance(asInstance, pre);
@@ -290,6 +292,20 @@ public sealed partial class JavaEmitter
             case IRParameterReference:
             case IRThis:
                 return;
+
+            case IRConditional { Type.IsVoid: true } conditional:
+                {
+                    // A conditional that is evaluated for what it does ("?." or "??=" as a statement) is an if statement.
+                    string condition = Unwrap(Expr(conditional.Condition, statements));
+                    var whenTrue = new List<string>();
+                    var whenFalse = new List<string>();
+                    Effects(conditional.WhenTrue, whenTrue);
+                    Effects(conditional.WhenFalse, whenFalse);
+                    string text = $"if ({condition}) {{ {string.Join(" ", whenTrue)} }}";
+                    if (whenFalse.Count > 0) text += $" else {{ {string.Join(" ", whenFalse)} }}";
+                    statements.Add(text);
+                    return;
+                }
 
             default:
                 {
@@ -427,8 +443,7 @@ public sealed partial class JavaEmitter
             case IRParameterReference:
             case IRThis:
                 break;
-            case IRFieldAccess { Instance: null } access:
-                if (NeedsStaticConstructor(access.Field.DeclaringType, _fn.Method, StaticUse.Field)) sequence.Block();
+            case IRFieldAccess { Instance: null }:
                 break;
             case IRFieldAccess { Instance: { } instance }:
                 sequence.Note(instance);
@@ -485,56 +500,6 @@ public sealed partial class JavaEmitter
             IRParameterReference reference => !reference.Parameter.IsByReference && !_fn.Held.Contains(reference.Parameter) && reference.Type.Kind != IRTypeKind.Struct,
             _ => false
         };
-    }
-
-    /// <summary>
-    /// A storage location that is read and then written by text of the emitter (an operation
-    /// Java's own "op=" does not have): what it is reached through is evaluated once.
-    /// <paramref name="again"/> names the same location a second time.
-    /// </summary>
-    private string StablePlace(IRExpression target, List<string> pre, IRExpression between, out string again)
-    {
-        string Once(IRExpression expression, Func<IRExpression, List<string>, string> emit, string javaType, bool bracket, out string second)
-        {
-            string text = emit(expression, pre);
-            if (IsFixed(expression) && (expression is not (IRLocalReference or IRParameterReference) || IsHoistSafe(expression, between)))
-            {
-                second = text;
-                return text;
-            }
-            second = NewTemporary(javaType, "null");
-            return bracket ? $"{second} = {Unwrap(text)}" : $"({second} = {Unwrap(text)})";
-        }
-
-        switch (target)
-        {
-            case IRFieldAccess { Instance: { } instance } access:
-                {
-                    string owner = Once(instance, Expr, JType(instance.Type), false, out string second);
-                    again = $"{second}.{_names.Field(access.Field)}";
-                    return $"{owner}.{_names.Field(access.Field)}";
-                }
-
-            case IRFieldAccess { Instance: null } access:
-                again = StaticField(access.Field, ask: false);
-                return StaticField(access.Field);
-
-            case IRArrayElement element:
-                {
-                    string array = Once(element.Array, Expr, JType(element.Array.Type), false, out string secondArray);
-                    string index = Once(element.Index, Index, "int", true, out string secondIndex);
-                    again = $"{secondArray}[{Unwrap(secondIndex)}]";
-                    return $"{array}[{Unwrap(index)}]";
-                }
-
-            case IRSequence sequence:
-                foreach (IRExpression effect in sequence.Effects) Effects(effect, pre);
-                return StablePlace(sequence.Value, pre, between, out again);
-
-            default:
-                again = Place(target, pre);
-                return again;
-        }
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -637,44 +602,32 @@ public sealed partial class JavaEmitter
         };
     }
 
+    /// <summary>
+    /// "place op= value" with the operator of Java, which computes with the sign of the Java
+    /// type and converts back: the operation of C#. One Java has no such operator for reaches
+    /// this emitter in its lowered form, as a plain assignment (HasNoJavaOperator, JavaEmitter.cs).
+    /// </summary>
     private string CompoundAssignment(IRCompoundAssignment compound, List<string> pre, out bool statement)
     {
+        if (HasNoJavaOperator(compound, _options))
+        {
+            throw new JavaEmitException($"A compound assignment Java has no operator for has no lowered form (in '{_fn.Method.DisplayName}').");
+        }
         IRExpression target = compound.Target;
         IRExpression value = compound.Value;
-        IRType targetType = target.Type;
         IRBinaryOperator op = compound.Operator;
         bool isShift = op is IRBinaryOperator.ShiftLeft or IRBinaryOperator.ShiftRight;
 
         // The operation is computed in the type of the (already converted) right operand, then converted back.
-        IRType operationType = value.Type.IsScalar && targetType.IsScalar && !isShift ? value.Type : targetType;
-        Number targetKind = Kind(targetType);
-        Number operationKind = Kind(operationType);
+        IRType operationType = value.Type.IsScalar && target.Type.IsScalar && !isShift ? value.Type : target.Type;
+        bool unsigned = Kind(target.Type) is Number.U32 or Number.U64 || Kind(operationType) is Number.U32 or Number.U64;
         statement = true;
 
-        // Java's "op=" computes with the sign of the Java type and converts back, which is the
-        // operation of C# except where the sign matters and Java has the other one.
-        bool unsigned = targetKind is Number.U32 or Number.U64 || operationKind is Number.U32 or Number.U64;
-        bool own = op is IRBinaryOperator.Divide or IRBinaryOperator.Remainder ? targetKind == Number.U8 || unsigned || ChecksDivision(op, operationType, value)
-            : op == IRBinaryOperator.ShiftRight && targetKind == Number.U8;
-
         var sequence = new Sequencer(this, pre);
-        if (!own)
-        {
-            string symbol = op == IRBinaryOperator.ShiftRight && unsigned ? ">>>" : Symbol(op);
-            string place = Place(target, pre);
-            NotePlace(sequence, target);
-            return $"({place} {symbol}= {Unwrap(sequence.Add(value, Expr))})";
-        }
-
-        // Java evaluates the location, then the right operand, then stores: the order of C#.
-        string location = StablePlace(target, pre, value, out string again);
-        sequence.Block();
-        string current = Convert(targetKind, operationKind, again);
-        string operand = sequence.Add(value, Expr);
-        string combined = ChecksDivision(op, operationType, value)
-            ? $"{Runtime}.Checks.divide({Unwrap(current)}, {Unwrap(Convert(Kind(value.Type), operationKind, operand))})"
-            : BinaryText(op, operationType, operationType, value.Type, current, operand);
-        return $"({location} = {Unwrap(Convert(operationKind, targetKind, combined))})";
+        string symbol = op == IRBinaryOperator.ShiftRight && unsigned ? ">>>" : Symbol(op);
+        string place = Place(target, pre);
+        NotePlace(sequence, target);
+        return $"({place} {symbol}= {Unwrap(sequence.Add(value, Expr))})";
     }
 
     private string Increment(IRIncrement increment, List<string> pre, out bool statement)
@@ -683,7 +636,9 @@ public sealed partial class JavaEmitter
         statement = true;
         string place = Place(increment.Target, pre);
         string op = increment.IsDecrement ? "--" : "++";
-        return increment.IsPostfix ? $"({place}{op})" : $"({op}{place})";
+
+        // As the program wrote it: where the value is not used, "x++" and "++x" are the same step.
+        return increment.IsWrittenPostfix ? $"({place}{op})" : $"({op}{place})";
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -842,9 +797,7 @@ public sealed partial class JavaEmitter
         else
         {
             // A static method. One of a type whose values are not its objects, and a constructor, takes the receiver first.
-            bool asks = (target.IsStatic || target.Kind == IRMethodKind.Constructor) && NeedsStaticConstructor(target.DeclaringType, _fn.Method, StaticUse.Call);
-            string owner = _names.Type(target.DeclaringType) + (asks ? ".$init()" : "");
-            if (asks) sequence.Block();
+            string owner = _names.Type(target.DeclaringType);
             if (receiver != null) parts.Add(Unwrap(sequence.Add(receiver, Expr)));
             else if (rawReceiver != null) parts.Add(rawReceiver);
             Arguments(target, arguments, parts, sequence, copies);
@@ -1023,7 +976,7 @@ public sealed partial class JavaEmitter
             case IRFieldAccess { Instance: null } access:
                 {
                     string holder = NewTemporary(holderClass, "null");
-                    copies.Copies.Add((holder, Back(StaticField(access.Field, ask: false), holder)));
+                    copies.Copies.Add((holder, Back(StaticField(access.Field), holder)));
                     return $"({holder} = new {holderClass}({StaticField(access.Field)}))";
                 }
 
@@ -1118,8 +1071,6 @@ public sealed partial class JavaEmitter
         {
             if (!method.IsExtern)
             {
-                // The method may run long after this point, from anywhere, so its statics are set up now.
-                if (NeedsStaticConstructor(method.DeclaringType, _fn.Method, StaticUse.Delegate)) pre.Add($"{_names.Type(method.DeclaringType)}.$init();");
                 return $"(({type}) {_names.Type(method.DeclaringType)}::{_names.Method(method)})";
             }
             string native = NativeText(method);
@@ -1193,11 +1144,28 @@ public sealed partial class JavaEmitter
         switch (cast.Kind)
         {
             case IRCastKind.Numeric:
-                return Convert(Kind(operand.Type), Kind(cast.Type), Expr(operand, pre));
+                {
+                    Number to = Kind(cast.Type);
+                    string value = Expr(operand, pre);
+
+                    // A conversion C# made is left to Java where Java makes the same one (FindUnwrittenConversions).
+                    if (!cast.IsWritten && _fn?.Unwritten != null && _fn.Unwritten.Contains(cast)) return Operand(Kind(operand.Type), value);
+                    string converted = Convert(Kind(operand.Type), to, value);
+
+                    // A cast the program wrote is written where it stands, also one Java does not
+                    // need ("(int)x" of an int, "(uint)x", which is an int in Java too): the Java
+                    // says what the program says.
+                    if (cast.IsWritten && to != Number.None && !converted.StartsWith($"(({JavaName(to)}) ", StringComparison.Ordinal))
+                    {
+                        converted = CastTo(JavaName(to), converted);
+                    }
+                    return converted;
+                }
 
             case IRCastKind.Upcast:
-                // The Java type of the operand is the type itself or a class that derives from it.
-                return Expr(operand, pre);
+                // The Java type of the operand is the type itself or a class that derives from it:
+                // only a cast the program wrote is written.
+                return cast.IsWritten ? $"(({JType(cast.Type)}) {Expr(operand, pre)})" : Expr(operand, pre);
 
             case IRCastKind.Downcast:
                 {
@@ -1238,13 +1206,29 @@ public sealed partial class JavaEmitter
     }
 
     /// <summary>"is": whether the object <paramref name="value"/> (text that is used once) is an instance of a type.</summary>
-    private string TypeTest(string value, IRType type)
+    /// <param name="from">The type the program tests a value of, where that is known.</param>
+    private string TypeTest(string value, IRType type, IRType? from = null)
     {
         if (ReferenceEquals(type, _program.ObjectType)) return $"({value} != null)";
         if (ReferenceEquals(type, _program.ArrayType)) return $"{Runtime}.Types.isArray({Unwrap(value)})";
 
+        // "animal is Bird", a class tested for one of its subclasses, is the same test in Java.
+        if (IsTestOfSubclass(from, type)) return $"({value} instanceof {TestClass(type)})";
+
         // Through java.lang.Object: Java refuses a test its types say can never hold.
         return $"(((java.lang.Object) {value}) instanceof {TestClass(type)})";
+    }
+
+    /// <summary>The type of the value the program tests: C# converts it to object for the test, and that conversion is not the program's.</summary>
+    private static IRType Tested(IRExpression operand)
+    {
+        return operand is IRCast { Kind: IRCastKind.Upcast, IsWritten: false } cast ? cast.Operand.Type : operand.Type;
+    }
+
+    private bool IsTestOfSubclass(IRType? from, IRType type)
+    {
+        return from != null && from.Kind == IRTypeKind.Class && type.Kind == IRTypeKind.Class && type.IsSubclassOf(from)
+            && !ReferenceEquals(from, _program.ObjectType) && TestClass(from) == JType(from) && TestClass(type) == JType(type);
     }
 
     private string AsInstance(IRAsInstance asInstance, List<string> pre)
@@ -1257,6 +1241,7 @@ public sealed partial class JavaEmitter
         {
             // The test names the object as what it is.
             string name = "$p" + (++_fn.Captures).ToString(CultureInfo.InvariantCulture);
+            if (IsTestOfSubclass(Tested(asInstance.Operand), type)) return $"({operand} instanceof {test} {name} ? {name} : null)";
             return $"(((java.lang.Object) {operand}) instanceof {test} {name} ? {name} : null)";
         }
 

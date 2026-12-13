@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Tests/Runtime/Numbers without its first part, for the C target: there a signed integer that
+    leaves its range and a shift count outside the width of its type are undefined behaviour, so
+    the part that prints the numbers as they come has no expected output. What is left, the part
+    by hand, prints what .NET prints (..\Numbers\dotnet.txt from its second part on).
+
+    Settings come from ..\Directory.Build.props
+  -->
+  <PropertyGroup>
+    <DefineConstants>$(DefineConstants);BY_HAND_ONLY</DefineConstants>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Numbers\Program.cs" />
+  </ItemGroup>
+
+</Project>

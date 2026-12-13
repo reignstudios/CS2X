@@ -22,7 +22,7 @@ public sealed class JSAppTests
 
     public static IEnumerable<TheoryDataRow<string>> Apps()
     {
-        foreach (string app in TestEnvironment.AppNames()) yield return new TheoryDataRow<string>(app);
+        foreach (string app in TestEnvironment.AllAppNames()) yield return new TheoryDataRow<string>(app);
     }
 
     [TheoryWhen(nameof(InThisRun))]
@@ -70,7 +70,7 @@ public sealed class JSOptionAppTests
 
     public static IEnumerable<TheoryDataRow<string, string>> Programs()
     {
-        foreach (string app in TestEnvironment.AppNames())
+        foreach (string app in TestEnvironment.AllAppNames())
         {
             string program = "Apps/" + app;
             foreach (BuildOptions options in TestEnvironment.Combinations(program).Skip(1))

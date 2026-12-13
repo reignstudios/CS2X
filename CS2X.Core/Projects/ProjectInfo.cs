@@ -18,7 +18,12 @@ public sealed class ProjectInfo
 
     public bool IsExecutable { get; set; }
     public bool AllowUnsafe { get; set; }
-    public bool NullableEnabled { get; set; }
+    /// <summary>
+    /// What the project file sets "Nullable" to when that is anything but "disable" ("enable",
+    /// "annotations", "warnings"); null otherwise. CS2X has no nullable reference types, so a
+    /// project that turns them on is refused (FrontEnd).
+    /// </summary>
+    public string? NullableSetting { get; set; }
     public string? LanguageVersion { get; set; }
 
     public List<string> SourceFiles { get; } = new();

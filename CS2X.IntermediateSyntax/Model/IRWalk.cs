@@ -90,6 +90,18 @@ public static class IRWalk
                     foreach (IRExpression expression in TopLevelExpressions(child)) yield return expression;
                 }
                 break;
+            case IRJumpBlock block:
+                foreach (IRStatement child in block.Statements)
+                {
+                    foreach (IRExpression expression in TopLevelExpressions(child)) yield return expression;
+                }
+                break;
+            case IRJumpStates states:
+                foreach (IRBlock part in states.Parts)
+                {
+                    foreach (IRExpression expression in TopLevelExpressions(part)) yield return expression;
+                }
+                break;
             case IRExpressionStatement expressionStatement:
                 yield return expressionStatement.Expression;
                 break;
@@ -162,6 +174,8 @@ public static class IRWalk
         IEnumerable<IRStatement?> children = statement switch
         {
             IRBlock block => block.Statements,
+            IRJumpBlock block => block.Statements,
+            IRJumpStates states => states.Parts,
             IRIf conditional => new[] { conditional.WhenTrue, conditional.WhenFalse },
             IRWhile loop => new[] { loop.Body },
             IRDoWhile loop => new[] { loop.Body },

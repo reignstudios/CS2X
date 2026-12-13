@@ -16,9 +16,9 @@ namespace CS2X.Tests;
 ///   - a program without threads is generated exactly as before, whatever the thread options say;
 ///   - a program that uses System.Threading and cannot start a thread has none of what threads cost;
 ///   - which way of running threads a platform and the options select, and what is refused;
-///   - the lowering of "lock", of static constructors, of [ThreadStatic] fields and the yield checks;
-///   - what real threads change in it: no yield checks, atomic operations, volatile fields, and
-///     static constructor checks only when the build asks for them.
+///   - the lowering of "lock", of [ThreadStatic] fields and the yield checks, and that static
+///     constructors run before Main with nothing that waits for them;
+///   - what real threads change in it: no yield checks, atomic operations, volatile fields.
 /// </summary>
 public sealed class ThreadEmitTests
 {
@@ -131,8 +131,8 @@ public sealed class ThreadEmitTests
         string text = string.Join("\n", Files(compiled, runtime: false).Values);
         Assert.Contains("Threads: the program cannot start one, so it has none of what threads cost.", text);
 
-        // No yield checks, no waiting static constructors, no copy of the statics per thread.
-        foreach (string sign in new[] { "yield_count", "cs2x_yield_check", "CS2X_YIELD_ENTRY", "CS2X_YIELD_FLUSH", "CS2X_CCTOR_THREADED", "cs2x_cctor_begin", "cs2x_thread_static_fields", "cs2x_thread_statics" })
+        // No yield checks, no copy of the statics per thread.
+        foreach (string sign in new[] { "yield_count", "cs2x_yield_check", "CS2X_YIELD_ENTRY", "CS2X_YIELD_FLUSH", "cs2x_thread_static_fields", "cs2x_thread_statics" })
         {
             Assert.False(text.Contains(sign, StringComparison.Ordinal), $"A program that cannot start a thread contains '{sign}'.");
         }
@@ -169,7 +169,7 @@ public sealed class ThreadEmitTests
 
         string text = string.Join("\n", Files(compiled, runtime: false).Values);
         Assert.Contains("Threads: the program cannot start one, so it has none of what threads cost.", text);
-        foreach (string sign in new[] { "yield_count", "cs2x_yield_check", "CS2X_YIELD_ENTRY", "CS2X_CCTOR_THREADED", "cs2x_cctor_begin", "cs2x_thread_statics" })
+        foreach (string sign in new[] { "yield_count", "cs2x_yield_check", "CS2X_YIELD_ENTRY", "cs2x_thread_statics" })
         {
             Assert.False(text.Contains(sign, StringComparison.Ordinal), $"A program that cannot start a thread contains '{sign}'.");
         }
@@ -272,7 +272,7 @@ public sealed class ThreadEmitTests
 
         string text = string.Join("\n", Files(compiled, runtime: false).Values);
         Assert.Contains("Threads: threads of the system, which run at the same time.", text);
-        Assert.DoesNotContain("Built with: static constructor checks.", text);
+
         Assert.Contains("#ifndef CS2X_THREADS_NATIVE\n#define CS2X_THREADS_NATIVE 1\n#endif\n", text);
 
         // The runtime every program has is written with its part for real threads: the frame chain of a thread is its own.
@@ -293,9 +293,7 @@ public sealed class ThreadEmitTests
             Assert.False(text.Contains(sign, StringComparison.Ordinal), $"A program with real threads contains '{sign}'.");
         }
 
-        // What threads share is as in an emulated build: static constructors wait, thread statics are per thread, main waits for foreground threads.
-        Assert.Contains("CS2X_CCTOR_THREADED(Slow)", text);
-        Assert.Contains("    if (cs2x_cctor_begin(&Slow__cctor_state, &frame))\n", Function(text, "int Slow__cctor_run(void)"));
+        // What threads share is as in an emulated build: thread statics are per thread, main waits for foreground threads.
         Assert.Contains("((struct cs2x_thread_static_fields*)cs2x_thread_statics)->Program_t_counter", text);
         Assert.Contains("    cs2x_threads_exit();\n", text);
 
@@ -349,7 +347,12 @@ public sealed class ThreadEmitTests
         string counted = Function(locks, "void Program_Main(void)");
         Assert.Contains(" = CS2X_VOLATILE_READ(cs2x_int32, *", counted);
         Assert.Contains("    CS2X_VOLATILE_WRITE(cs2x_int32, *", counted);
-        Assert.Contains("    after = CS2X_VOLATILE_WRITE(cs2x_int32, *", counted);
+
+        // Where the value is used ("before = s_volatile--", "after = ++s_volatile") it comes
+        // from a local, and the field is not read again for it (CompoundValueTests).
+        Assert.Contains("    read0 = CS2X_VOLATILE_READ(cs2x_int32, Program_s_volatile);\n    CS2X_VOLATILE_WRITE(cs2x_int32, Program_s_volatile, read0 - 1);\n    before = read0;\n", counted);
+        Assert.Contains("    CS2X_VOLATILE_WRITE(cs2x_int32, Program_s_volatile, written0 = CS2X_VOLATILE_READ(cs2x_int32, Program_s_volatile) + 1);\n    after = written0;\n", counted);
+        Assert.DoesNotContain(" = CS2X_VOLATILE_WRITE(", counted);
         Assert.DoesNotContain("Program_s_volatile++", counted);
         Assert.DoesNotContain("Program_s_volatile +=", counted);
         Assert.DoesNotContain("Program_s_volatile = ", counted);
@@ -358,73 +361,6 @@ public sealed class ThreadEmitTests
         Assert.Contains(" = &Program_s_volatile;\n", counted);
         Assert.DoesNotContain("*)&Program_s_volatile", locks);
         Assert.DoesNotContain(" volatile Program_s_volatile", locks);
-    }
-
-    [Fact]
-    public void Static_constructor_checks_are_where_dotnet_waits_and_real_threads_have_them_only_when_asked_for()
-    {
-        // Catalog declares a static constructor, Settings has initializers only; see the program for what .NET does with each.
-        const string program = "ThreadOptions/StaticConstructorWait";
-        const string catalog = "CS2X_CCTOR_THREADED(Catalog)";
-        const string settings = "CS2X_CCTOR_THREADED(Settings)";
-
-        foreach (ThreadSetup threads in new[] { ThreadSetup.Stackful, ThreadSetup.Nested, ThreadSetup.NativeWaiting })
-        {
-            string text = Generated(program, threads);
-
-            // Declared static constructor: an instance method asks where it calls a static method of its type...
-            Assert.Contains("    " + catalog + ";\n    reads = Catalog_NextRead();\n", Function(text, "void Catalog_Count(Catalog* self)"));
-            // ...and not where it reads a static field: .NET lets it see the field as it is.
-            Assert.DoesNotContain(catalog, Function(text, "void Catalog_Read(Catalog* self)"));
-            Assert.DoesNotContain(catalog, Function(text, "void Catalog_OwnOnly(Catalog* self)"));
-            // A static method that a delegate is made from asks on entry; one that is only called does not.
-            Assert.Contains("{\n    " + catalog + ";\n", Function(text, "void Catalog_Report(void)"));
-            Assert.DoesNotContain(catalog, Function(text, "cs2x_int32 Catalog_NextRead(void)"));
-
-            // Initializers only: an instance method asks where it reads a static field.
-            Assert.Contains("(" + settings + ", Settings_Level)", Function(text, "void Settings_Read(Settings* self)"));
-            Assert.DoesNotContain(settings, Function(text, "void Settings_OwnOnly(Settings* self)"));
-            // Static methods and constructors never ask about their own type: their caller has.
-            Assert.DoesNotContain(settings, Function(text, "cs2x_int32 Settings_Load(void)"));
-
-            if (threads.IsNative) Assert.Contains("Threads: threads of the system, which run at the same time. Built with: static constructor checks.", text);
-        }
-
-        // Real threads without the option: speed first. Code of the type never asks about its own type.
-        string unchecked_ = Generated(program, ThreadSetup.Native);
-        foreach (string signature in new[]
-        {
-            "void Catalog_Count(Catalog* self)", "void Catalog_Read(Catalog* self)", "void Catalog_Report(void)", "void Settings_Read(Settings* self)"
-        })
-        {
-            Assert.DoesNotContain("CS2X_CCTOR", Function(unchecked_, signature));
-        }
-        // Code outside the type still asks, and waits for a static constructor that another thread runs.
-        Assert.Contains("    " + catalog + ";\n    entries = Catalog_Entries;\n", Function(unchecked_, "void Program_Main(void)"));
-
-        // The option is not one of the checks of "--checks": those are the checks that throw.
-        var all = new CEmitterOptions();
-        all.EnableAllChecks();
-        Assert.False(all.StaticConstructorChecks);
-    }
-
-    [Fact]
-    public void Static_constructor_checks_change_nothing_in_a_program_without_threads()
-    {
-        // Classes has static constructors, declared ones and initializers, and no thread.
-        string directory = TestEnvironment.ProgramDirectory("Apps/Classes");
-        string[] texts = new string[2];
-        for (int i = 0; i < 2; i++)
-        {
-            string output = Path.Combine(TestEnvironment.ArtifactsDirectory, "threads-emit", "classes-" + (i == 0 ? "plain" : "static-constructor-checks"));
-            if (Directory.Exists(output)) Directory.Delete(output, recursive: true);
-            CCompileResult compiled = CCompiler.Compile(directory, output, TestEnvironment.WithCollector(new CEmitterOptions { OutputMode = COutputMode.SingleFile, StaticConstructorChecks = i == 1 }));
-            Assert.True(compiled.Success, string.Join("\n", compiled.Diagnostics));
-            Assert.Equal(CThreadModel.None, compiled.Emit!.ThreadModel);
-            texts[i] = File.ReadAllText(Assert.Single(compiled.Emit.SourceFiles));
-        }
-        Assert.True(texts[0] == texts[1], "The static constructor checks changed the C of a program without threads.");
-        Assert.DoesNotContain("CS2X_CCTOR_THREADED", texts[1]);
     }
 
     private static CCompileResult CompileFor(NativePlatform platform, CThreadEmulation emulation, string folder)
@@ -491,19 +427,6 @@ public sealed class ThreadEmitTests
             Assert.Equal(0, TestEnvironment.CommandLine(project, "-o", directory, "--multi-file", "--quiet", "--platform", "win-10", argument).ExitCode);
             string header = TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(directory, "ThreadBasics.h")));
             Assert.Contains("#define " + define + " 1\n", header);
-        }
-
-        // Without the switch a platform with threads gets real ones; "--static-constructor-checks" adds the waiting to them.
-        foreach ((string argument, bool waits) in new[] { ("", false), ("--static-constructor-checks", true) })
-        {
-            string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "cli", "threads-native" + argument.Replace("--", "-"));
-            if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
-            string[] arguments = { TestEnvironment.ProgramDirectory("ThreadOptions/StaticConstructorWait"), "-o", directory, "--quiet", "--platform", "win-10" };
-            Assert.Equal(0, TestEnvironment.CommandLine(argument.Length == 0 ? arguments : arguments.Append(argument).ToArray()).ExitCode);
-            string text = TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(directory, "StaticConstructorWait.c")));
-            Assert.Contains("#define CS2X_THREADS_NATIVE 1\n", text);
-            Assert.Equal(waits, text.Contains("Built with: static constructor checks.", StringComparison.Ordinal));
-            Assert.Equal(waits, Function(text, "static void Catalog_Count(Catalog* self)").Contains("CS2X_CCTOR_THREADED(Catalog);", StringComparison.Ordinal));
         }
 
         string rejected = Path.Combine(TestEnvironment.ArtifactsDirectory, "cli", "threads-rejected");
@@ -627,15 +550,20 @@ public sealed class ThreadEmitTests
     }
 
     [Fact]
-    public void Static_constructors_wait_for_each_other_and_thread_statics_are_per_thread()
+    public void Static_constructors_run_before_Main_and_thread_statics_are_per_thread()
     {
-        string text = Generated("Threads/ThreadBasics", ThreadSetup.Nested);
+        foreach (ThreadSetup threads in new[] { ThreadSetup.Nested, ThreadSetup.Stackful, ThreadSetup.Native })
+        {
+            // Every static constructor runs on the first thread, before Main and before any other thread exists: nothing asks whether one has run, and no thread waits for one.
+            string every = Generated("Threads/ThreadBasics", threads);
+            Assert.Matches(@"\n    Slow__cctor\(\);\n(    \w+__cctor\(\);\n)*    (\w+ = )?Program_Main\(", every);
+            foreach (string sign in new[] { "CS2X_CCTOR", "cs2x_cctor", "__cctor_state", "__cctor_run" })
+            {
+                Assert.False(every.Contains(sign, StringComparison.Ordinal), $"A program with threads ({threads}) contains '{sign}'.");
+            }
+        }
 
-        // The trigger and the function that runs a static constructor are the ones that wait for another thread.
-        Assert.Contains("CS2X_CCTOR_THREADED(Slow)", text);
-        Assert.DoesNotContain("CS2X_CCTOR(Slow)", text);
-        string run = Function(text, "int Slow__cctor_run(void)");
-        Assert.Contains("    cs2x_cctor_frame frame;\n    if (cs2x_cctor_begin(&Slow__cctor_state, &frame))\n    {\n        Slow__cctor();\n        cs2x_cctor_end(&frame);\n    }\n    return 1;\n", run);
+        string text = Generated("Threads/ThreadBasics", ThreadSetup.Nested);
 
         // [ThreadStatic] fields are members of one struct, reached through the running thread's copy.
         Assert.Contains("struct cs2x_thread_static_fields\n{\n", text);
@@ -645,11 +573,6 @@ public sealed class ThreadEmitTests
 
         // main waits for the foreground threads after Main has returned.
         Assert.Contains("    cs2x_threads_exit();\n", text);
-
-        // A static method of a type whose static constructor makes a delegate from it asks, on entry, whether the type is ready.
-        string deadlock = Generated("ThreadReports/StaticConstructorDeadlock", ThreadSetup.Nested);
-        Assert.Contains("    CS2X_CCTOR_THREADED(Table);\n", Function(deadlock, "void Table_Help(void)"));
-        Assert.DoesNotContain("CS2X_CCTOR_THREADED(Table);", Function(deadlock, "cs2x_int32 Table_Fill(void)"));
     }
 
     // ---- The analyzer ----------------------------------------------------------------------------------

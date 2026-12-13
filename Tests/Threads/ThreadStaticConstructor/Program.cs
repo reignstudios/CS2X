@@ -1,27 +1,28 @@
 using System;
 using System.Threading;
 
-// Static constructors and threads: a thread that needs a type another thread is constructing
-// waits until that is done; a type whose construction needs the type itself goes on with what
-// is there, as it does without threads.
+// Static constructors and threads. A type is constructed once, and every thread that uses it
+// finds what its static constructor made, whichever thread comes first; a type whose
+// construction needs a type that needs it goes on with what is there.
 //
-// The last part cannot be served by thread emulation without a stack per thread (nested): the
-// constructing thread sleeps, the thread that begins on top of it needs the type. CS2X reports
-// that and ends the program, which is what expected.nested.txt and stderr.nested.txt hold.
+// CS2X runs every static constructor on the first thread before Main (DOCS.md, "When a static
+// constructor runs"), so no thread ever finds a type that another thread is constructing.
+// What a .NET program does differently when a static constructor starts a thread itself is in
+// Tests/Runtime/StaticConstructorThread.
 
 public static class Counter
 {
-    public static int Constructed;
+    public static int Busy;
+    public static int Shared;
 }
 
 public static class Busy
 {
     public static readonly int Value = Compute();
 
-    // Long enough that the other threads get to run while this is under way.
     private static int Compute()
     {
-        Counter.Constructed++;
+        Counter.Busy++;
         int value = 7;
         for (int i = 0; i < 3000000; i++) value = (value * 33 + i) % 1000003;
         return value;
@@ -39,42 +40,40 @@ public static class Second
     public static readonly int Value = First.Value + 10;
 }
 
-public static class Sleepy
+public static class Shared
 {
-    public static readonly string Value = Wake();
+    public static readonly object Gate = new object();
+    public static readonly int[] Table = Fill();
+    public static int Total;
 
-    // The threads that need this type start while it is being constructed, and the constructor
-    // then sleeps: they all get to the point where they have to wait for it.
-    private static string Wake()
+    private static int[] Fill()
     {
-        Counter.Constructed++;
-        Thread[] readers = new Thread[3];
-        for (int i = 0; i < readers.Length; i++)
-        {
-            readers[i] = new Thread(Program.ReadSleepy);
-            readers[i].Start(i);
-        }
-        Program.Readers = readers;
-        Thread.Sleep(50);
-        return "awake";
+        Counter.Shared++;
+        int[] table = new int[8];
+        for (int i = 0; i < table.Length; i++) table[i] = i * i;
+        return table;
     }
 }
 
 public static class Program
 {
     private static int[] s_seen = new int[6];
-    private static string[] s_text = new string[3];
 
     private static void ReadBusy(object argument)
     {
         s_seen[(int)argument] = Busy.Value;
     }
 
-    public static Thread[] Readers;
-
-    public static void ReadSleepy(object argument)
+    private static void AddTable(object argument)
     {
-        s_text[(int)argument] = Sleepy.Value;
+        int index = (int)argument;
+        for (int round = 0; round < 1000; round++)
+        {
+            lock (Shared.Gate)
+            {
+                Shared.Total += Shared.Table[index];
+            }
+        }
     }
 
     public static void Main()
@@ -92,15 +91,18 @@ public static class Program
         {
             if (s_seen[i] != mine) same = false;
         }
-        Console.WriteLine("constructed " + Counter.Constructed + " time(s), value " + mine + ", the same in every thread: " + same);
+        Console.WriteLine("constructed " + Counter.Busy + " time(s), value " + mine + ", the same in every thread: " + same);
 
         Console.WriteLine("a type that needs itself: " + First.Value + " " + Second.Value);
 
-        Counter.Constructed = 0;
-        Console.WriteLine("a static constructor that sleeps while other threads need the type");
-        string text = Sleepy.Value;
-        for (int i = 0; i < Readers.Length; i++) Readers[i].Join();
-        Console.WriteLine("constructed " + Counter.Constructed + " time(s): " + text + " " + s_text[0] + " " + s_text[1] + " " + s_text[2]);
+        Thread[] adders = new Thread[8];
+        for (int i = 0; i < adders.Length; i++)
+        {
+            adders[i] = new Thread(AddTable);
+            adders[i].Start(i);
+        }
+        for (int i = 0; i < adders.Length; i++) adders[i].Join();
+        Console.WriteLine("constructed " + Counter.Shared + " time(s), a lock and a table made by a static constructor: " + Shared.Total);
         Console.WriteLine("done");
     }
 }

@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 using CS2X.IntermediateSyntax;
 
 namespace CS2X.Emitter.Java;
@@ -27,6 +28,9 @@ public sealed partial class JavaEmitter
         /// <summary>What the receiver is called: "this", or the first parameter of a static method.</summary>
         public string This => IsInstance ? "this" : "$this";
 
+        /// <summary>The conversions C# made in this method that Java makes by itself, and that are therefore not written (FindUnwrittenConversions).</summary>
+        public HashSet<IRExpression>? Unwritten { get; set; }
+
         public Dictionary<IRLocal, string> Locals { get; } = new();
         public Dictionary<IRParameter, string> Parameters { get; } = new();
         public HashSet<string> Names { get; } = new(StringComparer.Ordinal);
@@ -47,6 +51,12 @@ public sealed partial class JavaEmitter
         /// <summary>The locals the code names: only those are declared.</summary>
         public HashSet<IRLocal> Used { get; } = new();
 
+        /// <summary>The locals that are declared where the program declared them, in their block (FindScopes).</summary>
+        public Dictionary<IRLocal, IRLocalScope> Scoped { get; } = new();
+
+        /// <summary>The names that more than one of those locals has: each is in a block of its own.</summary>
+        public HashSet<string> SharedNames { get; } = new(StringComparer.Ordinal);
+
         /// <summary>Variables the emitter needs, with their Java type and the value they start with.</summary>
         public List<(string Type, string Name, string Zero)> Temporaries { get; } = new();
 
@@ -64,8 +74,17 @@ public sealed partial class JavaEmitter
         /// <summary>What "continue" of C# continues, innermost last; or the block it leaves, where what follows the block is the rest of the round.</summary>
         public List<(JTarget Target, bool Leaves)> Continues { get; } = new();
 
-        /// <summary>What a goto to a label is, for the labels in scope.</summary>
-        public Dictionary<string, Action<JBlock>> Gotos { get; } = new(StringComparer.Ordinal);
+        /// <summary>The lists of statements whose labels are blocks and loops (the lowered form of their jumps, <see cref="IRJumps"/>).</summary>
+        public Dictionary<IReadOnlyList<IRStatement>, IRJumps> JumpLists { get; } = new(ReferenceEqualityComparer.Instance);
+
+        /// <summary>The labeled block or the loop of each such block and loop.</summary>
+        public Dictionary<IRJumpBlock, JTarget> JumpTargets { get; } = new();
+
+        /// <summary>The state variable and the loop of the parts of a list that is being written.</summary>
+        public Dictionary<IRJumpStates, (string State, JLoop Loop)> JumpStates { get; } = new();
+
+        /// <summary>The selector, the loop and the value that enters a section of a switch that a "goto case" runs again and that is being written.</summary>
+        public Dictionary<IRSwitch, (string Selector, JLoop Loop, Func<IRSwitchSection, string> Entry)> Reentered { get; } = new();
     }
 
     private FunctionState _fn = null!;
@@ -98,6 +117,7 @@ public sealed partial class JavaEmitter
         bool constructor = method.Kind == IRMethodKind.Constructor;
         IRType owner = method.DeclaringType;
         _fn = new FunctionState(method, instance);
+        _fn.Unwritten = FindUnwrittenConversions(method);
         Analyze(method);
 
         var parameters = new List<string>();
@@ -108,20 +128,34 @@ public sealed partial class JavaEmitter
             _fn.Parameters.Add(parameter, name);
             parameters.Add($"{ParameterType(parameter)} {name}");
         }
-        foreach (IRLocal local in method.Locals) _fn.Locals.Add(local, UniqueLocal(local.Name));
+        FindScopes(method);
+
+        // Two locals of C# with one name are in two blocks, of which neither is inside the other.
+        // Declared in those blocks they keep the name in Java; a variable of the whole method has a name of its own.
+        var shared = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (IRLocal local in method.Locals)
+        {
+            if (!_fn.Scoped.ContainsKey(local))
+            {
+                _fn.Locals.Add(local, UniqueLocal(local.Name));
+                continue;
+            }
+            if (shared.TryGetValue(local.Name, out string? name)) _fn.SharedNames.Add(name);
+            else shared.Add(local.Name, name = UniqueLocal(local.Name));
+            _fn.Locals.Add(local, name);
+        }
 
         var body = new JBlock();
-        if (AsksOnEntry(method))
-        {
-            // An instance method of a value type can be the first code of the type that runs; a static method that
-            // a delegate is made from can run on another thread while the static constructor still does.
-            body.Add($"{_names.Type(owner)}.$init();");
-        }
+
         if (_options.NullChecks && method.HasThis && !instance && !constructor && owner.IsReferenceType)
         {
             // A call on a null reference fails after its arguments were evaluated: when the method is entered.
             // A Java instance method does that by itself; this one is static and takes the receiver.
             body.Add($"if ($this == null) {Runtime}.Hooks.nullReference();");
+        }
+        foreach (IRJumps jumps in method.Jumps)
+        {
+            if (jumps.IsLowered && jumps.Statements != null) _fn.JumpLists.Add(jumps.Statements, jumps);
         }
         StatementList(method.Body!.Statements, body);
 
@@ -136,8 +170,8 @@ public sealed partial class JavaEmitter
         w.Comment(method.DisplayName);
         w.Open($"public {(instance ? "" : "static ")}{JType(result)} {_names.Method(method)}({string.Join(", ", parameters)})");
 
-        // Every variable is declared at the top, with a value: the code has no blocks of its own
-        // for them, and Java wants to see that a variable has a value before it is read.
+        // A variable that is not declared in its block (FindScopes) is declared at the top, with a
+        // value: Java wants to see that a variable has a value before it is read.
         foreach (IRParameter parameter in method.Parameters)
         {
             if (!_fn.Held.Contains(parameter)) continue;
@@ -146,7 +180,7 @@ public sealed partial class JavaEmitter
         }
         foreach (IRLocal local in method.Locals)
         {
-            if (!_fn.Used.Contains(local)) continue;
+            if (!_fn.Used.Contains(local) || _fn.Scoped.ContainsKey(local)) continue;
             string name = _fn.Locals[local];
             if (_fn.Held.Contains(local))
             {
@@ -166,6 +200,80 @@ public sealed partial class JavaEmitter
 
         JavaCode.Write(body, w);
         w.Close();
+    }
+
+    /// <summary>
+    /// The locals that are declared where the program declared them: "int over = item - limit;"
+    /// in the block of C# it is in, so that the blocks of the program are the scopes of Java.
+    /// IntermediateSyntax says which locals are named only from their declaration on
+    /// (IRLocalScope); of those, the ones Java can declare there without a cost:
+    ///
+    ///  * not a local in a holder object (it is passed by reference), and not a struct local that
+    ///    has one object for as long as the method runs: in a loop, each would be a new object
+    ///    every round. They are declared at the top of the method, where they are made once.
+    ///
+    /// Everything else is declared at the top as well: the temporaries, the variable of a catch
+    /// clause, a variable declared inside an expression ("out var x", a deconstruction), and a
+    /// local that a lowered jump separates from its declaration.
+    ///
+    /// A declaration without a value gets the zero of its type, "int x = 0;": Java does not
+    /// follow every path the way C# does, and the value is never read (C# has seen to it that
+    /// the local is assigned on every path from its declaration to a read).
+    /// </summary>
+    private void FindScopes(IRMethod method)
+    {
+        foreach ((IRLocal local, IRLocalScope scope) in IRLocalScope.Of(method))
+        {
+            if (_fn.Held.Contains(local)) continue;
+            if (local.Type.Kind == IRTypeKind.Struct && !_fn.Adopting.Contains(local) && !_fn.Made.ContainsKey(local)) continue;
+            _fn.Scoped.Add(local, scope);
+        }
+    }
+
+    /// <summary>
+    /// Makes the lines that give a local its first value the declaration of the local:
+    /// "x = f();" becomes "int x = f();". Where no line is that (the declaration has no value, or
+    /// the value needs statements that name the local), the declaration comes first, with the
+    /// zero of the type.
+    /// </summary>
+    private void Declare(IRLocal local, List<string> lines)
+    {
+        string name = _fn.Locals[local];
+        string type = JType(local.Type);
+        string start = name + " = ";
+        int at = lines.FindIndex(line => line.StartsWith(start, StringComparison.Ordinal));
+        if (at >= 0 && !lines.Take(at).Any(line => NamesVariable(line, name)))
+        {
+            lines[at] = type + " " + lines[at];
+            return;
+        }
+        if (lines.Count == 0 && !_fn.Scoped[local].IsUsed) return;
+        string zero = local.Type.Kind == IRTypeKind.Struct ? "null" : ZeroText(local.Type);
+        lines.Insert(0, $"{type} {name} = {zero};");
+    }
+
+    private static bool NamesVariable(string text, string name)
+    {
+        return Regex.IsMatch(text, @"(?<![\w$])" + Regex.Escape(name) + @"(?![\w$])");
+    }
+
+    /// <summary>True when a list declares a local whose name another local has as well, in itself or in a block that is written without braces.</summary>
+    private bool NeedsScope(IReadOnlyList<IRStatement> statements)
+    {
+        if (_fn.SharedNames.Count == 0) return false;
+        foreach (IRStatement statement in statements)
+        {
+            switch (statement)
+            {
+                case IRLocalDeclaration declaration when _fn.Scoped.ContainsKey(declaration.Local) && _fn.SharedNames.Contains(_fn.Locals[declaration.Local]):
+                    return true;
+                case IRBlock block when NeedsScope(block.Statements):
+                    return true;
+                case IRJumpBlock block when NeedsScope(block.Statements):
+                    return true;
+            }
+        }
+        return false;
     }
 
     /// <summary>
@@ -253,6 +361,19 @@ public sealed partial class JavaEmitter
                         }
                     }
                     break;
+            }
+        }
+
+        // The same for a switch that is a chain of tests: its sections are the branches.
+        foreach (IRSwitchChain chain in method.SwitchChains)
+        {
+            if (!chain.IsLowered) continue;
+            foreach (IRSwitchSection section in chain.Switch.Sections)
+            {
+                foreach (IRStatement child in section.Body)
+                {
+                    if (child is IRLocalDeclaration declaration) fixedLocals.Add(declaration.Local);
+                }
             }
         }
 
@@ -357,7 +478,7 @@ public sealed partial class JavaEmitter
         switch (statement)
         {
             case IRBlock nested:
-                // No braces: every variable is declared at the top of the method.
+                // A block that needs braces was written by the list it is in.
                 StatementList(nested.Statements, block);
                 break;
 
@@ -375,13 +496,13 @@ public sealed partial class JavaEmitter
                 }
 
             case IRLocalDeclaration declaration:
-                if (declaration.Initializer != null)
                 {
                     var lines = new List<string>();
-                    Effects(new IRAssignment(new IRLocalReference(declaration.Local), declaration.Initializer), lines);
+                    if (declaration.Initializer != null) Effects(new IRAssignment(new IRLocalReference(declaration.Local), declaration.Initializer), lines);
+                    if (_fn.Scoped.ContainsKey(declaration.Local)) Declare(declaration.Local, lines);
                     Lines(block, lines);
+                    break;
                 }
-                break;
 
             case IRIf conditional:
                 {
@@ -426,6 +547,11 @@ public sealed partial class JavaEmitter
                 WriteSwitch(switchStatement, block);
                 break;
 
+            case IRBreak { Target: { } left }:
+                // The break of a switch that is a chain of tests: it leaves the block around the chain.
+                block.Add(new JJump(JJumpKind.Break, null, _fn.JumpTargets[left]));
+                break;
+
             case IRBreak:
                 if (_fn.Breaks.Count == 0) throw new JavaEmitException($"Internal error: a break outside a loop in '{_fn.Method.DisplayName}'.");
                 block.Add(new JJump(JJumpKind.Break, null, _fn.Breaks[^1]));
@@ -453,13 +579,53 @@ public sealed partial class JavaEmitter
                 }
                 break;
 
-            case IRGoto jump:
-                if (!_fn.Gotos.TryGetValue(jump.Label, out Action<JBlock>? write))
+            case IRJumpBlock jumpBlock:
                 {
-                    throw new JavaEmitException(
-                        $"'{_fn.Method.DisplayName}' has a goto to the label '{jump.Label}', which is inside another switch section and not at its start. The Java target does not support that jump yet.");
+                    // The blocks of labels were made by the list they are in; the ones of a switch that is a chain are made here.
+                    if (!_fn.JumpTargets.TryGetValue(jumpBlock, out JTarget? target))
+                    {
+                        target = jumpBlock.IsLoop ? new JLoop(JLoopKind.While, null) : new JLabeled();
+                        _fn.JumpTargets.Add(jumpBlock, target);
+                    }
+                    StatementList(jumpBlock.Statements, target.Body, own: jumpBlock.IsLoop);
+
+                    // The loop runs once unless a goto continues it. Where Java cannot reach this, it is taken out again.
+                    if (jumpBlock.IsLoop) target.Body.Add(new JJump(JJumpKind.Break, null, target));
+                    block.Add(target);
+                    break;
                 }
-                write(block);
+
+            case IRJumpStates states:
+                WriteJumpStates(states, block);
+                break;
+
+            case IRGoto jump:
+                switch (jump.Target)
+                {
+                    case IRJumpBlock jumpBlock:
+                        block.Add(new JJump(jumpBlock.IsLoop ? JJumpKind.Continue : JJumpKind.Break, null, _fn.JumpTargets[jumpBlock]));
+                        break;
+                    case IRJumpStates states:
+                        {
+                            (string state, JLoop again) = _fn.JumpStates[states];
+                            block.Add($"{state} = {jump.Part.ToString(CultureInfo.InvariantCulture)};");
+                            block.Add(new JJump(JJumpKind.Continue, null, again));
+                            break;
+                        }
+                    case IRSwitch { Chain.IsLowered: true }:
+                        // The chain has no value that reaches "default" (IRSwitchChain).
+                        throw new JavaEmitException("A switch that has a case for every value of its type and a 'goto default' is not supported by the Java target.");
+                    case IRSwitch entered:
+                        {
+                            (string selector, JLoop again, Func<IRSwitchSection, string> entry) = _fn.Reentered[entered];
+                            block.Add($"{selector} = {entry(jump.Section!)};");
+                            block.Add(new JJump(JJumpKind.Continue, null, again));
+                            break;
+                        }
+                    default:
+                        throw new JavaEmitException(
+                            $"'{_fn.Method.DisplayName}' has a goto to the label '{jump.Label}', which is inside another switch section and not at its start. The Java target does not support that jump yet.");
+                }
                 break;
 
             case IRThrow thrown:
@@ -515,8 +681,67 @@ public sealed partial class JavaEmitter
 
     private void WriteFor(IRFor loop, JBlock block)
     {
-        foreach (IRStatement initializer in loop.Initializers) Statement(initializer, block);
-        if (loop.Condition is IRLiteral { Value: false }) return;
+        var declarations = new List<IRLocalDeclaration>();
+        foreach (IRStatement initializer in loop.Initializers)
+        {
+            if (initializer is IRLocalDeclaration declaration && _fn.Scoped.ContainsKey(declaration.Local)) declarations.Add(declaration);
+        }
+        if (declarations.Count == 0)
+        {
+            WriteFor(loop, block, declarations);
+            return;
+        }
+
+        // The loop declares variables. "for (int i = 0; ...)" where the header can declare them all;
+        // otherwise they are declared in front of the loop, in a block of their own: they end with the loop.
+        var scope = new JBlock();
+        if (WriteFor(loop, scope, declarations))
+        {
+            foreach (JStatement statement in scope.Statements) block.Add(statement);
+        }
+        else
+        {
+            scope.Braces = true;
+            block.Add(scope);
+        }
+    }
+
+    /// <summary>Writes a "for". True when its header declares the variables of the loop.</summary>
+    private bool WriteFor(IRFor loop, JBlock block, List<IRLocalDeclaration> declarations)
+    {
+        // "for (i = 0; ...)": what the program wrote in the header stays there, where each part is one expression
+        // Java accepts there.
+        var starts = new List<string>();
+        bool inHeader = loop.Initializers.Count > 0 && loop.Initializers.All(initializer => initializer is IRLocalDeclaration { Initializer: not null });
+        foreach (IRStatement initializer in loop.Initializers)
+        {
+            if (!inHeader)
+            {
+                Statement(initializer, block);
+                continue;
+            }
+            var declaration = (IRLocalDeclaration)initializer;
+            Effects(new IRAssignment(new IRLocalReference(declaration.Local), declaration.Initializer!), starts);
+        }
+        static bool IsOneExpression(string step) => step.EndsWith(';') && !step.Contains('{') && step.IndexOf(';') == step.Length - 1;
+        bool asStarts = inHeader;
+        inHeader = inHeader && starts.Count == loop.Initializers.Count && starts.TrueForAll(IsOneExpression);
+
+        // The variables as statements: each is declared where it gets its value.
+        void DeclareInFront()
+        {
+            foreach (IRLocalDeclaration declaration in declarations)
+            {
+                if (asStarts) Declare(declaration.Local, starts);
+            }
+        }
+
+        if (loop.Condition is IRLiteral { Value: false })
+        {
+            DeclareInFront();
+            Lines(block, starts);
+            return false;
+        }
         bool forever = loop.Condition == null || loop.Condition is IRLiteral { Value: true };
         string? condition = forever ? null : Condition(loop.Condition!);
 
@@ -524,13 +749,34 @@ public sealed partial class JavaEmitter
         // expression Java accepts there, so that "continue" is the one of Java.
         var steps = new List<string>();
         foreach (IRExpression increment in loop.Increments) Effects(increment, steps);
-        if (steps.TrueForAll(step => step.EndsWith(';') && !step.Contains('{') && step.IndexOf(';') == step.Length - 1))
+        if (steps.TrueForAll(IsOneExpression))
         {
+            // "for (int i = 0, n = 5; ...)": one type, and every part gives its variable a value.
+            bool declares = inHeader && declarations.Count == loop.Initializers.Count;
+            for (int i = 0; declares && i < declarations.Count; i++)
+            {
+                declares = JType(declarations[i].Local.Type) == JType(declarations[0].Local.Type)
+                    && starts[i].StartsWith(_fn.Locals[declarations[i].Local] + " = ", StringComparison.Ordinal);
+            }
+            if (declares)
+            {
+                starts[0] = JType(declarations[0].Local.Type) + " " + starts[0];
+            }
+            else if (declarations.Count > 0)
+            {
+                DeclareInFront();
+                inHeader = false;
+            }
+
             var written = new JLoop(JLoopKind.For, condition) { Update = string.Join(", ", steps.Select(step => step.Substring(0, step.Length - 1))) };
+            if (inHeader) written.Initializers = string.Join(", ", starts.Select(start => start.Substring(0, start.Length - 1)));
+            else Lines(block, starts);
             Loop(written, loop.Body);
             block.Add(written);
-            return;
+            return declares;
         }
+        DeclareInFront();
+        Lines(block, starts);
 
         // Otherwise the body is a block that "continue" leaves, and the rest of the round follows it.
         var outer = new JLoop(JLoopKind.While, condition);
@@ -543,6 +789,7 @@ public sealed partial class JavaEmitter
         outer.Body.Add(round);
         Lines(outer.Body, steps);
         block.Add(outer);
+        return false;
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -603,26 +850,34 @@ public sealed partial class JavaEmitter
             StatementList(tryStatement.Finally.Statements, attempt.Finally);
         }
 
-        if (attempt.Catches.Count == 0 && attempt.Finally == null) block.Add(attempt.Body);
-        else block.Add(attempt);
+        if (attempt.Catches.Count == 0 && attempt.Finally == null)
+        {
+            attempt.Body.Braces = NeedsScope(tryStatement.Body.Statements);
+            block.Add(attempt.Body);
+        }
+        else
+        {
+            block.Add(attempt);
+        }
     }
 
     // ---------------------------------------------------------------------------------------------
     // switch, and goto
     //
-    // Java has no goto. What a goto becomes depends on where its label is:
+    // Java has no goto. This emitter takes the lowered form of every jump, which
+    // IntermediateSyntax has (IRJumps) and which says what a goto is by where its label is:
     //
     //   forward, to a label later in the same list of statements (or out of statements nested in
-    //   that list): the statements from the goto up to the label are a labeled block, and the
-    //   goto is a "break" out of it.
+    //   that list): the statements from the goto up to the label are a block (IRJumpBlock),
+    //   written as a labeled block, and the goto is a "break" out of it.
     //
     //       $j1: {                         if (x) goto done;
     //           if (x) break $j1;          work();
     //           work();                done:
     //       }                              ...
     //
-    //   backward: the statements from the label on are a labeled loop that runs once, and the
-    //   goto is a "continue" of it.
+    //   backward: the statements from the label on are a block that is a loop and runs once,
+    //   written as a labeled loop, and the goto is a "continue" of it.
     //
     //       $j1: while (true) {        again:
     //           work();                    work();
@@ -630,11 +885,9 @@ public sealed partial class JavaEmitter
     //           break;
     //       }
     //
-    //   Blocks and loops of several labels must nest. A block is made to begin early enough for
-    //   that, so jumps forward always nest, and so does a jump forward out of a loop. Where they
-    //   still do not (a jump into the statements a backward jump repeats), that one list becomes
-    //   a loop around a switch over a state variable: every label is a case, and a goto sets
-    //   the state and continues the loop.
+    //   Where the blocks and loops of a list do not nest (a jump into the statements a backward
+    //   jump repeats), the list is parts (IRJumpStates), written as a loop around a switch over a
+    //   state variable: every part is a case, and a goto sets the state and continues the loop.
     //
     //       $t1 = 0;
     //       $j1: while (true) {
@@ -645,235 +898,65 @@ public sealed partial class JavaEmitter
     //           break;
     //       }
     //
-    //   "goto case" and "goto default": the label is the start of a switch section. The value
+    //   "goto case" and "goto default": the goto names the switch and the section. The value
     //   the switch is over is kept in a variable, the goto sets it to the value of that case and
-    //   runs the switch again.
+    //   runs the switch again. That is for a switch Java has. One over a type it has no switch
+    //   for is a chain of tests (IRSwitchChain) in a block that "break" leaves, and its "goto
+    //   case" is a store and a jump to a loop around that block, as any other jump is.
     //
-    // A label's scope is the block it is in, so every goto to it is in that list of statements
-    // or nested in it, and "break"/"continue" with a label reach it from any depth, through try
-    // blocks too (Java runs their finally blocks). A method without goto has none of this: its
-    // code is what it would be if the emitter knew no goto.
+    // "break"/"continue" with a label reach their statement from any depth, through try blocks
+    // too (Java runs their finally blocks). A method without goto has none of this: its code is
+    // what it would be if the emitter knew no goto.
     //
     // What Java can reach of the result is decided afterwards, on the statements (JavaCode.cs).
     // ---------------------------------------------------------------------------------------------
 
-    /// <summary>The statements of a list, with a labeled statement (a block of a label and its statement) taken apart so the label is in the list.</summary>
-    private static List<IRStatement> Flatten(IReadOnlyList<IRStatement> statements)
+    /// <param name="own">
+    /// True when the Java block the list is written into holds this list and nothing else. False
+    /// where what follows the list can be in the same block (a labeled block that is written
+    /// without its braces when nothing leaves it, the parts of a list, which are the cases of one switch).
+    /// </param>
+    private void StatementList(IReadOnlyList<IRStatement> statements, JBlock block, bool own = true)
     {
-        var result = new List<IRStatement>(statements.Count);
-        void Add(IRStatement statement)
+        // The blocks and loops of a list are made before anything in the list is written.
+        if (_fn.JumpLists.Count > 0 && _fn.JumpLists.TryGetValue(statements, out IRJumps? jumps))
         {
-            if (statement is IRBlock { Statements.Count: 2 } block && block.Statements[0] is IRLabel)
-            {
-                result.Add(block.Statements[0]);
-                Add(block.Statements[1]);
-            }
-            else
-            {
-                result.Add(statement);
-            }
+            foreach (IRJumpBlock jumpBlock in jumps.Blocks) _fn.JumpTargets[jumpBlock] = jumpBlock.IsLoop ? new JLoop(JLoopKind.While, null) : new JLabeled();
         }
-        foreach (IRStatement statement in statements) Add(statement);
-        return result;
-    }
-
-    private sealed class Interval
-    {
-        public int Start;
-        public int End;
-        public bool IsLoop;
-        public JTarget Target = null!;
-    }
-
-    /// <summary>
-    /// True when <paramref name="b"/> begins inside <paramref name="a"/> and does not end inside
-    /// it. A block leads to the statement after its end, so a block that ends where a loop ends
-    /// leads out of the loop: it is not inside it either.
-    /// </summary>
-    private static bool Crosses(Interval a, Interval b)
-    {
-        if (!(a.Start < b.Start && b.Start <= a.End)) return false;
-        return a.End < b.End || (a.End == b.End && a.IsLoop && !b.IsLoop);
-    }
-
-    private void StatementList(IReadOnlyList<IRStatement> statements, JBlock block)
-    {
-        if (!_fn.HasGoto)
+        for (int i = 0; i < statements.Count; i++)
         {
-            foreach (IRStatement statement in statements) Statement(statement, block);
-            return;
-        }
-
-        List<IRStatement> list = Flatten(statements);
-        var positions = new Dictionary<string, int>(StringComparer.Ordinal);
-        for (int i = 0; i < list.Count; i++)
-        {
-            // A label a switch already took as the start of one of its sections is not this list's.
-            if (list[i] is IRLabel label && !_fn.Gotos.ContainsKey(label.Name)) positions[label.Name] = i;
-        }
-
-        var intervals = new List<Interval>();
-        var blocks = new Dictionary<string, Interval>(StringComparer.Ordinal);
-        var loops = new Dictionary<string, Interval>(StringComparer.Ordinal);
-        if (positions.Count > 0)
-        {
-            for (int i = 0; i < list.Count; i++)
+            if (statements[i] is IRBlock nested)
             {
-                foreach (IRStatement nested in IRWalk.StatementsAndSelf(list[i]))
+                // A block between other statements has braces where the program wrote them, and where
+                // it declares a variable whose name is declared again after it. A block that is all
+                // of its list, or the end of it, needs none for that: the braces of the list are its own.
+                bool last = own && i == statements.Count - 1;
+                bool braces = nested.IsWritten ? !(own && statements.Count == 1) : !last && NeedsScope(nested.Statements);
+                if (braces)
                 {
-                    if (nested is not IRGoto jump || !positions.TryGetValue(jump.Label, out int position)) continue;
-                    if (i < position)
-                    {
-                        if (!blocks.TryGetValue(jump.Label, out Interval? forward))
-                        {
-                            forward = new Interval { Start = i, End = position - 1 };
-                            blocks.Add(jump.Label, forward);
-                            intervals.Add(forward);
-                        }
-                    }
-                    else
-                    {
-                        if (!loops.TryGetValue(jump.Label, out Interval? backward))
-                        {
-                            backward = new Interval { Start = position, End = i, IsLoop = true };
-                            loops.Add(jump.Label, backward);
-                            intervals.Add(backward);
-                        }
-                        backward.End = Math.Max(backward.End, i);
-                    }
-                }
-            }
-        }
-
-        if (intervals.Count == 0)
-        {
-            foreach (IRStatement statement in list) Statement(statement, block);
-            return;
-        }
-
-        // A block may begin earlier than the first jump out of it: where it crosses something
-        // that begins before it (another block, or a loop the jump leaves), it begins there
-        // instead, and the two nest. Jumps forward alone therefore always nest. What is left
-        // crossing is a jump into a loop of a backward jump, which only a state expresses.
-        bool moved = true;
-        while (moved)
-        {
-            moved = false;
-            foreach (Interval a in intervals)
-            {
-                foreach (Interval b in intervals)
-                {
-                    if (b.IsLoop || !Crosses(a, b)) continue;
-                    b.Start = a.Start;
-                    moved = true;
-                }
-            }
-        }
-
-        var saved = new Dictionary<string, Action<JBlock>>(_fn.Gotos, StringComparer.Ordinal);
-        bool nests = true;
-        foreach (Interval a in intervals)
-        {
-            foreach (Interval b in intervals)
-            {
-                if (Crosses(a, b)) nests = false;
-            }
-        }
-
-        if (nests) WriteNestedJumps(list, intervals, blocks, loops, block);
-        else WriteStateMachine(list, blocks.Keys.Concat(loops.Keys).Distinct().OrderBy(name => positions[name]).ToList(), positions, block);
-
-        _fn.Gotos.Clear();
-        foreach (KeyValuePair<string, Action<JBlock>> entry in saved) _fn.Gotos.Add(entry.Key, entry.Value);
-    }
-
-    private void WriteNestedJumps(List<IRStatement> list, List<Interval> intervals, Dictionary<string, Interval> blocks, Dictionary<string, Interval> loops, JBlock block)
-    {
-        foreach (Interval interval in intervals) interval.Target = interval.IsLoop ? new JLoop(JLoopKind.While, null) : new JLabeled();
-
-        // Which goto means what depends on where it is: before the label it leaves the block, after it it continues the loop.
-        void SetGotos(int index)
-        {
-            foreach (KeyValuePair<string, Interval> forward in blocks)
-            {
-                JTarget target = forward.Value.Target;
-                if (index <= forward.Value.End) _fn.Gotos[forward.Key] = into => into.Add(new JJump(JJumpKind.Break, null, target));
-            }
-            foreach (KeyValuePair<string, Interval> backward in loops)
-            {
-                JTarget target = backward.Value.Target;
-                if (index >= backward.Value.Start) _fn.Gotos[backward.Key] = into => into.Add(new JJump(JJumpKind.Continue, null, target));
-            }
-        }
-
-        var open = new HashSet<Interval>();
-        void Range(int from, int to, JBlock into)
-        {
-            int i = from;
-            while (i <= to)
-            {
-                Interval? next = null;
-                foreach (Interval interval in intervals)
-                {
-                    if (interval.Start != i || open.Contains(interval)) continue;
-
-                    // The longest first; of a block and a loop with the same end the block, which leads out of the loop.
-                    if (next == null || interval.End > next.End || (interval.End == next.End && next.IsLoop && !interval.IsLoop)) next = interval;
-                }
-
-                if (next == null)
-                {
-                    SetGotos(i);
-                    Statement(list[i], into);
-                    i++;
+                    var scope = new JBlock { Braces = true };
+                    StatementList(nested.Statements, scope);
+                    block.Add(scope);
                     continue;
                 }
-
-                open.Add(next);
-                Range(next.Start, next.End, next.Target.Body);
-
-                // The loop runs once unless a goto continues it. Where Java cannot reach this, it is taken out again.
-                if (next.IsLoop) next.Target.Body.Add(new JJump(JJumpKind.Break, null, next.Target));
-                into.Add(next.Target);
-                i = next.End + 1;
             }
+            Statement(statements[i], block);
         }
-
-        Range(0, list.Count - 1, block);
     }
 
-    private void WriteStateMachine(List<IRStatement> list, List<string> labels, Dictionary<string, int> positions, JBlock block)
+    private void WriteJumpStates(IRJumpStates states, JBlock block)
     {
         string state = NewTemporary("int", "0");
         var loop = new JLoop(JLoopKind.While, null);
         var choice = new JSwitch(state, arrows: false);
-        var cases = new Dictionary<int, int>();
-        for (int i = 0; i < labels.Count; i++)
-        {
-            string number = (i + 1).ToString(CultureInfo.InvariantCulture);
-            cases[positions[labels[i]]] = i + 1;
-            _fn.Gotos[labels[i]] = into =>
-            {
-                into.Add($"{state} = {number};");
-                into.Add(new JJump(JJumpKind.Continue, null, loop));
-            };
-        }
+        _fn.JumpStates[states] = (state, loop);
 
-        var current = new JCase();
-        current.Labels.Add("0");
-        choice.Cases.Add(current);
-        for (int i = 0; i < list.Count; i++)
+        for (int i = 0; i < states.Parts.Count; i++)
         {
-            if (cases.TryGetValue(i, out int number))
-            {
-                current = new JCase();
-                current.Labels.Add(number.ToString(CultureInfo.InvariantCulture));
-                choice.Cases.Add(current);
-            }
-            else
-            {
-                Statement(list[i], current.Body);
-            }
+            var current = new JCase();
+            current.Labels.Add(i.ToString(CultureInfo.InvariantCulture));
+            choice.Cases.Add(current);
+            StatementList(states.Parts[i].Statements, current.Body, own: false);
         }
 
         block.Add($"{state} = 0;");
@@ -881,7 +964,6 @@ public sealed partial class JavaEmitter
         loop.Body.Add(new JJump(JJumpKind.Break, null, loop));
         block.Add(loop);
     }
-
     /// <summary>A value of the type a switch is over that is none of its cases: what "goto default" sets.</summary>
     private static string UnusedLabel(IRSwitch switchStatement, Func<IRLiteral, string> caseLabel)
     {
@@ -900,41 +982,19 @@ public sealed partial class JavaEmitter
         throw new JavaEmitException("A switch that has a case for every value of its type and a 'goto default' is not supported by the Java target.");
     }
 
+    /// <summary>
+    /// True for a type Java has a switch over: byte, short, char and int. A switch over anything
+    /// else reaches the emitter as a chain of tests (the lowered form, IRSwitchChain).
+    /// </summary>
+    private static bool HasJavaSwitch(IRType type) => Kind(type) is Number.I8 or Number.U8 or Number.I16 or Number.U16 or Number.I32 or Number.U32;
+
     private void WriteSwitch(IRSwitch switchStatement, JBlock block)
     {
-        // The labels at the start of a section that something in the switch jumps to: "goto case" and "goto default".
-        var bodies = new List<IReadOnlyList<IRStatement>>();
-        var entries = new Dictionary<string, IRSwitchSection>(StringComparer.Ordinal);
-        if (_fn.HasGoto)
-        {
-            var used = new HashSet<string>(StringComparer.Ordinal);
-            foreach (IRStatement nested in IRWalk.StatementsAndSelf(switchStatement))
-            {
-                if (nested is IRGoto jump) used.Add(jump.Label);
-            }
-            foreach (IRSwitchSection section in switchStatement.Sections)
-            {
-                List<IRStatement> body = Flatten(section.Body);
-                bodies.Add(body);
-                for (int i = 0; i < body.Count && body[i] is IRLabel label; i++)
-                {
-                    if (used.Contains(label.Name) && !_fn.Gotos.ContainsKey(label.Name)) entries[label.Name] = section;
-                }
-            }
-        }
-        else
-        {
-            foreach (IRSwitchSection section in switchStatement.Sections) bodies.Add(section.Body);
-        }
-
-        var saved = new Dictionary<string, Action<JBlock>>(_fn.Gotos, StringComparer.Ordinal);
         IRType valueType = switchStatement.Value.Type;
+        if (!HasJavaSwitch(valueType)) throw new JavaEmitException($"Internal error: a switch over '{valueType.FullName}' in '{_fn.Method.DisplayName}' that is not a chain of tests.");
 
         // A label is written in the type of the value, whatever type the constant has.
         Func<IRLiteral, string> caseLabel = label => Unwrap(Literal(valueType, label.Value));
-
-        // Java has a switch over byte, short, char and int. Over anything else it is a chain of ifs.
-        bool native = Kind(valueType) is Number.I8 or Number.U8 or Number.I16 or Number.U16 or Number.I32 or Number.U32;
 
         var before = new List<string>();
         string value = Unwrap(Expr(switchStatement.Value, before));
@@ -942,78 +1002,36 @@ public sealed partial class JavaEmitter
 
         JBlock into = block;
         JLoop? loop = null;
-        if (entries.Count > 0 || !native)
+        if (switchStatement.IsReentered)
         {
+            // "goto case" and "goto default" in it: the value is kept, and the switch can run again.
+            // A value that is no case of the switch reaches "default".
             string selector = NewTemporary(JType(valueType), ZeroText(valueType));
             block.Add($"{selector} = {value};");
             value = selector;
-        }
-        if (entries.Count > 0)
-        {
-            JLoop again = loop = new JLoop(JLoopKind.While, null);
-            string selector = value;
-            foreach (KeyValuePair<string, IRSwitchSection> entry in entries)
-            {
-                // A value that is no case of the switch reaches "default".
-                string target = entry.Value.Labels.Count > 0 ? caseLabel(entry.Value.Labels[0]) : UnusedLabel(switchStatement, caseLabel);
-                _fn.Gotos[entry.Key] = jump =>
-                {
-                    jump.Add($"{selector} = {target};");
-                    jump.Add(new JJump(JJumpKind.Continue, null, again));
-                };
-            }
+            loop = new JLoop(JLoopKind.While, null);
+            _fn.Reentered[switchStatement] = (value, loop, section => section.Labels.Count > 0 ? caseLabel(section.Labels[0]) : UnusedLabel(switchStatement, caseLabel));
             into = loop.Body;
         }
 
-        if (native)
+        // With arrows: no section falls into the next, as in C#.
+        var choice = new JSwitch(value, arrows: true);
+        _fn.Breaks.Add(choice);
+        for (int i = 0; i < switchStatement.Sections.Count; i++)
         {
-            // With arrows: no section falls into the next, as in C#.
-            var choice = new JSwitch(value, arrows: true);
-            _fn.Breaks.Add(choice);
-            for (int i = 0; i < switchStatement.Sections.Count; i++)
-            {
-                IRSwitchSection section = switchStatement.Sections[i];
-                var each = new JCase { IsDefault = section.IsDefault };
-                foreach (IRLiteral label in section.Labels) each.Labels.Add(caseLabel(label));
-                StatementList(bodies[i], each.Body);
-                choice.Cases.Add(each);
-            }
-            _fn.Breaks.RemoveAt(_fn.Breaks.Count - 1);
-            if (choice.Cases.Count > 0) into.Add(choice);
+            IRSwitchSection section = switchStatement.Sections[i];
+            var each = new JCase { IsDefault = section.IsDefault };
+            foreach (IRLiteral label in section.Labels) each.Labels.Add(caseLabel(label));
+            StatementList(section.Body, each.Body);
+            choice.Cases.Add(each);
         }
-        else
-        {
-            // A block that "break" leaves, with one if for each section; "default" is what is left.
-            var choice = new JLabeled();
-            _fn.Breaks.Add(choice);
-            JBlock current = choice.Body;
-            int fallback = -1;
-            for (int i = 0; i < switchStatement.Sections.Count; i++)
-            {
-                IRSwitchSection section = switchStatement.Sections[i];
-                if (section.IsDefault)
-                {
-                    fallback = i;
-                    continue;
-                }
-                var test = new JIf(string.Join(" || ", section.Labels.Select(label => $"{value} == {caseLabel(label)}")));
-                StatementList(bodies[i], test.Then);
-                test.Else = new JBlock();
-                current.Add(test);
-                current = test.Else;
-            }
-            if (fallback >= 0) StatementList(bodies[fallback], current);
-            _fn.Breaks.RemoveAt(_fn.Breaks.Count - 1);
-            into.Add(choice);
-        }
+        _fn.Breaks.RemoveAt(_fn.Breaks.Count - 1);
+        if (choice.Cases.Count > 0) into.Add(choice);
 
         if (loop != null)
         {
             loop.Body.Add(new JJump(JJumpKind.Break, null, loop));
             block.Add(loop);
         }
-
-        _fn.Gotos.Clear();
-        foreach (KeyValuePair<string, Action<JBlock>> entry in saved) _fn.Gotos.Add(entry.Key, entry.Value);
     }
 }

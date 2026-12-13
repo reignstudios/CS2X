@@ -137,8 +137,7 @@ internal sealed class CNames
             _globals.Add(name + "__vt");
             _globals.Add(name + "__box");
             _globals.Add(name + "__default");
-            _globals.Add(name + "__cctor_run");
-            _globals.Add(name + "__cctor_state");
+
         }
         return name;
     }
@@ -201,6 +200,5 @@ internal sealed class CNames
     public string VTableInstance(IRType type) => Type(type) + "__vt";
     public string BoxStruct(IRType type) => Type(type) + "__box";
     public string DefaultValue(IRType type) => Type(type) + "__default";
-    public string StaticConstructorState(IRType type) => Type(type) + "__cctor_state";
-    public string StaticConstructorRun(IRType type) => Type(type) + "__cctor_run";
+
 }

@@ -87,7 +87,7 @@ public sealed partial class CEmitter
             if (w.Length > mark) w.Line();
 
             foreach (IRType type in members) WriteTypeCode(w, type);
-            foreach (IRType type in members) WriteStaticConstructorRun(w, type);
+
             if (w.Length == 0) continue;
 
             var comment = new List<string> { "Do not edit; change the C# source instead. This file holds the code and data of:" };

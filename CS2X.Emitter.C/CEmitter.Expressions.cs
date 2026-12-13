@@ -102,16 +102,20 @@ public sealed partial class CEmitter
         switch (expression)
         {
             case IRLiteral literal:
+                // A constant C# converted is written as the program wrote it where C converts it by itself: the 1 of "wide + 1".
+                if (literal.WrittenType != null && _fn?.Unwritten != null && _fn.Unwritten.Contains(literal)) return Literal(new IRLiteral(literal.WrittenType, literal.Value));
                 return Literal(literal);
 
             case IRDefault defaultValue:
                 return DefaultValue(defaultValue.Type);
 
             case IRLocalReference:
-            case IRParameterReference:
             case IRThis:
-            case IRArrayElement:
                 return Place(expression, effects);
+
+            case IRParameterReference:
+            case IRArrayElement:
+                return Load(expression, Place(expression, effects));
 
             case IRFieldAccess field:
                 if (field.Instance != null && field.Instance.Type.IsValueType && !IsLValue(field.Instance))
@@ -147,10 +151,17 @@ public sealed partial class CEmitter
                     if (IsVolatileFieldPlace(increment.Target)) return VolatileIncrement(increment.Target, increment.IsDecrement, increment.IsPostfix, effects);
                     string target = Place(increment.Target, effects);
                     string op = increment.IsDecrement ? "--" : "++";
-                    return increment.IsPostfix ? $"({target}{op})" : $"({op}{target})";
+
+                    // As the program wrote it: where the value is not used, "x++" and "++x" are the same step.
+                    return increment.IsWrittenPostfix ? $"({target}{op})" : $"({op}{target})";
                 }
 
             case IRConditional conditional:
+                if (conditional.Type.IsVoid)
+                {
+                    // Evaluated for what it does, where a statement cannot go (a for increment): C wants both sides void.
+                    return $"({ValueCore(conditional.Condition, effects)} ? (void)({Unwrap(Value(conditional.WhenTrue))}) : (void)({Unwrap(Value(conditional.WhenFalse))}))";
+                }
                 return $"({ValueCore(conditional.Condition, effects)} ? {Value(conditional.WhenTrue)} : {Value(conditional.WhenFalse)})";
 
             case IRCast cast:
@@ -269,7 +280,6 @@ public sealed partial class CEmitter
         IRField field = access.Field;
         if (access.Instance == null)
         {
-            if (NeedsStaticConstructor(field.DeclaringType, StaticUse.Field)) effects.Add(StaticConstructorTrigger(field.DeclaringType));
             return IsThreadStaticField(field) ? ThreadStaticPlace(field) : _names.StaticField(field);
         }
 
@@ -330,15 +340,51 @@ public sealed partial class CEmitter
     /// <summary>The C expression that reads a storage location, from its lvalue.</summary>
     private string Load(IRExpression source, string place)
     {
-        return IsVolatileFieldPlace(source) ? $"CS2X_VOLATILE_READ({CType(source.Type)}, {Unwrap(place)})" : place;
+        if (IsVolatileFieldPlace(source)) return $"CS2X_VOLATILE_READ({CType(source.Type)}, {Unwrap(place)})";
+        return _readOnce.Contains(source) ? $"CS2X_READ_ONCE({CType(source.Type)}, {Unwrap(place)})" : place;
     }
 
-    /// <summary>The C expression that stores a value to a storage location, from its lvalue. Its value is the value stored.</summary>
+    /// <summary>
+    /// The C expression that stores a value to a storage location, from its lvalue. Its value is
+    /// the value stored, except for a place that is written once (below), where nothing uses it.
+    /// </summary>
     private string Store(IRExpression target, string place, string value)
     {
-        return IsVolatileFieldPlace(target)
-            ? $"CS2X_VOLATILE_WRITE({CType(target.Type)}, {Unwrap(place)}, {Unwrap(value)})"
+        if (IsVolatileFieldPlace(target)) return $"CS2X_VOLATILE_WRITE({CType(target.Type)}, {Unwrap(place)}, {Unwrap(value)})";
+        return _writtenOnce.Contains(target)
+            ? $"CS2X_WRITE_ONCE({CType(target.Type)}, {Unwrap(place)}, {Unwrap(value)})"
             : $"({place} = {Unwrap(value)})";
+    }
+
+    // The read and the write of a compound assignment, a "++" or a "--" in its lowered form
+    // (IRAssignedValue.Read and Write), which this emitter takes in a program that can start a
+    // thread (NeedsWrittenValue, CEmitter.cs). In C# the place is read once and written once and
+    // the value is the one that was written. The lowered form says exactly that, but a C
+    // compiler need not do what ordinary accesses say: Visual C++ 14.44 makes of
+    // "place = written0 = place + 1" an addition to the place where it is and then reads the sum
+    // back from the place into written0, and the write of another thread lies between the two.
+    // So where threads are real the two accesses are written through CS2X_READ_ONCE and
+    // CS2X_WRITE_ONCE of cs2x_threads.h, accesses through a pointer to volatile, which the
+    // compilers CS2X builds with make where the program says and once (see the comment there).
+    // They add nothing on the processor (one move each), and C89 has them. A C# volatile field
+    // is read and written through its own macros, which are volatile accesses as well. Where
+    // threads are emulated one thread runs at a time and no other thread runs between the
+    // read and the write, so the accesses stay ordinary.
+    private readonly HashSet<IRExpression> _readOnce = new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<IRExpression> _writtenOnce = new(ReferenceEqualityComparer.Instance);
+
+    private void FindAccessesMadeOnce(IRProgram program)
+    {
+        if (!_threaded || !NativeThreads) return;
+        foreach (IRMethod method in program.AllMethods)
+        {
+            foreach (IRAssignedValue value in method.AssignedValues)
+            {
+                if (!value.IsLowered || value.Read == null) continue;
+                _readOnce.Add(value.Read);
+                _writtenOnce.Add(value.Write.Target);
+            }
+        }
     }
 
     /// <summary>
@@ -578,24 +624,11 @@ public sealed partial class CEmitter
         }
     }
 
-    /// <summary>True when the value read by the expression cannot be changed by evaluating <paramref name="later"/>.</summary>
-    private static bool IsValueStable(IRExpression expression, List<IRExpression> later)
-    {
-        if (IRAnalysis.IsConstant(expression)) return true;
-        switch (expression)
-        {
-            case IRLocalReference local:
-                return !later.Any(other => IRWalk.Writes(other, local.Local));
-            case IRParameterReference parameter:
-                return !parameter.Parameter.IsByReference && !later.Any(other => IRWalk.Writes(other, parameter.Parameter));
-            case IRThis instance:
-                return instance.Type.Kind != IRTypeKind.Struct;
-            case IRCast { Kind: IRCastKind.Numeric or IRCastKind.Upcast } cast:
-                return IsValueStable(cast.Operand, later);
-            default:
-                return false;
-        }
-    }
+    /// <summary>
+    /// True when the value read by the expression cannot be changed by evaluating <paramref name="later"/>:
+    /// the rule of IntermediateSyntax, which C has nothing to add to.
+    /// </summary>
+    private static bool IsValueStable(IRExpression expression, List<IRExpression> later) => IRAnalysis.IsUnchangedBy(expression, later);
 
     /// <summary>True when the storage location the expression designates cannot be changed by evaluating <paramref name="later"/>.</summary>
     private static bool IsAddressStable(IRExpression expression, List<IRExpression> later)
@@ -617,7 +650,7 @@ public sealed partial class CEmitter
     }
 
     // ---------------------------------------------------------------------------------------------
-    // Null checks and static constructors
+    // Null checks
     // ---------------------------------------------------------------------------------------------
 
     private bool NeedsNullCheck(IRExpression instance)
@@ -642,49 +675,135 @@ public sealed partial class CEmitter
         }
     }
 
-    /// <summary>What code does with a static member of a type: reads or writes a field, calls a static method or a constructor, makes a delegate from a static method.</summary>
-    private enum StaticUse
-    {
-        Field,
-        Call,
-        Delegate
-    }
+    // ---------------------------------------------------------------------------------------------
+    // Conversions C# made
+    // ---------------------------------------------------------------------------------------------
 
     /// <summary>
-    /// True when code in the current method must make sure, at a use of a static member of
-    /// <paramref name="type"/>, that the static constructor of the type has run.
+    /// The conversions between numbers of a method that the program did not write and that C
+    /// makes by itself with the same result: they are not written, so "hash * 31 + c" of an int
+    /// and a char stays "(hash * 31) + c". A cast the program wrote is always written.
     ///
-    /// Code outside the type always asks. Code of the type itself does not: its static methods
-    /// and constructors are only reached through a caller that asked. Its instance methods are
-    /// the exception, in two cases (IRType.HasExplicitStaticConstructor has the rules of C#):
+    /// C converts what is stored (a variable, a field, an argument of a function with a
+    /// prototype, what a function returns) to the type it is stored in, and the operands of an
+    /// operator to a common type. That type is the one of C# for most pairs, and not for all: C#
+    /// computes "int + uint" and "-uint" as long, where C stays unsigned. So an operand keeps its
+    /// conversion unless the type C finds for the operator without it is the type of C#.
     ///
-    ///   - The type is a value type. A value needs no constructor (default(T), an array element,
-    ///     a field), so an instance method can be the first code of the type that runs at all.
-    ///     With a declared static constructor the method asks on entry (OwnStaticConstructorTrigger)
-    ///     and nothing in it has to; with initializers only it asks at every use.
-    ///   - The program has threads and static constructor checks (StaticConstructorChecks): the
-    ///     method can run on another thread while the static constructor still runs. See "Static
-    ///     constructors" in CEmitter.Threads.cs for where .NET makes that thread wait.
+    /// This is computed for a C whose "int" has 32 bits, which is the "int" of every platform
+    /// there is. A platform with another "int" promotes a small type to another type, and has to
+    /// be told apart here before it is added.
     /// </summary>
-    private bool NeedsStaticConstructor(IRType type, StaticUse use)
+    private static HashSet<IRExpression>? FindUnwrittenConversions(IRMethod method)
     {
-        if (!HasStaticConstructor(type)) return false;
-        IRMethod method = _fn.Method;
-        if (!ReferenceEquals(type, method.DeclaringType)) return true;
-        if (!method.HasThis || method.Kind == IRMethodKind.Constructor) return false;
-        if (type.IsValueType) return !type.HasExplicitStaticConstructor;
-        if (!StaticConstructorChecks) return false;
-
-        // The static method a delegate is made from asks on entry.
-        if (use == StaticUse.Delegate) return false;
-        return use == StaticUse.Call || !type.HasExplicitStaticConstructor;
+        HashSet<IRExpression>? unwritten = null;
+        foreach (IRImplicitConversion conversion in IRConversions.Implicit(method))
+        {
+            if (!IsMadeByC(conversion)) continue;
+            unwritten ??= new HashSet<IRExpression>(ReferenceEqualityComparer.Instance);
+            unwritten.Add(conversion.Expression);
+        }
+        return unwritten;
     }
 
-    /// <summary>In a program that can start a thread the trigger is the one that waits for another thread (cs2x_threads.h).</summary>
-    private string StaticConstructorTrigger(IRType type)
+    private static bool IsMadeByC(IRImplicitConversion conversion)
     {
-        Safepoint();
-        return $"{(_threaded ? "CS2X_CCTOR_THREADED" : "CS2X_CCTOR")}({_names.Type(type)})";
+        IRExpression cast = conversion.Expression;
+        IRPrimitive from = conversion.From.ScalarPrimitive;
+        IRPrimitive to = conversion.To.ScalarPrimitive;
+        switch (conversion.Use)
+        {
+            case IRConversionUse.Stored:
+            case IRConversionUse.ShiftCount:
+            case IRConversionUse.Index:
+                return true;
+
+            case IRConversionUse.Argument:
+                // Native code may be a macro, which converts nothing.
+                return conversion.Parent is IRNewObject || conversion.Parent is IRCall { Method.IsExtern: false };
+
+            case IRConversionUse.Operand:
+                switch (conversion.Parent)
+                {
+                    case IRUnary { Operator: not IRUnaryOperator.LogicalNot } unary:
+                        return ReferenceEquals(unary.Type, cast.Type) && Promoted(from) == to;
+                    case IRBinary binary when conversion.Other == null:
+                        // The left operand of a shift.
+                        return ReferenceEquals(binary.Type, cast.Type) && Promoted(from) == to;
+                    case IRBinary binary:
+                        // The operation is made in the type both operands were converted to.
+                        if (!ReferenceEquals(conversion.Other!.Type, cast.Type)) return false;
+                        if (!ReferenceEquals(binary.Type, cast.Type) && !IsComparison(binary.Operator)) return false;
+                        return Common(from, Unconverted(conversion.Other)) == to;
+                    case IRCompoundAssignment compound:
+                        return compound.Target.Type.Kind == IRTypeKind.Primitive && Common(from, compound.Target.Type.ScalarPrimitive) == to;
+                    default:
+                        return false;
+                }
+
+            case IRConversionUse.Branch:
+                return ReferenceEquals(conversion.Other!.Type, cast.Type) && Common(from, Unconverted(conversion.Other)) == to;
+
+            case IRConversionUse.CastOperand:
+                // Through an integer that holds every value, or a double that holds every float, the outer conversion gives the same.
+                return (IsWholeNumber(from) && IsWholeNumber(to)) || (from == IRPrimitive.Single && to == IRPrimitive.Double);
+
+            default:
+                return false;
+        }
+    }
+
+    private static bool IsComparison(IRBinaryOperator op)
+    {
+        return op is IRBinaryOperator.Equal or IRBinaryOperator.NotEqual or IRBinaryOperator.LessThan or IRBinaryOperator.LessThanOrEqual
+            or IRBinaryOperator.GreaterThan or IRBinaryOperator.GreaterThanOrEqual;
+    }
+
+    private static bool IsWholeNumber(IRPrimitive primitive)
+    {
+        return primitive is IRPrimitive.SByte or IRPrimitive.Byte or IRPrimitive.Int16 or IRPrimitive.UInt16 or IRPrimitive.Char
+            or IRPrimitive.Int32 or IRPrimitive.UInt32 or IRPrimitive.Int64 or IRPrimitive.UInt64;
+    }
+
+    /// <summary>The type the other operand has in C: the one it had before a conversion that C is left to make.</summary>
+    private static IRPrimitive Unconverted(IRExpression operand)
+    {
+        if (IRConversions.Unconverted(operand) is { } before) return before.ScalarPrimitive;
+        return operand.Type.Kind == IRTypeKind.Primitive ? operand.Type.ScalarPrimitive : IRPrimitive.None;
+    }
+
+    /// <summary>The type C computes in for an operand of a type: "int" for everything smaller (the integer promotions).</summary>
+    private static IRPrimitive Promoted(IRPrimitive primitive)
+    {
+        return primitive switch
+        {
+            IRPrimitive.SByte or IRPrimitive.Byte or IRPrimitive.Int16 or IRPrimitive.UInt16 or IRPrimitive.Char or IRPrimitive.Int32 => IRPrimitive.Int32,
+            IRPrimitive.UInt32 or IRPrimitive.Int64 or IRPrimitive.UInt64 or IRPrimitive.Single or IRPrimitive.Double => primitive,
+            _ => IRPrimitive.None
+        };
+    }
+
+    /// <summary>The type C computes an operator of two operands in (the usual arithmetic conversions); None where a type is no number of C.</summary>
+    private static IRPrimitive Common(IRPrimitive left, IRPrimitive right)
+    {
+        static int Rank(IRPrimitive primitive)
+        {
+            return primitive switch
+            {
+                IRPrimitive.Int32 => 1,
+                IRPrimitive.UInt32 => 2,
+                IRPrimitive.Int64 => 3,
+                IRPrimitive.UInt64 => 4,
+                IRPrimitive.Single => 5,
+                IRPrimitive.Double => 6,
+                _ => 0
+            };
+        }
+
+        left = Promoted(left);
+        right = Promoted(right);
+        if (left == IRPrimitive.None || right == IRPrimitive.None) return IRPrimitive.None;
+        return Rank(left) >= Rank(right) ? left : right;
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -824,10 +943,6 @@ public sealed partial class CEmitter
     {
         IRMethod target = BindCall(method, receiver?.Type, isVirtual, out bool dispatch);
 
-        if ((target.IsStatic || target.Kind == IRMethodKind.Constructor) && !target.IsExtern && NeedsStaticConstructor(target.DeclaringType, StaticUse.Call))
-        {
-            effects.Add(StaticConstructorTrigger(target.DeclaringType));
-        }
 
         bool receiverIsReference = receiver != null && receiver.Type.IsReferenceType;
         bool checkNull = receiverIsReference && NeedsNullCheck(receiver!);
@@ -985,12 +1100,7 @@ public sealed partial class CEmitter
         string function = method.IsExtern ? method.NativeName ?? "cs2x_missing_native" : _names.Method(method);
         string target = "NULL";
 
-        if (creation.Target == null)
-        {
-            // The method may run long after this point, from anywhere, so its statics are set up now.
-            if (NeedsStaticConstructor(method.DeclaringType, StaticUse.Delegate)) effects.Add(StaticConstructorTrigger(method.DeclaringType));
-        }
-        else
+        if (creation.Target != null)
         {
             bool checkNull = NeedsNullCheck(creation.Target);
             bool dispatch = creation.IsVirtual && method.VirtualSlot >= 0;
@@ -1017,12 +1127,19 @@ public sealed partial class CEmitter
             case IRCastKind.Numeric:
                 {
                     string value = ValueCore(operand, effects);
+
+                    // A cast the program wrote is written where it stands, also one C does not need
+                    // ("(int)x" of an int): the C says what the program says. A conversion C# made
+                    // is left to C where C makes the same one (FindUnwrittenConversions).
+                    if (cast.IsWritten) return $"(({cType}){value})";
+                    if (_fn?.Unwritten != null && _fn.Unwritten.Contains(cast)) return value;
                     return CType(operand.Type) == cType ? value : $"(({cType}){value})";
                 }
 
             case IRCastKind.Upcast:
                 {
                     string value = ValueCore(operand, effects);
+                    if (cast.IsWritten) return $"(({cType}){value})";
                     if (operand is IRLiteral { Value: null } || CType(operand.Type) == cType) return value;
                     return $"(({cType}){value})";
                 }
@@ -1031,7 +1148,7 @@ public sealed partial class CEmitter
                 {
                     // Without cast checks this is a C pointer cast: a wrong cast is undefined behaviour.
                     string value = ValueCore(operand, effects);
-                    if (!_options.CastChecks) return CType(operand.Type) == cType ? value : $"(({cType}){value})";
+                    if (!_options.CastChecks) return CType(operand.Type) == cType && !cast.IsWritten ? value : $"(({cType}){value})";
                     return $"(({cType})cs2x_cast({AsObject(operand.Type, value)}, {TypeInfo(cast.Type)}))";
                 }
 
@@ -1091,6 +1208,9 @@ public sealed partial class CEmitter
                 return $"(!{operand})";
             case IRUnaryOperator.BitwiseNot:
                 return Narrow(unary.Type, $"(~{operand})");
+            case IRUnaryOperator.Plus:
+                // "+x" does nothing to a number, in C as in C#, and is written because the program wrote it.
+                return unary.Type.IsScalar ? $"(+{operand})" : operand;
             default:
                 return operand;
         }
@@ -1103,6 +1223,20 @@ public sealed partial class CEmitter
             // && and || sequence their operands themselves.
             string op = binary.Operator == IRBinaryOperator.LogicalAnd ? "&&" : "||";
             return $"({ValueCore(binary.Left, effects)} {op} {Value(binary.Right)})";
+        }
+
+        if (binary.Operator is IRBinaryOperator.Equal or IRBinaryOperator.NotEqual)
+        {
+            // "animal == null": C# compares two objects, and C compares any pointer with NULL. The conversion to
+            // object that C# made is not written.
+            if (binary.Right is IRLiteral { Value: null } && binary.Left is IRCast { Kind: IRCastKind.Upcast, IsWritten: false } left && left.Operand.Type.IsReferenceType)
+            {
+                return BinaryText(binary.Operator, binary.Type, left.Operand.Type, binary.Right.Type, ValueCore(left.Operand, effects), "NULL", binary.Right);
+            }
+            if (binary.Left is IRLiteral { Value: null } && binary.Right is IRCast { Kind: IRCastKind.Upcast, IsWritten: false } right && right.Operand.Type.IsReferenceType)
+            {
+                return BinaryText(binary.Operator, binary.Type, binary.Left.Type, right.Operand.Type, "NULL", ValueCore(right.Operand, effects), right.Operand);
+            }
         }
 
         string[] texts = Operands(new[] { new Operand(binary.Left), new Operand(binary.Right) }, effects);
@@ -1165,24 +1299,18 @@ public sealed partial class CEmitter
             case IRBinaryOperator.ShiftLeft:
             case IRBinaryOperator.ShiftRight:
                 {
-                    // C# masks the shift count to the width of the left operand; C leaves larger counts undefined.
+                    // C# uses the low five or six bits of the count. A constant is written that way, which costs
+                    // nothing; any other count is the count as it is, and one of the width of the left operand or
+                    // more, or below zero, is undefined behaviour in C (see "Numbers" in CEmitter.cs).
                     bool wide = leftType.ScalarPrimitive is IRPrimitive.Int64 or IRPrimitive.UInt64;
                     int mask = wide ? 63 : 31;
                     string count = rightExpression is IRLiteral { Value: not null } literal
                         ? (ToInt64(literal.Value) & mask).ToString(CultureInfo.InvariantCulture)
-                        : $"({right} & {mask})";
+                        : right;
 
-                    if (op == IRBinaryOperator.ShiftRight) return Narrow(type, $"({left} >> {count})");
-
-                    // Shifting a negative value left is undefined in C, so the shift is done on the unsigned type.
-                    string? unsigned = leftType.ScalarPrimitive switch
-                    {
-                        IRPrimitive.Int64 => "cs2x_uint64",
-                        IRPrimitive.UInt32 or IRPrimitive.UInt64 => null,
-                        _ => "cs2x_uint32"
-                    };
-                    if (unsigned == null) return $"({left} << {count})";
-                    return Narrow(type, $"(({CType(type)})(({unsigned}){left} << {count}))");
+                    // The operator of C, as it is written in C#: shifting a negative number left, or a bit into or
+                    // past the sign, is undefined behaviour in C as an overflow of "+" is.
+                    return Narrow(type, $"({left} {(op == IRBinaryOperator.ShiftRight ? ">>" : "<<")} {count})");
                 }
 
             default:
@@ -1227,7 +1355,7 @@ public sealed partial class CEmitter
                 new[] { ArrayOperand(element, checkNull), IndexOperand(element), new Operand(value, hoist: true) },
                 effects,
                 ElementChecks(checkNull) || StoresInto(value, target));
-            return $"({ElementText(parts[0], parts[1], checkNull)} = {Unwrap(parts[2])})";
+            return Store(target, ElementText(parts[0], parts[1], checkNull), parts[2]);
         }
 
         if (target is IRFieldAccess { Instance: { Type.IsReferenceType: true } instance } access)
@@ -1349,6 +1477,11 @@ public sealed partial class CEmitter
             return operationC != targetC ? $"(({targetC}){combined})" : combined;
         }
 
+        // The operator of C is written where C computes what C# does. "b += x" of a small type: C computes it in
+        // int and converts the result as it stores it, which is what C# does.
+        bool sameType = operationC == targetC
+            || (targetType.Kind == IRTypeKind.Primitive && IsSmall(targetType) && operationType.ScalarPrimitive == IRPrimitive.Int32);
+
         var later = new List<IRExpression> { value };
         object? root = IRWalk.Root(target);
         bool simple = IRAnalysis.IsRepeatable(target)
@@ -1358,24 +1491,20 @@ public sealed partial class CEmitter
         {
             string place = Place(target, effects);
             string right = Value(value);
-            bool direct = operationC == targetC
-                && op is IRBinaryOperator.Add or IRBinaryOperator.Subtract or IRBinaryOperator.Multiply
-                    or IRBinaryOperator.BitwiseAnd or IRBinaryOperator.BitwiseOr or IRBinaryOperator.ExclusiveOr
-                && !IsSmall(targetType);
-            if (direct && !IsVolatileFieldPlace(target))
+            if (IsCOperator(op, operationType, value) && sameType && !IsVolatileFieldPlace(target))
             {
-                string symbol = op switch
-                {
-                    IRBinaryOperator.Add => "+=",
-                    IRBinaryOperator.Subtract => "-=",
-                    IRBinaryOperator.Multiply => "*=",
-                    IRBinaryOperator.BitwiseAnd => "&=",
-                    IRBinaryOperator.BitwiseOr => "|=",
-                    _ => "^="
-                };
-                return $"({place} {symbol} {Unwrap(right)})";
+                return $"({place} {CompoundSymbol(op)} {Unwrap(ShiftCount(isShift, targetType, value, right))})";
             }
             return Store(target, place, Combine(Load(target, place), right));
+        }
+
+        if (!IRAnalysis.HasSideEffects(value) && !IRAnalysis.HasSideEffects(target) && IsCOperator(op, operationType, value)
+            && sameType && !IsVolatileFieldPlace(target))
+        {
+            // "items[i] += x": C finds the place once, as C# does, and nothing here changes what the other part reads.
+            string place = Place(target, effects);
+            string right = ValueCore(value, effects);
+            return $"({place} {CompoundSymbol(op)} {Unwrap(ShiftCount(isShift, targetType, value, right))})";
         }
 
         // General case: fix the storage location, read it, then evaluate the right operand (C# order).
@@ -1394,5 +1523,48 @@ public sealed partial class CEmitter
             result = combined;
         }
         return Store(target, "*" + pointer, result);
+    }
+
+    /// <summary>
+    /// True where C has the operator the program wrote and computes what BinaryText writes: every
+    /// operator but a division or a remainder that is tested first, and the remainder of floating
+    /// point numbers.
+    /// </summary>
+    private bool IsCOperator(IRBinaryOperator op, IRType operationType, IRExpression value)
+    {
+        bool safeDivisor = !_options.ArithmeticChecks || (value is IRLiteral { Value: not null } divisor && ToInt64(divisor.Value) is not (0 or -1));
+        return op switch
+        {
+            IRBinaryOperator.Add or IRBinaryOperator.Subtract or IRBinaryOperator.Multiply
+                or IRBinaryOperator.BitwiseAnd or IRBinaryOperator.BitwiseOr or IRBinaryOperator.ExclusiveOr
+                or IRBinaryOperator.ShiftLeft or IRBinaryOperator.ShiftRight => true,
+            IRBinaryOperator.Divide => operationType.IsFloatingPoint || safeDivisor,
+            IRBinaryOperator.Remainder => !operationType.IsFloatingPoint && safeDivisor,
+            _ => false
+        };
+    }
+
+    private static string CompoundSymbol(IRBinaryOperator op)
+    {
+        return op switch
+        {
+            IRBinaryOperator.Add => "+=",
+            IRBinaryOperator.Subtract => "-=",
+            IRBinaryOperator.Multiply => "*=",
+            IRBinaryOperator.Divide => "/=",
+            IRBinaryOperator.Remainder => "%=",
+            IRBinaryOperator.BitwiseAnd => "&=",
+            IRBinaryOperator.BitwiseOr => "|=",
+            IRBinaryOperator.ShiftLeft => "<<=",
+            IRBinaryOperator.ShiftRight => ">>=",
+            _ => "^="
+        };
+    }
+
+    /// <summary>The count of a shift: C# uses its low five or six bits, and a constant is written that way (BinaryText).</summary>
+    private static string ShiftCount(bool isShift, IRType targetType, IRExpression value, string right)
+    {
+        if (!isShift || value is not IRLiteral { Value: not null } count) return right;
+        return (ToInt64(count.Value) & (targetType.ScalarPrimitive is IRPrimitive.Int64 or IRPrimitive.UInt64 ? 63 : 31)).ToString(CultureInfo.InvariantCulture);
     }
 }

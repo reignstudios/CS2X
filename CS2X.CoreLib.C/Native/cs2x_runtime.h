@@ -310,12 +310,6 @@ cs2x_object* cs2x_cast(cs2x_object* object, const cs2x_type* type);
     ((pointer) != NULL ? (pointer) : (CS2X_AUDIT("--null-checks"), cs2x_throw_null_reference(), (pointer)))
 #endif
 
-/*
- * Runs the static constructor of a type on first use. The emitter defines <type>__cctor_state and
- * <type>__cctor_run for every type that needs run-time static initialization.
- */
-#define CS2X_CCTOR(type) ((void)(type##__cctor_state != 0 || type##__cctor_run()))
-
 /* ---- Arithmetic that C89 leaves undefined or lacks ------------------------------------------ */
 
 /*

@@ -62,7 +62,9 @@ namespace System
                 {
                     int n = i + 30;
                     if (n >= 55) n -= 55;
-                    seedArray[i] -= seedArray[1 + n];
+                    // .NET relies on a difference that wraps around here; by hand, on the unsigned
+                    // type, because a signed one that leaves its range is undefined behaviour in C.
+                    seedArray[i] = (int)((uint)seedArray[i] - (uint)seedArray[1 + n]);
                     if (seedArray[i] < 0) seedArray[i] += int.MaxValue;
                 }
             }
@@ -137,7 +139,7 @@ namespace System
             int nextp = _inextp;
             if (++nextp == 56) nextp = 1;
 
-            int result = seedArray[next] - seedArray[nextp];
+            int result = (int)((uint)seedArray[next] - (uint)seedArray[nextp]);
             if (result == int.MaxValue) result--;
             if (result < 0) result += int.MaxValue;
 

@@ -1,0 +1,13 @@
+-5
+324
+7
+12
+5
+2
+30
+a False
+c True
+e f False
+g h False
+i j False
+k -7

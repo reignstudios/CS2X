@@ -169,6 +169,9 @@ function cs2x_real_to_string(value, single)
 {
     var maximum = single ? 9 : 17, limit = single ? 7 : 15;
     var precision, text = "", parsed, mark, digits, exponent, scale, negative, result, magnitude, i, count;
+
+    /* A float is a double inside (nothing rounds it after an operation), and it is written as the float nearest to it. */
+    if (single) value = Math.fround(value);
     if (value !== value) return "NaN";
     if (value === Infinity) return "\u221E";
     if (value === -Infinity) return "-\u221E";

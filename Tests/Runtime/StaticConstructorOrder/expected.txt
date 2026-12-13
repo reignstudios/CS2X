@@ -1,11 +1,13 @@
-a call:
-static constructor of Registry
-argument of Registry.Add
-Registry.Add
-an assignment to a static field:
-static constructor of Settings
-argument of Settings.Value
-a new object:
+static constructor of First
+static constructor of Later
+static constructor of Needs
+static constructor of Unused
+static constructor of Right
+static constructor of Left
 static constructor of Item
-argument of new Item
-constructor of Item
+Main begins
+Right, then Left: 10 11
+Item: 101
+Needs: 11
+First: 1
+Main ends

@@ -210,6 +210,5 @@ internal sealed class JSNames
     public string Box(IRType type) => Type(type) + "$box";
     public string Copy(IRType type) => Type(type) + "$copy";
     public string Clone(IRType type) => Type(type) + "$clone";
-    public string StaticConstructorState(IRType type) => Type(type) + "$cctor";
-    public string StaticConstructorRun(IRType type) => Type(type) + "$cctor_run";
+
 }

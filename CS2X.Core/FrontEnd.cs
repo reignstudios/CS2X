@@ -37,6 +37,13 @@ public static class FrontEnd
 {
     public const string ProjectErrorId = "CS2X0001";
 
+    /// <summary>
+    /// Nullable reference types are not part of CS2X. The analyzers report this id for
+    /// "string?", "#nullable enable" and "!" in source; a project file that turns them on is
+    /// reported here, under the same id, before anything is compiled.
+    /// </summary>
+    public const string NullableReferenceId = "CS2X1009";
+
     /// <summary>C# warnings that are expected in CS2X projects and only add noise.</summary>
     private static readonly HashSet<string> IgnoredWarnings = new()
     {
@@ -44,7 +51,7 @@ public static class FrontEnd
         "CS0649", // field never assigned: native types assign them
         "CS0169", // field never used
         "CS0414", // field assigned but never used
-        "CS8632", // nullable annotation outside #nullable context
+        "CS8632", // "string?" without nullable reference types: the analyzers refuse it (CS2X1009)
         "CS1701", "CS1702"
     };
 
@@ -79,6 +86,15 @@ public static class FrontEnd
     public static FrontEndResult Load(ProjectInfo project, IEnumerable<DiagnosticAnalyzer>? analyzers = null, IReadOnlyDictionary<string, bool>? buildSymbols = null)
     {
         var diagnostics = new List<CompilerDiagnostic>();
+        foreach (ProjectInfo part in project.GetBuildOrder())
+        {
+            if (part.NullableSetting == null) continue;
+            diagnostics.Add(CompilerDiagnostic.Error(NullableReferenceId,
+                $"'<Nullable>{part.NullableSetting}</Nullable>' in project '{part.Name}' is not supported by CS2X: there are no nullable reference types, " +
+                "every reference can be null and only a value type takes '?'. Remove the property, or set it to 'disable'."));
+        }
+        if (diagnostics.Count > 0) return new FrontEndResult(project, null, diagnostics);
+
         IReadOnlyList<CSharpCompilation> compilations;
         try
         {
@@ -177,7 +193,7 @@ public static class FrontEnd
             var options = new CSharpCompilationOptions(
                 project.IsExecutable && ReferenceEquals(project, root) ? OutputKind.ConsoleApplication : OutputKind.DynamicallyLinkedLibrary,
                 allowUnsafe: project.AllowUnsafe,
-                nullableContextOptions: project.NullableEnabled ? NullableContextOptions.Enable : NullableContextOptions.Disable,
+                nullableContextOptions: NullableContextOptions.Disable,
                 concurrentBuild: true);
 
             CSharpCompilation compilation = CSharpCompilation.Create(project.Name, trees, references, options);

@@ -6,11 +6,14 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
+using Microsoft.CodeAnalysis.Operations;
 
 #if CS2X_ANALYZER_JS
 namespace CS2X.Analyzer.JS;
 #elif CS2X_ANALYZER_JAVA
 namespace CS2X.Analyzer.Java;
+#elif CS2X_ANALYZER_PYTHON
+namespace CS2X.Analyzer.Python;
 #else
 namespace CS2X.Analyzer.C;
 #endif
@@ -39,8 +42,7 @@ public sealed class UnsupportedSyntaxAnalyzer : DiagnosticAnalyzer
         [SyntaxKind.InitAccessorDeclaration] = Rules.Record,
         [SyntaxKind.YieldReturnStatement] = Rules.Iterator,
         [SyntaxKind.YieldBreakStatement] = Rules.Iterator,
-        [SyntaxKind.ConditionalAccessExpression] = Rules.NullConditional,
-        [SyntaxKind.CoalesceAssignmentExpression] = Rules.NullConditional,
+
         [SyntaxKind.UnsafeStatement] = Rules.Unsafe,
         [SyntaxKind.PointerType] = Rules.Unsafe,
         [SyntaxKind.FunctionPointerType] = Rules.Unsafe,
@@ -61,19 +63,20 @@ public sealed class UnsupportedSyntaxAnalyzer : DiagnosticAnalyzer
         [SyntaxKind.AnonymousObjectCreationExpression] = Rules.AnonymousType,
         [SyntaxKind.IndexExpression] = Rules.IndexRange,
         [SyntaxKind.RangeExpression] = Rules.IndexRange,
-        [SyntaxKind.ThrowExpression] = Rules.ThrowExpression,
+
         [SyntaxKind.TypeOfExpression] = Rules.TypeOf,
         [SyntaxKind.DestructorDeclaration] = Rules.Finalizer,
         [SyntaxKind.GlobalStatement] = Rules.TopLevelStatement,
         [SyntaxKind.InterpolationFormatClause] = Rules.InterpolationFormat,
         [SyntaxKind.InterpolationAlignmentClause] = Rules.InterpolationFormat,
-        [SyntaxKind.CollectionExpression] = Rules.CollectionExpression
+        [SyntaxKind.CollectionExpression] = Rules.CollectionExpression,
+        [SyntaxKind.SuppressNullableWarningExpression] = Rules.NullableReference
     }.ToImmutableDictionary();
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } = ImmutableArray.Create(
         Rules.Async, Rules.Linq, Rules.Lambda, Rules.PatternMatching, Rules.Record, Rules.Iterator, Rules.Dynamic, Rules.Deconstruct,
-        Rules.NullableValueType, Rules.NullConditional, Rules.Unsafe, Rules.Event, Rules.ExceptionFilter,
-        Rules.Checked, Rules.MultiDimensionalArray, Rules.RefLocal, Rules.AnonymousType, Rules.IndexRange, Rules.ThrowExpression,
+        Rules.NullableReference, Rules.Unsafe, Rules.Event, Rules.ExceptionFilter,
+        Rules.Checked, Rules.MultiDimensionalArray, Rules.RefLocal, Rules.AnonymousType, Rules.IndexRange,
         Rules.TypeOf, Rules.Finalizer, Rules.TopLevelStatement, Rules.InterpolationFormat, Rules.CollectionExpression,
         Rules.InterfaceMember, Rules.PrimaryConstructor);
 
@@ -93,6 +96,7 @@ public sealed class UnsupportedSyntaxAnalyzer : DiagnosticAnalyzer
         context.RegisterSyntaxNodeAction(CheckDeconstruction, SyntaxKind.SimpleAssignmentExpression, SyntaxKind.ForEachVariableStatement);
         context.RegisterSyntaxNodeAction(CheckArrayRank, SyntaxKind.ArrayRankSpecifier);
         context.RegisterSyntaxNodeAction(CheckNullableType, SyntaxKind.NullableType);
+        context.RegisterSyntaxTreeAction(CheckNullableDirectives);
         context.RegisterSyntaxNodeAction(CheckDynamic, SyntaxKind.IdentifierName);
         context.RegisterSyntaxNodeAction(CheckInterface, SyntaxKind.InterfaceDeclaration);
         context.RegisterSyntaxNodeAction(CheckPrimaryConstructor, SyntaxKind.ClassDeclaration, SyntaxKind.StructDeclaration);
@@ -114,8 +118,14 @@ public sealed class UnsupportedSyntaxAnalyzer : DiagnosticAnalyzer
             DestructorDeclarationSyntax destructor => destructor.Identifier.GetLocation(),
             AnonymousFunctionExpressionSyntax or SwitchExpressionSyntax or QueryExpressionSyntax or UnsafeStatementSyntax
                 or FixedStatementSyntax or CheckedStatementSyntax or GlobalStatementSyntax => node.GetFirstToken().GetLocation(),
+            PostfixUnaryExpressionSyntax suppression when node.IsKind(SyntaxKind.SuppressNullableWarningExpression) => suppression.OperatorToken.GetLocation(),
             _ => node.GetLocation()
         };
+        if (ReferenceEquals(rule, Rules.NullableReference))
+        {
+            context.ReportDiagnostic(Diagnostic.Create(rule, location, "The '!' operator after a value"));
+            return;
+        }
         context.ReportDiagnostic(Diagnostic.Create(rule, location));
     }
 
@@ -223,14 +233,30 @@ public sealed class UnsupportedSyntaxAnalyzer : DiagnosticAnalyzer
         if (rank.Rank > 1) context.ReportDiagnostic(Diagnostic.Create(Rules.MultiDimensionalArray, rank.GetLocation()));
     }
 
+    /// <summary>
+    /// "int?" is a nullable value type, System.Nullable&lt;int&gt;, which is supported. "string?" is
+    /// an annotation of nullable reference types, which are not: every reference can be null.
+    /// </summary>
     private static void CheckNullableType(SyntaxNodeAnalysisContext context)
     {
-        // "string?" is only an annotation; "int?" is System.Nullable<int>.
         var nullable = (NullableTypeSyntax)context.Node;
         ITypeSymbol? type = context.SemanticModel.GetTypeInfo(nullable.ElementType, context.CancellationToken).Type;
-        if (type != null && type.IsValueType) context.ReportDiagnostic(Diagnostic.Create(Rules.NullableValueType, nullable.GetLocation()));
+        if (type == null || type.TypeKind == TypeKind.Error || type.IsValueType) return;
+        context.ReportDiagnostic(Diagnostic.Create(Rules.NullableReference, nullable.GetLocation(), "'" + nullable + "'"));
     }
 
+    /// <summary>"#nullable enable" (and "#nullable enable annotations", "#nullable enable warnings") turns nullable reference types on for the lines after it.</summary>
+    private static void CheckNullableDirectives(SyntaxTreeAnalysisContext context)
+    {
+        SyntaxNode root = context.Tree.GetRoot(context.CancellationToken);
+        if (!root.ContainsDirectives) return;
+        foreach (SyntaxTrivia trivia in root.DescendantTrivia(descendIntoTrivia: false))
+        {
+            if (!trivia.IsKind(SyntaxKind.NullableDirectiveTrivia)) continue;
+            if (trivia.GetStructure() is not NullableDirectiveTriviaSyntax directive || !directive.SettingToken.IsKind(SyntaxKind.EnableKeyword)) continue;
+            context.ReportDiagnostic(Diagnostic.Create(Rules.NullableReference, directive.GetLocation(), "'#nullable enable'"));
+        }
+    }
     private static void CheckDynamic(SyntaxNodeAnalysisContext context)
     {
         var name = (IdentifierNameSyntax)context.Node;

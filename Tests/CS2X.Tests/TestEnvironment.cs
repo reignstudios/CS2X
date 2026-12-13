@@ -35,7 +35,20 @@ internal static class TestEnvironment
         throw new InvalidOperationException("The CS2X repository root (the folder with CS2X.slnx) was not found above " + AppContext.BaseDirectory);
     }
 
-    public static IEnumerable<string> AppNames()
+    /// <summary>
+    /// Applications of Tests/Apps that are not for the C target. Apps/IntSums is about sums and
+    /// differences of int that leave the range of an int, in every place a value is read from.
+    /// In C that is undefined behaviour (DOCS.md, "Numbers on each target"), so the program has
+    /// no expected output there; the other applications compute such a number by hand, on the
+    /// unsigned type.
+    /// </summary>
+    private static readonly HashSet<string> NotForC = new(StringComparer.Ordinal) { "IntSums" };
+
+    /// <summary>The applications of Tests/Apps that the C target runs.</summary>
+    public static IEnumerable<string> AppNames() => AllAppNames().Where(app => !NotForC.Contains(app));
+
+    /// <summary>Every application of Tests/Apps. A target that leaves some out has its own list.</summary>
+    public static IEnumerable<string> AllAppNames()
     {
         foreach (string directory in Directory.GetDirectories(AppsDirectory).OrderBy(path => path, StringComparer.OrdinalIgnoreCase))
         {
@@ -279,8 +292,7 @@ internal static class TestEnvironment
     /// <summary>Programs whose threads can never end, and the report an emulated build makes of that: one folder each under Tests/ThreadReports.</summary>
     public static IEnumerable<string> ThreadReportNames() => ProgramNames("ThreadReports");
 
-    /// <summary>Thread programs that show what a thread option of the build is for: one folder each under Tests/ThreadOptions.</summary>
-    public static IEnumerable<string> ThreadOptionNames() => ProgramNames("ThreadOptions");
+
 
     private static IEnumerable<string> ProgramNames(string set)
     {

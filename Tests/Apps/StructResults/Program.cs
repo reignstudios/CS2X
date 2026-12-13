@@ -73,7 +73,7 @@ public struct Risky
     }
 }
 
-// The static constructor runs at the first use of the type, after what stands to its left.
+// A type with a static constructor, which has run when the type is first used.
 public struct Lazy
 {
     public int V;
@@ -82,7 +82,6 @@ public struct Lazy
 
     static Lazy()
     {
-        Console.WriteLine("  Lazy static constructor");
         seed = 40;
     }
 

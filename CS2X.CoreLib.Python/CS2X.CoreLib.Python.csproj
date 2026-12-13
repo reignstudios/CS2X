@@ -1,0 +1,50 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    CS2X.CoreLib.Python is the core library for the Python target. Like CS2X.CoreLib.C it
+    replaces the .NET base class library: System.Object and every other type come from this
+    project's source, so it is compiled with no framework references at all. Building it with
+    MSBuild only checks that it is valid C#; CS2X itself reads the sources and transpiles them
+    together with the application.
+
+    A core library is complete in itself: every file here is this project's own, and no core
+    library shares source with another (AGENTS.md, "Code shared between targets"). It began as
+    a copy of CS2X.CoreLib.Java, so that the targets behave the same, and it is free to differ
+    wherever Python does: String (the value is Python's text), Object, Array (a list), Number
+    (formatting), Console (console, Environment, GC, Math), Threading, and the runtime in Native.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>System</RootNamespace>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <NoStdLib>true</NoStdLib>
+    <NoStandardLibraries>true</NoStandardLibraries>
+    <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <GenerateTargetFrameworkAttribute>false</GenerateTargetFrameworkAttribute>
+    <RuntimeMetadataVersion>v4.0.30319</RuntimeMetadataVersion>
+    <ProduceReferenceAssembly>false</ProduceReferenceAssembly>
+    <DefineConstants>$(DefineConstants);CS2X_PYTHON</DefineConstants>
+    <NoWarn>$(NoWarn);CS0626;CS0649;CS0169;CS0414;CS0660;CS0661;CS0824</NoWarn>
+  </PropertyGroup>
+
+  <!-- CoreLib is transpiled like any other code, so it must stay inside the Python target's subset too. -->
+  <ItemGroup>
+    <ProjectReference Include="..\CS2X.Analyzer.Python\CS2X.Analyzer.Python.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+  <!--
+    The Python runtime that CS2X writes into a generated program: hand-written Python, with the
+    parts that are for Python 2.7 or for Python 3 alone marked as such (see the head of the
+    file). cs2x_threads.py is what System.Threading is made of (the feature "threads"), and only
+    a program that uses it has it.
+  -->
+  <ItemGroup>
+    <CS2XNativeSource Include="Native\cs2x_runtime.py" />
+    <CS2XNativeSource Include="Native\cs2x_threads.py" Feature="threads" />
+    <None Include="Native\**\*.py" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,10 @@
+rounds 20000 20000
+wrong 0 0
+counted all all
+T1 with no other thread running
+  text 10 text 7
+  Missing 11 text
+  Missing 12 box
+  Missing 13 number
+  Missing 1 no text
+  Missing 2 no box

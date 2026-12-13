@@ -12,6 +12,10 @@ public sealed partial class JSEmitter
     // The text of every expression can be an operand of any operator as it is: it is a name, a
     // literal, a call, a member of one of those, or it is in parentheses. Unwrap takes the
     // parentheses off where the text is used as a whole (an argument, the right side of "=").
+    // So an operation that is an operand of another is always in parentheses, whatever the two
+    // bind like, also in the forms this emitter makes itself ("((a | 0) + (b | 0)) | 0"): that
+    // is how C# reads its own code, every target writes it so, and nobody has to know the
+    // precedence of JavaScript to check the order of operations against the program.
     // ---------------------------------------------------------------------------------------------
 
     /// <summary>True when the whole text is inside one pair of parentheses. <paramref name="hasComma"/>: it is a comma expression.</summary>
@@ -109,15 +113,42 @@ public sealed partial class JSEmitter
     // Numbers
     //
     //   bool                      boolean
-    //   sbyte ... uint, char      number, always an integer in the range of the type
+    //   int                       number, always a 32-bit integer
+    //   sbyte ... ushort, char,   number, an integer. Nothing brings it back into the range of
+    //   uint                      its type: a byte counted up from 255 is 256, a uint can pass
+    //                             4294967295 or fall below 0, and "&", "|", "^", "~" and "<<" of
+    //                             uint give the signed 32-bit integer JavaScript gives
     //   nint, nuint               as int and uint: a JavaScript program has no addresses
     //   long, ulong               two numbers, the low and the high 32 bits (JSEmitter.Wide.cs)
-    //   float                     number, always one a float can hold (Math.fround)
-    //   double                    number
+    //   float, double             number. A float is a double inside: nothing rounds it to
+    //                             single precision but a cast the program wrote and an array
+    //                             of float, so its last digits can differ from those of .NET
     //
-    // Every operation leaves its result in the range of its type, so no operation has to bring
-    // its operands into range first. What follows is for the types that are one number; an
-    // expression of a 64-bit type never reaches it.
+    // No code makes a number overflow as the C# type does, with one exception that is there for
+    // speed and not for C#: the forms that keep a number a 32-bit integer for the engine. They
+    // were measured in node.js 24 (artifacts\og\math, best of 9 runs, 100 to 200 million rounds),
+    // with the form and without it:
+    //
+    //   "| 0" after + and - of int      152 and 193 ms in range, 115 and 517 ms where sums wrap
+    //   Math.imul for * of int          125 and 127 ms in range, 115 and 530 ms where products wrap
+    //   Math.imul for * of uint         113 and 486 ms where products wrap
+    //   "| 0" after the unary - of int  159 and 481 ms
+    //   "| 0" after % of int            159 and 159 ms: kept, as "%" alone gives -0 and NaN
+    //   ">>> 0" after + and - of uint   193 and 193 ms below 2^31, 1051 and 422 ms above: left out
+    //   ">>> 0" after & | ^ ~ << of     315 and 96 ms in a generator of shifts and exclusive ors,
+    //   uint                            116 and 100 ms for flags: left out
+    //   "& 255", "<< 16 >> 16" after    352 and 220 ms: left out
+    //   += and ++ of a small type
+    //   Math.fround after an            874 and 294 ms: left out
+    //   operation on float
+    //
+    // So int wraps as in C#, and so does the product of two uint. The bitwise operators are the
+    // ones of JavaScript, whose result is a signed 32-bit integer: for int that is the value of
+    // C#, and for uint it is below zero where the highest bit is set ("x >> n" of uint is ">>>",
+    // which reads its operand as a uint and gives one). A program that needs another
+    // value in the range of its type says so with a cast: a cast the program wrote
+    // (IRCast.IsWritten) always gives a value of its type. What follows is for the types that
+    // are one number; an expression of a 64-bit type never reaches it.
     // ---------------------------------------------------------------------------------------------
 
     private static IRPrimitive Canon(IRPrimitive primitive)
@@ -148,31 +179,29 @@ public sealed partial class JSEmitter
     }
 
     /// <summary>
-    /// Brings the result of an operation into the range of its type. <paramref name="raw"/> is
-    /// one operand, or operands joined by an arithmetic operator (+ - * / %) or with one unary
-    /// operator in front: all of those bind tighter than what is written around them here.
+    /// Brings a number into the range of a type. <paramref name="operand"/> is text that can be
+    /// an operand as it is: an operation is in its parentheses.
     /// </summary>
-    private static string Fit(IRPrimitive primitive, string raw)
+    private static string Fit(IRPrimitive primitive, string operand)
     {
         return primitive switch
         {
-            IRPrimitive.SByte => $"({raw} << 24 >> 24)",
-            IRPrimitive.Byte => $"({raw} & 255)",
-            IRPrimitive.Int16 => $"({raw} << 16 >> 16)",
-            IRPrimitive.UInt16 => $"({raw} & 65535)",
-            IRPrimitive.Int32 => $"({raw} | 0)",
-            IRPrimitive.UInt32 => $"({raw} >>> 0)",
-            IRPrimitive.Single => $"Math.fround({raw})",
-            _ => IsWrapped(raw, out _) || IsIdentifier(raw) ? raw : $"({raw})"
+            IRPrimitive.SByte => $"(({operand} << 24) >> 24)",
+            IRPrimitive.Byte => $"({operand} & 255)",
+            IRPrimitive.Int16 => $"(({operand} << 16) >> 16)",
+            IRPrimitive.UInt16 => $"({operand} & 65535)",
+            IRPrimitive.Int32 => $"({operand} | 0)",
+            IRPrimitive.UInt32 => $"({operand} >>> 0)",
+            IRPrimitive.Single => $"Math.fround({Unwrap(operand)})",
+            _ => operand
         };
     }
 
     /// <summary>
-    /// An operand of + or - on int or uint, in the form in which an engine sees a 32-bit integer:
-    /// what is read (a name, a field, an element, the result of a call) gets "| 0". Its value
-    /// stays what it is: an int is a 32-bit integer already, and a uint differs from the int by a
-    /// multiple of 2^32, which the ">>> 0" around the sum takes away again. A number and the
-    /// result of an operation stay as they are.
+    /// An operand of + or - on int, in the form in which an engine sees a 32-bit integer: what
+    /// is read (a name, a field, an element, the result of a call) gets "| 0". Its value stays
+    /// what it is: an int is a 32-bit integer already. A number and the result of an operation
+    /// stay as they are.
     ///
     /// Without it an engine that cannot tell what a read gives computes the sum as a double, and
     /// V8 goes on doing so once a sum has left 32 bits. Measured (the report of the JavaScript
@@ -182,7 +211,7 @@ public sealed partial class JSEmitter
     /// </summary>
     private static string Int32Operand(IRPrimitive primitive, string text)
     {
-        if (primitive is not (IRPrimitive.Int32 or IRPrimitive.UInt32)) return text;
+        if (primitive != IRPrimitive.Int32) return text;
         char first = text[0];
         bool read = (char.IsAsciiLetter(first) || first is '_' or '$') && !text.StartsWith("Math.imul(", StringComparison.Ordinal);
         return read ? $"({text} | 0)" : text;
@@ -270,26 +299,53 @@ public sealed partial class JSEmitter
         return IsSigned(to) ? Bits(to) > Bits(from) : Bits(to) >= Bits(from);
     }
 
-    /// <summary>A conversion between numeric types, as unchecked C# does it.</summary>
-    private static string NumericConvert(IRType fromType, IRType toType, string text)
+    /// <summary>
+    /// A cast the program wrote, to a type that is one number, in the form JavaScript has for
+    /// it: the operation that gives a number of that type. It is written for every such cast,
+    /// also where the number is of the type already ("(int)x" of an int is "(x | 0)"): the
+    /// JavaScript says what the program says.
+    ///
+    ///     (int)x      (x | 0)             (uint)x     (x >>> 0)
+    ///     (short)x    ((x << 16) >> 16)   (ushort)x   (x & 65535), and so (char)x
+    ///     (sbyte)x    ((x << 24) >> 24)   (byte)x     (x & 255)
+    ///     (float)x    Math.fround(x)      (double)x   (+x)
+    ///     (bool)x     (!!x)
+    ///
+    /// An enum is its integer. A cast to long or ulong has no text of its own: the value is two
+    /// numbers. A cast between classes has none either, since JavaScript has no such cast.
+    /// </summary>
+    private static string WrittenCast(IRPrimitive to, string text)
+    {
+        return to switch
+        {
+            IRPrimitive.Boolean => $"(!!{text})",
+            IRPrimitive.Double => $"(+{text})",
+            IRPrimitive.Single => $"Math.fround({Unwrap(text)})",
+            IRPrimitive.None => text,
+            _ => Fit(to, text)
+        };
+    }
+
+    /// <summary>
+    /// A conversion between numeric types. A cast the program wrote (<paramref name="written"/>)
+    /// is always written and gives a value of its type: an integer in range, a float a float can
+    /// hold (WrittenCast). A conversion of C# itself (a widening one, the one around "x += y" of
+    /// a small type) leaves the number as it is.
+    /// </summary>
+    private static string NumericConvert(IRType fromType, IRType toType, string text, bool written)
     {
         IRPrimitive from = Canon(fromType.ScalarPrimitive);
         IRPrimitive to = Canon(toType.ScalarPrimitive);
-        if (from == to || from is IRPrimitive.None or IRPrimitive.Boolean || to is IRPrimitive.None or IRPrimitive.Boolean) return text;
-        string whole = Unwrap(text);
+        if (written && !IsWide(from) && !IsWide(to)) return WrittenCast(to, text);
+        if (from is IRPrimitive.None or IRPrimitive.Boolean || to is IRPrimitive.None or IRPrimitive.Boolean) return text;
+        if (from == to) return text;
         if (IsWide(from) || IsWide(to)) throw new JSEmitException($"Internal error: a conversion from '{fromType.FullName}' to '{toType.FullName}' as one number.");
-
-        if (IsReal(to))
-        {
-            if (to == IRPrimitive.Double) return text;
-
-            // Every integer of at most 16 bits is a float.
-            return from == IRPrimitive.Double || Bits(from) > 16 ? $"Math.fround({whole})" : text;
-        }
+        if (IsReal(to)) return text;
 
         // What is cut off a real number is its fraction; a value outside the range wraps (C# leaves that result open).
         if (IsReal(from)) return Fit(to, text);
-        return Fits(from, to) ? text : Fit(to, text);
+        if (to == IRPrimitive.Int32) return Fits(from, to) ? text : Fit(to, text);
+        return text;
     }
 
     private string Unary(IRUnary unary)
@@ -299,12 +355,15 @@ public sealed partial class JSEmitter
         switch (unary.Operator)
         {
             case IRUnaryOperator.Negate:
-                return IsReal(primitive) ? $"(-{operand})" : Fit(primitive, "-" + operand);
+                return IsReal(primitive) ? $"(-{operand})" : Fit(primitive, $"(-{operand})");
             case IRUnaryOperator.LogicalNot:
                 return $"(!{operand})";
             case IRUnaryOperator.BitwiseNot:
-                // The complement of a value in range is in range, for every signed type.
-                return primitive == IRPrimitive.Int32 ? $"(~{operand})" : Fit(primitive, "~" + operand);
+                // The operator of JavaScript, which gives a signed 32-bit integer: of a uint too (see "Numbers" above).
+                return $"(~{operand})";
+            case IRUnaryOperator.Plus:
+                // "+x" does nothing to a number, in JavaScript as in C#, and is written because the program wrote it.
+                return primitive is IRPrimitive.None or IRPrimitive.Boolean ? operand : $"(+{operand})";
             default:
                 return operand;
         }
@@ -335,14 +394,17 @@ public sealed partial class JSEmitter
         IRPrimitive primitive = Canon(type.ScalarPrimitive);
         switch (op)
         {
+            // Only an int is kept a 32-bit integer after + and -: that is the faster form (see "Numbers" above).
             case IRBinaryOperator.Add:
-                return Fit(primitive, $"{Int32Operand(primitive, left)} + {Int32Operand(primitive, right)}");
+                if (primitive != IRPrimitive.Int32) return $"({left} + {right})";
+                return Fit(primitive, $"({Int32Operand(primitive, left)} + {Int32Operand(primitive, right)})");
             case IRBinaryOperator.Subtract:
-                return Fit(primitive, $"{Int32Operand(primitive, left)} - {Int32Operand(primitive, right)}");
+                if (primitive != IRPrimitive.Int32) return $"({left} - {right})";
+                return Fit(primitive, $"({Int32Operand(primitive, left)} - {Int32Operand(primitive, right)})");
 
             case IRBinaryOperator.Multiply:
                 // The product of two 32-bit integers has more digits than a number holds: Math.imul gives its low 32 bits.
-                if (IsReal(primitive)) return Fit(primitive, $"{left} * {right}");
+                if (IsReal(primitive)) return $"({left} * {right})";
                 string product = $"Math.imul({Unwrap(left)}, {Unwrap(right)})";
                 return primitive == IRPrimitive.Int32 ? product : Fit(primitive, product);
 
@@ -350,12 +412,12 @@ public sealed partial class JSEmitter
                 // Without arithmetic checks nothing is tested: dividing an integer by zero gives 0,
                 // where C# raises DivideByZeroException.
                 if (CheckedDivision(true, primitive, left, right, rightExpression) is string quotient) return quotient;
-                return Fit(primitive, $"{left} / {right}");
+                return IsReal(primitive) ? $"({left} / {right})" : Fit(primitive, $"({left} / {right})");
 
             case IRBinaryOperator.Remainder:
                 // "%" takes the sign of the left operand in JavaScript as in C#.
                 if (CheckedDivision(false, primitive, left, right, rightExpression) is string remainder) return remainder;
-                return Fit(primitive, $"{left} % {right}");
+                return IsReal(primitive) ? $"({left} % {right})" : Fit(primitive, $"({left} % {right})");
 
             case IRBinaryOperator.BitwiseAnd:
             case IRBinaryOperator.BitwiseOr:
@@ -368,8 +430,8 @@ public sealed partial class JSEmitter
                         return op == IRBinaryOperator.ExclusiveOr ? $"({left} !== {right})" : $"(({left} {symbol} {right}) !== 0)";
                     }
 
-                    // On values in range the result is in range, except that JavaScript's result is a signed 32-bit integer.
-                    return primitive == IRPrimitive.UInt32 ? $"(({left} {symbol} {right}) >>> 0)" : $"({left} {symbol} {right})";
+                    // The operator of JavaScript, which gives a signed 32-bit integer: of two uint too (see "Numbers" above).
+                    return $"({left} {symbol} {right})";
                 }
 
             case IRBinaryOperator.ShiftLeft:
@@ -383,7 +445,7 @@ public sealed partial class JSEmitter
                     {
                         return primitive == IRPrimitive.UInt32 ? $"({left} >>> {count})" : $"({left} >> {count})";
                     }
-                    return primitive == IRPrimitive.Int32 ? $"({left} << {count})" : Fit(primitive, $"({left} << {count})");
+                    return $"({left} << {count})";
                 }
 
             default:
@@ -462,7 +524,12 @@ public sealed partial class JSEmitter
                 return Increment(increment, valueUsed: true);
 
             case IRConditional conditional:
-                return $"({Val(conditional.Condition)} ? {Unwrap(Val(conditional.WhenTrue))} : {Unwrap(Val(conditional.WhenFalse))})";
+                if (conditional.Type.IsVoid)
+                {
+                    // Evaluated for what it does, where a statement cannot go (a for increment): either side can be of any type.
+                    return $"({Val(conditional.Condition)} ? ({EffectText(conditional.WhenTrue)}) : ({EffectText(conditional.WhenFalse)}))";
+                }
+                return $"({Val(conditional.Condition)} ? {Val(conditional.WhenTrue)} : {Val(conditional.WhenFalse)})";
 
             case IRCast cast:
                 return Cast(cast);
@@ -589,7 +656,6 @@ public sealed partial class JSEmitter
                     IRField field = access.Field;
                     if (access.Instance == null)
                     {
-                        if (NeedsStaticConstructor(field.DeclaringType)) pre.Add(StaticConstructorTrigger(field.DeclaringType));
                         return _heldStatics.Contains(field) ? StaticName(field) + ".v" : StaticName(field);
                     }
                     return $"{NotNull(access.Instance)}.{_names.Field(field)}";
@@ -638,20 +704,13 @@ public sealed partial class JSEmitter
     /// </summary>
     private static bool IsStable(IRExpression expression, IRExpression? between)
     {
-        switch (expression)
-        {
-            case IRThis:
-                return true;
-            case IRLocalReference local:
-                return between == null || !IRWalk.Writes(between, local.Local);
-            case IRParameterReference { Parameter.IsByReference: false } parameter:
-                return between == null || !IRWalk.Writes(between, parameter.Parameter);
-            case IRCast { Kind: IRCastKind.Numeric or IRCastKind.Upcast } cast:
-                return IsStable(cast.Operand, between);
-            default:
-                if (IRAnalysis.IsConstant(expression)) return true;
-                return IRAnalysis.IsRepeatable(expression) && (between == null || !IRAnalysis.HasSideEffects(between));
-        }
+        // "this" is a reference in JavaScript, of a struct too.
+        if (expression is IRThis) return true;
+        if (expression is IRCast { Kind: IRCastKind.Numeric or IRCastKind.Upcast } cast) return IsStable(cast.Operand, between);
+
+        // What IntermediateSyntax says nothing in "between" changes; a field read is safe as well while nothing is done between.
+        if (between != null && IRAnalysis.IsUnchangedBy(expression, between)) return true;
+        return IRAnalysis.IsRepeatable(expression) && (between == null || !IRAnalysis.HasSideEffects(between));
     }
 
     /// <summary>
@@ -747,9 +806,36 @@ public sealed partial class JSEmitter
         // JavaScript reads the location, then evaluates the right operand, then stores: the order of C#.
         var pre = new List<string>();
         string place = StablePlace(target, pre, value);
-        string current = NumericConvert(targetType, operationType, Read(target, place));
-        string combined = BinaryText(op, operationType, operationType, current, Val(value), value);
-        return Comma(pre, $"({place} = {Unwrap(NumericConvert(operationType, targetType, combined))})");
+        string current = NumericConvert(targetType, operationType, Read(target, place), written: false);
+        string right = Val(value);
+        string combined = BinaryText(op, operationType, operationType, current, right, value);
+        string stored = NumericConvert(operationType, targetType, combined, written: false);
+
+        // "x op= y", as the program wrote it, where the operation is the operator of JavaScript and no more: of
+        // floating point numbers, the bitwise operators and the shifts. (An int that is added to is kept a 32-bit
+        // integer by more than the operator; see "Numbers" above.)
+        if (stored == combined && current == place)
+        {
+            string[] symbols = op switch
+            {
+                IRBinaryOperator.Add => new[] { "+" },
+                IRBinaryOperator.Subtract => new[] { "-" },
+                IRBinaryOperator.Multiply => new[] { "*" },
+                IRBinaryOperator.Divide => new[] { "/" },
+                IRBinaryOperator.Remainder => new[] { "%" },
+                IRBinaryOperator.BitwiseAnd => new[] { "&" },
+                IRBinaryOperator.BitwiseOr => new[] { "|" },
+                IRBinaryOperator.ExclusiveOr => new[] { "^" },
+                IRBinaryOperator.ShiftLeft => new[] { "<<" },
+                IRBinaryOperator.ShiftRight => new[] { ">>", ">>>" },
+                _ => Array.Empty<string>()
+            };
+            foreach (string symbol in symbols)
+            {
+                if (combined == $"({place} {symbol} {right})") return Comma(pre, $"({place} {symbol}= {Unwrap(right)})");
+            }
+        }
+        return Comma(pre, $"({place} = {Unwrap(stored)})");
     }
 
     private string Increment(IRIncrement increment, bool valueUsed)
@@ -769,10 +855,19 @@ public sealed partial class JSEmitter
         string op = increment.IsDecrement ? "-" : "+";
         string read = Read(increment.Target, place);
 
-        if (!(increment.IsPostfix && valueUsed)) return Comma(pre, $"({place} = {Unwrap(Fit(primitive, $"{Int32Operand(primitive, read)} {op} {one}"))})");
+        if (primitive != IRPrimitive.Int32)
+        {
+            // Only an int is kept a 32-bit integer (see "Numbers" above): any other number is stepped by the
+            // operator of JavaScript, written as the program wrote it.
+            if (read == place) return Comma(pre, increment.IsWrittenPostfix ? $"({place}{op}{op})" : $"({op}{op}{place})");
+            if (!(increment.IsPostfix && valueUsed)) return Comma(pre, $"({place} = {Unwrap(read)} {op} {one})");
+            string before = NewTemporary();
+            return Comma(pre, $"({before} = {Unwrap(read)}, {place} = {before} {op} {one}, {before})");
+        }
+        if (!(increment.IsPostfix && valueUsed)) return Comma(pre, $"({place} = {Unwrap(Fit(primitive, $"({Int32Operand(primitive, read)} {op} {one})"))})");
 
         string old = NewTemporary();
-        return Comma(pre, $"({old} = {Unwrap(read)}, {place} = {Unwrap(Fit(primitive, $"{Int32Operand(primitive, old)} {op} {one}"))}, {old})");
+        return Comma(pre, $"({old} = {Unwrap(read)}, {place} = {Unwrap(Fit(primitive, $"({Int32Operand(primitive, old)} {op} {one})"))}, {old})");
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -835,10 +930,7 @@ public sealed partial class JSEmitter
     {
         IRMethod target = BindCall(method, receiver?.Type, isVirtual, out bool dispatch);
         var pre = new List<string>();
-        bool trigger = (target.IsStatic || target.Kind == IRMethodKind.Constructor) && !target.IsExtern && NeedsStaticConstructor(target.DeclaringType);
-        if (destination != null && (trigger || (receiver != null && !IsTrivial(receiver)))) destination = Early(destination, pre);
-        if (rawReceiver != null && trigger && target.DeclaringType.Kind == IRTypeKind.Struct) rawReceiver = Early(rawReceiver, pre);
-        if (trigger) pre.Add(StaticConstructorTrigger(target.DeclaringType));
+        if (destination != null && receiver != null && !IsTrivial(receiver)) destination = Early(destination, pre);
 
         if (target.IsExtern && !dispatch)
         {
@@ -934,7 +1026,7 @@ public sealed partial class JSEmitter
                 operands.Add(temporary);
             }
             before.Add($"{NotNullHelper}({operands[0]})");
-            return Comma(before, ExpandNative(target, native, operands.Count, (index, asString) => asString ? $"({operands[index]} === null ? \"\" : {operands[index]})" : operands[index]));
+            return Comma(before, ExpandNative(target, native, operands.Count, (index, asString) => asString ? $"(({operands[index]} === null) ? \"\" : {operands[index]})" : operands[index]));
         }
         return ExpandNative(target, native, first + arguments.Count, (index, asString) =>
         {
@@ -971,9 +1063,9 @@ public sealed partial class JSEmitter
     {
         string text = Val(expression);
         if (IsNeverNull(expression)) return text;
-        if (IRAnalysis.IsRepeatable(expression)) return $"({text} === null ? \"\" : {text})";
+        if (IRAnalysis.IsRepeatable(expression)) return $"(({text} === null) ? \"\" : {text})";
         string temporary = NewTemporary();
-        return $"(({temporary} = {Unwrap(text)}) === null ? \"\" : {temporary})";
+        return $"((({temporary} = {Unwrap(text)}) === null) ? \"\" : {temporary})";
     }
 
     /// <summary>
@@ -1057,7 +1149,6 @@ public sealed partial class JSEmitter
                 break;
 
             case IRFieldAccess { Instance: null } access when _heldStatics.Contains(access.Field):
-                if (NeedsStaticConstructor(access.Field.DeclaringType)) pre.Add(StaticConstructorTrigger(access.Field.DeclaringType));
                 owner = StaticName(access.Field);
                 break;
 
@@ -1172,8 +1263,6 @@ public sealed partial class JSEmitter
 
         if (creation.Target == null)
         {
-            // The method may run long after this point, from anywhere, so its statics are set up now.
-            if (NeedsStaticConstructor(method.DeclaringType)) pre.Add(StaticConstructorTrigger(method.DeclaringType));
             text = FunctionReference(method);
 
             // A delegate that carries the name of its type is a function of its own, not the method.
@@ -1216,7 +1305,8 @@ public sealed partial class JSEmitter
         switch (cast.Kind)
         {
             case IRCastKind.Numeric:
-                return IsWide(operand.Type) ? FromWide(operand, cast.Type) : NumericConvert(operand.Type, cast.Type, Val(operand));
+                if (IsWide(operand.Type)) return FromWide(operand, cast.Type, cast.IsWritten);
+                return NumericConvert(operand.Type, cast.Type, Val(operand), cast.IsWritten);
 
             case IRCastKind.Upcast:
                 return Val(operand);
@@ -1240,11 +1330,11 @@ public sealed partial class JSEmitter
     private string TypeTest(string value, IRType type)
     {
         if (ReferenceEquals(type, _program.ObjectType)) return $"({value} !== null)";
-        if (IsString(type)) return $"(typeof {value} === \"string\")";
+        if (IsString(type)) return $"((typeof {value}) === \"string\")";
         if (type.IsValueType) return $"({value} instanceof {_names.Box(type)})";
         if (type.Kind is IRTypeKind.Array or IRTypeKind.Delegate) return $"cs2x_has_tag({Unwrap(value)}, {StringLiteral(type.FullName)})";
         if (ReferenceEquals(type, _program.ArrayType)) return $"cs2x_is_array({Unwrap(value)})";
-        if (_delegateBases.Contains(type)) return $"(typeof {value} === \"function\")";
+        if (_delegateBases.Contains(type)) return $"((typeof {value}) === \"function\")";
         return $"({value} instanceof {_names.Type(type)})";
     }
 }

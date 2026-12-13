@@ -39,7 +39,7 @@ public static class Program
         for (int i = 0; i < 200000; i++)
         {
             int value = random.Next();
-            sum = sum * 31 + (uint)value;
+            sum = (uint)(sum * 31 + (uint)value);
             if (value < smallest) smallest = value;
             if (value > largest) largest = value;
         }

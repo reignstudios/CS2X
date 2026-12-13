@@ -4,10 +4,9 @@ using System;
 // element, a field of another type), so an instance method can be the first code of the type
 // that runs, and it must find the statics of the type set up.
 //
-// A type that declares a static constructor has it run at the first call of any of its methods,
-// also of one that uses no static member; the order of the lines printed shows that. A type with
-// initializers only has them run some time before a static field is first used, so those types
-// print nothing from there: only the values count.
+// When a static constructor runs is not the same in CS2X and in .NET (CS2X runs them all
+// before Main: Tests/Runtime/StaticConstructorOrder), so none prints anything here: only the
+// values count.
 
 public struct Stamp
 {
@@ -16,7 +15,7 @@ public struct Stamp
 
     static Stamp()
     {
-        Console.WriteLine("Stamp: static constructor");
+
         Base = 1000;
     }
 
@@ -33,7 +32,7 @@ public struct Tick
 
     static Tick()
     {
-        Console.WriteLine("Tick: static constructor");
+
         Count = 3;
     }
 
@@ -55,7 +54,7 @@ public struct Slot<T>
 
     static Slot()
     {
-        Console.WriteLine("Slot: static constructor");
+
         Size = 8;
     }
 
@@ -72,7 +71,7 @@ public struct Label
 
     static Label()
     {
-        Console.WriteLine("Label: static constructor");
+
         Prefix = "no. ";
     }
 

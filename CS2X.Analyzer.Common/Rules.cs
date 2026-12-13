@@ -4,6 +4,8 @@ using Microsoft.CodeAnalysis;
 namespace CS2X.Analyzer.JS;
 #elif CS2X_ANALYZER_JAVA
 namespace CS2X.Analyzer.Java;
+#elif CS2X_ANALYZER_PYTHON
+namespace CS2X.Analyzer.Python;
 #else
 namespace CS2X.Analyzer.C;
 #endif
@@ -48,9 +50,13 @@ public static partial class Rules
     // which C# does by calling a Deconstruct method.
     public static readonly DiagnosticDescriptor Deconstruct = Rule("CS2X1008", "Only tuples can be deconstructed",
         "Deconstruction of a value of type '{0}' is not supported by the CS2X " + Target + " target: only tuples can be deconstructed, a Deconstruct method is not called");
-    public static readonly DiagnosticDescriptor NullableValueType = Unsupported("CS2X1009", "Nullable value types");
-    public static readonly DiagnosticDescriptor NullConditional = Rule("CS2X1010", "Null-conditional operators are not supported",
-        "The operators ?. ?[] and ??= are not supported by the CS2X " + Target + " target; test for null explicitly");
+    // Nullable value types ("int?") are supported. This rule, which rejected them, now rejects
+    // what is left: nullable reference types, in every way a program can ask for them. {0} is
+    // what was found ("'string?'", "'#nullable enable'", "The '!' operator").
+    public static readonly DiagnosticDescriptor NullableReference = Rule("CS2X1009", "Nullable reference types are not supported",
+        "{0} is not supported by the CS2X " + Target + " target: there are no nullable reference types, every reference can be null and only a value type takes '?'");
+    // CS2X1010 is retired and must not be given to another rule. It rejected the value of a "?."
+    // or "?[]" that ends in a member of a value type until nullable value types joined the subset.
     // UnsafeOutlook is " yet" for a target that may get unsafe code later and nothing for one that never will.
     public static readonly DiagnosticDescriptor Unsafe = Rule("CS2X1011", "Unsafe code is not supported",
         "Unsafe code (pointers, stackalloc, fixed, sizeof) is not supported by the CS2X " + Target + " target" + UnsafeOutlook);
@@ -66,8 +72,8 @@ public static partial class Rules
     public static readonly DiagnosticDescriptor RefLocal = Unsupported("CS2X1017", "ref locals, ref returns and ref structs");
     public static readonly DiagnosticDescriptor AnonymousType = Unsupported("CS2X1018", "Anonymous types");
     public static readonly DiagnosticDescriptor IndexRange = Unsupported("CS2X1019", "Index (^) and range (..) expressions");
-    public static readonly DiagnosticDescriptor ThrowExpression = Rule("CS2X1020", "Throw expressions are not supported",
-        "'throw' as an expression is not supported by the CS2X " + Target + " target; use a throw statement");
+    // CS2X1020 is retired and must not be given to another rule. It rejected 'throw' as an
+    // expression ("a ?? throw e") until the loader made it the call of a method that throws.
     public static readonly DiagnosticDescriptor TypeOf = Rule("CS2X1021", "'typeof' is not supported",
         "'typeof' is not supported by the CS2X " + Target + " target; there is no reflection");
     public static readonly DiagnosticDescriptor Finalizer = Unsupported("CS2X1022", "Finalizers");

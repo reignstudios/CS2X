@@ -1,0 +1,45 @@
+A1 type classes and generics
+  9 -1
+  other nothing
+  filled filled
+  nothing
+  square 3 9
+  6 5 five null square 3
+A2 conversions
+  derived base derived text derived
+  none base text
+A3 ref and out parameters, structs
+  ref ref
+  empty
+  filled!! filled!!
+  2 3 20 0
+A4 members of value types and accessors after ?.
+  3 -1 4
+  get Label
+  get Label
+  no label -1 missing
+  set Label label
+  get Label
+  get Label
+  label 5
+  get Current
+  no current
+  get Current
+  get Current
+  leaf no next
+  get Current
+  4 0 -1 0
+A5 closures
+  0
+  -1 set in closure
+B1 deconstruction into long and struct targets
+  1099511627776 0 2 5000000000 1
+  7 0 0 3
+  2 1 2 1
+B2 nested tuple values
+  2 9 0 nested
+  1 x
+C1 initializers with indexers
+  set [1] 5
+  set [2] 6
+  5 6 in grid 9 next
