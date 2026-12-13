@@ -218,6 +218,7 @@ public sealed class ThreadPlatformTests
     {
         Assert.SkipUnless(OperatingSystem.IsWindows(), "Needs Windows.");
         NativePlatform platform = Assert.IsType<NativePlatform>(PlatformCatalog.Find(name));
+        TestEnvironment.SkipOlderMsvc("msvc", platform);
         CToolchain? toolchain = CToolchainLocator.Find("msvc", platform);
         Assert.SkipWhen(toolchain == null, "Visual C++ was not found on this machine.");
         Assert.SkipWhen(toolchain!.CannotBuildFor(platform) != null, toolchain.CannotBuildFor(platform) ?? "");
@@ -243,6 +244,7 @@ public sealed class ThreadPlatformTests
     {
         Assert.SkipUnless(OperatingSystem.IsWindows(), "Needs Windows.");
         NativePlatform platform = Assert.IsType<NativePlatform>(PlatformCatalog.Find("win-11-arm64"));
+        TestEnvironment.SkipOlderMsvc("msvc", platform);
         CToolchain? toolchain = CToolchainLocator.Find("msvc", platform);
         Assert.SkipWhen(toolchain == null, "Visual C++ was not found on this machine.");
         Assert.SkipWhen(toolchain!.CannotBuildFor(platform) != null, toolchain.CannotBuildFor(platform) ?? "");

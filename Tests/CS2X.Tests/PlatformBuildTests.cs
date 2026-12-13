@@ -142,6 +142,7 @@ public sealed class PlatformBuildTests
     {
         // The C is generated for any platform; only the build depends on the compiler.
         CEmitResult emit = Emit("win-7");
+        TestEnvironment.SkipOlderMsvc(compiler, emit.PlatformSettings.Platform);
         CToolchain? toolchain = CToolchainLocator.Find(compiler, emit.PlatformSettings.Platform);
         Assert.SkipWhen(toolchain == null, $"C compiler '{compiler}' was not found on this machine.");
         Assert.SkipWhen(toolchain!.OperatingSystem != OperatingSystemFamily.Windows || toolchain.Architecture != CpuArchitecture.X64, $"'{compiler}' does not build for Windows on x64.");
@@ -176,6 +177,7 @@ public sealed class PlatformBuildTests
     public void A_compiler_for_another_architecture_is_refused(string compiler, string name)
     {
         NativePlatform platform = Assert.IsType<NativePlatform>(PlatformCatalog.Find(name));
+        TestEnvironment.SkipOlderMsvc(compiler, platform);
         CToolchain? toolchain = CToolchainLocator.Find(compiler, platform);
         Assert.SkipWhen(toolchain == null, $"C compiler '{compiler}' was not found on this machine.");
         Assert.SkipWhen(toolchain!.Architecture == platform.Architecture, $"'{compiler}' builds for {platform}.");
@@ -192,6 +194,7 @@ public sealed class PlatformBuildTests
     [Fact]
     public void Visual_C_plus_plus_is_chosen_by_the_platform()
     {
+        TestEnvironment.SkipOlderMsvc("this test sets up every Visual C++ of the machine");
         Assert.SkipWhen(CToolchainLocator.Find("msvc") == null, "Visual C++ was not found on this machine.");
         Assert.SkipWhen(CToolchainLocator.MsvcSetups.Count == 0, "CS2X_VCVARS pins one Visual C++.");
 
@@ -253,6 +256,7 @@ public sealed class PlatformBuildTests
         Assert.SkipUnless(OperatingSystem.IsWindows(), "Needs Windows.");
         CEmitResult emit = Emit(name);
         NativePlatform platform = emit.PlatformSettings.Native!;
+        TestEnvironment.SkipOlderMsvc("msvc", platform);
         CToolchain? toolchain = CToolchainLocator.Find("msvc", platform);
         Assert.SkipWhen(toolchain == null, "Visual C++ was not found on this machine.");
         Assert.SkipWhen(toolchain!.CannotBuildFor(platform) != null, toolchain.CannotBuildFor(platform) ?? "");
@@ -411,6 +415,7 @@ public sealed class PlatformBuildTests
     [Fact]
     public void Every_Visual_C_plus_plus_of_this_machine_is_optimized_as_its_version_says()
     {
+        TestEnvironment.SkipOlderMsvc("this test sets up every Visual C++ of the machine");
         Assert.SkipWhen(CToolchainLocator.Find("msvc") == null, "Visual C++ was not found on this machine.");
         Assert.SkipWhen(CToolchainLocator.MsvcSetups.Count == 0, "CS2X_VCVARS pins one Visual C++.");
 
@@ -460,6 +465,7 @@ public sealed class PlatformBuildTests
     public void A_pinned_Visual_C_plus_plus_with_a_faulty_optimizer_builds_a_newer_Windows_without_that_part(string name)
     {
         Assert.SkipUnless(OperatingSystem.IsWindows(), "Needs Windows.");
+        TestEnvironment.SkipOlderMsvc("this test builds with the Visual C++ of Visual Studio 2017 (14.1x)");
         string? vcvars = VcvarsOfAFaultyOptimizer();
         Assert.SkipWhen(vcvars == null, "No Visual C++ on this machine is on the list of faulty optimizers (Visual Studio 2017, 14.1x).");
         CToolchain? toolchain = CToolchainLocator.MsvcAt(vcvars!);
@@ -504,6 +510,7 @@ public sealed class PlatformBuildTests
     public void With_CS2X_VCVARS_naming_such_a_compiler_cs2x_builds_a_newer_Windows_right(string name, bool boehm)
     {
         Assert.SkipUnless(OperatingSystem.IsWindows(), "Needs Windows.");
+        TestEnvironment.SkipOlderMsvc("this test builds with the Visual C++ of Visual Studio 2017 (14.1x)");
         string? vcvars = VcvarsOfAFaultyOptimizer();
         Assert.SkipWhen(vcvars == null, "No Visual C++ on this machine is on the list of faulty optimizers (Visual Studio 2017, 14.1x).");
         Assert.SkipWhen(boehm && CBuilder.FindBoehm() == null, "The BoehmGC source was not found.");
@@ -535,6 +542,7 @@ public sealed class PlatformBuildTests
     public void Without_its_compiler_Visual_C_plus_plus_is_refused_for_ARM64_and_says_what_it_found(string name)
     {
         NativePlatform platform = Assert.IsType<NativePlatform>(PlatformCatalog.Find(name));
+        TestEnvironment.SkipOlderMsvc("msvc", platform);
         CToolchain? toolchain = CToolchainLocator.Find("msvc", platform);
         Assert.SkipWhen(toolchain == null, "Visual C++ was not found on this machine.");
         Assert.SkipWhen(CToolchainLocator.MsvcSetupFor(platform) != null, "This machine has Visual C++ for ARM64.");
@@ -611,6 +619,7 @@ public sealed class PlatformBuildTests
         CCompileResult compiled = TestEnvironment.Transpile("Platforms/Collections", COutputMode.SingleFile, BuildOptions.Default, platform: platform);
         Assert.True(compiled.Success, "Transpiling failed:\n" + string.Join("\n", compiled.Diagnostics));
         CEmitResult emit = compiled.Emit!;
+        TestEnvironment.SkipOlderMsvc(compiler, platform);
         CToolchain? toolchain = CToolchainLocator.Find(compiler, emit.PlatformSettings.Platform);
         Assert.SkipWhen(toolchain == null, $"C compiler '{compiler}' was not found on this machine.");
         Assert.SkipWhen(toolchain!.CannotBuildFor(emit.PlatformSettings.Platform) != null, $"'{compiler}' does not build for {emit.PlatformSettings.Platform.Name}.");

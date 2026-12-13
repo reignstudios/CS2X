@@ -284,6 +284,70 @@ internal static class TestEnvironment
         return options;
     }
 
+    // ---- Visual C++ -------------------------------------------------------------------------------
+
+    /// <summary>
+    /// The environment variable that, set to 1, lets the tests use every Visual C++ of the machine
+    /// again. Without it the tests run one Visual C++ and no other: the latest toolset installed
+    /// (<see cref="LatestMsvc"/>). Every test that would set up or build with another one (an
+    /// older toolset for Windows 7, the Windows XP setup of Visual Studio 2017, a compiler pinned
+    /// by its vcvars) is paused: reported as skipped, with this variable in its reason. GCC and
+    /// Clang are not affected. Nothing of those tests or of what they test is removed.
+    /// </summary>
+    public const string OlderMsvcVariable = "CS2X_TEST_OLDER_MSVC";
+
+    /// <summary>True when the test run asks for the tests of every Visual C++ (<see cref="OlderMsvcVariable"/>).</summary>
+    public static bool OlderMsvcInThisRun
+    {
+        get
+        {
+            string value = (Environment.GetEnvironmentVariable(OlderMsvcVariable) ?? "").Trim();
+            return value == "1" || string.Equals(value, "true", StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    /// <summary>
+    /// The latest Visual C++ toolset of this machine, in its ordinary setup, or null: when there
+    /// is no Visual C++, and when CS2X_VCVARS pins one, which then is the only one there is.
+    /// </summary>
+    public static MsvcSetup? LatestMsvc => CToolchainLocator.MsvcSetups.Where(setup => !setup.WindowsXP).OrderByDescending(setup => setup.ToolsVersion).FirstOrDefault();
+
+    /// <summary>True for a setup of Visual C++ the tests do not run unless they are asked to: any but the latest toolset, and every Windows XP setup.</summary>
+    public static bool IsOlderMsvc(MsvcSetup? setup)
+    {
+        return setup != null && LatestMsvc is { } latest && (setup.WindowsXP || setup.ToolsVersion != latest.ToolsVersion);
+    }
+
+    /// <summary>The same for a compiler that was set up.</summary>
+    public static bool IsOlderMsvc(CToolchain? toolchain)
+    {
+        if (toolchain == null || toolchain.Kind != CCompilerKind.Msvc || LatestMsvc is not { } latest) return false;
+        return toolchain.MsvcVersion != latest.CompilerVersion || toolchain.Setup.Contains("Windows XP", StringComparison.Ordinal);
+    }
+
+    private static string OlderMsvcReason(string what)
+    {
+        return $"Paused: {what}, and the tests run the latest Visual C++ only ({LatestMsvc?.Name ?? "none"}). Set {OlderMsvcVariable}=1 to run this test.";
+    }
+
+    /// <summary>
+    /// Skips the test when the Visual C++ that builds for a platform is not the latest one. It is
+    /// called before the compiler is looked up, so that an older one is not even set up. A
+    /// compiler of another name, and a platform no Visual C++ serves, pass.
+    /// </summary>
+    public static void SkipOlderMsvc(string compiler, CS2X.Core.Platforms.Platform? platform)
+    {
+        if (OlderMsvcInThisRun || platform == null || !string.Equals(compiler, "msvc", StringComparison.OrdinalIgnoreCase)) return;
+        MsvcSetup? setup = CToolchainLocator.MsvcSetupFor(platform);
+        Assert.SkipWhen(IsOlderMsvc(setup), OlderMsvcReason($"platform '{platform.Name}' is built by {setup?.Name}"));
+    }
+
+    /// <summary>Skips a test that uses a Visual C++ other than the latest one whatever the machine has: <paramref name="what"/> says which.</summary>
+    public static void SkipOlderMsvc(string what)
+    {
+        Assert.SkipWhen(!OlderMsvcInThisRun, OlderMsvcReason(what));
+    }
+
     // ---- Threads ----------------------------------------------------------------------------------
 
     /// <summary>The test applications for threads: one folder each under Tests/Threads, built once per way of running threads.</summary>
