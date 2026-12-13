@@ -99,6 +99,17 @@ namespace CS2X.Core.Platforms;
 /// a minimum, as everywhere. 3.4 has everything the runtime of a program uses (the newest is
 /// gc.get_stats, of 3.4; the "u" prefix of a string literal came back in 3.3); 2.7 is the last
 /// Python 2, and the one that shares enough syntax with Python 3 for one emitter.
+///
+/// Roku platforms (<see cref="RokuPlatform"/>): a program for one of them is BrightScript
+/// source in a channel, which a Roku device compiles and runs.
+///
+///   name          runs on
+///   roku-11.5     Roku OS 11.5 or later, on a Roku streaming player or television
+///
+/// The name is a minimum, as everywhere. 11.5 is the first Roku OS with everything a program
+/// uses: "continue while" is the newest of it (try, catch and throw are of 9.4, the 64-bit
+/// integer of 7.0). An older Roku OS would be another entry and another way to write a loop;
+/// none exists yet.
 /// </summary>
 public static class PlatformCatalog
 {
@@ -120,6 +131,8 @@ public static class PlatformCatalog
 
     private const string Python3Documentation = "The Python Language Reference and The Python Standard Library, version 3.4 (python.org): gc.get_stats, the newest thing a program uses, is new in 3.4; threading.get_ident and the u prefix of a string literal are of 3.3. Programs are tested on CPython 3.7 and 3.14";
     private const string Python2Documentation = "The Python Language Reference and The Python Standard Library, version 2.7 (python.org): the last release of Python 2, with the syntax Python 3 shares (except ... as, class decorators, the b and u prefixes of literals). Programs are tested on CPython 2.7.18";
+
+    private const string RokuDocumentation = "BrightScript Language Reference (developer.roku.com): TRY, CATCH and THROW are of Roku OS 9.4, CONTINUE FOR and CONTINUE WHILE of Roku OS 11.5, the LongInteger type of Roku OS 7.0; the call stack is 1024 calls deep before Roku OS 16.0 and 8192 from it on. Programs are tested in the BrightScript Simulation Engine (brs-node), which simulates Roku OS 16.0, and not on a device";
 
     /// <summary>What every JavaScript platform so far has.</summary>
     private static readonly string[] JavaScript2015 =
@@ -168,7 +181,9 @@ public static class PlatformCatalog
         new JavaPlatform(25, "Java SE 25 and later, on a PC (Windows, Linux, macOS)", new[] { JavaSpecification }),
 
         new PythonPlatform(3, 4, "Python 3, version 3.4 and later, on a PC (Windows, Linux, macOS)", new[] { Python3Documentation }),
-        new PythonPlatform(2, 7, "Python 2.7, on a PC (Windows, Linux, macOS)", new[] { Python2Documentation })
+        new PythonPlatform(2, 7, "Python 2.7, on a PC (Windows, Linux, macOS)", new[] { Python2Documentation }),
+
+        new RokuPlatform(11, 5, "Roku OS 11.5 and later, on a Roku streaming player or television", new[] { RokuDocumentation })
     };
 
     /// <summary>The names "cs2x --platform" accepts, in catalog order.</summary>

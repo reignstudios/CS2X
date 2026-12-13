@@ -10,6 +10,8 @@ namespace CS2X.Analyzer.JS;
 namespace CS2X.Analyzer.Java;
 #elif CS2X_ANALYZER_PYTHON
 namespace CS2X.Analyzer.Python;
+#elif CS2X_ANALYZER_BRIGHTSCRIPT
+namespace CS2X.Analyzer.BrightScript;
 #else
 namespace CS2X.Analyzer.C;
 #endif

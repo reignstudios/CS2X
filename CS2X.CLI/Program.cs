@@ -7,12 +7,13 @@ using CS2X.Emitter.C;
 using CS2X.Emitter.C.Toolchain;
 using CS2X.Emitter.JS;
 using CS2X.Emitter.Java;
+using CS2X.Emitter.BrightScript;
 using CS2X.Emitter.Python;
 
 namespace CS2X.CLI;
 
 /// <summary>
-/// The cs2x command line: transpiles a C# project to a target (C, JavaScript, Java or Python)
+/// The cs2x command line: transpiles a C# project to a target (C, JavaScript, Java, Python or BrightScript)
 /// for a platform and optionally builds and runs it. The target is the output ("--target c",
 /// "--target js", "--target java", "--target python"), the platform is what the program runs on
 /// ("--platform win-11", "--platform chrome-41", "--platform java-25", "--platform python-2.7").
@@ -26,7 +27,7 @@ public static class Program
     /// The targets of this cs2x, one per emitter: what "--target" chooses among. The first is
     /// the one a command line without "--target" gets: C.
     /// </summary>
-    public static IReadOnlyList<Target> Targets { get; } = new[] { CCompiler.Target, JSCompiler.Target, JavaCompiler.Target, PythonCompiler.Target };
+    public static IReadOnlyList<Target> Targets { get; } = new[] { CCompiler.Target, JSCompiler.Target, JavaCompiler.Target, PythonCompiler.Target, BrightScriptCompiler.Target };
 
     private const int ExitSuccess = 0;
     private const int ExitCompileError = 1;
@@ -80,6 +81,9 @@ public static class Program
         // The options the Python target refuses, as they were written.
         var notForPython = new List<string>();
 
+        // The options the BrightScript target refuses, as they were written.
+        var notForBrightScript = new List<string>();
+
         for (int i = 0; i < args.Length; i++)
         {
             string argument = args[i];
@@ -104,6 +108,7 @@ public static class Program
                         compilers.AddRange(value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
                         onlyC.Add(argument);
                         notForPython.Add(argument);
+                        notForBrightScript.Add(argument);
                         break;
                     }
                 case "--gc":
@@ -114,6 +119,7 @@ public static class Program
                         onlyC.Add(argument);
                         notForJava.Add(argument);
                         notForPython.Add(argument);
+                        notForBrightScript.Add(argument);
                         break;
                     }
                 case "--bdwgc":
@@ -121,6 +127,7 @@ public static class Program
                     onlyC.Add(argument);
                     notForJava.Add(argument);
                     notForPython.Add(argument);
+                    notForBrightScript.Add(argument);
                     break;
                 case "--target":
                     {
@@ -156,6 +163,7 @@ public static class Program
                     emitterOptions.OutputMode = COutputMode.MultipleFiles;
                     onlyC.Add(argument);
                     notForPython.Add(argument);
+                    notForBrightScript.Add(argument);
                     break;
                 case "--single-file":
                     emitterOptions.OutputMode = COutputMode.SingleFile;
@@ -202,6 +210,7 @@ public static class Program
                         onlyC.Add(argument);
                         notForJava.Add(argument);
                         notForPython.Add(argument);
+                        notForBrightScript.Add(argument);
                         break;
                     }
 
@@ -210,18 +219,21 @@ public static class Program
                     onlyC.Add(argument);
                     notForJava.Add(argument);
                     notForPython.Add(argument);
+                    notForBrightScript.Add(argument);
                     break;
                 case "--thread-emulation=stackful":
                     emitterOptions.ThreadEmulation = CThreadEmulation.Stackful;
                     onlyC.Add(argument);
                     notForJava.Add(argument);
                     notForPython.Add(argument);
+                    notForBrightScript.Add(argument);
                     break;
                 case "--thread-emulation=nested":
                     emitterOptions.ThreadEmulation = CThreadEmulation.Nested;
                     onlyC.Add(argument);
                     notForJava.Add(argument);
                     notForPython.Add(argument);
+                    notForBrightScript.Add(argument);
                     break;
                 case "-q":
                 case "--quiet":
@@ -271,6 +283,11 @@ public static class Program
         if (ReferenceEquals(target, PythonCompiler.Target))
         {
             return BuildPython(project, output, emitterOptions, notForPython, run, debug: !optimize, quiet, programArguments);
+        }
+
+        if (ReferenceEquals(target, BrightScriptCompiler.Target))
+        {
+            return BuildBrightScript(project, output, emitterOptions, notForBrightScript, run, debug: !optimize, quiet, programArguments);
         }
 
         if (!string.Equals(emitterOptions.GarbageCollector, CEmitter.PortableCollector, StringComparison.OrdinalIgnoreCase)
@@ -699,6 +716,99 @@ public static class Program
         return result.ExitCode;
     }
 
+    /// <summary>Why an option is not one of the BrightScript target.</summary>
+    private static string NotForBrightScript(string option)
+    {
+        string reason = option switch
+        {
+            "-c" or "--compiler" => "BrightScript is not compiled. --run runs the program in brs-node",
+            "--gc" or "--bdwgc" => "the garbage collector of a BrightScript program is the one of the Roku device that runs it",
+            "--multi-file" => "a BrightScript program is always one source file",
+            "--collections" => "the collections of a BrightScript program have one layout, the one of the target",
+
+            _ => "a BrightScript program has one thread and does not emulate threads"
+        };
+        return $"cs2x: option '{option}' is not for target 'brightscript': {reason}.";
+    }
+
+    /// <summary>"cs2x --target brightscript": writes the program as a Roku channel, and runs it in brs-node for --run.</summary>
+    private static int BuildBrightScript(string project, string? output, CEmitterOptions given, List<string> refused, bool run, bool debug, bool quiet, List<string> programArguments)
+    {
+        if (refused.Count > 0)
+        {
+            Console.Error.WriteLine(NotForBrightScript(refused[0]));
+            return ExitUsage;
+        }
+
+        // Without --platform the program is for a Roku device (roku-11.5), not for this machine.
+        Target target = BrightScriptCompiler.Target;
+        Platform platform = given.Platform ?? target.DefaultPlatform!;
+        if (target.CannotBuildFor(platform) is string unsupported)
+        {
+            Console.Error.WriteLine("cs2x: " + unsupported);
+            return ExitUsage;
+        }
+
+        var options = new BrightScriptEmitterOptions
+        {
+            Platform = platform,
+            Debug = debug,
+            NullChecks = given.NullChecks,
+            BoundsChecks = given.BoundsChecks,
+            CastChecks = given.CastChecks,
+            ArithmeticChecks = given.ArithmeticChecks,
+            ArgumentChecks = given.ArgumentChecks,
+            StackNulling = given.StackNulling
+        };
+
+        string projectFile;
+        try
+        {
+            projectFile = ProjectLoader.ResolveProjectFile(project);
+        }
+        catch (ProjectLoadException exception)
+        {
+            Console.Error.WriteLine(CompilerDiagnostic.Error(FrontEnd.ProjectErrorId, exception.Message));
+            return ExitCompileError;
+        }
+
+        output ??= Path.Combine(Path.GetDirectoryName(projectFile)!, "obj", "cs2x");
+
+        BrightScriptCompileResult compiled = BrightScriptCompiler.Compile(projectFile, output, options);
+        foreach (CompilerDiagnostic diagnostic in compiled.Diagnostics)
+        {
+            // Standard output is reserved for the program's own output when --run is used.
+            Console.Error.WriteLine(diagnostic);
+        }
+        if (!compiled.Success || compiled.Emit == null)
+        {
+            Console.Error.WriteLine($"cs2x: {compiled.Diagnostics.Count(d => d.IsError)} error(s). No BrightScript was generated.");
+            return ExitCompileError;
+        }
+
+        if (!quiet)
+        {
+            Console.WriteLine("cs2x: wrote " + compiled.Emit.ScriptFile);
+            Console.WriteLine("cs2x: wrote " + compiled.Emit.PackageFile);
+        }
+        if (!run) return ExitSuccess;
+
+        if (BrightScriptRunner.MissingMessage() is string missing)
+        {
+            Console.Error.WriteLine("cs2x: the program was written and cannot be run here. " + missing);
+            return ExitBuildError;
+        }
+        ProcessResult result = BrightScriptRunner.Run(compiled.Emit, programArguments, TimeSpan.FromMinutes(10));
+        Console.Out.Write(result.StandardOutput);
+        Console.Error.Write(result.StandardError);
+        if (result.TimedOut)
+        {
+            Console.Error.WriteLine("cs2x: the program did not finish within the time limit.");
+            return ExitBuildError;
+        }
+        return result.ExitCode;
+    }
+
     private static int ListToolchains()
     {
         IReadOnlyList<CToolchain> toolchains = CToolchainLocator.FindAll();
@@ -798,6 +908,11 @@ public static class Program
                 ? $"python ({each.Name}): {python.Path} (Python {python.Version}); runs the target {PythonCompiler.Target.Name}"
                 : $"python ({each.Name}): not found. " + PythonRunner.MissingMessage(each));
         }
+
+        // brs-node, which runs a program of the target brightscript on this machine.
+        Console.WriteLine(BrightScriptRunner.MissingMessage() is string noSimulator
+            ? "brs-node: not found. " + noSimulator
+            : $"brs-node: {BrightScriptRunner.FindSimulator()} (on {BrightScriptRunner.FindNode()}); runs the target {BrightScriptCompiler.Target.Name}");
         return toolchains.Count > 0 ? ExitSuccess : ExitBuildError;
     }
 
@@ -841,6 +956,10 @@ public static class Program
             {
                 line += "; for the target " + PythonCompiler.Target.Name;
             }
+            else if (platform is RokuPlatform)
+            {
+                line += "; for the target " + BrightScriptCompiler.Target.Name;
+            }
             Console.WriteLine(line);
         }
         Console.WriteLine();
@@ -859,13 +978,13 @@ public static class Program
     {
         Console.WriteLine(
             """
-            cs2x - C# subset transpiler: a target (the output: C, JavaScript, Java or Python) for a
-            platform
+            cs2x - C# subset transpiler: a target (the output: C, JavaScript, Java, Python or
+            BrightScript) for a platform
 
             Usage:
               cs2x <project.csproj | directory> [options] [-- program arguments]
-              cs2x toolchains            list the C compilers, the BoehmGC source, the JDK and the Pythons
-                                         that were found
+              cs2x toolchains            list the C compilers, the BoehmGC source, the JDK, the Pythons
+                                         and brs-node that were found
               cs2x targets               list the targets (the outputs)
               cs2x platforms             list the platforms
               cs2x --version             print the version
@@ -878,8 +997,11 @@ public static class Program
                                          page, <project>.html, that loads it in a browser),
                                          java (Java source: one .java file for each C# type, and
                                          with --compiler one .jar that a Java virtual machine
-                                         runs) or python (Python source: one file,
-                                         <project>.py, that Python 3 or Python 2.7 runs).
+                                         runs), python (Python source: one file,
+                                         <project>.py, that Python 3 or Python 2.7 runs) or
+                                         brightscript (BrightScript source: a Roku channel, which
+                                         is a manifest, one file, source/<project>.brs, and the
+                                         two as <project>.zip, which a Roku device runs).
                                          Default: c.
                   --platform <name>      the platform the program is for: win-xp, win-7, win-10,
                                          win-11 (x64, and 32-bit x86 for win-xp; add -x86, -x64
@@ -913,17 +1035,22 @@ public static class Program
                                          (Python 2.7). Python 2 and Python 3 are two languages:
                                          a program for one says so when the other starts it,
                                          and ends with exit code 70.
-              -o, --output <dir>         where to write the C, JavaScript, Java or Python code,
-                                         and the executable or the .jar when one is built
+                                         The target brightscript has one platform: roku-11.5 (a
+                                         Roku device with Roku OS 11.5 or later; the default for
+                                         brightscript).
+              -o, --output <dir>         where to write the C, JavaScript, Java, Python or
+                                         BrightScript code, and the executable or the .jar when
+                                         one is built
                                          (default: <project>/obj/cs2x)
                   --single-file          write the whole program as one .c file (the default).
                                          Not for the target java: a Java program is one .java
-                                         file for each type. The targets js and python always
-                                         write one file, with or without it.
+                                         file for each type. The targets js, python and
+                                         brightscript always write one file, with or without it.
                   --multi-file           write one header and one .c file per C# type, plus the
                                          native runtime as separate files. Not for the targets
-                                         js and python: a JavaScript program and a Python
-                                         program are always one file. The target java always
+                                         js, python and brightscript: a JavaScript program, a
+                                         Python program and a BrightScript program are always
+                                         one file. The target java always
                                          writes one .java file for each type, with or without
                                          it.
               -c, --compiler <names>     also build an executable: gcc, clang, msvc, all or auto
@@ -936,7 +1063,8 @@ public static class Program
                                          For the target java: javac (or auto), the Java compiler
                                          of a JDK 25 or later (CS2X_JDK, else JAVA_HOME, else
                                          javac on PATH), which builds <project>.jar.
-                                         Not for the target python: Python is not compiled.
+                                         Not for the targets python and brightscript: Python
+                                         and BrightScript are not compiled.
                   --run                  run the executable after building it (implies --compiler
                                          auto). For the target js: run the program with node.js
                                          (CS2X_NODE, else node on PATH). For the target java: run
@@ -946,6 +1074,12 @@ public static class Program
                                          CS2X_PYTHON2, the executable or its folder; else the
                                          Pythons registered on Windows; else python3 or python2,
                                          then python, on PATH).
+                                         For the target brightscript: run the program in
+                                         brs-node, which simulates Roku OS on node.js (CS2X_BRS,
+                                         its script brs.cli.js or the folder npm installed it
+                                         into, else brs-cli on PATH; node.js as for js). Roku
+                                         has no emulator that runs on a PC. A Roku device runs
+                                         the .zip file, which is sideloaded onto it.
                   --debug                build without optimization and with debug information
                                          (an optimized GCC build for Windows has no symbol table).
                                          For the target js: the program says once for each
@@ -955,7 +1089,9 @@ public static class Program
                                          an exception a check raises says where the error was.
                                          For the target python: the program says once for each
                                          method of GC it calls, on standard error, what Python
-                                         cannot answer.
+                                         cannot answer. For the target brightscript: the same,
+                                         on the debug console, for what BrightScript cannot
+                                         answer.
                   --gc <name>            garbage collector: portable (the default, part of the
                                          generated program) or boehm (BoehmGC, built from its source).
                                          boehm is only for Windows, Linux and macOS; every other
@@ -976,6 +1112,10 @@ public static class Program
                                          for a collection, GC.CollectionCount is what Python 3
                                          has counted (0 on Python 2.7) and GC.GetTotalMemory
                                          returns 0.
+                                         Not for the target brightscript: its collector is the
+                                         one of the Roku device. No method of GC throws:
+                                         GC.Collect asks BrightScript for a collection, and
+                                         GC.CollectionCount and GC.GetTotalMemory return 0.
                   --bdwgc <dir>          BoehmGC source tree, for --gc boehm with a compiler
                                          (default: the one CS2X_BDWGC names, else ThirdParty/bdwgc)
 
@@ -985,7 +1125,10 @@ public static class Program
             whole build: every project, the core library included. They are not read from project
             files. throw, try, catch and finally work in every build. (In a Python program what a
             check would have caught is an error of Python, or the answer of Python: no catch of
-            the program sees the error, and it ends the program with exit code 1.)
+            the program sees the error, and it ends the program with exit code 1. In a BrightScript
+            program it is mostly the answer of BrightScript and no error: an element outside an
+            array reads as null, and storing one makes the array longer; a member of a null
+            reference is an error of BrightScript, which no catch of the program sees.)
                   --null-checks          using a null reference raises NullReferenceException
                   --bounds-checks        an array or string index out of range raises
                                          IndexOutOfRangeException, a negative length of a new
@@ -999,7 +1142,8 @@ public static class Program
                   --checks               all of the checks above, for debugging
                   --stack-nulling        zero the locals of generated functions on entry
                                          ([SkipLocalsInit] in source has no effect either way).
-                                         It changes nothing in a Python program.
+                                         It changes nothing in a Python program or in a
+                                         BrightScript program.
                   --collections <speed|memory>
                                          how the generic collections (List<T>) keep their items.
                                          speed: in an array with spare capacity that doubles
@@ -1008,8 +1152,9 @@ public static class Program
                                          collection, resized by one item at a time, so nothing
                                          is kept spare. The platform decides the default, and
                                          the option overrides it: speed on every platform so
-                                         far. Not for the targets js, java and python: their
-                                         collections have one layout, the one of the target.
+                                         far. Not for the targets js, java, python and
+                                         brightscript: their collections have one layout, the
+                                         one of the target.
             C# code can test an option with #if: CS2X_NULL_CHECKS, CS2X_BOUNDS_CHECKS,
             CS2X_CAST_CHECKS, CS2X_ARITHMETIC_CHECKS, CS2X_ARGUMENT_CHECKS and CS2X_STACK_NULLING
             are defined in every project exactly when the option is on, and
@@ -1032,8 +1177,8 @@ public static class Program
                                          stack, and a program that needs more than that can give
                                          stops with a message. Without a kind: stackful where
                                          the platform has it, nested otherwise.
-            The target js has no threads: a program that can start one is refused, and so is
-            this option.
+            The targets js and brightscript have no threads: a program that can start one is
+            refused, and so is this option.
             The target java has the threads of Java, and the target python has the threads of
             Python, which run one at a time. The option is refused for both: they do not
             emulate threads.
@@ -1044,8 +1189,9 @@ public static class Program
             Exit codes: 0 success, 1 errors in the C# program or its project, 2 a command line
             that is refused, 3 the native build failed, no C compiler was found, for the
             target js no node.js to run the program with, for the target java no JDK or
-            javac refused the program or, for the target python, no Python of the platform to
-            run the program with. With --run, the exit code of the program when that is not 0.
+            javac refused the program, for the target python, no Python of the platform to
+            run the program with or, for the target brightscript, no node.js or no brs-node to
+            run the program in. With --run, the exit code of the program when that is not 0.
             """);
     }
 }

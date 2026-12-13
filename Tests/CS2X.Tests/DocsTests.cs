@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using CS2X.Core.Platforms;
+using CS2X.Emitter.BrightScript;
 using CS2X.Emitter.C;
 using CS2X.Emitter.C.Toolchain;
 using CS2X.Emitter.Java;
@@ -121,7 +122,7 @@ public sealed class DocsTests
             if (!docs.Contains("`" + name + "`", StringComparison.Ordinal)) missing.Add(name);
         }
 
-        // The platforms are five tables (native, hosted, JavaScript, Java and Python): one row for each, and no row for a platform that does not exist.
+        // The platforms are six tables (native, hosted, JavaScript, Java, Python and Roku): one row for each, and no row for a platform that does not exist.
         int start = docs.IndexOf("\n## Platforms\n", StringComparison.Ordinal);
         int end = docs.IndexOf("\n## Compilers\n", StringComparison.Ordinal);
         Assert.True(start >= 0 && end > start, "DOCS.md has no section \"Platforms\" before \"Compilers\".");
@@ -137,17 +138,18 @@ public sealed class DocsTests
         var missing = new List<string>();
 
         // What C# code can test with #if.
-        foreach (string symbol in CEmitter.BuildSymbols(null).Keys.Concat(JSEmitter.BuildSymbols(null).Keys).Concat(JavaEmitter.BuildSymbols(null).Keys).Concat(PythonEmitter.BuildSymbols(null).Keys).Distinct())
+        foreach (string symbol in CEmitter.BuildSymbols(null).Keys.Concat(JSEmitter.BuildSymbols(null).Keys).Concat(JavaEmitter.BuildSymbols(null).Keys).Concat(PythonEmitter.BuildSymbols(null).Keys).Concat(BrightScriptEmitter.BuildSymbols(null).Keys).Distinct())
         {
             if (!docs.Contains("`" + symbol + "`", StringComparison.Ordinal)) missing.Add(symbol);
         }
         Assert.Contains(JSCompiler.TargetSymbol, JSEmitter.BuildSymbols(null).Keys);
         Assert.Contains(JavaCompiler.TargetSymbol, JavaEmitter.BuildSymbols(null).Keys);
         Assert.Contains(PythonCompiler.TargetSymbol, PythonEmitter.BuildSymbols(null).Keys);
+        Assert.Contains(BrightScriptCompiler.TargetSymbol, BrightScriptEmitter.BuildSymbols(null).Keys);
 
         // The environment variables of CS2X that the compiler reads (those of the system, such as PATH, are not its own).
-        var variables = new SortedSet<string>(StringComparer.Ordinal) { JSRunner.NodeVariable, JavaToolchain.JdkVariable, PythonRunner.Python3Variable, PythonRunner.Python2Variable };
-        IEnumerable<string> sources = new[] { "CS2X.Emitter.C", "CS2X.Emitter.JS", "CS2X.Emitter.Java", "CS2X.Emitter.Python" }
+        var variables = new SortedSet<string>(StringComparer.Ordinal) { JSRunner.NodeVariable, JavaToolchain.JdkVariable, PythonRunner.Python3Variable, PythonRunner.Python2Variable, BrightScriptRunner.NodeVariable, BrightScriptRunner.SimulatorVariable };
+        IEnumerable<string> sources = new[] { "CS2X.Emitter.C", "CS2X.Emitter.JS", "CS2X.Emitter.Java", "CS2X.Emitter.Python", "CS2X.Emitter.BrightScript" }
             .SelectMany(emitter => Directory.GetFiles(Path.Combine(TestEnvironment.RepositoryRoot, emitter), "*.cs", SearchOption.AllDirectories));
         foreach (string file in sources)
         {
