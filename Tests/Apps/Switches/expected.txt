@@ -45,3 +45,17 @@ other three
 other 
 1011
 85
+-- several values in one section
+50
+90
+-3
+111
+2
+1121
+11
+211
+low high 
+high low high 
+high low high 
+none high 
+4

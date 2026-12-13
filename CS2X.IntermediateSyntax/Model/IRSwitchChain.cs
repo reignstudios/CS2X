@@ -18,6 +18,12 @@ namespace CS2X.IntermediateSyntax;
 ///   with <c>==</c>, and for several values those tests joined with <c>||</c>. A branch is the
 ///   list of statements of its section, the same list and not a copy.
 ///
+///   Which values belong to one section is said beside its test (<see cref="IRIf.SwitchTest"/>,
+///   and <see cref="Tests"/> for all of them): the value that is read and the constants of the
+///   section, which are the nodes the <c>==</c> tests have. The tests joined with <c>||</c> are
+///   always there, and an emitter whose language has one test for "one of these values" writes
+///   that instead (Python: <c>value in (1, 2)</c>). The helper does not choose between the two.
+///
 ///   The chain stands in an <see cref="IRJumpBlock"/> (<see cref="Block"/>), and a
 ///   <c>break</c> of the switch names that block and leaves it (<see cref="IRBreak.Target"/>).
 ///   A <c>break</c> or <c>continue</c> of a loop around the switch means that loop, as before.
@@ -63,6 +69,7 @@ public sealed class IRSwitchChain : IRLowering
     private IRStatement? _lowered;
     private IRJumpBlock? _block;
     private IRJumpBlock? _loop;
+    private List<IRSwitchTest>? _tests;
 
     internal IRSwitchChain(IRMethod method, IRSwitch switchStatement, IRType boolean)
         : base(method, Array.Empty<IRLocal>())
@@ -109,6 +116,19 @@ public sealed class IRSwitchChain : IRLowering
         {
             if (_lowered == null) Build();
             return _loop;
+        }
+    }
+
+    /// <summary>
+    /// The tests of the chain in its order, one for each section that has a value: which values
+    /// belong to one section. Each is also on its <c>if</c> (<see cref="IRIf.SwitchTest"/>).
+    /// </summary>
+    public IReadOnlyList<IRSwitchTest> Tests
+    {
+        get
+        {
+            if (_lowered == null) Build();
+            return _tests!;
         }
     }
 
@@ -178,6 +198,7 @@ public sealed class IRSwitchChain : IRLowering
         _lowered = null;
         _block = null;
         _loop = null;
+        _tests = null;
     }
 
     private IRExpression Read() => Selector is { } selector
@@ -192,18 +213,28 @@ public sealed class IRSwitchChain : IRLowering
         {
             if (section.IsDefault) rest = new IRBlock(section.Body);
         }
+        _tests = new List<IRSwitchTest>();
         for (int i = Switch.Sections.Count - 1; i >= 0; i--)
         {
             IRSwitchSection section = Switch.Sections[i];
             if (section.IsDefault) continue;
             IRExpression? condition = null;
+            IRExpression? value = null;
+            var values = new List<IRLiteral>();
             foreach (IRLiteral label in section.Labels)
             {
-                IRExpression test = new IRBinary(_boolean, IRBinaryOperator.Equal, Read(), new IRLiteral(label.Type, label.Value));
+                IRExpression read = Read();
+                var constant = new IRLiteral(label.Type, label.Value);
+                IRExpression test = new IRBinary(_boolean, IRBinaryOperator.Equal, read, constant);
                 condition = condition == null ? test : new IRBinary(_boolean, IRBinaryOperator.LogicalOr, condition, test);
+                value ??= read;
+                values.Add(constant);
             }
             if (condition == null) continue;
-            rest = new IRIf(condition, new IRBlock(section.Body), rest);
+            var chosen = new IRIf(condition, new IRBlock(section.Body), rest);
+            chosen.SwitchTest = new IRSwitchTest(chosen, section, value!, values);
+            _tests.Insert(0, chosen.SwitchTest);
+            rest = chosen;
         }
 
         _block = new IRJumpBlock(isLoop: false);
@@ -411,4 +442,40 @@ public sealed class IRSwitchChain : IRLowering
         }
         return replace(statement);
     }
+}
+
+/// <summary>
+/// The test of one section of a switch that is a chain of tests (<see cref="IRSwitchChain"/>):
+/// which values belong to the section. The condition of <see cref="If"/> says the same with
+/// one <c>==</c> for each value, joined with <c>||</c>, and these are its nodes: an emitter
+/// writes one of the two, the condition or a test of its own language for "the value is one of
+/// these constants".
+/// </summary>
+public sealed class IRSwitchTest
+{
+    internal IRSwitchTest(IRIf test, IRSwitchSection section, IRExpression value, IReadOnlyList<IRLiteral> values)
+    {
+        If = test;
+        Section = section;
+        Value = value;
+        Values = values;
+    }
+
+    /// <summary>The <c>if</c> of the chain that is this test.</summary>
+    public IRIf If { get; }
+
+    /// <summary>The section whose statements are the branch.</summary>
+    public IRSwitchSection Section { get; }
+
+    /// <summary>
+    /// The value of the switch as the tests read it: the local that holds it, or the local or
+    /// parameter the switch is over. It is the left side of the first <c>==</c> of the condition.
+    /// </summary>
+    public IRExpression Value { get; }
+
+    /// <summary>
+    /// The constants of the section in the order they are written, one or more: the right
+    /// sides of the <c>==</c> tests of the condition.
+    /// </summary>
+    public IReadOnlyList<IRLiteral> Values { get; }
 }

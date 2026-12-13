@@ -461,7 +461,7 @@ public sealed partial class PythonEmitter
 
             case IRIf conditional:
                 {
-                    var choice = new PIf(Expr(conditional.Condition, block).Text);
+                    var choice = new PIf(conditional.SwitchTest is { Values.Count: > 1 } test ? OneOf(test, block) : Expr(conditional.Condition, block).Text);
                     Body(conditional.WhenTrue, choice.Then);
                     if (conditional.WhenFalse != null)
                     {
@@ -713,6 +713,19 @@ public sealed partial class PythonEmitter
     // knew no goto. How a jump out of several loops is written is decided afterwards
     // (PythonCode.cs).
     // ---------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// The test of a section of a switch that has two values or more: "value in (1, 2)". The
+    /// chain says which values belong to the section (IRSwitchTest), and Python tests them in
+    /// one operation where "(value == 1) or (value == 2)" is one for each value. A switch is
+    /// over an integer or a bool (one over strings is over the number of the string that
+    /// matched), so "in" finds what "==" finds. A section with one value is "value == 5".
+    /// </summary>
+    private string OneOf(IRSwitchTest test, PBlock block)
+    {
+        string value = P(Expr(test.Value, block), PrecCompare + 1);
+        return $"{value} in ({string.Join(", ", test.Values.Select(constant => Expr(constant, block).Text))})";
+    }
 
     private void StatementList(IReadOnlyList<IRStatement> statements, PBlock block)
     {

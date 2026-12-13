@@ -147,6 +147,72 @@ public sealed class SwitchChainTests
     }
 
     [Fact]
+    public void Each_test_says_which_values_belong_to_its_section()
+    {
+        IRProgram program = Load();
+        IRMethod method = Method(program, "Plain");
+        IRSwitchChain chain = Assert.Single(method.SwitchChains);
+        IRSwitch switchStatement = chain.Switch;
+
+        // The shown form has them already, and taking the form makes them again with the chain.
+        Assert.Equal(2, chain.Tests.Count);
+        Assert.Equal(1, IRSwitchChain.UseLowered(method, each => true));
+        (List<IRIf> tests, _) = Chain(chain.Block);
+
+        // One for each section that has a value, in the order of the chain, and each on its "if". "default" has none.
+        Assert.Equal(2, chain.Tests.Count);
+        Assert.Equal(tests, chain.Tests.Select(test => test.If));
+        Assert.All(tests, test => Assert.Same(test, test.SwitchTest!.If));
+        Assert.Equal(new[] { switchStatement.Sections[0], switchStatement.Sections[1] }, chain.Tests.Select(test => test.Section));
+
+        // "case 1: case 2:" is the values 1 and 2 and "(value == 1) || (value == 2)": the same nodes, said twice.
+        IRSwitchTest two = chain.Tests[0];
+        var either = Assert.IsType<IRBinary>(tests[0].Condition);
+        Assert.Equal(new object?[] { 1, 2 }, two.Values.Select(constant => constant.Value));
+        Assert.Same(Test(either.Left).Read, two.Value);
+        Assert.Same(((IRBinary)either.Left).Right, two.Values[0]);
+        Assert.Same(((IRBinary)either.Right).Right, two.Values[1]);
+        Assert.All(two.Values, constant => Assert.Same(switchStatement.Value.Type, constant.Type));
+
+        // A section with one value has one.
+        IRSwitchTest one = chain.Tests[1];
+        Assert.Equal(5, Assert.Single(one.Values).Value);
+        Assert.Same(Test(tests[1].Condition).Read, one.Value);
+        Assert.Same(((IRBinary)tests[1].Condition).Right, one.Values[0]);
+
+        // An "if" of the program is the test of no section.
+        Assert.Null(Assert.Single(All<IRIf>(Method(program, "None"))).SwitchTest);
+        IRMethod inLoop = Method(program, "InLoop");
+        IRSwitchChain inner = Assert.Single(inLoop.SwitchChains);
+        Assert.Equal(1, IRSwitchChain.UseLowered(inLoop, each => true));
+        List<IRIf> all = All<IRIf>(inLoop);
+        Assert.Equal(2, all.Count(test => test.SwitchTest == null));
+        Assert.Equal(inner.Tests.Count, all.Count(test => test.SwitchTest != null));
+        Assert.All(inner.Tests, test => Assert.Contains(test.If, all));
+    }
+
+    [Fact]
+    public void A_test_reads_the_local_that_holds_the_value_also_in_a_switch_that_runs_again()
+    {
+        IRProgram program = Load();
+        IRMethod held = Method(program, "Held");
+        IRSwitchChain chain = Assert.Single(held.SwitchChains);
+        Assert.Equal(1, IRSwitchChain.UseLowered(held, each => true));
+        Assert.NotEmpty(chain.Tests);
+        Assert.All(chain.Tests, test => Assert.Same(chain.Selector, Assert.IsType<IRLocalReference>(test.Value).Local));
+
+        // The tests shown before the jumps were lowered read the parameter; the chain that is taken reads the local.
+        IRMethod reentered = Method(program, "Reentered");
+        chain = Assert.Single(reentered.SwitchChains);
+        Assert.All(chain.Tests, test => Assert.IsType<IRParameterReference>(test.Value));
+        Assert.Equal(1, IRJumps.UseLowered(reentered, jumps => true));
+        Assert.Equal(1, IRSwitchChain.UseLowered(reentered, each => true));
+        (List<IRIf> tests, _) = Chain(chain.Block);
+        Assert.Equal(tests, chain.Tests.Select(test => test.If));
+        Assert.All(chain.Tests, test => Assert.Same(chain.Selector, Assert.IsType<IRLocalReference>(test.Value).Local));
+    }
+
+    [Fact]
     public void Default_is_the_last_else_wherever_it_stood_and_a_local_is_read_by_every_test()
     {
         IRProgram program = Load();
@@ -616,6 +682,28 @@ public sealed class SwitchChainTests
                 "}"
             },
             Java("Nested")[2..19]);
+
+        // Several values of a section are tests joined with "||", whatever else the chain says about them.
+        Assert.Equal(
+            new[]
+            {
+                "UnsignedGroup(long value) {",
+                "if (((value == 0L) || (value == (-1L))) || (value == (-9223372036854775808L))) {",
+                "return 1;",
+                "} else if (value == 7L) {",
+                "return 2;",
+                "} else {",
+                "return 0;",
+                "}",
+                "}"
+            },
+            Java("UnsignedGroup"));
+        Assert.Equal("if ((flag == true) || (flag == false)) {", Java("Either")[3]);
+        Assert.Equal("if (((selector0 == 1L) || (selector0 == 2L)) || (selector0 == 3L)) {", Java("Rounds")[6]);
+        Assert.Equal("} else if ((selector0 == 7L) || (selector0 == 8L)) {", Java("Rounds")[10]);
+
+        // A switch Java has is its own switch, with the values of a section in one "case".
+        Assert.Equal(new[] { "switch (value) {", "case 1, 2, 3, 4, 6 -> {", "return 10;", "}", "case -1, -2 -> {" }, Java("Group")[1..6]);
     }
 
     [Fact]
@@ -680,7 +768,7 @@ public sealed class SwitchChainTests
             new[]
             {
                 "def Program_Kind(value):",
-                "if (value == 1) or (value == 2):",
+                "if value in (1, 2):",
                 "result = 10",
                 "elif value == 5:",
                 "result = 50",
@@ -696,7 +784,7 @@ public sealed class SwitchChainTests
                 "def Program_Many(value):",
                 "if value == (-1):",
                 "return 1",
-                "elif (((value == 10) or (value == 20)) or (value == 30)) or (value == 40000000000):",
+                "elif value in (10, 20, 30, 40000000000):",
                 "return 4",
                 "else:",
                 "return 0"
@@ -725,6 +813,98 @@ public sealed class SwitchChainTests
                 "return result"
             },
             Python(text, "Nested"));
+    }
+
+    [Theory]
+    [InlineData("python-3.4")]
+    [InlineData("python-2.7")]
+    public void Python_tests_a_section_of_two_values_or_more_with_in_and_a_section_of_one_value_with_equals(string platform)
+    {
+        string text = PythonTestEnvironment.Program(PythonTestEnvironment.Transpile(App, BuildOptions.Default, platform));
+
+        // Five values, two values that are negative, and one value.
+        Assert.Equal(
+            new[]
+            {
+                "def Program_Group(value):",
+                "if value in (1, 2, 3, 4, 6):",
+                "return 10",
+                "elif value in (-1, -2):",
+                "return 20",
+                "elif value == 5:",
+                "return 50",
+                "else:",
+                "return -1"
+            },
+            Python(text, "Group"));
+
+        // Every type a switch is over: ulong, bool, char, an enumeration over long and one over int.
+        Assert.Equal(
+            new[]
+            {
+                "def Program_UnsignedGroup(value):",
+                "if value in (0, 18446744073709551615, 9223372036854775808):",
+                "return 1",
+                "elif value == 7:",
+                "return 2",
+                "else:",
+                "return 0"
+            },
+            Python(text, "UnsignedGroup"));
+
+        Assert.Equal(
+            new[]
+            {
+                "def Program_Either(flag, other):",
+                "result = 0",
+                "if flag in (True, False):",
+                "result = 1",
+                "if other == False:",
+                "result += 10",
+                "elif other == True:",
+                "result += 20",
+                "return result"
+            },
+            Python(text, "Either"));
+
+        Assert.Equal("if c in (97, 101):", Python(text, "Letter")[1]);
+        Assert.Equal("elif c == 122:", Python(text, "Letter")[3]);
+        Assert.Equal("elif level in (5000000000, 9000000000):", Python(text, "LevelName")[3]);
+        Assert.Equal("if color in (0, 1):", Python(text, "Warm")[1]);
+
+        // A switch over strings is one over the number of the string that matched.
+        string[] word = Python(text, "Word");
+        Assert.StartsWith("selector0 = 0 if (word == u\"one\") else (1 if (word == u\"two\") else (2 if (word == u\"zwei\") else ", word[1]);
+        Assert.Equal(new[] { "if selector0 == 0:", "return 1", "elif selector0 in (1, 2):", "return 2", "elif selector0 == 3:" }, word[2..7]);
+
+        // The value held in a local and "goto case" to a section of several values: a value of the section is stored.
+        Assert.Equal(
+            new[]
+            {
+                "def Program_Rounds(counter):",
+                "text = u\"\"",
+                "selector0 = Counter_Next(counter)",
+                "while True:",
+                "if selector0 in (1, 2, 3):",
+                "text = (text or u\"\") + u\"low \"",
+                "selector0 = 7",
+                "continue",
+                "elif selector0 in (7, 8):",
+                "text = (text or u\"\") + u\"high \"",
+                "if len(text) < 8:",
+                "selector0 = 1",
+                "continue",
+                "else:",
+                "text = (text or u\"\") + u\"none \"",
+                "selector0 = 7",
+                "continue",
+                "break",
+                "return text"
+            },
+            Python(text, "Rounds"));
+
+        // No test of a section is written with "or".
+        Assert.DoesNotContain(") or (", string.Join("\n", new[] { "Kind", "WideKind", "Many", "Letter", "LevelName", "Word", "Group", "UnsignedGroup", "Either", "Warm", "Rounds" }.SelectMany(name => Python(text, name))));
     }
 
     [Theory]

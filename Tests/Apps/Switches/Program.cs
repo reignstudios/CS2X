@@ -3,8 +3,9 @@ using System;
 // A switch over every type a switch can be over. Each target writes it the way its language has
 // it: C and JavaScript write a switch, Java writes a switch over byte, short, char and int and a
 // chain of tests over long, ulong and bool, Python writes a chain of tests always. The chain is
-// the lowered form of the switch (IRSwitchChain in CS2X.IntermediateSyntax); SwitchChainTests
-// pins what each emitter writes for this program.
+// the lowered form of the switch (IRSwitchChain in CS2X.IntermediateSyntax), which also says
+// which values belong to one section: Python tests them with "in". SwitchChainTests pins what
+// each emitter writes for this program.
 
 public enum Level : long
 {
@@ -424,6 +425,99 @@ public static class Program
         return result;
     }
 
+    // Several values in one section: five of them, and two sections with several each.
+    public static int Group(int value)
+    {
+        switch (value)
+        {
+            case 1:
+            case 2:
+            case 3:
+            case 4:
+            case 6:
+                return 10;
+            case -1:
+            case -2:
+                return 20;
+            case 5:
+                return 50;
+            default:
+                return -1;
+        }
+    }
+
+    public static int UnsignedGroup(ulong value)
+    {
+        switch (value)
+        {
+            case 0:
+            case 18446744073709551615:
+            case 9223372036854775808:
+                return 1;
+            case 7:
+                return 2;
+            default:
+                return 0;
+        }
+    }
+
+    public static int Either(bool flag, bool other)
+    {
+        int result = 0;
+        switch (flag)
+        {
+            case true:
+            case false:
+                result = 1;
+                break;
+        }
+        switch (other)
+        {
+            case false:
+                result += 10;
+                break;
+            case true:
+                result += 20;
+                break;
+        }
+        return result;
+    }
+
+    public static int Warm(Color color)
+    {
+        switch (color)
+        {
+            case Color.Red:
+            case Color.Green:
+                return 1;
+            default:
+                return 0;
+        }
+    }
+
+    // Sections with several values in a switch that runs again, over a value that is read once.
+    public static string Rounds(Counter counter)
+    {
+        string text = "";
+        switch (counter.Next())
+        {
+            case 1:
+            case 2:
+            case 3:
+                text += "low ";
+                goto case 8;
+            case 7:
+            case 8:
+                text += "high ";
+                if (text.Length < 8) goto case 3;
+                break;
+            default:
+                text += "none ";
+                goto case 7;
+        }
+        return text;
+    }
+
     public static int Main()
     {
         Console.WriteLine("-- int and long");
@@ -480,6 +574,26 @@ public static class Program
         Console.WriteLine(Jumps(-4));
         Console.WriteLine(JumpsFlag(true) + (JumpsFlag(false) * 100));
         Console.WriteLine(Shared(1) + (Shared(2) * 10) + (Shared(3) * 100));
+
+        Console.WriteLine("-- several values in one section");
+        Console.WriteLine(Group(1) + Group(2) + Group(3) + Group(4) + Group(6));
+        Console.WriteLine(Group(-1) + Group(-2) + Group(5));
+        Console.WriteLine(Group(0) + Group(7) + Group(-3));
+        Console.WriteLine(UnsignedGroup(0) + (UnsignedGroup(18446744073709551615) * 10) + (UnsignedGroup(9223372036854775808) * 100));
+        Console.WriteLine(UnsignedGroup(7) + (UnsignedGroup(9223372036854775807) * 10) + (UnsignedGroup(1) * 100));
+        Console.WriteLine(Either(true, true) + (Either(false, false) * 100));
+        Console.WriteLine(Warm(Color.Red) + (Warm(Color.Green) * 10) + (Warm(Color.Blue) * 100));
+        Console.WriteLine(Letter('e') + (LevelName(Level.Mid) == LevelName(Level.High) ? 10 : 0) + (Word("two") * 100));
+        int reads = counter.Reads;
+        counter.Wide = 2;
+        Console.WriteLine(Rounds(counter));
+        counter.Wide = 7;
+        Console.WriteLine(Rounds(counter));
+        counter.Wide = 8;
+        Console.WriteLine(Rounds(counter));
+        counter.Wide = 4;
+        Console.WriteLine(Rounds(counter));
+        Console.WriteLine(counter.Reads - reads);
         return 0;
     }
 }

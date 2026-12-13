@@ -62,6 +62,13 @@ public sealed class IRIf : IRStatement
     public IRExpression Condition { get; internal set; }
     public IRStatement WhenTrue { get; internal set; }
     public IRStatement? WhenFalse { get; internal set; }
+
+    /// <summary>
+    /// Where this is the test of a section of a switch that is a chain of tests
+    /// (<see cref="IRSwitchChain"/>): the value and the constants <see cref="Condition"/>
+    /// compares. Null for every other <c>if</c>.
+    /// </summary>
+    public IRSwitchTest? SwitchTest { get; internal set; }
 }
 
 public sealed class IRWhile : IRStatement
