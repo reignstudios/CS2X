@@ -47,6 +47,21 @@ public sealed class BrightScriptEmitterOptions
     /// </summary>
     public bool NoTryCatch { get; set; }
 
+    /// <summary>
+    /// Not an option of cs2x; the tests of CS2X set it. The threads of the program do not take
+    /// turns by the clock: a time slice is one yield check, and time is a count. The program
+    /// then runs the same way every time (Native/cs2x_threads.brs).
+    /// </summary>
+    public bool DeterministicThreads { get; set; }
+
+    /// <summary>
+    /// Not an option of cs2x; the tests of CS2X set it. How many loop rounds a function counts
+    /// between two yield checks; 0 is the default (<see cref="BrightScriptEmitter.DefaultYieldInterval"/>).
+    /// With 1 and <see cref="DeterministicThreads"/> a thread that waits to begin does so at the
+    /// next loop round of the running thread.
+    /// </summary>
+    public int YieldInterval { get; set; }
+
     /// <summary>Turns every check on: what "cs2x --checks" does.</summary>
     public void EnableAllChecks()
     {

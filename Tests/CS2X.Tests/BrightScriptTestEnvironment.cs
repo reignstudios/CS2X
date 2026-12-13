@@ -45,17 +45,29 @@ internal static class BrightScriptTestEnvironment
     /// <summary>The newest platform whose BrightScript has no "try", "catch" and "throw" either: a program for it is built without them.</summary>
     public const string WithoutTryCatch = "roku-7.0";
 
+    /// <summary>
+    /// How the emulated threads of a program take turns (BrightScriptEmitterOptions): by the
+    /// clock, which is what "cs2x" builds; by count, so that the program runs the same way
+    /// every time; and by count at every loop round, which finds what only works as long as it
+    /// is not interrupted. The last two are for these tests only.
+    /// </summary>
+    public const string ByTheClock = "clock";
+    public const string Deterministic = "deterministic";
+    public const string Interleaved = "interleaved";
+
     public static RokuPlatform Platform => Find(PlatformName);
 
     public static RokuPlatform Find(string platform) => Assert.IsType<RokuPlatform>(PlatformCatalog.Find(platform));
 
-    public static BrightScriptEmitterOptions Options(BuildOptions options, Platform? platform = null, bool debug = false, bool noTryCatch = false)
+    public static BrightScriptEmitterOptions Options(BuildOptions options, Platform? platform = null, bool debug = false, bool noTryCatch = false, string threads = ByTheClock)
     {
         return new BrightScriptEmitterOptions
         {
             Platform = platform,
             Debug = debug,
             NoTryCatch = noTryCatch,
+            DeterministicThreads = threads != ByTheClock,
+            YieldInterval = threads == Interleaved ? 1 : 0,
             NullChecks = options.NullChecks,
             BoundsChecks = options.BoundsChecks,
             CastChecks = options.CastChecks,
@@ -65,13 +77,14 @@ internal static class BrightScriptTestEnvironment
         };
     }
 
-    private static string Folder(string program, BuildOptions options, bool debug, string platform, bool noTryCatch)
+    private static string Folder(string program, BuildOptions options, bool debug, string platform, bool noTryCatch, string threads)
     {
         return Path.GetFileName(TestEnvironment.ProgramDirectory(program))
             + (options.IsDefault ? "" : "-" + options.Name)
             + (debug ? "-debug" : "")
             + (platform == PlatformName ? "" : "-" + platform)
-            + (noTryCatch ? "-no-try-catch" : "");
+            + (noTryCatch ? "-no-try-catch" : "")
+            + (threads == ByTheClock ? "" : "-" + threads);
     }
 
     /// <summary>
@@ -79,14 +92,14 @@ internal static class BrightScriptTestEnvironment
     /// of options, debug, platform and --no-try-catch: artifacts/tests/brightscript/Arrays-bounds-checks,
     /// artifacts/tests/brightscript/Arrays-roku-7.0.
     /// </summary>
-    public static BrightScriptCompileResult Transpile(string program, BuildOptions options, bool debug = false, string platform = PlatformName, bool noTryCatch = false)
+    public static BrightScriptCompileResult Transpile(string program, BuildOptions options, bool debug = false, string platform = PlatformName, bool noTryCatch = false, string threads = ByTheClock)
     {
-        string folder = Folder(program, options, debug, platform, noTryCatch);
+        string folder = Folder(program, options, debug, platform, noTryCatch, threads);
         return Transpiled.GetOrAdd(folder, _ => new Lazy<BrightScriptCompileResult>(() =>
         {
             string output = Path.Combine(ArtifactsDirectory, folder);
             if (Directory.Exists(output)) Directory.Delete(output, recursive: true);
-            return BrightScriptCompiler.Compile(TestEnvironment.ProgramDirectory(program), output, Options(options, Find(platform), debug, noTryCatch));
+            return BrightScriptCompiler.Compile(TestEnvironment.ProgramDirectory(program), output, Options(options, Find(platform), debug, noTryCatch, threads));
         })).Value;
     }
 
@@ -122,6 +135,16 @@ internal static class BrightScriptTestEnvironment
         Assert.True(marker >= 0, "The program has no line '" + BrightScriptEmitter.ProgramMarker + "'.");
         Assert.Equal(marker, text.LastIndexOf("\n" + BrightScriptEmitter.ProgramMarker + "\n", StringComparison.Ordinal));
         return text.Substring(marker + BrightScriptEmitter.ProgramMarker.Length + 2);
+    }
+
+    /// <summary>The lines of a function of the program, from its first line to its "end function" or "end sub".</summary>
+    public static string[] Function(BrightScriptCompileResult compiled, string name)
+    {
+        string[] lines = Program(compiled).Split('\n');
+        int start = Array.FindIndex(lines, line => line.StartsWith("function " + name + "(", StringComparison.Ordinal) || line.StartsWith("sub " + name + "(", StringComparison.Ordinal));
+        Assert.True(start >= 0, "The program has no function '" + name + "'.");
+        int end = Array.FindIndex(lines, start, line => line is "end function" or "end sub");
+        return lines[start..(end + 1)];
     }
 
     /// <summary>
@@ -202,10 +225,58 @@ internal static class BrightScriptTestEnvironment
     public static IEnumerable<string> AppNames() => TestEnvironment.AllAppNames().Where(app => !NotForBrightScript.Contains(app));
 
     /// <summary>
-    /// Programs of Tests/Options the target refuses, because they ask who holds a lock
-    /// (BrightScriptTargetTests has the refusal).
+    /// The last line of the report of a program the nested kind of thread emulation cannot run,
+    /// on the C target and on this one. The C target names the kind that runs the program;
+    /// BrightScript has no stack switch, so this target has no such kind to name.
     /// </summary>
-    public static bool IsRefused(string program) => program == "Options/LockMisuse";
+    public const string StackfulHint = "  Thread emulation with a stack per thread (--thread-emulation=stackful) runs such a program.";
+    public const string NoStackfulKind = "  The BrightScript target has no thread emulation with a stack per thread, which runs such a program.";
+
+    /// <summary>
+    /// A file of a thread program ("expected", "exitcode", "stderr") as this target has it:
+    /// its own ("expected.brightscript.txt"), else the one of the nested kind of emulation
+    /// ("expected.nested.txt"), which is the kind of this target, else the one of every way
+    /// threads run ("expected.txt"). Null when the program has none of them.
+    /// </summary>
+    public static string? ThreadFile(string program, string name)
+    {
+        string directory = TestEnvironment.ProgramDirectory(program);
+        foreach (string file in new[] { name + ".brightscript.txt", name + ".nested.txt", name + ".txt" })
+        {
+            string path = Path.Combine(directory, file);
+            if (File.Exists(path)) return TestEnvironment.NormalizeNewlines(File.ReadAllText(path));
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Runs a program of Tests/Threads or Tests/ThreadReports and compares what it printed, its
+    /// exit code and, where the program has a file for it, what it wrote to standard error
+    /// with the files of the program (<see cref="ThreadFile"/>).
+    /// </summary>
+    public static ProcessResult AssertThreadsRun(string program, BuildOptions options, string threads = ByTheClock, string platform = PlatformName)
+    {
+        BrightScriptCompileResult compiled = Transpile(program, options, platform: platform, threads: threads);
+        Assert.True(compiled.Success, "Transpiling failed:\n" + string.Join("\n", compiled.Diagnostics));
+        AssertFiles(compiled.Emit!);
+
+        string? expected = ThreadFile(program, "expected");
+        Assert.True(expected != null, $"'{program}' has no expected.txt.");
+        int expectedExitCode = int.Parse((ThreadFile(program, "exitcode") ?? "0").Trim());
+        string? expectedError = ThreadFile(program, "stderr");
+        if (expectedError != null)
+        {
+            expectedError = expectedError.Replace(StackfulHint + "\n", NoStackfulKind + "\n");
+            Assert.DoesNotContain("--thread-emulation", expectedError);
+        }
+
+        SkipWithoutSimulator();
+        ProcessResult run = Run(compiled);
+        Assert.Equal(expected, TestEnvironment.NormalizeNewlines(run.StandardOutput));
+        Assert.True(expectedExitCode == run.ExitCode, $"Exit code {run.ExitCode}, expected {expectedExitCode}.\nStandard error:\n{run.StandardError}");
+        if (expectedError != null) Assert.Equal(expectedError, TestEnvironment.NormalizeNewlines(run.StandardError));
+        return run;
+    }
 
     /// <summary>
     /// What brs-node cannot run, and why; null for everything else. Such a test is reported as

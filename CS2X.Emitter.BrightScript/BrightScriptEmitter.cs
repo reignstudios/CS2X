@@ -44,6 +44,9 @@ namespace CS2X.Emitter.BrightScript;
 ///               its name; see <see cref="_indirect"/>).
 ///   exceptions  "throw" of an associative array that carries the exception object; a catch
 ///               clause for a type and "finally" are statements (BrightScriptEmitter.Statements.cs).
+///   threads     emulated on the one thread of a channel, without a stack per thread, in a
+///               program that can start one; every other program has nothing of it
+///               (BrightScriptEmitter.Threads.cs).
 ///
 /// An expression with an effect inside is split into statements
 /// (BrightScriptEmitter.Expressions.cs), and a jump out of more than one loop is carried by a
@@ -203,22 +206,12 @@ public sealed partial class BrightScriptEmitter
         options ??= new BrightScriptEmitterOptions();
         if (program.EntryPoint == null) throw new BrightScriptEmitException("The program has no entry point.");
         if (program.ObjectType == null || program.StringType == null) throw new BrightScriptEmitException("The program has no core library (System.Object and System.String are required).");
-        if (program.CanStartThreads)
-        {
-            throw new BrightScriptEmitException(
-                "The program starts a thread (System.Threading.Thread.Start). The BrightScript target has no threads: the code of a Roku channel runs on one thread.");
-        }
-        if (program.ObservesLocks)
-        {
-            throw new BrightScriptEmitException(
-                "The program asks who holds a lock or waits on one (Monitor.Wait, Pulse, IsEntered, Lock.IsHeldByCurrentThread). The BrightScript target has no threads and no locks: 'lock' is its body alone.");
-        }
 
         IRWrittenOrder.UseLowered(program, NeedsWrittenOrder);
         IRAccessorWrite.UseLowered(program, NeedsSeparatedParts);
-        IRNullTest.UseLowered(program, NeedsOneRead);
+        IRNullTest.UseLowered(program, test => NeedsOneRead(test, program));
         IRDeconstruction.UseLowered(program, NeedsSeparatedTargets);
-        IRAssignedValue.UseLowered(program, NeedsWrittenValue);
+        IRAssignedValue.UseLowered(program, value => NeedsWrittenValue(value, program));
         IRCompoundWrite.UseLowered(program, NeedsPlainWrite);
 
         // A label may not stand inside a try block of BrightScript, so its goto cannot reach every
@@ -230,9 +223,11 @@ public sealed partial class BrightScriptEmitter
         IRSwitchChain.UseLowered(program, chain => true);
 
         // A build without try and catch: every try statement and every using statement is taken in the form
-        // that has neither (IRWithoutCatch), after the jumps and the switches. A lock statement is its body
-        // on this target, so nothing has to run when a jump leaves it.
-        if (!WritesTryCatch(options)) IRWithoutCatch.UseLowered(program, place => place.Statement is not IRLock);
+        // that has neither (IRWithoutCatch), after the jumps and the switches. A lock statement that takes
+        // its lock is taken in that form too: no jump leaves its body then, and its exit is one place. One
+        // that is its body alone stays as it is: nothing has to run when a jump leaves it.
+        bool locks = TakesLocks(program);
+        if (!WritesTryCatch(options)) IRWithoutCatch.UseLowered(program, place => locks || place.Statement is not IRLock);
         var emitter = new BrightScriptEmitter(program, options);
         return emitter.Write(project, outputDirectory);
     }
@@ -255,10 +250,12 @@ public sealed partial class BrightScriptEmitter
 
     /// <summary>
     /// The choice for a value that is tested for null and then used (<see cref="IRNullTest"/>).
-    /// Only another thread can tell one read from two, and a BrightScript program has one
-    /// thread: always the direct form.
+    /// Only another thread can tell one read from two. A program that cannot start a thread
+    /// keeps the direct form, the same BrightScript as before. In one that can, another thread
+    /// can run between the two reads (what is evaluated between them can reach a yield check),
+    /// so the value is read once, into a local: the lowered form.
     /// </summary>
-    private static bool NeedsOneRead(IRNullTest test) => false;
+    private static bool NeedsOneRead(IRNullTest test, IRProgram program) => program.CanStartThreads;
 
     /// <summary>
     /// The choice for a deconstruction into targets that are found with something
@@ -273,8 +270,16 @@ public sealed partial class BrightScriptEmitter
     /// uses it: the direct form. It has no compound assignment that is a value either, so
     /// every compound assignment, "++" and "--" among these takes the lowered form: the place
     /// is read once, the new value is made in a local, and that local is stored and used.
+    /// An assignment of a struct whose value is used takes the lowered form too in a program
+    /// that can start a thread: the value of the direct form is the object of the place itself
+    /// (the struct is copied into it), which another thread can write before the value is
+    /// copied on. Only another thread can tell.
     /// </summary>
-    private static bool NeedsWrittenValue(IRAssignedValue value) => value.Kind != IRAssignedValueKind.Assignment;
+    private static bool NeedsWrittenValue(IRAssignedValue value, IRProgram program)
+    {
+        if (value.Kind != IRAssignedValueKind.Assignment) return true;
+        return program.CanStartThreads && value.Direct.Type.Kind == IRTypeKind.Struct;
+    }
 
     /// <summary>
     /// The choice for any other compound assignment, "++" or "--" with a built-in operator
@@ -393,11 +398,13 @@ public sealed partial class BrightScriptEmitter
 
     private static readonly Regex RuntimeName = new(@"^(?:function|sub)\s+(cs2x_[A-Za-z0-9_]*)\s*\(", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
+    private static readonly Regex RuntimeEnd = new(@"^end\s*(?:function|sub)\s*$", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+
     /// <summary>The lines of a runtime file, without its comments.</summary>
-    private string RuntimeText(string file)
+    private static List<string> RuntimeLines(string file)
     {
         if (!File.Exists(file)) throw new BrightScriptEmitException($"Runtime file '{file}' does not exist.");
-        var builder = new StringBuilder();
+        var lines = new List<string>();
         foreach (string raw in File.ReadAllText(file).Replace("\r\n", "\n").Split('\n'))
         {
             string line = raw.TrimEnd();
@@ -406,17 +413,73 @@ public sealed partial class BrightScriptEmitter
             {
                 if (c > '~') throw new BrightScriptEmitException($"Runtime file '{file}' has a character outside ASCII.");
             }
+            lines.Add(line);
+        }
+        return lines;
+    }
+
+    /// <summary>The names of the functions a runtime file defines.</summary>
+    private static HashSet<string> RuntimeNames(IEnumerable<string> lines)
+    {
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string line in lines)
+        {
             Match name = RuntimeName.Match(line);
-            if (name.Success) _runtimeNames.Add(name.Groups[1].Value);
-            builder.Append(line).Append('\n');
+            if (name.Success) names.Add(name.Groups[1].Value);
+        }
+        return names;
+    }
+
+    /// <summary>
+    /// The text of a runtime file, without its comments and without the functions whose names
+    /// are in <paramref name="replaced"/>: a file that is only part of some programs (the
+    /// thread runtime) has its own form of them.
+    /// </summary>
+    private string RuntimeText(List<string> lines, HashSet<string>? replaced)
+    {
+        var builder = new StringBuilder();
+        bool skipping = false;
+        foreach (string line in lines)
+        {
+            Match name = RuntimeName.Match(line);
+            if (name.Success)
+            {
+                if (replaced != null && replaced.Contains(name.Groups[1].Value)) skipping = true;
+                else _runtimeNames.Add(name.Groups[1].Value);
+            }
+            if (!skipping)
+            {
+                builder.Append(line).Append('\n');
+            }
+            else if (RuntimeEnd.IsMatch(line))
+            {
+                skipping = false;
+            }
         }
         return builder.ToString();
+    }
+
+    /// <summary>
+    /// True when the program names a function that only the thread runtime has: something of
+    /// System.Threading that is implemented there. A program that can start a thread always does.
+    /// </summary>
+    private bool NamesThreadRuntime(HashSet<string> always, HashSet<string> threads)
+    {
+        if (_program.CanStartThreads) return true;
+        foreach (IRMethod method in _program.AllMethods)
+        {
+            if (!method.IsExtern || string.IsNullOrEmpty(method.NativeName)) continue;
+            string name = NativeText(method);
+            if (threads.Contains(name) && !always.Contains(name)) return true;
+        }
+        return false;
     }
 
     private BrightScriptEmitResult Write(ProjectInfo project, string outputDirectory)
     {
         // The native code of a BrightScript program is the BrightScript runtime of its core library and nothing else.
         var runtime = new List<string>();
+        var threads = new List<string>();
         (ProjectInfo Project, string File)? foreign = null;
         foreach (ProjectInfo dependency in project.GetBuildOrder())
         {
@@ -426,6 +489,12 @@ public sealed partial class BrightScriptEmitter
                 else foreign ??= (dependency, file);
             }
             foreach (string file in dependency.NativeHeaders.Concat(dependency.NativeGCSources.Values)) foreign ??= (dependency, file);
+
+            // What System.Threading is made of: only a program that names something of it has this part.
+            if (dependency.NativeFeatures.TryGetValue(ThreadsFeature, out NativeFeature? feature))
+            {
+                threads.AddRange(feature.Sources.Where(file => file.EndsWith(".brs", StringComparison.OrdinalIgnoreCase)));
+            }
         }
 
         if (runtime.Count == 0)
@@ -445,7 +514,21 @@ public sealed partial class BrightScriptEmitter
         var w = new BrightScriptWriter();
         w.Comment($"{project.Name}: generated by CS2X (BrightScript emitter). Do not edit; change the C# source instead.");
         w.Comment($"Platform: {_platform.Name} ({_platform.Description}).");
-        foreach (string file in runtime) w.Raw(RuntimeText(file));
+        List<List<string>> always = runtime.Select(RuntimeLines).ToList();
+        List<List<string>> threaded = threads.Select(RuntimeLines).ToList();
+        HashSet<string> threadNames = RuntimeNames(threaded.SelectMany(lines => lines));
+        _threadsRuntime = NamesThreadRuntime(RuntimeNames(always.SelectMany(lines => lines)), threadNames);
+        if (_program.CanStartThreads && threads.Count == 0)
+        {
+            throw new BrightScriptEmitException("The program starts a thread (System.Threading.Thread.Start), and the core library of the program has no thread runtime for BrightScript.");
+        }
+
+        // The thread runtime has its own form of some functions every program has (Thread.Sleep): a program with it has those.
+        foreach (List<string> lines in always) w.Raw(RuntimeText(lines, _threadsRuntime ? threadNames : null));
+        if (_threadsRuntime)
+        {
+            foreach (List<string> lines in threaded) w.Raw(RuntimeText(lines, null));
+        }
         w.Line(ProgramMarker);
 
         string program = GenerateProgram();
@@ -514,6 +597,7 @@ public sealed partial class BrightScriptEmitter
         var tables = new BrightScriptWriter();
         WriteTables(tables);
         WriteStatics(tables);
+        WriteThreadFunctions(tables);
 
         // Written last, when everything that needs one of them is written.
         var late = new BrightScriptWriter();
@@ -787,9 +871,18 @@ public sealed partial class BrightScriptEmitter
         if (catches) w.Open("try");
         w.Line("cs2x_tables()");
         w.Line("cs2x_statics()");
+        if (_threadsRuntime)
+        {
+            // The main thread, before anything of the program runs: a static constructor can start a thread.
+            string interval = YieldInterval.ToString(CultureInfo.InvariantCulture);
+            w.Line($"cs2x_threads_begin({interval}, {(_options.DeterministicThreads ? "true" : "false")}, {(_options.ArgumentChecks ? "true" : "false")})");
+        }
         // Every static constructor, once, in the order the program has for them (IRStartup). No code asks whether one has run.
         foreach (IRType type in _program.StaticConstructorOrder) w.Line($"{_names.Method(type.StaticConstructor!)}()");
         w.Line(entry.ReturnType.IsVoid ? call : $"code = {call}");
+
+        // Main has returned: the program ends when its foreground threads have.
+        if (_threadsRuntime) w.Line("cs2x_threads_exit()");
         if (catches)
         {
             w.Next("catch e");

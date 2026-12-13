@@ -1,0 +1,4 @@
+worked 3000
+worked 3000
+worked 3000
+9000 3 10

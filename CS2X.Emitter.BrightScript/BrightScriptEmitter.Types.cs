@@ -170,6 +170,8 @@ public sealed partial class BrightScriptEmitter
         {
             foreach (IRField field in type.StaticFields)
             {
+                // Every thread has its own (cs2x_thread_statics).
+                if (IsPerThread(field)) continue;
                 if (field.ConstantInitializer != null)
                 {
                     w.Line($"m.{_names.StaticField(field)} = {Literal(field.Type, field.ConstantInitializer.Value).Text}");

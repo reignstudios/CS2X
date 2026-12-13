@@ -45,8 +45,8 @@ public sealed class BrightScriptAppTests
 /// each program of Tests/Options with every combination.
 ///
 /// A check on the BrightScript target raises the same exception at the same point as on the C
-/// target, so the expected output is the same file. (Options/LockMisuse asks who holds a lock,
-/// which the target refuses: BrightScriptTargetTests.)
+/// target, so the expected output is the same file. (Options/LockMisuse asks who holds a lock:
+/// it starts no thread and still has the thread runtime, which answers that.)
 /// </summary>
 public sealed class BrightScriptOptionAppTests
 {
@@ -66,7 +66,6 @@ public sealed class BrightScriptOptionAppTests
 
         foreach (string program in OptionAppTests.OptionPrograms())
         {
-            if (BrightScriptTestEnvironment.IsRefused(program)) continue;
             foreach (BuildOptions options in TestEnvironment.Combinations(program))
             {
                 yield return new TheoryDataRow<string, string>(program, options.Name);

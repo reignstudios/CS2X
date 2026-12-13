@@ -66,7 +66,8 @@ sub cs2x_environment_exit(code as integer)
     end
 end sub
 
-' Thread.Sleep and Thread.Yield: the program has one thread, which waits.
+' Thread.Sleep and Thread.Yield: the program has one thread, which waits. A program with the
+' thread runtime has the two of cs2x_threads.brs instead of these.
 sub cs2x_thread_sleep(milliseconds as integer)
     if milliseconds > 0 then Sleep(milliseconds)
 end sub

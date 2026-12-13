@@ -156,7 +156,7 @@ The target `java` has the threads of Java: every thread of a program is a thread
 
 The target `python` has the threads of Python: every thread of a program is a thread of the Python that runs it, and Python lets one of them run at a time. These options are refused for it: it does not emulate threads.
 
-The target `brightscript` has no threads: the code of a Roku channel runs on one thread. A program that can start a thread is refused when it is transpiled, and these options are refused for it.
+The target `brightscript` has no threads either: the code of a Roku channel runs on one thread. A program that can start a thread always gets the `nested` kind of emulation, written in BrightScript, with or without `--thread-emulation` or `--thread-emulation=nested`. `--thread-emulation=stackful` is refused for it: BrightScript has no way to switch stacks. See "Threads (BrightScript target)".
 
 ## Targets
 
@@ -226,14 +226,14 @@ A target is the output: what the program is transpiled to.
 - `try`, `catch`, `finally` and `throw` are those of BrightScript; `finally`, a `catch` for one type and `switch` are written as statements, since BrightScript has none. BrightScript has `try`, `catch` and `throw` from Roku OS 9.4 on: a program for an older platform (`roku-7.0`), or one built with `--no-try-catch`, has none of them (see "A program without try and catch").
 - `continue` is the `continue for` and `continue while` of BrightScript, which it has from Roku OS 11.5 on. A program for an older platform (`roku-9.4`, `roku-7.0`) has no such statement: what follows an `if` that continues is written as the other branch of that `if`, and where that is not enough the round of the loop is a loop of one round, which `continue` leaves. It runs the same, and a little slower in such a loop.
 - The garbage collector is the one of the Roku device: reference counts, and a collector for objects that refer to each other. No method of `GC` throws. `GC.Collect()` asks BrightScript for a collection (`RunGarbageCollector`). `GC.GetTotalMemory()` and `GC.CollectionCount()` return 0: BrightScript does not say how much memory is in use and does not count its collections. They are silent; in a build with `--debug` a method that returns 0 for that reason says so once.
-- There are no threads. `lock` is its body alone, `Interlocked` and `Volatile` are their C# code, a `[ThreadStatic]` field is a static field, `Thread.Sleep` waits, and `Thread.Yield()` returns false. A program that can start a thread, or that asks who holds a lock or waits on one (`Monitor.Wait`, `Pulse`, `IsEntered`), is refused when it is transpiled.
+- BrightScript has no threads, so the threads of a program are emulated on the one thread a Roku channel runs its code on, without a stack per thread (the `nested` kind of the C target, here in BrightScript): see "Threads (BrightScript target)". A program that cannot start a thread has nothing of it: `lock` is its body alone, `Interlocked` and `Volatile` are their C# code, a `[ThreadStatic]` field is a static field, `Thread.Sleep` waits, and `Thread.Yield()` returns false. It is the program it was before the target had threads, unless it names something only the thread runtime has (an event, `Monitor.Wait`, `Pulse` or `IsEntered`, a lock entered by a call), which adds that runtime and nothing else.
 - The checks (`--null-checks` and the others) are the same options as for C, and a check raises the same exception at the same point. A check is written into the program where the C# has the operation, so a build without checks has none. Without them, what a check would have caught is not undefined: it is the answer BrightScript gives, or an error of BrightScript (see "Without the checks (BrightScript target)").
 - `--single-file` and `--stack-nulling` are taken and change nothing: the program is always one source file, and a local of BrightScript has no value before it is assigned.
 - Unsafe code and native code in a project are refused when the program is transpiled.
-- Refused on the command line for this target: `--multi-file`, `--compiler`, `--gc`, `--bdwgc`, `--collections` and `--thread-emulation`. `--no-try-catch` is an option of this target alone.
+- Refused on the command line for this target: `--multi-file`, `--compiler`, `--gc`, `--bdwgc`, `--collections` and `--thread-emulation=stackful`. `--thread-emulation` and `--thread-emulation=nested` are taken and change nothing: they name what the target does by itself. `--no-try-catch` is an option of this target alone.
 - On a device a program has no command line, no standard error and no exit code: `Main` gets no arguments, everything the program writes is on the debug console of the device (port 8085), and the channel ends when `Main` returns. `cs2x` does not talk to a device: sideload the `.zip` file with the developer page of the device.
 - `--run` runs the program on this machine, in brs-node (see "Compilers"). There it has all three: what follows `--` are the arguments of `Main`, the message of an exception nothing caught is on standard error, and the exit code is the one `Main` returns, 1 after an exception nothing caught, and 1 after an error of BrightScript.
-- Calls can nest 1024 deep on a Roku OS before 16.0, and 8192 deep from it on. Deeper than that is an error of BrightScript that ends the program.
+- Calls can nest 1024 deep on a Roku OS before 16.0, and 8192 deep from it on. Deeper than that is an error of BrightScript that ends the program. The threads of a program share that depth: a thread begins on top of the calls of the thread that was running, so the calls of every thread that has begun and not ended count together.
 - The target is tested in brs-node 2.7.3 only, which simulates Roku OS 16.0 and interprets a program far slower than a device runs it. Nothing was run on a Roku device. What a device may do differently is under "What was only run in the simulator (BrightScript target)". The simulator has the whole language whatever the platform is, so a run there does not show that a program for `roku-9.4` or `roku-7.0` has nothing its Roku OS lacks: the tests read the program for the statements the platform lacks, and run it for what it does. Roku OS before 7.0, SceneGraph, and everything of a channel beyond its `Main` (screens, the remote control, the store) are not part of the target.
 
 ## Platforms
@@ -436,7 +436,7 @@ All of these end with exit code 2 and a message on standard error.
 | `--single-file`, `--gc`, `--bdwgc` or `--thread-emulation` with `--target java` | The message says why the option is not one of Java. |
 | `--compiler` with anything but `javac` or `auto` with `--target java` | A Java program is compiled by the Java compiler of a JDK. |
 | `--multi-file`, `--compiler`, `--gc`, `--bdwgc` or `--thread-emulation` with `--target python` | The message says why the option is not one of Python. |
-| `--multi-file`, `--compiler`, `--gc`, `--bdwgc`, `--collections` or `--thread-emulation` with `--target brightscript` | The message says why the option is not one of BrightScript. |
+| `--multi-file`, `--compiler`, `--gc`, `--bdwgc`, `--collections` or `--thread-emulation=stackful` with `--target brightscript` | The message says why the option is not one of BrightScript. |
 | `--no-try-catch` with a target other than `brightscript` | A program without `try` and `catch` can only be built for the target `brightscript`. |
 | `--gc` with anything but `portable` or `boehm` | |
 | `--thread-emulation=` with anything but `stackful` or `nested` | |
@@ -454,7 +454,7 @@ Refused later, with another exit code:
 | `--target java` with `--compiler javac` or `--run`, and no JDK | 3 | The Java was written before. The message says what was looked for. |
 | `--target python` for a program with unsafe code or with native code in a project | 1 | No Python is written. |
 | `--target python --run` and no Python of the platform | 3 | The Python was written before. The message says what was looked for. |
-| `--target brightscript` for a program with unsafe code, with native code in a project, one that can start a thread, or one that asks who holds a lock or waits on one | 1 | No BrightScript is written. |
+| `--target brightscript` for a program with unsafe code or with native code in a project | 1 | No BrightScript is written. |
 | `--target brightscript --run` and no node.js or no brs-node | 3 | The BrightScript was written before. The message says what was looked for. |
 | `--thread-emulation=stackful` for a platform without a way to switch stacks | 1 | Every hosted platform. |
 | `--gc boehm` for a platform BoehmGC is not allowed on | 1 | Every platform but Windows, Linux and macOS, so every hosted platform. The message names PortableGC, and no C is written. |
@@ -834,8 +834,33 @@ A `double` or `float` converted to `int` or `long` that does not fit is the larg
 - A string is a value of BrightScript, not an object: two strings with the same text are always the same string to `ReferenceEquals` and to `==` on two strings typed `object`.
 - A string cannot hold the character U+0000: one in a string of the program is not there (`"a\0b".Length` is 2).
 - `GetHashCode()` of a string is the CRC-32 of its text, and of an object a number counted up from 1 the first time it is asked for: other numbers than in .NET. The hash code of an array is 0.
-- `Thread.Yield()` always returns false.
+- `Thread.Yield()` returns false in a program that cannot start a thread. In one that can it returns true when another thread began and ran because of the call.
 - `Math.Sin` and `Math.Cos` are the `Sin` and `Cos` of BrightScript, which compute in single precision. `Math.Sqrt` and `Math.Pow` are its `^`, in double precision.
+
+### Threads (BrightScript target)
+
+BrightScript has no threads that share objects, and no way to switch from one stack to another. The threads of a program are therefore emulated on the one thread that runs the channel, in the kind of emulation the C target calls `nested` and uses on `asmjs`, here written in BrightScript (`Native/cs2x_threads.brs` of `CS2X.CoreLib.BrightScript`). A program that can start a thread gets it without an option. Nothing of .NET is refused when the program is transpiled; what this kind cannot run ends the program when it gets there.
+
+- `Thread.Start` only queues the thread. It begins later, and then runs to its end, on top of the calls of whichever thread is running at that time. It begins where the running thread waits (`Join`, `Sleep`, `Monitor.Wait`, an event, `Thread.Yield`, the end of `Main`) or at a yield check.
+- A program that can start a thread has yield checks: every loop counts its rounds and asks every 1,024 rounds, and a function that can call itself counts its calls. A check begins a waiting thread when the running thread has had a time slice of one millisecond and holds no lock. A background thread does not begin at a yield check, only where a thread waits. This makes such a program a little slower, as on the C target; a program that cannot start a thread has no checks.
+- `lock`, `Monitor` (`Enter`, `TryEnter`, `Exit`, `IsEntered`, `Wait`, `Pulse`, `PulseAll`), `System.Threading.Lock`, the events (`ManualResetEvent`, `AutoResetEvent`, `EventWaitHandle`, `ManualResetEventSlim`), `Join` with and without a time limit, `Sleep`, `IsAlive`, `IsBackground`, `Thread.CurrentThread` and `[ThreadStatic]` fields work as in .NET within that order of running. `Interlocked` and `Volatile` are their C# code: one thread runs at a time and changes only at a call of the thread runtime, so each is atomic.
+- A thread that has begun and not ended is beneath the running one and goes on only after every thread above it has ended. A program in which a thread waits for something only a thread beneath it can do (a lock that thread holds, a pulse or an event only it gives, its end) cannot go on. It says which thread waits for what on standard error and ends with exit code 70, as on `asmjs`:
+
+```text
+CS2X: the program cannot go on with thread emulation that has no stack per thread (nested):
+  thread 2 'worker' waits for a lock held by the main thread
+  Every other thread that has begun is suspended beneath this one and can only go on after it has ended.
+  The BrightScript target has no thread emulation with a stack per thread, which runs such a program.
+```
+
+- A wait with a time limit is never reported: when nothing can happen before the limit, the limit passes and the wait returns false. A program whose threads can never end (a deadlock, which hangs in .NET) gets the same report.
+- The program ends when `Main` has returned and its foreground threads have ended. An exception that nothing in a thread catches is reported as an unhandled exception and ends the program with exit code 1.
+- Calls of all threads that have begun and not ended count together toward the call depth of BrightScript (1024 on a Roku OS before 16.0, 8192 from it on): a thread begins on top of the calls of the running one.
+- A lock on a string or on a boxed number is a lock on its text or its value: BrightScript has no two strings with the same text, so two strings that are two objects in .NET are one lock here. `lock (null)` and `Monitor.Enter(null)` throw only with `--argument-checks`, as `Monitor.Wait` and `Pulse` without the lock do.
+- `Thread.Name` in a report is the name the thread had when it was started.
+- On a platform without `try` and `catch` (`roku-7.0`), and with `--no-try-catch`, a `lock` is entered, its body runs, and it is left on every way out of the body that is no error ("A program without try and catch").
+
+The test programs are those of the C target, `Tests/Threads` and `Tests/ThreadReports`, with the output and the reports of its `nested` kind (`expected.nested.txt`, `stderr.nested.txt`; the last line of a report is the one above), and `Tests/BrightScript/Threads`. Each runs with its threads taking turns by the clock and at every loop round, and all but the three that take the simulator longest (`ThreadGarbage`, `ThreadLocks`, `ThreadSystemCalls`) by count and with every check as well.
 
 ### What was only run in the simulator (BrightScript target)
 
@@ -847,4 +872,5 @@ Every test of this target ran in brs-node 2.7.3, which simulates Roku OS 16.0 on
 - `>>` of a negative `int`.
 - How deep calls can nest, and how long a chain of objects can be when its last reference is dropped: the simulator frees a chain one call deep for each object and fails beyond some tens of thousands of them. For that reason the test application `ArrayResize` is not run in the simulator with `--null-checks` or `--bounds-checks`.
 - Speed. The simulator interprets a program in JavaScript; nothing was measured that says how fast a device runs it.
+- Thread emulation: the clock a time slice is measured with (`roTimespan`), `Sleep`, and how many calls deep the threads of a program get on a device.
 - A channel that is sideloaded: the `.zip` file was read back and run by the simulator, never installed.

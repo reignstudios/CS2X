@@ -86,6 +86,9 @@ public sealed partial class BrightScriptEmitter
         public int Counter;
         public bool HasGoto;
 
+        /// <summary>The variable that counts loop rounds down to the next yield check; null until a loop needs it (BrightScriptEmitter.Threads.cs).</summary>
+        public string? YieldCounter;
+
         /// <summary>The variable of the innermost catch clause, for "throw;".</summary>
         public string? Caught;
 
@@ -211,7 +214,11 @@ public sealed partial class BrightScriptEmitter
             if (jumps.IsLowered && jumps.Statements != null) _fn.JumpLists.Add(jumps.Statements, jumps);
         }
         StatementList(method.Body!.Statements, body);
-        if (constructor && !(body.Nodes.Count > 0 && body.Nodes[^1] is PJump { Kind: PJumpKind.Return })) body.Add(new PJump(PJumpKind.Return, "self", null));
+        PJump? last = body.Nodes.Count > 0 ? body.Nodes[^1] as PJump : null;
+
+        // The function returns at its end (yield checks, form 2).
+        if (last is not { Kind: PJumpKind.Return or PJumpKind.Raise }) YieldFlush(body);
+        if (constructor && last is not { Kind: PJumpKind.Return }) body.Add(new PJump(PJumpKind.Return, "self", null));
 
         var code = new BrightScriptCode(body, jumpVariable, method.DisplayName, _tryCatch ? null : UnhandledFunction, _continue);
         string? result = constructor ? null : DeclaredAs(method.ReturnType);
@@ -238,6 +245,10 @@ public sealed partial class BrightScriptEmitter
             }
         }
         if (code.UsesJumpVariable) w.Line($"{jumpVariable} = 0");
+
+        // Yield checks: a function that can call itself counts its calls (form 3), and one with a loop has its count (form 1).
+        if (Threaded && RecursiveMethods().Contains(method)) w.Line($"{RuntimeFunction(method.DisplayName, "cs2x_yield_entry")}()");
+        if (_fn.YieldCounter != null) w.Line($"{_fn.YieldCounter} = {YieldInterval.ToString(CultureInfo.InvariantCulture)}");
         code.Write(w);
         w.Close(sub ? "end sub" : "end function");
     }
@@ -444,6 +455,7 @@ public sealed partial class BrightScriptEmitter
     {
         _fn.Breaks.Add(loop);
         _fn.Continues.Add(loop);
+        YieldCheck(loop.Body);
         Body(body, loop.Body);
         _fn.Continues.RemoveAt(_fn.Continues.Count - 1);
         _fn.Breaks.RemoveAt(_fn.Breaks.Count - 1);
@@ -548,6 +560,9 @@ public sealed partial class BrightScriptEmitter
                         target = Track<PTarget>(jumpBlock.IsLoop ? new PLoop(null) : new PLabeled());
                         _fn.JumpTargets.Add(jumpBlock, target);
                     }
+
+                    // A jump backward is a loop (yield checks, form 1).
+                    if (jumpBlock.IsLoop) YieldCheck(target.Body);
                     StatementList(jumpBlock.Statements, target.Body);
 
                     // The loop runs once unless a goto continues it.
@@ -700,6 +715,8 @@ public sealed partial class BrightScriptEmitter
         FinallyFrame? frame = _fn.Finally.Count > 0 ? _fn.Finally[^1] : null;
         if (frame == null || kind == PJumpKind.Raise || (target != null && frame.Inside.Contains(target)))
         {
+            // The function returns here (yield checks, form 2).
+            if (kind == PJumpKind.Return) YieldFlush(block);
             block.Add(new PJump(kind, value, target) { IsWritten = isWritten });
             return;
         }
@@ -913,6 +930,9 @@ public sealed partial class BrightScriptEmitter
         string state = NewTemporary();
         var loop = Track(new PLoop(null));
         _fn.JumpStates[states] = (state, loop);
+
+        // A goto to a part that came before is a loop (yield checks, form 1).
+        YieldCheck(loop.Body);
 
         // Each part is entered from the part before it, or by a goto to its label.
         for (int i = 0; i < states.Parts.Count; i++)

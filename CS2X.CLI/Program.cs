@@ -216,11 +216,11 @@ public static class Program
                     }
 
                 case "--thread-emulation":
+                    // The target brightscript takes it as well: it emulates the threads of every program that can start one.
                     emitterOptions.ThreadEmulation = CThreadEmulation.Best;
                     onlyC.Add(argument);
                     notForJava.Add(argument);
                     notForPython.Add(argument);
-                    notForBrightScript.Add(argument);
                     break;
                 case "--thread-emulation=stackful":
                     emitterOptions.ThreadEmulation = CThreadEmulation.Stackful;
@@ -234,7 +234,6 @@ public static class Program
                     onlyC.Add(argument);
                     notForJava.Add(argument);
                     notForPython.Add(argument);
-                    notForBrightScript.Add(argument);
                     break;
                 case "--no-try-catch":
                     noTryCatch = true;
@@ -737,7 +736,8 @@ public static class Program
             "--multi-file" => "a BrightScript program is always one source file",
             "--collections" => "the collections of a BrightScript program have one layout, the one of the target",
 
-            _ => "a BrightScript program has one thread and does not emulate threads"
+            // --thread-emulation=stackful: the only thread option that reaches this.
+            _ => "BrightScript has no stack switch, so the threads of a BrightScript program are emulated without a stack per thread (--thread-emulation=nested, which the target uses by itself)"
         };
         return $"cs2x: option '{option}' is not for target 'brightscript': {reason}.";
     }
@@ -1210,8 +1210,13 @@ public static class Program
                                          stack, and a program that needs more than that can give
                                          stops with a message. Without a kind: stackful where
                                          the platform has it, nested otherwise.
-            The targets js and brightscript have no threads: a program that can start one is
-            refused, and so is this option.
+            The target js has no threads: a program that can start one is refused, and so is
+            this option.
+            The target brightscript has no threads either and always emulates them, in the
+            nested kind: a program that can start a thread is built with it, with or without
+            the option, and --thread-emulation=stackful is refused. A thread runs on top of the
+            stack of another one, so the threads of a program share the call depth of
+            BrightScript.
             The target java has the threads of Java, and the target python has the threads of
             Python, which run one at a time. The option is refused for both: they do not
             emulate threads.

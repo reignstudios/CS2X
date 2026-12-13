@@ -487,6 +487,9 @@ public sealed partial class BrightScriptEmitter
     private string StaticPlace(IRField field)
     {
         string name = _names.StaticField(field);
+
+        // A [ThreadStatic] field of a program that can start a thread: a key of the array the running thread has for them.
+        if (IsPerThread(field)) name = ThreadStatics + "." + name;
         if (!_fn.Indirect) return "m." + name;
         _fn.UsesGlobal = true;
         return _fn.Global + "." + name;

@@ -11,8 +11,8 @@
     library shares source with another (AGENTS.md, "Code shared between targets"). It began as
     a copy of CS2X.CoreLib.Python, so that the targets behave the same, and it is free to differ
     wherever BrightScript does: String (the value is BrightScript's text), Object, Array (a roArray),
-    Number (formatting), Console (console, Environment, GC, Math), Threading (a program has one
-    thread), and the runtime in Native.
+    Number (formatting), Console (console, Environment, GC, Math), Threading (the threads of
+    a program are emulated on the one thread it has), and the runtime in Native.
   -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
@@ -39,9 +39,11 @@
   <!--
     The BrightScript runtime that CS2X writes into a generated program: hand-written
     BrightScript, in the one source file of the channel, before the code of the program.
+    cs2x_threads.brs, the thread emulation, is only part of a program that uses it.
   -->
   <ItemGroup>
     <CS2XNativeSource Include="Native\cs2x_runtime.brs" />
+    <CS2XNativeSource Include="Native\cs2x_threads.brs" Feature="threads" />
     <None Include="Native\**\*.brs" />
   </ItemGroup>
 

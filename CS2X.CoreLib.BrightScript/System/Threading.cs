@@ -1,20 +1,21 @@
 namespace System.Threading
 {
-    // System.Threading for the BrightScript target, which has no threads: the code of a Roku
-    // channel runs on one thread, and what Roku has for more (the Task node of SceneGraph) is
-    // another program that shares no object with the first.
+    // System.Threading for the BrightScript target. The code of a Roku channel runs on one thread,
+    // and what Roku has for more (the Task node of SceneGraph) is another program that shares no
+    // object with the first. So the threads of a program are emulated on that one thread, without
+    // a stack of their own (Native/cs2x_threads.brs says how, and what that cannot run).
     //
-    // A program can only get a second thread through Thread.Start. CS2X sees whether that call is
-    // reachable, and the BrightScript target refuses a program in which it is, and one that asks
-    // who holds a lock or waits on one (Monitor.Wait, Pulse, IsEntered). Every other program is
-    // built without anything threads cost: [ThreadStatic] fields that are ordinary statics,
-    // "lock" statements that are only their body, and Interlocked and Volatile as the C# code
-    // below. Thread.Sleep and Thread.Yield are in the runtime (Native/cs2x_runtime.brs).
+    // A program can only get a second thread through Thread.Start, and CS2X sees whether that
+    // call is reachable. A program in which it is not is built without anything threads cost:
+    // [ThreadStatic] fields that are ordinary statics, "lock" statements that are only their
+    // body (unless the program asks who holds a lock), no yield checks, and Interlocked and
+    // Volatile as the C# code below. Such a program has the thread runtime only when it names
+    // something of it (a lock entered by name, an event, Monitor.Wait); Thread.Sleep and
+    // Thread.Yield alone are in the runtime every program has (Native/cs2x_runtime.brs).
     //
-    // The types here are the ones of the other targets, so that code which names them compiles.
-    // A member whose native side the runtime does not have (a Lock, Monitor.Enter called by
-    // name) is an error when the program is built, which names the member. Thread emulation
-    // for BrightScript is deferred.
+    // Emulated threads run one at a time and change only inside the thread runtime, so
+    // Interlocked and Volatile are the C# code below in every program: nothing in them calls
+    // the runtime.
     public delegate void ThreadStart();
 
     public delegate void ParameterizedThreadStart(object obj);
@@ -38,7 +39,7 @@ namespace System.Threading
         public SynchronizationLockException(string message, Exception innerException) : base(message, innerException) { }
     }
 
-    /// <summary>A thread. A BrightScript program has one: the thread Main runs on.</summary>
+    /// <summary>A thread of the program. Every thread runs on the one thread a BrightScript program has (Native/cs2x_threads.brs).</summary>
     public sealed class Thread
     {
         // ThreadStart or ParameterizedThreadStart.
@@ -48,7 +49,7 @@ namespace System.Threading
 
         private bool _parameterized;
 
-        // What the runtime has for a started thread. A BrightScript program starts none.
+        // What the runtime has for a started thread. The main thread has none: null is the main thread to the runtime.
         private object _native;
 
         private bool _main;
@@ -97,7 +98,7 @@ namespace System.Threading
 
         public bool IsAlive
         {
-            get { return _native != null ? IsAliveNative(_native) : _main; }
+            get { return _native != null || _main ? IsAliveNative(_native) : false; }
         }
 
         public static Thread CurrentThread
@@ -125,7 +126,7 @@ namespace System.Threading
             }
 #endif
             // The field is set before the thread runs, so that the thread sees it.
-            object native = CreateNative(this, Name, IsBackground);
+            object native = CreateNative(this, ManagedThreadId, Name, IsBackground);
             _native = native;
             StartNative(native);
         }
@@ -172,7 +173,7 @@ namespace System.Threading
         [CS2X.Native("cs2x_thread_sleep")]
         public static extern void Sleep(int millisecondsTimeout);
 
-        /// <summary>Lets another thread that is ready run. A BrightScript program has no other thread: always false.</summary>
+        /// <summary>Lets a thread run that was started and has not begun; false when there is none.</summary>
         [CS2X.Native("cs2x_thread_yield")]
         public static extern bool Yield();
 
@@ -184,7 +185,7 @@ namespace System.Threading
         }
 
         [CS2X.Native("cs2x_thread_create")]
-        private static extern object CreateNative(Thread thread, string name, bool background);
+        private static extern object CreateNative(Thread thread, int id, string name, bool background);
 
         [CS2X.Native("cs2x_thread_start")]
         private static extern void StartNative(object native);
@@ -212,14 +213,14 @@ namespace System.Threading
 
     /// <summary>
     /// A lock that is an object of its own. "lock (x)" on a variable of this type is its body
-    /// alone on the BrightScript target; the runtime has nothing for a Lock that is made or
-    /// entered by name, and a program that does so is not built.
+    /// alone in a program that cannot start a thread. The object is an ordinary one: the runtime
+    /// keeps what it knows about the lock in the object (Native/cs2x_threads.brs).
     /// </summary>
-    [CS2X.Native("cs2x_Lock")]
     public sealed class Lock
     {
-        [CS2X.Native("!cs2x_lock_create")]
-        public extern Lock();
+        public Lock()
+        {
+        }
 
         [CS2X.Native("cs2x_lock_enter")]
         public extern void Enter();
@@ -273,9 +274,8 @@ namespace System.Threading
     }
 
     /// <summary>
-    /// The lock of any object: what "lock (x)" uses when x is not a <see cref="Lock"/>. On the
-    /// BrightScript target "lock (x)" is its body alone; the runtime has nothing for a call of
-    /// Enter or Exit by name, and a program that has one is not built.
+    /// The lock of any object: what "lock (x)" uses when x is not a <see cref="Lock"/>. "lock (x)"
+    /// is its body alone in a program that cannot start a thread and does not ask who holds a lock.
     /// </summary>
     public static class Monitor
     {
@@ -425,88 +425,75 @@ namespace System.Threading
     }
 
     /// <summary>
-    /// An event, written on the lock of an object of its own (Monitor.Wait, Pulse and PulseAll).
+    /// The state of an event and what is done with it. The state is an object of the runtime
+    /// (Native/cs2x_threads.brs) that says whether the event is set; the threads that wait for
+    /// it are found by it.
     ///
     /// An event that resets itself gives each Set to one thread: to the one that has waited
     /// longest, or, when none waits, to the first that comes; a second Set before that is lost,
     /// as in .NET. A manual one lets every thread through that waits when it is set and every
     /// one that comes while it stays set.
     /// </summary>
+    internal static class EventState
+    {
+        [CS2X.Native("cs2x_event_create")]
+        public static extern object Create(bool initialState);
+
+        [CS2X.Native("cs2x_event_set")]
+        public static extern void Set(object state, bool manualReset);
+
+        [CS2X.Native("cs2x_event_reset")]
+        public static extern void Reset(object state);
+
+        [CS2X.Native("cs2x_event_is_set")]
+        public static extern bool IsSet(object state);
+
+        [CS2X.Native("cs2x_event_wait")]
+        public static extern bool Wait(object state, bool manualReset, int millisecondsTimeout);
+
+#if CS2X_ARGUMENT_CHECKS
+        public static void CheckTimeout(int millisecondsTimeout)
+        {
+            if (millisecondsTimeout < -1)
+            {
+                CS2X.ArgumentChecks.Failed();
+                throw new ArgumentOutOfRangeException("millisecondsTimeout");
+            }
+        }
+#endif
+    }
+
     public class EventWaitHandle : WaitHandle
     {
-        private readonly object _gate = new object();
-        private bool _set;
+        private readonly object _state;
         private readonly bool _manualReset;
-
-        // An event that resets itself: the threads that wait, and how many of them a Set has let go that have not gone on yet.
-        private int _waiting;
-        private int _granted;
 
         public EventWaitHandle(bool initialState, EventResetMode mode)
         {
-            _set = initialState;
+            _state = EventState.Create(initialState);
             _manualReset = mode == EventResetMode.ManualReset;
         }
 
         /// <summary>Sets the event: threads that wait for it go on. Always true.</summary>
         public bool Set()
         {
-            lock (_gate)
-            {
-                if (_manualReset)
-                {
-                    _set = true;
-                    Monitor.PulseAll(_gate);
-                }
-                else if (_waiting > _granted)
-                {
-                    // Given to the thread that has waited longest; the event stays not set.
-                    _granted++;
-                    Monitor.Pulse(_gate);
-                }
-                else
-                {
-                    _set = true;
-                }
-            }
+            EventState.Set(_state, _manualReset);
             return true;
         }
 
         /// <summary>Makes the event not set: threads that wait for it from now on wait. Always true.</summary>
         public bool Reset()
         {
-            lock (_gate)
-            {
-                _set = false;
-            }
+            EventState.Reset(_state);
             return true;
         }
 
         public override bool WaitOne(int millisecondsTimeout)
         {
 #if CS2X_ARGUMENT_CHECKS
-            if (millisecondsTimeout < -1)
-            {
-                CS2X.ArgumentChecks.Failed();
-                throw new ArgumentOutOfRangeException("millisecondsTimeout");
-            }
+            EventState.CheckTimeout(millisecondsTimeout);
 #endif
-            lock (_gate)
-            {
-                if (_set)
-                {
-                    if (!_manualReset) _set = false;
-                    return true;
-                }
-                if (millisecondsTimeout == 0) return false;
-                if (_manualReset) return Monitor.Wait(_gate, millisecondsTimeout);
-
-                _waiting++;
-                bool signaled = Monitor.Wait(_gate, millisecondsTimeout);
-                _waiting--;
-                if (signaled) _granted--;
-                return signaled;
-            }
+            return EventState.Wait(_state, _manualReset, millisecondsTimeout);
         }
     }
 
@@ -526,63 +513,50 @@ namespace System.Threading
         }
     }
 
-    /// <summary>A manual event that is not a WaitHandle: it saves a virtual call.</summary>
+    /// <summary>
+    /// A manual event that is not a WaitHandle. In .NET it is the lighter of the two; here both
+    /// are the same thing underneath, and this one saves a virtual call.
+    /// </summary>
     public class ManualResetEventSlim : IDisposable
     {
-        private readonly object _gate = new object();
-        private bool _set;
+        private readonly object _state;
 
         public ManualResetEventSlim()
         {
+            _state = EventState.Create(false);
         }
 
         public ManualResetEventSlim(bool initialState)
         {
-            _set = initialState;
+            _state = EventState.Create(initialState);
         }
 
         public bool IsSet
         {
-            get { return Volatile.Read(ref _set); }
+            get { return EventState.IsSet(_state); }
         }
 
         public void Set()
         {
-            lock (_gate)
-            {
-                _set = true;
-                Monitor.PulseAll(_gate);
-            }
+            EventState.Set(_state, true);
         }
 
         public void Reset()
         {
-            lock (_gate)
-            {
-                _set = false;
-            }
+            EventState.Reset(_state);
         }
 
         public void Wait()
         {
-            Wait(-1);
+            EventState.Wait(_state, true, -1);
         }
 
         public bool Wait(int millisecondsTimeout)
         {
 #if CS2X_ARGUMENT_CHECKS
-            if (millisecondsTimeout < -1)
-            {
-                CS2X.ArgumentChecks.Failed();
-                throw new ArgumentOutOfRangeException("millisecondsTimeout");
-            }
+            EventState.CheckTimeout(millisecondsTimeout);
 #endif
-            lock (_gate)
-            {
-                if (_set) return true;
-                if (millisecondsTimeout == 0) return false;
-                return Monitor.Wait(_gate, millisecondsTimeout);
-            }
+            return EventState.Wait(_state, true, millisecondsTimeout);
         }
 
         public void Dispose()
@@ -598,9 +572,10 @@ namespace System.Threading
     /// <summary>
     /// Operations that are atomic: no other thread sees or changes the variable halfway.
     ///
-    /// A program that cannot start a thread gets the C# code below, and a BrightScript program is
-    /// always one. [CS2X.NativeAtomic] names the atomic operation a target with threads uses
-    /// instead; the names are those of the C target.
+    /// The threads of a BrightScript program run one at a time and only hand over inside a call
+    /// to the thread runtime or at a yield check, and these methods contain neither. So each is
+    /// atomic as the C# code below, in every program. [CS2X.NativeAtomic] names the atomic
+    /// operation a target with real threads uses instead; the names are those of the C target.
     /// </summary>
     public static class Interlocked
     {
@@ -690,8 +665,8 @@ namespace System.Threading
     }
 
     /// <summary>
-    /// Reads and writes that other threads see at once. A BrightScript program has one thread:
-    /// each is the C# code below, a plain read or store.
+    /// Reads and writes that other threads see at once. The threads of a BrightScript program
+    /// run one at a time: each is the C# code below, a plain read or store.
     /// </summary>
     public static class Volatile
     {

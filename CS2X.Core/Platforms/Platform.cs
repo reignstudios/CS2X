@@ -484,7 +484,8 @@ public sealed class RokuPlatform : Platform
     /// <summary>
     /// BrightScript has no threads a program can start: the code of a channel's source folder
     /// runs on one thread. (A SceneGraph Task node is another thing: a component with a script
-    /// of its own and no memory in common with this one.)
+    /// of its own and no memory in common with this one.) The BrightScript target emulates
+    /// the threads of a program on that one thread.
     /// </summary>
     public ThreadSupport Threads => ThreadSupport.None;
 

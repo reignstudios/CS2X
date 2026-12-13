@@ -47,15 +47,7 @@ public sealed class BrightScriptNoTryCatchTests
         return BrightScriptTestEnvironment.Transpile(Program, BuildOptions.Default, platform: platform, noTryCatch: noTryCatch);
     }
 
-    /// <summary>The lines of a function of the program, from its first line to its "end function" or "end sub".</summary>
-    private static string[] Function(BrightScriptCompileResult compiled, string name)
-    {
-        string[] lines = BrightScriptTestEnvironment.Program(compiled).Split('\n');
-        int start = Array.FindIndex(lines, line => line.StartsWith("function " + name + "(", StringComparison.Ordinal) || line.StartsWith("sub " + name + "(", StringComparison.Ordinal));
-        Assert.True(start >= 0, "The program has no function '" + name + "'.");
-        int end = Array.FindIndex(lines, start, line => line is "end function" or "end sub");
-        return lines[start..(end + 1)];
-    }
+    private static string[] Function(BrightScriptCompileResult compiled, string name) => BrightScriptTestEnvironment.Function(compiled, name);
 
     // ---- The platforms ------------------------------------------------------------------------------
 

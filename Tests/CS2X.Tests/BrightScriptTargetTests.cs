@@ -198,9 +198,7 @@ public sealed class BrightScriptTargetTests
     [InlineData("--bdwgc", "somewhere", "the garbage collector of a BrightScript program is the one of the Roku device that runs it")]
     [InlineData("--collections", "memory", "the collections of a BrightScript program have one layout, the one of the target")]
     [InlineData("--collections", "speed", "the collections of a BrightScript program have one layout, the one of the target")]
-    [InlineData("--thread-emulation", null, "a BrightScript program has one thread and does not emulate threads")]
-    [InlineData("--thread-emulation=stackful", null, "a BrightScript program has one thread and does not emulate threads")]
-    [InlineData("--thread-emulation=nested", null, "a BrightScript program has one thread and does not emulate threads")]
+    [InlineData("--thread-emulation=stackful", null, "BrightScript has no stack switch, so the threads of a BrightScript program are emulated without a stack per thread (--thread-emulation=nested, which the target uses by itself)")]
     public void An_option_of_another_target_is_refused_for_BrightScript(string option, string? value, string reason)
     {
         foreach (bool targetFirst in new[] { true, false })
@@ -305,50 +303,19 @@ public sealed class BrightScriptTargetTests
         AssertRefused("BrightScript/NativeCode", "CS2X1040", "'Program.Now()' is extern: the CS2X BrightScript target has native code in its core library only");
     }
 
-    public static IEnumerable<TheoryDataRow<string>> ThreadPrograms()
-    {
-        foreach (string app in TestEnvironment.ThreadAppNames()) yield return new TheoryDataRow<string>("Threads/" + app);
-    }
-
-    [Theory]
-    [MemberData(nameof(ThreadPrograms))]
-    public void A_program_that_can_start_a_thread_or_asks_about_a_lock_is_refused(string program)
-    {
-        // A Roku channel runs its code on one thread. A program that only names what threads have (lock, Interlocked,
-        // [ThreadStatic], Thread.Sleep) is built: BrightScript/Locks.
-        BrightScriptCompileResult compiled = BrightScriptTestEnvironment.Transpile(program, BuildOptions.Default);
-        if (compiled.Success)
-        {
-            // The programs of Tests/Threads that start no thread and ask nothing of a lock.
-            string text = BrightScriptTestEnvironment.Program(compiled);
-            Assert.DoesNotContain("cs2x_thread_create", text);
-            Assert.DoesNotContain("cs2x_monitor_", text);
-            return;
-        }
-        Assert.Null(compiled.Emit);
-        CS2X.Core.CompilerDiagnostic error = Assert.Single(compiled.Diagnostics, diagnostic => diagnostic.IsError);
-        Assert.Equal(BrightScriptCompiler.EmitErrorId, error.Id);
-        Assert.Matches(
-            @"The program starts a thread \(System\.Threading\.Thread\.Start\)\. The BrightScript target has no threads: the code of a Roku channel runs on one thread\.|" +
-            @"The program asks who holds a lock or waits on one \(Monitor\.Wait, Pulse, IsEntered, Lock\.IsHeldByCurrentThread\)\. The BrightScript target has no threads and no locks: 'lock' is its body alone\.|" +
-            @"which the BrightScript runtime of the core library does not have: the BrightScript target does not support this member\.",
-            error.ToString());
-    }
-
-    [Fact]
-    public void A_program_that_starts_a_thread_is_refused_and_nothing_is_written()
-    {
-        AssertRefused("Threads/ThreadBasics", "CS2X7001", "The program starts a thread (System.Threading.Thread.Start). The BrightScript target has no threads: the code of a Roku channel runs on one thread.");
-        AssertRefused("Options/LockMisuse", "CS2X7001", "The program asks who holds a lock or waits on one (Monitor.Wait, Pulse, IsEntered, Lock.IsHeldByCurrentThread). The BrightScript target has no threads and no locks: 'lock' is its body alone.");
-        Assert.True(BrightScriptTestEnvironment.IsRefused("Options/LockMisuse"));
-    }
-
     [Fact]
     public void A_program_that_cannot_start_a_thread_has_lock_as_its_body_and_Interlocked_as_its_code()
     {
+        // A program that only names what threads have (lock, Interlocked, [ThreadStatic], Thread.Sleep) pays nothing
+        // for threads. What a program that can start one is made of: BrightScriptThreadTests.
         const string program = "BrightScript/Locks";
-        string text = ProgramText(program, BuildOptions.Default);
-        foreach (string form in new[] { "cs2x_monitor_", "cs2x_lock_", "cs2x_atomic_", "cs2x_thread_create" }) Assert.DoesNotContain(form, text);
+        BrightScriptCompileResult compiled = BrightScriptTestEnvironment.Transpile(program, BuildOptions.Default);
+        string text = BrightScriptTestEnvironment.Program(compiled);
+        foreach (string form in new[] { "cs2x_monitor_", "cs2x_lock_", "cs2x_atomic_", "cs2x_thread_", "cs2x_threads_", "cs2x_yield", "cs2x_ts" }) Assert.DoesNotContain(form, text);
+
+        // The thread runtime is not part of it either.
+        Assert.DoesNotContain("cs2x_threads_begin", BrightScriptTestEnvironment.Runtime(compiled));
+        Assert.DoesNotContain("cs2x_run_on_top", BrightScriptTestEnvironment.Runtime(compiled));
 
         // A [ThreadStatic] field is a static like every other: a key of the global associative array.
         Assert.Contains("m.Counter_perThread", text);
@@ -360,8 +327,10 @@ public sealed class BrightScriptTargetTests
     public static IEnumerable<TheoryDataRow<string>> EveryProgram()
     {
         IEnumerable<string> programs = TestEnvironment.AllAppNames().Select(app => "Apps/" + app)
-            .Concat(OptionAppTests.OptionPrograms().Where(program => !BrightScriptTestEnvironment.IsRefused(program)))
-            .Concat(new[] { "BrightScript/Names", "BrightScript/Locks", "BrightScript/GarbageCollector", "BrightScript/Errors", "BrightScript/Unsigned", "BrightScript/Arguments", "BrightScript/NoTryCatch" });
+            .Concat(OptionAppTests.OptionPrograms())
+            .Concat(new[] { "BrightScript/Names", "BrightScript/Locks", "BrightScript/GarbageCollector", "BrightScript/Errors", "BrightScript/Unsigned", "BrightScript/Arguments", "BrightScript/NoTryCatch", "BrightScript/Threads" })
+            .Concat(TestEnvironment.ThreadAppNames().Select(app => "Threads/" + app))
+            .Concat(TestEnvironment.ThreadReportNames().Select(app => "ThreadReports/" + app));
         foreach (string program in programs) yield return new TheoryDataRow<string>(program);
     }
 
