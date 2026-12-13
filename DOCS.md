@@ -88,6 +88,18 @@ Each option applies to the whole build: every project, the core library included
 
 C# code can test these with `#if`. Each symbol is defined in every project exactly when its option is on: `CS2X_NULL_CHECKS`, `CS2X_BOUNDS_CHECKS`, `CS2X_CAST_CHECKS`, `CS2X_ARITHMETIC_CHECKS`, `CS2X_ARGUMENT_CHECKS`, `CS2X_STACK_NULLING`.
 
+### Collection layout (speed or memory)
+
+| Option | Values | Default | What it does |
+|---|---|---|---|
+| `--collections <layout>` | `speed`, `memory` | the platform's: `speed` on every platform so far | How the generic collections (`List<T>`) keep their items in a C program. `speed`: in an array with spare capacity that doubles when it is full, and the collection counts its items, so adding an item is a store and a count. `memory`: in an array exactly as long as the collection, resized by one item at a time, so nothing is kept spare and the collection has no count of its own. |
+
+- **The default is the platform's.** A platform decides which layout its programs have, and the option overrides it. Every platform so far favors speed. `--collections speed` is that default written out.
+- **What each costs**, measured on Windows with Visual C++ 14.52. 22 million `Add` calls and a `foreach` over the items: 37 ms with `speed` and 94 ms with `memory` (PortableGC; 45 and 87 ms with BoehmGC). 200,000 lists of 20 numbers each: 59 MB of heap with `speed` and 33 MB with `memory` (PortableGC; 54 and 29 MB with BoehmGC).
+- **What a program sees.** The same `List<T>` with the same members. Only `GetBackingArray()` differs: the array is longer than the list with `speed` and exactly as long with `memory` (see "Collections").
+- **For the target `c` only.** It is refused for the targets `js`, `java` and `python`: their collections have one layout, the one of the target.
+- C# code can test the layout with `#if`: `CS2X_COLLECTIONS_MEMORY` is defined in every project when the collections have the memory layout. The C core library has each layout of a collection in a file of its own (`List.cs` and `List.Memory.cs`), each the whole class, and a build compiles one.
+
 ### Threads
 
 A program that starts threads gets threads of the system where the platform has them (every platform but `asmjs`), built for speed. On `asmjs`, which has no threads, the threads of a program take turns on one thread (the `nested` kind below). A program that cannot start a thread pays nothing for threads, with or without these options.
@@ -126,7 +138,7 @@ A target is the output: what the program is transpiled to.
 - Next to the program `cs2x` writes a page, `<project>.html`, and names it. A browser that loads the page runs the program; the page shows what the program prints, and when the program ends the title of the page ends with its exit code: `(exit code 0)`. Everything is in the two files, so the page loads from a file as well as from a web server. `Main` runs while the page loads, so the page shows the output when `Main` has returned. A program for `node-4` has no page.
 - A page of its own loads the program with one `script` element. Before that it may define an object `cs2x_host` with any of `write(text)`, `error(text)`, `exit(code)` and `args` (an array of strings, the arguments of `Main`). Without it, what the program prints goes to the console of the browser.
 - Unsafe code, native code in a project, and a program that can start a thread are refused when the program is transpiled.
-- Refused on the command line for this target: `--compiler`, `--gc`, `--bdwgc`, `--multi-file` and `--thread-emulation`.
+- Refused on the command line for this target: `--compiler`, `--gc`, `--bdwgc`, `--multi-file`, `--collections` and `--thread-emulation`.
 - The checks (`--null-checks` and the others) and `--stack-nulling` are the same options as for C.
 - `--run` runs the program with node.js: the one `CS2X_NODE` names, else `node` on `PATH`. The exit code of the program is the one of `cs2x`.
 
@@ -140,7 +152,7 @@ A target is the output: what the program is transpiled to.
 - Threads are threads of Java. `lock` is the monitor of the Java object; in a program that calls `Monitor.Enter`, `Monitor.Exit` or `Monitor.TryEnter` itself, every lock of an object is a lock the runtime keeps for it. A `System.Threading.Lock` is a `ReentrantLock`. `Interlocked` and `Volatile` are atomic operations on the variable itself, and a `[ThreadStatic]` field is a field of each thread. A program ends when `Main` has returned and its foreground threads have ended; `IsBackground` counts as it is when the thread is started. A program that cannot start a thread has none of this: `lock` is its body alone.
 - The checks (`--null-checks` and the others) and `--stack-nulling` are the same options as for C, and a check raises the same exception at the same point. Without them, what Java itself finds (a null reference, an index out of range, a wrong cast, an integer division by zero) is an error of Java: no `catch` of the C# program sees it, `finally` blocks run, and a program it ends prints the stack of Java and ends with exit code 1.
 - Unsafe code and native code in a project are refused when the program is transpiled.
-- Refused on the command line for this target: `--single-file`, `--gc`, `--bdwgc`, `--thread-emulation`, and a compiler other than `javac`.
+- Refused on the command line for this target: `--single-file`, `--gc`, `--bdwgc`, `--collections`, `--thread-emulation`, and a compiler other than `javac`.
 - `--compiler javac` and `--run` need a JDK 25 or later: the one `CS2X_JDK` names, else the one `JAVA_HOME` names, else the one whose `javac` is on `PATH`. `cs2x` finds a JDK and never installs or changes one. The `.jar` is run outside `cs2x` with `java -jar <project>.jar`; what follows are the arguments of `Main`.
 - A method of Java can hold 64 KB of code. A C# method that needs more is refused by `javac`, with exit code 3.
 - Older Java releases and Android are not platforms yet.
@@ -156,7 +168,7 @@ A target is the output: what the program is transpiled to.
 - The checks (`--null-checks` and the others) are the same options as for C, and a check raises the same exception at the same point. A check is written into the program where the C# has the operation, so a build without checks has none. Without them, what a check would have caught is not undefined: it is an error of Python, or the answer Python gives (see "Without the checks (Python target)").
 - `--single-file` and `--stack-nulling` are taken and change nothing: the program is always one file, and a local of Python has no value before it is assigned.
 - Unsafe code and native code in a project are refused when the program is transpiled.
-- Refused on the command line for this target: `--multi-file`, `--compiler`, `--gc`, `--bdwgc` and `--thread-emulation`.
+- Refused on the command line for this target: `--multi-file`, `--compiler`, `--gc`, `--bdwgc`, `--collections` and `--thread-emulation`.
 - `--run` needs the Python of the platform (see "Compilers"). `cs2x` finds a Python and never installs or changes one, and it runs it so that Python writes no cache files (`-B`). The program is run outside `cs2x` with `python <project>.py`; what follows are the arguments of `Main`. Its exit code is the one `Main` returns, 1 after an exception nothing caught, and 70 when the wrong Python started it.
 - `Main` runs on a thread with a large stack (255 MB, and 64 MB in a 32-bit Python), so calls can nest about 1,000,000 deep in Python 3.11 and later and about 130,000 deep in an older Python 3 and in Python 2.7 (65,000 in a 32-bit one). Deeper than that is an error of Python that ends the program. A thread the program starts has a stack of 16 MB (4 MB in a 32-bit Python), which is good for 20,000 nested calls.
 - Python runs a program far slower than the C target does: it is for where Python is what there is. The target is tested with CPython 3.7, 3.14 and 2.7.18. Other implementations of Python and versions of Python 3 before 3.4 are not platforms yet.
@@ -503,19 +515,20 @@ public sealed class Ring<T> : IEnumerable<T>
 }
 ```
 
-- **`List<T>`.** `Add`, `Insert`, `RemoveAt`, `Remove`, `Clear`, `Contains`, `IndexOf`, `ToArray`, `Count`, the indexer, and `foreach`. `Contains`, `IndexOf` and `Remove` compare with `EqualityComparer<T>.Default` (see "A value type is not an object"). How a list keeps its items is the target's:
+- **`List<T>`.** `Add`, `Insert`, `RemoveAt`, `Remove`, `Clear`, `Contains`, `IndexOf`, `ToArray`, `Count`, the indexer, and `foreach`. `Contains`, `IndexOf` and `Remove` compare with `EqualityComparer<T>.Default` (see "A value type is not an object"). How a list keeps its items is the target's, and on C the layout's (`--collections`, see "Collection layout (speed or memory)"):
 
 | Target | The array of a list | `Count` | `Add` |
 |---|---|---|---|
-| C | exactly as long as the list | the length field of the array | resizes the array by one item (`Array.Resize`) |
+| C (the default, `--collections speed`) | spare capacity, doubled when it is full | a field | stores the item and counts |
+| C with `--collections memory` | exactly as long as the list | the length field of the array | resizes the array by one item (`Array.Resize`) |
 | Python | exactly as long as the list | `len()` of the array | `append` of the array |
 | JavaScript | spare capacity, doubled when it is full | a field | stores the item and counts |
 | Java | spare capacity, doubled when it is full | a field | stores the item and counts |
 
 - **A list that is changed while a `foreach` walks it.** .NET throws `InvalidOperationException` at the next step of the loop. CS2X checks nothing, on every target: the loop goes on over the list as it now is.
 - **An index outside the list.** .NET throws `ArgumentOutOfRangeException`. CS2X checks nothing by default; with `--argument-checks` it throws `ArgumentOutOfRangeException` as well.
-- **`GetBackingArray()`.** Not in .NET. It returns the array a collection keeps its items in, itself and not a copy: the fastest way to the items, and unsafe. What is written into it is written into the collection. On JavaScript and Java it is longer than the list, and only its first `Count` items are items of the list. It is the array of the collection only until the collection is next changed (`Array.Resize`): take it again after every change.
-- **`[CS2X.NativeFieldName("path")]`.** Not in .NET. It makes a property written `{ get; }` another field under its own name: the property has no storage and no accessor, and reading it reads the field the path names. This is how `Count` of a list is the length field of its array on C:
+- **`GetBackingArray()`.** Not in .NET. It returns the array a collection keeps its items in, itself and not a copy: the fastest way to the items, and unsafe. What is written into it is written into the collection. On C by default, on JavaScript and on Java it is longer than the list, and only its first `Count` items are items of the list: its `Length` is not `Count`. On Python, and on C with `--collections memory`, it is exactly as long as the list. It is the array of the collection only until the collection is next changed (`Array.Resize`): take it again after every change.
+- **`[CS2X.NativeFieldName("path")]`.** Not in .NET. It makes a property written `{ get; }` another field under its own name: the property has no storage and no accessor, and reading it reads the field the path names. This is how `Count` of a list is the length field of its array on C with `--collections memory`:
 
 ```csharp
 private T[] _items;

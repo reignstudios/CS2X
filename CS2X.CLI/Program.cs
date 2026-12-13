@@ -188,6 +188,22 @@ public static class Program
                 case "--stack-nulling":
                     emitterOptions.StackNulling = true;
                     break;
+                case "--collections":
+                    {
+                        string? value = Next();
+                        if (value == null) return ExitUsage;
+                        if (value == "speed") emitterOptions.Collections = CCollectionLayout.Speed;
+                        else if (value == "memory") emitterOptions.Collections = CCollectionLayout.Memory;
+                        else
+                        {
+                            Console.Error.WriteLine($"cs2x: unknown layout of collections '{value}'. It is --collections speed or --collections memory.");
+                            return ExitUsage;
+                        }
+                        onlyC.Add(argument);
+                        notForJava.Add(argument);
+                        notForPython.Add(argument);
+                        break;
+                    }
 
                 case "--thread-emulation":
                     emitterOptions.ThreadEmulation = CThreadEmulation.Best;
@@ -401,6 +417,7 @@ public static class Program
             "-c" or "--compiler" => "JavaScript is not compiled. --run runs the program with node.js",
             "--gc" or "--bdwgc" => "the garbage collector of a JavaScript program is the one of the JavaScript engine that runs it",
             "--multi-file" => "a JavaScript program is always one file",
+            "--collections" => "the collections of a JavaScript program have one layout, the one of the target",
             _ => "a JavaScript program has one thread"
         };
         return $"cs2x: option '{option}' is not for target 'js': {reason}.";
@@ -491,6 +508,7 @@ public static class Program
         {
             "--gc" or "--bdwgc" => "the garbage collector of a Java program is the one of the Java virtual machine that runs it",
             "--single-file" => "a Java program is one .java file for each type, which is what --multi-file means",
+            "--collections" => "the collections of a Java program have one layout, the one of the target",
 
             _ => "a Java program does not emulate threads"
         };
@@ -599,6 +617,7 @@ public static class Program
             "-c" or "--compiler" => "Python is not compiled. --run runs the program with Python",
             "--gc" or "--bdwgc" => "the garbage collector of a Python program is the one of the Python that runs it",
             "--multi-file" => "a Python program is always one file",
+            "--collections" => "the collections of a Python program have one layout, the one of the target",
 
             _ => "a Python program has the threads of Python and does not emulate threads"
         };
@@ -981,9 +1000,20 @@ public static class Program
                   --stack-nulling        zero the locals of generated functions on entry
                                          ([SkipLocalsInit] in source has no effect either way).
                                          It changes nothing in a Python program.
+                  --collections <speed|memory>
+                                         how the generic collections (List<T>) keep their items.
+                                         speed: in an array with spare capacity that doubles
+                                         when it is full, with a count, so adding an item is
+                                         fastest. memory: in an array exactly as long as the
+                                         collection, resized by one item at a time, so nothing
+                                         is kept spare. The platform decides the default, and
+                                         the option overrides it: speed on every platform so
+                                         far. Not for the targets js, java and python: their
+                                         collections have one layout, the one of the target.
             C# code can test an option with #if: CS2X_NULL_CHECKS, CS2X_BOUNDS_CHECKS,
             CS2X_CAST_CHECKS, CS2X_ARITHMETIC_CHECKS, CS2X_ARGUMENT_CHECKS and CS2X_STACK_NULLING
-            are defined in every project exactly when the option is on.
+            are defined in every project exactly when the option is on, and
+            CS2X_COLLECTIONS_MEMORY when the collections have the memory layout.
 
             Threads (System.Threading: Thread, lock, Lock, Monitor, Interlocked, [ThreadStatic]).
             A program that starts threads gets threads of the system where the platform has them

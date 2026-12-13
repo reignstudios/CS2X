@@ -221,6 +221,23 @@ public sealed class CPlatformSettings
     /// </summary>
     public long? CollectorMinimumAllocation => IsWindows ? 1024 * 1024 : null;
 
+    /// <summary>
+    /// How the generic collections keep their items on this platform unless the build says
+    /// otherwise ("cs2x --collections"). It is a property of the platform because it trades
+    /// memory for speed: spare capacity is nothing on a PC and a great deal on a small machine.
+    ///
+    ///   platform                    layout
+    ///   every platform so far       speed: an array with spare capacity that doubles, and a count
+    ///
+    /// A platform that is short of memory gets its entry here when it is added, and its
+    /// programs then have the memory layout without asking (CCollectionLayout.Memory).
+    /// Measured on Windows with Visual C++ 14.52 and PortableGC: 22 million List.Add calls
+    /// and a foreach over the items take 37 ms with the speed layout and 94 ms with the memory
+    /// layout (45 and 87 ms with BoehmGC), and 200,000 lists of 20 numbers each take 59 MB of
+    /// heap with the speed layout and 33 MB with the memory layout (54 and 29 MB).
+    /// </summary>
+    public CCollectionLayout Collections => CCollectionLayout.Speed;
+
     /// <summary>The settings for a platform, or a <see cref="CEmitException"/> when the C emitter does not support it.</summary>
     public static CPlatformSettings For(Platform of)
     {

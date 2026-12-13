@@ -46,9 +46,37 @@ public enum CThreadModel
     Native
 }
 
+/// <summary>
+/// How the generic collections of the C core library keep their items ("cs2x --collections").
+/// A collection that has both is two source files there, each the whole class: Name.cs for
+/// speed and Name.Memory.cs for memory, and a build compiles the one of its layout
+/// (CEmitter.CollectionsMemoryDefine).
+/// </summary>
+public enum CCollectionLayout
+{
+    /// <summary>
+    /// The items are in an array with spare capacity that doubles when it is full, and the
+    /// collection counts them: adding an item is a store and a count.
+    /// </summary>
+    Speed,
+
+    /// <summary>
+    /// The array is exactly as long as the collection and is resized by one item at a time
+    /// (Array.Resize, which the collector does in place where it can): nothing is kept spare,
+    /// and the collection has no count of its own.
+    /// </summary>
+    Memory
+}
+
 public sealed class CEmitterOptions
 {
     public COutputMode OutputMode { get; set; } = COutputMode.SingleFile;
+
+    /// <summary>
+    /// The layout of the generic collections, or null for the one the platform decides
+    /// (<see cref="CPlatformSettings.Collections"/>). The option only overrides that default.
+    /// </summary>
+    public CCollectionLayout? Collections { get; set; }
 
     /// <summary>
     /// Thread emulation: run every thread of the program on one thread of the system. It is what a

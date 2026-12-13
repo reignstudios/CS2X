@@ -194,6 +194,8 @@ public sealed class JavaTargetTests
     [InlineData("--gc", "portable", "the garbage collector of a Java program is the one of the Java virtual machine that runs it")]
     [InlineData("--gc", "boehm", "the garbage collector of a Java program is the one of the Java virtual machine that runs it")]
     [InlineData("--bdwgc", "somewhere", "the garbage collector of a Java program is the one of the Java virtual machine that runs it")]
+    [InlineData("--collections", "memory", "the collections of a Java program have one layout, the one of the target")]
+    [InlineData("--collections", "speed", "the collections of a Java program have one layout, the one of the target")]
 
     [InlineData("--thread-emulation", null, "a Java program does not emulate threads")]
     [InlineData("--thread-emulation=stackful", null, "a Java program does not emulate threads")]

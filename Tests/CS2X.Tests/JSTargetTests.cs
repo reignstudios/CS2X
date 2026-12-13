@@ -169,6 +169,8 @@ public sealed class JSTargetTests
     [InlineData("--gc", "portable", "the garbage collector of a JavaScript program is the one of the JavaScript engine that runs it")]
     [InlineData("--gc", "boehm", "the garbage collector of a JavaScript program is the one of the JavaScript engine that runs it")]
     [InlineData("--bdwgc", "somewhere", "the garbage collector of a JavaScript program is the one of the JavaScript engine that runs it")]
+    [InlineData("--collections", "memory", "the collections of a JavaScript program have one layout, the one of the target")]
+    [InlineData("--collections", "speed", "the collections of a JavaScript program have one layout, the one of the target")]
 
     [InlineData("--thread-emulation", null, "a JavaScript program has one thread")]
     [InlineData("--thread-emulation=stackful", null, "a JavaScript program has one thread")]

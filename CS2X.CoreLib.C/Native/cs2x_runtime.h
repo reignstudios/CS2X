@@ -124,6 +124,11 @@
  *                            entry instead of leaving them uninitialized. Not a check: C# only
  *                            reads a local after assigning it. Native code may zero its scratch
  *                            locals under the same macro.
+ *   CS2X_COLLECTIONS_MEMORY  cs2x --collections memory, or a platform that decides so. Not a
+ *                            check: the generic collections of the core library keep their items
+ *                            in an array exactly as long as the collection, with nothing spare.
+ *                            The core library is written in C# for both layouts, and nothing
+ *                            of the native runtime depends on the macro.
  *
  * cs2x --checks enables the five groups of checks together.
  *

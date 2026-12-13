@@ -115,7 +115,7 @@ public sealed class DocsTests
             .Concat(PlatformCatalog.Names)
             .Concat(CToolchainLocator.KnownNames)
             .Concat(CToolchainLocator.HostedNames)
-            .Concat(new[] { "all", "auto", JavaToolchain.CompilerName, CEmitter.PortableCollector, CEmitter.BoehmCollector, "stackful", "nested" });
+            .Concat(new[] { "all", "auto", JavaToolchain.CompilerName, CEmitter.PortableCollector, CEmitter.BoehmCollector, "stackful", "nested", "speed", "memory" });
         foreach (string name in names)
         {
             if (!docs.Contains("`" + name + "`", StringComparison.Ordinal)) missing.Add(name);

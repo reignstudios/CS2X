@@ -287,6 +287,24 @@ public sealed partial class CEmitter
     public const string StackNullingDefine = "CS2X_STACK_NULLING";
 
     /// <summary>
+    /// Defined when the generic collections of the program have the memory layout
+    /// (CCollectionLayout.Memory), by "--collections memory" or because the platform decides so.
+    /// The core library has each layout of a collection in a file of its own and compiles one.
+    /// </summary>
+    public const string CollectionsMemoryDefine = "CS2X_COLLECTIONS_MEMORY";
+
+    /// <summary>
+    /// The layout the generic collections of a build have: the one the options ask for, or
+    /// else the one the platform decides (CPlatformSettings.Collections).
+    /// </summary>
+    public static CCollectionLayout CollectionLayout(CEmitterOptions? options)
+    {
+        if (options?.Collections is CCollectionLayout asked) return asked;
+        Platform platform = options?.Platform ?? PlatformCatalog.Host();
+        return CPlatformSettings.Supports(platform) ? CPlatformSettings.For(platform).Collections : CCollectionLayout.Speed;
+    }
+
+    /// <summary>
     /// The build-wide options as symbols, each on or off. The same names reach C# source as
     /// conditional compilation symbols (through the front end, for every project) and C source as
     /// macros, so code on either side that only serves an option is left out of a build without it.
@@ -301,7 +319,8 @@ public sealed partial class CEmitter
             [CastChecksDefine] = options.CastChecks,
             [ArithmeticChecksDefine] = options.ArithmeticChecks,
             [ArgumentChecksDefine] = options.ArgumentChecks,
-            [StackNullingDefine] = options.StackNulling
+            [StackNullingDefine] = options.StackNulling,
+            [CollectionsMemoryDefine] = CollectionLayout(options) == CCollectionLayout.Memory
         };
     }
 
@@ -401,6 +420,7 @@ public sealed partial class CEmitter
         if (_options.ArithmeticChecks) options.Add("arithmetic checks");
         if (_options.ArgumentChecks) options.Add("argument checks");
         if (_options.StackNulling) options.Add("stack nulling");
+        if (CollectionLayout(_options) == CCollectionLayout.Memory) options.Add("collections that favor memory");
         if (_shadow) options.Add("a shadow stack");
         if (options.Count > 0) builder.Append(" * Built with: ").Append(string.Join(", ", options)).Append(".\n");
         if (ThreadComment() is { } threads) builder.Append(" * ").Append(threads).Append('\n');

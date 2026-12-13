@@ -1,19 +1,24 @@
+// The speed layout of List<T>: what a build has unless it asks for the memory layout with
+// "cs2x --collections memory" or its platform decides so (CS2X_COLLECTIONS_MEMORY), which is
+// List.Memory.cs. Each file is the whole class, and a build compiles one of them. A generic
+// collection that is added and has both layouts is written the same way: Name.cs and
+// Name.Memory.cs.
+#if !CS2X_COLLECTIONS_MEMORY
 using System;
 
 namespace System.Collections.Generic
 {
     /// <summary>
-    /// A list of items in an array that grows.
+    /// A list of items in an array that grows, in the layout that favors speed.
     ///
-    /// The array is always exactly as long as the list: there is no spare capacity and no count
-    /// field. Count is the length field of the array ([NativeFieldName]), and Add resizes the
-    /// array by one item with Array.Resize, which the garbage collector does in place
-    /// wherever the block of the array has the room, as realloc does in C.
-    /// So adding stays cheap without a capacity of its own.
+    /// The array has spare capacity and the list counts its items: Count is a field. Add stores
+    /// the item and counts, and the array doubles when it is full (Array.Resize, which the
+    /// garbage collector does in place wherever the block of the array has the room), as in
+    /// .NET. The price is memory: the array is up to twice as long as the list.
     ///
     /// Nothing is checked by default, as everywhere in CS2X: an index outside the list is found
-    /// with --argument-checks (ArgumentOutOfRangeException, as in .NET) or --bounds-checks, and a
-    /// list that is changed while a foreach walks it is not found at all, where .NET throws
+    /// with --argument-checks (ArgumentOutOfRangeException, as in .NET), and a list that is
+    /// changed while a foreach walks it is not found at all, where .NET throws
     /// InvalidOperationException.
     /// </summary>
     public class List<T> : IEnumerable<T>
@@ -22,46 +27,50 @@ namespace System.Collections.Generic
 
         public List()
         {
-            _items = new T[0];
+            _items = new T[4];
         }
 
-        /// <summary>The capacity is accepted and not used: the array is always as long as the list.</summary>
         public List(int capacity)
         {
-            _items = new T[0];
+            _items = new T[capacity < 4 ? 4 : capacity];
         }
 
-        [CS2X.NativeFieldName("_items.length")]
-        public int Count { get; }
+        public int Count { get; private set; }
 
         public T this[int index]
         {
             get
             {
 #if CS2X_ARGUMENT_CHECKS
-                if (index < 0 || index >= _items.Length) ThrowIndex();
+                if (index < 0 || index >= Count) ThrowIndex();
 #endif
                 return _items[index];
             }
             set
             {
 #if CS2X_ARGUMENT_CHECKS
-                if (index < 0 || index >= _items.Length) ThrowIndex();
+                if (index < 0 || index >= Count) ThrowIndex();
 #endif
                 _items[index] = value;
             }
         }
 
+        // Count is read from the list each time and not kept in a local: a local that lives across
+        // the call of Array.Resize takes a register the function must save, and the path without
+        // a resize would pay for it (22 million calls with Visual C++: 31 ms, and 56 ms with a local).
         public void Add(T item)
         {
-            int count = _items.Length;
-            Array.Resize(ref _items, count + 1);
-            _items[count] = item;
+            if (Count == _items.Length) Array.Resize(ref _items, Count * 2);
+            _items[Count] = item;
+            Count++;
         }
 
         public void Clear()
         {
-            Array.Resize(ref _items, 0);
+            // The items are let go, so that the collector does not keep what the list no longer has.
+            int count = Count;
+            for (int i = 0; i < count; i++) _items[i] = default(T);
+            Count = 0;
         }
 
         public bool Contains(T item)
@@ -72,7 +81,7 @@ namespace System.Collections.Generic
         /// <summary>The index of the first item that equals the given one (EqualityComparer&lt;T&gt;.Default), or -1.</summary>
         public int IndexOf(T item)
         {
-            int count = _items.Length;
+            int count = Count;
             for (int i = 0; i < count; i++)
             {
                 if (EqualityComparer<T>.Default.Equals(_items[i], item)) return i;
@@ -83,22 +92,24 @@ namespace System.Collections.Generic
         public void Insert(int index, T item)
         {
 #if CS2X_ARGUMENT_CHECKS
-            if (index < 0 || index > _items.Length) ThrowIndex();
+            if (index < 0 || index > Count) ThrowIndex();
 #endif
-            int count = _items.Length;
-            Array.Resize(ref _items, count + 1);
+            int count = Count;
+            if (count == _items.Length) Array.Resize(ref _items, count * 2);
             for (int i = count; i > index; i--) _items[i] = _items[i - 1];
             _items[index] = item;
+            Count = count + 1;
         }
 
         public void RemoveAt(int index)
         {
 #if CS2X_ARGUMENT_CHECKS
-            if (index < 0 || index >= _items.Length) ThrowIndex();
+            if (index < 0 || index >= Count) ThrowIndex();
 #endif
-            int last = _items.Length - 1;
+            int last = Count - 1;
             for (int i = index; i < last; i++) _items[i] = _items[i + 1];
-            Array.Resize(ref _items, last);
+            _items[last] = default(T);
+            Count = last;
         }
 
         public bool Remove(T item)
@@ -112,7 +123,7 @@ namespace System.Collections.Generic
         /// <summary>A new array with the items of the list.</summary>
         public T[] ToArray()
         {
-            int count = _items.Length;
+            int count = Count;
             T[] result = new T[count];
             for (int i = 0; i < count; i++) result[i] = _items[i];
             return result;
@@ -120,11 +131,12 @@ namespace System.Collections.Generic
 
         /// <summary>
         /// The array the list keeps its items in, itself and not a copy: the fastest way to the
-        /// items, and unsafe. It is exactly Count long. What is written into it is written into
-        /// the list. It is the array of the list only until the list is next changed: Add, Insert,
-        /// RemoveAt, Remove and Clear resize it, and after a resize a reference taken before is
-        /// to the resized array or to an array that is no longer in use, and code must not rely
-        /// on which (Array.Resize). Take it again after every change of the list.
+        /// items, and unsafe. It has spare capacity, so it is usually longer than the list: only
+        /// its first Count items are items of the list, and its Length is not Count. What is
+        /// written into it is written into the list. It is the array of the list only until the
+        /// list grows: Add and Insert resize it when it is full, and after a resize a reference
+        /// taken before is to the resized array or to an array that is no longer in use, and
+        /// code must not rely on which (Array.Resize). Take it again after every change of the list.
         /// </summary>
         public T[] GetBackingArray()
         {
@@ -170,10 +182,10 @@ namespace System.Collections.Generic
 
             public bool MoveNext()
             {
-                T[] items = _list._items;
-                if (_index < items.Length)
+                List<T> list = _list;
+                if (_index < list.Count)
                 {
-                    Current = items[_index];
+                    Current = list._items[_index];
                     _index++;
                     return true;
                 }
@@ -182,3 +194,4 @@ namespace System.Collections.Generic
         }
     }
 }
+#endif

@@ -160,14 +160,18 @@ internal static class TestEnvironment
     /// null); a copy for a way of running threads is named after it.
     /// The variant <see cref="StressVariant"/> is built with PortableGC and the collector's
     /// stress mode, whatever collector the test run asks for.
+    /// <paramref name="collections"/> is the layout of the generic collections ("cs2x --collections";
+    /// as the platform decides when null); a copy for a layout is named after it.
     /// </summary>
     public static CCompileResult Transpile(
-        string program, COutputMode mode, BuildOptions options, string? variant = null, CS2X.Core.Platforms.Platform? platform = null, ThreadSetup? threads = null)
+        string program, COutputMode mode, BuildOptions options, string? variant = null, CS2X.Core.Platforms.Platform? platform = null, ThreadSetup? threads = null,
+        CCollectionLayout? collections = null)
     {
         string directory = ProgramDirectory(program);
         string folder = Path.GetFileName(directory)
             + (mode == COutputMode.MultipleFiles ? "-multi" : "")
             + (options.IsDefault ? "" : "-" + options.Name)
+            + (collections == null ? "" : "-collections-" + collections.Value.ToString().ToLowerInvariant())
             + (threads == null ? "" : "-" + threads.Name)
             + (variant == null ? "" : "-" + variant)
             + (platform == null ? "" : "-" + platform.Name)
@@ -180,6 +184,7 @@ internal static class TestEnvironment
                 ? new CEmitterOptions { OutputMode = mode, Platform = platform, GarbageCollector = CEmitter.PortableCollector, CollectorStress = 1 }
                 : WithCollector(new CEmitterOptions { OutputMode = mode, Platform = platform });
             threads?.Apply(emitterOptions);
+            if (collections != null) emitterOptions.Collections = collections;
             return CCompiler.Compile(directory, output, options.Apply(emitterOptions));
         })).Value;
     }

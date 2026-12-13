@@ -196,6 +196,8 @@ public sealed class PythonTargetTests
     [InlineData("--gc", "portable", "the garbage collector of a Python program is the one of the Python that runs it")]
     [InlineData("--gc", "boehm", "the garbage collector of a Python program is the one of the Python that runs it")]
     [InlineData("--bdwgc", "somewhere", "the garbage collector of a Python program is the one of the Python that runs it")]
+    [InlineData("--collections", "memory", "the collections of a Python program have one layout, the one of the target")]
+    [InlineData("--collections", "speed", "the collections of a Python program have one layout, the one of the target")]
 
     [InlineData("--thread-emulation", null, "a Python program has the threads of Python and does not emulate threads")]
     [InlineData("--thread-emulation=stackful", null, "a Python program has the threads of Python and does not emulate threads")]

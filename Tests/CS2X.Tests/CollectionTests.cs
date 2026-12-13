@@ -25,10 +25,13 @@ namespace CS2X.Tests;
 /// type <c>IEnumerable&lt;T&gt;</c> has the type of its argument, and an array given for it is
 /// walked by index.
 ///
-/// How a list keeps its items is the core library's of each target. Where an array is resized in
-/// place (C through the garbage collector, Python) the array is exactly as long as the list and
-/// <c>Count</c> is its length field, by <c>[NativeFieldName]</c>. Where an array has a fixed size
-/// (JavaScript's typed arrays, Java) the array has spare capacity and <c>Count</c> is a field.
+/// How a list keeps its items is the core library's of each target. Python resizes an array in
+/// place: the array is exactly as long as the list and <c>Count</c> is its length, by
+/// <c>[NativeFieldName]</c>. JavaScript's typed arrays and the arrays of Java have a fixed size:
+/// the array has spare capacity and <c>Count</c> is a field. C has both layouts, each a file of
+/// its own in the core library (List.cs and List.Memory.cs): the one with spare capacity is the
+/// default of every platform so far (speed), and <c>--collections memory</c> builds the one
+/// whose array is exactly as long as the list. Every test of a C program here runs both.
 /// </summary>
 public sealed class CollectionTests
 {
@@ -38,18 +41,22 @@ public sealed class CollectionTests
 
     private static readonly BuildOptions ArgumentChecks = BuildOptions.FromArguments(new[] { "--argument-checks" });
 
-    private static readonly Lazy<IRProgram> Loaded = new(Load);
+    /// <summary>Tests/Apps/Lists in the layout a build has by default (speed), and in the memory layout.</summary>
+    private static readonly Lazy<IRProgram> Loaded = new(() => Load(null));
+    private static readonly Lazy<IRProgram> LoadedForMemory = new(() => Load(CCollectionLayout.Memory));
 
-    private static IRProgram Load()
+    private static IRProgram Load(CCollectionLayout? collections)
     {
         string source = Path.Combine(TestEnvironment.ProgramDirectory(App), "Program.cs");
         ProjectInfo coreLib = ProjectLoader.Load(TestEnvironment.CoreLibProject);
         ProjectInfo project = ProjectLoader.FromSources("Lists", Path.GetDirectoryName(source)!, new[] { source }, new[] { coreLib });
-        FrontEndResult result = FrontEnd.Load(project, CCompiler.Analyzers?.Invoke());
+        FrontEndResult result = FrontEnd.Load(project, CCompiler.Analyzers?.Invoke(), CEmitter.BuildSymbols(new CEmitterOptions { Collections = collections }));
         Assert.True(result.Success, "Loading failed:\n" + string.Join("\n", result.Diagnostics));
         Assert.Empty(result.Errors);
         return result.Program!;
     }
+
+    private static CCollectionLayout Layout(string name) => name == "memory" ? CCollectionLayout.Memory : CCollectionLayout.Speed;
 
     private static string Text(string program, string file)
     {
@@ -61,22 +68,99 @@ public sealed class CollectionTests
     [Fact]
     public void A_property_with_NativeFieldName_has_no_storage_and_no_accessor()
     {
-        IRType list = Assert.Single(Loaded.Value.Types, type => type.FullName == "System.Collections.Generic.List<System.Int32>");
-        // The list of the C core library is its array and nothing else: Count is the length field of that array.
+        IRType list = Assert.Single(LoadedForMemory.Value.Types, type => type.FullName == "System.Collections.Generic.List<System.Int32>");
+        // The list of the memory layout is its array and nothing else: Count is the length field of that array.
         Assert.Equal(new[] { "_items" }, list.Fields.Select(field => field.Name));
         Assert.DoesNotContain(list.Methods, method => method.Name == "get_Count");
     }
 
     [Fact]
-    public void No_interface_of_a_collection_and_no_method_of_one_is_compiled()
+    public void The_list_of_the_speed_layout_counts_its_items_in_a_field()
     {
-        Assert.DoesNotContain(Loaded.Value.Types, type => type.FullName.Contains("IEnumera"));
-        Assert.DoesNotContain(Loaded.Value.AllMethods, method => method.Name.Contains("IEnumera"));
+        IRType list = Assert.Single(Loaded.Value.Types, type => type.FullName == "System.Collections.Generic.List<System.Int32>");
+        Assert.Equal(new[] { "_items", "Count" }, list.Fields.Select(field => field.Name));
+        Assert.Contains(list.Fields, field => field.Name == "Count" && field.IsProperty);
+        Assert.DoesNotContain(list.Methods, method => method.Name is "get_Count" or "set_Count");
+    }
+
+    [Theory]
+    [InlineData("speed")]
+    [InlineData("memory")]
+    public void No_interface_of_a_collection_and_no_method_of_one_is_compiled(string layout)
+    {
+        IRProgram program = (layout == "memory" ? LoadedForMemory : Loaded).Value;
+        Assert.DoesNotContain(program.Types, type => type.FullName.Contains("IEnumera"));
+        Assert.DoesNotContain(program.AllMethods, method => method.Name.Contains("IEnumera"));
         // An enumerator is a struct or class of its own, with the two members foreach uses.
-        IRType enumerator = Assert.Single(Loaded.Value.Types, type => type.FullName == "System.Collections.Generic.List<System.Int32>.Enumerator");
+        IRType enumerator = Assert.Single(program.Types, type => type.FullName == "System.Collections.Generic.List<System.Int32>.Enumerator");
         Assert.Equal(IRTypeKind.Struct, enumerator.Kind);
         Assert.Equal(new[] { ".ctor", "MoveNext" }, enumerator.Methods.Select(method => method.Name).OrderBy(name => name, StringComparer.Ordinal));
         Assert.Contains(enumerator.Fields, field => field.Name == "Current" && field.IsProperty);
+    }
+
+    // ---- The layout of a build -------------------------------------------------------------------
+
+    [Fact]
+    public void The_platform_decides_the_layout_and_the_option_overrides_it()
+    {
+        // Every platform so far favors speed. A platform that is short of memory says so in CPlatformSettings.Collections.
+        foreach (CS2X.Core.Platforms.Platform platform in CS2X.Core.Platforms.PlatformCatalog.All.Where(CPlatformSettings.Supports))
+        {
+            Assert.Equal(CCollectionLayout.Speed, CPlatformSettings.For(platform).Collections);
+            Assert.Equal(CCollectionLayout.Speed, CEmitter.CollectionLayout(new CEmitterOptions { Platform = platform }));
+            Assert.Equal(CCollectionLayout.Memory, CEmitter.CollectionLayout(new CEmitterOptions { Platform = platform, Collections = CCollectionLayout.Memory }));
+            Assert.Equal(CCollectionLayout.Speed, CEmitter.CollectionLayout(new CEmitterOptions { Platform = platform, Collections = CCollectionLayout.Speed }));
+        }
+        Assert.Null(new CEmitterOptions().Collections);
+        Assert.Equal(CCollectionLayout.Speed, CEmitter.CollectionLayout(null));
+
+        // The layout reaches the core library as a symbol, and only the memory layout defines one.
+        Assert.False(CEmitter.BuildSymbols(null)[CEmitter.CollectionsMemoryDefine]);
+        Assert.False(CEmitter.BuildSymbols(new CEmitterOptions { Collections = CCollectionLayout.Speed })[CEmitter.CollectionsMemoryDefine]);
+        Assert.True(CEmitter.BuildSymbols(new CEmitterOptions { Collections = CCollectionLayout.Memory })[CEmitter.CollectionsMemoryDefine]);
+
+        CCompileResult speed = TestEnvironment.Transpile(App, COutputMode.SingleFile, BuildOptions.Default);
+        CCompileResult asked = TestEnvironment.Transpile(App, COutputMode.SingleFile, BuildOptions.Default, collections: CCollectionLayout.Speed);
+        CCompileResult memory = TestEnvironment.Transpile(App, COutputMode.SingleFile, BuildOptions.Default, collections: CCollectionLayout.Memory);
+        Assert.DoesNotContain(CEmitter.CollectionsMemoryDefine, speed.Emit!.Defines);
+        Assert.DoesNotContain(CEmitter.CollectionsMemoryDefine, asked.Emit!.Defines);
+        Assert.Contains(CEmitter.CollectionsMemoryDefine, memory.Emit!.Defines);
+
+        // "--collections speed" is the default written out: the same C.
+        string Source(CCompileResult compiled) => File.ReadAllText(Assert.Single(compiled.Emit!.SourceFiles, file => Path.GetFileName(file) == "Lists.c"));
+        Assert.Equal(Source(speed), Source(asked));
+        Assert.DoesNotContain("collections that favor memory", Source(speed));
+        Assert.Contains("collections that favor memory", Source(memory));
+    }
+
+    [Theory]
+    [InlineData("speed")]
+    [InlineData("memory")]
+    public void The_command_line_takes_the_layout_for_the_C_target(string layout)
+    {
+        string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "collections", "cli-" + layout);
+        if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+        TestEnvironment.CommandLineResult written = TestEnvironment.CommandLine(TestEnvironment.ProgramDirectory(App), "--collections", layout, "-o", directory, "-q");
+        Assert.True(written.ExitCode == 0, written.Error);
+        string source = TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(directory, "Lists.c")));
+        Assert.Equal(layout == "memory", source.Contains("#define " + CEmitter.CollectionsMemoryDefine + " 1\n", StringComparison.Ordinal));
+        Assert.Equal(layout == "speed", source.Contains("    System_Int32_Array* items;\n    cs2x_int32 Count;\n};\n", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void The_command_line_refuses_a_layout_it_does_not_know()
+    {
+        string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "collections", "cli-refused");
+        if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+
+        TestEnvironment.CommandLineResult unknown = TestEnvironment.CommandLine(TestEnvironment.ProgramDirectory(App), "--collections", "small", "-o", directory);
+        Assert.Equal(2, unknown.ExitCode);
+        Assert.Equal("cs2x: unknown layout of collections 'small'. It is --collections speed or --collections memory.\n", TestEnvironment.NormalizeNewlines(unknown.Error));
+
+        TestEnvironment.CommandLineResult missing = TestEnvironment.CommandLine(TestEnvironment.ProgramDirectory(App), "-o", directory, "--collections");
+        Assert.Equal(2, missing.ExitCode);
+        Assert.Equal("cs2x: option '--collections' needs a value.\n", TestEnvironment.NormalizeNewlines(missing.Error));
+        Assert.False(Directory.Exists(directory), "A rejected command line must not write anything.");
     }
 
     // ---- The four emitters -----------------------------------------------------------------------
@@ -90,12 +174,49 @@ public sealed class CollectionTests
     //         return total;
     //     }
 
-    [Fact]
-    public void The_C_emitter_writes_a_list_that_is_its_array()
+    private static string CSource(CCollectionLayout? collections)
     {
-        CCompileResult compiled = TestEnvironment.Transpile(App, COutputMode.SingleFile, BuildOptions.Default);
+        CCompileResult compiled = TestEnvironment.Transpile(App, COutputMode.SingleFile, BuildOptions.Default, collections: collections);
         Assert.True(compiled.Success, "Transpiling failed:\n" + string.Join("\n", compiled.Diagnostics));
-        string source = TestEnvironment.NormalizeNewlines(File.ReadAllText(Assert.Single(compiled.Emit!.SourceFiles, file => Path.GetFileName(file) == "Lists.c")));
+        return TestEnvironment.NormalizeNewlines(File.ReadAllText(Assert.Single(compiled.Emit!.SourceFiles, file => Path.GetFileName(file) == "Lists.c")));
+    }
+
+    [Fact]
+    public void The_C_emitter_writes_a_list_with_spare_capacity_by_default()
+    {
+        string source = CSource(null);
+
+        // The speed layout: the array has spare capacity, and the list counts its items.
+        Assert.Contains(
+            "struct System_Collections_Generic_List_System_Int32\n" +
+            "{\n" +
+            "    cs2x_object base;\n" +
+            "    System_Int32_Array* items;\n" +
+            "    cs2x_int32 Count;\n" +
+            "};\n",
+            source);
+        // Count is that field, read in place.
+        Assert.Contains("System_Int32_ToString(numbers->Count)", source);
+        Assert.DoesNotContain("get_Count", source);
+        // Add stores the item and counts. The array is resized only when it is full, to twice its length.
+        Assert.Contains(
+            "static void System_Collections_Generic_List_System_Int32_Add(System_Collections_Generic_List_System_Int32* self, cs2x_int32 item)\n" +
+            "{\n" +
+            "    if (self->Count == self->items->base.length)\n" +
+            "    {\n" +
+            "        System_Array_Resize_Int32(&self->items, self->Count * 2);\n" +
+            "    }\n" +
+            "    self->items->items[self->Count] = item;\n" +
+            "    self->Count++;\n" +
+            "}\n",
+            source);
+        AssertForEachInC(source);
+    }
+
+    [Fact]
+    public void The_C_emitter_writes_a_list_that_is_its_array_in_the_memory_layout()
+    {
+        string source = CSource(CCollectionLayout.Memory);
 
         // No count and no capacity: the array is exactly as long as the list.
         Assert.Contains(
@@ -119,7 +240,12 @@ public sealed class CollectionTests
             "    self->items->items[count] = item;\n" +
             "}\n",
             source);
+        AssertForEachInC(source);
+    }
 
+    /// <summary>What both layouts of the C core library have in common: foreach.</summary>
+    private static void AssertForEachInC(string source)
+    {
         // foreach over the list: the enumerator is a struct in a local, and its two members are used directly.
         Assert.Contains(
             "static cs2x_int32 Program_Sum_List_System_Int32(System_Collections_Generic_List_System_Int32* items)\n" +
@@ -275,12 +401,13 @@ public sealed class CollectionTests
 
     // ---- GetBackingArray() and [NativeFieldName] in a program ------------------------------------
 
-    private static ProcessResult RunOnC(string program, string compiler, BuildOptions options, string? variant = null)
+    private static ProcessResult RunOnC(string program, string compiler, string layout, BuildOptions options, string? variant = null)
     {
         CToolchain? toolchain = CToolchainLocator.Find(compiler);
         Assert.SkipWhen(toolchain == null, $"C compiler '{compiler}' was not found on this machine.");
 
-        CCompileResult compiled = TestEnvironment.Transpile(program, COutputMode.SingleFile, options, variant);
+        // The speed layout is asked for by name here, so that these tests run both layouts whatever a platform decides.
+        CCompileResult compiled = TestEnvironment.Transpile(program, COutputMode.SingleFile, options, variant, collections: Layout(layout));
         Assert.True(compiled.Success, "Transpiling failed:\n" + string.Join("\n", compiled.Diagnostics));
         CBuildResult built = CBuilder.Build(compiled.Emit!, toolchain!);
         Assert.True(built.Success, $"Building with {compiler} failed:\n{built.Log}");
@@ -300,15 +427,69 @@ public sealed class CollectionTests
     }
 
     [Theory]
-    [InlineData("gcc", false)]
-    [InlineData("clang", true)]
-    [InlineData("msvc", false)]
-    [InlineData("msvc", true)]
-    public void On_C_the_backing_array_is_the_list_itself_and_exactly_as_long(string compiler, bool argumentChecks)
+    [InlineData("gcc", "speed", false)]
+    [InlineData("clang", "speed", true)]
+    [InlineData("msvc", "speed", false)]
+    [InlineData("msvc", "speed", true)]
+    [InlineData("gcc", "memory", false)]
+    [InlineData("clang", "memory", true)]
+    [InlineData("msvc", "memory", false)]
+    [InlineData("msvc", "memory", true)]
+    public void On_C_the_backing_array_is_the_list_itself_and_as_long_as_the_layout_says(string compiler, string layout, bool argumentChecks)
     {
         BuildOptions options = argumentChecks ? ArgumentChecks : BuildOptions.Default;
-        ProcessResult run = RunOnC(ListArrays, compiler, options);
-        Assert.Equal(TestEnvironment.ExpectedOutput(ListArrays, options), TestEnvironment.NormalizeNewlines(run.StandardOutput));
+        ProcessResult run = RunOnC(ListArrays, compiler, layout, options);
+        // Exactly as long as the list in the memory layout, and longer in the speed layout.
+        string expected = TestEnvironment.ExpectedOutput(ListArrays, options);
+        Assert.Equal(layout == "memory" ? expected : WithSpareCapacity(expected), TestEnvironment.NormalizeNewlines(run.StandardOutput));
+    }
+
+    [Theory]
+    [InlineData("gcc", "speed")]
+    [InlineData("clang", "speed")]
+    [InlineData("msvc", "speed")]
+    [InlineData("gcc", "memory")]
+    [InlineData("clang", "memory")]
+    [InlineData("msvc", "memory")]
+    public void On_C_lists_do_what_they_do_in_dotnet_in_both_layouts(string compiler, string layout)
+    {
+        ProcessResult run = RunOnC(App, compiler, layout, BuildOptions.Default);
+        Assert.Equal(TestEnvironment.ExpectedOutput(App, BuildOptions.Default), TestEnvironment.NormalizeNewlines(run.StandardOutput));
+    }
+
+    [Theory]
+    [InlineData("gcc", false)]
+    [InlineData("gcc", true)]
+    [InlineData("clang", false)]
+    [InlineData("msvc", false)]
+    [InlineData("msvc", true)]
+    public void The_memory_layout_builds_as_strict_C89(string compiler, bool multiFile)
+    {
+        // StrictC89AppTests builds every application in the layout of the platform, which is speed.
+        // The memory layout gets the same here: -std=c89 -pedantic-errors, and /Za for Visual C++.
+        CToolchain? toolchain = CToolchainLocator.Find(compiler);
+        Assert.SkipWhen(toolchain == null, $"C compiler '{compiler}' was not found on this machine.");
+
+        CCompileResult compiled = TestEnvironment.Transpile(
+            App, multiFile ? COutputMode.MultipleFiles : COutputMode.SingleFile, BuildOptions.Default, "c89", collections: CCollectionLayout.Memory);
+        Assert.True(compiled.Success, "Transpiling failed:\n" + string.Join("\n", compiled.Diagnostics));
+        CBuildResult built = CBuilder.Build(compiled.Emit!, toolchain!, new CBuildOptions { Standard = CStandard.C89 });
+        Assert.True(built.Success, $"Building with {compiler} as C89 failed:\n{built.Log}");
+        Assert.Contains(toolchain!.Kind == CCompilerKind.Msvc ? " /Za " : " -std=c89 -pedantic-errors ", built.Log);
+
+        ProcessResult run = ProcessRunner.Run(built.ExecutablePath!, Array.Empty<string>(), timeout: TimeSpan.FromMinutes(2));
+        Assert.False(run.TimedOut, "The program did not finish in time.\n" + run.Output);
+        Assert.Equal(TestEnvironment.ExpectedOutput(App, BuildOptions.Default), TestEnvironment.NormalizeNewlines(run.StandardOutput));
+        Assert.True(run.ExitCode == 0, $"Exit code {run.ExitCode}.\nStandard error:\n{run.StandardError}");
+    }
+
+    [Theory]
+    [InlineData("msvc", "speed")]
+    [InlineData("msvc", "memory")]
+    public void On_C_lists_do_what_they_do_in_dotnet_with_every_check_on(string compiler, string layout)
+    {
+        ProcessResult run = RunOnC(App, compiler, layout, BuildOptions.Everything);
+        Assert.Equal(TestEnvironment.ExpectedOutput(App, BuildOptions.Everything), TestEnvironment.NormalizeNewlines(run.StandardOutput));
     }
 
     [Theory]
@@ -353,12 +534,15 @@ public sealed class CollectionTests
     // ---- A list that is changed while a foreach walks it ------------------------------------------
 
     [Theory]
-    [InlineData("gcc")]
-    [InlineData("clang")]
-    [InlineData("msvc")]
-    public void On_C_a_list_changed_while_it_is_walked_is_walked_as_it_now_is(string compiler)
+    [InlineData("gcc", "speed")]
+    [InlineData("clang", "speed")]
+    [InlineData("msvc", "speed")]
+    [InlineData("gcc", "memory")]
+    [InlineData("clang", "memory")]
+    [InlineData("msvc", "memory")]
+    public void On_C_a_list_changed_while_it_is_walked_is_walked_as_it_now_is(string compiler, string layout)
     {
-        ProcessResult run = RunOnC(ListChanges, compiler, BuildOptions.Default);
+        ProcessResult run = RunOnC(ListChanges, compiler, layout, BuildOptions.Default);
         Assert.Equal(Text(ListChanges, "expected.txt"), TestEnvironment.NormalizeNewlines(run.StandardOutput));
     }
 
@@ -407,14 +591,17 @@ public sealed class CollectionTests
     // ---- The collector --------------------------------------------------------------------------
 
     [Theory]
-    [InlineData("gcc")]
-    [InlineData("clang")]
-    [InlineData("msvc")]
-    public void Lists_and_their_enumerators_survive_a_collection_at_every_allocation(string compiler)
+    [InlineData("gcc", "speed")]
+    [InlineData("clang", "speed")]
+    [InlineData("msvc", "speed")]
+    [InlineData("gcc", "memory")]
+    [InlineData("clang", "memory")]
+    [InlineData("msvc", "memory")]
+    public void Lists_and_their_enumerators_survive_a_collection_at_every_allocation(string compiler, string layout)
     {
         // The array of a list is resized through the collector, and an enumerator is a struct in a
         // local that holds the list: PortableGC in its stress mode frees whatever it is not shown.
-        ProcessResult run = RunOnC(App, compiler, BuildOptions.Default, TestEnvironment.StressVariant);
+        ProcessResult run = RunOnC(App, compiler, layout, BuildOptions.Default, TestEnvironment.StressVariant);
         Assert.Equal(TestEnvironment.ExpectedOutput(App, BuildOptions.Default), TestEnvironment.NormalizeNewlines(run.StandardOutput));
     }
 }

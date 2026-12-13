@@ -7,8 +7,8 @@ using CS2X;
 // IEnumerable<T> and IEnumerator<T> without their non-generic bases, so that a collection of a
 // program implements them with two members and one. This program is not one .NET can build.
 
-// A stack over an array that is always exactly as long as the stack, as List<T> is on the
-// targets that can resize an array in place: Count is the length field of the array.
+// A stack over an array that is always exactly as long as the stack, as List<T> is on Python
+// and, with --collections memory, on C: Count is the length field of the array.
 public sealed class Stack
 {
     private int[] _items = new int[0];
@@ -129,7 +129,7 @@ public static class Program
         items[0] = 100;
         Console.WriteLine("backing array: " + total + " " + numbers[0] + " " + (items.Length >= numbers.Count));
 
-        // Whether it has spare capacity is the target's: no spare item where an array is resized in place.
+        // Whether it has spare capacity is the target's, and on C the layout's (--collections).
         Console.WriteLine("the array is as long as the list: " + (items.Length == numbers.Count));
 
         // It is the array of the list until the list is next changed: take it again.
