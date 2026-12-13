@@ -1,0 +1,45 @@
+  [hello]
+Substring whole: accepted
+  []
+Substring at the end: accepted
+  [ell]
+Substring middle: accepted
+Substring start too large: rejected
+Substring too long: rejected
+Substring negative start: rejected
+Substring negative length: rejected
+  [bcd]
+string from chars: accepted
+  []
+string from no chars: accepted
+string from chars too long: rejected
+string from chars negative start: rejected
+string from null: rejected
+  [xxx]
+string of a char: accepted
+string of a char negative count: rejected
+  [1 4]
+Copy all: accepted
+Copy nothing: accepted
+Copy too many: rejected
+Copy past the source: rejected
+Copy past the target: rejected
+Copy negative index: rejected
+Copy from null: rejected
+Copy to null: rejected
+Copy to another element type: accepted
+  [one-two]
+Format: accepted
+Format null: rejected
+  [42]
+Parse: accepted
+Parse null: rejected
+  [True]
+Next below a maximum: accepted
+  [0]
+Next below zero: accepted
+Next below a negative maximum: rejected
+  [5]
+Next in an empty range: accepted
+Next in a reversed range: rejected
+1 2 3 4

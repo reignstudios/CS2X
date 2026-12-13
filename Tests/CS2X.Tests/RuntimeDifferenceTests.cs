@@ -19,8 +19,8 @@ namespace CS2X.Tests;
 ///
 /// Numbers: what a number does when it leaves the range of its type (DOCS.md, "Numbers on each
 /// target"). No target makes its numbers overflow as those of C# do. Java prints what .NET
-/// prints, the JavaScript target has its own output (expected.js.txt) and so has the Python
-/// target (expected.python.txt). In C a signed integer that leaves its range is undefined
+/// prints, the JavaScript target has its own output (expected.js.txt) and so have the Python
+/// target (expected.python.txt) and the BrightScript target (expected.brightscript.txt). In C a signed integer that leaves its range is undefined
 /// behaviour, so C has no output to expect for the numbers as they come and is built without
 /// that part (Runtime/NumbersByHand). With the cast or the mask the program writes by hand
 /// every target prints what .NET prints.
@@ -89,6 +89,12 @@ public sealed class RuntimeDifferenceTests
     {
         PythonTestEnvironment.SkipWithoutPython(platform);
         PythonTestEnvironment.AssertRuns(StaticConstructorOrder, BuildOptions.Default, platform);
+    }
+
+    [Fact]
+    public void BrightScript_runs_every_static_constructor_before_Main_in_the_documented_order()
+    {
+        BrightScriptTestEnvironment.AssertRuns(StaticConstructorOrder, BuildOptions.Default);
     }
 
     [Fact]
@@ -192,6 +198,47 @@ public sealed class RuntimeDifferenceTests
         PythonTestEnvironment.SkipWithoutPython(platform);
         Assert.Equal(Text(Numbers, "expected.python.txt"), PythonTestEnvironment.ExpectedOutput(Numbers, BuildOptions.Default));
         PythonTestEnvironment.AssertRuns(Numbers, BuildOptions.Default, platform);
+    }
+
+    [Fact]
+    public void BrightScript_has_its_own_numbers_and_those_of_dotnet_by_hand_but_for_a_large_ulong_and_the_text_of_a_float()
+    {
+        var dotnet = NumberParts("dotnet.txt");
+        string[] own = Text(Numbers, "expected.brightscript.txt").Split('\n');
+        Assert.Equal(Text(Numbers, "expected.brightscript.txt"), BrightScriptTestEnvironment.ExpectedOutput(Numbers, BuildOptions.Default));
+
+        // As they come. An int and a long are the Integer and the LongInteger of BrightScript, which wrap around as
+        // those of .NET do. A uint is a LongInteger, and a byte, a short and a char are an Integer: the number as it is.
+        Assert.Equal(Section(dotnet.AsItIs, "int", "uint"), Section(own, "int", "uint"));
+        Assert.Equal("-1 4294967296 12884901885 4294967300 -1 0", Section(own, "uint", "byte, sbyte, short, ushort, char"));
+        Assert.Equal("260 130 32770 65540 65540 256 -32769", Section(own, "byte, sbyte, short, ushort, char", "long, ulong"));
+        // A ulong is the signed LongInteger: it wraps around as in .NET, and from 2^63 up it is printed as the negative number it is there.
+        Assert.Equal("-9223372036854775808 9223372036854775807 -10 -9223372036854775806 18446744073709551615 4", Section(dotnet.AsItIs, "long, ulong", "shifts"));
+        Assert.Equal("-9223372036854775808 9223372036854775807 -10 -9223372036854775806 -1 4", Section(own, "long, ulong", "shifts"));
+        // A shift by a count of 32 or more ("1 << 40" with the count in a variable) is an error of BrightScript, which
+        // ends the program: the output ends after the first shift, with exit code 1.
+        Assert.Equal(new[] { "shifts", "-2147483648", "" }, own[^3..]);
+        Assert.Equal(1, BrightScriptTestEnvironment.ExpectedExitCode(Numbers, BuildOptions.Default));
+        ProcessResult run = BrightScriptTestEnvironment.AssertRuns(Numbers, BuildOptions.Default);
+        Assert.Contains("Invalid Bitwise Shift.", run.StandardError);
+
+        // By hand: what .NET prints, with two exceptions that no cast changes. A ulong from 2^63 up is printed as a
+        // negative number, and the text of a float or a double is the one of BrightScript, which has six digits.
+        string[] byHand = dotnet.ByHand.Concat(dotnet.FloatByHand).ToArray();
+        (string Dotnet, string Here)[] differences =
+        {
+            ("18446744073709551615", "-1"), ("11137785971502799556", "-7308958102206752060"),
+            ("0.33333334", "0.333333"), ("0.3333333432674408", "0.333333"), ("1.0000001", "1")
+        };
+        foreach ((string was, string here) in differences)
+        {
+            int line = Array.IndexOf(byHand, was);
+            Assert.True(line >= 0 && Array.LastIndexOf(byHand, was) == line, $"dotnet.txt has '{was}' once in its part by hand.");
+            byHand[line] = here;
+        }
+        ProcessResult byHandRun = BrightScriptTestEnvironment.Run(BrightScriptTestEnvironment.Transpile(NumbersByHand, BuildOptions.Default));
+        Assert.Equal(string.Join("\n", byHand), TestEnvironment.NormalizeNewlines(byHandRun.StandardOutput));
+        Assert.Equal(0, byHandRun.ExitCode);
     }
 
     /// <summary>The three parts of the output of Runtime/Numbers: as it is, by hand, float by hand.</summary>

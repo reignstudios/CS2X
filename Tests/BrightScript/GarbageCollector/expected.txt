@@ -1,0 +1,6 @@
+collected
+GetTotalMemory: 0 0
+CollectionCount after a collection: the same
+CollectionCount of a generation there is not: 0 0
+4,000 objects made and dropped
+200
