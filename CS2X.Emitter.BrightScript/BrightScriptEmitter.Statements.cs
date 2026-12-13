@@ -213,7 +213,7 @@ public sealed partial class BrightScriptEmitter
         StatementList(method.Body!.Statements, body);
         if (constructor && !(body.Nodes.Count > 0 && body.Nodes[^1] is PJump { Kind: PJumpKind.Return })) body.Add(new PJump(PJumpKind.Return, "self", null));
 
-        var code = new BrightScriptCode(body, jumpVariable, method.DisplayName);
+        var code = new BrightScriptCode(body, jumpVariable, method.DisplayName, _tryCatch ? null : UnhandledFunction, _continue);
         string? result = constructor ? null : DeclaredAs(method.ReturnType);
         bool sub = !constructor && method.ReturnType.IsVoid;
         w.Comment(method.DisplayName);
@@ -583,7 +583,13 @@ public sealed partial class BrightScriptEmitter
                 break;
 
             case IRThrow thrown:
-                if (thrown.Value != null)
+                if (!_tryCatch)
+                {
+                    // Nothing catches it: the exception itself is what is reported (BrightScriptCode.cs writes the call).
+                    if (thrown.Value == null) throw new BrightScriptEmitException($"Internal error: a rethrow in '{_fn.Method.DisplayName}', which is built without try and catch and has no catch clause.");
+                    block.Add(new PJump(PJumpKind.Raise, NotNull(thrown.Value, block).Text, null));
+                }
+                else if (thrown.Value != null)
                 {
                     string value = Thrown(thrown.Value, block);
                     block.Add(new PJump(PJumpKind.Raise, value, null));
@@ -597,6 +603,10 @@ public sealed partial class BrightScriptEmitter
                     throw new BrightScriptEmitException($"Internal error: a rethrow outside a catch clause in '{_fn.Method.DisplayName}'.");
                 }
                 break;
+
+            case IRTry or IRUsing when !_tryCatch:
+                // Every one of them is plain statements by now (IRWithoutCatch).
+                throw new BrightScriptEmitException($"Internal error: a {(statement is IRTry ? "try" : "using")} statement in '{_fn.Method.DisplayName}', which is built without try and catch.");
 
             case IRTry tryStatement:
                 WriteTry(tryStatement, block);
@@ -666,6 +676,18 @@ public sealed partial class BrightScriptEmitter
     //       end if
     //
     // A function without finally, using or a jump out of one has none of this.
+    //
+    // Without try and catch (a platform before Roku OS 9.4, whose BrightScript has neither, or
+    // "--no-try-catch"): none of the above is written. Every try statement and every using
+    // statement is plain statements before this emitter reads the method (IRWithoutCatch, the
+    // form IntermediateSyntax has for such a build): the body, then the finally block or the
+    // Dispose, on every way out of the body that is no error. No catch clause is entered. What
+    // C# throws is reported as an exception nothing caught and ends the program:
+    //
+    //       cs2x_unhandled(e)           ' throw e;
+    //
+    // which calls what Main calls for such an exception in a build with try (it prints
+    // "Unhandled exception. " and the exception) and ends the program with exit code 1.
     // ---------------------------------------------------------------------------------------------
 
     /// <summary>

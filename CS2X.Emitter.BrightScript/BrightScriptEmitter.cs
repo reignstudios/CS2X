@@ -61,6 +61,12 @@ public sealed partial class BrightScriptEmitter
     private readonly BrightScriptEmitterOptions _options;
     private readonly RokuPlatform _platform;
 
+    /// <summary>True when the program is written with try, catch and throw (<see cref="WritesTryCatch"/>).</summary>
+    private readonly bool _tryCatch;
+
+    /// <summary>True when the BrightScript of the platform has "continue while" (<see cref="HasContinue"/>).</summary>
+    private readonly bool _continue;
+
     /// <summary>The types of the program, a base class before the classes that derive from it.</summary>
     private readonly List<IRType> _types;
     private readonly BrightScriptNames _names = new();
@@ -88,6 +94,8 @@ public sealed partial class BrightScriptEmitter
         Platform platform = options.Platform ?? BrightScriptCompiler.DefaultPlatform;
         _platform = platform as RokuPlatform
             ?? throw new BrightScriptEmitException($"Platform '{platform.Name}' is a {platform.KindName}; the BrightScript target builds for Roku platforms only.");
+        _tryCatch = WritesTryCatch(options);
+        _continue = HasContinue(_platform);
         _types = OrderTypes(program);
 
         foreach (IRType type in _types)
@@ -122,6 +130,44 @@ public sealed partial class BrightScriptEmitter
         }
     }
 
+    // ---------------------------------------------------------------------------------------------
+    // What the BrightScript of a Roku OS has
+    //
+    // A Roku platform names the oldest Roku OS that runs the program, and the program is written
+    // with what the BrightScript of that Roku OS has (BrightScript Language Reference and Roku OS
+    // release notes, developer.roku.com):
+    //
+    //   try, catch, throw                 Roku OS 9.4. Before it, and with "--no-try-catch", the
+    //                                     program is built without them (IRWithoutCatch, and
+    //                                     "Exceptions" in BrightScriptEmitter.Statements.cs).
+    //   continue for, continue while      Roku OS 11.5. Before it a loop is written so that the
+    //                                     round ends where "continue" stood (BrightScriptCode.cs).
+    //
+    // The platform model has no such fields (it has no fields of any emitter): the version is all
+    // it says, and what follows from it is here.
+    // ---------------------------------------------------------------------------------------------
+
+    private static bool IsAtLeast(RokuPlatform platform, int major, int minor) => platform.Major > major || (platform.Major == major && platform.Minor >= minor);
+
+    /// <summary>True when the BrightScript of the platform has try, catch and throw: Roku OS 9.4 and later.</summary>
+    public static bool HasTryCatch(RokuPlatform platform) => IsAtLeast(platform, 9, 4);
+
+    /// <summary>True when the BrightScript of the platform has "continue for" and "continue while": Roku OS 11.5 and later.</summary>
+    public static bool HasContinue(RokuPlatform platform) => IsAtLeast(platform, 11, 5);
+
+    /// <summary>
+    /// True when a build with these options is written with try, catch and throw: its platform
+    /// has them, and the build was not asked to do without ("--no-try-catch").
+    /// </summary>
+    public static bool WritesTryCatch(BrightScriptEmitterOptions? options)
+    {
+        if (options?.NoTryCatch == true) return false;
+        return (options?.Platform ?? BrightScriptCompiler.DefaultPlatform) is not RokuPlatform platform || HasTryCatch(platform);
+    }
+
+    /// <summary>A conditional compilation symbol of every project when the program is built without try, catch and throw.</summary>
+    public const string NoTryCatchSymbol = "CS2X_NO_TRY_CATCH";
+
     // Each is a conditional compilation symbol of every project when the program is built with the option of that name.
     public const string NullChecksSymbol = "CS2X_NULL_CHECKS";
     public const string BoundsChecksSymbol = "CS2X_BOUNDS_CHECKS";
@@ -146,7 +192,8 @@ public sealed partial class BrightScriptEmitter
             [CastChecksSymbol] = options.CastChecks,
             [ArithmeticChecksSymbol] = options.ArithmeticChecks,
             [ArgumentChecksSymbol] = options.ArgumentChecks,
-            [StackNullingSymbol] = options.StackNulling
+            [StackNullingSymbol] = options.StackNulling,
+            [NoTryCatchSymbol] = !WritesTryCatch(options)
         };
     }
 
@@ -181,6 +228,11 @@ public sealed partial class BrightScriptEmitter
 
         // BrightScript has no switch: every switch is taken in the lowered form (IRSwitchChain), a chain of tests.
         IRSwitchChain.UseLowered(program, chain => true);
+
+        // A build without try and catch: every try statement and every using statement is taken in the form
+        // that has neither (IRWithoutCatch), after the jumps and the switches. A lock statement is its body
+        // on this target, so nothing has to run when a jump leaves it.
+        if (!WritesTryCatch(options)) IRWithoutCatch.UseLowered(program, place => place.Statement is not IRLock);
         var emitter = new BrightScriptEmitter(program, options);
         return emitter.Write(project, outputDirectory);
     }
@@ -675,6 +727,12 @@ public sealed partial class BrightScriptEmitter
         return _program.RuntimeHooks.TryGetValue(name, out IRMethod? hook) && HasBody(hook) && hook.Parameters.Count == parameters ? hook : null;
     }
 
+    /// <summary>What a build without try and catch calls where C# throws: it reports the exception and ends the program.</summary>
+    private const string UnhandledFunction = "cs2x_unhandled";
+
+    /// <summary>What such a build calls for a failed check that has no exception of C#.</summary>
+    private const string StopFunction = "cs2x_stop";
+
     /// <summary>
     /// cs2x_throw_...: what a failed check calls. Each throws the exception of C# through the
     /// method of CS2X.RuntimeHooks, which a build only has with an option whose checks throw
@@ -686,7 +744,23 @@ public sealed partial class BrightScriptEmitter
         {
             w.Open($"sub cs2x_throw_{name}()");
             if (Hook(hook, 0) is IRMethod method) w.Line($"{_names.Method(method)}()");
-            w.Line($"throw \"{fallback}\"");
+            w.Line(_tryCatch ? $"throw \"{fallback}\"" : $"{StopFunction}(\"{fallback}\")");
+            w.Close("end sub");
+        }
+
+        if (!_tryCatch)
+        {
+            // What "throw" is in a build without try and catch: the exception is reported as one that nothing caught, and the program ends.
+            w.Open($"sub {UnhandledFunction}(ex as object)");
+            if (Hook("UnhandledException", 1) is IRMethod unhandled) w.Line($"{_names.Method(unhandled)}(ex)");
+            else w.Line("cs2x_console_error_write_line(\"Unhandled exception.\")");
+            w.Line("cs2x_environment_exit(1)");
+            w.Close("end sub");
+
+            // The same for a failed check in a build that has no exception of C# for it.
+            w.Open($"sub {StopFunction}(text as string)");
+            w.Line("cs2x_console_error_write_line(\"Unhandled error: \" + text)");
+            w.Line("cs2x_environment_exit(1)");
             w.Close("end sub");
         }
 
@@ -709,7 +783,7 @@ public sealed partial class BrightScriptEmitter
         w.Open("sub Main(args as dynamic)");
         w.Line($"cs2x_begin(args, {(_options.Debug ? "true" : "false")})");
         w.Line("code = 0");
-        bool catches = _program.ExceptionType != null && IsEmittedClass(_program.ExceptionType);
+        bool catches = _tryCatch && _program.ExceptionType != null && IsEmittedClass(_program.ExceptionType);
         if (catches) w.Open("try");
         w.Line("cs2x_tables()");
         w.Line("cs2x_statics()");

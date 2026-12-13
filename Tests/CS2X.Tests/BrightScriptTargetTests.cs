@@ -50,10 +50,10 @@ public sealed class BrightScriptTargetTests
         Assert.Equal(new[] { "c", "js", "java", "python", "brightscript" }, CS2X.CLI.Program.Targets.Select(target => target.Name));
         Assert.Same(BrightScriptCompiler.Target, Target.Find(CS2X.CLI.Program.Targets, "brightscript"));
         Assert.Same(BrightScriptCompiler.Target, Target.Find(CS2X.CLI.Program.Targets, "BrightScript"));
-        Assert.Equal("Roku platforms (Roku OS 11.5 and later as roku-11.5)", BrightScriptCompiler.Target.SupportedPlatforms);
+        Assert.Equal("Roku platforms (Roku OS from a version on: roku-11.5, roku-9.4, roku-7.0)", BrightScriptCompiler.Target.SupportedPlatforms);
 
         RokuPlatform roku = Assert.IsType<RokuPlatform>(PlatformCatalog.Find(Roku));
-        Assert.Equal(new[] { roku }, PlatformCatalog.All.OfType<RokuPlatform>());
+        Assert.Same(roku, PlatformCatalog.All.OfType<RokuPlatform>().First());
         Assert.Equal("Roku platform", roku.KindName);
         Assert.Same(roku, PlatformCatalog.Find("ROKU-11.5"));
         Assert.Equal((11, 5), (roku.Major, roku.Minor));
@@ -165,7 +165,7 @@ public sealed class BrightScriptTargetTests
     }
 
     [Theory]
-    [InlineData("brightscript", "win-11", "cs2x: Target 'brightscript' does not support platform 'win-11', which is a native platform. It supports Roku platforms (Roku OS 11.5 and later as roku-11.5) only.")]
+    [InlineData("brightscript", "win-11", "cs2x: Target 'brightscript' does not support platform 'win-11', which is a native platform. It supports Roku platforms (Roku OS from a version on: roku-11.5, roku-9.4, roku-7.0) only.")]
     [InlineData("brightscript", "wasm-2.0", "cs2x: Target 'brightscript' does not support platform 'wasm-2.0', which is a hosted platform.")]
     [InlineData("brightscript", "es-2015", "cs2x: Target 'brightscript' does not support platform 'es-2015', which is a general JavaScript platform.")]
     [InlineData("brightscript", "java-25", "cs2x: Target 'brightscript' does not support platform 'java-25', which is a Java platform.")]
@@ -249,7 +249,7 @@ public sealed class BrightScriptTargetTests
     {
         TestEnvironment.CommandLineResult targets = TestEnvironment.CommandLine("targets");
         Assert.Equal(0, targets.ExitCode);
-        Assert.Contains("\nbrightscript  BrightScript source: a Roku channel with one source file, which a Roku device runs; for Roku platforms (Roku OS 11.5 and later as roku-11.5)\n", targets.Output);
+        Assert.Contains("\nbrightscript  BrightScript source: a Roku channel with one source file, which a Roku device runs; for Roku platforms (Roku OS from a version on: roku-11.5, roku-9.4, roku-7.0)\n", targets.Output);
         Assert.Contains("\nWithout --target: c.\n", targets.Output);
 
         TestEnvironment.CommandLineResult platforms = TestEnvironment.CommandLine("platforms");
@@ -361,7 +361,7 @@ public sealed class BrightScriptTargetTests
     {
         IEnumerable<string> programs = TestEnvironment.AllAppNames().Select(app => "Apps/" + app)
             .Concat(OptionAppTests.OptionPrograms().Where(program => !BrightScriptTestEnvironment.IsRefused(program)))
-            .Concat(new[] { "BrightScript/Names", "BrightScript/Locks", "BrightScript/GarbageCollector", "BrightScript/Errors", "BrightScript/Unsigned", "BrightScript/Arguments" });
+            .Concat(new[] { "BrightScript/Names", "BrightScript/Locks", "BrightScript/GarbageCollector", "BrightScript/Errors", "BrightScript/Unsigned", "BrightScript/Arguments", "BrightScript/NoTryCatch" });
         foreach (string program in programs) yield return new TheoryDataRow<string>(program);
     }
 

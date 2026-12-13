@@ -36,17 +36,26 @@ internal static class BrightScriptTestEnvironment
     /// <summary>Where the BrightScript of the test programs is written: artifacts/tests/brightscript.</summary>
     public static string ArtifactsDirectory => Path.Combine(TestEnvironment.ArtifactsDirectory, "brightscript");
 
-    /// <summary>The one platform of the target.</summary>
+    /// <summary>The platform of a program that names none, which the tests build for unless they name another.</summary>
     public const string PlatformName = BrightScriptCompiler.DefaultPlatformName;
 
-    public static RokuPlatform Platform => Assert.IsType<RokuPlatform>(PlatformCatalog.Find(PlatformName));
+    /// <summary>The newest platform whose BrightScript has no "continue for" and no "continue while".</summary>
+    public const string WithoutContinue = "roku-9.4";
 
-    public static BrightScriptEmitterOptions Options(BuildOptions options, Platform? platform = null, bool debug = false)
+    /// <summary>The newest platform whose BrightScript has no "try", "catch" and "throw" either: a program for it is built without them.</summary>
+    public const string WithoutTryCatch = "roku-7.0";
+
+    public static RokuPlatform Platform => Find(PlatformName);
+
+    public static RokuPlatform Find(string platform) => Assert.IsType<RokuPlatform>(PlatformCatalog.Find(platform));
+
+    public static BrightScriptEmitterOptions Options(BuildOptions options, Platform? platform = null, bool debug = false, bool noTryCatch = false)
     {
         return new BrightScriptEmitterOptions
         {
             Platform = platform,
             Debug = debug,
+            NoTryCatch = noTryCatch,
             NullChecks = options.NullChecks,
             BoundsChecks = options.BoundsChecks,
             CastChecks = options.CastChecks,
@@ -56,25 +65,28 @@ internal static class BrightScriptTestEnvironment
         };
     }
 
-    private static string Folder(string program, BuildOptions options, bool debug)
+    private static string Folder(string program, BuildOptions options, bool debug, string platform, bool noTryCatch)
     {
         return Path.GetFileName(TestEnvironment.ProgramDirectory(program))
             + (options.IsDefault ? "" : "-" + options.Name)
-            + (debug ? "-debug" : "");
+            + (debug ? "-debug" : "")
+            + (platform == PlatformName ? "" : "-" + platform)
+            + (noTryCatch ? "-no-try-catch" : "");
     }
 
     /// <summary>
     /// Transpiles a program ("Apps/Name", "Options/Name") to BrightScript, once per combination
-    /// of options and debug: artifacts/tests/brightscript/Arrays-bounds-checks.
+    /// of options, debug, platform and --no-try-catch: artifacts/tests/brightscript/Arrays-bounds-checks,
+    /// artifacts/tests/brightscript/Arrays-roku-7.0.
     /// </summary>
-    public static BrightScriptCompileResult Transpile(string program, BuildOptions options, bool debug = false)
+    public static BrightScriptCompileResult Transpile(string program, BuildOptions options, bool debug = false, string platform = PlatformName, bool noTryCatch = false)
     {
-        string folder = Folder(program, options, debug);
+        string folder = Folder(program, options, debug, platform, noTryCatch);
         return Transpiled.GetOrAdd(folder, _ => new Lazy<BrightScriptCompileResult>(() =>
         {
             string output = Path.Combine(ArtifactsDirectory, folder);
             if (Directory.Exists(output)) Directory.Delete(output, recursive: true);
-            return BrightScriptCompiler.Compile(TestEnvironment.ProgramDirectory(program), output, Options(options, Platform, debug));
+            return BrightScriptCompiler.Compile(TestEnvironment.ProgramDirectory(program), output, Options(options, Find(platform), debug, noTryCatch));
         })).Value;
     }
 
@@ -110,6 +122,50 @@ internal static class BrightScriptTestEnvironment
         Assert.True(marker >= 0, "The program has no line '" + BrightScriptEmitter.ProgramMarker + "'.");
         Assert.Equal(marker, text.LastIndexOf("\n" + BrightScriptEmitter.ProgramMarker + "\n", StringComparison.Ordinal));
         return text.Substring(marker + BrightScriptEmitter.ProgramMarker.Length + 2);
+    }
+
+    /// <summary>
+    /// The statements of BrightScript text, one for each line that has one, in lower case (the
+    /// language does not tell upper case from lower case), without what stands in a string and
+    /// without the comment of the line: what is left are the words of the language and the
+    /// names of the program. A string holds no quote but a doubled one, which ends one string
+    /// and begins the next here; nothing of either is kept.
+    /// </summary>
+    public static List<string> Statements(string text)
+    {
+        var statements = new List<string>();
+        foreach (string line in text.Split('\n'))
+        {
+            var statement = new System.Text.StringBuilder();
+            bool inString = false;
+            foreach (char c in line)
+            {
+                if (c == '"') { inString = !inString; continue; }
+                if (inString) continue;
+                if (c == '\'') break;
+                statement.Append(char.ToLowerInvariant(c));
+            }
+            Assert.False(inString, "A string that does not end: " + line);
+            string trimmed = statement.ToString().Trim();
+            if (trimmed.Length > 0 && !trimmed.StartsWith("rem ", StringComparison.Ordinal) && trimmed != "rem") statements.Add(trimmed);
+        }
+        return statements;
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex Word = new("[a-z_][a-z0-9_]*", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    /// <summary>
+    /// The statements of a whole program, runtime included, that have one of the words as a word
+    /// of its own: "try", "catch", "throw" and "continue" are reserved words of BrightScript,
+    /// and CS2X gives no name of a program such a word, so a statement that has one uses it.
+    /// The simulator has the whole language whatever the platform is, so this, and not a run,
+    /// shows that a program for an older Roku OS has nothing that OS lacks.
+    /// </summary>
+    public static List<string> StatementsWith(BrightScriptCompileResult compiled, params string[] words)
+    {
+        return Statements(Source(compiled))
+            .Where(statement => Word.Matches(statement).Any(word => words.Contains(word.Value)))
+            .ToList();
     }
 
     /// <summary>The runtime part of a program: everything above the line BrightScriptEmitter.ProgramMarker.</summary>
@@ -204,11 +260,11 @@ internal static class BrightScriptTestEnvironment
     }
 
     /// <summary>Runs a program and compares what it printed and its exit code with the expected ones.</summary>
-    public static ProcessResult AssertRuns(string program, BuildOptions options, bool debug = false)
+    public static ProcessResult AssertRuns(string program, BuildOptions options, bool debug = false, string platform = PlatformName)
     {
-        BrightScriptCompileResult compiled = Transpile(program, options, debug);
+        BrightScriptCompileResult compiled = Transpile(program, options, debug, platform);
         Assert.True(compiled.Success, "Transpiling failed:\n" + string.Join("\n", compiled.Diagnostics));
-        Assert.Equal(PlatformName, compiled.Emit!.Platform.Name);
+        Assert.Equal(platform, compiled.Emit!.Platform.Name);
         AssertFiles(compiled.Emit);
 
         SkipWithoutSimulator();

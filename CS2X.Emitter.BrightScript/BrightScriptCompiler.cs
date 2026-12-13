@@ -43,7 +43,7 @@ public static class BrightScriptCompiler
     public static Target Target { get; } = new(
         "brightscript",
         "BrightScript source: a Roku channel with one source file, which a Roku device runs",
-        "Roku platforms (Roku OS 11.5 and later as roku-11.5)",
+        "Roku platforms (Roku OS from a version on: roku-11.5, roku-9.4, roku-7.0)",
         platform => platform is RokuPlatform,
         DefaultPlatform);
 

@@ -38,6 +38,15 @@ public sealed class BrightScriptEmitterOptions
     /// <summary>Accepted for every target. A BrightScript local has no value before it is assigned, so nothing changes.</summary>
     public bool StackNulling { get; set; }
 
+    /// <summary>
+    /// Build the program without try, catch and throw ("cs2x --no-try-catch"), as a platform
+    /// before Roku OS 9.4 is always built (<see cref="BrightScriptEmitter.WritesTryCatch"/>):
+    /// no catch clause is entered, the code of a finally block and the Dispose of a using
+    /// statement still run on every way out that is no error, and something thrown reports
+    /// itself and ends the program.
+    /// </summary>
+    public bool NoTryCatch { get; set; }
+
     /// <summary>Turns every check on: what "cs2x --checks" does.</summary>
     public void EnableAllChecks()
     {

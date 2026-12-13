@@ -76,7 +76,7 @@ How PortableGC finds the references that running code holds is decided by the pl
 
 A program is built for maximum performance by default. Nothing is checked in order to raise an exception, and what a check would have caught is undefined behaviour, as in C. These options turn checks on. There is no option that turns one off.
 
-Each option applies to the whole build: every project, the core library included. They are not read from project files. `throw`, `try`, `catch` and `finally` work in every build.
+Each option applies to the whole build: every project, the core library included. They are not read from project files. `throw`, `try`, `catch` and `finally` work in every build but one without `try` and `catch` (see "A program without try and catch").
 
 | Option | Default | With it |
 |---|---|---|
@@ -89,6 +89,44 @@ Each option applies to the whole build: every project, the core library included
 | `--stack-nulling` | off | The locals of generated functions start as zero. Without it they start uninitialized. `[SkipLocalsInit]` in source has no effect either way. |
 
 C# code can test these with `#if`. Each symbol is defined in every project exactly when its option is on: `CS2X_NULL_CHECKS`, `CS2X_BOUNDS_CHECKS`, `CS2X_CAST_CHECKS`, `CS2X_ARITHMETIC_CHECKS`, `CS2X_ARGUMENT_CHECKS`, `CS2X_STACK_NULLING`.
+
+### A program without try and catch
+
+| Option | Default | With it |
+|---|---|---|
+| `--no-try-catch` | off; on by itself for a platform whose language has no `try` and `catch` (`roku-7.0`) | The program is built without `try` and `catch`: nothing that is thrown is caught, and something thrown ends the program. |
+
+- **For the target `brightscript` only.** It is refused for the targets `c`, `js`, `java` and `python`. A C program without `try` and `catch` is for embedded platforms, which do not exist yet: nothing of it is built.
+- **The platform decides by itself.** A program for a platform whose language has no `try` and `catch` is built this way without the option: `roku-7.0`, since BrightScript has `try`, `catch` and `throw` from Roku OS 9.4 on. The option builds a program for a newer platform the same way.
+- **A `catch` clause is never entered.** It is not in the program at all.
+- **A `finally` block still runs** on every way out of its `try` that is no error: the end of the body, `return`, `break`, `continue` and `goto`. So does what is a `finally` block in C#: the `Dispose` of a `using` statement and of a `foreach`. A value that is returned is evaluated before the `finally` block runs, as in C#.
+- **`throw` ends the program.** The exception is reported as one that nothing caught (`Unhandled exception. System.InvalidOperationException: the message`, on standard error with `--run` and on the debug console of a device), and the program ends there, with exit code 1 where it has one. No `finally` block runs for it, and nothing after it. A check that fails (`--bounds-checks` and the others) throws its exception the same way.
+- Such a program is for code that throws only for what cannot go on. Code that throws and catches in order to go on (a parser that reports a wrong input with an exception) has to test for it instead.
+- C# code can test for such a build with `#if`: the symbol `CS2X_NO_TRY_CATCH` is defined in every project of it, the core library included.
+
+```csharp
+static int Read(string name)                  // built without try and catch:
+{                                             //
+    using (var file = new Resource(name))     //   file = new Resource(name)
+    {                                         //
+        try                                   //
+        {                                     //
+            if (file.IsEmpty) return 0;       //   if file.IsEmpty: the result is 0, go on at "Count()"
+            return file.Parse();              //   else: the result is file.Parse(); a throw in Parse ends the program
+        }                                     //
+        catch (FormatException)               //   (never entered, and not in the program)
+        {                                     //
+            return -1;                        //
+        }                                     //
+        finally                               //
+        {                                     //
+            Count();                          //   Count()
+        }                                     //
+    }                                         //   file.Dispose()
+}                                             //   return the result
+```
+
+The test program is `Tests/BrightScript/NoTryCatch`, and the test applications run on `roku-7.0` to their end or to their first `throw`.
 
 ### Collection layout (speed or memory)
 
@@ -185,17 +223,18 @@ A target is the output: what the program is transpiled to.
 - BrightScript has functions, numbers, strings, arrays and associative arrays. An object of a class is an associative array with its fields and the table of its class, and a method is a function of the file that takes the object first, so a call that is not virtual looks nothing up. A struct is an associative array that nothing shares: it is copied where C# copies the value. A delegate is an associative array with the function and the object it is called with. A `ref` or `out` parameter is passed in an array of one element; a field or an array element that is passed by reference is copied into it and copied back when the call ends, and a struct is passed as it is. Generic types and generic methods are one type or one function for each combination of types they are used with.
 - `int`, `char`, `byte`, `sbyte`, `short`, `ushort` and an enum are the `Integer` of BrightScript (32 bits), `uint`, `long` and `ulong` are its `LongInteger` (64 bits, signed), `float` is its `Float` and `double` its `Double` (see "Numbers on each target"). A string is the `String` of BrightScript and null is `invalid`. An array is an `roArray`.
 - BrightScript does not tell upper case from lower case in a name. Two names of a program that differ in case only, and a name that is a word or a function of BrightScript (`end`, `step`, `rem`, `m`, `Len`, `Count`), are other names in the file (`Count_2`, `step_2`, `f_count`). A program sees nothing of it.
-- `try`, `catch`, `finally` and `throw` are those of BrightScript; `finally`, a `catch` for one type and `switch` are written as statements, since BrightScript has none.
+- `try`, `catch`, `finally` and `throw` are those of BrightScript; `finally`, a `catch` for one type and `switch` are written as statements, since BrightScript has none. BrightScript has `try`, `catch` and `throw` from Roku OS 9.4 on: a program for an older platform (`roku-7.0`), or one built with `--no-try-catch`, has none of them (see "A program without try and catch").
+- `continue` is the `continue for` and `continue while` of BrightScript, which it has from Roku OS 11.5 on. A program for an older platform (`roku-9.4`, `roku-7.0`) has no such statement: what follows an `if` that continues is written as the other branch of that `if`, and where that is not enough the round of the loop is a loop of one round, which `continue` leaves. It runs the same, and a little slower in such a loop.
 - The garbage collector is the one of the Roku device: reference counts, and a collector for objects that refer to each other. No method of `GC` throws. `GC.Collect()` asks BrightScript for a collection (`RunGarbageCollector`). `GC.GetTotalMemory()` and `GC.CollectionCount()` return 0: BrightScript does not say how much memory is in use and does not count its collections. They are silent; in a build with `--debug` a method that returns 0 for that reason says so once.
 - There are no threads. `lock` is its body alone, `Interlocked` and `Volatile` are their C# code, a `[ThreadStatic]` field is a static field, `Thread.Sleep` waits, and `Thread.Yield()` returns false. A program that can start a thread, or that asks who holds a lock or waits on one (`Monitor.Wait`, `Pulse`, `IsEntered`), is refused when it is transpiled.
 - The checks (`--null-checks` and the others) are the same options as for C, and a check raises the same exception at the same point. A check is written into the program where the C# has the operation, so a build without checks has none. Without them, what a check would have caught is not undefined: it is the answer BrightScript gives, or an error of BrightScript (see "Without the checks (BrightScript target)").
 - `--single-file` and `--stack-nulling` are taken and change nothing: the program is always one source file, and a local of BrightScript has no value before it is assigned.
 - Unsafe code and native code in a project are refused when the program is transpiled.
-- Refused on the command line for this target: `--multi-file`, `--compiler`, `--gc`, `--bdwgc`, `--collections` and `--thread-emulation`.
+- Refused on the command line for this target: `--multi-file`, `--compiler`, `--gc`, `--bdwgc`, `--collections` and `--thread-emulation`. `--no-try-catch` is an option of this target alone.
 - On a device a program has no command line, no standard error and no exit code: `Main` gets no arguments, everything the program writes is on the debug console of the device (port 8085), and the channel ends when `Main` returns. `cs2x` does not talk to a device: sideload the `.zip` file with the developer page of the device.
 - `--run` runs the program on this machine, in brs-node (see "Compilers"). There it has all three: what follows `--` are the arguments of `Main`, the message of an exception nothing caught is on standard error, and the exit code is the one `Main` returns, 1 after an exception nothing caught, and 1 after an error of BrightScript.
 - Calls can nest 1024 deep on a Roku OS before 16.0, and 8192 deep from it on. Deeper than that is an error of BrightScript that ends the program.
-- The target is tested in brs-node 2.7.3 only, which simulates Roku OS 16.0 and interprets a program far slower than a device runs it. Nothing was run on a Roku device. What a device may do differently is under "What was only run in the simulator (BrightScript target)". Roku OS before 11.5, SceneGraph, and everything of a channel beyond its `Main` (screens, the remote control, the store) are not part of the target.
+- The target is tested in brs-node 2.7.3 only, which simulates Roku OS 16.0 and interprets a program far slower than a device runs it. Nothing was run on a Roku device. What a device may do differently is under "What was only run in the simulator (BrightScript target)". The simulator has the whole language whatever the platform is, so a run there does not show that a program for `roku-9.4` or `roku-7.0` has nothing its Roku OS lacks: the tests read the program for the statements the platform lacks, and run it for what it does. Roku OS before 7.0, SceneGraph, and everything of a channel beyond its `Main` (screens, the remote control, the store) are not part of the target.
 
 ## Platforms
 
@@ -289,15 +328,19 @@ The platforms of the target `python`. Python 2 and Python 3 are two languages to
 
 ### Roku platforms
 
-The platform of the target `brightscript`: a Roku OS release. The program may use the BrightScript of that release, and runs on a Roku device with that release or a later one.
+The platforms of the target `brightscript`: each is a Roku OS release. The program may use the BrightScript of that release, and runs on a Roku device with that release or a later one.
 
 | Platform | What the program runs on | What it needs there |
 |---|---|---|
 | `roku-11.5` | a Roku streaming player or television with Roku OS 11.5 or later | `try`, `catch` and `throw` (Roku OS 9.4), `continue for` and `continue while` (Roku OS 11.5), the 64-bit integer `LongInteger` (Roku OS 7.0), and the components `roArray` and `roAssociativeArray` |
+| `roku-9.4` | a Roku device with Roku OS 9.4 or later | the same without `continue for` and `continue while`: the program has no such statement |
+| `roku-7.0` | a Roku device with Roku OS 7.0 or later | the same without `continue for` and `continue while` and without `try`, `catch` and `throw`: the program is built as with `--no-try-catch` (see "A program without try and catch") |
 
 - `roku-11.5` is what `--target brightscript` gets without `--platform`. It is not this machine: the same channel runs on every Roku device that has such a Roku OS.
-- The name is a minimum. Nothing a program uses is newer than Roku OS 11.5.
-- Older releases of Roku OS are not platforms.
+- The name is a minimum. Nothing a program uses is newer than the Roku OS of its platform, so a program for `roku-7.0` runs on every newer Roku OS as well, without `try` and `catch` there too.
+- The Roku OS release decides what the program is built with, and nothing else does: `try`, `catch` and `throw` from Roku OS 9.4 on, `continue for` and `continue while` from Roku OS 11.5 on. A platform for a release between two of these is the older of the two.
+- `roku-7.0` is the oldest platform: the release that brought `LongInteger`, which `long`, `ulong` and `uint` are. Older releases of Roku OS are not platforms.
+- What the older platforms have is taken from the release notes and the language reference of Roku. The library functions a program uses were not checked against each release one by one: Roku documents the release of few of them.
 
 ## Compilers
 
@@ -359,7 +402,7 @@ The target `brightscript` has no compiler either: a Roku device compiles a chann
 
 | Runs programs for | What | How it is found |
 |---|---|---|
-| `roku-11.5` | brs-node (2.7.3 is the one CS2X is tested with), on node.js | `CS2X_BRS`: its script `brs.cli.js`, or the folder it was installed into (`npm install --prefix <folder> brs-node`). Without the variable, `brs-cli` on `PATH`. node.js: `CS2X_NODE`, then `node` on `PATH`, then the one `EMSDK_NODE` names |
+| `roku-11.5`, `roku-9.4`, `roku-7.0` | brs-node (2.7.3 is the one CS2X is tested with), on node.js | `CS2X_BRS`: its script `brs.cli.js`, or the folder it was installed into (`npm install --prefix <folder> brs-node`). Without the variable, `brs-cli` on `PATH`. node.js: `CS2X_NODE`, then `node` on `PATH`, then the one `EMSDK_NODE` names |
 
 - When `CS2X_BRS` is set, nothing else is looked at.
 - brs-node has one output and no exit code of the program. With `--run` the runtime of a program marks what belongs on standard error and writes its exit code there, and `cs2x` takes the marks out again; on a device nothing is marked.
@@ -394,6 +437,7 @@ All of these end with exit code 2 and a message on standard error.
 | `--compiler` with anything but `javac` or `auto` with `--target java` | A Java program is compiled by the Java compiler of a JDK. |
 | `--multi-file`, `--compiler`, `--gc`, `--bdwgc` or `--thread-emulation` with `--target python` | The message says why the option is not one of Python. |
 | `--multi-file`, `--compiler`, `--gc`, `--bdwgc`, `--collections` or `--thread-emulation` with `--target brightscript` | The message says why the option is not one of BrightScript. |
+| `--no-try-catch` with a target other than `brightscript` | A program without `try` and `catch` can only be built for the target `brightscript`. |
 | `--gc` with anything but `portable` or `boehm` | |
 | `--thread-emulation=` with anything but `stackful` or `nested` | |
 

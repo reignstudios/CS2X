@@ -68,6 +68,7 @@ public static class Program
         bool run = false;
         bool optimize = true;
         bool quiet = false;
+        bool noTryCatch = false;
         Target target = Targets[0];
         var emitterOptions = new CEmitterOptions();
         var programArguments = new List<string>();
@@ -235,6 +236,9 @@ public static class Program
                     notForPython.Add(argument);
                     notForBrightScript.Add(argument);
                     break;
+                case "--no-try-catch":
+                    noTryCatch = true;
+                    break;
                 case "-q":
                 case "--quiet":
                     quiet = true;
@@ -270,6 +274,13 @@ public static class Program
             return ExitUsage;
         }
 
+        // A program without try and catch: the BrightScript target can build one, and no other target yet.
+        if (noTryCatch && !ReferenceEquals(target, BrightScriptCompiler.Target))
+        {
+            Console.Error.WriteLine($"cs2x: option '--no-try-catch' is not for target '{target.Name}': a program without try and catch can only be built for the target brightscript.");
+            return ExitUsage;
+        }
+
         if (ReferenceEquals(target, JSCompiler.Target))
         {
             return BuildJavaScript(project, output, emitterOptions, onlyC, run, debug: !optimize, quiet, programArguments);
@@ -287,7 +298,7 @@ public static class Program
 
         if (ReferenceEquals(target, BrightScriptCompiler.Target))
         {
-            return BuildBrightScript(project, output, emitterOptions, notForBrightScript, run, debug: !optimize, quiet, programArguments);
+            return BuildBrightScript(project, output, emitterOptions, notForBrightScript, noTryCatch, run, debug: !optimize, quiet, programArguments);
         }
 
         if (!string.Equals(emitterOptions.GarbageCollector, CEmitter.PortableCollector, StringComparison.OrdinalIgnoreCase)
@@ -732,7 +743,7 @@ public static class Program
     }
 
     /// <summary>"cs2x --target brightscript": writes the program as a Roku channel, and runs it in brs-node for --run.</summary>
-    private static int BuildBrightScript(string project, string? output, CEmitterOptions given, List<string> refused, bool run, bool debug, bool quiet, List<string> programArguments)
+    private static int BuildBrightScript(string project, string? output, CEmitterOptions given, List<string> refused, bool noTryCatch, bool run, bool debug, bool quiet, List<string> programArguments)
     {
         if (refused.Count > 0)
         {
@@ -758,7 +769,8 @@ public static class Program
             CastChecks = given.CastChecks,
             ArithmeticChecks = given.ArithmeticChecks,
             ArgumentChecks = given.ArgumentChecks,
-            StackNulling = given.StackNulling
+            StackNulling = given.StackNulling,
+            NoTryCatch = noTryCatch
         };
 
         string projectFile;
@@ -1035,9 +1047,13 @@ public static class Program
                                          (Python 2.7). Python 2 and Python 3 are two languages:
                                          a program for one says so when the other starts it,
                                          and ends with exit code 70.
-                                         The target brightscript has one platform: roku-11.5 (a
-                                         Roku device with Roku OS 11.5 or later; the default for
-                                         brightscript).
+                                         The target brightscript has three, each a Roku device
+                                         with a Roku OS or a later one: roku-11.5 (Roku OS 11.5;
+                                         the default for brightscript), roku-9.4 (Roku OS 9.4,
+                                         whose BrightScript has no continue: a loop is written
+                                         without it) and roku-7.0 (Roku OS 7.0, whose
+                                         BrightScript has no try, catch and throw either: the
+                                         program is built as with --no-try-catch).
               -o, --output <dir>         where to write the C, JavaScript, Java, Python or
                                          BrightScript code, and the executable or the .jar when
                                          one is built
@@ -1123,7 +1139,8 @@ public static class Program
             nothing is checked in order to raise an exception, and what a check would have caught
             is undefined behaviour, as in C. These options turn checks on. Each one applies to the
             whole build: every project, the core library included. They are not read from project
-            files. throw, try, catch and finally work in every build. (In a Python program what a
+            files. throw, try, catch and finally work in every build but one without try and catch
+            (--no-try-catch, below). (In a Python program what a
             check would have caught is an error of Python, or the answer of Python: no catch of
             the program sees the error, and it ends the program with exit code 1. In a BrightScript
             program it is mostly the answer of BrightScript and no error: an element outside an
@@ -1157,8 +1174,24 @@ public static class Program
                                          one of the target.
             C# code can test an option with #if: CS2X_NULL_CHECKS, CS2X_BOUNDS_CHECKS,
             CS2X_CAST_CHECKS, CS2X_ARITHMETIC_CHECKS, CS2X_ARGUMENT_CHECKS and CS2X_STACK_NULLING
-            are defined in every project exactly when the option is on, and
-            CS2X_COLLECTIONS_MEMORY when the collections have the memory layout.
+            are defined in every project exactly when the option is on,
+            CS2X_COLLECTIONS_MEMORY when the collections have the memory layout, and
+            CS2X_NO_TRY_CATCH in a build without try and catch.
+
+            Exceptions (throw, try, catch, finally, using).
+
+                  --no-try-catch         build the program without try, catch and throw, for the
+                                         target brightscript only. No catch clause is entered.
+                                         The code of a finally block and the Dispose of a using
+                                         statement still run on every way out of the body that
+                                         is no error (its end, return, break, continue, goto).
+                                         Something thrown is not recoverable: it is reported
+                                         as an unhandled exception and ends the program with
+                                         exit code 1, and no finally block runs for it. A
+                                         platform whose BrightScript has no try and catch is
+                                         always built this way (roku-7.0); the option does the
+                                         same on a newer one. Not for the targets c, js, java
+                                         and python.
 
             Threads (System.Threading: Thread, lock, Lock, Monitor, Interlocked, [ThreadStatic]).
             A program that starts threads gets threads of the system where the platform has them

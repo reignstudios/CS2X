@@ -80,6 +80,9 @@ internal sealed class PBlock
         Nodes.AddRange(other.Nodes);
         Loud += other.Loud;
     }
+
+    /// <summary>Takes the statements from <paramref name="index"/> on out of the block.</summary>
+    public void RemoveFrom(int index) => Nodes.RemoveRange(index, Nodes.Count - index);
 }
 
 internal sealed class PIf : PNode
@@ -158,6 +161,12 @@ internal sealed class BrightScriptCode
     private readonly string _jumpVariable;
     private readonly string _method;
 
+    /// <summary>The function that reports what is raised and ends the program, in a build without try and catch; null where "throw" is written.</summary>
+    private readonly string? _unhandled;
+
+    /// <summary>True when "continue while" can be written: the BrightScript of the platform has it.</summary>
+    private readonly bool _hasContinue;
+
     private readonly Dictionary<PTarget, List<(PJump Jump, bool ThroughTry)>> _jumps = new();
     private readonly HashSet<PJump> _dropped = new();
     private readonly HashSet<PLabeled> _loops = new();
@@ -183,11 +192,13 @@ internal sealed class BrightScriptCode
 
     private readonly List<Frame> _frames = new();
 
-    public BrightScriptCode(PBlock body, string jumpVariable, string method)
+    public BrightScriptCode(PBlock body, string jumpVariable, string method, string? unhandled, bool hasContinue)
     {
         _body = body;
         _jumpVariable = jumpVariable;
         _method = method;
+        _unhandled = unhandled;
+        _hasContinue = hasContinue;
         Analyze(body, new List<PNode>());
         UsesJumpVariable = FindsFarJump(body, new List<Frame>());
     }
@@ -301,6 +312,22 @@ internal sealed class BrightScriptCode
 
     private void Decide(PLoop loop)
     {
+        if (!_hasContinue)
+        {
+            // No "continue while": the round has to end where "continue" stands. What follows an "if" that
+            // continues goes into its other branch, and a "continue" that is then still followed by
+            // something leaves a loop of one round that is the body.
+            Rearrange(loop.Body, loop);
+            DropLast(loop.Body, loop, PJumpKind.Continue);
+            foreach ((PJump jump, _) in Jumps(loop))
+            {
+                if (jump.Kind != PJumpKind.Continue || _dropped.Contains(jump)) continue;
+                _bodyLoops.Add(loop);
+                break;
+            }
+            return;
+        }
+
         // A "continue" at the end of the body is where the round ends anyway. One the program wrote stays where
         // it is the "continue" of BrightScript: in a loop with nothing to do after each round.
         DropLast(loop.Body, loop, PJumpKind.Continue, keepWritten: loop.Tail == null || loop.Tail.Count == 0);
@@ -316,6 +343,73 @@ internal sealed class BrightScriptCode
         }
         if (count == 0) return;
         if (throughTry || count * Size(loop.Tail) > 12) _bodyLoops.Add(loop);
+    }
+
+    /// <summary>True when the block has a "continue" of the loop that is not in a loop inside it.</summary>
+    private static bool Continues(PBlock block, PLoop loop)
+    {
+        foreach (PNode node in block.Nodes)
+        {
+            switch (node)
+            {
+                case PJump jump:
+                    if (jump.Kind == PJumpKind.Continue && ReferenceEquals(jump.Target, loop)) return true;
+                    break;
+                case PIf choice:
+                    if (Continues(choice.Then, loop) || (choice.Else != null && Continues(choice.Else, loop))) return true;
+                    break;
+                case PTry attempt:
+                    if (Continues(attempt.Body, loop) || Continues(attempt.Catch, loop)) return true;
+                    break;
+                case PLoop inner:
+                    if (Continues(inner.Body, loop) || (inner.Tail != null && Continues(inner.Tail, loop))) return true;
+                    break;
+                case PLabeled labeled:
+                    if (Continues(labeled.Body, loop)) return true;
+                    break;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>True when the block never runs on into what follows it: its last statement is a jump that is written.</summary>
+    private bool Leaves(PBlock block) => block.Nodes.Count > 0 && block.Nodes[^1] is PJump jump && !_dropped.Contains(jump);
+
+    /// <summary>
+    /// For a platform without "continue while". <paramref name="block"/> is where a round of
+    /// the loop ends. An "if" in it with a "continue" of the loop in one branch, where that
+    /// branch never runs on into what follows the "if": what follows is only reached from the
+    /// other branch, and is put there. Nothing is written twice and nothing changes its order.
+    ///
+    ///       if skip then                      if not (skip) then
+    ///           continue while                    ...
+    ///       end if                            end if
+    ///       ...
+    /// </summary>
+    private void Rearrange(PBlock block, PLoop loop)
+    {
+        for (int i = 0; i < block.Nodes.Count; i++)
+        {
+            if (block.Nodes[i] is not PIf choice) continue;
+            bool then = Continues(choice.Then, loop);
+            bool otherwise = choice.Else != null && Continues(choice.Else, loop);
+            if (!then && !otherwise) continue;
+
+            if (i < block.Nodes.Count - 1)
+            {
+                PBlock into;
+                if (Leaves(choice.Then)) into = choice.Else ??= new PBlock();
+                else if (choice.Else != null && Leaves(choice.Else)) into = choice.Then;
+                else return;
+                for (int k = i + 1; k < block.Nodes.Count; k++) into.Add(block.Nodes[k]);
+                block.RemoveFrom(i + 1);
+            }
+
+            // The "if" is where the round ends now, and so is the end of each of its branches.
+            Rearrange(choice.Then, loop);
+            if (choice.Else != null) Rearrange(choice.Else, loop);
+            return;
+        }
     }
 
     /// <summary>The loop of BrightScript a jump means, as an index into <paramref name="frames"/>.</summary>
@@ -420,7 +514,7 @@ internal sealed class BrightScriptCode
                 w.Line(jump.Value == null ? "return" : "return " + jump.Value);
                 return;
             case PJumpKind.Raise:
-                w.Line("throw " + jump.Value);
+                w.Line(_unhandled != null ? $"{_unhandled}({jump.Value})" : "throw " + jump.Value);
                 return;
         }
 
@@ -518,7 +612,7 @@ internal sealed class BrightScriptCode
                             w.Close("end while");
                             _frames.RemoveAt(_frames.Count - 1);
                             Dispatch(inner, w);
-                            Statements(loop.Tail!, w);
+                            if (loop.Tail != null) Statements(loop.Tail, w);
                         }
                         else
                         {
