@@ -403,53 +403,58 @@ public sealed partial class PythonEmitter
         }
     }
 
-    private Py Conditional(IRConditional conditional, PBlock pre)
-    {
-        Py condition = Expr(conditional.Condition, pre);
+    private Py Conditional(IRConditional conditional, PBlock pre) => Choice(IRChoice.Of(conditional)!, pre);
 
-        // Only one of the two is evaluated: what either needs done first cannot stand before the choice.
+    private Py Logical(IRBinary binary, PBlock pre) => Choice(IRChoice.Of(binary)!, pre);
+
+    /// <summary>
+    /// "&amp;&amp;", "||" and "c ? a : b", from the parts IntermediateSyntax takes them apart into
+    /// (<see cref="IRChoice"/>). Python has all three as expressions ("and", "or",
+    /// "a if c else b"), which are written where the parts that are not always evaluated are
+    /// expressions. Where one of them needs statements of its own, which is known once it is
+    /// written, the statements of the lowered form store the value into a temporary: what a part
+    /// needs done first cannot stand before the choice.
+    /// </summary>
+    private Py Choice(IRChoice choice, PBlock pre)
+    {
+        Py test = Expr(choice.Test, pre);
         var first = new PBlock();
+        Py chosen = Expr(choice.Chosen, first);
+
+        if (choice.TestIsValue)
+        {
+            if (first.Count == 0)
+            {
+                int prec = choice.ChosenWhen ? PrecAnd : PrecOr;
+                return new Py($"{P(test, prec)} {(choice.ChosenWhen ? "and" : "or")} {P(chosen, prec + 1)}", prec);
+            }
+
+            string value = NewTemporary();
+            pre.Add($"{value} = {test.Text}");
+            var evaluated = new PIf(choice.ChosenWhen ? value : "not " + value);
+            evaluated.Then.Append(first);
+            evaluated.Then.Add($"{value} = {chosen.Text}");
+            pre.Add(evaluated);
+            return Atom(value);
+        }
+
         var second = new PBlock();
-        Py whenTrue = Expr(conditional.WhenTrue, first);
-        Py whenFalse = Expr(conditional.WhenFalse, second);
+        Py otherwise = Expr(choice.Otherwise!, second);
         if (first.Count == 0 && second.Count == 0)
         {
-            return new Py($"{P(whenTrue, PrecOr)} if {P(condition, PrecOr)} else {P(whenFalse, PrecConditional)}", PrecConditional);
+            return new Py($"{P(chosen, PrecOr)} if {P(test, PrecOr)} else {P(otherwise, PrecConditional)}", PrecConditional);
         }
 
         string result = NewTemporary();
-        var choice = new PIf(condition.Text);
-        choice.Then.Append(first);
-        choice.Then.Add($"{result} = {whenTrue.Text}");
-        choice.Else = new PBlock();
-        choice.Else.Append(second);
-        choice.Else.Add($"{result} = {whenFalse.Text}");
-        pre.Add(choice);
+        var branches = new PIf(test.Text);
+        branches.Then.Append(first);
+        branches.Then.Add($"{result} = {chosen.Text}");
+        branches.Else = new PBlock();
+        branches.Else.Append(second);
+        branches.Else.Add($"{result} = {otherwise.Text}");
+        pre.Add(branches);
         return Atom(result);
     }
-
-    /// <summary>"&amp;&amp;" and "||": the right operand is only evaluated when the left one says so.</summary>
-    private Py Logical(IRBinary binary, PBlock pre)
-    {
-        bool and = binary.Operator == IRBinaryOperator.LogicalAnd;
-        Py left = Expr(binary.Left, pre);
-        var own = new PBlock();
-        Py right = Expr(binary.Right, own);
-        if (own.Count == 0)
-        {
-            int prec = and ? PrecAnd : PrecOr;
-            return new Py($"{P(left, prec)} {(and ? "and" : "or")} {P(right, prec + 1)}", prec);
-        }
-
-        string result = NewTemporary();
-        pre.Add($"{result} = {left.Text}");
-        var choice = new PIf(and ? result : "not " + result);
-        choice.Then.Append(own);
-        choice.Then.Add($"{result} = {right.Text}");
-        pre.Add(choice);
-        return Atom(result);
-    }
-
     // ---------------------------------------------------------------------------------------------
     // Storage locations
     // ---------------------------------------------------------------------------------------------

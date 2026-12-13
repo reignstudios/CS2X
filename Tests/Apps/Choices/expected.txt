@@ -1,0 +1,25 @@
+false && store: False 0 calls 1
+true && store: True 3 calls 3
+true && false: False 5 calls 5
+true || store: True 5 calls 6
+false || false: False 8 calls 8
+false || store: True 10 calls 10
+&& chain: False 3 calls 10
+|| chain: True 3 calls 10
+mixed: True 3 calls 10
+elements: True 229 calls 10
+first branch: True 1 calls 11
+second branch: True 1 calls 13
+nested: True 5 calls 15
+argument: True 7 calls 16
+operands: True 9 calls 16
+condition: True 12 calls 17
+more!
+for with two steps: 40
+do with continue: 7 10
+do once: 107
+for without a test: 4
+do with a test that counts: 12 4
+for with a test that stores: 14
+while with a test that stores: 20 6 calls 18
+nested loops: 3099
