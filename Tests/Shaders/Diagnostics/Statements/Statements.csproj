@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The statements a shader does not have, and recursion: each line marked "expect" is refused by the analyzer. -->
+
+</Project>

@@ -67,7 +67,7 @@ public sealed class PlatformTests
     public void The_catalog_has_the_Windows_profiles_the_hosted_platforms_the_JavaScript_platforms_and_the_Java_platform_and_nothing_else()
     {
         Assert.Equal(
-            new[] { "win-xp", "win-xp-x64", "win-7", "win-7-x86", "win-10", "win-10-x86", "win-10-arm64", "win-11", "win-11-arm64", "wasm-2.0", "asmjs", "nacl-37", "nacl-37-x86", "pnacl-37", "es-2015", "chrome-41", "firefox-40", "safari-9", "node-4", "java-25", "python-3.4", "python-2.7", "roku-11.5", "roku-9.4", "roku-7.1" },
+            new[] { "win-xp", "win-xp-x64", "win-7", "win-7-x86", "win-10", "win-10-x86", "win-10-arm64", "win-11", "win-11-arm64", "wasm-2.0", "asmjs", "nacl-37", "nacl-37-x86", "pnacl-37", "es-2015", "chrome-41", "firefox-40", "safari-9", "node-4", "java-25", "python-3.4", "python-2.7", "roku-11.5", "roku-9.4", "roku-7.1", "hlsl-6.0", "hlsl-5.1", "hlsl-5.0", "hlsl-4.1", "hlsl-4.0", "hlsl-3.0", "hlsl-2.0", "hlsl-1.4", "hlsl-1.3", "hlsl-1.2", "hlsl-1.1" },
             PlatformCatalog.Names);
 
         // A hosted platform runs inside a host: it has no operating system and no executable format of its own, and pointers of 32 bits.
@@ -88,7 +88,7 @@ public sealed class PlatformTests
         // The platform of the Java target is another (JavaTargetTests).
         Assert.Single(PlatformCatalog.All.OfType<JavaPlatform>());
 
-        foreach (Platform each in PlatformCatalog.All.Where(platform => platform is not HostedPlatform and not JavaScriptPlatform and not JavaPlatform and not PythonPlatform and not RokuPlatform))
+        foreach (Platform each in PlatformCatalog.All.Where(platform => platform is not HostedPlatform and not JavaScriptPlatform and not JavaPlatform and not PythonPlatform and not RokuPlatform and not HlslPlatform))
         {
             NativePlatform platform = Assert.IsType<NativePlatform>(each);
             Assert.Equal("native platform", platform.KindName);
@@ -127,7 +127,8 @@ public sealed class PlatformTests
     [InlineData("11")]
     [InlineData("")]
     [InlineData("classic_mac-os9")] // a future example, not a profile yet
-    [InlineData("hlsl-5.0")] // a future example, not a profile yet
+    [InlineData("hlsl-7.0")] // a version HLSL does not have
+    [InlineData("hlsl")] // the target, not a platform
     public void A_name_that_is_not_a_profile_is_not_found(string name)
     {
         Assert.Null(PlatformCatalog.Find(name));
@@ -251,7 +252,7 @@ public sealed class PlatformTests
     [Fact]
     public void The_C_target_supports_native_platforms_and_nothing_else()
     {
-        foreach (Platform platform in PlatformCatalog.All) Assert.Equal(platform is not (JavaScriptPlatform or JavaPlatform or PythonPlatform or RokuPlatform), CCompiler.Target.Supports(platform));
+        foreach (Platform platform in PlatformCatalog.All) Assert.Equal(platform is not (JavaScriptPlatform or JavaPlatform or PythonPlatform or RokuPlatform or HlslPlatform), CCompiler.Target.Supports(platform));
         Assert.True(CCompiler.Target.Supports(ClassicMacOS9()));
         Assert.False(CCompiler.Target.Supports(OtherKind()));
     }
@@ -607,7 +608,7 @@ public sealed class PlatformTests
     // ---- The command line -------------------------------------------------------------------------
 
     [Theory]
-    [InlineData("--platform", "win-9", "cs2x: unknown platform 'win-9'. The platforms are: win-xp, win-xp-x64, win-7, win-7-x86, win-10, win-10-x86, win-10-arm64, win-11, win-11-arm64, wasm-2.0, asmjs, nacl-37, nacl-37-x86, pnacl-37, es-2015, chrome-41, firefox-40, safari-9, node-4, java-25, python-3.4, python-2.7, roku-11.5, roku-9.4, roku-7.1. Run 'cs2x platforms' for what each one is.")]
+    [InlineData("--platform", "win-9", "cs2x: unknown platform 'win-9'. The platforms are: win-xp, win-xp-x64, win-7, win-7-x86, win-10, win-10-x86, win-10-arm64, win-11, win-11-arm64, wasm-2.0, asmjs, nacl-37, nacl-37-x86, pnacl-37, es-2015, chrome-41, firefox-40, safari-9, node-4, java-25, python-3.4, python-2.7, roku-11.5, roku-9.4, roku-7.1, hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1. Run 'cs2x platforms' for what each one is.")]
     [InlineData("--platform", "classic_mac-os9", "cs2x: unknown platform 'classic_mac-os9'.")]
     [InlineData("--platform", "win-11-x86", "cs2x: unknown platform 'win-11-x86'.")]
     [InlineData("--platform", "roku-7.0", "cs2x: unknown platform 'roku-7.0'.")]

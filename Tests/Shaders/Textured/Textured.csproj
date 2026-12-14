@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- A lit, textured shader that derives from a plain one: everything the HLSL target has in its simplest form. -->
+
+</Project>

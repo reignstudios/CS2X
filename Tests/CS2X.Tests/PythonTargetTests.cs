@@ -42,7 +42,7 @@ public sealed class PythonTargetTests
     [Fact]
     public void The_Python_target_is_for_the_Python_platforms_and_no_other_target_is()
     {
-        Assert.Equal(new[] { "c", "js", "java", "python", "brightscript" }, CS2X.CLI.Program.Targets.Select(target => target.Name));
+        Assert.Equal(new[] { "c", "js", "java", "python", "brightscript", "hlsl" }, CS2X.CLI.Program.Targets.Select(target => target.Name));
         Assert.Same(PythonCompiler.Target, Target.Find(CS2X.CLI.Program.Targets, "python"));
         Assert.Same(PythonCompiler.Target, Target.Find(CS2X.CLI.Program.Targets, "PYTHON"));
         Assert.Equal("Python platforms (Python 3 as python-3.4, Python 2.7 as python-2.7)", PythonCompiler.Target.SupportedPlatforms);
@@ -61,7 +61,7 @@ public sealed class PythonTargetTests
             Assert.Equal(each is PythonPlatform, PythonCompiler.Target.Supports(each));
             Assert.Equal(each is JavaPlatform, JavaCompiler.Target.Supports(each));
             Assert.Equal(each is JavaScriptPlatform, JSCompiler.Target.Supports(each));
-            Assert.Equal(each is not (PythonPlatform or JavaPlatform or JavaScriptPlatform or RokuPlatform), CCompiler.Target.Supports(each));
+            Assert.Equal(each is not (PythonPlatform or JavaPlatform or JavaScriptPlatform or RokuPlatform or HlslPlatform), CCompiler.Target.Supports(each));
         }
 
         // A Python program runs in a Python, so a program that names no platform is not for this machine: it is for Python 3.

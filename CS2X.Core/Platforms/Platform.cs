@@ -15,7 +15,8 @@ namespace CS2X.Core.Platforms;
 /// program written as Java. A Python platform (<see cref="PythonPlatform"/>) is a major version
 /// of Python from a minor version on, whose interpreters run a program written as Python. A
 /// Roku platform (<see cref="RokuPlatform"/>) is a version of Roku OS, whose devices run a
-/// program written as BrightScript.
+/// program written as BrightScript. An HLSL platform (<see cref="HlslPlatform"/>) is a version
+/// of HLSL, the shader model of the graphics hardware that runs a program written as shaders.
 /// Another kind of platform is another subclass, and a target says which platforms it supports.
 ///
 /// Names have the form family-version, or family-version-variant:
@@ -25,12 +26,15 @@ namespace CS2X.Core.Platforms;
 ///   java-25                Java SE 25 and later
 ///   python-3.4, python-2.7 Python 3 from 3.4 on; Python 2.7
 ///   roku-11.5              Roku OS 11.5 and later
+///   hlsl-5.0               HLSL 5.0: shader model 5.0
 ///   classic_mac-os9        (future example) Mac OS 9
 /// The family may contain "_" but no "-". The variant is the CPU architecture where the platform
 /// has one, left out for the one most machines of that platform have. A platform that never
 /// came in versions has none, and its name is the family alone: asmjs.
 ///
-/// A language is not a platform: C, and later a shader language such as HLSL 5.0, are targets.
+/// A language is not a platform: C, JavaScript and HLSL are targets. A version of a language
+/// that says what the program runs on is one: es-2015 for the target js, hlsl-5.0 for the
+/// target hlsl.
 /// </summary>
 public abstract class Platform
 {
@@ -487,6 +491,43 @@ public sealed class RokuPlatform : Platform
     /// of its own and no memory in common with this one.) The BrightScript target emulates
     /// the threads of a program on that one thread.
     /// </summary>
+    public ThreadSupport Threads => ThreadSupport.None;
+
+    /// <summary>Where the facts of this profile come from.</summary>
+    public IReadOnlyList<string> Sources { get; }
+}
+/// <summary>
+/// A platform whose programs are HLSL shaders: what runs them is graphics hardware, through a
+/// Direct3D that has the shader model of this version or a later one. The version of HLSL is
+/// the shader model: HLSL 5.0 is what a vs_5_0 and a ps_5_0 shader are written in. There is no
+/// operating system and no CPU a shader can reach, no memory it allocates and nothing it runs
+/// by itself: a program draws with it.
+/// </summary>
+public sealed class HlslPlatform : Platform
+{
+    public HlslPlatform(int major, int minor, string description, IReadOnlyList<string>? sources = null)
+        : base("hlsl", major.ToString(System.Globalization.CultureInfo.InvariantCulture) + "." + minor.ToString(System.Globalization.CultureInfo.InvariantCulture), description)
+    {
+        Major = major;
+        Minor = minor;
+        Sources = sources ?? Array.Empty<string>();
+    }
+
+    public override string KindName => "platform of HLSL";
+
+    /// <summary>The major version of the shader model: 5.</summary>
+    public int Major { get; }
+
+    /// <summary>The minor version of the shader model: 0.</summary>
+    public int Minor { get; }
+
+    /// <summary>The version as people write it: "HLSL 5.0".</summary>
+    public string VersionName => "HLSL " + Version;
+
+    /// <summary>True when the version is this one or a later one.</summary>
+    public bool IsAtLeast(int major, int minor) => Major > major || (Major == major && Minor >= minor);
+
+    /// <summary>A shader has no threads.</summary>
     public ThreadSupport Threads => ThreadSupport.None;
 
     /// <summary>Where the facts of this profile come from.</summary>

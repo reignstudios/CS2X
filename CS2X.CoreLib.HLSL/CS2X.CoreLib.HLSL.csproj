@@ -1,0 +1,44 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    CS2X.CoreLib.HLSL is the core library for the HLSL target. It replaces the .NET base class
+    library, as every core library does, and it is the smallest of them: a shader has no
+    objects, no strings, no exceptions and no collector, so the System namespace holds only
+    what the C# compiler needs to compile a program at all (System\System.cs).
+
+    What a shader is written with is in the namespace CS2X: the class Shader, which every
+    shader derives from and which has the functions of the shader language, the vector and
+    matrix types, the textures, and the attributes that say what a method, a struct or a field
+    is to the shader.
+
+    A core library is complete in itself and shares no source with another (AGENTS.md,
+    "Code shared between targets"). Vectors.cs, Matrices.cs and Intrinsics.cs are written by
+    Generate.ps1, which is not part of the build: change the script and run it, not the files.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>System</RootNamespace>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <NoStdLib>true</NoStdLib>
+    <NoStandardLibraries>true</NoStandardLibraries>
+    <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <GenerateTargetFrameworkAttribute>false</GenerateTargetFrameworkAttribute>
+    <RuntimeMetadataVersion>v4.0.30319</RuntimeMetadataVersion>
+    <ProduceReferenceAssembly>false</ProduceReferenceAssembly>
+    <DefineConstants>$(DefineConstants);CS2X_HLSL</DefineConstants>
+    <NoWarn>$(NoWarn);CS0626;CS0649;CS0169;CS0414;CS0660;CS0661;CS0824</NoWarn>
+  </PropertyGroup>
+
+  <!-- CoreLib is transpiled like any other code, so it must stay inside the HLSL target's subset too. -->
+  <ItemGroup>
+    <ProjectReference Include="..\CS2X.Analyzer.HLSL\CS2X.Analyzer.HLSL.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="Generate.ps1" />
+  </ItemGroup>
+
+</Project>

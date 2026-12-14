@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- A shader that is not marked [ShaderEmit]: the project has nothing to write, and CS2X says so. -->
+
+</Project>

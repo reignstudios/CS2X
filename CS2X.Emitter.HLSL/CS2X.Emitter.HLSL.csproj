@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    CS2X.Emitter.HLSL writes the shaders of a project as HLSL: one file of source for each
+    shader, the metadata of the shader next to it (CS2X.Shaders), and, with a compiler of the
+    Windows SDK or of the DirectX SDK of June 2010, the compiled stages.
+    It shares no source with another emitter.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\CS2X.Core\CS2X.Core.csproj" />
+    <ProjectReference Include="..\CS2X.Analyzer.HLSL\CS2X.Analyzer.HLSL.csproj" />
+    <ProjectReference Include="..\CS2X.Shaders\CS2X.Shaders.csproj" />
+  </ItemGroup>
+
+</Project>

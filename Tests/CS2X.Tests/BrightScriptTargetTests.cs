@@ -47,7 +47,7 @@ public sealed class BrightScriptTargetTests
     [Fact]
     public void The_BrightScript_target_is_for_the_Roku_platform_and_no_other_target_is()
     {
-        Assert.Equal(new[] { "c", "js", "java", "python", "brightscript" }, CS2X.CLI.Program.Targets.Select(target => target.Name));
+        Assert.Equal(new[] { "c", "js", "java", "python", "brightscript", "hlsl" }, CS2X.CLI.Program.Targets.Select(target => target.Name));
         Assert.Same(BrightScriptCompiler.Target, Target.Find(CS2X.CLI.Program.Targets, "brightscript"));
         Assert.Same(BrightScriptCompiler.Target, Target.Find(CS2X.CLI.Program.Targets, "BrightScript"));
         Assert.Equal("Roku platforms (Roku OS from a version on: roku-11.5, roku-9.4, roku-7.1)", BrightScriptCompiler.Target.SupportedPlatforms);
@@ -65,7 +65,7 @@ public sealed class BrightScriptTargetTests
             Assert.Equal(each is PythonPlatform, PythonCompiler.Target.Supports(each));
             Assert.Equal(each is JavaPlatform, JavaCompiler.Target.Supports(each));
             Assert.Equal(each is JavaScriptPlatform, JSCompiler.Target.Supports(each));
-            Assert.Equal(each is not (RokuPlatform or PythonPlatform or JavaPlatform or JavaScriptPlatform), CCompiler.Target.Supports(each));
+            Assert.Equal(each is not (RokuPlatform or PythonPlatform or JavaPlatform or JavaScriptPlatform or HlslPlatform), CCompiler.Target.Supports(each));
         }
 
         // A BrightScript program runs on a Roku device, so a program that names no platform is not for this machine.
@@ -253,7 +253,7 @@ public sealed class BrightScriptTargetTests
         TestEnvironment.CommandLineResult platforms = TestEnvironment.CommandLine("platforms");
         Assert.Equal(0, platforms.ExitCode);
         Assert.Contains("\nroku-11.5     Roku OS 11.5 and later, on a Roku streaming player or television; for the target brightscript\n", platforms.Output);
-        Assert.EndsWith("\nWithout --platform, for the target brightscript: roku-11.5.\n", platforms.Output);
+        Assert.Contains("\nWithout --platform, for the target brightscript: roku-11.5.\n", platforms.Output);
 
         TestEnvironment.CommandLineResult help = TestEnvironment.CommandLine("--help");
         Assert.Contains("brightscript (BrightScript source: a Roku channel", help.Output);

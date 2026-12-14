@@ -67,9 +67,14 @@ public static class FrontEnd
     /// itself with <see cref="ProjectLoader.TargetProperty"/>, so that a project references the
     /// core library of the target it is built for.
     /// </param>
+    /// <param name="roots">
+    /// For a target whose programs have no Main (<see cref="IRRoots"/>): what such a program is
+    /// loaded from. The project is then a library, whatever its OutputType says. Null for every
+    /// target whose programs start at Main.
+    /// </param>
     public static FrontEndResult Load(
         string projectPath, IEnumerable<DiagnosticAnalyzer>? analyzers = null, IReadOnlyDictionary<string, bool>? buildSymbols = null,
-        IReadOnlyDictionary<string, string>? properties = null)
+        IReadOnlyDictionary<string, string>? properties = null, IRRoots? roots = null)
     {
         ProjectInfo project;
         try
@@ -80,10 +85,11 @@ public static class FrontEnd
         {
             return new FrontEndResult(null, null, new[] { CompilerDiagnostic.Error(ProjectErrorId, exception.Message) });
         }
-        return Load(project, analyzers, buildSymbols);
+        return Load(project, analyzers, buildSymbols, roots);
     }
 
-    public static FrontEndResult Load(ProjectInfo project, IEnumerable<DiagnosticAnalyzer>? analyzers = null, IReadOnlyDictionary<string, bool>? buildSymbols = null)
+    public static FrontEndResult Load(
+        ProjectInfo project, IEnumerable<DiagnosticAnalyzer>? analyzers = null, IReadOnlyDictionary<string, bool>? buildSymbols = null, IRRoots? roots = null)
     {
         var diagnostics = new List<CompilerDiagnostic>();
         foreach (ProjectInfo part in project.GetBuildOrder())
@@ -98,7 +104,7 @@ public static class FrontEnd
         IReadOnlyList<CSharpCompilation> compilations;
         try
         {
-            compilations = CreateCompilations(project, buildSymbols);
+            compilations = CreateCompilations(project, buildSymbols, isLibrary: roots != null);
         }
         catch (IOException exception)
         {
@@ -106,7 +112,7 @@ public static class FrontEnd
             return new FrontEndResult(project, null, diagnostics);
         }
 
-        if (!project.IsExecutable)
+        if (!project.IsExecutable && roots == null)
         {
             diagnostics.Add(CompilerDiagnostic.Error(ProjectErrorId, $"Project '{project.Name}' is not an executable (OutputType must be Exe)."));
             return new FrontEndResult(project, null, diagnostics);
@@ -142,16 +148,17 @@ public static class FrontEnd
             if (diagnostics.Any(d => d.IsError)) return new FrontEndResult(project, null, diagnostics);
         }
 
-        IRLoadResult loaded = RoslynLoader.Load(compilations);
+        IRLoadResult loaded = RoslynLoader.Load(compilations, roots);
         diagnostics.AddRange(loaded.Diagnostics.Select(CompilerDiagnostic.FromIR));
         return new FrontEndResult(project, loaded.Success ? loaded.Program : null, diagnostics);
     }
 
     /// <summary>
     /// Creates one Roslyn compilation per project, dependencies first. No .NET reference assemblies are
-    /// added: every type, System.Object included, comes from source (CoreLib).
+    /// added: every type, System.Object included, comes from source (CoreLib). With
+    /// <paramref name="isLibrary"/> the root project is compiled as a library, which needs no Main.
     /// </summary>
-    public static IReadOnlyList<CSharpCompilation> CreateCompilations(ProjectInfo root, IReadOnlyDictionary<string, bool>? buildSymbols = null)
+    public static IReadOnlyList<CSharpCompilation> CreateCompilations(ProjectInfo root, IReadOnlyDictionary<string, bool>? buildSymbols = null, bool isLibrary = false)
     {
         var compilations = new Dictionary<ProjectInfo, CSharpCompilation>();
         var result = new List<CSharpCompilation>();
@@ -191,7 +198,7 @@ public static class FrontEnd
             }
 
             var options = new CSharpCompilationOptions(
-                project.IsExecutable && ReferenceEquals(project, root) ? OutputKind.ConsoleApplication : OutputKind.DynamicallyLinkedLibrary,
+                project.IsExecutable && ReferenceEquals(project, root) && !isLibrary ? OutputKind.ConsoleApplication : OutputKind.DynamicallyLinkedLibrary,
                 allowUnsafe: project.AllowUnsafe,
                 nullableContextOptions: NullableContextOptions.Disable,
                 concurrentBuild: true);

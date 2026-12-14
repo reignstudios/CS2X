@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- What of the C# subset a shader keeps beyond the plain statements: interfaces as type classes, generic methods, operators of a struct, object initializers, out variables, double. -->
+
+</Project>

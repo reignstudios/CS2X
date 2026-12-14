@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- What HLSL 3.0 does not have: built for hlsl-3.0, each line marked "expect" is refused by the analyzer. -->
+
+</Project>

@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    CS2X.Shaders describes what a compiled shader exposes (its stages, the vertex stream it reads,
+    its constant buffers and constants, its textures and samplers) and reads and writes that
+    description as a small file that is saved next to the shader.
+
+    It belongs to no target and knows no shader language: an emitter, or any other program,
+    fills in a ShaderMetadataDesc with the structures of this library and has it written, and a
+    game or a tool reads the file back as a ShaderMetadata, on any platform, without the
+    reflection API of the platform the shader was compiled for.
+
+    It is an ordinary .NET library with no dependency, for the .NET version every project of
+    CS2X is built for, so that an application can reference it as it is. Nothing of CS2X is
+    needed to use it. (Building it for other .NET runtimes is for a publishing script, later.)
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <RootNamespace>CS2X.Shaders</RootNamespace>
+  </PropertyGroup>
+
+</Project>

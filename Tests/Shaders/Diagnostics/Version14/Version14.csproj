@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- What the pixel shaders of HLSL 1.4 do not have: built for hlsl-1.4, each line marked "expect" is refused by the analyzer. -->
+
+</Project>

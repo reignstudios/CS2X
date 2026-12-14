@@ -1,0 +1,641 @@
+using System.Reflection;
+using System.Runtime.Loader;
+using System.Text.RegularExpressions;
+using CS2X.Core;
+using CS2X.Core.Platforms;
+using CS2X.Emitter.HLSL;
+using CS2X.Shaders;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Xunit;
+
+namespace CS2X.Tests;
+
+/// <summary>
+/// Tests of the HLSL target (AGENTS.md, "HLSL target"): the shaders of a project are written
+/// as HLSL that the compilers of every version take, with what the target promises of classes,
+/// structs, stages and constants, and the analyzer refuses what a shader cannot have.
+/// </summary>
+public sealed class HlslTargetTests
+{
+    public static IEnumerable<TheoryDataRow<string>> EveryPlatform() => HlslTestEnvironment.Platforms().Select(name => new TheoryDataRow<string>(name));
+
+    public static IEnumerable<TheoryDataRow<string>> From20() => HlslTestEnvironment.PlatformsFrom(2, 0).Select(name => new TheoryDataRow<string>(name));
+
+    public static IEnumerable<TheoryDataRow<string>> From30() => HlslTestEnvironment.PlatformsFrom(3, 0).Select(name => new TheoryDataRow<string>(name));
+
+    public static IEnumerable<TheoryDataRow<string>> From50() => HlslTestEnvironment.PlatformsFrom(5, 0).Select(name => new TheoryDataRow<string>(name));
+
+    private static string Expected(string project, string name)
+    {
+        return TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(HlslTestEnvironment.ProjectDirectory(project), name)));
+    }
+
+    // ---- The compilers take what is written ----------------------------------------------------
+
+    private static void AssertBuilds(string project, string platform, params string[] shaders)
+    {
+        HlslTestEnvironment.SkipWithoutCompiler(platform);
+        HlslEmitResult emit = HlslTestEnvironment.Emit(project, platform);
+        HlslBuildResult built = HlslTestEnvironment.Build(project, platform);
+        Assert.True(built.Success, string.Join("\n", built.Diagnostics));
+        Assert.Empty(built.Diagnostics);
+        Assert.Equal(shaders, emit.Shaders.Select(shader => shader.Name).ToArray());
+
+        foreach (HlslShaderOutput shader in emit.Shaders)
+        {
+            ShaderMetadata metadata = ShaderMetadataReader.Read(shader.MetadataFile);
+            Assert.NotEmpty(metadata.Stages);
+            foreach (ShaderStageInfo stage in metadata.Stages)
+            {
+                // The metadata names the compiled stage, next to itself.
+                Assert.Equal(shader.Name + (stage.Stage == ShaderStage.Vertex ? ".vs.cso" : ".ps.cso"), stage.CompiledFile);
+                var file = new FileInfo(Path.Combine(emit.OutputDirectory, stage.CompiledFile));
+                Assert.True(file.Exists && file.Length > 0, file.FullName);
+                Assert.Equal(Path.GetFileName(shader.SourceFile), stage.SourceFile);
+            }
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(EveryPlatform))]
+    public void Every_version_compiles_the_simple_shader(string platform)
+    {
+        AssertBuilds("Simple", platform, "Simple");
+    }
+
+    [Theory]
+    [MemberData(nameof(From20))]
+    public void The_inherited_shader_compiles(string platform)
+    {
+        AssertBuilds("Textured", platform, "Textured");
+    }
+
+    [Theory]
+    [MemberData(nameof(From30))]
+    public void The_shader_with_every_feature_compiles(string platform)
+    {
+        AssertBuilds("Features", platform, "Features", "Flat");
+    }
+
+    [Theory]
+    [MemberData(nameof(From50))]
+    public void The_shader_with_the_rest_of_the_subset_compiles(string platform)
+    {
+        AssertBuilds("Language", platform, "Probe");
+    }
+
+    [Fact]
+    public void The_pixel_shaders_of_1_x_are_compiled_by_the_legacy_compiler()
+    {
+        var version = new HlslVersion(HlslTestEnvironment.Find("hlsl-1.1"));
+        Assert.Equal("vs_1_1", version.VertexProfile);
+        Assert.Equal("ps_1_1", version.PixelProfile);
+        Assert.Equal("vs_1_1", new HlslVersion(HlslTestEnvironment.Find("hlsl-1.4")).VertexProfile);
+        Assert.True(HlslToolchain.IsLegacyPixelProfile("ps_1_4"));
+        Assert.False(HlslToolchain.IsLegacyPixelProfile("ps_2_0"));
+
+        // /LD is what makes the fxc of June 2010 load the compiler that still has ps_1_x.
+        var stage = new HlslStageBuild("a.hlsl", "ps_1_1", "Pixel", "a.cso");
+        Assert.Contains("/LD", HlslToolchain.Arguments("fxc.exe", stage));
+        Assert.DoesNotContain("/LD", HlslToolchain.Arguments("fxc.exe", new HlslStageBuild("a.hlsl", "ps_2_0", "Pixel", "a.cso")));
+        Assert.DoesNotContain("/LD", HlslToolchain.Arguments("fxc.exe", new HlslStageBuild("a.hlsl", "vs_1_1", "Vertex", "a.cso")));
+
+        if (HlslToolchain.FindLegacyFxc() == null)
+        {
+            Assert.Null(HlslToolchain.CompilerFor("ps_1_1"));
+            Assert.Contains("June 2010", HlslToolchain.MissingMessage("ps_1_1"));
+        }
+        else
+        {
+            Assert.Equal(HlslToolchain.FindLegacyFxc(), HlslToolchain.CompilerFor("ps_1_1"));
+        }
+    }
+
+    // ---- What is written -------------------------------------------------------------------------
+
+    [Theory]
+    [InlineData("hlsl-1.1")]
+    [InlineData("hlsl-3.0")]
+    [InlineData("hlsl-5.0")]
+    [InlineData("hlsl-6.0")]
+    public void The_simple_shader_is_written_as_expected(string platform)
+    {
+        Assert.Equal(Expected("Simple", $"Simple.{platform}.hlsl"), HlslTestEnvironment.Source("Simple", "Simple", platform));
+    }
+
+    [Theory]
+    [InlineData("hlsl-3.0")]
+    [InlineData("hlsl-5.0")]
+    public void The_inherited_shader_is_written_as_expected(string platform)
+    {
+        Assert.Equal(Expected("Textured", $"Textured.{platform}.hlsl"), HlslTestEnvironment.Source("Textured", "Textured", platform));
+    }
+
+    [Fact]
+    public void Only_a_class_marked_ShaderEmit_is_written()
+    {
+        // Unlit is a shader, and the class Textured derives from. It is not marked, so nothing is written for it.
+        HlslEmitResult emit = HlslTestEnvironment.Emit("Textured");
+        HlslShaderOutput shader = Assert.Single(emit.Shaders);
+        Assert.Equal("Textured", shader.Name);
+        string[] files = Directory.GetFiles(emit.OutputDirectory).Select(Path.GetFileName).Where(name => !name!.EndsWith(".cso", StringComparison.Ordinal)).Order(StringComparer.Ordinal).ToArray()!;
+        Assert.Equal(new[] { "Textured.hlsl", "Textured.shadermeta" }, files);
+    }
+
+    [Fact]
+    public void A_shader_is_one_program_with_everything_of_its_base_classes()
+    {
+        string source = HlslTestEnvironment.Source("Textured", "Textured");
+
+        // No class is left: the fields of both classes are the constants of the one program.
+        Assert.DoesNotContain("this", source);
+        Assert.DoesNotContain("Unlit.", source);
+        Assert.Contains("\nfloat4x4 World;\n", source);
+        Assert.Contains("\nfloat FogDensity = 0.5;\n", source);
+
+        // A virtual method is the override of the class that is written. The method it overrides
+        // is a function of its own, under the name of its class, and base.Shade() calls it.
+        Assert.Contains("\nfloat4 Unlit_Shade(PixelInput input)\n{\n    return input.Color;\n}\n", source);
+        Assert.Contains("\nfloat4 Shade(PixelInput input)\n{\n    float4 color = Unlit_Shade(input) * Diffuse.Sample(Linear, input.UV);\n", source);
+
+        // The pixel function of the base class calls the virtual method: that is the override. There is no table.
+        Assert.Contains("\nPixelOutput Pixel(PixelInput input)\n{\n    PixelOutput output;\n    output.Color = Shade(input);\n    return output;\n}\n", source);
+
+        // A function is written before the functions that call it.
+        Assert.True(source.IndexOf("float4 Unlit_Shade(", StringComparison.Ordinal) < source.IndexOf("float4 Shade(", StringComparison.Ordinal));
+        Assert.True(source.IndexOf("float4 Shade(", StringComparison.Ordinal) < source.IndexOf("PixelOutput Pixel(", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Structs_of_a_stage_are_HLSL_structs_with_semantics()
+    {
+        string source = HlslTestEnvironment.Source("Textured", "Textured");
+        Assert.Contains("struct VertexInput\n{\n    float3 Position : POSITION0;\n    float3 Normal : NORMAL0;\n    float2 UV : TEXCOORD0;\n    float4 Color : COLOR0;\n};\n", source);
+        Assert.Contains("struct PixelInput\n{\n    float4 Position : SV_Position;\n    float2 UV : TEXCOORD0;\n    float3 Normal : TEXCOORD1;\n    float4 Color : COLOR0;\n};\n", source);
+        Assert.Contains("struct PixelOutput\n{\n    float4 Color : SV_Target0;\n};\n", source);
+
+        // A struct that is no part of a stage has no semantics.
+        Assert.Contains("struct PerFrame\n{\n    float4x4 ViewProjection;\n    float3 LightDirection;\n    float Ambient;\n};\n", source);
+
+        // Before 4.0 the semantics are those of Direct3D 9.
+        string old = HlslTestEnvironment.Source("Textured", "Textured", "hlsl-3.0");
+        Assert.Contains("    float4 Position : POSITION0;\n    float2 UV : TEXCOORD0;", old);
+        Assert.Contains("struct PixelOutput\n{\n    float4 Color : COLOR0;\n};\n", old);
+    }
+
+    [Fact]
+    public void An_intrinsic_is_the_HLSL_function_itself()
+    {
+        string source = HlslTestEnvironment.Source("Textured", "Textured");
+        Assert.Contains("float light = saturate(dot(normalize(input.Normal), -Frame.LightDirection)) + Frame.Ambient;", source);
+        Assert.Contains("output.Position = mul(world, Frame.ViewProjection);", source);
+        Assert.Contains("color.xyz = lerp(color.xyz, (float3)(Colors_Brightness(color.xyz)), FogDensity);", source);
+
+        // A texture is read with the function its version has.
+        Assert.Contains("Diffuse.Sample(Linear, input.UV)", source);
+        Assert.Contains("tex2D(Diffuse, input.UV)", HlslTestEnvironment.Source("Textured", "Textured", "hlsl-3.0"));
+        Assert.Contains("texCUBE(Sky, ", HlslTestEnvironment.Source("Features", "Features", "hlsl-3.0"));
+    }
+
+    [Fact]
+    public void An_enum_is_a_define_for_each_member()
+    {
+        string source = HlslTestEnvironment.Source("Textured", "Textured");
+        Assert.Contains("#define Fog_None 0\n#define Fog_Linear 1\n#define Fog_Squared 2\n", source);
+        Assert.Contains("\nint FogMode;\n", source);
+        Assert.Contains("switch (FogMode)\n    {\n        case Fog_Linear:\n", source);
+
+        string features = HlslTestEnvironment.Source("Features", "Features");
+        Assert.Contains("#define Quality_Low 1\n#define Quality_Medium 2\n#define Quality_High 4\n", features);
+        Assert.Contains("\nint Level = Quality_Medium;\n", features);
+        Assert.Contains("if ((Level == Quality_High) || (Level == Quality_Medium))", features);
+
+        // A shader that does not use an enum does not have its names.
+        Assert.DoesNotContain("#define", HlslTestEnvironment.Source("Features", "Flat"));
+    }
+
+    [Fact]
+    public void A_static_class_is_functions_and_constants_under_its_name()
+    {
+        string source = HlslTestEnvironment.Source("Features", "Features");
+        Assert.Contains("\nstatic const float2 Maths_Unit = float2(1.0, 1.0);\n", source);
+        Assert.Contains("\nstatic int Maths_Calls = 0;\n", source);
+        Assert.Contains("\nvoid Maths_Split(float4 value, out float3 color, out float alpha)\n", source);
+        Assert.Contains("\nvoid Maths_Scale(inout float3 value, float by)\n", source);
+        Assert.Contains("Maths_Split(albedo, color, alpha);", source);
+        Assert.Contains("Maths_Scale(color, Loops(input.Fog));", source);
+
+        // A const of C# is its value where it is used.
+        Assert.Contains("for (int i = 0; i < 4; i++)", source);
+
+        // Two methods of one name are two functions.
+        Assert.Equal(2, Regex.Matches(source, @"\n(float|float3) Maths_Square(_2)?\(").Count);
+    }
+
+    [Fact]
+    public void A_struct_with_methods_is_a_struct_and_functions_that_take_it()
+    {
+        string source = HlslTestEnvironment.Source("Features", "Features");
+        Assert.Contains("struct Accumulator\n{\n    float3 Sum;\n    float Weight;\n};\n", source);
+        Assert.Contains("\nAccumulator Accumulator_new(float3 start)\n{\n    Accumulator self = (Accumulator)0;\n    self.Sum = start;\n    self.Weight = 1.0;\n    return self;\n}\n", source);
+
+        // A method that changes the struct takes it as inout; one that only reads it takes a copy.
+        Assert.Contains("\nvoid Accumulator_Add(inout Accumulator self, float3 value, float weight)\n", source);
+        Assert.Contains("\nfloat3 Accumulator_Average(Accumulator self)\n", source);
+        Assert.Contains("Accumulator total = Accumulator_new(Lit(normal, Lamp));", source);
+        Assert.Contains("Accumulator_Add(total, Lit(normal, Scene.Sun), Scene.AfterStruct + AfterStruct);", source);
+    }
+
+    [Fact]
+    public void What_the_subset_unfolds_is_plain_functions()
+    {
+        string source = HlslTestEnvironment.Source("Language", "Probe");
+
+        // An interface is a type class: a method that takes one is written once for each struct it is called with.
+        Assert.Contains("\nfloat Tools_Measure(Circle shape)\n{\n    return Circle_Area(shape) * 2.0;\n}\n", source);
+        Assert.Contains("\nfloat Tools_Measure_2(Box shape)\n{\n    return Box_Area(shape) * 2.0;\n}\n", source);
+        Assert.Contains("float area = Tools_Measure(circle) + Tools_Measure_2(both);", source);
+
+        // A generic method is written once for each type it is called with. HLSL has no generics.
+        Assert.Contains("\nfloat Tools_Pick(bool first, float a, float b)\n", source);
+        Assert.Contains("\nfloat3 Tools_Pick_2(bool first, float3 a, float3 b)\n", source);
+
+        // An operator of a struct is a function.
+        Assert.Contains("\nBox Box_op_Addition(Box left, Box right)\n", source);
+        Assert.Contains("Box both = Box_op_Addition(box, unit);", source);
+
+        // An object initializer is statements before the declaration it stands in.
+        Assert.Contains("    temp0 = (Box)0;\n    temp0.Size = Tools_Unit;\n    temp0.Count = 1;\n    temp0.Solid = true;\n    Box unit = temp0;\n", source);
+
+        // A name HLSL keeps for itself is changed, and an out variable is a local of the function.
+        Assert.Contains("bool Tools_Try(float value, out float half_)", source);
+        Assert.Contains("if (Tools_Try(area, half_))", source);
+
+        // double is written as double, and an array of a struct is an HLSL array.
+        Assert.Contains("double wide = (Precise * 6.283185307179586L) + 0.25L;", source);
+        Assert.Contains("struct Kernel\n{\n    float Weights[3];\n    float Scale;\n};\n", source);
+        Assert.Contains("found += Blur.Weights[x] * Blur.Scale;", source);
+    }
+
+    [Fact]
+    public void A_switch_is_a_chain_of_tests_before_4_0()
+    {
+        string modern = HlslTestEnvironment.Source("Features", "Features");
+        Assert.Contains("switch (mode)\n    {\n        case 0:\n", modern);
+        Assert.Contains("        case 1:\n        case 2:\n", modern);
+        Assert.DoesNotContain("#pragma", modern);
+
+        // A section that is left before its end needs something "break" can leave: a loop that runs once.
+        string old = HlslTestEnvironment.Source("Features", "Features", "hlsl-3.0");
+        Assert.DoesNotContain("switch", old);
+        Assert.Contains("    do\n    {\n        if (mode == 0)\n        {\n            result = value;\n            break;\n        }\n        else if ((mode == 1) || (mode == 2))\n", old);
+        Assert.Contains("    while (false);\n", old);
+        Assert.Contains("#pragma warning(disable : 3557)\n", old);
+
+        // Where every section ends with its break, the chain needs no loop.
+        string textured = HlslTestEnvironment.Source("Textured", "Textured", "hlsl-3.0");
+        Assert.Contains("if (selector0 == Fog_Linear)", textured);
+        Assert.Contains("else if (selector0 == Fog_Squared)", textured);
+        Assert.DoesNotContain("while (false)", textured);
+        Assert.DoesNotContain("#pragma", textured);
+    }
+
+    [Fact]
+    public void A_version_symbol_chooses_what_is_compiled()
+    {
+        // The shader has bitwise operators under #if CS2X_HLSL_4_0_OR_GREATER.
+        Assert.Contains("int bits = (Mode & 6) | ((Mode << 2) ^ (~Mode));", HlslTestEnvironment.Source("Features", "Features", "hlsl-4.0"));
+        Assert.Contains("uint mask = ((uint)(bits)) >> 1;", HlslTestEnvironment.Source("Features", "Features", "hlsl-6.0"));
+        Assert.DoesNotContain("bits", HlslTestEnvironment.Source("Features", "Features", "hlsl-3.0"));
+
+        IReadOnlyDictionary<string, bool> symbols = HlslEmitter.BuildSymbols(new HlslEmitterOptions { Platform = HlslTestEnvironment.Find("hlsl-4.1") });
+        Assert.True(symbols["CS2X_HLSL"]);
+        Assert.True(symbols["CS2X_HLSL_4_1"]);
+        Assert.False(symbols["CS2X_HLSL_4_0"]);
+        Assert.False(symbols["CS2X_HLSL_5_0"]);
+        Assert.True(symbols["CS2X_HLSL_1_1_OR_GREATER"]);
+        Assert.True(symbols["CS2X_HLSL_4_0_OR_GREATER"]);
+        Assert.True(symbols["CS2X_HLSL_4_1_OR_GREATER"]);
+        Assert.False(symbols["CS2X_HLSL_5_0_OR_GREATER"]);
+    }
+
+    [Fact]
+    public void The_same_project_is_written_the_same_way_twice()
+    {
+        var written = new List<string>();
+        foreach (string name in new[] { "Features-first", "Features-again" })
+        {
+            string output = Path.Combine(HlslTestEnvironment.ArtifactsDirectory, name);
+            if (Directory.Exists(output)) Directory.Delete(output, recursive: true);
+            HlslCompileResult compiled = HlslCompiler.Compile(HlslTestEnvironment.ProjectDirectory("Features"), output, new HlslEmitterOptions { Platform = HlslTestEnvironment.Find(HlslTestEnvironment.PlatformName) });
+            Assert.True(compiled.Success, string.Join("\n", compiled.Diagnostics));
+            written.Add(output);
+        }
+        foreach (string file in new[] { "Features.hlsl", "Features.shadermeta", "Flat.hlsl", "Flat.shadermeta" })
+        {
+            Assert.Equal(File.ReadAllBytes(Path.Combine(written[0], file)), File.ReadAllBytes(Path.Combine(written[1], file)));
+        }
+        Assert.Equal(HlslTestEnvironment.Source("Features", "Features"), File.ReadAllText(Path.Combine(written[1], "Features.hlsl")));
+    }
+
+    // ---- What the analyzer refuses ---------------------------------------------------------------
+
+    private static readonly Regex Expectation = new(@"//\s*expect:\s*(?<ids>[A-Z0-9 ,]+)\s*$", RegexOptions.Compiled);
+    private static readonly Regex PlatformLine = new(@"^//\s*platform:\s*(?<name>\S+)\s*$", RegexOptions.Compiled);
+
+    public static IEnumerable<TheoryDataRow<string>> Refused()
+    {
+        foreach (string directory in Directory.GetDirectories(HlslTestEnvironment.ProjectDirectory("Diagnostics")).OrderBy(path => path, StringComparer.OrdinalIgnoreCase))
+        {
+            yield return new TheoryDataRow<string>(Path.GetFileName(directory));
+        }
+    }
+
+    /// <summary>
+    /// Every project under Tests/Shaders/Diagnostics is one CS2X must refuse. A line that must be
+    /// reported ends with "// expect: ID [ID...]"; the test fails when an expected error is
+    /// missing and when an error is reported anywhere else. The first line of the file names the
+    /// version it is built for ("// platform: hlsl-3.0") where that is not the default.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Refused))]
+    public void Reports_exactly_the_expected_errors(string name)
+    {
+        string project = "Diagnostics/" + name;
+        string file = Path.Combine(HlslTestEnvironment.ProjectDirectory(project), "Shaders.cs");
+        string[] lines = File.ReadAllLines(file);
+        Match platform = PlatformLine.Match(lines[0]);
+
+        var expected = new SortedSet<string>(StringComparer.Ordinal);
+        for (int i = 0; i < lines.Length; i++)
+        {
+            Match match = Expectation.Match(lines[i]);
+            if (!match.Success) continue;
+            foreach (string id in match.Groups["ids"].Value.Split(new[] { ' ', ',' }, StringSplitOptions.RemoveEmptyEntries)) expected.Add($"line {i + 1}: {id}");
+        }
+        Assert.True(expected.Count > 0, $"{name} has no '// expect:' comments.");
+
+        HlslCompileResult result = HlslTestEnvironment.Transpile(project, platform.Success ? platform.Groups["name"].Value : HlslTestEnvironment.PlatformName);
+        var actual = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (CompilerDiagnostic diagnostic in result.Diagnostics.Where(diagnostic => diagnostic.IsError))
+        {
+            bool inFile = diagnostic.File != null && string.Equals(Path.GetFullPath(diagnostic.File), file, StringComparison.OrdinalIgnoreCase);
+            actual.Add(inFile ? $"line {diagnostic.Line}: {diagnostic.Id}" : $"{diagnostic.File}({diagnostic.Line}): {diagnostic.Id}");
+        }
+
+        string details = "All diagnostics:\n" + string.Join("\n", result.Diagnostics);
+        Assert.True(expected.SetEquals(actual), $"Missing: {string.Join(", ", expected.Except(actual))}\nUnexpected: {string.Join(", ", actual.Except(expected))}\n{details}");
+        Assert.Null(result.Emit);
+    }
+
+    private static void AssertReports(string project, string platform, string id, string message)
+    {
+        HlslCompileResult result = HlslTestEnvironment.Transpile(project, platform);
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.IsError && diagnostic.Id == id && diagnostic.Message.Contains(message, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void The_errors_say_what_a_shader_has_instead()
+    {
+        AssertReports("Diagnostics/Classes", "hlsl-5.0", "CS2X1050",
+            "Class 'Helper' is neither a shader nor static: the CS2X HLSL target has a class only as a shader (a class that derives from CS2X.Shader) or as a static class of functions and constants; a value is a struct");
+        AssertReports("Diagnostics/Classes", "hlsl-5.0", "CS2X1051", "'Helper' cannot be the type of a local: a shader has no objects and no references, so a class is never a value; use a struct");
+        AssertReports("Diagnostics/Classes", "hlsl-5.0", "CS2X1058", "'Constant': a field of a shader cannot be written by the shader: it is a constant, which the program that draws with the shader sets");
+        AssertReports("Diagnostics/Classes", "hlsl-5.0", "CS2X1058", "'Marked': an abstract class cannot be marked [ShaderEmit]");
+        AssertReports("Diagnostics/Statements", "hlsl-5.0", "CS2X1052", "'try' is not supported by the CS2X HLSL target: a shader has no exceptions");
+        AssertReports("Diagnostics/Statements", "hlsl-5.0", "CS2X1053", "'Ping' calls itself (through Pong): HLSL has no recursion");
+        AssertReports("Diagnostics/Statements", "hlsl-5.0", "CS2X1053", "'Shade' calls itself (directly)");
+        AssertReports("Diagnostics/Stages", "hlsl-5.0", "CS2X1056", "'PlainIn': a vertex function takes one parameter, the vertex it reads: a struct marked [VertexIn]");
+        AssertReports("Diagnostics/Stages", "hlsl-5.0", "CS2X1056", "'Number': a pixel function returns what it writes: a struct marked [PixelOut], or the color itself as a Float4");
+        AssertReports("Diagnostics/Stages", "hlsl-5.0", "CS2X1057", "'Unnamed': the field does not say what it is");
+    }
+
+    [Fact]
+    public void The_version_decides_what_is_refused()
+    {
+        AssertReports("Diagnostics/Version30", "hlsl-3.0", "CS2X1054", "A bitwise operator (&, |, ^, ~, <<, >>) needs HLSL 4.0 (before it the integers of HLSL are numbers without bits), and the shaders are built for HLSL 3.0");
+        AssertReports("Diagnostics/Version30", "hlsl-3.0", "CS2X1054", "'uint' needs HLSL 4.0");
+        AssertReports("Diagnostics/Version30", "hlsl-3.0", "CS2X1054", "'Texture2D.Load(Int3)' needs HLSL 4.0, and the shaders are built for HLSL 3.0");
+        AssertReports("Diagnostics/Version30", "hlsl-3.0", "CS2X1054", "'double' needs HLSL 5.0");
+
+        // The same project for HLSL 4.0 has everything but double and rcp, which 5.0 has.
+        HlslCompileResult four = HlslTestEnvironment.Transpile("Diagnostics/Version30", "hlsl-4.0");
+        Assert.Equal(new[] { "'double' needs HLSL 5.0", "'Shader.Rcp(float)' needs HLSL 5.0" },
+            four.Diagnostics.Where(diagnostic => diagnostic.IsError).Select(diagnostic => diagnostic.Message.Substring(0, diagnostic.Message.IndexOf(", and the shaders", StringComparison.Ordinal))).ToArray());
+        HlslCompileResult five = HlslTestEnvironment.Transpile("Diagnostics/Version30", "hlsl-5.0");
+        Assert.True(five.Success, string.Join("\n", five.Diagnostics));
+
+        // What a pixel function of 1.x reaches is found through its calls; the vertex function has every function.
+        AssertReports("Diagnostics/Version14", "hlsl-1.4", "CS2X1054", "'Shader.Normalize(Float3)' needs HLSL 2.0 in a pixel function, and the shaders are built for HLSL 1.4");
+        HlslCompileResult later = HlslTestEnvironment.Transpile("Diagnostics/Version14", "hlsl-2.0");
+        Assert.True(later.Success, string.Join("\n", later.Diagnostics));
+
+        // The pixel shaders of 1.4 have what those of 1.1 lack.
+        AssertReports("Diagnostics/Version11", "hlsl-1.1", "CS2X1054", "'Shader.Max(Float4, Float4)' needs HLSL 1.4 in a pixel function, and the shaders are built for HLSL 1.1");
+        HlslCompileResult oneFour = HlslTestEnvironment.Transpile("Diagnostics/Version11", "hlsl-1.4");
+        Assert.True(oneFour.Success, string.Join("\n", oneFour.Diagnostics));
+    }
+
+    [Fact]
+    public void A_project_without_a_marked_shader_has_nothing_to_write()
+    {
+        // The project has a shader with a pixel function, and does not mark it.
+        HlslCompileResult result = HlslTestEnvironment.Transpile("Unmarked");
+        CompilerDiagnostic error = Assert.Single(result.Diagnostics, diagnostic => diagnostic.IsError);
+        Assert.Equal(HlslCompiler.EmitErrorId, error.Id);
+        Assert.Contains("has no shader to write: no class that derives from CS2X.Shader is marked [ShaderEmit]", error.Message);
+        Assert.Null(result.Emit);
+        Assert.False(Directory.Exists(Path.Combine(HlslTestEnvironment.ArtifactsDirectory, "Unmarked-" + HlslTestEnvironment.PlatformName)));
+    }
+
+    // ---- The command line ----------------------------------------------------------------------
+
+    [Fact]
+    public void The_command_line_writes_and_compiles_the_shaders()
+    {
+        HlslTestEnvironment.SkipWithoutCompiler(HlslTestEnvironment.PlatformName);
+        string output = Path.Combine(HlslTestEnvironment.ArtifactsDirectory, "cli-Simple");
+        if (Directory.Exists(output)) Directory.Delete(output, recursive: true);
+
+        TestEnvironment.CommandLineResult result = TestEnvironment.CommandLine(HlslTestEnvironment.ProjectDirectory("Simple"), "--target", "hlsl", "-o", output);
+        Assert.True(result.ExitCode == 0, result.Output + result.Error);
+        foreach (string file in new[] { "Simple.hlsl", "Simple.shadermeta", "Simple.vs.cso", "Simple.ps.cso" })
+        {
+            Assert.True(File.Exists(Path.Combine(output, file)), file);
+            Assert.Contains(file, result.Output);
+        }
+
+        // Without --platform the version is HLSL 5.0.
+        Assert.Contains("// Simple: HLSL 5.0,", File.ReadAllText(Path.Combine(output, "Simple.hlsl")));
+        ShaderMetadata metadata = ShaderMetadataReader.Read(Path.Combine(output, "Simple.shadermeta"));
+        Assert.Equal("5.0", metadata.LanguageVersion);
+        Assert.True(metadata.TryGetStage(ShaderStage.Pixel, out ShaderStageInfo pixel));
+        Assert.Equal("ps_5_0", pixel.Profile);
+        Assert.Equal("Simple.ps.cso", pixel.CompiledFile);
+    }
+
+    [Fact]
+    public void A_stage_the_compiler_refuses_is_a_failed_build_with_the_files_written()
+    {
+        // The pixel function of this shader is longer than a pixel shader of HLSL 2.0 can be.
+        HlslTestEnvironment.SkipWithoutCompiler("hlsl-2.0");
+        string output = Path.Combine(HlslTestEnvironment.ArtifactsDirectory, "cli-Features-2.0");
+        if (Directory.Exists(output)) Directory.Delete(output, recursive: true);
+
+        TestEnvironment.CommandLineResult result = TestEnvironment.CommandLine(HlslTestEnvironment.ProjectDirectory("Features"), "--target", "hlsl", "--platform", "hlsl-2.0", "-o", output);
+        Assert.Equal(3, result.ExitCode);
+        Assert.Contains("CS2X8003", result.Error);
+        Assert.Contains("ps_2_0", result.Error);
+        Assert.True(File.Exists(Path.Combine(output, "Features.hlsl")));
+        Assert.True(File.Exists(Path.Combine(output, "Features.shadermeta")));
+        Assert.False(File.Exists(Path.Combine(output, "Features.ps.cso")));
+
+        // The metadata does not name a stage that was not compiled.
+        ShaderMetadata metadata = ShaderMetadataReader.Read(Path.Combine(output, "Features.shadermeta"));
+        Assert.All(metadata.Stages, stage => Assert.Equal("", stage.CompiledFile));
+    }
+
+    [Theory]
+    [InlineData("--run", "a shader is not a program that runs by itself")]
+    [InlineData("--gc", "a shader allocates nothing, so it has no garbage collector")]
+    [InlineData("--multi-file", "a shader is always one file of HLSL, with both of its stages")]
+    [InlineData("--collections", "a shader has no collections")]
+    [InlineData("--null-checks", "a shader has no exceptions and no references")]
+    [InlineData("--no-try-catch", "a shader has no exceptions")]
+    [InlineData("--checks", "a shader has no exceptions and no references")]
+    [InlineData("--bounds-checks", "a shader has no exceptions and no references")]
+    [InlineData("--stack-nulling", "a shader has no exceptions and no references")]
+    [InlineData("--thread-emulation", "a shader has no threads")]
+    public void An_option_that_means_nothing_for_a_shader_is_refused(string option, string reason)
+    {
+        var arguments = new List<string> { HlslTestEnvironment.ProjectDirectory("Simple"), "--target", "hlsl", option };
+        if (option == "--gc") arguments.Add("portable");
+        if (option == "--collections") arguments.Add("speed");
+        string output = Path.Combine(HlslTestEnvironment.ArtifactsDirectory, "cli-refused" + option);
+        arguments.Add("-o");
+        arguments.Add(output);
+
+        TestEnvironment.CommandLineResult result = TestEnvironment.CommandLine(arguments.ToArray());
+        Assert.Equal(2, result.ExitCode);
+        Assert.Contains($"cs2x: option '{option}' is not for target 'hlsl': {reason}", result.Error);
+        Assert.False(Directory.Exists(output));
+    }
+
+    [Fact]
+    public void A_version_of_HLSL_is_a_platform_of_the_target_hlsl()
+    {
+        string project = HlslTestEnvironment.ProjectDirectory("Simple");
+        string output = Path.Combine(HlslTestEnvironment.ArtifactsDirectory, "cli-platforms");
+
+        // An HLSL platform without --target hlsl, and another platform with it, are errors.
+        TestEnvironment.CommandLineResult withoutTarget = TestEnvironment.CommandLine(project, "--platform", "hlsl-5.0", "-o", output);
+        Assert.Equal(2, withoutTarget.ExitCode);
+        Assert.Contains("hlsl-5.0", withoutTarget.Error);
+        TestEnvironment.CommandLineResult otherPlatform = TestEnvironment.CommandLine(project, "--target", "hlsl", "--platform", "win-11", "-o", output);
+        Assert.Equal(2, otherPlatform.ExitCode);
+        Assert.Contains("win-11", otherPlatform.Error);
+        Assert.Contains("HLSL platforms", otherPlatform.Error);
+
+        // A version is not a target.
+        TestEnvironment.CommandLineResult asTarget = TestEnvironment.CommandLine(project, "--target", "hlsl-5.0", "-o", output);
+        Assert.Equal(2, asTarget.ExitCode);
+        Assert.Contains("--platform", asTarget.Error);
+        Assert.False(Directory.Exists(output));
+
+        Assert.Same(HlslCompiler.DefaultPlatform, HlslCompiler.Target.DefaultPlatform);
+        Assert.Equal("hlsl-5.0", HlslCompiler.DefaultPlatform.Name);
+        Assert.Equal(11, PlatformCatalog.All.OfType<HlslPlatform>().Count());
+        Assert.All(PlatformCatalog.All.OfType<HlslPlatform>(), platform => Assert.Null(HlslCompiler.Target.CannotBuildFor(platform)));
+        Assert.NotNull(HlslCompiler.Target.CannotBuildFor(PlatformCatalog.Find("win-11")!));
+    }
+
+    // ---- The core library on the CPU -------------------------------------------------------------
+
+    /// <summary>
+    /// CS2X.CoreLib.HLSL is extern declarations in a CS2X build (the symbol CS2X_HLSL). Without
+    /// the symbol the same files are plain C# with bodies, so that .NET can run a shader on the
+    /// CPU and a debugger can step through it. Here the library and the vertex function of a
+    /// test shader are compiled that way and run.
+    /// </summary>
+    [Fact]
+    public void Without_the_symbol_the_core_library_runs_on_the_CPU()
+    {
+        var sources = new List<string>();
+        sources.AddRange(Directory.GetFiles(Path.Combine(TestEnvironment.RepositoryRoot, "CS2X.CoreLib.HLSL", "CS2X"), "*.cs"));
+        sources.Add(Path.Combine(HlslTestEnvironment.ProjectDirectory("Simple"), "Shaders.cs"));
+        sources.Add(Path.Combine(HlslTestEnvironment.ProjectDirectory("Features"), "Shaders.cs"));
+
+        var options = new CSharpParseOptions(LanguageVersion.Latest);
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+        var trees = sources.Select(path => CSharpSyntaxTree.ParseText(File.ReadAllText(path), options, path, cancellationToken: cancellation)).ToList();
+        trees.Add(CSharpSyntaxTree.ParseText("""
+            using CS2X;
+
+            public static class Driver
+            {
+                private static string Text(float value) => value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+                public static string Run()
+                {
+                    var shader = new Demo.Simple();
+                    shader.WorldViewProjection = new Float4x4(new Float4(2f, 0f, 0f, 0f), new Float4(0f, 2f, 0f, 0f), new Float4(0f, 0f, 2f, 0f), new Float4(5f, 6f, 7f, 1f));
+                    Demo.SimpleVertex vertex;
+                    vertex.Position = new Float3(1f, 2f, 3f);
+                    vertex.UV = new Float2(0.25f, 0.75f);
+                    vertex.Color = new Float4(1f, 0.5f, 0f, 1f);
+                    Demo.SimplePixel pixel = shader.Vertex(vertex);
+
+                    Float4 swizzled = pixel.Color;
+                    swizzled.XY = swizzled.ZW;
+                    var total = new Features.Accumulator(new Float3(1f, 2f, 3f));
+                    total.Add(new Float3(3f, 2f, 1f), 3f);
+                    Float3 average = total.Average();
+                    float mixed = Shader.Lerp(2f, 4f, shader.Fade) + Shader.Saturate(Shader.Dot(new Float3(0f, 1f, 0f), Shader.Normalize(new Float3(0f, 5f, 0f))));
+
+                    return Text(pixel.Position.X) + " " + Text(pixel.Position.Y) + " " + Text(pixel.Position.Z) + " " + Text(pixel.Position.W)
+                        + " | " + Text(pixel.UV.X) + " " + Text(pixel.UV.Y)
+                        + " | " + Text(swizzled.X) + " " + Text(swizzled.Y) + " " + Text(swizzled.Z) + " " + Text(swizzled.W)
+                        + " | " + Text(average.X) + " " + Text(average.Y) + " " + Text(average.Z)
+                        + " | " + Text(mixed) + " " + Text(Features.Maths.Square(3f)) + " " + Text(shader.Tint.Y);
+                }
+
+                public static string Texture()
+                {
+                    var shader = new Demo.Simple();
+                    return Text(shader.Pixel(default).X);
+                }
+            }
+            """, options, "Driver.cs", cancellationToken: cancellation));
+
+        string trusted = (string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!;
+        IEnumerable<MetadataReference> references = trusted.Split(Path.PathSeparator)
+            .Where(path => Path.GetFileName(path).StartsWith("System.", StringComparison.Ordinal) || Path.GetFileName(path) is "netstandard.dll" or "mscorlib.dll")
+            .Select(path => (MetadataReference)MetadataReference.CreateFromFile(path));
+        CSharpCompilation compilation = CSharpCompilation.Create("ShadersOnTheCpu", trees, references,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, specificDiagnosticOptions: new Dictionary<string, ReportDiagnostic> { ["CS0649"] = ReportDiagnostic.Suppress }));
+
+        using var image = new MemoryStream();
+        Microsoft.CodeAnalysis.Emit.EmitResult emitted = compilation.Emit(image, cancellationToken: cancellation);
+        Assert.True(emitted.Success, string.Join("\n", emitted.Diagnostics.Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).Take(20)));
+
+        var context = new AssemblyLoadContext("ShadersOnTheCpu", isCollectible: true);
+        try
+        {
+            image.Position = 0;
+            Type driver = context.LoadFromStream(image).GetType("Driver")!;
+            object? result = driver.GetMethod("Run")!.Invoke(null, null);
+
+            // (1, 2, 3, 1) times the matrix: rows scaled by 2, moved by (5, 6, 7).
+            Assert.Equal("7 10 13 1 | 0.25 0.75 | 0 1 0 1 | 2.5 2 1.5 | 3.5 9 0.5", result);
+
+            // A texture has no pixels on the CPU: reading it says so.
+            var failure = Assert.Throws<TargetInvocationException>(() => driver.GetMethod("Texture")!.Invoke(null, null));
+            Assert.IsType<NotSupportedException>(failure.InnerException);
+        }
+        finally
+        {
+            context.Unload();
+        }
+    }
+}

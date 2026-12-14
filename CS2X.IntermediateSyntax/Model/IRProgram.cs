@@ -13,8 +13,15 @@ public sealed class IRProgram
     /// <summary>All reachable types, in discovery order.</summary>
     public List<IRType> Types { get; } = new();
 
-    /// <summary>The program entry point (<c>static Main</c>).</summary>
+    /// <summary>The program entry point (<c>static Main</c>). Null for a program that has <see cref="Roots"/> in its place.</summary>
     public IRMethod? EntryPoint { get; set; }
+
+    /// <summary>
+    /// What a program without an entry point starts from (<see cref="IRRoots"/>): the classes
+    /// that derive from a class the target names, each with the methods that carry an attribute
+    /// the target names. Empty for every program with <see cref="EntryPoint"/>.
+    /// </summary>
+    public List<IRRoot> Roots { get; } = new();
 
     /// <summary>
     /// The types that have a static constructor (<see cref="IRType.StaticConstructor"/>), in the
