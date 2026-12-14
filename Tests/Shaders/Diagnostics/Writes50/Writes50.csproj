@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- From 4.0 to 5.1 an element is written at an index of the run only where the variable itself is an array. -->
+
+</Project>

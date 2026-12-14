@@ -92,6 +92,13 @@ public sealed class HlslTargetTests
         AssertBuilds("Arrays", platform, "Arrays");
     }
 
+    [Theory]
+    [MemberData(nameof(From20))]
+    public void The_shader_with_local_arrays_compiles(string platform)
+    {
+        AssertBuilds("Locals", platform, "Locals");
+    }
+
     [Fact]
     public void The_shader_with_64_bit_integers_compiles_for_6_0()
     {
@@ -315,6 +322,73 @@ public sealed class HlslTargetTests
         Assert.Contains("Light first = Rigs[0].Lights[0];", source);
     }
 
+    [Theory]
+    [InlineData("hlsl-3.0")]
+    [InlineData("hlsl-5.0")]
+    [InlineData("hlsl-6.0")]
+    public void An_array_that_is_a_local_is_an_HLSL_array(string platform)
+    {
+        string source = HlslTestEnvironment.Source("Locals", "Locals", platform);
+        HlslPlatform version = HlslTestEnvironment.Find(platform);
+
+        // "new T[n]" is an array of zeros, and a list of values is the list of HLSL. The length is in the type.
+        Assert.Contains("    float weights[3] = { 0.25, 0.5, 0.25 };\n    float2 offsets[3] = (float2[3])0;\n    Tap taps[3] = (Tap[3])0;\n", source);
+        Assert.Contains("    float2 corners[4] = { float2(0.0, 0.0), float2(1.0, 0.0), float2(0.0, 1.0), float2(1.0, 1.0) };\n", source);
+        Assert.Contains("    int steps[3] = { 2, 1, 0 };\n", source);
+
+        // The length of an array is a number: of a local, of a field of the shader, of a field of a struct.
+        Assert.Contains("    float scales[4] = (float[4])0;\n    for (int i = 0; i < 4; i++)\n", source);
+        Assert.Contains("    for (int i = 0; i < 3; i++)\n    {\n        sum += kernel.Weights[i];\n", source);
+
+        // Elements are read and written, and an element that is a struct is one like any other.
+        Assert.Contains("        offsets[i] = float2(i - 1, 0.0) * Gain;\n        taps[i].Offset = offsets[i];\n        taps[i].Weight = weights[i];\n", source);
+        Assert.Contains("    weights[last] *= steps[0];\n", source);
+        Assert.Contains("corners[Pick] * scales[Pick]", source);
+
+        // The array of a struct is part of it: "new" sets it to zeros.
+        Assert.Contains("    Kernel kernel;\n    kernel.Weights = (float[3])0;\n    kernel.Scale = Gain;\n    kernel.Weights[1] = weights[1];\n    kernel.Weights[2] += taps[2].Weight;\n", source);
+
+        // An element is written at an index of the run from 4.0 on, and in a struct or a vector from 6.0 on.
+        Assert.Equal(version.IsAtLeast(4, 0), source.Contains("    weights[Pick] = Table[Pick];\n    taps[Pick].Weight += 1.0;\n", StringComparison.Ordinal));
+        Assert.Equal(version.IsAtLeast(6, 0), source.Contains("    kernel.Weights[Pick] = 1.0;\n", StringComparison.Ordinal));
+        Assert.Equal(version.IsAtLeast(6, 0), source.Contains("    mask[Pick] = 1.0;\n", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// The projects Diagnostics/Writes30 and Writes50 hold, next to what the analyzer refuses
+    /// for their version, the forms it lets through. Without the refused lines the compiler of
+    /// that version must take what is left: the analyzer refuses no more than the compiler does.
+    /// </summary>
+    [Theory]
+    [InlineData("Writes30")]
+    [InlineData("Writes50")]
+    public void What_the_analyzer_lets_be_written_the_compiler_takes(string name)
+    {
+        string original = HlslTestEnvironment.ProjectDirectory("Diagnostics/" + name);
+        string[] lines = File.ReadAllLines(Path.Combine(original, "Shaders.cs"));
+        string platform = PlatformLine.Match(lines[0]).Groups["name"].Value;
+        HlslTestEnvironment.SkipWithoutCompiler(platform);
+
+        string project = Path.Combine(HlslTestEnvironment.ArtifactsDirectory, "accepted", name);
+        if (Directory.Exists(project)) Directory.Delete(project, recursive: true);
+        Directory.CreateDirectory(project);
+        File.Copy(Path.Combine(original, name + ".csproj"), Path.Combine(project, name + ".csproj"));
+        File.WriteAllLines(Path.Combine(project, "Shaders.cs"), lines.Where(line => !Expectation.IsMatch(line)));
+        File.WriteAllText(Path.Combine(project, "Directory.Build.props"),
+            File.ReadAllText(Path.Combine(HlslTestEnvironment.ShadersDirectory, "Directory.Build.props")).Replace(@"$(MSBuildThisFileDirectory)..\..\", TestEnvironment.RepositoryRoot + Path.DirectorySeparatorChar));
+
+        var options = new HlslEmitterOptions { Platform = HlslTestEnvironment.Find(platform) };
+        HlslCompileResult compiled = HlslCompiler.Compile(project, project + "-out", options);
+        Assert.True(compiled.Success, string.Join("\n", compiled.Diagnostics));
+        HlslBuildResult built = HlslBuilder.Build(compiled.Emit!, options);
+        Assert.True(built.Success, string.Join("\n", built.Diagnostics));
+
+        // HLSL 6.0 has every one of them: there the whole project is written and compiled.
+        HlslTestEnvironment.SkipWithoutCompiler("hlsl-6.0");
+        HlslBuildResult six = HlslTestEnvironment.Build("Diagnostics/" + name, "hlsl-6.0");
+        Assert.True(six.Success, string.Join("\n", six.Diagnostics));
+    }
+
     [Fact]
     public void long_and_ulong_are_the_64_bit_integers_of_6_0()
     {
@@ -485,6 +559,12 @@ public sealed class HlslTargetTests
         AssertReports("Diagnostics/Arrays", "hlsl-5.0", "CS2X1058", "'Buffers': 'Frame' is marked [ConstantBuffer], and a constant buffer is one buffer: a shader has no array of them");
         AssertReports("Diagnostics/Arrays", "hlsl-5.0", "CS2X1058", "'Children': struct 'Node' holds itself through this array");
         AssertReports("Diagnostics/Arrays", "hlsl-5.0", "CS2X1055", "Type 'Texture2D[]' is not supported by the CS2X HLSL target: an array of a shader has one dimension and is an array of numbers, vectors, matrices or structs of those");
+        AssertReports("Diagnostics/Locals", "hlsl-6.0", "CS2X1055", "Type 'float[]' is not supported by the CS2X HLSL target: an array that is a local is made where it is declared, with a length that is a constant: 'float[] sized = new float[3];'. HLSL has the length of an array in its type, and its array is a value, not a reference");
+        AssertReports("Diagnostics/Locals", "hlsl-6.0", "CS2X1055", "an array cannot be the type of a parameter: HLSL has no array without a length, so an array is a local made where it is declared ('float[] w = new float[3];'), or a field of a shader or of a struct with [ArrayLength(n)]");
+        AssertReports("Diagnostics/Locals", "hlsl-6.0", "CS2X1052", "An array made here is not supported by the CS2X HLSL target: HLSL has no array that is made when the shader runs");
+        AssertReports("Diagnostics/Locals", "hlsl-6.0", "CS2X1052", "Storing an array in a variable is not supported by the CS2X HLSL target: an array of C# is a reference and an array of HLSL is a value");
+        AssertReports("Diagnostics/Locals", "hlsl-6.0", "CS2X1052", "Comparing arrays is not supported by the CS2X HLSL target");
+        AssertReports("Diagnostics/Locals", "hlsl-6.0", "CS2X1058", "'Weights': the array of the field has 3 elements and is part of the struct. 'new' can only set it to zeros, with that length and no values: '= new float[3]'");
     }
 
     [Fact]
@@ -514,7 +594,16 @@ public sealed class HlslTargetTests
         Assert.True(six.Success, string.Join("\n", six.Diagnostics));
         AssertReports("Diagnostics/Long", "hlsl-6.0", "CS2X1057", "'Id'");
 
+        // An element is written at an index that is computed when the shader runs where the compiler of the version takes it.
+        AssertReports("Diagnostics/Writes30", "hlsl-3.0", "CS2X1054", "Writing an element of an array at an index that is computed when the shader runs needs HLSL 4.0 (before it the compiler takes only an index it knows: a constant or the counter of a loop), and the shaders are built for HLSL 3.0");
+        AssertReports("Diagnostics/Writes50", "hlsl-5.0", "CS2X1054", "Writing an element of an array that is part of a struct at an index that is computed when the shader runs needs HLSL 6.0 (before it the compiler takes that only for an array that is itself a local: copy the array to one, or use an index the compiler knows), and the shaders are built for HLSL 5.0");
+        AssertReports("Diagnostics/Writes50", "hlsl-5.0", "CS2X1054", "Writing a component of a vector or a row of a matrix at an index that is computed when the shader runs needs HLSL 6.0");
+        HlslCompileResult written = HlslTestEnvironment.Transpile("Diagnostics/Writes30", "hlsl-4.0");
+        Assert.Equal(2, written.Diagnostics.Count(diagnostic => diagnostic.IsError));
+        Assert.All(written.Diagnostics.Where(diagnostic => diagnostic.IsError), diagnostic => Assert.Contains("needs HLSL 6.0", diagnostic.Message));
+
         // The pixel shaders of 1.4 have what those of 1.1 lack.
+        AssertReports("Diagnostics/Version11", "hlsl-1.1", "CS2X1054", "An array element at an index that is computed when the shader runs needs HLSL 1.4 in a pixel function, and the shaders are built for HLSL 1.1");
         AssertReports("Diagnostics/Version11", "hlsl-1.1", "CS2X1054", "'Shader.Max(Float4, Float4)' needs HLSL 1.4 in a pixel function, and the shaders are built for HLSL 1.1");
         HlslCompileResult oneFour = HlslTestEnvironment.Transpile("Diagnostics/Version11", "hlsl-1.4");
         Assert.True(oneFour.Success, string.Join("\n", oneFour.Diagnostics));
@@ -649,6 +738,7 @@ public sealed class HlslTargetTests
         sources.Add(Path.Combine(HlslTestEnvironment.ProjectDirectory("Simple"), "Shaders.cs"));
         sources.Add(Path.Combine(HlslTestEnvironment.ProjectDirectory("Features"), "Shaders.cs"));
         sources.Add(Path.Combine(HlslTestEnvironment.ProjectDirectory("Long"), "Shaders.cs"));
+        sources.Add(Path.Combine(HlslTestEnvironment.ProjectDirectory("Locals"), "Shaders.cs"));
 
         var options = new CSharpParseOptions(LanguageVersion.Latest);
         CancellationToken cancellation = TestContext.Current.CancellationToken;
@@ -690,6 +780,20 @@ public sealed class HlslTargetTests
                     return Text(shader.Pixel(default).X);
                 }
 
+                public static string Arrays()
+                {
+                    var shader = new Demo.Locals();
+                    shader.ViewProjection = new Float4x4(new Float4(1f, 0f, 0f, 0f), new Float4(0f, 1f, 0f, 0f), new Float4(0f, 0f, 1f, 0f), new Float4(0f, 0f, 0f, 1f));
+                    shader.Table = new float[] { 1f, 2f, 3f, 4f };
+                    shader.Gain = 0.5f;
+                    shader.Pick = 1;
+                    Demo.Vertex vertex;
+                    vertex.Position = new Float3(1f, 2f, 3f);
+                    vertex.UV = new Float2(0.25f, 0.75f);
+                    Demo.Mid mid = shader.Vertex(vertex);
+                    return Text(mid.UV.X) + " " + Text(mid.UV.Y);
+                }
+
                 public static string Wide()
                 {
                     long big = Shader.Clamp(Shader.Max(Shader.Abs(-7000000000L), 7L), 1L, 6000000000L);
@@ -719,6 +823,9 @@ public sealed class HlslTargetTests
 
             // (1, 2, 3, 1) times the matrix: rows scaled by 2, moved by (5, 6, 7).
             Assert.Equal("7 10 13 1 | 0.25 0.75 | 0 1 0 1 | 2.5 2 1.5 | 3.5 9 0.5", result);
+
+            // An array that is a local is an array of .NET: (0.25, 0.75) + (1, 1) * 1.5 + (1, 0) * 1.
+            Assert.Equal("2.75 2.25", driver.GetMethod("Arrays")!.Invoke(null, null));
 
             // The functions of the 64-bit integers have bodies too.
             Assert.Equal("6000000000 9000000000 -1 10000000000 -5000000000", driver.GetMethod("Wide")!.Invoke(null, null));

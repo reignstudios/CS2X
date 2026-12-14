@@ -165,6 +165,12 @@ internal sealed partial class HlslShaderWriter
         private readonly HashSet<string> _used = new(StringComparer.Ordinal);
         private Dictionary<IRLocal, IRLocalScope> _scopes = new();
 
+        /// <summary>
+        /// The length of each local that is an array. An array of HLSL is a value with its length
+        /// in its type ("float weights[3]"), so the local is declared with the length it is made with.
+        /// </summary>
+        private readonly Dictionary<IRLocal, int> _arrayLengths = new();
+
         /// <summary>The blocks a "break" names, and whether the block is written as a loop that runs once.</summary>
         private readonly Dictionary<IRJumpBlock, bool> _blocks = new();
 
@@ -239,6 +245,10 @@ internal sealed partial class HlslShaderWriter
 
             _scopes = IRLocalScope.Of(method);
             foreach (IRLocal local in method.Locals) _locals[local] = Local(local.Name);
+            foreach (IRStatement statement in IRWalk.StatementsAndSelf(method.Body))
+            {
+                if (statement is IRLocalDeclaration { Local.Type.Kind: IRTypeKind.Array } declaration) _arrayLengths[declaration.Local] = MadeLength(declaration);
+            }
 
             _indent = 1;
             if (_isConstructor)
@@ -250,7 +260,9 @@ internal sealed partial class HlslShaderWriter
             // A local that is not named only from its declaration on (a temporary, an "out var") belongs to the whole function.
             foreach (IRLocal local in method.Locals)
             {
-                if (!_scopes.ContainsKey(local)) Line($"{_w.TypeName(local.Type)} {_locals[local]} = {Bare(_w.Zero(local.Type))};");
+                if (_scopes.ContainsKey(local)) continue;
+                if (local.Type.Kind == IRTypeKind.Array) Line($"{ArrayDeclarator(local)} = {Bare(ZeroArray(local.Type, ArrayLength(local)))};");
+                else Line($"{_w.TypeName(local.Type)} {_locals[local]} = {Bare(_w.Zero(local.Type))};");
             }
 
             IRBlock body = method.Body!;
@@ -294,21 +306,8 @@ internal sealed partial class HlslShaderWriter
                     ExpressionStatement(expressionStatement.Expression);
                     break;
                 case IRLocalDeclaration declaration:
-                    {
-                        string name = _locals[declaration.Local];
-                        IRExpression? initializer = declaration.Initializer != null ? AfterEffects(declaration.Initializer) : null;
-                        if (_scopes.ContainsKey(declaration.Local))
-                        {
-                            Line(initializer != null
-                                ? $"{_w.TypeName(declaration.Local.Type)} {name} = {Bare(Expression(initializer))};"
-                                : $"{_w.TypeName(declaration.Local.Type)} {name};");
-                        }
-                        else if (initializer != null)
-                        {
-                            Line($"{name} = {Bare(Expression(initializer))};");
-                        }
-                        break;
-                    }
+                    Declare(declaration);
+                    break;
                 case IRIf conditional:
                     If(conditional, "if");
                     break;
@@ -366,6 +365,135 @@ internal sealed partial class HlslShaderWriter
             }
         }
 
+        private void Declare(IRLocalDeclaration declaration)
+        {
+            string name = _locals[declaration.Local];
+            IRExpression? initializer = declaration.Initializer != null ? AfterEffects(declaration.Initializer) : null;
+            if (declaration.Local.Type.Kind == IRTypeKind.Array)
+            {
+                DeclareArray(declaration.Local, initializer);
+            }
+            else if (_scopes.ContainsKey(declaration.Local))
+            {
+                Line(initializer != null
+                    ? $"{_w.TypeName(declaration.Local.Type)} {name} = {Bare(Expression(initializer))};"
+                    : $"{_w.TypeName(declaration.Local.Type)} {name};");
+            }
+            else if (initializer != null)
+            {
+                Line($"{name} = {Bare(Expression(initializer))};");
+            }
+        }
+
+        // -----------------------------------------------------------------------------------------
+        // Arrays that are locals
+        //
+        // "float[] w = new float[3];" is "float w[3] = (float[3])0;", and
+        // "float[] w = { a, b, c };" is "float w[3] = { a, b, c };": every version of HLSL has
+        // both. The analyzer lets an array be made only where a local is declared, with a length
+        // that is a constant, and lets nothing copy, pass or return it: an array of C# is a
+        // reference and one of HLSL a value, and that is the one place where the two are the same.
+        // -----------------------------------------------------------------------------------------
+
+        /// <summary>The length the array of a declaration is made with.</summary>
+        private int MadeLength(IRLocalDeclaration declaration)
+        {
+            IRExpression? value = declaration.Initializer;
+            while (value is IRSequence sequence) value = sequence.Value;
+            if (value is IRNewArray creation && ConstantLength(creation) is int length) return length;
+            throw Error($"the array '{declaration.Local.Name}' is not made where it is declared, with a length that is a constant. HLSL has the length of an array in its type: write 'float[] {declaration.Local.Name} = new float[3];'.");
+        }
+
+        /// <summary>
+        /// The length of a new array where it is a constant greater than 0 that the elements, if
+        /// any, agree with. The length of another array is one: "new float[Table.Length]".
+        /// </summary>
+        private int? ConstantLength(IRNewArray creation)
+        {
+            IRExpression length = creation.Length;
+            while (length is IRCast { Kind: IRCastKind.Numeric } cast) length = cast.Operand;
+            long count;
+            if (length is IRCall { Method: { IsExtern: true, Name: "get_Length", DeclaringType.FullName: "System.Array" } } call)
+            {
+                count = KnownLength(call.Instance);
+            }
+            else if (length is IRLiteral { Value: not null and not bool and not string and not char } literal)
+            {
+                try
+                {
+                    count = Convert.ToInt64(literal.Value, CultureInfo.InvariantCulture);
+                }
+                catch (Exception exception) when (exception is FormatException or InvalidCastException or OverflowException)
+                {
+                    return null;
+                }
+            }
+            else
+            {
+                return null;
+            }
+            if (count <= 0 || count > int.MaxValue) return null;
+            if (creation.Elements != null && creation.Elements.Count != count) return null;
+            return (int)count;
+        }
+
+        private int ArrayLength(IRLocal local)
+        {
+            return _arrayLengths.TryGetValue(local, out int length) ? length : throw Error($"the array '{local.Name}' is never made. Write 'new float[3]' where it is declared.");
+        }
+
+        /// <summary>"float weights[3]": the type of the elements, the name, the length.</summary>
+        private string ArrayDeclarator(IRLocal local)
+        {
+            return $"{_w.TypeName(local.Type.ElementType!)} {_locals[local]}[{ArrayLength(local).ToString(CultureInfo.InvariantCulture)}]";
+        }
+
+        /// <summary>An array of zeros: "((float[3])0)".</summary>
+        private string ZeroArray(IRType arrayType, int length)
+        {
+            return $"(({_w.TypeName(arrayType.ElementType!)}[{length.ToString(CultureInfo.InvariantCulture)}])0)";
+        }
+
+        private void DeclareArray(IRLocal local, IRExpression? initializer)
+        {
+            if (initializer is not IRNewArray creation) throw Error($"the array '{local.Name}' is not made where it is declared. Write 'new float[3]' there.");
+            string name = _locals[local];
+            bool declares = _scopes.ContainsKey(local);
+            if (creation.Elements == null)
+            {
+                string zero = Bare(ZeroArray(local.Type, ArrayLength(local)));
+                Line(declares ? $"{ArrayDeclarator(local)} = {zero};" : $"{name} = {zero};");
+            }
+            else if (declares)
+            {
+                Line($"{ArrayDeclarator(local)} = {{ {Arguments(creation.Elements)} }};");
+            }
+            else
+            {
+                // The local was declared at the start of the function: the list of values is a list of stores.
+                for (int i = 0; i < creation.Elements.Count; i++) Line($"{name}[{i.ToString(CultureInfo.InvariantCulture)}] = {Bare(Expression(creation.Elements[i]))};");
+            }
+        }
+
+        /// <summary>The length of an array, which is a constant in HLSL: of a local the length it is made with, of a field its [ArrayLength].</summary>
+        private string LengthOfArray(IRExpression? array)
+        {
+            int length = KnownLength(array);
+            if (length <= 0) throw Error("the length of an array is asked that is neither a local nor a field with [ArrayLength(n)].");
+            return length.ToString(CultureInfo.InvariantCulture);
+        }
+
+        private int KnownLength(IRExpression? array)
+        {
+            while (array is IRCast { Kind: IRCastKind.Upcast } cast) array = cast.Operand;
+            return array switch
+            {
+                IRLocalReference local => _arrayLengths.TryGetValue(local.Local, out int length) ? length : 0,
+                IRFieldAccess access => Attribute(access.Field.Attributes, "ArrayLength")?.Int32(0) ?? 0,
+                _ => 0,
+            };
+        }
+
         private void If(IRIf conditional, string keyword)
         {
             Line($"{keyword} ({Bare(Expression(conditional.Condition))})");
@@ -391,7 +519,7 @@ internal sealed partial class HlslShaderWriter
             bool inHeader = true;
             foreach (IRStatement initializer in loop.Initializers)
             {
-                if (initializer is IRLocalDeclaration { Initializer: not null } declaration && _scopes.TryGetValue(declaration.Local, out IRLocalScope? scope) && ReferenceEquals(scope.For, loop))
+                if (initializer is IRLocalDeclaration { Initializer: not null, Local.Type.Kind: not IRTypeKind.Array } declaration && _scopes.TryGetValue(declaration.Local, out IRLocalScope? scope) && ReferenceEquals(scope.For, loop))
                 {
                     string typeName = _w.TypeName(declaration.Local.Type);
                     if (type != null && type != typeName) inHeader = false;
@@ -416,19 +544,7 @@ internal sealed partial class HlslShaderWriter
             }
             else
             {
-                foreach (IRStatement initializer in loop.Initializers)
-                {
-                    if (initializer is IRLocalDeclaration declaration && _scopes.ContainsKey(declaration.Local))
-                    {
-                        Line(declaration.Initializer != null
-                            ? $"{_w.TypeName(declaration.Local.Type)} {_locals[declaration.Local]} = {Bare(Expression(declaration.Initializer))};"
-                            : $"{_w.TypeName(declaration.Local.Type)} {_locals[declaration.Local]};");
-                    }
-                    else
-                    {
-                        Statement(initializer);
-                    }
-                }
+                foreach (IRStatement initializer in loop.Initializers) Statement(initializer);
             }
 
             string condition = loop.Condition != null ? " " + Bare(Expression(loop.Condition)) : "";
@@ -655,8 +771,10 @@ internal sealed partial class HlslShaderWriter
                     // Two pairs of parentheses: the outer one may be taken off where the expression stands alone
                     // (Bare), and a comma without parentheses would end an argument or a declaration.
                     return "((" + string.Join(", ", sequence.Effects.Select(each => Bare(Expression(each))).Append(Bare(Expression(sequence.Value)))) + "))";
-                case IRNewArray:
-                    throw Error("an array is made. HLSL has no array that is made when the shader runs: an array is a field with [ArrayLength(n)].");
+                case IRNewArray creation:
+                    // "kernel.Weights = new float[3];": the array of a struct is there already, and this sets it to zeros.
+                    if (creation.Elements == null && ConstantLength(creation) is int made) return ZeroArray(creation.Type, made);
+                    throw Error("an array is made where no local is declared. HLSL has no array that is made when the shader runs: an array is a local made where it is declared ('float[] w = new float[3];'), or a field with [ArrayLength(n)].");
                 case IRIsInstance:
                 case IRAsInstance:
                     throw Error("'is' or 'as' is used. A shader has no objects whose type could be asked.");
@@ -821,6 +939,7 @@ internal sealed partial class HlslShaderWriter
         {
             IRMethod method = call.Method;
             if (method.Kind == IRMethodKind.DelegateInvoke) throw Error("a delegate is called. HLSL has no value that is a function.");
+            if (method.IsExtern && method.Name == "get_Length" && method.DeclaringType.FullName == "System.Array") return LengthOfArray(call.Instance);
             if (method.IsExtern) return Native(call);
 
             if (method.Kind == IRMethodKind.Constructor)

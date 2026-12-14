@@ -92,7 +92,7 @@ namespace Refused
             Counter += 1f;
             Texture2D texture = Texture; // expect: CS2X1058
             Holder self = this; // expect: CS2X1051, CS2X1058
-            float[] values = new float[4]; // expect: CS2X1055, CS2X1052
+            float[] values = new float[4];
             return this.Precise > 0.0 ? Constant.X : Counter;
         }
 

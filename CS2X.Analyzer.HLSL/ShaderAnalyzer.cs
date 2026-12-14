@@ -60,7 +60,7 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
                 OperationKind.DelegateCreation, OperationKind.LocalFunction, OperationKind.IsType, OperationKind.InterpolatedString, OperationKind.Literal,
                 OperationKind.InstanceReference, OperationKind.SimpleAssignment, OperationKind.CompoundAssignment, OperationKind.Increment,
                 OperationKind.Decrement, OperationKind.Argument, OperationKind.FieldInitializer, OperationKind.Invocation, OperationKind.PropertyReference,
-                OperationKind.FieldReference, OperationKind.Binary, OperationKind.Unary, OperationKind.Conversion);
+                OperationKind.FieldReference, OperationKind.Binary, OperationKind.Unary, OperationKind.Conversion, OperationKind.ArrayElementReference);
             start.RegisterCompilationEndAction(state.End);
         });
     }
@@ -220,7 +220,7 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
                 case TypeKind.Array:
                     if (!arrayAllowed)
                     {
-                        report(Diagnostic.Create(Rules.ShaderType, location, name, $"an array cannot be the type of a {role}: HLSL has no array without a length, so an array is a field of a shader or of a struct with [ArrayLength(n)]"));
+                        report(Diagnostic.Create(Rules.ShaderType, location, name, $"an array cannot be the type of a {role}: HLSL has no array without a length, so an array is a local made where it is declared ('float[] w = new float[3];'), or a field of a shader or of a struct with [ArrayLength(n)]"));
                     }
                     else if (!IsElement(((IArrayTypeSymbol)type).ElementType) || ((IArrayTypeSymbol)type).Rank != 1)
                     {
@@ -569,8 +569,12 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
             switch (operation)
             {
                 case IVariableDeclaratorOperation declarator:
-                    CheckType(context.ReportDiagnostic, declarator.Symbol.Type, declarator.Symbol.Locations.Length > 0 ? declarator.Symbol.Locations[0] : location, "local");
-                    break;
+                    {
+                        Location declared = declarator.Symbol.Locations.Length > 0 ? declarator.Symbol.Locations[0] : location;
+                        if (declarator.Symbol.Type is IArrayTypeSymbol array) CheckLocalArray(context, declarator, array, declared);
+                        else CheckType(context.ReportDiagnostic, declarator.Symbol.Type, declared, "local");
+                        break;
+                    }
                 case IObjectCreationOperation creation:
                     if (IsAttribute(creation.Type)) break;
                     if (creation.Type is { TypeKind: TypeKind.Class } made)
@@ -582,8 +586,15 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
                         Uses(context, creation.Constructor, location);
                     }
                     break;
-                case IArrayCreationOperation:
-                    Feature(context, "An array made in a function", "HLSL has no array that is made when the shader runs; an array is a field of a shader or of a struct with [ArrayLength(n)]");
+                case IArrayCreationOperation creation:
+                    CheckArrayCreation(context, creation);
+                    break;
+                case IArrayElementReferenceOperation element:
+                    // A pixel shader before 1.4 has no way to choose between values: it reads an array only where the compiler knows the index.
+                    if (!_version.IsAtLeast(1, 4) && Containing(context) is { } reader && element.Indices.Any(index => !IsKnownIndex(index)))
+                    {
+                        _pixelUses.GetOrAdd(reader, _ => new ConcurrentBag<(Location, string, int, int)>()).Add((location, "An array element at an index that is computed when the shader runs", 1, 4));
+                    }
                     break;
                 case ITryOperation:
                     Feature(context, "'try'", "a shader has no exceptions");
@@ -633,17 +644,28 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
                     break;
                 case ISimpleAssignmentOperation assignment:
                     CheckWrite(context, assignment.Target);
+                    CheckElementWrite(context, assignment.Target);
+                    if (assignment.Target.Type is IArrayTypeSymbol && Unwrapped(assignment.Value) is not IArrayCreationOperation)
+                    {
+                        Feature(context, "Storing an array in a variable", "an array of C# is a reference and an array of HLSL is a value, so the two would not do the same; copy the elements");
+                    }
                     break;
                 case ICompoundAssignmentOperation compound:
                     CheckWrite(context, compound.Target);
+                    CheckElementWrite(context, compound.Target);
                     if (compound.OperatorMethod != null) Uses(context, compound.OperatorMethod, location);
                     else CheckBitwise(context, compound.OperatorKind, compound.Target.Type);
                     break;
                 case IIncrementOrDecrementOperation step:
                     CheckWrite(context, step.Target);
+                    CheckElementWrite(context, step.Target);
                     break;
                 case IArgumentOperation argument:
-                    if (argument.Parameter is { RefKind: RefKind.Ref or RefKind.Out }) CheckWrite(context, argument.Value);
+                    if (argument.Parameter is { RefKind: RefKind.Ref or RefKind.Out })
+                    {
+                        CheckWrite(context, argument.Value);
+                        CheckElementWrite(context, argument.Value);
+                    }
                     break;
                 case IFieldInitializerOperation initializer:
                     foreach (IFieldSymbol field in initializer.InitializedFields)
@@ -672,6 +694,10 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
                         Uses(context, binary.OperatorMethod, location);
                         Calls(context, binary.OperatorMethod, false);
                     }
+                    else if (Unwrapped(binary.LeftOperand).Type is IArrayTypeSymbol || Unwrapped(binary.RightOperand).Type is IArrayTypeSymbol)
+                    {
+                        Feature(context, "Comparing arrays", "an array of C# is a reference and an array of HLSL is a value; compare the elements");
+                    }
                     else
                     {
                         CheckBitwise(context, binary.OperatorKind, binary.LeftOperand.Type);
@@ -699,6 +725,281 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
                         CheckType(context.ReportDiagnostic, conversion.Type, location, "cast");
                     }
                     break;
+            }
+        }
+
+        // -----------------------------------------------------------------------------------------
+        // Arrays that are locals
+        // -----------------------------------------------------------------------------------------
+
+        private static IOperation Unwrapped(IOperation operation)
+        {
+            while (true)
+            {
+                switch (operation)
+                {
+                    case IParenthesizedOperation parenthesized:
+                        operation = parenthesized.Operand;
+                        break;
+                    case IConversionOperation { OperatorMethod: null } conversion:
+                        operation = conversion.Operand;
+                        break;
+                    default:
+                        return operation;
+                }
+            }
+        }
+
+        /// <summary>
+        /// The length a new array is made with where it is one constant greater than 0, or 0.
+        /// The length of another array is such a constant: "new float[Table.Length]".
+        /// </summary>
+        private static int MadeLength(IArrayCreationOperation creation, int depth = 0)
+        {
+            if (creation.DimensionSizes.Length != 1) return 0;
+            IOperation size = Unwrapped(creation.DimensionSizes[0]);
+            if (size.ConstantValue is { HasValue: true, Value: int length }) return length > 0 ? length : 0;
+            if (!IsArrayLength(size) || depth > 8) return 0;
+
+            switch (Unwrapped(((IPropertyReferenceOperation)size).Instance!))
+            {
+                case IFieldReferenceOperation { Field: var field }:
+                    return Attribute(field, "ArrayLength") is { ConstructorArguments.Length: 1 } attribute && attribute.ConstructorArguments[0].Value is int count && count > 0 ? count : 0;
+                case ILocalReferenceOperation { Local: var local }:
+                    {
+                        IOperation root = size;
+                        while (root.Parent != null) root = root.Parent;
+                        foreach (IOperation each in root.DescendantsAndSelf())
+                        {
+                            if (each is IVariableDeclaratorOperation declarator && SymbolEqualityComparer.Default.Equals(declarator.Symbol, local))
+                            {
+                                return declarator.GetVariableInitializer()?.Value is { } value && Unwrapped(value) is IArrayCreationOperation made ? MadeLength(made, depth + 1) : 0;
+                            }
+                        }
+                        return 0;
+                    }
+                default:
+                    return 0;
+            }
+        }
+
+        /// <summary>True for "array.Length", which is a constant in HLSL.</summary>
+        private static bool IsArrayLength(IOperation operation)
+        {
+            return operation is IPropertyReferenceOperation { Property: { Name: "Length", ContainingType.SpecialType: SpecialType.System_Array }, Instance: not null };
+        }
+
+        /// <summary>
+        /// An array that is a local: "float[] w = new float[3];" or "float[] w = { 1f, 2f, 3f };",
+        /// which is "float w[3]" in HLSL. The length is in the type there, so it is a constant
+        /// and the array is made where it is declared.
+        /// </summary>
+        private void CheckLocalArray(OperationAnalysisContext context, IVariableDeclaratorOperation declarator, IArrayTypeSymbol array, Location location)
+        {
+            string name = array.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat);
+            if (!IsElement(array.ElementType) || array.Rank != 1)
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Rules.ShaderType, location, name, "an array of a shader has one dimension and is an array of numbers, vectors, matrices or structs of those"));
+                return;
+            }
+            CheckType(context.ReportDiagnostic, array.ElementType, location, "local");
+
+            IOperation? value = declarator.GetVariableInitializer()?.Value;
+            if (value == null || Unwrapped(value) is not IArrayCreationOperation creation || MadeLength(creation) == 0)
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Rules.ShaderType, location, name,
+                    $"an array that is a local is made where it is declared, with a length that is a constant: '{array.ElementType.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)}[] {declarator.Symbol.Name} = new {array.ElementType.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)}[3];'. HLSL has the length of an array in its type, and its array is a value, not a reference"));
+            }
+        }
+
+        /// <summary>
+        /// "new float[3]" stands where a local is declared, or sets the array of a struct that
+        /// is a local to zeros ("kernel.Weights = new float[3];", with the length of the field).
+        /// Nowhere else: HLSL makes no array when the shader runs.
+        /// </summary>
+        private static void CheckArrayCreation(OperationAnalysisContext context, IArrayCreationOperation creation)
+        {
+            if (InAttribute(creation)) return;
+            IOperation value = creation;
+            while (value.Parent is IParenthesizedOperation or IConversionOperation { OperatorMethod: null }) value = value.Parent;
+
+            // The declaration reports what is wrong with the array it makes.
+            if (value.Parent is IVariableInitializerOperation { Parent: IVariableDeclaratorOperation or IVariableDeclarationOperation }) return;
+
+            if (value.Parent is ISimpleAssignmentOperation assignment && ReferenceEquals(assignment.Value, value) && Unwrapped(assignment.Target) is IFieldReferenceOperation { Field: { IsStatic: false } field }
+                && Attribute(field, "ArrayLength") is { ConstructorArguments.Length: 1 } length && length.ConstructorArguments[0].Value is int count)
+            {
+                if (creation.Initializer != null || MadeLength(creation) != count)
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(Rules.ShaderMember, creation.Syntax.GetLocation(), field.Name,
+                        $"the array of the field has {count} elements and is part of the struct. 'new' can only set it to zeros, with that length and no values: '= new {((IArrayTypeSymbol)field.Type).ElementType.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)}[{count}]'"));
+                }
+                return;
+            }
+            Feature(context, "An array made here", "HLSL has no array that is made when the shader runs; an array is a local that is made where it is declared ('float[] w = new float[3];'), or a field of a shader or of a struct with [ArrayLength(n)]");
+        }
+
+        /// <summary>
+        /// True for an index the compiler of HLSL knows without running the shader: a constant,
+        /// a local that only ever holds such values (the counter of a loop), and arithmetic of
+        /// those. A parameter, a field, an element and the result of a call are not known.
+        /// </summary>
+        private static bool IsKnownIndex(IOperation? value) => IsKnownIndex(value, new HashSet<ILocalSymbol>(SymbolEqualityComparer.Default));
+
+        private static bool IsKnownIndex(IOperation? value, HashSet<ILocalSymbol> pending)
+        {
+            switch (value)
+            {
+                case null:
+                    return false;
+                case { ConstantValue.HasValue: true }:
+                    return true;
+                case IPropertyReferenceOperation length when IsArrayLength(length):
+                    return true;
+                case IParenthesizedOperation parenthesized:
+                    return IsKnownIndex(parenthesized.Operand, pending);
+                case IConversionOperation { OperatorMethod: null } conversion:
+                    return IsKnownIndex(conversion.Operand, pending);
+                case IUnaryOperation { OperatorMethod: null } unary:
+                    return IsKnownIndex(unary.Operand, pending);
+                case IBinaryOperation { OperatorMethod: null } binary:
+                    return IsKnownIndex(binary.LeftOperand, pending) && IsKnownIndex(binary.RightOperand, pending);
+                case IConditionalOperation { WhenFalse: not null } conditional:
+                    return IsKnownIndex(conditional.Condition, pending) && IsKnownIndex(conditional.WhenTrue, pending) && IsKnownIndex(conditional.WhenFalse, pending);
+                case IIncrementOrDecrementOperation step:
+                    return IsKnownIndex(step.Target, pending);
+                case ILocalReferenceOperation local:
+                    return IsKnownLocal(local, pending);
+                default:
+                    return false;
+            }
+        }
+
+        /// <summary>
+        /// True where every value the local is ever given is known, and none is given under a
+        /// test of something that is not: "if (input.X > 0) i++;" makes i a value of the run.
+        /// A loop is no such test: the compiler unrolls it.
+        /// </summary>
+        private static bool IsKnownLocal(ILocalReferenceOperation reference, HashSet<ILocalSymbol> pending)
+        {
+            ILocalSymbol local = reference.Local;
+            if (!pending.Add(local)) return true;
+
+            IOperation root = reference;
+            while (root.Parent != null) root = root.Parent;
+            bool declared = false;
+            bool known = true;
+            foreach (IOperation each in root.DescendantsAndSelf())
+            {
+                switch (each)
+                {
+                    case IVariableDeclaratorOperation declarator when SymbolEqualityComparer.Default.Equals(declarator.Symbol, local):
+                        declared = true;
+                        if (declarator.GetVariableInitializer()?.Value is { } start && !IsKnownIndex(start, pending)) known = false;
+                        break;
+                    case ISimpleAssignmentOperation assignment when IsLocal(assignment.Target, local):
+                        if (!IsKnownIndex(assignment.Value, pending) || !IsUnderKnownTests(assignment, pending)) known = false;
+                        break;
+                    case ICompoundAssignmentOperation compound when IsLocal(compound.Target, local):
+                        if (compound.OperatorMethod != null || !IsKnownIndex(compound.Value, pending) || !IsUnderKnownTests(compound, pending)) known = false;
+                        break;
+                    case IIncrementOrDecrementOperation step when IsLocal(step.Target, local):
+                        if (!IsUnderKnownTests(step, pending)) known = false;
+                        break;
+                    case IArgumentOperation { Parameter.RefKind: RefKind.Ref or RefKind.Out } argument when IsLocal(argument.Value, local):
+                        known = false;
+                        break;
+                }
+                if (!known) break;
+            }
+            pending.Remove(local);
+            return known && declared;
+        }
+
+        private static bool IsLocal(IOperation target, ILocalSymbol local)
+        {
+            return Unwrapped(target) is ILocalReferenceOperation reference && SymbolEqualityComparer.Default.Equals(reference.Local, local);
+        }
+
+        private static bool IsUnderKnownTests(IOperation operation, HashSet<ILocalSymbol> pending)
+        {
+            IOperation child = operation;
+            for (IOperation? parent = operation.Parent; parent != null; child = parent, parent = parent.Parent)
+            {
+                switch (parent)
+                {
+                    case IConditionalOperation conditional when !ReferenceEquals(child, conditional.Condition):
+                        if (!IsKnownIndex(conditional.Condition, pending)) return false;
+                        break;
+                    case ISwitchOperation choice when !ReferenceEquals(child, choice.Value):
+                        if (!IsKnownIndex(choice.Value, pending)) return false;
+                        break;
+                }
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// A write to an element at an index that is computed when the shader runs. What the
+        /// compilers take was measured: fxc for a version before 4.0 takes none ("array reference
+        /// cannot be used as an l-value; not natively addressable"), fxc for 4.0 to 5.1 takes it
+        /// where the variable itself is an array and not where the array is part of a struct or
+        /// the element a component of a vector, and dxc (6.0) takes all of them.
+        /// </summary>
+        private void CheckElementWrite(OperationAnalysisContext context, IOperation target)
+        {
+            if (_version.IsAtLeast(6, 0)) return;
+            bool element = false;
+            bool component = false;
+            IOperation? each = target;
+            IOperation? root = null;
+            while (each != null && root == null)
+            {
+                switch (each)
+                {
+                    case IParenthesizedOperation parenthesized:
+                        each = parenthesized.Operand;
+                        break;
+                    case IConversionOperation conversion:
+                        each = conversion.Operand;
+                        break;
+                    case IArrayElementReferenceOperation reference:
+                        if (reference.Indices.Any(index => !IsKnownIndex(index))) element = true;
+                        each = reference.ArrayReference;
+                        break;
+                    case IPropertyReferenceOperation property:
+                        if (property.Property.IsIndexer && InCS2X(property.Property.ContainingType) && property.Arguments.Any(argument => !IsKnownIndex(argument.Value))) component = true;
+                        if (property.Instance == null) root = property;
+                        each = property.Instance;
+                        break;
+                    case IFieldReferenceOperation field:
+                        // A field of the shader is a constant, and a write to it is reported as that.
+                        if (field.Instance != null && !field.Field.IsStatic && IsShader(field.Field.ContainingType)) return;
+                        if (field.Instance == null) root = field;
+                        each = field.Instance;
+                        break;
+                    default:
+                        root = each;
+                        break;
+                }
+            }
+            if (!element && !component) return;
+
+            Location location = target.Syntax.GetLocation();
+            if (component)
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Rules.ShaderVersion, location, "Writing a component of a vector or a row of a matrix at an index that is computed when the shader runs", "6.0", _version.ToString(),
+                    " (before it the compiler takes only an index it knows: a constant or the counter of a loop. Name the component, or test the index)"));
+            }
+            else if (!_version.IsAtLeast(4, 0))
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Rules.ShaderVersion, location, "Writing an element of an array at an index that is computed when the shader runs", "4.0", _version.ToString(),
+                    " (before it the compiler takes only an index it knows: a constant or the counter of a loop)"));
+            }
+            else if (root?.Type is not IArrayTypeSymbol)
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Rules.ShaderVersion, location, "Writing an element of an array that is part of a struct at an index that is computed when the shader runs", "6.0", _version.ToString(),
+                    " (before it the compiler takes that only for an array that is itself a local: copy the array to one, or use an index the compiler knows)"));
             }
         }
 
