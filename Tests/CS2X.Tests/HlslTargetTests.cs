@@ -33,6 +33,112 @@ public sealed class HlslTargetTests
         return TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(HlslTestEnvironment.ProjectDirectory(project), name)));
     }
 
+    /// <summary>
+    /// The file of a shader is the expected file, byte for byte: the text, and the end of
+    /// every line. The text is compared first, so that a difference is shown as lines.
+    /// </summary>
+    private static void AssertWrittenAsExpected(string project, string shader, string platform)
+    {
+        string name = $"{shader}.{platform}.hlsl";
+        Assert.Equal(Expected(project, name), HlslTestEnvironment.Source(project, shader, platform));
+        Assert.Equal(File.ReadAllBytes(Path.Combine(HlslTestEnvironment.ProjectDirectory(project), name)), HlslTestEnvironment.SourceBytes(project, shader, platform));
+    }
+
+    /// <summary>
+    /// What CS2X writes is read and debugged by a person, so it is never packed: every line
+    /// ends with CR LF, a line holds one statement or one declaration, a level is four spaces,
+    /// and a blank line stands before every struct, constant buffer, group of constants and
+    /// function. This holds for every shader of the tests, on the oldest and the newest
+    /// way of writing HLSL.
+    /// </summary>
+    [Theory]
+    [InlineData("Simple", "Simple", "hlsl-1.1")]
+    [InlineData("Textured", "Textured", "hlsl-3.0")]
+    [InlineData("Features", "Features", "hlsl-3.0")]
+    [InlineData("Simple", "Simple", "hlsl-5.0")]
+    [InlineData("Textured", "Textured", "hlsl-5.0")]
+    [InlineData("Features", "Features", "hlsl-5.0")]
+    [InlineData("Features", "Flat", "hlsl-5.0")]
+    [InlineData("Language", "Probe", "hlsl-5.0")]
+    [InlineData("Arrays", "Arrays", "hlsl-5.0")]
+    [InlineData("Locals", "Locals", "hlsl-5.0")]
+    [InlineData("Layers", "Layers", "hlsl-5.0")]
+    [InlineData("Features", "Features", "hlsl-6.0")]
+    [InlineData("Long", "Long", "hlsl-6.0")]
+    public void A_shader_is_written_to_be_read(string project, string shader, string platform)
+    {
+        byte[] bytes = HlslTestEnvironment.SourceBytes(project, shader, platform);
+
+        // Every line ends with CR LF, the file with the end of its last line, and nothing else is a control character.
+        Assert.True(bytes.Length > 2 && bytes[^2] == (byte)'\r' && bytes[^1] == (byte)'\n', "The file does not end with CR LF.");
+        for (int i = 0; i < bytes.Length; i++)
+        {
+            if (bytes[i] == (byte)'\n') Assert.True(i > 0 && bytes[i - 1] == (byte)'\r', $"A line feed without a carriage return at byte {i}.");
+            else if (bytes[i] == (byte)'\r') Assert.True(i + 1 < bytes.Length && bytes[i + 1] == (byte)'\n', $"A carriage return without a line feed at byte {i}.");
+            else Assert.True(bytes[i] >= 32, $"A control character ({bytes[i]}) at byte {i}: a level is four spaces, not a tab.");
+        }
+
+        string[] lines = HlslTestEnvironment.Source(project, shader, platform).Split('\n');
+        Assert.True(lines.Length > 10, "A shader is more than a few lines.");
+        Assert.Equal("", lines[^1]);
+        // The blocks a line is in: for each, the level of what stands in it, and whether it is the block of a
+        // "switch", where a "case" is at that level and what stands under it one deeper.
+        var blocks = new Stack<(int Level, bool IsSwitch)>();
+        string previous = "";
+        for (int i = 0; i < lines.Length - 1; i++)
+        {
+            string line = lines[i];
+            string where = $"{shader}.hlsl({i + 1}): {line}";
+            if (line.Length == 0)
+            {
+                Assert.True(i > 0 && lines[i - 1].Length > 0, $"Two blank lines at line {i + 1}.");
+                Assert.True(blocks.Count == 0, $"A blank line inside a block at line {i + 1}.");
+                continue;
+            }
+
+            // No space at the end of a line, and four spaces for each level.
+            Assert.False(line.EndsWith(' '), where);
+            string text = line.TrimStart(' ');
+            int indent = line.Length - text.Length;
+            Assert.True(indent % 4 == 0, where);
+            int level = indent / 4;
+            bool label = text.StartsWith("case ", StringComparison.Ordinal) || text.StartsWith("default:", StringComparison.Ordinal);
+            if (text.StartsWith('}'))
+            {
+                Assert.True(blocks.Count > 0, where);
+                Assert.Equal(blocks.Pop().Level - 1, level);
+            }
+            else if (!text.StartsWith('#'))
+            {
+                int expected = blocks.Count == 0 ? 0 : blocks.Peek().Level + (blocks.Peek().IsSwitch && !label ? 1 : 0);
+                Assert.True(level == expected, $"Level {level}, expected {expected}: {where}");
+            }
+            if (text == "{") blocks.Push((level + 1, previous.StartsWith("switch (", StringComparison.Ordinal)));
+
+            // One statement on a line: a ";" ends the line, except in the head of a "for".
+            int statements = text.Count(c => c == ';');
+            if (text.StartsWith("for (", StringComparison.Ordinal)) Assert.Equal(2, statements);
+            else if (!text.StartsWith("//", StringComparison.Ordinal)) Assert.True(statements <= 1 && (statements == 0 || text.EndsWith(';')), where);
+
+            // A brace stands on a line of its own, so a block is seen as one ("};" ends a struct or a buffer, "{ a, b }" is a list of values).
+            if (text.Contains('{') && !text.Contains('}')) Assert.Equal("{", text);
+            if (text.Contains('}') && !text.Contains('{')) Assert.True(text is "}" or "};", where);
+
+            // A blank line stands before what starts at the left edge with a block: a struct, a buffer, a function.
+            if (indent == 0 && lines[i + 1] == "{") Assert.True(i == 0 || lines[i - 1].Length == 0, $"No blank line before: {where}");
+            previous = text;
+        }
+        Assert.Empty(blocks);
+
+        // A blank line stands between the constants and the textures with their samplers.
+        for (int i = 1; i < lines.Length; i++)
+        {
+            bool resource = lines[i].Contains(" : register(t", StringComparison.Ordinal) || lines[i].Contains(" : register(s", StringComparison.Ordinal);
+            bool before = lines[i - 1].Contains(" : register(t", StringComparison.Ordinal) || lines[i - 1].Contains(" : register(s", StringComparison.Ordinal);
+            if (resource && !before && lines[i].Length - lines[i].TrimStart(' ').Length == 0) Assert.Equal("", lines[i - 1]);
+        }
+    }
+
     // ---- The compilers take what is written ----------------------------------------------------
 
     private static void AssertBuilds(string project, string platform, params string[] shaders)
@@ -150,7 +256,7 @@ public sealed class HlslTargetTests
     [InlineData("hlsl-6.0")]
     public void The_simple_shader_is_written_as_expected(string platform)
     {
-        Assert.Equal(Expected("Simple", $"Simple.{platform}.hlsl"), HlslTestEnvironment.Source("Simple", "Simple", platform));
+        AssertWrittenAsExpected("Simple", "Simple", platform);
     }
 
     [Theory]
@@ -158,7 +264,7 @@ public sealed class HlslTargetTests
     [InlineData("hlsl-5.0")]
     public void The_inherited_shader_is_written_as_expected(string platform)
     {
-        Assert.Equal(Expected("Textured", $"Textured.{platform}.hlsl"), HlslTestEnvironment.Source("Textured", "Textured", platform));
+        AssertWrittenAsExpected("Textured", "Textured", platform);
     }
 
     [Fact]
@@ -185,11 +291,33 @@ public sealed class HlslTargetTests
 
         // A virtual method is the override of the class that is written. The method it overrides
         // is a function of its own, under the name of its class, and base.Shade() calls it.
-        Assert.Contains("\nfloat4 Unlit_Shade(PixelInput input)\n{\n    return input.Color;\n}\n", source);
-        Assert.Contains("\nfloat4 Shade(PixelInput input)\n{\n    float4 color = Unlit_Shade(input) * Diffuse.Sample(Linear, input.UV);\n", source);
+        Assert.Contains(HlslTestEnvironment.Lines("""
+
+            float4 Unlit_Shade(PixelInput input)
+            {
+                return input.Color;
+            }
+
+            """), source);
+        Assert.Contains(HlslTestEnvironment.Lines("""
+
+            float4 Shade(PixelInput input)
+            {
+                float4 color = Unlit_Shade(input) * Diffuse.Sample(Linear, input.UV);
+
+            """), source);
 
         // The pixel function of the base class calls the virtual method: that is the override. There is no table.
-        Assert.Contains("\nPixelOutput Pixel(PixelInput input)\n{\n    PixelOutput output;\n    output.Color = Shade(input);\n    return output;\n}\n", source);
+        Assert.Contains(HlslTestEnvironment.Lines("""
+
+            PixelOutput Pixel(PixelInput input)
+            {
+                PixelOutput output;
+                output.Color = Shade(input);
+                return output;
+            }
+
+            """), source);
 
         // A function is written before the functions that call it.
         Assert.True(source.IndexOf("float4 Unlit_Shade(", StringComparison.Ordinal) < source.IndexOf("float4 Shade(", StringComparison.Ordinal));
@@ -200,17 +328,58 @@ public sealed class HlslTargetTests
     public void Structs_of_a_stage_are_HLSL_structs_with_semantics()
     {
         string source = HlslTestEnvironment.Source("Textured", "Textured");
-        Assert.Contains("struct VertexInput\n{\n    float3 Position : POSITION0;\n    float3 Normal : NORMAL0;\n    float2 UV : TEXCOORD0;\n    float4 Color : COLOR0;\n};\n", source);
-        Assert.Contains("struct PixelInput\n{\n    float4 Position : SV_Position;\n    float2 UV : TEXCOORD0;\n    float3 Normal : TEXCOORD1;\n    float4 Color : COLOR0;\n};\n", source);
-        Assert.Contains("struct PixelOutput\n{\n    float4 Color : SV_Target0;\n};\n", source);
+        Assert.Contains(HlslTestEnvironment.Lines("""
+            struct VertexInput
+            {
+                float3 Position : POSITION0;
+                float3 Normal : NORMAL0;
+                float2 UV : TEXCOORD0;
+                float4 Color : COLOR0;
+            };
+
+            """), source);
+        Assert.Contains(HlslTestEnvironment.Lines("""
+            struct PixelInput
+            {
+                float4 Position : SV_Position;
+                float2 UV : TEXCOORD0;
+                float3 Normal : TEXCOORD1;
+                float4 Color : COLOR0;
+            };
+
+            """), source);
+        Assert.Contains(HlslTestEnvironment.Lines("""
+            struct PixelOutput
+            {
+                float4 Color : SV_Target0;
+            };
+
+            """), source);
 
         // A struct that is no part of a stage has no semantics.
-        Assert.Contains("struct PerFrame\n{\n    float4x4 ViewProjection;\n    float3 LightDirection;\n    float Ambient;\n};\n", source);
+        Assert.Contains(HlslTestEnvironment.Lines("""
+            struct PerFrame
+            {
+                float4x4 ViewProjection;
+                float3 LightDirection;
+                float Ambient;
+            };
+
+            """), source);
 
         // Before 4.0 the semantics are those of Direct3D 9.
         string old = HlslTestEnvironment.Source("Textured", "Textured", "hlsl-3.0");
-        Assert.Contains("    float4 Position : POSITION0;\n    float2 UV : TEXCOORD0;", old);
-        Assert.Contains("struct PixelOutput\n{\n    float4 Color : COLOR0;\n};\n", old);
+        Assert.Contains(HlslTestEnvironment.Lines("""
+                float4 Position : POSITION0;
+                float2 UV : TEXCOORD0;
+            """), old);
+        Assert.Contains(HlslTestEnvironment.Lines("""
+            struct PixelOutput
+            {
+                float4 Color : COLOR0;
+            };
+
+            """), old);
     }
 
     [Fact]
@@ -231,12 +400,27 @@ public sealed class HlslTargetTests
     public void An_enum_is_a_define_for_each_member()
     {
         string source = HlslTestEnvironment.Source("Textured", "Textured");
-        Assert.Contains("#define Fog_None 0\n#define Fog_Linear 1\n#define Fog_Squared 2\n", source);
+        Assert.Contains(HlslTestEnvironment.Lines("""
+            #define Fog_None 0
+            #define Fog_Linear 1
+            #define Fog_Squared 2
+
+            """), source);
         Assert.Contains("\nint FogMode;\n", source);
-        Assert.Contains("switch (FogMode)\n    {\n        case Fog_Linear:\n", source);
+        Assert.Contains(HlslTestEnvironment.Lines("""
+            switch (FogMode)
+                {
+                    case Fog_Linear:
+
+            """), source);
 
         string features = HlslTestEnvironment.Source("Features", "Features");
-        Assert.Contains("#define Quality_Low 1\n#define Quality_Medium 2\n#define Quality_High 4\n", features);
+        Assert.Contains(HlslTestEnvironment.Lines("""
+            #define Quality_Low 1
+            #define Quality_Medium 2
+            #define Quality_High 4
+
+            """), features);
         Assert.Contains("\nint Level = Quality_Medium;\n", features);
         Assert.Contains("if ((Level == Quality_High) || (Level == Quality_Medium))", features);
 
@@ -266,8 +450,25 @@ public sealed class HlslTargetTests
     public void A_struct_with_methods_is_a_struct_and_functions_that_take_it()
     {
         string source = HlslTestEnvironment.Source("Features", "Features");
-        Assert.Contains("struct Accumulator\n{\n    float3 Sum;\n    float Weight;\n};\n", source);
-        Assert.Contains("\nAccumulator Accumulator_new(float3 start)\n{\n    Accumulator self = (Accumulator)0;\n    self.Sum = start;\n    self.Weight = 1.0;\n    return self;\n}\n", source);
+        Assert.Contains(HlslTestEnvironment.Lines("""
+            struct Accumulator
+            {
+                float3 Sum;
+                float Weight;
+            };
+
+            """), source);
+        Assert.Contains(HlslTestEnvironment.Lines("""
+
+            Accumulator Accumulator_new(float3 start)
+            {
+                Accumulator self = (Accumulator)0;
+                self.Sum = start;
+                self.Weight = 1.0;
+                return self;
+            }
+
+            """), source);
 
         // A method that changes the struct takes it as inout; one that only reads it takes a copy.
         Assert.Contains("\nvoid Accumulator_Add(inout Accumulator self, float3 value, float weight)\n", source);
@@ -282,8 +483,22 @@ public sealed class HlslTargetTests
         string source = HlslTestEnvironment.Source("Language", "Probe");
 
         // An interface is a type class: a method that takes one is written once for each struct it is called with.
-        Assert.Contains("\nfloat Tools_Measure(Circle shape)\n{\n    return Circle_Area(shape) * 2.0;\n}\n", source);
-        Assert.Contains("\nfloat Tools_Measure_2(Box shape)\n{\n    return Box_Area(shape) * 2.0;\n}\n", source);
+        Assert.Contains(HlslTestEnvironment.Lines("""
+
+            float Tools_Measure(Circle shape)
+            {
+                return Circle_Area(shape) * 2.0;
+            }
+
+            """), source);
+        Assert.Contains(HlslTestEnvironment.Lines("""
+
+            float Tools_Measure_2(Box shape)
+            {
+                return Box_Area(shape) * 2.0;
+            }
+
+            """), source);
         Assert.Contains("float area = Tools_Measure(circle) + Tools_Measure_2(both);", source);
 
         // A generic method is written once for each type it is called with. HLSL has no generics.
@@ -295,7 +510,14 @@ public sealed class HlslTargetTests
         Assert.Contains("Box both = Box_op_Addition(box, unit);", source);
 
         // An object initializer is statements before the declaration it stands in.
-        Assert.Contains("    temp0 = (Box)0;\n    temp0.Size = Tools_Unit;\n    temp0.Count = 1;\n    temp0.Solid = true;\n    Box unit = temp0;\n", source);
+        Assert.Contains(HlslTestEnvironment.Lines("""
+                temp0 = (Box)0;
+                temp0.Size = Tools_Unit;
+                temp0.Count = 1;
+                temp0.Solid = true;
+                Box unit = temp0;
+
+            """), source);
 
         // A name HLSL keeps for itself is changed, and an out variable is a local of the function.
         Assert.Contains("bool Tools_Try(float value, out float half_)", source);
@@ -303,7 +525,14 @@ public sealed class HlslTargetTests
 
         // double is written as double, and an array of a struct is an HLSL array.
         Assert.Contains("double wide = (Precise * 6.283185307179586L) + 0.25L;", source);
-        Assert.Contains("struct Kernel\n{\n    float Weights[3];\n    float Scale;\n};\n", source);
+        Assert.Contains(HlslTestEnvironment.Lines("""
+            struct Kernel
+            {
+                float Weights[3];
+                float Scale;
+            };
+
+            """), source);
         Assert.Contains("found += Blur.Weights[x] * Blur.Scale;", source);
     }
 
@@ -321,8 +550,23 @@ public sealed class HlslTargetTests
         Assert.Matches(modern ? @"\nRig Rigs\[2\];\n" : @"\nRig Rigs\[2\] : register\(c\d+\);\n", source);
 
         // In a struct, and in the struct of a constant buffer. A struct is written after the structs its arrays are made of.
-        Assert.Contains("struct Rig\n{\n    Light Lights[2];\n    float Gain;\n};\n", source);
-        Assert.Contains("    float Lead;\n    Light Lamps[2];\n    float After;\n    Rig Rigs[2];\n    float End;\n};\n", source);
+        Assert.Contains(HlslTestEnvironment.Lines("""
+            struct Rig
+            {
+                Light Lights[2];
+                float Gain;
+            };
+
+            """), source);
+        Assert.Contains(HlslTestEnvironment.Lines("""
+                float Lead;
+                Light Lamps[2];
+                float After;
+                Rig Rigs[2];
+                float End;
+            };
+
+            """), source);
         Assert.True(source.IndexOf("struct Light\n", StringComparison.Ordinal) < source.IndexOf("struct Rig\n", StringComparison.Ordinal));
 
         // An element is a struct like any other: a member of it is read, it is passed and it is copied.
@@ -341,24 +585,54 @@ public sealed class HlslTargetTests
         HlslPlatform version = HlslTestEnvironment.Find(platform);
 
         // "new T[n]" is an array of zeros, and a list of values is the list of HLSL. The length is in the type.
-        Assert.Contains("    float weights[3] = { 0.25, 0.5, 0.25 };\n    float2 offsets[3] = (float2[3])0;\n    Tap taps[3] = (Tap[3])0;\n", source);
+        Assert.Contains(HlslTestEnvironment.Lines("""
+                float weights[3] = { 0.25, 0.5, 0.25 };
+                float2 offsets[3] = (float2[3])0;
+                Tap taps[3] = (Tap[3])0;
+
+            """), source);
         Assert.Contains("    float2 corners[4] = { float2(0.0, 0.0), float2(1.0, 0.0), float2(0.0, 1.0), float2(1.0, 1.0) };\n", source);
         Assert.Contains("    int steps[3] = { 2, 1, 0 };\n", source);
 
         // The length of an array is a number: of a local, of a field of the shader, of a field of a struct.
-        Assert.Contains("    float scales[4] = (float[4])0;\n    for (int i = 0; i < 4; i++)\n", source);
-        Assert.Contains("    for (int i = 0; i < 3; i++)\n    {\n        sum += kernel.Weights[i];\n", source);
+        Assert.Contains(HlslTestEnvironment.Lines("""
+                float scales[4] = (float[4])0;
+                for (int i = 0; i < 4; i++)
+
+            """), source);
+        Assert.Contains(HlslTestEnvironment.Lines("""
+                for (int i = 0; i < 3; i++)
+                {
+                    sum += kernel.Weights[i];
+
+            """), source);
 
         // Elements are read and written, and an element that is a struct is one like any other.
-        Assert.Contains("        offsets[i] = float2(i - 1, 0.0) * Gain;\n        taps[i].Offset = offsets[i];\n        taps[i].Weight = weights[i];\n", source);
+        Assert.Contains(HlslTestEnvironment.Lines("""
+                    offsets[i] = float2(i - 1, 0.0) * Gain;
+                    taps[i].Offset = offsets[i];
+                    taps[i].Weight = weights[i];
+
+            """), source);
         Assert.Contains("    weights[last] *= steps[0];\n", source);
         Assert.Contains("corners[Pick] * scales[Pick]", source);
 
         // The array of a struct is part of it: "new" sets it to zeros.
-        Assert.Contains("    Kernel kernel;\n    kernel.Weights = (float[3])0;\n    kernel.Scale = Gain;\n    kernel.Weights[1] = weights[1];\n    kernel.Weights[2] += taps[2].Weight;\n", source);
+        Assert.Contains(HlslTestEnvironment.Lines("""
+                Kernel kernel;
+                kernel.Weights = (float[3])0;
+                kernel.Scale = Gain;
+                kernel.Weights[1] = weights[1];
+                kernel.Weights[2] += taps[2].Weight;
+
+            """), source);
 
         // An element is written at an index of the run from 4.0 on, and in a struct or a vector from 6.0 on.
-        Assert.Equal(version.IsAtLeast(4, 0), source.Contains("    weights[Pick] = Table[Pick];\n    taps[Pick].Weight += 1.0;\n", StringComparison.Ordinal));
+        Assert.Equal(version.IsAtLeast(4, 0), source.Contains(HlslTestEnvironment.Lines("""
+                weights[Pick] = Table[Pick];
+                taps[Pick].Weight += 1.0;
+
+            """), StringComparison.Ordinal));
         Assert.Equal(version.IsAtLeast(6, 0), source.Contains("    kernel.Weights[Pick] = 1.0;\n", StringComparison.Ordinal));
         Assert.Equal(version.IsAtLeast(6, 0), source.Contains("    mask[Pick] = 1.0;\n", StringComparison.Ordinal));
     }
@@ -371,10 +645,21 @@ public sealed class HlslTargetTests
         string source = HlslTestEnvironment.Source("Layers", "Layers", platform);
 
         // The texture, at the slot it is given or the next free one.
-        Assert.Contains("\nTexture2D Base : register(t0);\nTexture2DArray Sheets : register(t1);\nTexture2DArray Masks : register(t4);\nTextureCube Sky : register(t2);\n", source);
+        Assert.Contains(HlslTestEnvironment.Lines("""
+
+            Texture2D Base : register(t0);
+            Texture2DArray Sheets : register(t1);
+            Texture2DArray Masks : register(t4);
+            TextureCube Sky : register(t2);
+
+            """), source);
 
         // It is read at x, y and the number of the texture, with the functions HLSL has for it.
-        Assert.Contains("    float3 place = float3(input.UV, Layer);\n    float4 color = Sheets.Sample(Linear, place);\n", source);
+        Assert.Contains(HlslTestEnvironment.Lines("""
+                float3 place = float3(input.UV, Layer);
+                float4 color = Sheets.Sample(Linear, place);
+
+            """), source);
         Assert.Contains("    color = color + Sheets.SampleLevel(Linear, place, 1.0);\n", source);
         Assert.Contains("    color = color + Sheets.SampleBias(Linear, place, 0.5);\n", source);
         Assert.Contains("    color = color + Sheets.SampleGrad(Linear, place, ddx(input.UV), ddy(input.UV));\n", source);
@@ -437,7 +722,16 @@ public sealed class HlslTargetTests
         Assert.Contains("\nuint64_t Mask;\n", source);
         Assert.Contains("\nint64_t Lowest;\n", source);
         Assert.Contains("\nint64_t Many[3];\n", source);
-        Assert.Contains("struct Counters\n{\n    float First;\n    int64_t Big;\n    uint64_t Bits;\n    float After;\n};\n", source);
+        Assert.Contains(HlslTestEnvironment.Lines("""
+            struct Counters
+            {
+                float First;
+                int64_t Big;
+                uint64_t Bits;
+                float After;
+            };
+
+            """), source);
         Assert.Contains("    uint64_t Masks[2];\n", source);
 
         // A number of 64 bits has the suffix of one, so the compiler does not read it as an int.
@@ -449,8 +743,22 @@ public sealed class HlslTargetTests
         Assert.Contains("uint64_t b = (Mask >> 3) ^ Clock_All;", source);
         Assert.Contains("int64_t c = clamp(max(abs(a), 7LL), 1LL, min(a, 9LL));", source);
         Assert.Contains("int e = ((int)(c % 10LL)) + sign(a);", source);
-        Assert.Contains("    switch (value)\n    {\n        case 1LL:\n            return 1.0;\n        case 5000000000LL:\n", source);
-        Assert.Contains("\nint64_t Clock_Twice(int64_t value)\n{\n    return value * 2LL;\n}\n", source);
+        Assert.Contains(HlslTestEnvironment.Lines("""
+                switch (value)
+                {
+                    case 1LL:
+                        return 1.0;
+                    case 5000000000LL:
+
+            """), source);
+        Assert.Contains(HlslTestEnvironment.Lines("""
+
+            int64_t Clock_Twice(int64_t value)
+            {
+                return value * 2LL;
+            }
+
+            """), source);
 
         // No version before 6.0 has them: the analyzer says so for each of them.
         foreach (string platform in new[] { "hlsl-1.1", "hlsl-3.0", "hlsl-4.0", "hlsl-5.0", "hlsl-5.1" })
@@ -467,14 +775,33 @@ public sealed class HlslTargetTests
     public void A_switch_is_a_chain_of_tests_before_4_0()
     {
         string modern = HlslTestEnvironment.Source("Features", "Features");
-        Assert.Contains("switch (mode)\n    {\n        case 0:\n", modern);
-        Assert.Contains("        case 1:\n        case 2:\n", modern);
+        Assert.Contains(HlslTestEnvironment.Lines("""
+            switch (mode)
+                {
+                    case 0:
+
+            """), modern);
+        Assert.Contains(HlslTestEnvironment.Lines("""
+                    case 1:
+                    case 2:
+
+            """), modern);
         Assert.DoesNotContain("#pragma", modern);
 
         // A section that is left before its end needs something "break" can leave: a loop that runs once.
         string old = HlslTestEnvironment.Source("Features", "Features", "hlsl-3.0");
         Assert.DoesNotContain("switch", old);
-        Assert.Contains("    do\n    {\n        if (mode == 0)\n        {\n            result = value;\n            break;\n        }\n        else if ((mode == 1) || (mode == 2))\n", old);
+        Assert.Contains(HlslTestEnvironment.Lines("""
+                do
+                {
+                    if (mode == 0)
+                    {
+                        result = value;
+                        break;
+                    }
+                    else if ((mode == 1) || (mode == 2))
+
+            """), old);
         Assert.Contains("    while (false);\n", old);
         Assert.Contains("#pragma warning(disable : 3557)\n", old);
 
@@ -521,7 +848,7 @@ public sealed class HlslTargetTests
         {
             Assert.Equal(File.ReadAllBytes(Path.Combine(written[0], file)), File.ReadAllBytes(Path.Combine(written[1], file)));
         }
-        Assert.Equal(HlslTestEnvironment.Source("Features", "Features"), File.ReadAllText(Path.Combine(written[1], "Features.hlsl")));
+        Assert.Equal(HlslTestEnvironment.SourceBytes("Features", "Features"), File.ReadAllBytes(Path.Combine(written[1], "Features.hlsl")));
     }
 
     // ---- What the analyzer refuses ---------------------------------------------------------------

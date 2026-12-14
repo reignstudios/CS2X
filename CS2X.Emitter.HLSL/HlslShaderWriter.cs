@@ -989,12 +989,30 @@ internal sealed partial class HlslShaderWriter
         return text.ToString();
     }
 
+    /// <summary>
+    /// What a program gives the shader, in the order of the fields. The file is written to be
+    /// read: a blank line stands between the constants, a constant buffer, and the textures with
+    /// their samplers, as it stands between structs and between functions.
+    /// </summary>
     private string Declarations()
     {
         var text = new StringBuilder();
         bool modern = _version.HasConstantBuffers;
+        int previous = -1;
         foreach (ShaderField field in _fieldOrder)
         {
+            // 0: a constant, one line. 1: a constant buffer, a block of its own. 2: a texture or a sampler, one line.
+            int group = field.Kind switch
+            {
+                FieldKind.Buffer => modern ? 1 : 0,
+                FieldKind.Texture => 2,
+                FieldKind.Sampler => 2,
+                _ => 0
+            };
+            if (field.Kind == FieldKind.Sampler && !modern) continue;
+            if (previous >= 0 && (group != previous || group == 1)) text.Append('\n');
+            previous = group;
+
             string length = field.ArrayLength > 0 ? "[" + field.ArrayLength.ToString(CultureInfo.InvariantCulture) + "]" : "";
             string initializer = field.Initializer != null && _version.HasConstantInitializers ? " = " + field.Initializer : "";
             switch (field.Kind)

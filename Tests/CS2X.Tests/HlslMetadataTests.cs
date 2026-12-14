@@ -63,7 +63,13 @@ public sealed class HlslMetadataTests
         Assert.Contains(buffer.Constants, constant => constant.Name == "Sun.Power");
 
         string source = HlslTestEnvironment.Source("Features", "Features");
-        Assert.Contains("cbuffer Scene : register(b2)\n{\n    Scene_2 Scene;\n};\n", source);
+        Assert.Contains(HlslTestEnvironment.Lines("""
+            cbuffer Scene : register(b2)
+            {
+                Scene_2 Scene;
+            };
+
+            """), source);
         Assert.Contains("\nfloat4x4 World;\n", source);
         Assert.DoesNotContain("cbuffer Constants", source);
     }
