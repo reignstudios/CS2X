@@ -67,15 +67,6 @@ public sealed class HlslEmitResult
 /// </summary>
 public static class HlslEmitter
 {
-    /// <summary>
-    /// How a line of a written shader ends: carriage return and line feed, the line ending of
-    /// Windows, where HLSL is written, compiled and read. A file whose lines end with a line
-    /// feed alone is one long line in the editors and viewers that expect this one. What is
-    /// written is meant to be read and debugged: one statement on a line, four spaces for each
-    /// level, a blank line between declarations and between functions, and nothing packed.
-    /// </summary>
-    public const string NewLine = "\r\n";
-
     /// <summary>The conditional compilation symbol of the version a build is for: CS2X_HLSL_5_0.</summary>
     public static string VersionSymbol(HlslPlatform platform) => $"{HlslCompiler.TargetSymbol}_{platform.Major}_{platform.Minor}";
 
@@ -132,7 +123,7 @@ public static class HlslEmitter
         var encoding = new UTF8Encoding(false);
         foreach ((HlslShaderOutput output, string source) in written)
         {
-            File.WriteAllText(output.SourceFile, source.Replace("\n", NewLine), encoding);
+            File.WriteAllText(output.SourceFile, source, encoding);
             ShaderMetadataWriter.Write(output.Metadata, output.MetadataFile);
         }
         return new HlslEmitResult(outputDirectory, version, written.Select(each => each.Output).ToList());

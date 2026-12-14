@@ -78,26 +78,11 @@ internal static class HlslTestEnvironment
         return Assert.Single(Emit(project, platform).Shaders, each => each.Name == shader);
     }
 
-    /// <summary>
-    /// The HLSL of one shader of a project, with "\n" for the end of each line, so that a test
-    /// can name lines of it. The file itself has CR LF: <see cref="SourceBytes"/>.
-    /// </summary>
+    /// <summary>The HLSL of one shader of a project.</summary>
     public static string Source(string project, string shader, string platform = PlatformName)
     {
-        return Lines(File.ReadAllText(Shader(project, shader, platform).SourceFile));
+        return File.ReadAllText(Shader(project, shader, platform).SourceFile);
     }
-
-    /// <summary>The file of one shader of a project as it was written, byte for byte.</summary>
-    public static byte[] SourceBytes(string project, string shader, string platform = PlatformName)
-    {
-        return File.ReadAllBytes(Shader(project, shader, platform).SourceFile);
-    }
-
-    /// <summary>
-    /// Lines of HLSL a test expects, written as lines (a raw string): the same text with "\n"
-    /// for the end of each line, whatever the line ending of the test file is.
-    /// </summary>
-    public static string Lines(string text) => text.Replace("\r\n", "\n");
 
     /// <summary>The metadata of one shader of a project, read back from its file.</summary>
     public static ShaderMetadata Metadata(string project, string shader, string platform = PlatformName)

@@ -1,3 +1,0 @@
-# A shader CS2X writes has lines that end with CR LF (HlslEmitter.NewLine), and the tests compare
-# what is written with these files byte for byte: they are checked out with CR LF on every system.
-*.hlsl text eol=crlf
