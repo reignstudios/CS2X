@@ -1,0 +1,20 @@
+a key it does not have: KeyNotFoundException: The given key was not present in the dictionary.
+a key it has: ArgumentException: An item with the same key has already been added. 31 of 2
+a text it does not have: KeyNotFoundException: The given key was not present in the dictionary.
+a struct it does not have: KeyNotFoundException: The given key was not present in the dictionary.
+asked for: False 0 0 -1 False 31
+set: 33 of 2 False True 1
+dictionary removed from while walked: n1 n2 n3 n4 n5 n6 n7 n8 of 4
+left: 1 3 5 7 
+with one more: n1 n3 n5 n7 n10 of 5
+set removed from while walked: one two three four of 2
+set cleared while walked: three of 0
+the arrays are the dictionary's own: True True
+entries in use: 4 of 4, keys 14, values 62
+free entries among them: 2
+written through: -1 -9 -16 -36
+items in use: 4 of 4, sum 22
+cells: 120 1:39 False True False 119
+a null key: 2 3 True True False 1
+a null item: True False True True True 1
+a null text: 2 11 2 True False 1 True False True True 2

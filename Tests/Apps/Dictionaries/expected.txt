@@ -1,0 +1,62 @@
+Numbers:
+  0 False 0
+  11 1 -9 121 True False
+  True 25
+  False 0
+  True False 144 True False
+  [1][2][3][4][5][6][7][8][9][10][11][12]
+  [1][4][-9][16][25][36][49][64][81][100][121][144]
+  78 632 12 12 6030
+  248
+  True False True 81 False 0
+  10 False False 65 535
+  13 81 1600 155 3897
+  0 155 3897
+  68 zero minus one least most k1 k64 False
+  0 False 0 
+  1 49
+Growth:
+  20000 1599920000 19999 False True
+  10000 False True 19999
+  15000 799995000 4999 0
+  0 0
+  1 4
+  4 4294967306 1 2 3 4 False
+  3 half five quarters minus two False
+Strings:
+  5 31 27 1 -1 True False False
+  Ann=31;Bob=27;Cy=44;ann=1;=-1;
+  28 45 True False True 3
+  5 the=3;cat=1;and=2;dog=1;bird=1;
+  True A True True False True True True False
+  4000 1999000 1999 0 -1999 False False
+  8 3 2 1 False [h][e][l][o][ ][w][r][d]
+  2 yes no
+Values:
+  2 red blue False True
+  0=red
+  9=blue
+  3 c b d False False
+  [(1, 2)][(2, 1)][(0, 33)] True False 2
+  (5, 6) (50, 6) (5, 60) True (5, 6) False (0, 0)
+  kept 5 0 5
+  2 start 5 False
+  0,0 start 2
+  3,-4 far 5
+  5000000005 5000000004 True False
+  4 True False True
+References:
+  2 10 2 False
+  first
+  second
+  False True 1
+  3 100 2 3 False True 2
+  threes 4 [0][3][6][9]
+  odds 3 [1][5][7]
+  evens 3 [2][4][8]
+  1 10 2 2 x=10;y=2;
+  3 abc first True True False
+Changes:
+  1 0
+  6 [w0][w1][w2][w3]
+  10 2945 295 True 10 299

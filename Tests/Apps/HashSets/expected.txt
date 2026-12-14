@@ -1,0 +1,75 @@
+Numbers:
+  0 False 0
+  True False False 11 True False
+  [1][4][9][16][25][36][49][64][81][100][200] 585
+  124
+  True False 10 False {1,4,9,16,25,36,64,81,100,200}
+  12 536 {-49,1,4,9,16,25,36,49,64,81,100,200}
+  6 0 {4,16,36,64,100,200}
+  True 64 False 0
+  0 0 420
+  68 True True True True True False False
+  0 False 0 
+  1 [7]
+Growth:
+  20000 1399930000 True False
+  10000 False True
+  15000 687497500 True False
+  0 0
+  1 [3] True True
+  4 4294967306 True True False
+  2 True False
+References:
+  False True 5 True True False False
+  [one][three][two][][One]
+  4 1 True False True 0
+  5 [the][cat][and][dog][bird]
+  True True False True 3 True False
+  first
+  second
+  first
+  False True 2
+  False 3 True False True 1 True False True
+  True False False 1
+Values:
+  2 True False True
+  0
+  9
+  True True False True 3
+  False True True False [(1, 2)][(2, 1)][(0, 33)]
+  1,2 0
+  2,1 0
+  0,33 0
+  True False 2
+  False True 3 True False
+  1=one
+  2=two
+  1=uno
+  8 [h][e][l][o][ ][w][r][d] True False 1 False
+Operations:
+  union {1,2,3,4,5,6,7} {1,2,3,4,5} {4,5,6,7}
+  intersect {4,5}
+  except {1,2,3}
+  symmetric except {1,2,3,6,7}
+  union {1,2,3,4,5,8,9,10}
+  intersect {1,5}
+  intersect {2}
+  except {4}
+  symmetric except {2,3,4,9}
+  symmetric except {3,4,8,9}
+  itself {1,2,3,4,5} True True False True False True
+  itself {} 0
+  nothing {1,2,3,4,5}
+  nothing {} 0
+  subset True False False True False True True False False
+  proper subset True False True False False True
+  superset True False True False True True False
+  proper superset True False True False True False
+  overlaps True False False False False True
+  equals True False False False True True False False
+  [plum] [cherry] False True
+  True False True True True
+  2 True True False
+Changes:
+  1 0
+  6 [0][1][2][3]
