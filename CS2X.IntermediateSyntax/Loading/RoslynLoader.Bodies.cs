@@ -835,6 +835,14 @@ public sealed partial class RoslynLoader
                 return new IRExpressionStatement(Expr(expression.Operation));
 
             case IConditionalOperation conditional:
+                if (TypeTraitOf(conditional.Condition) is bool known)
+                {
+                    // A condition the type arguments decide (CS2X.TypeTraits<T>): only the branch
+                    // that runs is part of this copy of the method. The other one is not lowered,
+                    // so it may hold what its own types alone can do.
+                    IOperation? taken = known ? conditional.WhenTrue : conditional.WhenFalse;
+                    return taken != null ? Block(taken) : new IREmptyStatement();
+                }
                 return new IRIf(
                     Expr(conditional.Condition),
                     Block(conditional.WhenTrue),

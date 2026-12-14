@@ -1583,8 +1583,78 @@ public sealed partial class RoslynLoader
         return result;
     }
 
+    /// <summary>
+    /// The value of a condition that the type arguments of the method being compiled decide, or
+    /// null when it is an ordinary condition. Such a condition is a property of
+    /// CS2X.TypeTraits&lt;T&gt; ("CS2X.TypeTraits&lt;TKey&gt;.IsString"), or those joined with
+    /// "!", "&amp;&amp;" and "||". Generic types unfold into one copy per combination of type
+    /// arguments, so in each copy the answer is a constant, and an "if" over it keeps one branch
+    /// (see the statement lowering). A core library uses it where a collection has a faster
+    /// form for some types, a native map with string keys for example.
+    ///   IsString          T is string.
+    ///   IsInteger         T is bool, char, an integer type of any width, or an enum.
+    ///   IsFloatingPoint   T is float or double.
+    ///   IsReferenceType   T is a class, string and arrays included.
+    /// </summary>
+    private bool? TypeTraitOf(IOperation condition)
+    {
+        switch (condition)
+        {
+            case IParenthesizedOperation parenthesized:
+                return TypeTraitOf(parenthesized.Operand);
+
+            case IUnaryOperation { OperatorKind: UnaryOperatorKind.Not, OperatorMethod: null } not:
+                return TypeTraitOf(not.Operand) is bool operand ? !operand : null;
+
+            case IBinaryOperation { OperatorKind: BinaryOperatorKind.ConditionalAnd or BinaryOperatorKind.ConditionalOr, OperatorMethod: null } binary:
+                {
+                    if (TypeTraitOf(binary.LeftOperand) is not bool left || TypeTraitOf(binary.RightOperand) is not bool right) return null;
+                    return binary.OperatorKind == BinaryOperatorKind.ConditionalAnd ? left && right : left || right;
+                }
+
+            case IPropertyReferenceOperation { Instance: null } reference:
+                {
+                    INamedTypeSymbol traits = reference.Property.ContainingType;
+                    if (traits.Name != "TypeTraits" || traits.TypeArguments.Length != 1 || traits.ContainingNamespace.ToDisplayString() != "CS2X") return null;
+
+                    ITypeSymbol type = Substitute(traits.TypeArguments[0], _ctx.TypeMap);
+                    if (type.TypeKind == TypeKind.TypeParameter)
+                    {
+                        Report(InternalId, $"'{reference.Property.ToDisplayString()}' was read where '{type.Name}' is not known.", _currentLocation);
+                        return false;
+                    }
+                    SpecialType special = type.TypeKind == TypeKind.Enum && type is INamedTypeSymbol { EnumUnderlyingType: { } underlying }
+                        ? underlying.SpecialType
+                        : type.SpecialType;
+                    switch (reference.Property.Name)
+                    {
+                        case "IsString":
+                            return special == SpecialType.System_String;
+                        case "IsInteger":
+                            return special is SpecialType.System_Boolean or SpecialType.System_Char
+                                or SpecialType.System_SByte or SpecialType.System_Byte
+                                or SpecialType.System_Int16 or SpecialType.System_UInt16
+                                or SpecialType.System_Int32 or SpecialType.System_UInt32
+                                or SpecialType.System_Int64 or SpecialType.System_UInt64;
+                        case "IsFloatingPoint":
+                            return special is SpecialType.System_Single or SpecialType.System_Double;
+                        case "IsReferenceType":
+                            return type.IsReferenceType;
+                        default:
+                            Report(UnsupportedId, $"'{reference.Property.ToDisplayString()}' is not a type trait CS2X knows: IsString, IsInteger, IsFloatingPoint and IsReferenceType are.", _currentLocation);
+                            return false;
+                    }
+                }
+
+            default:
+                return null;
+        }
+    }
+
     private IRExpression LowerPropertyRead(IPropertyReferenceOperation reference)
     {
+        if (TypeTraitOf(reference) is bool trait) return new IRLiteral(BooleanType, trait);
+
         IPropertySymbol member = Substitute(reference.Property, _ctx.TypeMap);
         if (NullableUnderlying(member.ContainingType) != null) return LowerNullableProperty(reference, member);
 
