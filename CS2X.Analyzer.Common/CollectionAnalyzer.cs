@@ -33,12 +33,19 @@ namespace CS2X.Analyzer.C;
 /// storage and no accessor, and reading it reads the field the path names. Such a property is an
 /// instance property of a class or struct written "{ get; }" and nothing else (CS2X1038). The
 /// path is checked by the compiler, which knows the fields of the target.
+///
+/// A struct that is the key of a Dictionary&lt;TKey, TValue&gt; or the item of a HashSet&lt;T&gt;
+/// declares its own equality (CS2X1039): "bool Equals(T other)" and "int GetHashCode()". A value
+/// type has no Equals(object) and inherits nothing from object, so there is nothing else two keys
+/// could be compared by. Numbers, bool, char, enums, tuples and nullable values of those need
+/// nothing. The rule sees a struct that is written as the type argument; one that arrives through
+/// a type parameter is reported by the compiler, where the collection compares its keys.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class CollectionAnalyzer : DiagnosticAnalyzer
 {
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } =
-        ImmutableArray.Create(Rules.NonGenericCollection, Rules.NativeFieldName);
+        ImmutableArray.Create(Rules.NonGenericCollection, Rules.NativeFieldName, Rules.KeyEquality);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -50,7 +57,57 @@ public sealed class CollectionAnalyzer : DiagnosticAnalyzer
             INamedTypeSymbol objectType = start.Compilation.GetSpecialType(SpecialType.System_Object);
             if (SymbolEqualityComparer.Default.Equals(objectType.ContainingAssembly, start.Compilation.Assembly)) return;
             start.RegisterSyntaxNodeAction(CheckTypeName, SyntaxKind.IdentifierName);
+            start.RegisterSyntaxNodeAction(CheckKey, SyntaxKind.GenericName);
         });
+    }
+
+    private static void CheckKey(SyntaxNodeAnalysisContext context)
+    {
+        var name = (GenericNameSyntax)context.Node;
+        string text = name.Identifier.ValueText;
+        if (text != "Dictionary" && text != "HashSet") return;
+        ISymbol? symbol = context.SemanticModel.GetSymbolInfo(name, context.CancellationToken).Symbol;
+        if (symbol is IMethodSymbol { MethodKind: MethodKind.Constructor } constructor) symbol = constructor.ContainingType;
+        if (symbol is not INamedTypeSymbol { ContainingType: null, TypeArguments.Length: 1 or 2 } collection) return;
+        if (collection.ContainingNamespace?.ToDisplayString() != "System.Collections.Generic") return;
+
+        ITypeSymbol key = collection.TypeArguments[0];
+        while (key is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable) key = nullable.TypeArguments[0];
+        // A number, a bool, a char or an enum is compared with "==", and a tuple declares both methods.
+        if (key.TypeKind != TypeKind.Struct || key.SpecialType != SpecialType.None || key.IsTupleType) return;
+
+        string? missing = null;
+        if (!HasGetHashCode(key)) missing = "int GetHashCode()";
+        if (!HasTypedEquals(key)) missing = "bool Equals(" + key.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat) + " other)";
+        if (missing == null) return;
+
+        Location location = name.TypeArgumentList.Arguments.Count > 0 ? name.TypeArgumentList.Arguments[0].GetLocation() : name.GetLocation();
+        context.ReportDiagnostic(Diagnostic.Create(Rules.KeyEquality, location,
+            key.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat),
+            collection.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat),
+            collection.TypeArguments.Length == 2 ? "key" : "item",
+            missing));
+    }
+
+    private static bool HasTypedEquals(ITypeSymbol type)
+    {
+        foreach (ISymbol member in type.GetMembers("Equals"))
+        {
+            if (member is IMethodSymbol { IsStatic: false, Parameters.Length: 1 } method
+                && method.Parameters[0].RefKind == RefKind.None
+                && method.ReturnType.SpecialType == SpecialType.System_Boolean
+                && SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, type)) return true;
+        }
+        return false;
+    }
+
+    private static bool HasGetHashCode(ITypeSymbol type)
+    {
+        foreach (ISymbol member in type.GetMembers("GetHashCode"))
+        {
+            if (member is IMethodSymbol { IsStatic: false, Parameters.Length: 0 }) return true;
+        }
+        return false;
     }
 
     private static bool IsNonGenericCollection(ISymbol? symbol)

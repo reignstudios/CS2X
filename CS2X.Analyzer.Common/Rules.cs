@@ -116,5 +116,9 @@ public static partial class Rules
     public static readonly DiagnosticDescriptor NativeFieldName = Rule("CS2X1038", "[NativeFieldName] is for a property written '{ get; }'",
         "'{0}' cannot have [NativeFieldName]: {1}; a property with it is another field under its own name, has no storage and no accessor, and is written '{{ get; }}' in a class or struct");
 
+    // {0} is the struct, {1} the collection type, {2} what the struct is in it (key or item), {3} the method that is missing.
+    public static readonly DiagnosticDescriptor KeyEquality = Rule("CS2X1039", "A struct that is a key declares its equality",
+        "'{0}' cannot be the {2} of '{1}': the struct has no method '{3}'. A value type has no Equals(object) and inherits no GetHashCode() in CS2X; declare 'bool Equals({0} other)' and 'int GetHashCode()' in the struct");
+
     // CS2X1040 and up are for rules that one target alone has; they are in that target's half of this class.
 }
