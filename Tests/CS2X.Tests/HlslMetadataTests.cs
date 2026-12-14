@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using CS2X.Emitter.HLSL;
 using CS2X.Shaders;
 using Xunit;
@@ -119,33 +120,7 @@ public sealed class HlslMetadataTests
         string vertex = HlslTestEnvironment.Listing("Features", "Features", platform, ShaderStage.Vertex);
         string pixel = HlslTestEnvironment.Listing("Features", "Features", platform, ShaderStage.Pixel);
 
-        foreach (string listing in new[] { vertex, pixel })
-        {
-            IReadOnlyList<HlslTestEnvironment.ListedConstant> listed = HlslTestEnvironment.ListedConstants(listing);
-            Assert.NotEmpty(listed);
-            int loose = 0;
-            int inBuffer = 0;
-            foreach (HlslTestEnvironment.ListedConstant each in listed)
-            {
-                ShaderConstant constant;
-                if (each.Buffer == "$Globals")
-                {
-                    constant = Assert.Single(metadata.Constants, candidate => candidate.Name == each.Name);
-                    loose++;
-                }
-                else
-                {
-                    ShaderConstantBuffer buffer = Assert.Single(metadata.ConstantBuffers, candidate => candidate.Name == each.Buffer);
-                    string name = each.Name.Substring(each.Buffer.Length + 1);
-                    constant = Assert.Single(buffer.Constants, candidate => candidate.Name == name);
-                    inBuffer++;
-                }
-                Assert.True(each.Offset == constant.Offset, $"{each.Buffer} {each.Name}: fxc has it at {each.Offset}, the metadata at {constant.Offset}");
-                if (each.Size is int size) Assert.True(size == constant.Size, $"{each.Buffer} {each.Name}: fxc gives it {size} bytes, the metadata {constant.Size}");
-            }
-            Assert.Equal(metadata.Constants.Length, loose);
-            Assert.Equal(metadata.ConstantBuffers.Sum(buffer => buffer.Constants.Length), inBuffer);
-        }
+        foreach (string listing in new[] { vertex, pixel }) AssertLayout(metadata, listing);
 
         // The size of each buffer, in registers of 16 bytes: a stage declares a buffer up to the last value it reads,
         // and the pixel function reads the last loose constant, the vertex function the last one of the buffer.
@@ -159,6 +134,116 @@ public sealed class HlslMetadataTests
         foreach (ShaderSamplerInfo sampler in metadata.Samplers) Assert.Equal("s" + sampler.Slot, bindings[sampler.Name]);
         Assert.Equal(3, metadata.Textures.Single(texture => texture.Name == "Albedo").Slot);
         Assert.Equal(2, metadata.Samplers.Single(sampler => sampler.Name == "Linear").Slot);
+    }
+
+    /// <summary>
+    /// Every constant of the metadata is where the listing of the compiler has it, and no
+    /// constant is in one and not in the other. Of an array of structs the compilers list the
+    /// first element; the others follow it at equal distances, which is checked against the
+    /// size the compiler gives for the whole array where it gives one.
+    /// </summary>
+    private static void AssertLayout(ShaderMetadata metadata, string listing)
+    {
+        string compiler = HlslTestEnvironment.IsDxcListing(listing) ? "dxc" : "fxc";
+        IReadOnlyList<HlslTestEnvironment.ListedConstant> listed = HlslTestEnvironment.ListedConstants(listing);
+        Assert.NotEmpty(listed);
+        var found = new HashSet<string>(StringComparer.Ordinal);
+        foreach (HlslTestEnvironment.ListedConstant each in listed)
+        {
+            ShaderConstant[] all;
+            string name = each.Name;
+            if (each.Buffer == "$Globals")
+            {
+                all = metadata.Constants;
+            }
+            else
+            {
+                all = Assert.Single(metadata.ConstantBuffers, candidate => candidate.Name == each.Buffer).Constants;
+                name = name.Substring(each.Buffer.Length + 1);
+            }
+            ShaderConstant constant = Assert.Single(all, candidate => candidate.Name == name);
+            Assert.True(found.Add(each.Buffer + " " + name), name);
+            Assert.True(each.Offset == constant.Offset, $"{each.Buffer} {name}: {compiler} has it at {each.Offset}, the metadata at {constant.Offset}");
+            if (each.Size is int size) Assert.True(size == constant.Size, $"{each.Buffer} {name}: {compiler} gives it {size} bytes, the metadata {constant.Size}");
+            Assert.True(each.ArrayLength == constant.ArrayLength, $"{each.Buffer} {name}: {compiler} has an array of {each.ArrayLength}, the metadata one of {constant.ArrayLength}");
+
+            // The elements after the first of an array of structs: "Lights[0].Color" stands for
+            // "Lights[1].Color" and so on, each array of the path with elements at equal distances.
+            if (each.Lengths.Count == 0) continue;
+            string[] parts = name.Split("[0].");
+            Assert.Equal(each.Lengths.Count + 1, parts.Length);
+            string Named(int[] indices) => string.Concat(parts.Select((part, i) => i < indices.Length ? part + "[" + indices[i] + "]." : part));
+            var strides = new int[each.Lengths.Count];
+            for (int level = 0; level < strides.Length; level++)
+            {
+                Assert.True(each.Lengths[level] > 1, name);
+                var second = new int[strides.Length];
+                second[level] = 1;
+                strides[level] = Assert.Single(all, candidate => candidate.Name == Named(second)).Offset - constant.Offset;
+                Assert.True(strides[level] > 0 && strides[level] % 16 == 0, $"{Named(second)}: the elements are {strides[level]} bytes apart");
+            }
+            var index = new int[strides.Length];
+            while (true)
+            {
+                int level = index.Length - 1;
+                while (level >= 0 && ++index[level] == each.Lengths[level]) index[level--] = 0;
+                if (level < 0) break;
+                string elementName = Named(index);
+                ShaderConstant element = Assert.Single(all, candidate => candidate.Name == elementName);
+                Assert.True(found.Add(each.Buffer + " " + elementName), elementName);
+                Assert.Equal(constant.Offset + index.Select((at, i) => at * strides[i]).Sum(), element.Offset);
+                Assert.Equal(constant.Size, element.Size);
+                Assert.Equal(constant.Type, element.Type);
+                Assert.Equal(constant.ArrayLength, element.ArrayLength);
+            }
+        }
+        Assert.Equal(metadata.Constants.Length + metadata.ConstantBuffers.Sum(buffer => buffer.Constants.Length), found.Count);
+    }
+
+    [Fact]
+    public void The_64_bit_integers_are_where_dxc_places_them()
+    {
+        const string platform = "hlsl-6.0";
+        ShaderMetadata metadata = HlslTestEnvironment.Metadata("Long", "Long", platform);
+        string pixel = HlslTestEnvironment.Listing("Long", "Long", platform, ShaderStage.Pixel);
+        Assert.True(HlslTestEnvironment.IsDxcListing(pixel));
+        AssertLayout(metadata, pixel);
+
+        // A 64-bit integer is 8 bytes at a multiple of 8, as a double is.
+        ShaderConstant ticks = Assert.Single(metadata.Constants, constant => constant.Name == "Ticks");
+        Assert.Equal("int64_t", ticks.Type.ToString());
+        Assert.Equal(ShaderScalarType.Int64, ticks.Type.Scalar);
+        Assert.Equal(24, ticks.Offset);
+        Assert.Equal(8, ticks.Size);
+        ShaderConstant mask = Assert.Single(metadata.Constants, constant => constant.Name == "Mask");
+        Assert.Equal("uint64_t", mask.Type.ToString());
+        Assert.Equal(40, mask.Offset);
+        Assert.Equal(8, Assert.Single(metadata.Constants, constant => constant.Name == "Wide").Offset);
+
+        // An element of an array starts a register of 16 bytes, and the last one is not filled up.
+        ShaderConstant many = Assert.Single(metadata.Constants, constant => constant.Name == "Many");
+        Assert.Equal(3, many.ArrayLength);
+        Assert.Equal(40, many.Size);
+
+        // The size dxc gives for all the loose constants is up to the end of the last one; the metadata has whole registers of 16 bytes.
+        Match globals = Regex.Match(pixel, @"\} \$Globals;\s+; Offset:\s+0 Size:\s+(?<size>\d+)");
+        Assert.True(globals.Success);
+        Assert.Equal((int.Parse(globals.Groups["size"].Value) + 15) / 16 * 16, metadata.ConstantsSize);
+
+        IReadOnlyDictionary<string, string> bindings = HlslTestEnvironment.ListedBindings(pixel);
+        Assert.Equal("cb" + metadata.ConstantsSlot, bindings["$Globals"]);
+        Assert.Equal("cb" + Assert.Single(metadata.ConstantBuffers).Slot, bindings["Totals"]);
+
+        // The value a constant starts with keeps all 64 bits.
+        Assert.Equal(BitConverter.GetBytes(-5000000000L), ticks.DefaultValue);
+        Assert.Equal(BitConverter.GetBytes(0xFFFFFFFF00000001UL), mask.DefaultValue);
+        Assert.Equal(BitConverter.GetBytes(long.MinValue), Assert.Single(metadata.Constants, constant => constant.Name == "Lowest").DefaultValue);
+        Assert.Equal(BitConverter.GetBytes(3), Assert.Single(metadata.Constants, constant => constant.Name == "Small").DefaultValue);
+
+        // The file says the same after it is read back, and its text names the types.
+        string text = ShaderMetadataText.Describe(metadata);
+        Assert.Contains("int64_t", text);
+        Assert.Contains("uint64_t", text);
     }
 
     [Fact]

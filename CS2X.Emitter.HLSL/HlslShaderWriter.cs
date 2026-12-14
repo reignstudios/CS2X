@@ -77,7 +77,7 @@ internal sealed partial class HlslShaderWriter
         public string? Initializer { get; set; }
 
         /// <summary>The components of that value in the order they are written, or null.</summary>
-        public List<double>? InitialValue { get; set; }
+        public List<HlslNumber>? InitialValue { get; set; }
 
         /// <summary>The constants of the field as the metadata lists them.</summary>
         public List<ShaderConstant> Constants { get; } = new();
@@ -149,10 +149,11 @@ internal sealed partial class HlslShaderWriter
 
     private HlslEmitException Error(string message) => new($"Shader '{_root.Type.FullName}': {message}");
 
-    /// <summary>True for a value HLSL 4.0 and later can switch over.</summary>
+    /// <summary>True for a value HLSL 4.0 and later can switch over: an integer. One of 64 bits exists from HLSL 6.0 on only.</summary>
     public static bool IsSwitchValue(IRType type)
     {
-        return type.Kind == IRTypeKind.Enum || (type.Kind == IRTypeKind.Primitive && type.Primitive is IRPrimitive.Int32 or IRPrimitive.UInt32);
+        return type.Kind == IRTypeKind.Enum
+            || (type.Kind == IRTypeKind.Primitive && type.Primitive is IRPrimitive.Int32 or IRPrimitive.UInt32 or IRPrimitive.Int64 or IRPrimitive.UInt64);
     }
 
     /// <summary>The HLSL of the shader.</summary>
@@ -403,7 +404,7 @@ internal sealed partial class HlslShaderWriter
             {
                 throw Error($"field '{field.Field.Name}' is given a value in the class. Only a constant that is a number, a vector or a matrix can have one; a program that draws with the shader sets everything else.");
             }
-            var components = new List<double>();
+            var components = new List<HlslNumber>();
             if (!TryConstant(value, components) || components.Count != type.ComponentCount)
             {
                 throw Error($"the value of the constant '{field.Field.Name}' is not constant. It can be made of numbers, of vectors and matrices of numbers, and of nothing that is computed when the shader runs.");
@@ -414,24 +415,30 @@ internal sealed partial class HlslShaderWriter
     }
 
     /// <summary>The numbers a constant expression is made of, in the order they are written.</summary>
-    private static bool TryConstant(IRExpression expression, List<double> components)
+    private static bool TryConstant(IRExpression expression, List<HlslNumber> components)
     {
         switch (expression)
         {
             case IRLiteral literal:
                 switch (literal.Value)
                 {
-                    case bool flag: components.Add(flag ? 1 : 0); return true;
+                    case bool flag: components.Add(HlslNumber.Integer(flag ? 1 : 0)); return true;
                     case null: return false;
                     case string: return false;
                     case char: return false;
+                    case float or double or decimal:
+                        components.Add(HlslNumber.Real(Convert.ToDouble(literal.Value, CultureInfo.InvariantCulture)));
+                        return true;
+                    case ulong unsigned:
+                        components.Add(HlslNumber.Unsigned(unsigned));
+                        return true;
                     default:
-                        components.Add(Convert.ToDouble(literal.Value, CultureInfo.InvariantCulture));
+                        components.Add(HlslNumber.Integer(Convert.ToInt64(literal.Value, CultureInfo.InvariantCulture)));
                         return true;
                 }
             case IRDefault zero:
                 if (!HlslLayout.TryValueType(zero.Type, out ShaderValueType zeroType)) return false;
-                for (int i = 0; i < zeroType.ComponentCount; i++) components.Add(0);
+                for (int i = 0; i < zeroType.ComponentCount; i++) components.Add(HlslNumber.Integer(0));
                 return true;
             case IRUnary { Operator: IRUnaryOperator.Negate or IRUnaryOperator.Plus } unary:
                 {
@@ -439,7 +446,7 @@ internal sealed partial class HlslShaderWriter
                     if (!TryConstant(unary.Operand, components)) return false;
                     if (unary.Operator == IRUnaryOperator.Negate)
                     {
-                        for (int i = from; i < components.Count; i++) components[i] = -components[i];
+                        for (int i = from; i < components.Count; i++) components[i] = components[i].Negated();
                     }
                     return true;
                 }
@@ -447,9 +454,22 @@ internal sealed partial class HlslShaderWriter
                 {
                     int from = components.Count;
                     if (!TryConstant(cast.Operand, components)) return false;
-                    if (HlslLayout.TryValueType(cast.Type, out ShaderValueType to) && to.Scalar is ShaderScalarType.Int or ShaderScalarType.UInt)
+                    if (!HlslLayout.TryValueType(cast.Type, out ShaderValueType to)) return true;
+                    for (int i = from; i < components.Count; i++)
                     {
-                        for (int i = from; i < components.Count; i++) components[i] = Math.Truncate(components[i]);
+                        HlslNumber number = components[i];
+                        switch (to.Scalar)
+                        {
+                            case ShaderScalarType.Int or ShaderScalarType.UInt:
+                                if (!number.IsInteger) components[i] = HlslNumber.Real(Math.Truncate(number.Value));
+                                break;
+                            case ShaderScalarType.Int64 or ShaderScalarType.UInt64:
+                                if (!number.IsInteger) components[i] = HlslNumber.Integer((long)Math.Truncate(number.Value));
+                                break;
+                            case ShaderScalarType.Float or ShaderScalarType.Double:
+                                components[i] = HlslNumber.Real(number.Value);
+                                break;
+                        }
                     }
                     return true;
                 }
@@ -462,7 +482,7 @@ internal sealed partial class HlslShaderWriter
         }
     }
 
-    private static bool TryConstruct(IRMethod constructor, IReadOnlyList<IRExpression> arguments, List<double> components)
+    private static bool TryConstruct(IRMethod constructor, IReadOnlyList<IRExpression> arguments, List<HlslNumber> components)
     {
         if (!HlslLayout.TryValueType(constructor.DeclaringType, out ShaderValueType type)) return false;
         int from = components.Count;

@@ -10,7 +10,8 @@ namespace CS2X.Emitter.HLSL;
 ///
 /// HLSL 4.0 and later, in a constant buffer (and in "$Globals", the buffer of the constants
 /// that are in none): a scalar is 4 bytes and a vector 4 for each component, and neither lies
-/// across a 16-byte boundary: it moves to the next one where it would. A matrix of R rows and
+/// across a 16-byte boundary: it moves to the next one where it would. A double and a 64-bit
+/// integer are 8 bytes and start at a multiple of 8. A matrix of R rows and
 /// C columns is kept by columns: it starts on a 16-byte boundary, each column on its own, and
 /// its last column is only R scalars long. A struct starts on a 16-byte boundary and its
 /// members follow these rules; an array starts on one, and so does each of its elements, the
@@ -20,6 +21,25 @@ namespace CS2X.Emitter.HLSL;
 /// takes one, a matrix one for each column, an array those of its elements, a struct those of
 /// its members. The offset of a value is its first register times 16.
 /// </summary>
+/// <summary>
+/// One number of the value a constant starts with. An integer is kept as it is, so that a
+/// 64-bit value keeps every bit; a real number is a double.
+/// </summary>
+internal readonly record struct HlslNumber(double Value, long Bits, bool IsInteger)
+{
+    public static HlslNumber Real(double value) => new(value, 0, false);
+
+    public static HlslNumber Integer(long bits) => new(bits, bits, true);
+
+    /// <summary>A ulong: its bits, and its value as a number.</summary>
+    public static HlslNumber Unsigned(ulong bits) => new(bits, unchecked((long)bits), true);
+
+    public HlslNumber Negated() => IsInteger ? new HlslNumber(-Value, unchecked(-Bits), true) : Real(-Value);
+
+    /// <summary>The 64 bits of the number as an integer.</summary>
+    public long AsBits() => IsInteger ? Bits : (long)Value;
+}
+
 internal static class HlslLayout
 {
     public const int RegisterSize = 16;
@@ -43,6 +63,8 @@ internal static class HlslLayout
                     case IRPrimitive.UInt32: value = ShaderValueType.ScalarOf(ShaderScalarType.UInt); return true;
                     case IRPrimitive.Single: value = ShaderValueType.ScalarOf(ShaderScalarType.Float); return true;
                     case IRPrimitive.Double: value = ShaderValueType.ScalarOf(ShaderScalarType.Double); return true;
+                    case IRPrimitive.Int64: value = ShaderValueType.ScalarOf(ShaderScalarType.Int64); return true;
+                    case IRPrimitive.UInt64: value = ShaderValueType.ScalarOf(ShaderScalarType.UInt64); return true;
                     default: return false;
                 }
             case IRTypeKind.Struct:
@@ -79,7 +101,7 @@ internal static class HlslLayout
         return false;
     }
 
-    private static int ScalarSize(ShaderValueType type) => type.Scalar == ShaderScalarType.Double ? 8 : 4;
+    private static int ScalarSize(ShaderValueType type) => type.ScalarSize;
 
     /// <summary>The bytes one value takes in a constant buffer.</summary>
     public static int BufferSize(ShaderValueType type)
@@ -108,7 +130,10 @@ internal static class HlslLayout
         }
         else
         {
-            start = (offset % RegisterSize) + one > RegisterSize ? Align(offset) : offset;
+            // A double and a 64-bit integer start at a multiple of 8, as fxc and dxc place them.
+            int scalar = ScalarSize(type);
+            int aligned = (offset + scalar - 1) / scalar * scalar;
+            start = (aligned % RegisterSize) + one > RegisterSize ? Align(aligned) : aligned;
             size = one;
         }
         offset = start + size;
@@ -123,7 +148,7 @@ internal static class HlslLayout
     /// in the order they are written (a matrix by rows).
     /// </summary>
     /// <param name="registers">True before HLSL 4.0: every register holds floats, whatever the type of the value.</param>
-    public static byte[] Bytes(ShaderValueType type, IReadOnlyList<double> components, bool registers)
+    public static byte[] Bytes(ShaderValueType type, IReadOnlyList<HlslNumber> components, bool registers)
     {
         int scalar = registers ? 4 : ScalarSize(type);
         int size = registers ? Registers(type) * RegisterSize : BufferSize(type);
@@ -132,7 +157,8 @@ internal static class HlslLayout
         {
             for (int column = 0; column < type.Columns; column++)
             {
-                double component = components[(row * type.Columns) + column];
+                HlslNumber number = components[(row * type.Columns) + column];
+                double component = number.Value;
 
                 // A vector is one row, in one register; a matrix has a register for each column.
                 int at = type.IsMatrix ? (column * RegisterSize) + (row * scalar) : column * scalar;
@@ -144,6 +170,10 @@ internal static class HlslLayout
                         break;
                     case ShaderScalarType.Double:
                         BitConverter.TryWriteBytes(new Span<byte>(bytes, at, 8), component);
+                        break;
+                    case ShaderScalarType.Int64:
+                    case ShaderScalarType.UInt64:
+                        BitConverter.TryWriteBytes(new Span<byte>(bytes, at, 8), number.AsBits());
                         break;
                     case ShaderScalarType.UInt:
                         BitConverter.TryWriteBytes(new Span<byte>(bytes, at, 4), (uint)component);

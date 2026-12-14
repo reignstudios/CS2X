@@ -137,7 +137,8 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
         /// <summary>A number, a vector or a matrix: what one constant is.</summary>
         private static bool IsValue(ITypeSymbol type)
         {
-            if (IsScalarOrVector(type) || type.SpecialType == SpecialType.System_Double || type.TypeKind == TypeKind.Enum) return true;
+            if (IsScalarOrVector(type) || type.TypeKind == TypeKind.Enum) return true;
+            if (type.SpecialType is SpecialType.System_Double or SpecialType.System_Int64 or SpecialType.System_UInt64) return true;
             return InCS2X(type) && type.TypeKind == TypeKind.Struct && type.Name.StartsWith("Float", StringComparison.Ordinal) && type.Name.Contains("x");
         }
 
@@ -166,8 +167,8 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
                     return;
                 case SpecialType.System_Int64:
                 case SpecialType.System_UInt64:
-                    // HLSL has 64-bit integers from 6.0 on. The emitter does not write them: deferred.
-                    report(Diagnostic.Create(Rules.ShaderType, location, name, "the integers of a shader are int and uint, of 32 bits"));
+                    // int64_t and uint64_t: dxc has them, and fxc has no version that does.
+                    if (!_version.IsAtLeast(6, 0)) report(Diagnostic.Create(Rules.ShaderVersion, location, $"'{name}'", "6.0", _version.ToString(), " (before it the integers of HLSL are int and uint, of 32 bits)"));
                     return;
                 case SpecialType.System_Byte:
                 case SpecialType.System_SByte:
@@ -581,6 +582,11 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
                     if (literal.Type?.SpecialType is SpecialType.System_String or SpecialType.System_Char && !InAttribute(literal))
                     {
                         Feature(context, literal.Type.SpecialType == SpecialType.System_String ? "A string" : "A char", "HLSL has no text");
+                    }
+                    else if (literal.Type?.SpecialType is SpecialType.System_Int64 or SpecialType.System_UInt64 && !InAttribute(literal))
+                    {
+                        // "5L" where nothing is declared a long: the number itself is one.
+                        CheckType(context.ReportDiagnostic, literal.Type, location, "number");
                     }
                     break;
                 case IInstanceReferenceOperation instance:

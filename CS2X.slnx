@@ -53,6 +53,7 @@
     <File Path="Tests/Shaders/Directory.Build.props" />
     <Project Path="Tests/Shaders/Features/Features.csproj" />
     <Project Path="Tests/Shaders/Language/Language.csproj" />
+    <Project Path="Tests/Shaders/Long/Long.csproj" />
     <Project Path="Tests/Shaders/Simple/Simple.csproj" />
     <Project Path="Tests/Shaders/Textured/Textured.csproj" />
   </Folder>

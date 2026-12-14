@@ -455,6 +455,7 @@ foreach ($types in $I, $U) {
     $model = if ($types[0] -eq 'uint') { '4, 0' } else { $null }
     foreach ($type in $types) { Add $type 'Clamp' 'clamp' "$type x, $type min, $type max" $model 'Math.Min(Math.Max({x}, {min}), {max})' }
 }
+
 foreach ($type in $F) { Add $type 'Lerp' 'lerp' "$type x, $type y, $type s" $null '{x} + ({y} - {x}) * {s}' }
 foreach ($type in $F[1..3]) { Add $type 'Lerp' 'lerp' "$type x, $type y, float s" $null '{x} + ({y} - {x}) * {s}' }
 foreach ($type in $F) { Add $type 'SmoothStep' 'smoothstep' "$type min, $type max, $type x" $null 'SmoothStepOf({min}, {max}, {x})' }
@@ -555,6 +556,18 @@ foreach ($type in $U) {
     Add $type 'FirstBitLow' 'firstbitlow' "$type x" '5, 0'
 }
 foreach ($type in $I) { Add $type 'FirstBitHigh' 'firstbithigh' "$type x" '5, 0' }
+
+# long and ulong are int64_t and uint64_t, which HLSL has from 6.0 on, as numbers only (HLSL has
+# vectors of them; CS2X not yet). An int with a uint is a long in C#, so "Max(i, u)" is the
+# function of long here, as "i + u" is a long: the analyzer says that it needs HLSL 6.0.
+Group 'The 64-bit integers of HLSL 6.0'
+Add 'long' 'Abs' 'abs' 'long x' '6, 0' 'Math.Abs({x})'
+Add 'int' 'Sign' 'sign' 'long x' '6, 0' 'Math.Sign({x})'
+foreach ($type in 'long', 'ulong') {
+    Add $type 'Max' 'max' "$type x, $type y" '6, 0' 'Math.Max({x}, {y})'
+    Add $type 'Min' 'min' "$type x, $type y" '6, 0' 'Math.Min({x}, {y})'
+    Add $type 'Clamp' 'clamp' "$type x, $type min, $type max" '6, 0' 'Math.Min(Math.Max({x}, {min}), {max})'
+}
 
 $script:cpu.Add('')
 $script:cpu.Add('        private static float SmoothStepOf(float min, float max, float x)')

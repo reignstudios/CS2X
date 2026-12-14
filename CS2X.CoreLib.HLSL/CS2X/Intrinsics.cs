@@ -407,6 +407,14 @@ namespace CS2X
         [Native("firstbithigh"), ShaderModel(5, 0)] public static extern Int2 FirstBitHigh(Int2 x);
         [Native("firstbithigh"), ShaderModel(5, 0)] public static extern Int3 FirstBitHigh(Int3 x);
         [Native("firstbithigh"), ShaderModel(5, 0)] public static extern Int4 FirstBitHigh(Int4 x);
+        [Native("abs"), ShaderModel(6, 0)] public static extern long Abs(long x);
+        [Native("sign"), ShaderModel(6, 0)] public static extern int Sign(long x);
+        [Native("max"), ShaderModel(6, 0)] public static extern long Max(long x, long y);
+        [Native("min"), ShaderModel(6, 0)] public static extern long Min(long x, long y);
+        [Native("clamp"), ShaderModel(6, 0)] public static extern long Clamp(long x, long min, long max);
+        [Native("max"), ShaderModel(6, 0)] public static extern ulong Max(ulong x, ulong y);
+        [Native("min"), ShaderModel(6, 0)] public static extern ulong Min(ulong x, ulong y);
+        [Native("clamp"), ShaderModel(6, 0)] public static extern ulong Clamp(ulong x, ulong min, ulong max);
 #else
         public static float Abs(float x) { return MathF.Abs(x); }
         public static Float2 Abs(Float2 x) { return new Float2(MathF.Abs(x.X), MathF.Abs(x.Y)); }
@@ -802,6 +810,14 @@ namespace CS2X
         public static Int2 FirstBitHigh(Int2 x) { throw new NotSupportedException("Shader.FirstBitHigh cannot run on the CPU."); }
         public static Int3 FirstBitHigh(Int3 x) { throw new NotSupportedException("Shader.FirstBitHigh cannot run on the CPU."); }
         public static Int4 FirstBitHigh(Int4 x) { throw new NotSupportedException("Shader.FirstBitHigh cannot run on the CPU."); }
+        public static long Abs(long x) { return Math.Abs(x); }
+        public static int Sign(long x) { return Math.Sign(x); }
+        public static long Max(long x, long y) { return Math.Max(x, y); }
+        public static long Min(long x, long y) { return Math.Min(x, y); }
+        public static long Clamp(long x, long min, long max) { return Math.Min(Math.Max(x, min), max); }
+        public static ulong Max(ulong x, ulong y) { return Math.Max(x, y); }
+        public static ulong Min(ulong x, ulong y) { return Math.Min(x, y); }
+        public static ulong Clamp(ulong x, ulong min, ulong max) { return Math.Min(Math.Max(x, min), max); }
 
         private static float SmoothStepOf(float min, float max, float x)
         {

@@ -86,6 +86,12 @@ public sealed class HlslTargetTests
     }
 
     [Fact]
+    public void The_shader_with_64_bit_integers_compiles_for_6_0()
+    {
+        AssertBuilds("Long", "hlsl-6.0", "Long");
+    }
+
+    [Fact]
     public void The_pixel_shaders_of_1_x_are_compiled_by_the_legacy_compiler()
     {
         var version = new HlslVersion(HlslTestEnvironment.Find("hlsl-1.1"));
@@ -279,6 +285,42 @@ public sealed class HlslTargetTests
     }
 
     [Fact]
+    public void long_and_ulong_are_the_64_bit_integers_of_6_0()
+    {
+        string source = HlslTestEnvironment.Source("Long", "Long", "hlsl-6.0");
+
+        // The types, as constants, in a struct, in a constant buffer and as an array.
+        Assert.Contains("\nint64_t Ticks;\n", source);
+        Assert.Contains("\nuint64_t Mask;\n", source);
+        Assert.Contains("\nint64_t Lowest;\n", source);
+        Assert.Contains("\nint64_t Many[3];\n", source);
+        Assert.Contains("struct Counters\n{\n    float First;\n    int64_t Big;\n    uint64_t Bits;\n    float After;\n};\n", source);
+        Assert.Contains("    uint64_t Masks[2];\n", source);
+
+        // A number of 64 bits has the suffix of one, so the compiler does not read it as an int.
+        Assert.Contains("int64_t a = (Ticks + 10000000LL) + 5000000000LL;", source);
+        Assert.Contains("\nstatic const uint64_t Clock_All = 18446744073709551615ULL;\n", source);
+        Assert.Contains("uint64_t d = max(b, 2ULL) % 7ULL;", source);
+
+        // The operators and the functions are those of HLSL, and a switch over a long is a switch.
+        Assert.Contains("uint64_t b = (Mask >> 3) ^ Clock_All;", source);
+        Assert.Contains("int64_t c = clamp(max(abs(a), 7LL), 1LL, min(a, 9LL));", source);
+        Assert.Contains("int e = ((int)(c % 10LL)) + sign(a);", source);
+        Assert.Contains("    switch (value)\n    {\n        case 1LL:\n            return 1.0;\n        case 5000000000LL:\n", source);
+        Assert.Contains("\nint64_t Clock_Twice(int64_t value)\n{\n    return value * 2LL;\n}\n", source);
+
+        // No version before 6.0 has them: the analyzer says so for each of them.
+        foreach (string platform in new[] { "hlsl-1.1", "hlsl-3.0", "hlsl-4.0", "hlsl-5.0", "hlsl-5.1" })
+        {
+            HlslCompileResult older = HlslTestEnvironment.Transpile("Long", platform);
+            Assert.False(older.Success);
+            Assert.Null(older.Emit);
+            Assert.Contains(older.Diagnostics, diagnostic => diagnostic.IsError && diagnostic.Id == "CS2X1054" && diagnostic.Message.Contains("'long' needs HLSL 6.0", StringComparison.Ordinal));
+            Assert.Contains(older.Diagnostics, diagnostic => diagnostic.IsError && diagnostic.Id == "CS2X1054" && diagnostic.Message.Contains("'ulong' needs HLSL 6.0", StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
     public void A_switch_is_a_chain_of_tests_before_4_0()
     {
         string modern = HlslTestEnvironment.Source("Features", "Features");
@@ -431,6 +473,13 @@ public sealed class HlslTargetTests
         HlslCompileResult later = HlslTestEnvironment.Transpile("Diagnostics/Version14", "hlsl-2.0");
         Assert.True(later.Success, string.Join("\n", later.Diagnostics));
 
+        // The 64-bit integers are those of 6.0, where the same project has no error.
+        AssertReports("Diagnostics/Version51", "hlsl-5.1", "CS2X1054", "'long' needs HLSL 6.0 (before it the integers of HLSL are int and uint, of 32 bits), and the shaders are built for HLSL 5.1");
+        AssertReports("Diagnostics/Version51", "hlsl-5.1", "CS2X1054", "'ulong' needs HLSL 6.0");
+        HlslCompileResult six = HlslTestEnvironment.Transpile("Diagnostics/Version51", "hlsl-6.0");
+        Assert.True(six.Success, string.Join("\n", six.Diagnostics));
+        AssertReports("Diagnostics/Long", "hlsl-6.0", "CS2X1057", "'Id'");
+
         // The pixel shaders of 1.4 have what those of 1.1 lack.
         AssertReports("Diagnostics/Version11", "hlsl-1.1", "CS2X1054", "'Shader.Max(Float4, Float4)' needs HLSL 1.4 in a pixel function, and the shaders are built for HLSL 1.1");
         HlslCompileResult oneFour = HlslTestEnvironment.Transpile("Diagnostics/Version11", "hlsl-1.4");
@@ -565,6 +614,7 @@ public sealed class HlslTargetTests
         sources.AddRange(Directory.GetFiles(Path.Combine(TestEnvironment.RepositoryRoot, "CS2X.CoreLib.HLSL", "CS2X"), "*.cs"));
         sources.Add(Path.Combine(HlslTestEnvironment.ProjectDirectory("Simple"), "Shaders.cs"));
         sources.Add(Path.Combine(HlslTestEnvironment.ProjectDirectory("Features"), "Shaders.cs"));
+        sources.Add(Path.Combine(HlslTestEnvironment.ProjectDirectory("Long"), "Shaders.cs"));
 
         var options = new CSharpParseOptions(LanguageVersion.Latest);
         CancellationToken cancellation = TestContext.Current.CancellationToken;
@@ -605,6 +655,13 @@ public sealed class HlslTargetTests
                     var shader = new Demo.Simple();
                     return Text(shader.Pixel(default).X);
                 }
+
+                public static string Wide()
+                {
+                    long big = Shader.Clamp(Shader.Max(Shader.Abs(-7000000000L), 7L), 1L, 6000000000L);
+                    ulong bits = Shader.Min(Shader.Max(18446744073709551615UL, 2UL), Shader.Clamp(5UL, 9000000000UL, 9000000001UL));
+                    return big + " " + bits + " " + Shader.Sign(-7000000000L) + " " + global::Wide.Clock.Twice(5000000000L) + " " + new global::Wide.Long().Ticks;
+                }
             }
             """, options, "Driver.cs", cancellationToken: cancellation));
 
@@ -628,6 +685,9 @@ public sealed class HlslTargetTests
 
             // (1, 2, 3, 1) times the matrix: rows scaled by 2, moved by (5, 6, 7).
             Assert.Equal("7 10 13 1 | 0.25 0.75 | 0 1 0 1 | 2.5 2 1.5 | 3.5 9 0.5", result);
+
+            // The functions of the 64-bit integers have bodies too.
+            Assert.Equal("6000000000 9000000000 -1 10000000000 -5000000000", driver.GetMethod("Wide")!.Invoke(null, null));
 
             // A texture has no pixels on the CPU: reading it says so.
             var failure = Assert.Throws<TargetInvocationException>(() => driver.GetMethod("Texture")!.Invoke(null, null));

@@ -127,16 +127,43 @@ internal static class HlslTestEnvironment
         return TestEnvironment.NormalizeNewlines(File.ReadAllText(build.ListingFile));
     }
 
-    /// <summary>One value of a listing of fxc: the path to it ("Lamp.Color"), where it starts, and its size where the listing gives one.</summary>
-    public sealed record ListedConstant(string Buffer, string Name, int Offset, int? Size);
+    /// <summary>
+    /// One value of a listing of fxc or dxc: the path to it ("Lamp.Color"), where it starts, its
+    /// size where the listing gives one, and the length of the array it is ("Lights[3]": 3, and
+    /// 0 for a value that is none). A member of a struct that is an array is listed once, for
+    /// the first element ("Rigs[0].Lights[0].Color"): <see cref="Lengths"/> has the length of
+    /// each such array of the path, the outermost first.
+    /// </summary>
+    public sealed record ListedConstant(string Buffer, string Name, int Offset, int? Size, int ArrayLength = 0)
+    {
+        public IReadOnlyList<int> Lengths { get; init; } = Array.Empty<int>();
+    }
 
-    private static readonly Regex Member = new(@"^//\s+(?<close>\}\s*)?(?:[A-Za-z_][\w]*\s+)?(?<name>[A-Za-z_]\w*)(?:\[\d+\])?;\s+// Offset:\s+(?<offset>\d+)(?:\s+Size:\s+(?<size>\d+))?", RegexOptions.Compiled);
+    private static readonly Regex Member = new(@"^//\s+(?<close>\}\s*)?(?:[A-Za-z_][\w.]*\s+)*(?<name>\$?[A-Za-z_]\w*)(?:\[(?<length>\d+)\])?;+\s+// Offset:\s+(?<offset>\d+)(?:\s+Size:\s+(?<size>\d+))?", RegexOptions.Compiled);
+
+    /// <summary>True for a listing of dxc (HLSL 6.0): its lines start with ";", those of fxc with "//".</summary>
+    public static bool IsDxcListing(string listing) => listing.StartsWith(";", StringComparison.Ordinal);
 
     /// <summary>
-    /// The constants of the "Buffer Definitions" of a listing of fxc for HLSL 4.0 and later:
-    /// every value that is not a struct, named with the path to it.
+    /// The constants of the "Buffer Definitions" of a listing of fxc for HLSL 4.0 and later, or
+    /// of dxc: every value that is not a struct, named with the path to it.
+    ///
+    /// dxc writes the same table with ";" for "//", and with one struct more around the members
+    /// of each buffer ("struct $Globals { ... } $Globals;"), which is taken off here, so both
+    /// compilers give the same names. It gives no size for a member.
     /// </summary>
     public static IReadOnlyList<ListedConstant> ListedConstants(string listing)
+    {
+        bool dxc = IsDxcListing(listing);
+        if (dxc) listing = string.Join("\n", listing.Split('\n').Select(line => line.StartsWith(";", StringComparison.Ordinal) ? "//" + line.Substring(1).Replace("; Offset:", "// Offset:") : line));
+        IReadOnlyList<ListedConstant> constants = ReadListedConstants(listing);
+        if (!dxc) return constants;
+
+        // "$Globals.Lead" is "Lead", and "Scene.Scene.Sun" is "Scene.Sun".
+        return constants.Select(each => each with { Name = each.Name.Substring(each.Name.IndexOf('.') + 1) }).ToList();
+    }
+
+    private static IReadOnlyList<ListedConstant> ReadListedConstants(string listing)
     {
         var constants = new List<ListedConstant>();
         string? buffer = null;
@@ -157,7 +184,7 @@ internal static class HlslTestEnvironment
                 buffer = null;
                 continue;
             }
-            if (Regex.IsMatch(line, @"^//\s+struct\b"))
+            if (Regex.IsMatch(line, @"^//\s+struct\b") && !line.Contains(';'))
             {
                 open.Push(constants.Count);
                 continue;
@@ -166,15 +193,25 @@ internal static class HlslTestEnvironment
             Match member = Member.Match(line);
             if (!member.Success) continue;
             string name = member.Groups["name"].Value;
+            int length = member.Groups["length"].Success ? int.Parse(member.Groups["length"].Value, CultureInfo.InvariantCulture) : 0;
+            int? size = member.Groups["size"].Success ? int.Parse(member.Groups["size"].Value, CultureInfo.InvariantCulture) : null;
             if (member.Groups["close"].Success)
             {
                 // The end of a struct: its members are named through it, and it is no value itself.
-                for (int i = open.Pop(); i < constants.Count; i++) constants[i] = constants[i] with { Name = name + "." + constants[i].Name };
+                // Of an array of the struct the listing has the first element only.
+                for (int i = open.Pop(); i < constants.Count; i++)
+                {
+                    ListedConstant inner = constants[i];
+                    constants[i] = inner with
+                    {
+                        Name = name + (length > 0 ? "[0]." : ".") + inner.Name,
+                        Lengths = length > 0 ? inner.Lengths.Prepend(length).ToArray() : inner.Lengths
+                    };
+                }
                 continue;
             }
             int offset = int.Parse(member.Groups["offset"].Value, CultureInfo.InvariantCulture);
-            int? size = member.Groups["size"].Success ? int.Parse(member.Groups["size"].Value, CultureInfo.InvariantCulture) : null;
-            constants.Add(new ListedConstant(buffer, name, offset, size));
+            constants.Add(new ListedConstant(buffer, name, offset, size, length));
         }
         return constants;
     }
@@ -199,13 +236,27 @@ internal static class HlslTestEnvironment
         return registers;
     }
 
-    /// <summary>The "Resource Bindings" of a listing of fxc for HLSL 4.0 and later: the name of each buffer, texture and sampler the stage uses, and what it is bound to ("cb2", "t3", "s0").</summary>
+    /// <summary>The "Resource Bindings" of a listing of fxc for HLSL 4.0 and later, or of dxc: the name of each texture the stage uses, and its kind as the compiler names it ("2d", "3d", "cube", "2darray").</summary>
+    public static IReadOnlyDictionary<string, string> ListedTextureKinds(string listing)
+    {
+        var kinds = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (string each in listing.Split('\n'))
+        {
+            string line = each.StartsWith(";", StringComparison.Ordinal) ? "//" + each.Substring(1) : each;
+            Match row = Regex.Match(line, @"^// (?<name>\S+)\s+texture\s+\S+\s+(?<kind>\S+)\s");
+            if (row.Success) kinds[row.Groups["name"].Value] = row.Groups["kind"].Value;
+        }
+        return kinds;
+    }
+
+    /// <summary>The "Resource Bindings" of a listing of fxc for HLSL 4.0 and later, or of dxc: the name of each buffer, texture and sampler the stage uses, and what it is bound to ("cb2", "t3", "s0").</summary>
     public static IReadOnlyDictionary<string, string> ListedBindings(string listing)
     {
         var bindings = new Dictionary<string, string>(StringComparer.Ordinal);
         bool inTable = false;
-        foreach (string line in listing.Split('\n'))
+        foreach (string each in listing.Split('\n'))
         {
+            string line = each.StartsWith(";", StringComparison.Ordinal) ? "//" + each.Substring(1) : each;
             if (line.StartsWith("// Resource Bindings:", StringComparison.Ordinal))
             {
                 inTable = true;

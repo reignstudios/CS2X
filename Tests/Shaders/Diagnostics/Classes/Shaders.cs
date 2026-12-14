@@ -61,7 +61,7 @@ namespace Refused
         [ArrayLength(2)] public Float4[] Fine;
         public byte Tiny; // expect: CS2X1055
         public short Short; // expect: CS2X1055
-        public long Wide; // expect: CS2X1055
+        public long Wide; // expect: CS2X1054
         public double Precise;
         public object Anything; // expect: CS2X1051
         [Slot(1)] public float NotATexture; // expect: CS2X1058

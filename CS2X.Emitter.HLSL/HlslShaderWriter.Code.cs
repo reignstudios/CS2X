@@ -698,12 +698,17 @@ internal sealed partial class HlslShaderWriter
             {
                 return Convert.ToUInt64(literal.Value, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture) + "u";
             }
+            // A 64-bit integer (HLSL 6.0) has the suffix of one: 5LL is an int64_t and 5ULL a uint64_t.
             if (literal.Type.Primitive is IRPrimitive.UInt64)
             {
-                return "((uint64_t)" + Convert.ToUInt64(literal.Value, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture) + ")";
+                return Convert.ToUInt64(literal.Value, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture) + "ULL";
             }
             long integer = Convert.ToInt64(literal.Value, CultureInfo.InvariantCulture);
-            if (literal.Type.Primitive is IRPrimitive.Int64) return "((int64_t)" + integer.ToString(CultureInfo.InvariantCulture) + ")";
+            if (literal.Type.Primitive is IRPrimitive.Int64)
+            {
+                if (integer == long.MinValue) return "(-9223372036854775807LL - 1LL)";
+                return integer < 0 ? "(" + integer.ToString(CultureInfo.InvariantCulture) + "LL)" : integer.ToString(CultureInfo.InvariantCulture) + "LL";
+            }
             if (integer == int.MinValue) return "(-2147483647 - 1)";
             return integer < 0 ? "(" + integer.ToString(CultureInfo.InvariantCulture) + ")" : integer.ToString(CultureInfo.InvariantCulture);
         }

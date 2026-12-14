@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- long and ulong: the 64-bit integers of HLSL 6.0 (int64_t, uint64_t). No older version has them. -->
+
+</Project>
