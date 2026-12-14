@@ -12,6 +12,8 @@ namespace CS2X.Analyzer.Java;
 namespace CS2X.Analyzer.Python;
 #elif CS2X_ANALYZER_BRIGHTSCRIPT
 namespace CS2X.Analyzer.BrightScript;
+#elif CS2X_ANALYZER_HLSL
+namespace CS2X.Analyzer.HLSL;
 #else
 namespace CS2X.Analyzer.C;
 #endif
