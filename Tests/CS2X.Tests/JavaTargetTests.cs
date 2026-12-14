@@ -49,7 +49,7 @@ public sealed class JavaTargetTests
     [Fact]
     public void The_Java_target_is_for_the_Java_platform_and_no_other_target_is()
     {
-        Assert.Equal(new[] { "c", "js", "java", "python" }, CS2X.CLI.Program.Targets.Select(target => target.Name));
+        Assert.Equal(new[] { "c", "js", "java", "python", "brightscript" }, CS2X.CLI.Program.Targets.Select(target => target.Name));
         Assert.Same(JavaCompiler.Target, Target.Find(CS2X.CLI.Program.Targets, "java"));
         Assert.Same(JavaCompiler.Target, Target.Find(CS2X.CLI.Program.Targets, "JAVA"));
         Assert.Equal("Java platforms (a Java SE release such as java-25)", JavaCompiler.Target.SupportedPlatforms);
@@ -63,7 +63,7 @@ public sealed class JavaTargetTests
         {
             Assert.Equal(each is JavaPlatform, JavaCompiler.Target.Supports(each));
             Assert.Equal(each is JavaScriptPlatform, JSCompiler.Target.Supports(each));
-            Assert.Equal(each is not (JavaPlatform or JavaScriptPlatform or PythonPlatform), CCompiler.Target.Supports(each));
+            Assert.Equal(each is not (JavaPlatform or JavaScriptPlatform or PythonPlatform or RokuPlatform), CCompiler.Target.Supports(each));
         }
 
         // A Java program runs in a Java virtual machine, so a program that names no platform is not for this machine.
@@ -77,7 +77,7 @@ public sealed class JavaTargetTests
     public void A_project_gets_the_core_library_of_its_target()
     {
         // The test applications pick it by the property CS2XTarget, with conditions that use "And" (Tests/Apps/Directory.Build.props).
-        (string? Target, string CoreLib)[] expected = { (null, "CS2X.CoreLib.C"), ("c", "CS2X.CoreLib.C"), ("js", "CS2X.CoreLib.JS"), ("java", "CS2X.CoreLib.Java"), ("python", "CS2X.CoreLib.Python") };
+        (string? Target, string CoreLib)[] expected = { (null, "CS2X.CoreLib.C"), ("c", "CS2X.CoreLib.C"), ("js", "CS2X.CoreLib.JS"), ("java", "CS2X.CoreLib.Java"), ("python", "CS2X.CoreLib.Python"), ("brightscript", "CS2X.CoreLib.BrightScript") };
         foreach ((string? target, string coreLib) in expected)
         {
             var properties = new Dictionary<string, string>();

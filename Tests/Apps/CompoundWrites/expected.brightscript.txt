@@ -1,0 +1,58 @@
+W1 a variable of the method, every operator
+  112
+  -19 -7 1073741804 -12345 0
+W2 ++ and -- as statements and as values
+  4 4 6 6 4
+  8 11 2 72 16 6
+  -1 3 3
+  8 6 4 8
+W3 every kind of number in a variable
+  210 110 32000 65000 { 3500000000 2000000000000000000 -446744073709551616
+  3375 -7000
+  255 -128 -32768 0 b 3999999999 -446744073709551617 0
+W4 division, remainder and shifts of unsigned and small numbers
+  1333333333 3 1 1000000000 500000000 -63820581958507373 -582343126 562500000000000000
+  61 62 5 136 1073741799 -33 268433581 3750 8571 -85714
+W5 bool and enum
+  True False False 2 2
+W6 fields of an object, of a struct in it and static fields
+  29 5000000001 -446744073709551617 1333333333 -5 6 61 -101 B
+  25 -5 True 3 5
+  8 -4 11 1 200 7 8 -1
+  32 4999999998 62 8 2 1 0
+  14 999 -2 3000000000
+W7 the object is found once
+  pick a
+  value
+  pick b
+  pick c
+  wide
+  pick d
+  shift
+  pick e
+  pick f
+  pick g
+  133 1 32 0 201
+W8 elements of arrays
+  5 -3 1 -1 81 12
+  15000000000 -1 200 8 30 800000000 4
+  4 -8 42 -1
+W9 the array and the index are found once, before the value
+  index
+  value
+  pick h
+  at
+  by
+  pick i
+  pair
+  pick j
+  row
+  column
+  more
+  5 17 1 0 80 14 -1 8 3
+  6 15 1 3 81 3
+  1196 6 0
+W10 what a by-reference parameter refers to, and a variable that is passed by reference
+  44 5999999990 14 4 -1 5 1 7 1 12
+W11 the value of a write to a variable, where it is used
+  6 14 0 16 0 2 0 12 200 50 1333333333 1099511627776

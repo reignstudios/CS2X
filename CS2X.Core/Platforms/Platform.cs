@@ -13,7 +13,9 @@ namespace CS2X.Core.Platforms;
 /// JavaScript runs in: any engine of a language level, or one engine from a version on. A Java
 /// platform (<see cref="JavaPlatform"/>) is a release of Java SE, whose virtual machines run a
 /// program written as Java. A Python platform (<see cref="PythonPlatform"/>) is a major version
-/// of Python from a minor version on, whose interpreters run a program written as Python.
+/// of Python from a minor version on, whose interpreters run a program written as Python. A
+/// Roku platform (<see cref="RokuPlatform"/>) is a version of Roku OS, whose devices run a
+/// program written as BrightScript.
 /// Another kind of platform is another subclass, and a target says which platforms it supports.
 ///
 /// Names have the form family-version, or family-version-variant:
@@ -22,6 +24,7 @@ namespace CS2X.Core.Platforms;
 ///   es-2015, chrome-41     JavaScript ES2015 in any engine; Chrome 41 and later only
 ///   java-25                Java SE 25 and later
 ///   python-3.4, python-2.7 Python 3 from 3.4 on; Python 2.7
+///   roku-11.5              Roku OS 11.5 and later
 ///   classic_mac-os9        (future example) Mac OS 9
 /// The family may contain "_" but no "-". The variant is the CPU architecture where the platform
 /// has one, left out for the one most machines of that platform have. A platform that never
@@ -445,6 +448,46 @@ public sealed class PythonPlatform : Platform
     /// code at a time (the interpreter lock), so they behave like threads and add no speed.
     /// </summary>
     public ThreadSupport Threads => ThreadSupport.Preemptive;
+
+    /// <summary>Where the facts of this profile come from.</summary>
+    public IReadOnlyList<string> Sources { get; }
+}
+
+/// <summary>
+/// A platform whose programs are BrightScript source: what runs them is a Roku device, a
+/// streaming player or a television, with Roku OS at a version or a later one. The program is
+/// a channel, a folder with a manifest and the source, which the device compiles itself when
+/// the channel starts. There is no operating system the program can reach and no CPU that
+/// matters to it: the same channel runs on every Roku device that has the Roku OS version.
+/// </summary>
+public sealed class RokuPlatform : Platform
+{
+    public RokuPlatform(int major, int minor, string description, IReadOnlyList<string>? sources = null)
+        : base("roku", major.ToString(System.Globalization.CultureInfo.InvariantCulture) + "." + minor.ToString(System.Globalization.CultureInfo.InvariantCulture), description)
+    {
+        Major = major;
+        Minor = minor;
+        Sources = sources ?? Array.Empty<string>();
+    }
+
+    public override string KindName => "Roku platform";
+
+    /// <summary>The major version of the oldest Roku OS that runs the program: 11.</summary>
+    public int Major { get; }
+
+    /// <summary>The minor version of that Roku OS: 5.</summary>
+    public int Minor { get; }
+
+    /// <summary>The version as people write it: "Roku OS 11.5".</summary>
+    public string VersionName => "Roku OS " + Version;
+
+    /// <summary>
+    /// BrightScript has no threads a program can start: the code of a channel's source folder
+    /// runs on one thread. (A SceneGraph Task node is another thing: a component with a script
+    /// of its own and no memory in common with this one.) The BrightScript target emulates
+    /// the threads of a program on that one thread.
+    /// </summary>
+    public ThreadSupport Threads => ThreadSupport.None;
 
     /// <summary>Where the facts of this profile come from.</summary>
     public IReadOnlyList<string> Sources { get; }

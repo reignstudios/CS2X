@@ -472,54 +472,32 @@ public sealed partial class PythonEmitter
                     break;
                 }
 
-            case IRWhile loop:
+            case IRWhile or IRDoWhile or IRFor:
                 {
-                    if (loop.Condition is IRLiteral { Value: false }) break;
-                    PLoop written = ConditionLoop(loop.Condition);
-                    Loop(written, loop.Body);
-                    block.Add(written);
-                    break;
-                }
+                    // Python has one loop with a test, "while": every loop is written from its parts in
+                    // that form (IRWhileForm), with the end of a round where "continue" goes as well.
+                    IRWhileForm form = IRWhileForm.Of(statement)!;
+                    foreach (IRStatement before in form.Before) Statement(before, block);
+                    if (!form.Runs) break;
+                    PLoop written = ConditionLoop(form.Test);
 
-            case IRDoWhile loop:
-                {
-                    // The test stands at the end of every round, where "continue" goes as well.
-                    var written = new PLoop(null);
-                    if (loop.Condition is not IRLiteral { Value: true })
-                    {
-                        var tail = new PBlock();
-                        if (loop.Condition is IRLiteral { Value: false })
-                        {
-                            tail.Add(new PJump(PJumpKind.Break, null, written));
-                        }
-                        else
-                        {
-                            var exit = new PIf("not " + P(Expr(loop.Condition, tail), PrecNot));
-                            exit.Then.Add(new PJump(PJumpKind.Break, null, written));
-                            tail.Add(exit);
-                        }
-                        written.Tail = tail;
-                    }
-                    Loop(written, loop.Body);
-                    block.Add(written);
-                    break;
-                }
-
-            case IRFor loop:
-                {
-                    foreach (IRStatement initializer in loop.Initializers) Statement(initializer, block);
-                    if (loop.Condition is IRLiteral { Value: false }) break;
-                    PLoop written = ConditionLoop(loop.Condition);
-
-                    // What is done after each round also follows "continue".
                     var tail = new PBlock();
-                    foreach (IRExpression increment in loop.Increments) Effect(increment, tail);
+                    foreach (IRExpression step in form.Step) Effect(step, tail);
+                    if (form.LeavesAtEnd)
+                    {
+                        tail.Add(new PJump(PJumpKind.Break, null, written));
+                    }
+                    else if (form.Again != null)
+                    {
+                        var exit = new PIf("not " + P(Expr(form.Again, tail), PrecNot));
+                        exit.Then.Add(new PJump(PJumpKind.Break, null, written));
+                        tail.Add(exit);
+                    }
                     if (tail.Count > 0) written.Tail = tail;
-                    Loop(written, loop.Body);
+                    Loop(written, form.Body);
                     block.Add(written);
                     break;
                 }
-
             case IRSwitch switchStatement:
                 // Every switch is a chain of tests by now (IRSwitchChain).
                 throw new PythonEmitException($"Internal error: a switch over '{switchStatement.Value.Type.FullName}' in '{_fn.Method.DisplayName}' that is not a chain of tests.");

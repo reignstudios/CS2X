@@ -6,8 +6,8 @@ This file lists every command and argument of `cs2x` as they are now. It is chan
 
 | Command | What it does |
 |---|---|
-| `cs2x <project.csproj \| directory> [options] [-- program arguments]` | Transpiles a C# project to C, to JavaScript with `--target js`, to Java with `--target java`, or to Python with `--target python`. With `--compiler` it also builds an executable from the C, or a `.jar` from the Java, and with `--run` it runs the program. |
-| `cs2x toolchains` | Lists the C compilers found on this machine, what each can build for, which compiler builds for which platform, the BoehmGC source, the JDK, and the Pythons. |
+| `cs2x <project.csproj \| directory> [options] [-- program arguments]` | Transpiles a C# project to C, to JavaScript with `--target js`, to Java with `--target java`, to Python with `--target python`, or to BrightScript with `--target brightscript`. With `--compiler` it also builds an executable from the C, or a `.jar` from the Java, and with `--run` it runs the program. |
+| `cs2x toolchains` | Lists the C compilers found on this machine, what each can build for, which compiler builds for which platform, the BoehmGC source, the JDK, the Pythons, and brs-node. |
 | `cs2x targets` | Lists the targets (the outputs). |
 | `cs2x platforms` | Lists the platforms, and says which one a command line without `--platform` gets. |
 | `cs2x --version` | Prints the version. |
@@ -32,6 +32,8 @@ With `--target java` the project and the projects it references are written as J
 
 With `--target python` a build is one step: the project and the projects it references are written as one Python file, `<output>/<project>.py`. Nothing is compiled. With `--run` the Python of the platform runs the file: a Python 3 for `python-3.4`, a Python 2.7 for `python-2.7`. Without `--platform` the program is for `python-3.4`, and it has no checks, as with C. See "The Python target".
 
+With `--target brightscript` a build is one step: the project and the projects it references are written as a Roku channel. That is a folder with a `manifest` and one source file, `<output>/source/<project>.brs`, and the two again as `<output>/<project>.zip`, which is what a Roku device takes. Nothing is compiled. With `--run` the program runs in brs-node, which simulates Roku OS on node.js. Without `--platform` the program is for `roku-11.5`, and it has no checks, as with C. See "The BrightScript target".
+
 Messages of `cs2x` and errors in the C# program go to standard error. Standard output has the lines "cs2x: wrote …" and "cs2x: built …" (not with `--quiet`) and what the program prints.
 
 ## Options
@@ -42,11 +44,11 @@ Options and their values are written in lower case. The names of targets, platfo
 
 | Option | Values | Default | What it does |
 |---|---|---|---|
-| `--target <name>` | `c`, `js`, `java`, `python` | `c` | The output the program is transpiled to. See "Targets". |
-| `--platform <name>` | see "Platforms" | the system of this machine; `es-2015` for the target `js`; `java-25` for the target `java`; `python-3.4` for the target `python` | What the program runs on. For C it decides the C standard, the CPU features the compiler may use, and the oldest system the executable starts on. For JavaScript it decides what of the language the program may use and which engines run it. For Java it is the Java SE release whose language and library the program may use. For Python it is the Python that runs the program: Python 3 from a version on, or Python 2.7. |
-| `-o <dir>`, `--output <dir>` | a directory | `<project>/obj/cs2x` | Where the C, JavaScript, Java or Python code is written, and the executable or the `.jar` when one is built. |
-| `--single-file` | | on | The whole program is one `.c` file. A JavaScript program is one `.js` file and a Python program one `.py` file, with or without it. Refused for the target `java`: a Java program is one `.java` file for each type. |
-| `--multi-file` | | off | One header and one `.c` file per C# type, and the native runtime as separate files. Only for the target `c`: it is refused for the targets `js` and `python`, whose programs are always one file, and that will not change. The target `java` takes it and writes what it writes without it: one `.java` file for each C# type. |
+| `--target <name>` | `c`, `js`, `java`, `python`, `brightscript` | `c` | The output the program is transpiled to. See "Targets". |
+| `--platform <name>` | see "Platforms" | the system of this machine; `es-2015` for the target `js`; `java-25` for the target `java`; `python-3.4` for the target `python`; `roku-11.5` for the target `brightscript` | What the program runs on. For C it decides the C standard, the CPU features the compiler may use, and the oldest system the executable starts on. For JavaScript it decides what of the language the program may use and which engines run it. For Java it is the Java SE release whose language and library the program may use. For Python it is the Python that runs the program: Python 3 from a version on, or Python 2.7. For BrightScript it is the Roku OS release whose BrightScript the program may use. |
+| `-o <dir>`, `--output <dir>` | a directory | `<project>/obj/cs2x` | Where the C, JavaScript, Java, Python or BrightScript code is written, and the executable or the `.jar` when one is built. |
+| `--single-file` | | on | The whole program is one `.c` file. A JavaScript program is one `.js` file, a Python program one `.py` file and a BrightScript program one `.brs` file, with or without it. Refused for the target `java`: a Java program is one `.java` file for each type. |
+| `--multi-file` | | off | One header and one `.c` file per C# type, and the native runtime as separate files. Only for the target `c`: it is refused for the targets `js`, `python` and `brightscript`, whose programs are always one file, and that will not change. The target `java` takes it and writes what it writes without it: one `.java` file for each C# type. |
 
 The output directory of the target `c` also gets `cs2x-output.txt`, which lists the files that were written. For the target `java` that list is `<project>.sources.txt`.
 
@@ -54,9 +56,9 @@ The output directory of the target `c` also gets `cs2x-output.txt`, which lists 
 
 | Option | Values | Default | What it does |
 |---|---|---|---|
-| `-c <names>`, `--compiler <names>` | `gcc`, `clang`, `msvc`, `all`, `auto`; several separated by commas; `javac` for the target `java` | none: only source is written | Also builds an executable with each compiler named. `all` is every compiler found. `auto` is the first of `gcc`, `clang`, `msvc` that can build for the platform. A hosted platform has one compiler of its own (`emcc`, `emcc-fastcomp`, `nacl-gcc` or `pnacl-clang`): `auto` and `all` are that one, and no other compiler builds for it. Refused for the targets `js` and `python`: JavaScript and Python are not compiled. For the target `java` the one compiler is `javac`, the Java compiler of a JDK, which builds `<project>.jar`; `auto` is the same, and any other name is refused. |
-| `--run` | | off | Runs each executable after building it. Without `--compiler` it uses `auto`. A program that runs longer than 10 minutes is stopped. For the target `js` it runs the program with node.js. For the target `java` it runs the `.jar` with the Java virtual machine of the JDK that built it. For the target `python` it runs the program with the Python of its platform. |
-| `--debug` | | off | Builds without optimization and with debug information. Without it the build is optimized (`-O2`, `/O2`; a Visual C++ that is given less is under "Compilers"). For the target `js` the generated code is the same; a program then says once for each method of `GC` it calls, on standard error, what that method does not do there. For the target `java` the classes keep the names of locals and parameters (`javac -g`), and an exception of the program records where it was thrown, for a debugger. For the target `python` what is made from the C# is the same; a program then says once for each method of `GC` it calls, on standard error, what Python cannot answer. |
+| `-c <names>`, `--compiler <names>` | `gcc`, `clang`, `msvc`, `all`, `auto`; several separated by commas; `javac` for the target `java` | none: only source is written | Also builds an executable with each compiler named. `all` is every compiler found. `auto` is the first of `gcc`, `clang`, `msvc` that can build for the platform. A hosted platform has one compiler of its own (`emcc`, `emcc-fastcomp`, `nacl-gcc` or `pnacl-clang`): `auto` and `all` are that one, and no other compiler builds for it. Refused for the targets `js`, `python` and `brightscript`: JavaScript, Python and BrightScript are not compiled. For the target `java` the one compiler is `javac`, the Java compiler of a JDK, which builds `<project>.jar`; `auto` is the same, and any other name is refused. |
+| `--run` | | off | Runs each executable after building it. Without `--compiler` it uses `auto`. A program that runs longer than 10 minutes is stopped. For the target `js` it runs the program with node.js. For the target `java` it runs the `.jar` with the Java virtual machine of the JDK that built it. For the target `python` it runs the program with the Python of its platform. For the target `brightscript` it runs the program in brs-node, a simulator of Roku OS (see "Compilers"). |
+| `--debug` | | off | Builds without optimization and with debug information. Without it the build is optimized (`-O2`, `/O2`; a Visual C++ that is given less is under "Compilers"). For the target `js` the generated code is the same; a program then says once for each method of `GC` it calls, on standard error, what that method does not do there. For the target `java` the classes keep the names of locals and parameters (`javac -g`), and an exception of the program records where it was thrown, for a debugger. For the target `python` what is made from the C# is the same; a program then says once for each method of `GC` it calls, on standard error, what Python cannot answer. For the target `brightscript` what is made from the C# is the same as well; a program then says once for each method of `GC` it calls what BrightScript cannot answer: on the debug console of the device, and on standard error with `--run`. |
 | `-q`, `--quiet` | | off | Prints only diagnostics and what the program prints. |
 
 ### Garbage collector
@@ -66,7 +68,7 @@ The output directory of the target `c` also gets `cs2x-output.txt`, which lists 
 | `--gc <name>` | `portable`, `boehm` | `portable` | `portable` is PortableGC, which is part of the generated program. `boehm` is BoehmGC, which is built from its source and linked in. BoehmGC is only for Windows, Linux and macOS; every other platform, the hosted ones among them, has PortableGC only, and `--gc boehm` is refused for it. |
 | `--bdwgc <dir>` | a directory | the directory the environment variable `CS2X_BDWGC` names, else `ThirdParty/bdwgc` | The BoehmGC source tree. Only used with `--gc boehm` and a compiler. `ThirdParty/fetch-bdwgc.ps1` puts the stable release of `https://github.com/bdwgc/bdwgc` there that CS2X is tested with. |
 
-Both options are for the target `c` and are refused for the targets `js`, `java` and `python`: the collector of a JavaScript program is the one of the engine that runs it (see "The JavaScript target"), the collector of a Java program is the one of the Java virtual machine (see "The Java target"), and the collector of a Python program is the one of the Python that runs it (see "The Python target").
+Both options are for the target `c` and are refused for the targets `js`, `java`, `python` and `brightscript`: the collector of a JavaScript program is the one of the engine that runs it (see "The JavaScript target"), the collector of a Java program is the one of the Java virtual machine (see "The Java target"), the collector of a Python program is the one of the Python that runs it (see "The Python target"), and the collector of a BrightScript program is the one of the Roku device that runs it (see "The BrightScript target").
 
 How PortableGC finds the references that running code holds is decided by the platform, and there is no option for it. It reads the stack and the registers of the program. Only on a platform where a program cannot read its own stack (`asmjs` and `wasm-2.0`) the generated code keeps those references in a list of its own, a shadow stack, which is slower.
 
@@ -74,7 +76,7 @@ How PortableGC finds the references that running code holds is decided by the pl
 
 A program is built for maximum performance by default. Nothing is checked in order to raise an exception, and what a check would have caught is undefined behaviour, as in C. These options turn checks on. There is no option that turns one off.
 
-Each option applies to the whole build: every project, the core library included. They are not read from project files. `throw`, `try`, `catch` and `finally` work in every build.
+Each option applies to the whole build: every project, the core library included. They are not read from project files. `throw`, `try`, `catch` and `finally` work in every build but one without `try` and `catch` (see "A program without try and catch").
 
 | Option | Default | With it |
 |---|---|---|
@@ -88,6 +90,44 @@ Each option applies to the whole build: every project, the core library included
 
 C# code can test these with `#if`. Each symbol is defined in every project exactly when its option is on: `CS2X_NULL_CHECKS`, `CS2X_BOUNDS_CHECKS`, `CS2X_CAST_CHECKS`, `CS2X_ARITHMETIC_CHECKS`, `CS2X_ARGUMENT_CHECKS`, `CS2X_STACK_NULLING`.
 
+### A program without try and catch
+
+| Option | Default | With it |
+|---|---|---|
+| `--no-try-catch` | off; on by itself for a platform whose language has no `try` and `catch` (`roku-7.1`) | The program is built without `try` and `catch`: nothing that is thrown is caught, and something thrown ends the program. |
+
+- **For the target `brightscript` only.** It is refused for the targets `c`, `js`, `java` and `python`. A C program without `try` and `catch` is for embedded platforms, which do not exist yet: nothing of it is built.
+- **The platform decides by itself.** A program for a platform whose language has no `try` and `catch` is built this way without the option: `roku-7.1`, since BrightScript has `try`, `catch` and `throw` from Roku OS 9.4 on. The option builds a program for a newer platform the same way.
+- **A `catch` clause is never entered.** It is not in the program at all.
+- **A `finally` block still runs** on every way out of its `try` that is no error: the end of the body, `return`, `break`, `continue` and `goto`. So does what is a `finally` block in C#: the `Dispose` of a `using` statement and of a `foreach`. A value that is returned is evaluated before the `finally` block runs, as in C#.
+- **`throw` ends the program.** The exception is reported as one that nothing caught (`Unhandled exception. System.InvalidOperationException: the message`, on standard error with `--run` and on the debug console of a device), and the program ends there, with exit code 1 where it has one. No `finally` block runs for it, and nothing after it. A check that fails (`--bounds-checks` and the others) throws its exception the same way.
+- Such a program is for code that throws only for what cannot go on. Code that throws and catches in order to go on (a parser that reports a wrong input with an exception) has to test for it instead.
+- C# code can test for such a build with `#if`: the symbol `CS2X_NO_TRY_CATCH` is defined in every project of it, the core library included.
+
+```csharp
+static int Read(string name)                  // built without try and catch:
+{                                             //
+    using (var file = new Resource(name))     //   file = new Resource(name)
+    {                                         //
+        try                                   //
+        {                                     //
+            if (file.IsEmpty) return 0;       //   if file.IsEmpty: the result is 0, go on at "Count()"
+            return file.Parse();              //   else: the result is file.Parse(); a throw in Parse ends the program
+        }                                     //
+        catch (FormatException)               //   (never entered, and not in the program)
+        {                                     //
+            return -1;                        //
+        }                                     //
+        finally                               //
+        {                                     //
+            Count();                          //   Count()
+        }                                     //
+    }                                         //   file.Dispose()
+}                                             //   return the result
+```
+
+The test program is `Tests/BrightScript/NoTryCatch`, and the test applications run on `roku-7.1` to their end or to their first `throw`.
+
 ### Collection layout (speed or memory)
 
 | Option | Values | Default | What it does |
@@ -97,7 +137,7 @@ C# code can test these with `#if`. Each symbol is defined in every project exact
 - **The default is the platform's.** A platform decides which layout its programs have, and the option overrides it. Every platform so far favors speed. `--collections speed` is that default written out.
 - **What each costs**, measured on Windows with Visual C++ 14.52. 22 million `Add` calls and a `foreach` over the items: 37 ms with `speed` and 94 ms with `memory` (PortableGC; 45 and 87 ms with BoehmGC). 200,000 lists of 20 numbers each: 57 MB of heap with `speed` and 32 MB with `memory` (PortableGC; 53 and 29 MB with BoehmGC).
 - **What a program sees.** The same `List<T>` with the same members. Only `GetBackingArray()` differs: the array is longer than the list with `speed` and exactly as long with `memory` (see "Collections").
-- **For the target `c` only.** It is refused for the targets `js`, `java` and `python`: their collections have one layout, the one of the target.
+- **For the target `c` only.** It is refused for the targets `js`, `java`, `python` and `brightscript`: their collections have one layout, the one of the target.
 - C# code can test the layout with `#if`: `CS2X_COLLECTIONS_MEMORY` is defined in every project when the collections have the memory layout. The C core library has each layout of a collection in a file of its own (`List.cs` and `List.Memory.cs`), each the whole class, and a build compiles one.
 
 ### Threads
@@ -116,6 +156,8 @@ The target `java` has the threads of Java: every thread of a program is a thread
 
 The target `python` has the threads of Python: every thread of a program is a thread of the Python that runs it, and Python lets one of them run at a time. These options are refused for it: it does not emulate threads.
 
+The target `brightscript` has no threads either: the code of a Roku channel runs on one thread. A program that can start a thread always gets the `nested` kind of emulation, written in BrightScript, with or without `--thread-emulation` or `--thread-emulation=nested`. `--thread-emulation=stackful` is refused for it: BrightScript has no way to switch stacks. See "Threads (BrightScript target)".
+
 ## Targets
 
 A target is the output: what the program is transpiled to.
@@ -126,8 +168,9 @@ A target is the output: what the program is transpiled to.
 | `js` | JavaScript source: one file that a browser or node.js runs. | JavaScript platforms |
 | `java` | Java source: one `.java` file for each C# type and, with the Java compiler of a JDK, one `.jar` that a Java virtual machine runs. | Java platforms |
 | `python` | Python source: one file that Python 3 or Python 2.7 runs. | Python platforms |
+| `brightscript` | BrightScript source: a Roku channel with one source file, which a Roku device runs. | Roku platforms |
 
-`c` is the default. A target has its own platforms, and the platform does not choose the target: `--platform es-2015` without `--target js` is refused, and so are `--target js --platform win-11`, `--target java --platform win-11` and `--target python --platform win-11`.
+`c` is the default. A target has its own platforms, and the platform does not choose the target: `--platform es-2015` without `--target js` is refused, and so are `--target js --platform win-11`, `--target java --platform win-11`, `--target python --platform win-11` and `--target brightscript --platform win-11`.
 
 ### The JavaScript target
 
@@ -172,6 +215,26 @@ A target is the output: what the program is transpiled to.
 - `--run` needs the Python of the platform (see "Compilers"). `cs2x` finds a Python and never installs or changes one, and it runs it so that Python writes no cache files (`-B`). The program is run outside `cs2x` with `python <project>.py`; what follows are the arguments of `Main`. Its exit code is the one `Main` returns, 1 after an exception nothing caught, and 70 when the wrong Python started it.
 - `Main` runs on a thread with a large stack (255 MB, and 64 MB in a 32-bit Python), so calls can nest about 1,000,000 deep in Python 3.11 and later and about 130,000 deep in an older Python 3 and in Python 2.7 (65,000 in a 32-bit one). Deeper than that is an error of Python that ends the program. A thread the program starts has a stack of 16 MB (4 MB in a 32-bit Python), which is good for 20,000 nested calls.
 - Python runs a program far slower than the C target does: it is for where Python is what there is. The target is tested with CPython 3.7, 3.14 and 2.7.18. Other implementations of Python and versions of Python 3 before 3.4 are not platforms yet.
+
+### The BrightScript target
+
+- The program is a Roku channel: a folder with a `manifest`, one source file, `source/<project>.brs`, and both as `<project>.zip`, which is what is sideloaded onto a Roku device. The source file is plain ASCII and has two parts: the runtime of the core library, and below the line `' ---- The program ----` what is made from the C#. A channel starts at `sub Main`, which runs the static constructors and then the `Main` of the program.
+- A project is compiled against `CS2X.CoreLib.BrightScript`. A project file picks the core library by the property `CS2XTarget`, which `cs2x` sets to the name of the target, and every project of the build has the symbol `CS2X_BRIGHTSCRIPT`.
+- BrightScript has functions, numbers, strings, arrays and associative arrays. An object of a class is an associative array with its fields and the table of its class, and a method is a function of the file that takes the object first, so a call that is not virtual looks nothing up. A struct is an associative array that nothing shares: it is copied where C# copies the value. A delegate is an associative array with the function and the object it is called with. A `ref` or `out` parameter is passed in an array of one element; a field or an array element that is passed by reference is copied into it and copied back when the call ends, and a struct is passed as it is. Generic types and generic methods are one type or one function for each combination of types they are used with.
+- `int`, `char`, `byte`, `sbyte`, `short`, `ushort` and an enum are the `Integer` of BrightScript (32 bits), `uint`, `long` and `ulong` are its `LongInteger` (64 bits, signed), `float` is its `Float` and `double` its `Double` (see "Numbers on each target"). A string is the `String` of BrightScript and null is `invalid`. An array is an `roArray`.
+- BrightScript does not tell upper case from lower case in a name. Two names of a program that differ in case only, and a name that is a word or a function of BrightScript (`end`, `step`, `rem`, `m`, `Len`, `Count`), are other names in the file (`Count_2`, `step_2`, `f_count`). A program sees nothing of it.
+- `try`, `catch`, `finally` and `throw` are those of BrightScript; `finally`, a `catch` for one type and `switch` are written as statements, since BrightScript has none. BrightScript has `try`, `catch` and `throw` from Roku OS 9.4 on: a program for an older platform (`roku-7.1`), or one built with `--no-try-catch`, has none of them (see "A program without try and catch").
+- `continue` is the `continue for` and `continue while` of BrightScript, which it has from Roku OS 11.5 on. A program for an older platform (`roku-9.4`, `roku-7.1`) has no such statement: what follows an `if` that continues is written as the other branch of that `if`, and where that is not enough the round of the loop is a loop of one round, which `continue` leaves. It runs the same, and a little slower in such a loop.
+- The garbage collector is the one of the Roku device: reference counts, and a collector for objects that refer to each other. No method of `GC` throws. `GC.Collect()` asks BrightScript for a collection (`RunGarbageCollector`). `GC.GetTotalMemory()` and `GC.CollectionCount()` return 0: BrightScript does not say how much memory is in use and does not count its collections. They are silent; in a build with `--debug` a method that returns 0 for that reason says so once.
+- BrightScript has no threads, so the threads of a program are emulated on the one thread a Roku channel runs its code on, without a stack per thread (the `nested` kind of the C target, here in BrightScript): see "Threads (BrightScript target)". A program that cannot start a thread has nothing of it: `lock` is its body alone, `Interlocked` and `Volatile` are their C# code, a `[ThreadStatic]` field is a static field, `Thread.Sleep` waits, and `Thread.Yield()` returns false. It is the program it was before the target had threads, unless it names something only the thread runtime has (an event, `Monitor.Wait`, `Pulse` or `IsEntered`, a lock entered by a call), which adds that runtime and nothing else.
+- The checks (`--null-checks` and the others) are the same options as for C, and a check raises the same exception at the same point. A check is written into the program where the C# has the operation, so a build without checks has none. Without them, what a check would have caught is not undefined: it is the answer BrightScript gives, or an error of BrightScript (see "Without the checks (BrightScript target)").
+- `--single-file` and `--stack-nulling` are taken and change nothing: the program is always one source file, and a local of BrightScript has no value before it is assigned.
+- Unsafe code and native code in a project are refused when the program is transpiled.
+- Refused on the command line for this target: `--multi-file`, `--compiler`, `--gc`, `--bdwgc`, `--collections` and `--thread-emulation=stackful`. `--thread-emulation` and `--thread-emulation=nested` are taken and change nothing: they name what the target does by itself. `--no-try-catch` is an option of this target alone.
+- On a device a program has no command line, no standard error and no exit code: `Main` gets no arguments, everything the program writes is on the debug console of the device (port 8085), and the channel ends when `Main` returns. `cs2x` does not talk to a device: sideload the `.zip` file with the developer page of the device.
+- `--run` runs the program on this machine, in brs-node (see "Compilers"). There it has all three: what follows `--` are the arguments of `Main`, the message of an exception nothing caught is on standard error, and the exit code is the one `Main` returns, 1 after an exception nothing caught, and 1 after an error of BrightScript.
+- Calls can nest 1024 deep on a Roku OS before 16.0, and 8192 deep from it on. Deeper than that is an error of BrightScript that ends the program. The threads of a program share that depth: a thread begins on top of the calls of the thread that was running, so the calls of every thread that has begun and not ended count together.
+- The target is tested in brs-node 2.7.3 only, which simulates Roku OS 16.0 and interprets a program far slower than a device runs it. Nothing was run on a Roku device. What a device may do differently is under "What was only run in the simulator (BrightScript target)". The simulator has the whole language whatever the platform is, so a run there does not show that a program for `roku-9.4` or `roku-7.1` has nothing its Roku OS lacks: the tests read the program for the statements the platform lacks, and run it for what it does. Roku OS before 7.1, SceneGraph, and everything of a channel beyond its `Main` (screens, the remote control, the store) are not part of the target.
 
 ## Platforms
 
@@ -263,6 +326,22 @@ The platforms of the target `python`. Python 2 and Python 3 are two languages to
 - A program checks which Python runs it before anything else. Started by the other one, it says so on standard error and ends with exit code 70: `This program was built for python-3.4 and cannot run on Python 2.7.`
 - What is made from the C# is the same text for both platforms. A program for the other platform is the same command line with the other `--platform`.
 
+### Roku platforms
+
+The platforms of the target `brightscript`: each is a Roku OS release. The program may use the BrightScript of that release, and runs on a Roku device with that release or a later one.
+
+| Platform | What the program runs on | What it needs there |
+|---|---|---|
+| `roku-11.5` | a Roku streaming player or television with Roku OS 11.5 or later | `try`, `catch` and `throw` (Roku OS 9.4), `continue for` and `continue while` (Roku OS 11.5), the 64-bit integer `LongInteger` (Roku OS 7.0), the operators `++` and `--` and the assignments `+=` to `>>=` (Roku OS 7.1), and the components `roArray` and `roAssociativeArray` |
+| `roku-9.4` | a Roku device with Roku OS 9.4 or later | the same without `continue for` and `continue while`: the program has no such statement |
+| `roku-7.1` | a Roku device with Roku OS 7.1 or later | the same without `continue for` and `continue while` and without `try`, `catch` and `throw`: the program is built as with `--no-try-catch` (see "A program without try and catch") |
+
+- `roku-11.5` is what `--target brightscript` gets without `--platform`. It is not this machine: the same channel runs on every Roku device that has such a Roku OS.
+- The name is a minimum. Nothing a program uses is newer than the Roku OS of its platform, so a program for `roku-7.1` runs on every newer Roku OS as well, without `try` and `catch` there too.
+- The Roku OS release decides what the program is built with, and nothing else does: `try`, `catch` and `throw` from Roku OS 9.4 on, `continue for` and `continue while` from Roku OS 11.5 on. A platform for a release between two of these is the older of the two.
+- `roku-7.1` is the oldest platform, and Roku OS 7.1 is the oldest Roku OS the target supports: the release that brought `++`, `--` and the assignments `+=` to `>>=`, which every program is written with, after Roku OS 7.0 brought `LongInteger`, which `long`, `ulong` and `uint` are. Older releases of Roku OS are not platforms, and nothing is built for them.
+- What the older platforms have is taken from the release notes and the language reference of Roku. The library functions a program uses were not checked against each release one by one: Roku documents the release of few of them.
+
 ## Compilers
 
 | Name | Compiler | How it is found |
@@ -319,14 +398,24 @@ The target `python` has no compiler. For `--run` a program is run by a Python, o
 - When the variable is set, nothing else is looked at, and a Python that is not the one the platform needs is an error.
 - `cs2x toolchains` shows the Python that was found for each platform, and its version.
 
+The target `brightscript` has no compiler either: a Roku device compiles a channel itself when it starts. Roku has no emulator that runs on a PC, so for `--run` a program runs in brs-node, the command line of the BrightScript Simulation Engine (`https://github.com/lvcabral/brs-engine`), which is a node.js program. `cs2x` finds it and never installs or changes it.
+
+| Runs programs for | What | How it is found |
+|---|---|---|
+| `roku-11.5`, `roku-9.4`, `roku-7.1` | brs-node (2.7.3 is the one CS2X is tested with), on node.js | `CS2X_BRS`: its script `brs.cli.js`, or the folder it was installed into (`npm install --prefix <folder> brs-node`). Without the variable, `brs-cli` on `PATH`. node.js: `CS2X_NODE`, then `node` on `PATH`, then the one `EMSDK_NODE` names |
+
+- When `CS2X_BRS` is set, nothing else is looked at.
+- brs-node has one output and no exit code of the program. With `--run` the runtime of a program marks what belongs on standard error and writes its exit code there, and `cs2x` takes the marks out again; on a device nothing is marked.
+- `cs2x toolchains` shows the brs-node and the node.js that were found.
+
 ## Exit codes
 
 | Code | Meaning |
 |---|---|
 | 0 | Success. |
-| 1 | Errors in the C# program or its project. No C, JavaScript, Java or Python code was written. |
+| 1 | Errors in the C# program or its project. No C, JavaScript, Java, Python or BrightScript code was written. |
 | 2 | The command line is refused. Nothing was written. |
-| 3 | The native build failed, a compiler was not found or cannot build for the platform, no node.js was found to run a JavaScript program with, no JDK was found to build a Java program with or `javac` refused it, no Python of the platform was found to run a Python program with, or the program ran past the time limit of `--run`. The C, JavaScript, Java or Python code was written. |
+| 3 | The native build failed, a compiler was not found or cannot build for the platform, no node.js was found to run a JavaScript program with, no JDK was found to build a Java program with or `javac` refused it, no Python of the platform was found to run a Python program with, no node.js or no brs-node was found to run a BrightScript program with, or the program ran past the time limit of `--run`. The C, JavaScript, Java, Python or BrightScript code was written. |
 | other | With `--run`: the exit code of the program, when it is not 0. With several compilers it is the one of the last program that did not end with 0. |
 
 `cs2x toolchains` ends with 3 when no C compiler was found.
@@ -342,11 +431,13 @@ All of these end with exit code 2 and a message on standard error.
 | an option without its value | `--target`, `--platform`, `--output`, `--compiler`, `--gc` and `--bdwgc` need one. |
 | `--target` with a name that is no target | When the name is a platform, such as `--target win-11`, the message names `--platform`. |
 | `--platform` with a name that is no platform | When the name is a target, such as `--platform c`, the message names `--target`. |
-| a platform the target does not support | The target `c` supports native platforms and hosted platforms, the target `js` supports JavaScript platforms, the target `java` supports Java platforms, and the target `python` supports Python platforms: `--target js --platform win-11`, `--platform es-2015` without `--target js`, `--platform java-25` without `--target java` and `--platform python-2.7` without `--target python` are refused. |
+| a platform the target does not support | The target `c` supports native platforms and hosted platforms, the target `js` supports JavaScript platforms, the target `java` supports Java platforms, the target `python` supports Python platforms, and the target `brightscript` supports Roku platforms: `--target js --platform win-11`, `--platform es-2015` without `--target js`, `--platform java-25` without `--target java`, `--platform python-2.7` without `--target python` and `--platform roku-11.5` without `--target brightscript` are refused. |
 | `--compiler`, `--gc`, `--bdwgc`, `--multi-file` or `--thread-emulation` with `--target js` | They are options of the target `c`. The message says why the option is not one of JavaScript. |
 | `--single-file`, `--gc`, `--bdwgc` or `--thread-emulation` with `--target java` | The message says why the option is not one of Java. |
 | `--compiler` with anything but `javac` or `auto` with `--target java` | A Java program is compiled by the Java compiler of a JDK. |
 | `--multi-file`, `--compiler`, `--gc`, `--bdwgc` or `--thread-emulation` with `--target python` | The message says why the option is not one of Python. |
+| `--multi-file`, `--compiler`, `--gc`, `--bdwgc`, `--collections` or `--thread-emulation=stackful` with `--target brightscript` | The message says why the option is not one of BrightScript. |
+| `--no-try-catch` with a target other than `brightscript` | A program without `try` and `catch` can only be built for the target `brightscript`. |
 | `--gc` with anything but `portable` or `boehm` | |
 | `--thread-emulation=` with anything but `stackful` or `nested` | |
 
@@ -363,6 +454,8 @@ Refused later, with another exit code:
 | `--target java` with `--compiler javac` or `--run`, and no JDK | 3 | The Java was written before. The message says what was looked for. |
 | `--target python` for a program with unsafe code or with native code in a project | 1 | No Python is written. |
 | `--target python --run` and no Python of the platform | 3 | The Python was written before. The message says what was looked for. |
+| `--target brightscript` for a program with unsafe code or with native code in a project | 1 | No BrightScript is written. |
+| `--target brightscript --run` and no node.js or no brs-node | 3 | The BrightScript was written before. The message says what was looked for. |
 | `--thread-emulation=stackful` for a platform without a way to switch stacks | 1 | Every hosted platform. |
 | `--gc boehm` for a platform BoehmGC is not allowed on | 1 | Every platform but Windows, Linux and macOS, so every hosted platform. The message names PortableGC, and no C is written. |
 | `--compiler` with a name that is no compiler, or a compiler that was not found | 3 | The C code was written before. |
@@ -384,7 +477,8 @@ Refused later, with another exit code:
 | `CS2X_NACL_SDK` | A `pepper_NN` directory of the Native Client SDK, for `nacl-37`, `nacl-37-x86` and `pnacl-37`. `NACL_SDK_ROOT`, the SDK's own variable, is read after it. |
 | `CS2X_PYTHON2` | Full path of a Python 2.7, which the `pnacl-clang` tools are written in. It is also the Python 2.7 that runs a program of the target `python` for `python-2.7`; for that it may be the folder the executable is in as well. |
 | `CS2X_PYTHON3` | The Python 3 (3.4 or later) that runs a program of the target `python` for `python-3.4`: the executable, or the folder it is in. |
-| `CS2X_NODE` | Full path of the node.js that runs a `wasm-2.0` or `asmjs` program, or a program of the target `js`. |
+| `CS2X_NODE` | Full path of the node.js that runs a `wasm-2.0` or `asmjs` program, a program of the target `js`, or brs-node for a program of the target `brightscript`. |
+| `CS2X_BRS` | The brs-node that runs a program of the target `brightscript`: its script `brs.cli.js`, or the folder it was installed into with `npm install --prefix <folder> brs-node`. |
 | `CS2X_JDK` | The folder of the JDK (25 or later) that builds and runs a program of the target `java`. `JAVA_HOME` is read after it, then `javac` on `PATH`. |
 | `CS2X_CACHE` | Where `cs2x` keeps what a compiler of a hosted platform writes for itself. The default is the cache directory of the user (on Windows `%LOCALAPPDATA%\CS2X\cache`). |
 
@@ -406,6 +500,8 @@ cs2x MyApp --target java                     Java source, one .java file per C# 
 cs2x MyApp --target java --run               Java, built into MyApp.jar with javac and run
 cs2x MyApp --target python --run             Python 3, one file (MyApp.py), run by the Python 3 that was found
 cs2x MyApp --target python --platform python-2.7   the same program for Python 2.7
+cs2x MyApp --target brightscript             a Roku channel: manifest, source/MyApp.brs and MyApp.zip
+cs2x MyApp --target brightscript --run       the same, run on this machine in brs-node
 ```
 
 ## Runtime differences from .NET
@@ -483,6 +579,7 @@ The test programs are `Tests/Apps/Nullables` and, with the checks, `Tests/Apps/N
 | JavaScript | An array of references or structs is resized in place. An array of numbers is a typed array, which has a fixed size: it is a new array with the items copied. |
 | Java | A new array with the items copied: a Java array has a fixed size. |
 | Python | The array is resized in place. |
+| BrightScript | The array is resized in place. |
 
 ```csharp
 int[] first = new int[4];
@@ -522,12 +619,13 @@ public sealed class Ring<T> : IEnumerable<T>
 | C (the default, `--collections speed`) | spare capacity, doubled when it is full | a field | stores the item and counts |
 | C with `--collections memory` | exactly as long as the list | the length field of the array | resizes the array by one item (`Array.Resize`) |
 | Python | exactly as long as the list | `len()` of the array | `append` of the array |
+| BrightScript | exactly as long as the list | `Count()` of the array | `Push` of the array |
 | JavaScript | spare capacity, doubled when it is full | a field | stores the item and counts |
 | Java | spare capacity, doubled when it is full | a field | stores the item and counts |
 
 - **A list that is changed while a `foreach` walks it.** .NET throws `InvalidOperationException` at the next step of the loop. CS2X checks nothing, on every target: the loop goes on over the list as it now is.
 - **An index outside the list.** .NET throws `ArgumentOutOfRangeException`. CS2X checks nothing by default; with `--argument-checks` it throws `ArgumentOutOfRangeException` as well.
-- **`GetBackingArray()`.** Not in .NET. It returns the array a collection keeps its items in, itself and not a copy: the fastest way to the items, and unsafe. What is written into it is written into the collection. On C by default, on JavaScript and on Java it is longer than the list, and only its first `Count` items are items of the list: its `Length` is not `Count`. On Python, and on C with `--collections memory`, it is exactly as long as the list. It is the array of the collection only until the collection is next changed (`Array.Resize`): take it again after every change.
+- **`GetBackingArray()`.** Not in .NET. It returns the array a collection keeps its items in, itself and not a copy: the fastest way to the items, and unsafe. What is written into it is written into the collection. On C by default, on JavaScript and on Java it is longer than the list, and only its first `Count` items are items of the list: its `Length` is not `Count`. On Python, on BrightScript, and on C with `--collections memory`, it is exactly as long as the list. It is the array of the collection only until the collection is next changed (`Array.Resize`): take it again after every change.
 - **`[CS2X.NativeFieldName("path")]`.** Not in .NET. It makes a property written `{ get; }` another field under its own name: the property has no storage and no accessor, and reading it reads the field the path names. This is how `Count` of a list is the length field of its array on C with `--collections memory`:
 
 ```csharp
@@ -545,21 +643,21 @@ The test programs are `Tests/Apps/Lists`, `Tests/Runtime/ListChanges` (with what
 
 A number of a CS2X program is the number of its target, and it does what that number does. Nothing is written into a program to make a number overflow the way the C# type does, or to make `&`, `|`, `^`, `~`, `<<` and `>>` give what they give in C#: where a target has the type and the operator, the two agree, and where it has not, a value can leave the range of its C# type. This holds for every target, C included, and for those that are added. Where it matters, the program says so with a cast (see "By hand" below).
 
-| | C | Java | JavaScript | Python |
-|---|---|---|---|---|
-| `int`: `+` `-` `*`, unary `-` | undefined behaviour where the result leaves the range | wraps around | wraps around | the number as it is |
-| `uint`: `+` `-` | wraps around | wraps around | the number as it is | the number as it is |
-| `uint`: `*` | wraps around | wraps around | wraps around | the number as it is |
-| `byte`, `sbyte`, `short`, `ushort`, `char`: `+=`, `-=`, `++`, `--` and the like | wraps around | wraps around | the number as it is | the number as it is |
-| `long`: `+` `-` `*`, unary `-` | undefined behaviour where the result leaves the range | wraps around | wraps around | the number as it is |
-| `ulong`: `+` `-` `*` | wraps around | wraps around | wraps around | the number as it is |
-| `<<` | the low bits; of `int` and `long` undefined behaviour where a bit is moved into or past the sign | the low bits | the low bits, as a signed 32-bit integer for `int` and `uint` | the number as it is |
-| `&` `\|` `^` `~` | the value of the type | the value of the type | a signed 32-bit integer for `int` and `uint`: below zero where the highest bit is set | those of Python; `~` of an unsigned type is the value of its type |
-| `>>` | the value of the type | the value of the type | the value of the type | that of Python |
-| A shift count of the size of the type or more, or below zero | undefined behaviour (a count that is a constant: modulo the size) | the count modulo the size | the count modulo the size | the count as it is: `1 << 40` is 2^40, and a count below zero is `ValueError` of Python |
-| `float`: arithmetic | single precision | single precision | double precision | double precision |
-| A cast the program writes: `(int)x`, `(byte)x`, `(uint)x` | the value of the type | the value of the type | the value of the type | the value of the type |
-| `(float)x` | single precision | single precision | single precision | changes nothing |
+| | C | Java | JavaScript | Python | BrightScript |
+|---|---|---|---|---|---|
+| `int`: `+` `-` `*`, unary `-` | undefined behaviour where the result leaves the range | wraps around | wraps around | the number as it is | wraps around |
+| `uint`: `+` `-` | wraps around | wraps around | the number as it is | the number as it is | the number as it is |
+| `uint`: `*` | wraps around | wraps around | wraps around | the number as it is | the number as it is |
+| `byte`, `sbyte`, `short`, `ushort`, `char`: `+=`, `-=`, `++`, `--` and the like | wraps around | wraps around | the number as it is | the number as it is | the number as it is |
+| `long`: `+` `-` `*`, unary `-` | undefined behaviour where the result leaves the range | wraps around | wraps around | the number as it is | wraps around |
+| `ulong`: `+` `-` `*` | wraps around | wraps around | wraps around | the number as it is | wraps around; from 2^63 up the result is a negative number |
+| `<<` | the low bits; of `int` and `long` undefined behaviour where a bit is moved into or past the sign | the low bits | the low bits, as a signed 32-bit integer for `int` and `uint` | the number as it is | the low bits for `int`, `long` and `ulong`; the number as it is for `uint` |
+| `&` `\|` `^` `~` | the value of the type | the value of the type | a signed 32-bit integer for `int` and `uint`: below zero where the highest bit is set | those of Python; `~` of an unsigned type is the value of its type | the value of the type; for a `ulong` from 2^63 up a negative number |
+| `>>` | the value of the type | the value of the type | the value of the type | that of Python | of an `int`: zeros are moved in, so a negative number becomes a large one; of `uint`, `long` and `ulong` the value of the type |
+| A shift count of the size of the type or more, or below zero | undefined behaviour (a count that is a constant: modulo the size) | the count modulo the size | the count modulo the size | the count as it is: `1 << 40` is 2^40, and a count below zero is `ValueError` of Python | of an `int`: an error of BrightScript that ends the program (a count that is a constant: modulo the size); of `uint`, `long` and `ulong`: the count modulo 64 |
+| `float`: arithmetic | single precision | single precision | double precision | double precision | single precision |
+| A cast the program writes: `(int)x`, `(byte)x`, `(uint)x` | the value of the type | the value of the type | the value of the type | the value of the type | the value of the type |
+| `(float)x` | single precision | single precision | single precision | changes nothing | single precision |
 
 - **C** has the integers and the `float` of C#, with the rules of C. An unsigned integer wraps around as in C#. Three things are undefined behaviour, and nothing is written or passed to a compiler to change that (no `-fwrapv`, no mask on a shift count):
   - an `int` or a `long` that leaves its range in `+`, `-`, `*`, the unary `-`, `+=`, `++` and the like;
@@ -570,6 +668,13 @@ A number of a CS2X program is the number of its target, and it does what that nu
 - **Java** has the integers and the `float` of C#, with unsigned operations for the unsigned types, and prints what .NET prints.
 - **JavaScript** has one number, a double. An `int` is kept a 32-bit integer (`(x + y) | 0`, `Math.imul`), because that is the form in which an engine computes with integers: it is faster than the plain sum, so an `int` wraps around as in C#. A `long` or `ulong` is two such integers and wraps around as well. A product of `uint` is `Math.imul` too, since a double cannot hold the low bits of a large product. Every other result is the number as it is: `0u - 1` is -1, `uint.MaxValue + 1` is 4294967296, a `byte` of 250 plus 10 is 260, and a `float` has the digits of a double. A number is exact up to 2^53. `&`, `|`, `^`, `~` and `<<` are the operators of JavaScript, whose result is a signed 32-bit integer (adding `>>> 0` for a `uint` made a generator of shifts and exclusive ors three times as slow). For an `int` that is the value of C#. For a `uint` it is below zero where the highest bit is set: `flags | 0x80000000u` is a number below zero, and `(flags & 0x80000000u) == 0x80000000u` is false; write `(flags & 0x80000000u) != 0`, or cast (`(uint)(flags & 0x80000000u)`). `>>` of a `uint` is `>>>`, which reads its operand as a `uint` and gives one, and integer division gives a value in the range of its type. An element of an array is always in the range of its type, because an array of numbers is a typed array: the value is brought into range when it is stored.
 - **Python** has one integer, which has no size, and one floating-point type, a double. A sum, a difference, a product, a negation and a left shift are the number as it is, however large. So a loop that relies on numbers that wrap around (a hash, a random number generator) computes with numbers that grow in every round: it gets slower and slower, and Python refuses to print a number of more than 4300 digits. `/` and `%` round towards zero as in C#, for values in the range of their type. `&`, `|`, `^` and `>>` are those of Python, which treats a negative number as one with endless leading ones, and `~` of an unsigned type is the value of its type.
+- **BrightScript** has a 32-bit integer (`Integer`), a 64-bit integer (`LongInteger`), both signed and both wrapping around, a `Float` and a `Double`. It has no unsigned integer and nothing wider than 64 bits. An `int` and a `long` are those two integers and wrap around as in C#. The other integer types are the math oddities of this target:
+  - **A `uint` is the 64-bit integer.** It holds every value of a `uint`, so a `uint` compares, divides, shifts right, converts and prints as in C#. It does not wrap around at 32 bits by itself: `uint.MaxValue + 1` is 4294967296, `0u - 1` is -1, `uint.MaxValue * uint.MaxValue` is -8589934591 (the product wrapped around at 64 bits), and `uint.MaxValue << 4` is 68719476720. A cast brings it back: `(uint)(all + 1)` is 0. `~` of a `uint` is the value of its type.
+  - **A `ulong` is the signed 64-bit integer.** Its 64 bits are those of C#, so `==`, `!=`, `+`, `-`, `*`, `&`, `|`, `^`, `~`, `<<`, `>>` (which moves zeros in) and casts give the bits C# gives. What reads those bits as a number reads them signed, so a value from 2^63 up is a negative number: it prints as one (2^63 as -9223372036854775808, `ulong.MaxValue` as -1), it compares below every value under 2^63 (`big > 2` is false), `/` and `%` are the signed ones (2^63 divided by 2 is -4611686018427387904, `ulong.MaxValue / 2` is 0, and 2^63 `% 10` is -8), and it converts to `double` and `float` as the negative number. A `ulong` below 2^63 is as in C# in all of it.
+  - **A small type** (`byte`, `sbyte`, `short`, `ushort`, `char`) is the 32-bit integer and does not wrap around at its size: a `byte` of 250 plus 10 is 260.
+  - **`>>` of an `int` moves zeros in**, where C# keeps the sign: `-8 >> 1` is 2147483644. It is the value of C# for an `int` that is not negative.
+  - **A shift of an `int` by a count that is not a constant and is 32 or more, or below zero,** is the error "Invalid Bitwise Shift." of BrightScript, which ends the program. A count that is a constant is written as the count C# uses.
+  - A `float` is single precision, as in C#.
 
 What reads a value that has left its range sees it as it is: a comparison, a division, a remainder, a right shift, a conversion to `double`, and `ToString`.
 
@@ -584,10 +689,9 @@ level = (byte)(level + 10);                      // instead of: level += 10;
 int low = (total + ten) & 0xFF;                  // a mask does the same
 int bit = 1 << (count & 31);                     // a shift count: the mask C# applies
 int top = (int)((uint)value << 4);               // a left shift that reaches the sign
-float product = (float)(a * b);                  // single precision (not on the Python target)
-```
+float product = (float)(a * b);                  // single precision (not on the Python target)```
 
-On the Java, JavaScript and Python targets the cast alone is enough for a signed number as well (`hash = (int)(hash * 31 + value);`), since nothing is undefined there; it is the C target that needs the unsigned type. One cast at the end of a sum of products is enough: the low bits of `+`, `-`, `*`, `<<`, `&`, `|` and `^` do not depend on the bits above them. `/`, `%`, `>>`, a comparison and a conversion need the value in range, so cast before them. On the JavaScript target a total of `uint` values that is never cast loses its low bits beyond 2^53. The unsigned form costs nothing on C and Java; on JavaScript a cast to `uint` is `>>> 0` and one to `int` is `| 0`, and on Python each cast that can change the value is a mask (one that cannot, such as `(long)k` of an `int`, is `int(k)`).
+On the Java, JavaScript, Python and BrightScript targets the cast alone is enough for a signed number as well (`hash = (int)(hash * 31 + value);`), since nothing is undefined there; it is the C target that needs the unsigned type. One cast at the end of a sum of products is enough: the low bits of `+`, `-`, `*`, `<<`, `&`, `|` and `^` do not depend on the bits above them. `/`, `%`, `>>`, a comparison and a conversion need the value in range, so cast before them. On the JavaScript target a total of `uint` values that is never cast loses its low bits beyond 2^53. The unsigned form costs nothing on C and Java; on JavaScript a cast to `uint` is `>>> 0` and one to `int` is `| 0`, and on Python each cast that can change the value is a mask (one that cannot, such as `(long)k` of an `int`, is `int(k)`). On BrightScript a cast to `uint`, `byte`, `ushort` or `char` is a mask (`and &hFFFFFFFF&`), a cast to `int` of a 64-bit integer is a call of a function of the runtime, and a cast that cannot change the value is not written. A cast to `ulong` gives the 64 bits of C#, which are a negative number from 2^63 up, as every `ulong` of this target.
 
 `unchecked(...)` is accepted and changes nothing, on every target: no target has numbers that are checked, so there is nothing to turn off (`checked` is refused when the program is built).
 
@@ -595,7 +699,7 @@ A hash code (`GetHashCode`) is the one of its target as well. It need not be the
 
 The options that turn checks on are not part of this: `--arithmetic-checks` still raises the exceptions of C# for a division by zero and for the smallest integer divided by -1.
 
-The test program is `Tests/Runtime/Numbers`: the same computations as they come and by hand, with what .NET prints (`dotnet.txt`, which is also what Java prints, `expected.txt`) and what the JavaScript and the Python target print (`expected.js.txt`, `expected.python.txt`). Its part by hand prints the same on every target. For the C target the program is built without its first part (`Tests/Runtime/NumbersByHand`), which has no expected output there. The test applications `Arithmetic`, `CompoundValues`, `IntSums` and `Nullables` have their own expected output for the JavaScript and the Python target for the same reason, `Arrays` and `Threads/ThreadCompoundValues` for the Python target. `Tests/Apps/IntSums`, which is about sums of `int` that leave their range, is not run on the C target, and `Tests/Apps/Long`, which is about 64-bit integers from its first line to its last, is not run on the Python target. The other test applications compute a signed number that wraps around by hand.
+The test program is `Tests/Runtime/Numbers`: the same computations as they come and by hand, with what .NET prints (`dotnet.txt`, which is also what Java prints, `expected.txt`) and what the JavaScript, the Python and the BrightScript target print (`expected.js.txt`, `expected.python.txt`, `expected.brightscript.txt`). Its part by hand prints the same on every target but BrightScript, where it is the same but for a `ulong` from 2^63 up, which prints as a negative number, and for the text of a `float` (see "Number text (BrightScript target)"). On the BrightScript target the first part of the program ends at a shift of an `int` by a count of 40 (`exitcode.brightscript.txt`), and `Tests/BrightScript/Unsigned` is the test program for `uint` and `ulong` there, with what .NET prints in `dotnet.txt`. For the C target the program is built without its first part (`Tests/Runtime/NumbersByHand`), which has no expected output there. The test applications `Arithmetic`, `CompoundValues`, `IntSums` and `Nullables` have their own expected output for the JavaScript and the Python target for the same reason, `Arrays` and `Threads/ThreadCompoundValues` for the Python target. For the BrightScript target eleven test applications have their own expected output (`expected.brightscript.txt`): `ArgumentChecks`, `Arithmetic`, `ArrayResize`, `Arrays`, `CompoundValues`, `CompoundWrites`, `IntSums`, `Long`, `Nullables`, `Strings` and `Unwinding`, for the numbers above and for the text of a number. `Tests/Apps/IntSums`, which is about sums of `int` that leave their range, is not run on the C target, and `Tests/Apps/Long`, which is about 64-bit integers from its first line to its last, is not run on the Python target. `Tests/Apps/GarbageCollection`, which makes eight million objects, is not run on the BrightScript target: the simulator the tests run in is too slow for it. The other test applications compute a signed number that wraps around by hand.
 
 ### A 64-bit integer to `double` or `float` with an older Visual C++ (C target)
 
@@ -625,19 +729,19 @@ for (int k = 0; k < 1000; k++)
 
 `win-xp` and `win-7-x86` are built with the same two compilers for x86 processors. They were not checked: the machine these results come from runs no x86 program. The conversions are in the test program `Tests/JS/LongRounding`, which runs on the JavaScript target, and in its copy `Tests/Java/LongRounding`, which runs on the Java target.
 
-### A field or an array element passed by reference (Java and Python targets)
+### A field or an array element passed by reference (Java, Python and BrightScript targets)
 
-Java and Python have no reference to a variable. A `ref` or `out` argument that is a local is kept in a holder object (in Python a list of one element), and the method works on the local itself. A field, a static field or an array element is copied into a holder for the call and copied back when the call ends, however it ends. A program sees it when the variable is read or written by another way while the call runs:
+Java, Python and BrightScript have no reference to a variable. A `ref` or `out` argument that is a local is kept in a holder object (in Python a list of one element, in BrightScript an array of one element), and the method works on the local itself. A field, a static field or an array element is copied into a holder for the call and copied back when the call ends, however it ends. A program sees it when the variable is read or written by another way while the call runs:
 
 ```csharp
 static int total;
 static void Add(ref int sum) { sum += 5; Console.WriteLine(total); }
 Add(ref total);
 // .NET:                     prints 5: sum is total
-// Java and Python targets:  prints 0: total is written when Add returns
+// Java, Python and BrightScript targets:  prints 0: total is written when Add returns
 ```
 
-`Interlocked` and `Volatile` are not such calls: they work on the field or the element itself. A method of the program that takes a `ref` parameter and passes it on to `Interlocked` works on the holder, so it is atomic for a local and not for a field of an object that several threads share.
+`Interlocked` and `Volatile` are not such calls: they work on the field or the element itself. A method of the program that takes a `ref` parameter and passes it on to `Interlocked` works on the holder, so it is atomic for a local and not for a field of an object that several threads share. On the BrightScript target a struct that is passed by reference is passed itself, as an object is, so the method works on the field or the element as in .NET; it is a number, a string or a reference that is copied.
 
 ### What Java cannot tell apart (Java target)
 
@@ -691,3 +795,82 @@ A struct that is passed by value to a function that only reads it is not copied:
 One thread cannot tell that from a copy. The value is passed without a copy only where the function, and everything it calls, stores into nothing but its own variables, so that nothing it does can change what the argument was taken from: not through an object, a static, an array or a `ref` it also has, and not through a method, a delegate or a `Dispose` it runs. A later argument of the same call that changes anything, and a call through a delegate or a virtual method, get a copy as well. What such a function copies, keeps or returns is a value of its own. The test applications are `Tests/Apps/StructArguments` and `Tests/Apps/StructAliases`.
 
 Several threads cannot tell either, in a program whose threads take a lock around what they share. Where one thread passes a struct while another changes it without a lock, the function can see the change after the call began; in .NET it is the copy that can be half changed.
+
+### Without the checks (BrightScript target)
+
+A build without a check option has no checks, as on every target. What the check would have caught is undefined behaviour in a C program. In a BrightScript program it is the answer BrightScript gives, or an error of BrightScript. Such an error is not an exception of C#: it goes past every `catch` of the program, runs its `finally` blocks, and ends the program with the message of BrightScript (on a device on the debug console; with `--run` on standard error, with exit code 1).
+
+| Without | What happens |
+|---|---|
+| `--null-checks` | Reading a field of a null reference, or calling a virtual method of it, is an error of BrightScript ("'Dot' Operator attempted with invalid BrightScript Component or interface reference"). A call of a method that is not virtual and does not use its object runs. |
+| `--bounds-checks` | An array of BrightScript is as long as what was stored into it. Reading an element past the end, or at a negative index, gives null; for an element that is a number or a struct the error of BrightScript comes where the value is used ("Type Mismatch"). Storing past the end makes the array longer, and the elements between are null. Storing at a negative index stores nothing. The character past the end of a string is the character 0. A new array with a negative length is empty. |
+| `--cast-checks` | A wrong cast does nothing where it is written; the object is used as it is. A field it does not have reads as null, and calling a method it does not have is an error of BrightScript. |
+| `--arithmetic-checks` | In the simulator a division of an `int` by zero is 2147483647 and its remainder is not a number, the smallest `int` divided by -1 is 2147483647, and a division of a `long`, `uint` or `ulong` by zero ends the simulator. What a Roku device does there was not run; BrightScript has an error "Divide by Zero" for it. |
+
+The test program is `Tests/BrightScript/Errors`.
+
+### Number text (BrightScript target)
+
+The text of a number (`ToString()`, `Console.WriteLine`, a number in a string concatenation) is the one BrightScript gives, which a Roku device makes in its own code; a text made digit by digit by the program would cost a loop for each number. Integers, 64-bit ones included, have the text of .NET. A `double` and a `float` have at most six significant digits and the exponent form of C:
+
+```csharp
+Console.WriteLine(1.0 / 3.0);       // .NET: 0.3333333333333333    BrightScript target: 0.333333
+Console.WriteLine(123456789.125);   // .NET: 123456789.125         BrightScript target: 1.23457e+08
+Console.WriteLine(0.1 + 0.2);       // .NET: 0.30000000000000004   BrightScript target: 0.3
+Console.WriteLine(1e21);            // .NET: 1E+21                 BrightScript target: 1e+21
+Console.WriteLine(1.0 / zero);      // .NET: the infinity sign     BrightScript target: inf
+Console.WriteLine(100.0);           // both: 100
+Console.WriteLine(1.5f);            // both: 1.5
+```
+
+The value itself has all its digits: a `double` is 64 bits and computes as in .NET, and only its text is short. A `uint` that is converted to `double` prints as one (`(double)uint.MaxValue` is `4.29497e+09`).
+
+A `double` or `float` converted to `int` or `long` that does not fit is the largest or the smallest value of the type, as in .NET.
+
+### What BrightScript cannot tell apart (BrightScript target)
+
+- An array is an `roArray`, which does not know the type of its elements: `is`, `as` and a cast to an array type are true for every array, and `ToString()` of an array is `System.Object[]`. `Array.Copy` between two arrays typed `System.Array` copies what is there.
+- A delegate does not know the delegate type it was made for: `is`, `as` and a cast to a delegate type are true for every delegate, and `ToString()` of a delegate is `System.Delegate`. Two delegates are equal when they call the same method of the same object, as in .NET.
+- A string is a value of BrightScript, not an object: two strings with the same text are always the same string to `ReferenceEquals` and to `==` on two strings typed `object`.
+- A string cannot hold the character U+0000: one in a string of the program is not there (`"a\0b".Length` is 2).
+- `GetHashCode()` of a string is the CRC-32 of its text, and of an object a number counted up from 1 the first time it is asked for: other numbers than in .NET. The hash code of an array is 0.
+- `Thread.Yield()` returns false in a program that cannot start a thread. In one that can it returns true when another thread began and ran because of the call.
+- `Math.Sin` and `Math.Cos` are the `Sin` and `Cos` of BrightScript, which compute in single precision. `Math.Sqrt` and `Math.Pow` are its `^`, in double precision.
+
+### Threads (BrightScript target)
+
+BrightScript has no threads that share objects, and no way to switch from one stack to another. The threads of a program are therefore emulated on the one thread that runs the channel, in the kind of emulation the C target calls `nested` and uses on `asmjs`, here written in BrightScript (`Native/cs2x_threads.brs` of `CS2X.CoreLib.BrightScript`). A program that can start a thread gets it without an option. Nothing of .NET is refused when the program is transpiled; what this kind cannot run ends the program when it gets there.
+
+- `Thread.Start` only queues the thread. It begins later, and then runs to its end, on top of the calls of whichever thread is running at that time. It begins where the running thread waits (`Join`, `Sleep`, `Monitor.Wait`, an event, `Thread.Yield`, the end of `Main`) or at a yield check.
+- A program that can start a thread has yield checks: every loop counts its rounds and asks every 1,024 rounds, and a function that can call itself counts its calls. A check begins a waiting thread when the running thread has had a time slice of one millisecond and holds no lock. A background thread does not begin at a yield check, only where a thread waits. This makes such a program a little slower, as on the C target; a program that cannot start a thread has no checks.
+- `lock`, `Monitor` (`Enter`, `TryEnter`, `Exit`, `IsEntered`, `Wait`, `Pulse`, `PulseAll`), `System.Threading.Lock`, the events (`ManualResetEvent`, `AutoResetEvent`, `EventWaitHandle`, `ManualResetEventSlim`), `Join` with and without a time limit, `Sleep`, `IsAlive`, `IsBackground`, `Thread.CurrentThread` and `[ThreadStatic]` fields work as in .NET within that order of running. `Interlocked` and `Volatile` are their C# code: one thread runs at a time and changes only at a call of the thread runtime, so each is atomic.
+- A thread that has begun and not ended is beneath the running one and goes on only after every thread above it has ended. A program in which a thread waits for something only a thread beneath it can do (a lock that thread holds, a pulse or an event only it gives, its end) cannot go on. It says which thread waits for what on standard error and ends with exit code 70, as on `asmjs`:
+
+```text
+CS2X: the program cannot go on with thread emulation that has no stack per thread (nested):
+  thread 2 'worker' waits for a lock held by the main thread
+  Every other thread that has begun is suspended beneath this one and can only go on after it has ended.
+  The BrightScript target has no thread emulation with a stack per thread, which runs such a program.
+```
+
+- A wait with a time limit is never reported: when nothing can happen before the limit, the limit passes and the wait returns false. A program whose threads can never end (a deadlock, which hangs in .NET) gets the same report.
+- The program ends when `Main` has returned and its foreground threads have ended. An exception that nothing in a thread catches is reported as an unhandled exception and ends the program with exit code 1.
+- Calls of all threads that have begun and not ended count together toward the call depth of BrightScript (1024 on a Roku OS before 16.0, 8192 from it on): a thread begins on top of the calls of the running one.
+- A lock on a string or on a boxed number is a lock on its text or its value: BrightScript has no two strings with the same text, so two strings that are two objects in .NET are one lock here. `lock (null)` and `Monitor.Enter(null)` throw only with `--argument-checks`, as `Monitor.Wait` and `Pulse` without the lock do.
+- `Thread.Name` in a report is the name the thread had when it was started.
+- On a platform without `try` and `catch` (`roku-7.1`), and with `--no-try-catch`, a `lock` is entered, its body runs, and it is left on every way out of the body that is no error ("A program without try and catch").
+
+The test programs are those of the C target, `Tests/Threads` and `Tests/ThreadReports`, with the output and the reports of its `nested` kind (`expected.nested.txt`, `stderr.nested.txt`; the last line of a report is the one above), and `Tests/BrightScript/Threads`. Each runs with its threads taking turns by the clock and at every loop round, and all but the three that take the simulator longest (`ThreadGarbage`, `ThreadLocks`, `ThreadSystemCalls`) by count and with every check as well.
+
+### What was only run in the simulator (BrightScript target)
+
+Every test of this target ran in brs-node 2.7.3, which simulates Roku OS 16.0 on node.js. No program was run on a Roku device, so these are what the simulator does, and a device may differ:
+
+- The length of a string and the index of a character count UTF-16 units, as in .NET. A device may count characters, which is another number for a character beyond U+FFFF.
+- The text of a `double` and a `float`, and what an integer division by zero gives (above).
+- The order in which the operands of an operation and the arguments of a call are evaluated, where it is the order of BrightScript: left to right in the simulator.
+- `>>` of a negative `int`.
+- How deep calls can nest, and how long a chain of objects can be when its last reference is dropped: the simulator frees a chain one call deep for each object and fails beyond some tens of thousands of them. For that reason the test application `ArrayResize` is not run in the simulator with `--null-checks` or `--bounds-checks`.
+- Speed. The simulator interprets a program in JavaScript; nothing was measured that says how fast a device runs it.
+- Thread emulation: the clock a time slice is measured with (`roTimespan`), `Sleep`, and how many calls deep the threads of a program get on a device.
+- A channel that is sideloaded: the `.zip` file was read back and run by the simulator, never installed.

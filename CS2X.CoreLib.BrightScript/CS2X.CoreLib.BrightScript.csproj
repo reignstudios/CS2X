@@ -1,0 +1,50 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    CS2X.CoreLib.BrightScript is the core library for the BrightScript target. Like CS2X.CoreLib.C it
+    replaces the .NET base class library: System.Object and every other type come from this
+    project's source, so it is compiled with no framework references at all. Building it with
+    MSBuild only checks that it is valid C#; CS2X itself reads the sources and transpiles them
+    together with the application.
+
+    A core library is complete in itself: every file here is this project's own, and no core
+    library shares source with another (AGENTS.md, "Code shared between targets"). It began as
+    a copy of CS2X.CoreLib.Python, so that the targets behave the same, and it is free to differ
+    wherever BrightScript does: String (the value is BrightScript's text), Object, Array (a roArray),
+    Number (formatting), Console (console, Environment, GC, Math), Threading (the threads of
+    a program are emulated on the one thread it has), and the runtime in Native.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>System</RootNamespace>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <NoStdLib>true</NoStdLib>
+    <NoStandardLibraries>true</NoStandardLibraries>
+    <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <GenerateTargetFrameworkAttribute>false</GenerateTargetFrameworkAttribute>
+    <RuntimeMetadataVersion>v4.0.30319</RuntimeMetadataVersion>
+    <ProduceReferenceAssembly>false</ProduceReferenceAssembly>
+    <DefineConstants>$(DefineConstants);CS2X_BRIGHTSCRIPT</DefineConstants>
+    <NoWarn>$(NoWarn);CS0626;CS0649;CS0169;CS0414;CS0660;CS0661;CS0824</NoWarn>
+  </PropertyGroup>
+
+  <!-- CoreLib is transpiled like any other code, so it must stay inside the BrightScript target's subset too. -->
+  <ItemGroup>
+    <ProjectReference Include="..\CS2X.Analyzer.BrightScript\CS2X.Analyzer.BrightScript.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+  <!--
+    The BrightScript runtime that CS2X writes into a generated program: hand-written
+    BrightScript, in the one source file of the channel, before the code of the program.
+    cs2x_threads.brs, the thread emulation, is only part of a program that uses it.
+  -->
+  <ItemGroup>
+    <CS2XNativeSource Include="Native\cs2x_runtime.brs" />
+    <CS2XNativeSource Include="Native\cs2x_threads.brs" Feature="threads" />
+    <None Include="Native\**\*.brs" />
+  </ItemGroup>
+
+</Project>

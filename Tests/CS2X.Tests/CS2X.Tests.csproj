@@ -22,6 +22,7 @@
     <ProjectReference Include="..\..\CS2X.Emitter.JS\CS2X.Emitter.JS.csproj" />
     <ProjectReference Include="..\..\CS2X.Emitter.Java\CS2X.Emitter.Java.csproj" />
     <ProjectReference Include="..\..\CS2X.Emitter.Python\CS2X.Emitter.Python.csproj" />
+    <ProjectReference Include="..\..\CS2X.Emitter.BrightScript\CS2X.Emitter.BrightScript.csproj" />
   </ItemGroup>
 
 </Project>

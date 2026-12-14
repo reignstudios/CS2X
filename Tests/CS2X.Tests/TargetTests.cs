@@ -30,7 +30,7 @@ public sealed class TargetTests
     {
         Target target = CS2X.CLI.Program.Targets[0];
         Assert.Same(CCompiler.Target, target);
-        Assert.Equal(new[] { "c", "js", "java", "python" }, CS2X.CLI.Program.Targets.Select(each => each.Name));
+        Assert.Equal(new[] { "c", "js", "java", "python", "brightscript" }, CS2X.CLI.Program.Targets.Select(each => each.Name));
         Assert.Equal("c", target.Name);
         Assert.Equal("native platforms (an operating system on a CPU) and hosted platforms (WebAssembly, asm.js, Native Client)", target.SupportedPlatforms);
 
@@ -88,6 +88,7 @@ public sealed class TargetTests
     [InlineData("win-11-x64")] // the default architecture spelled out is a platform too
     [InlineData("java-25")] // the platform of the target java is not that target
     [InlineData("python-2.7")] // nor is a platform of the target python
+    [InlineData("roku-11.5")] // nor is the platform of the target brightscript
     public void A_platform_given_as_the_target_is_an_error_that_names_the_platform_option(string platform)
     {
         // "--target" took the platform once. It is not an alias: the command line says where the platform goes.
@@ -96,7 +97,7 @@ public sealed class TargetTests
 
         Assert.Equal(2, refused.ExitCode);
         Assert.Contains(
-            $"cs2x: '{platform}' is a platform, not a target. Give it with --platform: --platform {platform}. --target names the output; the targets are: c, js, java, python.",
+            $"cs2x: '{platform}' is a platform, not a target. Give it with --platform: --platform {platform}. --target names the output; the targets are: c, js, java, python, brightscript.",
             refused.Error);
         Assert.False(Directory.Exists(directory), "A rejected command line must not write anything.");
     }
@@ -113,7 +114,7 @@ public sealed class TargetTests
 
         Assert.Equal(2, refused.ExitCode);
         Assert.Contains(
-            $"cs2x: unknown target '{name}'. The targets are: c, js, java, python. Run 'cs2x targets' for what each one is. A platform, such as win-11, is given with --platform.",
+            $"cs2x: unknown target '{name}'. The targets are: c, js, java, python, brightscript. Run 'cs2x targets' for what each one is. A platform, such as win-11, is given with --platform.",
             refused.Error);
         Assert.False(Directory.Exists(directory), "A rejected command line must not write anything.");
     }

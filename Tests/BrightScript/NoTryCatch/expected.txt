@@ -1,0 +1,80 @@
+plain 8 10 2
+only catch 6
+body 7
+finally 7
+return at end 8
+n 100
+return before finally 1
+pair 50
+struct before finally 1 2
+classified -3
+negative
+classified 0
+zero
+positive 8
+classified 8
+positive
+void finally 0
+void 1
+void finally 1
+void end
+loop 505
+loop inside 1005
+inner finally
+outer finally
+nested 2
+inner end
+inner finally
+between
+outer finally
+nested -1
+in finally 3
+finally of finally
+in finally 5
+finally of finally
+in finally 30 5
+open a
+open b
+close b
+close a
+using 1
+open a
+open b
+work
+close b
+close a
+using 2
+open only
+using 5
+close only
+using at end 15
+open r0
+close r0
+open r1
+close r1
+open r2
+close r2
+using in loop 1
+goto finally
+goto 1
+not one
+goto finally
+after
+goto 2
+switch finally 0
+switch finally 0
+switch finally 0
+switch finally 9
+switch 30 10 -1
+lock 2 5
+continue for 20
+continue while 1047
+continue do 7
+continue else 333
+continue deep 35
+continue nested 308
+continue switch 433
+continue foreach 24
+before
+not thrown
+finally

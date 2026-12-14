@@ -124,6 +124,12 @@ public sealed class IRJumps : IRLowering
             if (chain.IsLowered) throw new InvalidOperationException($"The jumps of '{Method.Name}' are lowered before one of its switches is read as a chain of tests.");
         }
 
+        // The same for a try, using or lock statement in its form without try and catch: what a jump out of it is was decided there.
+        foreach (IRWithoutCatch place in Method.WithoutCatch)
+        {
+            if (place.IsLowered) throw new InvalidOperationException($"The jumps of '{Method.Name}' are lowered before one of its try, using or lock statements is read in the form without try and catch.");
+        }
+
         IsLowered = true;
         if (_list != null)
         {

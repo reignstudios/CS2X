@@ -28,6 +28,10 @@ namespace CS2X.IntermediateSyntax;
 /// and knows no target: an emitter does, place by place, with <c>UseLowered</c>, which puts the
 /// lowered form where the direct form was for the places the emitter names. A place it does not
 /// name stays exactly as it is, with no local added.
+///
+/// A try, using or lock statement in a build without try and catch (<see cref="IRWithoutCatch"/>)
+/// is offered the same way but is no lowering: its two forms do not mean the same, because in
+/// such a build nothing that is thrown is caught. No <c>UseLowered</c> here takes it.
 /// </summary>
 public abstract class IRLowering
 {

@@ -1127,6 +1127,7 @@ public sealed partial class RoslynLoader
             result.Catches.Add(new IRCatch(exceptionType, local, Block(clause.Handler)));
         }
         if (operation.Finally != null) result.Finally = Block(operation.Finally);
+        WithoutCatch(result);
         return result;
     }
 
@@ -1153,6 +1154,7 @@ public sealed partial class RoslynLoader
         bool isLockObject = operation.LockedValue.Type is INamedTypeSymbol type && IsThreadingType(type.OriginalDefinition, "Lock");
         var locked = new IRLock(temporary, isLockObject) { Location = ToSourceLocation(operation.Syntax.GetLocation()) };
         locked.Body.Statements.Add(Block(operation.Body));
+        WithoutCatch(locked);
         result.Statements.Add(locked);
         _ctx.Method.HasLock = true;
         return result;
@@ -1295,8 +1297,22 @@ public sealed partial class RoslynLoader
 
         _ctx.Method.HasUsing = true;
         var result = new IRUsing(resource, call.Method, call.IsVirtual, disposeStatement) { Location = ToSourceLocation(_currentLocation) };
+        WithoutCatch(result);
         statements.Add(result);
         return result.Body.Statements;
+    }
+
+    /// <summary>Notes a try, using or lock statement of the method: it has a second form, for a build without try and catch (<see cref="IRWithoutCatch"/>).</summary>
+    private void WithoutCatch(IRStatement statement)
+    {
+        var place = new IRWithoutCatch(_ctx.Method, statement, BooleanType, Int32Type);
+        switch (statement)
+        {
+            case IRTry tryStatement: tryStatement.WithoutCatch = place; break;
+            case IRUsing usingStatement: usingStatement.WithoutCatch = place; break;
+            case IRLock lockStatement: lockStatement.WithoutCatch = place; break;
+        }
+        _ctx.Method.WithoutCatch.Add(place);
     }
 
     private IRStatement LowerForEach(IForEachLoopOperation loop)

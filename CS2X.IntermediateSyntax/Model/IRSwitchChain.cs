@@ -177,6 +177,11 @@ public sealed class IRSwitchChain : IRLowering
         // The jumps of the method are found on the switches as the program wrote them.
         _ = method.Jumps;
 
+        foreach (IRWithoutCatch place in method.WithoutCatch)
+        {
+            if (place.IsLowered) throw new InvalidOperationException($"The switches of '{method.Name}' are read as chains of tests before one of its try, using or lock statements is read in the form without try and catch.");
+        }
+
         HashSet<IRSwitch>? taken = null;
         foreach (IRSwitchChain chain in method.SwitchChains)
         {
@@ -187,7 +192,7 @@ public sealed class IRSwitchChain : IRLowering
         if (taken == null) return 0;
 
         // A switch nested in a section is replaced before the switch around it.
-        Rewrite(method.Body, statement => statement is IRSwitch switchStatement && taken.Contains(switchStatement) ? switchStatement.Chain!.Apply() : statement);
+        IRWalk.Replace(method.Body.Statements, statement => statement is IRSwitch switchStatement && taken.Contains(switchStatement) ? switchStatement.Chain!.Apply() : statement);
         return taken.Count;
     }
 
@@ -267,7 +272,7 @@ public sealed class IRSwitchChain : IRLowering
         foreach (IRSwitchSection section in Switch.Sections) NameBreaks(section.Body);
         if (_loop != null)
         {
-            foreach (IRSwitchSection section in Switch.Sections) Rewrite(section.Body, Enter);
+            foreach (IRSwitchSection section in Switch.Sections) IRWalk.Replace(section.Body, Enter);
         }
         return _lowered!;
     }
@@ -389,62 +394,10 @@ public sealed class IRSwitchChain : IRLowering
         return new IRLiteral(type, boxed);
     }
 
-    // ---------------------------------------------------------------------------------------------
-    // Statements replaced where they stand: in a list, or as the body of an "if" or of a loop.
-    // ---------------------------------------------------------------------------------------------
-    private static void Rewrite(List<IRStatement> statements, Func<IRStatement, IRStatement> replace)
-    {
-        for (int i = 0; i < statements.Count; i++) statements[i] = Rewrite(statements[i], replace);
-    }
-
-    /// <summary>Replaces what is nested in a statement, then the statement itself.</summary>
-    private static IRStatement Rewrite(IRStatement statement, Func<IRStatement, IRStatement> replace)
-    {
-        switch (statement)
-        {
-            case IRBlock block:
-                Rewrite(block.Statements, replace);
-                break;
-            case IRJumpBlock block:
-                Rewrite(block.Statements, replace);
-                break;
-            case IRJumpStates states:
-                foreach (IRBlock part in states.Parts) Rewrite(part.Statements, replace);
-                break;
-            case IRIf conditional:
-                conditional.WhenTrue = Rewrite(conditional.WhenTrue, replace);
-                if (conditional.WhenFalse != null) conditional.WhenFalse = Rewrite(conditional.WhenFalse, replace);
-                break;
-            case IRWhile loop:
-                loop.Body = Rewrite(loop.Body, replace);
-                break;
-            case IRDoWhile loop:
-                loop.Body = Rewrite(loop.Body, replace);
-                break;
-            case IRFor loop:
-                Rewrite(loop.Initializers, replace);
-                loop.Body = Rewrite(loop.Body, replace);
-                break;
-            case IRSwitch switchStatement:
-                foreach (IRSwitchSection section in switchStatement.Sections) Rewrite(section.Body, replace);
-                break;
-            case IRTry tryStatement:
-                Rewrite(tryStatement.Body.Statements, replace);
-                foreach (IRCatch handler in tryStatement.Catches) Rewrite(handler.Body.Statements, replace);
-                if (tryStatement.Finally != null) Rewrite(tryStatement.Finally.Statements, replace);
-                break;
-            case IRUsing usingStatement:
-                Rewrite(usingStatement.Body.Statements, replace);
-                break;
-            case IRLock lockStatement:
-                Rewrite(lockStatement.Body.Statements, replace);
-                break;
-        }
-        return replace(statement);
-    }
 }
 
 /// <summary>
+/// The test of one section of a switch that is a chain of tests/// <summary>
 /// The test of one section of a switch that is a chain of tests (<see cref="IRSwitchChain"/>):
 /// which values belong to the section. The condition of <see cref="If"/> says the same with
 /// one <c>==</c> for each value, joined with <c>||</c>, and these are its nodes: an emitter
