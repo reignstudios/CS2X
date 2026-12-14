@@ -1205,11 +1205,11 @@ public static class Program
                                          hlsl-2.0, hlsl-3.0, hlsl-4.0, hlsl-4.1, hlsl-5.0 (the
                                          default for hlsl), hlsl-5.1 and hlsl-6.0. The version
                                          decides what a shader may use and how it is written:
-                                         constant buffers, a switch, bitwise operators and uint
-                                         from hlsl-4.0 on, double from hlsl-5.0 on, and a
-                                         handful of functions in a pixel function before
-                                         hlsl-2.0. What a version lacks is an error that names
-                                         the version.
+                                         constant buffers, a switch, bitwise operators, uint and
+                                         Texture2DArray from hlsl-4.0 on, double from hlsl-5.0
+                                         on, long and ulong from hlsl-6.0 on, and a handful of
+                                         functions in a pixel function before hlsl-2.0. What a
+                                         version lacks is an error that names the version.
               -o, --output <dir>         where to write the C, JavaScript, Java, Python,
                                          BrightScript or HLSL code, and the executable, the .jar
                                          or the compiled shaders when they are built
