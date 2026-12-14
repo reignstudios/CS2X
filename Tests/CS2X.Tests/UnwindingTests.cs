@@ -6,11 +6,12 @@ namespace CS2X.Tests;
 
 /// <summary>
 /// Runs Tests/Apps/Unwinding many times with each C compiler. The program catches exceptions in a
-/// function whose frame holds saved floating point registers. With MinGW-w64 that crashed in
-/// about one run in ten until the runtime selected the plain setjmp/longjmp (see the setjmp note in
-/// cs2x_runtime.h), so one run, as in AppTests, would usually pass with the fault present. Sixty
-/// runs would miss it about once in six hundred attempts. The fault was seen with GCC for Windows,
-/// which CS2X no longer builds with; the test stays for the compilers it does build with.
+/// function whose frame holds saved floating point registers. A longjmp that unwinds the stack
+/// through such a frame can fail in some runs and not in others: it crashed in about one run in
+/// ten with the MinGW-w64 runtime, which CS2X no longer builds with (its compilers for Windows
+/// are Visual C++ and the Clang for the MSVC environment, with the longjmp of Microsoft). One run,
+/// as in AppTests, would usually pass with such a fault present; sixty runs would miss it about
+/// once in six hundred attempts. No run has failed with the compilers CS2X builds with.
 /// </summary>
 public sealed class UnwindingTests
 {

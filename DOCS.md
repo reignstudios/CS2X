@@ -433,13 +433,17 @@ The platforms of the target `hlsl`: each is a version of HLSL, which Direct3D ca
 | Name | Compiler | How it is found |
 |---|---|---|
 | `gcc` | GCC, for Linux; not for Windows | `CS2X_GCC`, then `PATH` |
-| `clang` | Clang | `CS2X_CLANG`, then `PATH`, MSYS2, `C:\Program Files\LLVM`, Visual Studio |
+| `clang` | Clang; on Windows the one Microsoft provides with Visual Studio | On Windows: `CS2X_CLANG`, then the newest Visual Studio installation with the C++ tools. Elsewhere: `CS2X_CLANG`, then `PATH` |
 | `msvc` | Visual C++ | `CS2X_VCVARS`, else every Visual Studio installation with the C++ tools |
 
 - GCC is not supported for Windows platforms. The C compilers for a Windows platform are `clang` and `msvc`.
   - `-c gcc` for a Windows platform is an error that says so, with exit code 3, on a machine with a GCC and on one without.
   - A GCC that produces Windows programs (MinGW-w64, as MSYS2 installs it) is not looked for and not used, also when `CS2X_GCC` or `PATH` names it. `cs2x toolchains` then says why.
   - GCC stays the compiler of the platforms whose own toolchain it is: `nacl-gcc` of the Native Client SDK (the second table below), and `gcc` on Linux.
+- On Windows, Clang is the one Microsoft provides: the LLVM that Visual Studio installs with its component "C++ Clang tools for Windows". It produces programs for the MSVC environment (its target ends in `windows-msvc`) and uses the Microsoft C libraries.
+  - It is looked for in Visual Studio and nowhere else: not on `PATH`, not in `C:\Program Files\LLVM`, not in an MSYS2 installation.
+  - `CS2X_CLANG` still names a Clang by hand. It has to be one for the MSVC environment.
+  - A Clang that produces Windows programs with another C library (MinGW-w64, Cygwin, MSYS) is not used, also when `CS2X_CLANG` names it, and is refused for every Windows platform. `cs2x toolchains` then says why.
 - GCC and Clang are used as they are found, for the system and processor they were set up for. `cs2x` cannot select another processor for them.
 - `msvc` is every Visual C++ on the machine. The platform picks: the newest one that can build for it.
   - Windows 10 and Windows 11: any toolset.
@@ -576,9 +580,8 @@ Refused later, with another exit code:
 | Variable | What it does |
 |---|---|
 | `CS2X_GCC` | Full path of the GCC executable to use. A GCC that produces Windows programs is not used. |
-| `CS2X_CLANG` | Full path of the Clang executable to use. |
+| `CS2X_CLANG` | Full path of the Clang executable to use. On Windows it has to be a Clang for the MSVC environment; one that uses MinGW-w64, Cygwin or MSYS is not used. |
 | `CS2X_VCVARS` | Full path of `vcvars64.bat`. With it, that one Visual C++ is the only one. |
-| `MSYS2_ROOT` | Where MSYS2 is installed, when it is not `C:\msys64`. Only Clang is looked for there. |
 | `CS2X_BDWGC` | The BoehmGC source tree, when `--bdwgc` is not given. |
 | `CS2X_LIBATOMIC_OPS` | The libatomic_ops source tree. Only BoehmGC with real threads and Visual C++ needs it. The default is `libatomic_ops` next to the BoehmGC source. |
 | `CS2X_EMSCRIPTEN` | The directory of `emcc` of an Emscripten 2.0 or later, for `wasm-2.0`. |

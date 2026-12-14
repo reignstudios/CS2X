@@ -15,19 +15,6 @@
 #include <stddef.h>
 #include <limits.h>
 #include <math.h> /* for the small functions at the end of this file */
-
-/*
- * GCC on Windows (mingw-w64): setjmp normally records the frame, and longjmp then unwinds the
- * stack through the Windows exception unwinder before it jumps. That is only needed to run C++
- * destructors and __try handlers, which generated C does not have, and it crashed in about one
- * run in ten (an access violation in ntdll while unwinding) when the function holding the try
- * statement saves XMM registers, which happens as soon as it computes with floating point.
- * This macro selects the plain setjmp/longjmp that only restores the registers. It must be
- * defined before <setjmp.h> is first included.
- */
-#if defined(__MINGW32__) && !defined(__USE_MINGW_SETJMP_NON_SEH)
-#define __USE_MINGW_SETJMP_NON_SEH 1
-#endif
 #include <setjmp.h>
 
 /* ---- C standard ------------------------------------------------------------------------ */

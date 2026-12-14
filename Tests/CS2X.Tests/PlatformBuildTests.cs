@@ -89,9 +89,8 @@ public sealed class PlatformBuildTests
 
         // The executable: the oldest Windows it starts on.
         (Version operatingSystem, Version subsystem) = ReadVersions(built.ExecutablePath!);
-        bool mingw = toolchain.Triple.Contains("mingw", StringComparison.OrdinalIgnoreCase);
         Assert.Equal(new Version(10, 0), operatingSystem);
-        Assert.Equal(mingw ? CBuilder.MinGWSubsystemLimit : new Version(10, 0), subsystem);
+        Assert.Equal(new Version(10, 0), subsystem);
 
         ProcessResult run = ProcessRunner.Run(built.ExecutablePath!, Array.Empty<string>(), timeout: TimeSpan.FromMinutes(2));
         Assert.Equal(TestEnvironment.ExpectedOutput("Apps/HelloWorld", BuildOptions.Default), TestEnvironment.NormalizeNewlines(run.StandardOutput));
@@ -160,7 +159,7 @@ public sealed class PlatformBuildTests
         }
         else
         {
-            // A compiler that still serves Windows 7 (an older Visual C++, a Clang that uses a MinGW-w64 with msvcrt.dll).
+            // A compiler that still serves Windows 7 (an older Visual C++, or a Clang that uses its libraries).
             Assert.True(built.Success, $"Building with {compiler} failed:\n{built.Log}");
             Assert.Equal(new Version(6, 1), ReadVersions(built.ExecutablePath!).Subsystem);
         }

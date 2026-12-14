@@ -57,12 +57,19 @@ public sealed class PlatformTests
         };
     }
 
-    // A Clang that uses MinGW-w64 (the one of MSYS2). GCC is not a compiler for Windows.
+    // A Clang that uses MinGW-w64 (the one of MSYS2), which is not a compiler for Windows, and neither is GCC.
     private static CToolchain MinGW => Toolchain(CCompilerKind.Clang, "x86_64-w64-mingw32");
 
     private static CToolchain LinuxGcc => new(CCompilerKind.Gcc, "gcc", "test", null)
     {
         Triple = "x86_64-linux-gnu",
+        OperatingSystem = OperatingSystemFamily.Linux,
+        Architecture = CpuArchitecture.X64
+    };
+
+    private static CToolchain LinuxClang => new(CCompilerKind.Clang, "clang", "test", null)
+    {
+        Triple = "x86_64-pc-linux-gnu",
         OperatingSystem = OperatingSystemFamily.Linux,
         Architecture = CpuArchitecture.X64
     };
@@ -369,8 +376,8 @@ public sealed class PlatformTests
     [Fact]
     public void The_C_standard_becomes_the_option_of_each_compiler()
     {
-        Assert.Equal(new[] { "-std=c89", "-pedantic-errors" }, CBuilder.StandardOptions(MinGW, CStandard.C89));
-        Assert.Equal(new[] { "-std=c99", "-pedantic-errors" }, CBuilder.StandardOptions(MinGW, CStandard.C99));
+        Assert.Equal(new[] { "-std=c89", "-pedantic-errors" }, CBuilder.StandardOptions(LinuxClang, CStandard.C89));
+        Assert.Equal(new[] { "-std=c99", "-pedantic-errors" }, CBuilder.StandardOptions(LinuxClang, CStandard.C99));
         Assert.Equal(new[] { "-std=c89", "-pedantic-errors" }, CBuilder.StandardOptions(LinuxGcc, CStandard.C89));
         Assert.Equal(new[] { "-std=c11", "-pedantic-errors" }, CBuilder.StandardOptions(LinuxGcc, CStandard.C11));
         Assert.Equal(new[] { "-std=c11", "-pedantic-errors" }, CBuilder.StandardOptions(ClangForMsvc, CStandard.C11));
@@ -405,7 +412,7 @@ public sealed class PlatformTests
         // The options are those of the platform's processor, and GCC and Clang take the same ones.
         NativePlatform platform = Platform(name);
         Assert.Equal(options, string.Join(" ", CBuilder.CpuOptions(LinuxGcc, platform)));
-        Assert.Equal(options, string.Join(" ", CBuilder.CpuOptions(MinGW, platform)));
+        Assert.Equal(options, string.Join(" ", CBuilder.CpuOptions(LinuxClang, platform)));
         Assert.Equal(options, string.Join(" ", CBuilder.CpuOptions(ClangForMsvc, platform)));
     }
 
@@ -441,7 +448,7 @@ public sealed class PlatformTests
 
         foreach (NativePlatform platform in PlatformCatalog.All.OfType<NativePlatform>().Append(ClassicMacOS9()))
         {
-            foreach (CToolchain toolchain in new[] { MinGW, ClangForMsvc, Msvc })
+            foreach (CToolchain toolchain in new[] { LinuxGcc, LinuxClang, ClangForMsvc, Msvc })
             {
                 foreach (string option in CBuilder.CpuOptions(toolchain, platform))
                 {
@@ -453,20 +460,22 @@ public sealed class PlatformTests
     }
 
     [Theory]
-    [InlineData("win-xp", "/SUBSYSTEM:CONSOLE,5.01", "-Wl,--major-subsystem-version,5,--minor-subsystem-version,1,--major-os-version,5,--minor-os-version,1")]
-    [InlineData("win-xp-x64", "/SUBSYSTEM:CONSOLE,5.02", "-Wl,--major-subsystem-version,5,--minor-subsystem-version,2,--major-os-version,5,--minor-os-version,2")]
-    [InlineData("win-7", "/SUBSYSTEM:CONSOLE,6.01", "-Wl,--major-subsystem-version,6,--minor-subsystem-version,1,--major-os-version,6,--minor-os-version,1")]
-    [InlineData("win-10", "/SUBSYSTEM:CONSOLE,10.00", "-Wl,--major-subsystem-version,6,--minor-subsystem-version,2,--major-os-version,10,--minor-os-version,0")]
-    [InlineData("win-11", "/SUBSYSTEM:CONSOLE,10.00", "-Wl,--major-subsystem-version,6,--minor-subsystem-version,2,--major-os-version,10,--minor-os-version,0")]
-    public void The_oldest_Windows_becomes_the_subsystem_version(string name, string microsoft, string mingw)
+    [InlineData("win-xp", "/SUBSYSTEM:CONSOLE,5.01")]
+    [InlineData("win-xp-x64", "/SUBSYSTEM:CONSOLE,5.02")]
+    [InlineData("win-7", "/SUBSYSTEM:CONSOLE,6.01")]
+    [InlineData("win-10", "/SUBSYSTEM:CONSOLE,10.00")]
+    [InlineData("win-11", "/SUBSYSTEM:CONSOLE,10.00")]
+    public void The_oldest_Windows_becomes_the_subsystem_version(string name, string microsoft)
     {
         CPlatformSettings settings = CPlatformSettings.For(Platform(name));
         Assert.Equal(new[] { microsoft }, CBuilder.SubsystemOptions(Msvc, settings));
         Assert.Equal(new[] { "-Xlinker", microsoft }, CBuilder.SubsystemOptions(ClangForMsvc, settings));
 
-        // MinGW-w64 cannot go above 6.02 (see CBuilder.SubsystemOptions); the operating system version field still names the platform.
-        Assert.Equal(new[] { mingw }, CBuilder.SubsystemOptions(MinGW, settings));
-        Assert.Empty(CBuilder.SubsystemOptions(MinGW, CPlatformSettings.For(ClassicMacOS9())));
+        // Another system has no such version.
+        NativePlatform linux = PlatformCatalog.ForHost(OperatingSystemFamily.Linux, new Version(6, 0), CpuArchitecture.X64, 64, Endianness.Little);
+        Assert.Empty(CBuilder.SubsystemOptions(ClangForMsvc, CPlatformSettings.For(ClassicMacOS9())));
+        Assert.Empty(CBuilder.SubsystemOptions(LinuxGcc, CPlatformSettings.For(linux)));
+        Assert.Empty(CBuilder.SubsystemOptions(LinuxClang, CPlatformSettings.For(linux)));
     }
 
     [Fact]
@@ -477,7 +486,7 @@ public sealed class PlatformTests
         Assert.Null(modern.CannotBuildFor(Platform("win-11")));
         Assert.Equal("msvc cannot build for platform 'win-7': it is too new.", modern.CannotBuildFor(Platform("win-7")));
 
-        CToolchain old = Toolchain(CCompilerKind.Clang, "x86_64-w64-mingw32", new Version(6, 1));
+        CToolchain old = Toolchain(CCompilerKind.Clang, "x86_64-pc-windows-msvc", new Version(6, 1));
         Assert.Null(old.CannotBuildFor(Platform("win-7")));
         Assert.Null(old.CannotBuildFor(Platform("win-11")));
 
@@ -520,8 +529,7 @@ public sealed class PlatformTests
             Assert.Equal(new[] { "clang", "msvc" }, CToolchainLocator.NamesFor(platform));
         }
 
-        // Clang stays as it is, also the one that uses MinGW-w64.
-        Assert.Null(MinGW.CannotBuildFor(Platform("win-11")));
+        // The Clang for the MSVC environment stays (the one that uses MinGW-w64 is refused: see below).
         Assert.Null(ClangForMsvc.CannotBuildFor(Platform("win-11")));
 
         // GCC stays the compiler for Linux, and the compiler of Native Client keeps its own name.
@@ -611,6 +619,70 @@ public sealed class PlatformTests
 
         Assert.DoesNotContain(all, toolchain => toolchain.Kind == CCompilerKind.Gcc);
         Assert.Equal(all.Select(toolchain => toolchain.Name), all.Select(toolchain => toolchain.Name).Where(name => name is "clang" or "msvc"));
+    }
+
+    // ---- Clang for Windows is the one of Microsoft ---------------------------------------------------
+
+    private const string ClangRefusal = "For a Windows platform Clang is the one Microsoft provides with Visual Studio, which produces programs for the MSVC environment (a target that ends in windows-msvc). A Clang that uses MinGW-w64, Cygwin or MSYS is not supported.";
+
+    [Theory]
+    [InlineData("x86_64-w64-mingw32")]
+    [InlineData("i686-w64-mingw32")]
+    [InlineData("x86_64-w64-windows-gnu")]
+    [InlineData("aarch64-w64-mingw32")]
+    [InlineData("x86_64-pc-cygwin")]
+    [InlineData("x86_64-pc-msys")]
+    public void A_Clang_that_does_not_use_the_Microsoft_C_libraries_is_refused_for_every_Windows_platform(string triple)
+    {
+        string reason = $"this Clang produces programs for {triple}. {ClangRefusal}";
+        Assert.Equal(reason, CToolchainLocator.ClangNotForWindows(triple));
+
+        CToolchain clang = Toolchain(CCompilerKind.Clang, triple);
+        foreach (NativePlatform platform in PlatformCatalog.All.OfType<NativePlatform>().Where(platform => platform.OperatingSystem == OperatingSystemFamily.Windows))
+        {
+            Assert.Equal($"clang cannot build for platform '{platform.Name}': {reason}", clang.CannotBuildFor(platform));
+        }
+    }
+
+    [Theory]
+    [InlineData("x86_64-pc-windows-msvc")]
+    [InlineData("x86_64-pc-windows-msvc19.52.37032")]
+    [InlineData("i686-pc-windows-msvc")]
+    [InlineData("aarch64-pc-windows-msvc")]
+    [InlineData("x86_64-pc-linux-gnu")]
+    [InlineData("x86_64-apple-darwin23")]
+    [InlineData("wasm32-unknown-emscripten")]
+    [InlineData("")]
+    public void A_Clang_for_the_MSVC_environment_or_for_another_system_is_not(string triple)
+    {
+        Assert.Null(CToolchainLocator.ClangNotForWindows(triple));
+    }
+
+    [Fact]
+    public void Clang_for_another_system_keeps_its_own_message_and_builds_for_that_system()
+    {
+        NativePlatform linux = PlatformCatalog.ForHost(OperatingSystemFamily.Linux, new Version(6, 0), CpuArchitecture.X64, 64, Endianness.Little);
+        Assert.Null(LinuxClang.CannotBuildFor(linux));
+        Assert.Equal("clang cannot build for platform 'win-11': this compiler produces programs for Linux, the platform is Windows 11, x64.", LinuxClang.CannotBuildFor(Platform("win-11")));
+        Assert.Null(ClangForMsvc.CannotBuildFor(Platform("win-11")));
+        Assert.Null(CToolchainLocator.NotFor("clang", Platform("win-11")));
+    }
+
+    [Fact]
+    public void On_Windows_the_Clang_that_is_found_is_one_for_the_MSVC_environment()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "This machine is not a Windows machine.");
+        CToolchain? clang = CToolchainLocator.Find("clang");
+        Assert.SkipWhen(clang == null, "C compiler 'clang' was not found on this machine.");
+
+        Assert.Contains("windows-msvc", clang!.Triple);
+        Assert.Equal(OperatingSystemFamily.Windows, clang.OperatingSystem);
+
+        // Without CS2X_CLANG it is the one in a Visual Studio installation: PATH, C:\Program Files\LLVM and MSYS2 are not looked at.
+        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CS2X_CLANG")))
+        {
+            Assert.Contains(Path.Combine("VC", "Tools", "Llvm"), clang.CompilerPath, StringComparison.OrdinalIgnoreCase);
+        }
     }
 
     // ---- The generated C -------------------------------------------------------------------------

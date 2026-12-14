@@ -417,31 +417,13 @@ public static partial class CBuilder
     /// <summary>
     /// The linker options that write the oldest Windows version the program runs on into the
     /// executable (its subsystem version; Windows refuses to start a program whose subsystem
-    /// version is newer than itself). Nothing for other systems.
-    ///
-    /// MinGW-w64, which a Clang from MSYS2 uses (GCC is not a compiler for Windows), is held at
-    /// 6.02 (Windows 8). Windows 8.1 and later refuse to start an executable
-    /// whose subsystem version is 6.03 or higher unless its load configuration has a security
-    /// cookie, which the MinGW-w64 runtime does not provide (mingw-w64 bug 968; seen here with
-    /// GCC 16.2: such a program ends with 0xC000007B before main). The required operating system
-    /// version field of the header, which the loader does not act on, still names the platform.
-    /// So a MinGW-w64 program for win-10 or win-11 is not refused by Windows 8 through its
-    /// header; it stops there because the Universal C runtime is missing.
+    /// version is newer than itself). Nothing for other systems. Visual C++ and the Clang for the
+    /// MSVC environment, the two compilers for Windows, take the option of the Microsoft linker.
     /// </summary>
     public static IReadOnlyList<string> SubsystemOptions(CToolchain toolchain, CPlatformSettings settings)
     {
         if (settings.SubsystemVersion == null) return Array.Empty<string>();
         Version version = settings.SubsystemVersion;
-
-        if (toolchain.Kind != CCompilerKind.Msvc && toolchain.Triple.Contains("mingw", StringComparison.OrdinalIgnoreCase))
-        {
-            Version subsystem = version > MinGWSubsystemLimit ? MinGWSubsystemLimit : version;
-            return new[]
-            {
-                $"-Wl,--major-subsystem-version,{subsystem.Major},--minor-subsystem-version,{subsystem.Minor}," +
-                $"--major-os-version,{version.Major},--minor-os-version,{version.Minor}"
-            };
-        }
 
         string microsoft = "/SUBSYSTEM:CONSOLE," + version.Major + "." + version.Minor.ToString("00", System.Globalization.CultureInfo.InvariantCulture);
         return toolchain.Kind == CCompilerKind.Msvc ? new[] { microsoft } : new[] { "-Xlinker", microsoft };
@@ -460,9 +442,6 @@ public static partial class CBuilder
         if (toolchain.Kind != CCompilerKind.Msvc) return new[] { "-O2" };
         return MsvcOptimizerFaults.Of(toolchain)?.OptimizeOptions ?? new[] { "/O2" };
     }
-
-    /// <summary>The highest subsystem version a MinGW-w64 executable can carry and still start; see SubsystemOptions.</summary>
-    public static readonly Version MinGWSubsystemLimit = new(6, 2);
 
     /// <summary>
     /// Compiler options that make an optimized executable smaller by letting the linker leave out

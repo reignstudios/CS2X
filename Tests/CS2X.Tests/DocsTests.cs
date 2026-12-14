@@ -157,7 +157,7 @@ public sealed class DocsTests
         foreach (string file in sources)
         {
             if (file.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar, StringComparison.Ordinal)) continue;
-            foreach (Match match in Regex.Matches(File.ReadAllText(file), "(?:GetEnvironmentVariable|Setting)\\(\"(CS2X_[A-Z0-9_]+|MSYS2_ROOT)\"\\)")) variables.Add(match.Groups[1].Value);
+            foreach (Match match in Regex.Matches(File.ReadAllText(file), "(?:GetEnvironmentVariable|Setting)\\(\"(CS2X_[A-Z0-9_]+)\"\\)")) variables.Add(match.Groups[1].Value);
         }
         Assert.Contains("CS2X_BDWGC", variables);
         Assert.Contains("CS2X_NACL_SDK", variables);

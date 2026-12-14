@@ -1236,7 +1236,8 @@ public static class Program
               -c, --compiler <names>     also build an executable: gcc, clang, msvc, all or auto
                                          (comma separated for several). For a Windows platform
                                          it is clang or msvc: gcc is not supported for Windows
-                                         and is refused there. A hosted platform has
+                                         and is refused there, and clang is the one Microsoft
+                                         provides with Visual Studio. A hosted platform has
                                          one compiler of its own, from its SDK, and auto is that
                                          one: emcc (wasm-2.0), emcc-fastcomp (asmjs), nacl-gcc
                                          (nacl-37), pnacl-clang (pnacl-37). 'cs2x toolchains'
