@@ -136,13 +136,14 @@ The test program is `Tests/BrightScript/NoTryCatch`, and the test applications r
 
 | Option | Values | Default | What it does |
 |---|---|---|---|
-| `--collections <layout>` | `speed`, `memory` | the platform's: `speed` on every platform so far | How the generic collections (`List<T>`) keep their items in a C program. `speed`: in an array with spare capacity that doubles when it is full, and the collection counts its items, so adding an item is a store and a count. `memory`: in an array exactly as long as the collection, resized by one item at a time, so nothing is kept spare and the collection has no count of its own. |
+| `--collections <layout>` | `speed`, `memory` | the platform's: `speed` on every platform so far | How the generic collections (`List<T>`, `Dictionary<TKey, TValue>`, `HashSet<T>`) keep their items in a C program. `speed`: in an array with spare capacity that doubles when it is full, and the collection counts its items, so adding an item is a store and a count. `memory`: in an array exactly as long as the collection, resized by one item at a time, so nothing is kept spare and the collection has no count of its own. |
 
 - **The default is the platform's.** A platform decides which layout its programs have, and the option overrides it. Every platform so far favors speed. `--collections speed` is that default written out.
 - **What each costs**, measured on Windows with Visual C++ 14.52. 22 million `Add` calls and a `foreach` over the items: 37 ms with `speed` and 94 ms with `memory` (PortableGC; 45 and 87 ms with BoehmGC). 200,000 lists of 20 numbers each: 57 MB of heap with `speed` and 32 MB with `memory` (PortableGC; 53 and 29 MB with BoehmGC).
-- **What a program sees.** The same `List<T>` with the same members. Only `GetBackingArray()` differs: the array is longer than the list with `speed` and exactly as long with `memory` (see "Collections").
+- **A dictionary and a set.** With `speed` the entries are in an array with spare room, each with its hash code, and a removed entry is kept for the next key. With `memory` the array is exactly as long as the dictionary, an entry has no hash code, a key that is added resizes the array by one entry, and a removal moves the last entry into the place of the removed one. A dictionary of 2 million numbers that is filled, read 10 million times and walked, on Windows with Visual C++ 14.52 and PortableGC: 177 ms and a heap of 63 MB with `speed`, 200 ms and 35 MB with `memory`.
+- **What a program sees.** The same `List<T>`, `Dictionary<TKey, TValue>` and `HashSet<T>` with the same members. `GetBackingArray()` differs: the array is longer than the collection with `speed` and exactly as long with `memory`. With `memory` a dictionary or a set must not be removed from while a `foreach` walks it, and what is left after a removal is in another order (see "Collections" and "Dictionaries and sets").
 - **For the target `c` only.** It is refused for the targets `js`, `java`, `python` and `brightscript`: their collections have one layout, the one of the target. It is refused for the target `hlsl`, which has no collections.
-- C# code can test the layout with `#if`: `CS2X_COLLECTIONS_MEMORY` is defined in every project when the collections have the memory layout. The C core library has each layout of a collection in a file of its own (`List.cs` and `List.Memory.cs`), each the whole class, and a build compiles one.
+- C# code can test the layout with `#if`: `CS2X_COLLECTIONS_MEMORY` is defined in every project when the collections have the memory layout. The C core library has each layout of a collection in a file of its own (`List.cs` and `List.Memory.cs`, and the same for `Dictionary` and `HashSet`), each the whole class, and a build compiles one.
 
 ### Threads
 
@@ -746,6 +747,89 @@ public int Count { get; }
   Each part of the path is the name of a field, in C# or as `[CS2X.Native]` names it for the target. A property that has the attribute and is not an instance property written `{ get; }` is an error (CS2X1038), and so are a path that names no field and an assignment to the property.
 
 The test programs are `Tests/Apps/Lists`, `Tests/Runtime/ListChanges` (with what .NET prints in `dotnet.txt`) and `Tests/Runtime/ListArrays`.
+
+### Dictionaries and sets
+
+`Dictionary<TKey, TValue>` and `HashSet<T>` are on every target but HLSL. A program writes them as in .NET:
+
+```csharp
+Dictionary<string, int> counts = new Dictionary<string, int>();
+foreach (string word in words)
+{
+    int count;
+    counts.TryGetValue(word, out count);
+    counts[word] = count + 1;
+}
+foreach (KeyValuePair<string, int> pair in counts) Console.WriteLine(pair.Key + ": " + pair.Value);
+
+HashSet<int> seen = new HashSet<int>();
+if (seen.Add(number)) Console.WriteLine("first time");
+```
+
+- **`Dictionary<TKey, TValue>`.** `new Dictionary<TKey, TValue>()`, with a capacity, and with the pairs of another dictionary or of anything `foreach` gives pairs of. `Count`, the indexer, `Add`, `TryAdd`, `ContainsKey`, `ContainsValue`, `TryGetValue`, `GetValueOrDefault` (with and without a default), `Remove` (with and without the removed value), `Clear`, `EnsureCapacity`, `TrimExcess`, `Keys`, `Values`, and `foreach` over the pairs (`KeyValuePair<TKey, TValue>`), the keys and the values.
+- **`HashSet<T>`.** `new HashSet<T>()`, with a capacity, and with the items of an array, a list, another set or anything else `foreach` walks. `Count`, `Add`, `Contains`, `TryGetValue`, `Remove`, `RemoveWhere`, `Clear`, `UnionWith`, `IntersectWith`, `ExceptWith`, `SymmetricExceptWith`, `IsSubsetOf`, `IsProperSubsetOf`, `IsSupersetOf`, `IsProperSupersetOf`, `Overlaps`, `SetEquals`, `CopyTo`, `EnsureCapacity`, `TrimExcess`, and `foreach`. A set operation is compiled once for each type it is called with (a set, a list, an array, the keys of a dictionary).
+- **What they do not have.** Comparers: there is no constructor that takes an `IEqualityComparer<T>` and no `Comparer`. The interfaces `IDictionary<TKey, TValue>`, `ISet<T>`, `ICollection<T>` and the read-only ones. `Keys` and `Values` are collections of their own types with `Count`, `CopyTo` and `foreach` and nothing else. Using a member that is not there is an error of the C# compiler, before anything is built: no member throws to say it is not supported.
+- **Keys.** A key is compared and hashed as `EqualityComparer<T>.Default` says (see "A value type is not an object"), and nothing is boxed:
+
+| Key | Equal when | Needs |
+|---|---|---|
+| a number, `bool`, `char`, an enum | `==` | nothing |
+| `string` | the same text | nothing |
+| a class | `Equals(object)` says so: the same object, unless the class overrides `Equals(object)` and `GetHashCode()` | nothing |
+| a tuple | every element is equal | nothing |
+| a struct | its `bool Equals(T other)` says so | the struct declares `bool Equals(T other)` and `int GetHashCode()` |
+
+  A struct without the two methods cannot be a key: a value type has no `Equals(object)` in CS2X and inherits no `GetHashCode()`. It is an error when the program is built (CS2X1039 where the struct is written as the key type, and an error of the compiler where it arrives through a type parameter):
+
+```csharp
+public struct Cell
+{
+    public int Row, Column;
+    public bool Equals(Cell other) { return Row == other.Row && Column == other.Column; }
+    public override int GetHashCode() { return Row * 31 + Column; }
+}
+
+Dictionary<Cell, string> cells = new Dictionary<Cell, string>();   // without the two methods: CS2X1039
+```
+
+- **How each target keeps them.** Each core library has its own table, written for what its target does best:
+
+| Target | An entry is found by | The entries |
+|---|---|---|
+| C (the default, `--collections speed`) | a hash table of CS2X: buckets, and a chain for each | one array of structs with spare room that doubles; an entry keeps its hash code |
+| C with `--collections memory` | the same | one array of structs exactly as long as the dictionary; no hash code in an entry |
+| JavaScript | the same | an array for each field of an entry (typed arrays for numbers), with spare room that doubles. `Map` and `Set` are not used: a `long` or a struct could not be their key |
+| Java | the same | an array for each field of an entry (`int[]`, `long[]`, ...), with spare room that doubles. `HashMap` is not used: it would box every number |
+| Python | a `dict` of Python | a list for each field of an entry |
+| BrightScript | an `roAssociativeArray` | an `roArray` for each field of an entry |
+
+  On Python a string, a number, a `bool`, a `char` or an enum is the key of the `dict` itself, and Python hashes it. On BrightScript the keys of an associative array are strings: a string is the key itself (the array tells upper case from lower case), and a `bool`, a `char`, an enum or a number without a fraction is the key as its text. Every other key is hashed by CS2X, the hash code is the key of the `dict` or the associative array, and the entries with one hash code are a chain. Which of the two a dictionary type does is decided when it is compiled.
+- **A key that is not there, and a key that is there.** .NET throws `KeyNotFoundException` when the indexer reads a key the dictionary does not have, and `ArgumentException` when `Add` is given a key it has. CS2X checks nothing by default: the indexer returns the default of the value type (0, `false`, `null`, a struct of zeros), and `Add` replaces the value, as the indexer does. With `--argument-checks` both throw as in .NET. `TryGetValue`, `GetValueOrDefault`, `ContainsKey` and `TryAdd` are the ways to ask.
+- **`null` as a key.** .NET throws `ArgumentNullException`. In CS2X `null` is a key like any other, for a class and for a string, with the checks and without them. On BrightScript a `null` string cannot be a key (an associative array has no such key): BrightScript ends the program with its own error.
+- **The order of `foreach`.** .NET promises none. CS2X gives the entries in the order they were added as long as nothing was removed, on every target. After a removal the next key that is added takes the place of the last one removed. On C with `--collections memory` a removal moves the last entry into the place of the removed one.
+- **Changed while a `foreach` walks it.** .NET throws `InvalidOperationException` when a dictionary or a set is added to during a `foreach`. CS2X checks nothing: what the loop then gives is not defined. `Remove` and `Clear` during a `foreach` are allowed, as in .NET. On C with `--collections memory` only `Clear` is: collect the keys and remove them after the loop.
+- **Capacity.** A capacity is a number of entries the table has room for before it grows. On Python and BrightScript it is accepted and not used: their arrays grow themselves.
+- **`double` and `float` keys.** They are compared with `==`: `0.0` and `-0.0` are one key, as in .NET, and a key that is `NaN` is never found and can be added more than once, where .NET finds it. On Python a `dict` looks at the object before it compares, so a `NaN` may be found there.
+- **`--argument-checks` messages.** `KeyNotFoundException` has the message of .NET without the key ("The given key was not present in the dictionary."), and so has `ArgumentException` ("An item with the same key has already been added.").
+- **The backing storage.** Not in .NET, and unsafe: the arrays a dictionary or a set keeps its entries in, themselves and not copies. Each target has its own, so code that uses them is written for one target (`#if CS2X_JS`, `CS2X_JAVA`, `CS2X_PYTHON`, `CS2X_BRIGHTSCRIPT`, and `CS2X_COLLECTIONS_MEMORY` for the layout of C):
+
+| Target | `Dictionary<TKey, TValue>` | `HashSet<T>` |
+|---|---|---|
+| C | `Entry[] GetBackingArray()`: an entry has the fields `next`, `key` and `value` (and `hashCode` with `--collections speed`) | `Entry[] GetBackingArray()`: `next` and `value` (and `hashCode`) |
+| JavaScript, Java, Python, BrightScript | `TKey[] GetBackingKeys()`, `TValue[] GetBackingValues()`, `int[] GetBackingNext()` | `T[] GetBackingArray()`, `int[] GetBackingNext()` |
+
+  `GetBackingCount()` is the number of entries the arrays hold. An entry whose `next` is below -1 is free (its key was removed): skip it. C with `--collections memory` has no free entries. A value may be written; keys and `next` belong to the table. The arrays are those of the collection only until the collection is next changed.
+
+```csharp
+Dictionary<int, float>.Entry[] entries = weights.GetBackingArray();     // the C target
+int used = weights.GetBackingCount();
+for (int i = 0; i < used; i++)
+{
+    if (entries[i].next >= -1) entries[i].value *= 0.5f;
+}
+```
+
+The test programs are `Tests/Apps/Dictionaries` and `Tests/Apps/HashSets`, which every target runs against what .NET prints, `Tests/Runtime/Tables` (what CS2X does and .NET does not), and `Tests/Diagnostics/Keys.cs` (CS2X1039).
 
 ### Numbers on each target
 

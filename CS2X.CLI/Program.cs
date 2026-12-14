@@ -1335,7 +1335,8 @@ public static class Program
                                          It changes nothing in a Python program or in a
                                          BrightScript program.
                   --collections <speed|memory>
-                                         how the generic collections (List<T>) keep their items.
+                                         how the generic collections (List<T>, Dictionary<TKey,
+                                         TValue>, HashSet<T>) keep their items.
                                          speed: in an array with spare capacity that doubles
                                          when it is full, with a count, so adding an item is
                                          fastest. memory: in an array exactly as long as the
