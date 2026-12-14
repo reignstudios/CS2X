@@ -10,11 +10,12 @@
     game or a tool reads the file back as a ShaderMetadata, on any platform, without the
     reflection API of the platform the shader was compiled for.
 
-    It is an ordinary .NET library (netstandard2.0) with no dependency, so that an application
-    can reference it as it is. Nothing of CS2X is needed to use it.
+    It is an ordinary .NET library with no dependency, for the .NET version every project of
+    CS2X is built for, so that an application can reference it as it is. Nothing of CS2X is
+    needed to use it. (Building it for other .NET runtimes is for a publishing script, later.)
   -->
   <PropertyGroup>
-    <TargetFramework>netstandard2.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <LangVersion>latest</LangVersion>
     <Nullable>disable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>

@@ -127,20 +127,42 @@ namespace CS2X.Shaders
         public int Offset;
     }
 
-    /// <summary>One value of a constant buffer.</summary>
+    /// <summary>
+    /// One constant: a value a program gives the shader. It is either a value of a constant
+    /// buffer (<see cref="ShaderConstantBuffer.Constants"/>) or a constant that stands for
+    /// itself (<see cref="ShaderMetadataDesc.Constants"/>), which a program sets one by one.
+    /// </summary>
     public struct ShaderConstant
     {
+        /// <summary>The name of the constant. A value inside a structure is named with the path to it: "Light.Color".</summary>
         public string Name;
+
         public ShaderValueType Type;
 
-        /// <summary>Where the value starts in its buffer, in bytes.</summary>
+        /// <summary>
+        /// Where the value starts, in bytes: in its constant buffer, or, for a constant that
+        /// stands for itself, in the memory that holds those constants where the platform has one
+        /// (<see cref="ShaderMetadataDesc.ConstantsSlot"/>).
+        /// </summary>
         public int Offset;
 
-        /// <summary>The bytes the value takes in its buffer; for an array, all of its elements.</summary>
+        /// <summary>The bytes the value takes; for an array, all of its elements.</summary>
         public int Size;
 
         /// <summary>The number of elements when the value is an array, or 0.</summary>
         public int ArrayLength;
+
+        /// <summary>
+        /// The first register the value is set at, where the platform sets constants by register
+        /// and has no buffers (Direct3D 9: the float constant registers), or -1.
+        /// </summary>
+        public int Register;
+
+        /// <summary>The number of registers the value takes from <see cref="Register"/> on, or 0.</summary>
+        public int RegisterCount;
+
+        /// <summary>The stages whose code reads the constant.</summary>
+        public ShaderStages Stages;
 
         /// <summary>
         /// The value the shader source gives the constant, as the bytes the buffer holds for it
@@ -154,8 +176,15 @@ namespace CS2X.Shaders
     {
         public string Name;
 
-        /// <summary>The slot (the register) the buffer is bound to.</summary>
+        /// <summary>The slot the buffer is bound to, or -1 where the platform has no buffers (<see cref="Register"/>).</summary>
         public int Slot;
+
+        /// <summary>
+        /// Where the platform has no buffers and sets constants by register (Direct3D 9), the
+        /// first register of the values of the buffer, which follow each other from there; -1
+        /// where the buffer is bound to a slot.
+        /// </summary>
+        public int Register;
 
         /// <summary>The size of the buffer in bytes.</summary>
         public int Size;

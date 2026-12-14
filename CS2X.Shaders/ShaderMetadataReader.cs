@@ -56,24 +56,17 @@ namespace CS2X.Shaders
                 {
                     Name = input.Text(),
                     Slot = input.Int32(),
+                    Register = input.Int32(),
                     Size = input.Int32(),
                     Stages = (ShaderStages)input.Byte()
                 };
-                buffer.Constants = new ShaderConstant[input.UInt16()];
-                for (int j = 0; j < buffer.Constants.Length; j++)
-                {
-                    buffer.Constants[j] = new ShaderConstant
-                    {
-                        Name = input.Text(),
-                        Type = ReadType(input),
-                        Offset = input.Int32(),
-                        Size = input.Int32(),
-                        ArrayLength = input.Int32(),
-                        DefaultValue = input.Bytes(input.Int32())
-                    };
-                }
+                buffer.Constants = ReadConstants(input);
                 metadata.ConstantBuffers[i] = buffer;
             }
+
+            metadata.Constants = ReadConstants(input);
+            metadata.ConstantsSlot = input.Int32();
+            metadata.ConstantsSize = input.Int32();
 
             metadata.Textures = new ShaderTextureInfo[input.UInt16()];
             for (int i = 0; i < metadata.Textures.Length; i++)
@@ -155,6 +148,27 @@ namespace CS2X.Shaders
                 };
             }
             return elements;
+        }
+
+        private static ShaderConstant[] ReadConstants(Input input)
+        {
+            var constants = new ShaderConstant[input.UInt16()];
+            for (int i = 0; i < constants.Length; i++)
+            {
+                constants[i] = new ShaderConstant
+                {
+                    Name = input.Text(),
+                    Type = ReadType(input),
+                    Offset = input.Int32(),
+                    Size = input.Int32(),
+                    ArrayLength = input.Int32(),
+                    Register = input.Int32(),
+                    RegisterCount = input.Int32(),
+                    Stages = (ShaderStages)input.Byte(),
+                    DefaultValue = input.Bytes(input.Int32())
+                };
+            }
+            return constants;
         }
 
         private static ShaderValueType ReadType(Input input)

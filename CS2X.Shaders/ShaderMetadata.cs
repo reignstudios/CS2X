@@ -31,7 +31,22 @@ namespace CS2X.Shaders
         /// <summary>What the pixel stage writes.</summary>
         public ShaderElement[] PixelOutputs;
 
+        /// <summary>The constant buffers: each is given to the shader as one piece of memory.</summary>
         public ShaderConstantBuffer[] ConstantBuffers;
+
+        /// <summary>The constants that are in no constant buffer: a program sets each by itself.</summary>
+        public ShaderConstant[] Constants;
+
+        /// <summary>
+        /// Where the platform keeps the constants of <see cref="Constants"/> in a buffer of its
+        /// own all the same (Direct3D 10 and later: "$Globals"), the slot of that buffer; -1
+        /// where there is none.
+        /// </summary>
+        public int ConstantsSlot;
+
+        /// <summary>The size of that buffer in bytes, or 0.</summary>
+        public int ConstantsSize;
+
         public ShaderTextureInfo[] Textures;
         public ShaderSamplerInfo[] Samplers;
 
@@ -61,11 +76,22 @@ namespace CS2X.Shaders
         }
 
         /// <summary>
-        /// Finds a constant by name in every constant buffer. True when there is one:
-        /// <paramref name="buffer"/> is then the index of its buffer in <see cref="ConstantBuffers"/>.
+        /// Finds a constant by name, among the constants that stand for themselves and then in
+        /// every constant buffer. True when there is one: <paramref name="buffer"/> is then the
+        /// index of its buffer in <see cref="ConstantBuffers"/>, or -1 for a constant of
+        /// <see cref="Constants"/>.
         /// </summary>
         public bool TryGetConstant(string name, out int buffer, out ShaderConstant constant)
         {
+            for (int i = 0; i < Constants.Length; i++)
+            {
+                if (string.Equals(Constants[i].Name, name, StringComparison.Ordinal))
+                {
+                    buffer = -1;
+                    constant = Constants[i];
+                    return true;
+                }
+            }
             for (int i = 0; i < ConstantBuffers.Length; i++)
             {
                 ShaderConstant[] constants = ConstantBuffers[i].Constants;

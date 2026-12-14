@@ -42,12 +42,12 @@ public sealed class ShaderMetadataTests
             {
                 new ShaderConstantBuffer
                 {
-                    Name = "PerFrame", Slot = 0, Size = 64, Stages = ShaderStages.Vertex,
+                    Name = "PerFrame", Slot = 1, Register = -1, Size = 64, Stages = ShaderStages.Vertex,
                     Constants = new[] { new ShaderConstant { Name = "ViewProjection", Type = ShaderValueType.Matrix(ShaderScalarType.Float, 4, 4), Size = 64 } }
                 },
                 new ShaderConstantBuffer
                 {
-                    Name = "Constants", Slot = 1, Size = 96, Stages = ShaderStages.All,
+                    Name = "Material", Slot = 2, Register = -1, Size = 96, Stages = ShaderStages.All,
                     Constants = new[]
                     {
                         new ShaderConstant { Name = "World", Type = ShaderValueType.Matrix(ShaderScalarType.Float, 4, 4), Size = 64 },
@@ -60,6 +60,17 @@ public sealed class ShaderMetadataTests
                     }
                 }
             },
+            Constants = new[]
+            {
+                new ShaderConstant { Name = "Model", Type = ShaderValueType.Matrix(ShaderScalarType.Float, 4, 4), Size = 64, Register = 4, RegisterCount = 4, Stages = ShaderStages.Vertex },
+                new ShaderConstant
+                {
+                    Name = "Fade", Type = ShaderValueType.ScalarOf(ShaderScalarType.Float), Offset = 64, Size = 4, Register = 8, RegisterCount = 1, Stages = ShaderStages.Pixel,
+                    DefaultValue = BitConverter.GetBytes(0.5f)
+                }
+            },
+            ConstantsSlot = 0,
+            ConstantsSize = 80,
             Textures = new[] { new ShaderTextureInfo { Name = "Diffuse", Kind = ShaderTextureKind.TextureCube, Slot = 2, Stages = ShaderStages.Pixel } },
             Samplers = new[] { new ShaderSamplerInfo { Name = "DiffuseSampler", Slot = 3, Stages = ShaderStages.Pixel, Texture = "Diffuse" } }
         };
@@ -101,7 +112,8 @@ public sealed class ShaderMetadataTests
         Assert.Equal(ShaderStages.Vertex, metadata.ConstantBuffers[0].Stages);
         Assert.Equal(64, metadata.ConstantBuffers[0].Size);
         Assert.Equal("float4x4", metadata.ConstantBuffers[0].Constants[0].Type.ToString());
-        Assert.Equal(1, metadata.ConstantBuffers[1].Slot);
+        Assert.Equal(2, metadata.ConstantBuffers[1].Slot);
+        Assert.Equal(-1, metadata.ConstantBuffers[1].Register);
         Assert.Equal(96, metadata.ConstantBuffers[1].Size);
         ShaderConstant tint = metadata.ConstantBuffers[1].Constants[1];
         Assert.Equal(64, tint.Offset);
@@ -111,6 +123,18 @@ public sealed class ShaderMetadataTests
         Assert.Empty(metadata.ConstantBuffers[1].Constants[0].DefaultValue);
         Assert.Equal(4, metadata.ConstantBuffers[1].Constants[2].ArrayLength);
         Assert.Equal(new ShaderValueType(ShaderScalarType.Int, 1, 1), metadata.ConstantBuffers[1].Constants[2].Type);
+
+        // The constants that are in no constant buffer, which a program sets one by one.
+        Assert.Equal(2, metadata.Constants.Length);
+        Assert.Equal("Model", metadata.Constants[0].Name);
+        Assert.Equal(4, metadata.Constants[0].Register);
+        Assert.Equal(4, metadata.Constants[0].RegisterCount);
+        Assert.Equal(ShaderStages.Vertex, metadata.Constants[0].Stages);
+        Assert.Equal(64, metadata.Constants[1].Offset);
+        Assert.Equal(ShaderStages.Pixel, metadata.Constants[1].Stages);
+        Assert.Equal(0.5f, BitConverter.ToSingle(metadata.Constants[1].DefaultValue, 0));
+        Assert.Equal(0, metadata.ConstantsSlot);
+        Assert.Equal(80, metadata.ConstantsSize);
 
         Assert.Equal(ShaderTextureKind.TextureCube, metadata.Textures[0].Kind);
         Assert.Equal(2, metadata.Textures[0].Slot);
@@ -127,8 +151,11 @@ public sealed class ShaderMetadataTests
 
         Assert.True(metadata.TryGetStage(ShaderStage.Pixel, out ShaderStageInfo pixel));
         Assert.Equal("PS", pixel.EntryPoint);
-        Assert.Equal(1, metadata.FindConstantBuffer("Constants"));
-        Assert.Equal(-1, metadata.FindConstantBuffer("constants"));
+        Assert.Equal(1, metadata.FindConstantBuffer("Material"));
+        Assert.Equal(-1, metadata.FindConstantBuffer("material"));
+        Assert.True(metadata.TryGetConstant("Fade", out int loose, out ShaderConstant fade));
+        Assert.Equal(-1, loose);
+        Assert.Equal(8, fade.Register);
         Assert.True(metadata.TryGetConstant("Tint", out int buffer, out ShaderConstant tint));
         Assert.Equal(1, buffer);
         Assert.Equal(64, tint.Offset);
@@ -152,6 +179,8 @@ public sealed class ShaderMetadataTests
         Assert.Empty(metadata.VertexOutputs);
         Assert.Empty(metadata.PixelOutputs);
         Assert.Empty(metadata.ConstantBuffers);
+        Assert.Empty(metadata.Constants);
+        Assert.Equal(0, metadata.ConstantsSize);
         Assert.Empty(metadata.Textures);
         Assert.Empty(metadata.Samplers);
         Assert.False(metadata.TryGetStage(ShaderStage.Vertex, out _));

@@ -43,23 +43,15 @@ namespace CS2X.Shaders
             {
                 WriteText(output, buffer.Name);
                 WriteInt32(output, buffer.Slot);
+                WriteInt32(output, buffer.Register);
                 WriteInt32(output, buffer.Size);
                 output.Add((byte)buffer.Stages);
-
-                ShaderConstant[] constants = buffer.Constants ?? Array.Empty<ShaderConstant>();
-                WriteCount(output, constants.Length, "constants of a buffer");
-                foreach (ShaderConstant constant in constants)
-                {
-                    WriteText(output, constant.Name);
-                    WriteType(output, constant.Type);
-                    WriteInt32(output, constant.Offset);
-                    WriteInt32(output, constant.Size);
-                    WriteInt32(output, constant.ArrayLength);
-                    byte[] value = constant.DefaultValue ?? Array.Empty<byte>();
-                    WriteInt32(output, value.Length);
-                    output.AddRange(value);
-                }
+                WriteConstants(output, buffer.Constants, "constants of a buffer");
             }
+
+            WriteConstants(output, desc.Constants, "constants");
+            WriteInt32(output, desc.ConstantsSlot);
+            WriteInt32(output, desc.ConstantsSize);
 
             ShaderTextureInfo[] textures = desc.Textures ?? Array.Empty<ShaderTextureInfo>();
             WriteCount(output, textures.Length, "textures");
@@ -109,6 +101,26 @@ namespace CS2X.Shaders
                 WriteType(output, element.Type);
                 WriteInt32(output, element.Stream);
                 WriteInt32(output, element.Offset);
+            }
+        }
+
+        private static void WriteConstants(List<byte> output, ShaderConstant[] constants, string what)
+        {
+            constants ??= Array.Empty<ShaderConstant>();
+            WriteCount(output, constants.Length, what);
+            foreach (ShaderConstant constant in constants)
+            {
+                WriteText(output, constant.Name);
+                WriteType(output, constant.Type);
+                WriteInt32(output, constant.Offset);
+                WriteInt32(output, constant.Size);
+                WriteInt32(output, constant.ArrayLength);
+                WriteInt32(output, constant.Register);
+                WriteInt32(output, constant.RegisterCount);
+                output.Add((byte)constant.Stages);
+                byte[] value = constant.DefaultValue ?? Array.Empty<byte>();
+                WriteInt32(output, value.Length);
+                output.AddRange(value);
             }
         }
 
