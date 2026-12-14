@@ -115,8 +115,8 @@ public sealed class CToolchain
     ///   MSVC, and Clang using its libraries   see <see cref="MsvcSetup"/>: Windows 10 from Build Tools 14.50
     ///                                         (Visual Studio 2026), Windows 7 for Visual Studio 2022, Windows
     ///                                         Vista before, Windows XP for the Windows XP setup of 2017.
-    /// GCC is not a compiler for Windows (<see cref="CToolchainLocator.GccNotForWindows"/>), and neither
-    /// is a Clang that uses another C library than Microsoft's (<see cref="CToolchainLocator.ClangForWindows"/>).
+    /// GCC is not a compiler for Windows (<see cref="CToolchainLocator.GccNotForWindows"/>). A Clang
+    /// that CS2X_CLANG names and that does not use the Microsoft C libraries has no known limit.
     /// </summary>
     public Version? MinimumOperatingSystemVersion { get; init; }
 
@@ -178,12 +178,6 @@ public sealed class CToolchain
 
         // Whatever the GCC is: one for Windows is not looked for, and one for another system is not one for Windows either.
         if (Kind == CCompilerKind.Gcc && CToolchainLocator.NotFor(Name, platform) is string notForWindows) return notForWindows;
-
-        // A Clang for Windows is one for the MSVC environment. One that uses MinGW-w64, Cygwin or MSYS is not looked for; a made-up one is refused here.
-        if (Kind == CCompilerKind.Clang && platform.OperatingSystem == OperatingSystemFamily.Windows && CToolchainLocator.ClangNotForWindows(Triple) is string otherLibrary)
-        {
-            return $"{Name} cannot build for platform '{platform.Name}': {otherLibrary}";
-        }
         if (OperatingSystem != platform.OperatingSystem)
         {
             return $"{Name} cannot build for platform '{platform.Name}': this compiler produces programs for {OperatingSystem}, the platform is {platform.Description}.";
@@ -224,9 +218,10 @@ public sealed class CToolchain
 /// On Windows, Clang is the one Microsoft provides: the LLVM that Visual Studio installs with its
 /// C++ tools, which produces programs for the MSVC environment (a target that ends in
 /// "windows-msvc") with the Microsoft C libraries. It is looked for there and nowhere else: not
-/// on PATH, not in C:\Program Files\LLVM, not in an MSYS2 installation. CS2X_CLANG still names
-/// one by hand, and a Clang that produces Windows programs with another C library (MinGW-w64,
-/// Cygwin, MSYS) is not used wherever it comes from (<see cref="ClangNotForWindows"/>). On
+/// on PATH, not in C:\Program Files\LLVM, not in an MSYS2 installation. It is the only Clang
+/// that is supported and tested on Windows. CS2X_CLANG names any other Clang by hand, and it is
+/// used as it is, whatever it produces programs for and whichever C library it uses: that is
+/// the user's own choice, unsupported and untested, and nothing here is written for it. On
 /// other systems Clang is found through CS2X_CLANG and PATH.
 ///
 /// GCC and Clang are used as they are found: one of each, for the system and architecture it was
@@ -258,20 +253,6 @@ public static partial class CToolchainLocator
         if (!string.Equals(name, "gcc", StringComparison.OrdinalIgnoreCase)) return null;
         if (platform is not NativePlatform { OperatingSystem: OperatingSystemFamily.Windows }) return null;
         return $"gcc cannot build for platform '{platform.Name}': {GccNotForWindows}";
-    }
-
-    /// <summary>Which Clang builds for a Windows platform, for messages.</summary>
-    public const string ClangForWindows = "For a Windows platform Clang is the one Microsoft provides with Visual Studio, which produces programs for the MSVC environment (a target that ends in windows-msvc). A Clang that uses MinGW-w64, Cygwin or MSYS is not supported.";
-
-    /// <summary>
-    /// Why a Clang with this target triple (-dumpmachine) is not one for Windows, or null: its
-    /// programs are Windows programs, and they do not use the Microsoft C libraries. A triple
-    /// for another system is not judged here; such a Clang simply does not build for Windows.
-    /// </summary>
-    public static string? ClangNotForWindows(string triple)
-    {
-        if (!ProducesWindowsPrograms(triple) || triple.Contains("windows-msvc", StringComparison.OrdinalIgnoreCase)) return null;
-        return $"this Clang produces programs for {triple}. {ClangForWindows}";
     }
 
     /// <summary>Every compiler found, in the order gcc, clang, msvc. On Windows there is no gcc among them.</summary>
@@ -465,7 +446,7 @@ public static partial class CToolchainLocator
     /// <summary>
     /// True for the target triple (-dumpmachine) of a compiler whose programs are Windows programs,
     /// such as "x86_64-w64-mingw32" or "x86_64-pc-windows-msvc". A GCC with such a triple is not
-    /// used, and a Clang only when it is one for the MSVC environment (<see cref="ClangNotForWindows"/>).
+    /// used. A Clang with one is a compiler for Windows.
     /// </summary>
     public static bool ProducesWindowsPrograms(string triple)
     {
@@ -497,7 +478,7 @@ public static partial class CToolchainLocator
         if (path == null)
         {
             Notes.Add(IsWindows
-                ? "clang: not found in Visual Studio (its component 'C++ Clang tools for Windows' installs it; CS2X_CLANG names another Clang for the MSVC environment by its full path)."
+                ? "clang: not found in Visual Studio (its component 'C++ Clang tools for Windows' installs it). CS2X_CLANG names any other Clang by its full path; such a Clang is not supported and not tested."
                 : "clang: not found on PATH (set CS2X_CLANG to its full path).");
             return null;
         }
@@ -510,14 +491,8 @@ public static partial class CToolchainLocator
             return null;
         }
 
-        // A Clang for Windows that uses another C library than Microsoft's is not a compiler of CS2X, wherever it was found.
-        string triple = VersionLine(path, variables, "-dumpmachine") ?? "";
-        if (ClangNotForWindows(triple) is string refusal)
-        {
-            Notes.Add($"clang: '{path}' is not used: {refusal}");
-            return null;
-        }
-        return Describe(CCompilerKind.Clang, path, version, variables, triple);
+        // Whatever it is: the one of Visual Studio, or the one CS2X_CLANG names, which is used as it is.
+        return Describe(CCompilerKind.Clang, path, version, variables);
     }
 
     private static IReadOnlyList<MsvcSetup>? _setups;
@@ -525,8 +500,9 @@ public static partial class CToolchainLocator
 
     /// <summary>
     /// A GCC or Clang with what it builds for: read from its target triple and, for Windows, from
-    /// its predefined macros. A compiler for Windows is a Clang for the MSVC environment here
-    /// (<see cref="FindGcc"/>, <see cref="FindClang"/>), which uses the Microsoft C libraries.
+    /// its predefined macros. A compiler for Windows is a Clang here (<see cref="FindGcc"/>): the
+    /// one for the MSVC environment, which uses the Microsoft C libraries, or whatever Clang
+    /// CS2X_CLANG names, about which nothing more is asked.
     /// </summary>
     private static CToolchain Describe(CCompilerKind kind, string path, string version, Dictionary<string, string> variables, string? knownTriple = null)
     {
@@ -541,7 +517,7 @@ public static partial class CToolchainLocator
             CpuArchitecture.Other;
 
         OperatingSystemFamily system =
-            lower.Contains("windows") ? OperatingSystemFamily.Windows :
+            ProducesWindowsPrograms(triple) ? OperatingSystemFamily.Windows :
             lower.Contains("linux") ? OperatingSystemFamily.Linux :
             lower.Contains("darwin") || lower.Contains("apple") ? OperatingSystemFamily.MacOS :
             OperatingSystemFamily.Other;
@@ -554,7 +530,12 @@ public static partial class CToolchainLocator
             string nul = IsWindows ? "NUL" : "/dev/null";
             string macros = ProcessRunner.Run(path, new[] { "-dM", "-E", "-x", "c", nul }, null, variables, TimeSpan.FromSeconds(30)).StandardOutput;
             Match match = Regex.Match(macros, @"^#define _MSC_VER (\d+)", RegexOptions.Multiline);
-            (minimum, reason) = MsvcSetup.MinimumOf(match.Success ? int.Parse(match.Groups[1].Value) : 0, "the Microsoft C libraries this Clang uses");
+
+            // A Clang with another C library (one CS2X_CLANG names) says nothing of the kind, and no limit is assumed for it.
+            if (match.Success || lower.Contains("msvc"))
+            {
+                (minimum, reason) = MsvcSetup.MinimumOf(match.Success ? int.Parse(match.Groups[1].Value) : 0, "the Microsoft C libraries this Clang uses");
+            }
         }
 
         return new CToolchain(kind, path, version, variables)

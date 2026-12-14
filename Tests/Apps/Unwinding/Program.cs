@@ -1,9 +1,8 @@
 using System;
 
 // Unwinding: exceptions caught in a function that also computes with floating point values kept
-// alive across calls. A C compiler keeps such values in registers the function must save, and a
-// longjmp that walks the stack through those saved registers can crash in some runs and not in
-// others (it did with a C library CS2X no longer builds with). The tests run this program many times.
+// alive across calls. A C compiler keeps such values in registers the function must save, and the
+// jump of an exception has to leave them right.
 
 public static class Program
 {

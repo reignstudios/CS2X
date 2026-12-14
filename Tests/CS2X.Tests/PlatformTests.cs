@@ -57,9 +57,6 @@ public sealed class PlatformTests
         };
     }
 
-    // A Clang that uses MinGW-w64 (the one of MSYS2), which is not a compiler for Windows, and neither is GCC.
-    private static CToolchain MinGW => Toolchain(CCompilerKind.Clang, "x86_64-w64-mingw32");
-
     private static CToolchain LinuxGcc => new(CCompilerKind.Gcc, "gcc", "test", null)
     {
         Triple = "x86_64-linux-gnu",
@@ -529,7 +526,7 @@ public sealed class PlatformTests
             Assert.Equal(new[] { "clang", "msvc" }, CToolchainLocator.NamesFor(platform));
         }
 
-        // The Clang for the MSVC environment stays (the one that uses MinGW-w64 is refused: see below).
+        // Clang stays as it is.
         Assert.Null(ClangForMsvc.CannotBuildFor(Platform("win-11")));
 
         // GCC stays the compiler for Linux, and the compiler of Native Client keeps its own name.
@@ -623,66 +620,29 @@ public sealed class PlatformTests
 
     // ---- Clang for Windows is the one of Microsoft ---------------------------------------------------
 
-    private const string ClangRefusal = "For a Windows platform Clang is the one Microsoft provides with Visual Studio, which produces programs for the MSVC environment (a target that ends in windows-msvc). A Clang that uses MinGW-w64, Cygwin or MSYS is not supported.";
-
-    [Theory]
-    [InlineData("x86_64-w64-mingw32")]
-    [InlineData("i686-w64-mingw32")]
-    [InlineData("x86_64-w64-windows-gnu")]
-    [InlineData("aarch64-w64-mingw32")]
-    [InlineData("x86_64-pc-cygwin")]
-    [InlineData("x86_64-pc-msys")]
-    public void A_Clang_that_does_not_use_the_Microsoft_C_libraries_is_refused_for_every_Windows_platform(string triple)
-    {
-        string reason = $"this Clang produces programs for {triple}. {ClangRefusal}";
-        Assert.Equal(reason, CToolchainLocator.ClangNotForWindows(triple));
-
-        CToolchain clang = Toolchain(CCompilerKind.Clang, triple);
-        foreach (NativePlatform platform in PlatformCatalog.All.OfType<NativePlatform>().Where(platform => platform.OperatingSystem == OperatingSystemFamily.Windows))
-        {
-            Assert.Equal($"clang cannot build for platform '{platform.Name}': {reason}", clang.CannotBuildFor(platform));
-        }
-    }
-
-    [Theory]
-    [InlineData("x86_64-pc-windows-msvc")]
-    [InlineData("x86_64-pc-windows-msvc19.52.37032")]
-    [InlineData("i686-pc-windows-msvc")]
-    [InlineData("aarch64-pc-windows-msvc")]
-    [InlineData("x86_64-pc-linux-gnu")]
-    [InlineData("x86_64-apple-darwin23")]
-    [InlineData("wasm32-unknown-emscripten")]
-    [InlineData("")]
-    public void A_Clang_for_the_MSVC_environment_or_for_another_system_is_not(string triple)
-    {
-        Assert.Null(CToolchainLocator.ClangNotForWindows(triple));
-    }
-
     [Fact]
-    public void Clang_for_another_system_keeps_its_own_message_and_builds_for_that_system()
-    {
-        NativePlatform linux = PlatformCatalog.ForHost(OperatingSystemFamily.Linux, new Version(6, 0), CpuArchitecture.X64, 64, Endianness.Little);
-        Assert.Null(LinuxClang.CannotBuildFor(linux));
-        Assert.Equal("clang cannot build for platform 'win-11': this compiler produces programs for Linux, the platform is Windows 11, x64.", LinuxClang.CannotBuildFor(Platform("win-11")));
-        Assert.Null(ClangForMsvc.CannotBuildFor(Platform("win-11")));
-        Assert.Null(CToolchainLocator.NotFor("clang", Platform("win-11")));
-    }
-
-    [Fact]
-    public void On_Windows_the_Clang_that_is_found_is_one_for_the_MSVC_environment()
+    public void Without_CS2X_CLANG_the_Clang_found_on_Windows_is_the_one_of_Visual_Studio()
     {
         Assert.SkipUnless(OperatingSystem.IsWindows(), "This machine is not a Windows machine.");
+        Assert.SkipUnless(string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CS2X_CLANG")), "CS2X_CLANG names a Clang, which is used as it is.");
         CToolchain? clang = CToolchainLocator.Find("clang");
         Assert.SkipWhen(clang == null, "C compiler 'clang' was not found on this machine.");
 
-        Assert.Contains("windows-msvc", clang!.Triple);
+        // The only Clang that is supported and tested: PATH, C:\Program Files\LLVM and MSYS2 are not looked at.
+        Assert.Contains(Path.Combine("VC", "Tools", "Llvm"), clang!.CompilerPath, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("windows-msvc", clang.Triple);
         Assert.Equal(OperatingSystemFamily.Windows, clang.OperatingSystem);
+    }
 
-        // Without CS2X_CLANG it is the one in a Visual Studio installation: PATH, C:\Program Files\LLVM and MSYS2 are not looked at.
-        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CS2X_CLANG")))
+    [Fact]
+    public void A_Clang_that_CS2X_CLANG_names_is_not_refused_for_its_C_library()
+    {
+        // Another Clang is the user's own choice, unsupported and untested: nothing is asked about what it uses.
+        foreach (string triple in new[] { "x86_64-w64-mingw32", "x86_64-w64-windows-gnu", "x86_64-pc-cygwin", "x86_64-pc-windows-msvc" })
         {
-            Assert.Contains(Path.Combine("VC", "Tools", "Llvm"), clang.CompilerPath, StringComparison.OrdinalIgnoreCase);
+            Assert.Null(Toolchain(CCompilerKind.Clang, triple).CannotBuildFor(Platform("win-11")));
         }
+        Assert.Null(CToolchainLocator.NotFor("clang", Platform("win-11")));
     }
 
     // ---- The generated C -------------------------------------------------------------------------

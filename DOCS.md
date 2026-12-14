@@ -442,8 +442,8 @@ The platforms of the target `hlsl`: each is a version of HLSL, which Direct3D ca
   - GCC stays the compiler of the platforms whose own toolchain it is: `nacl-gcc` of the Native Client SDK (the second table below), and `gcc` on Linux.
 - On Windows, Clang is the one Microsoft provides: the LLVM that Visual Studio installs with its component "C++ Clang tools for Windows". It produces programs for the MSVC environment (its target ends in `windows-msvc`) and uses the Microsoft C libraries.
   - It is looked for in Visual Studio and nowhere else: not on `PATH`, not in `C:\Program Files\LLVM`, not in an MSYS2 installation.
-  - `CS2X_CLANG` still names a Clang by hand. It has to be one for the MSVC environment.
-  - A Clang that produces Windows programs with another C library (MinGW-w64, Cygwin, MSYS) is not used, also when `CS2X_CLANG` names it, and is refused for every Windows platform. `cs2x toolchains` then says why.
+  - It is the only Clang that is supported and tested on Windows.
+  - `CS2X_CLANG` may name any other Clang. It is used as it is, whatever it is; such a Clang is not supported and not tested, and using it is at your own risk.
 - GCC and Clang are used as they are found, for the system and processor they were set up for. `cs2x` cannot select another processor for them.
 - `msvc` is every Visual C++ on the machine. The platform picks: the newest one that can build for it.
   - Windows 10 and Windows 11: any toolset.
@@ -580,7 +580,7 @@ Refused later, with another exit code:
 | Variable | What it does |
 |---|---|
 | `CS2X_GCC` | Full path of the GCC executable to use. A GCC that produces Windows programs is not used. |
-| `CS2X_CLANG` | Full path of the Clang executable to use. On Windows it has to be a Clang for the MSVC environment; one that uses MinGW-w64, Cygwin or MSYS is not used. |
+| `CS2X_CLANG` | Full path of the Clang executable to use. On Windows only the Clang that Microsoft provides with Visual Studio is supported and tested, and it is found without this variable; any other Clang named here is used as it is, unsupported and untested. |
 | `CS2X_VCVARS` | Full path of `vcvars64.bat`. With it, that one Visual C++ is the only one. |
 | `CS2X_BDWGC` | The BoehmGC source tree, when `--bdwgc` is not given. |
 | `CS2X_LIBATOMIC_OPS` | The libatomic_ops source tree. Only BoehmGC with real threads and Visual C++ needs it. The default is `libatomic_ops` next to the BoehmGC source. |
