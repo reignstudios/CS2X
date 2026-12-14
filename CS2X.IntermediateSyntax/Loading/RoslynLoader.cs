@@ -49,25 +49,36 @@ public sealed partial class RoslynLoader
     private readonly HashSet<string> _typeNames = new();
     private Location? _currentLocation;
 
-    private RoslynLoader(IReadOnlyList<CSharpCompilation> compilations)
+    private readonly IRRoots? _roots;
+
+    private RoslynLoader(IReadOnlyList<CSharpCompilation> compilations, IRRoots? roots)
     {
         _compilations = compilations;
         _main = compilations[^1];
+        _roots = roots;
     }
 
     /// <summary>
     /// Loads a set of compilations. The last compilation is the application and must contain the entry
-    /// point; the others are the libraries it references, CoreLib included.
+    /// point; the others are the libraries it references, CoreLib included. With
+    /// <paramref name="roots"/> the application has no entry point and is loaded from its root
+    /// classes (<see cref="IRRoots"/>).
     /// </summary>
-    public static IRLoadResult Load(IReadOnlyList<CSharpCompilation> compilations)
+    public static IRLoadResult Load(IReadOnlyList<CSharpCompilation> compilations, IRRoots? roots = null)
     {
-        var loader = new RoslynLoader(compilations);
+        var loader = new RoslynLoader(compilations, roots);
         loader.Run();
         return new IRLoadResult(loader._program, loader._diagnostics);
     }
 
     private void Run()
     {
+        if (_roots != null)
+        {
+            RunRoots(_roots);
+            return;
+        }
+
         IMethodSymbol? entry = _main.GetEntryPoint(CancellationToken.None);
         if (entry == null)
         {
@@ -95,6 +106,141 @@ public sealed partial class RoslynLoader
         Drain();
         LoadThreadEntry();
         OrderStaticConstructors();
+    }
+
+    /// <summary>
+    /// Loads a program without an entry point (<see cref="IRRoots"/>): every class of the
+    /// application that derives from the named class, in the order the application declares
+    /// them, with its marked methods and its constructor, and what those reach.
+    /// </summary>
+    private void RunRoots(IRRoots roots)
+    {
+        _program.ObjectType = GetType(_main.GetSpecialType(SpecialType.System_Object));
+        _program.StringType = GetType(_main.GetSpecialType(SpecialType.System_String));
+        _program.ArrayType = GetType(_main.GetSpecialType(SpecialType.System_Array));
+
+        INamedTypeSymbol? exception = _main.GetTypeByMetadataName("System.Exception");
+        if (exception != null) _program.ExceptionType = GetType(exception);
+
+        LoadRuntimeHelpers();
+
+        INamedTypeSymbol? baseType = _main.GetTypeByMetadataName(roots.BaseType);
+        if (baseType == null)
+        {
+            Report(InternalId, $"The core library has no class '{roots.BaseType}', which the classes of this kind of program derive from.", null);
+            return;
+        }
+
+        var candidates = new List<INamedTypeSymbol>();
+        CollectTypes(_main.Assembly.GlobalNamespace, candidates);
+        candidates.Sort((a, b) =>
+        {
+            Location? first = a.Locations.FirstOrDefault(), second = b.Locations.FirstOrDefault();
+            int order = string.Compare(first?.SourceTree?.FilePath, second?.SourceTree?.FilePath, StringComparison.OrdinalIgnoreCase);
+            if (order == 0) order = (first?.SourceSpan.Start ?? 0).CompareTo(second?.SourceSpan.Start ?? 0);
+            return order != 0 ? order : string.CompareOrdinal(a.ToDisplayString(), b.ToDisplayString());
+        });
+
+        foreach (INamedTypeSymbol candidate in candidates)
+        {
+            if (candidate.TypeKind != TypeKind.Class || candidate.IsAbstract || candidate.IsStatic) continue;
+            if (candidate.IsGenericType || candidate.ContainingType is { IsGenericType: true }) continue;
+            if (roots.TypeAttribute != null && !candidate.GetAttributes().Any(attribute => attribute.AttributeClass?.ToDisplayString() == roots.TypeAttribute)) continue;
+
+            var chain = new List<INamedTypeSymbol>();
+            bool derives = false;
+            for (INamedTypeSymbol? type = candidate; type != null; type = type.BaseType)
+            {
+                if (SymbolComparer.Equals(type, baseType))
+                {
+                    derives = true;
+                    break;
+                }
+                chain.Add(type);
+            }
+            if (!derives) continue;
+            chain.Reverse();
+
+            _currentLocation = candidate.Locations.FirstOrDefault();
+            var root = new IRRoot(GetType(candidate));
+            _program.Roots.Add(root);
+            SetUp(root.Type);
+
+            foreach (INamedTypeSymbol type in chain)
+            {
+                foreach (IMethodSymbol method in type.GetMembers().OfType<IMethodSymbol>())
+                {
+                    if (method.MethodKind != MethodKind.Ordinary || !IsRootMethod(method, roots)) continue;
+                    _currentLocation = method.Locations.FirstOrDefault();
+                    if (method.IsGenericMethod)
+                    {
+                        Unsupported($"A generic method that something outside the program calls ('{method.ToDisplayString()}')");
+                        continue;
+                    }
+                    root.Methods.Add(GetMethod(method));
+                }
+            }
+
+            IMethodSymbol? constructor = candidate.InstanceConstructors.FirstOrDefault(each => each.Parameters.Length == 0);
+            if (constructor != null) root.Constructor = GetMethod(constructor);
+        }
+
+        _currentLocation = null;
+        Drain();
+        OrderStaticConstructors();
+    }
+
+    private static void CollectTypes(INamespaceOrTypeSymbol container, List<INamedTypeSymbol> types)
+    {
+        foreach (ISymbol member in container.GetMembers())
+        {
+            if (member is INamespaceSymbol @namespace)
+            {
+                CollectTypes(@namespace, types);
+            }
+            else if (member is INamedTypeSymbol type)
+            {
+                types.Add(type);
+                CollectTypes(type, types);
+            }
+        }
+    }
+
+    private static bool IsRootMethod(IMethodSymbol method, IRRoots roots)
+    {
+        foreach (AttributeData attribute in method.GetAttributes())
+        {
+            string? name = attribute.AttributeClass?.ToDisplayString();
+            if (name != null && roots.MethodAttributes.Contains(name)) return true;
+        }
+        return false;
+    }
+
+    /// <summary>Records the attributes written on a symbol as data (<see cref="IRAttribute"/>). No type is loaded for them.</summary>
+    private static void LoadAttributes(ISymbol? symbol, List<IRAttribute> attributes)
+    {
+        if (symbol == null) return;
+        foreach (AttributeData attribute in symbol.GetAttributes())
+        {
+            if (attribute.AttributeClass == null) continue;
+            var named = new Dictionary<string, object?>();
+            foreach (KeyValuePair<string, TypedConstant> argument in attribute.NamedArguments) named[argument.Key] = AttributeValue(argument.Value);
+            attributes.Add(new IRAttribute(attribute.AttributeClass.ToDisplayString(), attribute.ConstructorArguments.Select(AttributeValue).ToArray(), named)
+            {
+                Location = ToSourceLocation(attribute.ApplicationSyntaxReference?.GetSyntax().GetLocation())
+            });
+        }
+    }
+
+    private static object? AttributeValue(TypedConstant constant)
+    {
+        return constant.Kind switch
+        {
+            TypedConstantKind.Array => constant.IsNull ? null : constant.Values.Select(AttributeValue).ToArray(),
+            TypedConstantKind.Type => (constant.Value as ITypeSymbol)?.ToDisplayString(),
+            TypedConstantKind.Error => null,
+            _ => constant.Value
+        };
     }
 
     /// <summary>
@@ -367,13 +513,21 @@ public sealed partial class RoslynLoader
             IsStatic = symbol.IsStatic,
             NativeName = GetNativeName(symbol.OriginalDefinition)
         };
+        LoadAttributes(symbol.OriginalDefinition, type.Attributes);
         Register(symbol, type);
         if (type.NativeName != null && @namespace == ThreadingNamespace) _program.UsesThreadingRuntime = true;
 
         // A value type is not an object: what C# says it inherits from (System.ValueType,
         // System.Enum, System.Object) is not part of it here (IRType.BaseType).
         if (symbol.BaseType != null && !symbol.IsValueType) type.BaseType = GetType(symbol.BaseType);
-        if (kind == IRTypeKind.Enum && symbol.EnumUnderlyingType != null) type.EnumUnderlyingType = GetType(symbol.EnumUnderlyingType);
+        if (kind == IRTypeKind.Enum && symbol.EnumUnderlyingType != null)
+        {
+            type.EnumUnderlyingType = GetType(symbol.EnumUnderlyingType);
+            foreach (IFieldSymbol member in symbol.GetMembers().OfType<IFieldSymbol>())
+            {
+                if (member.HasConstantValue && member.ConstantValue != null) type.EnumMembers.Add(new IREnumMember(member.Name, member.ConstantValue));
+            }
+        }
         if (NullableUnderlying(symbol) is { } underlying) type.NullableUnderlying = GetType(underlying);
         return type;
     }
@@ -516,6 +670,8 @@ public sealed partial class RoslynLoader
             IsVolatile = symbol.IsVolatile,
             IsThreadStatic = symbol.IsStatic && IsThreadStatic(symbol.OriginalDefinition)
         };
+        LoadAttributes(symbol.OriginalDefinition.AssociatedSymbol, field.Attributes);
+        LoadAttributes(symbol.OriginalDefinition, field.Attributes);
         _fields[symbol] = field;
         (symbol.IsStatic ? type.StaticFields : type.Fields).Add(field);
         return field;
@@ -699,8 +855,14 @@ public sealed partial class RoslynLoader
                 RefKind.Out => IRRefKind.Out,
                 _ => IRRefKind.In
             };
-            method.Parameters.Add(new IRParameter(parameter.Name, GetType(parameterType), refKind, parameter.Ordinal));
+            var irParameter = new IRParameter(parameter.Name, GetType(parameterType), refKind, parameter.Ordinal);
+            LoadAttributes(parameter.OriginalDefinition, irParameter.Attributes);
+            method.Parameters.Add(irParameter);
         }
+
+        method.IsAccessor = symbol.MethodKind is MethodKind.PropertyGet or MethodKind.PropertySet;
+        if (method.IsAccessor) LoadAttributes(symbol.OriginalDefinition.AssociatedSymbol, method.Attributes);
+        LoadAttributes(symbol.OriginalDefinition, method.Attributes);
 
         foreach (ITypeSymbol argument in symbol.TypeArguments) method.TypeArguments.Add(GetType(argument));
         foreach (ITypeSymbol argument in typeClassArguments) method.TypeArguments.Add(GetType(argument));

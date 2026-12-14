@@ -88,6 +88,13 @@ public sealed class IRType
     /// <summary>Underlying primitive of an enum.</summary>
     public IRType? EnumUnderlyingType { get; set; }
 
+    /// <summary>
+    /// The members of an enum as the program declares them, in that order. A value of an enum
+    /// is a number everywhere in the tree (an <see cref="IRLiteral"/> of the enum type); this
+    /// list is for a target that writes the names (the HLSL target declares each member).
+    /// </summary>
+    public List<IREnumMember> EnumMembers { get; } = new();
+
     public bool IsAbstract { get; set; }
     public bool IsSealed { get; set; }
 
@@ -99,6 +106,9 @@ public sealed class IRType
     /// Fields of such a type map onto members of the native type.
     /// </summary>
     public string? NativeName { get; set; }
+
+    /// <summary>The attributes written on the type (<see cref="IRAttribute"/>).</summary>
+    public List<IRAttribute> Attributes { get; } = new();
 
     /// <summary>Instance fields declared by this type (not inherited ones), in declaration order.</summary>
     public List<IRField> Fields { get; } = new();
@@ -180,6 +190,19 @@ public sealed class IRType
     public override string ToString() => FullName;
 }
 
+/// <summary>One member of an enum: its name and its value, a boxed integer of the underlying type.</summary>
+public sealed class IREnumMember
+{
+    public IREnumMember(string name, object value)
+    {
+        Name = name;
+        Value = value;
+    }
+
+    public string Name { get; }
+    public object Value { get; }
+}
+
 public sealed class IRField
 {
     public IRField(string name, IRType type, IRType declaringType, bool isStatic)
@@ -214,6 +237,9 @@ public sealed class IRField
 
     /// <summary>True for a field declared <c>volatile</c>. It matters only where threads really run at the same time.</summary>
     public bool IsVolatile { get; set; }
+
+    /// <summary>The attributes written on the field, or on the auto-property it is the storage of (<see cref="IRAttribute"/>).</summary>
+    public List<IRAttribute> Attributes { get; } = new();
 
     public override string ToString() => $"{DeclaringType.FullName}.{Name}";
 }
@@ -251,6 +277,9 @@ public sealed class IRParameter
     public IRRefKind RefKind { get; }
     public int Index { get; }
     public bool IsByReference => RefKind != IRRefKind.None;
+
+    /// <summary>The attributes written on the parameter (<see cref="IRAttribute"/>).</summary>
+    public List<IRAttribute> Attributes { get; } = new();
 
     public override string ToString() => Name;
 }
@@ -337,6 +366,12 @@ public sealed class IRMethod
     /// tells it, so the code around the call is compiled as if nothing followed it.
     /// </summary>
     public bool NeverReturns { get; set; }
+
+    /// <summary>The attributes written on the method, or on the property an accessor belongs to (<see cref="IRAttribute"/>).</summary>
+    public List<IRAttribute> Attributes { get; } = new();
+
+    /// <summary>For the accessor of a property or an indexer: true. Its name is "get_" or "set_" and the name of the property.</summary>
+    public bool IsAccessor { get; set; }
 
     public IRBlock? Body { get; set; }
     public List<IRLocal> Locals { get; } = new();
