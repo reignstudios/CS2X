@@ -49,7 +49,7 @@ public sealed class JavaTargetTests
     [Fact]
     public void The_Java_target_is_for_the_Java_platform_and_no_other_target_is()
     {
-        Assert.Equal(new[] { "c", "js", "java", "python", "brightscript" }, CS2X.CLI.Program.Targets.Select(target => target.Name));
+        Assert.Equal(new[] { "c", "js", "java", "python", "brightscript", "hlsl" }, CS2X.CLI.Program.Targets.Select(target => target.Name));
         Assert.Same(JavaCompiler.Target, Target.Find(CS2X.CLI.Program.Targets, "java"));
         Assert.Same(JavaCompiler.Target, Target.Find(CS2X.CLI.Program.Targets, "JAVA"));
         Assert.Equal("Java platforms (a Java SE release such as java-25)", JavaCompiler.Target.SupportedPlatforms);

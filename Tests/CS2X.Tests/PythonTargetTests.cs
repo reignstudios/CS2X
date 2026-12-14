@@ -42,7 +42,7 @@ public sealed class PythonTargetTests
     [Fact]
     public void The_Python_target_is_for_the_Python_platforms_and_no_other_target_is()
     {
-        Assert.Equal(new[] { "c", "js", "java", "python", "brightscript" }, CS2X.CLI.Program.Targets.Select(target => target.Name));
+        Assert.Equal(new[] { "c", "js", "java", "python", "brightscript", "hlsl" }, CS2X.CLI.Program.Targets.Select(target => target.Name));
         Assert.Same(PythonCompiler.Target, Target.Find(CS2X.CLI.Program.Targets, "python"));
         Assert.Same(PythonCompiler.Target, Target.Find(CS2X.CLI.Program.Targets, "PYTHON"));
         Assert.Equal("Python platforms (Python 3 as python-3.4, Python 2.7 as python-2.7)", PythonCompiler.Target.SupportedPlatforms);
