@@ -318,10 +318,8 @@ public sealed class DictionaryTests
     // ---- The two layouts of C ---------------------------------------------------------------------
 
     [Theory]
-    [InlineData("gcc", Dictionaries)]
     [InlineData("clang", Dictionaries)]
     [InlineData("msvc", Dictionaries)]
-    [InlineData("gcc", HashSets)]
     [InlineData("clang", HashSets)]
     [InlineData("msvc", HashSets)]
     public void On_C_they_do_what_they_do_in_dotnet_in_the_memory_layout(string compiler, string program)
@@ -341,9 +339,9 @@ public sealed class DictionaryTests
     }
 
     [Theory]
-    [InlineData("gcc", Dictionaries)]
+    [InlineData("clang", Dictionaries)]
     [InlineData("msvc", Dictionaries)]
-    [InlineData("gcc", HashSets)]
+    [InlineData("clang", HashSets)]
     [InlineData("msvc", HashSets)]
     public void The_memory_layout_builds_as_strict_C89(string compiler, string program)
     {
@@ -383,11 +381,9 @@ public sealed class DictionaryTests
     }
 
     [Theory]
-    [InlineData("gcc", "speed", false)]
     [InlineData("clang", "speed", true)]
     [InlineData("msvc", "speed", false)]
     [InlineData("msvc", "speed", true)]
-    [InlineData("gcc", "memory", false)]
     [InlineData("clang", "memory", true)]
     [InlineData("msvc", "memory", false)]
     [InlineData("msvc", "memory", true)]
@@ -489,7 +485,7 @@ public sealed class DictionaryTests
     [Theory]
     [InlineData("msvc", "speed", Dictionaries)]
     [InlineData("msvc", "memory", Dictionaries)]
-    [InlineData("gcc", "speed", HashSets)]
+    [InlineData("clang", "speed", HashSets)]
     [InlineData("msvc", "memory", HashSets)]
     public void Dictionaries_and_sets_survive_a_collection_at_every_allocation(string compiler, string layout, string program)
     {

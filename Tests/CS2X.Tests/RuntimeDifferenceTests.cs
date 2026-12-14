@@ -38,10 +38,8 @@ public sealed class RuntimeDifferenceTests
     }
 
     [Theory]
-    [InlineData("gcc", false)]
     [InlineData("clang", false)]
     [InlineData("msvc", false)]
-    [InlineData("gcc", true)]
     [InlineData("clang", true)]
     [InlineData("msvc", true)]
     public void C_runs_every_static_constructor_before_Main_in_the_documented_order(string compiler, bool multiFile)
@@ -123,10 +121,9 @@ public sealed class RuntimeDifferenceTests
     // ---- A static constructor that waits for a thread which needs its type ------------------------------
 
     [Theory]
-    [InlineData("gcc", "native")]
     [InlineData("clang", "native")]
     [InlineData("msvc", "native")]
-    [InlineData("gcc", "stackful")]
+    [InlineData("clang", "stackful")]
     [InlineData("clang", "nested")]
     [InlineData("msvc", "stackful-interleaved")]
     [InlineData("msvc", "nested-interleaved")]
@@ -158,10 +155,8 @@ public sealed class RuntimeDifferenceTests
     // ---- Numbers that leave the range of their type -----------------------------------------------------
 
     [Theory]
-    [InlineData("gcc", false)]
     [InlineData("clang", false)]
     [InlineData("msvc", false)]
-    [InlineData("gcc", true)]
     [InlineData("clang", true)]
     [InlineData("msvc", true)]
     public void C_has_the_numbers_of_dotnet_by_hand(string compiler, bool multiFile)

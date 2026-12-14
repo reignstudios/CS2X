@@ -7,13 +7,11 @@ namespace CS2X.Tests;
 
 /// <summary>
 /// An optimized build passes each C compiler the options that keep what nothing uses out of the
-/// executable (CBuilder.SizeCompileOptions and SizeLinkOptions). This test shows the effect instead
-/// of comparing command lines: it adds a function that nothing calls to a generated program and
-/// looks for it in the executable.
-///   Clang and MSVC   the linker leaves the function and its string out of an optimized build.
-///   GCC (MinGW-w64)  keeps unreferenced code (measured: removing it saves about 1 %), but an
-///                    optimized build has no symbol table, so the name of the function is gone.
-/// A build without optimization (cs2x --debug) keeps both, which also shows that the test can see them.
+/// executable (CBuilder.SizeCompileOptions). This test shows the effect instead of comparing
+/// command lines: it adds a function that nothing calls to a generated program and looks for it
+/// in the executable. With Clang and MSVC the linker leaves the function and its string out of
+/// an optimized build.
+/// A build without optimization (cs2x --debug) keeps it, which also shows that the test can see it.
 /// </summary>
 public sealed class BuildSizeTests
 {
@@ -51,7 +49,6 @@ public sealed class BuildSizeTests
     }
 
     [Theory]
-    [InlineData("gcc")]
     [InlineData("clang")]
     [InlineData("msvc")]
     public void An_optimized_executable_leaves_out_what_the_toolchain_can_drop(string compiler)
@@ -63,15 +60,7 @@ public sealed class BuildSizeTests
         byte[] plain = Build(toolchain!, optimize: false);
         byte[] optimized = Build(toolchain!, optimize: true);
 
-        if (toolchain!.Kind == CCompilerKind.Gcc)
-        {
-            Assert.True(Contains(plain, FunctionName), "The executable built without optimization has no symbol table.");
-            Assert.False(Contains(optimized, FunctionName), "The optimized executable still has a symbol table.");
-        }
-        else
-        {
-            Assert.True(Contains(plain, Text), "The executable built without optimization does not contain the unreferenced function.");
-            Assert.False(Contains(optimized, Text), "The optimized executable still contains a function that nothing calls.");
-        }
+        Assert.True(Contains(plain, Text), "The executable built without optimization does not contain the unreferenced function.");
+        Assert.False(Contains(optimized, Text), "The optimized executable still contains a function that nothing calls.");
     }
 }

@@ -11,7 +11,7 @@
 #>
 param(
     [Parameter(Mandatory = $true)] [string] $App,
-    [string] $Compiler = 'gcc',
+    [string] $Compiler = 'clang',
     [switch] $NoBuild,
     [int] $Lines = 40
 )
@@ -31,7 +31,7 @@ if (-not $NoBuild) {
     }
 }
 
-$compilers = if ($Compiler -eq 'all') { 'gcc', 'clang', 'msvc' } else { $Compiler -split ',' }
+$compilers = if ($Compiler -eq 'all') { 'clang', 'msvc' } else { $Compiler -split ',' }
 $failed = 0
 foreach ($name in $compilers) {
     $stdout = Join-Path $output "$name.out.txt"

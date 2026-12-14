@@ -296,8 +296,8 @@ internal static class TestEnvironment
     /// again. Without it the tests run one Visual C++ and no other: the latest toolset installed
     /// (<see cref="LatestMsvc"/>). Every test that would set up or build with another one (an
     /// older toolset for Windows 7, the Windows XP setup of Visual Studio 2017, a compiler pinned
-    /// by its vcvars) is paused: reported as skipped, with this variable in its reason. GCC and
-    /// Clang are not affected. Nothing of those tests or of what they test is removed.
+    /// by its vcvars) is paused: reported as skipped, with this variable in its reason. Clang is
+    /// not affected. Nothing of those tests or of what they test is removed.
     /// </summary>
     public const string OlderMsvcVariable = "CS2X_TEST_OLDER_MSVC";
 
@@ -512,9 +512,10 @@ internal static class TestEnvironment
     /// Fails when the C compiler saw a local variable read before it was assigned. Locals of
     /// generated functions start uninitialized unless the build has --stack-nulling, so no program
     /// may depend on them being zero. Every build is made with the warnings that report this
-    /// (-Wall of GCC and Clang, which includes -Wuninitialized, -Wmaybe-uninitialized and
-    /// -Wsometimes-uninitialized; C4700 of MSVC) and with optimization, which the flow analysis
-    /// of GCC needs.
+    /// (-Wall, which for Clang includes -Wuninitialized and -Wsometimes-uninitialized, and for a
+    /// GCC -Wmaybe-uninitialized as well; C4700 of MSVC) and with optimization, which the flow
+    /// analysis of GCC needs. The tests build with Clang and MSVC: GCC is not a compiler for
+    /// Windows, so what only its -Wmaybe-uninitialized reports is not seen here.
     /// </summary>
     public static void AssertNoUninitializedRead(CBuildResult built)
     {

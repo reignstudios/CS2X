@@ -65,11 +65,6 @@ public abstract class StrictC89AppTests
     }
 }
 
-public sealed class GccStrictC89AppTests : StrictC89AppTests
-{
-    protected override string Compiler => "gcc";
-}
-
 public sealed class ClangStrictC89AppTests : StrictC89AppTests
 {
     protected override string Compiler => "clang";
@@ -78,12 +73,6 @@ public sealed class ClangStrictC89AppTests : StrictC89AppTests
 public sealed class MsvcStrictC89AppTests : StrictC89AppTests
 {
     protected override string Compiler => "msvc";
-}
-
-public sealed class GccMultiFileStrictC89AppTests : StrictC89AppTests
-{
-    protected override string Compiler => "gcc";
-    protected override COutputMode OutputMode => COutputMode.MultipleFiles;
 }
 
 public sealed class ClangMultiFileStrictC89AppTests : StrictC89AppTests

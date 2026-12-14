@@ -56,11 +56,6 @@ public abstract class ThreadAppTests
     }
 }
 
-public sealed class GccThreadAppTests : ThreadAppTests
-{
-    protected override string Compiler => "gcc";
-}
-
 public sealed class ClangThreadAppTests : ThreadAppTests
 {
     protected override string Compiler => "clang";
@@ -106,11 +101,6 @@ public abstract class ThreadReportTests
         Assert.True(TestEnvironment.ThreadFile(program, "stderr", "txt", setup) != null, $"'{program}' has no stderr.{setup.ModelName}.txt.");
         ThreadSetup.BuildRunAndCompare(program, setup, BuildOptions.Default, COutputMode.SingleFile, toolchain!);
     }
-}
-
-public sealed class GccThreadReportTests : ThreadReportTests
-{
-    protected override string Compiler => "gcc";
 }
 
 public sealed class ClangThreadReportTests : ThreadReportTests
@@ -160,11 +150,6 @@ public abstract class ThreadStrictC89Tests
             multiFile ? COutputMode.MultipleFiles : COutputMode.SingleFile, toolchain!,
             variant: "c89", buildOptions: new CBuildOptions { Standard = CStandard.C89 });
     }
-}
-
-public sealed class GccThreadStrictC89Tests : ThreadStrictC89Tests
-{
-    protected override string Compiler => "gcc";
 }
 
 public sealed class ClangThreadStrictC89Tests : ThreadStrictC89Tests

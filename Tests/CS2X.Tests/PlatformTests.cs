@@ -57,7 +57,16 @@ public sealed class PlatformTests
         };
     }
 
-    private static CToolchain MinGW => Toolchain(CCompilerKind.Gcc, "x86_64-w64-mingw32");
+    // A Clang that uses MinGW-w64 (the one of MSYS2). GCC is not a compiler for Windows.
+    private static CToolchain MinGW => Toolchain(CCompilerKind.Clang, "x86_64-w64-mingw32");
+
+    private static CToolchain LinuxGcc => new(CCompilerKind.Gcc, "gcc", "test", null)
+    {
+        Triple = "x86_64-linux-gnu",
+        OperatingSystem = OperatingSystemFamily.Linux,
+        Architecture = CpuArchitecture.X64
+    };
+
     private static CToolchain ClangForMsvc => Toolchain(CCompilerKind.Clang, "x86_64-pc-windows-msvc");
     private static CToolchain Msvc => Toolchain(CCompilerKind.Msvc, "");
 
@@ -362,6 +371,8 @@ public sealed class PlatformTests
     {
         Assert.Equal(new[] { "-std=c89", "-pedantic-errors" }, CBuilder.StandardOptions(MinGW, CStandard.C89));
         Assert.Equal(new[] { "-std=c99", "-pedantic-errors" }, CBuilder.StandardOptions(MinGW, CStandard.C99));
+        Assert.Equal(new[] { "-std=c89", "-pedantic-errors" }, CBuilder.StandardOptions(LinuxGcc, CStandard.C89));
+        Assert.Equal(new[] { "-std=c11", "-pedantic-errors" }, CBuilder.StandardOptions(LinuxGcc, CStandard.C11));
         Assert.Equal(new[] { "-std=c11", "-pedantic-errors" }, CBuilder.StandardOptions(ClangForMsvc, CStandard.C11));
         Assert.Equal(new[] { "-std=c17", "-pedantic-errors" }, CBuilder.StandardOptions(ClangForMsvc, CStandard.C17));
 
@@ -391,7 +402,9 @@ public sealed class PlatformTests
     [InlineData("win-11-arm64", "-march=armv8.1-a")]
     public void GCC_and_Clang_get_the_CPU_features_of_the_platform_and_no_others(string name, string options)
     {
+        // The options are those of the platform's processor, and GCC and Clang take the same ones.
         NativePlatform platform = Platform(name);
+        Assert.Equal(options, string.Join(" ", CBuilder.CpuOptions(LinuxGcc, platform)));
         Assert.Equal(options, string.Join(" ", CBuilder.CpuOptions(MinGW, platform)));
         Assert.Equal(options, string.Join(" ", CBuilder.CpuOptions(ClangForMsvc, platform)));
     }
@@ -464,7 +477,7 @@ public sealed class PlatformTests
         Assert.Null(modern.CannotBuildFor(Platform("win-11")));
         Assert.Equal("msvc cannot build for platform 'win-7': it is too new.", modern.CannotBuildFor(Platform("win-7")));
 
-        CToolchain old = Toolchain(CCompilerKind.Gcc, "x86_64-w64-mingw32", new Version(6, 1));
+        CToolchain old = Toolchain(CCompilerKind.Clang, "x86_64-w64-mingw32", new Version(6, 1));
         Assert.Null(old.CannotBuildFor(Platform("win-7")));
         Assert.Null(old.CannotBuildFor(Platform("win-11")));
 
@@ -473,7 +486,7 @@ public sealed class PlatformTests
         Assert.Contains("is set up for x64, the platform is arm64", modern.CannotBuildFor(Platform("win-11-arm64")));
         Assert.Contains("produces programs for Windows, the platform is Mac OS 9, PowerPC", modern.CannotBuildFor(ClassicMacOS9()));
 
-        // GCC and Clang are used as they were found.
+        // Clang is used as it was found.
         Assert.EndsWith("the platform is x86. cs2x cannot select another architecture of a compiler yet.", old.CannotBuildFor(Platform("win-10-x86")));
 
         // Windows XP: the message says what it takes.

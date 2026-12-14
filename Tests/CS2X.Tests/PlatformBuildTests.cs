@@ -12,8 +12,8 @@ namespace CS2X.Tests;
 /// What this machine can show and what it cannot: it runs one Windows version on one CPU, so a
 /// program built for an older Windows is shown to carry that system in its header and to start
 /// and work here, not on the oldest machine its platform allows. That a compiler is refused for a
-/// platform it cannot serve (win-7 with the compilers of 2026, a 32-bit platform with GCC or Clang
-/// for x64, ARM64 without its compiler) is shown in full.
+/// platform it cannot serve (win-7 with the compilers of 2026, a 32-bit platform with a Clang
+/// for x64, ARM64 without its compiler, any Windows platform with GCC) is shown in full.
 ///
 /// Compilers are looked up for the platform (CToolchainLocator.Find(name, platform)): "msvc" is every
 /// Visual C++ on the machine, and the platform picks the newest one that serves it.
@@ -48,7 +48,7 @@ public sealed class PlatformBuildTests
 
     public static IEnumerable<TheoryDataRow<string, string>> ModernPlatforms()
     {
-        foreach (string compiler in new[] { "gcc", "clang", "msvc" })
+        foreach (string compiler in new[] { "clang", "msvc" })
         {
             foreach (string platform in new[] { "win-10", "win-11" }) yield return new TheoryDataRow<string, string>(compiler, platform);
         }
@@ -108,7 +108,6 @@ public sealed class PlatformBuildTests
     }
 
     [Theory]
-    [InlineData("gcc")]
     [InlineData("clang")]
     [InlineData("msvc")]
     public void The_same_generated_C_builds_as_C89_when_asked(string compiler)
@@ -135,7 +134,6 @@ public sealed class PlatformBuildTests
     }
 
     [Theory]
-    [InlineData("gcc")]
     [InlineData("clang")]
     [InlineData("msvc")]
     public void A_compiler_that_cannot_produce_Windows_7_programs_is_refused_for_win_7(string compiler)
@@ -162,16 +160,14 @@ public sealed class PlatformBuildTests
         }
         else
         {
-            // A compiler that still serves Windows 7 (an older Visual C++, a MinGW-w64 with msvcrt.dll).
+            // A compiler that still serves Windows 7 (an older Visual C++, a Clang that uses a MinGW-w64 with msvcrt.dll).
             Assert.True(built.Success, $"Building with {compiler} failed:\n{built.Log}");
             Assert.Equal(new Version(6, 1), ReadVersions(built.ExecutablePath!).Subsystem);
         }
     }
 
     [Theory]
-    [InlineData("gcc", "win-10-x86")]
     [InlineData("clang", "win-10-x86")] // Visual C++ is chosen by the platform and builds it: see the tests of Visual C++ below
-    [InlineData("gcc", "win-11-arm64")]
     [InlineData("clang", "win-11-arm64")]
     [InlineData("msvc", "win-11-arm64")]
     public void A_compiler_for_another_architecture_is_refused(string compiler, string name)
@@ -605,7 +601,6 @@ public sealed class PlatformBuildTests
     }
 
     [Theory]
-    [InlineData("gcc", null)]
     [InlineData("clang", null)]
     [InlineData("msvc", null)]
     [InlineData("msvc", "win-10-x86")]
@@ -664,10 +659,8 @@ public sealed class PlatformBuildTests
     }
 
     [Theory]
-    [InlineData("gcc", "native")]
     [InlineData("clang", "native")]
     [InlineData("msvc", "native")]
-    [InlineData("gcc", "stackful")]
     [InlineData("clang", "stackful")]
     [InlineData("msvc", "stackful")]
     public void The_collectors_for_threads_have_the_least_allocation_of_the_platform_too(string compiler, string threads)

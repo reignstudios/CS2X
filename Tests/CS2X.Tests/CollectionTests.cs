@@ -427,11 +427,9 @@ public sealed class CollectionTests
     }
 
     [Theory]
-    [InlineData("gcc", "speed", false)]
     [InlineData("clang", "speed", true)]
     [InlineData("msvc", "speed", false)]
     [InlineData("msvc", "speed", true)]
-    [InlineData("gcc", "memory", false)]
     [InlineData("clang", "memory", true)]
     [InlineData("msvc", "memory", false)]
     [InlineData("msvc", "memory", true)]
@@ -445,10 +443,8 @@ public sealed class CollectionTests
     }
 
     [Theory]
-    [InlineData("gcc", "speed")]
     [InlineData("clang", "speed")]
     [InlineData("msvc", "speed")]
-    [InlineData("gcc", "memory")]
     [InlineData("clang", "memory")]
     [InlineData("msvc", "memory")]
     public void On_C_lists_do_what_they_do_in_dotnet_in_both_layouts(string compiler, string layout)
@@ -458,8 +454,7 @@ public sealed class CollectionTests
     }
 
     [Theory]
-    [InlineData("gcc", false)]
-    [InlineData("gcc", true)]
+    [InlineData("clang", true)]
     [InlineData("clang", false)]
     [InlineData("msvc", false)]
     [InlineData("msvc", true)]
@@ -534,10 +529,8 @@ public sealed class CollectionTests
     // ---- A list that is changed while a foreach walks it ------------------------------------------
 
     [Theory]
-    [InlineData("gcc", "speed")]
     [InlineData("clang", "speed")]
     [InlineData("msvc", "speed")]
-    [InlineData("gcc", "memory")]
     [InlineData("clang", "memory")]
     [InlineData("msvc", "memory")]
     public void On_C_a_list_changed_while_it_is_walked_is_walked_as_it_now_is(string compiler, string layout)
@@ -591,10 +584,8 @@ public sealed class CollectionTests
     // ---- The collector --------------------------------------------------------------------------
 
     [Theory]
-    [InlineData("gcc", "speed")]
     [InlineData("clang", "speed")]
     [InlineData("msvc", "speed")]
-    [InlineData("gcc", "memory")]
     [InlineData("clang", "memory")]
     [InlineData("msvc", "memory")]
     public void Lists_and_their_enumerators_survive_a_collection_at_every_allocation(string compiler, string layout)

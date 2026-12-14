@@ -73,11 +73,6 @@ public abstract class AppTests
     }
 }
 
-public sealed class GccAppTests : AppTests
-{
-    protected override string Compiler => "gcc";
-}
-
 public sealed class ClangAppTests : AppTests
 {
     protected override string Compiler => "clang";
@@ -86,12 +81,6 @@ public sealed class ClangAppTests : AppTests
 public sealed class MsvcAppTests : AppTests
 {
     protected override string Compiler => "msvc";
-}
-
-public sealed class GccMultiFileAppTests : AppTests
-{
-    protected override string Compiler => "gcc";
-    protected override COutputMode OutputMode => COutputMode.MultipleFiles;
 }
 
 public sealed class ClangMultiFileAppTests : AppTests

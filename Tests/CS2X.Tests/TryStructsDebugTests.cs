@@ -28,7 +28,6 @@ public sealed class TryStructsDebugTests
     }
 
     [Theory]
-    [InlineData("gcc")]
     [InlineData("clang")]
     [InlineData("msvc")]
     public void Prints_the_expected_output_without_optimization(string compiler)

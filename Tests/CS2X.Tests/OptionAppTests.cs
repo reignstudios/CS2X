@@ -88,11 +88,6 @@ public abstract class OptionAppTests
     }
 }
 
-public sealed class GccOptionAppTests : OptionAppTests
-{
-    protected override string Compiler => "gcc";
-}
-
 public sealed class ClangOptionAppTests : OptionAppTests
 {
     protected override string Compiler => "clang";
@@ -101,12 +96,6 @@ public sealed class ClangOptionAppTests : OptionAppTests
 public sealed class MsvcOptionAppTests : OptionAppTests
 {
     protected override string Compiler => "msvc";
-}
-
-public sealed class GccMultiFileOptionAppTests : OptionAppTests
-{
-    protected override string Compiler => "gcc";
-    protected override COutputMode OutputMode => COutputMode.MultipleFiles;
 }
 
 public sealed class ClangMultiFileOptionAppTests : OptionAppTests
