@@ -106,10 +106,14 @@ public static partial class CToolchainLocator
         _ => "the PNaCl Clang of the Native Client SDK"
     };
 
-    /// <summary>The compilers that can be asked for by name for a platform: the three native ones, or the one of a hosted platform.</summary>
+    /// <summary>
+    /// The compilers that can be asked for by name for a platform: the native ones (without gcc
+    /// for a Windows platform, <see cref="NotFor"/>), or the one of a hosted platform.
+    /// </summary>
     public static IReadOnlyList<string> NamesFor(Platform platform)
     {
-        return platform is HostedPlatform hosted ? new[] { HostedName(hosted) } : KnownNames;
+        if (platform is HostedPlatform hosted) return new[] { HostedName(hosted) };
+        return KnownNames.Where(name => NotFor(name, platform) == null).ToArray();
     }
 
     /// <summary>

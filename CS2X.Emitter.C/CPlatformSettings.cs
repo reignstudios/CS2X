@@ -24,9 +24,9 @@ public enum CStandard
 ///
 ///   platform                                     C standard   why
 ///   Windows 7 and later                          C11          the compilers CS2X builds with for these systems
-///                                                             have it (MSVC from Visual Studio 2019 16.8, GCC
-///                                                             from 4.9, Clang from 3.1)
-///   Linux, macOS (the host, without a profile)   C11          the same compilers
+///                                                             have it (MSVC from Visual Studio 2019 16.8, Clang
+///                                                             from 3.1)
+///   Linux, macOS (the host, without a profile)   C11          GCC from 4.9 and Clang from 3.1 have it
 ///   WebAssembly, asm.js, Portable Native Client  C11          their compilers are Clang (Emscripten; the PNaCl
 ///                                                             toolchain of Pepper 37 is Clang 3.4)
 ///   Native Client                                C99          its compiler in the SDK of Pepper 37 is GCC 4.4.3,

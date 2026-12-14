@@ -73,7 +73,7 @@ public sealed class CToolchain
 
     /// <summary>
     /// What the compiler builds for, as GCC and Clang name it (their target triple, -dumpmachine), such as
-    /// "x86_64-w64-mingw32" or "x86_64-pc-windows-msvc". Empty for MSVC or when unknown.
+    /// "x86_64-linux-gnu" or "x86_64-pc-windows-msvc". Empty for MSVC or when unknown.
     /// </summary>
     public string Triple { get; init; } = "";
 
@@ -115,9 +115,11 @@ public sealed class CToolchain
     ///   MSVC, and Clang using its libraries   see <see cref="MsvcSetup"/>: Windows 10 from Build Tools 14.50
     ///                                         (Visual Studio 2026), Windows 7 for Visual Studio 2022, Windows
     ///                                         Vista before, Windows XP for the Windows XP setup of 2017.
-    ///   MinGW-w64 with the Universal CRT      Windows 10: the Universal CRT is part of Windows since 10, and
+    ///   Clang using MinGW-w64 (MSYS2):
+    ///     with the Universal CRT              Windows 10: the Universal CRT is part of Windows since 10, and
     ///                                         MSYS2 states that its UCRT toolchains target Windows 10 and later.
-    ///   MinGW-w64 with msvcrt.dll             Windows 7.
+    ///     with msvcrt.dll                     Windows 7.
+    /// GCC is not a compiler for Windows (<see cref="CToolchainLocator.GccNotForWindows"/>).
     /// </summary>
     public Version? MinimumOperatingSystemVersion { get; init; }
 
@@ -176,6 +178,9 @@ public sealed class CToolchain
         {
             return $"{Name} cannot build for platform '{platform.Name}': this compiler produces programs for a hosted platform ({Triple}), the platform is {platform.Description}.";
         }
+
+        // Whatever the GCC is: one for Windows is not looked for, and one for another system is not one for Windows either.
+        if (Kind == CCompilerKind.Gcc && CToolchainLocator.NotFor(Name, platform) is string notForWindows) return notForWindows;
         if (OperatingSystem != platform.OperatingSystem)
         {
             return $"{Name} cannot build for platform '{platform.Name}': this compiler produces programs for {OperatingSystem}, the platform is {platform.Description}.";
@@ -183,6 +188,7 @@ public sealed class CToolchain
         if (Architecture != platform.Architecture)
         {
             // Visual C++ is looked up per platform (CToolchainLocator.Find(name, platform)); GCC and Clang are used as they were found.
+            // (A GCC gets here for a platform that is not Windows.)
             string other = SearchNote ?? (Kind == CCompilerKind.Msvc
                 ? "CToolchainLocator.Find(\"msvc\", platform) finds the Visual C++ for a platform."
                 : "cs2x cannot select another architecture of a compiler yet.");
@@ -192,7 +198,7 @@ public sealed class CToolchain
         if (MinimumOperatingSystemVersion != null && platform.OperatingSystemVersion < MinimumOperatingSystemVersion)
         {
             string windowsXP = platform.OperatingSystem == OperatingSystemFamily.Windows && platform.OperatingSystemVersion < new Version(6, 0)
-                ? " Windows XP needs the Windows XP setup of Visual Studio 2017 (its 14.1x compiler with 'C++ Windows XP Support for VS 2017 (v141) tools', which brings Windows SDK 7.1A) or a MinGW-w64 that uses msvcrt.dll."
+                ? " Windows XP needs the Windows XP setup of Visual Studio 2017 (its 14.1x compiler with 'C++ Windows XP Support for VS 2017 (v141) tools', which brings Windows SDK 7.1A)."
                 : "";
             return $"{Name} cannot build for platform '{platform.Name}': {MinimumOperatingSystemReason}{windowsXP}{(SearchNote != null ? " " + SearchNote : "")}";
         }
@@ -205,6 +211,12 @@ public sealed class CToolchain
 /// normally lives and can be pinned with an environment variable:
 ///   CS2X_GCC, CS2X_CLANG  full path of the compiler executable
 ///   CS2X_VCVARS           full path of vcvars64.bat (MSVC); with it, that one setup is the only Visual C++
+///
+/// GCC is a compiler for Linux and for the platforms whose own toolchain it is (the Native
+/// Client SDK: HostedToolchains). It is not one for Windows: a GCC that produces Windows programs
+/// (MinGW-w64, as MSYS2 installs it) is not looked for, one that is found on PATH or pinned is
+/// not used, and "gcc" is refused for every Windows platform (<see cref="NotFor"/>). The
+/// compilers for Windows are Clang and Visual C++.
 ///
 /// GCC and Clang are used as they are found: one of each, for the system and architecture it was
 /// built for. Visual C++ is different. A machine can have several versions side by side, each
@@ -222,7 +234,22 @@ public static partial class CToolchainLocator
 
     public static readonly IReadOnlyList<string> KnownNames = new[] { "gcc", "clang", "msvc" };
 
-    /// <summary>Every compiler found, in the order gcc, clang, msvc.</summary>
+    /// <summary>Why GCC is refused for a Windows platform, for messages.</summary>
+    public const string GccNotForWindows = "GCC is not supported for Windows platforms. The C compilers for a Windows platform are clang and msvc.";
+
+    /// <summary>
+    /// Why the compiler of this name is not one for a platform, whatever this machine has, or
+    /// null: "gcc" for a Windows platform. It is asked before a compiler is looked up, so the
+    /// answer is the same on a machine with a GCC and on one without.
+    /// </summary>
+    public static string? NotFor(string name, Platform platform)
+    {
+        if (!string.Equals(name, "gcc", StringComparison.OrdinalIgnoreCase)) return null;
+        if (platform is not NativePlatform { OperatingSystem: OperatingSystemFamily.Windows }) return null;
+        return $"gcc cannot build for platform '{platform.Name}': {GccNotForWindows}";
+    }
+
+    /// <summary>Every compiler found, in the order gcc, clang, msvc. On Windows there is no gcc among them.</summary>
     public static IReadOnlyList<CToolchain> FindAll()
     {
         lock (Gate)
@@ -348,6 +375,7 @@ public static partial class CToolchainLocator
         return null;
     }
 
+    /// <summary>Where MSYS2 is installed. Only Clang is looked for there.</summary>
     private static IEnumerable<string> Msys2Roots()
     {
         if (!IsWindows) yield break;
@@ -385,18 +413,12 @@ public static partial class CToolchainLocator
         string? pinned = Environment.GetEnvironmentVariable("CS2X_GCC");
         if (!string.IsNullOrEmpty(pinned)) candidates.Add(pinned);
         foreach (string directory in PathDirectories()) candidates.Add(Path.Combine(directory, Executable("gcc")));
-        foreach (string root in Msys2Roots())
-        {
-            foreach (string environment in new[] { "ucrt64", "mingw64", "clang64", "mingw32" })
-            {
-                candidates.Add(Path.Combine(root, environment, "bin", "gcc.exe"));
-            }
-        }
 
         string? path = FirstExisting(candidates);
         if (path == null)
         {
-            Notes.Add("gcc: not found on PATH or in an MSYS2 installation (set CS2X_GCC to its full path).");
+            // On Windows nothing is missing: GCC is not a compiler for the platforms a Windows machine builds for.
+            if (!IsWindows) Notes.Add("gcc: not found on PATH (set CS2X_GCC to its full path).");
             return null;
         }
 
@@ -414,7 +436,25 @@ public static partial class CToolchainLocator
             Notes.Add($"gcc: '{path}' is Clang ({version}), not GCC.");
             return null;
         }
-        return Describe(CCompilerKind.Gcc, path, version, variables);
+
+        // A GCC for Windows (MinGW-w64, Cygwin) is not a compiler of CS2X, wherever it was found.
+        string triple = VersionLine(path, variables, "-dumpmachine") ?? "";
+        if (ProducesWindowsPrograms(triple))
+        {
+            Notes.Add($"gcc: '{path}' produces programs for Windows ({triple}) and is not used. {GccNotForWindows}");
+            return null;
+        }
+        return Describe(CCompilerKind.Gcc, path, version, variables, triple);
+    }
+
+    /// <summary>
+    /// True for the target triple (-dumpmachine) of a compiler whose programs are Windows programs,
+    /// such as "x86_64-w64-mingw32". A GCC with such a triple is not used.
+    /// </summary>
+    public static bool ProducesWindowsPrograms(string triple)
+    {
+        string lower = triple.ToLowerInvariant();
+        return lower.Contains("mingw") || lower.Contains("windows") || lower.Contains("cygwin") || lower.Contains("msys");
     }
 
     private static CToolchain? FindClang()
@@ -463,10 +503,14 @@ public static partial class CToolchainLocator
     private static IReadOnlyList<MsvcSetup>? _setups;
     private static readonly Dictionary<MsvcSetup, CToolchain?> SetupToolchains = new();
 
-    /// <summary>A GCC or Clang with what it builds for: read from its target triple and, on Windows, from its predefined macros.</summary>
-    private static CToolchain Describe(CCompilerKind kind, string path, string version, Dictionary<string, string> variables)
+    /// <summary>
+    /// A GCC or Clang with what it builds for: read from its target triple and, for Windows, from
+    /// its predefined macros. A compiler for Windows is a Clang here (<see cref="FindGcc"/>): one
+    /// that uses the Microsoft C libraries, or one that uses MinGW-w64.
+    /// </summary>
+    private static CToolchain Describe(CCompilerKind kind, string path, string version, Dictionary<string, string> variables, string? knownTriple = null)
     {
-        string triple = VersionLine(path, variables, "-dumpmachine") ?? "";
+        string triple = knownTriple ?? VersionLine(path, variables, "-dumpmachine") ?? "";
         string lower = triple.ToLowerInvariant();
 
         CpuArchitecture architecture =
@@ -496,7 +540,7 @@ public static partial class CToolchainLocator
                 bool universal = Regex.IsMatch(macros, @"^#define _UCRT\b", RegexOptions.Multiline);
                 minimum = universal ? Windows10 : Windows7;
                 reason = universal
-                    ? "this MinGW-w64 uses the Universal C runtime, which is part of Windows only since Windows 10 (a MinGW-w64 that uses msvcrt.dll can build for Windows 7)."
+                    ? "this MinGW-w64 uses the Universal C runtime, which is part of Windows only since Windows 10."
                     : "this MinGW-w64 produces programs for Windows 7 and later.";
             }
             else

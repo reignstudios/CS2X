@@ -98,7 +98,7 @@ public sealed class CBuildResult
 /// object file section limit. An optimized build is -O2 or /O2, except with a Visual C++ whose
 /// optimizer is known to compile correct C wrongly, which is given /O2 without that part
 /// (OptimizeOptions, MsvcOptimizerFaults). Optimized builds also get the options that let the linker leave out what nothing references
-/// (SizeCompileOptions, SizeLinkOptions).
+/// (SizeCompileOptions).
 ///
 /// Every translation unit of an emit is compiled and linked by one compiler invocation, whether
 /// the emit is a single file or many.
@@ -277,11 +277,7 @@ public static partial class CBuilder
             arguments.Add("-fno-strict-aliasing");
             if (options.Optimize) arguments.AddRange(OptimizeOptions(toolchain)); else arguments.Add("-O0");
             if (!options.Optimize) arguments.Add("-g");
-            if (options.Optimize)
-            {
-                arguments.AddRange(SizeCompileOptions(toolchain));
-                arguments.AddRange(SizeLinkOptions(toolchain));
-            }
+            if (options.Optimize) arguments.AddRange(SizeCompileOptions(toolchain));
             foreach (string define in collectorDefines.Concat(toolchain.Defines).Concat(settings.Defines).Concat(emit.Defines)) arguments.Add("-D" + define);
 
             foreach (string include in includes)
@@ -295,7 +291,6 @@ public static partial class CBuilder
             arguments.Add("-o");
             arguments.Add(executable);
             if (!IsWindows) arguments.Add("-lm");
-            else if (toolchain.Kind == CCompilerKind.Gcc) arguments.Add("-static-libgcc");
         }
 
         ProcessResult result = toolchain.Run(arguments, emit.OutputDirectory, TimeSpan.FromMinutes(10));
@@ -424,7 +419,8 @@ public static partial class CBuilder
     /// executable (its subsystem version; Windows refuses to start a program whose subsystem
     /// version is newer than itself). Nothing for other systems.
     ///
-    /// MinGW-w64 is held at 6.02 (Windows 8). Windows 8.1 and later refuse to start an executable
+    /// MinGW-w64, which a Clang from MSYS2 uses (GCC is not a compiler for Windows), is held at
+    /// 6.02 (Windows 8). Windows 8.1 and later refuse to start an executable
     /// whose subsystem version is 6.03 or higher unless its load configuration has a security
     /// cookie, which the MinGW-w64 runtime does not provide (mingw-w64 bug 968; seen here with
     /// GCC 16.2: such a program ends with 0xC000007B before main). The required operating system
@@ -477,9 +473,6 @@ public static partial class CBuilder
     ///          unreferenced sections by default; /Gw does the same for data. About 1.5 % smaller.
     ///   Clang  targeting the MSVC environment links with the same linker but puts all code of a
     ///          translation unit into one section unless told otherwise. About 20 to 28 % smaller.
-    ///   GCC    for Windows (MinGW-w64): not used. --gc-sections saves about 1 % there, and
-    ///          -fdata-sections moves the zero-initialized data of BoehmGC into the file, which
-    ///          more than doubles it.
     /// </summary>
     private static IReadOnlyList<string> SizeCompileOptions(CToolchain toolchain)
     {
@@ -492,17 +485,6 @@ public static partial class CBuilder
             default:
                 return Array.Empty<string>();
         }
-    }
-
-    /// <summary>
-    /// Linker options that make an optimized executable smaller. GCC for Windows writes the symbol
-    /// table into the executable, about a third of its size; -s leaves it out. A build without
-    /// optimization (cs2x --debug) keeps it, with the debug information.
-    /// </summary>
-    private static IReadOnlyList<string> SizeLinkOptions(CToolchain toolchain)
-    {
-        bool mingw = toolchain.Kind == CCompilerKind.Gcc && toolchain.Triple.Contains("mingw", StringComparison.OrdinalIgnoreCase);
-        return mingw ? new[] { "-s" } : Array.Empty<string>();
     }
 
     private static void Append(StringBuilder log, ProcessResult result)

@@ -105,7 +105,7 @@ public sealed class MsvcSetup
     {
         if (compilerVersion >= 1950)
         {
-            return (Windows10, $"{what} (MSVC Build Tools 14.50 or later, compiler version 19.50 or later) produce programs for Windows 10 and later only. An older Visual C++ or a MinGW-w64 that uses msvcrt.dll can build for Windows 7.");
+            return (Windows10, $"{what} (MSVC Build Tools 14.50 or later, compiler version 19.50 or later) produce programs for Windows 10 and later only. An older Visual C++ can build for Windows 7.");
         }
         if (compilerVersion >= 1930)
         {

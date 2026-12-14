@@ -58,7 +58,7 @@ The output directory of the target `c` also gets `cs2x-output.txt`, which lists 
 
 | Option | Values | Default | What it does |
 |---|---|---|---|
-| `-c <names>`, `--compiler <names>` | `gcc`, `clang`, `msvc`, `all`, `auto`; several separated by commas; `javac` for the target `java`; `fxc` or `dxc` for the target `hlsl` | none: only source is written; for the target `hlsl` the compiler of the version | Also builds an executable with each compiler named. `all` is every compiler found. `auto` is the first of `gcc`, `clang`, `msvc` that can build for the platform. A hosted platform has one compiler of its own (`emcc`, `emcc-fastcomp`, `nacl-gcc` or `pnacl-clang`): `auto` and `all` are that one, and no other compiler builds for it. Refused for the targets `js`, `python` and `brightscript`: JavaScript, Python and BrightScript are not compiled. For the target `java` the one compiler is `javac`, the Java compiler of a JDK, which builds `<project>.jar`; `auto` is the same, and any other name is refused. For the target `hlsl` the stages of a shader are compiled with or without the option, by the compiler of the version: `fxc` up to `hlsl-5.1` and `dxc` for `hlsl-6.0`. The option names that one compiler, or `auto`, which is the same; the other compiler, two names, and any other name are refused (see "Compilers"). |
+| `-c <names>`, `--compiler <names>` | `gcc`, `clang`, `msvc`, `all`, `auto`; several separated by commas; `javac` for the target `java`; `fxc` or `dxc` for the target `hlsl` | none: only source is written; for the target `hlsl` the compiler of the version | Also builds an executable with each compiler named. `all` is every compiler found. `auto` is the first of `gcc`, `clang`, `msvc` that can build for the platform. For a Windows platform the compilers are `clang` and `msvc`: `gcc` is not supported for Windows, is refused there, and is not among `all` and `auto` (see "Compilers"). A hosted platform has one compiler of its own (`emcc`, `emcc-fastcomp`, `nacl-gcc` or `pnacl-clang`): `auto` and `all` are that one, and no other compiler builds for it. Refused for the targets `js`, `python` and `brightscript`: JavaScript, Python and BrightScript are not compiled. For the target `java` the one compiler is `javac`, the Java compiler of a JDK, which builds `<project>.jar`; `auto` is the same, and any other name is refused. For the target `hlsl` the stages of a shader are compiled with or without the option, by the compiler of the version: `fxc` up to `hlsl-5.1` and `dxc` for `hlsl-6.0`. The option names that one compiler, or `auto`, which is the same; the other compiler, two names, and any other name are refused (see "Compilers"). |
 | `--run` | | off | Runs each executable after building it. Without `--compiler` it uses `auto`. A program that runs longer than 10 minutes is stopped. For the target `js` it runs the program with node.js. For the target `java` it runs the `.jar` with the Java virtual machine of the JDK that built it. For the target `python` it runs the program with the Python of its platform. For the target `brightscript` it runs the program in brs-node, a simulator of Roku OS (see "Compilers"). Refused for the target `hlsl`: a shader does not run by itself. |
 | `--debug` | | off | Builds without optimization and with debug information. Without it the build is optimized (`-O2`, `/O2`; a Visual C++ that is given less is under "Compilers"). For the target `js` the generated code is the same; a program then says once for each method of `GC` it calls, on standard error, what that method does not do there. For the target `java` the classes keep the names of locals and parameters (`javac -g`), and an exception of the program records where it was thrown, for a debugger. For the target `python` what is made from the C# is the same; a program then says once for each method of `GC` it calls, on standard error, what Python cannot answer. For the target `brightscript` what is made from the C# is the same as well; a program then says once for each method of `GC` it calls what BrightScript cannot answer: on the debug console of the device, and on standard error with `--run`. For the target `hlsl` the HLSL is the same; its stages are compiled without optimization and with debug information (`/Od /Zi`). |
 | `-q`, `--quiet` | | off | Prints only diagnostics and what the program prints. |
@@ -432,10 +432,14 @@ The platforms of the target `hlsl`: each is a version of HLSL, which Direct3D ca
 
 | Name | Compiler | How it is found |
 |---|---|---|
-| `gcc` | GCC | `CS2X_GCC`, then `PATH`, then an MSYS2 installation |
+| `gcc` | GCC, for Linux; not for Windows | `CS2X_GCC`, then `PATH` |
 | `clang` | Clang | `CS2X_CLANG`, then `PATH`, MSYS2, `C:\Program Files\LLVM`, Visual Studio |
 | `msvc` | Visual C++ | `CS2X_VCVARS`, else every Visual Studio installation with the C++ tools |
 
+- GCC is not supported for Windows platforms. The C compilers for a Windows platform are `clang` and `msvc`.
+  - `-c gcc` for a Windows platform is an error that says so, with exit code 3, on a machine with a GCC and on one without.
+  - A GCC that produces Windows programs (MinGW-w64, as MSYS2 installs it) is not looked for and not used, also when `CS2X_GCC` or `PATH` names it. `cs2x toolchains` then says why.
+  - GCC stays the compiler of the platforms whose own toolchain it is: `nacl-gcc` of the Native Client SDK (the second table below), and `gcc` on Linux.
 - GCC and Clang are used as they are found, for the system and processor they were set up for. `cs2x` cannot select another processor for them.
 - `msvc` is every Visual C++ on the machine. The platform picks: the newest one that can build for it.
   - Windows 10 and Windows 11: any toolset.
@@ -563,17 +567,18 @@ Refused later, with another exit code:
 | `--thread-emulation=stackful` for a platform without a way to switch stacks | 1 | Every hosted platform. |
 | `--gc boehm` for a platform BoehmGC is not allowed on | 1 | Every platform but Windows, Linux and macOS, so every hosted platform. The message names PortableGC, and no C is written. |
 | `--compiler` with a name that is no compiler, or a compiler that was not found | 3 | The C code was written before. |
-| a compiler that cannot build for the platform, such as a `gcc` for x64 with `--platform win-xp` | 3 | The message says what the compiler builds for. |
+| a compiler that cannot build for the platform, such as a `clang` for x64 with `--platform win-xp` | 3 | The message says what the compiler builds for. |
+| `--compiler gcc` for a Windows platform | 3 | GCC is not supported for Windows platforms. The C code was written before; the message names `clang` and `msvc`. |
 | `--gc boehm` with a compiler, and no BoehmGC source | 3 | Run `ThirdParty/fetch-bdwgc.ps1`, or give the source with `--bdwgc` or `CS2X_BDWGC`. |
 
 ## Environment variables
 
 | Variable | What it does |
 |---|---|
-| `CS2X_GCC` | Full path of the GCC executable to use. |
+| `CS2X_GCC` | Full path of the GCC executable to use. A GCC that produces Windows programs is not used. |
 | `CS2X_CLANG` | Full path of the Clang executable to use. |
 | `CS2X_VCVARS` | Full path of `vcvars64.bat`. With it, that one Visual C++ is the only one. |
-| `MSYS2_ROOT` | Where MSYS2 is installed, when it is not `C:\msys64`. |
+| `MSYS2_ROOT` | Where MSYS2 is installed, when it is not `C:\msys64`. Only Clang is looked for there. |
 | `CS2X_BDWGC` | The BoehmGC source tree, when `--bdwgc` is not given. |
 | `CS2X_LIBATOMIC_OPS` | The libatomic_ops source tree. Only BoehmGC with real threads and Visual C++ needs it. The default is `libatomic_ops` next to the BoehmGC source. |
 | `CS2X_EMSCRIPTEN` | The directory of `emcc` of an Emscripten 2.0 or later, for `wasm-2.0`. |
@@ -594,7 +599,7 @@ Refused later, with another exit code:
 ```
 cs2x MyApp                                   write C for this machine to MyApp/obj/cs2x
 cs2x MyApp --run                             build with the first compiler found, and run
-cs2x MyApp -c gcc,msvc --run -- one two      build with both, run both with two arguments
+cs2x MyApp -c clang,msvc --run -- one two    build with both, run both with two arguments
 cs2x MyApp --platform win-xp -c msvc         a program for Windows XP
 cs2x MyApp --platform wasm-2.0 --run         WebAssembly, built with emcc and run by node.js
 cs2x MyApp --platform nacl-37 -c auto        a Native Client program (.nexe)

@@ -494,6 +494,125 @@ public sealed class PlatformTests
         Assert.StartsWith("msvc cannot build for platform 'win-xp-x64': it is too new. Windows XP needs the Windows XP setup of Visual Studio 2017", refused);
     }
 
+    // ---- GCC is not a compiler for Windows ---------------------------------------------------------
+
+    private const string GccRefusal = "GCC is not supported for Windows platforms. The C compilers for a Windows platform are clang and msvc.";
+
+    [Fact]
+    public void GCC_is_refused_for_every_Windows_platform_and_for_no_other()
+    {
+        NativePlatform linux = PlatformCatalog.ForHost(OperatingSystemFamily.Linux, new Version(6, 0), CpuArchitecture.X64, 64, Endianness.Little);
+        var windows = PlatformCatalog.All.OfType<NativePlatform>().Where(platform => platform.OperatingSystem == OperatingSystemFamily.Windows).ToList();
+        Assert.Equal(9, windows.Count);
+
+        // By its name, before anything is looked up, and whatever the GCC is: one for Windows, one for Linux.
+        CToolchain forWindows = Toolchain(CCompilerKind.Gcc, "x86_64-w64-mingw32");
+        foreach (NativePlatform platform in windows)
+        {
+            string message = $"gcc cannot build for platform '{platform.Name}': {GccRefusal}";
+            Assert.Equal(message, CToolchainLocator.NotFor("gcc", platform));
+            Assert.Equal(message, CToolchainLocator.NotFor("GCC", platform));
+            Assert.Equal(message, forWindows.CannotBuildFor(platform));
+            Assert.Equal(message, LinuxGcc.CannotBuildFor(platform));
+
+            Assert.Null(CToolchainLocator.NotFor("clang", platform));
+            Assert.Null(CToolchainLocator.NotFor("msvc", platform));
+            Assert.Equal(new[] { "clang", "msvc" }, CToolchainLocator.NamesFor(platform));
+        }
+
+        // Clang stays as it is, also the one that uses MinGW-w64.
+        Assert.Null(MinGW.CannotBuildFor(Platform("win-11")));
+        Assert.Null(ClangForMsvc.CannotBuildFor(Platform("win-11")));
+
+        // GCC stays the compiler for Linux, and the compiler of Native Client keeps its own name.
+        Assert.Null(CToolchainLocator.NotFor("gcc", linux));
+        Assert.Null(LinuxGcc.CannotBuildFor(linux));
+        Assert.Equal(new[] { "gcc", "clang", "msvc" }, CToolchainLocator.NamesFor(linux));
+        foreach (HostedPlatform hosted in PlatformCatalog.All.OfType<HostedPlatform>())
+        {
+            Assert.Null(CToolchainLocator.NotFor("gcc", hosted));
+            Assert.Null(CToolchainLocator.NotFor(CToolchainLocator.HostedName(hosted), hosted));
+        }
+        Assert.Equal("nacl-gcc", CToolchainLocator.HostedName(Assert.IsType<HostedPlatform>(PlatformCatalog.Find("nacl-37"))));
+    }
+
+    [Theory]
+    [InlineData("x86_64-w64-mingw32", true)]
+    [InlineData("i686-w64-mingw32", true)]
+    [InlineData("x86_64-w64-windows-gnu", true)]
+    [InlineData("x86_64-pc-cygwin", true)]
+    [InlineData("x86_64-pc-msys", true)]
+    [InlineData("x86_64-linux-gnu", false)]
+    [InlineData("aarch64-linux-gnu", false)]
+    [InlineData("x86_64-apple-darwin23", false)]
+    [InlineData("x86_64-nacl", false)]
+    [InlineData("", false)]
+    public void A_GCC_that_produces_Windows_programs_is_known_by_its_target(string triple, bool windows)
+    {
+        Assert.Equal(windows, CToolchainLocator.ProducesWindowsPrograms(triple));
+    }
+
+    [Fact]
+    public void No_GCC_is_found_on_a_Windows_machine()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "This machine is not a Windows machine.");
+
+        // Not on PATH, not in an MSYS2 installation, not the one CS2X_GCC names: a GCC here produces Windows programs.
+        Assert.DoesNotContain(CToolchainLocator.FindAll(), toolchain => toolchain.Kind == CCompilerKind.Gcc);
+        Assert.Null(CToolchainLocator.Find("gcc"));
+        Assert.Null(CToolchainLocator.Find("gcc", Platform("win-11")));
+        Assert.DoesNotContain(CToolchainLocator.SearchNotes, note => note.Contains("gcc: not found", StringComparison.Ordinal));
+
+        TestEnvironment.CommandLineResult toolchains = TestEnvironment.CommandLine("toolchains");
+        Assert.Equal(0, toolchains.ExitCode);
+        string output = TestEnvironment.NormalizeNewlines(toolchains.Output);
+        Assert.DoesNotContain("\ngcc ", "\n" + output);
+        foreach (string line in output.Split('\n').Where(line => line.StartsWith("  win-", StringComparison.Ordinal)))
+        {
+            Assert.DoesNotContain("gcc", line);
+        }
+    }
+
+    [Theory]
+    [InlineData("win-11", "gcc")]
+    [InlineData("win-10", "GCC")]
+    [InlineData("win-7", "gcc")]
+    [InlineData("win-xp", "gcc")]
+    [InlineData("win-10-x86", "gcc")]
+    [InlineData("win-11-arm64", "gcc")]
+    [InlineData("win-11", "gcc,msvc")]
+    [InlineData(null, "gcc")]
+    public void The_command_line_refuses_GCC_for_a_Windows_platform(string? name, string compilers)
+    {
+        Assert.SkipUnless(name != null || OperatingSystem.IsWindows(), "Without --platform the platform is this machine, which is not a Windows machine.");
+        string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "platforms", "gcc-refused-" + (name ?? "host") + (compilers.Contains(',') ? "-second" : ""));
+        if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+
+        var arguments = new List<string> { TestEnvironment.ProgramDirectory("Apps/HelloWorld"), "-o", directory, "--quiet", "-c", compilers };
+        if (name != null) arguments.AddRange(new[] { "--platform", name });
+
+        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(arguments.ToArray());
+        Assert.Equal(3, refused.ExitCode);
+        string platform = name ?? PlatformCatalog.Host().Name;
+        Assert.Contains($"cs2x: gcc cannot build for platform '{platform}': {GccRefusal}", refused.Error);
+        Assert.DoesNotContain("was not found", refused.Error);
+
+        // The C was written before, as for every compiler that cannot build; nothing was built.
+        Assert.True(File.Exists(Path.Combine(directory, "HelloWorld.c")));
+        Assert.Empty(Directory.GetFiles(directory, "*.exe", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public void Auto_and_all_build_for_Windows_without_GCC()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "This machine is not a Windows machine.");
+        IReadOnlyList<CToolchain> all = CToolchainLocator.FindAllFor(PlatformCatalog.Host());
+        Assert.SkipWhen(all.Count == 0, "No C compiler was found on this machine.");
+
+        Assert.DoesNotContain(all, toolchain => toolchain.Kind == CCompilerKind.Gcc);
+        Assert.Equal(all.Select(toolchain => toolchain.Name), all.Select(toolchain => toolchain.Name).Where(name => name is "clang" or "msvc"));
+    }
+
     // ---- The generated C -------------------------------------------------------------------------
 
     private static string Generate(string name, COutputMode mode, out CEmitResult emit)

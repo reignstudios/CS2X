@@ -392,6 +392,12 @@ public static class Program
             }
             else
             {
+                // GCC is not a compiler for a Windows platform: refused by its name, whether this machine has one or not.
+                if (CToolchainLocator.NotFor(name, platform) is string notFor)
+                {
+                    Console.Error.WriteLine("cs2x: " + notFor);
+                    return ExitBuildError;
+                }
                 toolchain = CToolchainLocator.Find(name, platform);
             }
             if (toolchain == null)
@@ -1228,7 +1234,9 @@ public static class Program
                                          it. Not for the target hlsl: a shader is always one
                                          file.
               -c, --compiler <names>     also build an executable: gcc, clang, msvc, all or auto
-                                         (comma separated for several). A hosted platform has
+                                         (comma separated for several). For a Windows platform
+                                         it is clang or msvc: gcc is not supported for Windows
+                                         and is refused there. A hosted platform has
                                          one compiler of its own, from its SDK, and auto is that
                                          one: emcc (wasm-2.0), emcc-fastcomp (asmjs), nacl-gcc
                                          (nacl-37), pnacl-clang (pnacl-37). 'cs2x toolchains'
@@ -1264,8 +1272,7 @@ public static class Program
                                          the .zip file, which is sideloaded onto it.
                                          Not for the target hlsl: a shader does not run by
                                          itself.
-                  --debug                build without optimization and with debug information
-                                         (an optimized GCC build for Windows has no symbol table).
+                  --debug                build without optimization and with debug information.
                                          For the target js: the program says once for each
                                          method of GC it calls, on standard error, what that
                                          method does not do there. For the target java: the
