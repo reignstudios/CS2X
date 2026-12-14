@@ -6,8 +6,8 @@ This file lists every command and argument of `cs2x` as they are now. It is chan
 
 | Command | What it does |
 |---|---|
-| `cs2x <project.csproj \| directory> [options] [-- program arguments]` | Transpiles a C# project to C, to JavaScript with `--target js`, to Java with `--target java`, to Python with `--target python`, or to BrightScript with `--target brightscript`. With `--compiler` it also builds an executable from the C, or a `.jar` from the Java, and with `--run` it runs the program. |
-| `cs2x toolchains` | Lists the C compilers found on this machine, what each can build for, which compiler builds for which platform, the BoehmGC source, the JDK, the Pythons, and brs-node. |
+| `cs2x <project.csproj \| directory> [options] [-- program arguments]` | Transpiles a C# project to C, to JavaScript with `--target js`, to Java with `--target java`, to Python with `--target python`, to BrightScript with `--target brightscript`, or the shaders of a project to HLSL with `--target hlsl`. With `--compiler` it also builds an executable from the C, or a `.jar` from the Java, and with `--run` it runs the program. |
+| `cs2x toolchains` | Lists the C compilers found on this machine, what each can build for, which compiler builds for which platform, the BoehmGC source, the JDK, the Pythons, brs-node, and the compilers of HLSL. |
 | `cs2x targets` | Lists the targets (the outputs). |
 | `cs2x platforms` | Lists the platforms, and says which one a command line without `--platform` gets. |
 | `cs2x --version` | Prints the version. |
@@ -34,6 +34,8 @@ With `--target python` a build is one step: the project and the projects it refe
 
 With `--target brightscript` a build is one step: the project and the projects it references are written as a Roku channel. That is a folder with a `manifest` and one source file, `<output>/source/<project>.brs`, and the two again as `<output>/<project>.zip`, which is what a Roku device takes. Nothing is compiled. With `--run` the program runs in brs-node, which simulates Roku OS on node.js. Without `--platform` the program is for `roku-11.5`, and it has no checks, as with C. See "The BrightScript target".
 
+With `--target hlsl` the project is a library of shaders and has no `Main`. Every class that derives from `CS2X.Shader` and is marked `[ShaderEmit]` is written as one HLSL file, `<output>/<Class>.hlsl`, with its vertex function and its pixel function, and next to it the metadata of the shader, `<output>/<Class>.shadermeta`, which says what the shader reads and writes. Then the compiler of HLSL compiles each stage: `<output>/<Class>.vs.cso` and `<output>/<Class>.ps.cso`. Nothing runs: `--run` is refused. Without `--platform` the shaders are for `hlsl-5.0`. See "The HLSL target".
+
 Messages of `cs2x` and errors in the C# program go to standard error. Standard output has the lines "cs2x: wrote …" and "cs2x: built …" (not with `--quiet`) and what the program prints.
 
 ## Options
@@ -44,11 +46,11 @@ Options and their values are written in lower case. The names of targets, platfo
 
 | Option | Values | Default | What it does |
 |---|---|---|---|
-| `--target <name>` | `c`, `js`, `java`, `python`, `brightscript` | `c` | The output the program is transpiled to. See "Targets". |
-| `--platform <name>` | see "Platforms" | the system of this machine; `es-2015` for the target `js`; `java-25` for the target `java`; `python-3.4` for the target `python`; `roku-11.5` for the target `brightscript` | What the program runs on. For C it decides the C standard, the CPU features the compiler may use, and the oldest system the executable starts on. For JavaScript it decides what of the language the program may use and which engines run it. For Java it is the Java SE release whose language and library the program may use. For Python it is the Python that runs the program: Python 3 from a version on, or Python 2.7. For BrightScript it is the Roku OS release whose BrightScript the program may use. |
-| `-o <dir>`, `--output <dir>` | a directory | `<project>/obj/cs2x` | Where the C, JavaScript, Java, Python or BrightScript code is written, and the executable or the `.jar` when one is built. |
-| `--single-file` | | on | The whole program is one `.c` file. A JavaScript program is one `.js` file, a Python program one `.py` file and a BrightScript program one `.brs` file, with or without it. Refused for the target `java`: a Java program is one `.java` file for each type. |
-| `--multi-file` | | off | One header and one `.c` file per C# type, and the native runtime as separate files. Only for the target `c`: it is refused for the targets `js`, `python` and `brightscript`, whose programs are always one file, and that will not change. The target `java` takes it and writes what it writes without it: one `.java` file for each C# type. |
+| `--target <name>` | `c`, `js`, `java`, `python`, `brightscript`, `hlsl` | `c` | The output the program is transpiled to. See "Targets". |
+| `--platform <name>` | see "Platforms" | the system of this machine; `es-2015` for the target `js`; `java-25` for the target `java`; `python-3.4` for the target `python`; `roku-11.5` for the target `brightscript`; `hlsl-5.0` for the target `hlsl` | What the program runs on. For C it decides the C standard, the CPU features the compiler may use, and the oldest system the executable starts on. For JavaScript it decides what of the language the program may use and which engines run it. For Java it is the Java SE release whose language and library the program may use. For Python it is the Python that runs the program: Python 3 from a version on, or Python 2.7. For BrightScript it is the Roku OS release whose BrightScript the program may use. For HLSL it is the version of HLSL (the shader model) the shaders are written in and compiled for. |
+| `-o <dir>`, `--output <dir>` | a directory | `<project>/obj/cs2x` | Where the C, JavaScript, Java, Python, BrightScript or HLSL code is written, and the executable, the `.jar` or the compiled shaders when they are built. |
+| `--single-file` | | on | The whole program is one `.c` file. A JavaScript program is one `.js` file, a Python program one `.py` file and a BrightScript program one `.brs` file, with or without it. The target `hlsl` writes one `.hlsl` file for each shader, with or without it. Refused for the target `java`: a Java program is one `.java` file for each type. |
+| `--multi-file` | | off | One header and one `.c` file per C# type, and the native runtime as separate files. Only for the target `c`: it is refused for the targets `js`, `python` and `brightscript`, whose programs are always one file, and that will not change. The target `java` takes it and writes what it writes without it: one `.java` file for each C# type. Refused for the target `hlsl`: a shader is always one file. |
 
 The output directory of the target `c` also gets `cs2x-output.txt`, which lists the files that were written. For the target `java` that list is `<project>.sources.txt`.
 
@@ -56,9 +58,9 @@ The output directory of the target `c` also gets `cs2x-output.txt`, which lists 
 
 | Option | Values | Default | What it does |
 |---|---|---|---|
-| `-c <names>`, `--compiler <names>` | `gcc`, `clang`, `msvc`, `all`, `auto`; several separated by commas; `javac` for the target `java` | none: only source is written | Also builds an executable with each compiler named. `all` is every compiler found. `auto` is the first of `gcc`, `clang`, `msvc` that can build for the platform. A hosted platform has one compiler of its own (`emcc`, `emcc-fastcomp`, `nacl-gcc` or `pnacl-clang`): `auto` and `all` are that one, and no other compiler builds for it. Refused for the targets `js`, `python` and `brightscript`: JavaScript, Python and BrightScript are not compiled. For the target `java` the one compiler is `javac`, the Java compiler of a JDK, which builds `<project>.jar`; `auto` is the same, and any other name is refused. |
-| `--run` | | off | Runs each executable after building it. Without `--compiler` it uses `auto`. A program that runs longer than 10 minutes is stopped. For the target `js` it runs the program with node.js. For the target `java` it runs the `.jar` with the Java virtual machine of the JDK that built it. For the target `python` it runs the program with the Python of its platform. For the target `brightscript` it runs the program in brs-node, a simulator of Roku OS (see "Compilers"). |
-| `--debug` | | off | Builds without optimization and with debug information. Without it the build is optimized (`-O2`, `/O2`; a Visual C++ that is given less is under "Compilers"). For the target `js` the generated code is the same; a program then says once for each method of `GC` it calls, on standard error, what that method does not do there. For the target `java` the classes keep the names of locals and parameters (`javac -g`), and an exception of the program records where it was thrown, for a debugger. For the target `python` what is made from the C# is the same; a program then says once for each method of `GC` it calls, on standard error, what Python cannot answer. For the target `brightscript` what is made from the C# is the same as well; a program then says once for each method of `GC` it calls what BrightScript cannot answer: on the debug console of the device, and on standard error with `--run`. |
+| `-c <names>`, `--compiler <names>` | `gcc`, `clang`, `msvc`, `all`, `auto`; several separated by commas; `javac` for the target `java`; `fxc` or `dxc` for the target `hlsl` | none: only source is written; for the target `hlsl` the compiler of the version | Also builds an executable with each compiler named. `all` is every compiler found. `auto` is the first of `gcc`, `clang`, `msvc` that can build for the platform. A hosted platform has one compiler of its own (`emcc`, `emcc-fastcomp`, `nacl-gcc` or `pnacl-clang`): `auto` and `all` are that one, and no other compiler builds for it. Refused for the targets `js`, `python` and `brightscript`: JavaScript, Python and BrightScript are not compiled. For the target `java` the one compiler is `javac`, the Java compiler of a JDK, which builds `<project>.jar`; `auto` is the same, and any other name is refused. For the target `hlsl` the stages of a shader are compiled with or without the option, by the compiler of the version: `fxc` up to `hlsl-5.1` and `dxc` for `hlsl-6.0`. The option names that one compiler, or `auto`, which is the same; the other compiler, two names, and any other name are refused (see "Compilers"). |
+| `--run` | | off | Runs each executable after building it. Without `--compiler` it uses `auto`. A program that runs longer than 10 minutes is stopped. For the target `js` it runs the program with node.js. For the target `java` it runs the `.jar` with the Java virtual machine of the JDK that built it. For the target `python` it runs the program with the Python of its platform. For the target `brightscript` it runs the program in brs-node, a simulator of Roku OS (see "Compilers"). Refused for the target `hlsl`: a shader does not run by itself. |
+| `--debug` | | off | Builds without optimization and with debug information. Without it the build is optimized (`-O2`, `/O2`; a Visual C++ that is given less is under "Compilers"). For the target `js` the generated code is the same; a program then says once for each method of `GC` it calls, on standard error, what that method does not do there. For the target `java` the classes keep the names of locals and parameters (`javac -g`), and an exception of the program records where it was thrown, for a debugger. For the target `python` what is made from the C# is the same; a program then says once for each method of `GC` it calls, on standard error, what Python cannot answer. For the target `brightscript` what is made from the C# is the same as well; a program then says once for each method of `GC` it calls what BrightScript cannot answer: on the debug console of the device, and on standard error with `--run`. For the target `hlsl` the HLSL is the same; its stages are compiled without optimization and with debug information (`/Od /Zi`). |
 | `-q`, `--quiet` | | off | Prints only diagnostics and what the program prints. |
 
 ### Garbage collector
@@ -68,7 +70,7 @@ The output directory of the target `c` also gets `cs2x-output.txt`, which lists 
 | `--gc <name>` | `portable`, `boehm` | `portable` | `portable` is PortableGC, which is part of the generated program. `boehm` is BoehmGC, which is built from its source and linked in. BoehmGC is only for Windows, Linux and macOS; every other platform, the hosted ones among them, has PortableGC only, and `--gc boehm` is refused for it. |
 | `--bdwgc <dir>` | a directory | the directory the environment variable `CS2X_BDWGC` names, else `ThirdParty/bdwgc` | The BoehmGC source tree. Only used with `--gc boehm` and a compiler. `ThirdParty/fetch-bdwgc.ps1` puts the stable release of `https://github.com/bdwgc/bdwgc` there that CS2X is tested with. |
 
-Both options are for the target `c` and are refused for the targets `js`, `java`, `python` and `brightscript`: the collector of a JavaScript program is the one of the engine that runs it (see "The JavaScript target"), the collector of a Java program is the one of the Java virtual machine (see "The Java target"), the collector of a Python program is the one of the Python that runs it (see "The Python target"), and the collector of a BrightScript program is the one of the Roku device that runs it (see "The BrightScript target").
+Both options are for the target `c` and are refused for the targets `js`, `java`, `python` and `brightscript`: the collector of a JavaScript program is the one of the engine that runs it (see "The JavaScript target"), the collector of a Java program is the one of the Java virtual machine (see "The Java target"), the collector of a Python program is the one of the Python that runs it (see "The Python target"), and the collector of a BrightScript program is the one of the Roku device that runs it (see "The BrightScript target"). They are refused for the target `hlsl` as well: a shader allocates nothing and has no collector.
 
 How PortableGC finds the references that running code holds is decided by the platform, and there is no option for it. It reads the stack and the registers of the program. Only on a platform where a program cannot read its own stack (`asmjs` and `wasm-2.0`) the generated code keeps those references in a list of its own, a shadow stack, which is slower.
 
@@ -90,13 +92,15 @@ Each option applies to the whole build: every project, the core library included
 
 C# code can test these with `#if`. Each symbol is defined in every project exactly when its option is on: `CS2X_NULL_CHECKS`, `CS2X_BOUNDS_CHECKS`, `CS2X_CAST_CHECKS`, `CS2X_ARITHMETIC_CHECKS`, `CS2X_ARGUMENT_CHECKS`, `CS2X_STACK_NULLING`.
 
+None of these options is for the target `hlsl`, which refuses each of them: a shader has no exceptions and no references, so there is nothing a check could report.
+
 ### A program without try and catch
 
 | Option | Default | With it |
 |---|---|---|
 | `--no-try-catch` | off; on by itself for a platform whose language has no `try` and `catch` (`roku-7.1`) | The program is built without `try` and `catch`: nothing that is thrown is caught, and something thrown ends the program. |
 
-- **For the target `brightscript` only.** It is refused for the targets `c`, `js`, `java` and `python`. A C program without `try` and `catch` is for embedded platforms, which do not exist yet: nothing of it is built.
+- **For the target `brightscript` only.** It is refused for the targets `c`, `js`, `java`, `python` and `hlsl`. A C program without `try` and `catch` is for embedded platforms, which do not exist yet: nothing of it is built.
 - **The platform decides by itself.** A program for a platform whose language has no `try` and `catch` is built this way without the option: `roku-7.1`, since BrightScript has `try`, `catch` and `throw` from Roku OS 9.4 on. The option builds a program for a newer platform the same way.
 - **A `catch` clause is never entered.** It is not in the program at all.
 - **A `finally` block still runs** on every way out of its `try` that is no error: the end of the body, `return`, `break`, `continue` and `goto`. So does what is a `finally` block in C#: the `Dispose` of a `using` statement and of a `foreach`. A value that is returned is evaluated before the `finally` block runs, as in C#.
@@ -137,7 +141,7 @@ The test program is `Tests/BrightScript/NoTryCatch`, and the test applications r
 - **The default is the platform's.** A platform decides which layout its programs have, and the option overrides it. Every platform so far favors speed. `--collections speed` is that default written out.
 - **What each costs**, measured on Windows with Visual C++ 14.52. 22 million `Add` calls and a `foreach` over the items: 37 ms with `speed` and 94 ms with `memory` (PortableGC; 45 and 87 ms with BoehmGC). 200,000 lists of 20 numbers each: 57 MB of heap with `speed` and 32 MB with `memory` (PortableGC; 53 and 29 MB with BoehmGC).
 - **What a program sees.** The same `List<T>` with the same members. Only `GetBackingArray()` differs: the array is longer than the list with `speed` and exactly as long with `memory` (see "Collections").
-- **For the target `c` only.** It is refused for the targets `js`, `java`, `python` and `brightscript`: their collections have one layout, the one of the target.
+- **For the target `c` only.** It is refused for the targets `js`, `java`, `python` and `brightscript`: their collections have one layout, the one of the target. It is refused for the target `hlsl`, which has no collections.
 - C# code can test the layout with `#if`: `CS2X_COLLECTIONS_MEMORY` is defined in every project when the collections have the memory layout. The C core library has each layout of a collection in a file of its own (`List.cs` and `List.Memory.cs`), each the whole class, and a build compiles one.
 
 ### Threads
@@ -158,6 +162,8 @@ The target `python` has the threads of Python: every thread of a program is a th
 
 The target `brightscript` has no threads either: the code of a Roku channel runs on one thread. A program that can start a thread always gets the `nested` kind of emulation, written in BrightScript, with or without `--thread-emulation` or `--thread-emulation=nested`. `--thread-emulation=stackful` is refused for it: BrightScript has no way to switch stacks. See "Threads (BrightScript target)".
 
+The target `hlsl` has no threads, and these options are refused for it.
+
 ## Targets
 
 A target is the output: what the program is transpiled to.
@@ -169,8 +175,9 @@ A target is the output: what the program is transpiled to.
 | `java` | Java source: one `.java` file for each C# type and, with the Java compiler of a JDK, one `.jar` that a Java virtual machine runs. | Java platforms |
 | `python` | Python source: one file that Python 3 or Python 2.7 runs. | Python platforms |
 | `brightscript` | BrightScript source: a Roku channel with one source file, which a Roku device runs. | Roku platforms |
+| `hlsl` | HLSL source: the shaders of a project, one file with a vertex and a pixel function for each, the metadata of each, and its stages compiled by fxc or dxc. | HLSL platforms |
 
-`c` is the default. A target has its own platforms, and the platform does not choose the target: `--platform es-2015` without `--target js` is refused, and so are `--target js --platform win-11`, `--target java --platform win-11`, `--target python --platform win-11` and `--target brightscript --platform win-11`.
+`c` is the default. A target has its own platforms, and the platform does not choose the target: `--platform es-2015` without `--target js` is refused, and so are `--target js --platform win-11`, `--target java --platform win-11`, `--target python --platform win-11`, `--target brightscript --platform win-11` and `--target hlsl --platform win-11`.
 
 ### The JavaScript target
 
@@ -235,6 +242,50 @@ A target is the output: what the program is transpiled to.
 - `--run` runs the program on this machine, in brs-node (see "Compilers"). There it has all three: what follows `--` are the arguments of `Main`, the message of an exception nothing caught is on standard error, and the exit code is the one `Main` returns, 1 after an exception nothing caught, and 1 after an error of BrightScript.
 - Calls can nest 1024 deep on a Roku OS before 16.0, and 8192 deep from it on. Deeper than that is an error of BrightScript that ends the program. The threads of a program share that depth: a thread begins on top of the calls of the thread that was running, so the calls of every thread that has begun and not ended count together.
 - The target is tested in brs-node 2.7.3 only, which simulates Roku OS 16.0 and interprets a program far slower than a device runs it. Nothing was run on a Roku device. What a device may do differently is under "What was only run in the simulator (BrightScript target)". The simulator has the whole language whatever the platform is, so a run there does not show that a program for `roku-9.4` or `roku-7.1` has nothing its Roku OS lacks: the tests read the program for the statements the platform lacks, and run it for what it does. Roku OS before 7.1, SceneGraph, and everything of a channel beyond its `Main` (screens, the remote control, the store) are not part of the target.
+### The HLSL target
+
+- A shader project is a C# library without `Main`, compiled against `CS2X.CoreLib.HLSL`. Every class that derives from `CS2X.Shader` and is marked `[ShaderEmit]` is one shader. Each shader is written as `<output>/<Class>.hlsl`, with its metadata next to it, `<output>/<Class>.shadermeta`. A class that is not marked writes nothing, so a base class that shaders only derive from is not a shader of its own. A project without a marked class is an error.
+- A shader project references `CS2X.CoreLib.HLSL` in source and nothing of .NET. Every project of the build has the symbol `CS2X_HLSL` and the symbols of its version (see "HLSL platforms"), and `cs2x` sets the property `CS2XTarget` to `hlsl`.
+- The method marked `[Vertex]` is the vertex function and the method marked `[Pixel]` the pixel function. A shader has one of each at most, and at least one of the two.
+- A shader can derive from another shader. It is written as one program: the fields and methods of the classes it derives from are part of it, as if it were one class. A virtual method is the override of the class that is written; there is no table of methods. `base.Method()` calls the method of the base class, which is a function of its own (`Base_Method`).
+- A class is a shader or a static class, and nothing else. A static class is functions and constants under its name (`Colors_Brightness`). No class is the type of a value: a shader has no objects, no references and no `new` of a class.
+- A struct is an HLSL struct. Its methods and constructors are functions that take the struct (`Light_Shade`, `Light_new`); a method that changes the struct takes it as `inout`. An interface is a type class and a generic method is unfolded, as on every target: one function for each type it is called with.
+- An enum is one `#define` for each member (`#define Fog_Linear 1`), and a value of it is an `int`, or a `uint` for an enum of `uint`.
+- The structs of a stage are marked, and each of their fields says what it is:
+
+| Attribute on the struct | What the struct is |
+|---|---|
+| `[VertexIn]` | What the vertex function reads: one vertex. A field names the vertex buffer it comes from with `[Stream(n)]`; without it that is stream 0. |
+| `[VertexOutPixelIn]` | What the vertex function returns and the pixel function reads. |
+| `[PixelOut]` | What the pixel function returns. A pixel function may also return the color itself, as a `Float4`. |
+
+| Attribute on a field | HLSL 4.0 and later | Before HLSL 4.0 |
+|---|---|---|
+| `[Position]` | `SV_Position`; `POSITIONn` in a `[VertexIn]` struct | `POSITIONn` |
+| `[Normal]`, `[Tangent]`, `[Binormal]`, `[TexCoord(n)]`, `[Color(n)]`, `[BlendWeight]`, `[BlendIndices]` | `NORMALn`, `TANGENTn`, `BINORMALn`, `TEXCOORDn`, `COLORn`, `BLENDWEIGHTn`, `BLENDINDICESn` | the same |
+| `[Target(n)]` | `SV_Targetn` | `COLORn` |
+| `[Depth]` | `SV_Depth` | `DEPTH` |
+| `[Semantic("NAME", n)]` | `NAMEn` | `NAMEn` |
+
+- The fields of a shader are what a program gives it. A shader reads them and never writes them:
+
+| Field of a shader | What it is | HLSL 4.0 and later | Before HLSL 4.0 |
+|---|---|---|---|
+| a number, a vector, a matrix, a struct of those, or an array of numbers, vectors or matrices with `[ArrayLength(n)]` | a constant of its own (a loose constant), which a program sets one by one | a global, which Direct3D keeps in the buffer `$Globals`, at slot 0 | a global at float registers: `register(cN)` |
+| a struct marked `[ConstantBuffer]` | a constant buffer, which a program sets as one block | `cbuffer Name : register(bN)`; `[ConstantBuffer(n)]` gives the slot, and without it the buffers are numbered from 1 where the shader has loose constants, from 0 where it has none | the fields of the struct at float registers, one after the other from `register(cN)` |
+| `Texture2D`, `Texture3D`, `TextureCube` | a texture; `[Slot(n)]` gives its slot | `Texture2D Name : register(tN)` | `sampler2D Name : register(sN)` (`sampler3D`, `samplerCUBE`), read with `tex2D` |
+| `SamplerState` | a sampler; `[Slot(n)]` gives its slot | `SamplerState Name : register(sN)` | nothing: a texture is its own sampler. The metadata names the sampler each texture is read with, at the slot of the texture. A texture that is read with two samplers is an error. |
+
+- A field may have a value where it is declared (`public float Fade = 0.25f;`), made of numbers. It is written in the HLSL for fxc, which keeps it as the default of the constant, and it is in the metadata for every version. HLSL 6.0 has it in the metadata alone: dxc ignores a value written in the HLSL.
+- Before HLSL 4.0 the constants the pixel function reads get the first registers, since a pixel shader of HLSL 1.x has eight. A constant of any type is set through float registers there: an `int` or a `bool` constant is a float in its register.
+- `CS2X.CoreLib.HLSL` has what C# needs to compile and the types of HLSL: the vectors `Float2` to `Float4`, `Int2` to `Int4`, `UInt2` to `UInt4`, `Bool2` to `Bool4`, the matrices `Float2x2` to `Float4x4`, the textures, the sampler and the attributes. The functions of HLSL are static methods of `Shader` under their HLSL names in C# case (`lerp` is `Lerp`, `saturate` is `Saturate`), so a shader calls them by name. A swizzle is a property (`color.XYZ`, `uv.YX`). `[Native("name")]` on a type or a member of the core library is its name in HLSL.
+- With the symbol `CS2X_HLSL` the members of the core library are `extern`: each is the HLSL function, type or operator itself, and CS2X writes it and adds nothing. Without the symbol, built by .NET, the same members have C# bodies (the operators, the swizzles, the functions), so that a shader can be run and debugged on the CPU. What needs the graphics hardware throws `NotSupportedException` there: reading a texture, `Ddx`, `Ddy`, `Fwidth`, `Clip` and `Discard`; so do `FirstBitHigh`, `FirstBitLow` and `ReverseBits`, which have no body yet. `cs2x` has no command that builds a project that way.
+- The metadata is written and read by `CS2X.Shaders`, a .NET library without a dependency that a game or a tool references to learn what a shader exposes without the reflection API of a platform. It knows no emitter and no shader language: a program fills in a `ShaderMetadataDesc` and `ShaderMetadataWriter.Write` saves it, and `ShaderMetadataReader.Read` returns a `ShaderMetadata`. The file has the stages (function, profile, source file, compiled file), the vertex stream (name, semantic, type, stream, offset), what the vertex function returns and what the pixel function writes, the constant buffers and the loose constants (name, type, offset or register, size, the stages that read it, the value it starts with), the textures and the samplers. `ShaderMetadataText.Describe` gives the same as text.
+- The stages of every shader are compiled, with or without `--compiler`: `<Class>.vs.cso` and `<Class>.ps.cso`, which the metadata then names. Without the compiler of the version the HLSL and the metadata are written and the build ends with exit code 3 (see "Compilers").
+- What a shader does not have, each an error when the project is transpiled: a class that is neither a shader nor static (CS2X1050); a class as the type of a value, and `new` of one (CS2X1051); `try`, `throw`, `lock`, `using`, `goto`, `foreach`, `is`, delegates, local functions, text, and arrays made in a function (CS2X1052); recursion, direct or through other methods (CS2X1053); what the version of HLSL lacks (CS2X1054); `byte`, `sbyte`, `short`, `ushort`, `long`, `ulong`, `char`, `string`, `decimal`, a nullable value and an array that is not a field with `[ArrayLength]` (CS2X1055); a stage function that does not read and return the structs of its stage (CS2X1056); a field of such a struct without a semantic, or with one of the other stage (CS2X1057); a constructor of a shader with code, a static constructor, a field of a shader that the shader writes, a texture or a sampler that is not a field of a shader, a value of a field that is not made of numbers, and the shader itself (`this`) as a value (CS2X1058). The rules of every target apply as well (no lambdas, no pattern matching, no unsafe code, no native code in a project).
+- A shader has no garbage collector, no threads, no exceptions and no checks. Refused on the command line for this target: `--run`, `--multi-file`, `--gc`, `--bdwgc`, `--collections`, `--no-try-catch`, `--null-checks`, `--bounds-checks`, `--cast-checks`, `--arithmetic-checks`, `--argument-checks`, `--checks`, `--stack-nulling` and `--thread-emulation`. `--single-file` is taken and changes nothing.
+- A name of a program that HLSL keeps for itself (`half`, `float4`, `lerp`) is another name in the file (`half_`). Two methods of one name are two functions (`Square`, `Square_2`).
+- Not part of the target: geometry, hull, domain and compute shaders, 64-bit integers, arrays of structs, arrays that are locals, and textures other than the three above.
 
 ## Platforms
 
@@ -342,6 +393,31 @@ The platforms of the target `brightscript`: each is a Roku OS release. The progr
 - `roku-7.1` is the oldest platform, and Roku OS 7.1 is the oldest Roku OS the target supports: the release that brought `++`, `--` and the assignments `+=` to `>>=`, which every program is written with, after Roku OS 7.0 brought `LongInteger`, which `long`, `ulong` and `uint` are. Older releases of Roku OS are not platforms, and nothing is built for them.
 - What the older platforms have is taken from the release notes and the language reference of Roku. The library functions a program uses were not checked against each release one by one: Roku documents the release of few of them.
 
+### HLSL platforms
+
+The platforms of the target `hlsl`: each is a version of HLSL, which Direct3D calls a shader model. The version decides what a shader may use, how it is written, and what its stages are compiled as.
+
+| Platform | Direct3D | Compiled as | Symbols | What it has that the version before it lacks |
+|---|---|---|---|---|
+| `hlsl-6.0` | 12 | `vs_6_0`, `ps_6_0`, by dxc | `CS2X_HLSL_6_0`, `CS2X_HLSL_6_0_OR_GREATER` | the language CS2X writes is the one of 5.1. The value a constant starts with is in the metadata only, since dxc ignores it in the HLSL |
+| `hlsl-5.1` | 12 and 11.3 | `vs_5_1`, `ps_5_1`, by fxc | `CS2X_HLSL_5_1`, `CS2X_HLSL_5_1_OR_GREATER` | nothing a shader of CS2X can use |
+| `hlsl-5.0` | 11 | `vs_5_0`, `ps_5_0`, by fxc | `CS2X_HLSL_5_0`, `CS2X_HLSL_5_0_OR_GREATER` | `double`, and `CountBits`, `FirstBitHigh`, `FirstBitLow`, `ReverseBits`, `Mad`, `Rcp` |
+| `hlsl-4.1` | 10.1 | `vs_4_1`, `ps_4_1`, by fxc | `CS2X_HLSL_4_1`, `CS2X_HLSL_4_1_OR_GREATER` | nothing a shader of CS2X can use |
+| `hlsl-4.0` | 10 | `vs_4_0`, `ps_4_0`, by fxc | `CS2X_HLSL_4_0`, `CS2X_HLSL_4_0_OR_GREATER` | constant buffers and `$Globals`, textures apart from their samplers, the semantics `SV_Position`, `SV_Target` and `SV_Depth`, `switch`, `uint` and its vectors, the operators `&`, `\|`, `^`, `~`, `<<` and `>>`, `Load` of a texture, `AsFloat`, `AsInt` and `AsUInt` |
+| `hlsl-3.0` | 9.0c | `vs_3_0`, `ps_3_0`, by fxc | `CS2X_HLSL_3_0`, `CS2X_HLSL_3_0_OR_GREATER` | `SampleLevel` and `SampleGrad` of a texture, and far longer functions |
+| `hlsl-2.0` | 9 | `vs_2_0`, `ps_2_0`, by fxc | `CS2X_HLSL_2_0`, `CS2X_HLSL_2_0_OR_GREATER` | in a pixel function: `Sin`, `Cos`, `Sqrt`, `Pow`, `Normalize`, `Length`, `Floor`, `Frac`, `Exp`, `Log`, `Ddx`, `Ddy` and the like (see below) |
+| `hlsl-1.4` | 8.1 | `vs_1_1`, `ps_1_4`, the pixel function by the fxc of the DirectX SDK of June 2010 | `CS2X_HLSL_1_4`, `CS2X_HLSL_1_4_OR_GREATER` | in a pixel function: `Min`, `Max`, `Clamp`, `Sign`, `Step` |
+| `hlsl-1.3` | 8.1 | `vs_1_1`, `ps_1_3`, the same way | `CS2X_HLSL_1_3`, `CS2X_HLSL_1_3_OR_GREATER` | nothing a shader of CS2X can use |
+| `hlsl-1.2` | 8.1 | `vs_1_1`, `ps_1_2`, the same way | `CS2X_HLSL_1_2`, `CS2X_HLSL_1_2_OR_GREATER` | nothing a shader of CS2X can use |
+| `hlsl-1.1` | 8 | `vs_1_1`, `ps_1_1`, the same way | `CS2X_HLSL_1_1`, `CS2X_HLSL_1_1_OR_GREATER` | the oldest HLSL |
+
+- `hlsl-5.0` is what `--target hlsl` gets without `--platform`. It is not this machine: a shader runs on graphics hardware that has its shader model.
+- Something a shader uses that its version lacks is an error that names the version (CS2X1054): "'uint' needs HLSL 4.0 (before it HLSL has no unsigned integer), and the shaders are built for HLSL 3.0". Nothing is emulated for an older version.
+- A shader can be written for several versions with `#if`. Every project of a build has `CS2X_HLSL`, the symbol of its version (`CS2X_HLSL_5_0`), and for its version and every older one the symbol that ends in `_OR_GREATER`: a build for `hlsl-5.0` has `CS2X_HLSL_4_0_OR_GREATER` and not `CS2X_HLSL_5_1_OR_GREATER`.
+- Before HLSL 4.0 a shader is written the Direct3D 9 way: constants at registers and no constant buffer, a texture as its sampler (`sampler2D`, read with `tex2D`), the semantics `POSITION`, `COLOR` and `DEPTH`, and a `switch` as a chain of `if`. The C# is the same. See "The HLSL target".
+- Every HLSL 1.x has the vertex shaders of 1.1; the versions differ in their pixel shaders. A pixel function before HLSL 2.0 has no `Sin`, `Cos`, `Tan`, `Asin`, `Acos`, `Atan`, `Atan2`, `Sinh`, `Cosh`, `Tanh`, `Sqrt`, `Rsqrt`, `Pow`, `Exp`, `Exp2`, `Log`, `Log2`, `Log10`, `Floor`, `Ceil`, `Round`, `Trunc`, `Frac`, `Fmod`, `Modf`, `Ldexp`, `Normalize`, `Length`, `Distance`, `Refract`, `Lit`, `Determinant`, `Degrees`, `Radians`, `IsNan`, `IsInf`, `Ddx`, `Ddy` and `Fwidth`: using one there, also through a function the pixel function calls, is the same error. A vertex function has them in every version.
+- How much a function may do is the limit of its shader model, and CS2X does not count it: a pixel function too long for `ps_2_0` (64 instructions) or with more than the few texture reads and operations of `ps_1_1` is an error of the compiler of HLSL, and the build ends with exit code 3.
+
 ## Compilers
 
 | Name | Compiler | How it is found |
@@ -408,14 +484,27 @@ The target `brightscript` has no compiler either: a Roku device compiles a chann
 - brs-node has one output and no exit code of the program. With `--run` the runtime of a program marks what belongs on standard error and writes its exit code there, and `cs2x` takes the marks out again; on a device nothing is marked.
 - `cs2x toolchains` shows the brs-node and the node.js that were found.
 
+The target `hlsl` compiles the stages of every shader, with the compiler of Microsoft for the version. `cs2x` finds a compiler, runs it where it is, and never installs, copies or changes one.
+
+| Name | Compiler | Compiles | How it is found |
+|---|---|---|---|
+| `fxc` | the HLSL compiler of the Windows SDK | `hlsl-2.0` to `hlsl-5.1`, and the vertex functions of `hlsl-1.1` to `hlsl-1.4` | `CS2X_FXC` (the executable, or the folder it is in), then `PATH`, then the newest Windows SDK (`Windows Kits\10\bin\<version>\x64`) |
+| `dxc` | the DirectX Shader Compiler of the Windows SDK | `hlsl-6.0` | `CS2X_DXC` (the executable, or the folder it is in), then `PATH`, then the newest Windows SDK |
+| | the `fxc` of the DirectX SDK of June 2010, with its option `/LD` | the pixel functions of `hlsl-1.1` to `hlsl-1.4`, which no later compiler has | `CS2X_DXSDK` (the folder of that SDK), then `DXSDK_DIR`, which its installer sets, then `Microsoft DirectX SDK (June 2010)` under Program Files (x86) |
+
+- The version picks the compiler, and `--compiler` only names it: `--compiler dxc` for `hlsl-5.0` and `--compiler fxc` for `hlsl-6.0` are refused.
+- When a variable is set, nothing else is looked at.
+- A compiler that is not found does not stop the HLSL and the metadata from being written. The stage is then not compiled, the metadata names no compiled file for it, the message says what was looked for, and the build ends with exit code 3. So does a stage the compiler refuses; its errors are passed on with the file and the line of the HLSL.
+- `cs2x toolchains` shows the three compilers that were found, and their versions.
+
 ## Exit codes
 
 | Code | Meaning |
 |---|---|
 | 0 | Success. |
-| 1 | Errors in the C# program or its project. No C, JavaScript, Java, Python or BrightScript code was written. |
+| 1 | Errors in the C# program or its project. No C, JavaScript, Java, Python, BrightScript or HLSL code was written. |
 | 2 | The command line is refused. Nothing was written. |
-| 3 | The native build failed, a compiler was not found or cannot build for the platform, no node.js was found to run a JavaScript program with, no JDK was found to build a Java program with or `javac` refused it, no Python of the platform was found to run a Python program with, no node.js or no brs-node was found to run a BrightScript program with, or the program ran past the time limit of `--run`. The C, JavaScript, Java, Python or BrightScript code was written. |
+| 3 | The native build failed, a compiler was not found or cannot build for the platform, no node.js was found to run a JavaScript program with, no JDK was found to build a Java program with or `javac` refused it, no Python of the platform was found to run a Python program with, no node.js or no brs-node was found to run a BrightScript program with, a stage of a shader was not compiled (no compiler of HLSL for its version was found, or the compiler refused it), or the program ran past the time limit of `--run`. The C, JavaScript, Java, Python, BrightScript or HLSL code was written, and so was the metadata of a shader. |
 | other | With `--run`: the exit code of the program, when it is not 0. With several compilers it is the one of the last program that did not end with 0. |
 
 `cs2x toolchains` ends with 3 when no C compiler was found.
@@ -431,13 +520,15 @@ All of these end with exit code 2 and a message on standard error.
 | an option without its value | `--target`, `--platform`, `--output`, `--compiler`, `--gc` and `--bdwgc` need one. |
 | `--target` with a name that is no target | When the name is a platform, such as `--target win-11`, the message names `--platform`. |
 | `--platform` with a name that is no platform | When the name is a target, such as `--platform c`, the message names `--target`. |
-| a platform the target does not support | The target `c` supports native platforms and hosted platforms, the target `js` supports JavaScript platforms, the target `java` supports Java platforms, the target `python` supports Python platforms, and the target `brightscript` supports Roku platforms: `--target js --platform win-11`, `--platform es-2015` without `--target js`, `--platform java-25` without `--target java`, `--platform python-2.7` without `--target python` and `--platform roku-11.5` without `--target brightscript` are refused. |
+| a platform the target does not support | The target `c` supports native platforms and hosted platforms, the target `js` supports JavaScript platforms, the target `java` supports Java platforms, the target `python` supports Python platforms, the target `brightscript` supports Roku platforms, and the target `hlsl` supports HLSL platforms: `--target js --platform win-11`, `--platform es-2015` without `--target js`, `--platform java-25` without `--target java`, `--platform python-2.7` without `--target python`, `--platform roku-11.5` without `--target brightscript` and `--platform hlsl-5.0` without `--target hlsl` are refused. |
 | `--compiler`, `--gc`, `--bdwgc`, `--multi-file` or `--thread-emulation` with `--target js` | They are options of the target `c`. The message says why the option is not one of JavaScript. |
 | `--single-file`, `--gc`, `--bdwgc` or `--thread-emulation` with `--target java` | The message says why the option is not one of Java. |
 | `--compiler` with anything but `javac` or `auto` with `--target java` | A Java program is compiled by the Java compiler of a JDK. |
 | `--multi-file`, `--compiler`, `--gc`, `--bdwgc` or `--thread-emulation` with `--target python` | The message says why the option is not one of Python. |
 | `--multi-file`, `--compiler`, `--gc`, `--bdwgc`, `--collections` or `--thread-emulation=stackful` with `--target brightscript` | The message says why the option is not one of BrightScript. |
 | `--no-try-catch` with a target other than `brightscript` | A program without `try` and `catch` can only be built for the target `brightscript`. |
+| `--run`, `--multi-file`, `--gc`, `--bdwgc`, `--collections`, `--no-try-catch`, `--null-checks`, `--bounds-checks`, `--cast-checks`, `--arithmetic-checks`, `--argument-checks`, `--checks`, `--stack-nulling` or `--thread-emulation` with `--target hlsl` | The message says why the option is not one of HLSL. |
+| `--compiler` with anything but `fxc`, `dxc` or `auto` with `--target hlsl`, with two names, or with the compiler that does not compile the version | The version of HLSL has one compiler: `fxc` up to `hlsl-5.1`, `dxc` for `hlsl-6.0`. |
 | `--gc` with anything but `portable` or `boehm` | |
 | `--thread-emulation=` with anything but `stackful` or `nested` | |
 
@@ -456,6 +547,9 @@ Refused later, with another exit code:
 | `--target python --run` and no Python of the platform | 3 | The Python was written before. The message says what was looked for. |
 | `--target brightscript` for a program with unsafe code or with native code in a project | 1 | No BrightScript is written. |
 | `--target brightscript --run` and no node.js or no brs-node | 3 | The BrightScript was written before. The message says what was looked for. |
+| `--target hlsl` for a project with something a shader does not have, with unsafe code or with native code in a project | 1 | No HLSL is written. See "The HLSL target". |
+| `--target hlsl` for a project without a class marked `[ShaderEmit]` | 1 | There is no shader to write. |
+| `--target hlsl` and no compiler of HLSL for the version, or a stage the compiler refuses | 3 | The HLSL and the metadata were written before. The message says what was looked for. |
 | `--thread-emulation=stackful` for a platform without a way to switch stacks | 1 | Every hosted platform. |
 | `--gc boehm` for a platform BoehmGC is not allowed on | 1 | Every platform but Windows, Linux and macOS, so every hosted platform. The message names PortableGC, and no C is written. |
 | `--compiler` with a name that is no compiler, or a compiler that was not found | 3 | The C code was written before. |
@@ -480,6 +574,9 @@ Refused later, with another exit code:
 | `CS2X_NODE` | Full path of the node.js that runs a `wasm-2.0` or `asmjs` program, a program of the target `js`, or brs-node for a program of the target `brightscript`. |
 | `CS2X_BRS` | The brs-node that runs a program of the target `brightscript`: its script `brs.cli.js`, or the folder it was installed into with `npm install --prefix <folder> brs-node`. |
 | `CS2X_JDK` | The folder of the JDK (25 or later) that builds and runs a program of the target `java`. `JAVA_HOME` is read after it, then `javac` on `PATH`. |
+| `CS2X_FXC` | The `fxc` that compiles the shaders of the target `hlsl` up to `hlsl-5.1`: the executable, or the folder it is in. |
+| `CS2X_DXC` | The `dxc` that compiles the shaders of the target `hlsl` for `hlsl-6.0`: the executable, or the folder it is in. |
+| `CS2X_DXSDK` | The folder of the DirectX SDK of June 2010, whose `fxc` compiles the pixel functions of `hlsl-1.1` to `hlsl-1.4`. `DXSDK_DIR`, the variable of its installer, is read after it. |
 | `CS2X_CACHE` | Where `cs2x` keeps what a compiler of a hosted platform writes for itself. The default is the cache directory of the user (on Windows `%LOCALAPPDATA%\CS2X\cache`). |
 
 ## Examples
@@ -502,6 +599,8 @@ cs2x MyApp --target python --run             Python 3, one file (MyApp.py), run 
 cs2x MyApp --target python --platform python-2.7   the same program for Python 2.7
 cs2x MyApp --target brightscript             a Roku channel: manifest, source/MyApp.brs and MyApp.zip
 cs2x MyApp --target brightscript --run       the same, run on this machine in brs-node
+cs2x Shaders --target hlsl                   each shader as HLSL 5.0 with its metadata, compiled by fxc
+cs2x Shaders --target hlsl --platform hlsl-3.0   the same shaders for Direct3D 9 (shader model 3.0)
 ```
 
 ## Runtime differences from .NET
@@ -874,3 +973,13 @@ Every test of this target ran in brs-node 2.7.3, which simulates Roku OS 16.0 on
 - Speed. The simulator interprets a program in JavaScript; nothing was measured that says how fast a device runs it.
 - Thread emulation: the clock a time slice is measured with (`roTimespan`), `Sleep`, and how many calls deep the threads of a program get on a device.
 - A channel that is sideloaded: the `.zip` file was read back and run by the simulator, never installed.
+
+### What a shader does differently (HLSL target)
+
+A shader is HLSL, and it computes what HLSL computes. Nothing is added to make it compute what .NET would.
+
+- `a && b`, `a || b` and `c ? a : b` are the operators of HLSL. fxc evaluates both sides whatever the first one is, so a call on the right-hand side is made every time.
+- Numbers are those of HLSL and of the graphics hardware: a `float` may be computed less precisely than IEEE 754 asks, an integer division by zero and an overflow give what the hardware gives, and a `float` to `int` conversion out of range is not defined.
+- Before HLSL 4.0 graphics hardware has no integers: an `int` is computed as a float, so it is exact up to 2^24 only, and `/` and `%` of two `int` are what the compiler of HLSL makes of them with floats.
+- A static field of a static class is a global of the stage that is set again for every vertex and every pixel: nothing is kept from one run of a function to the next, and the vertex function and the pixel function do not share it.
+- A field of a shader has the value it was declared with only when the program that draws sets it: Direct3D does not apply the default of a constant by itself. The metadata has the value for that.

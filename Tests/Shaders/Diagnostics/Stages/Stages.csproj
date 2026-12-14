@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Stage functions and the structs of a stage that are not what a stage reads and writes: each line marked "expect" is refused by the analyzer. -->
+
+</Project>

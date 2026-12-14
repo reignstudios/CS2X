@@ -1,0 +1,23 @@
+shader Textured (hlsl 3.0, format 1)
+stage vertex: Vertex, vs_3_0, source Textured.hlsl
+stage pixel: Pixel, ps_3_0, source Textured.hlsl
+vertex input Position: float3 POSITION0, stream 0, offset 0
+vertex input Normal: float3 NORMAL0, stream 0, offset 12
+vertex input UV: float2 TEXCOORD0, stream 0, offset 24
+vertex input Color: float4 COLOR0, stream 1, offset 0
+vertex output Position: float4 POSITION0, offset 0
+vertex output UV: float2 TEXCOORD0, offset 16
+vertex output Normal: float3 TEXCOORD1, offset 24
+vertex output Color: float4 COLOR0, offset 36
+pixel output Color: float4 COLOR0, offset 0
+constant buffer Frame: register 0, 96 bytes, vertex and pixel
+  ViewProjection: float4x4, register 0 to 3, 64 bytes, vertex and pixel
+  LightDirection: float3, register 4, 16 bytes, vertex and pixel
+  Ambient: float, register 5, 16 bytes, vertex and pixel
+constants: set by register
+  World: float4x4, register 8 to 11, 64 bytes, vertex
+  Tint: float4, register 12, 16 bytes, vertex, default 00 00 80 3F 00 00 80 3F 00 00 80 3F 00 00 80 3F
+  FogMode: int, register 6, 16 bytes, pixel
+  FogDensity: float, register 7, 16 bytes, pixel, default 00 00 00 3F 00 00 00 00 00 00 00 00 00 00 00 00
+texture Diffuse: Texture2D, slot 0, pixel
+sampler Linear: slot 0, pixel, of texture Diffuse

@@ -117,6 +117,28 @@ namespace CS2X.Core.Platforms;
 /// or throw either, so nothing it throws is caught.
 /// Which statement is of which Roku OS is not a field here (the model has no fields of an
 /// emitter): the version is, and the BrightScript emitter knows what follows from it.
+///
+/// HLSL platforms (<see cref="HlslPlatform"/>): a program for one of them is a set of shaders,
+/// HLSL source that the HLSL compiler of that version compiles and graphics hardware runs.
+///
+///   name          shaders of                         written for
+///   hlsl-6.0      vs_6_0 and ps_6_0                  Direct3D 12
+///   hlsl-5.1      vs_5_1 and ps_5_1                  Direct3D 12 and 11.3
+///   hlsl-5.0      vs_5_0 and ps_5_0                  Direct3D 11
+///   hlsl-4.1      vs_4_1 and ps_4_1                  Direct3D 10.1
+///   hlsl-4.0      vs_4_0 and ps_4_0                  Direct3D 10
+///   hlsl-3.0      vs_3_0 and ps_3_0                  Direct3D 9.0c
+///   hlsl-2.0      vs_2_0 and ps_2_0                  Direct3D 9
+///   hlsl-1.4      vs_1_1 and ps_1_4                  Direct3D 8.1
+///   hlsl-1.3      vs_1_1 and ps_1_3                  Direct3D 8.1
+///   hlsl-1.2      vs_1_1 and ps_1_2                  Direct3D 8.1
+///   hlsl-1.1      vs_1_1 and ps_1_1                  Direct3D 8
+///
+/// The version is the shader model, and the name is that version exactly: a shader is compiled
+/// for one shader model, and hardware of a later one runs it. What a version has (bitwise
+/// operators and unsigned integers from 4.0, constant buffers from 4.0, a 64-bit integer from
+/// 6.0, hardly anything in a pixel shader before 2.0) is not a field here: the HLSL analyzer
+/// and the HLSL emitter know what follows from the version.
 /// </summary>
 public static class PlatformCatalog
 {
@@ -140,6 +162,8 @@ public static class PlatformCatalog
     private const string Python2Documentation = "The Python Language Reference and The Python Standard Library, version 2.7 (python.org): the last release of Python 2, with the syntax Python 3 shares (except ... as, class decorators, the b and u prefixes of literals). Programs are tested on CPython 2.7.18";
 
     private const string RokuDocumentation = "BrightScript Language Reference and Roku OS release notes (developer.roku.com): TRY, CATCH and THROW are of Roku OS 9.4 (September 2020), CONTINUE FOR and CONTINUE WHILE of Roku OS 11.5 (September 2022), the LongInteger type of Roku OS 7.0 (November 2015), the operators ++ and -- and the assignments += to >>= of Roku OS 7.1 (April 2016), the oldest Roku OS a program can be built for; the call stack is 1024 calls deep before Roku OS 16.0 and 8192 from it on. Programs are tested in the BrightScript Simulation Engine (brs-node), which simulates Roku OS 16.0 and has the whole language whatever the platform is, and not on a device";
+
+    private const string HlslDocumentation = "Direct3D shader models and HLSL reference (Microsoft, learn.microsoft.com/windows/win32/direct3dhlsl): shader model 1 is of Direct3D 8 and 8.1 (vertex shaders 1.1, pixel shaders 1.1 to 1.4), 2 and 3 of Direct3D 9, 4.0 of Direct3D 10, 4.1 of Direct3D 10.1, 5.0 of Direct3D 11, 5.1 of Direct3D 12 and 11.3, 6.0 of Direct3D 12. Shaders are compiled with fxc of the Windows SDK (shader models 2 to 5.1, and vertex shaders 1.1), with dxc of the Windows SDK (6.0), and pixel shaders 1.1 to 1.4 with fxc of the DirectX SDK of June 2010 (fxc /LD), the last compiler that has them";
 
     /// <summary>What every JavaScript platform so far has.</summary>
     private static readonly string[] JavaScript2015 =
@@ -192,7 +216,19 @@ public static class PlatformCatalog
 
         new RokuPlatform(11, 5, "Roku OS 11.5 and later, on a Roku streaming player or television", new[] { RokuDocumentation }),
         new RokuPlatform(9, 4, "Roku OS 9.4 and later: BrightScript without continue", new[] { RokuDocumentation }),
-        new RokuPlatform(7, 1, "Roku OS 7.1 and later, the oldest Roku OS: BrightScript without continue and without try, catch and throw", new[] { RokuDocumentation })
+        new RokuPlatform(7, 1, "Roku OS 7.1 and later, the oldest Roku OS: BrightScript without continue and without try, catch and throw", new[] { RokuDocumentation }),
+
+        new HlslPlatform(6, 0, "HLSL 6.0: shader model 6.0, Direct3D 12", new[] { HlslDocumentation }),
+        new HlslPlatform(5, 1, "HLSL 5.1: shader model 5.1, Direct3D 12 and 11.3", new[] { HlslDocumentation }),
+        new HlslPlatform(5, 0, "HLSL 5.0: shader model 5.0, Direct3D 11", new[] { HlslDocumentation }),
+        new HlslPlatform(4, 1, "HLSL 4.1: shader model 4.1, Direct3D 10.1", new[] { HlslDocumentation }),
+        new HlslPlatform(4, 0, "HLSL 4.0: shader model 4.0, Direct3D 10", new[] { HlslDocumentation }),
+        new HlslPlatform(3, 0, "HLSL 3.0: shader model 3.0, Direct3D 9.0c: no bitwise operators, no unsigned integers, no constant buffers", new[] { HlslDocumentation }),
+        new HlslPlatform(2, 0, "HLSL 2.0: shader model 2.0, Direct3D 9", new[] { HlslDocumentation }),
+        new HlslPlatform(1, 4, "HLSL 1.4: vertex shaders 1.1 and pixel shaders 1.4, Direct3D 8.1", new[] { HlslDocumentation }),
+        new HlslPlatform(1, 3, "HLSL 1.3: vertex shaders 1.1 and pixel shaders 1.3, Direct3D 8.1", new[] { HlslDocumentation }),
+        new HlslPlatform(1, 2, "HLSL 1.2: vertex shaders 1.1 and pixel shaders 1.2, Direct3D 8.1", new[] { HlslDocumentation }),
+        new HlslPlatform(1, 1, "HLSL 1.1: vertex shaders 1.1 and pixel shaders 1.1, Direct3D 8, the oldest HLSL", new[] { HlslDocumentation })
     };
 
     /// <summary>The names "cs2x --platform" accepts, in catalog order.</summary>

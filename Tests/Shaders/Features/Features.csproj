@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- What a shader can be written with: structs with methods, static classes, loops, switch, arrays, constants of every shape, and two shaders in one project. -->
+
+</Project>

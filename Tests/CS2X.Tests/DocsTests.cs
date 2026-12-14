@@ -3,6 +3,7 @@ using CS2X.Core.Platforms;
 using CS2X.Emitter.BrightScript;
 using CS2X.Emitter.C;
 using CS2X.Emitter.C.Toolchain;
+using CS2X.Emitter.HLSL;
 using CS2X.Emitter.Java;
 using CS2X.Emitter.Python;
 using CS2X.Emitter.JS;
@@ -116,13 +117,13 @@ public sealed class DocsTests
             .Concat(PlatformCatalog.Names)
             .Concat(CToolchainLocator.KnownNames)
             .Concat(CToolchainLocator.HostedNames)
-            .Concat(new[] { "all", "auto", JavaToolchain.CompilerName, CEmitter.PortableCollector, CEmitter.BoehmCollector, "stackful", "nested", "speed", "memory" });
+            .Concat(new[] { "all", "auto", JavaToolchain.CompilerName, "fxc", "dxc", CEmitter.PortableCollector, CEmitter.BoehmCollector, "stackful", "nested", "speed", "memory" });
         foreach (string name in names)
         {
             if (!docs.Contains("`" + name + "`", StringComparison.Ordinal)) missing.Add(name);
         }
 
-        // The platforms are six tables (native, hosted, JavaScript, Java, Python and Roku): one row for each, and no row for a platform that does not exist.
+        // The platforms are seven tables (native, hosted, JavaScript, Java, Python, Roku and HLSL): one row for each, and no row for a platform that does not exist.
         int start = docs.IndexOf("\n## Platforms\n", StringComparison.Ordinal);
         int end = docs.IndexOf("\n## Compilers\n", StringComparison.Ordinal);
         Assert.True(start >= 0 && end > start, "DOCS.md has no section \"Platforms\" before \"Compilers\".");
@@ -138,7 +139,7 @@ public sealed class DocsTests
         var missing = new List<string>();
 
         // What C# code can test with #if.
-        foreach (string symbol in CEmitter.BuildSymbols(null).Keys.Concat(JSEmitter.BuildSymbols(null).Keys).Concat(JavaEmitter.BuildSymbols(null).Keys).Concat(PythonEmitter.BuildSymbols(null).Keys).Concat(BrightScriptEmitter.BuildSymbols(null).Keys).Distinct())
+        foreach (string symbol in CEmitter.BuildSymbols(null).Keys.Concat(JSEmitter.BuildSymbols(null).Keys).Concat(JavaEmitter.BuildSymbols(null).Keys).Concat(PythonEmitter.BuildSymbols(null).Keys).Concat(BrightScriptEmitter.BuildSymbols(null).Keys).Concat(HlslEmitter.BuildSymbols(null).Keys).Distinct())
         {
             if (!docs.Contains("`" + symbol + "`", StringComparison.Ordinal)) missing.Add(symbol);
         }
@@ -146,10 +147,12 @@ public sealed class DocsTests
         Assert.Contains(JavaCompiler.TargetSymbol, JavaEmitter.BuildSymbols(null).Keys);
         Assert.Contains(PythonCompiler.TargetSymbol, PythonEmitter.BuildSymbols(null).Keys);
         Assert.Contains(BrightScriptCompiler.TargetSymbol, BrightScriptEmitter.BuildSymbols(null).Keys);
+        Assert.Contains(HlslCompiler.TargetSymbol, HlslEmitter.BuildSymbols(null).Keys);
+        Assert.Contains("CS2X_HLSL_4_0_OR_GREATER", HlslEmitter.BuildSymbols(null).Keys);
 
         // The environment variables of CS2X that the compiler reads (those of the system, such as PATH, are not its own).
-        var variables = new SortedSet<string>(StringComparer.Ordinal) { JSRunner.NodeVariable, JavaToolchain.JdkVariable, PythonRunner.Python3Variable, PythonRunner.Python2Variable, BrightScriptRunner.NodeVariable, BrightScriptRunner.SimulatorVariable };
-        IEnumerable<string> sources = new[] { "CS2X.Emitter.C", "CS2X.Emitter.JS", "CS2X.Emitter.Java", "CS2X.Emitter.Python", "CS2X.Emitter.BrightScript" }
+        var variables = new SortedSet<string>(StringComparer.Ordinal) { JSRunner.NodeVariable, JavaToolchain.JdkVariable, PythonRunner.Python3Variable, PythonRunner.Python2Variable, BrightScriptRunner.NodeVariable, BrightScriptRunner.SimulatorVariable, HlslToolchain.FxcVariable, HlslToolchain.DxcVariable, HlslToolchain.LegacySdkVariable };
+        IEnumerable<string> sources = new[] { "CS2X.Emitter.C", "CS2X.Emitter.JS", "CS2X.Emitter.Java", "CS2X.Emitter.Python", "CS2X.Emitter.BrightScript", "CS2X.Emitter.HLSL" }
             .SelectMany(emitter => Directory.GetFiles(Path.Combine(TestEnvironment.RepositoryRoot, emitter), "*.cs", SearchOption.AllDirectories));
         foreach (string file in sources)
         {

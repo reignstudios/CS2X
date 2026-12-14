@@ -23,11 +23,11 @@ It uses a modified type system and produces a single native binary. All source m
 
 Agents must prioritize the following. Everything else is deferred.
 
-- **Target languages**: C, with C89 as the baseline, JavaScript (see "JavaScript target"), Java (see "Java target"), Python (see "Python target") and BrightScript (see "BrightScript target").  
+- **Target languages**: C, with C89 as the baseline, JavaScript (see "JavaScript target"), Java (see "Java target"), Python (see "Python target"), BrightScript (see "BrightScript target") and HLSL (see "HLSL target").  
   It is the most capable initial target and the foundation for later backends.  
   The C emitter supports producing either a single `.c` file or multiple `.c` files with headers.  
   When targeting MSVC, `/bigobj` is allowed.  
-  Do not implement CC65, SDCC, z88dk, Intellivision, HLSL, GLSL, or any other emitter yet.
+  Do not implement CC65, SDCC, z88dk, Intellivision, GLSL, or any other emitter yet.
 
 - **Garbage Collector**: PortableGC is the default collector and BoehmGC is an option (`--gc boehm`).  
   The C emitter has a pluggable GC seam, and both collectors are adapters on it.  
@@ -57,6 +57,10 @@ Agents must prioritize the following. Everything else is deferred.
  - `CS2X.Analyzer.BrightScript` – C# syntax analyzer that limits unsupported features for the BrightScript emitter
  - `CS2X.Emitter.BrightScript` – BrightScript emitter for Roku devices, and running a program in the brs-node simulator
  - `CS2X.CoreLib.BrightScript` – BrightScript-specific core library (for the BrightScript emitter)
+ - `CS2X.Analyzer.HLSL` – C# syntax analyzer that limits a shader project to what HLSL has
+ - `CS2X.Emitter.HLSL` – HLSL emitter, the metadata of each shader, and compiling the stages with fxc or dxc
+ - `CS2X.CoreLib.HLSL` – the least C# needs to compile, the `Shader` base class with the functions of HLSL, the vector, matrix and texture types, and the shader attributes
+ - `CS2X.Shaders` – the metadata of a shader: its structures, its writer and its reader, for CS2X and for third-party programs; it knows no emitter
 
 ## Architecture Rules
 
@@ -87,7 +91,7 @@ Agents must prioritize the following. Everything else is deferred.
 - Do not remove the BoehmGC adapter. PortableGC is the default collector, specified under "PortableGC", and BoehmGC stays available as an option.
 - Do not implement EmbeddedGC. It is deferred, and this file does not specify it.
 - Do not implement SIMD, `stackalloc`, or other advanced unsafe features.
-- Do not start other language backends beyond C, JavaScript, Java, Python and BrightScript (shader languages, 6502, Z80, Intellivision, etc.).
+- Do not start other language backends beyond C, JavaScript, Java, Python, BrightScript and HLSL (other shader languages, 6502, Z80, Intellivision, etc.).
 - Do not add async, LINQ, pattern matching, records, lambdas, or any other advanced C# feature.
 - Do not optimize for platforms that require non-standard primitive sizes or multiple memory pools yet (those attributes can be parsed but should not drive special code generation).
 
@@ -100,7 +104,7 @@ Agents must prioritize the following. Everything else is deferred.
    - SIMD support: compile IL paths in multiple ways depending on target architecture compatibility. (Future work, not in scope yet: do not implement SIMD until it is removed from the excluded features listed above.)
 
 ## Targets and Platforms
-   - A target is the output a program is transpiled to, and `--target <name>` names it. C (`--target c`) is the default, and JavaScript (`--target js`), Java (`--target java`), Python (`--target python`) and BrightScript (`--target brightscript`) are the other targets. A platform is what the program runs on, and `--platform <name>` names it (`--platform win-11`). Without `--platform` the host machine is the platform, or the target's own default where its programs do not run on a machine (`es-2015` for JavaScript, `java-25` for Java, `python-3.4` for Python, `roku-11.5` for BrightScript). Neither option takes the other's names: `--target win-11` is an error that names `--platform`.
+   - A target is the output a program is transpiled to, and `--target <name>` names it. C (`--target c`) is the default, and JavaScript (`--target js`), Java (`--target java`), Python (`--target python`), BrightScript (`--target brightscript`) and HLSL (`--target hlsl`) are the other targets. A platform is what the program runs on, and `--platform <name>` names it (`--platform win-11`). Without `--platform` the host machine is the platform, or the target's own default where its programs do not run on a machine (`es-2015` for JavaScript, `java-25` for Java, `python-3.4` for Python, `roku-11.5` for BrightScript, `hlsl-5.0` for HLSL). Neither option takes the other's names: `--target win-11` is an error that names `--platform`.
    - CS2X is a platform targeter: every emitter chooses what is best for the platform a program is built for (language level, compiler flags, API use).
    - A platform is a name, a version and a kind (`win-11`, `win-10-x86`). The model lives in `CS2X.Core` and has no emitter-specific fields; OS and CPU facts belong to native platforms only. Platforms are not emitters, and a target says which platforms it supports. A platform the target does not support is an error.
    - Initial platforms: `win-xp`, `win-7`, `win-10`, `win-11`, defined from the platform's documentation. Hosted platforms, where a program runs inside a host (a browser, a script engine, a sandbox) and not on an operating system: `wasm-2.0`, `asmjs`, `nacl-37`, `nacl-37-x86`, `pnacl-37`. A hosted platform has its own compiler, found the way every compiler is, and a build for it that does not find the compiler says so; the tests of a hosted platform are skipped without it. The tests also run its programs in a browser (Firefox for `wasm-2.0` and `asmjs`, Chrome for `nacl-37` and `pnacl-37`) when the environment variable `CS2X_FIREFOX` or `CS2X_CHROME` names the executable of that browser, and are skipped without it.
@@ -109,7 +113,7 @@ Agents must prioritize the following. Everything else is deferred.
    - The platform also sets the least a program allocates between two garbage collections: 1 MB on Windows platforms, the collector's own rule elsewhere, so small platforms keep small heaps. The generated C does not depend on it.
    - A program runs on the kind of processor it was built for and on no other. Started on a machine with another kind (an x86 program on x64 or ARM64, an x64 program on ARM64, and so on for every platform added later), it says so and ends with exit code 70, and no option makes it run there. Building for another processor is never refused. The tests build the platforms of another processor and check that refusal; beyond it nothing is written, tested or measured for a program under processor emulation, and what such a program does when it runs is verified on a machine with its processor only.
    - The tests build with the latest Visual C++ installed and with no other. A test that builds with another Visual C++ (the platforms `win-xp`, `win-xp-x64`, `win-7` and `win-7-x86`, a pinned compiler, every installed one in turn) is paused, not removed: it is skipped unless the environment variable `CS2X_TEST_OLDER_MSVC=1` is set, in a focused run and in the whole suites. Tests with GCC and Clang are not paused.
-   - Legacy platforms pin C89. Future examples: the platform `classic_mac-os9` (big-endian, 32-bit, strict C89, no Windows APIs), added as data, and shader languages such as `hlsl-5.0`, which are targets, each with its own emitter.
+   - Legacy platforms pin C89. Future examples: the platform `classic_mac-os9` (big-endian, 32-bit, strict C89, no Windows APIs), added as data. A shader language is a target with its own emitter, and its versions are its platforms: HLSL is the first (`--target hlsl --platform hlsl-5.0`, see "HLSL target").
 
 ## Threads
    - Platforms that support threads get real threads: `System.Threading.Thread`, `lock`, `Interlocked`, `volatile` and `[ThreadStatic]`, with a collector that stops and scans every thread (PortableGC, or a thread-enabled BoehmGC). Where the system can suspend a thread (Windows) the collector suspends the others. Where it cannot (`wasm-2.0`, `nacl-37`, `nacl-37-x86`, `pnacl-37`) the others stop when the collector asks: a program that starts threads polls in its loops and in functions that can call themselves, where an emulated build has its yield checks, and a waiting thread counts as stopped.
@@ -207,7 +211,7 @@ Agents must prioritize the following. Everything else is deferred.
    - Lowering is a fundamental part of transpiling. Whenever a C# form of the subset needs lowering help for a target, now or later, an agent adds the helper in `CS2X.IntermediateSyntax` without asking, with tests on every target, and names it in its report. The limit is the core subset principles of this file: a form they exclude gets no helper, and is reported with the line it conflicts with, not built.
 
 ## Third-party code
-   - A program is compiled against the core library of its target (`CS2X.CoreLib.C`, `CS2X.CoreLib.JS` for JavaScript, `CS2X.CoreLib.Java` for Java, `CS2X.CoreLib.Python` for Python, or `CS2X.CoreLib.BrightScript` for BrightScript), which its project references in source.
+   - A program is compiled against the core library of its target (`CS2X.CoreLib.C`, `CS2X.CoreLib.JS` for JavaScript, `CS2X.CoreLib.Java` for Java, `CS2X.CoreLib.Python` for Python, `CS2X.CoreLib.BrightScript` for BrightScript, or `CS2X.CoreLib.HLSL` for HLSL), which its project references in source.
    - CS2X gains basic language features that fit the subset (tuples and the like). Code that relies on anything else of .NET (reflection, a large library surface, what the subset excludes) is changed to fit CS2X; CS2X is not widened for it.
 
 ## Code shared between targets
@@ -216,6 +220,7 @@ Agents must prioritize the following. Everything else is deferred.
  - Core libraries and emitters share no source. Each `CS2X.CoreLib.<Target>` and each `CS2X.Emitter.<Target>` is complete on its own. A new one may copy from another and adapt the copy; after that the two are kept apart.
  - No project of one target references files inside a project folder of another target.
  - `CS2X.Core`, `CS2X.IntermediateSyntax` and `CS2X.CLI` belong to no target, and every target uses them.
+ - `CS2X.Shaders` belongs to no target either: it is the metadata of a shader, for every shader emitter and for programs outside CS2X, and it references nothing of CS2X.
 
 ## JavaScript target
  - `--target js` writes a program as one JavaScript file that a browser or node.js runs, with `CS2X.Analyzer.JS`, `CS2X.Emitter.JS` and `CS2X.CoreLib.JS`. It has the same subset and the same performance rule as C: nothing is checked unless an option asks for it.
@@ -266,6 +271,20 @@ Agents must prioritize the following. Everything else is deferred.
  - `goto` (labels, `goto case`, `goto default`) is supported: a loop that runs once where a jump leaves a block, and a state loop only in a function whose `goto` needs one.
  - Where a program prints something else on BrightScript because of a documented difference, its folder has `expected.brightscript.txt` (and `exitcode.brightscript.txt`), used for this target only.
 
+## HLSL target
+ - `--target hlsl` writes the shaders of a project as HLSL, with `CS2X.Analyzer.HLSL`, `CS2X.Emitter.HLSL` and `CS2X.CoreLib.HLSL`. It is unlike every other target: its subset is far smaller, a project has no `Main`, and nothing of it runs on a CPU. What a shader cannot be is an error of the analyzer, not something the emitter works around.
+ - The platforms are the versions of HLSL, the shader models: `hlsl-1.1`, `hlsl-1.2`, `hlsl-1.3`, `hlsl-1.4`, `hlsl-2.0`, `hlsl-3.0`, `hlsl-4.0`, `hlsl-4.1`, `hlsl-5.0` (the default for `--target hlsl`), `hlsl-5.1` and `hlsl-6.0`. The version allows or restricts features (constant buffers, `switch`, bitwise operators and `uint` from 4.0 on, `double` from 5.0 on, most functions in a pixel function from 2.0 on), and what a version lacks is an error that names it: nothing is emulated. The platform does not choose the target: an HLSL platform without `--target hlsl`, or any other platform with it, is an error. A project tests its version with `#if` (`CS2X_HLSL`, `CS2X_HLSL_5_0`, `CS2X_HLSL_4_0_OR_GREATER`).
+ - `CS2X.CoreLib.HLSL` has only the bare minimum C# needs to compile, and the abstract base class `Shader`. `Shader` holds the functions of the shader language as static methods, named as in HLSL but in C# case (`lerp` is `Lerp`), so a shader calls them directly. An attribute on a member of the core library gives its name in HLSL (`[Native("lerp")]`), and others the first version that has it (`[ShaderModel]`, `[PixelShaderModel]`). The vector and matrix types (`Float4`, `Float4x4`) and the textures are structs of the core library with the HLSL type as their native name.
+ - A class is a shader (it derives from `Shader`) or a static class of functions and constants, and nothing else. A class is never the type of a value: no objects, no references, no `new` of a class. Only a class marked `[ShaderEmit]` is written, as one program: `<Class>.hlsl`. A shader can derive from another shader, and the emitter reduces it to one program in which everything of its base classes is part of it. A virtual method is the override of the class that is written, without a table, and `base.Method()` is a function of its own.
+ - `[Vertex]` marks the vertex function of a shader and `[Pixel]` its pixel function. A struct is an HLSL struct. `[VertexIn]` on a struct lets it be what the vertex function reads, `[VertexOutPixelIn]` what the vertex function returns and the pixel function reads, `[PixelOut]` what the pixel function returns. Attributes on the fields of these structs give the semantic and the stream (`[Position]`, `[TexCoord(1)]`, `[Target(0)]`, `[Semantic("NAME", n)]`, `[Stream(n)]`).
+ - The fields of a shader are what a program gives it. A field whose type is a struct marked `[ConstantBuffer]` is a constant buffer. Every other value field is a loose constant, which Direct3D sets apart from constant buffers: a global at registers before HLSL 4.0, and a global of `$Globals` from 4.0 on. Loose constants and constant buffers are written differently and listed apart in the metadata. A texture and a sampler are fields as well, with `[Slot(n)]`.
+ - An enum is one `#define` for each member. A swizzle is a property of a vector type.
+ - With the symbol `CS2X_HLSL` the members of the core library are `extern`. Without it they have C# bodies, inside `#if`, so that a shader can be debugged on the CPU under real .NET; a CS2X build never sees them. A script that publishes the library that way is later work.
+ - Next to each shader the emitter saves its metadata (`<Class>.shadermeta`): the stages, the vertex stream, the constant buffers, the loose constants with the values they start with, the textures and the samplers. The structure, its writer and its reader live in `CS2X.Shaders`, which targets the .NET of every other project, knows no emitter and no shader language, takes a `ShaderMetadataDesc` that says what is saved, and returns a `ShaderMetadata` when it loads. Third-party programs reference it to read what a shader exposes without the reflection tools of a platform.
+ - The stages are compiled by the compiler of the version, found the way every compiler is and never installed, copied or changed: `fxc` of the Windows SDK up to `hlsl-5.1`, `dxc` for `hlsl-6.0`, and the `fxc` of the DirectX SDK of June 2010 (`/LD`) for the pixel shaders of `hlsl-1.1` to `hlsl-1.4`. The tests compile what they emit for every version and are skipped, with the reason, without the compiler.
+ - No garbage collector, no unsafe code, no threads, no exceptions and no checks: `--gc`, `--bdwgc`, `--run`, `--multi-file`, `--collections`, `--no-try-catch`, the check options, `--stack-nulling` and the thread options are refused.
+ - HLSL computes what HLSL computes ("Numbers"): nothing is added to match C#. `DOCS.md` lists the differences.
+
 ## PortableGC
 
 PortableGC is the default collector. BoehmGC remains an option on the same `cs2x_gc_*` seam (`--gc boehm`).
@@ -296,6 +315,6 @@ The heap is precise and does not move. How the roots in running code are found i
 
 ## When in Doubt
 
-Stay inside the Phase 1 boundary: **C (C89 baseline) + PortableGC and BoehmGC + basic C# subset**, the JavaScript target as "JavaScript target" specifies it, the Java target as "Java target" specifies it, the Python target as "Python target" specifies it, and the BrightScript target as "BrightScript target" specifies it.  
+Stay inside the Phase 1 boundary: **C (C89 baseline) + PortableGC and BoehmGC + basic C# subset**, the JavaScript target as "JavaScript target" specifies it, the Java target as "Java target" specifies it, the Python target as "Python target" specifies it, the BrightScript target as "BrightScript target" specifies it, and the HLSL target as "HLSL target" specifies it.  
 PortableGC, specified under "PortableGC", is the default collector and BoehmGC remains an option. EmbeddedGC is deferred.  
 If a feature is not required for the current step, defer it and note the deferral in a comment or issue rather than implementing it early.

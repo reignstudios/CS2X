@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- What a shader project cannot have as a class, a field or a value: each line marked "expect" is refused by the analyzer. -->
+
+</Project>

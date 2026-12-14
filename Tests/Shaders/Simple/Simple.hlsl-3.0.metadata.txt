@@ -1,0 +1,16 @@
+shader Simple (hlsl 3.0, format 1)
+stage vertex: Vertex, vs_3_0, source Simple.hlsl
+stage pixel: Pixel, ps_3_0, source Simple.hlsl
+vertex input Position: float3 POSITION0, stream 0, offset 0
+vertex input UV: float2 TEXCOORD0, stream 0, offset 12
+vertex input Color: float4 COLOR0, stream 0, offset 20
+vertex output Position: float4 POSITION0, offset 0
+vertex output UV: float2 TEXCOORD0, offset 16
+vertex output Color: float4 COLOR0, offset 24
+pixel output Target: float4 COLOR0, offset 0
+constants: set by register
+  WorldViewProjection: float4x4, register 2 to 5, 64 bytes, vertex
+  Tint: float4, register 0, 16 bytes, pixel, default 00 00 80 3F 00 00 00 3F 00 00 80 3E 00 00 80 3F
+  Fade: float, register 1, 16 bytes, pixel, default 00 00 80 3E 00 00 00 00 00 00 00 00 00 00 00 00
+texture Diffuse: Texture2D, slot 0, pixel
+sampler Linear: slot 0, pixel, of texture Diffuse

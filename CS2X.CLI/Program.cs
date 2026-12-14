@@ -8,6 +8,7 @@ using CS2X.Emitter.C.Toolchain;
 using CS2X.Emitter.JS;
 using CS2X.Emitter.Java;
 using CS2X.Emitter.BrightScript;
+using CS2X.Emitter.HLSL;
 using CS2X.Emitter.Python;
 
 namespace CS2X.CLI;
@@ -27,7 +28,7 @@ public static class Program
     /// The targets of this cs2x, one per emitter: what "--target" chooses among. The first is
     /// the one a command line without "--target" gets: C.
     /// </summary>
-    public static IReadOnlyList<Target> Targets { get; } = new[] { CCompiler.Target, JSCompiler.Target, JavaCompiler.Target, PythonCompiler.Target, BrightScriptCompiler.Target };
+    public static IReadOnlyList<Target> Targets { get; } = new[] { CCompiler.Target, JSCompiler.Target, JavaCompiler.Target, PythonCompiler.Target, BrightScriptCompiler.Target, HlslCompiler.Target };
 
     private const int ExitSuccess = 0;
     private const int ExitCompileError = 1;
@@ -85,9 +86,13 @@ public static class Program
         // The options the BrightScript target refuses, as they were written.
         var notForBrightScript = new List<string>();
 
+        // Every option, as it was written: the HLSL target refuses most of them.
+        var options = new List<string>();
+
         for (int i = 0; i < args.Length; i++)
         {
             string argument = args[i];
+            if (argument.StartsWith('-') && argument != "--") options.Add(argument);
             string? Next()
             {
                 if (i + 1 < args.Length) return args[++i];
@@ -274,7 +279,8 @@ public static class Program
         }
 
         // A program without try and catch: the BrightScript target can build one, and no other target yet.
-        if (noTryCatch && !ReferenceEquals(target, BrightScriptCompiler.Target))
+        // The HLSL target says itself why it has no such option: a shader has no exceptions at all.
+        if (noTryCatch && !ReferenceEquals(target, BrightScriptCompiler.Target) && !ReferenceEquals(target, HlslCompiler.Target))
         {
             Console.Error.WriteLine($"cs2x: option '--no-try-catch' is not for target '{target.Name}': a program without try and catch can only be built for the target brightscript.");
             return ExitUsage;
@@ -298,6 +304,11 @@ public static class Program
         if (ReferenceEquals(target, BrightScriptCompiler.Target))
         {
             return BuildBrightScript(project, output, emitterOptions, notForBrightScript, noTryCatch, run, debug: !optimize, quiet, programArguments);
+        }
+
+        if (ReferenceEquals(target, HlslCompiler.Target))
+        {
+            return BuildHlsl(project, output, emitterOptions.Platform, options, compilers, debug: !optimize, quiet);
         }
 
         if (!string.Equals(emitterOptions.GarbageCollector, CEmitter.PortableCollector, StringComparison.OrdinalIgnoreCase)
@@ -821,6 +832,118 @@ public static class Program
         return result.ExitCode;
     }
 
+    /// <summary>Why an option is not one of the HLSL target, or null for an option it takes.</summary>
+    private static string? NotForHlsl(string option)
+    {
+        string? reason = option switch
+        {
+            "-o" or "--output" or "--target" or "--platform" or "-c" or "--compiler" or "--debug" or "-q" or "--quiet" or "--single-file" => null,
+            "--run" => "a shader is not a program that runs by itself: graphics hardware runs it when a program draws with it",
+            "--gc" or "--bdwgc" => "a shader allocates nothing, so it has no garbage collector",
+            "--multi-file" => "a shader is always one file of HLSL, with both of its stages",
+            "--collections" => "a shader has no collections",
+            "--no-try-catch" => "a shader has no exceptions, so there is no try and catch to leave out",
+            "--null-checks" or "--bounds-checks" or "--cast-checks" or "--arithmetic-checks" or "--argument-checks" or "--checks" or "--stack-nulling" =>
+                "a shader has no exceptions and no references, so there is nothing such a check could report",
+            _ => "a shader has no threads"
+        };
+        return reason == null ? null : $"cs2x: option '{option}' is not for target 'hlsl': {reason}.";
+    }
+
+    /// <summary>"cs2x --target hlsl": writes the shaders of the project as HLSL with their metadata, and compiles their stages.</summary>
+    private static int BuildHlsl(string project, string? output, Platform? given, List<string> written, List<string> compilers, bool debug, bool quiet)
+    {
+        foreach (string option in written)
+        {
+            if (NotForHlsl(option) is string refusal)
+            {
+                Console.Error.WriteLine(refusal);
+                return ExitUsage;
+            }
+        }
+
+        // Without --platform the shaders are written for HLSL 5.0, not for this machine.
+        Target target = HlslCompiler.Target;
+        Platform platform = given ?? target.DefaultPlatform!;
+        if (target.CannotBuildFor(platform) is string unsupported)
+        {
+            Console.Error.WriteLine("cs2x: " + unsupported);
+            return ExitUsage;
+        }
+
+        var options = new HlslEmitterOptions { Platform = platform, Debug = debug };
+        if (compilers.Count > 1)
+        {
+            Console.Error.WriteLine("cs2x: the target hlsl takes one compiler: --compiler fxc or --compiler dxc. Without the option it is the compiler of the version: fxc up to HLSL 5.1, dxc for HLSL 6.0.");
+            return ExitUsage;
+        }
+        if (compilers.Count == 1)
+        {
+            switch (compilers[0].ToLowerInvariant())
+            {
+                case "fxc":
+                    options.Compiler = HlslCompilerChoice.Fxc;
+                    break;
+                case "dxc":
+                    options.Compiler = HlslCompilerChoice.Dxc;
+                    break;
+                case "auto":
+                    break;
+                default:
+                    Console.Error.WriteLine($"cs2x: '{compilers[0]}' is not a compiler of the target hlsl. It is --compiler fxc or --compiler dxc; without the option it is the compiler of the version: fxc up to HLSL 5.1, dxc for HLSL 6.0.");
+                    return ExitUsage;
+            }
+        }
+        if (HlslToolchain.CannotCompile(new HlslVersion((HlslPlatform)platform), options.Compiler) is string cannot)
+        {
+            Console.Error.WriteLine("cs2x: " + cannot);
+            return ExitUsage;
+        }
+
+        string projectFile;
+        try
+        {
+            projectFile = ProjectLoader.ResolveProjectFile(project);
+        }
+        catch (ProjectLoadException exception)
+        {
+            Console.Error.WriteLine(CompilerDiagnostic.Error(FrontEnd.ProjectErrorId, exception.Message));
+            return ExitCompileError;
+        }
+
+        output ??= Path.Combine(Path.GetDirectoryName(projectFile)!, "obj", "cs2x");
+
+        HlslCompileResult compiled = HlslCompiler.Compile(projectFile, output, options);
+        foreach (CompilerDiagnostic diagnostic in compiled.Diagnostics) Console.Error.WriteLine(diagnostic);
+        if (!compiled.Success || compiled.Emit == null)
+        {
+            Console.Error.WriteLine($"cs2x: {compiled.Diagnostics.Count(d => d.IsError)} error(s). No HLSL was generated.");
+            return ExitCompileError;
+        }
+
+        if (!quiet)
+        {
+            foreach (HlslShaderOutput shader in compiled.Emit.Shaders)
+            {
+                Console.WriteLine("cs2x: wrote " + shader.SourceFile);
+                Console.WriteLine("cs2x: wrote " + shader.MetadataFile);
+            }
+        }
+
+        HlslBuildResult built = HlslBuilder.Build(compiled.Emit, options);
+        foreach (CompilerDiagnostic diagnostic in built.Diagnostics) Console.Error.WriteLine(diagnostic);
+        if (!quiet)
+        {
+            foreach (string file in built.Files) Console.WriteLine("cs2x: built " + file);
+        }
+        if (built.Success) return ExitSuccess;
+
+        Console.Error.WriteLine(built.CompilerMissing
+            ? "cs2x: the shaders were written and not all of their stages could be compiled here."
+            : $"cs2x: {built.Diagnostics.Count(d => d.IsError)} error(s). The shaders were written and not all of their stages were compiled.");
+        return ExitBuildError;
+    }
+
     private static int ListToolchains()
     {
         IReadOnlyList<CToolchain> toolchains = CToolchainLocator.FindAll();
@@ -925,6 +1048,17 @@ public static class Program
         Console.WriteLine(BrightScriptRunner.MissingMessage() is string noSimulator
             ? "brs-node: not found. " + noSimulator
             : $"brs-node: {BrightScriptRunner.FindSimulator()} (on {BrightScriptRunner.FindNode()}); runs the target {BrightScriptCompiler.Target.Name}");
+
+        // The compilers of HLSL, which compile the shaders of the target hlsl.
+        Console.WriteLine(HlslToolchain.FindFxc() is string fxc
+            ? $"fxc: {fxc} ({HlslToolchain.VersionOf(fxc) ?? "of an unknown version"}); compiles the target {HlslCompiler.Target.Name} for hlsl-2.0 to hlsl-5.1, and the vertex shaders of hlsl-1.1 to hlsl-1.4"
+            : "fxc: not found. " + HlslToolchain.MissingMessage("ps_5_0"));
+        Console.WriteLine(HlslToolchain.FindDxc() is string dxc
+            ? $"dxc: {dxc} ({HlslToolchain.VersionOf(dxc) ?? "of an unknown version"}); compiles the target {HlslCompiler.Target.Name} for hlsl-6.0"
+            : "dxc: not found. " + HlslToolchain.MissingMessage("ps_6_0"));
+        Console.WriteLine(HlslToolchain.FindLegacyFxc() is string legacy
+            ? $"fxc /LD: {legacy} ({HlslToolchain.VersionOf(legacy) ?? "of an unknown version"}, DirectX SDK of June 2010); compiles the pixel shaders of hlsl-1.1 to hlsl-1.4"
+            : "fxc /LD: not found. " + HlslToolchain.MissingMessage("ps_1_1"));
         return toolchains.Count > 0 ? ExitSuccess : ExitBuildError;
     }
 
@@ -972,6 +1106,10 @@ public static class Program
             {
                 line += "; for the target " + BrightScriptCompiler.Target.Name;
             }
+            else if (platform is HlslPlatform)
+            {
+                line += "; for the target " + HlslCompiler.Target.Name;
+            }
             Console.WriteLine(line);
         }
         Console.WriteLine();
@@ -990,13 +1128,13 @@ public static class Program
     {
         Console.WriteLine(
             """
-            cs2x - C# subset transpiler: a target (the output: C, JavaScript, Java, Python or
-            BrightScript) for a platform
+            cs2x - C# subset transpiler: a target (the output: C, JavaScript, Java, Python,
+            BrightScript or HLSL) for a platform
 
             Usage:
               cs2x <project.csproj | directory> [options] [-- program arguments]
-              cs2x toolchains            list the C compilers, the BoehmGC source, the JDK, the Pythons
-                                         and brs-node that were found
+              cs2x toolchains            list the C compilers, the BoehmGC source, the JDK, the Pythons,
+                                         brs-node and the HLSL compilers that were found
               cs2x targets               list the targets (the outputs)
               cs2x platforms             list the platforms
               cs2x --version             print the version
@@ -1013,7 +1151,14 @@ public static class Program
                                          <project>.py, that Python 3 or Python 2.7 runs) or
                                          brightscript (BrightScript source: a Roku channel, which
                                          is a manifest, one file, source/<project>.brs, and the
-                                         two as <project>.zip, which a Roku device runs).
+                                         two as <project>.zip, which a Roku device runs) or
+                                         hlsl (HLSL source: the shaders of a project, which has
+                                         no Main. Each class that derives from CS2X.Shader and
+                                         is marked [ShaderEmit] is one file, <Class>.hlsl, with
+                                         its vertex and its pixel function, and a file of
+                                         metadata next to it, <Class>.shadermeta, which says
+                                         what the shader reads and writes; fxc or dxc compiles
+                                         each stage: <Class>.vs.cso, <Class>.ps.cso).
                                          Default: c.
                   --platform <name>      the platform the program is for: win-xp, win-7, win-10,
                                          win-11 (x64, and 32-bit x86 for win-xp; add -x86, -x64
@@ -1055,21 +1200,33 @@ public static class Program
                                          BrightScript has no try, catch and throw either: the
                                          program is built as with --no-try-catch). Roku OS 7.1
                                          is the oldest the target supports.
-              -o, --output <dir>         where to write the C, JavaScript, Java, Python or
-                                         BrightScript code, and the executable or the .jar when
-                                         one is built
+                                         The target hlsl has the versions of HLSL, which are the
+                                         shader models: hlsl-1.1, hlsl-1.2, hlsl-1.3, hlsl-1.4,
+                                         hlsl-2.0, hlsl-3.0, hlsl-4.0, hlsl-4.1, hlsl-5.0 (the
+                                         default for hlsl), hlsl-5.1 and hlsl-6.0. The version
+                                         decides what a shader may use and how it is written:
+                                         constant buffers, a switch, bitwise operators and uint
+                                         from hlsl-4.0 on, double from hlsl-5.0 on, and a
+                                         handful of functions in a pixel function before
+                                         hlsl-2.0. What a version lacks is an error that names
+                                         the version.
+              -o, --output <dir>         where to write the C, JavaScript, Java, Python,
+                                         BrightScript or HLSL code, and the executable, the .jar
+                                         or the compiled shaders when they are built
                                          (default: <project>/obj/cs2x)
                   --single-file          write the whole program as one .c file (the default).
                                          Not for the target java: a Java program is one .java
                                          file for each type. The targets js, python and
-                                         brightscript always write one file, with or without it.
+                                         brightscript always write one file, with or without it,
+                                         and the target hlsl one file for each shader.
                   --multi-file           write one header and one .c file per C# type, plus the
                                          native runtime as separate files. Not for the targets
                                          js, python and brightscript: a JavaScript program, a
                                          Python program and a BrightScript program are always
                                          one file. The target java always
                                          writes one .java file for each type, with or without
-                                         it.
+                                         it. Not for the target hlsl: a shader is always one
+                                         file.
               -c, --compiler <names>     also build an executable: gcc, clang, msvc, all or auto
                                          (comma separated for several). A hosted platform has
                                          one compiler of its own, from its SDK, and auto is that
@@ -1082,6 +1239,14 @@ public static class Program
                                          javac on PATH), which builds <project>.jar.
                                          Not for the targets python and brightscript: Python
                                          and BrightScript are not compiled.
+                                         For the target hlsl the stages are always compiled, with
+                                         or without the option, by the compiler of the version:
+                                         fxc up to hlsl-5.1, dxc for hlsl-6.0 (CS2X_FXC or
+                                         CS2X_DXC, the executable or its folder; else PATH; else
+                                         the newest Windows SDK), and for the pixel shaders of
+                                         hlsl-1.1 to hlsl-1.4 the fxc of the DirectX SDK of June
+                                         2010 (CS2X_DXSDK, else DXSDK_DIR, else its folder under
+                                         Program Files). The option names one: fxc, dxc or auto.
                   --run                  run the executable after building it (implies --compiler
                                          auto). For the target js: run the program with node.js
                                          (CS2X_NODE, else node on PATH). For the target java: run
@@ -1097,6 +1262,8 @@ public static class Program
                                          into, else brs-cli on PATH; node.js as for js). Roku
                                          has no emulator that runs on a PC. A Roku device runs
                                          the .zip file, which is sideloaded onto it.
+                                         Not for the target hlsl: a shader does not run by
+                                         itself.
                   --debug                build without optimization and with debug information
                                          (an optimized GCC build for Windows has no symbol table).
                                          For the target js: the program says once for each
@@ -1108,7 +1275,9 @@ public static class Program
                                          method of GC it calls, on standard error, what Python
                                          cannot answer. For the target brightscript: the same,
                                          on the debug console, for what BrightScript cannot
-                                         answer.
+                                         answer. For the target hlsl: the stages are compiled
+                                         without optimization and with debug information; the
+                                         HLSL is the same.
                   --gc <name>            garbage collector: portable (the default, part of the
                                          generated program) or boehm (BoehmGC, built from its source).
                                          boehm is only for Windows, Linux and macOS; every other
@@ -1133,6 +1302,7 @@ public static class Program
                                          one of the Roku device. No method of GC throws:
                                          GC.Collect asks BrightScript for a collection, and
                                          GC.CollectionCount and GC.GetTotalMemory return 0.
+                                         Not for the target hlsl: a shader allocates nothing.
                   --bdwgc <dir>          BoehmGC source tree, for --gc boehm with a compiler
                                          (default: the one CS2X_BDWGC names, else ThirdParty/bdwgc)
 
@@ -1147,6 +1317,8 @@ public static class Program
             program it is mostly the answer of BrightScript and no error: an element outside an
             array reads as null, and storing one makes the array longer; a member of a null
             reference is an error of BrightScript, which no catch of the program sees.)
+            None of these options is for the target hlsl: a shader has no exceptions and no
+            references, so there is nothing a check could report.
                   --null-checks          using a null reference raises NullReferenceException
                   --bounds-checks        an array or string index out of range raises
                                          IndexOutOfRangeException, a negative length of a new
@@ -1172,12 +1344,15 @@ public static class Program
                                          the option overrides it: speed on every platform so
                                          far. Not for the targets js, java, python and
                                          brightscript: their collections have one layout, the
-                                         one of the target.
+                                         one of the target. Not for the target hlsl, which has
+                                         no collections.
             C# code can test an option with #if: CS2X_NULL_CHECKS, CS2X_BOUNDS_CHECKS,
             CS2X_CAST_CHECKS, CS2X_ARITHMETIC_CHECKS, CS2X_ARGUMENT_CHECKS and CS2X_STACK_NULLING
             are defined in every project exactly when the option is on,
             CS2X_COLLECTIONS_MEMORY when the collections have the memory layout, and
-            CS2X_NO_TRY_CATCH in a build without try and catch.
+            CS2X_NO_TRY_CATCH in a build without try and catch. A shader can test its version:
+            CS2X_HLSL_5_0 is defined when the shaders are built for hlsl-5.0, and
+            CS2X_HLSL_4_0_OR_GREATER for hlsl-4.0 and every later version (so for each version).
 
             Exceptions (throw, try, catch, finally, using).
 
@@ -1191,8 +1366,8 @@ public static class Program
                                          exit code 1, and no finally block runs for it. A
                                          platform whose BrightScript has no try and catch is
                                          always built this way (roku-7.1); the option does the
-                                         same on a newer one. Not for the targets c, js, java
-                                         and python.
+                                         same on a newer one. Not for the targets c, js, java,
+                                         python and hlsl.
 
             Threads (System.Threading: Thread, lock, Lock, Monitor, Interlocked, [ThreadStatic]).
             A program that starts threads gets threads of the system where the platform has them
@@ -1220,7 +1395,7 @@ public static class Program
             BrightScript.
             The target java has the threads of Java, and the target python has the threads of
             Python, which run one at a time. The option is refused for both: they do not
-            emulate threads.
+            emulate threads. The target hlsl has no threads, and the option is refused.
 
             Other:
               -q, --quiet                print only diagnostics and program output
@@ -1229,8 +1404,10 @@ public static class Program
             that is refused, 3 the native build failed, no C compiler was found, for the
             target js no node.js to run the program with, for the target java no JDK or
             javac refused the program, for the target python, no Python of the platform to
-            run the program with or, for the target brightscript, no node.js or no brs-node to
-            run the program in. With --run, the exit code of the program when that is not 0.
+            run the program with, for the target brightscript, no node.js or no brs-node to
+            run the program in or, for the target hlsl, a stage that fxc or dxc did not compile
+            or a compiler that was not found (the HLSL and the metadata are written all the
+            same). With --run, the exit code of the program when that is not 0.
             """);
     }
 }

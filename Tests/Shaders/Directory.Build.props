@@ -1,0 +1,36 @@
+<Project>
+
+  <!--
+    Shared settings of the CS2X test shaders. Each is an ordinary C# library project that uses
+    CS2X.CoreLib.HLSL instead of the .NET base class library, so it also opens and compiles in
+    Visual Studio. A shader project has no Main: every class that derives from CS2X.Shader and
+    is marked [ShaderEmit] is written as one shader (cs2x with the target hlsl).
+
+    CS2X_HLSL is the symbol every HLSL build of CS2X has. It is defined here as well, so that
+    the IDE and "dotnet build" check the project as CS2X compiles it.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Library</OutputType>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <NoStdLib>true</NoStdLib>
+    <NoStandardLibraries>true</NoStandardLibraries>
+    <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <GenerateTargetFrameworkAttribute>false</GenerateTargetFrameworkAttribute>
+    <RuntimeMetadataVersion>v4.0.30319</RuntimeMetadataVersion>
+    <DefineConstants>$(DefineConstants);CS2X_HLSL</DefineConstants>
+    <NoWarn>$(NoWarn);CS0649;CS0169;CS0414</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="$(MSBuildThisFileDirectory)..\..\CS2X.CoreLib.HLSL\CS2X.CoreLib.HLSL.csproj" />
+
+    <!-- Shows the CS2X1xxx errors of the HLSL target in the IDE and in "dotnet build". -->
+    <ProjectReference Include="$(MSBuildThisFileDirectory)..\..\CS2X.Analyzer.HLSL\CS2X.Analyzer.HLSL.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+</Project>
