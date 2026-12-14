@@ -63,7 +63,7 @@ public sealed class JavaTargetTests
         {
             Assert.Equal(each is JavaPlatform, JavaCompiler.Target.Supports(each));
             Assert.Equal(each is JavaScriptPlatform, JSCompiler.Target.Supports(each));
-            Assert.Equal(each is not (JavaPlatform or JavaScriptPlatform or PythonPlatform or RokuPlatform), CCompiler.Target.Supports(each));
+            Assert.Equal(each is not (JavaPlatform or JavaScriptPlatform or PythonPlatform or RokuPlatform or HlslPlatform), CCompiler.Target.Supports(each));
         }
 
         // A Java program runs in a Java virtual machine, so a program that names no platform is not for this machine.

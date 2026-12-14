@@ -61,7 +61,7 @@ public sealed class PythonTargetTests
             Assert.Equal(each is PythonPlatform, PythonCompiler.Target.Supports(each));
             Assert.Equal(each is JavaPlatform, JavaCompiler.Target.Supports(each));
             Assert.Equal(each is JavaScriptPlatform, JSCompiler.Target.Supports(each));
-            Assert.Equal(each is not (PythonPlatform or JavaPlatform or JavaScriptPlatform or RokuPlatform), CCompiler.Target.Supports(each));
+            Assert.Equal(each is not (PythonPlatform or JavaPlatform or JavaScriptPlatform or RokuPlatform or HlslPlatform), CCompiler.Target.Supports(each));
         }
 
         // A Python program runs in a Python, so a program that names no platform is not for this machine: it is for Python 3.

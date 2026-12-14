@@ -65,7 +65,7 @@ public sealed class BrightScriptTargetTests
             Assert.Equal(each is PythonPlatform, PythonCompiler.Target.Supports(each));
             Assert.Equal(each is JavaPlatform, JavaCompiler.Target.Supports(each));
             Assert.Equal(each is JavaScriptPlatform, JSCompiler.Target.Supports(each));
-            Assert.Equal(each is not (RokuPlatform or PythonPlatform or JavaPlatform or JavaScriptPlatform), CCompiler.Target.Supports(each));
+            Assert.Equal(each is not (RokuPlatform or PythonPlatform or JavaPlatform or JavaScriptPlatform or HlslPlatform), CCompiler.Target.Supports(each));
         }
 
         // A BrightScript program runs on a Roku device, so a program that names no platform is not for this machine.
