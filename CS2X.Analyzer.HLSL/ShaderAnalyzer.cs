@@ -142,6 +142,31 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
             return InCS2X(type) && type.TypeKind == TypeKind.Struct && type.Name.StartsWith("Float", StringComparison.Ordinal) && type.Name.Contains("x");
         }
 
+        /// <summary>What an array can be made of: a value, or a struct of the program (not a texture, a sampler or another type of the core library).</summary>
+        private static bool IsElement(ITypeSymbol type)
+        {
+            if (IsValue(type)) return true;
+            return type.TypeKind == TypeKind.Struct && !InCS2X(type) && type.SpecialType == SpecialType.None
+                && type is not INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T };
+        }
+
+        /// <summary>
+        /// True where a struct holds <paramref name="target"/> through its fields. C# refuses a
+        /// struct that has itself as a field and takes one that has an array of itself, since an
+        /// array of C# is a reference. An array of HLSL is the elements themselves.
+        /// </summary>
+        private static bool Holds(ITypeSymbol type, ITypeSymbol target, HashSet<ITypeSymbol> seen)
+        {
+            while (type is IArrayTypeSymbol array) type = array.ElementType;
+            if (SymbolEqualityComparer.Default.Equals(type, target)) return true;
+            if (type.TypeKind != TypeKind.Struct || InCS2X(type) || type.SpecialType != SpecialType.None || !seen.Add(type)) return false;
+            foreach (IFieldSymbol field in type.GetMembers().OfType<IFieldSymbol>())
+            {
+                if (!field.IsStatic && !field.IsConst && Holds(field.Type, target, seen)) return true;
+            }
+            return false;
+        }
+
         // -----------------------------------------------------------------------------------------
         // Types
         // -----------------------------------------------------------------------------------------
@@ -197,9 +222,9 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
                     {
                         report(Diagnostic.Create(Rules.ShaderType, location, name, $"an array cannot be the type of a {role}: HLSL has no array without a length, so an array is a field of a shader or of a struct with [ArrayLength(n)]"));
                     }
-                    else if (!IsValue(((IArrayTypeSymbol)type).ElementType) || ((IArrayTypeSymbol)type).Rank != 1)
+                    else if (!IsElement(((IArrayTypeSymbol)type).ElementType) || ((IArrayTypeSymbol)type).Rank != 1)
                     {
-                        report(Diagnostic.Create(Rules.ShaderType, location, name, "an array of a shader is an array of numbers, vectors or matrices"));
+                        report(Diagnostic.Create(Rules.ShaderType, location, name, "an array of a shader has one dimension and is an array of numbers, vectors, matrices or structs of those"));
                     }
                     else
                     {
@@ -410,6 +435,20 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
             else if (length != null)
             {
                 context.ReportDiagnostic(Diagnostic.Create(Rules.ShaderMember, location, declared.Name, "[ArrayLength] is for a field that is an array"));
+            }
+
+            if (isArray && (ofShader || ofStruct) && ((IArrayTypeSymbol)field.Type).ElementType is { TypeKind: TypeKind.Struct } element)
+            {
+                if (ofShader && Has(element, "ConstantBuffer"))
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(Rules.ShaderMember, location, declared.Name,
+                        $"'{element.Name}' is marked [ConstantBuffer], and a constant buffer is one buffer: a shader has no array of them. An array of a struct that is not marked is an array of constants"));
+                }
+                if (ofStruct && Holds(element, field.ContainingType, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default)))
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(Rules.ShaderMember, location, declared.Name,
+                        $"struct '{field.ContainingType.Name}' holds itself through this array: an array of HLSL is its elements themselves, not a reference to them, so such a struct would have no end"));
+                }
             }
 
             CheckType(context.ReportDiagnostic, field.Type, location, "field", arrayAllowed: ofShader || ofStruct, resourceAllowed: ofShader);

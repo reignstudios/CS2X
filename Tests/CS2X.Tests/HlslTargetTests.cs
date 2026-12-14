@@ -85,6 +85,13 @@ public sealed class HlslTargetTests
         AssertBuilds("Language", platform, "Probe");
     }
 
+    [Theory]
+    [MemberData(nameof(From30))]
+    public void The_shader_with_arrays_compiles(string platform)
+    {
+        AssertBuilds("Arrays", platform, "Arrays");
+    }
+
     [Fact]
     public void The_shader_with_64_bit_integers_compiles_for_6_0()
     {
@@ -284,6 +291,30 @@ public sealed class HlslTargetTests
         Assert.Contains("found += Blur.Weights[x] * Blur.Scale;", source);
     }
 
+    [Theory]
+    [InlineData("hlsl-3.0")]
+    [InlineData("hlsl-5.0")]
+    [InlineData("hlsl-6.0")]
+    public void An_array_of_structs_is_an_HLSL_array(string platform)
+    {
+        string source = HlslTestEnvironment.Source("Arrays", "Arrays", platform);
+        bool modern = HlslTestEnvironment.Find(platform).IsAtLeast(4, 0);
+
+        // As a constant of the shader, with its length.
+        Assert.Matches(modern ? @"\nLight Lights\[3\];\n" : @"\nLight Lights\[3\] : register\(c\d+\);\n", source);
+        Assert.Matches(modern ? @"\nRig Rigs\[2\];\n" : @"\nRig Rigs\[2\] : register\(c\d+\);\n", source);
+
+        // In a struct, and in the struct of a constant buffer. A struct is written after the structs its arrays are made of.
+        Assert.Contains("struct Rig\n{\n    Light Lights[2];\n    float Gain;\n};\n", source);
+        Assert.Contains("    float Lead;\n    Light Lamps[2];\n    float After;\n    Rig Rigs[2];\n    float End;\n};\n", source);
+        Assert.True(source.IndexOf("struct Light\n", StringComparison.Ordinal) < source.IndexOf("struct Rig\n", StringComparison.Ordinal));
+
+        // An element is a struct like any other: a member of it is read, it is passed and it is copied.
+        Assert.Contains("gain += (Scene.Lamps[i].Power * Scene.Rigs[i].Gain) + Scene.Rigs[i].Lights[1].Power;", source);
+        Assert.Contains("color = color + Lit(normal, Lights[i]);", source);
+        Assert.Contains("Light first = Rigs[0].Lights[0];", source);
+    }
+
     [Fact]
     public void long_and_ulong_are_the_64_bit_integers_of_6_0()
     {
@@ -451,6 +482,9 @@ public sealed class HlslTargetTests
         AssertReports("Diagnostics/Stages", "hlsl-5.0", "CS2X1056", "'PlainIn': a vertex function takes one parameter, the vertex it reads: a struct marked [VertexIn]");
         AssertReports("Diagnostics/Stages", "hlsl-5.0", "CS2X1056", "'Number': a pixel function returns what it writes: a struct marked [PixelOut], or the color itself as a Float4");
         AssertReports("Diagnostics/Stages", "hlsl-5.0", "CS2X1057", "'Unnamed': the field does not say what it is");
+        AssertReports("Diagnostics/Arrays", "hlsl-5.0", "CS2X1058", "'Buffers': 'Frame' is marked [ConstantBuffer], and a constant buffer is one buffer: a shader has no array of them");
+        AssertReports("Diagnostics/Arrays", "hlsl-5.0", "CS2X1058", "'Children': struct 'Node' holds itself through this array");
+        AssertReports("Diagnostics/Arrays", "hlsl-5.0", "CS2X1055", "Type 'Texture2D[]' is not supported by the CS2X HLSL target: an array of a shader has one dimension and is an array of numbers, vectors, matrices or structs of those");
     }
 
     [Fact]

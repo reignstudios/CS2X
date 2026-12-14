@@ -120,7 +120,8 @@ public sealed class HlslMetadataTests
         string vertex = HlslTestEnvironment.Listing("Features", "Features", platform, ShaderStage.Vertex);
         string pixel = HlslTestEnvironment.Listing("Features", "Features", platform, ShaderStage.Pixel);
 
-        foreach (string listing in new[] { vertex, pixel }) AssertLayout(metadata, listing);
+        AssertLayout(metadata, vertex);
+        AssertLayout(metadata, pixel);
 
         // The size of each buffer, in registers of 16 bytes: a stage declares a buffer up to the last value it reads,
         // and the pixel function reads the last loose constant, the vertex function the last one of the buffer.
@@ -142,7 +143,15 @@ public sealed class HlslMetadataTests
     /// first element; the others follow it at equal distances, which is checked against the
     /// size the compiler gives for the whole array where it gives one.
     /// </summary>
-    private static void AssertLayout(ShaderMetadata metadata, string listing)
+    private static void AssertLayout(ShaderMetadata metadata, params string[] listings)
+    {
+        // A stage lists the buffers it reads, each with all its members: together the stages list every constant.
+        var all = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string listing in listings) all.UnionWith(ListedLayout(metadata, listing));
+        Assert.Equal(metadata.Constants.Length + metadata.ConstantBuffers.Sum(buffer => buffer.Constants.Length), all.Count);
+    }
+
+    private static HashSet<string> ListedLayout(ShaderMetadata metadata, string listing)
     {
         string compiler = HlslTestEnvironment.IsDxcListing(listing) ? "dxc" : "fxc";
         IReadOnlyList<HlslTestEnvironment.ListedConstant> listed = HlslTestEnvironment.ListedConstants(listing);
@@ -197,7 +206,120 @@ public sealed class HlslMetadataTests
                 Assert.Equal(constant.ArrayLength, element.ArrayLength);
             }
         }
-        Assert.Equal(metadata.Constants.Length + metadata.ConstantBuffers.Sum(buffer => buffer.Constants.Length), found.Count);
+        return found;
+    }
+
+    [Theory]
+    [InlineData("hlsl-4.0")]
+    [InlineData("hlsl-5.0")]
+    [InlineData("hlsl-6.0")]
+    public void An_array_of_structs_is_where_the_compiler_places_it(string platform)
+    {
+        ShaderMetadata metadata = HlslTestEnvironment.Metadata("Arrays", "Arrays", platform);
+        string vertex = HlslTestEnvironment.Listing("Arrays", "Arrays", platform, ShaderStage.Vertex);
+        string pixel = HlslTestEnvironment.Listing("Arrays", "Arrays", platform, ShaderStage.Pixel);
+        AssertLayout(metadata, vertex, pixel);
+
+        // Every element is in the metadata under its index, with every member of the struct.
+        string[] names = metadata.Constants.Select(constant => constant.Name).ToArray();
+        foreach (string name in new[] { "Lights[0].Direction", "Lights[0].Color", "Lights[0].Power", "Lights[2].Power", "Rigs[0].Lights[0].Direction", "Rigs[1].Lights[1].Power", "Rigs[1].Gain" })
+        {
+            Assert.Contains(name, names);
+        }
+        Assert.DoesNotContain("Lights", names);
+        ShaderConstantBuffer scene = Assert.Single(metadata.ConstantBuffers);
+        Assert.Contains(scene.Constants, constant => constant.Name == "Lamps[1].Color");
+        Assert.Contains(scene.Constants, constant => constant.Name == "Rigs[1].Lights[0].Power");
+
+        // An element starts a register of 16 bytes; the last one is not filled up, and what follows packs after it.
+        ShaderConstant At(string name) => Assert.Single(metadata.Constants, constant => constant.Name == name);
+        Assert.Equal(0, At("Ambient").Offset);
+        Assert.Equal(16, At("Lights[0].Direction").Offset);
+        Assert.Equal(32, At("Lights[0].Color").Offset);
+        Assert.Equal(44, At("Lights[0].Power").Offset);
+        Assert.Equal(48, At("Lights[1].Direction").Offset);
+        Assert.Equal(80, At("Lights[2].Direction").Offset);
+        Assert.Equal(108, At("Lights[2].Power").Offset);
+        Assert.Equal(112, At("After").Offset);
+        Assert.Equal(128, At("Rigs[0].Lights[0].Direction").Offset);
+        Assert.Equal(At("Rigs[0].Lights[1].Power").Offset + 4, At("Rigs[0].Gain").Offset);
+        Assert.Equal(At("Rigs[1].Gain").Offset + 4, At("Tail").Offset);
+
+        // The size the compiler gives for a whole array, where it gives one (fxc, for a constant that is in no buffer).
+        if (!HlslTestEnvironment.IsDxcListing(pixel))
+        {
+            Assert.Matches(@"\} Lights\[3\];\s+// Offset:\s+16 Size:\s+96\b", pixel);
+            Assert.Matches(@"\} Rigs\[2\];\s+// Offset:\s+128 Size:\s+" + (At("Rigs[1].Gain").Offset + 4 - 128) + @"\b", pixel);
+        }
+
+        // A double starts at a multiple of 8, after a float as well (from HLSL 5.0 on).
+        if (HlslTestEnvironment.Find(platform).IsAtLeast(5, 0))
+        {
+            Assert.Equal(0, At("Wide").Offset % 8);
+            Assert.Equal(At("Wide").Offset + 8, At("Last").Offset);
+            Assert.NotEqual(0, (At("Last").Offset + 4) % 8); // the float ends between two multiples of 8, and the double moves to the next
+            Assert.Equal(At("Last").Offset + 8, At("Deep").Offset);
+        }
+    }
+
+    [Fact]
+    public void An_array_of_structs_is_registers_that_follow_each_other_before_4_0()
+    {
+        const string platform = "hlsl-3.0";
+        ShaderMetadata metadata = HlslTestEnvironment.Metadata("Arrays", "Arrays", platform);
+        Assert.True(AssertRegisters(metadata, "Arrays", "Arrays", platform) >= 6);
+
+        // A Light is three registers (a float3, a float3, a float), and a Rig is two of them and one more.
+        ShaderConstant At(string name) => Assert.Single(metadata.Constants, constant => constant.Name == name);
+        int lights = At("Lights[0].Direction").Register;
+        Assert.Equal(lights + 3, At("Lights[1].Direction").Register);
+        Assert.Equal(lights + 8, At("Lights[2].Power").Register);
+        Assert.Equal(lights + 9, At("After").Register);
+        int rigs = At("Rigs[0].Lights[0].Direction").Register;
+        Assert.Equal(rigs + 6, At("Rigs[0].Gain").Register);
+        Assert.Equal(rigs + 7, At("Rigs[1].Lights[0].Direction").Register);
+        Assert.Equal(rigs + 14, At("Tail").Register);
+    }
+
+    /// <summary>
+    /// The registers of the constants and samplers a stage uses are those in the listing of
+    /// fxc, for both stages. Returns how many were listed.
+    /// </summary>
+    private static int AssertRegisters(ShaderMetadata metadata, string project, string shader, string platform)
+    {
+        int found = 0;
+        foreach (ShaderStage stage in new[] { ShaderStage.Vertex, ShaderStage.Pixel })
+        {
+            IReadOnlyDictionary<string, string> registers = HlslTestEnvironment.ListedRegisters(HlslTestEnvironment.Listing(project, shader, platform, stage));
+            Assert.NotEmpty(registers);
+            foreach (KeyValuePair<string, string> listed in registers)
+            {
+                string name = listed.Key;
+                if (listed.Value[0] == 's')
+                {
+                    Assert.Equal(listed.Value, "s" + metadata.Textures.Single(texture => texture.Name == name).Slot);
+                }
+                else if (metadata.ConstantBuffers.Any(buffer => buffer.Name == name))
+                {
+                    // A stage that reads only later members of the buffer has it from the first register it reads.
+                    ShaderConstantBuffer buffer = metadata.ConstantBuffers.Single(candidate => candidate.Name == name);
+                    int register = int.Parse(listed.Value.Substring(1), System.Globalization.CultureInfo.InvariantCulture);
+                    Assert.True(register == buffer.Register || buffer.Constants.Any(constant => constant.Register == register), $"{name}: fxc has it at {listed.Value}, the metadata from c{buffer.Register}");
+                }
+                else
+                {
+                    // A struct is its members, one after the other, and an array of structs its elements: the listing has the constant, the metadata each member.
+                    ShaderConstant[] parts = metadata.Constants.Where(constant => constant.Name == name || constant.Name.StartsWith(name + ".", StringComparison.Ordinal) || constant.Name.StartsWith(name + "[", StringComparison.Ordinal)).ToArray();
+                    Assert.True(parts.Length > 0, name);
+                    int register = int.Parse(listed.Value.Substring(1), System.Globalization.CultureInfo.InvariantCulture);
+                    Assert.True(parts.Any(constant => constant.Register == register), $"{name}: fxc has it at {listed.Value}, the metadata from c{parts.Min(constant => constant.Register)}");
+                    found++;
+                    continue;
+                }
+                found++;
+            }
+        }
+        return found;
     }
 
     [Fact]
@@ -278,6 +400,7 @@ public sealed class HlslMetadataTests
             }
         }
         Assert.True(found >= 12, $"Only {found} constants and samplers were listed.");
+        Assert.Equal(found, AssertRegisters(metadata, "Features", "Features", platform));
     }
 
     [Fact]

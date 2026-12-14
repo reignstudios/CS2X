@@ -211,9 +211,9 @@ internal sealed partial class HlslShaderWriter
                 else if (HlslLayout.TryValueType(valueType, out _) || (valueType.Kind == IRTypeKind.Struct && valueType.NativeName == null)) kind = FieldKind.Constant;
                 else throw Error($"field '{field.Name}' has the type '{field.Type.FullName}', which nothing of a shader can be: a field of a shader is a constant (a number, a vector, a matrix, a struct of those), a constant buffer, a texture or a sampler.");
 
-                if (arrayLength > 0 && (kind != FieldKind.Constant || !HlslLayout.TryValueType(valueType, out _)))
+                if (arrayLength > 0 && kind != FieldKind.Constant)
                 {
-                    throw Error($"field '{field.Name}' is an array of '{valueType.FullName}'. Only numbers, vectors and matrices can be an array of a shader.");
+                    throw Error($"field '{field.Name}' is an array of '{valueType.FullName}'. An array of a shader is an array of numbers, vectors, matrices or structs of those.");
                 }
 
                 var shaderField = new ShaderField(field, _names.Take(field.Name, type.Name + "_" + field.Name), kind) { ValueType = valueType, ArrayLength = arrayLength };
@@ -629,11 +629,24 @@ internal sealed partial class HlslShaderWriter
             return;
         }
 
-        if (type.Kind != IRTypeKind.Struct || type.NativeName != null || arrayLength > 0)
+        if (type.Kind != IRTypeKind.Struct || type.NativeName != null)
         {
             throw Error($"'{name}' has the type '{type.FullName}', which a constant cannot be made of: a constant is a number, a vector, a matrix, or a struct of those.");
         }
-        FlattenMembers(field, name + ".", type, ref offset, constants, origin);
+        if (arrayLength == 0)
+        {
+            FlattenMembers(field, name + ".", type, ref offset, constants, origin);
+            return;
+        }
+
+        // An array of structs is its elements one after the other, each named with its index
+        // ("Lights[1].Color"). From HLSL 4.0 on every element starts a register of 16 bytes, as
+        // every struct does, and the last one is not filled up: what follows the array packs
+        // straight after it (fxc and dxc agree). Before 4.0 the elements are registers that follow each other.
+        for (int i = 0; i < arrayLength; i++)
+        {
+            FlattenMembers(field, name + "[" + i.ToString(CultureInfo.InvariantCulture) + "].", type, ref offset, constants, origin);
+        }
     }
 
     private void FlattenMembers(ShaderField field, string prefix, IRType type, ref int offset, List<ShaderConstant> constants, int origin)

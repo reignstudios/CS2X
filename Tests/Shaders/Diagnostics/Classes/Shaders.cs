@@ -57,7 +57,7 @@ namespace Refused
         public float[] Unsized; // expect: CS2X1058
         [ArrayLength(0)] public float[] Zero; // expect: CS2X1058
         [ArrayLength(2)] public float Single; // expect: CS2X1058
-        [ArrayLength(2)] public Light[] Lights; // expect: CS2X1055
+        [ArrayLength(2)] public Light[] Lights;
         [ArrayLength(2)] public Float4[] Fine;
         public byte Tiny; // expect: CS2X1055
         public short Short; // expect: CS2X1055
