@@ -182,7 +182,7 @@ internal sealed partial class HlslShaderWriter
 
     private static IRAttribute? Attribute(IReadOnlyList<IRAttribute> attributes, string name) => IRAttribute.Find(attributes, "CS2X." + name);
 
-    private static bool IsTexture(IRType type) => type.Kind == IRTypeKind.Struct && type.NativeName is "Texture2D" or "Texture3D" or "TextureCube";
+    private static bool IsTexture(IRType type) => type.Kind == IRTypeKind.Struct && type.NativeName is "Texture2D" or "Texture3D" or "TextureCube" or "Texture2DArray";
 
     private static bool IsSampler(IRType type) => type.Kind == IRTypeKind.Struct && type.NativeName == "SamplerState";
 
@@ -722,7 +722,13 @@ internal sealed partial class HlslShaderWriter
                     textures.Add(new ShaderTextureInfo
                     {
                         Name = field.Name,
-                        Kind = field.ValueType.NativeName switch { "Texture3D" => ShaderTextureKind.Texture3D, "TextureCube" => ShaderTextureKind.TextureCube, _ => ShaderTextureKind.Texture2D },
+                        Kind = field.ValueType.NativeName switch
+                        {
+                            "Texture3D" => ShaderTextureKind.Texture3D,
+                            "TextureCube" => ShaderTextureKind.TextureCube,
+                            "Texture2DArray" => ShaderTextureKind.Texture2DArray,
+                            _ => ShaderTextureKind.Texture2D
+                        },
                         Slot = field.Slot,
                         Stages = field.Stages
                     });
@@ -894,6 +900,7 @@ internal sealed partial class HlslShaderWriter
                     "Texture2D" => "sampler2D",
                     "Texture3D" => "sampler3D",
                     "TextureCube" => "samplerCUBE",
+                    "Texture2DArray" => throw Error($"a Texture2DArray is used. HLSL {_version.Name} has no texture that is an array of textures; HLSL 4.0 is the first that has."),
                     "SamplerState" => throw Error($"a sampler is used as a value. HLSL {_version.Name} has no sampler apart from its texture: a sampler can only be named where a texture is read."),
                     _ => type.NativeName
                 };

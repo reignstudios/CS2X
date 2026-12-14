@@ -18,6 +18,7 @@ namespace Refused
         public UInt2 Pair; // expect: CS2X1054
         public double Precise; // expect: CS2X1054
         public Texture2D Diffuse;
+        public Texture2DArray Sheets; // expect: CS2X1054
         public SamplerState Linear;
 
         [Pixel]

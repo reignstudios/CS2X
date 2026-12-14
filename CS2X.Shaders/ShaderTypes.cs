@@ -40,7 +40,10 @@ namespace CS2X.Shaders
         Texture1D = 0,
         Texture2D = 1,
         Texture3D = 2,
-        TextureCube = 3
+        TextureCube = 3,
+
+        /// <summary>Textures of one size that are one texture, read at x, y and the number of the texture (HLSL: Texture2DArray).</summary>
+        Texture2DArray = 4
     }
 
     /// <summary>

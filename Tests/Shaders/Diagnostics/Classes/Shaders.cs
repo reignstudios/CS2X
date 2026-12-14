@@ -91,6 +91,7 @@ namespace Refused
             Fine[1] = Constant; // expect: CS2X1058
             Counter += 1f;
             Texture2D texture = Texture; // expect: CS2X1058
+            Texture2DArray sheets = default; // expect: CS2X1058
             Holder self = this; // expect: CS2X1051, CS2X1058
             float[] values = new float[4];
             return this.Precise > 0.0 ? Constant.X : Counter;

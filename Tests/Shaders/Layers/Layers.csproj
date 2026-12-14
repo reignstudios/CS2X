@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Texture2DArray: textures of one size that are one texture, which HLSL has from 4.0 on. -->
+
+</Project>

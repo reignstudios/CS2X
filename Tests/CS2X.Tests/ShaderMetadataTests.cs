@@ -71,7 +71,11 @@ public sealed class ShaderMetadataTests
             },
             ConstantsSlot = 0,
             ConstantsSize = 80,
-            Textures = new[] { new ShaderTextureInfo { Name = "Diffuse", Kind = ShaderTextureKind.TextureCube, Slot = 2, Stages = ShaderStages.Pixel } },
+            Textures = new[]
+            {
+                new ShaderTextureInfo { Name = "Diffuse", Kind = ShaderTextureKind.TextureCube, Slot = 2, Stages = ShaderStages.Pixel },
+                new ShaderTextureInfo { Name = "Sheets", Kind = ShaderTextureKind.Texture2DArray, Slot = 5, Stages = ShaderStages.Vertex | ShaderStages.Pixel }
+            },
             Samplers = new[] { new ShaderSamplerInfo { Name = "DiffuseSampler", Slot = 3, Stages = ShaderStages.Pixel, Texture = "Diffuse" } }
         };
     }
@@ -139,6 +143,9 @@ public sealed class ShaderMetadataTests
         Assert.Equal(ShaderTextureKind.TextureCube, metadata.Textures[0].Kind);
         Assert.Equal(2, metadata.Textures[0].Slot);
         Assert.Equal(ShaderStages.Pixel, metadata.Textures[0].Stages);
+        Assert.Equal(ShaderTextureKind.Texture2DArray, metadata.Textures[1].Kind);
+        Assert.Equal(5, metadata.Textures[1].Slot);
+        Assert.Equal(ShaderStages.Vertex | ShaderStages.Pixel, metadata.Textures[1].Stages);
         Assert.Equal("DiffuseSampler", metadata.Samplers[0].Name);
         Assert.Equal(3, metadata.Samplers[0].Slot);
         Assert.Equal("Diffuse", metadata.Samplers[0].Texture);

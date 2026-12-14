@@ -24,6 +24,8 @@ public sealed class HlslTargetTests
 
     public static IEnumerable<TheoryDataRow<string>> From30() => HlslTestEnvironment.PlatformsFrom(3, 0).Select(name => new TheoryDataRow<string>(name));
 
+    public static IEnumerable<TheoryDataRow<string>> From40() => HlslTestEnvironment.PlatformsFrom(4, 0).Select(name => new TheoryDataRow<string>(name));
+
     public static IEnumerable<TheoryDataRow<string>> From50() => HlslTestEnvironment.PlatformsFrom(5, 0).Select(name => new TheoryDataRow<string>(name));
 
     private static string Expected(string project, string name)
@@ -97,6 +99,13 @@ public sealed class HlslTargetTests
     public void The_shader_with_local_arrays_compiles(string platform)
     {
         AssertBuilds("Locals", platform, "Locals");
+    }
+
+    [Theory]
+    [MemberData(nameof(From40))]
+    public void The_shader_with_arrays_of_textures_compiles(string platform)
+    {
+        AssertBuilds("Layers", platform, "Layers");
     }
 
     [Fact]
@@ -354,6 +363,35 @@ public sealed class HlslTargetTests
         Assert.Equal(version.IsAtLeast(6, 0), source.Contains("    mask[Pick] = 1.0;\n", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData("hlsl-4.0")]
+    [InlineData("hlsl-6.0")]
+    public void A_Texture2DArray_is_the_texture_of_HLSL(string platform)
+    {
+        string source = HlslTestEnvironment.Source("Layers", "Layers", platform);
+
+        // The texture, at the slot it is given or the next free one.
+        Assert.Contains("\nTexture2D Base : register(t0);\nTexture2DArray Sheets : register(t1);\nTexture2DArray Masks : register(t4);\nTextureCube Sky : register(t2);\n", source);
+
+        // It is read at x, y and the number of the texture, with the functions HLSL has for it.
+        Assert.Contains("    float3 place = float3(input.UV, Layer);\n    float4 color = Sheets.Sample(Linear, place);\n", source);
+        Assert.Contains("    color = color + Sheets.SampleLevel(Linear, place, 1.0);\n", source);
+        Assert.Contains("    color = color + Sheets.SampleBias(Linear, place, 0.5);\n", source);
+        Assert.Contains("    color = color + Sheets.SampleGrad(Linear, place, ddx(input.UV), ddy(input.UV));\n", source);
+        Assert.Contains("    color = color + Sheets.Load(int4(1, 2, 3, 0));\n", source);
+        Assert.Contains("    output.Height = Sheets.SampleLevel(Linear, float3(input.UV, Layer), 0.0).x;\n", source);
+
+        // No version before 4.0 has it: the analyzer says so, and nothing is written.
+        foreach (string older in new[] { "hlsl-1.1", "hlsl-2.0", "hlsl-3.0" })
+        {
+            HlslCompileResult refused = HlslTestEnvironment.Transpile("Layers", older);
+            Assert.False(refused.Success);
+            Assert.Null(refused.Emit);
+            Assert.Contains(refused.Diagnostics, diagnostic => diagnostic.IsError && diagnostic.Id == "CS2X1054"
+                && diagnostic.Message.Contains("'Texture2DArray' needs HLSL 4.0, and the shaders are built for HLSL " + older.Substring(5), StringComparison.Ordinal));
+        }
+    }
+
     /// <summary>
     /// The projects Diagnostics/Writes30 and Writes50 hold, next to what the analyzer refuses
     /// for their version, the forms it lets through. Without the refused lines the compiler of
@@ -574,6 +612,7 @@ public sealed class HlslTargetTests
         AssertReports("Diagnostics/Version30", "hlsl-3.0", "CS2X1054", "'uint' needs HLSL 4.0");
         AssertReports("Diagnostics/Version30", "hlsl-3.0", "CS2X1054", "'Texture2D.Load(Int3)' needs HLSL 4.0, and the shaders are built for HLSL 3.0");
         AssertReports("Diagnostics/Version30", "hlsl-3.0", "CS2X1054", "'double' needs HLSL 5.0");
+        AssertReports("Diagnostics/Version30", "hlsl-3.0", "CS2X1054", "'Texture2DArray' needs HLSL 4.0, and the shaders are built for HLSL 3.0");
 
         // The same project for HLSL 4.0 has everything but double and rcp, which 5.0 has.
         HlslCompileResult four = HlslTestEnvironment.Transpile("Diagnostics/Version30", "hlsl-4.0");
@@ -739,6 +778,7 @@ public sealed class HlslTargetTests
         sources.Add(Path.Combine(HlslTestEnvironment.ProjectDirectory("Features"), "Shaders.cs"));
         sources.Add(Path.Combine(HlslTestEnvironment.ProjectDirectory("Long"), "Shaders.cs"));
         sources.Add(Path.Combine(HlslTestEnvironment.ProjectDirectory("Locals"), "Shaders.cs"));
+        sources.Add(Path.Combine(HlslTestEnvironment.ProjectDirectory("Layers"), "Shaders.cs"));
 
         var options = new CSharpParseOptions(LanguageVersion.Latest);
         CancellationToken cancellation = TestContext.Current.CancellationToken;
@@ -777,6 +817,12 @@ public sealed class HlslTargetTests
                 public static string Texture()
                 {
                     var shader = new Demo.Simple();
+                    return Text(shader.Pixel(default).X);
+                }
+
+                public static string Sheets()
+                {
+                    var shader = new global::Stack.Layers();
                     return Text(shader.Pixel(default).X);
                 }
 
@@ -832,6 +878,8 @@ public sealed class HlslTargetTests
 
             // A texture has no pixels on the CPU: reading it says so.
             var failure = Assert.Throws<TargetInvocationException>(() => driver.GetMethod("Texture")!.Invoke(null, null));
+            Assert.IsType<NotSupportedException>(failure.InnerException);
+            failure = Assert.Throws<TargetInvocationException>(() => driver.GetMethod("Sheets")!.Invoke(null, null));
             Assert.IsType<NotSupportedException>(failure.InnerException);
         }
         finally

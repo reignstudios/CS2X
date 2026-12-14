@@ -322,6 +322,49 @@ public sealed class HlslMetadataTests
         return found;
     }
 
+    /// <summary>
+    /// A Texture2DArray is in the metadata as that kind of texture, at the slot the compiler
+    /// has it at: the listing of fxc and of dxc names the kind ("2darray") and the slot of
+    /// every texture a stage reads.
+    /// </summary>
+    [Theory]
+    [InlineData("hlsl-4.0")]
+    [InlineData("hlsl-5.0")]
+    [InlineData("hlsl-6.0")]
+    public void A_Texture2DArray_is_the_kind_and_the_slot_the_compiler_reports(string platform)
+    {
+        HlslTestEnvironment.SkipWithoutCompiler(platform);
+        ShaderMetadata metadata = HlslTestEnvironment.Metadata("Layers", "Layers", platform);
+
+        Assert.Equal(new[] { "Base", "Sheets", "Masks", "Sky" }, metadata.Textures.Select(texture => texture.Name).ToArray());
+        Assert.Equal(new[] { ShaderTextureKind.Texture2D, ShaderTextureKind.Texture2DArray, ShaderTextureKind.Texture2DArray, ShaderTextureKind.TextureCube }, metadata.Textures.Select(texture => texture.Kind).ToArray());
+        Assert.Equal(new[] { 0, 1, 4, 2 }, metadata.Textures.Select(texture => texture.Slot).ToArray());
+
+        // The vertex function reads one of them, the pixel function all four.
+        Assert.Equal(ShaderStages.Vertex | ShaderStages.Pixel, metadata.Textures.Single(texture => texture.Name == "Sheets").Stages);
+        Assert.Equal(ShaderStages.Pixel, metadata.Textures.Single(texture => texture.Name == "Masks").Stages);
+
+        var kinds = new Dictionary<ShaderTextureKind, string>
+        {
+            [ShaderTextureKind.Texture2D] = "2d", [ShaderTextureKind.Texture3D] = "3d", [ShaderTextureKind.TextureCube] = "cube", [ShaderTextureKind.Texture2DArray] = "2darray"
+        };
+        foreach (ShaderStage stage in new[] { ShaderStage.Vertex, ShaderStage.Pixel })
+        {
+            string listing = HlslTestEnvironment.Listing("Layers", "Layers", platform, stage);
+            IReadOnlyDictionary<string, string> listedKinds = HlslTestEnvironment.ListedTextureKinds(listing);
+            IReadOnlyDictionary<string, string> bindings = HlslTestEnvironment.ListedBindings(listing);
+            ShaderStages flag = stage == ShaderStage.Vertex ? ShaderStages.Vertex : ShaderStages.Pixel;
+            ShaderTextureInfo[] read = metadata.Textures.Where(texture => (texture.Stages & flag) != 0).ToArray();
+
+            Assert.Equal(read.Select(texture => texture.Name).OrderBy(name => name, StringComparer.Ordinal), listedKinds.Keys.OrderBy(name => name, StringComparer.Ordinal));
+            foreach (ShaderTextureInfo texture in read)
+            {
+                Assert.Equal(kinds[texture.Kind], listedKinds[texture.Name]);
+                Assert.Equal("t" + texture.Slot, bindings[texture.Name]);
+            }
+        }
+    }
+
     [Fact]
     public void The_64_bit_integers_are_where_dxc_places_them()
     {

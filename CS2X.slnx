@@ -54,6 +54,7 @@
     <Project Path="Tests/Shaders/Arrays/Arrays.csproj" />
     <Project Path="Tests/Shaders/Features/Features.csproj" />
     <Project Path="Tests/Shaders/Language/Language.csproj" />
+    <Project Path="Tests/Shaders/Layers/Layers.csproj" />
     <Project Path="Tests/Shaders/Locals/Locals.csproj" />
     <Project Path="Tests/Shaders/Long/Long.csproj" />
     <Project Path="Tests/Shaders/Simple/Simple.csproj" />

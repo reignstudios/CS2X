@@ -117,7 +117,7 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
             return false;
         }
 
-        private static bool IsTexture(ITypeSymbol type) => InCS2X(type) && type.Name is "Texture2D" or "Texture3D" or "TextureCube";
+        private static bool IsTexture(ITypeSymbol type) => InCS2X(type) && type.Name is "Texture2D" or "Texture3D" or "TextureCube" or "Texture2DArray";
 
         private static bool IsSampler(ITypeSymbol type) => InCS2X(type) && type.Name == "SamplerState";
 
