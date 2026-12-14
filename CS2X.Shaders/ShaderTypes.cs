@@ -26,7 +26,13 @@ namespace CS2X.Shaders
         Int = 1,
         UInt = 2,
         Float = 3,
-        Double = 4
+        Double = 4,
+
+        /// <summary>A signed integer of 64 bits (HLSL: int64_t).</summary>
+        Int64 = 5,
+
+        /// <summary>An unsigned integer of 64 bits (HLSL: uint64_t).</summary>
+        UInt64 = 6
     }
 
     public enum ShaderTextureKind : byte
@@ -34,7 +40,10 @@ namespace CS2X.Shaders
         Texture1D = 0,
         Texture2D = 1,
         Texture3D = 2,
-        TextureCube = 3
+        TextureCube = 3,
+
+        /// <summary>Textures of one size that are one texture, read at x, y and the number of the texture (HLSL: Texture2DArray).</summary>
+        Texture2DArray = 4
     }
 
     /// <summary>
@@ -71,7 +80,10 @@ namespace CS2X.Shaders
         public static bool operator ==(ShaderValueType left, ShaderValueType right) => left.Equals(right);
         public static bool operator !=(ShaderValueType left, ShaderValueType right) => !left.Equals(right);
 
-        /// <summary>The type as shader languages write it: "float", "float4", "int2", "float4x4".</summary>
+        /// <summary>The bytes one scalar of the value takes: 8 for a double and a 64-bit integer, 4 for every other.</summary>
+        public int ScalarSize => Scalar == ShaderScalarType.Double || Scalar == ShaderScalarType.Int64 || Scalar == ShaderScalarType.UInt64 ? 8 : 4;
+
+        /// <summary>The type as shader languages write it: "float", "float4", "int2", "float4x4", "int64_t".</summary>
         public override string ToString()
         {
             string name = Scalar switch
@@ -80,6 +92,8 @@ namespace CS2X.Shaders
                 ShaderScalarType.Int => "int",
                 ShaderScalarType.UInt => "uint",
                 ShaderScalarType.Double => "double",
+                ShaderScalarType.Int64 => "int64_t",
+                ShaderScalarType.UInt64 => "uint64_t",
                 _ => "float"
             };
             if (IsScalar) return name;

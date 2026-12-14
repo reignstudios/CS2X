@@ -25,6 +25,8 @@ namespace CS2X.Shaders
     /// u8 stages, bytes default value.
     ///
     /// A change of the format gets a new version, and a reader refuses a version it does not know.
+    /// A new kind of scalar or of texture is a new number in a u8 that is already there, and is
+    /// no change of the format.
     /// </summary>
     public static class ShaderMetadataFormat
     {

@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- An array is never a parameter or a return value, of any method, called or not. -->
+
+</Project>

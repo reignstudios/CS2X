@@ -38,10 +38,13 @@ cbuffer Frame : register(b1)
 {
     PerFrame Frame;
 };
+
 float4x4 World;
 float4 Tint = float4(1.0, 1.0, 1.0, 1.0);
+
 Texture2D Diffuse : register(t0);
 SamplerState Linear : register(s0);
+
 int FogMode;
 float FogDensity = 0.5;
 

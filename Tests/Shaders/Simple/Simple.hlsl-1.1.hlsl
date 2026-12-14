@@ -19,6 +19,7 @@ struct SimpleVertex
 float4x4 WorldViewProjection : register(c2);
 float4 Tint : register(c0) = float4(1.0, 0.5, 0.25, 1.0);
 float Fade : register(c1) = 0.25;
+
 sampler2D Diffuse : register(s0);
 
 SimplePixel Vertex(SimpleVertex input)

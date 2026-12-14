@@ -37,7 +37,9 @@ struct PerFrame
 PerFrame Frame : register(c0);
 float4x4 World : register(c8);
 float4 Tint : register(c12) = float4(1.0, 1.0, 1.0, 1.0);
+
 sampler2D Diffuse : register(s0);
+
 int FogMode : register(c6);
 float FogDensity : register(c7) = 0.5;
 

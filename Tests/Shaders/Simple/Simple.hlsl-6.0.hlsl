@@ -19,6 +19,7 @@ struct SimpleVertex
 float4x4 WorldViewProjection;
 float4 Tint;
 float Fade;
+
 Texture2D Diffuse : register(t0);
 SamplerState Linear : register(s0);
 

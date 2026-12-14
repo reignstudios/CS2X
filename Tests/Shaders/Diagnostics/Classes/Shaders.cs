@@ -57,11 +57,11 @@ namespace Refused
         public float[] Unsized; // expect: CS2X1058
         [ArrayLength(0)] public float[] Zero; // expect: CS2X1058
         [ArrayLength(2)] public float Single; // expect: CS2X1058
-        [ArrayLength(2)] public Light[] Lights; // expect: CS2X1055
+        [ArrayLength(2)] public Light[] Lights;
         [ArrayLength(2)] public Float4[] Fine;
         public byte Tiny; // expect: CS2X1055
         public short Short; // expect: CS2X1055
-        public long Wide; // expect: CS2X1055
+        public long Wide; // expect: CS2X1054
         public double Precise;
         public object Anything; // expect: CS2X1051
         [Slot(1)] public float NotATexture; // expect: CS2X1058
@@ -91,8 +91,9 @@ namespace Refused
             Fine[1] = Constant; // expect: CS2X1058
             Counter += 1f;
             Texture2D texture = Texture; // expect: CS2X1058
+            Texture2DArray sheets = default; // expect: CS2X1058
             Holder self = this; // expect: CS2X1051, CS2X1058
-            float[] values = new float[4]; // expect: CS2X1055, CS2X1052
+            float[] values = new float[4];
             return this.Precise > 0.0 ? Constant.X : Counter;
         }
 

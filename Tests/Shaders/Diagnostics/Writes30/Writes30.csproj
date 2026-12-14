@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Before 4.0 an element is written only at an index the compiler knows. -->
+
+</Project>

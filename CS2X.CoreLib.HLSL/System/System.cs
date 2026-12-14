@@ -85,6 +85,9 @@ namespace System
 
     public abstract class Array
     {
+        // The length of an array of a shader is a constant: the n of [ArrayLength(n)], or the
+        // length a local array is made with. The emitter writes that number.
+        public extern int Length { [CS2X.Native("length")] get; }
     }
 
     public abstract class Delegate

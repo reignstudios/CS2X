@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- What HLSL 6.0 has and 5.1 does not: every line marked is refused in a build for hlsl-5.1. -->
+
+</Project>

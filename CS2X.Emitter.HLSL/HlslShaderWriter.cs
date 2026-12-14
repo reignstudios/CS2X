@@ -77,7 +77,7 @@ internal sealed partial class HlslShaderWriter
         public string? Initializer { get; set; }
 
         /// <summary>The components of that value in the order they are written, or null.</summary>
-        public List<double>? InitialValue { get; set; }
+        public List<HlslNumber>? InitialValue { get; set; }
 
         /// <summary>The constants of the field as the metadata lists them.</summary>
         public List<ShaderConstant> Constants { get; } = new();
@@ -149,10 +149,11 @@ internal sealed partial class HlslShaderWriter
 
     private HlslEmitException Error(string message) => new($"Shader '{_root.Type.FullName}': {message}");
 
-    /// <summary>True for a value HLSL 4.0 and later can switch over.</summary>
+    /// <summary>True for a value HLSL 4.0 and later can switch over: an integer. One of 64 bits exists from HLSL 6.0 on only.</summary>
     public static bool IsSwitchValue(IRType type)
     {
-        return type.Kind == IRTypeKind.Enum || (type.Kind == IRTypeKind.Primitive && type.Primitive is IRPrimitive.Int32 or IRPrimitive.UInt32);
+        return type.Kind == IRTypeKind.Enum
+            || (type.Kind == IRTypeKind.Primitive && type.Primitive is IRPrimitive.Int32 or IRPrimitive.UInt32 or IRPrimitive.Int64 or IRPrimitive.UInt64);
     }
 
     /// <summary>The HLSL of the shader.</summary>
@@ -181,7 +182,7 @@ internal sealed partial class HlslShaderWriter
 
     private static IRAttribute? Attribute(IReadOnlyList<IRAttribute> attributes, string name) => IRAttribute.Find(attributes, "CS2X." + name);
 
-    private static bool IsTexture(IRType type) => type.Kind == IRTypeKind.Struct && type.NativeName is "Texture2D" or "Texture3D" or "TextureCube";
+    private static bool IsTexture(IRType type) => type.Kind == IRTypeKind.Struct && type.NativeName is "Texture2D" or "Texture3D" or "TextureCube" or "Texture2DArray";
 
     private static bool IsSampler(IRType type) => type.Kind == IRTypeKind.Struct && type.NativeName == "SamplerState";
 
@@ -210,9 +211,9 @@ internal sealed partial class HlslShaderWriter
                 else if (HlslLayout.TryValueType(valueType, out _) || (valueType.Kind == IRTypeKind.Struct && valueType.NativeName == null)) kind = FieldKind.Constant;
                 else throw Error($"field '{field.Name}' has the type '{field.Type.FullName}', which nothing of a shader can be: a field of a shader is a constant (a number, a vector, a matrix, a struct of those), a constant buffer, a texture or a sampler.");
 
-                if (arrayLength > 0 && (kind != FieldKind.Constant || !HlslLayout.TryValueType(valueType, out _)))
+                if (arrayLength > 0 && kind != FieldKind.Constant)
                 {
-                    throw Error($"field '{field.Name}' is an array of '{valueType.FullName}'. Only numbers, vectors and matrices can be an array of a shader.");
+                    throw Error($"field '{field.Name}' is an array of '{valueType.FullName}'. An array of a shader is an array of numbers, vectors, matrices or structs of those.");
                 }
 
                 var shaderField = new ShaderField(field, _names.Take(field.Name, type.Name + "_" + field.Name), kind) { ValueType = valueType, ArrayLength = arrayLength };
@@ -403,7 +404,7 @@ internal sealed partial class HlslShaderWriter
             {
                 throw Error($"field '{field.Field.Name}' is given a value in the class. Only a constant that is a number, a vector or a matrix can have one; a program that draws with the shader sets everything else.");
             }
-            var components = new List<double>();
+            var components = new List<HlslNumber>();
             if (!TryConstant(value, components) || components.Count != type.ComponentCount)
             {
                 throw Error($"the value of the constant '{field.Field.Name}' is not constant. It can be made of numbers, of vectors and matrices of numbers, and of nothing that is computed when the shader runs.");
@@ -414,24 +415,30 @@ internal sealed partial class HlslShaderWriter
     }
 
     /// <summary>The numbers a constant expression is made of, in the order they are written.</summary>
-    private static bool TryConstant(IRExpression expression, List<double> components)
+    private static bool TryConstant(IRExpression expression, List<HlslNumber> components)
     {
         switch (expression)
         {
             case IRLiteral literal:
                 switch (literal.Value)
                 {
-                    case bool flag: components.Add(flag ? 1 : 0); return true;
+                    case bool flag: components.Add(HlslNumber.Integer(flag ? 1 : 0)); return true;
                     case null: return false;
                     case string: return false;
                     case char: return false;
+                    case float or double or decimal:
+                        components.Add(HlslNumber.Real(Convert.ToDouble(literal.Value, CultureInfo.InvariantCulture)));
+                        return true;
+                    case ulong unsigned:
+                        components.Add(HlslNumber.Unsigned(unsigned));
+                        return true;
                     default:
-                        components.Add(Convert.ToDouble(literal.Value, CultureInfo.InvariantCulture));
+                        components.Add(HlslNumber.Integer(Convert.ToInt64(literal.Value, CultureInfo.InvariantCulture)));
                         return true;
                 }
             case IRDefault zero:
                 if (!HlslLayout.TryValueType(zero.Type, out ShaderValueType zeroType)) return false;
-                for (int i = 0; i < zeroType.ComponentCount; i++) components.Add(0);
+                for (int i = 0; i < zeroType.ComponentCount; i++) components.Add(HlslNumber.Integer(0));
                 return true;
             case IRUnary { Operator: IRUnaryOperator.Negate or IRUnaryOperator.Plus } unary:
                 {
@@ -439,7 +446,7 @@ internal sealed partial class HlslShaderWriter
                     if (!TryConstant(unary.Operand, components)) return false;
                     if (unary.Operator == IRUnaryOperator.Negate)
                     {
-                        for (int i = from; i < components.Count; i++) components[i] = -components[i];
+                        for (int i = from; i < components.Count; i++) components[i] = components[i].Negated();
                     }
                     return true;
                 }
@@ -447,9 +454,22 @@ internal sealed partial class HlslShaderWriter
                 {
                     int from = components.Count;
                     if (!TryConstant(cast.Operand, components)) return false;
-                    if (HlslLayout.TryValueType(cast.Type, out ShaderValueType to) && to.Scalar is ShaderScalarType.Int or ShaderScalarType.UInt)
+                    if (!HlslLayout.TryValueType(cast.Type, out ShaderValueType to)) return true;
+                    for (int i = from; i < components.Count; i++)
                     {
-                        for (int i = from; i < components.Count; i++) components[i] = Math.Truncate(components[i]);
+                        HlslNumber number = components[i];
+                        switch (to.Scalar)
+                        {
+                            case ShaderScalarType.Int or ShaderScalarType.UInt:
+                                if (!number.IsInteger) components[i] = HlslNumber.Real(Math.Truncate(number.Value));
+                                break;
+                            case ShaderScalarType.Int64 or ShaderScalarType.UInt64:
+                                if (!number.IsInteger) components[i] = HlslNumber.Integer((long)Math.Truncate(number.Value));
+                                break;
+                            case ShaderScalarType.Float or ShaderScalarType.Double:
+                                components[i] = HlslNumber.Real(number.Value);
+                                break;
+                        }
                     }
                     return true;
                 }
@@ -462,7 +482,7 @@ internal sealed partial class HlslShaderWriter
         }
     }
 
-    private static bool TryConstruct(IRMethod constructor, IReadOnlyList<IRExpression> arguments, List<double> components)
+    private static bool TryConstruct(IRMethod constructor, IReadOnlyList<IRExpression> arguments, List<HlslNumber> components)
     {
         if (!HlslLayout.TryValueType(constructor.DeclaringType, out ShaderValueType type)) return false;
         int from = components.Count;
@@ -609,11 +629,24 @@ internal sealed partial class HlslShaderWriter
             return;
         }
 
-        if (type.Kind != IRTypeKind.Struct || type.NativeName != null || arrayLength > 0)
+        if (type.Kind != IRTypeKind.Struct || type.NativeName != null)
         {
             throw Error($"'{name}' has the type '{type.FullName}', which a constant cannot be made of: a constant is a number, a vector, a matrix, or a struct of those.");
         }
-        FlattenMembers(field, name + ".", type, ref offset, constants, origin);
+        if (arrayLength == 0)
+        {
+            FlattenMembers(field, name + ".", type, ref offset, constants, origin);
+            return;
+        }
+
+        // An array of structs is its elements one after the other, each named with its index
+        // ("Lights[1].Color"). From HLSL 4.0 on every element starts a register of 16 bytes, as
+        // every struct does, and the last one is not filled up: what follows the array packs
+        // straight after it (fxc and dxc agree). Before 4.0 the elements are registers that follow each other.
+        for (int i = 0; i < arrayLength; i++)
+        {
+            FlattenMembers(field, name + "[" + i.ToString(CultureInfo.InvariantCulture) + "].", type, ref offset, constants, origin);
+        }
     }
 
     private void FlattenMembers(ShaderField field, string prefix, IRType type, ref int offset, List<ShaderConstant> constants, int origin)
@@ -689,7 +722,13 @@ internal sealed partial class HlslShaderWriter
                     textures.Add(new ShaderTextureInfo
                     {
                         Name = field.Name,
-                        Kind = field.ValueType.NativeName switch { "Texture3D" => ShaderTextureKind.Texture3D, "TextureCube" => ShaderTextureKind.TextureCube, _ => ShaderTextureKind.Texture2D },
+                        Kind = field.ValueType.NativeName switch
+                        {
+                            "Texture3D" => ShaderTextureKind.Texture3D,
+                            "TextureCube" => ShaderTextureKind.TextureCube,
+                            "Texture2DArray" => ShaderTextureKind.Texture2DArray,
+                            _ => ShaderTextureKind.Texture2D
+                        },
                         Slot = field.Slot,
                         Stages = field.Stages
                     });
@@ -861,6 +900,7 @@ internal sealed partial class HlslShaderWriter
                     "Texture2D" => "sampler2D",
                     "Texture3D" => "sampler3D",
                     "TextureCube" => "samplerCUBE",
+                    "Texture2DArray" => throw Error($"a Texture2DArray is used. HLSL {_version.Name} has no texture that is an array of textures; HLSL 4.0 is the first that has."),
                     "SamplerState" => throw Error($"a sampler is used as a value. HLSL {_version.Name} has no sampler apart from its texture: a sampler can only be named where a texture is read."),
                     _ => type.NativeName
                 };
@@ -949,12 +989,30 @@ internal sealed partial class HlslShaderWriter
         return text.ToString();
     }
 
+    /// <summary>
+    /// What a program gives the shader, in the order of the fields. The file is written to be
+    /// read: a blank line stands between the constants, a constant buffer, and the textures with
+    /// their samplers, as it stands between structs and between functions.
+    /// </summary>
     private string Declarations()
     {
         var text = new StringBuilder();
         bool modern = _version.HasConstantBuffers;
+        int previous = -1;
         foreach (ShaderField field in _fieldOrder)
         {
+            // 0: a constant, one line. 1: a constant buffer, a block of its own. 2: a texture or a sampler, one line.
+            int group = field.Kind switch
+            {
+                FieldKind.Buffer => modern ? 1 : 0,
+                FieldKind.Texture => 2,
+                FieldKind.Sampler => 2,
+                _ => 0
+            };
+            if (field.Kind == FieldKind.Sampler && !modern) continue;
+            if (previous >= 0 && (group != previous || group == 1)) text.Append('\n');
+            previous = group;
+
             string length = field.ArrayLength > 0 ? "[" + field.ArrayLength.ToString(CultureInfo.InvariantCulture) + "]" : "";
             string initializer = field.Initializer != null && _version.HasConstantInitializers ? " = " + field.Initializer : "";
             switch (field.Kind)

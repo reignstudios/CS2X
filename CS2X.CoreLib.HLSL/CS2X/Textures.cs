@@ -78,6 +78,44 @@ namespace CS2X
 #endif
     }
 
+    /// <summary>
+    /// The HLSL type Texture2DArray, which HLSL has from 4.0 on: textures of one size that are
+    /// one texture. The place that is read is x, y and the number of the texture.
+    /// </summary>
+    [Native("Texture2DArray"), ShaderModel(4, 0)]
+    public struct Texture2DArray
+    {
+#if CS2X_HLSL
+        [Native("Sample")] public extern Float4 Sample(SamplerState sampler, Float3 location);
+#else
+        public Float4 Sample(SamplerState sampler, Float3 location) { throw new System.NotSupportedException("A texture cannot be read on the CPU."); }
+#endif
+#if CS2X_HLSL
+        [Native("SampleLevel")] public extern Float4 SampleLevel(SamplerState sampler, Float3 location, float lod);
+#else
+        public Float4 SampleLevel(SamplerState sampler, Float3 location, float lod) { throw new System.NotSupportedException("A texture cannot be read on the CPU."); }
+#endif
+#if CS2X_HLSL
+        [Native("SampleBias")] public extern Float4 SampleBias(SamplerState sampler, Float3 location, float bias);
+#else
+        public Float4 SampleBias(SamplerState sampler, Float3 location, float bias) { throw new System.NotSupportedException("A texture cannot be read on the CPU."); }
+#endif
+
+        /// <summary>The slopes are those of x and y: the number of the texture has none.</summary>
+#if CS2X_HLSL
+        [Native("SampleGrad")] public extern Float4 SampleGrad(SamplerState sampler, Float3 location, Float2 ddx, Float2 ddy);
+#else
+        public Float4 SampleGrad(SamplerState sampler, Float3 location, Float2 ddx, Float2 ddy) { throw new System.NotSupportedException("A texture cannot be read on the CPU."); }
+#endif
+
+        /// <summary>Reads one texel without a sampler: x, y, the number of the texture and the mip level.</summary>
+#if CS2X_HLSL
+        [Native("Load")] public extern Float4 Load(Int4 location);
+#else
+        public Float4 Load(Int4 location) { throw new System.NotSupportedException("A texture cannot be read on the CPU."); }
+#endif
+    }
+
     /// <summary>The HLSL type TextureCube.</summary>
     [Native("TextureCube")]
     public struct TextureCube
