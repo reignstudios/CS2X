@@ -17,6 +17,7 @@
   <Project Path="CS2X.Emitter.BrightScript/CS2X.Emitter.BrightScript.csproj" />
   <Project Path="CS2X.Emitter.Python/CS2X.Emitter.Python.csproj" />
   <Project Path="CS2X.IntermediateSyntax/CS2X.IntermediateSyntax.csproj" Id="68f6e01c-1857-48da-b1e1-3defbd4fa185" />
+  <Project Path="CS2X.Shaders/CS2X.Shaders.csproj" />
   <Folder Name="/Tests/">
     <Project Path="Tests/CS2X.Tests/CS2X.Tests.csproj" />
   </Folder>
