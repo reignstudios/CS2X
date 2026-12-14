@@ -547,6 +547,26 @@ public sealed class HlslTargetTests
     [MemberData(nameof(Refused))]
     public void Reports_exactly_the_expected_errors(string name)
     {
+        AssertReportsExactly(name, null);
+    }
+
+    /// <summary>
+    /// An array is not a parameter and not a return value of any method on any version of HLSL:
+    /// a method of a shader, of a shader others derive from, of a struct and of a static class,
+    /// with <c>ref</c>, <c>out</c>, <c>in</c> and <c>params</c>, whether anything calls it or
+    /// not. Nothing in the project calls one of them, and the errors are the same on every version.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(EveryPlatform))]
+    public void An_array_is_no_parameter_and_no_return_value_on_any_version(string platform)
+    {
+        AssertReportsExactly("Signatures", platform);
+        AssertReports("Diagnostics/Signatures", platform, "CS2X1055", "Type 'float[]' is not supported by the CS2X HLSL target: an array cannot be the type of a parameter: HLSL has no array without a length");
+        AssertReports("Diagnostics/Signatures", platform, "CS2X1055", "Type 'Light[]' is not supported by the CS2X HLSL target: an array cannot be the type of a return value: HLSL has no array without a length");
+    }
+
+    private static void AssertReportsExactly(string name, string? onPlatform)
+    {
         string project = "Diagnostics/" + name;
         string file = Path.Combine(HlslTestEnvironment.ProjectDirectory(project), "Shaders.cs");
         string[] lines = File.ReadAllLines(file);
@@ -561,7 +581,7 @@ public sealed class HlslTargetTests
         }
         Assert.True(expected.Count > 0, $"{name} has no '// expect:' comments.");
 
-        HlslCompileResult result = HlslTestEnvironment.Transpile(project, platform.Success ? platform.Groups["name"].Value : HlslTestEnvironment.PlatformName);
+        HlslCompileResult result = HlslTestEnvironment.Transpile(project, onPlatform ?? (platform.Success ? platform.Groups["name"].Value : HlslTestEnvironment.PlatformName));
         var actual = new SortedSet<string>(StringComparer.Ordinal);
         foreach (CompilerDiagnostic diagnostic in result.Diagnostics.Where(diagnostic => diagnostic.IsError))
         {
