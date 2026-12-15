@@ -149,9 +149,16 @@ public static partial class CBuilder
     }
 
     /// <summary>
+    /// The script of the CS2X repository that fetches the BoehmGC source, as a message names it
+    /// on the machine it is shown on: the PowerShell one on Windows, and the same for the shell
+    /// of a system without PowerShell. Both fetch the same release.
+    /// </summary>
+    public static string BoehmFetchScript => OperatingSystem.IsWindows() ? "ThirdParty/fetch-bdwgc.ps1" : "sh ThirdParty/fetch-bdwgc.sh";
+
+    /// <summary>
     /// Which BoehmGC a source tree is: the first line of its CS2X_VERSION.txt, which
-    /// ThirdParty/fetch-bdwgc.ps1 writes (the release tag it fetched and the commit of that
-    /// tag). Null for a tree that does not say, as one given with CS2X_BDWGC may be.
+    /// ThirdParty/fetch-bdwgc.ps1 and fetch-bdwgc.sh write (the release tag they fetched and
+    /// the commit of that tag). Null for a tree that does not say, as one given with CS2X_BDWGC may be.
     /// </summary>
     public static string? BoehmVersion(string boehm)
     {
@@ -195,7 +202,7 @@ public static partial class CBuilder
         if (!portable && (boehm == null || !IsBoehm(boehm)))
         {
             return new CBuildResult(false, null,
-                "The BoehmGC source was not found. Run ThirdParty/fetch-bdwgc.ps1 in the CS2X repository, " +
+                "The BoehmGC source was not found. Run " + BoehmFetchScript + " in the CS2X repository, " +
                 "or set CS2X_BDWGC to a bdwgc source tree (it must contain include/gc.h and extra/gc.c).\n");
         }
 

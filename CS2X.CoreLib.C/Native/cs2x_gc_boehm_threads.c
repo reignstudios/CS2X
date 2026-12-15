@@ -8,16 +8,14 @@
  * allocates small objects from lists of its own, without a lock); the program is built with
  * that collector by the C builder of CS2X.
  *
- * GC_beginthreadex is declared here by hand. <gc.h> only declares it when GC_THREADS is
+ * Windows: GC_beginthreadex is declared here by hand. <gc.h> only declares it when GC_THREADS is
  * defined, and then it includes <windows.h>, which is not C89 and which the generated
  * program does not include. The program's own files need nothing else of the collector's
  * thread support: GC_MALLOC and the other calls of cs2x_gc_boehm.c are the same functions.
  */
 #include "cs2x_threads.h"
 
-#if !defined(_WIN32)
-#error "CS2X: starting a thread through BoehmGC is implemented for Windows only."
-#endif
+#if defined(_WIN32)
 
 /* gc.h: GC_API GC_uintptr_t GC_CALL GC_beginthreadex(void*, unsigned, unsigned (__stdcall *)(void*), void*, unsigned, unsigned*); */
 extern size_t GC_beginthreadex(void* security, unsigned stack_size, unsigned (__stdcall *start)(void*), void* argument, unsigned flags, unsigned* id);
@@ -39,3 +37,39 @@ int cs2x_gc_thread_start(cs2x_thread* thread)
     (void)CloseHandle((void*)handle);
     return 1;
 }
+
+#elif defined(__linux__)
+
+/*
+ * Linux: POSIX threads, started with BoehmGC's own pthread_create. It is declared by hand
+ * for the same reason: <gc.h> declares it when GC_THREADS is defined, and then gives the
+ * name pthread_create itself another meaning in every file that includes it.
+ */
+#include <pthread.h>
+
+/* gc_pthread_redirects.h: GC_API int GC_pthread_create(pthread_t*, GC_PTHREAD_CREATE_CONST pthread_attr_t*, void* (*)(void*), void*); */
+extern int GC_pthread_create(pthread_t* thread, const pthread_attr_t* attributes, void* (*start)(void*), void* argument);
+
+static void* cs2x_gc_thread_entry(void* argument)
+{
+    cs2x_thread_main((cs2x_thread*)argument);
+    return NULL;
+}
+
+int cs2x_gc_thread_start(cs2x_thread* thread)
+{
+    pthread_attr_t attributes;
+    pthread_t handle;
+    int started;
+    if (pthread_attr_init(&attributes) != 0) return 0;
+
+    /* Nobody joins the thread of the system: Join waits for the thread's state. Its stack has the size the system gives a thread. */
+    (void)pthread_attr_setdetachstate(&attributes, PTHREAD_CREATE_DETACHED);
+    started = GC_pthread_create(&handle, &attributes, cs2x_gc_thread_entry, thread) == 0;
+    (void)pthread_attr_destroy(&attributes);
+    return started;
+}
+
+#else
+#error "CS2X: starting a thread through BoehmGC is implemented for Windows and for Linux only."
+#endif

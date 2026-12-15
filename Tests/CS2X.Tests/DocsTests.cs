@@ -175,4 +175,25 @@ public sealed class DocsTests
         Assert.Equal(CPlatformSettings.WrongSystemExitCode, JSEmitter.WrongEngineExitCode);
         Assert.Equal(CPlatformSettings.WrongSystemExitCode, PythonEmitter.WrongPythonExitCode);
     }
+
+    /// <summary>
+    /// The BoehmGC source is fetched by one of two scripts, the PowerShell one and the same for
+    /// a system without PowerShell. Both must fetch the same release: the same repository, the
+    /// same tag and the same commit of that tag.
+    /// </summary>
+    [Fact]
+    public void Both_scripts_that_fetch_BoehmGC_pin_the_same_release()
+    {
+        string folder = Path.Combine(TestEnvironment.RepositoryRoot, "ThirdParty");
+        string powerShell = File.ReadAllText(Path.Combine(folder, "fetch-bdwgc.ps1"));
+        string shell = File.ReadAllText(Path.Combine(folder, "fetch-bdwgc.sh"));
+        foreach ((string inPowerShell, string inShell) in new[] { ("Repository", "repository"), ("Tag", "tag"), ("Commit", "commit") })
+        {
+            Match first = Regex.Match(powerShell, @"\[string\]\$" + inPowerShell + @" = '([^']+)'");
+            Match second = Regex.Match(shell, "(?m)^" + inShell + "='([^']+)'$");
+            Assert.True(first.Success, inPowerShell + " is not in fetch-bdwgc.ps1.");
+            Assert.True(second.Success, inShell + " is not in fetch-bdwgc.sh.");
+            Assert.Equal(first.Groups[1].Value, second.Groups[1].Value);
+        }
+    }
 }

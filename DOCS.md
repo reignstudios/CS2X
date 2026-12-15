@@ -68,7 +68,7 @@ The output directory of the target `c` also gets `cs2x-output.txt`, which lists 
 | Option | Values | Default | What it does |
 |---|---|---|---|
 | `--gc <name>` | `portable`, `boehm` | `portable` | `portable` is PortableGC, which is part of the generated program. `boehm` is BoehmGC, which is built from its source and linked in. BoehmGC is only for Windows, Linux and macOS; every other platform, the hosted ones among them, has PortableGC only, and `--gc boehm` is refused for it. |
-| `--bdwgc <dir>` | a directory | the directory the environment variable `CS2X_BDWGC` names, else `ThirdParty/bdwgc` | The BoehmGC source tree. Only used with `--gc boehm` and a compiler. `ThirdParty/fetch-bdwgc.ps1` puts the stable release of `https://github.com/bdwgc/bdwgc` there that CS2X is tested with. |
+| `--bdwgc <dir>` | a directory | the directory the environment variable `CS2X_BDWGC` names, else `ThirdParty/bdwgc` | The BoehmGC source tree. Only used with `--gc boehm` and a compiler. `ThirdParty/fetch-bdwgc.ps1` puts the stable release of `https://github.com/bdwgc/bdwgc` there that CS2X is tested with; on Linux `sh ThirdParty/fetch-bdwgc.sh` does the same. |
 
 Both options are for the target `c` and are refused for the targets `js`, `java`, `python` and `brightscript`: the collector of a JavaScript program is the one of the engine that runs it (see "The JavaScript target"), the collector of a Java program is the one of the Java virtual machine (see "The Java target"), the collector of a Python program is the one of the Python that runs it (see "The Python target"), and the collector of a BrightScript program is the one of the Roku device that runs it (see "The BrightScript target"). They are refused for the target `hlsl` as well: a shader allocates nothing and has no collector.
 
@@ -320,7 +320,7 @@ A platform is what the program runs on.
 - A program for an older Windows also starts on a newer one. An older Windows refuses to start a program made for a newer one.
 - **A program runs only on the kind of processor it was built for.** Started on a machine with another kind (an x86 program on x64 or ARM64, an x64 program on ARM64), it says so and ends with exit code 70. No option changes that. Building for another processor is always allowed.
 - On Windows platforms a program allocates at least 1 MB between two garbage collections.
-- Linux has no platform in the list yet. On a Linux machine the program is for that machine as it is, without `--platform`, and `cs2x platforms` shows what that is. It is built with `gcc` or `clang`, as C89 and with no CPU features beyond its processor. A program that starts threads gets threads of the system (POSIX threads), `--thread-emulation` has both kinds, and PortableGC finds references by reading the stack and the registers. This is tested on x64.
+- Linux has no platform in the list yet. On a Linux machine the program is for that machine as it is, without `--platform`, and `cs2x platforms` shows what that is. It is built with `gcc` or `clang`, as C89 and with no CPU features beyond its processor. A program that starts threads gets threads of the system (POSIX threads), `--thread-emulation` has both kinds, PortableGC finds references by reading the stack and the registers, and `--gc boehm` is allowed. This is tested on x64.
 
 ### Hosted platforms
 
@@ -574,7 +574,7 @@ Refused later, with another exit code:
 | `--compiler` with a name that is no compiler, or a compiler that was not found | 3 | The C code was written before. |
 | a compiler that cannot build for the platform, such as a `clang` for x64 with `--platform win-xp` | 3 | The message says what the compiler builds for. |
 | `--compiler gcc` for a Windows platform | 3 | GCC is not supported for Windows platforms. The C code was written before; the message names `clang` and `msvc`. |
-| `--gc boehm` with a compiler, and no BoehmGC source | 3 | Run `ThirdParty/fetch-bdwgc.ps1`, or give the source with `--bdwgc` or `CS2X_BDWGC`. |
+| `--gc boehm` with a compiler, and no BoehmGC source | 3 | Run `ThirdParty/fetch-bdwgc.ps1` (on Linux `sh ThirdParty/fetch-bdwgc.sh`), or give the source with `--bdwgc` or `CS2X_BDWGC`. |
 
 ## Environment variables
 

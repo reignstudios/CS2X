@@ -12,7 +12,7 @@ TestResults/
 *.user
 *.suo
 
-# BoehmGC sources and build cache, fetched by ThirdParty/fetch-bdwgc.ps1
+# BoehmGC sources and build cache, fetched by ThirdParty/fetch-bdwgc.ps1 (fetch-bdwgc.sh on Linux)
 ThirdParty/bdwgc/
 ThirdParty/bdwgc-build/
 # libatomic_ops sources (for a thread-enabled BoehmGC with Visual C++), fetched by ThirdParty/fetch-libatomic_ops.ps1

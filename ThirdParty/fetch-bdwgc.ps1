@@ -11,7 +11,8 @@
 #
 # BoehmGC is used as it is released: CS2X does not patch it and has no fork of it (AGENTS.md).
 # To move to a newer stable release, put its tag and the commit of that tag in $Tag and $Commit
-# below, build CS2X and run the suite with CS2X_TEST_GC=boehm.
+# below and in fetch-bdwgc.sh, which is this script for a system without PowerShell (DocsTests
+# checks that both name the same), build CS2X and run the suite with CS2X_TEST_GC=boehm.
 param(
     [string]$Repository = 'https://github.com/bdwgc/bdwgc',
     [string]$Tag = 'v8.2.12',

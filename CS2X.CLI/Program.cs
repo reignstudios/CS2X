@@ -1026,6 +1026,14 @@ public static class Program
             }
             Console.WriteLine("  " + platform.Name.PadRight(14) + (able.Count > 0 ? string.Join(", ", able) : "none"));
         }
+
+        // A machine without a profile (Linux, macOS) is a platform too: the one a build without --platform is for.
+        NativePlatform machine = PlatformCatalog.Host();
+        if (!PlatformCatalog.All.Contains(machine))
+        {
+            var able = toolchains.Where(toolchain => toolchain.CannotBuildFor(machine) == null).Select(toolchain => toolchain.Name).ToList();
+            Console.WriteLine("  " + "this machine".PadRight(14) + (able.Count > 0 ? string.Join(", ", able) : "none"));
+        }
         foreach (string line in hostedLines) Console.WriteLine(line);
 
         Console.WriteLine();
@@ -1033,7 +1041,7 @@ public static class Program
         string? boehm = CBuilder.FindBoehm();
         Console.WriteLine(boehm != null
             ? "bdwgc: " + boehm + (CBuilder.BoehmVersion(boehm) is { } version ? " (" + version + ")" : "")
-            : "bdwgc: not found (run ThirdParty/fetch-bdwgc.ps1 or set CS2X_BDWGC)");
+            : "bdwgc: not found (run " + CBuilder.BoehmFetchScript + " or set CS2X_BDWGC)");
 
         // The JDK, which compiles and runs a program of the target java.
         JavaToolchain? jdk = JavaToolchain.Find();
