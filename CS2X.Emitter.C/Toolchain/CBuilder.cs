@@ -278,6 +278,7 @@ public static partial class CBuilder
             if (options.Optimize) arguments.AddRange(OptimizeOptions(toolchain)); else arguments.Add("-O0");
             if (!options.Optimize) arguments.Add("-g");
             if (options.Optimize) arguments.AddRange(SizeCompileOptions(toolchain));
+            arguments.AddRange(ThreadOptions(toolchain, settings.Platform, emit.ThreadModel));
             foreach (string define in collectorDefines.Concat(toolchain.Defines).Concat(settings.Defines).Concat(emit.Defines)) arguments.Add("-D" + define);
 
             foreach (string include in includes)
@@ -398,9 +399,10 @@ public static partial class CBuilder
     ///                  the ISO meaning, without it (Microsoft: "/volatile (volatile Keyword
     ///                  Interpretation)"). The thread runtime relies on the same for the few
     ///                  variables it reads without a lock.
-    ///   GCC, Clang     nothing: the runtime uses their atomic built-in functions, for a C# volatile
-    ///                  field as well (CS2X_VOLATILE_READ and CS2X_VOLATILE_WRITE in cs2x_threads.h),
+    ///   GCC, Clang     nothing for a C# volatile field: the runtime uses their atomic built-in
+    ///                  functions for it (CS2X_VOLATILE_READ and CS2X_VOLATILE_WRITE in cs2x_threads.h),
     ///                  because C's volatile does not have the C# meaning with them on any processor.
+    ///                  Where the threads are POSIX threads (Linux, the hosted platforms): -pthread.
     /// </summary>
     public static IReadOnlyList<string> ThreadOptions(CToolchain toolchain, Platform platform, CThreadModel model)
     {
@@ -411,6 +413,10 @@ public static partial class CBuilder
         // The program is compiled as standard C, where a C library declares nothing of POSIX unless it is
         // asked to, and the thread runtime sleeps with nanosleep.
         if (toolchain.Hosted != null) return new[] { "-pthread", "-D_POSIX_C_SOURCE=200809L" };
+
+        // Linux: the same threads. What the C library declares is already asked for with the
+        // macro every Linux program is compiled with (CPlatformSettings.LinuxFeatureDefine).
+        if (platform is NativePlatform { OperatingSystem: OperatingSystemFamily.Linux }) return new[] { "-pthread" };
         return Array.Empty<string>();
     }
 

@@ -152,7 +152,7 @@ A program that starts threads gets threads of the system where the platform has 
 | Option | Default | What it does |
 |---|---|---|
 | `--thread-emulation` | off | Runs every thread of the program on one thread of the system, taking turns. A platform without threads gets this without asking; on other platforms it is for testing. Emulated threads behave like real ones before they are fast. Without a kind it is `stackful` where the platform has it, and `nested` otherwise. |
-| `--thread-emulation=stackful` | | Emulation where every thread has its own stack (fibers on Windows). An error for a platform without a way to switch stacks. |
+| `--thread-emulation=stackful` | | Emulation where every thread has its own stack (fibers on Windows, the contexts of the C library on Linux). An error for a platform without a way to switch stacks. |
 | `--thread-emulation=nested` | | Emulation in plain C89 without stack switching. A started thread runs to its end on top of another thread's stack, and a program that needs more than that stops with a message. |
 
 The target `js` has no threads. A program that can start a thread is refused when it is transpiled, and these options are refused for it.
@@ -320,6 +320,7 @@ A platform is what the program runs on.
 - A program for an older Windows also starts on a newer one. An older Windows refuses to start a program made for a newer one.
 - **A program runs only on the kind of processor it was built for.** Started on a machine with another kind (an x86 program on x64 or ARM64, an x64 program on ARM64), it says so and ends with exit code 70. No option changes that. Building for another processor is always allowed.
 - On Windows platforms a program allocates at least 1 MB between two garbage collections.
+- Linux has no platform in the list yet. On a Linux machine the program is for that machine as it is, without `--platform`, and `cs2x platforms` shows what that is. It is built with `gcc` or `clang`, as C89 and with no CPU features beyond its processor. A program that starts threads gets threads of the system (POSIX threads), `--thread-emulation` has both kinds, and PortableGC finds references by reading the stack and the registers. This is tested on x64.
 
 ### Hosted platforms
 
@@ -568,7 +569,7 @@ Refused later, with another exit code:
 | `--target hlsl` for a project with something a shader does not have, with unsafe code or with native code in a project | 1 | No HLSL is written. See "The HLSL target". |
 | `--target hlsl` for a project without a class marked `[ShaderEmit]` | 1 | There is no shader to write. |
 | `--target hlsl` and no compiler of HLSL for the version, or a stage the compiler refuses | 3 | The HLSL and the metadata were written before. The message says what was looked for. |
-| `--thread-emulation=stackful` for a platform without a way to switch stacks | 1 | Every hosted platform. |
+| `--thread-emulation=stackful` for a platform without a way to switch stacks | 1 | Every hosted platform, and a machine that is neither Windows nor Linux. |
 | `--gc boehm` for a platform BoehmGC is not allowed on | 1 | Every platform but Windows, Linux and macOS, so every hosted platform. The message names PortableGC, and no C is written. |
 | `--compiler` with a name that is no compiler, or a compiler that was not found | 3 | The C code was written before. |
 | a compiler that cannot build for the platform, such as a `clang` for x64 with `--platform win-xp` | 3 | The message says what the compiler builds for. |

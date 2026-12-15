@@ -1392,7 +1392,8 @@ public static class Program
                                          Emulated threads behave like real ones before they are
                                          fast: every loop checks whether another thread is due.
                                          stackful: every thread has its own stack (Windows:
-                                         fibers). nested: plain C89 without stack switching; a
+                                         fibers; Linux: the contexts of the C library).
+                                         nested: plain C89 without stack switching; a
                                          started thread runs to its end on top of another one's
                                          stack, and a program that needs more than that can give
                                          stops with a message. Without a kind: stackful where

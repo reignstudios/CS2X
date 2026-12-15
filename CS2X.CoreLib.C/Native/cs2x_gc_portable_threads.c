@@ -41,6 +41,31 @@
  *   and the cell is kept with the list, or has it in a register. Its free cells stay its own
  *   across the collection (cs2x_gc_keep_free_cells).
  *
+ * Stopping the others by suspending them (Linux)
+ *
+ *   Linux has no call that suspends another thread and hands out its registers. What it has
+ *   is a signal sent to one thread (The Linux man-pages project: "pthread_kill(3)",
+ *   "sigaction(2)", "sigsuspend(2)", "sem_post(3)"): the system interrupts that thread
+ *   wherever it is, puts all its registers on the thread's own stack, the vector registers
+ *   with them, and calls the handler there. The handler says where the stack of the thread
+ *   now ends, tells the collecting thread that this one stands still, and waits for a second
+ *   signal. So a stopped thread is read like the collecting thread itself: every word of its
+ *   stack from the handler's frame to the cold end, with the registers among them. Nothing
+ *   names a register or a processor.
+ *
+ *   The collecting thread sends the first signal to every other thread and waits until
+ *   each has answered; that is the point where the thread has really stopped. No thread has
+ *   a stack of its own for signals, which is what puts the registers on the stack that is
+ *   read.
+ *
+ *   What is said above of a thread that is stopped inside the C library, and of one that
+ *   is stopped while it takes a cell, holds here as well: the collector's own memory is
+ *   mapped (cs2x_gc_os_alloc), not taken from malloc.
+ *
+ *   A call of the system that a signal interrupts is made again by the system, except a
+ *   sleep, which the thread runtime goes on with for the time that was left
+ *   (cs2x_threads_native.c).
+ *
  * Stopping the others by asking them (CS2X_GC_COOPERATIVE: every hosted platform)
  *
  *   Where the system cannot suspend a thread and hand out its registers, no thread is
@@ -330,11 +355,8 @@ int cs2x_gc_thread_start(cs2x_thread* thread)
 }
 
 #else /* cs2x-feature */
+#if defined(_WIN32)
 /* ---- Stopping the others by suspending them (Windows) ------------------------------------------- */
-
-#if !defined(_WIN32)
-#error "CS2X: PortableGC stops the threads of a program by suspending them on Windows only. For another system the emitter builds the program with CS2X_GC_COOPERATIVE."
-#endif
 
 extern size_t __cdecl _beginthreadex(void* security, unsigned stack_size, unsigned (__stdcall *start)(void*), void* argument, unsigned flags, unsigned* id);
 extern int __stdcall CloseHandle(void* handle);
@@ -694,5 +716,271 @@ int cs2x_gc_thread_start(cs2x_thread* thread)
     (void)ResumeThread(record->handle);
     return 1;
 }
+
+#elif defined(__linux__)
+/* ---- Stopping the others by suspending them (Linux) --------------------------------------------- */
+
+#include <errno.h>
+#include <pthread.h>
+#include <semaphore.h>
+#include <signal.h>
+
+/*
+ * The signal that stops a thread and the one that lets it go on. They are two of the
+ * signals the system keeps for a program's own use and gives no meaning to (The Linux
+ * man-pages project: "signal(7)", "Real-time signals"; the C library takes the first ones
+ * for itself, and SIGRTMIN is the first it leaves). A CS2X program has no other use for a
+ * signal.
+ */
+#define CS2X_GC_SIGNAL_STOP (SIGRTMIN + 5)
+#define CS2X_GC_SIGNAL_START (SIGRTMIN + 6)
+
+static pthread_mutex_t cs2x_gc_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+/* Counts the threads that have stopped and that the collecting thread has not counted yet. */
+static sem_t cs2x_gc_stopped;
+
+static pthread_t cs2x_gc_main_handle;
+
+void cs2x_gc_lock(void)
+{
+    (void)pthread_mutex_lock(&cs2x_gc_mutex);
+}
+
+void cs2x_gc_unlock(void)
+{
+    (void)pthread_mutex_unlock(&cs2x_gc_mutex);
+}
+
+/*
+ * On the thread that is stopped, wherever it was, on its own stack. The system has put all
+ * its registers on that stack before it called this, so from the local variable of this
+ * function to the cold end is everything the thread holds ("context" is where that begins).
+ * The thread says that it has stopped and waits here for the other signal. While it waits
+ * every signal but that one is held back, as they all are for as long as this runs: the
+ * signal that lets it go on is only taken inside the wait, so it cannot be lost before it.
+ *
+ * Only what a signal handler may call is called (The Open Group Base Specifications,
+ * "Signal Concepts": sem_post, sigfillset, sigdelset, sigsuspend).
+ */
+static void cs2x_gc_stop_handler(int signal)
+{
+    cs2x_gc_thread* self = cs2x_gc_self;
+    int error = errno;
+    sigset_t others;
+    volatile char here = 0;
+    (void)signal;
+    self->context = (void*)((size_t)&here & ~(sizeof(void*) - 1));
+    cs2x_volatile_write_32(&self->stopped, 1);
+    (void)sem_post(&cs2x_gc_stopped);
+
+    (void)sigfillset(&others);
+    (void)sigdelset(&others, CS2X_GC_SIGNAL_START);
+    do
+    {
+        (void)sigsuspend(&others);
+    } while (cs2x_volatile_read_32(&self->stopped) != 0);
+    errno = error;
+}
+
+/* Ends the wait of cs2x_gc_stop_handler, and does nothing itself. */
+static void cs2x_gc_start_handler(int signal)
+{
+    (void)signal;
+}
+
+/* Lets the threads that were stopped run again. */
+static void cs2x_gc_resume_stopped(void)
+{
+    cs2x_gc_thread* self = cs2x_gc_self;
+    cs2x_gc_thread* thread;
+    for (thread = cs2x_gc_threads; thread != NULL; thread = thread->next)
+    {
+        if (thread != self && cs2x_volatile_read_32(&thread->stopped) != 0)
+        {
+            cs2x_volatile_write_32(&thread->stopped, 0);
+            (void)pthread_kill(*(pthread_t*)thread->handle, CS2X_GC_SIGNAL_START);
+        }
+    }
+}
+
+/* Stops every other thread: each is sent the signal, and this waits until each has said that it stands still. */
+void cs2x_gc_world_stop(void)
+{
+    cs2x_gc_thread* self = cs2x_gc_self;
+    cs2x_gc_thread* thread;
+    size_t asked = 0;
+    int refused = 0;
+    for (thread = cs2x_gc_threads; thread != NULL; thread = thread->next)
+    {
+        if (thread == self) continue;
+        if (pthread_kill(*(pthread_t*)thread->handle, CS2X_GC_SIGNAL_STOP) != 0)
+        {
+            refused = 1;
+            break;
+        }
+        asked++;
+    }
+    while (asked > 0)
+    {
+        if (sem_wait(&cs2x_gc_stopped) == 0)
+        {
+            asked--;
+        }
+        else if (errno != EINTR)
+        {
+            refused = 1;
+            break;
+        }
+    }
+    if (refused)
+    {
+        /* The system refused. Nothing can be collected then; the threads run again for the message. */
+        cs2x_gc_resume_stopped();
+        cs2x_fatal("the garbage collector cannot stop a thread");
+    }
+}
+
+void cs2x_gc_world_roots(void)
+{
+    cs2x_gc_thread* self = cs2x_gc_self;
+    cs2x_gc_thread* thread;
+    for (thread = cs2x_gc_threads; thread != NULL; thread = thread->next)
+    {
+        cs2x_gc_mark_object(thread->object);
+        cs2x_gc_keep_free_cells(thread);
+        if (thread == self || !thread->stopped) continue;
+
+        /* Its registers are on its stack (cs2x_gc_stop_handler). */
+        if ((char*)thread->context < thread->stack_cold) cs2x_gc_mark_words(thread->context, thread->stack_cold);
+    }
+}
+
+void cs2x_gc_world_start(void)
+{
+    cs2x_gc_resume_stopped();
+}
+
+/* On the main thread, before anything is allocated. */
+void cs2x_gc_threads_init(void)
+{
+    struct sigaction action;
+    memset(&cs2x_gc_main_thread, 0, sizeof(cs2x_gc_main_thread));
+    memset(&action, 0, sizeof(action));
+    (void)sigfillset(&action.sa_mask);
+
+    /* A call of the system that the signal interrupts is made again (SA_RESTART), so the program sees nothing of a collection. */
+    action.sa_flags = SA_RESTART;
+    action.sa_handler = cs2x_gc_stop_handler;
+    if (sem_init(&cs2x_gc_stopped, 0, 0) != 0 || sigaction(CS2X_GC_SIGNAL_STOP, &action, NULL) != 0)
+    {
+        cs2x_fatal("the garbage collector cannot set up the signals that stop the threads of the program");
+    }
+    action.sa_handler = cs2x_gc_start_handler;
+    if (sigaction(CS2X_GC_SIGNAL_START, &action, NULL) != 0)
+    {
+        cs2x_fatal("the garbage collector cannot set up the signals that stop the threads of the program");
+    }
+    cs2x_gc_main_handle = pthread_self();
+    cs2x_gc_main_thread.handle = &cs2x_gc_main_handle;
+    cs2x_gc_threads = &cs2x_gc_main_thread;
+    cs2x_gc_self = &cs2x_gc_main_thread;
+}
+
+/* ---- Starting a thread ------------------------------------------------------------------------- */
+
+static void cs2x_gc_thread_run(cs2x_gc_thread* self)
+{
+    cs2x_gc_thread** link;
+    cs2x_thread_main(self->object);
+
+    /* The thread holds nothing any more. What is left in its free lists is found unused by the next collection. */
+    cs2x_gc_lock();
+    link = &cs2x_gc_threads;
+    while (*link != self) link = &(*link)->next;
+    *link = self->next;
+    cs2x_gc_unlock();
+    free(self);
+}
+
+/* Called through a pointer, so that it is a real call: everything the thread holds lies below the frame of its entry. */
+static void (* volatile cs2x_gc_thread_run_call)(cs2x_gc_thread*) = cs2x_gc_thread_run;
+
+static void* cs2x_gc_thread_entry(void* argument)
+{
+    cs2x_gc_thread* self = (cs2x_gc_thread*)argument;
+    sigset_t stop;
+
+    /* Nothing tells where the stack of a thread ends, and nothing above this frame is the program's. */
+    volatile char here = 0;
+    cs2x_gc_self = self;
+    self->stack_cold = (char*)(((size_t)&here + sizeof(void*)) & ~(sizeof(void*) - 1));
+
+    /* The thread began with the signal that stops it held back (cs2x_gc_thread_start). From here on a collection finds what it needs. */
+    (void)sigemptyset(&stop);
+    (void)sigaddset(&stop, CS2X_GC_SIGNAL_STOP);
+    (void)pthread_sigmask(SIG_UNBLOCK, &stop, NULL);
+
+    cs2x_gc_thread_run_call(self);
+    return NULL;
+}
+
+int cs2x_gc_thread_start(cs2x_thread* thread)
+{
+    /* Behind the record: the thread of the system, which a signal is sent to. */
+    char* memory = (char*)calloc(1, sizeof(cs2x_gc_thread) + sizeof(pthread_t));
+    cs2x_gc_thread* record = (cs2x_gc_thread*)memory;
+    pthread_attr_t attributes;
+    sigset_t stop;
+    sigset_t before;
+    int started;
+    if (memory == NULL) return 0;
+    record->object = thread;
+    record->handle = memory + sizeof(cs2x_gc_thread);
+
+    /*
+     * Nobody joins the thread of the system: Thread.Join waits for the state of the Thread
+     * object. Its stack has the size the system gives a thread, and gets its memory as it grows.
+     */
+    if (pthread_attr_init(&attributes) != 0)
+    {
+        free(memory);
+        return 0;
+    }
+    (void)pthread_attr_setdetachstate(&attributes, PTHREAD_CREATE_DETACHED);
+    (void)sigemptyset(&stop);
+    (void)sigaddset(&stop, CS2X_GC_SIGNAL_STOP);
+
+    /*
+     * The lock is held from before the thread exists until its record is in the list, so no
+     * collection runs in between: from the first collection after its first instruction on,
+     * a collection stops it and looks at what it holds. A thread begins with the signals its
+     * maker holds back, so the signal that stops a thread is held back here while the thread
+     * is made: the new thread takes it once it has found its record and its stack
+     * (cs2x_gc_thread_entry), and a collection waits for it until then. This thread holds the
+     * signal back only while it has the lock, where no collection can ask for it.
+     */
+    cs2x_gc_lock();
+    (void)pthread_sigmask(SIG_BLOCK, &stop, &before);
+    started = pthread_create((pthread_t*)record->handle, &attributes, cs2x_gc_thread_entry, record) == 0;
+    (void)pthread_sigmask(SIG_SETMASK, &before, NULL);
+    if (started)
+    {
+        record->next = cs2x_gc_threads;
+        cs2x_gc_threads = record;
+    }
+    cs2x_gc_unlock();
+    (void)pthread_attr_destroy(&attributes);
+    if (!started)
+    {
+        free(memory);
+        return 0;
+    }
+    return 1;
+}
+
+#else
+#error "CS2X: PortableGC stops the threads of a program by suspending them on Windows and on Linux only. For another system the emitter builds the program with CS2X_GC_COOPERATIVE."
+#endif
 
 #endif /* cs2x-feature */

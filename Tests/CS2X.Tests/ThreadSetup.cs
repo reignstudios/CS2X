@@ -106,6 +106,21 @@ internal sealed class ThreadSetup
     public override string ToString() => Name;
 
     /// <summary>
+    /// Skips a test of a way of running threads that the machine of the test run does not have:
+    /// real threads where the C runtime has none for its system, and emulation with a stack per
+    /// thread where it has no stack switch (CPlatformSettings.HasNativeThreads, HasStackSwitch).
+    /// The other kind of emulation runs everywhere.
+    /// </summary>
+    public static void SkipWhereThisMachineHasNone(ThreadSetup threads)
+    {
+        CPlatformSettings machine = CPlatformSettings.For(PlatformCatalog.Host());
+        Assert.SkipWhen(threads.IsNative && !machine.HasNativeThreads,
+            $"The C runtime has no real threads for this machine ({machine.Platform.Name}).");
+        Assert.SkipWhen(threads.Emulation == CThreadEmulation.Stackful && !machine.HasStackSwitch,
+            $"The C runtime has no stack switch for this machine ({machine.Platform.Name}), which thread emulation with a stack per thread needs.");
+    }
+
+    /// <summary>
     /// Transpiles a thread program, builds it, runs it and compares what it does with the files
     /// in its folder: expected.txt, exitcode.txt and stderr.txt, each of which may have a form
     /// for one model ("expected.nested.txt") where that model cannot run the program.

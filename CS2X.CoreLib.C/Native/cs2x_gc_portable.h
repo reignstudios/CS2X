@@ -122,7 +122,7 @@ typedef struct cs2x_gc_thread {
     cs2x_int32 volatile safe;               /* not 0 while the collector may run */
 #else
     char* stack_cold;                       /* the cold end of its stack */
-    void* context;                          /* its registers, while it is stopped */
+    void* context;                          /* its registers, while it is stopped (Linux: where its stack ends then, with the registers on it) */
     int stopped;                            /* a collection has stopped it */
 #endif
 } cs2x_gc_thread;

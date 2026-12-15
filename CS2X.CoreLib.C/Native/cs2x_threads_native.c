@@ -91,6 +91,7 @@ static cs2x_int64 cs2x_now(void)
  * flag. The clock is the one a condition waits by, the time of day: these times are only
  * ever used for how long a wait may last.
  */
+#include <errno.h>
 #include <pthread.h>
 #include <sched.h>
 #include <sys/time.h>
@@ -184,7 +185,9 @@ static unsigned long cs2x_os_sleep(void* unused, unsigned long milliseconds)
         unsigned long part = milliseconds == CS2X_INFINITE ? 86400000ul : milliseconds;
         span.tv_sec = (time_t)(part / 1000);
         span.tv_nsec = (long)(part % 1000) * 1000000;
-        (void)nanosleep(&span, NULL);
+
+        /* A signal ends a sleep early (on Linux a collection stops a thread with one): it goes on for the time that is left. */
+        while (nanosleep(&span, &span) != 0 && errno == EINTR) { }
     } while (milliseconds == CS2X_INFINITE);
     return 0;
 }

@@ -114,12 +114,13 @@ public sealed class CPlatformSettings
     /// platform, which thread emulation with a stack per thread needs (CThreadModel.Stackful).
     /// On Windows that is fibers, which every Windows version with a profile has (CreateFiber,
     /// SwitchToFiber: Windows XP and later, per Microsoft's documentation of those functions).
+    /// On Linux it is the contexts of the C library (makecontext, swapcontext).
     /// Other platforms get an entry here when the runtime gets a stack switch for them; until
     /// then their threads can only be emulated without one (CThreadModel.Nested). No hosted
     /// platform has one: a WebAssembly or asm.js program cannot reach its own stack, and Native
     /// Client has no call for it.
     /// </summary>
-    public bool HasStackSwitch => IsWindows;
+    public bool HasStackSwitch => IsWindows || IsLinux;
 
     /// <summary>
     /// True when the C runtime can run the threads of a program as threads of the system on this
@@ -128,19 +129,21 @@ public sealed class CPlatformSettings
     /// version with a profile has (Windows XP and later, per Microsoft's documentation of each),
     /// and the hosted platforms that have threads, which all have POSIX threads: WebAssembly
     /// (Emscripten's pthreads, each thread a worker of the host), Native Client and Portable
-    /// Native Client. Any other platform with POSIX threads gets an entry here when it is tested.
+    /// Native Client. Linux has POSIX threads too, and is built and run with them. Any other
+    /// platform with POSIX threads gets an entry here when it is tested.
     /// </summary>
-    public bool HasNativeThreads => Threads == ThreadSupport.Preemptive && (IsWindows || Hosted != null);
+    public bool HasNativeThreads => Threads == ThreadSupport.Preemptive && (IsWindows || IsLinux || Hosted != null);
 
     /// <summary>
     /// True when the system of this platform can stop a thread wherever it is and hand out its
     /// registers, which is how PortableGC stops the threads of a program for a collection
-    /// (Windows: SuspendThread, GetThreadContext). No hosted platform can: a WebAssembly thread
-    /// is a worker of its host, and Native Client has no call for it. There the threads stop
-    /// when the collector asks them to (cs2x_gc_portable.h, "Real threads that stop when they
-    /// are asked"), which costs a poll in every loop.
+    /// (Windows: SuspendThread, GetThreadContext; Linux: a signal sent to the thread, whose
+    /// handler runs on the thread's own stack with the registers on it). No hosted platform
+    /// can: a WebAssembly thread is a worker of its host, and Native Client has no call for it.
+    /// There the threads stop when the collector asks them to (cs2x_gc_portable.h, "Real
+    /// threads that stop when they are asked"), which costs a poll in every loop.
     /// </summary>
-    public bool HasThreadSuspend => IsWindows;
+    public bool HasThreadSuspend => IsWindows || IsLinux;
 
     /// <summary>
     /// True when PortableGC can find what running code holds by reading the registers and the

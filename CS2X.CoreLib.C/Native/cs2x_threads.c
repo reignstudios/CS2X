@@ -1,9 +1,10 @@
 /*
  * cs2x_threads.c - thread emulation for the CS2X C emitter. See cs2x_threads.h for the models.
  *
- * Portable C89 with CS2X_THREADS_NESTED. With CS2X_THREADS_FIBERS it additionally calls the
- * fiber functions of Windows; they are declared here by hand, because <windows.h> is not C89
- * and the generated program does not include it either.
+ * Portable C89 with CS2X_THREADS_NESTED. With CS2X_THREADS_FIBERS it additionally calls what
+ * its system has to switch stacks. On Windows that is the fiber functions; they are declared
+ * here by hand, because <windows.h> is not C89 and the generated program does not include it
+ * either. On Linux it is the contexts of the C library (<ucontext.h>).
  *
  * One thread runs at a time, and it only stops running inside a function of this file. So
  * nothing here is guarded: every function runs from its start to the point where it hands
@@ -15,6 +16,14 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+
+#if defined(__linux__) && !defined(__native_client__)
+#include <errno.h>
+#if defined(CS2X_THREADS_FIBERS)
+#include <sys/mman.h>
+#include <ucontext.h>
+#endif
+#endif
 
 /* What a thread waits for (cs2x_thread.wait). */
 #define CS2X_WAIT_NONE 0
@@ -143,6 +152,28 @@ static cs2x_int64 cs2x_now(void)
 static void cs2x_idle(cs2x_int64 microseconds)
 {
     Sleep((unsigned long)((microseconds + 999) / 1000));
+}
+
+#elif defined(__linux__) && !defined(__native_client__)
+
+/*
+ * The clock that counts real time and is never set (POSIX: clock_gettime, CLOCK_MONOTONIC),
+ * and a wait that uses no processor time (nanosleep). A signal ends that wait early and it
+ * says how much is left, so it goes on from there.
+ */
+static cs2x_int64 cs2x_now(void)
+{
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (cs2x_int64)now.tv_sec * 1000000 + (cs2x_int64)(now.tv_nsec / 1000);
+}
+
+static void cs2x_idle(cs2x_int64 microseconds)
+{
+    struct timespec span;
+    span.tv_sec = (time_t)(microseconds / 1000000);
+    span.tv_nsec = (long)(microseconds % 1000000) * 1000;
+    while (nanosleep(&span, &span) != 0 && errno == EINTR) { }
 }
 
 #else
@@ -462,9 +493,20 @@ static void cs2x_monitor_release(cs2x_monitor* monitor)
 /* ================================================================================================ */
 
 /*
- * Fibers (Microsoft: "Fibers", CreateFiber, ConvertThreadToFiber, SwitchToFiber, DeleteFiber;
- * all are documented for Windows XP and later). A fiber is a stack plus the saved registers of
- * what runs on it; SwitchToFiber is a call that returns when some other fiber switches back.
+ * A fiber is a stack plus the saved registers of what runs on it, and a switch to a fiber is a
+ * call that returns when some other fiber switches back. What makes one is the system's:
+ *
+ *   CS2X_FIBER_OF_MAIN()          the fiber of what runs now, on the stack the program started on
+ *   CS2X_FIBER_NEW(thread)        a new fiber that begins in cs2x_fiber_main(thread); NULL when
+ *                                 there is no memory for its stack
+ *   CS2X_FIBER_SWITCH(from, to)   from the running thread to another one
+ *   CS2X_FIBER_DELETE(fiber)      frees a fiber that does not run
+ */
+#if defined(_WIN32)
+
+/*
+ * Windows: fibers (Microsoft: "Fibers", CreateFiber, ConvertThreadToFiber, SwitchToFiber,
+ * DeleteFiber; all are documented for Windows XP and later).
  *
  * Floating point: a fiber switch does not save the x86 floating point state unless the fiber
  * was made with FIBER_FLAG_FLOAT_SWITCH, which Windows XP does not have. It is not needed: a
@@ -476,6 +518,83 @@ extern void* __stdcall ConvertThreadToFiber(void* parameter);
 extern void* __stdcall CreateFiber(size_t stack_size, void (__stdcall *start)(void*), void* parameter);
 extern void __stdcall SwitchToFiber(void* fiber);
 extern void __stdcall DeleteFiber(void* fiber);
+
+#define CS2X_FIBER_CALL __stdcall
+static void CS2X_FIBER_CALL cs2x_fiber_main(void* parameter);
+
+/* Stack size 0: the default of the executable, which the system commits as the stack grows. */
+#define CS2X_FIBER_OF_MAIN() ConvertThreadToFiber(NULL)
+#define CS2X_FIBER_NEW(thread) CreateFiber(0, cs2x_fiber_main, thread)
+#define CS2X_FIBER_SWITCH(from, to) SwitchToFiber((to)->fiber)
+#define CS2X_FIBER_DELETE(fiber) DeleteFiber(fiber)
+
+#elif defined(__linux__) && !defined(__native_client__)
+
+/*
+ * Linux: a context of the C library (getcontext, makecontext, swapcontext; in glibc and musl
+ * for every processor Linux runs on) on a stack mapped for it.
+ *
+ * The stack is as large as the one Linux gives a thread by default (8 MB; 1 MB where addresses
+ * have 32 bits, so that a program can have many). Only the pages a thread has touched use
+ * memory. The 64 KB at its far end cannot be read or written, so a thread that runs out of
+ * stack ends the program there instead of writing over what lies next to it; that is a
+ * multiple of every page size Linux has. The context itself is at the near end, above
+ * everything the thread stores.
+ *
+ * swapcontext also saves and sets which signals are blocked, which is a call into the kernel
+ * at every switch. The C library has no switch without it that is allowed everywhere: a
+ * longjmp to another stack is refused by glibc where programs are built with checks
+ * (_FORTIFY_SOURCE). A switch written in assembly for each processor would avoid it.
+ */
+#define CS2X_FIBER_CALL
+static void CS2X_FIBER_CALL cs2x_fiber_main(void* parameter);
+
+#if !defined(CS2X_FIBER_STACK)
+#define CS2X_FIBER_STACK (sizeof(void*) >= 8 ? (size_t)8 * 1024 * 1024 : (size_t)1024 * 1024)
+#endif
+#define CS2X_FIBER_GUARD ((size_t)65536)
+
+typedef struct cs2x_fiber {
+    ucontext_t context;
+    char* memory; /* what was mapped for it; NULL for the stack the program started on */
+} cs2x_fiber;
+
+static cs2x_fiber cs2x_fiber_of_main;
+
+/* makecontext passes only int arguments: the thread that begins is the one that was just switched to. */
+static void cs2x_fiber_entry(void)
+{
+    cs2x_fiber_main(cs2x_current);
+}
+
+static void* cs2x_fiber_new(void)
+{
+    size_t size = (sizeof(cs2x_fiber) + 63) & ~(size_t)63;
+    cs2x_fiber* fiber;
+    char* memory = (char*)mmap(NULL, CS2X_FIBER_STACK, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    if (memory == (char*)MAP_FAILED) return NULL;
+    fiber = (cs2x_fiber*)(memory + CS2X_FIBER_STACK - size);
+    if (mprotect(memory, CS2X_FIBER_GUARD, PROT_NONE) != 0 || getcontext(&fiber->context) != 0)
+    {
+        munmap(memory, CS2X_FIBER_STACK);
+        return NULL;
+    }
+    fiber->memory = memory;
+    fiber->context.uc_stack.ss_sp = memory + CS2X_FIBER_GUARD;
+    fiber->context.uc_stack.ss_size = (size_t)((char*)fiber - (memory + CS2X_FIBER_GUARD));
+    fiber->context.uc_link = NULL;
+    makecontext(&fiber->context, cs2x_fiber_entry, 0);
+    return fiber;
+}
+
+#define CS2X_FIBER_OF_MAIN() ((void*)&cs2x_fiber_of_main)
+#define CS2X_FIBER_NEW(thread) cs2x_fiber_new()
+#define CS2X_FIBER_SWITCH(from, to) ((void)swapcontext(&((cs2x_fiber*)(from)->fiber)->context, &((cs2x_fiber*)(to)->fiber)->context))
+#define CS2X_FIBER_DELETE(fiber) ((void)munmap(((cs2x_fiber*)(fiber))->memory, CS2X_FIBER_STACK))
+
+#else
+#error "CS2X: thread emulation with a stack per thread has no stack switch for this system."
+#endif
 
 /* A thread that has ended and whose fiber the next thread to run deletes: a fiber cannot delete itself and go on. */
 static cs2x_thread* cs2x_ended_thread = NULL;
@@ -527,7 +646,7 @@ static void cs2x_switched(void)
 {
     if (cs2x_ended_thread != NULL)
     {
-        DeleteFiber(cs2x_ended_thread->fiber);
+        CS2X_FIBER_DELETE(cs2x_ended_thread->fiber);
         cs2x_ended_thread->fiber = NULL;
         cs2x_ended_thread->stack_base = NULL;
         cs2x_ended_thread->next = NULL;
@@ -538,16 +657,18 @@ static void cs2x_switched(void)
 
 static void cs2x_switch_to(cs2x_thread* to)
 {
-    jmp_buf registers;
+    cs2x_registers registers;
     cs2x_thread* from = cs2x_current;
     if (to == from) return;
 
     /*
-     * setjmp stores the registers a function must preserve in this frame, and the stack pointer
-     * recorded next is below this frame: the collector then finds every reference this thread
-     * holds, in registers or on its stack, between that pointer and the cold end of the stack.
+     * This stores the registers a function must preserve in this frame (cs2x_runtime.h, "The
+     * registers a function must preserve"), and the stack pointer recorded next is below this
+     * frame: the collector
+     * then finds every reference this thread holds, in registers or on its stack, between
+     * that pointer and the cold end of the stack.
      */
-    (void)setjmp(registers);
+    CS2X_HOLD_REGISTERS(registers);
     cs2x_record_sp_call(from);
 
     from->try_top = cs2x_try_top;
@@ -559,7 +680,7 @@ static void cs2x_switch_to(cs2x_thread* to)
 
     /* A thread that has never run sets the cold end of its stack itself, in cs2x_fiber_main. */
     if (to->stack_base != NULL) cs2x_gc_set_stack(to->stack_base);
-    SwitchToFiber(to->fiber);
+    CS2X_FIBER_SWITCH(from, to);
 
     /* Running again. The buffer is used here so that no compiler gives its place to something else before the switch. */
     cs2x_keep = (void*)registers;
@@ -659,7 +780,7 @@ static void cs2x_thread_main(cs2x_thread* self)
 /* Called through a pointer, so that its frame and everything it calls lie below "base" of the caller. */
 static void (* volatile cs2x_thread_main_call)(cs2x_thread*) = cs2x_thread_main;
 
-static void __stdcall cs2x_fiber_main(void* parameter)
+static void CS2X_FIBER_CALL cs2x_fiber_main(void* parameter)
 {
     volatile char base = 0;
     cs2x_thread* self = (cs2x_thread*)parameter;
@@ -674,8 +795,7 @@ void cs2x_thread_start(cs2x_thread* thread)
     thread->wait = CS2X_WAIT_NONE;
     thread->wake = -1;
     thread->statics = cs2x_new_statics();
-    /* Stack size 0: the default of the executable, which the system commits as the stack grows. */
-    thread->fiber = CreateFiber(0, cs2x_fiber_main, thread);
+    thread->fiber = CS2X_FIBER_NEW(thread);
     if (thread->fiber == NULL) cs2x_fatal("a thread could not be started: the system has no memory for its stack");
     cs2x_list_add(thread);
 }
@@ -695,7 +815,7 @@ cs2x_bool cs2x_thread_yield(void)
 static void cs2x_model_init(cs2x_thread* thread)
 {
     thread->stack_base = (char*)cs2x_gc_stack_base();
-    thread->fiber = ConvertThreadToFiber(NULL);
+    thread->fiber = CS2X_FIBER_OF_MAIN();
     if (thread->fiber == NULL) cs2x_fatal("the main thread could not be made a fiber");
     cs2x_gc_scan_other_stacks(cs2x_scan_stacks);
 #if defined(CS2X_GC_PORTABLE) /* cs2x-feature: gc-portable */

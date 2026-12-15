@@ -24,6 +24,9 @@ public abstract class ThreadAppTests
 {
     protected abstract string Compiler { get; }
 
+    /// <summary>True when the tests of the class are part of this test run (TheoryWhen): the tests of GCC are not on Windows.</summary>
+    public static bool InThisRun => true;
+
     public static IEnumerable<TheoryDataRow<string, string, string, bool>> Builds()
     {
         foreach (string app in TestEnvironment.ThreadAppNames())
@@ -42,13 +45,13 @@ public abstract class ThreadAppTests
         }
     }
 
-    [Theory]
+    [TheoryWhen(nameof(InThisRun))]
     [MemberData(nameof(Builds))]
     public void Runs_and_prints_what_dotnet_prints(string app, string threads, string optionsName, bool multiFile)
     {
         CToolchain? toolchain = CToolchainLocator.Find(Compiler);
         Assert.SkipWhen(toolchain == null, $"C compiler '{Compiler}' was not found on this machine.");
-        Assert.SkipUnless(OperatingSystem.IsWindows(), "Real threads and thread emulation with a stack per thread need Windows, and the other kind is tested together with them.");
+        ThreadSetup.SkipWhereThisMachineHasNone(ThreadSetup.Parse(threads));
 
         ThreadSetup.BuildRunAndCompare(
             "Threads/" + app, ThreadSetup.Parse(threads), BuildOptions.Parse(optionsName),
@@ -66,6 +69,12 @@ public sealed class MsvcThreadAppTests : ThreadAppTests
     protected override string Compiler => "msvc";
 }
 
+public sealed class GccThreadAppTests : ThreadAppTests
+{
+    public static new bool InThisRun => TestEnvironment.GccInThisRun;
+    protected override string Compiler => "gcc";
+}
+
 /// <summary>
 /// Programs whose threads can never end (Tests/ThreadReports): on .NET they hang, and so does a
 /// build with real threads, which is why there is none here. An emulated build sees that no
@@ -75,6 +84,9 @@ public sealed class MsvcThreadAppTests : ThreadAppTests
 public abstract class ThreadReportTests
 {
     protected abstract string Compiler { get; }
+
+    /// <summary>True when the tests of the class are part of this test run (TheoryWhen): the tests of GCC are not on Windows.</summary>
+    public static bool InThisRun => true;
 
     public static IEnumerable<TheoryDataRow<string, string>> Builds()
     {
@@ -88,13 +100,13 @@ public abstract class ThreadReportTests
         }
     }
 
-    [Theory]
+    [TheoryWhen(nameof(InThisRun))]
     [MemberData(nameof(Builds))]
     public void Reports_that_no_thread_can_go_on_and_ends(string app, string threads)
     {
         CToolchain? toolchain = CToolchainLocator.Find(Compiler);
         Assert.SkipWhen(toolchain == null, $"C compiler '{Compiler}' was not found on this machine.");
-        Assert.SkipUnless(OperatingSystem.IsWindows(), "Real threads and thread emulation with a stack per thread need Windows, and the other kind is tested together with them.");
+        ThreadSetup.SkipWhereThisMachineHasNone(ThreadSetup.Parse(threads));
 
         string program = "ThreadReports/" + app;
         ThreadSetup setup = ThreadSetup.Parse(threads);
@@ -113,6 +125,12 @@ public sealed class MsvcThreadReportTests : ThreadReportTests
     protected override string Compiler => "msvc";
 }
 
+public sealed class GccThreadReportTests : ThreadReportTests
+{
+    public static new bool InThisRun => TestEnvironment.GccInThisRun;
+    protected override string Compiler => "gcc";
+}
+
 /// <summary>
 /// The thread applications compiled as strict C89 (see StrictC89AppTests): -std=c89
 /// -pedantic-errors with GCC and Clang, /Za with MSVC. The nested kind of emulation is C89 with
@@ -124,6 +142,9 @@ public sealed class MsvcThreadReportTests : ThreadReportTests
 public abstract class ThreadStrictC89Tests
 {
     protected abstract string Compiler { get; }
+
+    /// <summary>True when the tests of the class are part of this test run (TheoryWhen): the tests of GCC are not on Windows.</summary>
+    public static bool InThisRun => true;
 
     public static IEnumerable<TheoryDataRow<string, string, bool>> Builds()
     {
@@ -137,13 +158,13 @@ public abstract class ThreadStrictC89Tests
         }
     }
 
-    [Theory]
+    [TheoryWhen(nameof(InThisRun))]
     [MemberData(nameof(Builds))]
     public void Builds_as_strict_C89_and_prints_what_dotnet_prints(string app, string threads, bool multiFile)
     {
         CToolchain? toolchain = CToolchainLocator.Find(Compiler);
         Assert.SkipWhen(toolchain == null, $"C compiler '{Compiler}' was not found on this machine.");
-        Assert.SkipUnless(OperatingSystem.IsWindows(), "Real threads and thread emulation with a stack per thread need Windows, and the other kind is tested together with them.");
+        ThreadSetup.SkipWhereThisMachineHasNone(ThreadSetup.Parse(threads));
 
         ThreadSetup.BuildRunAndCompare(
             "Threads/" + app, ThreadSetup.Parse(threads), BuildOptions.Default,
@@ -160,6 +181,12 @@ public sealed class ClangThreadStrictC89Tests : ThreadStrictC89Tests
 public sealed class MsvcThreadStrictC89Tests : ThreadStrictC89Tests
 {
     protected override string Compiler => "msvc";
+}
+
+public sealed class GccThreadStrictC89Tests : ThreadStrictC89Tests
+{
+    public static new bool InThisRun => TestEnvironment.GccInThisRun;
+    protected override string Compiler => "gcc";
 }
 
 /// <summary>

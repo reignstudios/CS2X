@@ -375,17 +375,17 @@ public sealed class ThreadEmitTests
     [Fact]
     public void A_platform_without_a_stack_switch_gets_the_nested_kind_and_refuses_the_other()
     {
-        // No profile exists for Linux yet; this is what a Linux host is described as. The C runtime has a stack switch for Windows only.
-        NativePlatform linux = PlatformCatalog.ForHost(OperatingSystemFamily.Linux, new Version(6, 1), CpuArchitecture.X64, 64, Endianness.Little);
-        Assert.Equal(ThreadSupport.Preemptive, linux.Threads);
-        Assert.False(CPlatformSettings.For(linux).HasStackSwitch);
+        // No profile exists for macOS yet; this is what a macOS host is described as. The C runtime has a stack switch for Windows and Linux only.
+        NativePlatform mac = PlatformCatalog.ForHost(OperatingSystemFamily.MacOS, new Version(14, 0), CpuArchitecture.Arm64, 64, Endianness.Little);
+        Assert.Equal(ThreadSupport.Preemptive, mac.Threads);
+        Assert.False(CPlatformSettings.For(mac).HasStackSwitch);
         Assert.True(CPlatformSettings.For(Assert.IsType<NativePlatform>(PlatformCatalog.Find("win-xp"))).HasStackSwitch);
 
-        CCompileResult best = CompileFor(linux, CThreadEmulation.Best, "linux-best");
+        CCompileResult best = CompileFor(mac, CThreadEmulation.Best, "mac-best");
         Assert.True(best.Success, string.Join("\n", best.Diagnostics));
         Assert.Equal(CThreadModel.Nested, best.Emit!.ThreadModel);
 
-        CCompileResult refused = CompileFor(linux, CThreadEmulation.Stackful, "linux-stackful");
+        CCompileResult refused = CompileFor(mac, CThreadEmulation.Stackful, "mac-stackful");
         Assert.False(refused.Success);
         Assert.Null(refused.Emit);
         string message = Assert.Single(refused.Diagnostics, diagnostic => diagnostic.IsError).ToString();
@@ -393,8 +393,8 @@ public sealed class ThreadEmitTests
         Assert.Contains("Thread emulation with a stack per thread (--thread-emulation=stackful) is not available for platform", message);
         Assert.Contains("Use --thread-emulation=nested, or --thread-emulation to get the best there is.", message);
 
-        // Real threads are written for Windows so far. A system that has threads and is not Windows says so, and what to do.
-        CCompileResult real = CompileFor(linux, CThreadEmulation.None, "linux-real");
+        // Real threads are written for Windows, Linux and the hosted platforms so far. Another system that has threads says so, and what to do.
+        CCompileResult real = CompileFor(mac, CThreadEmulation.None, "mac-real");
         Assert.False(real.Success);
         string notYet = Assert.Single(real.Diagnostics, diagnostic => diagnostic.IsError).ToString();
         Assert.Contains("real threads are not implemented yet for platform", notYet);
@@ -409,6 +409,48 @@ public sealed class ThreadEmitTests
 
         NativePlatform classicMac = PlatformCatalog.ForHost(OperatingSystemFamily.ClassicMacOS, new Version(9, 2), CpuArchitecture.PowerPC, 32, Endianness.Big);
         Assert.Equal(ThreadSupport.Cooperative, classicMac.Threads);
+    }
+
+    /// <summary>
+    /// Linux has no profile yet; this is what a Linux host is described as. Its threads are
+    /// real ones (POSIX threads), which PortableGC stops for a collection with a signal, so
+    /// generated code is what it is without threads: no polls, no shadow stack. Thread
+    /// emulation gives every thread a stack (the contexts of the C library).
+    /// </summary>
+    [Fact]
+    public void Linux_gets_real_threads_that_are_suspended_and_emulation_with_a_stack_per_thread()
+    {
+        NativePlatform linux = PlatformCatalog.ForHost(OperatingSystemFamily.Linux, new Version(6, 1), CpuArchitecture.X64, 64, Endianness.Little);
+        Assert.Equal(ThreadSupport.Preemptive, linux.Threads);
+        CPlatformSettings settings = CPlatformSettings.For(linux);
+        Assert.True(settings.HasNativeThreads);
+        Assert.True(settings.HasThreadSuspend);
+        Assert.True(settings.HasStackSwitch);
+        Assert.True(settings.HasStackScan);
+
+        CCompileResult best = CompileFor(linux, CThreadEmulation.Best, "linux-best");
+        Assert.True(best.Success, string.Join("\n", best.Diagnostics));
+        Assert.Equal(CThreadModel.Stackful, best.Emit!.ThreadModel);
+        Assert.Equal(CThreadModel.Stackful, CompileFor(linux, CThreadEmulation.Stackful, "linux-stackful").Emit!.ThreadModel);
+        Assert.Equal(CThreadModel.Nested, CompileFor(linux, CThreadEmulation.Nested, "linux-nested").Emit!.ThreadModel);
+
+        // PortableGC, whatever collector the test run asks for: this is how it stops threads.
+        var options = new CEmitterOptions { OutputMode = COutputMode.MultipleFiles, Platform = linux, GarbageCollector = CEmitter.PortableCollector };
+        ThreadSetup.Native.Apply(options);
+        CCompileResult real = CCompiler.Compile(
+            TestEnvironment.ProgramDirectory("Threads/ThreadGarbage"), Path.Combine(TestEnvironment.ArtifactsDirectory, "ThreadGarbage-stopping-linux"), options);
+        Assert.True(real.Success, "Transpiling failed:\n" + string.Join("\n", real.Diagnostics));
+        Assert.Equal(CThreadModel.Native, real.Emit!.ThreadModel);
+        Assert.DoesNotContain(CEmitter.CooperativeThreadsDefine, real.Emit.Defines);
+        Assert.DoesNotContain(CEmitter.ShadowStackDefine, real.Emit.Defines);
+
+        string generated = string.Join("\n", Files(real, runtime: false).Values);
+        Assert.DoesNotContain("yield_count", generated);
+        Assert.DoesNotContain("CS2X_SHADOW_PUSH", generated);
+
+        string runtime = string.Join("\n", Files(real, runtime: true).Where(file => file.Key.StartsWith("cs2x_", StringComparison.Ordinal)).Select(file => file.Value));
+        Assert.DoesNotContain("cs2x_gc_stop_wanted", runtime);
+        Assert.Contains("pthread_kill(*(pthread_t*)thread->handle, CS2X_GC_SIGNAL_STOP)", runtime);
     }
 
     [Fact]
@@ -673,7 +715,6 @@ public sealed class ThreadEmitTests
         string runtime = string.Join("\n", Files(compiled, runtime: true).Where(file => file.Key.StartsWith("cs2x_", StringComparison.Ordinal)).Select(file => file.Value));
         Assert.Equal(asked, runtime.Contains("cs2x_gc_stop_wanted", StringComparison.Ordinal));
         Assert.Equal(asked, runtime.Contains("cs2x_gc_wait(cs2x_os_event_wait", StringComparison.Ordinal));
-        Assert.Equal(asked, runtime.Contains("pthread_create(", StringComparison.Ordinal));
         Assert.Contains(asked ? "pthread_mutex_lock(&cs2x_gc_mutex)" : "__stdcall SuspendThread(", runtime);
     }
 }
