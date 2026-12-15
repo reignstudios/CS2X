@@ -15,7 +15,7 @@ public sealed class SimdBuild
 
     public string Name { get; }
 
-    /// <summary>False is "cs2x --no-simd".</summary>
+    /// <summary>False is "cs2x --no-simd": cs2x is given the level and the sets of the build next to it, and nothing is left of them.</summary>
     public bool Simd { get; init; } = true;
 
     /// <summary>"cs2x --cpu-level": "none" without it, as in cs2x, so a build that tests SIMD names its level.</summary>
@@ -41,15 +41,15 @@ public sealed class SimdBuild
     /// </summary>
     public bool Lowered512 { get; init; }
 
-    /// <summary>The set of each vector type as the native header sees it.</summary>
-    public int SetOf(int type) => Lowered512 && type is 0 or 3 or 4 ? 4 : (int)(Sets[type] ?? (CSimdSet)(int)Level);
+    /// <summary>The set of each vector type as the native header sees it: none with "cs2x --no-simd", whatever the build asks for.</summary>
+    public int SetOf(int type) => Lowered512 && type is 0 or 3 or 4 ? 4 : !Simd ? 0 : (int)(Sets[type] ?? (CSimdSet)(int)Level);
 
     /// <summary>
     /// The level of x64 processors a program needs to start: the level of the build, or the
-    /// highest set a vector type was given above it. Without SIMD the sets of the types give
-    /// them no instructions, so only the level counts.
+    /// highest set a vector type was given above it. With "cs2x --no-simd" it is the one every
+    /// x64 processor is, whatever the level and the sets are.
     /// </summary>
-    public int Requires => Math.Max(1, Math.Max((int)Level, Simd ? Sets.Max(set => (int)(set ?? CSimdSet.None)) : 0));
+    public int Requires => Simd ? Math.Max(1, Math.Max((int)Level, Sets.Max(set => (int)(set ?? CSimdSet.None)))) : 1;
 
     /// <summary>True for a build every platform has: one without a level and without a set. The others are for x64 processors only.</summary>
     public bool Everywhere => Level == CCpuLevel.None && Sets.All(set => set == null) && !Lowered512;
@@ -83,7 +83,8 @@ public sealed class SimdBuild
 ///                build below that tests it names a level or a set.
 ///   simd         "cs2x --cpu-level x86-64-v1". GCC and Clang take the side of their vector
 ///                types and Visual C++ the side of the intrinsics, both with SSE2.
-///   no-simd      "cs2x --no-simd": the plain side, compiled as the C standard of the platform.
+///   no-simd      "cs2x --no-simd": the same build as "none", the plain side compiled as the C
+///                standard of the platform.
 ///   c89          the default C compiled as strict C89 (CBuildOptions.Standard), which a legacy
 ///                platform is: the plain side, with its functions as ordinary functions.
 ///   intrinsics   the C of "simd" with CS2X_SIMD_TEST_INTRINSICS defined, which makes GCC and
@@ -96,12 +97,14 @@ public sealed class SimdBuild
 ///                (v3-no-simd, v3-c89, v3-intrinsics, v3-stress).
 ///   forced-...   a level with "cs2x --simd-vector256 avx2" and the like: types on a set above
 ///                the level (forced-up), below it (forced-down), on AVX-512 (forced-avx512), on
-///                a set at the level "none" (none-forced), and with "--no-simd", which leaves
-///                the sets nothing but the width of a Vector&lt;T&gt; (forced-up-no-simd).
+///                a set at the level "none" (none-forced).
+///   ...-no-simd  a level or sets with "cs2x --no-simd", the master switch that leaves nothing
+///                of them (v3-no-simd, v4-no-simd, forced-up-no-simd): the build "none" again,
+///                which starts on every x64 processor and has a Vector&lt;T&gt; of 128 bits.
 ///   ...-512      the test gives the types the set of AVX-512 without its instructions
 ///                (SimdBuild.Lowered512), so that two things a build for x86-64-v4 has are run
-///                on a machine without AVX-512: a Vector&lt;T&gt; of 512 bits in plain C
-///                (no-simd-512), and the halves of AVX2 that Visual C++ computes 512 bits with
+///                on a machine without AVX-512: a Vector&lt;T&gt; of 512 bits in plain C, which
+///                a build for x86-64-v4 has where the C is C89 (c89-512), and the halves of AVX2 that Visual C++ computes 512 bits with
 ///                (v3-512-intrinsics). What GCC and Clang compute 512 bits with needs the
 ///                instructions, so it only runs where the processor has them (v4).
 /// The builds with a level or a set are for x64 processors: on another processor they are not
@@ -111,7 +114,7 @@ public sealed class SimdBuild
 /// every other build.
 ///
 /// A Vector&lt;T&gt; is 128 bits wide, and 256 or 512 in a build that gives it AVX2 or AVX-512
-/// (also without SIMD). A program that prints whole vectors of that type prints more of them
+/// (also where the C is C89 and the type is plain C; not with "--no-simd"). A program that prints whole vectors of that type prints more of them
 /// then, and has an expected-256.txt and an expected-512.txt for it (Vectors). The other
 /// programs print the same at every width.
 ///
@@ -165,7 +168,7 @@ public abstract class SimdTests
         new("forced-up-no-simd") { Level = CCpuLevel.V1, Sets = Sets(CSimdSet.Avx2, CSimdSet.None, CSimdSet.Sse42, CSimdSet.Avx2, CSimdSet.Avx2), Simd = false },
         new("none-forced") { Sets = Sets(null, null, CSimdSet.Sse2, CSimdSet.Avx2, null) },
         new("forced-avx512") { Level = CCpuLevel.V2, Sets = Sets(CSimdSet.Avx512, null, null, CSimdSet.Avx512, CSimdSet.Avx512) },
-        new("no-simd-512") { Level = CCpuLevel.V1, Lowered512 = true, Simd = false },
+        new("c89-512") { Level = CCpuLevel.V1, Lowered512 = true, C89 = true },
         new("v3-512-intrinsics") { Level = CCpuLevel.V3, Lowered512 = true, Intrinsics = true }
     };
 
@@ -252,9 +255,13 @@ public abstract class SimdTests
             simd: build.Simd, configure: build.Everywhere ? null : build.Apply, stress: build.Stress);
         Assert.True(compiled.Success, "Transpiling failed:\n" + string.Join("\n", compiled.Diagnostics));
 
-        // The option is a macro for the native header, and nothing else is.
-        Assert.Equal(!build.Simd, compiled.Emit!.Defines.Contains(CEmitter.NoSimdDefine));
-        Assert.Equal(build.Level, compiled.Emit.CpuLevel);
+        // "--no-simd" leaves nothing of the level and the sets: the build is the one without them.
+        Assert.Equal(build.Simd ? build.Level : CCpuLevel.None, compiled.Emit!.CpuLevel);
+        if (!build.Simd)
+        {
+            Assert.Null(compiled.Emit.SimdSet);
+            Assert.DoesNotContain(compiled.Emit.Defines, define => define.StartsWith("CS2X_SIMD_", StringComparison.Ordinal) || define.StartsWith("CS2X_CPU_", StringComparison.Ordinal));
+        }
 
         lock (compiled.Emit.Defines)
         {
@@ -443,24 +450,25 @@ public sealed class SimdEmitTests
         return TestEnvironment.NormalizeNewlines(File.ReadAllText(Assert.Single(compiled.Emit!.SourceFiles)));
     }
 
-    /// <summary>The C of a build with "--no-simd", without the two places that say so: the macro and the comment at the top of the file.</summary>
-    private static string WithoutTheOption(string source)
-    {
-        string define = "#ifndef " + CEmitter.NoSimdDefine + "\n#define " + CEmitter.NoSimdDefine + " 1\n#endif\n";
-        const string comment = " * Built with: no SIMD.\n";
-        Assert.Contains(define, source);
-        Assert.Contains(comment, source);
-        return source.Replace(define, "").Replace(comment, "");
-    }
-
     [Fact]
     public void SIMD_is_allowed_unless_the_option_turns_it_off_and_no_build_has_it_without_asking()
     {
         Assert.True(new CEmitterOptions().Simd);
         Assert.Equal(CCpuLevel.None, new CEmitterOptions().CpuLevel);
-        Assert.False(CEmitter.BuildSymbols(null)[CEmitter.NoSimdDefine]);
-        Assert.False(CEmitter.BuildSymbols(new CEmitterOptions())[CEmitter.NoSimdDefine]);
-        Assert.True(CEmitter.BuildSymbols(new CEmitterOptions { Simd = false })[CEmitter.NoSimdDefine]);
+
+        // "--no-simd" is the master switch: it takes the level and every set away, in one place, and that is all it is.
+        var off = new CEmitterOptions { Simd = false, CpuLevel = CCpuLevel.V4 };
+        foreach (CEmitter.SimdVectorType type in CEmitter.SimdVectorTypes) type.Give(off, CSimdSet.Avx512);
+        off.ApplyNoSimd();
+        Assert.Equal(CCpuLevel.None, off.CpuLevel);
+        Assert.All(CEmitter.SimdVectorTypes, type => Assert.Null(type.Given(off)));
+        Assert.DoesNotContain("CS2X_NO_SIMD", CEmitter.BuildSymbols(off).Keys);
+
+        // Without it the options are what they were given.
+        var on = new CEmitterOptions { CpuLevel = CCpuLevel.V3, SimdVector256 = CSimdSet.Sse2 };
+        on.ApplyNoSimd();
+        Assert.Equal(CCpuLevel.V3, on.CpuLevel);
+        Assert.Equal(CSimdSet.Sse2, on.SimdVector256);
     }
 
     [Fact]
@@ -471,8 +479,7 @@ public sealed class SimdEmitTests
         Assert.DoesNotContain("cs2x_vector", simd);
         Assert.DoesNotContain("cs2x_matrix4x4", simd);
         Assert.DoesNotContain("emmintrin", simd);
-        Assert.DoesNotContain(CEmitter.NoSimdDefine, simd);
-        Assert.Equal(simd, WithoutTheOption(plain));
+        Assert.Equal(simd, plain);
 
         CCompileResult files = TestEnvironment.Transpile(Plain, COutputMode.MultipleFiles, BuildOptions.Default);
         Assert.True(files.Success, "Transpiling failed:\n" + string.Join("\n", files.Diagnostics));
@@ -482,12 +489,11 @@ public sealed class SimdEmitTests
     [Fact]
     public void The_generated_C_is_the_same_with_and_without_SIMD()
     {
-        // The option is a macro for the native header: what a vector is in C is decided there, by the C compiler.
+        // "--no-simd" is the build without a level and without a set, and a build without options is that already.
         CCompileResult simd = TestEnvironment.Transpile(Vectors, COutputMode.SingleFile, BuildOptions.Default);
         CCompileResult plain = TestEnvironment.Transpile(Vectors, COutputMode.SingleFile, BuildOptions.Default, simd: false);
-        Assert.DoesNotContain(CEmitter.NoSimdDefine, simd.Emit!.Defines);
-        Assert.Contains(CEmitter.NoSimdDefine, plain.Emit!.Defines);
-        Assert.Equal(Source(simd), WithoutTheOption(Source(plain)));
+        Assert.Equal(simd.Emit!.Defines, plain.Emit!.Defines);
+        Assert.Equal(Source(simd), Source(plain));
 
         // A vector is a value of the native type and an operation is a call of the native function.
         string source = Source(simd);
@@ -513,17 +519,24 @@ public sealed class SimdEmitTests
     [Fact]
     public void The_command_line_takes_the_option_for_the_C_target()
     {
-        foreach (bool off in new[] { false, true })
+        static string Written(string name, params string[] options)
         {
-            string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "simd", off ? "cli-no-simd" : "cli-simd");
+            string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "simd", name);
             if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
             var arguments = new List<string> { TestEnvironment.ProgramDirectory(Accelerated), "-o", directory, "-q" };
-            if (off) arguments.Add("--no-simd");
+            arguments.AddRange(options);
             TestEnvironment.CommandLineResult written = TestEnvironment.CommandLine(arguments.ToArray());
             Assert.True(written.ExitCode == 0, written.Error);
-            string source = TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(directory, "Accelerated.c")));
-            Assert.Equal(off, source.Contains("#define " + CEmitter.NoSimdDefine + " 1\n", StringComparison.Ordinal));
+            return TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(directory, "Accelerated.c")));
         }
+
+        // The option gives the build without a level and without a set, which a command line without options is.
+        string plain = Written("cli-simd");
+        Assert.DoesNotContain("CS2X_NO_SIMD", plain);
+        Assert.Equal(plain, Written("cli-no-simd", "--no-simd"));
+
+        // It is the master switch: a level and sets next to it are ignored, before it and after it, and are no error.
+        Assert.Equal(plain, Written("cli-no-simd-level", "--cpu-level", "x86-64-v3", "--no-simd", "--simd-vector", "avx512", "--simd-vector128", "avx2"));
     }
 
     [Fact]
@@ -532,7 +545,7 @@ public sealed class SimdEmitTests
         TestEnvironment.CommandLineResult help = TestEnvironment.CommandLine("--help");
         Assert.Equal(0, help.ExitCode);
         Assert.Contains("--no-simd", help.Output);
-        Assert.Contains(CEmitter.NoSimdDefine, help.Output);
+        Assert.DoesNotContain("CS2X_NO_SIMD", help.Output);
         Assert.Contains("--cpu-level <" + string.Join("|", CEmitter.CpuLevelNames) + ">", help.Output);
         Assert.Contains("--simd-vector <" + string.Join("|", CEmitter.SimdSetNames) + ">", help.Output);
         foreach (CEmitter.SimdVectorType type in CEmitter.SimdVectorTypes) Assert.Contains(type.Option + " <", help.Output);
@@ -705,25 +718,35 @@ public sealed class SimdEmitTests
     }
 
     [Fact]
-    public void No_SIMD_turns_the_sets_of_the_types_off_too()
+    public void No_SIMD_turns_the_level_and_the_sets_of_the_types_off()
     {
-        CCompileResult off = With(Fixed, "no-simd-256-avx2", options => options.SimdVector256 = CSimdSet.Avx2, simd: false);
-        Assert.Contains(CEmitter.NoSimdDefine, off.Emit!.Defines);
-        Assert.Empty(CpuDefines(off));
-        Assert.Null(off.Emit.SimdSet);
-        Assert.DoesNotContain(Check, Source(off));
-        Assert.Contains(" * Built with: no SIMD.\n", Source(off));
+        // The build is the one without a level and without a set, whatever they are: the same C, nothing for the C compiler, no check.
+        static void IsTheBuildWithoutOptions(string program, CCompileResult off)
+        {
+            CCompileResult plain = TestEnvironment.Transpile(program, COutputMode.SingleFile, BuildOptions.Default);
+            Assert.Empty(CpuDefines(off));
+            Assert.Equal(CCpuLevel.None, off.Emit!.CpuLevel);
+            Assert.Null(off.Emit.SimdSet);
+            Assert.Equal(plain.Emit!.Defines, off.Emit.Defines);
+            Assert.DoesNotContain(Check, Source(off));
+            Assert.Equal(Source(plain), Source(off));
+        }
 
-        // What is left of a set is how wide a Vector<T> is, so that the program prints the same with and without SIMD.
-        CCompileResult wide = With(Vectors, "no-simd-avx2", options => options.SimdVector = CSimdSet.Avx2, simd: false);
-        Assert.Equal(new[] { "CS2X_SIMD_VECTOR=3" }, CpuDefines(wide));
-        Assert.Null(wide.Emit!.SimdSet);
-        Assert.DoesNotContain(Check, Source(wide));
+        // A set for a type.
+        IsTheBuildWithoutOptions(Fixed, With(Fixed, "no-simd-256-avx2", options => options.SimdVector256 = CSimdSet.Avx2, simd: false));
 
-        // The level is about the whole program, and stays.
-        CCompileResult level = With(Vectors, "no-simd-v3", options => options.CpuLevel = CCpuLevel.V3, simd: false);
-        Assert.Equal(new[] { "CS2X_SIMD_VECTOR=3", "CS2X_CPU_LEVEL=3" }, CpuDefines(level));
-        Assert.Contains(Check, Source(level));
+        // The set of Vector<T> is how wide it is, and nothing is left of that either: 128 bits.
+        IsTheBuildWithoutOptions(Vectors, With(Vectors, "no-simd-avx2", options => options.SimdVector = CSimdSet.Avx2, simd: false));
+
+        // The level, which is about the whole program.
+        IsTheBuildWithoutOptions(Vectors, With(Vectors, "no-simd-v3", options => options.CpuLevel = CCpuLevel.V3, simd: false));
+
+        // All of it at once.
+        IsTheBuildWithoutOptions(Fixed, With(Fixed, "no-simd-v4-all", options =>
+        {
+            options.CpuLevel = CCpuLevel.V4;
+            foreach (CEmitter.SimdVectorType type in CEmitter.SimdVectorTypes) type.Give(options, CSimdSet.Avx512);
+        }, simd: false));
     }
 
     [Fact]
@@ -770,15 +793,25 @@ public sealed class SimdEmitTests
         Assert.DoesNotContain("#define CS2X_SIMD_VECTOR64 2\n", source); // "none" for the type: it has no macro, and a type without one is plain C
         Assert.DoesNotContain("#define CS2X_SIMD_VECTOR 4\n", source); // the program has no Vector<T>
 
-        // "--no-simd" with a set for a type is no error: it turns the set off.
-        string off = Path.Combine(TestEnvironment.ArtifactsDirectory, "simd", "cli-level-no-simd");
-        if (Directory.Exists(off)) Directory.Delete(off, recursive: true);
-        written = TestEnvironment.CommandLine(TestEnvironment.ProgramDirectory(Fixed), "-o", off, "-q", "--platform", "linux-standard", "--no-simd", "--simd-vector256", "avx2");
-        Assert.True(written.ExitCode == 0, written.Error);
-        source = TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(off, "Fixed.c")));
-        Assert.Contains("#define " + CEmitter.NoSimdDefine + " 1\n", source);
-        Assert.DoesNotContain("CS2X_SIMD_VECTOR256 3", source);
-        Assert.DoesNotContain("#define CS2X_CPU_", source);
+        // "--no-simd" with a level and a set for a type is no error: it turns them off, and the C is the one without them.
+        // That is so for a platform that has no level and no sets as well, where they are refused without it.
+        foreach (string platform in new[] { "linux-standard", "win-10-arm64" })
+        {
+            string plain = Path.Combine(TestEnvironment.ArtifactsDirectory, "simd", "cli-level-plain-" + platform);
+            string off = Path.Combine(TestEnvironment.ArtifactsDirectory, "simd", "cli-level-no-simd-" + platform);
+            foreach (string folder in new[] { plain, off })
+            {
+                if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+            }
+            written = TestEnvironment.CommandLine(TestEnvironment.ProgramDirectory(Fixed), "-o", plain, "-q", "--platform", platform);
+            Assert.True(written.ExitCode == 0, written.Error);
+            written = TestEnvironment.CommandLine(TestEnvironment.ProgramDirectory(Fixed), "-o", off, "-q", "--platform", platform, "--cpu-level", "x86-64-v3", "--no-simd", "--simd-vector256", "avx2");
+            Assert.True(written.ExitCode == 0, written.Error);
+            source = TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(off, "Fixed.c")));
+            Assert.DoesNotContain("CS2X_SIMD_VECTOR256 3", source);
+            Assert.DoesNotContain("#define CS2X_CPU_", source);
+            Assert.Equal(TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(plain, "Fixed.c"))), source);
+        }
     }
 
     [Theory]

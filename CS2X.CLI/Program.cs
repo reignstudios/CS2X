@@ -406,6 +406,15 @@ public static class Program
             return ExitUsage;
         }
 
+        // "--no-simd" is the master switch for SIMD: wherever it is on the command line, the level and the
+        // instruction sets of the vector types are taken away here, as if they had not been written, and
+        // nothing after this knows of it.
+        if (!emitterOptions.Simd)
+        {
+            emitterOptions.ApplyNoSimd();
+            cpuOption = null;
+        }
+
         // The CPU level and the instruction sets of the vector types are a matter of x64 processors.
         if (cpuOption != null && (CEmitter.NotForX64(cpuOption, emitterOptions.Platform) ?? CEmitter.CpuProblem(emitterOptions, emitterOptions.Platform)) is string cpuProblem)
         {
@@ -1491,19 +1500,24 @@ public static class Program
                   --no-simd              compute the vector types of System.Numerics and
                                          System.Runtime.Intrinsics (Vector<T>, Vector64<T> to
                                          Vector512<T>, Vector4, Quaternion, Matrix4x4) with
-                                         plain C that is the same for every processor, whatever
-                                         --cpu-level and the options for the vector types ask
-                                         for. That is also what a build without those options
-                                         does: SIMD is off until a level or a set for a type
-                                         asks for it, so the option changes something only next
-                                         to one of them. With a level and without this option
-                                         the types are computed with SIMD instructions where
-                                         the platform and the C compiler have them: on x64 with
-                                         GCC, Clang and Visual C++. Every other processor, the
-                                         hosted platforms and a platform whose C is C89
-                                         (win-xp) get the plain C in every build. A program
-                                         prints the same either way, and one that uses none of
-                                         the types is the same C either way. For the target c
+                                         plain C that is the same for every processor. It is
+                                         the master switch for SIMD: --cpu-level and the
+                                         options for the vector types are ignored next to it,
+                                         wherever they are on the command line, and are no
+                                         error. The program is the one a build without any of
+                                         them is: no instructions for the C compiler, no check
+                                         of the processor, a Vector<T> of 128 bits. SIMD is off
+                                         until a level or a set for a type asks for it, so the
+                                         option changes something only next to one of them.
+                                         Without it and with a level the types are computed
+                                         with SIMD instructions where the platform and the C
+                                         compiler have them: on x64 with GCC, Clang and Visual
+                                         C++. Every other processor, the hosted platforms and a
+                                         platform whose C is C89 (win-xp) get the plain C in
+                                         every build. A program that does not depend on how
+                                         wide a Vector<T> is prints the same either way, and
+                                         one that uses none of the types is the same C either
+                                         way. For the target c
                                          only: the targets js, java, python and brightscript
                                          compute these types in their own language and have no
                                          SIMD, and the target hlsl does not have the types.
@@ -1544,8 +1558,7 @@ public static class Program
             C# code can test an option with #if: CS2X_NULL_CHECKS, CS2X_BOUNDS_CHECKS,
             CS2X_CAST_CHECKS, CS2X_ARITHMETIC_CHECKS, CS2X_ARGUMENT_CHECKS and CS2X_STACK_NULLING
             are defined in every project exactly when the option is on,
-            CS2X_COLLECTIONS_MEMORY when the collections have the memory layout,
-            CS2X_NO_SIMD in a build with --no-simd, and
+            CS2X_COLLECTIONS_MEMORY when the collections have the memory layout, and
             CS2X_NO_TRY_CATCH in a build without try and catch. A shader can test its version:
             CS2X_HLSL_5_0 is defined when the shaders are built for hlsl-5.0, and
             CS2X_HLSL_4_0_OR_GREATER for hlsl-4.0 and every later version (so for each version).

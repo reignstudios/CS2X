@@ -105,6 +105,7 @@ public sealed partial class CEmitter
     private CEmitter(IRProgram program, CEmitterOptions options)
     {
         _program = program;
+        options.ApplyNoSimd();
         _options = options;
         _settings = CPlatformSettings.For(options.Platform ?? PlatformCatalog.Host());
         if (string.Equals(options.GarbageCollector, BoehmCollector, StringComparison.OrdinalIgnoreCase) && !PlatformCatalog.AllowsBoehm(_settings.Platform))
@@ -350,15 +351,6 @@ public sealed partial class CEmitter
     public const string CollectionsMemoryDefine = "CS2X_COLLECTIONS_MEMORY";
 
     /// <summary>
-    /// Defined when the program is built with "--no-simd". The vector types of the core library
-    /// (System.Numerics) are then plain C on every platform: the native runtime (cs2x_vectors.h)
-    /// uses no SIMD type of the C compiler and no instruction set beyond what plain C compiles
-    /// to. Without it SIMD is used where the platform has it. A program without vector types has
-    /// nothing that reads the macro.
-    /// </summary>
-    public const string NoSimdDefine = "CS2X_NO_SIMD";
-
-    /// <summary>
     /// The layout the generic collections of a build have: the one the options ask for, or
     /// else the one the platform decides (CPlatformSettings.Collections).
     /// </summary>
@@ -385,8 +377,7 @@ public sealed partial class CEmitter
             [ArithmeticChecksDefine] = options.ArithmeticChecks,
             [ArgumentChecksDefine] = options.ArgumentChecks,
             [StackNullingDefine] = options.StackNulling,
-            [CollectionsMemoryDefine] = CollectionLayout(options) == CCollectionLayout.Memory,
-            [NoSimdDefine] = !options.Simd
+            [CollectionsMemoryDefine] = CollectionLayout(options) == CCollectionLayout.Memory
         };
     }
 
@@ -487,7 +478,6 @@ public sealed partial class CEmitter
         if (_options.ArgumentChecks) options.Add("argument checks");
         if (_options.StackNulling) options.Add("stack nulling");
         if (CollectionLayout(_options) == CCollectionLayout.Memory) options.Add("collections that favor memory");
-        if (!_options.Simd) options.Add("no SIMD");
         options.AddRange(CpuComment());
         if (_shadow) options.Add("a shadow stack");
         if (options.Count > 0) builder.Append(" * Built with: ").Append(string.Join(", ", options)).Append(".\n");

@@ -23,10 +23,11 @@ namespace CS2X.Emitter.C;
 // "none" gives no vector type a set: the program is built for x86-64-v1, and its vector types
 // are plain C except those that were given a set.
 //
-// "cs2x --no-simd" turns all of it off for the vector types, the sets of single types included:
-// they are plain C, no set adds instructions, and only the level is left, which is about the
-// whole program. How wide a Vector<T> is still follows its set, so that a program prints the
-// same with and without the option.
+// "cs2x --no-simd" is the master switch that turns all of it off, and nothing here knows it:
+// when the options are complete it sets the level to "none" and takes the set from every
+// vector type (CEmitterOptions.ApplyNoSimd), so what comes after sees the build without a
+// level and without a set. The C compiler gets no instructions, nothing is checked at the
+// start, every vector type is plain C and a Vector<T> is 128 bits wide.
 //
 // The generated C does not change with any of this: it names the vector types and calls their
 // functions. The macros are defined for the vector types the program uses that have a set, and
@@ -135,8 +136,7 @@ public sealed partial class CEmitter
     /// the macros for cs2x_vectors.h, the ones for the check at the start of the program, and
     /// what CBuilder gives the C compiler. The set of a type is the one it was given, and the
     /// one of the level without that. An option for a vector type the program does not use
-    /// changes nothing, and neither does one in a build without SIMD, except that a Vector&lt;T&gt;
-    /// stays as wide as its set makes it.
+    /// changes nothing.
     /// </summary>
     private void AddCpuSettings(CEmitResult result)
     {
@@ -149,12 +149,10 @@ public sealed partial class CEmitter
         {
             if (!_nativeFeatures.Contains(type.Feature)) continue;
             int set = (int)(type.Given(_options) ?? (CSimdSet)level);
-            if (_options.Simd) highest = Math.Max(highest, set);
+            highest = Math.Max(highest, set);
 
-            // A type without a macro is plain C. Without SIMD the set only says how wide a Vector<T> is
-            // (wider than 128 bits from AVX2 on); the other types have nothing that reads it.
-            bool read = _options.Simd || (type.Feature == "vectors-t" && set >= (int)CSimdSet.Avx2);
-            if (set != (int)CSimdSet.None && read) result.Defines.Add(type.Define + "=" + Digit(set));
+            // A type without a macro is plain C.
+            if (set != (int)CSimdSet.None) result.Defines.Add(type.Define + "=" + Digit(set));
         }
 
         result.CpuLevel = _options.CpuLevel;
@@ -173,7 +171,6 @@ public sealed partial class CEmitter
     private IEnumerable<string> CpuComment()
     {
         if (_options.CpuLevel != CCpuLevel.None) yield return "the CPU level " + CpuLevelName(_options.CpuLevel);
-        if (!_options.Simd) yield break;
         foreach (SimdVectorType type in SimdVectorTypes)
         {
             if (type.Given(_options) is CSimdSet set && _nativeFeatures.Contains(type.Feature)) yield return $"{type.Name} computed with {SimdSetTitle(set)}";

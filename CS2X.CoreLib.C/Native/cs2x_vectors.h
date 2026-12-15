@@ -38,7 +38,8 @@
  *   neither                Plain C89: a vector is a struct of an array of its elements and
  *                          every operation is a loop over them. This is what a compiler in C89
  *                          mode gets, every processor other than x64, every hosted platform,
- *                          and every build with "cs2x --no-simd" (CS2X_NO_SIMD).
+ *                          and every build in which no vector type has a set (below): one
+ *                          without options, and one with "cs2x --no-simd", which is the same.
  *
  * Sets. Each of the five vector types has an instruction set, a number the build gives
  * (CS2X_SIMD_VECTOR, CS2X_SIMD_VECTOR64, CS2X_SIMD_VECTOR128, CS2X_SIMD_VECTOR256,
@@ -96,9 +97,9 @@
 /*
  * SIMD needs a set for one of the vector types (above), a compiler that is not in C89 mode
  * (CS2X_INLINE of cs2x_runtime.h is defined exactly then; the C89 mode stands for the legacy
- * compilers, which get plain C), an x64 processor, and no "cs2x --no-simd". A build without a
- * level and without a set for a type therefore has no side: it is the same plain C as one with
- * "cs2x --no-simd", and includes nothing of the processor. Native Client compiles x64 code
+ * compilers, which get plain C) and an x64 processor. A build without a level and without a
+ * set for a type therefore has no side and includes nothing of the processor. "cs2x --no-simd"
+ * is that build: it takes the level and the sets away before anything is generated. Native Client compiles x64 code
  * with a GCC from 2009 and is a hosted platform: plain C.
  *
  *   CS2X_SIMD_TEST_INTRINSICS   Not an option of cs2x; the tests of CS2X define it. GCC and
@@ -108,7 +109,7 @@
  * CS2X_SIMD_WIDEST is the widest register the side has code for. The intrinsics side has none
  * for 512 bits yet: there a type on AVX-512 is two registers of 256 bits.
  */
-#if !defined(CS2X_NO_SIMD) && defined(CS2X_INLINE) && !defined(__native_client__) \
+#if defined(CS2X_INLINE) && !defined(__native_client__) \
     && (defined(__x86_64__) || (defined(_M_X64) && !defined(_M_ARM64EC))) \
     && (CS2X_SIMD_VECTOR >= 1 || CS2X_SIMD_VECTOR64 >= 1 || CS2X_SIMD_VECTOR128 >= 1 || CS2X_SIMD_VECTOR256 >= 1 || CS2X_SIMD_VECTOR512 >= 1)
 #if defined(CS2X_SIMD_TEST_INTRINSICS)

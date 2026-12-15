@@ -130,17 +130,34 @@ public sealed class CEmitterOptions
     public CCollectionLayout? Collections { get; set; }
 
     /// <summary>
-    /// Whether the vector types of the core library (System.Numerics) may use the SIMD types of
-    /// the C compiler. On by default; "cs2x --no-simd" turns it off, and then every vector type
-    /// is plain C that asks nothing of the processor (CEmitter.NoSimdDefine).
+    /// False is "cs2x --no-simd", the master switch that turns every SIMD option off: the build
+    /// is the one without a level and without a set for a vector type, whatever
+    /// <see cref="CpuLevel"/> and the five sets say (<see cref="ApplyNoSimd"/>). Nothing else
+    /// reads this.
     ///
-    /// On only allows it, and a build has to ask for it: with a level (<see cref="CpuLevel"/>,
-    /// "none" by default) or with a set for a vector type. The native runtime (cs2x_vectors.h)
-    /// then uses SIMD where the platform of the build has it: an x64 processor, and a C
-    /// compiler that is not in C89 mode and has SIMD types. Everywhere else the vector types
-    /// are plain C whatever this says.
+    /// True, the default, only allows SIMD, and a build has to ask for it: with a level ("none"
+    /// by default) or with a set for a vector type. The native runtime (cs2x_vectors.h) then
+    /// uses SIMD where the platform of the build has it: an x64 processor, and a C compiler
+    /// that is not in C89 mode and has SIMD types. Everywhere else the vector types are plain C.
     /// </summary>
     public bool Simd { get; set; } = true;
+
+    /// <summary>
+    /// What "cs2x --no-simd" does, in the one place where it is done: with <see cref="Simd"/>
+    /// off the level becomes "none" and no vector type has a set, so that everything after this
+    /// sees an ordinary build without SIMD options. It is called when the options are complete:
+    /// by cs2x once it has read the command line, and by the emitter when it is given its options.
+    /// </summary>
+    public void ApplyNoSimd()
+    {
+        if (Simd) return;
+        CpuLevel = CCpuLevel.None;
+        SimdVector = null;
+        SimdVector64 = null;
+        SimdVector128 = null;
+        SimdVector256 = null;
+        SimdVector512 = null;
+    }
 
     /// <summary>
     /// The level of x64 processors the program is built for ("cs2x --cpu-level"): the C compiler
@@ -158,8 +175,7 @@ public sealed class CEmitterOptions
     /// ("cs2x --simd-vector"), or null. It also decides how wide a Vector&lt;T&gt; is: 128 bits,
     /// 256 with AVX2 and 512 with AVX-512. Like the four below it counts whatever the level is,
     /// only in a program that uses the type, and it is for x64 platforms only. With
-    /// <see cref="Simd"/> off none of the five gives a type instructions: the width of a
-    /// Vector&lt;T&gt; is all that is left of them.
+    /// <see cref="Simd"/> off all five are ignored, and so is the level.
     /// </summary>
     public CSimdSet? SimdVector { get; set; }
 
