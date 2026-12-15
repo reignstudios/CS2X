@@ -329,8 +329,8 @@ A platform is what the program runs on.
 | `win-10-arm64` | Windows 10 | ARM64 | C11 | none beyond ARM64 |
 | `win-11` | Windows 11 | x64 | C11 | SSE2, SSE4.1, CMPXCHG16b, LAHF/SAHF, PrefetchW |
 | `win-11-arm64` | Windows 11 | ARM64 | C11 | ARMv8.1 atomics |
-| `linux-standard` | Linux with a standard kernel and C library, as on a PC | x64 | C89 | none beyond x64 |
-| `linux-embedded` | Linux on an embedded device | x64 | C89 | none beyond x64 |
+| `linux-standard` | Linux with a standard kernel and C library, as on a PC | x64 | C11 | none beyond x64 |
+| `linux-embedded` | Linux on an embedded device | x64 | C11 | none beyond x64 |
 
 - A name without a processor means the processor most machines of that system have: x64, and x86 for `win-xp`. That processor may be spelled out: `win-11-x64` is `win-11`, and `win-xp-x86` is `win-xp`.
 - There is no `win-11-x86`: Windows 11 has no 32-bit edition.
@@ -342,7 +342,7 @@ A platform is what the program runs on.
   - Windows and Linux programs have this check, for x86, x64 and ARM64, and Linux programs for 64-bit RISC-V. A Linux program asks the kernel (`uname`), so an x86 program started by a kernel for x64 ends this way, as it does on Windows.
   - A Linux program also ends with exit code 70 on a system that says it is not Linux: `CS2X: this program was built for Linux and this system is FreeBSD. A CS2X program runs only on the system it was built for. Build it for this system (cs2x --platform), or run it on Linux.` A system that starts Linux programs and answers "Linux" is not noticed.
 - With PortableGC a program allocates at least 1 MB between two garbage collections on Windows and Linux platforms, and at least 64 KB on hosted platforms; `--gc-min-allocation` sets another number. With BoehmGC it is 1 MB on Windows platforms and BoehmGC's own rule on Linux.
-- Linux has two platforms, named by the kind of system and not by a version of the kernel. A program for either is built with `gcc` or `clang`, as C89 and with no CPU features beyond its processor. A program that starts threads gets threads of the system (POSIX threads), PortableGC finds references by reading the stack and the registers, and `--gc boehm` is allowed.
+- Linux has two platforms, named by the kind of system and not by a version of the kernel. A program for either is built with `gcc` or `clang`, as C11 and with no CPU features beyond its processor. A program that starts threads gets threads of the system (POSIX threads), PortableGC finds references by reading the stack and the registers, and `--gc boehm` is allowed.
   - `linux-standard` is a Linux with the kernel features and the C library a PC or a server has. Its programs always have real threads: `--thread-emulation`, of either kind, is refused for it.
   - `linux-embedded` is a Linux on a device. It is the same as `linux-standard` in everything but one thing: `--thread-emulation` is allowed, with both kinds. Without that option its programs have real threads too. The generated C and the build are the same for both; only the comment that names the platform differs.
   - A Linux machine is never taken for `linux-embedded`: a program is for it only when `--platform linux-embedded` says so.
