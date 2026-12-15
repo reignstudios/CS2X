@@ -48,13 +48,16 @@ public sealed class TheoryWhenDiscoverer : TheoryDiscoverer
 }
 
 /// <summary>
-/// A row of a theory for GCC: "gcc" and the values that follow it. The row is part of a test
-/// run only where GCC is a compiler CS2X builds with (TestEnvironment.GccInThisRun); on
-/// Windows the theory does not have it at all.
+/// A row of a theory for GCC: "gcc" and the values that follow it. The row is run only where
+/// GCC is a compiler CS2X builds with (TestEnvironment.GccInThisRun); on Windows it is skipped
+/// with that reason. It cannot be left out there: xUnit fails a whole theory, with the rows of
+/// its other attributes, when the first data attribute it reads has no row.
 /// </summary>
 [AttributeUsage(AttributeTargets.Method, AllowMultiple = true)]
 public sealed class GccDataAttribute : DataAttribute
 {
+    public const string NotOnWindows = "GCC is a compiler for Linux and not for Windows.";
+
     private readonly object?[] _row;
 
     public GccDataAttribute(params object?[] values)
@@ -64,10 +67,9 @@ public sealed class GccDataAttribute : DataAttribute
 
     public override ValueTask<IReadOnlyCollection<ITheoryDataRow>> GetData(MethodInfo testMethod, DisposalTracker disposalTracker)
     {
-        IReadOnlyCollection<ITheoryDataRow> rows = TestEnvironment.GccInThisRun
-            ? new ITheoryDataRow[] { new TheoryDataRow(_row) }
-            : Array.Empty<ITheoryDataRow>();
-        return new ValueTask<IReadOnlyCollection<ITheoryDataRow>>(rows);
+        var row = new TheoryDataRow(_row);
+        if (!TestEnvironment.GccInThisRun) row.Skip = NotOnWindows;
+        return new ValueTask<IReadOnlyCollection<ITheoryDataRow>>(new ITheoryDataRow[] { row });
     }
 
     public override bool SupportsDiscoveryEnumeration() => true;

@@ -190,7 +190,8 @@ public sealed class DocsTests
         foreach ((string inPowerShell, string inShell) in new[] { ("Repository", "repository"), ("Tag", "tag"), ("Commit", "commit") })
         {
             Match first = Regex.Match(powerShell, @"\[string\]\$" + inPowerShell + @" = '([^']+)'");
-            Match second = Regex.Match(shell, "(?m)^" + inShell + "='([^']+)'$");
+            // (A checkout on Windows may have the script with the line ends of Windows.)
+            Match second = Regex.Match(shell, "(?m)^" + inShell + "='([^']+)'\\r?$");
             Assert.True(first.Success, inPowerShell + " is not in fetch-bdwgc.ps1.");
             Assert.True(second.Success, inShell + " is not in fetch-bdwgc.sh.");
             Assert.Equal(first.Groups[1].Value, second.Groups[1].Value);
