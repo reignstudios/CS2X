@@ -18,7 +18,7 @@ namespace System.Numerics
     //
     // A vector is as wide as the SIMD registers of the instruction set the build gives it: 128
     // bits unless the build says otherwise, 256 bits with AVX2 and 512 bits with AVX-512
-    // ("cs2x --cpu-level", "cs2x --simd-vector"). Count is a constant of the build. (In .NET a
+    // ("cs2x --simd-level", "cs2x --simd-vector"). Count is a constant of the build. (In .NET a
     // vector is as wide as the processor the program happens to run on allows.)
     //
     // A vector is a value type and no object, so it has no Equals(object).

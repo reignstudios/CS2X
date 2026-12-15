@@ -198,8 +198,8 @@ public sealed class JavaTargetTests
     [InlineData("--collections", "memory", "the collections of a Java program have one layout, the one of the target")]
     [InlineData("--collections", "speed", "the collections of a Java program have one layout, the one of the target")]
     [InlineData("--no-simd", null, "a Java program computes the vector types in Java: it has no SIMD to turn off")]
-    [InlineData("--cpu-level", "x86-64-v3", "a Java program is not built for a processor: the Java virtual machine that runs it decides which instructions compute it")]
-    [InlineData("--cpu-level", "none", "a Java program is not built for a processor: the Java virtual machine that runs it decides which instructions compute it")]
+    [InlineData("--simd-level", "x86-64-v3", "a Java program is not built for a processor: the Java virtual machine that runs it decides which instructions compute it")]
+    [InlineData("--simd-level", "none", "a Java program is not built for a processor: the Java virtual machine that runs it decides which instructions compute it")]
     [InlineData("--simd-vector", "avx2", "a Java program is not built for a processor: the Java virtual machine that runs it decides which instructions compute it")]
     [InlineData("--simd-vector256", "none", "a Java program is not built for a processor: the Java virtual machine that runs it decides which instructions compute it")]
 

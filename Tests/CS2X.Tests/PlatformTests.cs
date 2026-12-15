@@ -579,7 +579,7 @@ public sealed class PlatformTests
     }
 
     [Fact]
-    public void A_CPU_level_is_for_x64_and_nothing_else()
+    public void A_SIMD_level_is_for_x64_and_nothing_else()
     {
         foreach (CS2X.Core.Platforms.Platform platform in PlatformCatalog.All)
         {
@@ -591,51 +591,51 @@ public sealed class PlatformTests
             }
 
             // And the emitter refuses to be asked: the level, and a set for a vector type.
-            Assert.Null(CEmitter.CpuProblem(new CEmitterOptions(), platform));
-            Assert.Null(CEmitter.CpuProblem(new CEmitterOptions { Simd = false }, platform));
+            Assert.Null(CEmitter.SimdProblem(new CEmitterOptions(), platform));
+            Assert.Null(CEmitter.SimdProblem(new CEmitterOptions { Simd = false }, platform));
             // The level "none" is what a build has without the option: it asks for nothing, on any processor.
-            Assert.Null(CEmitter.CpuProblem(new CEmitterOptions { CpuLevel = CCpuLevel.None }, platform));
-            foreach (CCpuLevel level in new[] { CCpuLevel.V1, CCpuLevel.V2, CCpuLevel.V3, CCpuLevel.V4 })
+            Assert.Null(CEmitter.SimdProblem(new CEmitterOptions { SimdLevel = CSimdLevel.None }, platform));
+            foreach (CSimdLevel level in new[] { CSimdLevel.V1, CSimdLevel.V2, CSimdLevel.V3, CSimdLevel.V4 })
             {
-                string? problem = CEmitter.CpuProblem(new CEmitterOptions { CpuLevel = level }, platform);
+                string? problem = CEmitter.SimdProblem(new CEmitterOptions { SimdLevel = level }, platform);
                 Assert.Equal(x64, problem == null);
-                if (!x64) Assert.StartsWith($"Option '--cpu-level' sets the level of x64 processors a program is built for, and platform '{platform.Name}' ", problem);
+                if (!x64) Assert.StartsWith($"Option '--simd-level' sets the level of x64 processors a program is built for, and platform '{platform.Name}' ", problem);
 
                 // The level is refused as the level after it has become the sets of the vector types as well.
-                var applied = new CEmitterOptions { CpuLevel = level };
-                applied.ApplyCpuLevel();
-                Assert.Equal(problem, CEmitter.CpuProblem(applied, platform));
+                var applied = new CEmitterOptions { SimdLevel = level };
+                applied.ApplySimdLevel();
+                Assert.Equal(problem, CEmitter.SimdProblem(applied, platform));
 
                 // "--no-simd" takes the level away before anything looks at it, so there is none to refuse, on any platform.
-                var off = new CEmitterOptions { CpuLevel = level, Simd = false };
+                var off = new CEmitterOptions { SimdLevel = level, Simd = false };
                 off.ApplyNoSimd();
-                Assert.Null(CEmitter.CpuProblem(off, platform));
+                Assert.Null(CEmitter.SimdProblem(off, platform));
             }
             foreach (CEmitter.SimdVectorType type in CEmitter.SimdVectorTypes)
             {
                 // The set "none" asks for nothing, as the level "none" does, also once the level has given every type that set.
                 var plain = new CEmitterOptions();
                 type.Give(plain, CSimdSet.None);
-                Assert.Null(CEmitter.CpuProblem(plain, platform));
-                plain.ApplyCpuLevel();
-                Assert.Null(CEmitter.CpuProblem(plain, platform));
+                Assert.Null(CEmitter.SimdProblem(plain, platform));
+                plain.ApplySimdLevel();
+                Assert.Null(CEmitter.SimdProblem(plain, platform));
 
                 var options = new CEmitterOptions();
                 type.Give(options, CSimdSet.Sse2);
-                string? problem = CEmitter.CpuProblem(options, platform);
+                string? problem = CEmitter.SimdProblem(options, platform);
                 Assert.Equal(x64, problem == null);
                 if (!x64) Assert.StartsWith($"Option '{type.Option}' gives a vector type the SIMD instructions of x64 processors, and platform '{platform.Name}' ", problem);
 
                 // And the sets of the types, in the same way.
                 options.Simd = false;
                 options.ApplyNoSimd();
-                Assert.Null(CEmitter.CpuProblem(options, platform));
+                Assert.Null(CEmitter.SimdProblem(options, platform));
             }
         }
-        Assert.Equal("Option '--cpu-level' sets the level of x64 processors a program is built for, and platform 'win-10-arm64' is for another kind of processor. Leave the option out, or build for an x64 platform (--platform).",
-            CEmitter.CpuProblem(new CEmitterOptions { CpuLevel = CCpuLevel.V3 }, Platform("win-10-arm64")));
+        Assert.Equal("Option '--simd-level' sets the level of x64 processors a program is built for, and platform 'win-10-arm64' is for another kind of processor. Leave the option out, or build for an x64 platform (--platform).",
+            CEmitter.SimdProblem(new CEmitterOptions { SimdLevel = CSimdLevel.V3 }, Platform("win-10-arm64")));
         Assert.Equal("Option '--simd-vector256' gives a vector type the SIMD instructions of x64 processors, and platform 'wasm-2.0' is a hosted platform, whose host decides what a program may contain. Leave the option out, or build for an x64 platform (--platform).",
-            CEmitter.CpuProblem(new CEmitterOptions { SimdVector256 = CSimdSet.Avx2 }, PlatformCatalog.Find("wasm-2.0")!));
+            CEmitter.SimdProblem(new CEmitterOptions { SimdVector256 = CSimdSet.Avx2 }, PlatformCatalog.Find("wasm-2.0")!));
     }
 
     [Fact]

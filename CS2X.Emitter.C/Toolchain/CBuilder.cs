@@ -402,7 +402,7 @@ public static partial class CBuilder
     /// <summary>
     /// The options that let the compiler use the instructions of the highest instruction set a
     /// vector type of the program has ("cs2x --simd-vector256 avx2", or the set a level gave
-    /// the type with "cs2x --cpu-level"). A set stands for the level of x64 processors of its
+    /// the type with "cs2x --simd-level"). A set stands for the level of x64 processors of its
     /// number, so the options are those of that level: its SIMD instructions and the others
     /// the level has. They hold for the whole program, because GCC and Clang do not inline a
     /// function into one that is compiled for other instructions. They add to

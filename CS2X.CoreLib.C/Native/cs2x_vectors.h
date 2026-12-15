@@ -22,7 +22,7 @@
  *   cs2x_matrix4x4             System.Numerics.Matrix4x4: sixteen floats in every build. Only
  *                              the functions that multiply with it are here.
  *
- * Generated code is the same for every platform, compiler and CPU level: it declares, copies
+ * Generated code is the same for every platform, compiler and SIMD level: it declares, copies
  * and passes values of these types and calls the functions below by name. This file decides
  * what a vector is.
  *
@@ -44,7 +44,7 @@
  * Sets. Each of the five vector types has an instruction set, a number the build gives
  * (CS2X_SIMD_VECTOR, CS2X_SIMD_VECTOR64, CS2X_SIMD_VECTOR128, CS2X_SIMD_VECTOR256,
  * CS2X_SIMD_VECTOR512): the one the type was given ("cs2x --simd-vector256 avx2"), or the
- * one a level of x64 processors gives every type that was given none ("cs2x --cpu-level").
+ * one a level of x64 processors gives every type that was given none ("cs2x --simd-level").
  * A type without a number is on the set 0, which is what a build has without options: SIMD
  * is something a build asks for.
  *

@@ -171,7 +171,7 @@ internal static class TestEnvironment
     /// as the platform decides when null); a copy for a layout is named after it.
     /// <paramref name="simd"/> false is "cs2x --no-simd"; that copy is named "no-simd".
     /// <paramref name="configure"/> gives the options of the emitter what a variant builds with
-    /// that has no parameter of its own here (the CPU level and the instruction sets of the vector
+    /// that has no parameter of its own here (the SIMD level and the instruction sets of the vector
     /// types): the variant names the copy, so one name always goes with the same settings.
     /// </summary>
     public static CCompileResult Transpile(
@@ -464,13 +464,13 @@ internal static class TestEnvironment
     };
 
     /// <summary>
-    /// The highest level of x64 processors ("cs2x --cpu-level": 1 to 4) the processor of the
+    /// The highest level of x64 processors ("cs2x --simd-level": 1 to 4) the processor of the
     /// machine of the test run is, as .NET sees it; 0 on another kind of processor. A program
     /// with a vector type on the instruction set of a higher level is built and not run here:
     /// nothing checks the processor at its start, so it would crash, and its test reports as
     /// skipped once the build has succeeded (SimdTests).
     /// </summary>
-    public static int MachineCpuLevel
+    public static int MachineSimdLevel
     {
         get
         {

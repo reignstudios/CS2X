@@ -2,7 +2,7 @@ using System;
 using System.Runtime.Intrinsics;
 
 // The vector types of a fixed width, Vector64<T> to Vector512<T>: what a program prints must be
-// the same whatever the build computes them with (the CPU level, an instruction set of its own
+// the same whatever the build computes them with (the SIMD level, an instruction set of its own
 // for a type, no SIMD at all, strict C89) and with every C compiler.
 
 public class Holder

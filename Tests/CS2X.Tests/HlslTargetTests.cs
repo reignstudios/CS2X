@@ -734,7 +734,7 @@ public sealed class HlslTargetTests
     [InlineData("--multi-file", "a shader is always one file of HLSL, with both of its stages")]
     [InlineData("--collections", "a shader has no collections")]
     [InlineData("--no-simd", "the vectors of a shader are the ones of HLSL, which the graphics hardware computes")]
-    [InlineData("--cpu-level", "a shader is not built for a processor: the graphics hardware computes it, and its vectors are the ones of HLSL")]
+    [InlineData("--simd-level", "a shader is not built for a processor: the graphics hardware computes it, and its vectors are the ones of HLSL")]
     [InlineData("--simd-vector256", "a shader is not built for a processor: the graphics hardware computes it, and its vectors are the ones of HLSL")]
     [InlineData("--null-checks", "a shader has no exceptions and no references")]
     [InlineData("--no-try-catch", "a shader has no exceptions")]
@@ -748,7 +748,7 @@ public sealed class HlslTargetTests
         if (option == "--gc") arguments.Add("portable");
         if (option == "--gc-min-allocation") arguments.Add("4096");
         if (option == "--collections") arguments.Add("speed");
-        if (option == "--cpu-level") arguments.Add("x86-64-v2");
+        if (option == "--simd-level") arguments.Add("x86-64-v2");
         if (option == "--simd-vector256") arguments.Add("avx2");
         string output = Path.Combine(HlslTestEnvironment.ArtifactsDirectory, "cli-refused" + option);
         arguments.Add("-o");

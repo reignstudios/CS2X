@@ -12,7 +12,7 @@ namespace System.Runtime.Intrinsics
     // gets only when it uses the type. "{T}" in a native name stands for the element type, so
     // Vector256<float> is the C type cs2x_vector256_single and its + is the C function
     // cs2x_vector256_single_add. What the vector is in C is decided there, by the platform, the
-    // C compiler and the options of the build ("cs2x --cpu-level", "cs2x --simd-vector256",
+    // C compiler and the options of the build ("cs2x --simd-level", "cs2x --simd-vector256",
     // "cs2x --no-simd"): one SIMD register, two of half the width, or a struct of the elements.
     // The C# here and the C generated from it are the same in every case, and so is every result.
     //

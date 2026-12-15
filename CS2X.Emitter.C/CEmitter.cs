@@ -106,7 +106,7 @@ public sealed partial class CEmitter
     {
         _program = program;
         options.ApplyNoSimd();
-        options.ApplyCpuLevel();
+        options.ApplySimdLevel();
         _options = options;
         _settings = CPlatformSettings.For(options.Platform ?? PlatformCatalog.Host());
         if (string.Equals(options.GarbageCollector, BoehmCollector, StringComparison.OrdinalIgnoreCase) && !PlatformCatalog.AllowsBoehm(_settings.Platform))
@@ -138,7 +138,7 @@ public sealed partial class CEmitter
                 "a standard Linux has threads of its own, and a program for it always uses them. Build the program without the option" +
                 (embedded != null ? $", or for an embedded Linux (--platform {embedded.Name}), where the option is allowed." : "."));
         }
-        if (CpuProblem(options, _settings.Platform) is string cpuProblem) throw new CEmitException(cpuProblem);
+        if (SimdProblem(options, _settings.Platform) is string simdProblem) throw new CEmitException(simdProblem);
         _types = OrderTypes(program);
         _linkage = options.OutputMode == COutputMode.MultipleFiles ? "" : "static ";
         _threadModel = SelectThreadModel();

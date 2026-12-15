@@ -10,10 +10,10 @@ namespace CS2X.Emitter.C;
 // number from 0 to 4, and the native runtime (cs2x_vectors.h) reads the number of each type
 // from a macro (CS2X_SIMD_VECTOR256=3 for Vector256<T> on AVX2).
 //
-// A level of x64 processors ("cs2x --cpu-level x86-64-v3") is a preset for those five: it is
+// A level of x64 processors ("cs2x --simd-level x86-64-v3") is a preset for those five: it is
 // the set of every type that was not given one of its own, and nothing else. "cs2x --no-simd"
 // is the master switch that takes the level and every set away. Both are done when the
-// options are complete (CEmitterOptions.ApplyNoSimd and ApplyCpuLevel), and nothing here knows
+// options are complete (CEmitterOptions.ApplyNoSimd and ApplySimdLevel), and nothing here knows
 // of either: what comes after sees the five sets.
 //
 // The C compiler may use the instructions of the highest set a vector type of the program has,
@@ -25,18 +25,18 @@ namespace CS2X.Emitter.C;
 // a build without an option defines none: a type without a macro is plain C (cs2x_vectors.h).
 public sealed partial class CEmitter
 {
-    public const string CpuLevelOption = "--cpu-level";
+    public const string SimdLevelOption = "--simd-level";
 
-    /// <summary>The name of a level, as "cs2x --cpu-level" takes it.</summary>
-    public static string CpuLevelName(CCpuLevel level) => level == CCpuLevel.None ? "none" : "x86-64-v" + ((int)level).ToString(System.Globalization.CultureInfo.InvariantCulture);
+    /// <summary>The name of a level, as "cs2x --simd-level" takes it.</summary>
+    public static string SimdLevelName(CSimdLevel level) => level == CSimdLevel.None ? "none" : "x86-64-v" + ((int)level).ToString(System.Globalization.CultureInfo.InvariantCulture);
 
-    public static IReadOnlyList<string> CpuLevelNames { get; } = Enum.GetValues<CCpuLevel>().Select(CpuLevelName).ToArray();
+    public static IReadOnlyList<string> SimdLevelNames { get; } = Enum.GetValues<CSimdLevel>().Select(SimdLevelName).ToArray();
 
-    public static CCpuLevel? ParseCpuLevel(string name)
+    public static CSimdLevel? ParseSimdLevel(string name)
     {
-        foreach (CCpuLevel level in Enum.GetValues<CCpuLevel>())
+        foreach (CSimdLevel level in Enum.GetValues<CSimdLevel>())
         {
-            if (string.Equals(name, CpuLevelName(level), StringComparison.OrdinalIgnoreCase)) return level;
+            if (string.Equals(name, SimdLevelName(level), StringComparison.OrdinalIgnoreCase)) return level;
         }
         return null;
     }
@@ -95,19 +95,19 @@ public sealed partial class CEmitter
     /// asks for SIMD is an error for another processor and for a hosted platform; "none" asks
     /// for nothing and is no error anywhere. It holds before and after the level is applied.
     /// </summary>
-    public static string? CpuProblem(CEmitterOptions options, Platform platform)
+    public static string? SimdProblem(CEmitterOptions options, Platform platform)
     {
         // The message names what was asked for: the level where there is one, and the first type with a set without it.
-        if (options.CpuLevel != CCpuLevel.None) return NotForX64(CpuLevelOption, platform);
+        if (options.SimdLevel != CSimdLevel.None) return NotForX64(SimdLevelOption, platform);
         SimdVectorType? asked = SimdVectorTypes.FirstOrDefault(type => (type.Given(options) ?? CSimdSet.None) != CSimdSet.None);
         return asked == null ? null : NotForX64(asked.Option, platform);
     }
 
-    /// <summary>Why an option for x64 processors ("--cpu-level", "--simd-vector256") is not one of the platform, or null when it is.</summary>
+    /// <summary>Why an option for x64 processors ("--simd-level", "--simd-vector256") is not one of the platform, or null when it is.</summary>
     private static string? NotForX64(string option, Platform platform)
     {
         if (platform is NativePlatform { Architecture: CpuArchitecture.X64 }) return null;
-        string what = option == CpuLevelOption ? "sets the level of x64 processors a program is built for" : "gives a vector type the SIMD instructions of x64 processors";
+        string what = option == SimdLevelOption ? "sets the level of x64 processors a program is built for" : "gives a vector type the SIMD instructions of x64 processors";
         string where = platform is NativePlatform
             ? "is for another kind of processor"
             : "is a hosted platform, whose host decides what a program may contain";

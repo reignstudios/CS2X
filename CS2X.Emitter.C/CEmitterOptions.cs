@@ -69,12 +69,12 @@ public enum CCollectionLayout
 }
 
 /// <summary>
-/// A level of x64 processors ("cs2x --cpu-level"), as the processor makers and the Linux
+/// A level of x64 processors ("cs2x --simd-level"), as the processor makers and the Linux
 /// systems name them. Each level has the instructions of the one below. A level is a preset
 /// and nothing more: it is the instruction set of every vector type that was not given one
-/// of its own (CEmitterOptions.ApplyCpuLevel), and after that only the sets of the types count.
+/// of its own (CEmitterOptions.ApplySimdLevel), and after that only the sets of the types count.
 /// </summary>
-public enum CCpuLevel
+public enum CSimdLevel
 {
     /// <summary>
     /// "none": no vector type is computed with SIMD instructions unless it was given a set of
@@ -134,7 +134,7 @@ public sealed class CEmitterOptions
     /// <summary>
     /// False is "cs2x --no-simd", the master switch that turns every SIMD option off: the build
     /// is the one without a level and without a set for a vector type, whatever
-    /// <see cref="CpuLevel"/> and the five sets say (<see cref="ApplyNoSimd"/>). Nothing else
+    /// <see cref="SimdLevel"/> and the five sets say (<see cref="ApplyNoSimd"/>). Nothing else
     /// reads this.
     ///
     /// True, the default, only allows SIMD, and a build has to ask for it: with a level ("none"
@@ -148,13 +148,13 @@ public sealed class CEmitterOptions
     /// What "cs2x --no-simd" does, in the one place where it is done: with <see cref="Simd"/>
     /// off the level becomes "none" and no vector type has a set, so that everything after this
     /// sees an ordinary build without SIMD options. It is called when the options are complete,
-    /// before <see cref="ApplyCpuLevel"/>: by cs2x once it has read the command line, and by
+    /// before <see cref="ApplySimdLevel"/>: by cs2x once it has read the command line, and by
     /// the emitter when it is given its options.
     /// </summary>
     public void ApplyNoSimd()
     {
         if (Simd) return;
-        CpuLevel = CCpuLevel.None;
+        SimdLevel = CSimdLevel.None;
         SimdVector = null;
         SimdVector64 = null;
         SimdVector128 = null;
@@ -163,14 +163,14 @@ public sealed class CEmitterOptions
     }
 
     /// <summary>
-    /// What "cs2x --cpu-level" does, in the one place where it is done: the level is the set of
+    /// What "cs2x --simd-level" does, in the one place where it is done: the level is the set of
     /// every vector type that was not given one of its own, and a set that was given stays.
     /// Everything after this sees the five sets and nothing else: no later code asks what the
     /// level was. It is called after <see cref="ApplyNoSimd"/>, where that is called.
     /// </summary>
-    public void ApplyCpuLevel()
+    public void ApplySimdLevel()
     {
-        CSimdSet preset = (CSimdSet)(int)CpuLevel;
+        CSimdSet preset = (CSimdSet)(int)SimdLevel;
         SimdVector ??= preset;
         SimdVector64 ??= preset;
         SimdVector128 ??= preset;
@@ -179,16 +179,16 @@ public sealed class CEmitterOptions
     }
 
     /// <summary>
-    /// A level of x64 processors ("cs2x --cpu-level"): a preset for the sets of the five vector
-    /// types below, and nothing else (<see cref="ApplyCpuLevel"/>). The default is "none": no
+    /// A level of x64 processors ("cs2x --simd-level"): a preset for the sets of the five vector
+    /// types below, and nothing else (<see cref="ApplySimdLevel"/>). The default is "none": no
     /// vector type is computed with SIMD unless the build asks for it. For x64 platforms only;
-    /// anything but the default is an error elsewhere (CEmitter.CpuProblem).
+    /// anything but the default is an error elsewhere (CEmitter.SimdProblem).
     /// </summary>
-    public CCpuLevel CpuLevel { get; set; } = CCpuLevel.None;
+    public CSimdLevel SimdLevel { get; set; } = CSimdLevel.None;
 
     /// <summary>
     /// The instruction set of System.Numerics.Vector&lt;T&gt; ("cs2x --simd-vector"); null is the
-    /// one of the level, which <see cref="ApplyCpuLevel"/> puts here. It also decides how wide
+    /// one of the level, which <see cref="ApplySimdLevel"/> puts here. It also decides how wide
     /// a Vector&lt;T&gt; is: 128 bits, 256 with AVX2 and 512 with AVX-512. Like the four below
     /// it counts only in a program that uses the type, and it is for x64 platforms only. With
     /// <see cref="Simd"/> off all five are ignored, and so is the level.
