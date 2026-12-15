@@ -86,7 +86,8 @@ public sealed class ThreadEmitTests
     public void A_program_without_threads_is_generated_the_same_with_and_without_thread_emulation(string app, COutputMode mode, string threads)
     {
         string program = "Apps/" + app;
-        CCompileResult plain = Compiled(program, mode, null);
+        // Both for the platform the emulated one is for: a platform's name is in a comment of the generated C.
+        CCompileResult plain = Compiled(program, mode, null, platform: ThreadSetup.MachineForEmulation);
         CCompileResult emulated = Compiled(program, mode, ThreadSetup.Parse(threads));
 
         Assert.Equal(CThreadModel.None, plain.Emit!.ThreadModel);
@@ -412,33 +413,56 @@ public sealed class ThreadEmitTests
     }
 
     /// <summary>
-    /// Linux has no profile yet; this is what a Linux host is described as. Its threads are
-    /// real ones (POSIX threads), which PortableGC stops for a collection with a signal, so
-    /// generated code is what it is without threads: no polls, no shadow stack. Thread
-    /// emulation gives every thread a stack (the contexts of the C library).
+    /// The two Linux platforms. Their threads are real ones (POSIX threads), which PortableGC
+    /// stops for a collection with a signal, so generated code is what it is without threads:
+    /// no polls, no shadow stack. That is all linux-standard has: thread emulation, of either
+    /// kind, is refused for it. linux-embedded takes the option, and gives every thread a
+    /// stack (the contexts of the C library) or runs them nested; without the option its
+    /// threads are real ones as well.
     /// </summary>
-    [Fact]
-    public void Linux_gets_real_threads_that_are_suspended_and_emulation_with_a_stack_per_thread()
+    [Theory]
+    [InlineData("linux-standard", false)]
+    [InlineData("linux-embedded", true)]
+    public void Linux_gets_real_threads_that_are_suspended_and_emulation_only_on_the_embedded_platform(string name, bool emulation)
     {
-        NativePlatform linux = PlatformCatalog.ForHost(OperatingSystemFamily.Linux, new Version(6, 1), CpuArchitecture.X64, 64, Endianness.Little);
+        NativePlatform linux = Assert.IsType<NativePlatform>(PlatformCatalog.Find(name));
         Assert.Equal(ThreadSupport.Preemptive, linux.Threads);
         CPlatformSettings settings = CPlatformSettings.For(linux);
         Assert.True(settings.HasNativeThreads);
         Assert.True(settings.HasThreadSuspend);
         Assert.True(settings.HasStackSwitch);
         Assert.True(settings.HasStackScan);
+        Assert.Equal(emulation, settings.AllowsThreadEmulation);
 
-        CCompileResult best = CompileFor(linux, CThreadEmulation.Best, "linux-best");
-        Assert.True(best.Success, string.Join("\n", best.Diagnostics));
-        Assert.Equal(CThreadModel.Stackful, best.Emit!.ThreadModel);
-        Assert.Equal(CThreadModel.Stackful, CompileFor(linux, CThreadEmulation.Stackful, "linux-stackful").Emit!.ThreadModel);
-        Assert.Equal(CThreadModel.Nested, CompileFor(linux, CThreadEmulation.Nested, "linux-nested").Emit!.ThreadModel);
+        if (emulation)
+        {
+            CCompileResult best = CompileFor(linux, CThreadEmulation.Best, name + "-best");
+            Assert.True(best.Success, string.Join("\n", best.Diagnostics));
+            Assert.Equal(CThreadModel.Stackful, best.Emit!.ThreadModel);
+            Assert.Equal(CThreadModel.Stackful, CompileFor(linux, CThreadEmulation.Stackful, name + "-stackful").Emit!.ThreadModel);
+            Assert.Equal(CThreadModel.Nested, CompileFor(linux, CThreadEmulation.Nested, name + "-nested").Emit!.ThreadModel);
+        }
+        else
+        {
+            foreach (CThreadEmulation kind in new[] { CThreadEmulation.Best, CThreadEmulation.Stackful, CThreadEmulation.Nested })
+            {
+                CCompileResult refused = CompileFor(linux, kind, name + "-" + kind.ToString().ToLowerInvariant());
+                Assert.False(refused.Success);
+                Assert.Null(refused.Emit);
+                string message = Assert.Single(refused.Diagnostics, diagnostic => diagnostic.IsError).ToString();
+                Assert.Contains(CCompiler.EmitErrorId, message);
+                Assert.Contains(LinuxStandardRefusal, message);
+            }
+        }
+
+        // Without the option the threads are real ones on both.
+        Assert.Equal(CThreadModel.Native, CompileFor(linux, CThreadEmulation.None, name + "-real").Emit!.ThreadModel);
 
         // PortableGC, whatever collector the test run asks for: this is how it stops threads.
         var options = new CEmitterOptions { OutputMode = COutputMode.MultipleFiles, Platform = linux, GarbageCollector = CEmitter.PortableCollector };
         ThreadSetup.Native.Apply(options);
         CCompileResult real = CCompiler.Compile(
-            TestEnvironment.ProgramDirectory("Threads/ThreadGarbage"), Path.Combine(TestEnvironment.ArtifactsDirectory, "ThreadGarbage-stopping-linux"), options);
+            TestEnvironment.ProgramDirectory("Threads/ThreadGarbage"), Path.Combine(TestEnvironment.ArtifactsDirectory, "ThreadGarbage-stopping-" + name), options);
         Assert.True(real.Success, "Transpiling failed:\n" + string.Join("\n", real.Diagnostics));
         Assert.Equal(CThreadModel.Native, real.Emit!.ThreadModel);
         Assert.DoesNotContain(CEmitter.CooperativeThreadsDefine, real.Emit.Defines);
@@ -451,6 +475,54 @@ public sealed class ThreadEmitTests
         string runtime = string.Join("\n", Files(real, runtime: true).Where(file => file.Key.StartsWith("cs2x_", StringComparison.Ordinal)).Select(file => file.Value));
         Assert.DoesNotContain("cs2x_gc_stop_wanted", runtime);
         Assert.Contains("pthread_kill(*(pthread_t*)thread->handle, CS2X_GC_SIGNAL_STOP)", runtime);
+    }
+
+    private const string LinuxStandardRefusal =
+        "Thread emulation (--thread-emulation) is not available for platform 'linux-standard': a standard Linux has threads of its own, and a program for it always uses them. " +
+        "Build the program without the option, or for an embedded Linux (--platform linux-embedded), where the option is allowed.";
+
+    /// <summary>
+    /// The option at the command line, for the two Linux platforms. Nothing is built or run:
+    /// a refused command line writes no C, and a taken one is asked for the C only. This runs
+    /// on every machine, and on a Linux machine while the tests that run emulated threads are
+    /// paused there (ThreadSetup.EmulationRunsArePausedOnLinux).
+    /// </summary>
+    [Theory]
+    [InlineData("--thread-emulation")]
+    [InlineData("--thread-emulation=stackful")]
+    [InlineData("--thread-emulation=nested")]
+    public void The_command_line_refuses_thread_emulation_for_linux_standard_and_takes_it_for_linux_embedded(string argument)
+    {
+        string project = TestEnvironment.ProgramDirectory("Threads/ThreadBasics");
+        string kind = argument.Replace("--thread-emulation", "").Replace('=', '-');
+
+        string standard = Path.Combine(TestEnvironment.ArtifactsDirectory, "cli", "threads-linux-standard" + kind);
+        if (Directory.Exists(standard)) Directory.Delete(standard, recursive: true);
+        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(project, "-o", standard, "--multi-file", "--platform", "linux-standard", argument);
+        Assert.Equal(1, refused.ExitCode);
+        Assert.Contains("error " + CCompiler.EmitErrorId + ": " + LinuxStandardRefusal, refused.Output + refused.Error);
+        Assert.False(File.Exists(Path.Combine(standard, "ThreadBasics.h")), "A refused option must not write any C.");
+
+        // A Linux machine is linux-standard: without --platform the answer is the same.
+        if (OperatingSystem.IsLinux() && PlatformCatalog.Host().Name == "linux-standard")
+        {
+            TestEnvironment.CommandLineResult here = TestEnvironment.CommandLine(project, "-o", standard, "--multi-file", argument);
+            Assert.Equal(1, here.ExitCode);
+            Assert.Contains(LinuxStandardRefusal, here.Output + here.Error);
+        }
+
+        string embedded = Path.Combine(TestEnvironment.ArtifactsDirectory, "cli", "threads-linux-embedded" + kind);
+        if (Directory.Exists(embedded)) Directory.Delete(embedded, recursive: true);
+        Assert.Equal(0, TestEnvironment.CommandLine(project, "-o", embedded, "--multi-file", "--quiet", "--platform", "linux-embedded", argument).ExitCode);
+        string header = TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(embedded, "ThreadBasics.h")));
+        Assert.Contains("#define " + (argument.EndsWith("nested", StringComparison.Ordinal) ? CEmitter.ThreadsNestedDefine : CEmitter.ThreadsStackfulDefine) + " 1\n", header);
+
+        // The option is not the default there: without it the threads are those of the system.
+        string real = Path.Combine(TestEnvironment.ArtifactsDirectory, "cli", "threads-linux-embedded-real");
+        Assert.Equal(0, TestEnvironment.CommandLine(project, "-o", real, "--multi-file", "--quiet", "--platform", "linux-embedded").ExitCode);
+        string realHeader = TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(real, "ThreadBasics.h")));
+        Assert.DoesNotContain(CEmitter.ThreadsStackfulDefine, realHeader);
+        Assert.DoesNotContain(CEmitter.ThreadsNestedDefine, realHeader);
     }
 
     [Fact]

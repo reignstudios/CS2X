@@ -123,6 +123,16 @@ public sealed class CPlatformSettings
     public bool HasStackSwitch => IsWindows || IsLinux;
 
     /// <summary>
+    /// True when a program for this platform may be built with thread emulation
+    /// ("cs2x --thread-emulation", any kind). Everywhere but on a standard Linux: such a system
+    /// has threads of its own, a program for it always uses them, and nothing is built or tested
+    /// for anything else there. An embedded Linux may lack what real threads need, so there the
+    /// option is allowed, and without it a program has real threads as well. On Windows the
+    /// option is for testing the emulation, and a hosted platform may need it (asmjs).
+    /// </summary>
+    public bool AllowsThreadEmulation => !(IsLinux && Native!.SystemKind == SystemKind.Standard);
+
+    /// <summary>
     /// True when the C runtime can run the threads of a program as threads of the system on this
     /// platform (CThreadModel.Native): the platform has them, and cs2x_threads_native.c and the
     /// collector's adapter have a part for it. That is Windows, with functions every Windows

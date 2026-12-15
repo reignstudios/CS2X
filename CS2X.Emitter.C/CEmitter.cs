@@ -113,6 +113,14 @@ public sealed partial class CEmitter
                 $"BoehmGC (--gc boehm) is not allowed for platform '{_settings.Platform.Name}': BoehmGC is only for {PlatformCatalog.BoehmPlatforms}. " +
                 "Build the program with PortableGC, which is the default.");
         }
+        if (options.ThreadEmulation != CThreadEmulation.None && !_settings.AllowsThreadEmulation)
+        {
+            NativePlatform? embedded = _settings.Platform is NativePlatform native ? PlatformCatalog.EmbeddedLike(native) : null;
+            throw new CEmitException(
+                $"Thread emulation (--thread-emulation) is not available for platform '{_settings.Platform.Name}': " +
+                "a standard Linux has threads of its own, and a program for it always uses them. Build the program without the option" +
+                (embedded != null ? $", or for an embedded Linux (--platform {embedded.Name}), where the option is allowed." : "."));
+        }
         _types = OrderTypes(program);
         _linkage = options.OutputMode == COutputMode.MultipleFiles ? "" : "static ";
         _threadModel = SelectThreadModel();

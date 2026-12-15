@@ -21,6 +21,8 @@ namespace CS2X.Core.Platforms;
 ///
 /// Names have the form family-version, or family-version-variant:
 ///   win-11, win-10-x86     Windows 11; Windows 10 on 32-bit x86
+///   linux-standard         Linux as a PC has it; the version part names the kind of system,
+///                          because a Linux program is not built for one version of the kernel
 ///   wasm-2.0, nacl-37      WebAssembly 2.0; Native Client with Pepper 37
 ///   es-2015, chrome-41     JavaScript ES2015 in any engine; Chrome 41 and later only
 ///   java-25                Java SE 25 and later
@@ -143,6 +145,25 @@ public enum ThreadSupport
 }
 
 /// <summary>
+/// What kind of system a native platform is, where one operating system comes in kinds that a
+/// program has to be built differently for. Linux does: the same kernel runs a PC and a device.
+/// </summary>
+public enum SystemKind
+{
+    /// <summary>
+    /// A system with everything a PC or a server has: a kernel with all its common features and
+    /// a full C library. A program may rely on them. Every platform is this unless it says otherwise.
+    /// </summary>
+    Standard,
+
+    /// <summary>
+    /// A system made for one device, where a feature of the kernel or of the C library may be
+    /// missing. A program for it may be built with what stands in for such a feature.
+    /// </summary>
+    Embedded
+}
+
+/// <summary>
 /// An operating system at a version on a CPU architecture: the facts about the platform itself.
 /// Nothing here says how any emitter uses them.
 /// </summary>
@@ -181,6 +202,9 @@ public sealed class NativePlatform : Platform
     /// where the platform has none that run at the same time, they have to be emulated.
     /// </summary>
     public ThreadSupport Threads { get; init; }
+
+    /// <summary>The kind of system; see <see cref="SystemKind"/>.</summary>
+    public SystemKind SystemKind { get; init; }
 
     public OperatingSystemFamily OperatingSystem { get; }
 

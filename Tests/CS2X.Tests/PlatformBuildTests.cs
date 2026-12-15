@@ -196,7 +196,7 @@ public sealed class PlatformBuildTests
         Assert.SkipWhen(CToolchainLocator.Find("msvc") == null, "Visual C++ was not found on this machine.");
         Assert.SkipWhen(CToolchainLocator.MsvcSetups.Count == 0, "CS2X_VCVARS pins one Visual C++.");
 
-        foreach (NativePlatform platform in PlatformCatalog.All.OfType<NativePlatform>())
+        foreach (NativePlatform platform in PlatformCatalog.All.OfType<NativePlatform>().Where(platform => platform.OperatingSystem == OperatingSystemFamily.Windows))
         {
             MsvcSetup? setup = CToolchainLocator.MsvcSetupFor(platform);
             CToolchain toolchain = CToolchainLocator.Find("msvc", platform)!;
@@ -418,7 +418,7 @@ public sealed class PlatformBuildTests
         Assert.SkipWhen(CToolchainLocator.MsvcSetups.Count == 0, "CS2X_VCVARS pins one Visual C++.");
 
         int served = 0;
-        foreach (NativePlatform platform in PlatformCatalog.All.OfType<NativePlatform>())
+        foreach (NativePlatform platform in PlatformCatalog.All.OfType<NativePlatform>().Where(platform => platform.OperatingSystem == OperatingSystemFamily.Windows))
         {
             MsvcSetup? setup = CToolchainLocator.MsvcSetupFor(platform);
             if (setup == null) continue;

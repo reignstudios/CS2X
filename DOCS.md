@@ -151,7 +151,7 @@ A program that starts threads gets threads of the system where the platform has 
 
 | Option | Default | What it does |
 |---|---|---|
-| `--thread-emulation` | off | Runs every thread of the program on one thread of the system, taking turns. A platform without threads gets this without asking; on other platforms it is for testing. Emulated threads behave like real ones before they are fast. Without a kind it is `stackful` where the platform has it, and `nested` otherwise. |
+| `--thread-emulation` | off | Runs every thread of the program on one thread of the system, taking turns. A platform without threads gets this without asking; on other platforms it is for testing, and for a device whose Linux lacks what real threads need (`linux-embedded`). Refused for `linux-standard`, with or without a kind. Emulated threads behave like real ones before they are fast. Without a kind it is `stackful` where the platform has it, and `nested` otherwise. |
 | `--thread-emulation=stackful` | | Emulation where every thread has its own stack (fibers on Windows, the contexts of the C library on Linux). An error for a platform without a way to switch stacks. |
 | `--thread-emulation=nested` | | Emulation in plain C89 without stack switching. A started thread runs to its end on top of another thread's stack, and a program that needs more than that stops with a message. |
 
@@ -312,17 +312,23 @@ A platform is what the program runs on.
 | `win-10-arm64` | Windows 10 | ARM64 | C11 | none beyond ARM64 |
 | `win-11` | Windows 11 | x64 | C11 | SSE2, SSE4.1, CMPXCHG16b, LAHF/SAHF, PrefetchW |
 | `win-11-arm64` | Windows 11 | ARM64 | C11 | ARMv8.1 atomics |
+| `linux-standard` | Linux with a standard kernel and C library, as on a PC | x64 | C89 | none beyond x64 |
+| `linux-embedded` | Linux on an embedded device | x64 | C89 | none beyond x64 |
 
 - A name without a processor means the processor most machines of that system have: x64, and x86 for `win-xp`. That processor may be spelled out: `win-11-x64` is `win-11`, and `win-xp-x86` is `win-xp`.
 - There is no `win-11-x86`: Windows 11 has no 32-bit edition.
-- Without `--platform` the program is for this machine: the newest platform in the list that is not newer than its system, for its processor. `cs2x platforms` says which.
+- Without `--platform` the program is for this machine: the newest platform in the list that is not newer than its system, for its processor. A Linux machine is `linux-standard`, whatever its kernel version. `cs2x platforms` says which.
 - The generated C compiles as C89 for every platform. Where the table says C11, the compiler is asked for C11 and the native runtime may use it.
 - A program for an older Windows also starts on a newer one. An older Windows refuses to start a program made for a newer one.
 - **A program runs only on the kind of processor it was built for.** Started on a machine with another kind (an x86 program on x64 or ARM64, an x64 program on ARM64), it says so and ends with exit code 70. No option changes that. Building for another processor is always allowed.
   - Windows and Linux programs have this check. A Linux program asks the kernel (`uname`), so an x86 program started by a kernel for x64 ends this way, as it does on Windows.
   - A Linux program also ends with exit code 70 on a system that says it is not Linux: `CS2X: this program was built for Linux and this system is FreeBSD. A CS2X program runs only on the system it was built for. Build it for this system (cs2x --platform), or run it on Linux.` A system that starts Linux programs and answers "Linux" is not noticed.
 - On Windows platforms a program allocates at least 1 MB between two garbage collections.
-- Linux has no platform in the list yet. On a Linux machine the program is for that machine as it is, without `--platform`, and `cs2x platforms` shows what that is. It is built with `gcc` or `clang`, as C89 and with no CPU features beyond its processor. A program that starts threads gets threads of the system (POSIX threads), `--thread-emulation` has both kinds, PortableGC finds references by reading the stack and the registers, and `--gc boehm` is allowed. This is tested on x64.
+- Linux has two platforms, named by the kind of system and not by a version of the kernel. A program for either is built with `gcc` or `clang`, as C89 and with no CPU features beyond its processor. A program that starts threads gets threads of the system (POSIX threads), PortableGC finds references by reading the stack and the registers, and `--gc boehm` is allowed.
+  - `linux-standard` is a Linux with the kernel features and the C library a PC or a server has. Its programs always have real threads: `--thread-emulation`, of either kind, is refused for it.
+  - `linux-embedded` is a Linux on a device. It is the same as `linux-standard` in everything but one thing: `--thread-emulation` is allowed, with both kinds. Without that option its programs have real threads too. The generated C and the build are the same for both; only the comment that names the platform differs.
+  - A Linux machine is never taken for `linux-embedded`: a program is for it only when `--platform linux-embedded` says so.
+  - Both are x64. A Linux machine with another processor has no platform in the list: its programs are for that machine as it is, a standard system, and `cs2x platforms` shows what that is.
 
 ### Hosted platforms
 
@@ -572,6 +578,7 @@ Refused later, with another exit code:
 | `--target hlsl` for a project without a class marked `[ShaderEmit]` | 1 | There is no shader to write. |
 | `--target hlsl` and no compiler of HLSL for the version, or a stage the compiler refuses | 3 | The HLSL and the metadata were written before. The message says what was looked for. |
 | `--thread-emulation=stackful` for a platform without a way to switch stacks | 1 | Every hosted platform, and a machine that is neither Windows nor Linux. |
+| `--thread-emulation`, with or without a kind, for `linux-standard` | 1 | A standard Linux has threads of its own. The message names `linux-embedded`, where the option is allowed, and no C is written. A Linux machine is `linux-standard` without `--platform`. |
 | `--gc boehm` for a platform BoehmGC is not allowed on | 1 | Every platform but Windows, Linux and macOS, so every hosted platform. The message names PortableGC, and no C is written. |
 | `--compiler` with a name that is no compiler, or a compiler that was not found | 3 | The C code was written before. |
 | a compiler that cannot build for the platform, such as a `clang` for x64 with `--platform win-xp` | 3 | The message says what the compiler builds for. |

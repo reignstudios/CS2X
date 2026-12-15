@@ -31,6 +31,20 @@ namespace CS2X.Core.Platforms;
 /// SSE4.2 and POPCNT, but Microsoft's published minimum for Windows 11 is SSE4.1, and "win-11"
 /// covers every Windows 11 version, so the baseline stays at SSE4.1.
 ///
+/// Linux profiles. Linux is not named by a version: a program is built against the C library
+/// of the machine that builds it and asks nothing of one kernel version. What a program can
+/// rely on differs by the kind of system (<see cref="SystemKind"/>), and that is the name:
+///
+///   name             kind       architectures   what a program may rely on
+///   linux-standard   standard   x64             a kernel with its common features and a full C
+///                                               library: threads, signals, mapped memory
+///   linux-embedded   embedded   x64             the same today; a program may be built with what
+///                                               stands in for a feature (emulated threads)
+///
+/// A Linux machine is linux-standard: nothing tells a device from a PC, and a program for a
+/// device is built by naming linux-embedded. Both name no instruction set beyond the
+/// architecture. Other architectures are not profiles yet.
+///
 /// Hosted platforms (<see cref="HostedPlatform"/>): a program for one of them runs inside a host.
 ///
 ///   name          what a program is                          pointers   threads
@@ -150,6 +164,8 @@ public static class PlatformCatalog
 
     private const string WindowsOnArm = "Windows on Arm documentation (Microsoft): Windows 10 and Windows 11 run on Arm64 devices";
 
+    private const string LinuxDocumentation = "The Linux man-pages project (man7.org): pthreads(7), signal(7), mmap(2), clock_gettime(2), makecontext(3) and uname(2) are what a program uses of the system. No kernel version and no instruction set is named. Programs are tested on Fedora 45 (kernel 7.3, glibc 2.44), x64";
+
     private const string WebAssemblySpecification = "WebAssembly Core Specification, version 2.0 (W3C): 32-bit linear memory. Threads are a separate proposal (shared memory and atomic instructions), which Emscripten's pthreads use";
     private const string AsmJsSpecification = "asm.js, Working Draft of 18 August 2014 (asmjs.org), the last one: a typed-array heap of a fixed size, one thread";
     private const string NativeClientDocumentation = "Native Client SDK, pepper_37 (Google): programs are built per architecture (x86-32, x86-64, ARM) or as portable bitcode, use ILP32 on every architecture, and have POSIX threads";
@@ -191,6 +207,9 @@ public static class PlatformCatalog
         Windows("11", "Windows 11", new Version(10, 0, 22000), CpuArchitecture.X64,
             new[] { CpuFeature.Sse2, CpuFeature.Sse41, CpuFeature.Cmpxchg16b, CpuFeature.LahfSahf, CpuFeature.PrefetchW }, Windows11Requirements),
         Windows("11", "Windows 11", new Version(10, 0, 22000), CpuArchitecture.Arm64, new[] { CpuFeature.ArmV81Atomics }, Windows11Requirements),
+
+        Linux(SystemKind.Standard, "Linux with a standard kernel and C library, as on a PC", CpuArchitecture.X64),
+        Linux(SystemKind.Embedded, "Linux on an embedded device", CpuArchitecture.X64),
 
         new HostedPlatform("wasm", "2.0", null, "WebAssembly 2.0, in a browser or node.js",
             HostedCode.WebAssembly, null, 32, ThreadSupport.Preemptive, new[] { WebAssemblySpecification }),
@@ -282,7 +301,10 @@ public static class PlatformCatalog
     /// Windows 7, 8 and 8.1 are win-7, Windows XP and Vista are win-xp (32-bit) or win-xp-x64. Only
     /// the operating system version is looked at, never the CPU model: the program runs on every
     /// machine that can run that system, not just this one.
-    /// A host without a profile (Linux, macOS) gets a description of itself with no CPU features.
+    /// A Linux machine is linux-standard, whatever its kernel version: a machine is never taken
+    /// for an embedded device.
+    /// A host without a profile (macOS, Linux on another processor than x64) gets a description
+    /// of itself with no CPU features.
     /// </summary>
     public static NativePlatform Host()
     {
@@ -310,6 +332,7 @@ public static class PlatformCatalog
         foreach (NativePlatform profile in All.OfType<NativePlatform>())
         {
             if (profile.OperatingSystem != family || profile.Architecture != architecture) continue;
+            if (profile.SystemKind != SystemKind.Standard) continue;
             if (profile.OperatingSystemVersion > Normalize(version)) continue;
             if (best == null || profile.OperatingSystemVersion > best.OperatingSystemVersion) best = profile;
         }
@@ -350,6 +373,30 @@ public static class PlatformCatalog
     private static Version Normalize(Version version)
     {
         return new Version(version.Major, Math.Max(0, version.Minor), Math.Max(0, version.Build));
+    }
+
+    /// <summary>
+    /// The profile of the same system and architecture as <paramref name="platform"/> that is
+    /// for an embedded device, or null: what a message names for an option only such a platform has.
+    /// </summary>
+    public static NativePlatform? EmbeddedLike(NativePlatform platform)
+    {
+        return All.OfType<NativePlatform>().FirstOrDefault(profile =>
+            profile.SystemKind == SystemKind.Embedded && profile.OperatingSystem == platform.OperatingSystem && profile.Architecture == platform.Architecture);
+    }
+
+    private static NativePlatform Linux(SystemKind kind, string product, CpuArchitecture architecture)
+    {
+        // No kernel version is named (0.0): every Linux machine is at least that.
+        return new NativePlatform(
+            "linux", kind == SystemKind.Embedded ? "embedded" : "standard", architecture == CpuArchitecture.X64 ? null : ArchitectureName(architecture),
+            product + ", " + ArchitectureName(architecture),
+            OperatingSystemFamily.Linux, new Version(0, 0, 0),
+            architecture, architecture == CpuArchitecture.X86 ? 32 : 64, Endianness.Little,
+            None, ExecutableFormat.Elf, new[] { LinuxDocumentation })
+        {
+            SystemKind = kind
+        };
     }
 
     private static NativePlatform Windows(

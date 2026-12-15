@@ -101,6 +101,24 @@ internal sealed class ThreadSetup
         options.DeterministicThreads = Deterministic;
         options.YieldInterval = YieldInterval;
 
+        // A program for this machine with emulated threads: on Linux that is a program for the
+        // embedded platform, because the standard one, which the machine is, has real threads only.
+        if (!IsNative && options.Platform == null) options.Platform = MachineForEmulation;
+    }
+
+    /// <summary>
+    /// The platform a test builds a program with emulated threads for when it names none: null,
+    /// which is the machine of the test run, where that platform allows thread emulation, and
+    /// the embedded platform of the same system and processor where it does not (linux-embedded
+    /// on a Linux machine, which is linux-standard).
+    /// </summary>
+    public static NativePlatform? MachineForEmulation
+    {
+        get
+        {
+            NativePlatform machine = PlatformCatalog.Host();
+            return CPlatformSettings.For(machine).AllowsThreadEmulation ? null : PlatformCatalog.EmbeddedLike(machine);
+        }
     }
 
     public override string ToString() => Name;

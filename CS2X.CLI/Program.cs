@@ -995,7 +995,7 @@ public static class Program
             if (note.Length > 0 && !hostedNotes.Contains(note)) hostedNotes.Add(note);
             if (toolchain != null && toolchain.CannotBuildFor(hosted) is string refusal && !hostedNotes.Contains(refusal)) hostedNotes.Add(refusal);
             bool builds = toolchain != null && toolchain.CannotBuildFor(hosted) == null;
-            hostedLines.Add("  " + hosted.Name.PadRight(14) + (builds
+            hostedLines.Add("  " + hosted.Name.PadRight(PlatformNameWidth) + (builds
                 ? toolchain!.Name + (toolchain.Tools is { RunCommand.Count: > 0 } tools ? "; run by " + Path.GetFileName(tools.RunCommand[0]) : "; built only, nothing here runs it")
                 : "none"));
             if (builds && !toolchains.Contains(toolchain!) && !hostedShown.Contains(toolchain!.Name))
@@ -1024,15 +1024,15 @@ public static class Program
                     able.Add(toolchain.Name);
                 }
             }
-            Console.WriteLine("  " + platform.Name.PadRight(14) + (able.Count > 0 ? string.Join(", ", able) : "none"));
+            Console.WriteLine("  " + platform.Name.PadRight(PlatformNameWidth) + (able.Count > 0 ? string.Join(", ", able) : "none"));
         }
 
-        // A machine without a profile (Linux, macOS) is a platform too: the one a build without --platform is for.
+        // A machine without a profile (macOS, Linux on another processor than x64) is a platform too: the one a build without --platform is for.
         NativePlatform machine = PlatformCatalog.Host();
         if (!PlatformCatalog.All.Contains(machine))
         {
             var able = toolchains.Where(toolchain => toolchain.CannotBuildFor(machine) == null).Select(toolchain => toolchain.Name).ToList();
-            Console.WriteLine("  " + "this machine".PadRight(14) + (able.Count > 0 ? string.Join(", ", able) : "none"));
+            Console.WriteLine("  " + "this machine".PadRight(PlatformNameWidth) + (able.Count > 0 ? string.Join(", ", able) : "none"));
         }
         foreach (string line in hostedLines) Console.WriteLine(line);
 
@@ -1090,12 +1090,15 @@ public static class Program
         return ExitSuccess;
     }
 
+    /// <summary>The width of the column of platform names in a list: the longest name and two spaces.</summary>
+    private static int PlatformNameWidth => PlatformCatalog.Names.Max(name => name.Length) + 2;
+
     private static int ListPlatforms()
     {
         NativePlatform host = PlatformCatalog.Host();
         foreach (Platform platform in PlatformCatalog.All)
         {
-            string line = platform.Name.PadRight(14) + platform.Description;
+            string line = platform.Name.PadRight(PlatformNameWidth) + platform.Description;
             if (platform is NativePlatform native)
             {
                 line += native.CpuFeatures.Count > 0 ? "; CPU: " + string.Join(", ", native.CpuFeatures) : "; CPU: the base of the architecture";
@@ -1177,7 +1180,10 @@ public static class Program
                   --platform <name>      the platform the program is for: win-xp, win-7, win-10,
                                          win-11 (x64, and 32-bit x86 for win-xp; add -x86, -x64
                                          or -arm64 for another architecture where the system has
-                                         one), or a hosted platform, whose programs run inside
+                                         one), linux-standard (Linux as a PC has it; what a
+                                         Linux machine is), linux-embedded (Linux on a device;
+                                         the same, and --thread-emulation is allowed), or a
+                                         hosted platform, whose programs run inside
                                          a host: wasm-2.0 (WebAssembly), asmjs (asm.js), nacl-37,
                                          nacl-37-x86 (Native Client) and pnacl-37 (Portable
                                          Native Client). Default: the system of this machine.
@@ -1396,7 +1402,9 @@ public static class Program
                   --thread-emulation[=stackful|nested]
                                          run every thread of the program on one thread of the
                                          system, taking turns. It is what a platform without threads
-                                         gets; on other platforms it is for testing that path.
+                                         gets; on other platforms it is for testing that path,
+                                         and for a device (linux-embedded). Refused for
+                                         linux-standard, which always has real threads.
                                          Emulated threads behave like real ones before they are
                                          fast: every loop checks whether another thread is due.
                                          stackful: every thread has its own stack (Windows:
