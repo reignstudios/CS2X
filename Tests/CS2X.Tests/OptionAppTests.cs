@@ -26,6 +26,9 @@ public abstract class OptionAppTests
 {
     protected abstract string Compiler { get; }
 
+    /// <summary>True when the tests of the class are part of this test run (TheoryWhen): the tests of GCC are not on Windows.</summary>
+    public static bool InThisRun => true;
+
     protected virtual COutputMode OutputMode => COutputMode.SingleFile;
 
     internal static IEnumerable<string> OptionPrograms()
@@ -56,7 +59,7 @@ public abstract class OptionAppTests
         }
     }
 
-    [Theory]
+    [TheoryWhen(nameof(InThisRun))]
     [MemberData(nameof(Programs))]
     public void Runs_and_prints_the_expected_output(string program, string optionsName)
     {
@@ -98,6 +101,12 @@ public sealed class MsvcOptionAppTests : OptionAppTests
     protected override string Compiler => "msvc";
 }
 
+public sealed class GccOptionAppTests : OptionAppTests
+{
+    public static new bool InThisRun => TestEnvironment.GccInThisRun;
+    protected override string Compiler => "gcc";
+}
+
 public sealed class ClangMultiFileOptionAppTests : OptionAppTests
 {
     protected override string Compiler => "clang";
@@ -107,5 +116,12 @@ public sealed class ClangMultiFileOptionAppTests : OptionAppTests
 public sealed class MsvcMultiFileOptionAppTests : OptionAppTests
 {
     protected override string Compiler => "msvc";
+    protected override COutputMode OutputMode => COutputMode.MultipleFiles;
+}
+
+public sealed class GccMultiFileOptionAppTests : OptionAppTests
+{
+    public static new bool InThisRun => TestEnvironment.GccInThisRun;
+    protected override string Compiler => "gcc";
     protected override COutputMode OutputMode => COutputMode.MultipleFiles;
 }

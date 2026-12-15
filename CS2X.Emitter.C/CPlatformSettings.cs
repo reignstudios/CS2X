@@ -92,6 +92,8 @@ public sealed class CPlatformSettings
 
     private bool IsWindows => Native?.OperatingSystem == OperatingSystemFamily.Windows;
 
+    private bool IsLinux => Native?.OperatingSystem == OperatingSystemFamily.Linux;
+
     /// <summary>The newest C standard the native runtime may use for this platform, and the one the C compiler is asked for.</summary>
     public CStandard Standard { get; }
 
@@ -144,10 +146,15 @@ public sealed class CPlatformSettings
     /// True when PortableGC can find what running code holds by reading the registers and the
     /// stack of the program on this platform (register scanning): cs2x_gc_portable.c knows how
     /// to find the ends of a stack there, and cs2x_gc_portable_threads.c how to stop a thread
-    /// and read its registers. So far that is Windows on x86, x64 and ARM64, and Native Client
-    /// and Portable Native Client, whose programs are machine code with a stack and registers
-    /// like any other (measured there: equal to a shadow stack or faster, up to 1.3 times in
-    /// code that allocates and many times in recursion).
+    /// and read its registers. So far that is Windows on x86, x64 and ARM64, Linux, and Native
+    /// Client and Portable Native Client, whose programs are machine code with a stack and
+    /// registers like any other (measured there: equal to a shadow stack or faster, up to 1.3
+    /// times in code that allocates and many times in recursion).
+    ///
+    /// Linux has it on every processor: what the collector needs there is the same on each
+    /// (a stack that grows down, the C compiler's own way of putting the registers a function
+    /// must preserve into its frame, and a signal handler that runs on the stack of the thread
+    /// it stops), so nothing in it names a processor. It is built and run on x64 so far.
     ///
     /// A platform has one way, and this says which: the stack is read wherever it can be, and
     /// a shadow stack (CEmitter.Collector.cs) is only for a platform that cannot run without
@@ -163,7 +170,7 @@ public sealed class CPlatformSettings
     /// </summary>
     public bool HasStackScan => IsWindows
         ? Native!.Architecture is CpuArchitecture.X86 or CpuArchitecture.X64 or CpuArchitecture.Arm64
-        : Hosted is { Code: HostedCode.NativeClient or HostedCode.PortableNativeClient };
+        : IsLinux || Hosted is { Code: HostedCode.NativeClient or HostedCode.PortableNativeClient };
 
     /// <summary>
     /// True when the main function of a program tells PortableGC where the stack it runs on
@@ -238,6 +245,9 @@ public sealed class CPlatformSettings
     /// </summary>
     public CCollectionLayout Collections => CCollectionLayout.Speed;
 
+    /// <summary>The macro every translation unit of a Linux program is compiled with: the C library declares what it has beyond standard C.</summary>
+    public const string LinuxFeatureDefine = "_DEFAULT_SOURCE";
+
     /// <summary>The settings for a platform, or a <see cref="CEmitException"/> when the C emitter does not support it.</summary>
     public static CPlatformSettings For(Platform of)
     {
@@ -265,6 +275,15 @@ public sealed class CPlatformSettings
             defines.Add("WINVER=" + windows);
             defines.Add("NTDDI_VERSION=" + NtddiVersion(version));
             subsystem = new Version(version.Major, version.Minor);
+        }
+        else if (platform.OperatingSystem == OperatingSystemFamily.Linux)
+        {
+            // A program is compiled as standard C, where the C library of Linux declares nothing
+            // but standard C unless it is asked to. The native runtime uses what Linux has beyond
+            // it (mmap for the heap of PortableGC, POSIX threads and signals for real threads);
+            // this macro asks for the declarations (The Linux man-pages project:
+            // "feature_test_macros(7)"). It changes nothing in standard C itself.
+            defines.Add(LinuxFeatureDefine + "=1");
         }
 
         return new CPlatformSettings(platform, standard, defines, subsystem, standard >= CStandard.C99 ? 63 : 31);

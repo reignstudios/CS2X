@@ -28,6 +28,9 @@ public abstract class AppTests
 {
     protected abstract string Compiler { get; }
 
+    /// <summary>True when the tests of the class are part of this test run (TheoryWhen): the tests of GCC are not on Windows.</summary>
+    public static bool InThisRun => true;
+
     protected virtual COutputMode OutputMode => COutputMode.SingleFile;
 
     public static IEnumerable<TheoryDataRow<string>> Apps()
@@ -35,7 +38,7 @@ public abstract class AppTests
         foreach (string app in TestEnvironment.AppNames()) yield return new TheoryDataRow<string>(app);
     }
 
-    [Theory]
+    [TheoryWhen(nameof(InThisRun))]
     [MemberData(nameof(Apps))]
     public void Runs_and_prints_the_expected_output(string app)
     {
@@ -83,6 +86,12 @@ public sealed class MsvcAppTests : AppTests
     protected override string Compiler => "msvc";
 }
 
+public sealed class GccAppTests : AppTests
+{
+    public static new bool InThisRun => TestEnvironment.GccInThisRun;
+    protected override string Compiler => "gcc";
+}
+
 public sealed class ClangMultiFileAppTests : AppTests
 {
     protected override string Compiler => "clang";
@@ -92,5 +101,12 @@ public sealed class ClangMultiFileAppTests : AppTests
 public sealed class MsvcMultiFileAppTests : AppTests
 {
     protected override string Compiler => "msvc";
+    protected override COutputMode OutputMode => COutputMode.MultipleFiles;
+}
+
+public sealed class GccMultiFileAppTests : AppTests
+{
+    public static new bool InThisRun => TestEnvironment.GccInThisRun;
+    protected override string Compiler => "gcc";
     protected override COutputMode OutputMode => COutputMode.MultipleFiles;
 }

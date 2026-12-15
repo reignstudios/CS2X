@@ -335,6 +335,38 @@ cs2x_double cs2x_double_remainder(cs2x_double left, cs2x_double right);
 extern cs2x_double cs2x_double_nan;
 extern cs2x_double cs2x_double_infinity;
 
+/* ---- The registers a function must preserve ------------------------------------------------ */
+
+/*
+ * Where the collector finds what running code holds by reading its stack (PortableGC with
+ * register scanning, and every stack of an emulated thread that does not run), a reference
+ * that is only in a register has to be on the stack first. A call leaves alone the registers
+ * a function must preserve for its caller, so those are the ones that can still hold a
+ * reference of a caller:
+ *
+ *     cs2x_registers registers;
+ *     CS2X_HOLD_REGISTERS(registers);
+ *     next((void*)registers);          a real call that is given the address
+ *
+ * What those registers held when the function was entered is then in the frame of the
+ * function, for as long as that frame exists.
+ *
+ *   Linux, GCC and Clang   __builtin_unwind_init(): the function saves every such register
+ *                          in its frame when it is entered. setjmp is of no use there: the C
+ *                          library of Linux does not store the frame pointer as it is (glibc
+ *                          scrambles it, with the stack pointer and the return address, so
+ *                          that a jmp_buf gives no address away), and compilers use that
+ *                          register like any other. A reference in it would not be found.
+ *   everything else        setjmp, which stores them in a jmp_buf of the frame as they are.
+ */
+#if defined(__linux__) && !defined(__native_client__) && (defined(__GNUC__) || defined(__clang__))
+typedef void* cs2x_registers[1];
+#define CS2X_HOLD_REGISTERS(registers) (__builtin_unwind_init(), (void)((registers)[0] = NULL))
+#else
+typedef jmp_buf cs2x_registers;
+#define CS2X_HOLD_REGISTERS(registers) ((void)setjmp(registers))
+#endif
+
 /* ---- Exceptions (setjmp/longjmp unwinding) ------------------------------------------------ */
 
 /*

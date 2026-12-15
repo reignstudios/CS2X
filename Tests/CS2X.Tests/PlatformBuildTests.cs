@@ -177,6 +177,9 @@ public sealed class PlatformBuildTests
         Assert.SkipWhen(toolchain == null, $"C compiler '{compiler}' was not found on this machine.");
         Assert.SkipWhen(toolchain!.Architecture == platform.Architecture, $"'{compiler}' builds for {platform}.");
 
+        // A compiler for another system is refused for that, before its processor is looked at (PlatformTests).
+        Assert.SkipWhen(toolchain.OperatingSystem != platform.OperatingSystem, $"'{compiler}' on this machine builds programs for {toolchain.OperatingSystem}, and '{name}' is a platform of another system.");
+
         CBuildResult built = CBuilder.Build(Emit(name), toolchain);
         Assert.False(built.Success);
         Assert.Null(built.ExecutablePath);

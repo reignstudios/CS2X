@@ -28,12 +28,13 @@ public sealed class OptionTests
     /// A declaration of a local in a generated function, at the top of the function or of a block
     /// in it: a type, a name, and maybe an initializer. Statements are assignments, calls and
     /// keywords, which do not have the shape "word word"; "return x;" and "goto x;" are the two
-    /// that do and are excluded. So are the frame of a "try" or a "using" and the exception a
-    /// "finally" holds while it runs, which are the runtime's and not locals of the program: they
-    /// are the same in every build.
+    /// that do and are excluded. So are the frame of a "try" or a "using", the exception a
+    /// "finally" holds while it runs, and the variable of main that marks where the stack ends for
+    /// PortableGC (every system but Windows: CPlatformSettings.MarksStackInMain), which are the
+    /// runtime's and not locals of the program: they are the same in every build.
     /// </summary>
     private static readonly Regex Declaration = new(
-        @"^(?:    )+(?!return |goto |cs2x_try_frame |cs2x_using_frame |cs2x_object\* volatile pending(?:_[0-9]+)? = NULL;)[A-Za-z_][A-Za-z0-9_]*\**(?: volatile)? [A-Za-z_][A-Za-z0-9_]*(?<initializer> = [^;]+)?;$",
+        @"^(?:    )+(?!return |goto |cs2x_try_frame |cs2x_using_frame |cs2x_object\* volatile pending(?:_[0-9]+)? = NULL;|void\* volatile cold = NULL;)[A-Za-z_][A-Za-z0-9_]*\**(?: volatile)? [A-Za-z_][A-Za-z0-9_]*(?<initializer> = [^;]+)?;$",
         RegexOptions.Multiline | RegexOptions.CultureInvariant);
 
     /// <summary>

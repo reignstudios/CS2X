@@ -26,6 +26,9 @@ public abstract class StrictC89AppTests
 {
     protected abstract string Compiler { get; }
 
+    /// <summary>True when the tests of the class are part of this test run (TheoryWhen): the tests of GCC are not on Windows.</summary>
+    public static bool InThisRun => true;
+
     protected virtual COutputMode OutputMode => COutputMode.SingleFile;
 
     public static IEnumerable<TheoryDataRow<string, string>> Apps()
@@ -38,7 +41,7 @@ public abstract class StrictC89AppTests
         }
     }
 
-    [Theory]
+    [TheoryWhen(nameof(InThisRun))]
     [MemberData(nameof(Apps))]
     public void Builds_as_strict_C89_and_prints_the_expected_output(string app, string optionsName)
     {
@@ -75,6 +78,12 @@ public sealed class MsvcStrictC89AppTests : StrictC89AppTests
     protected override string Compiler => "msvc";
 }
 
+public sealed class GccStrictC89AppTests : StrictC89AppTests
+{
+    public static new bool InThisRun => TestEnvironment.GccInThisRun;
+    protected override string Compiler => "gcc";
+}
+
 public sealed class ClangMultiFileStrictC89AppTests : StrictC89AppTests
 {
     protected override string Compiler => "clang";
@@ -84,5 +93,12 @@ public sealed class ClangMultiFileStrictC89AppTests : StrictC89AppTests
 public sealed class MsvcMultiFileStrictC89AppTests : StrictC89AppTests
 {
     protected override string Compiler => "msvc";
+    protected override COutputMode OutputMode => COutputMode.MultipleFiles;
+}
+
+public sealed class GccMultiFileStrictC89AppTests : StrictC89AppTests
+{
+    public static new bool InThisRun => TestEnvironment.GccInThisRun;
+    protected override string Compiler => "gcc";
     protected override COutputMode OutputMode => COutputMode.MultipleFiles;
 }

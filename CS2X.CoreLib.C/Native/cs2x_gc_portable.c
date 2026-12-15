@@ -33,7 +33,7 @@
  *   Roots are the static fields of the program (cs2x_gc_static_roots), the variables the
  *   native runtime has registered (cs2x_gc_add_roots) and what the running code holds. The
  *   last is found in one of two ways. With register scanning the collector reads the
- *   registers (setjmp) and the stack, and every word that points into a cell keeps that
+ *   registers (CS2X_HOLD_REGISTERS) and the stack, and every word that points into a cell keeps that
  *   cell: such a word may be anything, also an address inside an object, or a reference
  *   that is no longer in use. With CS2X_SHADOW_STACK the generated code keeps its
  *   references in frames the collector walks (cs2x_gc_portable.h), and no stack is read.
@@ -287,6 +287,70 @@ char* cs2x_gc_find_stack_cold(void)
     return (char*)information.base_address + information.region_size;
 }
 
+
+#elif defined(__linux__)
+
+/*
+ * Linux (The Linux man-pages project: "mmap(2)", "munmap(2)"). As on Windows a range of
+ * addresses costs nothing until it is used: a page gets its memory, zeroed, when it is first
+ * written. So segments are large and are mapped whole, and there is nothing left to do when
+ * a part of one comes into use. MAP_NORESERVE: the system does not set swap space aside for
+ * the whole range in advance.
+ *
+ * The collector's own memory comes from mmap as well, never from malloc: a thread that is
+ * stopped for a collection may be inside malloc (cs2x_gc_portable_threads.c).
+ */
+#include <sys/mman.h>
+
+/* Blocks of the first segment (64 MB of addresses, 16 MB in a 32-bit program) and of one step of growth (256 KB). */
+#define CS2X_GC_FIRST_SEGMENT (sizeof(void*) >= 8 ? (size_t)16384 : (size_t)4096)
+#define CS2X_GC_COMMIT_STEP ((size_t)64)
+
+/* What cs2x_gc_os_alloc keeps in front of the memory it hands out: its size, which giving it back needs. */
+#define CS2X_GC_OS_HEADER (2 * sizeof(size_t))
+
+static void* cs2x_gc_os_reserve(size_t size)
+{
+    void* memory = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    return memory == MAP_FAILED ? NULL : memory;
+}
+
+static int cs2x_gc_os_commit(void* address, size_t size)
+{
+    (void)address;
+    (void)size;
+    return 1;
+}
+
+static void* cs2x_gc_os_alloc(size_t size)
+{
+    size_t* memory;
+    if (size > (size_t)-1 - CS2X_GC_OS_HEADER) return NULL;
+    memory = (size_t*)mmap(NULL, size + CS2X_GC_OS_HEADER, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (memory == (size_t*)MAP_FAILED) return NULL;
+    memory[0] = size + CS2X_GC_OS_HEADER;
+    return (char*)memory + CS2X_GC_OS_HEADER;
+}
+
+static void cs2x_gc_os_free(void* memory)
+{
+    size_t* start = (size_t*)((char*)memory - CS2X_GC_OS_HEADER);
+    (void)munmap(start, start[0]);
+}
+
+#if !defined(CS2X_SHADOW_STACK)
+/*
+ * The stack and the registers are read as on Windows. Nothing every Linux has tells where a
+ * stack ends, so the program's main has said it before anything else ran
+ * (CEmitter.WriteHooksAndMain, CPlatformSettings.MarksStackInMain), and a thread the
+ * program starts says it for its own stack (cs2x_gc_portable_threads.c).
+ */
+char* cs2x_gc_find_stack_cold(void)
+{
+    if (cs2x_gc_stack_cold == NULL) cs2x_fatal("the garbage collector was not told where the stack of the program ends");
+    return cs2x_gc_stack_cold;
+}
+#endif
 
 #else
 
@@ -967,9 +1031,9 @@ static void cs2x_gc_collect_now(void)
 #if defined(CS2X_SHADOW_STACK) /* cs2x-feature: shadow-stack */
     cs2x_gc_run_call(NULL);
 #else /* cs2x-feature */
-    /* setjmp stores the registers a function must preserve, which may hold references of the callers, in this frame. */
-    jmp_buf registers;
-    (void)setjmp(registers);
+    /* The registers a function must preserve, which may hold references of the callers, go into this frame (cs2x_runtime.h). */
+    cs2x_registers registers;
+    CS2X_HOLD_REGISTERS(registers);
     cs2x_gc_run_call((void*)registers);
 #endif /* cs2x-feature */
 }

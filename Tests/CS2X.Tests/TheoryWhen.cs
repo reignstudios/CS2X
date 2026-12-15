@@ -10,8 +10,9 @@ namespace CS2X.Tests;
 /// A theory that is part of a test run only when a static property of its class says so. When
 /// the property is false the theory has no tests in that run at all: nothing is listed, run
 /// or skipped. It is for the tests of the hosted platforms, which a run with BoehmGC has
-/// nothing of (TestEnvironment.HostedInThisRun). A row for every build, each of them skipped
-/// in such a run, is what this replaces.
+/// nothing of (TestEnvironment.HostedInThisRun), and for the tests of GCC, which is a compiler
+/// for Linux and not for Windows (TestEnvironment.GccInThisRun). A row for every build, each
+/// of them skipped in such a run, is what this replaces.
 /// </summary>
 [XunitTestCaseDiscoverer(typeof(TheoryWhenDiscoverer))]
 [AttributeUsage(AttributeTargets.Method, AllowMultiple = false)]
@@ -33,9 +34,41 @@ public sealed class TheoryWhenDiscoverer : TheoryDiscoverer
     {
         var when = (TheoryWhenAttribute)factAttribute;
         Type type = testMethod.TestClass.Class;
-        PropertyInfo property = type.GetProperty(when.Property, BindingFlags.Public | BindingFlags.Static | BindingFlags.FlattenHierarchy)
-            ?? throw new InvalidOperationException($"{type.Name} has no public static property '{when.Property}'.");
+        // The class itself first, then the classes it derives from: a class may give its own answer
+        // under the name its base class uses (the tests of GCC, which are for Linux only).
+        PropertyInfo? property = null;
+        for (Type? declaring = type; declaring != null && property == null; declaring = declaring.BaseType)
+        {
+            property = declaring.GetProperty(when.Property, BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly);
+        }
+        if (property == null) throw new InvalidOperationException($"{type.Name} has no public static property '{when.Property}'.");
         if (!(bool)property.GetValue(null)!) return new ValueTask<IReadOnlyCollection<IXunitTestCase>>(Array.Empty<IXunitTestCase>());
         return base.Discover(discoveryOptions, testMethod, factAttribute);
     }
+}
+
+/// <summary>
+/// A row of a theory for GCC: "gcc" and the values that follow it. The row is part of a test
+/// run only where GCC is a compiler CS2X builds with (TestEnvironment.GccInThisRun); on
+/// Windows the theory does not have it at all.
+/// </summary>
+[AttributeUsage(AttributeTargets.Method, AllowMultiple = true)]
+public sealed class GccDataAttribute : DataAttribute
+{
+    private readonly object?[] _row;
+
+    public GccDataAttribute(params object?[] values)
+    {
+        _row = new object?[] { "gcc" }.Concat(values ?? new object?[] { null }).ToArray();
+    }
+
+    public override ValueTask<IReadOnlyCollection<ITheoryDataRow>> GetData(MethodInfo testMethod, DisposalTracker disposalTracker)
+    {
+        IReadOnlyCollection<ITheoryDataRow> rows = TestEnvironment.GccInThisRun
+            ? new ITheoryDataRow[] { new TheoryDataRow(_row) }
+            : Array.Empty<ITheoryDataRow>();
+        return new ValueTask<IReadOnlyCollection<ITheoryDataRow>>(rows);
+    }
+
+    public override bool SupportsDiscoveryEnumeration() => true;
 }
