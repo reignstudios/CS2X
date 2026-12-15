@@ -219,9 +219,10 @@ public sealed class CPlatformSettings
         && Native!.Architecture is CpuArchitecture.X86 or CpuArchitecture.X64 or CpuArchitecture.Arm64;
 
     /// <summary>
-    /// The least a program allocates between two collections, in bytes, or null for the
-    /// collector's own rule. It is a property of the platform because it trades memory for speed,
-    /// and what is nothing on one platform is all there is on another.
+    /// With BoehmGC, the least a program allocates between two collections, in bytes, or null
+    /// for BoehmGC's own rule. PortableGC does not read this: it has one number for every
+    /// platform, 4 MB, and an option that sets another (CEmitter.MinimumAllocationDefault,
+    /// CEmitterOptions.CollectorMinimumAllocation).
     ///
     /// BoehmGC's own rule is a share of the live data it would have to scan, with no lower bound:
     /// a program with little live data collects about every 130 KB (measured: 40 million small
@@ -233,15 +234,14 @@ public sealed class CPlatformSettings
     /// little with one thread (measured in C alone: 4 MB and 16 MB are within 7 % of 1 MB). A
     /// program with much live data is not changed: there the collector's rule already gives more.
     ///
-    ///   platform                    least allocation between collections
+    ///   platform                    least allocation between collections, with BoehmGC
     ///   Windows, every version      1 MB
-    ///   anything else               the collector's rule (not measured on any other system,
-    ///                               and a small platform must not pay 1 MB)
+    ///   anything else               BoehmGC's rule
     ///
     /// It is a setting of the collector's build (CBuilder.BuildBoehm) and not of the program:
     /// the generated C is the same with any value.
     /// </summary>
-    public long? CollectorMinimumAllocation => IsWindows ? 1024 * 1024 : null;
+    public long? BoehmMinimumAllocation => IsWindows ? 1024 * 1024 : null;
 
     /// <summary>
     /// How the generic collections keep their items on this platform unless the build says

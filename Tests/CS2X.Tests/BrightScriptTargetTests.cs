@@ -196,6 +196,7 @@ public sealed class BrightScriptTargetTests
     [InlineData("--gc", "portable", "the garbage collector of a BrightScript program is the one of the Roku device that runs it")]
     [InlineData("--gc", "boehm", "the garbage collector of a BrightScript program is the one of the Roku device that runs it")]
     [InlineData("--bdwgc", "somewhere", "the garbage collector of a BrightScript program is the one of the Roku device that runs it")]
+    [InlineData("--gc-min-allocation", "4096", "the garbage collector of a BrightScript program is the one of the Roku device that runs it")]
     [InlineData("--collections", "memory", "the collections of a BrightScript program have one layout, the one of the target")]
     [InlineData("--collections", "speed", "the collections of a BrightScript program have one layout, the one of the target")]
     [InlineData("--thread-emulation=stackful", null, "BrightScript has no stack switch, so the threads of a BrightScript program are emulated without a stack per thread (--thread-emulation=nested, which the target uses by itself)")]

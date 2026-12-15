@@ -730,6 +730,7 @@ public sealed class HlslTargetTests
     [Theory]
     [InlineData("--run", "a shader is not a program that runs by itself")]
     [InlineData("--gc", "a shader allocates nothing, so it has no garbage collector")]
+    [InlineData("--gc-min-allocation", "a shader allocates nothing, so it has no garbage collector")]
     [InlineData("--multi-file", "a shader is always one file of HLSL, with both of its stages")]
     [InlineData("--collections", "a shader has no collections")]
     [InlineData("--null-checks", "a shader has no exceptions and no references")]
@@ -742,6 +743,7 @@ public sealed class HlslTargetTests
     {
         var arguments = new List<string> { HlslTestEnvironment.ProjectDirectory("Simple"), "--target", "hlsl", option };
         if (option == "--gc") arguments.Add("portable");
+        if (option == "--gc-min-allocation") arguments.Add("4096");
         if (option == "--collections") arguments.Add("speed");
         string output = Path.Combine(HlslTestEnvironment.ArtifactsDirectory, "cli-refused" + option);
         arguments.Add("-o");

@@ -25,10 +25,10 @@
  * A collection
  *
  *   starts when the program has allocated as much as was in use after the last collection,
- *   and at least CS2X_GC_MIN_BYTES_ALLOCD bytes, which the platform sets on the
- *   compiler's command line (the generated C does not depend on it). So the heap is about
- *   twice what the program uses, and the work of collecting stays in proportion to what the
- *   program allocates.
+ *   and at least CS2X_GC_MIN_BYTES_ALLOCD bytes: 4 MB on every platform, or what
+ *   "cs2x --gc-min-allocation" names. So the heap is about twice what the program uses and
+ *   never less than that many bytes of garbage ahead, and the work of collecting stays in
+ *   proportion to what the program allocates.
  *
  *   Roots are the static fields of the program (cs2x_gc_static_roots), the variables the
  *   native runtime has registered (cs2x_gc_add_roots) and what the running code holds. The
@@ -82,8 +82,8 @@
 #include <string.h>
 
 #if !defined(CS2X_GC_MIN_BYTES_ALLOCD)
-/* The collector's own rule, for a platform that sets none: small, so that a small platform keeps a small heap. */
-#define CS2X_GC_MIN_BYTES_ALLOCD 65536
+/* The least a program allocates between two collections, in bytes: 4 MB, the same on every platform. A build that names another defines this ("cs2x --gc-min-allocation"). */
+#define CS2X_GC_MIN_BYTES_ALLOCD 4194304
 #endif
 
 #define CS2X_GC_BLOCK ((size_t)4096)

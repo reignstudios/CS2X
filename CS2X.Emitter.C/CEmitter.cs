@@ -113,6 +113,21 @@ public sealed partial class CEmitter
                 $"BoehmGC (--gc boehm) is not allowed for platform '{_settings.Platform.Name}': BoehmGC is only for {PlatformCatalog.BoehmPlatforms}. " +
                 "Build the program with PortableGC, which is the default.");
         }
+        if (options.CollectorMinimumAllocation is { } minimumAllocation)
+        {
+            if (!string.Equals(options.GarbageCollector, PortableCollector, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new CEmitException(
+                    "The least allocation between two collections (--gc-min-allocation) is a setting of PortableGC, and the program is built with " +
+                    $"'{options.GarbageCollector}', which decides by its own rule when to collect. Build the program without the option, or with PortableGC, which is the default.");
+            }
+            if (minimumAllocation < MinimumAllocationLeast || minimumAllocation > MinimumAllocationMost)
+            {
+                throw new CEmitException(
+                    $"The least allocation between two collections (--gc-min-allocation) is from {MinimumAllocationLeast / 1024} KB to {MinimumAllocationMost / 1024} KB, " +
+                    $"and {minimumAllocation} bytes is outside that range.");
+            }
+        }
         if (options.ThreadEmulation != CThreadEmulation.None && !_settings.AllowsThreadEmulation)
         {
             NativePlatform? embedded = _settings.Platform is NativePlatform native ? PlatformCatalog.EmbeddedLike(native) : null;
@@ -272,6 +287,10 @@ public sealed partial class CEmitter
         }
         if (_shadow) result.Defines.Add(ShadowStackDefine);
         if (CooperativeThreads) result.Defines.Add(CooperativeThreadsDefine);
+        if (Portable && _options.CollectorMinimumAllocation is { } minimumAllocation)
+        {
+            result.Defines.Add(MinimumAllocationDefine + "=" + minimumAllocation.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
         if (Portable && _options.CollectorStress > 0) result.Defines.Add("CS2X_GC_STRESS=" + _options.CollectorStress.ToString(System.Globalization.CultureInfo.InvariantCulture));
         AddThreadSettings(result);
         Directory.CreateDirectory(result.OutputDirectory);

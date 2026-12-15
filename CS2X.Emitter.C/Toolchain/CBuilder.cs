@@ -224,13 +224,10 @@ public static partial class CBuilder
             includes = BoehmIncludeDirectories(boehm);
             collectorDefines.Add("GC_NOT_DLL");
         }
-        else if (settings.CollectorMinimumAllocation is { } minimumAllocation)
-        {
-            // The least a program allocates between two collections is the platform's. It is given
-            // to the compiler and not written into the generated C, which stays the same for
-            // every platform; cs2x_gc_portable.c has its own rule for a build without it.
-            collectorDefines.Add(MinimumAllocationDefine + "=" + minimumAllocation.ToString(CultureInfo.InvariantCulture));
-        }
+
+        // PortableGC is part of the program: the least it allocates between two collections is
+        // in cs2x_gc_portable.c (4 MB on every platform), and a build that names another has
+        // it among the macros of the program (CEmitResult.Defines), not here.
 
         string executable = options.ExecutablePath
             ?? Path.Combine(emit.OutputDirectory, emit.ProgramName + "-" + toolchain.Name + (IsWindows ? ".exe" : ""));
@@ -487,8 +484,8 @@ public static partial class CBuilder
         else if (result.ExitCode != 0) log.Append("Exit code ").Append(result.ExitCode).Append('\n');
     }
 
-    /// <summary>The macro that carries <see cref="CPlatformSettings.CollectorMinimumAllocation"/> into the collector's build.</summary>
-    public const string MinimumAllocationDefine = "CS2X_GC_MIN_BYTES_ALLOCD";
+    /// <summary>The macro that carries <see cref="CPlatformSettings.BoehmMinimumAllocation"/> into the build of BoehmGC.</summary>
+    public const string MinimumAllocationDefine = CEmitter.MinimumAllocationDefine;
 
     /// <summary>
     /// What is compiled instead of BoehmGC's extra/gc.c for a platform with a least allocation
@@ -552,12 +549,12 @@ public static partial class CBuilder
         }
 
         // The least allocation between two collections of the platform (CPlatformSettings.
-        // CollectorMinimumAllocation). BoehmGC has a function for it, GC_set_min_bytes_allocd, and
+        // BoehmMinimumAllocation). BoehmGC has a function for it, GC_set_min_bytes_allocd, and
         // no build setting, and the program's C must not depend on it. So the collector is
         // compiled through a file of a few lines (BoehmWithMinimumAllocation) that gives BoehmGC's
         // GC_init another name and defines the GC_init a program calls: the one of BoehmGC, then
         // the setting.
-        long? minimumAllocation = settings.CollectorMinimumAllocation;
+        long? minimumAllocation = settings.BoehmMinimumAllocation;
         if (minimumAllocation != null)
         {
             platformOptions.Add((toolchain.Kind == CCompilerKind.Msvc ? "/D" : "-D") + MinimumAllocationDefine + "=" + minimumAllocation.Value.ToString(CultureInfo.InvariantCulture));

@@ -109,6 +109,17 @@ public sealed class CEmitterOptions
 
 
     /// <summary>
+    /// With PortableGC, the least a program allocates between two collections, in bytes
+    /// ("cs2x --gc-min-allocation", which takes kilobytes). Null is the collector's own number,
+    /// 4 MB on every platform (CS2X_GC_MIN_BYTES_ALLOCD in cs2x_gc_portable.c). It is a lower
+    /// bound and nothing else: a program with more live data than this collects after it has
+    /// allocated as much as was live after the last collection, whatever this says. Between
+    /// <see cref="CEmitter.MinimumAllocationLeast"/> and <see cref="CEmitter.MinimumAllocationMost"/>.
+    /// An error with BoehmGC, which has its own rule.
+    /// </summary>
+    public long? CollectorMinimumAllocation { get; set; }
+
+    /// <summary>
     /// With PortableGC, for testing the collector and the code that shows it references: a
     /// number n above 0 makes every n-th allocation collect first (less often the longer the
     /// program runs), and what a collection finds unreachable is overwritten at once

@@ -135,6 +135,27 @@ public static class Program
                     notForPython.Add(argument);
                     notForBrightScript.Add(argument);
                     break;
+                case "--gc-min-allocation":
+                    {
+                        string? value = Next();
+                        if (value == null) return ExitUsage;
+                        long least = CEmitter.MinimumAllocationLeast / 1024;
+                        long most = CEmitter.MinimumAllocationMost / 1024;
+                        if (!long.TryParse(value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out long kilobytes)
+                            || kilobytes < least || kilobytes > most)
+                        {
+                            Console.Error.WriteLine(
+                                $"cs2x: '{value}' is not a least allocation between two collections. --gc-min-allocation takes a whole number of kilobytes " +
+                                $"from {least} to {most}; {CEmitter.MinimumAllocationDefault / 1024}, which is {CEmitter.MinimumAllocationDefault / (1024 * 1024)} MB, is the default.");
+                            return ExitUsage;
+                        }
+                        emitterOptions.CollectorMinimumAllocation = kilobytes * 1024;
+                        onlyC.Add(argument);
+                        notForJava.Add(argument);
+                        notForPython.Add(argument);
+                        notForBrightScript.Add(argument);
+                        break;
+                    }
                 case "--target":
                     {
                         string? value = Next();
@@ -318,6 +339,15 @@ public static class Program
             return ExitUsage;
         }
 
+        // The least allocation between two collections is PortableGC's: BoehmGC has its own rule, and no option of CS2X changes it.
+        if (emitterOptions.CollectorMinimumAllocation != null && !string.Equals(emitterOptions.GarbageCollector, CEmitter.PortableCollector, StringComparison.OrdinalIgnoreCase))
+        {
+            Console.Error.WriteLine(
+                "cs2x: option '--gc-min-allocation' is not for BoehmGC (--gc boehm): it sets the least a program allocates between two collections of PortableGC. " +
+                "BoehmGC decides by its own rule when to collect. Leave the option out, or build with PortableGC, which is the default.");
+            return ExitUsage;
+        }
+
         // Without --platform the program is for this machine. The target says whether it has anything for the platform.
         emitterOptions.Platform ??= target.DefaultPlatform ?? PlatformCatalog.Host();
         if (target.CannotBuildFor(emitterOptions.Platform) is string unsupported)
@@ -459,7 +489,7 @@ public static class Program
         string reason = option switch
         {
             "-c" or "--compiler" => "JavaScript is not compiled. --run runs the program with node.js",
-            "--gc" or "--bdwgc" => "the garbage collector of a JavaScript program is the one of the JavaScript engine that runs it",
+            "--gc" or "--bdwgc" or "--gc-min-allocation" => "the garbage collector of a JavaScript program is the one of the JavaScript engine that runs it",
             "--multi-file" => "a JavaScript program is always one file",
             "--collections" => "the collections of a JavaScript program have one layout, the one of the target",
             _ => "a JavaScript program has one thread"
@@ -550,7 +580,7 @@ public static class Program
     {
         string reason = option switch
         {
-            "--gc" or "--bdwgc" => "the garbage collector of a Java program is the one of the Java virtual machine that runs it",
+            "--gc" or "--bdwgc" or "--gc-min-allocation" => "the garbage collector of a Java program is the one of the Java virtual machine that runs it",
             "--single-file" => "a Java program is one .java file for each type, which is what --multi-file means",
             "--collections" => "the collections of a Java program have one layout, the one of the target",
 
@@ -659,7 +689,7 @@ public static class Program
         string reason = option switch
         {
             "-c" or "--compiler" => "Python is not compiled. --run runs the program with Python",
-            "--gc" or "--bdwgc" => "the garbage collector of a Python program is the one of the Python that runs it",
+            "--gc" or "--bdwgc" or "--gc-min-allocation" => "the garbage collector of a Python program is the one of the Python that runs it",
             "--multi-file" => "a Python program is always one file",
             "--collections" => "the collections of a Python program have one layout, the one of the target",
 
@@ -749,7 +779,7 @@ public static class Program
         string reason = option switch
         {
             "-c" or "--compiler" => "BrightScript is not compiled. --run runs the program in brs-node",
-            "--gc" or "--bdwgc" => "the garbage collector of a BrightScript program is the one of the Roku device that runs it",
+            "--gc" or "--bdwgc" or "--gc-min-allocation" => "the garbage collector of a BrightScript program is the one of the Roku device that runs it",
             "--multi-file" => "a BrightScript program is always one source file",
             "--collections" => "the collections of a BrightScript program have one layout, the one of the target",
 
@@ -845,7 +875,7 @@ public static class Program
         {
             "-o" or "--output" or "--target" or "--platform" or "-c" or "--compiler" or "--debug" or "-q" or "--quiet" or "--single-file" => null,
             "--run" => "a shader is not a program that runs by itself: graphics hardware runs it when a program draws with it",
-            "--gc" or "--bdwgc" => "a shader allocates nothing, so it has no garbage collector",
+            "--gc" or "--bdwgc" or "--gc-min-allocation" => "a shader allocates nothing, so it has no garbage collector",
             "--multi-file" => "a shader is always one file of HLSL, with both of its stages",
             "--collections" => "a shader has no collections",
             "--no-try-catch" => "a shader has no exceptions, so there is no try and catch to leave out",
@@ -1333,6 +1363,16 @@ public static class Program
                                          Not for the target hlsl: a shader allocates nothing.
                   --bdwgc <dir>          BoehmGC source tree, for --gc boehm with a compiler
                                          (default: the one CS2X_BDWGC names, else ThirdParty/bdwgc)
+                  --gc-min-allocation <KB>
+                                         the least a program allocates between two collections
+                                         of PortableGC, in kilobytes: 64 to 1048576 (default:
+                                         4096, which is 4 MB, on every platform). More is fewer
+                                         collections and that much more garbage in memory; less
+                                         is a smaller heap and more collections. It is a lower
+                                         bound only: a program with more live data than this
+                                         collects when it has allocated as much as was live
+                                         after the last collection. Refused with --gc boehm,
+                                         which has its own rule, and for every target but c.
 
             Performance and size options. A program is built for maximum performance by default:
             nothing is checked in order to raise an exception, and what a check would have caught
