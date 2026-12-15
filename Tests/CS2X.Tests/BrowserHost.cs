@@ -272,7 +272,11 @@ public static class BrowserHost
                 "user_pref('app.update.auto.migrated', true);\n" +
                 "user_pref('app.update.interval', 2000000000);\n" +
                 "user_pref('app.update.timerFirstInterval', 2000000000);\n" +
-                "user_pref('app.update.timerMinimumDelay', 2000000000);\n");
+                "user_pref('app.update.timerMinimumDelay', 2000000000);\n" +
+                // No studies and rollouts of Mozilla: one of them turns app.update.background.allowUpdatesForUnelevatedInstallations
+                // on, and Firefox then tests whether it may write to its own folder by creating and deleting "update.test" there.
+                "user_pref('app.shield.optoutstudies.enabled', false);\n" +
+                "user_pref('datareporting.healthreport.uploadEnabled', false);\n");
             foreach (string argument in new[] { "--headless", "--no-remote", "--wait-for-browser", "--profile", profile, url }) start.ArgumentList.Add(argument);
             start.Environment["XRE_CONSOLE_LOG"] = consoleLog;
         }
