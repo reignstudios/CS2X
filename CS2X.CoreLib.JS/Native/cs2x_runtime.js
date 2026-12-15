@@ -603,6 +603,60 @@ function cs2x_math_pow(value, power)
     return Math.pow(value, power);
 }
 
+/* ---- The bits of a float and a double ----------------------------------------------------- */
+
+/*
+ * CS2X.FloatBits, for the operators on the bits of a vector of float or double. A number is
+ * written into an array of one element and read from an array of integers over the same
+ * bytes, which is made when the first number is asked for. cs2x_bits_low is the index of the
+ * low half of a double in the array of its halves: 0 where the low byte comes first.
+ */
+var cs2x_bits_single = null;
+var cs2x_bits_int32 = null;
+var cs2x_bits_double = null;
+var cs2x_bits_halves = null;
+var cs2x_bits_low = 0;
+
+function cs2x_bits_start()
+{
+    cs2x_bits_single = new Float32Array(1);
+    cs2x_bits_int32 = new Int32Array(cs2x_bits_single.buffer);
+    cs2x_bits_double = new Float64Array(1);
+    cs2x_bits_halves = new Int32Array(cs2x_bits_double.buffer);
+    cs2x_bits_double[0] = 1;
+    cs2x_bits_low = cs2x_bits_halves[0] === 0 ? 0 : 1;
+}
+
+function cs2x_single_bits(value)
+{
+    if (cs2x_bits_single === null) cs2x_bits_start();
+    cs2x_bits_single[0] = value;
+    return cs2x_bits_int32[0];
+}
+
+function cs2x_bits_to_single(bits)
+{
+    if (cs2x_bits_single === null) cs2x_bits_start();
+    cs2x_bits_int32[0] = bits;
+    return cs2x_bits_single[0];
+}
+
+function cs2x_double_bits(value)
+{
+    if (cs2x_bits_single === null) cs2x_bits_start();
+    cs2x_bits_double[0] = value;
+    cs2x_hi = cs2x_bits_halves[1 - cs2x_bits_low];
+    return cs2x_bits_halves[cs2x_bits_low];
+}
+
+function cs2x_bits_to_double(lo, hi)
+{
+    if (cs2x_bits_single === null) cs2x_bits_start();
+    cs2x_bits_halves[cs2x_bits_low] = lo;
+    cs2x_bits_halves[1 - cs2x_bits_low] = hi;
+    return cs2x_bits_double[0];
+}
+
 /* ---- Strings ------------------------------------------------------------------------------ */
 
 /* new string(char[], start, length): the array is a Uint16Array. */

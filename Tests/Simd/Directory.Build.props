@@ -1,10 +1,12 @@
 <Project>
 
   <!--
-    Programs of the tests of the vector types of System.Numerics and System.Runtime.Intrinsics,
-    which only the C target has (Tests\CS2X.Tests\SimdTests.cs; DOCS.md, "Vectors and SIMD"). The applications of Tests\Apps
-    are run by every target, so these are a set of their own. They share the settings of the
-    test applications.
+    Programs of the tests of the vector types of System.Numerics and System.Runtime.Intrinsics
+    (Tests\CS2X.Tests\SimdTests.cs for the C target and its SIMD, SoftwareVectorTests.cs for
+    the targets that compute the types in software; DOCS.md, "Vectors and SIMD" and "Vectors
+    on the other targets"). The HLSL target does not have the types and the applications of
+    Tests\Apps are run by every target, so these are a set of their own. They share the
+    settings of the test applications.
   -->
   <Import Project="$(MSBuildThisFileDirectory)..\Apps\Directory.Build.props" />
 

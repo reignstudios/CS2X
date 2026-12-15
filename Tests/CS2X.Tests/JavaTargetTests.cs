@@ -197,7 +197,7 @@ public sealed class JavaTargetTests
     [InlineData("--gc-min-allocation", "4096", "the garbage collector of a Java program is the one of the Java virtual machine that runs it")]
     [InlineData("--collections", "memory", "the collections of a Java program have one layout, the one of the target")]
     [InlineData("--collections", "speed", "the collections of a Java program have one layout, the one of the target")]
-    [InlineData("--no-simd", null, "only the target c has the vector types of System.Numerics, so a Java program has no SIMD to turn off")]
+    [InlineData("--no-simd", null, "a Java program computes the vector types in Java: it has no SIMD to turn off")]
     [InlineData("--cpu-level", "x86-64-v3", "a Java program is not built for a processor: the Java virtual machine that runs it decides which instructions compute it")]
     [InlineData("--cpu-level", "none", "a Java program is not built for a processor: the Java virtual machine that runs it decides which instructions compute it")]
     [InlineData("--simd-vector", "avx2", "a Java program is not built for a processor: the Java virtual machine that runs it decides which instructions compute it")]

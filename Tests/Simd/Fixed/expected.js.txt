@@ -1,0 +1,1850 @@
+-- Vector64<sbyte> (8 elements)
+a = <1, -2, 3, -4, 5, -6, 7, -8>
+b = <3, 3, 3, 3, -5, -5, -5, -5>
+zero = <0, 0, 0, 0, 0, 0, 0, 0>
+one = <1, 1, 1, 1, 1, 1, 1, 1>
+a + b = <4, 1, 6, -1, 0, -11, 2, -13>
+a - b = <-2, -5, 0, -7, 10, -1, 12, -3>
+a * b = <3, -6, 9, -12, -25, 30, -35, 40>
+a * 2 = <2, -4, 6, -8, 10, -12, 14, -16>
+2 * a = <2, -4, 6, -8, 10, -12, 14, -16>
+a / 2 = <0, -1, 1, -2, 2, -3, 3, -4>
+a / b|1 = <0, 0, 1, -1, -1, 1, -1, 1>
+-a = <-1, 2, -3, 4, -5, 6, -7, 8>
+abs(a - b) = <2, 5, 0, 7, 10, 1, 12, 3>
+min = <1, -2, 3, -4, -5, -6, -5, -8>
+max = <3, 3, 3, 3, 5, -5, 7, -5>
+sqrt(abs(a)) = <1, 1, 1, 2, 2, 2, 2, 2>
+sum(a) = -4
+dot(a, b) = 4
+named = <6, -3, 12, -9, 10, -23, 16, -29>
+select(a < b, a, b) = <1, -2, 3, -4, -5, -6, -5, -8>
+select(a <= b, one, zero) = <1, 1, 1, 1, 0, 1, 0, 1>
+select(a > b, one, zero) = <0, 0, 0, 0, 1, 0, 1, 0>
+select(a >= b, one, zero) = <0, 0, 1, 0, 1, 0, 1, 0>
+select(a == b, one, zero) = <0, 0, 1, 0, 0, 0, 0, 0>
+less: all False, any True
+less or equal: all False, any True
+greater: all False, any True
+greater or equal: all False, any True
+equals: all False, any True
+a == same: True, a == b: False, a != b: True, Equals: False
+a & mask = <1, -2, 0, -4, 0, -6, 0, -8>
+a | zero = <1, -2, 3, -4, 5, -6, 7, -8>
+a ^ a = <0, 0, 0, 0, 0, 0, 0, 0>
+and not = <0, 0, 3, 0, 5, 0, 7, 0>
+~zero == all bits set: True
+with element = <1, -2, 3, -4, 5, -6, 7, 2>
+first 1 1, last -8
+copied: 0 4 1 6 -1 0 -11 2 -13 0
+copied to the start: 3 -5 -13
+hash equal: True
+-- Vector64<byte> (8 elements)
+a = <1, 2, 3, 4, 5, 6, 7, 8>
+b = <3, 3, 3, 3, 5, 5, 5, 5>
+zero = <0, 0, 0, 0, 0, 0, 0, 0>
+one = <1, 1, 1, 1, 1, 1, 1, 1>
+a + b = <4, 5, 6, 7, 10, 11, 12, 13>
+a - b = <254, 255, 0, 1, 0, 1, 2, 3>
+a * b = <3, 6, 9, 12, 25, 30, 35, 40>
+a * 2 = <2, 4, 6, 8, 10, 12, 14, 16>
+2 * a = <2, 4, 6, 8, 10, 12, 14, 16>
+a / 2 = <0, 1, 1, 2, 2, 3, 3, 4>
+a / b|1 = <0, 0, 1, 1, 1, 1, 1, 1>
+-a = <255, 254, 253, 252, 251, 250, 249, 248>
+abs(a - b) = <254, 255, 0, 1, 0, 1, 2, 3>
+min = <1, 2, 3, 3, 5, 5, 5, 5>
+max = <3, 3, 3, 4, 5, 6, 7, 8>
+sqrt(abs(a)) = <1, 1, 1, 2, 2, 2, 2, 2>
+sum(a) = 36
+dot(a, b) = 160
+named = <6, 9, 12, 15, 20, 23, 26, 29>
+select(a < b, a, b) = <1, 2, 3, 3, 5, 5, 5, 5>
+select(a <= b, one, zero) = <1, 1, 1, 0, 1, 0, 0, 0>
+select(a > b, one, zero) = <0, 0, 0, 1, 0, 1, 1, 1>
+select(a >= b, one, zero) = <0, 0, 1, 1, 1, 1, 1, 1>
+select(a == b, one, zero) = <0, 0, 1, 0, 1, 0, 0, 0>
+less: all False, any True
+less or equal: all False, any True
+greater: all False, any True
+greater or equal: all False, any True
+equals: all False, any True
+a == same: True, a == b: False, a != b: True, Equals: False
+a & mask = <1, 2, 0, 0, 0, 0, 0, 0>
+a | zero = <1, 2, 3, 4, 5, 6, 7, 8>
+a ^ a = <0, 0, 0, 0, 0, 0, 0, 0>
+and not = <0, 0, 3, 4, 5, 6, 7, 8>
+~zero == all bits set: True
+with element = <1, 2, 3, 4, 5, 6, 7, 2>
+first 1 1, last 8
+copied: 0 4 5 6 7 10 11 12 13 0
+copied to the start: 3 5 13
+hash equal: True
+-- Vector64<short> (4 elements)
+a = <1, -2, 300, -400>
+b = <3, 3, -5, -5>
+zero = <0, 0, 0, 0>
+one = <1, 1, 1, 1>
+a + b = <4, 1, 295, -405>
+a - b = <-2, -5, 305, -395>
+a * b = <3, -6, -1500, 2000>
+a * 2 = <2, -4, 600, -800>
+2 * a = <2, -4, 600, -800>
+a / 2 = <0, -1, 150, -200>
+a / b|1 = <0, 0, -60, 80>
+-a = <-1, 2, -300, 400>
+abs(a - b) = <2, 5, 305, 395>
+min = <1, -2, -5, -400>
+max = <3, 3, 300, -5>
+sqrt(abs(a)) = <1, 1, 17, 20>
+sum(a) = -101
+dot(a, b) = 497
+named = <6, -3, 895, -1205>
+select(a < b, a, b) = <1, -2, -5, -400>
+select(a <= b, one, zero) = <1, 1, 0, 1>
+select(a > b, one, zero) = <0, 0, 1, 0>
+select(a >= b, one, zero) = <0, 0, 1, 0>
+select(a == b, one, zero) = <0, 0, 0, 0>
+less: all False, any True
+less or equal: all False, any True
+greater: all False, any True
+greater or equal: all False, any True
+equals: all False, any False
+a == same: True, a == b: False, a != b: True, Equals: False
+a & mask = <1, -2, 0, -400>
+a | zero = <1, -2, 300, -400>
+a ^ a = <0, 0, 0, 0>
+and not = <0, 0, 300, 0>
+~zero == all bits set: True
+with element = <1, -2, 300, 2>
+first 1 1, last -400
+copied: 0 4 1 295 -405 0
+copied to the start: 3 -5 -405
+hash equal: True
+-- Vector64<ushort> (4 elements)
+a = <1, 2, 300, 400>
+b = <3, 3, 5, 5>
+zero = <0, 0, 0, 0>
+one = <1, 1, 1, 1>
+a + b = <4, 5, 305, 405>
+a - b = <65534, 65535, 295, 395>
+a * b = <3, 6, 1500, 2000>
+a * 2 = <2, 4, 600, 800>
+2 * a = <2, 4, 600, 800>
+a / 2 = <0, 1, 150, 200>
+a / b|1 = <0, 0, 60, 80>
+-a = <65535, 65534, 65236, 65136>
+abs(a - b) = <65534, 65535, 295, 395>
+min = <1, 2, 5, 5>
+max = <3, 3, 300, 400>
+sqrt(abs(a)) = <1, 1, 17, 20>
+sum(a) = 703
+dot(a, b) = 3509
+named = <6, 9, 905, 1205>
+select(a < b, a, b) = <1, 2, 5, 5>
+select(a <= b, one, zero) = <1, 1, 0, 0>
+select(a > b, one, zero) = <0, 0, 1, 1>
+select(a >= b, one, zero) = <0, 0, 1, 1>
+select(a == b, one, zero) = <0, 0, 0, 0>
+less: all False, any True
+less or equal: all False, any True
+greater: all False, any True
+greater or equal: all False, any True
+equals: all False, any False
+a == same: True, a == b: False, a != b: True, Equals: False
+a & mask = <1, 2, 0, 0>
+a | zero = <1, 2, 300, 400>
+a ^ a = <0, 0, 0, 0>
+and not = <0, 0, 300, 400>
+~zero == all bits set: True
+with element = <1, 2, 300, 2>
+first 1 1, last 400
+copied: 0 4 5 305 405 0
+copied to the start: 3 5 405
+hash equal: True
+-- Vector64<int> (2 elements)
+a = <1, -2>
+b = <3, -2>
+zero = <0, 0>
+one = <1, 1>
+a + b = <4, -4>
+a - b = <-2, 0>
+a * b = <3, 4>
+a * 2 = <2, -4>
+2 * a = <2, -4>
+a / 2 = <0, -1>
+a / b|1 = <0, 2>
+-a = <-1, 2>
+abs(a - b) = <2, 0>
+min = <1, -2>
+max = <3, -2>
+sqrt(abs(a)) = <1, 1>
+sum(a) = -1
+dot(a, b) = 7
+named = <6, -8>
+select(a < b, a, b) = <1, -2>
+select(a <= b, one, zero) = <1, 1>
+select(a > b, one, zero) = <0, 0>
+select(a >= b, one, zero) = <0, 1>
+select(a == b, one, zero) = <0, 1>
+less: all False, any True
+less or equal: all True, any True
+greater: all False, any False
+greater or equal: all False, any True
+equals: all False, any True
+a == same: True, a == b: False, a != b: True, Equals: False
+a & mask = <1, 0>
+a | zero = <1, -2>
+a ^ a = <0, 0>
+and not = <0, -2>
+~zero == all bits set: True
+with element = <1, 2>
+first 1 1, last -2
+copied: 0 4 -4 0
+copied to the start: 3 -2 -4
+hash equal: True
+-- Vector64<uint> (2 elements)
+a = <1, 2>
+b = <3, 2>
+zero = <0, 0>
+one = <1, 1>
+a + b = <4, 4>
+a - b = <4294967294, 0>
+a * b = <3, 4>
+a * 2 = <2, 4>
+2 * a = <2, 4>
+a / 2 = <0, 1>
+a / b|1 = <0, 0>
+-a = <4294967295, 4294967294>
+abs(a - b) = <4294967294, 0>
+min = <1, 2>
+max = <3, 2>
+sqrt(abs(a)) = <1, 1>
+sum(a) = 3
+dot(a, b) = 7
+named = <6, 8>
+select(a < b, a, b) = <1, 2>
+select(a <= b, one, zero) = <1, 1>
+select(a > b, one, zero) = <0, 0>
+select(a >= b, one, zero) = <0, 1>
+select(a == b, one, zero) = <0, 1>
+less: all False, any True
+less or equal: all True, any True
+greater: all False, any False
+greater or equal: all False, any True
+equals: all False, any True
+a == same: True, a == b: False, a != b: True, Equals: False
+a & mask = <1, 0>
+a | zero = <1, 2>
+a ^ a = <0, 0>
+and not = <0, 2>
+~zero == all bits set: True
+with element = <1, 2>
+first 1 1, last 2
+copied: 0 4 4 0
+copied to the start: 3 2 4
+hash equal: True
+-- Vector64<long> (1 elements)
+a = <5000000000>
+b = <-3>
+zero = <0>
+one = <1>
+a + b = <4999999997>
+a - b = <5000000003>
+a * b = <-15000000000>
+a * 2 = <10000000000>
+2 * a = <10000000000>
+a / 2 = <2500000000>
+a / b|1 = <-1666666666>
+-a = <-5000000000>
+abs(a - b) = <5000000003>
+min = <-3>
+max = <5000000000>
+sqrt(abs(a)) = <70710>
+sum(a) = 5000000000
+dot(a, b) = -15000000000
+named = <14999999997>
+select(a < b, a, b) = <-3>
+select(a <= b, one, zero) = <0>
+select(a > b, one, zero) = <1>
+select(a >= b, one, zero) = <1>
+select(a == b, one, zero) = <0>
+less: all False, any False
+less or equal: all False, any False
+greater: all True, any True
+greater or equal: all True, any True
+equals: all False, any False
+a == same: True, a == b: False, a != b: True, Equals: False
+a & mask = <0>
+a | zero = <5000000000>
+a ^ a = <0>
+and not = <5000000000>
+~zero == all bits set: True
+with element = <2>
+first 5000000000 5000000000, last 5000000000
+copied: 0 4999999997 0
+copied to the start: -3 -3 4999999997
+hash equal: True
+-- Vector64<ulong> (1 elements)
+a = <5000000000>
+b = <3>
+zero = <0>
+one = <1>
+a + b = <5000000003>
+a - b = <4999999997>
+a * b = <15000000000>
+a * 2 = <10000000000>
+2 * a = <10000000000>
+a / 2 = <2500000000>
+a / b|1 = <1666666666>
+-a = <18446744068709551616>
+abs(a - b) = <4999999997>
+min = <3>
+max = <5000000000>
+sqrt(abs(a)) = <70710>
+sum(a) = 5000000000
+dot(a, b) = 15000000000
+named = <15000000003>
+select(a < b, a, b) = <3>
+select(a <= b, one, zero) = <0>
+select(a > b, one, zero) = <1>
+select(a >= b, one, zero) = <1>
+select(a == b, one, zero) = <0>
+less: all False, any False
+less or equal: all False, any False
+greater: all True, any True
+greater or equal: all True, any True
+equals: all False, any False
+a == same: True, a == b: False, a != b: True, Equals: False
+a & mask = <0>
+a | zero = <5000000000>
+a ^ a = <0>
+and not = <5000000000>
+~zero == all bits set: True
+with element = <2>
+first 5000000000 5000000000, last 5000000000
+copied: 0 5000000003 0
+copied to the start: 3 3 5000000003
+hash equal: True
+-- Vector64<float> (2 elements)
+a = <1.5, -2.25>
+b = <3, -2.25>
+zero = <0, 0>
+one = <1, 1>
+a + b = <4.5, -4.5>
+a - b = <-1.5, 0>
+a * b = <4.5, 5.0625>
+a * 2 = <3, -4.5>
+2 * a = <3, -4.5>
+a / 2 = <0.75, -1.125>
+a / b|1 = <NaN, NaN>
+-a = <-1.5, 2.25>
+abs(a - b) = <1.5, 0>
+min = <1.5, -2.25>
+max = <3, -2.25>
+sqrt(abs(a)) = <1.2247449, 1.5>
+sum(a) = -0.75
+dot(a, b) = 9.5625
+named = <7.5, -9>
+select(a < b, a, b) = <1.5, -2.25>
+select(a <= b, one, zero) = <1, 1>
+select(a > b, one, zero) = <0, 0>
+select(a >= b, one, zero) = <0, 1>
+select(a == b, one, zero) = <0, 1>
+less: all False, any True
+less or equal: all True, any True
+greater: all False, any False
+greater or equal: all False, any True
+equals: all False, any True
+a == same: True, a == b: False, a != b: True, Equals: False
+a & mask = <1.5, 0>
+a | zero = <1.5, -2.25>
+a ^ a = <0, 0>
+and not = <0, -2.25>
+~zero == all bits set: False
+with element = <1.5, 2>
+first 1.5 1.5, last -2.25
+copied: 0 4.5 -4.5 0
+copied to the start: 3 -2.25 -4.5
+hash equal: True
+-- Vector64<double> (1 elements)
+a = <1.5>
+b = <-3>
+zero = <0>
+one = <1>
+a + b = <-1.5>
+a - b = <4.5>
+a * b = <-4.5>
+a * 2 = <3>
+2 * a = <3>
+a / 2 = <0.75>
+a / b|1 = <NaN>
+-a = <-1.5>
+abs(a - b) = <4.5>
+min = <-3>
+max = <1.5>
+sqrt(abs(a)) = <1.224744871391589>
+sum(a) = 1.5
+dot(a, b) = -4.5
+named = <1.5>
+select(a < b, a, b) = <-3>
+select(a <= b, one, zero) = <0>
+select(a > b, one, zero) = <1>
+select(a >= b, one, zero) = <1>
+select(a == b, one, zero) = <0>
+less: all False, any False
+less or equal: all False, any False
+greater: all True, any True
+greater or equal: all True, any True
+equals: all False, any False
+a == same: True, a == b: False, a != b: True, Equals: False
+a & mask = <0>
+a | zero = <1.5>
+a ^ a = <0>
+and not = <1.5>
+~zero == all bits set: False
+with element = <2>
+first 1.5 1.5, last 1.5
+copied: 0 -1.5 0
+copied to the start: -3 -3 -1.5
+hash equal: True
+-- Vector64 wrapping
+int max + 1 = <-2147483648, -2147483648>
+int min - 1 = <2147483647, 2147483647>
+-int min = <-2147483648, -2147483648>
+abs(int min) = <-2147483648, -2147483648>
+int 65537 * 65537 = <131073, 131073>
+ushort 65535 * 65535 = <1, 1, 1, 1>
+short 300 * 300 = <24464, 24464, 24464, 24464>
+sbyte 100 + 100 = <-56, -56, -56, -56, -56, -56, -56, -56>
+sbyte -128 - 1 = <127, 127, 127, 127, 127, 127, 127, 127>
+abs(sbyte -128) = <-128, -128, -128, -128, -128, -128, -128, -128>
+byte 200 + 100 = <44, 44, 44, 44, 44, 44, 44, 44>
+byte 16 * 17 = <16, 16, 16, 16, 16, 16, 16, 16>
+-byte 1 = <255, 255, 255, 255, 255, 255, 255, 255>
+uint 0 - 1 = <4294967295, 4294967295>
+uint 65537 * 65537 = <131073, 131073>
+long max + 1 = <-9223372036854775808>
+long * long = <-2446744073709551616>
+abs(long min + 1) = <9223372036854775807>
+ulong 0 - 1 = <18446744073709551615>
+uint max > 1 = <1, 1>
+int -1 > 1 = <0, 0>
+byte 200 > 100 = <1, 1, 1, 1, 1, 1, 1, 1>
+byte 200 <= 100 = <0, 0, 0, 0, 0, 0, 0, 0>
+sbyte -56 > 100 = <0, 0, 0, 0, 0, 0, 0, 0>
+ushort 40000 > 100 = <1, 1, 1, 1>
+ushort 40000 >= 40000 = <1, 1, 1, 1>
+ulong max > 1 = <1>
+long min < -1 = <1>
+min(uint max, 1) = <1, 1>
+max(ushort max, 1) = <65535, 65535, 65535, 65535>
+min(sbyte -128, 1) = <-128, -128, -128, -128, -128, -128, -128, -128>
+max(long min, -1) = <-1>
+min(ulong max, 1) = <1>
+-- Vector64 floats
+a == same: False, any: True
+select(a == a, one, zero) = <1, 0>
+select(a < b, one, zero) = <0, 0>
+select(a >= b, one, zero) = <0, 0>
+1 / -a: NaN, 1 / abs(a): NaN
+a * a = <∞, ∞>
+1 / 0 = <∞, ∞>
+sum in order: 1E+08
+dot in order: 1E+08
+sqrt = <1.4142135623730951>
+d * d - d = <2>
+sqrt(float) = <1.4142135, 1.4142135>
+-- Vector128<sbyte> (16 elements)
+a = <1, -2, 3, -4, 5, -6, 7, -8, 9, -10, 11, -12, 13, -14, 15, -16>
+b = <3, 3, 3, 3, -5, -5, -5, -5, 9, 9, 9, 9, 0, 0, 0, 0>
+zero = <0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>
+one = <1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1>
+a + b = <4, 1, 6, -1, 0, -11, 2, -13, 18, -1, 20, -3, 13, -14, 15, -16>
+a - b = <-2, -5, 0, -7, 10, -1, 12, -3, 0, -19, 2, -21, 13, -14, 15, -16>
+a * b = <3, -6, 9, -12, -25, 30, -35, 40, 81, -90, 99, -108, 0, 0, 0, 0>
+a * 2 = <2, -4, 6, -8, 10, -12, 14, -16, 18, -20, 22, -24, 26, -28, 30, -32>
+2 * a = <2, -4, 6, -8, 10, -12, 14, -16, 18, -20, 22, -24, 26, -28, 30, -32>
+a / 2 = <0, -1, 1, -2, 2, -3, 3, -4, 4, -5, 5, -6, 6, -7, 7, -8>
+a / b|1 = <0, 0, 1, -1, -1, 1, -1, 1, 1, -1, 1, -1, 13, -14, 15, -16>
+-a = <-1, 2, -3, 4, -5, 6, -7, 8, -9, 10, -11, 12, -13, 14, -15, 16>
+abs(a - b) = <2, 5, 0, 7, 10, 1, 12, 3, 0, 19, 2, 21, 13, 14, 15, 16>
+min = <1, -2, 3, -4, -5, -6, -5, -8, 9, -10, 9, -12, 0, -14, 0, -16>
+max = <3, 3, 3, 3, 5, -5, 7, -5, 9, 9, 11, 9, 13, 0, 15, 0>
+sqrt(abs(a)) = <1, 1, 1, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 4>
+sum(a) = -8
+dot(a, b) = -14
+named = <6, -3, 12, -9, 10, -23, 16, -29, 36, -21, 42, -27, 39, -42, 45, -48>
+select(a < b, a, b) = <1, -2, 3, -4, -5, -6, -5, -8, 9, -10, 9, -12, 0, -14, 0, -16>
+select(a <= b, one, zero) = <1, 1, 1, 1, 0, 1, 0, 1, 1, 1, 0, 1, 0, 1, 0, 1>
+select(a > b, one, zero) = <0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 1, 0, 1, 0>
+select(a >= b, one, zero) = <0, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0>
+select(a == b, one, zero) = <0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0>
+less: all False, any True
+less or equal: all False, any True
+greater: all False, any True
+greater or equal: all False, any True
+equals: all False, any True
+a == same: True, a == b: False, a != b: True, Equals: False
+a & mask = <1, -2, 0, -4, 0, -6, 0, -8, 0, -10, 0, -12, 0, -14, 0, -16>
+a | zero = <1, -2, 3, -4, 5, -6, 7, -8, 9, -10, 11, -12, 13, -14, 15, -16>
+a ^ a = <0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>
+and not = <0, 0, 3, 0, 5, 0, 7, 0, 9, 0, 11, 0, 13, 0, 15, 0>
+~zero == all bits set: True
+with element = <1, -2, 3, -4, 5, -6, 7, -8, 9, -10, 11, -12, 13, -14, 15, 2>
+first 1 1, last -16
+copied: 0 4 1 6 -1 0 -11 2 -13 18 -1 20 -3 13 -14 15 -16 0
+copied to the start: 3 0 -16
+hash equal: True
+-- Vector128<byte> (16 elements)
+a = <1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 250>
+b = <3, 3, 3, 3, 5, 5, 5, 5, 9, 9, 9, 9, 200, 200, 200, 200>
+zero = <0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>
+one = <1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1>
+a + b = <4, 5, 6, 7, 10, 11, 12, 13, 18, 19, 20, 21, 213, 214, 215, 194>
+a - b = <254, 255, 0, 1, 0, 1, 2, 3, 0, 1, 2, 3, 69, 70, 71, 50>
+a * b = <3, 6, 9, 12, 25, 30, 35, 40, 81, 90, 99, 108, 40, 240, 184, 80>
+a * 2 = <2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 244>
+2 * a = <2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 244>
+a / 2 = <0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 125>
+a / b|1 = <0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1>
+-a = <255, 254, 253, 252, 251, 250, 249, 248, 247, 246, 245, 244, 243, 242, 241, 6>
+abs(a - b) = <254, 255, 0, 1, 0, 1, 2, 3, 0, 1, 2, 3, 69, 70, 71, 50>
+min = <1, 2, 3, 3, 5, 5, 5, 5, 9, 9, 9, 9, 13, 14, 15, 200>
+max = <3, 3, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 200, 200, 200, 250>
+sqrt(abs(a)) = <1, 1, 1, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 15>
+sum(a) = 114
+dot(a, b) = 58
+named = <6, 9, 12, 15, 20, 23, 26, 29, 36, 39, 42, 45, 239, 242, 245, 182>
+select(a < b, a, b) = <1, 2, 3, 3, 5, 5, 5, 5, 9, 9, 9, 9, 13, 14, 15, 200>
+select(a <= b, one, zero) = <1, 1, 1, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 0>
+select(a > b, one, zero) = <0, 0, 0, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 0, 0, 1>
+select(a >= b, one, zero) = <0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1>
+select(a == b, one, zero) = <0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0>
+less: all False, any True
+less or equal: all False, any True
+greater: all False, any True
+greater or equal: all False, any True
+equals: all False, any True
+a == same: True, a == b: False, a != b: True, Equals: False
+a & mask = <1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 13, 14, 15, 0>
+a | zero = <1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 250>
+a ^ a = <0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>
+and not = <0, 0, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 0, 0, 0, 250>
+~zero == all bits set: True
+with element = <1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 2>
+first 1 1, last 250
+copied: 0 4 5 6 7 10 11 12 13 18 19 20 21 213 214 215 194 0
+copied to the start: 3 200 194
+hash equal: True
+-- Vector128<short> (8 elements)
+a = <1, -2, 300, -400, 5000, -6000, 7, -8>
+b = <3, 3, -5, -5, 5000, 9, 0, 0>
+zero = <0, 0, 0, 0, 0, 0, 0, 0>
+one = <1, 1, 1, 1, 1, 1, 1, 1>
+a + b = <4, 1, 295, -405, 10000, -5991, 7, -8>
+a - b = <-2, -5, 305, -395, 0, -6009, 7, -8>
+a * b = <3, -6, -1500, 2000, 30784, 11536, 0, 0>
+a * 2 = <2, -4, 600, -800, 10000, -12000, 14, -16>
+2 * a = <2, -4, 600, -800, 10000, -12000, 14, -16>
+a / 2 = <0, -1, 150, -200, 2500, -3000, 3, -4>
+a / b|1 = <0, 0, -60, 80, 0, -666, 7, -8>
+-a = <-1, 2, -300, 400, -5000, 6000, -7, 8>
+abs(a - b) = <2, 5, 305, 395, 0, 6009, 7, 8>
+min = <1, -2, -5, -400, 5000, -6000, 0, -8>
+max = <3, 3, 300, -5, 5000, 9, 7, 0>
+sqrt(abs(a)) = <1, 1, 17, 20, 70, 77, 2, 2>
+sum(a) = -1102
+dot(a, b) = -22719
+named = <6, -3, 895, -1205, 20000, -17991, 21, -24>
+select(a < b, a, b) = <1, -2, -5, -400, 5000, -6000, 0, -8>
+select(a <= b, one, zero) = <1, 1, 0, 1, 1, 1, 0, 1>
+select(a > b, one, zero) = <0, 0, 1, 0, 0, 0, 1, 0>
+select(a >= b, one, zero) = <0, 0, 1, 0, 1, 0, 1, 0>
+select(a == b, one, zero) = <0, 0, 0, 0, 1, 0, 0, 0>
+less: all False, any True
+less or equal: all False, any True
+greater: all False, any True
+greater or equal: all False, any True
+equals: all False, any True
+a == same: True, a == b: False, a != b: True, Equals: False
+a & mask = <1, -2, 0, -400, 0, -6000, 0, -8>
+a | zero = <1, -2, 300, -400, 5000, -6000, 7, -8>
+a ^ a = <0, 0, 0, 0, 0, 0, 0, 0>
+and not = <0, 0, 300, 0, 5000, 0, 7, 0>
+~zero == all bits set: True
+with element = <1, -2, 300, -400, 5000, -6000, 7, 2>
+first 1 1, last -8
+copied: 0 4 1 295 -405 10000 -5991 7 -8 0
+copied to the start: 3 0 -8
+hash equal: True
+-- Vector128<ushort> (8 elements)
+a = <1, 2, 300, 400, 5000, 60000, 7, 8>
+b = <3, 3, 5, 5, 5000, 9, 40000, 0>
+zero = <0, 0, 0, 0, 0, 0, 0, 0>
+one = <1, 1, 1, 1, 1, 1, 1, 1>
+a + b = <4, 5, 305, 405, 10000, 60009, 40007, 8>
+a - b = <65534, 65535, 295, 395, 0, 59991, 25543, 8>
+a * b = <3, 6, 1500, 2000, 30784, 15712, 17856, 0>
+a * 2 = <2, 4, 600, 800, 10000, 54464, 14, 16>
+2 * a = <2, 4, 600, 800, 10000, 54464, 14, 16>
+a / 2 = <0, 1, 150, 200, 2500, 30000, 3, 4>
+a / b|1 = <0, 0, 60, 80, 0, 6666, 0, 8>
+-a = <65535, 65534, 65236, 65136, 60536, 5536, 65529, 65528>
+abs(a - b) = <65534, 65535, 295, 395, 0, 59991, 25543, 8>
+min = <1, 2, 5, 5, 5000, 9, 7, 0>
+max = <3, 3, 300, 400, 5000, 60000, 40000, 8>
+sqrt(abs(a)) = <1, 1, 17, 20, 70, 244, 2, 2>
+sum(a) = 182
+dot(a, b) = 2325
+named = <6, 9, 905, 1205, 20000, 48937, 40021, 24>
+select(a < b, a, b) = <1, 2, 5, 5, 5000, 9, 7, 0>
+select(a <= b, one, zero) = <1, 1, 0, 0, 1, 0, 1, 0>
+select(a > b, one, zero) = <0, 0, 1, 1, 0, 1, 0, 1>
+select(a >= b, one, zero) = <0, 0, 1, 1, 1, 1, 0, 1>
+select(a == b, one, zero) = <0, 0, 0, 0, 1, 0, 0, 0>
+less: all False, any True
+less or equal: all False, any True
+greater: all False, any True
+greater or equal: all False, any True
+equals: all False, any True
+a == same: True, a == b: False, a != b: True, Equals: False
+a & mask = <1, 2, 0, 0, 0, 0, 7, 0>
+a | zero = <1, 2, 300, 400, 5000, 60000, 7, 8>
+a ^ a = <0, 0, 0, 0, 0, 0, 0, 0>
+and not = <0, 0, 300, 400, 5000, 60000, 0, 8>
+~zero == all bits set: True
+with element = <1, 2, 300, 400, 5000, 60000, 7, 2>
+first 1 1, last 8
+copied: 0 4 5 305 405 10000 60009 40007 8 0
+copied to the start: 3 0 8
+hash equal: True
+-- Vector128<int> (4 elements)
+a = <1, -2, 300000, -400000>
+b = <3, -2, -5, 70000>
+zero = <0, 0, 0, 0>
+one = <1, 1, 1, 1>
+a + b = <4, -4, 299995, -330000>
+a - b = <-2, 0, 300005, -470000>
+a * b = <3, 4, -1500000, 2064771072>
+a * 2 = <2, -4, 600000, -800000>
+2 * a = <2, -4, 600000, -800000>
+a / 2 = <0, -1, 150000, -200000>
+a / b|1 = <0, 2, -60000, -5>
+-a = <-1, 2, -300000, 400000>
+abs(a - b) = <2, 0, 300005, 470000>
+min = <1, -2, -5, -400000>
+max = <3, -2, 300000, 70000>
+sqrt(abs(a)) = <1, 1, 547, 632>
+sum(a) = -100001
+dot(a, b) = 2063271079
+named = <6, -8, 899995, -1130000>
+select(a < b, a, b) = <1, -2, -5, -400000>
+select(a <= b, one, zero) = <1, 1, 0, 1>
+select(a > b, one, zero) = <0, 0, 1, 0>
+select(a >= b, one, zero) = <0, 1, 1, 0>
+select(a == b, one, zero) = <0, 1, 0, 0>
+less: all False, any True
+less or equal: all False, any True
+greater: all False, any True
+greater or equal: all False, any True
+equals: all False, any True
+a == same: True, a == b: False, a != b: True, Equals: False
+a & mask = <1, 0, 0, -400000>
+a | zero = <1, -2, 300000, -400000>
+a ^ a = <0, 0, 0, 0>
+and not = <0, -2, 300000, 0>
+~zero == all bits set: True
+with element = <1, -2, 300000, 2>
+first 1 1, last -400000
+copied: 0 4 -4 299995 -330000 0
+copied to the start: 3 70000 -330000
+hash equal: True
+-- Vector128<uint> (4 elements)
+a = <1, 2, 300000, 4000000000>
+b = <3, 2, 5, 70000>
+zero = <0, 0, 0, 0>
+one = <1, 1, 1, 1>
+a + b = <4, 4, 300005, 4000070000>
+a - b = <4294967294, 0, 299995, 3999930000>
+a * b = <3, 4, 1500000, 2492039168>
+a * 2 = <2, 4, 600000, 3705032704>
+2 * a = <2, 4, 600000, 3705032704>
+a / 2 = <0, 1, 150000, 2000000000>
+a / b|1 = <0, 0, 60000, 57142>
+-a = <4294967295, 4294967294, 4294667296, 294967296>
+abs(a - b) = <4294967294, 0, 299995, 3999930000>
+min = <1, 2, 5, 70000>
+max = <3, 2, 300000, 4000000000>
+sqrt(abs(a)) = <1, 1, 547, 63245>
+sum(a) = 4000300003
+dot(a, b) = 2493539175
+named = <6, 8, 900005, 3410135408>
+select(a < b, a, b) = <1, 2, 5, 70000>
+select(a <= b, one, zero) = <1, 1, 0, 0>
+select(a > b, one, zero) = <0, 0, 1, 1>
+select(a >= b, one, zero) = <0, 1, 1, 1>
+select(a == b, one, zero) = <0, 1, 0, 0>
+less: all False, any True
+less or equal: all False, any True
+greater: all False, any True
+greater or equal: all False, any True
+equals: all False, any True
+a == same: True, a == b: False, a != b: True, Equals: False
+a & mask = <1, 0, 0, 0>
+a | zero = <1, 2, 300000, 4000000000>
+a ^ a = <0, 0, 0, 0>
+and not = <0, 2, 300000, 4000000000>
+~zero == all bits set: True
+with element = <1, 2, 300000, 2>
+first 1 1, last 4000000000
+copied: 0 4 4 300005 4000070000 0
+copied to the start: 3 70000 4000070000
+hash equal: True
+-- Vector128<long> (2 elements)
+a = <5000000000, -6>
+b = <-3, 7000000000>
+zero = <0, 0>
+one = <1, 1>
+a + b = <4999999997, 6999999994>
+a - b = <5000000003, -7000000006>
+a * b = <-15000000000, -42000000000>
+a * 2 = <10000000000, -12>
+2 * a = <10000000000, -12>
+a / 2 = <2500000000, -3>
+a / b|1 = <-1666666666, 0>
+-a = <-5000000000, 6>
+abs(a - b) = <5000000003, 7000000006>
+min = <-3, -6>
+max = <5000000000, 7000000000>
+sqrt(abs(a)) = <70710, 2>
+sum(a) = 4999999994
+dot(a, b) = -57000000000
+named = <14999999997, 6999999982>
+select(a < b, a, b) = <-3, -6>
+select(a <= b, one, zero) = <0, 1>
+select(a > b, one, zero) = <1, 0>
+select(a >= b, one, zero) = <1, 0>
+select(a == b, one, zero) = <0, 0>
+less: all False, any True
+less or equal: all False, any True
+greater: all False, any True
+greater or equal: all False, any True
+equals: all False, any False
+a == same: True, a == b: False, a != b: True, Equals: False
+a & mask = <0, -6>
+a | zero = <5000000000, -6>
+a ^ a = <0, 0>
+and not = <5000000000, 0>
+~zero == all bits set: True
+with element = <5000000000, 2>
+first 5000000000 5000000000, last -6
+copied: 0 4999999997 6999999994 0
+copied to the start: -3 7000000000 6999999994
+hash equal: True
+-- Vector128<ulong> (2 elements)
+a = <5000000000, 18000000000000000000>
+b = <3, 7000000000>
+zero = <0, 0>
+one = <1, 1>
+a + b = <5000000003, 18000000007000000000>
+a - b = <4999999997, 17999999993000000000>
+a * b = <15000000000, 12150463280053223424>
+a * 2 = <10000000000, 17553255926290448384>
+2 * a = <10000000000, 17553255926290448384>
+a / 2 = <2500000000, 9000000000000000000>
+a / b|1 = <1666666666, 2571428571>
+-a = <18446744068709551616, 446744073709551616>
+abs(a - b) = <4999999997, 17999999993000000000>
+min = <3, 7000000000>
+max = <5000000000, 18000000000000000000>
+sqrt(abs(a)) = <70710, 4242640687>
+sum(a) = 18000000005000000000
+dot(a, b) = 12150463295053223424
+named = <15000000003, 17106511859580896768>
+select(a < b, a, b) = <3, 7000000000>
+select(a <= b, one, zero) = <0, 0>
+select(a > b, one, zero) = <1, 1>
+select(a >= b, one, zero) = <1, 1>
+select(a == b, one, zero) = <0, 0>
+less: all False, any False
+less or equal: all False, any False
+greater: all True, any True
+greater or equal: all True, any True
+equals: all False, any False
+a == same: True, a == b: False, a != b: True, Equals: False
+a & mask = <0, 0>
+a | zero = <5000000000, 18000000000000000000>
+a ^ a = <0, 0>
+and not = <5000000000, 18000000000000000000>
+~zero == all bits set: True
+with element = <5000000000, 2>
+first 5000000000 5000000000, last 18000000000000000000
+copied: 0 5000000003 18000000007000000000 0
+copied to the start: 3 7000000000 18000000007000000000
+hash equal: True
+-- Vector128<float> (4 elements)
+a = <1.5, -2.25, 300, -0.125>
+b = <3, -2.25, -5.5, 64>
+zero = <0, 0, 0, 0>
+one = <1, 1, 1, 1>
+a + b = <4.5, -4.5, 294.5, 63.875>
+a - b = <-1.5, 0, 305.5, -64.125>
+a * b = <4.5, 5.0625, -1650, -8>
+a * 2 = <3, -4.5, 600, -0.25>
+2 * a = <3, -4.5, 600, -0.25>
+a / 2 = <0.75, -1.125, 150, -0.0625>
+a / b|1 = <NaN, NaN, NaN, -0>
+-a = <-1.5, 2.25, -300, 0.125>
+abs(a - b) = <1.5, 0, 305.5, 64.125>
+min = <1.5, -2.25, -5.5, -0.125>
+max = <3, -2.25, 300, 64>
+sqrt(abs(a)) = <1.2247449, 1.5, 17.320509, 0.35355338>
+sum(a) = 299.125
+dot(a, b) = -1648.4375
+named = <7.5, -9, 894.5, 63.625>
+select(a < b, a, b) = <1.5, -2.25, -5.5, -0.125>
+select(a <= b, one, zero) = <1, 1, 0, 1>
+select(a > b, one, zero) = <0, 0, 1, 0>
+select(a >= b, one, zero) = <0, 1, 1, 0>
+select(a == b, one, zero) = <0, 1, 0, 0>
+less: all False, any True
+less or equal: all False, any True
+greater: all False, any True
+greater or equal: all False, any True
+equals: all False, any True
+a == same: True, a == b: False, a != b: True, Equals: False
+a & mask = <1.5, 0, 0, -0.125>
+a | zero = <1.5, -2.25, 300, -0.125>
+a ^ a = <0, 0, 0, 0>
+and not = <0, -2.25, 300, 0>
+~zero == all bits set: False
+with element = <1.5, -2.25, 300, 2>
+first 1.5 1.5, last -0.125
+copied: 0 4.5 -4.5 294.5 63.875 0
+copied to the start: 3 64 63.875
+hash equal: True
+-- Vector128<double> (2 elements)
+a = <1.5, -2.25>
+b = <-3, 6.5>
+zero = <0, 0>
+one = <1, 1>
+a + b = <-1.5, 4.25>
+a - b = <4.5, -8.75>
+a * b = <-4.5, -14.625>
+a * 2 = <3, -4.5>
+2 * a = <3, -4.5>
+a / 2 = <0.75, -1.125>
+a / b|1 = <NaN, NaN>
+-a = <-1.5, 2.25>
+abs(a - b) = <4.5, 8.75>
+min = <-3, -2.25>
+max = <1.5, 6.5>
+sqrt(abs(a)) = <1.224744871391589, 1.5>
+sum(a) = -0.75
+dot(a, b) = -19.125
+named = <1.5, -0.25>
+select(a < b, a, b) = <-3, -2.25>
+select(a <= b, one, zero) = <0, 1>
+select(a > b, one, zero) = <1, 0>
+select(a >= b, one, zero) = <1, 0>
+select(a == b, one, zero) = <0, 0>
+less: all False, any True
+less or equal: all False, any True
+greater: all False, any True
+greater or equal: all False, any True
+equals: all False, any False
+a == same: True, a == b: False, a != b: True, Equals: False
+a & mask = <0, -2.25>
+a | zero = <1.5, -2.25>
+a ^ a = <0, 0>
+and not = <1.5, 0>
+~zero == all bits set: False
+with element = <1.5, 2>
+first 1.5 1.5, last -2.25
+copied: 0 -1.5 4.25 0
+copied to the start: -3 6.5 4.25
+hash equal: True
+-- Vector128 wrapping
+int max + 1 = <-2147483648, -2147483648, -2147483648, -2147483648>
+int min - 1 = <2147483647, 2147483647, 2147483647, 2147483647>
+-int min = <-2147483648, -2147483648, -2147483648, -2147483648>
+abs(int min) = <-2147483648, -2147483648, -2147483648, -2147483648>
+int 65537 * 65537 = <131073, 131073, 131073, 131073>
+ushort 65535 * 65535 = <1, 1, 1, 1, 1, 1, 1, 1>
+short 300 * 300 = <24464, 24464, 24464, 24464, 24464, 24464, 24464, 24464>
+sbyte 100 + 100 = <-56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56>
+sbyte -128 - 1 = <127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127>
+abs(sbyte -128) = <-128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128>
+byte 200 + 100 = <44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44>
+byte 16 * 17 = <16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16>
+-byte 1 = <255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255>
+uint 0 - 1 = <4294967295, 4294967295, 4294967295, 4294967295>
+uint 65537 * 65537 = <131073, 131073, 131073, 131073>
+long max + 1 = <-9223372036854775808, -9223372036854775808>
+long * long = <-2446744073709551616, -2446744073709551616>
+abs(long min + 1) = <9223372036854775807, 9223372036854775807>
+ulong 0 - 1 = <18446744073709551615, 18446744073709551615>
+uint max > 1 = <1, 1, 1, 1>
+int -1 > 1 = <0, 0, 0, 0>
+byte 200 > 100 = <1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1>
+byte 200 <= 100 = <0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>
+sbyte -56 > 100 = <0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>
+ushort 40000 > 100 = <1, 1, 1, 1, 1, 1, 1, 1>
+ushort 40000 >= 40000 = <1, 1, 1, 1, 1, 1, 1, 1>
+ulong max > 1 = <1, 1>
+long min < -1 = <1, 1>
+min(uint max, 1) = <1, 1, 1, 1>
+max(ushort max, 1) = <65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535>
+min(sbyte -128, 1) = <-128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128>
+max(long min, -1) = <-1, -1>
+min(ulong max, 1) = <1, 1>
+-- Vector128 floats
+a == same: False, any: True
+select(a == a, one, zero) = <1, 0, 1, 1>
+select(a < b, one, zero) = <0, 0, 0, 0>
+select(a >= b, one, zero) = <0, 0, 1, 1>
+1 / -a: -1E-30, 1 / abs(a): 1E-30
+a * a = <∞, ∞, ∞, ∞>
+1 / 0 = <∞, ∞, ∞, ∞>
+sum in order: 2
+dot in order: 2
+sqrt = <1.4142135623730951, 0.31622776601683794>
+d * d - d = <2, -0.09>
+sqrt(float) = <1.4142135, 1.4142135, 1.4142135, 1.4142135>
+-- Vector256<sbyte> (32 elements)
+a = <1, -2, 3, -4, 5, -6, 7, -8, 9, -10, 11, -12, 13, -14, 15, -16, 1, -2, 3, -4, 5, -6, 7, -8, 9, -10, 11, -12, 13, -14, 15, -16>
+b = <3, 3, 3, 3, -5, -5, -5, -5, 9, 9, 9, 9, 0, 0, 0, 0, 3, 3, 3, 3, -5, -5, -5, -5, 9, 9, 9, 9, 0, 0, 0, 0>
+zero = <0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>
+one = <1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1>
+a + b = <4, 1, 6, -1, 0, -11, 2, -13, 18, -1, 20, -3, 13, -14, 15, -16, 4, 1, 6, -1, 0, -11, 2, -13, 18, -1, 20, -3, 13, -14, 15, -16>
+a - b = <-2, -5, 0, -7, 10, -1, 12, -3, 0, -19, 2, -21, 13, -14, 15, -16, -2, -5, 0, -7, 10, -1, 12, -3, 0, -19, 2, -21, 13, -14, 15, -16>
+a * b = <3, -6, 9, -12, -25, 30, -35, 40, 81, -90, 99, -108, 0, 0, 0, 0, 3, -6, 9, -12, -25, 30, -35, 40, 81, -90, 99, -108, 0, 0, 0, 0>
+a * 2 = <2, -4, 6, -8, 10, -12, 14, -16, 18, -20, 22, -24, 26, -28, 30, -32, 2, -4, 6, -8, 10, -12, 14, -16, 18, -20, 22, -24, 26, -28, 30, -32>
+2 * a = <2, -4, 6, -8, 10, -12, 14, -16, 18, -20, 22, -24, 26, -28, 30, -32, 2, -4, 6, -8, 10, -12, 14, -16, 18, -20, 22, -24, 26, -28, 30, -32>
+a / 2 = <0, -1, 1, -2, 2, -3, 3, -4, 4, -5, 5, -6, 6, -7, 7, -8, 0, -1, 1, -2, 2, -3, 3, -4, 4, -5, 5, -6, 6, -7, 7, -8>
+a / b|1 = <0, 0, 1, -1, -1, 1, -1, 1, 1, -1, 1, -1, 13, -14, 15, -16, 0, 0, 1, -1, -1, 1, -1, 1, 1, -1, 1, -1, 13, -14, 15, -16>
+-a = <-1, 2, -3, 4, -5, 6, -7, 8, -9, 10, -11, 12, -13, 14, -15, 16, -1, 2, -3, 4, -5, 6, -7, 8, -9, 10, -11, 12, -13, 14, -15, 16>
+abs(a - b) = <2, 5, 0, 7, 10, 1, 12, 3, 0, 19, 2, 21, 13, 14, 15, 16, 2, 5, 0, 7, 10, 1, 12, 3, 0, 19, 2, 21, 13, 14, 15, 16>
+min = <1, -2, 3, -4, -5, -6, -5, -8, 9, -10, 9, -12, 0, -14, 0, -16, 1, -2, 3, -4, -5, -6, -5, -8, 9, -10, 9, -12, 0, -14, 0, -16>
+max = <3, 3, 3, 3, 5, -5, 7, -5, 9, 9, 11, 9, 13, 0, 15, 0, 3, 3, 3, 3, 5, -5, 7, -5, 9, 9, 11, 9, 13, 0, 15, 0>
+sqrt(abs(a)) = <1, 1, 1, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 4, 1, 1, 1, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 4>
+sum(a) = -16
+dot(a, b) = -28
+named = <6, -3, 12, -9, 10, -23, 16, -29, 36, -21, 42, -27, 39, -42, 45, -48, 6, -3, 12, -9, 10, -23, 16, -29, 36, -21, 42, -27, 39, -42, 45, -48>
+select(a < b, a, b) = <1, -2, 3, -4, -5, -6, -5, -8, 9, -10, 9, -12, 0, -14, 0, -16, 1, -2, 3, -4, -5, -6, -5, -8, 9, -10, 9, -12, 0, -14, 0, -16>
+select(a <= b, one, zero) = <1, 1, 1, 1, 0, 1, 0, 1, 1, 1, 0, 1, 0, 1, 0, 1, 1, 1, 1, 1, 0, 1, 0, 1, 1, 1, 0, 1, 0, 1, 0, 1>
+select(a > b, one, zero) = <0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 1, 0, 1, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 1, 0, 1, 0>
+select(a >= b, one, zero) = <0, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 0, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0>
+select(a == b, one, zero) = <0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0>
+less: all False, any True
+less or equal: all False, any True
+greater: all False, any True
+greater or equal: all False, any True
+equals: all False, any True
+a == same: True, a == b: False, a != b: True, Equals: False
+a & mask = <1, -2, 0, -4, 0, -6, 0, -8, 0, -10, 0, -12, 0, -14, 0, -16, 1, -2, 0, -4, 0, -6, 0, -8, 0, -10, 0, -12, 0, -14, 0, -16>
+a | zero = <1, -2, 3, -4, 5, -6, 7, -8, 9, -10, 11, -12, 13, -14, 15, -16, 1, -2, 3, -4, 5, -6, 7, -8, 9, -10, 11, -12, 13, -14, 15, -16>
+a ^ a = <0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>
+and not = <0, 0, 3, 0, 5, 0, 7, 0, 9, 0, 11, 0, 13, 0, 15, 0, 0, 0, 3, 0, 5, 0, 7, 0, 9, 0, 11, 0, 13, 0, 15, 0>
+~zero == all bits set: True
+with element = <1, -2, 3, -4, 5, -6, 7, -8, 9, -10, 11, -12, 13, -14, 15, -16, 1, -2, 3, -4, 5, -6, 7, -8, 9, -10, 11, -12, 13, -14, 15, 2>
+first 1 1, last -16
+copied: 0 4 1 6 -1 0 -11 2 -13 18 -1 20 -3 13 -14 15 -16 4 1 6 -1 0 -11 2 -13 18 -1 20 -3 13 -14 15 -16 0
+copied to the start: 3 0 -16
+hash equal: True
+-- Vector256<byte> (32 elements)
+a = <1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 250, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 250>
+b = <3, 3, 3, 3, 5, 5, 5, 5, 9, 9, 9, 9, 200, 200, 200, 200, 3, 3, 3, 3, 5, 5, 5, 5, 9, 9, 9, 9, 200, 200, 200, 200>
+zero = <0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>
+one = <1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1>
+a + b = <4, 5, 6, 7, 10, 11, 12, 13, 18, 19, 20, 21, 213, 214, 215, 194, 4, 5, 6, 7, 10, 11, 12, 13, 18, 19, 20, 21, 213, 214, 215, 194>
+a - b = <254, 255, 0, 1, 0, 1, 2, 3, 0, 1, 2, 3, 69, 70, 71, 50, 254, 255, 0, 1, 0, 1, 2, 3, 0, 1, 2, 3, 69, 70, 71, 50>
+a * b = <3, 6, 9, 12, 25, 30, 35, 40, 81, 90, 99, 108, 40, 240, 184, 80, 3, 6, 9, 12, 25, 30, 35, 40, 81, 90, 99, 108, 40, 240, 184, 80>
+a * 2 = <2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 244, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 244>
+2 * a = <2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 244, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 244>
+a / 2 = <0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 125, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 125>
+a / b|1 = <0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1>
+-a = <255, 254, 253, 252, 251, 250, 249, 248, 247, 246, 245, 244, 243, 242, 241, 6, 255, 254, 253, 252, 251, 250, 249, 248, 247, 246, 245, 244, 243, 242, 241, 6>
+abs(a - b) = <254, 255, 0, 1, 0, 1, 2, 3, 0, 1, 2, 3, 69, 70, 71, 50, 254, 255, 0, 1, 0, 1, 2, 3, 0, 1, 2, 3, 69, 70, 71, 50>
+min = <1, 2, 3, 3, 5, 5, 5, 5, 9, 9, 9, 9, 13, 14, 15, 200, 1, 2, 3, 3, 5, 5, 5, 5, 9, 9, 9, 9, 13, 14, 15, 200>
+max = <3, 3, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 200, 200, 200, 250, 3, 3, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 200, 200, 200, 250>
+sqrt(abs(a)) = <1, 1, 1, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 15, 1, 1, 1, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 15>
+sum(a) = 228
+dot(a, b) = 116
+named = <6, 9, 12, 15, 20, 23, 26, 29, 36, 39, 42, 45, 239, 242, 245, 182, 6, 9, 12, 15, 20, 23, 26, 29, 36, 39, 42, 45, 239, 242, 245, 182>
+select(a < b, a, b) = <1, 2, 3, 3, 5, 5, 5, 5, 9, 9, 9, 9, 13, 14, 15, 200, 1, 2, 3, 3, 5, 5, 5, 5, 9, 9, 9, 9, 13, 14, 15, 200>
+select(a <= b, one, zero) = <1, 1, 1, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 0>
+select(a > b, one, zero) = <0, 0, 0, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 0, 0, 1>
+select(a >= b, one, zero) = <0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1>
+select(a == b, one, zero) = <0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0>
+less: all False, any True
+less or equal: all False, any True
+greater: all False, any True
+greater or equal: all False, any True
+equals: all False, any True
+a == same: True, a == b: False, a != b: True, Equals: False
+a & mask = <1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 13, 14, 15, 0, 1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 13, 14, 15, 0>
+a | zero = <1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 250, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 250>
+a ^ a = <0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>
+and not = <0, 0, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 0, 0, 0, 250, 0, 0, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 0, 0, 0, 250>
+~zero == all bits set: True
+with element = <1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 250, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 2>
+first 1 1, last 250
+copied: 0 4 5 6 7 10 11 12 13 18 19 20 21 213 214 215 194 4 5 6 7 10 11 12 13 18 19 20 21 213 214 215 194 0
+copied to the start: 3 200 194
+hash equal: True
+-- Vector256<short> (16 elements)
+a = <1, -2, 300, -400, 5000, -6000, 7, -8, 1, -2, 300, -400, 5000, -6000, 7, -8>
+b = <3, 3, -5, -5, 5000, 9, 0, 0, 3, 3, -5, -5, 5000, 9, 0, 0>
+zero = <0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>
+one = <1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1>
+a + b = <4, 1, 295, -405, 10000, -5991, 7, -8, 4, 1, 295, -405, 10000, -5991, 7, -8>
+a - b = <-2, -5, 305, -395, 0, -6009, 7, -8, -2, -5, 305, -395, 0, -6009, 7, -8>
+a * b = <3, -6, -1500, 2000, 30784, 11536, 0, 0, 3, -6, -1500, 2000, 30784, 11536, 0, 0>
+a * 2 = <2, -4, 600, -800, 10000, -12000, 14, -16, 2, -4, 600, -800, 10000, -12000, 14, -16>
+2 * a = <2, -4, 600, -800, 10000, -12000, 14, -16, 2, -4, 600, -800, 10000, -12000, 14, -16>
+a / 2 = <0, -1, 150, -200, 2500, -3000, 3, -4, 0, -1, 150, -200, 2500, -3000, 3, -4>
+a / b|1 = <0, 0, -60, 80, 0, -666, 7, -8, 0, 0, -60, 80, 0, -666, 7, -8>
+-a = <-1, 2, -300, 400, -5000, 6000, -7, 8, -1, 2, -300, 400, -5000, 6000, -7, 8>
+abs(a - b) = <2, 5, 305, 395, 0, 6009, 7, 8, 2, 5, 305, 395, 0, 6009, 7, 8>
+min = <1, -2, -5, -400, 5000, -6000, 0, -8, 1, -2, -5, -400, 5000, -6000, 0, -8>
+max = <3, 3, 300, -5, 5000, 9, 7, 0, 3, 3, 300, -5, 5000, 9, 7, 0>
+sqrt(abs(a)) = <1, 1, 17, 20, 70, 77, 2, 2, 1, 1, 17, 20, 70, 77, 2, 2>
+sum(a) = -2204
+dot(a, b) = 20098
+named = <6, -3, 895, -1205, 20000, -17991, 21, -24, 6, -3, 895, -1205, 20000, -17991, 21, -24>
+select(a < b, a, b) = <1, -2, -5, -400, 5000, -6000, 0, -8, 1, -2, -5, -400, 5000, -6000, 0, -8>
+select(a <= b, one, zero) = <1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1>
+select(a > b, one, zero) = <0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0>
+select(a >= b, one, zero) = <0, 0, 1, 0, 1, 0, 1, 0, 0, 0, 1, 0, 1, 0, 1, 0>
+select(a == b, one, zero) = <0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0>
+less: all False, any True
+less or equal: all False, any True
+greater: all False, any True
+greater or equal: all False, any True
+equals: all False, any True
+a == same: True, a == b: False, a != b: True, Equals: False
+a & mask = <1, -2, 0, -400, 0, -6000, 0, -8, 1, -2, 0, -400, 0, -6000, 0, -8>
+a | zero = <1, -2, 300, -400, 5000, -6000, 7, -8, 1, -2, 300, -400, 5000, -6000, 7, -8>
+a ^ a = <0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>
+and not = <0, 0, 300, 0, 5000, 0, 7, 0, 0, 0, 300, 0, 5000, 0, 7, 0>
+~zero == all bits set: True
+with element = <1, -2, 300, -400, 5000, -6000, 7, -8, 1, -2, 300, -400, 5000, -6000, 7, 2>
+first 1 1, last -8
+copied: 0 4 1 295 -405 10000 -5991 7 -8 4 1 295 -405 10000 -5991 7 -8 0
+copied to the start: 3 0 -8
+hash equal: True
+-- Vector256<ushort> (16 elements)
+a = <1, 2, 300, 400, 5000, 60000, 7, 8, 1, 2, 300, 400, 5000, 60000, 7, 8>
+b = <3, 3, 5, 5, 5000, 9, 40000, 0, 3, 3, 5, 5, 5000, 9, 40000, 0>
+zero = <0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>
+one = <1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1>
+a + b = <4, 5, 305, 405, 10000, 60009, 40007, 8, 4, 5, 305, 405, 10000, 60009, 40007, 8>
+a - b = <65534, 65535, 295, 395, 0, 59991, 25543, 8, 65534, 65535, 295, 395, 0, 59991, 25543, 8>
+a * b = <3, 6, 1500, 2000, 30784, 15712, 17856, 0, 3, 6, 1500, 2000, 30784, 15712, 17856, 0>
+a * 2 = <2, 4, 600, 800, 10000, 54464, 14, 16, 2, 4, 600, 800, 10000, 54464, 14, 16>
+2 * a = <2, 4, 600, 800, 10000, 54464, 14, 16, 2, 4, 600, 800, 10000, 54464, 14, 16>
+a / 2 = <0, 1, 150, 200, 2500, 30000, 3, 4, 0, 1, 150, 200, 2500, 30000, 3, 4>
+a / b|1 = <0, 0, 60, 80, 0, 6666, 0, 8, 0, 0, 60, 80, 0, 6666, 0, 8>
+-a = <65535, 65534, 65236, 65136, 60536, 5536, 65529, 65528, 65535, 65534, 65236, 65136, 60536, 5536, 65529, 65528>
+abs(a - b) = <65534, 65535, 295, 395, 0, 59991, 25543, 8, 65534, 65535, 295, 395, 0, 59991, 25543, 8>
+min = <1, 2, 5, 5, 5000, 9, 7, 0, 1, 2, 5, 5, 5000, 9, 7, 0>
+max = <3, 3, 300, 400, 5000, 60000, 40000, 8, 3, 3, 300, 400, 5000, 60000, 40000, 8>
+sqrt(abs(a)) = <1, 1, 17, 20, 70, 244, 2, 2, 1, 1, 17, 20, 70, 244, 2, 2>
+sum(a) = 364
+dot(a, b) = 4650
+named = <6, 9, 905, 1205, 20000, 48937, 40021, 24, 6, 9, 905, 1205, 20000, 48937, 40021, 24>
+select(a < b, a, b) = <1, 2, 5, 5, 5000, 9, 7, 0, 1, 2, 5, 5, 5000, 9, 7, 0>
+select(a <= b, one, zero) = <1, 1, 0, 0, 1, 0, 1, 0, 1, 1, 0, 0, 1, 0, 1, 0>
+select(a > b, one, zero) = <0, 0, 1, 1, 0, 1, 0, 1, 0, 0, 1, 1, 0, 1, 0, 1>
+select(a >= b, one, zero) = <0, 0, 1, 1, 1, 1, 0, 1, 0, 0, 1, 1, 1, 1, 0, 1>
+select(a == b, one, zero) = <0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0>
+less: all False, any True
+less or equal: all False, any True
+greater: all False, any True
+greater or equal: all False, any True
+equals: all False, any True
+a == same: True, a == b: False, a != b: True, Equals: False
+a & mask = <1, 2, 0, 0, 0, 0, 7, 0, 1, 2, 0, 0, 0, 0, 7, 0>
+a | zero = <1, 2, 300, 400, 5000, 60000, 7, 8, 1, 2, 300, 400, 5000, 60000, 7, 8>
+a ^ a = <0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>
+and not = <0, 0, 300, 400, 5000, 60000, 0, 8, 0, 0, 300, 400, 5000, 60000, 0, 8>
+~zero == all bits set: True
+with element = <1, 2, 300, 400, 5000, 60000, 7, 8, 1, 2, 300, 400, 5000, 60000, 7, 2>
+first 1 1, last 8
+copied: 0 4 5 305 405 10000 60009 40007 8 4 5 305 405 10000 60009 40007 8 0
+copied to the start: 3 0 8
+hash equal: True
+-- Vector256<int> (8 elements)
+a = <1, -2, 300000, -400000, 1, -2, 300000, -400000>
+b = <3, -2, -5, 70000, 3, -2, -5, 70000>
+zero = <0, 0, 0, 0, 0, 0, 0, 0>
+one = <1, 1, 1, 1, 1, 1, 1, 1>
+a + b = <4, -4, 299995, -330000, 4, -4, 299995, -330000>
+a - b = <-2, 0, 300005, -470000, -2, 0, 300005, -470000>
+a * b = <3, 4, -1500000, 2064771072, 3, 4, -1500000, 2064771072>
+a * 2 = <2, -4, 600000, -800000, 2, -4, 600000, -800000>
+2 * a = <2, -4, 600000, -800000, 2, -4, 600000, -800000>
+a / 2 = <0, -1, 150000, -200000, 0, -1, 150000, -200000>
+a / b|1 = <0, 2, -60000, -5, 0, 2, -60000, -5>
+-a = <-1, 2, -300000, 400000, -1, 2, -300000, 400000>
+abs(a - b) = <2, 0, 300005, 470000, 2, 0, 300005, 470000>
+min = <1, -2, -5, -400000, 1, -2, -5, -400000>
+max = <3, -2, 300000, 70000, 3, -2, 300000, 70000>
+sqrt(abs(a)) = <1, 1, 547, 632, 1, 1, 547, 632>
+sum(a) = -200002
+dot(a, b) = -168425138
+named = <6, -8, 899995, -1130000, 6, -8, 899995, -1130000>
+select(a < b, a, b) = <1, -2, -5, -400000, 1, -2, -5, -400000>
+select(a <= b, one, zero) = <1, 1, 0, 1, 1, 1, 0, 1>
+select(a > b, one, zero) = <0, 0, 1, 0, 0, 0, 1, 0>
+select(a >= b, one, zero) = <0, 1, 1, 0, 0, 1, 1, 0>
+select(a == b, one, zero) = <0, 1, 0, 0, 0, 1, 0, 0>
+less: all False, any True
+less or equal: all False, any True
+greater: all False, any True
+greater or equal: all False, any True
+equals: all False, any True
+a == same: True, a == b: False, a != b: True, Equals: False
+a & mask = <1, 0, 0, -400000, 1, 0, 0, -400000>
+a | zero = <1, -2, 300000, -400000, 1, -2, 300000, -400000>
+a ^ a = <0, 0, 0, 0, 0, 0, 0, 0>
+and not = <0, -2, 300000, 0, 0, -2, 300000, 0>
+~zero == all bits set: True
+with element = <1, -2, 300000, -400000, 1, -2, 300000, 2>
+first 1 1, last -400000
+copied: 0 4 -4 299995 -330000 4 -4 299995 -330000 0
+copied to the start: 3 70000 -330000
+hash equal: True
+-- Vector256<uint> (8 elements)
+a = <1, 2, 300000, 4000000000, 1, 2, 300000, 4000000000>
+b = <3, 2, 5, 70000, 3, 2, 5, 70000>
+zero = <0, 0, 0, 0, 0, 0, 0, 0>
+one = <1, 1, 1, 1, 1, 1, 1, 1>
+a + b = <4, 4, 300005, 4000070000, 4, 4, 300005, 4000070000>
+a - b = <4294967294, 0, 299995, 3999930000, 4294967294, 0, 299995, 3999930000>
+a * b = <3, 4, 1500000, 2492039168, 3, 4, 1500000, 2492039168>
+a * 2 = <2, 4, 600000, 3705032704, 2, 4, 600000, 3705032704>
+2 * a = <2, 4, 600000, 3705032704, 2, 4, 600000, 3705032704>
+a / 2 = <0, 1, 150000, 2000000000, 0, 1, 150000, 2000000000>
+a / b|1 = <0, 0, 60000, 57142, 0, 0, 60000, 57142>
+-a = <4294967295, 4294967294, 4294667296, 294967296, 4294967295, 4294967294, 4294667296, 294967296>
+abs(a - b) = <4294967294, 0, 299995, 3999930000, 4294967294, 0, 299995, 3999930000>
+min = <1, 2, 5, 70000, 1, 2, 5, 70000>
+max = <3, 2, 300000, 4000000000, 3, 2, 300000, 4000000000>
+sqrt(abs(a)) = <1, 1, 547, 63245, 1, 1, 547, 63245>
+sum(a) = 3705632710
+dot(a, b) = 692111054
+named = <6, 8, 900005, 3410135408, 6, 8, 900005, 3410135408>
+select(a < b, a, b) = <1, 2, 5, 70000, 1, 2, 5, 70000>
+select(a <= b, one, zero) = <1, 1, 0, 0, 1, 1, 0, 0>
+select(a > b, one, zero) = <0, 0, 1, 1, 0, 0, 1, 1>
+select(a >= b, one, zero) = <0, 1, 1, 1, 0, 1, 1, 1>
+select(a == b, one, zero) = <0, 1, 0, 0, 0, 1, 0, 0>
+less: all False, any True
+less or equal: all False, any True
+greater: all False, any True
+greater or equal: all False, any True
+equals: all False, any True
+a == same: True, a == b: False, a != b: True, Equals: False
+a & mask = <1, 0, 0, 0, 1, 0, 0, 0>
+a | zero = <1, 2, 300000, 4000000000, 1, 2, 300000, 4000000000>
+a ^ a = <0, 0, 0, 0, 0, 0, 0, 0>
+and not = <0, 2, 300000, 4000000000, 0, 2, 300000, 4000000000>
+~zero == all bits set: True
+with element = <1, 2, 300000, 4000000000, 1, 2, 300000, 2>
+first 1 1, last 4000000000
+copied: 0 4 4 300005 4000070000 4 4 300005 4000070000 0
+copied to the start: 3 70000 4000070000
+hash equal: True
+-- Vector256<long> (4 elements)
+a = <5000000000, -6, 5000000000, -6>
+b = <-3, 7000000000, -3, 7000000000>
+zero = <0, 0, 0, 0>
+one = <1, 1, 1, 1>
+a + b = <4999999997, 6999999994, 4999999997, 6999999994>
+a - b = <5000000003, -7000000006, 5000000003, -7000000006>
+a * b = <-15000000000, -42000000000, -15000000000, -42000000000>
+a * 2 = <10000000000, -12, 10000000000, -12>
+2 * a = <10000000000, -12, 10000000000, -12>
+a / 2 = <2500000000, -3, 2500000000, -3>
+a / b|1 = <-1666666666, 0, -1666666666, 0>
+-a = <-5000000000, 6, -5000000000, 6>
+abs(a - b) = <5000000003, 7000000006, 5000000003, 7000000006>
+min = <-3, -6, -3, -6>
+max = <5000000000, 7000000000, 5000000000, 7000000000>
+sqrt(abs(a)) = <70710, 2, 70710, 2>
+sum(a) = 9999999988
+dot(a, b) = -114000000000
+named = <14999999997, 6999999982, 14999999997, 6999999982>
+select(a < b, a, b) = <-3, -6, -3, -6>
+select(a <= b, one, zero) = <0, 1, 0, 1>
+select(a > b, one, zero) = <1, 0, 1, 0>
+select(a >= b, one, zero) = <1, 0, 1, 0>
+select(a == b, one, zero) = <0, 0, 0, 0>
+less: all False, any True
+less or equal: all False, any True
+greater: all False, any True
+greater or equal: all False, any True
+equals: all False, any False
+a == same: True, a == b: False, a != b: True, Equals: False
+a & mask = <0, -6, 0, -6>
+a | zero = <5000000000, -6, 5000000000, -6>
+a ^ a = <0, 0, 0, 0>
+and not = <5000000000, 0, 5000000000, 0>
+~zero == all bits set: True
+with element = <5000000000, -6, 5000000000, 2>
+first 5000000000 5000000000, last -6
+copied: 0 4999999997 6999999994 4999999997 6999999994 0
+copied to the start: -3 7000000000 6999999994
+hash equal: True
+-- Vector256<ulong> (4 elements)
+a = <5000000000, 18000000000000000000, 5000000000, 18000000000000000000>
+b = <3, 7000000000, 3, 7000000000>
+zero = <0, 0, 0, 0>
+one = <1, 1, 1, 1>
+a + b = <5000000003, 18000000007000000000, 5000000003, 18000000007000000000>
+a - b = <4999999997, 17999999993000000000, 4999999997, 17999999993000000000>
+a * b = <15000000000, 12150463280053223424, 15000000000, 12150463280053223424>
+a * 2 = <10000000000, 17553255926290448384, 10000000000, 17553255926290448384>
+2 * a = <10000000000, 17553255926290448384, 10000000000, 17553255926290448384>
+a / 2 = <2500000000, 9000000000000000000, 2500000000, 9000000000000000000>
+a / b|1 = <1666666666, 2571428571, 1666666666, 2571428571>
+-a = <18446744068709551616, 446744073709551616, 18446744068709551616, 446744073709551616>
+abs(a - b) = <4999999997, 17999999993000000000, 4999999997, 17999999993000000000>
+min = <3, 7000000000, 3, 7000000000>
+max = <5000000000, 18000000000000000000, 5000000000, 18000000000000000000>
+sqrt(abs(a)) = <70710, 4242640687, 70710, 4242640687>
+sum(a) = 17553255936290448384
+dot(a, b) = 5854182516396895232
+named = <15000000003, 17106511859580896768, 15000000003, 17106511859580896768>
+select(a < b, a, b) = <3, 7000000000, 3, 7000000000>
+select(a <= b, one, zero) = <0, 0, 0, 0>
+select(a > b, one, zero) = <1, 1, 1, 1>
+select(a >= b, one, zero) = <1, 1, 1, 1>
+select(a == b, one, zero) = <0, 0, 0, 0>
+less: all False, any False
+less or equal: all False, any False
+greater: all True, any True
+greater or equal: all True, any True
+equals: all False, any False
+a == same: True, a == b: False, a != b: True, Equals: False
+a & mask = <0, 0, 0, 0>
+a | zero = <5000000000, 18000000000000000000, 5000000000, 18000000000000000000>
+a ^ a = <0, 0, 0, 0>
+and not = <5000000000, 18000000000000000000, 5000000000, 18000000000000000000>
+~zero == all bits set: True
+with element = <5000000000, 18000000000000000000, 5000000000, 2>
+first 5000000000 5000000000, last 18000000000000000000
+copied: 0 5000000003 18000000007000000000 5000000003 18000000007000000000 0
+copied to the start: 3 7000000000 18000000007000000000
+hash equal: True
+-- Vector256<float> (8 elements)
+a = <1.5, -2.25, 300, -0.125, 1.5, -2.25, 300, -0.125>
+b = <3, -2.25, -5.5, 64, 3, -2.25, -5.5, 64>
+zero = <0, 0, 0, 0, 0, 0, 0, 0>
+one = <1, 1, 1, 1, 1, 1, 1, 1>
+a + b = <4.5, -4.5, 294.5, 63.875, 4.5, -4.5, 294.5, 63.875>
+a - b = <-1.5, 0, 305.5, -64.125, -1.5, 0, 305.5, -64.125>
+a * b = <4.5, 5.0625, -1650, -8, 4.5, 5.0625, -1650, -8>
+a * 2 = <3, -4.5, 600, -0.25, 3, -4.5, 600, -0.25>
+2 * a = <3, -4.5, 600, -0.25, 3, -4.5, 600, -0.25>
+a / 2 = <0.75, -1.125, 150, -0.0625, 0.75, -1.125, 150, -0.0625>
+a / b|1 = <NaN, NaN, NaN, -0, NaN, NaN, NaN, -0>
+-a = <-1.5, 2.25, -300, 0.125, -1.5, 2.25, -300, 0.125>
+abs(a - b) = <1.5, 0, 305.5, 64.125, 1.5, 0, 305.5, 64.125>
+min = <1.5, -2.25, -5.5, -0.125, 1.5, -2.25, -5.5, -0.125>
+max = <3, -2.25, 300, 64, 3, -2.25, 300, 64>
+sqrt(abs(a)) = <1.2247449, 1.5, 17.320509, 0.35355338, 1.2247449, 1.5, 17.320509, 0.35355338>
+sum(a) = 598.25
+dot(a, b) = -3296.875
+named = <7.5, -9, 894.5, 63.625, 7.5, -9, 894.5, 63.625>
+select(a < b, a, b) = <1.5, -2.25, -5.5, -0.125, 1.5, -2.25, -5.5, -0.125>
+select(a <= b, one, zero) = <1, 1, 0, 1, 1, 1, 0, 1>
+select(a > b, one, zero) = <0, 0, 1, 0, 0, 0, 1, 0>
+select(a >= b, one, zero) = <0, 1, 1, 0, 0, 1, 1, 0>
+select(a == b, one, zero) = <0, 1, 0, 0, 0, 1, 0, 0>
+less: all False, any True
+less or equal: all False, any True
+greater: all False, any True
+greater or equal: all False, any True
+equals: all False, any True
+a == same: True, a == b: False, a != b: True, Equals: False
+a & mask = <1.5, 0, 0, -0.125, 1.5, 0, 0, -0.125>
+a | zero = <1.5, -2.25, 300, -0.125, 1.5, -2.25, 300, -0.125>
+a ^ a = <0, 0, 0, 0, 0, 0, 0, 0>
+and not = <0, -2.25, 300, 0, 0, -2.25, 300, 0>
+~zero == all bits set: False
+with element = <1.5, -2.25, 300, -0.125, 1.5, -2.25, 300, 2>
+first 1.5 1.5, last -0.125
+copied: 0 4.5 -4.5 294.5 63.875 4.5 -4.5 294.5 63.875 0
+copied to the start: 3 64 63.875
+hash equal: True
+-- Vector256<double> (4 elements)
+a = <1.5, -2.25, 1.5, -2.25>
+b = <-3, 6.5, -3, 6.5>
+zero = <0, 0, 0, 0>
+one = <1, 1, 1, 1>
+a + b = <-1.5, 4.25, -1.5, 4.25>
+a - b = <4.5, -8.75, 4.5, -8.75>
+a * b = <-4.5, -14.625, -4.5, -14.625>
+a * 2 = <3, -4.5, 3, -4.5>
+2 * a = <3, -4.5, 3, -4.5>
+a / 2 = <0.75, -1.125, 0.75, -1.125>
+a / b|1 = <NaN, NaN, NaN, NaN>
+-a = <-1.5, 2.25, -1.5, 2.25>
+abs(a - b) = <4.5, 8.75, 4.5, 8.75>
+min = <-3, -2.25, -3, -2.25>
+max = <1.5, 6.5, 1.5, 6.5>
+sqrt(abs(a)) = <1.224744871391589, 1.5, 1.224744871391589, 1.5>
+sum(a) = -1.5
+dot(a, b) = -38.25
+named = <1.5, -0.25, 1.5, -0.25>
+select(a < b, a, b) = <-3, -2.25, -3, -2.25>
+select(a <= b, one, zero) = <0, 1, 0, 1>
+select(a > b, one, zero) = <1, 0, 1, 0>
+select(a >= b, one, zero) = <1, 0, 1, 0>
+select(a == b, one, zero) = <0, 0, 0, 0>
+less: all False, any True
+less or equal: all False, any True
+greater: all False, any True
+greater or equal: all False, any True
+equals: all False, any False
+a == same: True, a == b: False, a != b: True, Equals: False
+a & mask = <0, -2.25, 0, -2.25>
+a | zero = <1.5, -2.25, 1.5, -2.25>
+a ^ a = <0, 0, 0, 0>
+and not = <1.5, 0, 1.5, 0>
+~zero == all bits set: False
+with element = <1.5, -2.25, 1.5, 2>
+first 1.5 1.5, last -2.25
+copied: 0 -1.5 4.25 -1.5 4.25 0
+copied to the start: -3 6.5 4.25
+hash equal: True
+-- Vector256 wrapping
+int max + 1 = <-2147483648, -2147483648, -2147483648, -2147483648, -2147483648, -2147483648, -2147483648, -2147483648>
+int min - 1 = <2147483647, 2147483647, 2147483647, 2147483647, 2147483647, 2147483647, 2147483647, 2147483647>
+-int min = <-2147483648, -2147483648, -2147483648, -2147483648, -2147483648, -2147483648, -2147483648, -2147483648>
+abs(int min) = <-2147483648, -2147483648, -2147483648, -2147483648, -2147483648, -2147483648, -2147483648, -2147483648>
+int 65537 * 65537 = <131073, 131073, 131073, 131073, 131073, 131073, 131073, 131073>
+ushort 65535 * 65535 = <1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1>
+short 300 * 300 = <24464, 24464, 24464, 24464, 24464, 24464, 24464, 24464, 24464, 24464, 24464, 24464, 24464, 24464, 24464, 24464>
+sbyte 100 + 100 = <-56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56>
+sbyte -128 - 1 = <127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127>
+abs(sbyte -128) = <-128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128>
+byte 200 + 100 = <44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44>
+byte 16 * 17 = <16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16>
+-byte 1 = <255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255>
+uint 0 - 1 = <4294967295, 4294967295, 4294967295, 4294967295, 4294967295, 4294967295, 4294967295, 4294967295>
+uint 65537 * 65537 = <131073, 131073, 131073, 131073, 131073, 131073, 131073, 131073>
+long max + 1 = <-9223372036854775808, -9223372036854775808, -9223372036854775808, -9223372036854775808>
+long * long = <-2446744073709551616, -2446744073709551616, -2446744073709551616, -2446744073709551616>
+abs(long min + 1) = <9223372036854775807, 9223372036854775807, 9223372036854775807, 9223372036854775807>
+ulong 0 - 1 = <18446744073709551615, 18446744073709551615, 18446744073709551615, 18446744073709551615>
+uint max > 1 = <1, 1, 1, 1, 1, 1, 1, 1>
+int -1 > 1 = <0, 0, 0, 0, 0, 0, 0, 0>
+byte 200 > 100 = <1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1>
+byte 200 <= 100 = <0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>
+sbyte -56 > 100 = <0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>
+ushort 40000 > 100 = <1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1>
+ushort 40000 >= 40000 = <1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1>
+ulong max > 1 = <1, 1, 1, 1>
+long min < -1 = <1, 1, 1, 1>
+min(uint max, 1) = <1, 1, 1, 1, 1, 1, 1, 1>
+max(ushort max, 1) = <65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535>
+min(sbyte -128, 1) = <-128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128>
+max(long min, -1) = <-1, -1, -1, -1>
+min(ulong max, 1) = <1, 1, 1, 1>
+-- Vector256 floats
+a == same: False, any: True
+select(a == a, one, zero) = <1, 0, 1, 1, 1, 0, 1, 1>
+select(a < b, one, zero) = <0, 0, 0, 0, 0, 0, 0, 0>
+select(a >= b, one, zero) = <0, 0, 1, 1, 0, 0, 1, 1>
+1 / -a: -1E-30, 1 / abs(a): 1E-30
+a * a = <∞, ∞, ∞, ∞, ∞, ∞, ∞, ∞>
+1 / 0 = <∞, ∞, ∞, ∞, ∞, ∞, ∞, ∞>
+sum in order: 4
+dot in order: 4
+sqrt = <1.4142135623730951, 0.31622776601683794, 1.4142135623730951, 0.31622776601683794>
+d * d - d = <2, -0.09, 2, -0.09>
+sqrt(float) = <1.4142135, 1.4142135, 1.4142135, 1.4142135, 1.4142135, 1.4142135, 1.4142135, 1.4142135>
+-- Vector512<sbyte> (64 elements)
+a = <1, -2, 3, -4, 5, -6, 7, -8, 9, -10, 11, -12, 13, -14, 15, -16, 1, -2, 3, -4, 5, -6, 7, -8, 9, -10, 11, -12, 13, -14, 15, -16, 1, -2, 3, -4, 5, -6, 7, -8, 9, -10, 11, -12, 13, -14, 15, -16, 1, -2, 3, -4, 5, -6, 7, -8, 9, -10, 11, -12, 13, -14, 15, -16>
+b = <3, 3, 3, 3, -5, -5, -5, -5, 9, 9, 9, 9, 0, 0, 0, 0, 3, 3, 3, 3, -5, -5, -5, -5, 9, 9, 9, 9, 0, 0, 0, 0, 3, 3, 3, 3, -5, -5, -5, -5, 9, 9, 9, 9, 0, 0, 0, 0, 3, 3, 3, 3, -5, -5, -5, -5, 9, 9, 9, 9, 0, 0, 0, 0>
+zero = <0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>
+one = <1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1>
+a + b = <4, 1, 6, -1, 0, -11, 2, -13, 18, -1, 20, -3, 13, -14, 15, -16, 4, 1, 6, -1, 0, -11, 2, -13, 18, -1, 20, -3, 13, -14, 15, -16, 4, 1, 6, -1, 0, -11, 2, -13, 18, -1, 20, -3, 13, -14, 15, -16, 4, 1, 6, -1, 0, -11, 2, -13, 18, -1, 20, -3, 13, -14, 15, -16>
+a - b = <-2, -5, 0, -7, 10, -1, 12, -3, 0, -19, 2, -21, 13, -14, 15, -16, -2, -5, 0, -7, 10, -1, 12, -3, 0, -19, 2, -21, 13, -14, 15, -16, -2, -5, 0, -7, 10, -1, 12, -3, 0, -19, 2, -21, 13, -14, 15, -16, -2, -5, 0, -7, 10, -1, 12, -3, 0, -19, 2, -21, 13, -14, 15, -16>
+a * b = <3, -6, 9, -12, -25, 30, -35, 40, 81, -90, 99, -108, 0, 0, 0, 0, 3, -6, 9, -12, -25, 30, -35, 40, 81, -90, 99, -108, 0, 0, 0, 0, 3, -6, 9, -12, -25, 30, -35, 40, 81, -90, 99, -108, 0, 0, 0, 0, 3, -6, 9, -12, -25, 30, -35, 40, 81, -90, 99, -108, 0, 0, 0, 0>
+a * 2 = <2, -4, 6, -8, 10, -12, 14, -16, 18, -20, 22, -24, 26, -28, 30, -32, 2, -4, 6, -8, 10, -12, 14, -16, 18, -20, 22, -24, 26, -28, 30, -32, 2, -4, 6, -8, 10, -12, 14, -16, 18, -20, 22, -24, 26, -28, 30, -32, 2, -4, 6, -8, 10, -12, 14, -16, 18, -20, 22, -24, 26, -28, 30, -32>
+2 * a = <2, -4, 6, -8, 10, -12, 14, -16, 18, -20, 22, -24, 26, -28, 30, -32, 2, -4, 6, -8, 10, -12, 14, -16, 18, -20, 22, -24, 26, -28, 30, -32, 2, -4, 6, -8, 10, -12, 14, -16, 18, -20, 22, -24, 26, -28, 30, -32, 2, -4, 6, -8, 10, -12, 14, -16, 18, -20, 22, -24, 26, -28, 30, -32>
+a / 2 = <0, -1, 1, -2, 2, -3, 3, -4, 4, -5, 5, -6, 6, -7, 7, -8, 0, -1, 1, -2, 2, -3, 3, -4, 4, -5, 5, -6, 6, -7, 7, -8, 0, -1, 1, -2, 2, -3, 3, -4, 4, -5, 5, -6, 6, -7, 7, -8, 0, -1, 1, -2, 2, -3, 3, -4, 4, -5, 5, -6, 6, -7, 7, -8>
+a / b|1 = <0, 0, 1, -1, -1, 1, -1, 1, 1, -1, 1, -1, 13, -14, 15, -16, 0, 0, 1, -1, -1, 1, -1, 1, 1, -1, 1, -1, 13, -14, 15, -16, 0, 0, 1, -1, -1, 1, -1, 1, 1, -1, 1, -1, 13, -14, 15, -16, 0, 0, 1, -1, -1, 1, -1, 1, 1, -1, 1, -1, 13, -14, 15, -16>
+-a = <-1, 2, -3, 4, -5, 6, -7, 8, -9, 10, -11, 12, -13, 14, -15, 16, -1, 2, -3, 4, -5, 6, -7, 8, -9, 10, -11, 12, -13, 14, -15, 16, -1, 2, -3, 4, -5, 6, -7, 8, -9, 10, -11, 12, -13, 14, -15, 16, -1, 2, -3, 4, -5, 6, -7, 8, -9, 10, -11, 12, -13, 14, -15, 16>
+abs(a - b) = <2, 5, 0, 7, 10, 1, 12, 3, 0, 19, 2, 21, 13, 14, 15, 16, 2, 5, 0, 7, 10, 1, 12, 3, 0, 19, 2, 21, 13, 14, 15, 16, 2, 5, 0, 7, 10, 1, 12, 3, 0, 19, 2, 21, 13, 14, 15, 16, 2, 5, 0, 7, 10, 1, 12, 3, 0, 19, 2, 21, 13, 14, 15, 16>
+min = <1, -2, 3, -4, -5, -6, -5, -8, 9, -10, 9, -12, 0, -14, 0, -16, 1, -2, 3, -4, -5, -6, -5, -8, 9, -10, 9, -12, 0, -14, 0, -16, 1, -2, 3, -4, -5, -6, -5, -8, 9, -10, 9, -12, 0, -14, 0, -16, 1, -2, 3, -4, -5, -6, -5, -8, 9, -10, 9, -12, 0, -14, 0, -16>
+max = <3, 3, 3, 3, 5, -5, 7, -5, 9, 9, 11, 9, 13, 0, 15, 0, 3, 3, 3, 3, 5, -5, 7, -5, 9, 9, 11, 9, 13, 0, 15, 0, 3, 3, 3, 3, 5, -5, 7, -5, 9, 9, 11, 9, 13, 0, 15, 0, 3, 3, 3, 3, 5, -5, 7, -5, 9, 9, 11, 9, 13, 0, 15, 0>
+sqrt(abs(a)) = <1, 1, 1, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 4, 1, 1, 1, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 4, 1, 1, 1, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 4, 1, 1, 1, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 4>
+sum(a) = -32
+dot(a, b) = -56
+named = <6, -3, 12, -9, 10, -23, 16, -29, 36, -21, 42, -27, 39, -42, 45, -48, 6, -3, 12, -9, 10, -23, 16, -29, 36, -21, 42, -27, 39, -42, 45, -48, 6, -3, 12, -9, 10, -23, 16, -29, 36, -21, 42, -27, 39, -42, 45, -48, 6, -3, 12, -9, 10, -23, 16, -29, 36, -21, 42, -27, 39, -42, 45, -48>
+select(a < b, a, b) = <1, -2, 3, -4, -5, -6, -5, -8, 9, -10, 9, -12, 0, -14, 0, -16, 1, -2, 3, -4, -5, -6, -5, -8, 9, -10, 9, -12, 0, -14, 0, -16, 1, -2, 3, -4, -5, -6, -5, -8, 9, -10, 9, -12, 0, -14, 0, -16, 1, -2, 3, -4, -5, -6, -5, -8, 9, -10, 9, -12, 0, -14, 0, -16>
+select(a <= b, one, zero) = <1, 1, 1, 1, 0, 1, 0, 1, 1, 1, 0, 1, 0, 1, 0, 1, 1, 1, 1, 1, 0, 1, 0, 1, 1, 1, 0, 1, 0, 1, 0, 1, 1, 1, 1, 1, 0, 1, 0, 1, 1, 1, 0, 1, 0, 1, 0, 1, 1, 1, 1, 1, 0, 1, 0, 1, 1, 1, 0, 1, 0, 1, 0, 1>
+select(a > b, one, zero) = <0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 1, 0, 1, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 1, 0, 1, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 1, 0, 1, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 1, 0, 1, 0>
+select(a >= b, one, zero) = <0, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 0, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 0, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 0, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0>
+select(a == b, one, zero) = <0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0>
+less: all False, any True
+less or equal: all False, any True
+greater: all False, any True
+greater or equal: all False, any True
+equals: all False, any True
+a == same: True, a == b: False, a != b: True, Equals: False
+a & mask = <1, -2, 0, -4, 0, -6, 0, -8, 0, -10, 0, -12, 0, -14, 0, -16, 1, -2, 0, -4, 0, -6, 0, -8, 0, -10, 0, -12, 0, -14, 0, -16, 1, -2, 0, -4, 0, -6, 0, -8, 0, -10, 0, -12, 0, -14, 0, -16, 1, -2, 0, -4, 0, -6, 0, -8, 0, -10, 0, -12, 0, -14, 0, -16>
+a | zero = <1, -2, 3, -4, 5, -6, 7, -8, 9, -10, 11, -12, 13, -14, 15, -16, 1, -2, 3, -4, 5, -6, 7, -8, 9, -10, 11, -12, 13, -14, 15, -16, 1, -2, 3, -4, 5, -6, 7, -8, 9, -10, 11, -12, 13, -14, 15, -16, 1, -2, 3, -4, 5, -6, 7, -8, 9, -10, 11, -12, 13, -14, 15, -16>
+a ^ a = <0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>
+and not = <0, 0, 3, 0, 5, 0, 7, 0, 9, 0, 11, 0, 13, 0, 15, 0, 0, 0, 3, 0, 5, 0, 7, 0, 9, 0, 11, 0, 13, 0, 15, 0, 0, 0, 3, 0, 5, 0, 7, 0, 9, 0, 11, 0, 13, 0, 15, 0, 0, 0, 3, 0, 5, 0, 7, 0, 9, 0, 11, 0, 13, 0, 15, 0>
+~zero == all bits set: True
+with element = <1, -2, 3, -4, 5, -6, 7, -8, 9, -10, 11, -12, 13, -14, 15, -16, 1, -2, 3, -4, 5, -6, 7, -8, 9, -10, 11, -12, 13, -14, 15, -16, 1, -2, 3, -4, 5, -6, 7, -8, 9, -10, 11, -12, 13, -14, 15, -16, 1, -2, 3, -4, 5, -6, 7, -8, 9, -10, 11, -12, 13, -14, 15, 2>
+first 1 1, last -16
+copied: 0 4 1 6 -1 0 -11 2 -13 18 -1 20 -3 13 -14 15 -16 4 1 6 -1 0 -11 2 -13 18 -1 20 -3 13 -14 15 -16 4 1 6 -1 0 -11 2 -13 18 -1 20 -3 13 -14 15 -16 4 1 6 -1 0 -11 2 -13 18 -1 20 -3 13 -14 15 -16 0
+copied to the start: 3 0 -16
+hash equal: True
+-- Vector512<byte> (64 elements)
+a = <1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 250, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 250, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 250, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 250>
+b = <3, 3, 3, 3, 5, 5, 5, 5, 9, 9, 9, 9, 200, 200, 200, 200, 3, 3, 3, 3, 5, 5, 5, 5, 9, 9, 9, 9, 200, 200, 200, 200, 3, 3, 3, 3, 5, 5, 5, 5, 9, 9, 9, 9, 200, 200, 200, 200, 3, 3, 3, 3, 5, 5, 5, 5, 9, 9, 9, 9, 200, 200, 200, 200>
+zero = <0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>
+one = <1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1>
+a + b = <4, 5, 6, 7, 10, 11, 12, 13, 18, 19, 20, 21, 213, 214, 215, 194, 4, 5, 6, 7, 10, 11, 12, 13, 18, 19, 20, 21, 213, 214, 215, 194, 4, 5, 6, 7, 10, 11, 12, 13, 18, 19, 20, 21, 213, 214, 215, 194, 4, 5, 6, 7, 10, 11, 12, 13, 18, 19, 20, 21, 213, 214, 215, 194>
+a - b = <254, 255, 0, 1, 0, 1, 2, 3, 0, 1, 2, 3, 69, 70, 71, 50, 254, 255, 0, 1, 0, 1, 2, 3, 0, 1, 2, 3, 69, 70, 71, 50, 254, 255, 0, 1, 0, 1, 2, 3, 0, 1, 2, 3, 69, 70, 71, 50, 254, 255, 0, 1, 0, 1, 2, 3, 0, 1, 2, 3, 69, 70, 71, 50>
+a * b = <3, 6, 9, 12, 25, 30, 35, 40, 81, 90, 99, 108, 40, 240, 184, 80, 3, 6, 9, 12, 25, 30, 35, 40, 81, 90, 99, 108, 40, 240, 184, 80, 3, 6, 9, 12, 25, 30, 35, 40, 81, 90, 99, 108, 40, 240, 184, 80, 3, 6, 9, 12, 25, 30, 35, 40, 81, 90, 99, 108, 40, 240, 184, 80>
+a * 2 = <2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 244, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 244, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 244, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 244>
+2 * a = <2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 244, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 244, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 244, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 244>
+a / 2 = <0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 125, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 125, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 125, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 125>
+a / b|1 = <0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1>
+-a = <255, 254, 253, 252, 251, 250, 249, 248, 247, 246, 245, 244, 243, 242, 241, 6, 255, 254, 253, 252, 251, 250, 249, 248, 247, 246, 245, 244, 243, 242, 241, 6, 255, 254, 253, 252, 251, 250, 249, 248, 247, 246, 245, 244, 243, 242, 241, 6, 255, 254, 253, 252, 251, 250, 249, 248, 247, 246, 245, 244, 243, 242, 241, 6>
+abs(a - b) = <254, 255, 0, 1, 0, 1, 2, 3, 0, 1, 2, 3, 69, 70, 71, 50, 254, 255, 0, 1, 0, 1, 2, 3, 0, 1, 2, 3, 69, 70, 71, 50, 254, 255, 0, 1, 0, 1, 2, 3, 0, 1, 2, 3, 69, 70, 71, 50, 254, 255, 0, 1, 0, 1, 2, 3, 0, 1, 2, 3, 69, 70, 71, 50>
+min = <1, 2, 3, 3, 5, 5, 5, 5, 9, 9, 9, 9, 13, 14, 15, 200, 1, 2, 3, 3, 5, 5, 5, 5, 9, 9, 9, 9, 13, 14, 15, 200, 1, 2, 3, 3, 5, 5, 5, 5, 9, 9, 9, 9, 13, 14, 15, 200, 1, 2, 3, 3, 5, 5, 5, 5, 9, 9, 9, 9, 13, 14, 15, 200>
+max = <3, 3, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 200, 200, 200, 250, 3, 3, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 200, 200, 200, 250, 3, 3, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 200, 200, 200, 250, 3, 3, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 200, 200, 200, 250>
+sqrt(abs(a)) = <1, 1, 1, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 15, 1, 1, 1, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 15, 1, 1, 1, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 15, 1, 1, 1, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 15>
+sum(a) = 200
+dot(a, b) = 232
+named = <6, 9, 12, 15, 20, 23, 26, 29, 36, 39, 42, 45, 239, 242, 245, 182, 6, 9, 12, 15, 20, 23, 26, 29, 36, 39, 42, 45, 239, 242, 245, 182, 6, 9, 12, 15, 20, 23, 26, 29, 36, 39, 42, 45, 239, 242, 245, 182, 6, 9, 12, 15, 20, 23, 26, 29, 36, 39, 42, 45, 239, 242, 245, 182>
+select(a < b, a, b) = <1, 2, 3, 3, 5, 5, 5, 5, 9, 9, 9, 9, 13, 14, 15, 200, 1, 2, 3, 3, 5, 5, 5, 5, 9, 9, 9, 9, 13, 14, 15, 200, 1, 2, 3, 3, 5, 5, 5, 5, 9, 9, 9, 9, 13, 14, 15, 200, 1, 2, 3, 3, 5, 5, 5, 5, 9, 9, 9, 9, 13, 14, 15, 200>
+select(a <= b, one, zero) = <1, 1, 1, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 0>
+select(a > b, one, zero) = <0, 0, 0, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 0, 0, 1>
+select(a >= b, one, zero) = <0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1>
+select(a == b, one, zero) = <0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0>
+less: all False, any True
+less or equal: all False, any True
+greater: all False, any True
+greater or equal: all False, any True
+equals: all False, any True
+a == same: True, a == b: False, a != b: True, Equals: False
+a & mask = <1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 13, 14, 15, 0, 1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 13, 14, 15, 0, 1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 13, 14, 15, 0, 1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 13, 14, 15, 0>
+a | zero = <1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 250, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 250, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 250, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 250>
+a ^ a = <0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>
+and not = <0, 0, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 0, 0, 0, 250, 0, 0, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 0, 0, 0, 250, 0, 0, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 0, 0, 0, 250, 0, 0, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 0, 0, 0, 250>
+~zero == all bits set: True
+with element = <1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 250, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 250, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 250, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 2>
+first 1 1, last 250
+copied: 0 4 5 6 7 10 11 12 13 18 19 20 21 213 214 215 194 4 5 6 7 10 11 12 13 18 19 20 21 213 214 215 194 4 5 6 7 10 11 12 13 18 19 20 21 213 214 215 194 4 5 6 7 10 11 12 13 18 19 20 21 213 214 215 194 0
+copied to the start: 3 200 194
+hash equal: True
+-- Vector512<short> (32 elements)
+a = <1, -2, 300, -400, 5000, -6000, 7, -8, 1, -2, 300, -400, 5000, -6000, 7, -8, 1, -2, 300, -400, 5000, -6000, 7, -8, 1, -2, 300, -400, 5000, -6000, 7, -8>
+b = <3, 3, -5, -5, 5000, 9, 0, 0, 3, 3, -5, -5, 5000, 9, 0, 0, 3, 3, -5, -5, 5000, 9, 0, 0, 3, 3, -5, -5, 5000, 9, 0, 0>
+zero = <0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>
+one = <1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1>
+a + b = <4, 1, 295, -405, 10000, -5991, 7, -8, 4, 1, 295, -405, 10000, -5991, 7, -8, 4, 1, 295, -405, 10000, -5991, 7, -8, 4, 1, 295, -405, 10000, -5991, 7, -8>
+a - b = <-2, -5, 305, -395, 0, -6009, 7, -8, -2, -5, 305, -395, 0, -6009, 7, -8, -2, -5, 305, -395, 0, -6009, 7, -8, -2, -5, 305, -395, 0, -6009, 7, -8>
+a * b = <3, -6, -1500, 2000, 30784, 11536, 0, 0, 3, -6, -1500, 2000, 30784, 11536, 0, 0, 3, -6, -1500, 2000, 30784, 11536, 0, 0, 3, -6, -1500, 2000, 30784, 11536, 0, 0>
+a * 2 = <2, -4, 600, -800, 10000, -12000, 14, -16, 2, -4, 600, -800, 10000, -12000, 14, -16, 2, -4, 600, -800, 10000, -12000, 14, -16, 2, -4, 600, -800, 10000, -12000, 14, -16>
+2 * a = <2, -4, 600, -800, 10000, -12000, 14, -16, 2, -4, 600, -800, 10000, -12000, 14, -16, 2, -4, 600, -800, 10000, -12000, 14, -16, 2, -4, 600, -800, 10000, -12000, 14, -16>
+a / 2 = <0, -1, 150, -200, 2500, -3000, 3, -4, 0, -1, 150, -200, 2500, -3000, 3, -4, 0, -1, 150, -200, 2500, -3000, 3, -4, 0, -1, 150, -200, 2500, -3000, 3, -4>
+a / b|1 = <0, 0, -60, 80, 0, -666, 7, -8, 0, 0, -60, 80, 0, -666, 7, -8, 0, 0, -60, 80, 0, -666, 7, -8, 0, 0, -60, 80, 0, -666, 7, -8>
+-a = <-1, 2, -300, 400, -5000, 6000, -7, 8, -1, 2, -300, 400, -5000, 6000, -7, 8, -1, 2, -300, 400, -5000, 6000, -7, 8, -1, 2, -300, 400, -5000, 6000, -7, 8>
+abs(a - b) = <2, 5, 305, 395, 0, 6009, 7, 8, 2, 5, 305, 395, 0, 6009, 7, 8, 2, 5, 305, 395, 0, 6009, 7, 8, 2, 5, 305, 395, 0, 6009, 7, 8>
+min = <1, -2, -5, -400, 5000, -6000, 0, -8, 1, -2, -5, -400, 5000, -6000, 0, -8, 1, -2, -5, -400, 5000, -6000, 0, -8, 1, -2, -5, -400, 5000, -6000, 0, -8>
+max = <3, 3, 300, -5, 5000, 9, 7, 0, 3, 3, 300, -5, 5000, 9, 7, 0, 3, 3, 300, -5, 5000, 9, 7, 0, 3, 3, 300, -5, 5000, 9, 7, 0>
+sqrt(abs(a)) = <1, 1, 17, 20, 70, 77, 2, 2, 1, 1, 17, 20, 70, 77, 2, 2, 1, 1, 17, 20, 70, 77, 2, 2, 1, 1, 17, 20, 70, 77, 2, 2>
+sum(a) = -4408
+dot(a, b) = -25340
+named = <6, -3, 895, -1205, 20000, -17991, 21, -24, 6, -3, 895, -1205, 20000, -17991, 21, -24, 6, -3, 895, -1205, 20000, -17991, 21, -24, 6, -3, 895, -1205, 20000, -17991, 21, -24>
+select(a < b, a, b) = <1, -2, -5, -400, 5000, -6000, 0, -8, 1, -2, -5, -400, 5000, -6000, 0, -8, 1, -2, -5, -400, 5000, -6000, 0, -8, 1, -2, -5, -400, 5000, -6000, 0, -8>
+select(a <= b, one, zero) = <1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1>
+select(a > b, one, zero) = <0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0>
+select(a >= b, one, zero) = <0, 0, 1, 0, 1, 0, 1, 0, 0, 0, 1, 0, 1, 0, 1, 0, 0, 0, 1, 0, 1, 0, 1, 0, 0, 0, 1, 0, 1, 0, 1, 0>
+select(a == b, one, zero) = <0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0>
+less: all False, any True
+less or equal: all False, any True
+greater: all False, any True
+greater or equal: all False, any True
+equals: all False, any True
+a == same: True, a == b: False, a != b: True, Equals: False
+a & mask = <1, -2, 0, -400, 0, -6000, 0, -8, 1, -2, 0, -400, 0, -6000, 0, -8, 1, -2, 0, -400, 0, -6000, 0, -8, 1, -2, 0, -400, 0, -6000, 0, -8>
+a | zero = <1, -2, 300, -400, 5000, -6000, 7, -8, 1, -2, 300, -400, 5000, -6000, 7, -8, 1, -2, 300, -400, 5000, -6000, 7, -8, 1, -2, 300, -400, 5000, -6000, 7, -8>
+a ^ a = <0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>
+and not = <0, 0, 300, 0, 5000, 0, 7, 0, 0, 0, 300, 0, 5000, 0, 7, 0, 0, 0, 300, 0, 5000, 0, 7, 0, 0, 0, 300, 0, 5000, 0, 7, 0>
+~zero == all bits set: True
+with element = <1, -2, 300, -400, 5000, -6000, 7, -8, 1, -2, 300, -400, 5000, -6000, 7, -8, 1, -2, 300, -400, 5000, -6000, 7, -8, 1, -2, 300, -400, 5000, -6000, 7, 2>
+first 1 1, last -8
+copied: 0 4 1 295 -405 10000 -5991 7 -8 4 1 295 -405 10000 -5991 7 -8 4 1 295 -405 10000 -5991 7 -8 4 1 295 -405 10000 -5991 7 -8 0
+copied to the start: 3 0 -8
+hash equal: True
+-- Vector512<ushort> (32 elements)
+a = <1, 2, 300, 400, 5000, 60000, 7, 8, 1, 2, 300, 400, 5000, 60000, 7, 8, 1, 2, 300, 400, 5000, 60000, 7, 8, 1, 2, 300, 400, 5000, 60000, 7, 8>
+b = <3, 3, 5, 5, 5000, 9, 40000, 0, 3, 3, 5, 5, 5000, 9, 40000, 0, 3, 3, 5, 5, 5000, 9, 40000, 0, 3, 3, 5, 5, 5000, 9, 40000, 0>
+zero = <0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>
+one = <1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1>
+a + b = <4, 5, 305, 405, 10000, 60009, 40007, 8, 4, 5, 305, 405, 10000, 60009, 40007, 8, 4, 5, 305, 405, 10000, 60009, 40007, 8, 4, 5, 305, 405, 10000, 60009, 40007, 8>
+a - b = <65534, 65535, 295, 395, 0, 59991, 25543, 8, 65534, 65535, 295, 395, 0, 59991, 25543, 8, 65534, 65535, 295, 395, 0, 59991, 25543, 8, 65534, 65535, 295, 395, 0, 59991, 25543, 8>
+a * b = <3, 6, 1500, 2000, 30784, 15712, 17856, 0, 3, 6, 1500, 2000, 30784, 15712, 17856, 0, 3, 6, 1500, 2000, 30784, 15712, 17856, 0, 3, 6, 1500, 2000, 30784, 15712, 17856, 0>
+a * 2 = <2, 4, 600, 800, 10000, 54464, 14, 16, 2, 4, 600, 800, 10000, 54464, 14, 16, 2, 4, 600, 800, 10000, 54464, 14, 16, 2, 4, 600, 800, 10000, 54464, 14, 16>
+2 * a = <2, 4, 600, 800, 10000, 54464, 14, 16, 2, 4, 600, 800, 10000, 54464, 14, 16, 2, 4, 600, 800, 10000, 54464, 14, 16, 2, 4, 600, 800, 10000, 54464, 14, 16>
+a / 2 = <0, 1, 150, 200, 2500, 30000, 3, 4, 0, 1, 150, 200, 2500, 30000, 3, 4, 0, 1, 150, 200, 2500, 30000, 3, 4, 0, 1, 150, 200, 2500, 30000, 3, 4>
+a / b|1 = <0, 0, 60, 80, 0, 6666, 0, 8, 0, 0, 60, 80, 0, 6666, 0, 8, 0, 0, 60, 80, 0, 6666, 0, 8, 0, 0, 60, 80, 0, 6666, 0, 8>
+-a = <65535, 65534, 65236, 65136, 60536, 5536, 65529, 65528, 65535, 65534, 65236, 65136, 60536, 5536, 65529, 65528, 65535, 65534, 65236, 65136, 60536, 5536, 65529, 65528, 65535, 65534, 65236, 65136, 60536, 5536, 65529, 65528>
+abs(a - b) = <65534, 65535, 295, 395, 0, 59991, 25543, 8, 65534, 65535, 295, 395, 0, 59991, 25543, 8, 65534, 65535, 295, 395, 0, 59991, 25543, 8, 65534, 65535, 295, 395, 0, 59991, 25543, 8>
+min = <1, 2, 5, 5, 5000, 9, 7, 0, 1, 2, 5, 5, 5000, 9, 7, 0, 1, 2, 5, 5, 5000, 9, 7, 0, 1, 2, 5, 5, 5000, 9, 7, 0>
+max = <3, 3, 300, 400, 5000, 60000, 40000, 8, 3, 3, 300, 400, 5000, 60000, 40000, 8, 3, 3, 300, 400, 5000, 60000, 40000, 8, 3, 3, 300, 400, 5000, 60000, 40000, 8>
+sqrt(abs(a)) = <1, 1, 17, 20, 70, 244, 2, 2, 1, 1, 17, 20, 70, 244, 2, 2, 1, 1, 17, 20, 70, 244, 2, 2, 1, 1, 17, 20, 70, 244, 2, 2>
+sum(a) = 728
+dot(a, b) = 9300
+named = <6, 9, 905, 1205, 20000, 48937, 40021, 24, 6, 9, 905, 1205, 20000, 48937, 40021, 24, 6, 9, 905, 1205, 20000, 48937, 40021, 24, 6, 9, 905, 1205, 20000, 48937, 40021, 24>
+select(a < b, a, b) = <1, 2, 5, 5, 5000, 9, 7, 0, 1, 2, 5, 5, 5000, 9, 7, 0, 1, 2, 5, 5, 5000, 9, 7, 0, 1, 2, 5, 5, 5000, 9, 7, 0>
+select(a <= b, one, zero) = <1, 1, 0, 0, 1, 0, 1, 0, 1, 1, 0, 0, 1, 0, 1, 0, 1, 1, 0, 0, 1, 0, 1, 0, 1, 1, 0, 0, 1, 0, 1, 0>
+select(a > b, one, zero) = <0, 0, 1, 1, 0, 1, 0, 1, 0, 0, 1, 1, 0, 1, 0, 1, 0, 0, 1, 1, 0, 1, 0, 1, 0, 0, 1, 1, 0, 1, 0, 1>
+select(a >= b, one, zero) = <0, 0, 1, 1, 1, 1, 0, 1, 0, 0, 1, 1, 1, 1, 0, 1, 0, 0, 1, 1, 1, 1, 0, 1, 0, 0, 1, 1, 1, 1, 0, 1>
+select(a == b, one, zero) = <0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0>
+less: all False, any True
+less or equal: all False, any True
+greater: all False, any True
+greater or equal: all False, any True
+equals: all False, any True
+a == same: True, a == b: False, a != b: True, Equals: False
+a & mask = <1, 2, 0, 0, 0, 0, 7, 0, 1, 2, 0, 0, 0, 0, 7, 0, 1, 2, 0, 0, 0, 0, 7, 0, 1, 2, 0, 0, 0, 0, 7, 0>
+a | zero = <1, 2, 300, 400, 5000, 60000, 7, 8, 1, 2, 300, 400, 5000, 60000, 7, 8, 1, 2, 300, 400, 5000, 60000, 7, 8, 1, 2, 300, 400, 5000, 60000, 7, 8>
+a ^ a = <0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>
+and not = <0, 0, 300, 400, 5000, 60000, 0, 8, 0, 0, 300, 400, 5000, 60000, 0, 8, 0, 0, 300, 400, 5000, 60000, 0, 8, 0, 0, 300, 400, 5000, 60000, 0, 8>
+~zero == all bits set: True
+with element = <1, 2, 300, 400, 5000, 60000, 7, 8, 1, 2, 300, 400, 5000, 60000, 7, 8, 1, 2, 300, 400, 5000, 60000, 7, 8, 1, 2, 300, 400, 5000, 60000, 7, 2>
+first 1 1, last 8
+copied: 0 4 5 305 405 10000 60009 40007 8 4 5 305 405 10000 60009 40007 8 4 5 305 405 10000 60009 40007 8 4 5 305 405 10000 60009 40007 8 0
+copied to the start: 3 0 8
+hash equal: True
+-- Vector512<int> (16 elements)
+a = <1, -2, 300000, -400000, 1, -2, 300000, -400000, 1, -2, 300000, -400000, 1, -2, 300000, -400000>
+b = <3, -2, -5, 70000, 3, -2, -5, 70000, 3, -2, -5, 70000, 3, -2, -5, 70000>
+zero = <0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>
+one = <1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1>
+a + b = <4, -4, 299995, -330000, 4, -4, 299995, -330000, 4, -4, 299995, -330000, 4, -4, 299995, -330000>
+a - b = <-2, 0, 300005, -470000, -2, 0, 300005, -470000, -2, 0, 300005, -470000, -2, 0, 300005, -470000>
+a * b = <3, 4, -1500000, 2064771072, 3, 4, -1500000, 2064771072, 3, 4, -1500000, 2064771072, 3, 4, -1500000, 2064771072>
+a * 2 = <2, -4, 600000, -800000, 2, -4, 600000, -800000, 2, -4, 600000, -800000, 2, -4, 600000, -800000>
+2 * a = <2, -4, 600000, -800000, 2, -4, 600000, -800000, 2, -4, 600000, -800000, 2, -4, 600000, -800000>
+a / 2 = <0, -1, 150000, -200000, 0, -1, 150000, -200000, 0, -1, 150000, -200000, 0, -1, 150000, -200000>
+a / b|1 = <0, 2, -60000, -5, 0, 2, -60000, -5, 0, 2, -60000, -5, 0, 2, -60000, -5>
+-a = <-1, 2, -300000, 400000, -1, 2, -300000, 400000, -1, 2, -300000, 400000, -1, 2, -300000, 400000>
+abs(a - b) = <2, 0, 300005, 470000, 2, 0, 300005, 470000, 2, 0, 300005, 470000, 2, 0, 300005, 470000>
+min = <1, -2, -5, -400000, 1, -2, -5, -400000, 1, -2, -5, -400000, 1, -2, -5, -400000>
+max = <3, -2, 300000, 70000, 3, -2, 300000, 70000, 3, -2, 300000, 70000, 3, -2, 300000, 70000>
+sqrt(abs(a)) = <1, 1, 547, 632, 1, 1, 547, 632, 1, 1, 547, 632, 1, 1, 547, 632>
+sum(a) = -400004
+dot(a, b) = -336850276
+named = <6, -8, 899995, -1130000, 6, -8, 899995, -1130000, 6, -8, 899995, -1130000, 6, -8, 899995, -1130000>
+select(a < b, a, b) = <1, -2, -5, -400000, 1, -2, -5, -400000, 1, -2, -5, -400000, 1, -2, -5, -400000>
+select(a <= b, one, zero) = <1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1>
+select(a > b, one, zero) = <0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0>
+select(a >= b, one, zero) = <0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0>
+select(a == b, one, zero) = <0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0>
+less: all False, any True
+less or equal: all False, any True
+greater: all False, any True
+greater or equal: all False, any True
+equals: all False, any True
+a == same: True, a == b: False, a != b: True, Equals: False
+a & mask = <1, 0, 0, -400000, 1, 0, 0, -400000, 1, 0, 0, -400000, 1, 0, 0, -400000>
+a | zero = <1, -2, 300000, -400000, 1, -2, 300000, -400000, 1, -2, 300000, -400000, 1, -2, 300000, -400000>
+a ^ a = <0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>
+and not = <0, -2, 300000, 0, 0, -2, 300000, 0, 0, -2, 300000, 0, 0, -2, 300000, 0>
+~zero == all bits set: True
+with element = <1, -2, 300000, -400000, 1, -2, 300000, -400000, 1, -2, 300000, -400000, 1, -2, 300000, 2>
+first 1 1, last -400000
+copied: 0 4 -4 299995 -330000 4 -4 299995 -330000 4 -4 299995 -330000 4 -4 299995 -330000 0
+copied to the start: 3 70000 -330000
+hash equal: True
+-- Vector512<uint> (16 elements)
+a = <1, 2, 300000, 4000000000, 1, 2, 300000, 4000000000, 1, 2, 300000, 4000000000, 1, 2, 300000, 4000000000>
+b = <3, 2, 5, 70000, 3, 2, 5, 70000, 3, 2, 5, 70000, 3, 2, 5, 70000>
+zero = <0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>
+one = <1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1>
+a + b = <4, 4, 300005, 4000070000, 4, 4, 300005, 4000070000, 4, 4, 300005, 4000070000, 4, 4, 300005, 4000070000>
+a - b = <4294967294, 0, 299995, 3999930000, 4294967294, 0, 299995, 3999930000, 4294967294, 0, 299995, 3999930000, 4294967294, 0, 299995, 3999930000>
+a * b = <3, 4, 1500000, 2492039168, 3, 4, 1500000, 2492039168, 3, 4, 1500000, 2492039168, 3, 4, 1500000, 2492039168>
+a * 2 = <2, 4, 600000, 3705032704, 2, 4, 600000, 3705032704, 2, 4, 600000, 3705032704, 2, 4, 600000, 3705032704>
+2 * a = <2, 4, 600000, 3705032704, 2, 4, 600000, 3705032704, 2, 4, 600000, 3705032704, 2, 4, 600000, 3705032704>
+a / 2 = <0, 1, 150000, 2000000000, 0, 1, 150000, 2000000000, 0, 1, 150000, 2000000000, 0, 1, 150000, 2000000000>
+a / b|1 = <0, 0, 60000, 57142, 0, 0, 60000, 57142, 0, 0, 60000, 57142, 0, 0, 60000, 57142>
+-a = <4294967295, 4294967294, 4294667296, 294967296, 4294967295, 4294967294, 4294667296, 294967296, 4294967295, 4294967294, 4294667296, 294967296, 4294967295, 4294967294, 4294667296, 294967296>
+abs(a - b) = <4294967294, 0, 299995, 3999930000, 4294967294, 0, 299995, 3999930000, 4294967294, 0, 299995, 3999930000, 4294967294, 0, 299995, 3999930000>
+min = <1, 2, 5, 70000, 1, 2, 5, 70000, 1, 2, 5, 70000, 1, 2, 5, 70000>
+max = <3, 2, 300000, 4000000000, 3, 2, 300000, 4000000000, 3, 2, 300000, 4000000000, 3, 2, 300000, 4000000000>
+sqrt(abs(a)) = <1, 1, 547, 63245, 1, 1, 547, 63245, 1, 1, 547, 63245, 1, 1, 547, 63245>
+sum(a) = 3116298124
+dot(a, b) = 1384222108
+named = <6, 8, 900005, 3410135408, 6, 8, 900005, 3410135408, 6, 8, 900005, 3410135408, 6, 8, 900005, 3410135408>
+select(a < b, a, b) = <1, 2, 5, 70000, 1, 2, 5, 70000, 1, 2, 5, 70000, 1, 2, 5, 70000>
+select(a <= b, one, zero) = <1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0>
+select(a > b, one, zero) = <0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1>
+select(a >= b, one, zero) = <0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1>
+select(a == b, one, zero) = <0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0>
+less: all False, any True
+less or equal: all False, any True
+greater: all False, any True
+greater or equal: all False, any True
+equals: all False, any True
+a == same: True, a == b: False, a != b: True, Equals: False
+a & mask = <1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0>
+a | zero = <1, 2, 300000, 4000000000, 1, 2, 300000, 4000000000, 1, 2, 300000, 4000000000, 1, 2, 300000, 4000000000>
+a ^ a = <0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>
+and not = <0, 2, 300000, 4000000000, 0, 2, 300000, 4000000000, 0, 2, 300000, 4000000000, 0, 2, 300000, 4000000000>
+~zero == all bits set: True
+with element = <1, 2, 300000, 4000000000, 1, 2, 300000, 4000000000, 1, 2, 300000, 4000000000, 1, 2, 300000, 2>
+first 1 1, last 4000000000
+copied: 0 4 4 300005 4000070000 4 4 300005 4000070000 4 4 300005 4000070000 4 4 300005 4000070000 0
+copied to the start: 3 70000 4000070000
+hash equal: True
+-- Vector512<long> (8 elements)
+a = <5000000000, -6, 5000000000, -6, 5000000000, -6, 5000000000, -6>
+b = <-3, 7000000000, -3, 7000000000, -3, 7000000000, -3, 7000000000>
+zero = <0, 0, 0, 0, 0, 0, 0, 0>
+one = <1, 1, 1, 1, 1, 1, 1, 1>
+a + b = <4999999997, 6999999994, 4999999997, 6999999994, 4999999997, 6999999994, 4999999997, 6999999994>
+a - b = <5000000003, -7000000006, 5000000003, -7000000006, 5000000003, -7000000006, 5000000003, -7000000006>
+a * b = <-15000000000, -42000000000, -15000000000, -42000000000, -15000000000, -42000000000, -15000000000, -42000000000>
+a * 2 = <10000000000, -12, 10000000000, -12, 10000000000, -12, 10000000000, -12>
+2 * a = <10000000000, -12, 10000000000, -12, 10000000000, -12, 10000000000, -12>
+a / 2 = <2500000000, -3, 2500000000, -3, 2500000000, -3, 2500000000, -3>
+a / b|1 = <-1666666666, 0, -1666666666, 0, -1666666666, 0, -1666666666, 0>
+-a = <-5000000000, 6, -5000000000, 6, -5000000000, 6, -5000000000, 6>
+abs(a - b) = <5000000003, 7000000006, 5000000003, 7000000006, 5000000003, 7000000006, 5000000003, 7000000006>
+min = <-3, -6, -3, -6, -3, -6, -3, -6>
+max = <5000000000, 7000000000, 5000000000, 7000000000, 5000000000, 7000000000, 5000000000, 7000000000>
+sqrt(abs(a)) = <70710, 2, 70710, 2, 70710, 2, 70710, 2>
+sum(a) = 19999999976
+dot(a, b) = -228000000000
+named = <14999999997, 6999999982, 14999999997, 6999999982, 14999999997, 6999999982, 14999999997, 6999999982>
+select(a < b, a, b) = <-3, -6, -3, -6, -3, -6, -3, -6>
+select(a <= b, one, zero) = <0, 1, 0, 1, 0, 1, 0, 1>
+select(a > b, one, zero) = <1, 0, 1, 0, 1, 0, 1, 0>
+select(a >= b, one, zero) = <1, 0, 1, 0, 1, 0, 1, 0>
+select(a == b, one, zero) = <0, 0, 0, 0, 0, 0, 0, 0>
+less: all False, any True
+less or equal: all False, any True
+greater: all False, any True
+greater or equal: all False, any True
+equals: all False, any False
+a == same: True, a == b: False, a != b: True, Equals: False
+a & mask = <0, -6, 0, -6, 0, -6, 0, -6>
+a | zero = <5000000000, -6, 5000000000, -6, 5000000000, -6, 5000000000, -6>
+a ^ a = <0, 0, 0, 0, 0, 0, 0, 0>
+and not = <5000000000, 0, 5000000000, 0, 5000000000, 0, 5000000000, 0>
+~zero == all bits set: True
+with element = <5000000000, -6, 5000000000, -6, 5000000000, -6, 5000000000, 2>
+first 5000000000 5000000000, last -6
+copied: 0 4999999997 6999999994 4999999997 6999999994 4999999997 6999999994 4999999997 6999999994 0
+copied to the start: -3 7000000000 6999999994
+hash equal: True
+-- Vector512<ulong> (8 elements)
+a = <5000000000, 18000000000000000000, 5000000000, 18000000000000000000, 5000000000, 18000000000000000000, 5000000000, 18000000000000000000>
+b = <3, 7000000000, 3, 7000000000, 3, 7000000000, 3, 7000000000>
+zero = <0, 0, 0, 0, 0, 0, 0, 0>
+one = <1, 1, 1, 1, 1, 1, 1, 1>
+a + b = <5000000003, 18000000007000000000, 5000000003, 18000000007000000000, 5000000003, 18000000007000000000, 5000000003, 18000000007000000000>
+a - b = <4999999997, 17999999993000000000, 4999999997, 17999999993000000000, 4999999997, 17999999993000000000, 4999999997, 17999999993000000000>
+a * b = <15000000000, 12150463280053223424, 15000000000, 12150463280053223424, 15000000000, 12150463280053223424, 15000000000, 12150463280053223424>
+a * 2 = <10000000000, 17553255926290448384, 10000000000, 17553255926290448384, 10000000000, 17553255926290448384, 10000000000, 17553255926290448384>
+2 * a = <10000000000, 17553255926290448384, 10000000000, 17553255926290448384, 10000000000, 17553255926290448384, 10000000000, 17553255926290448384>
+a / 2 = <2500000000, 9000000000000000000, 2500000000, 9000000000000000000, 2500000000, 9000000000000000000, 2500000000, 9000000000000000000>
+a / b|1 = <1666666666, 2571428571, 1666666666, 2571428571, 1666666666, 2571428571, 1666666666, 2571428571>
+-a = <18446744068709551616, 446744073709551616, 18446744068709551616, 446744073709551616, 18446744068709551616, 446744073709551616, 18446744068709551616, 446744073709551616>
+abs(a - b) = <4999999997, 17999999993000000000, 4999999997, 17999999993000000000, 4999999997, 17999999993000000000, 4999999997, 17999999993000000000>
+min = <3, 7000000000, 3, 7000000000, 3, 7000000000, 3, 7000000000>
+max = <5000000000, 18000000000000000000, 5000000000, 18000000000000000000, 5000000000, 18000000000000000000, 5000000000, 18000000000000000000>
+sqrt(abs(a)) = <70710, 4242640687, 70710, 4242640687, 70710, 4242640687, 70710, 4242640687>
+sum(a) = 16659767798871345152
+dot(a, b) = 11708365032793790464
+named = <15000000003, 17106511859580896768, 15000000003, 17106511859580896768, 15000000003, 17106511859580896768, 15000000003, 17106511859580896768>
+select(a < b, a, b) = <3, 7000000000, 3, 7000000000, 3, 7000000000, 3, 7000000000>
+select(a <= b, one, zero) = <0, 0, 0, 0, 0, 0, 0, 0>
+select(a > b, one, zero) = <1, 1, 1, 1, 1, 1, 1, 1>
+select(a >= b, one, zero) = <1, 1, 1, 1, 1, 1, 1, 1>
+select(a == b, one, zero) = <0, 0, 0, 0, 0, 0, 0, 0>
+less: all False, any False
+less or equal: all False, any False
+greater: all True, any True
+greater or equal: all True, any True
+equals: all False, any False
+a == same: True, a == b: False, a != b: True, Equals: False
+a & mask = <0, 0, 0, 0, 0, 0, 0, 0>
+a | zero = <5000000000, 18000000000000000000, 5000000000, 18000000000000000000, 5000000000, 18000000000000000000, 5000000000, 18000000000000000000>
+a ^ a = <0, 0, 0, 0, 0, 0, 0, 0>
+and not = <5000000000, 18000000000000000000, 5000000000, 18000000000000000000, 5000000000, 18000000000000000000, 5000000000, 18000000000000000000>
+~zero == all bits set: True
+with element = <5000000000, 18000000000000000000, 5000000000, 18000000000000000000, 5000000000, 18000000000000000000, 5000000000, 2>
+first 5000000000 5000000000, last 18000000000000000000
+copied: 0 5000000003 18000000007000000000 5000000003 18000000007000000000 5000000003 18000000007000000000 5000000003 18000000007000000000 0
+copied to the start: 3 7000000000 18000000007000000000
+hash equal: True
+-- Vector512<float> (16 elements)
+a = <1.5, -2.25, 300, -0.125, 1.5, -2.25, 300, -0.125, 1.5, -2.25, 300, -0.125, 1.5, -2.25, 300, -0.125>
+b = <3, -2.25, -5.5, 64, 3, -2.25, -5.5, 64, 3, -2.25, -5.5, 64, 3, -2.25, -5.5, 64>
+zero = <0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>
+one = <1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1>
+a + b = <4.5, -4.5, 294.5, 63.875, 4.5, -4.5, 294.5, 63.875, 4.5, -4.5, 294.5, 63.875, 4.5, -4.5, 294.5, 63.875>
+a - b = <-1.5, 0, 305.5, -64.125, -1.5, 0, 305.5, -64.125, -1.5, 0, 305.5, -64.125, -1.5, 0, 305.5, -64.125>
+a * b = <4.5, 5.0625, -1650, -8, 4.5, 5.0625, -1650, -8, 4.5, 5.0625, -1650, -8, 4.5, 5.0625, -1650, -8>
+a * 2 = <3, -4.5, 600, -0.25, 3, -4.5, 600, -0.25, 3, -4.5, 600, -0.25, 3, -4.5, 600, -0.25>
+2 * a = <3, -4.5, 600, -0.25, 3, -4.5, 600, -0.25, 3, -4.5, 600, -0.25, 3, -4.5, 600, -0.25>
+a / 2 = <0.75, -1.125, 150, -0.0625, 0.75, -1.125, 150, -0.0625, 0.75, -1.125, 150, -0.0625, 0.75, -1.125, 150, -0.0625>
+a / b|1 = <NaN, NaN, NaN, -0, NaN, NaN, NaN, -0, NaN, NaN, NaN, -0, NaN, NaN, NaN, -0>
+-a = <-1.5, 2.25, -300, 0.125, -1.5, 2.25, -300, 0.125, -1.5, 2.25, -300, 0.125, -1.5, 2.25, -300, 0.125>
+abs(a - b) = <1.5, 0, 305.5, 64.125, 1.5, 0, 305.5, 64.125, 1.5, 0, 305.5, 64.125, 1.5, 0, 305.5, 64.125>
+min = <1.5, -2.25, -5.5, -0.125, 1.5, -2.25, -5.5, -0.125, 1.5, -2.25, -5.5, -0.125, 1.5, -2.25, -5.5, -0.125>
+max = <3, -2.25, 300, 64, 3, -2.25, 300, 64, 3, -2.25, 300, 64, 3, -2.25, 300, 64>
+sqrt(abs(a)) = <1.2247449, 1.5, 17.320509, 0.35355338, 1.2247449, 1.5, 17.320509, 0.35355338, 1.2247449, 1.5, 17.320509, 0.35355338, 1.2247449, 1.5, 17.320509, 0.35355338>
+sum(a) = 1196.5
+dot(a, b) = -6593.75
+named = <7.5, -9, 894.5, 63.625, 7.5, -9, 894.5, 63.625, 7.5, -9, 894.5, 63.625, 7.5, -9, 894.5, 63.625>
+select(a < b, a, b) = <1.5, -2.25, -5.5, -0.125, 1.5, -2.25, -5.5, -0.125, 1.5, -2.25, -5.5, -0.125, 1.5, -2.25, -5.5, -0.125>
+select(a <= b, one, zero) = <1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1>
+select(a > b, one, zero) = <0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0>
+select(a >= b, one, zero) = <0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0>
+select(a == b, one, zero) = <0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0>
+less: all False, any True
+less or equal: all False, any True
+greater: all False, any True
+greater or equal: all False, any True
+equals: all False, any True
+a == same: True, a == b: False, a != b: True, Equals: False
+a & mask = <1.5, 0, 0, -0.125, 1.5, 0, 0, -0.125, 1.5, 0, 0, -0.125, 1.5, 0, 0, -0.125>
+a | zero = <1.5, -2.25, 300, -0.125, 1.5, -2.25, 300, -0.125, 1.5, -2.25, 300, -0.125, 1.5, -2.25, 300, -0.125>
+a ^ a = <0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>
+and not = <0, -2.25, 300, 0, 0, -2.25, 300, 0, 0, -2.25, 300, 0, 0, -2.25, 300, 0>
+~zero == all bits set: False
+with element = <1.5, -2.25, 300, -0.125, 1.5, -2.25, 300, -0.125, 1.5, -2.25, 300, -0.125, 1.5, -2.25, 300, 2>
+first 1.5 1.5, last -0.125
+copied: 0 4.5 -4.5 294.5 63.875 4.5 -4.5 294.5 63.875 4.5 -4.5 294.5 63.875 4.5 -4.5 294.5 63.875 0
+copied to the start: 3 64 63.875
+hash equal: True
+-- Vector512<double> (8 elements)
+a = <1.5, -2.25, 1.5, -2.25, 1.5, -2.25, 1.5, -2.25>
+b = <-3, 6.5, -3, 6.5, -3, 6.5, -3, 6.5>
+zero = <0, 0, 0, 0, 0, 0, 0, 0>
+one = <1, 1, 1, 1, 1, 1, 1, 1>
+a + b = <-1.5, 4.25, -1.5, 4.25, -1.5, 4.25, -1.5, 4.25>
+a - b = <4.5, -8.75, 4.5, -8.75, 4.5, -8.75, 4.5, -8.75>
+a * b = <-4.5, -14.625, -4.5, -14.625, -4.5, -14.625, -4.5, -14.625>
+a * 2 = <3, -4.5, 3, -4.5, 3, -4.5, 3, -4.5>
+2 * a = <3, -4.5, 3, -4.5, 3, -4.5, 3, -4.5>
+a / 2 = <0.75, -1.125, 0.75, -1.125, 0.75, -1.125, 0.75, -1.125>
+a / b|1 = <NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN>
+-a = <-1.5, 2.25, -1.5, 2.25, -1.5, 2.25, -1.5, 2.25>
+abs(a - b) = <4.5, 8.75, 4.5, 8.75, 4.5, 8.75, 4.5, 8.75>
+min = <-3, -2.25, -3, -2.25, -3, -2.25, -3, -2.25>
+max = <1.5, 6.5, 1.5, 6.5, 1.5, 6.5, 1.5, 6.5>
+sqrt(abs(a)) = <1.224744871391589, 1.5, 1.224744871391589, 1.5, 1.224744871391589, 1.5, 1.224744871391589, 1.5>
+sum(a) = -3
+dot(a, b) = -76.5
+named = <1.5, -0.25, 1.5, -0.25, 1.5, -0.25, 1.5, -0.25>
+select(a < b, a, b) = <-3, -2.25, -3, -2.25, -3, -2.25, -3, -2.25>
+select(a <= b, one, zero) = <0, 1, 0, 1, 0, 1, 0, 1>
+select(a > b, one, zero) = <1, 0, 1, 0, 1, 0, 1, 0>
+select(a >= b, one, zero) = <1, 0, 1, 0, 1, 0, 1, 0>
+select(a == b, one, zero) = <0, 0, 0, 0, 0, 0, 0, 0>
+less: all False, any True
+less or equal: all False, any True
+greater: all False, any True
+greater or equal: all False, any True
+equals: all False, any False
+a == same: True, a == b: False, a != b: True, Equals: False
+a & mask = <0, -2.25, 0, -2.25, 0, -2.25, 0, -2.25>
+a | zero = <1.5, -2.25, 1.5, -2.25, 1.5, -2.25, 1.5, -2.25>
+a ^ a = <0, 0, 0, 0, 0, 0, 0, 0>
+and not = <1.5, 0, 1.5, 0, 1.5, 0, 1.5, 0>
+~zero == all bits set: False
+with element = <1.5, -2.25, 1.5, -2.25, 1.5, -2.25, 1.5, 2>
+first 1.5 1.5, last -2.25
+copied: 0 -1.5 4.25 -1.5 4.25 -1.5 4.25 -1.5 4.25 0
+copied to the start: -3 6.5 4.25
+hash equal: True
+-- Vector512 wrapping
+int max + 1 = <-2147483648, -2147483648, -2147483648, -2147483648, -2147483648, -2147483648, -2147483648, -2147483648, -2147483648, -2147483648, -2147483648, -2147483648, -2147483648, -2147483648, -2147483648, -2147483648>
+int min - 1 = <2147483647, 2147483647, 2147483647, 2147483647, 2147483647, 2147483647, 2147483647, 2147483647, 2147483647, 2147483647, 2147483647, 2147483647, 2147483647, 2147483647, 2147483647, 2147483647>
+-int min = <-2147483648, -2147483648, -2147483648, -2147483648, -2147483648, -2147483648, -2147483648, -2147483648, -2147483648, -2147483648, -2147483648, -2147483648, -2147483648, -2147483648, -2147483648, -2147483648>
+abs(int min) = <-2147483648, -2147483648, -2147483648, -2147483648, -2147483648, -2147483648, -2147483648, -2147483648, -2147483648, -2147483648, -2147483648, -2147483648, -2147483648, -2147483648, -2147483648, -2147483648>
+int 65537 * 65537 = <131073, 131073, 131073, 131073, 131073, 131073, 131073, 131073, 131073, 131073, 131073, 131073, 131073, 131073, 131073, 131073>
+ushort 65535 * 65535 = <1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1>
+short 300 * 300 = <24464, 24464, 24464, 24464, 24464, 24464, 24464, 24464, 24464, 24464, 24464, 24464, 24464, 24464, 24464, 24464, 24464, 24464, 24464, 24464, 24464, 24464, 24464, 24464, 24464, 24464, 24464, 24464, 24464, 24464, 24464, 24464>
+sbyte 100 + 100 = <-56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56, -56>
+sbyte -128 - 1 = <127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127>
+abs(sbyte -128) = <-128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128>
+byte 200 + 100 = <44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44>
+byte 16 * 17 = <16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16>
+-byte 1 = <255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255>
+uint 0 - 1 = <4294967295, 4294967295, 4294967295, 4294967295, 4294967295, 4294967295, 4294967295, 4294967295, 4294967295, 4294967295, 4294967295, 4294967295, 4294967295, 4294967295, 4294967295, 4294967295>
+uint 65537 * 65537 = <131073, 131073, 131073, 131073, 131073, 131073, 131073, 131073, 131073, 131073, 131073, 131073, 131073, 131073, 131073, 131073>
+long max + 1 = <-9223372036854775808, -9223372036854775808, -9223372036854775808, -9223372036854775808, -9223372036854775808, -9223372036854775808, -9223372036854775808, -9223372036854775808>
+long * long = <-2446744073709551616, -2446744073709551616, -2446744073709551616, -2446744073709551616, -2446744073709551616, -2446744073709551616, -2446744073709551616, -2446744073709551616>
+abs(long min + 1) = <9223372036854775807, 9223372036854775807, 9223372036854775807, 9223372036854775807, 9223372036854775807, 9223372036854775807, 9223372036854775807, 9223372036854775807>
+ulong 0 - 1 = <18446744073709551615, 18446744073709551615, 18446744073709551615, 18446744073709551615, 18446744073709551615, 18446744073709551615, 18446744073709551615, 18446744073709551615>
+uint max > 1 = <1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1>
+int -1 > 1 = <0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>
+byte 200 > 100 = <1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1>
+byte 200 <= 100 = <0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>
+sbyte -56 > 100 = <0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>
+ushort 40000 > 100 = <1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1>
+ushort 40000 >= 40000 = <1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1>
+ulong max > 1 = <1, 1, 1, 1, 1, 1, 1, 1>
+long min < -1 = <1, 1, 1, 1, 1, 1, 1, 1>
+min(uint max, 1) = <1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1>
+max(ushort max, 1) = <65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535>
+min(sbyte -128, 1) = <-128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128>
+max(long min, -1) = <-1, -1, -1, -1, -1, -1, -1, -1>
+min(ulong max, 1) = <1, 1, 1, 1, 1, 1, 1, 1>
+-- Vector512 floats
+a == same: False, any: True
+select(a == a, one, zero) = <1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1>
+select(a < b, one, zero) = <0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>
+select(a >= b, one, zero) = <0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1>
+1 / -a: -1E-30, 1 / abs(a): 1E-30
+a * a = <∞, ∞, ∞, ∞, ∞, ∞, ∞, ∞, ∞, ∞, ∞, ∞, ∞, ∞, ∞, ∞>
+1 / 0 = <∞, ∞, ∞, ∞, ∞, ∞, ∞, ∞, ∞, ∞, ∞, ∞, ∞, ∞, ∞, ∞>
+sum in order: 8
+dot in order: 8
+sqrt = <1.4142135623730951, 0.31622776601683794, 1.4142135623730951, 0.31622776601683794, 1.4142135623730951, 0.31622776601683794, 1.4142135623730951, 0.31622776601683794>
+d * d - d = <2, -0.09, 2, -0.09, 2, -0.09, 2, -0.09>
+sqrt(float) = <1.4142135, 1.4142135, 1.4142135, 1.4142135, 1.4142135, 1.4142135, 1.4142135, 1.4142135, 1.4142135, 1.4142135, 1.4142135, 1.4142135, 1.4142135, 1.4142135, 1.4142135, 1.4142135>
+-- halves
+<1, 4, 7, 10, 13, 16, 19, 22> <25, 28, 31, 34, 37, 40, 43, 46>
+<25, 28, 31, 34> <31, 34> <13, 16>
+<31, 34, 25, 28>
+<25, 28, 31, 34, 50, 56, 62, 68>
+False True
+<1.5, 1.5, -2.5, -2.5> <-2.5, -2.5> -2
+<7, 7, 7, 7, 7, 7, 7, 7, 255, 255, 255, 255, 255, 255, 255, 255> <7, 7, 7, 7, 7, 7, 7, 7>
+-- storage
+floats <390, 390, 390, 390, 390, 390, 390, 390>
+longs <780000005460, 780000005460, 780000005460, 780000005460, 780000005460, 780000005460, 780000005460, 780000005460>
+shorts <12464, 12464, 12464, 12464>
+doubles <97.5, 97.5>
+names 1910
+product <362880, 362880, 362880, 362880, 362880, 362880, 362880, 362880, 362880, 362880, 362880, 362880, 362880, 362880, 362880, 362880>
+default element <0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>
+pairs <2.5, 2.5, 2.5, 2.5> <244, 244, 244, 244, 244, 244, 244, 244>
+tags 35
+default <0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0> <0, 0>
+-- loop
+1 20.5 39 56.5 73 88.5 103 116.5 129 140.5 151 160.5 169 176.5 183 188.5 193 196.5 199 200.5 201 200.5 199 196.5 193 188.5 183 176.5 169 160.5 151 140.5 129 116.5 103 88.5 73
+done

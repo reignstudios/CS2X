@@ -199,7 +199,7 @@ public sealed class BrightScriptTargetTests
     [InlineData("--gc-min-allocation", "4096", "the garbage collector of a BrightScript program is the one of the Roku device that runs it")]
     [InlineData("--collections", "memory", "the collections of a BrightScript program have one layout, the one of the target")]
     [InlineData("--collections", "speed", "the collections of a BrightScript program have one layout, the one of the target")]
-    [InlineData("--no-simd", null, "only the target c has the vector types of System.Numerics, so a BrightScript program has no SIMD to turn off")]
+    [InlineData("--no-simd", null, "a BrightScript program computes the vector types in BrightScript: it has no SIMD to turn off")]
     [InlineData("--cpu-level", "x86-64-v3", "a BrightScript program is not built for a processor: the Roku device that runs it decides which instructions compute it")]
     [InlineData("--cpu-level", "none", "a BrightScript program is not built for a processor: the Roku device that runs it decides which instructions compute it")]
     [InlineData("--simd-vector", "avx2", "a BrightScript program is not built for a processor: the Roku device that runs it decides which instructions compute it")]

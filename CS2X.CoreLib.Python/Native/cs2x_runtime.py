@@ -174,6 +174,24 @@ def cs2x_single(value):
     except OverflowError:
         return 1e999 if value > 0.0 else -1e999
 
+# The bits of a float and of a double as an integer, and the number that has such bits
+# (CS2X.FloatBits: the operators on the bits of a vector of float or double elements).
+def cs2x_single_bits(value):
+    # A float of Python is a double: one that is too large for single precision is an infinity.
+    try:
+        return struct.unpack("<i", struct.pack("<f", value))[0]
+    except OverflowError:
+        return 0x7F800000 if value > 0.0 else -0x800000
+
+def cs2x_bits_to_single(bits):
+    return struct.unpack("<f", struct.pack("<i", bits))[0]
+
+def cs2x_double_bits(value):
+    return struct.unpack("<q", struct.pack("<d", value))[0]
+
+def cs2x_bits_to_double(bits):
+    return struct.unpack("<d", struct.pack("<q", bits))[0]
+
 def cs2x_real_to_string(value, single):
     # Double.ToString and Single.ToString of .NET: the shortest digits that give the number
     # back, in scientific notation when the exponent is large or very small.

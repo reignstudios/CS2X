@@ -199,7 +199,7 @@ public sealed class PythonTargetTests
     [InlineData("--gc-min-allocation", "4096", "the garbage collector of a Python program is the one of the Python that runs it")]
     [InlineData("--collections", "memory", "the collections of a Python program have one layout, the one of the target")]
     [InlineData("--collections", "speed", "the collections of a Python program have one layout, the one of the target")]
-    [InlineData("--no-simd", null, "only the target c has the vector types of System.Numerics, so a Python program has no SIMD to turn off")]
+    [InlineData("--no-simd", null, "a Python program computes the vector types in Python: it has no SIMD to turn off")]
     [InlineData("--cpu-level", "x86-64-v3", "a Python program is not built for a processor: the Python that runs it decides which instructions compute it")]
     [InlineData("--cpu-level", "none", "a Python program is not built for a processor: the Python that runs it decides which instructions compute it")]
     [InlineData("--simd-vector", "avx2", "a Python program is not built for a processor: the Python that runs it decides which instructions compute it")]

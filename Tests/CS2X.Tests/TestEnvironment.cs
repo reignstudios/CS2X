@@ -141,8 +141,9 @@ internal static class TestEnvironment
     public static string OptionsDirectory => Path.Combine(RepositoryRoot, "Tests", "Options");
 
     /// <summary>
-    /// The programs of the tests of the vector types of System.Numerics, which only the C target
-    /// has (SimdTests): one folder each under Tests/Simd.
+    /// The programs of the tests of the vector types of System.Numerics and
+    /// System.Runtime.Intrinsics (SimdTests for the C target, SoftwareVectorTests for the targets
+    /// that compute them in their own language): one folder each under Tests/Simd.
     /// </summary>
     public static string SimdDirectory => Path.Combine(RepositoryRoot, "Tests", "Simd");
 

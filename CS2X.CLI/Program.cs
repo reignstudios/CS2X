@@ -549,7 +549,7 @@ public static class Program
             "--gc" or "--bdwgc" or "--gc-min-allocation" => "the garbage collector of a JavaScript program is the one of the JavaScript engine that runs it",
             "--multi-file" => "a JavaScript program is always one file",
             "--collections" => "the collections of a JavaScript program have one layout, the one of the target",
-            "--no-simd" => "only the target c has the vector types of System.Numerics, so a JavaScript program has no SIMD to turn off",
+            "--no-simd" => "a JavaScript program computes the vector types in JavaScript: it has no SIMD to turn off",
             "--cpu-level" or "--simd-vector" or "--simd-vector64" or "--simd-vector128" or "--simd-vector256" or "--simd-vector512" =>
                 "a JavaScript program is not built for a processor: the JavaScript engine that runs it decides which instructions compute it",
             _ => "a JavaScript program has one thread"
@@ -643,7 +643,7 @@ public static class Program
             "--gc" or "--bdwgc" or "--gc-min-allocation" => "the garbage collector of a Java program is the one of the Java virtual machine that runs it",
             "--single-file" => "a Java program is one .java file for each type, which is what --multi-file means",
             "--collections" => "the collections of a Java program have one layout, the one of the target",
-            "--no-simd" => "only the target c has the vector types of System.Numerics, so a Java program has no SIMD to turn off",
+            "--no-simd" => "a Java program computes the vector types in Java: it has no SIMD to turn off",
             "--cpu-level" or "--simd-vector" or "--simd-vector64" or "--simd-vector128" or "--simd-vector256" or "--simd-vector512" =>
                 "a Java program is not built for a processor: the Java virtual machine that runs it decides which instructions compute it",
 
@@ -755,7 +755,7 @@ public static class Program
             "--gc" or "--bdwgc" or "--gc-min-allocation" => "the garbage collector of a Python program is the one of the Python that runs it",
             "--multi-file" => "a Python program is always one file",
             "--collections" => "the collections of a Python program have one layout, the one of the target",
-            "--no-simd" => "only the target c has the vector types of System.Numerics, so a Python program has no SIMD to turn off",
+            "--no-simd" => "a Python program computes the vector types in Python: it has no SIMD to turn off",
             "--cpu-level" or "--simd-vector" or "--simd-vector64" or "--simd-vector128" or "--simd-vector256" or "--simd-vector512" =>
                 "a Python program is not built for a processor: the Python that runs it decides which instructions compute it",
 
@@ -848,7 +848,7 @@ public static class Program
             "--gc" or "--bdwgc" or "--gc-min-allocation" => "the garbage collector of a BrightScript program is the one of the Roku device that runs it",
             "--multi-file" => "a BrightScript program is always one source file",
             "--collections" => "the collections of a BrightScript program have one layout, the one of the target",
-            "--no-simd" => "only the target c has the vector types of System.Numerics, so a BrightScript program has no SIMD to turn off",
+            "--no-simd" => "a BrightScript program computes the vector types in BrightScript: it has no SIMD to turn off",
             "--cpu-level" or "--simd-vector" or "--simd-vector64" or "--simd-vector128" or "--simd-vector256" or "--simd-vector512" =>
                 "a BrightScript program is not built for a processor: the Roku device that runs it decides which instructions compute it",
 
@@ -1504,7 +1504,9 @@ public static class Program
                                          The option turns SIMD off for every vector type, also
                                          for one that was given instructions of its own
                                          (--simd-vector256 and the like). For the target c
-                                         only: no other target has these types.
+                                         only: the targets js, java, python and brightscript
+                                         compute these types in their own language and have no
+                                         SIMD, and the target hlsl does not have the types.
                   --cpu-level <none|x86-64-v1|x86-64-v2|x86-64-v3|x86-64-v4>
                                          the level of x64 processors the program is built for
                                          (default: x86-64-v1, which every x64 processor is).

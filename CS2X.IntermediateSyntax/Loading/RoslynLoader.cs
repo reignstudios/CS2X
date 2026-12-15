@@ -515,6 +515,7 @@ public sealed partial class RoslynLoader
         };
         LoadAttributes(symbol.OriginalDefinition, type.Attributes);
         Register(symbol, type);
+        CheckNumericTypeArguments(symbol);
         if (type.NativeName != null && @namespace == ThreadingNamespace) _program.UsesThreadingRuntime = true;
 
         // A value type is not an object: what C# says it inherits from (System.ValueType,

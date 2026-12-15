@@ -1335,6 +1335,7 @@ public sealed partial class RoslynLoader
 
         if (invocation.Instance != null && RefusesObjectEquals(target, SymbolOf(invocation.Instance))) return new IRLiteral(BooleanType, false);
         if (LowerEqualityComparerCall(invocation, target) is { } compared) return compared;
+        if (LowerNumericCall(invocation, target) is { } computed) return computed;
 
         bool reduced = original.ReducedFrom != null && invocation.Instance != null;
         IRExpression? instance = invocation.Instance != null ? Expr(invocation.Instance) : null;
@@ -1612,6 +1613,9 @@ public sealed partial class RoslynLoader
                     return binary.OperatorKind == BinaryOperatorKind.ConditionalAnd ? left && right : left || right;
                 }
 
+            case IBinaryOperation comparison:
+                return NumericSizeTest(comparison);
+
             case IPropertyReferenceOperation { Instance: null } reference:
                 {
                     INamedTypeSymbol traits = reference.Property.ContainingType;
@@ -1654,6 +1658,7 @@ public sealed partial class RoslynLoader
     private IRExpression LowerPropertyRead(IPropertyReferenceOperation reference)
     {
         if (TypeTraitOf(reference) is bool trait) return new IRLiteral(BooleanType, trait);
+        if (NumericConstant(reference) is { } constant) return constant;
 
         IPropertySymbol member = Substitute(reference.Property, _ctx.TypeMap);
         if (NullableUnderlying(member.ContainingType) != null) return LowerNullableProperty(reference, member);

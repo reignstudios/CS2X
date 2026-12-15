@@ -187,11 +187,20 @@ public abstract class SimdTests
     private const string Accelerated = "Simd/Accelerated";
     private const string Registers = "Simd/Registers";
 
+    /// <summary>
+    /// The programs every target runs (SoftwareVectorTests). They print whole vectors of every
+    /// type and have one expected output, so the C target runs them where a Vector&lt;T&gt; is
+    /// 128 bits wide, with SIMD and without: what the other builds do is tested with the programs
+    /// of <see cref="SimdPrograms"/>, which compute the same and more.
+    /// </summary>
+    internal static readonly string[] ProgramsOfEveryTarget = { "Simd/FloatBits", "Simd/Portable" };
+
     internal static IEnumerable<string> SimdPrograms()
     {
         foreach (string directory in Directory.GetDirectories(TestEnvironment.SimdDirectory).OrderBy(path => path, StringComparer.OrdinalIgnoreCase))
         {
-            if (File.Exists(Path.Combine(directory, "expected.txt"))) yield return "Simd/" + Path.GetFileName(directory);
+            string program = "Simd/" + Path.GetFileName(directory);
+            if (File.Exists(Path.Combine(directory, "expected.txt")) && !ProgramsOfEveryTarget.Contains(program)) yield return program;
         }
     }
 
@@ -289,6 +298,20 @@ public abstract class SimdTests
 
         ProcessResult? run = BuildAndRun(program, build, toolchain!);
         if (run != null) Assert.Equal(Expected(program, Build(build)), TestEnvironment.NormalizeNewlines(run.StandardOutput));
+    }
+
+    [TheoryWhen(nameof(InThisRun))]
+    [InlineData("Simd/FloatBits", "simd")]
+    [InlineData("Simd/FloatBits", "no-simd")]
+    [InlineData("Simd/Portable", "simd")]
+    [InlineData("Simd/Portable", "no-simd")]
+    public void The_programs_of_every_target_print_the_same_with_and_without_SIMD(string program, string build)
+    {
+        CToolchain? toolchain = CToolchainLocator.Find(Compiler);
+        Assert.SkipWhen(toolchain == null, $"C compiler '{Compiler}' was not found on this machine.");
+
+        ProcessResult run = Assert.IsType<ProcessResult>(BuildAndRun(program, build, toolchain!));
+        Assert.Equal(Expected(program, Build(build)), TestEnvironment.NormalizeNewlines(run.StandardOutput));
     }
 
     /// <summary>
