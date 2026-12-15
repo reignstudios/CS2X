@@ -141,9 +141,13 @@
 #endif
 #endif
 
-/* The bits of the registers a type of "bits" bits on the set "set" is computed in: 0 for plain C. */
+/*
+ * The bits of the registers a type of "bits" bits on the set "set" is computed in: 0 for plain C.
+ * These are read by #if, where Visual C++ takes "a ? b : c ? d : e" only with the second
+ * choice in parentheses of its own (error C1017 without them).
+ */
 #define CS2X_SIMD_LESSER(a, b) ((a) < (b) ? (a) : (b))
-#define CS2X_SIMD_REGISTER(set) ((set) >= 4 ? 512 : (set) == 3 ? 256 : (set) >= 1 ? 128 : 0)
+#define CS2X_SIMD_REGISTER(set) ((set) >= 4 ? 512 : ((set) == 3 ? 256 : ((set) >= 1 ? 128 : 0)))
 #define CS2X_VECTOR_REGISTER(bits, set) CS2X_SIMD_LESSER(bits, CS2X_SIMD_LESSER(CS2X_SIMD_WIDEST, CS2X_SIMD_REGISTER(set)))
 
 /* x64 has no register of 64 bits. GCC and Clang compute a vector of 64 bits in half a register of 128; Visual C++ gets plain C. */
