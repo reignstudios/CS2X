@@ -31,6 +31,7 @@ public sealed class UninitializedReadTests
 
     [Theory]
     [InlineData("clang")]
+    [GccData]
     [InlineData("msvc")]
     public void A_read_of_an_unassigned_local_is_reported(string compiler)
     {

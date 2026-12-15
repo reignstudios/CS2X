@@ -41,6 +41,7 @@ public sealed class TryCollectTests
 
     [Theory]
     [InlineData("clang")]
+    [GccData]
     [InlineData("msvc")]
     public void References_of_a_method_with_try_survive_a_collection_at_every_allocation(string compiler)
     {

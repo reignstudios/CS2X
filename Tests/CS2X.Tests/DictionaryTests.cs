@@ -319,8 +319,10 @@ public sealed class DictionaryTests
 
     [Theory]
     [InlineData("clang", Dictionaries)]
+    [GccData(Dictionaries)]
     [InlineData("msvc", Dictionaries)]
     [InlineData("clang", HashSets)]
+    [GccData(HashSets)]
     [InlineData("msvc", HashSets)]
     public void On_C_they_do_what_they_do_in_dotnet_in_the_memory_layout(string compiler, string program)
     {
@@ -340,8 +342,10 @@ public sealed class DictionaryTests
 
     [Theory]
     [InlineData("clang", Dictionaries)]
+    [GccData(Dictionaries)]
     [InlineData("msvc", Dictionaries)]
     [InlineData("clang", HashSets)]
+    [GccData(HashSets)]
     [InlineData("msvc", HashSets)]
     public void The_memory_layout_builds_as_strict_C89(string compiler, string program)
     {
@@ -382,9 +386,11 @@ public sealed class DictionaryTests
 
     [Theory]
     [InlineData("clang", "speed", true)]
+    [GccData("speed", true)]
     [InlineData("msvc", "speed", false)]
     [InlineData("msvc", "speed", true)]
     [InlineData("clang", "memory", true)]
+    [GccData("memory", true)]
     [InlineData("msvc", "memory", false)]
     [InlineData("msvc", "memory", true)]
     public void On_C_nothing_is_checked_and_the_backing_array_is_the_table_itself(string compiler, string layout, bool argumentChecks)
@@ -486,6 +492,7 @@ public sealed class DictionaryTests
     [InlineData("msvc", "speed", Dictionaries)]
     [InlineData("msvc", "memory", Dictionaries)]
     [InlineData("clang", "speed", HashSets)]
+    [GccData("speed", HashSets)]
     [InlineData("msvc", "memory", HashSets)]
     public void Dictionaries_and_sets_survive_a_collection_at_every_allocation(string compiler, string layout, string program)
     {

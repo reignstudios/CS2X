@@ -428,9 +428,11 @@ public sealed class CollectionTests
 
     [Theory]
     [InlineData("clang", "speed", true)]
+    [GccData("speed", true)]
     [InlineData("msvc", "speed", false)]
     [InlineData("msvc", "speed", true)]
     [InlineData("clang", "memory", true)]
+    [GccData("memory", true)]
     [InlineData("msvc", "memory", false)]
     [InlineData("msvc", "memory", true)]
     public void On_C_the_backing_array_is_the_list_itself_and_as_long_as_the_layout_says(string compiler, string layout, bool argumentChecks)
@@ -444,8 +446,10 @@ public sealed class CollectionTests
 
     [Theory]
     [InlineData("clang", "speed")]
+    [GccData("speed")]
     [InlineData("msvc", "speed")]
     [InlineData("clang", "memory")]
+    [GccData("memory")]
     [InlineData("msvc", "memory")]
     public void On_C_lists_do_what_they_do_in_dotnet_in_both_layouts(string compiler, string layout)
     {
@@ -455,7 +459,9 @@ public sealed class CollectionTests
 
     [Theory]
     [InlineData("clang", true)]
+    [GccData(true)]
     [InlineData("clang", false)]
+    [GccData(false)]
     [InlineData("msvc", false)]
     [InlineData("msvc", true)]
     public void The_memory_layout_builds_as_strict_C89(string compiler, bool multiFile)
@@ -530,8 +536,10 @@ public sealed class CollectionTests
 
     [Theory]
     [InlineData("clang", "speed")]
+    [GccData("speed")]
     [InlineData("msvc", "speed")]
     [InlineData("clang", "memory")]
+    [GccData("memory")]
     [InlineData("msvc", "memory")]
     public void On_C_a_list_changed_while_it_is_walked_is_walked_as_it_now_is(string compiler, string layout)
     {
@@ -585,8 +593,10 @@ public sealed class CollectionTests
 
     [Theory]
     [InlineData("clang", "speed")]
+    [GccData("speed")]
     [InlineData("msvc", "speed")]
     [InlineData("clang", "memory")]
+    [GccData("memory")]
     [InlineData("msvc", "memory")]
     public void Lists_and_their_enumerators_survive_a_collection_at_every_allocation(string compiler, string layout)
     {

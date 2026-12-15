@@ -525,8 +525,9 @@ internal static class TestEnvironment
     /// may depend on them being zero. Every build is made with the warnings that report this
     /// (-Wall, which for Clang includes -Wuninitialized and -Wsometimes-uninitialized, and for a
     /// GCC -Wmaybe-uninitialized as well; C4700 of MSVC) and with optimization, which the flow
-    /// analysis of GCC needs. The tests build with Clang and MSVC: GCC is not a compiler for
-    /// Windows, so what only its -Wmaybe-uninitialized reports is not seen here.
+    /// analysis of GCC needs. On Windows the tests build with Clang and MSVC: GCC is not a
+    /// compiler for Windows, so what only its -Wmaybe-uninitialized reports is seen in a test
+    /// run on Linux, where the tests build with GCC too.
     /// </summary>
     public static void AssertNoUninitializedRead(CBuildResult built)
     {

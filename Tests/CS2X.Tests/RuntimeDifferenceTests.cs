@@ -39,8 +39,10 @@ public sealed class RuntimeDifferenceTests
 
     [Theory]
     [InlineData("clang", false)]
+    [GccData(false)]
     [InlineData("msvc", false)]
     [InlineData("clang", true)]
+    [GccData(true)]
     [InlineData("msvc", true)]
     public void C_runs_every_static_constructor_before_Main_in_the_documented_order(string compiler, bool multiFile)
     {
@@ -122,16 +124,19 @@ public sealed class RuntimeDifferenceTests
 
     [Theory]
     [InlineData("clang", "native")]
+    [GccData("native")]
     [InlineData("msvc", "native")]
     [InlineData("clang", "stackful")]
+    [GccData("stackful")]
     [InlineData("clang", "nested")]
+    [GccData("nested")]
     [InlineData("msvc", "stackful-interleaved")]
     [InlineData("msvc", "nested-interleaved")]
     public void C_does_not_hang_when_a_static_constructor_waits_for_a_thread_that_needs_its_type(string compiler, string threads)
     {
         CToolchain? toolchain = CToolchainLocator.Find(compiler);
         Assert.SkipWhen(toolchain == null, $"C compiler '{compiler}' was not found on this machine.");
-        Assert.SkipUnless(OperatingSystem.IsWindows(), "Real threads and thread emulation with a stack per thread need Windows, and the other kind is tested together with them.");
+        ThreadSetup.SkipWhereThisMachineHasNone(ThreadSetup.Parse(threads));
 
         ThreadSetup.BuildRunAndCompare(StaticConstructorThread, ThreadSetup.Parse(threads), BuildOptions.Default, COutputMode.SingleFile, toolchain!);
     }
@@ -156,8 +161,10 @@ public sealed class RuntimeDifferenceTests
 
     [Theory]
     [InlineData("clang", false)]
+    [GccData(false)]
     [InlineData("msvc", false)]
     [InlineData("clang", true)]
+    [GccData(true)]
     [InlineData("msvc", true)]
     public void C_has_the_numbers_of_dotnet_by_hand(string compiler, bool multiFile)
     {
