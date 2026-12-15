@@ -58,9 +58,9 @@ public sealed class OutputTests
             string text = File.ReadAllText(Path.Combine(directory, source));
             Assert.Contains("#include \"Classes.h\"", text);
 
-            // The one exception is in the file of main, on a platform whose main tells the collector
+            // The one exception is in the file of main, on a platform whose main tells PortableGC
             // where the stack begins: what main calls is of that file alone (CEmitter, WriteHooksAndMain).
-            if (emit.PlatformSettings.MarksStackInMain && source == "Classes_main.c")
+            if (TestEnvironment.Portable && emit.PlatformSettings.MarksStackInMain && source == "Classes_main.c")
             {
                 foreach (string own in new[] { "\nstatic int cs2x_program(int argc, char** argv)\n", "\nstatic int (* volatile cs2x_program_call)(int, char**) = cs2x_program;\n" })
                 {
