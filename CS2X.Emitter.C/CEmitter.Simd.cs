@@ -4,13 +4,15 @@ namespace CS2X.Emitter.C;
 
 // The instruction sets of the vector types.
 //
-// Each of the five vector types of the core library has an instruction set of x64 processors
-// it is computed with (CEmitterOptions.SimdVector and the four after it, "cs2x --simd-vector256
-// avx2"): none, which is plain C and the default, SSE2, SSE4.2, AVX2 or AVX-512. The set is a
-// number from 0 to 4, and the native runtime (cs2x_vectors.h) reads the number of each type
-// from a macro (CS2X_SIMD_VECTOR256=3 for Vector256<T> on AVX2).
+// Each of the five vector types of the core library has an instruction set it is computed
+// with (CEmitterOptions.SimdVector and the four after it, "cs2x --simd-vector256 avx2"): none,
+// which is plain C and the default, SSE2, SSE4.2, AVX2 or AVX-512 of x64 processors, NEON of
+// ARM64, or the vector extension of 64-bit RISC-V (RVV, and RVV with registers of 256 bits).
+// The set is a number from 0 to 7, and the native runtime (cs2x_vectors.h) reads the number
+// of each type from a macro (CS2X_SIMD_VECTOR256=3 for Vector256<T> on AVX2). A set is one of
+// a kind of processor, and a build has sets of the processor of its platform only.
 //
-// A level of x64 processors ("cs2x --simd-level x86-64-v3") is a preset for those five: it is
+// A level of processors ("cs2x --simd-level x86-64-v3") is a preset for those five: it is
 // the set of every type that was not given one of its own, and nothing else. "cs2x --no-simd"
 // is the master switch that takes the level and every set away. Both are done when the
 // options are complete (CEmitterOptions.ApplyNoSimd and ApplySimdLevel), and nothing here knows
@@ -28,7 +30,17 @@ public sealed partial class CEmitter
     public const string SimdLevelOption = "--simd-level";
 
     /// <summary>The name of a level, as "cs2x --simd-level" takes it.</summary>
-    public static string SimdLevelName(CSimdLevel level) => level == CSimdLevel.None ? "none" : "x86-64-v" + ((int)level).ToString(System.Globalization.CultureInfo.InvariantCulture);
+    public static string SimdLevelName(CSimdLevel level) => level switch
+    {
+        CSimdLevel.None => "none",
+        CSimdLevel.ArmV8A => "armv8-a",
+        CSimdLevel.Rv64Gcv => "rv64gcv",
+        CSimdLevel.Rv64GcvZvl256b => "rv64gcv_zvl256b",
+        _ => "x86-64-v" + ((int)level).ToString(System.Globalization.CultureInfo.InvariantCulture)
+    };
+
+    /// <summary>The set a level gives every vector type that has none of its own: the one of its number.</summary>
+    public static CSimdSet SimdLevelSet(CSimdLevel level) => (CSimdSet)(int)level;
 
     public static IReadOnlyList<string> SimdLevelNames { get; } = Enum.GetValues<CSimdLevel>().Select(SimdLevelName).ToArray();
 
@@ -48,7 +60,10 @@ public sealed partial class CEmitter
         CSimdSet.Sse2 => "sse2",
         CSimdSet.Sse42 => "sse4.2",
         CSimdSet.Avx2 => "avx2",
-        _ => "avx512"
+        CSimdSet.Avx512 => "avx512",
+        CSimdSet.Neon => "neon",
+        CSimdSet.Rvv => "rvv",
+        _ => "rvv256"
     };
 
     /// <summary>The name of an instruction set as its maker writes it, for a comment.</summary>
@@ -58,7 +73,19 @@ public sealed partial class CEmitter
         CSimdSet.Sse2 => "SSE2",
         CSimdSet.Sse42 => "SSE4.2",
         CSimdSet.Avx2 => "AVX2",
-        _ => "AVX-512"
+        CSimdSet.Avx512 => "AVX-512",
+        CSimdSet.Neon => "NEON",
+        CSimdSet.Rvv => "RVV",
+        _ => "RVV of 256 bits"
+    };
+
+    /// <summary>The kind of processor a set is of, or null for "none", which every processor has.</summary>
+    public static CpuArchitecture? SimdSetProcessor(CSimdSet set) => set switch
+    {
+        CSimdSet.None => null,
+        CSimdSet.Neon => CpuArchitecture.Arm64,
+        CSimdSet.Rvv or CSimdSet.Rvv256 => CpuArchitecture.RiscV64,
+        _ => CpuArchitecture.X64
     };
 
     public static IReadOnlyList<string> SimdSetNames { get; } = Enum.GetValues<CSimdSet>().Select(SimdSetName).ToArray();
@@ -91,34 +118,46 @@ public sealed partial class CEmitter
 
     /// <summary>
     /// Why the level and the instruction sets of the options cannot be built for the platform,
-    /// or null when they can. They are a matter of x64 processors, so a level or a set that
-    /// asks for SIMD is an error for another processor and for a hosted platform; "none" asks
-    /// for nothing and is no error anywhere. It holds before and after the level is applied.
+    /// or null when they can. Each is a matter of one kind of processor (x64, ARM64 or 64-bit
+    /// RISC-V), so a level or a set that asks for SIMD is an error for a platform with another
+    /// processor and for a hosted platform; "none" asks for nothing and is no error anywhere.
+    /// It holds before and after the level is applied.
     /// </summary>
     public static string? SimdProblem(CEmitterOptions options, Platform platform)
     {
-        // The message names what was asked for: the level where there is one, and the first type with a set without it.
-        if (options.SimdLevel != CSimdLevel.None) return NotForX64(SimdLevelOption, platform);
-        SimdVectorType? asked = SimdVectorTypes.FirstOrDefault(type => (type.Given(options) ?? CSimdSet.None) != CSimdSet.None);
-        return asked == null ? null : NotForX64(asked.Option, platform);
+        // The message names what was asked for: the level first, and then the first type with a set that is not for the platform.
+        if (NotForPlatform(SimdLevelOption, SimdLevelSet(options.SimdLevel), platform) is string level) return level;
+        foreach (SimdVectorType type in SimdVectorTypes)
+        {
+            if (NotForPlatform(type.Option, type.Given(options) ?? CSimdSet.None, platform) is string problem) return problem;
+        }
+        return null;
     }
 
-    /// <summary>Why an option for x64 processors ("--simd-level", "--simd-vector256") is not one of the platform, or null when it is.</summary>
-    private static string? NotForX64(string option, Platform platform)
+    /// <summary>Why an option with a set of one kind of processor ("--simd-level", "--simd-vector256") is not one of the platform, or null when it is.</summary>
+    private static string? NotForPlatform(string option, CSimdSet set, Platform platform)
     {
-        if (platform is NativePlatform { Architecture: CpuArchitecture.X64 }) return null;
-        string what = option == SimdLevelOption ? "sets the level of x64 processors a program is built for" : "gives a vector type the SIMD instructions of x64 processors";
+        if (SimdSetProcessor(set) is not CpuArchitecture processor) return null;
+        if (platform is NativePlatform native && native.Architecture == processor) return null;
+        (string kind, string other) = processor switch
+        {
+            CpuArchitecture.Arm64 => ("ARM64", "an ARM64 platform (--platform)"),
+            CpuArchitecture.RiscV64 => ("64-bit RISC-V", "a 64-bit RISC-V platform, which so far is a Linux machine with such a processor"),
+            _ => ("x64", "an x64 platform (--platform)")
+        };
+        string what = option == SimdLevelOption ? $"sets the level of {kind} processors a program is built for" : $"gives a vector type the SIMD instructions of {kind} processors";
         string where = platform is NativePlatform
             ? "is for another kind of processor"
             : "is a hosted platform, whose host decides what a program may contain";
-        return $"Option '{option}' {what}, and platform '{platform.Name}' {where}. Leave the option out, or build for an x64 platform (--platform).";
+        return $"Option '{option}' {what}, and platform '{platform.Name}' {where}. Leave the option out, or build for {other}.";
     }
 
     /// <summary>
     /// Gives the build the instruction sets of the vector types the program uses: the macros
     /// for cs2x_vectors.h, and the highest of the sets, which is what CBuilder gives the C
-    /// compiler the options for. A type that is plain C has no macro, and a set for a vector
-    /// type the program does not use changes nothing.
+    /// compiler the options for (the sets of a build are of one processor, and among those of
+    /// one processor a higher number has the instructions of the lower ones). A type that is
+    /// plain C has no macro, and a set for a vector type the program does not use changes nothing.
     /// </summary>
     private void AddSimdSettings(CEmitResult result)
     {

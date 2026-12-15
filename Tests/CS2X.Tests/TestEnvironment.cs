@@ -173,12 +173,17 @@ internal static class TestEnvironment
     /// <paramref name="configure"/> gives the options of the emitter what a variant builds with
     /// that has no parameter of its own here (the SIMD level and the instruction sets of the vector
     /// types): the variant names the copy, so one name always goes with the same settings.
+    /// <paramref name="prepare"/> changes what a variant is built from in a way no option of the
+    /// emitter does (a macro for the C compiler that only a test defines). It is done once, when
+    /// the copy is made and before any test has it: a copy is shared by the tests of every
+    /// compiler, which run at the same time, so no test may change it afterwards.
     /// </summary>
     public static CCompileResult Transpile(
         string program, COutputMode mode, BuildOptions options, string? variant = null, CS2X.Core.Platforms.Platform? platform = null, ThreadSetup? threads = null,
-        CCollectionLayout? collections = null, bool simd = true, Action<CEmitterOptions>? configure = null, bool stress = false)
+        CCollectionLayout? collections = null, bool simd = true, Action<CEmitterOptions>? configure = null, bool stress = false, Action<CEmitResult>? prepare = null)
     {
         if (configure != null && variant == null) throw new ArgumentException("Settings of a variant need its name.", nameof(configure));
+        if (prepare != null && variant == null) throw new ArgumentException("Changes to a variant need its name.", nameof(prepare));
         stress |= variant == StressVariant;
         string directory = ProgramDirectory(program);
         string folder = Path.GetFileName(directory)
@@ -201,7 +206,9 @@ internal static class TestEnvironment
             if (collections != null) emitterOptions.Collections = collections;
             emitterOptions.Simd = simd;
             configure?.Invoke(emitterOptions);
-            return CCompiler.Compile(directory, output, options.Apply(emitterOptions));
+            CCompileResult compiled = CCompiler.Compile(directory, output, options.Apply(emitterOptions));
+            if (compiled.Emit != null) prepare?.Invoke(compiled.Emit);
+            return compiled;
         })).Value;
     }
 
@@ -468,7 +475,7 @@ internal static class TestEnvironment
     /// machine of the test run is, as .NET sees it; 0 on another kind of processor. A program
     /// with a vector type on the instruction set of a higher level is built and not run here:
     /// nothing checks the processor at its start, so it would crash, and its test reports as
-    /// skipped once the build has succeeded (SimdTests).
+    /// skipped once the build has succeeded (SimdTests, <see cref="MachineHas"/>).
     /// </summary>
     public static int MachineSimdLevel
     {
@@ -484,6 +491,64 @@ internal static class TestEnvironment
             return v4 ? 4 : 3;
         }
     }
+
+    /// <summary>The environment variable that says how many bits the vector registers of a RISC-V machine have (<see cref="MachineVectorBits"/>).</summary>
+    public const string RiscVVectorBitsVariable = "CS2X_TEST_RISCV_VLEN";
+
+    /// <summary>
+    /// How many bits the registers of the vector extension have on a RISC-V machine, as far as
+    /// the test run knows it; 0 on a machine without the extension and on another kind of
+    /// processor. Linux names the extension in /proc/cpuinfo ("isa: rv64imafdcv_..."), and the
+    /// width only where its kernel lists the "zvl" names (zvl256b), which the kernels of today's
+    /// machines do not: such a machine is taken to have the 128 bits every one with the
+    /// extension has, unless CS2X_TEST_RISCV_VLEN says more ("256").
+    /// </summary>
+    public static int MachineVectorBits
+    {
+        get
+        {
+            if (MachineProcessor != CpuArchitecture.RiscV64) return 0;
+            string isa = "";
+            try
+            {
+                foreach (string line in File.ReadLines("/proc/cpuinfo"))
+                {
+                    if (!line.StartsWith("isa", StringComparison.Ordinal) || line.IndexOf(':') < 0) continue;
+                    isa = line.Substring(line.IndexOf(':') + 1).Trim().ToLowerInvariant();
+                    break;
+                }
+            }
+            catch (IOException)
+            {
+            }
+            string[] parts = isa.Split('_');
+            if (!parts[0].StartsWith("rv64", StringComparison.Ordinal) || !parts[0].Substring(4).Contains('v')) return 0;
+            int bits = 128;
+            foreach (string part in parts.Skip(1))
+            {
+                if (part.StartsWith("zvl", StringComparison.Ordinal) && part.EndsWith('b') && int.TryParse(part.AsSpan(3, part.Length - 4), out int named)) bits = Math.Max(bits, named);
+            }
+            if (int.TryParse(Environment.GetEnvironmentVariable(RiscVVectorBitsVariable), out int told)) bits = Math.Max(bits, told);
+            return bits;
+        }
+    }
+
+    /// <summary>
+    /// True when the processor of the machine of the test run has the instructions of a set of a
+    /// vector type ("cs2x --simd-vector"), so that a program built for it can be run here: the
+    /// sets of x64 up to <see cref="MachineSimdLevel"/>, NEON on every ARM64 processor, and the
+    /// vector extension of RISC-V with registers of at least the bits the set is for
+    /// (<see cref="MachineVectorBits"/>). A program for a set the machine does not have is
+    /// built and not run (SimdTests).
+    /// </summary>
+    public static bool MachineHas(CSimdSet set) => CEmitter.SimdSetProcessor(set) switch
+    {
+        null => true,
+        CpuArchitecture.X64 => (int)set <= MachineSimdLevel,
+        CpuArchitecture.Arm64 => MachineProcessor == CpuArchitecture.Arm64,
+        CpuArchitecture.RiscV64 => MachineVectorBits >= (set == CSimdSet.Rvv256 ? 256 : 128),
+        _ => false
+    };
 
     /// <summary>
     /// True when a program built for the platform runs on the machine of the test run (null: the

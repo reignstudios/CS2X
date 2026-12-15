@@ -284,7 +284,7 @@ public static partial class CBuilder
             arguments.Add("-Wno-unused-but-set-variable");
             arguments.Add("-Wno-unused-function");
             arguments.Add("-fno-strict-aliasing");
-            if (options.Optimize) arguments.AddRange(OptimizeOptions(toolchain)); else arguments.Add("-O0");
+            if (options.Optimize) arguments.AddRange(OptimizeOptions(toolchain, settings.Platform, emit.SimdSet)); else arguments.Add("-O0");
             if (!options.Optimize) arguments.Add("-g");
             if (options.Optimize) arguments.AddRange(SizeCompileOptions(toolchain));
             arguments.AddRange(ThreadOptions(toolchain, settings.Platform, emit.ThreadModel));
@@ -410,14 +410,15 @@ public static partial class CBuilder
     /// <summary>
     /// The options that let the compiler use the instructions of the highest instruction set a
     /// vector type of the program has ("cs2x --simd-vector256 avx2", or the set a level gave
-    /// the type with "cs2x --simd-level"). A set stands for the level of x64 processors of its
+    /// the type with "cs2x --simd-level"). A set stands for the level of processors of its
     /// number, so the options are those of that level: its SIMD instructions and the others
     /// the level has. They hold for the whole program, because GCC and Clang do not inline a
     /// function into one that is compiled for other instructions. They add to
     /// <see cref="CpuOptions"/>, the features the platform guarantees, and take nothing from
-    /// them. Nothing for plain C and for SSE2, which every x64 processor has, and nothing for
-    /// a platform that is not x64. They are for the program alone: BoehmGC is built for the platform.
-    ///   GCC, Clang   one option per feature, each set with those of the sets below it:
+    /// them. Nothing for plain C, for SSE2, which every x64 processor has, and for NEON, which
+    /// every ARM64 processor has, and nothing for a set of another processor than the
+    /// platform's. They are for the program alone: BoehmGC is built for the platform.
+    ///   GCC, Clang   x64: one option per feature, each set with those of the sets below it:
     ///                  sse4.2  -mcx16 -msahf -mpopcnt -msse3 -mssse3 -msse4.1 -msse4.2
     ///                  avx2    -mavx -mavx2 -mbmi -mbmi2 -mf16c -mfma -mlzcnt -mmovbe -mxsave
     ///                  avx512  -mavx512f -mavx512bw -mavx512cd -mavx512dq -mavx512vl
@@ -425,6 +426,14 @@ public static partial class CBuilder
     ///                floats in one instruction that rounds once (FMA), and a compiler that
     ///                used it where the C# multiplies and then adds would make the program
     ///                print other numbers than on a lower set. Clang does that by default.
+    ///                64-bit RISC-V: the processor a program is for, as the compilers name it:
+    ///                  rvv     -march=rv64gcv
+    ///                  rvv256  -march=rv64gcv_zvl256b
+    ///                (-ffp-contract=off is one of the options of the platform there.)
+    ///                A Clang before version 23 is then optimized without its SLP vectorizer,
+    ///                with which it compiles correct C wrongly for the vector extension
+    ///                (<see cref="ClangRiscVVectorFault"/>; the option is one of
+    ///                <see cref="OptimizeOptions(CToolchain, Platform, CSimdSet)"/>).
     ///   MSVC         /arch:AVX2 for avx2 and /arch:AVX512 for avx512. For sse4.2
     ///                /arch:SSE4.2, which Visual C++ has from version 19.40 (Visual Studio 2022
     ///                17.10); an older one compiles the intrinsics of the set without an option.
@@ -433,8 +442,14 @@ public static partial class CBuilder
     public static IReadOnlyList<string> SimdSetOptions(CToolchain toolchain, Platform of, CSimdSet set)
     {
         var options = new List<string>();
-        if (of is not NativePlatform { Architecture: CpuArchitecture.X64 } platform) return options;
-        if (set <= CSimdSet.Sse2) return options;
+        if (of is not NativePlatform platform || CEmitter.SimdSetProcessor(set) != platform.Architecture) return options;
+        if (platform.Architecture == CpuArchitecture.RiscV64)
+        {
+            // Visual C++ does not build for RISC-V.
+            if (toolchain.Kind != CCompilerKind.Msvc) options.Add(set == CSimdSet.Rvv256 ? "-march=rv64gcv_zvl256b" : "-march=rv64gcv");
+            return options;
+        }
+        if (platform.Architecture != CpuArchitecture.X64 || set <= CSimdSet.Sse2) return options;
         if (toolchain.Kind == CCompilerKind.Msvc)
         {
             if (set == CSimdSet.Avx512) options.Add("/arch:AVX512");
@@ -501,6 +516,70 @@ public static partial class CBuilder
 
         string microsoft = "/SUBSYSTEM:CONSOLE," + version.Major + "." + version.Minor.ToString("00", System.Globalization.CultureInfo.InvariantCulture);
         return toolchain.Kind == CCompilerKind.Msvc ? new[] { microsoft } : new[] { "-Xlinker", microsoft };
+    }
+
+    /// <summary>The first Clang, by its major version, that is given its SLP vectorizer in a program for the vector extension of RISC-V.</summary>
+    public const int ClangRiscVVectorFaultEnd = 23;
+
+    /// <summary>What a Clang with the fault is given: its SLP vectorizer is turned off.</summary>
+    public const string ClangRiscVVectorFaultOption = "-fno-slp-vectorize";
+
+    /// <summary>
+    /// True for a Clang that compiles correct C wrongly for the vector extension of RISC-V when
+    /// its SLP vectorizer is on (the part of -O2 that makes vector instructions out of
+    /// neighbouring scalar ones). It is the rule of <see cref="MsvcOptimizerFaults"/> for
+    /// another compiler: such a compiler is not given that optimization, its programs run
+    /// slower, and the generated C stays as it is. Only a program with a vector type on one of
+    /// the two sets of RISC-V is built that way (<see cref="OptimizeOptions(CToolchain, Platform, CSimdSet)"/>),
+    /// because without the vector extension the vectorizer has nothing to make and the fault
+    /// cannot show. The option comes after -O2 on the command line: Clang takes the last of
+    /// the two, and -O2 after it would turn the vectorizer on again.
+    ///
+    /// The fault: a struct of four floats that is passed by value arrives in two registers,
+    /// two floats in each. Where a function multiplies vectors by its second and fourth float,
+    /// the vectorizer asks for vectors of the upper halves of those registers, and the code
+    /// generator makes them by shifting vectors of 32-bit elements right by 32. That shifts by
+    /// nothing, so the function computes with the first and third float in their place:
+    ///
+    ///     typedef struct { float e[4]; } vec;
+    ///     typedef struct { float m[16]; } matrix;
+    ///     vec transform(vec v, matrix m)   /* v.e[0] * row 1 + v.e[1] * row 2 + ... */
+    ///
+    /// gives (152, 160, 76, 80) for v = (-4, 0.5, 8, 0.25) and m = 1 to 16, where
+    /// (73.75, 78.5, 83.25, 88) is right. It is Vector4.Transform of a Vector4 that is plain C
+    /// in a program built for the vector extension (Tests/Simd/Geometry in the build
+    /// "rvv256-forced-down" of SimdTests). The C is plain loops over arrays of four floats;
+    /// nothing in it is undefined.
+    ///
+    /// Seen with Clang 18.1.8 (-O2 with -march=rv64gcv and with -march=rv64gcv_zvl256b; right
+    /// with -fno-slp-vectorize, with -O1, and without the vector extension). Clang 23.1.6
+    /// compiles the same function right. No version between them was there to test, so every
+    /// Clang before 23 is taken to have the fault, and one whose version is not known too.
+    /// </summary>
+    public static bool ClangRiscVVectorFault(CToolchain toolchain)
+    {
+        return toolchain.Kind == CCompilerKind.Clang && ClangVersion(toolchain) < ClangRiscVVectorFaultEnd;
+    }
+
+    /// <summary>The major version of a Clang, from its banner ("clang version 18.1.8": 18), or 0 when the banner does not say it.</summary>
+    public static int ClangVersion(CToolchain toolchain)
+    {
+        System.Text.RegularExpressions.Match match = System.Text.RegularExpressions.Regex.Match(toolchain.Version, @"clang version (\d+)\.");
+        return match.Success && int.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int major) ? major : 0;
+    }
+
+    /// <summary>
+    /// What a compiler is given for an optimized build of a program for a platform whose highest
+    /// set of a vector type is "set": <see cref="OptimizeOptions(CToolchain)"/>, and for a Clang
+    /// with the fault of <see cref="ClangRiscVVectorFault"/> in a program for the vector
+    /// extension of RISC-V, the option that turns its SLP vectorizer off, after -O2.
+    /// </summary>
+    public static IReadOnlyList<string> OptimizeOptions(CToolchain toolchain, Platform of, CSimdSet set)
+    {
+        IReadOnlyList<string> options = OptimizeOptions(toolchain);
+        bool vectorExtension = of is NativePlatform { Architecture: CpuArchitecture.RiscV64 } && CEmitter.SimdSetProcessor(set) == CpuArchitecture.RiscV64;
+        if (!vectorExtension || !ClangRiscVVectorFault(toolchain)) return options;
+        return options.Append(ClangRiscVVectorFaultOption).ToList();
     }
 
     /// <summary>

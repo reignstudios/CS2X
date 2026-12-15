@@ -1070,6 +1070,10 @@ public static class Program
             {
                 Console.WriteLine($"  optimized without {fault.TurnedOff}: with it {fault.Versions} compiles correct C wrongly ({fault.Fault})");
             }
+            if (toolchain.Architecture == CpuArchitecture.RiscV64 && CBuilder.ClangRiscVVectorFault(toolchain))
+            {
+                Console.WriteLine($"  with the SIMD sets rvv and rvv256 given {CBuilder.ClangRiscVVectorFaultOption}: without it Clang before {CBuilder.ClangRiscVVectorFaultEnd} compiles correct C wrongly for the vector extension");
+            }
         }
 
         // "msvc" is every Visual C++ on the machine; the platform picks one of them.
@@ -1505,25 +1509,30 @@ public static class Program
                                          Without it and with a level the types are computed
                                          with SIMD instructions where the platform and the C
                                          compiler have them: on x64 with GCC, Clang and Visual
-                                         C++. Every other processor, the hosted platforms and a
-                                         platform whose C is C89 (win-xp) get the plain C in
-                                         every build. A program that does not depend on how
+                                         C++, on ARM64 with GCC and Clang, on 64-bit RISC-V
+                                         with Clang and with GCC from version 14 on. Every
+                                         other processor, the hosted platforms and a platform
+                                         whose C is C89 (win-xp) get the plain C in every
+                                         build. A program that does not depend on how
                                          wide a Vector<T> is prints the same either way, and
                                          one that uses none of the types is the same C either
                                          way. For the target c
                                          only: the targets js, java, python and brightscript
                                          compute these types in their own language and have no
                                          SIMD, and the target hlsl does not have the types.
-                  --simd-level <none|x86-64-v1|x86-64-v2|x86-64-v3|x86-64-v4>
+                  --simd-level <none|x86-64-v1|x86-64-v2|x86-64-v3|x86-64-v4|armv8-a|rv64gcv|rv64gcv_zvl256b>
                                          a preset for the instruction sets of the five vector
                                          types (default: none): the level is the set of every
                                          vector type that has no option of its own, and
                                          nothing else. none is plain C for each of them: SIMD
-                                         is something a build asks for. x86-64-v1 is sse2, v2
-                                         sse4.2, v3 avx2, v4 avx512. --simd-level x86-64-v3 is
-                                         the same build as the five options below with avx2.
-                                         For x64 platforms of the target c only.
-                  --simd-vector <none|sse2|sse4.2|avx2|avx512>
+                                         is something a build asks for. For x64: x86-64-v1 is
+                                         sse2, v2 sse4.2, v3 avx2, v4 avx512. For ARM64:
+                                         armv8-a is neon. For 64-bit RISC-V: rv64gcv is rvv
+                                         and rv64gcv_zvl256b is rvv256. --simd-level x86-64-v3
+                                         is the same build as the five options below with
+                                         avx2. A level is refused for a platform with another
+                                         kind of processor than its own. For the target c only.
+                  --simd-vector <none|sse2|sse4.2|avx2|avx512|neon|rvv|rvv256>
                   --simd-vector64 <set>, --simd-vector128 <set>,
                   --simd-vector256 <set>, --simd-vector512 <set>
                                          the instruction set of one vector type, in place of
@@ -1533,20 +1542,29 @@ public static class Program
                                          it), Vector256<T> and Vector512<T>. --simd-vector256
                                          avx2 without a level computes Vector256<T> with AVX2
                                          and every other vector type with plain C; none makes
-                                         a type plain C. A vector type wider than the
-                                         registers of its set is computed in halves. A
+                                         a type plain C. sse2, sse4.2, avx2 and avx512 are
+                                         for x64, neon (NEON) is for ARM64, and rvv and rvv256
+                                         (the vector extension, and the same with registers
+                                         of 256 bits or more) are for 64-bit RISC-V. A vector
+                                         type wider than the registers of its set is computed
+                                         in halves, and in a group of registers on RISC-V. A
                                          Vector<T> is as wide as the registers of its set: 128
-                                         bits, 256 with AVX2, 512 with AVX-512 (a program that
-                                         prints whole vectors of that type prints more then).
-                                         The C compiler may use the instructions of the
-                                         highest set a vector type of the program has, for the
-                                         whole program: those of x86-64-v2 for sse4.2 (SSE4.2,
-                                         POPCNT), of v3 for avx2 (AVX2, FMA, BMI), of v4 for
-                                         avx512. Nothing checks the processor: a program runs
-                                         on the processors it was built for, and on one
-                                         without the instructions it crashes. An option for a
-                                         type the program does not use changes nothing. For
-                                         x64 platforms of the target c only.
+                                         bits, 256 with AVX2 and rvv256, 512 with AVX-512 (a
+                                         program that prints whole vectors of that type prints
+                                         more then). The C compiler may use the instructions
+                                         of the highest set a vector type of the program has,
+                                         for the whole program: those of x86-64-v2 for sse4.2
+                                         (SSE4.2, POPCNT), of v3 for avx2 (AVX2, FMA, BMI), of
+                                         v4 for avx512, -march=rv64gcv for rvv and
+                                         -march=rv64gcv_zvl256b for rvv256; neon needs none.
+                                         Nothing checks the processor: a program runs on the
+                                         processors it was built for. On one without the
+                                         instructions it crashes, and a program for rvv256
+                                         computes wrong values on a processor whose vector
+                                         registers are shorter. An option for a type the
+                                         program does not use changes nothing. A set is
+                                         refused for a platform with another kind of
+                                         processor than its own. For the target c only.
             C# code can test an option with #if: CS2X_NULL_CHECKS, CS2X_BOUNDS_CHECKS,
             CS2X_CAST_CHECKS, CS2X_ARITHMETIC_CHECKS, CS2X_ARGUMENT_CHECKS and CS2X_STACK_NULLING
             are defined in every project exactly when the option is on,

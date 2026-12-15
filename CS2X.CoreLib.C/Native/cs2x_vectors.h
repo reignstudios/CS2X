@@ -28,35 +28,48 @@
  *
  * Sides. Which means of the C compiler the SIMD code is written with:
  *
- *   CS2X_SIMD_GNU          GCC and Clang (Microsoft's Clang included) for x64: the vector
- *                          types of the compiler (__attribute__((vector_size(n)))) and the C
- *                          operators on them, which the compiler turns into the instructions
- *                          of the sets it was given.
+ *   CS2X_SIMD_GNU          GCC and Clang (Microsoft's Clang included) for x64, ARM64 and
+ *                          64-bit RISC-V: the vector types of the compiler
+ *                          (__attribute__((vector_size(n)))) and the C operators on them, which
+ *                          the compiler turns into the instructions of the sets it was given.
+ *                          The few operations C has no operator for are written for each
+ *                          processor. GCC computes such types with the instructions of RISC-V
+ *                          from version 14 on; an older one gets plain C there.
  *   CS2X_SIMD_INTRINSICS   Visual C++ for x64: __m128 and __m256 with the intrinsics of
  *                          <immintrin.h>. Where a set has no instruction for an operation it
  *                          is done element by element.
  *   neither                Plain C89: a vector is a struct of an array of its elements and
  *                          every operation is a loop over them. This is what a compiler in C89
- *                          mode gets, every processor other than x64, every hosted platform,
- *                          and every build in which no vector type has a set (below): one
- *                          without options, and one with "cs2x --no-simd", which is the same.
+ *                          mode gets, Visual C++ for ARM64, every other processor, every
+ *                          hosted platform, and every build in which no vector type has a set
+ *                          (below): one without options, and one with "cs2x --no-simd", which
+ *                          is the same.
  *
  * Sets. Each of the five vector types has an instruction set, a number the build gives
  * (CS2X_SIMD_VECTOR, CS2X_SIMD_VECTOR64, CS2X_SIMD_VECTOR128, CS2X_SIMD_VECTOR256,
  * CS2X_SIMD_VECTOR512): the one the type was given ("cs2x --simd-vector256 avx2"), or the
- * one a level of x64 processors gives every type that was given none ("cs2x --simd-level").
+ * one a level of processors gives every type that was given none ("cs2x --simd-level").
  * A type without a number is on the set 0, which is what a build has without options: SIMD
- * is something a build asks for.
+ * is something a build asks for. A set is one of a kind of processor, and a type on a set of
+ * another processor than the one the C is compiled for is plain C.
  *
  *   0   none      the type is plain C, as without SIMD; the default
- *   1   SSE2      registers of 128 bits; the set of x86-64-v1
- *   2   SSE4.2    registers of 128 bits with SSE3, SSSE3, SSE4.1 and SSE4.2; of x86-64-v2
- *   3   AVX2      registers of 256 bits; of x86-64-v3
- *   4   AVX-512   registers of 512 bits (F, BW, CD, DQ, VL); of x86-64-v4
+ *   1   SSE2      x64: registers of 128 bits; the set of x86-64-v1
+ *   2   SSE4.2    x64: registers of 128 bits with SSE3, SSSE3, SSE4.1 and SSE4.2; of x86-64-v2
+ *   3   AVX2      x64: registers of 256 bits; of x86-64-v3
+ *   4   AVX-512   x64: registers of 512 bits (F, BW, CD, DQ, VL); of x86-64-v4
+ *   5   NEON      ARM64: registers of 128 bits, and of 64 bits for a Vector64<T>; of armv8-a
+ *   6   RVV       64-bit RISC-V: the vector extension (V), whose registers are 128 bits or
+ *                 more; of rv64gcv
+ *   7   RVV 256   64-bit RISC-V: the vector extension with registers of 256 bits or more
+ *                 (Zvl256b); of rv64gcv_zvl256b
  *
  * A type that is no wider than the registers of its set is one register. A type that is
  * wider is two halves, each a vector of half the width on the same set, so a Vector512<T> on
- * SSE2 is four registers of 128 bits. Vector<T> is as wide as the registers of its set.
+ * SSE2 or NEON is four registers of 128 bits. The vector extension of RISC-V computes a
+ * wider type in a group of two, four or eight registers that an instruction takes as one,
+ * so there every type is one vector of the compiler, whatever its width. Vector<T> is as
+ * wide as the registers of its set: 128 bits, 256 with AVX2 and RVV 256, 512 with AVX-512.
  *
  * The C compiler is given the options for the sets by cs2x. Nothing asks the processor
  * whether it has them, here or anywhere else: a program runs on the processors it was built
@@ -97,29 +110,70 @@
 #endif
 
 /*
- * SIMD needs a set for one of the vector types (above), a compiler that is not in C89 mode
- * (CS2X_INLINE of cs2x_runtime.h is defined exactly then; the C89 mode stands for the legacy
- * compilers, which get plain C) and an x64 processor. A build in which no type has a set
- * therefore has no side and includes nothing of the processor. "cs2x --no-simd" is that
- * build: it takes the sets away before anything is generated. Native Client compiles x64 code
- * with a GCC from 2009 and is a hosted platform: plain C.
+ * SIMD needs a compiler that is not in C89 mode (CS2X_INLINE of cs2x_runtime.h is defined
+ * exactly then; the C89 mode stands for the legacy compilers, which get plain C), a processor
+ * that has sets (x64, ARM64, 64-bit RISC-V) and one of its sets for one of the vector types
+ * (above). A build in which no type has a set therefore has no side and includes nothing of
+ * the processor. "cs2x --no-simd" is that build: it takes the sets away before anything is
+ * generated. Native Client compiles x64 code with a GCC from 2009 and is a hosted platform:
+ * plain C.
  *
+ *   CS2X_SIMD_X64, CS2X_SIMD_ARM64, CS2X_SIMD_RISCV
+ *                               The processor the C is compiled for, where a vector type has
+ *                               a set of it.
  *   CS2X_SIMD_TEST_INTRINSICS   Not an option of cs2x; the tests of CS2X define it. GCC and
  *                               Clang then take the side of Visual C++, which is how that
  *                               side is compiled and run on a machine without Visual C++.
+ *   CS2X_SIMD_TEST_GNU          Not an option of cs2x either. A GCC older than 14 then takes
+ *                               the side of the vector types for RISC-V, which it compiles
+ *                               without one instruction of the vector extension: that the
+ *                               side is right for GCC can be tested with such a compiler.
  *
  * CS2X_SIMD_WIDEST is the widest register the side has code for. The intrinsics side has none
  * for 512 bits yet: there a type on AVX-512 is two registers of 256 bits.
  */
-#if defined(CS2X_INLINE) && !defined(__native_client__) \
-    && (defined(__x86_64__) || (defined(_M_X64) && !defined(_M_ARM64EC))) \
-    && (CS2X_SIMD_VECTOR >= 1 || CS2X_SIMD_VECTOR64 >= 1 || CS2X_SIMD_VECTOR128 >= 1 || CS2X_SIMD_VECTOR256 >= 1 || CS2X_SIMD_VECTOR512 >= 1)
+#define CS2X_SIMD_SET_IN(set, first, last) ((set) >= (first) && (set) <= (last))
+#define CS2X_SIMD_ANY_SET_IN(first, last) \
+    (CS2X_SIMD_SET_IN(CS2X_SIMD_VECTOR, first, last) || CS2X_SIMD_SET_IN(CS2X_SIMD_VECTOR64, first, last) \
+    || CS2X_SIMD_SET_IN(CS2X_SIMD_VECTOR128, first, last) || CS2X_SIMD_SET_IN(CS2X_SIMD_VECTOR256, first, last) \
+    || CS2X_SIMD_SET_IN(CS2X_SIMD_VECTOR512, first, last))
+
+#if defined(CS2X_INLINE) && !defined(__native_client__)
+#if defined(__x86_64__) || (defined(_M_X64) && !defined(_M_ARM64EC))
+#if CS2X_SIMD_ANY_SET_IN(1, 4)
+#define CS2X_SIMD_X64 1
+#endif
+#elif defined(__aarch64__)
+#if CS2X_SIMD_ANY_SET_IN(5, 5)
+#define CS2X_SIMD_ARM64 1
+#endif
+#elif defined(__riscv) && defined(__riscv_xlen)
+#if __riscv_xlen == 64 && CS2X_SIMD_ANY_SET_IN(6, 7)
+#define CS2X_SIMD_RISCV 1
+#endif
+#endif
+#endif
+
+#if defined(CS2X_SIMD_X64)
 #if defined(CS2X_SIMD_TEST_INTRINSICS)
 #define CS2X_SIMD_INTRINSICS 1
 #elif defined(__GNUC__) || defined(__clang__)
 #define CS2X_SIMD_GNU 1
 #elif defined(_MSC_VER)
 #define CS2X_SIMD_INTRINSICS 1
+#endif
+#elif defined(CS2X_SIMD_ARM64)
+/* Visual C++ for ARM64 does not define __aarch64__: it has no side yet and gets plain C. */
+#if defined(__GNUC__) || defined(__clang__)
+#define CS2X_SIMD_GNU 1
+#endif
+#elif defined(CS2X_SIMD_RISCV)
+#if defined(__clang__) || defined(CS2X_SIMD_TEST_GNU)
+#define CS2X_SIMD_GNU 1
+#elif defined(__GNUC__)
+#if __GNUC__ >= 14
+#define CS2X_SIMD_GNU 1
+#endif
 #endif
 #endif
 
@@ -133,37 +187,62 @@
 #define CS2X_SIMD_WIDEST 0
 #endif
 
-#if defined(CS2X_SIMD)
-#if CS2X_SIMD_VECTOR >= 2 || CS2X_SIMD_VECTOR64 >= 2 || CS2X_SIMD_VECTOR128 >= 2 || CS2X_SIMD_VECTOR256 >= 2 || CS2X_SIMD_VECTOR512 >= 2
+/* The intrinsics of the processor, for the few operations the side of GCC and Clang has no C operator for, and for the side of Visual C++. */
+#if defined(CS2X_SIMD) && defined(CS2X_SIMD_X64)
+#if CS2X_SIMD_ANY_SET_IN(2, 4)
 #include <immintrin.h>
 #else
 #include <emmintrin.h>
 #endif
+#elif defined(CS2X_SIMD) && defined(CS2X_SIMD_ARM64)
+#include <arm_neon.h>
 #endif
 
 /*
- * The bits of the registers a type of "bits" bits on the set "set" is computed in: 0 for plain C.
+ * The bits of the registers a type of "bits" bits on the set "set" is computed in: 0 for plain
+ * C, and for a set of another processor. The vector extension of RISC-V has no such limit:
+ * the compiler computes a type of any width as one vector (see the top of this file), which
+ * the 512 stands for.
  * These are read by #if, where Visual C++ takes "a ? b : c ? d : e" only with the second
  * choice in parentheses of its own (error C1017 without them).
  */
 #define CS2X_SIMD_LESSER(a, b) ((a) < (b) ? (a) : (b))
-#define CS2X_SIMD_REGISTER(set) ((set) >= 4 ? 512 : ((set) == 3 ? 256 : ((set) >= 1 ? 128 : 0)))
+#if defined(CS2X_SIMD_X64)
+#define CS2X_SIMD_REGISTER(set) ((set) > 4 ? 0 : ((set) == 4 ? 512 : ((set) == 3 ? 256 : ((set) >= 1 ? 128 : 0))))
+#elif defined(CS2X_SIMD_ARM64)
+#define CS2X_SIMD_REGISTER(set) ((set) == 5 ? 128 : 0)
+#elif defined(CS2X_SIMD_RISCV)
+#define CS2X_SIMD_REGISTER(set) (CS2X_SIMD_SET_IN(set, 6, 7) ? 512 : 0)
+#else
+#define CS2X_SIMD_REGISTER(set) 0
+#endif
 #define CS2X_VECTOR_REGISTER(bits, set) CS2X_SIMD_LESSER(bits, CS2X_SIMD_LESSER(CS2X_SIMD_WIDEST, CS2X_SIMD_REGISTER(set)))
 
-/* x64 has no register of 64 bits. GCC and Clang compute a vector of 64 bits in half a register of 128; Visual C++ gets plain C. */
-#if defined(CS2X_SIMD_GNU) && CS2X_SIMD_VECTOR64 >= 1
+/*
+ * A vector of 64 bits. ARM64 has registers of 64 bits and RISC-V takes a part of a register;
+ * x64 has neither, so GCC and Clang compute it in half a register of 128 there and Visual
+ * C++ gets plain C.
+ */
+#if defined(CS2X_SIMD_GNU)
+#if CS2X_SIMD_REGISTER(CS2X_SIMD_VECTOR64) != 0
 #define CS2X_VECTOR64_REGISTER 64
-#else
+#endif
+#endif
+#if !defined(CS2X_VECTOR64_REGISTER)
 #define CS2X_VECTOR64_REGISTER 0
 #endif
 #define CS2X_VECTOR128_REGISTER CS2X_VECTOR_REGISTER(128, CS2X_SIMD_VECTOR128)
 #define CS2X_VECTOR256_REGISTER CS2X_VECTOR_REGISTER(256, CS2X_SIMD_VECTOR256)
 #define CS2X_VECTOR512_REGISTER CS2X_VECTOR_REGISTER(512, CS2X_SIMD_VECTOR512)
 
-/* System.Numerics.Vector<T> is as wide as the registers of its set, with and without SIMD. */
-#if CS2X_SIMD_VECTOR >= 4
+/*
+ * System.Numerics.Vector<T> is as wide as the registers of its set, with and without SIMD and
+ * on every processor: the number of the set alone decides it. (AVX-512: 512 bits. AVX2 and
+ * RVV 256: 256 bits.)
+ */
+#if CS2X_SIMD_VECTOR == 4
 #define CS2X_VECTOR_BITS 512
-#elif CS2X_SIMD_VECTOR == 3
+#elif CS2X_SIMD_VECTOR == 3 || CS2X_SIMD_VECTOR == 7
 #define CS2X_VECTOR_BITS 256
 #else
 #define CS2X_VECTOR_BITS 128
@@ -485,9 +564,11 @@ typedef struct cs2x_double_vector_array { cs2x_array base; cs2x_double items[1];
 /*
  * Whether a comparison holds for every element, and for at least one. A comparison gives a
  * vector with all bits of an element set where it holds and none where it does not, so these
- * look at the bytes of that vector, "size" of them.
+ * look at the bytes of that vector, "size" of them: sixteen at a time with the instruction
+ * x64 has for it, eight at a time as an integer on the other processors with SIMD, and one
+ * at a time in plain C.
  */
-#if defined(CS2X_SIMD)
+#if defined(CS2X_SIMD) && defined(CS2X_SIMD_X64)
 CS2X_VECTOR_FUNCTION cs2x_bool cs2x_vector_holds_all(const void* comparison, int size)
 {
     const unsigned char* bytes = (const unsigned char*)comparison;
@@ -507,6 +588,31 @@ CS2X_VECTOR_FUNCTION cs2x_bool cs2x_vector_holds_any(const void* comparison, int
     for (i = 0; i < size; i += 16)
     {
         if (_mm_movemask_epi8(_mm_loadu_si128((const __m128i*)(bytes + i))) != 0) return 1;
+    }
+    return 0;
+}
+#elif defined(CS2X_SIMD)
+CS2X_VECTOR_FUNCTION cs2x_bool cs2x_vector_holds_all(const void* comparison, int size)
+{
+    const unsigned char* bytes = (const unsigned char*)comparison;
+    cs2x_uint64 word;
+    int i;
+    for (i = 0; i < size; i += 8)
+    {
+        memcpy(&word, bytes + i, sizeof(word));
+        if (word != ~(cs2x_uint64)0) return 0;
+    }
+    return 1;
+}
+CS2X_VECTOR_FUNCTION cs2x_bool cs2x_vector_holds_any(const void* comparison, int size)
+{
+    const unsigned char* bytes = (const unsigned char*)comparison;
+    cs2x_uint64 word;
+    int i;
+    for (i = 0; i < size; i += 8)
+    {
+        memcpy(&word, bytes + i, sizeof(word));
+        if (word != 0) return 1;
     }
     return 0;
 }
@@ -717,7 +823,7 @@ CS2X_VECTOR_FUNCTION cs2x_bool cs2x_vector_holds_any(const void* comparison, int
 
 #if defined(CS2X_SIMD)
 
-/* "whole" and "part" are the registers as the intrinsics name them; LOWER, UPPER and JOIN are expressions of "bits", and of "low" and "high". */
+/* "whole" and "part" are the registers as the processor's intrinsics or the compiler name them; LOWER, UPPER and JOIN are expressions of "bits", and of "low" and "high". */
 #define CS2X_VECTOR_HALVES_REGISTER(type, half, whole, part, LOWER, UPPER, JOIN) \
     CS2X_VECTOR_FUNCTION half type##_get_lower(type value) \
     { \
@@ -754,6 +860,8 @@ CS2X_VECTOR_FUNCTION cs2x_bool cs2x_vector_holds_any(const void* comparison, int
         return result; \
     }
 
+#if defined(CS2X_SIMD_X64)
+
 /* A half of 64 bits is the low half of a register of 128. */
 #define CS2X_VECTOR_HALVES_REGISTER_128(type, half) \
     CS2X_VECTOR_HALVES_REGISTER(type, half, __m128i, __m128i, bits, _mm_unpackhi_epi64(bits, bits), _mm_unpacklo_epi64(low, high))
@@ -763,6 +871,31 @@ CS2X_VECTOR_FUNCTION cs2x_bool cs2x_vector_holds_any(const void* comparison, int
 #define CS2X_VECTOR_HALVES_REGISTER_512(type, half) \
     CS2X_VECTOR_HALVES_REGISTER(type, half, __m512i, __m256i, _mm512_castsi512_si256(bits), _mm512_extracti64x4_epi64(bits, 1), \
         _mm512_inserti64x4(_mm512_castsi256_si512(low), high, 1))
+
+#elif defined(CS2X_SIMD_ARM64)
+
+/* A register of 128 bits is two of 64. Nothing is wider, so the wider types are pairs. */
+#define CS2X_VECTOR_HALVES_REGISTER_128(type, half) \
+    CS2X_VECTOR_HALVES_REGISTER(type, half, uint64x2_t, uint64x1_t, vget_low_u64(bits), vget_high_u64(bits), vcombine_u64(low, high))
+
+#elif defined(CS2X_SIMD_RISCV)
+
+/* The compiler takes elements out of a vector and puts two vectors together (__builtin_shufflevector). These are vectors of integers of 64 bits. */
+typedef cs2x_uint64 cs2x_vector_bits64 __attribute__((vector_size(8)));
+typedef cs2x_uint64 cs2x_vector_bits128 __attribute__((vector_size(16)));
+typedef cs2x_uint64 cs2x_vector_bits256 __attribute__((vector_size(32), aligned(16)));
+typedef cs2x_uint64 cs2x_vector_bits512 __attribute__((vector_size(64), aligned(16)));
+#define CS2X_VECTOR_HALVES_REGISTER_128(type, half) \
+    CS2X_VECTOR_HALVES_REGISTER(type, half, cs2x_vector_bits128, cs2x_vector_bits64, __builtin_shufflevector(bits, bits, 0), __builtin_shufflevector(bits, bits, 1), \
+        __builtin_shufflevector(low, high, 0, 1))
+#define CS2X_VECTOR_HALVES_REGISTER_256(type, half) \
+    CS2X_VECTOR_HALVES_REGISTER(type, half, cs2x_vector_bits256, cs2x_vector_bits128, __builtin_shufflevector(bits, bits, 0, 1), __builtin_shufflevector(bits, bits, 2, 3), \
+        __builtin_shufflevector(low, high, 0, 1, 2, 3))
+#define CS2X_VECTOR_HALVES_REGISTER_512(type, half) \
+    CS2X_VECTOR_HALVES_REGISTER(type, half, cs2x_vector_bits512, cs2x_vector_bits256, __builtin_shufflevector(bits, bits, 0, 1, 2, 3), __builtin_shufflevector(bits, bits, 4, 5, 6, 7), \
+        __builtin_shufflevector(low, high, 0, 1, 2, 3, 4, 5, 6, 7))
+
+#endif
 
 #endif
 
@@ -983,12 +1116,20 @@ CS2X_VECTOR_FUNCTION cs2x_bool cs2x_vector_holds_any(const void* comparison, int
 
 /*
  * Integers are added, subtracted and multiplied as unsigned integers: the bits are the same,
- * and a result that does not fit wraps around. No processor divides integers in a SIMD
- * register, so they are divided element by element.
+ * and a result that does not fit wraps around. x64 and ARM64 do not divide integers in a SIMD
+ * register, so they are divided element by element. The vector extension of RISC-V divides
+ * them, and the C operator is that instruction; with "cs2x --arithmetic-checks" the checked
+ * division of the runtime divides them element by element there too.
  */
+#if defined(CS2X_SIMD_RISCV) && !defined(CS2X_ARITHMETIC_CHECKS)
+#define CS2X_VECTOR_GNU_DIVIDE(type, element, count, kind) CS2X_VECTOR_GNU_BINARY(type, divide, left / right)
+#else
+#define CS2X_VECTOR_GNU_DIVIDE(type, element, count, kind) CS2X_VECTOR_EACH_DIVIDE(COPIED, type, element, count, kind)
+#endif
+
 #define CS2X_VECTOR_GNU_INTEGER(type, element, count, bits, kind) \
     CS2X_VECTOR_GNU_OPERATORS(type, element, count, bits) \
-    CS2X_VECTOR_EACH_DIVIDE(COPIED, type, element, count, kind) \
+    CS2X_VECTOR_GNU_DIVIDE(type, element, count, kind) \
     CS2X_VECTOR_GNU_BINARY(type, add, (type)((bits)left + (bits)right)) \
     CS2X_VECTOR_GNU_BINARY(type, subtract, (type)((bits)left - (bits)right)) \
     CS2X_VECTOR_GNU_BINARY(type, multiply, (type)((bits)left * (bits)right)) \
@@ -1016,9 +1157,17 @@ CS2X_VECTOR_FUNCTION cs2x_bool cs2x_vector_holds_any(const void* comparison, int
 
 /*
  * The square root of floats is the one operation without a C operator. "ROOTS" writes it for
- * the two float types of a vector type: with the instruction for registers of that width, or
- * element by element for a vector of 64 bits, which has none.
+ * the two float types of a vector type, with the instruction the processor has for registers
+ * of that width:
+ *
+ *   x64       the intrinsics of each width; a vector of 64 bits has none and is done element
+ *             by element.
+ *   ARM64     the intrinsics of NEON for 64 and for 128 bits. A cast between two vector types
+ *             of one size keeps the bits, and those of NEON are such types.
+ *   RISC-V    a built-in function of Clang for vectors of any width, which is the instruction
+ *             of the vector extension. Where a compiler does not have it: element by element.
  */
+#if defined(CS2X_SIMD_X64)
 #define CS2X_VECTOR_GNU_ROOTS_64(P) \
     CS2X_VECTOR_EACH_SQUARE_ROOT(COPIED, P##single, cs2x_single, 2) \
     CS2X_VECTOR_EACH_SQUARE_ROOT(COPIED, P##double, cs2x_double, 1)
@@ -1031,6 +1180,27 @@ CS2X_VECTOR_FUNCTION cs2x_bool cs2x_vector_holds_any(const void* comparison, int
 #define CS2X_VECTOR_GNU_ROOTS_512(P) \
     CS2X_VECTOR_GNU_UNARY(P##single, square_root, _mm512_sqrt_ps(value)) \
     CS2X_VECTOR_GNU_UNARY(P##double, square_root, _mm512_sqrt_pd(value))
+#elif defined(CS2X_SIMD_ARM64)
+#define CS2X_VECTOR_GNU_ROOTS_64(P) \
+    CS2X_VECTOR_GNU_UNARY(P##single, square_root, (P##single)vsqrt_f32((float32x2_t)value)) \
+    CS2X_VECTOR_GNU_UNARY(P##double, square_root, (P##double)vsqrt_f64((float64x1_t)value))
+#define CS2X_VECTOR_GNU_ROOTS_128(P) \
+    CS2X_VECTOR_GNU_UNARY(P##single, square_root, (P##single)vsqrtq_f32((float32x4_t)value)) \
+    CS2X_VECTOR_GNU_UNARY(P##double, square_root, (P##double)vsqrtq_f64((float64x2_t)value))
+#else
+#if defined(__has_builtin)
+#if __has_builtin(__builtin_elementwise_sqrt)
+#define CS2X_VECTOR_GNU_ROOT(type, element, count) CS2X_VECTOR_GNU_UNARY(type, square_root, __builtin_elementwise_sqrt(value))
+#endif
+#endif
+#if !defined(CS2X_VECTOR_GNU_ROOT)
+#define CS2X_VECTOR_GNU_ROOT(type, element, count) CS2X_VECTOR_EACH_SQUARE_ROOT(COPIED, type, element, count)
+#endif
+#define CS2X_VECTOR_GNU_ROOTS_64(P) CS2X_VECTOR_GNU_ROOT(P##single, cs2x_single, 2) CS2X_VECTOR_GNU_ROOT(P##double, cs2x_double, 1)
+#define CS2X_VECTOR_GNU_ROOTS_128(P) CS2X_VECTOR_GNU_ROOT(P##single, cs2x_single, 4) CS2X_VECTOR_GNU_ROOT(P##double, cs2x_double, 2)
+#define CS2X_VECTOR_GNU_ROOTS_256(P) CS2X_VECTOR_GNU_ROOT(P##single, cs2x_single, 8) CS2X_VECTOR_GNU_ROOT(P##double, cs2x_double, 4)
+#define CS2X_VECTOR_GNU_ROOTS_512(P) CS2X_VECTOR_GNU_ROOT(P##single, cs2x_single, 16) CS2X_VECTOR_GNU_ROOT(P##double, cs2x_double, 8)
+#endif
 
 #define CS2X_VECTOR_GNU(P, bytes, alignment, c8, c16, c32, c64, ROOTS) \
     CS2X_VECTOR_GNU_TYPES(P, bytes, alignment) \
@@ -1047,7 +1217,7 @@ CS2X_VECTOR_FUNCTION cs2x_bool cs2x_vector_holds_any(const void* comparison, int
     ROOTS(P) \
     CS2X_VECTOR_MOVE(P)
 
-/* One register of that many bits. The set does not matter here: the compiler was given it. */
+/* One register of that many bits (on RISC-V one vector of the compiler, in as many registers as it takes). The set does not matter here: the compiler was given it. */
 #define CS2X_VECTOR_REGISTER_64(P) CS2X_VECTOR_GNU(P, 8, 8, 8, 4, 2, 1, CS2X_VECTOR_GNU_ROOTS_64)
 #define CS2X_VECTOR_REGISTER_128(P, set) CS2X_VECTOR_GNU(P, 16, 16, 16, 8, 4, 2, CS2X_VECTOR_GNU_ROOTS_128)
 #define CS2X_VECTOR_REGISTER_256(P) CS2X_VECTOR_GNU(P, 32, 16, 32, 16, 8, 4, CS2X_VECTOR_GNU_ROOTS_256)
@@ -1623,9 +1793,10 @@ cs2x_vector4 cs2x_vector_as_vector4(cs2x_vector_single value);
  * floats put into a register of zeros, Visual C++ (/O2 /arch:AVX2) left the upper half of a
  * product of the result to what lay behind the four floats in memory (Tests/Simd/Geometry).
  * GCC has that intrinsic from version 10 on, so the side of GCC and Clang keeps the other
- * form, which they compile as it is written.
+ * form, which they compile as it is written. Only x64 is given instructions for this; on
+ * the other processors the bytes are copied.
  */
-#if CS2X_VECTOR_BITS == 256 && CS2X_VECTOR_T_REGISTER == 256
+#if defined(CS2X_SIMD_X64) && CS2X_VECTOR_BITS == 256 && CS2X_VECTOR_T_REGISTER == 256
 #define CS2X_VECTOR_T_BITS __m256i
 #if defined(CS2X_SIMD_INTRINSICS)
 #define CS2X_VECTOR_T_WIDEN(low) _mm256_zextsi128_si256(low)
@@ -1633,7 +1804,7 @@ cs2x_vector4 cs2x_vector_as_vector4(cs2x_vector_single value);
 #define CS2X_VECTOR_T_WIDEN(low) _mm256_insertf128_si256(_mm256_setzero_si256(), low, 0)
 #endif
 #define CS2X_VECTOR_T_NARROW(bits) _mm256_castsi256_si128(bits)
-#elif CS2X_VECTOR_BITS == 512 && CS2X_VECTOR_T_REGISTER == 512
+#elif defined(CS2X_SIMD_X64) && CS2X_VECTOR_BITS == 512 && CS2X_VECTOR_T_REGISTER == 512
 #define CS2X_VECTOR_T_BITS __m512i
 #define CS2X_VECTOR_T_WIDEN(low) _mm512_inserti32x4(_mm512_setzero_si512(), low, 0)
 #define CS2X_VECTOR_T_NARROW(bits) _mm512_castsi512_si128(bits)
