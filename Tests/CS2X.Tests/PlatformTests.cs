@@ -412,23 +412,60 @@ public sealed class PlatformTests
     }
 
     [Fact]
-    public void PortableGC_has_one_least_allocation_between_collections_for_every_platform_and_BoehmGC_has_the_platforms()
+    public void The_platform_sets_the_least_allocation_between_collections_a_megabyte_on_Windows_and_Linux_and_the_collectors_own_elsewhere()
     {
-        // PortableGC: 4 MB, whatever the platform; no platform has a number of its own (LeastAllocationTests).
-        Assert.Equal(4 * 1024 * 1024, CEmitter.MinimumAllocationDefault);
+        // What a build may name instead (LeastAllocationTests).
         Assert.Equal(64 * 1024, CEmitter.MinimumAllocationLeast);
         Assert.Equal(1024 * 1024 * 1024, CEmitter.MinimumAllocationMost);
 
-        // BoehmGC: 1 MB on Windows, as before, and its own rule anywhere else.
-        foreach (Platform platform in PlatformCatalog.All.Where(platform => platform is NativePlatform { OperatingSystem: OperatingSystemFamily.Windows }))
+        // Every platform of the catalog. PortableGC: 1 MB on Windows and on Linux, and its own
+        // number (64 KB, cs2x_gc_portable.c) on a hosted platform. BoehmGC: 1 MB on Windows,
+        // and its own rule anywhere else.
+        int windows = 0, linux = 0, hosted = 0;
+        foreach (Platform platform in PlatformCatalog.All.Where(CPlatformSettings.Supports))
         {
-            Assert.Equal(1024 * 1024, CPlatformSettings.For(platform).BoehmMinimumAllocation);
+            CPlatformSettings settings = CPlatformSettings.For(platform);
+            switch (platform)
+            {
+                case NativePlatform { OperatingSystem: OperatingSystemFamily.Windows }:
+                    Assert.Equal(1024 * 1024, settings.PortableMinimumAllocation);
+                    Assert.Equal(1024 * 1024, settings.BoehmMinimumAllocation);
+                    windows++;
+                    break;
+                case NativePlatform { OperatingSystem: OperatingSystemFamily.Linux }:
+                    Assert.Equal(1024 * 1024, settings.PortableMinimumAllocation);
+                    Assert.Null(settings.BoehmMinimumAllocation);
+                    linux++;
+                    break;
+                default:
+                    Assert.IsType<HostedPlatform>(platform);
+                    Assert.Null(settings.PortableMinimumAllocation);
+                    Assert.Null(settings.BoehmMinimumAllocation);
+                    hosted++;
+                    break;
+            }
         }
-        Assert.Equal(1024 * 1024, CPlatformSettings.For(Platform("win-xp")).BoehmMinimumAllocation);
-        Assert.Equal(1024 * 1024, CPlatformSettings.For(Platform("win-11")).BoehmMinimumAllocation);
+        Assert.True(windows >= 4, "Windows platforms: " + windows);
+        Assert.Equal(2, linux);
+        Assert.Equal(5, hosted);
+        Assert.Equal(1024 * 1024, CPlatformSettings.For(Platform("win-xp")).PortableMinimumAllocation);
+        Assert.Equal(1024 * 1024, CPlatformSettings.For(Platform("win-11")).PortableMinimumAllocation);
+        Assert.Equal(1024 * 1024, CPlatformSettings.For(Platform("linux-standard")).PortableMinimumAllocation);
+        Assert.Equal(1024 * 1024, CPlatformSettings.For(Platform("linux-embedded")).PortableMinimumAllocation);
+        foreach (string name in new[] { "wasm-2.0", "asmjs", "nacl-37", "nacl-37-x86", "pnacl-37" })
+        {
+            Assert.Null(CPlatformSettings.For(PlatformCatalog.Find(name)!).PortableMinimumAllocation);
+        }
+
+        // A Linux machine no profile describes is a Linux, with its megabyte.
+        NativePlatform linuxMachine = PlatformCatalog.ForHost(OperatingSystemFamily.Linux, new Version(6, 0), CpuArchitecture.Arm64, 64, Endianness.Little);
+        Assert.Null(PlatformCatalog.Find(linuxMachine.Name));
+        Assert.Equal(1024 * 1024, CPlatformSettings.For(linuxMachine).PortableMinimumAllocation);
+        Assert.Null(CPlatformSettings.For(linuxMachine).BoehmMinimumAllocation);
+
+        // A small or unknown platform must not pay a megabyte it may not have.
+        Assert.Null(CPlatformSettings.For(ClassicMacOS9()).PortableMinimumAllocation);
         Assert.Null(CPlatformSettings.For(ClassicMacOS9()).BoehmMinimumAllocation);
-        Assert.Null(CPlatformSettings.For(Platform("linux-standard")).BoehmMinimumAllocation);
-        Assert.Null(CPlatformSettings.For(Platform("linux-embedded")).BoehmMinimumAllocation);
     }
 
     // ---- The compiler options of a platform --------------------------------------------------------

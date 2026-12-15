@@ -4,9 +4,9 @@
     Programs that show what a setting of the platform does (Tests\CS2X.Tests\PlatformBuildTests.cs, LeastAllocationTests.cs).
     What they print depends on the platform and is not compared with .NET:
 
-      Collections   the least a program allocates between two collections (4 MB with
-                    PortableGC, the option gc-min-allocation of cs2x; with BoehmGC
-                    CPlatformSettings.BoehmMinimumAllocation). Prints how many collections
+      Collections   the least a program allocates between two collections
+                    (CPlatformSettings.PortableMinimumAllocation and BoehmMinimumAllocation,
+                    and the option gc-min-allocation of cs2x). Prints how many collections
                     128 MB of small objects that die at once took.
 
     They share the settings of the test applications.

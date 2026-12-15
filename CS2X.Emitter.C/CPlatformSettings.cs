@@ -219,10 +219,37 @@ public sealed class CPlatformSettings
         && Native!.Architecture is CpuArchitecture.X86 or CpuArchitecture.X64 or CpuArchitecture.Arm64;
 
     /// <summary>
+    /// With PortableGC, the least a program allocates between two collections, in bytes, when
+    /// the build names none ("cs2x --gc-min-allocation", CEmitterOptions.CollectorMinimumAllocation),
+    /// or null for the collector's own number, which is 64 KB (cs2x_gc_portable.c). It is a
+    /// property of the platform because it trades memory for speed, and what is nothing on one
+    /// platform is all there is on another.
+    ///
+    ///   platform                                    least allocation between collections, with PortableGC
+    ///   Windows, every version                      1 MB
+    ///   Linux (linux-standard, linux-embedded,      1 MB
+    ///   and a Linux machine no profile describes)
+    ///   hosted (WebAssembly, asm.js, Native         64 KB, the collector's own number
+    ///   Client, Portable Native Client)
+    ///   anything else                               64 KB, the collector's own number
+    ///
+    /// Measured on Linux x64 (GCC and Clang) against 64 KB: with 1 MB a program whose real
+    /// threads allocate (Tests/Threads/ThreadGarbage) takes 18 % less time, a program with live
+    /// data on one thread (Tests/Apps/GarbageCollection) takes the same, and a program holds up
+    /// to 1 MB more garbage. 4 MB takes 30 to 45 % off both and is slower for a program that
+    /// keeps nothing alive, for 2.5 to 4 MB more memory; it is no platform's number, and a
+    /// build that wants it names it.
+    ///
+    /// It is given to the compiler (CBuilder.Build) and not written into the generated C, which
+    /// is the same for every value; a build that names a number has that one instead, in the
+    /// program as well.
+    /// </summary>
+    public long? PortableMinimumAllocation => IsWindows || IsLinux ? 1024 * 1024 : null;
+
+    /// <summary>
     /// With BoehmGC, the least a program allocates between two collections, in bytes, or null
-    /// for BoehmGC's own rule. PortableGC does not read this: it has one number for every
-    /// platform, 4 MB, and an option that sets another (CEmitter.MinimumAllocationDefault,
-    /// CEmitterOptions.CollectorMinimumAllocation).
+    /// for BoehmGC's own rule. PortableGC has its own (<see cref="PortableMinimumAllocation"/>),
+    /// and no option of a build changes this one.
     ///
     /// BoehmGC's own rule is a share of the live data it would have to scan, with no lower bound:
     /// a program with little live data collects about every 130 KB (measured: 40 million small

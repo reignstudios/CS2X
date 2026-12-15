@@ -34,16 +34,15 @@ public sealed partial class CEmitter
 
     /// <summary>
     /// The macro of the least a program allocates between two collections, in bytes. PortableGC
-    /// reads it (cs2x_gc_portable.c, where it is 4 MB unless the program defines it:
-    /// CEmitterOptions.CollectorMinimumAllocation). The build of BoehmGC for a platform that sets
-    /// one for it has the same name for its own number (CBuilder.BuildBoehm).
+    /// reads it (cs2x_gc_portable.c, where it is 64 KB unless it is defined). A build that names
+    /// a number has it in the program (CEmitterOptions.CollectorMinimumAllocation); otherwise the
+    /// compiler is given the platform's, where the platform has one (1 MB on Windows and Linux:
+    /// CPlatformSettings.PortableMinimumAllocation, CBuilder.Build). The build of BoehmGC for a
+    /// platform that sets one for it has the same name for its own number (CBuilder.BuildBoehm).
     /// </summary>
     public const string MinimumAllocationDefine = "CS2X_GC_MIN_BYTES_ALLOCD";
 
-    /// <summary>What PortableGC has for it when a build names nothing: 4 MB, on every platform.</summary>
-    public const long MinimumAllocationDefault = 4L * 1024 * 1024;
-
-    /// <summary>The least a build may name: 64 KB.</summary>
+    /// <summary>The least a build may name: 64 KB, which is also PortableGC's own number.</summary>
     public const long MinimumAllocationLeast = 64L * 1024;
 
     /// <summary>The most a build may name: 1 GB, which a platform with pointers of 32 bits can still count.</summary>

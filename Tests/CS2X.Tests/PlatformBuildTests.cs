@@ -583,9 +583,9 @@ public sealed class PlatformBuildTests
     {
         if (TestEnvironment.Portable)
         {
-            // PortableGC is compiled with the program and has its number itself, 4 MB on every platform: the command that compiles the program names none.
+            // PortableGC is compiled with the program: the command that compiles the program gives it the number.
             string command = built.Log.Substring(built.Log.LastIndexOf("> ", StringComparison.Ordinal));
-            Assert.DoesNotContain(CBuilder.MinimumAllocationDefine, command);
+            Assert.Contains("D" + CBuilder.MinimumAllocationDefine + "=" + platform.PortableMinimumAllocation + " ", command);
             Assert.DoesNotContain("bdwgc", built.Log);
             return;
         }
@@ -609,7 +609,7 @@ public sealed class PlatformBuildTests
     [InlineData("msvc", "win-xp")]
     [InlineData("msvc", "win-xp-x64")]
     [InlineData("msvc", "win-7")]
-    public void A_program_for_Windows_collects_about_once_per_least_allocation_of_its_collector(string compiler, string? name)
+    public void A_program_for_Windows_collects_about_once_per_megabyte_it_allocates(string compiler, string? name)
     {
         Assert.SkipUnless(OperatingSystem.IsWindows(), "Needs Windows to run a program built for it.");
         NativePlatform? platform = name == null ? null : Assert.IsType<NativePlatform>(PlatformCatalog.Find(name));
@@ -621,6 +621,7 @@ public sealed class PlatformBuildTests
         Assert.SkipWhen(toolchain == null, $"C compiler '{compiler}' was not found on this machine.");
         Assert.SkipWhen(toolchain!.CannotBuildFor(emit.PlatformSettings.Platform) != null, $"'{compiler}' does not build for {emit.PlatformSettings.Platform.Name}.");
 
+        Assert.Equal(1024 * 1024, emit.PlatformSettings.PortableMinimumAllocation);
         Assert.Equal(1024 * 1024, emit.PlatformSettings.BoehmMinimumAllocation);
         CBuildResult built = CBuilder.Build(emit, toolchain);
         Assert.True(built.Success, $"Building with {compiler} failed:\n{built.Log}");
@@ -631,11 +632,9 @@ public sealed class PlatformBuildTests
         Assert.DoesNotContain("min_bytes_allocd", text);
         if (TestEnvironment.Portable)
         {
-            // PortableGC is part of that C, with its number in it for a build that names none: 4 MB, not the megabyte BoehmGC gets on Windows.
-            Assert.Contains("#if !defined(" + CBuilder.MinimumAllocationDefine + ")\n", text);
-            Assert.Contains("#define " + CBuilder.MinimumAllocationDefine + " 4194304\n", text);
-            Assert.DoesNotContain("#ifndef " + CBuilder.MinimumAllocationDefine, text);
-            Assert.DoesNotContain(emit.PlatformSettings.BoehmMinimumAllocation!.Value.ToString(System.Globalization.CultureInfo.InvariantCulture), text);
+            // PortableGC is part of that C, with its own rule in it for a build that names no number: the platform's is not in the program.
+            Assert.Contains("#if !defined(" + CBuilder.MinimumAllocationDefine + ")", text);
+            Assert.DoesNotContain(emit.PlatformSettings.PortableMinimumAllocation!.Value.ToString(System.Globalization.CultureInfo.InvariantCulture), text);
         }
         else
         {
@@ -650,9 +649,8 @@ public sealed class PlatformBuildTests
             return;
         }
 
-        // 128 MB of arrays of 1 KB that die at once. BoehmGC with its megabyte: 117 collections,
-        // measured, where its own rule takes 1,033. PortableGC with its 4 MB: 32, measured on Linux
-        // (LeastAllocationTests runs it there, and with other numbers).
+        // 128 MB of arrays of 1 KB that die at once: 117 collections, measured, where the
+        // collector's own rule takes 1,033.
         ProcessResult run = ProcessRunner.Run(built.ExecutablePath!, Array.Empty<string>(), timeout: TimeSpan.FromMinutes(2));
         Assert.Equal(0, run.ExitCode);
         string[] lines = TestEnvironment.NormalizeNewlines(run.StandardOutput).Split('\n', StringSplitOptions.RemoveEmptyEntries);
@@ -660,7 +658,6 @@ public sealed class PlatformBuildTests
         Assert.Equal("131072", lines[0]);
         // (A test run that asks PortableGC to collect at every n-th allocation gets far more collections than any rule gives.)
         if (TestEnvironment.Portable && TestEnvironment.CollectorStress > 0) Assert.True(int.Parse(lines[1]) > 250, "Stress mode: " + lines[1] + " collections.");
-        else if (TestEnvironment.Portable) Assert.InRange(int.Parse(lines[1]), 16, 60);
         else Assert.InRange(int.Parse(lines[1]), 60, 250);
     }
 

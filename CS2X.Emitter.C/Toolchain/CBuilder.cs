@@ -224,10 +224,13 @@ public static partial class CBuilder
             includes = BoehmIncludeDirectories(boehm);
             collectorDefines.Add("GC_NOT_DLL");
         }
-
-        // PortableGC is part of the program: the least it allocates between two collections is
-        // in cs2x_gc_portable.c (4 MB on every platform), and a build that names another has
-        // it among the macros of the program (CEmitResult.Defines), not here.
+        else if (settings.PortableMinimumAllocation is { } minimumAllocation && !NamesMinimumAllocation(emit))
+        {
+            // The least a program allocates between two collections is the platform's. It is given
+            // to the compiler and not written into the generated C, which stays the same for
+            // every platform; cs2x_gc_portable.c has its own rule for a build without it.
+            collectorDefines.Add(MinimumAllocationDefine + "=" + minimumAllocation.ToString(CultureInfo.InvariantCulture));
+        }
 
         string executable = options.ExecutablePath
             ?? Path.Combine(emit.OutputDirectory, emit.ProgramName + "-" + toolchain.Name + (IsWindows ? ".exe" : ""));
@@ -484,8 +487,22 @@ public static partial class CBuilder
         else if (result.ExitCode != 0) log.Append("Exit code ").Append(result.ExitCode).Append('\n');
     }
 
-    /// <summary>The macro that carries <see cref="CPlatformSettings.BoehmMinimumAllocation"/> into the build of BoehmGC.</summary>
+    /// <summary>
+    /// The macro that carries the least allocation between two collections of a platform to the
+    /// compiler: <see cref="CPlatformSettings.PortableMinimumAllocation"/> into a program with
+    /// PortableGC, and <see cref="CPlatformSettings.BoehmMinimumAllocation"/> into the build of BoehmGC.
+    /// </summary>
     public const string MinimumAllocationDefine = CEmitter.MinimumAllocationDefine;
+
+    /// <summary>
+    /// True when the build named a least allocation itself ("cs2x --gc-min-allocation"): the
+    /// program then has that number among its macros (CEmitResult.Defines), and the platform's is
+    /// not given as well.
+    /// </summary>
+    private static bool NamesMinimumAllocation(CEmitResult emit)
+    {
+        return emit.Defines.Any(define => define.StartsWith(MinimumAllocationDefine + "=", StringComparison.Ordinal));
+    }
 
     /// <summary>
     /// What is compiled instead of BoehmGC's extra/gc.c for a platform with a least allocation

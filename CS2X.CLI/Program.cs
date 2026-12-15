@@ -146,7 +146,7 @@ public static class Program
                         {
                             Console.Error.WriteLine(
                                 $"cs2x: '{value}' is not a least allocation between two collections. --gc-min-allocation takes a whole number of kilobytes " +
-                                $"from {least} to {most}; {CEmitter.MinimumAllocationDefault / 1024}, which is {CEmitter.MinimumAllocationDefault / (1024 * 1024)} MB, is the default.");
+                                $"from {least} to {most}. Without it a program has 1024 (1 MB) on Windows and Linux platforms and 64 on hosted platforms.");
                             return ExitUsage;
                         }
                         emitterOptions.CollectorMinimumAllocation = kilobytes * 1024;
@@ -1366,9 +1366,10 @@ public static class Program
                   --gc-min-allocation <KB>
                                          the least a program allocates between two collections
                                          of PortableGC, in kilobytes: 64 to 1048576 (default:
-                                         4096, which is 4 MB, on every platform). More is fewer
-                                         collections and that much more garbage in memory; less
-                                         is a smaller heap and more collections. It is a lower
+                                         1024, which is 1 MB, on Windows and Linux platforms;
+                                         64 on hosted platforms). More is fewer collections
+                                         and that much more garbage in memory; less is a
+                                         smaller heap and more collections. It is a lower
                                          bound only: a program with more live data than this
                                          collects when it has allocated as much as was live
                                          after the last collection. Refused with --gc boehm,
