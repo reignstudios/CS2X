@@ -17,7 +17,7 @@
 #include <string.h>
 #include <time.h>
 
-#if defined(__linux__) && !defined(__native_client__)
+#if defined(CS2X_LINUX)
 #include <errno.h>
 #if defined(CS2X_THREADS_FIBERS)
 #include <sys/mman.h>
@@ -154,7 +154,7 @@ static void cs2x_idle(cs2x_int64 microseconds)
     Sleep((unsigned long)((microseconds + 999) / 1000));
 }
 
-#elif defined(__linux__) && !defined(__native_client__)
+#elif defined(CS2X_LINUX)
 
 /*
  * The clock that counts real time and is never set (POSIX: clock_gettime, CLOCK_MONOTONIC),
@@ -528,7 +528,7 @@ static void CS2X_FIBER_CALL cs2x_fiber_main(void* parameter);
 #define CS2X_FIBER_SWITCH(from, to) SwitchToFiber((to)->fiber)
 #define CS2X_FIBER_DELETE(fiber) DeleteFiber(fiber)
 
-#elif defined(__linux__) && !defined(__native_client__)
+#elif defined(CS2X_LINUX)
 
 /*
  * Linux: a context of the C library (getcontext, makecontext, swapcontext; in glibc and musl

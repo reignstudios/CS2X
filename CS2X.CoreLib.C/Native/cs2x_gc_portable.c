@@ -288,7 +288,7 @@ char* cs2x_gc_find_stack_cold(void)
 }
 
 
-#elif defined(__linux__)
+#elif defined(CS2X_LINUX)
 
 /*
  * Linux (The Linux man-pages project: "mmap(2)", "munmap(2)"). As on Windows a range of

@@ -38,7 +38,7 @@ int cs2x_gc_thread_start(cs2x_thread* thread)
     return 1;
 }
 
-#elif defined(__linux__)
+#elif defined(CS2X_LINUX)
 
 /*
  * Linux: POSIX threads, started with BoehmGC's own pthread_create. It is declared by hand

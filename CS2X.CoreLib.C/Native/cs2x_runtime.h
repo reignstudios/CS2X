@@ -59,6 +59,15 @@
 #define CS2X_INLINE static inline
 #endif
 
+/*
+ * CS2X_LINUX: the program is for Linux itself. The compilers of the hosted platforms are not
+ * meant, whatever they define: a program there has the system of its host, and nothing of
+ * what this runtime uses of Linux (mmap, signals, the contexts of the C library).
+ */
+#if defined(__linux__) && !defined(__native_client__) && !defined(__EMSCRIPTEN__)
+#define CS2X_LINUX 1
+#endif
+
 /* ---- Garbage collector selection ------------------------------------------------------- */
 
 #if defined(CS2X_GC_PORTABLE) /* cs2x-feature: gc-portable */
@@ -359,7 +368,7 @@ extern cs2x_double cs2x_double_infinity;
  *                          register like any other. A reference in it would not be found.
  *   everything else        setjmp, which stores them in a jmp_buf of the frame as they are.
  */
-#if defined(__linux__) && !defined(__native_client__) && (defined(__GNUC__) || defined(__clang__))
+#if defined(CS2X_LINUX) && (defined(__GNUC__) || defined(__clang__))
 typedef void* cs2x_registers[1];
 #define CS2X_HOLD_REGISTERS(registers) (__builtin_unwind_init(), (void)((registers)[0] = NULL))
 #else

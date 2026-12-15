@@ -717,7 +717,7 @@ int cs2x_gc_thread_start(cs2x_thread* thread)
     return 1;
 }
 
-#elif defined(__linux__)
+#elif defined(CS2X_LINUX)
 /* ---- Stopping the others by suspending them (Linux) --------------------------------------------- */
 
 #include <errno.h>
