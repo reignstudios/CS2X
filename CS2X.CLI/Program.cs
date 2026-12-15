@@ -995,7 +995,7 @@ public static class Program
             if (note.Length > 0 && !hostedNotes.Contains(note)) hostedNotes.Add(note);
             if (toolchain != null && toolchain.CannotBuildFor(hosted) is string refusal && !hostedNotes.Contains(refusal)) hostedNotes.Add(refusal);
             bool builds = toolchain != null && toolchain.CannotBuildFor(hosted) == null;
-            hostedLines.Add("  " + hosted.Name.PadRight(PlatformNameWidth) + (builds
+            hostedLines.Add("  " + PlatformColumn(hosted.Name) + (builds
                 ? toolchain!.Name + (toolchain.Tools is { RunCommand.Count: > 0 } tools ? "; run by " + Path.GetFileName(tools.RunCommand[0]) : "; built only, nothing here runs it")
                 : "none"));
             if (builds && !toolchains.Contains(toolchain!) && !hostedShown.Contains(toolchain!.Name))
@@ -1024,7 +1024,7 @@ public static class Program
                     able.Add(toolchain.Name);
                 }
             }
-            Console.WriteLine("  " + platform.Name.PadRight(PlatformNameWidth) + (able.Count > 0 ? string.Join(", ", able) : "none"));
+            Console.WriteLine("  " + PlatformColumn(platform.Name) + (able.Count > 0 ? string.Join(", ", able) : "none"));
         }
 
         // A machine without a profile (macOS, Linux on another processor than x64) is a platform too: the one a build without --platform is for.
@@ -1032,7 +1032,7 @@ public static class Program
         if (!PlatformCatalog.All.Contains(machine))
         {
             var able = toolchains.Where(toolchain => toolchain.CannotBuildFor(machine) == null).Select(toolchain => toolchain.Name).ToList();
-            Console.WriteLine("  " + "this machine".PadRight(PlatformNameWidth) + (able.Count > 0 ? string.Join(", ", able) : "none"));
+            Console.WriteLine("  " + PlatformColumn("this machine") + (able.Count > 0 ? string.Join(", ", able) : "none"));
         }
         foreach (string line in hostedLines) Console.WriteLine(line);
 
@@ -1090,15 +1090,19 @@ public static class Program
         return ExitSuccess;
     }
 
-    /// <summary>The width of the column of platform names in a list: the longest name and two spaces.</summary>
-    private static int PlatformNameWidth => PlatformCatalog.Names.Max(name => name.Length) + 2;
+    /// <summary>
+    /// A platform name as the first column of a list: 14 characters wide, as the lists have always
+    /// been. A name that fills the column (linux-standard) is followed by two spaces and moves the
+    /// rest of its own line.
+    /// </summary>
+    private static string PlatformColumn(string name) => name.Length < 14 ? name.PadRight(14) : name + "  ";
 
     private static int ListPlatforms()
     {
         NativePlatform host = PlatformCatalog.Host();
         foreach (Platform platform in PlatformCatalog.All)
         {
-            string line = platform.Name.PadRight(PlatformNameWidth) + platform.Description;
+            string line = PlatformColumn(platform.Name) + platform.Description;
             if (platform is NativePlatform native)
             {
                 line += native.CpuFeatures.Count > 0 ? "; CPU: " + string.Join(", ", native.CpuFeatures) : "; CPU: the base of the architecture";
