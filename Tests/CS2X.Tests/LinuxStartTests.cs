@@ -9,7 +9,8 @@ namespace CS2X.Tests;
 /// <summary>
 /// A program for Linux asks the system what it runs on before it does anything else, and ends
 /// where that is not what it was built for (cs2x_require_own_processor in cs2x_runtime.c): on
-/// another kind of processor, and on a system that says it is not Linux.
+/// another kind of processor, and on a system that says it is not Linux. The test runs on x64,
+/// on ARM64 and on 64-bit RISC-V, each with the names its own kernel gives.
 ///
 /// This machine has one system and one processor, and nothing here runs a program under the
 /// emulation of another (AGENTS.md, "Targets and Platforms"). So the program is told the
@@ -41,7 +42,7 @@ public sealed class LinuxStartTests
     {
         Assert.SkipUnless(OperatingSystem.IsLinux(), "Needs Linux to run a program built for it.");
         CpuArchitecture? processor = TestEnvironment.MachineProcessor;
-        Assert.SkipUnless(processor is CpuArchitecture.X64 or CpuArchitecture.Arm64, "The names a 64-bit Linux gives its processor are what this test tells the program.");
+        Assert.SkipUnless(processor is CpuArchitecture.X64 or CpuArchitecture.Arm64 or CpuArchitecture.RiscV64, "The names a 64-bit Linux gives its processor are what this test tells the program.");
         CToolchain? toolchain = CToolchainLocator.Find(compiler);
         Assert.SkipWhen(toolchain == null, $"C compiler '{compiler}' was not found on this machine.");
 
@@ -58,9 +59,10 @@ public sealed class LinuxStartTests
         ProcessResult made = ProcessRunner.Run(toolchain!.CompilerPath, new[] { "-shared", "-fPIC", source, "-o", library }, environment: toolchain.Environment, timeout: TimeSpan.FromMinutes(2));
         Assert.True(made.ExitCode == 0, "Building the library failed:\n" + made.Output);
 
+        // What "uname -m" says on each, and what it says to a program that asked for the 32-bit name ("setarch linux32").
         bool x64 = processor == CpuArchitecture.X64;
-        string own = x64 ? "x86_64" : "aarch64";
-        string ownIn32Bits = x64 ? "i686" : "armv8l";
+        string own = x64 ? "x86_64" : processor == CpuArchitecture.Arm64 ? "aarch64" : "riscv64";
+        string ownIn32Bits = x64 ? "i686" : processor == CpuArchitecture.Arm64 ? "armv8l" : "riscv";
         string other = x64 ? "aarch64" : "x86_64";
         CpuArchitecture otherProcessor = x64 ? CpuArchitecture.Arm64 : CpuArchitecture.X64;
         string expected = TestEnvironment.ExpectedOutput("Apps/HelloWorld", BuildOptions.Default);
@@ -93,13 +95,17 @@ public sealed class LinuxStartTests
         Runs("Linux", own);
         Runs("Linux", ownIn32Bits);
 
-        // Another kind of processor, with a name and without one.
-        string built64 = x64 ? "x64" : "ARM64";
+        // Another kind of processor, with a name and without one. The 32-bit name of another processor is not this one's.
+        string built64 = x64 ? "x64" : processor == CpuArchitecture.Arm64 ? "ARM64" : "64-bit RISC-V";
         Ends("Linux", other, TestEnvironment.WrongProcessorMessage(processor!.Value, otherProcessor));
-        Ends("Linux", "riscv64",
-            $"CS2X: this program was built for {built64} processors and this machine has another kind of processor. " +
-            "A CS2X program runs only on the kind of processor it was built for. " +
-            $"Build it for this machine (cs2x --platform), or run it on a machine with {built64} processors.\n");
+        if (processor != CpuArchitecture.RiscV64) Ends("Linux", "riscv64", TestEnvironment.WrongProcessorMessage(processor.Value, CpuArchitecture.RiscV64));
+        foreach (string unnamed in new[] { "ppc64le", processor == CpuArchitecture.RiscV64 ? "armv8l" : "riscv" })
+        {
+            Ends("Linux", unnamed,
+                $"CS2X: this program was built for {built64} processors and this machine has another kind of processor. " +
+                "A CS2X program runs only on the kind of processor it was built for. " +
+                $"Build it for this machine (cs2x --platform), or run it on a machine with {built64} processors.\n");
+        }
 
         // Another system, whatever its processor.
         Ends("FreeBSD", own,

@@ -443,6 +443,7 @@ internal static class TestEnvironment
         Architecture.X86 => CpuArchitecture.X86,
         Architecture.X64 => CpuArchitecture.X64,
         Architecture.Arm64 => CpuArchitecture.Arm64,
+        Architecture.RiscV64 => CpuArchitecture.RiscV64,
         _ => null
     };
 
@@ -493,9 +494,11 @@ internal static class TestEnvironment
             CpuArchitecture.X86 => "x86",
             CpuArchitecture.X64 => "x64",
             CpuArchitecture.Arm64 => "ARM64",
+            CpuArchitecture.RiscV64 => "64-bit RISC-V",
             _ => throw new ArgumentException($"No program checks for {architecture}.")
         };
-        return $"CS2X: this program was built for {Name(built)} processors and this machine has an {Name(machine)} processor. " +
+        string article = machine == CpuArchitecture.RiscV64 ? "a" : "an";
+        return $"CS2X: this program was built for {Name(built)} processors and this machine has {article} {Name(machine)} processor. " +
             "A CS2X program runs only on the kind of processor it was built for. " +
             $"Build it for this machine (cs2x --platform), or run it on a machine with {Name(built)} processors.\n";
     }

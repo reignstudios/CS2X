@@ -281,6 +281,19 @@ public sealed class PlatformTests
         Assert.Equal(SystemKind.Standard, linux.SystemKind);
         Assert.False(CPlatformSettings.For(linux).AllowsThreadEmulation);
         Assert.Null(PlatformCatalog.EmbeddedLike(linux));
+
+        // 64-bit RISC-V likewise: a standard Linux with real threads, the collector reading its stacks, and the megabyte of a PC.
+        NativePlatform riscv = PlatformCatalog.ForHost(OperatingSystemFamily.Linux, new Version(6, 6, 36), CpuArchitecture.RiscV64, 64, Endianness.Little);
+        Assert.Equal("linux-6.6-riscv64", riscv.Name);
+        Assert.Equal("this machine (Linux 6.6, riscv64); CS2X has no profile for it", riscv.Description);
+        Assert.Empty(riscv.CpuFeatures);
+        Assert.Equal(SystemKind.Standard, riscv.SystemKind);
+        CPlatformSettings settings = CPlatformSettings.For(riscv);
+        Assert.False(settings.AllowsThreadEmulation);
+        Assert.True(settings.HasStackScan);
+        Assert.True(PlatformCatalog.AllowsBoehm(riscv));
+        Assert.Equal(1024 * 1024, settings.PortableMinimumAllocation);
+        Assert.Empty(CBuilder.CpuOptions(new CToolchain(CCompilerKind.Gcc, "gcc", "", new Dictionary<string, string>()) { Architecture = CpuArchitecture.RiscV64 }, riscv));
     }
 
     [Fact]
@@ -821,7 +834,7 @@ public sealed class PlatformTests
             "CS2X: this program was built for x64 processors and this machine has an ARM64 processor. A CS2X program runs only on the kind of processor it was built for. " +
             "Build it for this machine (cs2x --platform), or run it on a machine with x64 processors.\n", said);
         Assert.Contains("\"CS2X: this program was built for \" CS2X_PROCESSOR_NAME \" processors and this machine has \"", runtime);
-        Assert.Contains("\"an x86\" : machine == 0x8664 ? \"an x64\" : machine == 0xaa64 ? \"an ARM64\" : \"another kind of\"", runtime);
+        Assert.Contains("\"an x86\" : machine == 0x8664 ? \"an x64\" : machine == 0xaa64 ? \"an ARM64\" : machine == 0x5064 ? \"a 64-bit RISC-V\" : \"another kind of\"", runtime);
         Assert.Contains("\" processor. A CS2X program runs only on the kind of processor it was built for. Build it for this machine (cs2x --platform), or run it on a machine with \" CS2X_PROCESSOR_NAME \" processors.\\n\"", runtime);
 
         // A Linux program asks with uname, and also ends on a system that says it is not Linux (LinuxStartTests runs one).
@@ -829,6 +842,16 @@ public sealed class PlatformTests
         Assert.True(CPlatformSettings.For(linux).ChecksProcessorAtStart);
         Assert.Contains("#elif defined(CS2X_LINUX)\n", runtime);
         Assert.Contains("    if (uname(&said) != 0) return CS2X_PROCESSOR;\n", runtime);
+
+        // Linux on 64-bit RISC-V has no profile: such a machine describes itself, and its programs have the check too.
+        NativePlatform riscv = PlatformCatalog.ForHost(OperatingSystemFamily.Linux, new Version(6, 6), CpuArchitecture.RiscV64, 64, Endianness.Little);
+        Assert.True(CPlatformSettings.For(riscv).ChecksProcessorAtStart);
+        Assert.Contains("#elif defined(__riscv) && defined(__riscv_xlen) && __riscv_xlen == 64\n#define CS2X_PROCESSOR 0x5064\n#define CS2X_PROCESSOR_NAME \"64-bit RISC-V\"\n", runtime);
+        Assert.Contains("    if (strcmp(machine, \"riscv64\") == 0) return 0x5064;\n", runtime);
+        Assert.Equal(
+            "CS2X: this program was built for x64 processors and this machine has a 64-bit RISC-V processor. A CS2X program runs only on the kind of processor it was built for. " +
+            "Build it for this machine (cs2x --platform), or run it on a machine with x64 processors.\n", TestEnvironment.WrongProcessorMessage(CpuArchitecture.X64, CpuArchitecture.RiscV64));
+        Assert.False(CPlatformSettings.For(PlatformCatalog.ForHost(OperatingSystemFamily.Linux, new Version(6, 6), CpuArchitecture.Other, 64, Endianness.Little)).ChecksProcessorAtStart);
         Assert.Contains("\"CS2X: this program was built for Linux and this system is \"", runtime);
         Assert.Contains("\". A CS2X program runs only on the system it was built for. Build it for this system (cs2x --platform), or run it on Linux.\\n\"", runtime);
     }    [Fact]

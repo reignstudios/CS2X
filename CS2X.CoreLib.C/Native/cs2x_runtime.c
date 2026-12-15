@@ -62,13 +62,16 @@ cs2x_double cs2x_double_infinity = 0.0;
  *
  *   sysname   the system. Anything but "Linux" is another system, and the program says so
  *             and ends. A layer that answers "Linux" for another system is not seen.
- *   machine   the processor the kernel was made for: "x86_64", "i386" to "i686", "aarch64".
+ *   machine   the processor the kernel was made for: "x86_64", "i386" to "i686", "aarch64",
+ *             "riscv64".
  *
  * A kernel can be told to give a program the name of the 32-bit form of its processor
- * ("setarch": "i686" from a kernel for x64, "armv8l" from one for ARM64). A 64-bit program
- * that gets that name is on its own processor, since no 32-bit kernel starts it.
+ * ("setarch": "i686" from a kernel for x64, "armv8l" from one for ARM64, "riscv" from one
+ * for 64-bit RISC-V). A 64-bit program that gets that name is on its own processor, since
+ * no 32-bit kernel starts it.
  *
- * The numbers are those of the Windows part above: they only name the kinds here.
+ * The numbers are those of the Windows part above (0x5064 is IMAGE_FILE_MACHINE_RISCV64):
+ * they only name the kinds here.
  */
 #if defined(__i386__)
 #define CS2X_PROCESSOR 0x014c
@@ -79,6 +82,9 @@ cs2x_double cs2x_double_infinity = 0.0;
 #elif defined(__aarch64__)
 #define CS2X_PROCESSOR 0xaa64
 #define CS2X_PROCESSOR_NAME "ARM64"
+#elif defined(__riscv) && defined(__riscv_xlen) && __riscv_xlen == 64
+#define CS2X_PROCESSOR 0x5064
+#define CS2X_PROCESSOR_NAME "64-bit RISC-V"
 #endif
 #endif
 
@@ -153,6 +159,8 @@ static unsigned cs2x_machine_processor(void)
         return CS2X_PROCESSOR == 0x8664 ? 0x8664 : 0x014c;
     }
     if (CS2X_PROCESSOR == 0xaa64 && strncmp(machine, "armv8", 5) == 0) return 0xaa64;
+    if (strcmp(machine, "riscv64") == 0) return 0x5064;
+    if (CS2X_PROCESSOR == 0x5064 && strcmp(machine, "riscv") == 0) return 0x5064;
     return 0;
 }
 
@@ -163,7 +171,7 @@ static void cs2x_require_own_processor(void)
     unsigned machine = cs2x_machine_processor();
     if (machine == CS2X_PROCESSOR) return;
     fputs("CS2X: this program was built for " CS2X_PROCESSOR_NAME " processors and this machine has ", stderr);
-    fputs(machine == 0x014c ? "an x86" : machine == 0x8664 ? "an x64" : machine == 0xaa64 ? "an ARM64" : "another kind of", stderr);
+    fputs(machine == 0x014c ? "an x86" : machine == 0x8664 ? "an x64" : machine == 0xaa64 ? "an ARM64" : machine == 0x5064 ? "a 64-bit RISC-V" : "another kind of", stderr);
     fputs(" processor. A CS2X program runs only on the kind of processor it was built for. Build it for this machine (cs2x --platform), or run it on a machine with " CS2X_PROCESSOR_NAME " processors.\n", stderr);
     fflush(stderr);
     exit(70);

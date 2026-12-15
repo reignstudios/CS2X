@@ -514,6 +514,7 @@ public static partial class CToolchainLocator
             Regex.IsMatch(lower, "^i[3-6]86") ? CpuArchitecture.X86 :
             lower.StartsWith("aarch64", StringComparison.Ordinal) || lower.StartsWith("arm64", StringComparison.Ordinal) ? CpuArchitecture.Arm64 :
             lower.StartsWith("powerpc", StringComparison.Ordinal) ? CpuArchitecture.PowerPC :
+            lower.StartsWith("riscv64", StringComparison.Ordinal) ? CpuArchitecture.RiscV64 :
             CpuArchitecture.Other;
 
         OperatingSystemFamily system =

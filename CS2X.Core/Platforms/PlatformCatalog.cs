@@ -319,6 +319,7 @@ public static class PlatformCatalog
             Architecture.X64 => CpuArchitecture.X64,
             Architecture.X86 => CpuArchitecture.X86,
             Architecture.Arm64 => CpuArchitecture.Arm64,
+            Architecture.RiscV64 => CpuArchitecture.RiscV64,
             _ => CpuArchitecture.Other
         };
 
@@ -366,6 +367,7 @@ public static class PlatformCatalog
         CpuArchitecture.X64 => "x64",
         CpuArchitecture.Arm64 => "arm64",
         CpuArchitecture.PowerPC => "ppc",
+        CpuArchitecture.RiscV64 => "riscv64",
         _ => "other"
     };
 

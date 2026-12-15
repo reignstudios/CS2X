@@ -90,6 +90,9 @@ public enum CpuArchitecture
     X64,
     Arm64,
     PowerPC,
+
+    /// <summary>64-bit RISC-V (RV64GC), as Linux has it.</summary>
+    RiscV64,
     Other
 }
 
