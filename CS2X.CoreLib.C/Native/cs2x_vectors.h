@@ -1618,10 +1618,20 @@ cs2x_vector4 cs2x_vector_as_vector4(cs2x_vector_single value);
  * more. Vector.AsVector4(Vector<float>): its first four floats. A Vector<float> that is one
  * register wider than four floats takes them in and gives them out as the low part of the
  * register, for the reason the halves of a register do (CS2X_VECTOR_HALVES_OF).
+ *
+ * The side of the intrinsics widens with the intrinsic that is made for it. Written as four
+ * floats put into a register of zeros, Visual C++ (/O2 /arch:AVX2) left the upper half of a
+ * product of the result to what lay behind the four floats in memory (Tests/Simd/Geometry).
+ * GCC has that intrinsic from version 10 on, so the side of GCC and Clang keeps the other
+ * form, which they compile as it is written.
  */
 #if CS2X_VECTOR_BITS == 256 && CS2X_VECTOR_T_REGISTER == 256
 #define CS2X_VECTOR_T_BITS __m256i
+#if defined(CS2X_SIMD_INTRINSICS)
+#define CS2X_VECTOR_T_WIDEN(low) _mm256_zextsi128_si256(low)
+#else
 #define CS2X_VECTOR_T_WIDEN(low) _mm256_insertf128_si256(_mm256_setzero_si256(), low, 0)
+#endif
 #define CS2X_VECTOR_T_NARROW(bits) _mm256_castsi256_si128(bits)
 #elif CS2X_VECTOR_BITS == 512 && CS2X_VECTOR_T_REGISTER == 512
 #define CS2X_VECTOR_T_BITS __m512i
