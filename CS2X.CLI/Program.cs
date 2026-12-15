@@ -89,9 +89,6 @@ public static class Program
         // Every option, as it was written: the HLSL target refuses most of them.
         var options = new List<string>();
 
-        // The first option that is for x64 processors only (--cpu-level, --simd-vector256), as it was written.
-        string? cpuOption = null;
-
         for (int i = 0; i < args.Length; i++)
         {
             string argument = args[i];
@@ -261,7 +258,6 @@ public static class Program
                             return ExitUsage;
                         }
                         emitterOptions.CpuLevel = level;
-                        cpuOption ??= argument;
                         onlyC.Add(argument);
                         notForJava.Add(argument);
                         notForPython.Add(argument);
@@ -283,7 +279,6 @@ public static class Program
                             return ExitUsage;
                         }
                         CEmitter.SimdVectorTypes.First(type => type.Option == argument).Give(emitterOptions, set);
-                        cpuOption ??= argument;
                         onlyC.Add(argument);
                         notForJava.Add(argument);
                         notForPython.Add(argument);
@@ -406,17 +401,15 @@ public static class Program
             return ExitUsage;
         }
 
-        // "--no-simd" is the master switch for SIMD: wherever it is on the command line, the level and the
-        // instruction sets of the vector types are taken away here, as if they had not been written, and
-        // nothing after this knows of it.
-        if (!emitterOptions.Simd)
-        {
-            emitterOptions.ApplyNoSimd();
-            cpuOption = null;
-        }
+        // The options for SIMD become what the build has here, and nothing after this knows of the first two.
+        // "--no-simd" is the master switch: wherever it is on the command line, the level and the instruction
+        // sets of the vector types are taken away, as if they had not been written. The level is a preset: it
+        // is the set of every vector type that was not given one.
+        emitterOptions.ApplyNoSimd();
+        emitterOptions.ApplyCpuLevel();
 
-        // The CPU level and the instruction sets of the vector types are a matter of x64 processors.
-        if (cpuOption != null && (CEmitter.NotForX64(cpuOption, emitterOptions.Platform) ?? CEmitter.CpuProblem(emitterOptions, emitterOptions.Platform)) is string cpuProblem)
+        // The instruction sets of the vector types are a matter of x64 processors.
+        if (CEmitter.CpuProblem(emitterOptions, emitterOptions.Platform) is string cpuProblem)
         {
             Console.Error.WriteLine("cs2x: " + char.ToLowerInvariant(cpuProblem[0]) + cpuProblem.Substring(1));
             return ExitUsage;
@@ -1505,8 +1498,8 @@ public static class Program
                                          options for the vector types are ignored next to it,
                                          wherever they are on the command line, and are no
                                          error. The program is the one a build without any of
-                                         them is: no instructions for the C compiler, no check
-                                         of the processor, a Vector<T> of 128 bits. SIMD is off
+                                         them is: no instructions for the C compiler, a
+                                         Vector<T> of 128 bits. SIMD is off
                                          until a level or a set for a type asks for it, so the
                                          option changes something only next to one of them.
                                          Without it and with a level the types are computed
@@ -1522,37 +1515,36 @@ public static class Program
                                          compute these types in their own language and have no
                                          SIMD, and the target hlsl does not have the types.
                   --cpu-level <none|x86-64-v1|x86-64-v2|x86-64-v3|x86-64-v4>
-                                         the level of x64 processors the program is built for
-                                         (default: none). none builds for every x64 processor
-                                         and computes every vector type with plain C: SIMD is
-                                         something a build asks for. x86-64-v1 is every x64
-                                         processor too, v2 adds SSE4.2 and POPCNT, v3 AVX2, FMA
-                                         and BMI, v4 AVX-512. The C compiler may use the
-                                         instructions of the level for the whole program, and
-                                         the level is the instruction set every vector type
-                                         starts with: SSE2 at v1, SSE4.2 at v2, AVX2 at v3,
-                                         AVX-512 at v4. A vector type wider than the
+                                         a preset for the instruction sets of the five vector
+                                         types (default: none): the level is the set of every
+                                         vector type that has no option of its own, and
+                                         nothing else. none is plain C for each of them: SIMD
+                                         is something a build asks for. x86-64-v1 is sse2, v2
+                                         sse4.2, v3 avx2, v4 avx512. --cpu-level x86-64-v3 is
+                                         the same build as the five options below with avx2.
+                                         For x64 platforms of the target c only.
+                  --simd-vector <none|sse2|sse4.2|avx2|avx512>
+                  --simd-vector64 <set>, --simd-vector128 <set>,
+                  --simd-vector256 <set>, --simd-vector512 <set>
+                                         the instruction set of one vector type, in place of
+                                         the one of the level: --simd-vector for Vector<T>,
+                                         the others for Vector64<T>, Vector128<T> (and Vector4,
+                                         Quaternion and Matrix4x4, which are computed with
+                                         it), Vector256<T> and Vector512<T>. --simd-vector256
+                                         avx2 without a level computes Vector256<T> with AVX2
+                                         and every other vector type with plain C; none makes
+                                         a type plain C. A vector type wider than the
                                          registers of its set is computed in halves. A
                                          Vector<T> is as wide as the registers of its set: 128
                                          bits, 256 with AVX2, 512 with AVX-512 (a program that
                                          prints whole vectors of that type prints more then).
-                                         A program built above v1 checks the processor when it
-                                         starts, and on one without the instructions it ends
-                                         with a message and exit code 70. For x64 platforms of
-                                         the target c only.
-                  --simd-vector <none|sse2|sse4.2|avx2|avx512>
-                  --simd-vector64 <set>, --simd-vector128 <set>,
-                  --simd-vector256 <set>, --simd-vector512 <set>
-                                         the instruction set of one vector type, whatever the
-                                         level is: --simd-vector for Vector<T>, the others for
-                                         Vector64<T>, Vector128<T> (and Vector4, Quaternion and
-                                         Matrix4x4, which are computed with it), Vector256<T>
-                                         and Vector512<T>. --simd-vector256 avx2 without a
-                                         level computes Vector256<T> with AVX2 and every other
-                                         vector type with plain C; none makes a type plain
-                                         C. A set above the level lets the C compiler use its
-                                         SIMD instructions for the whole program, and the check
-                                         at the start of the program covers it. An option for a
+                                         The C compiler may use the instructions of the
+                                         highest set a vector type of the program has, for the
+                                         whole program: those of x86-64-v2 for sse4.2 (SSE4.2,
+                                         POPCNT), of v3 for avx2 (AVX2, FMA, BMI), of v4 for
+                                         avx512. Nothing checks the processor: a program runs
+                                         on the processors it was built for, and on one
+                                         without the instructions it crashes. An option for a
                                          type the program does not use changes nothing. For
                                          x64 platforms of the target c only.
             C# code can test an option with #if: CS2X_NULL_CHECKS, CS2X_BOUNDS_CHECKS,

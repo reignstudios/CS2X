@@ -466,8 +466,9 @@ internal static class TestEnvironment
     /// <summary>
     /// The highest level of x64 processors ("cs2x --cpu-level": 1 to 4) the processor of the
     /// machine of the test run is, as .NET sees it; 0 on another kind of processor. A program
-    /// built for a higher level, or with a vector type on an instruction set above it, is built
-    /// and not run here: its test verifies that it refuses to start (SimdTests).
+    /// with a vector type on the instruction set of a higher level is built and not run here:
+    /// nothing checks the processor at its start, so it would crash, and its test reports as
+    /// skipped once the build has succeeded (SimdTests).
     /// </summary>
     public static int MachineCpuLevel
     {

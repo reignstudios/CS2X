@@ -106,6 +106,7 @@ public sealed partial class CEmitter
     {
         _program = program;
         options.ApplyNoSimd();
+        options.ApplyCpuLevel();
         _options = options;
         _settings = CPlatformSettings.For(options.Platform ?? PlatformCatalog.Host());
         if (string.Equals(options.GarbageCollector, BoehmCollector, StringComparison.OrdinalIgnoreCase) && !PlatformCatalog.AllowsBoehm(_settings.Platform))
@@ -296,7 +297,7 @@ public sealed partial class CEmitter
         }
         if (Portable && _options.CollectorStress > 0) result.Defines.Add("CS2X_GC_STRESS=" + _options.CollectorStress.ToString(System.Globalization.CultureInfo.InvariantCulture));
         AddThreadSettings(result);
-        AddCpuSettings(result);
+        AddSimdSettings(result);
         Directory.CreateDirectory(result.OutputDirectory);
 
         AssignNames();
@@ -478,7 +479,7 @@ public sealed partial class CEmitter
         if (_options.ArgumentChecks) options.Add("argument checks");
         if (_options.StackNulling) options.Add("stack nulling");
         if (CollectionLayout(_options) == CCollectionLayout.Memory) options.Add("collections that favor memory");
-        options.AddRange(CpuComment());
+        options.AddRange(SimdComment());
         if (_shadow) options.Add("a shadow stack");
         if (options.Count > 0) builder.Append(" * Built with: ").Append(string.Join(", ", options)).Append(".\n");
         if (ThreadComment() is { } threads) builder.Append(" * ").Append(threads).Append('\n');

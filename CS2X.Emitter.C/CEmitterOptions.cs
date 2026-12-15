@@ -69,17 +69,17 @@ public enum CCollectionLayout
 }
 
 /// <summary>
-/// The level of x64 processors a program is built for ("cs2x --cpu-level"), as the processor
-/// makers and the Linux systems name them. Each level has the instructions of the one below.
-/// The level is where a build starts: it is the instruction set every vector type has unless
-/// the type was given one of its own, which always counts for that type.
+/// A level of x64 processors ("cs2x --cpu-level"), as the processor makers and the Linux
+/// systems name them. Each level has the instructions of the one below. A level is a preset
+/// and nothing more: it is the instruction set of every vector type that was not given one
+/// of its own (CEmitterOptions.ApplyCpuLevel), and after that only the sets of the types count.
 /// </summary>
 public enum CCpuLevel
 {
     /// <summary>
-    /// "none": the program is built for every x64 processor, as with x86-64-v1, and no vector
-    /// type is computed with SIMD instructions unless it was given a set of its own. The
-    /// default: a build uses SIMD only where it asks for it, with a level or a set for a type.
+    /// "none": no vector type is computed with SIMD instructions unless it was given a set of
+    /// its own. The default: a build uses SIMD only where it asks for it, with a level or a
+    /// set for a type.
     /// </summary>
     None = 0,
 
@@ -99,7 +99,9 @@ public enum CCpuLevel
 /// <summary>
 /// The instructions a vector type of the core library is computed with ("cs2x --simd-vector"
 /// and the options named after it). The numbers are the ones of the levels: a level gives
-/// every vector type the set of its number (CEmitter.Simd.cs, cs2x_vectors.h).
+/// every vector type the set of its number (CEmitter.Simd.cs, cs2x_vectors.h), and the C
+/// compiler may use the instructions of the level of that number for a program that has a
+/// vector type on the set (CBuilder.SimdSetOptions).
 /// </summary>
 public enum CSimdSet
 {
@@ -145,8 +147,9 @@ public sealed class CEmitterOptions
     /// <summary>
     /// What "cs2x --no-simd" does, in the one place where it is done: with <see cref="Simd"/>
     /// off the level becomes "none" and no vector type has a set, so that everything after this
-    /// sees an ordinary build without SIMD options. It is called when the options are complete:
-    /// by cs2x once it has read the command line, and by the emitter when it is given its options.
+    /// sees an ordinary build without SIMD options. It is called when the options are complete,
+    /// before <see cref="ApplyCpuLevel"/>: by cs2x once it has read the command line, and by
+    /// the emitter when it is given its options.
     /// </summary>
     public void ApplyNoSimd()
     {
@@ -160,35 +163,48 @@ public sealed class CEmitterOptions
     }
 
     /// <summary>
-    /// The level of x64 processors the program is built for ("cs2x --cpu-level"): the C compiler
-    /// may use the instructions of the level for the whole program, every vector type of the
-    /// core library is computed with the SIMD instructions of the level unless it was given a
-    /// set of its own, and the program ends with a message at its start on a processor that is
-    /// below the level. The default is "none": no vector type is computed with SIMD unless the
-    /// build asks for it. For x64 platforms only; anything but the default is an error
-    /// elsewhere (CEmitter.CpuProblem).
+    /// What "cs2x --cpu-level" does, in the one place where it is done: the level is the set of
+    /// every vector type that was not given one of its own, and a set that was given stays.
+    /// Everything after this sees the five sets and nothing else: no later code asks what the
+    /// level was. It is called after <see cref="ApplyNoSimd"/>, where that is called.
+    /// </summary>
+    public void ApplyCpuLevel()
+    {
+        CSimdSet preset = (CSimdSet)(int)CpuLevel;
+        SimdVector ??= preset;
+        SimdVector64 ??= preset;
+        SimdVector128 ??= preset;
+        SimdVector256 ??= preset;
+        SimdVector512 ??= preset;
+    }
+
+    /// <summary>
+    /// A level of x64 processors ("cs2x --cpu-level"): a preset for the sets of the five vector
+    /// types below, and nothing else (<see cref="ApplyCpuLevel"/>). The default is "none": no
+    /// vector type is computed with SIMD unless the build asks for it. For x64 platforms only;
+    /// anything but the default is an error elsewhere (CEmitter.CpuProblem).
     /// </summary>
     public CCpuLevel CpuLevel { get; set; } = CCpuLevel.None;
 
     /// <summary>
-    /// The instruction set of System.Numerics.Vector&lt;T&gt; where it is not the one of the level
-    /// ("cs2x --simd-vector"), or null. It also decides how wide a Vector&lt;T&gt; is: 128 bits,
-    /// 256 with AVX2 and 512 with AVX-512. Like the four below it counts whatever the level is,
-    /// only in a program that uses the type, and it is for x64 platforms only. With
+    /// The instruction set of System.Numerics.Vector&lt;T&gt; ("cs2x --simd-vector"); null is the
+    /// one of the level, which <see cref="ApplyCpuLevel"/> puts here. It also decides how wide
+    /// a Vector&lt;T&gt; is: 128 bits, 256 with AVX2 and 512 with AVX-512. Like the four below
+    /// it counts only in a program that uses the type, and it is for x64 platforms only. With
     /// <see cref="Simd"/> off all five are ignored, and so is the level.
     /// </summary>
     public CSimdSet? SimdVector { get; set; }
 
-    /// <summary>The instruction set of Vector64&lt;T&gt; where it is not the one of the level ("cs2x --simd-vector64"), or null.</summary>
+    /// <summary>The instruction set of Vector64&lt;T&gt; ("cs2x --simd-vector64"); null is the one of the level.</summary>
     public CSimdSet? SimdVector64 { get; set; }
 
-    /// <summary>The instruction set of Vector128&lt;T&gt;, Vector4 and Quaternion where it is not the one of the level ("cs2x --simd-vector128"), or null.</summary>
+    /// <summary>The instruction set of Vector128&lt;T&gt;, Vector4 and Quaternion ("cs2x --simd-vector128"); null is the one of the level.</summary>
     public CSimdSet? SimdVector128 { get; set; }
 
-    /// <summary>The instruction set of Vector256&lt;T&gt; where it is not the one of the level ("cs2x --simd-vector256"), or null.</summary>
+    /// <summary>The instruction set of Vector256&lt;T&gt; ("cs2x --simd-vector256"); null is the one of the level.</summary>
     public CSimdSet? SimdVector256 { get; set; }
 
-    /// <summary>The instruction set of Vector512&lt;T&gt; where it is not the one of the level ("cs2x --simd-vector512"), or null.</summary>
+    /// <summary>The instruction set of Vector512&lt;T&gt; ("cs2x --simd-vector512"); null is the one of the level.</summary>
     public CSimdSet? SimdVector512 { get; set; }
 
     /// <summary>
@@ -343,16 +359,13 @@ public sealed class CEmitResult
     /// <summary>How the threads of the program run.</summary>
     public CThreadModel ThreadModel { get; set; }
 
-    /// <summary>The level of x64 processors the program is built for: the C compiler is given the instructions of the level (those of x86-64-v1 for "none").</summary>
-    public CCpuLevel CpuLevel { get; set; } = CCpuLevel.None;
-
     /// <summary>
-    /// The highest instruction set a vector type of the program was given above the level
-    /// (CEmitterOptions.SimdVector and the others), or null when none is above it. The C
-    /// compiler is given the SIMD instructions of that set as well. Never SSE2, which every
-    /// level has, and null in a build without SIMD.
+    /// The highest instruction set a vector type of the program has (CEmitterOptions.SimdVector
+    /// and the others): the C compiler is given the instructions for it
+    /// (CBuilder.SimdSetOptions). "None" in a program without vector types and in one whose
+    /// vector types are all plain C.
     /// </summary>
-    public CSimdSet? SimdSet { get; set; }
+    public CSimdSet SimdSet { get; set; } = CSimdSet.None;
 
     /// <summary>
     /// Macros the garbage collector itself must be built with for this program, beyond the ones

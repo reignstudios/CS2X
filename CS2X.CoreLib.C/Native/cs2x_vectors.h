@@ -43,22 +43,24 @@
  *
  * Sets. Each of the five vector types has an instruction set, a number the build gives
  * (CS2X_SIMD_VECTOR, CS2X_SIMD_VECTOR64, CS2X_SIMD_VECTOR128, CS2X_SIMD_VECTOR256,
- * CS2X_SIMD_VECTOR512): it comes from the CPU level of the build ("cs2x --cpu-level") unless
- * the type was given one of its own ("cs2x --simd-vector256 avx2"). A type without a number is
- * on the set 0, which is what a build has without options: SIMD is something a build asks for.
+ * CS2X_SIMD_VECTOR512): the one the type was given ("cs2x --simd-vector256 avx2"), or the
+ * one a level of x64 processors gives every type that was given none ("cs2x --cpu-level").
+ * A type without a number is on the set 0, which is what a build has without options: SIMD
+ * is something a build asks for.
  *
- *   0   none      the type is plain C, as without SIMD; the level "none", the default
- *   1   SSE2      registers of 128 bits; x86-64-v1
- *   2   SSE4.2    registers of 128 bits with SSE3, SSSE3, SSE4.1 and SSE4.2; x86-64-v2
- *   3   AVX2      registers of 256 bits; x86-64-v3
- *   4   AVX-512   registers of 512 bits (F, BW, CD, DQ, VL); x86-64-v4
+ *   0   none      the type is plain C, as without SIMD; the default
+ *   1   SSE2      registers of 128 bits; the set of x86-64-v1
+ *   2   SSE4.2    registers of 128 bits with SSE3, SSSE3, SSE4.1 and SSE4.2; of x86-64-v2
+ *   3   AVX2      registers of 256 bits; of x86-64-v3
+ *   4   AVX-512   registers of 512 bits (F, BW, CD, DQ, VL); of x86-64-v4
  *
  * A type that is no wider than the registers of its set is one register. A type that is
  * wider is two halves, each a vector of half the width on the same set, so a Vector512<T> on
  * SSE2 is four registers of 128 bits. Vector<T> is as wide as the registers of its set.
  *
- * The C compiler is given the options for the sets by cs2x, and the program checks at its
- * start that the processor has them (cs2x_runtime.c). Nothing here asks the processor.
+ * The C compiler is given the options for the sets by cs2x. Nothing asks the processor
+ * whether it has them, here or anywhere else: a program runs on the processors it was built
+ * for, and on another one it ends at the first instruction that processor does not have.
  *
  * Every way computes the same values: an element is computed with the same C arithmetic or
  * with the instruction a C compiler uses for it, and a sum adds the elements in order. A
@@ -97,9 +99,9 @@
 /*
  * SIMD needs a set for one of the vector types (above), a compiler that is not in C89 mode
  * (CS2X_INLINE of cs2x_runtime.h is defined exactly then; the C89 mode stands for the legacy
- * compilers, which get plain C) and an x64 processor. A build without a level and without a
- * set for a type therefore has no side and includes nothing of the processor. "cs2x --no-simd"
- * is that build: it takes the level and the sets away before anything is generated. Native Client compiles x64 code
+ * compilers, which get plain C) and an x64 processor. A build in which no type has a set
+ * therefore has no side and includes nothing of the processor. "cs2x --no-simd" is that
+ * build: it takes the sets away before anything is generated. Native Client compiles x64 code
  * with a GCC from 2009 and is a hosted platform: plain C.
  *
  *   CS2X_SIMD_TEST_INTRINSICS   Not an option of cs2x; the tests of CS2X define it. GCC and

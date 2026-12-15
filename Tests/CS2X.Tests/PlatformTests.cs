@@ -545,45 +545,37 @@ public sealed class PlatformTests
     private const string LevelV3 = LevelV2 + " -mavx -mavx2 -mbmi -mbmi2 -mf16c -mfma -mlzcnt -mmovbe -mxsave";
     private const string LevelV4 = LevelV3 + " -mavx512f -mavx512bw -mavx512cd -mavx512dq -mavx512vl";
 
-    // win-10 already has -mcx16 and -msahf (above), which are of x86-64-v2, so the level adds the rest: an option is given once.
+    // A set stands for the level of x64 processors of its number, and each has the options of the sets below it.
+    // win-10 already has -mcx16 and -msahf (above), which are of x86-64-v2, so the set adds the rest: an option is given once.
     [Theory]
-    [InlineData(CCpuLevel.None, null, "")]
-    [InlineData(CCpuLevel.V1, null, "")]
-    [InlineData(CCpuLevel.V1, CSimdSet.Sse2, "")]
-    [InlineData(CCpuLevel.V2, null, LevelV2)]
-    [InlineData(CCpuLevel.V3, null, LevelV3 + " -ffp-contract=off")]
-    [InlineData(CCpuLevel.V4, null, LevelV4 + " -ffp-contract=off")]
-    [InlineData(CCpuLevel.V1, CSimdSet.Sse42, "-msse3 -mssse3 -msse4.1 -msse4.2")]
-    [InlineData(CCpuLevel.None, CSimdSet.Avx2, "-msse3 -mssse3 -msse4.1 -msse4.2 -mavx -mavx2 -ffp-contract=off")]
-    [InlineData(CCpuLevel.V1, CSimdSet.Avx2, "-msse3 -mssse3 -msse4.1 -msse4.2 -mavx -mavx2 -ffp-contract=off")]
-    [InlineData(CCpuLevel.V2, CSimdSet.Avx2, LevelV2 + " -mavx -mavx2 -ffp-contract=off")]
-    [InlineData(CCpuLevel.V1, CSimdSet.Avx512, "-msse3 -mssse3 -msse4.1 -msse4.2 -mavx -mavx2 -mavx512f -mavx512bw -mavx512cd -mavx512dq -mavx512vl -ffp-contract=off")]
-    [InlineData(CCpuLevel.V3, CSimdSet.Avx512, LevelV3 + " -mavx512f -mavx512bw -mavx512cd -mavx512dq -mavx512vl -ffp-contract=off")]
-    public void GCC_and_Clang_get_the_features_of_the_CPU_level_and_of_a_set_above_it(CCpuLevel level, CSimdSet? set, string options)
+    [InlineData(CSimdSet.None, "")]
+    [InlineData(CSimdSet.Sse2, "")]
+    [InlineData(CSimdSet.Sse42, LevelV2)]
+    [InlineData(CSimdSet.Avx2, LevelV3 + " -ffp-contract=off")]
+    [InlineData(CSimdSet.Avx512, LevelV4 + " -ffp-contract=off")]
+    public void GCC_and_Clang_get_the_features_of_the_highest_set_of_a_vector_type(CSimdSet set, string options)
     {
         NativePlatform platform = Platform("win-10");
-        Assert.Equal(options, string.Join(" ", CBuilder.LevelOptions(LinuxGcc, platform, level, set)));
-        Assert.Equal(options, string.Join(" ", CBuilder.LevelOptions(LinuxClang, platform, level, set)));
-        Assert.Equal(options, string.Join(" ", CBuilder.LevelOptions(ClangForMsvc, platform, level, set)));
+        Assert.Equal(options, string.Join(" ", CBuilder.SimdSetOptions(LinuxGcc, platform, set)));
+        Assert.Equal(options, string.Join(" ", CBuilder.SimdSetOptions(LinuxClang, platform, set)));
+        Assert.Equal(options, string.Join(" ", CBuilder.SimdSetOptions(ClangForMsvc, platform, set)));
 
         // A platform that guarantees less gets what it lacks as well (win-7: no CMPXCHG16B and no LAHF-SAHF).
-        string seven = string.Join(" ", CBuilder.LevelOptions(LinuxGcc, Platform("win-7"), level, set));
-        Assert.Equal(level >= CCpuLevel.V2 ? "-mcx16 -msahf " + options : options, seven);
+        string seven = string.Join(" ", CBuilder.SimdSetOptions(LinuxGcc, Platform("win-7"), set));
+        Assert.Equal(set >= CSimdSet.Sse42 ? "-mcx16 -msahf " + options : options, seven);
     }
 
     [Theory]
-    [InlineData(CCpuLevel.None, null, 1944, "")]
-    [InlineData(CCpuLevel.V1, null, 1944, "")]
-    [InlineData(CCpuLevel.V2, null, 1944, "/arch:SSE4.2")]
-    [InlineData(CCpuLevel.V2, null, 1939, "")] // before Visual Studio 2022 17.10 there is no /arch:SSE4.2
-    [InlineData(CCpuLevel.V3, null, 1928, "/arch:AVX2")]
-    [InlineData(CCpuLevel.V4, null, 1928, "/arch:AVX512")]
-    [InlineData(CCpuLevel.V1, CSimdSet.Avx2, 1944, "")] // the intrinsics of a set need no option
-    [InlineData(CCpuLevel.V2, CSimdSet.Avx512, 1944, "/arch:SSE4.2")]
-    public void MSVC_gets_the_arch_option_of_the_CPU_level(CCpuLevel level, CSimdSet? set, int version, string options)
+    [InlineData(CSimdSet.None, 1944, "")]
+    [InlineData(CSimdSet.Sse2, 1944, "")]
+    [InlineData(CSimdSet.Sse42, 1944, "/arch:SSE4.2")]
+    [InlineData(CSimdSet.Sse42, 1939, "")] // before Visual Studio 2022 17.10 there is no /arch:SSE4.2
+    [InlineData(CSimdSet.Avx2, 1928, "/arch:AVX2")]
+    [InlineData(CSimdSet.Avx512, 1928, "/arch:AVX512")]
+    public void MSVC_gets_the_arch_option_of_the_highest_set_of_a_vector_type(CSimdSet set, int version, string options)
     {
         var toolchain = new CToolchain(CCompilerKind.Msvc, "msvc", "test", null) { MsvcVersion = version };
-        Assert.Equal(options, string.Join(" ", CBuilder.LevelOptions(toolchain, Platform("win-10"), level, set)));
+        Assert.Equal(options, string.Join(" ", CBuilder.SimdSetOptions(toolchain, Platform("win-10"), set)));
     }
 
     [Fact]
@@ -595,7 +587,7 @@ public sealed class PlatformTests
             foreach (CToolchain toolchain in new[] { LinuxGcc, LinuxClang, ClangForMsvc, Msvc })
             {
                 // The builder gives nothing for another processor, whatever it is asked.
-                if (!x64) Assert.Empty(CBuilder.LevelOptions(toolchain, platform, CCpuLevel.V4, CSimdSet.Avx512));
+                if (!x64) Assert.Empty(CBuilder.SimdSetOptions(toolchain, platform, CSimdSet.Avx512));
             }
 
             // And the emitter refuses to be asked: the level, and a set for a vector type.
@@ -609,6 +601,11 @@ public sealed class PlatformTests
                 Assert.Equal(x64, problem == null);
                 if (!x64) Assert.StartsWith($"Option '--cpu-level' sets the level of x64 processors a program is built for, and platform '{platform.Name}' ", problem);
 
+                // The level is refused as the level after it has become the sets of the vector types as well.
+                var applied = new CEmitterOptions { CpuLevel = level };
+                applied.ApplyCpuLevel();
+                Assert.Equal(problem, CEmitter.CpuProblem(applied, platform));
+
                 // "--no-simd" takes the level away before anything looks at it, so there is none to refuse, on any platform.
                 var off = new CEmitterOptions { CpuLevel = level, Simd = false };
                 off.ApplyNoSimd();
@@ -616,8 +613,15 @@ public sealed class PlatformTests
             }
             foreach (CEmitter.SimdVectorType type in CEmitter.SimdVectorTypes)
             {
+                // The set "none" asks for nothing, as the level "none" does, also once the level has given every type that set.
+                var plain = new CEmitterOptions();
+                type.Give(plain, CSimdSet.None);
+                Assert.Null(CEmitter.CpuProblem(plain, platform));
+                plain.ApplyCpuLevel();
+                Assert.Null(CEmitter.CpuProblem(plain, platform));
+
                 var options = new CEmitterOptions();
-                type.Give(options, CSimdSet.None);
+                type.Give(options, CSimdSet.Sse2);
                 string? problem = CEmitter.CpuProblem(options, platform);
                 Assert.Equal(x64, problem == null);
                 if (!x64) Assert.StartsWith($"Option '{type.Option}' gives a vector type the SIMD instructions of x64 processors, and platform '{platform.Name}' ", problem);
