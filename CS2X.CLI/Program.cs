@@ -89,6 +89,9 @@ public static class Program
         // Every option, as it was written: the HLSL target refuses most of them.
         var options = new List<string>();
 
+        // The first option that is for x64 processors only (--cpu-level, --simd-vector256), as it was written.
+        string? cpuOption = null;
+
         for (int i = 0; i < args.Length; i++)
         {
             string argument = args[i];
@@ -248,6 +251,46 @@ public static class Program
                     notForPython.Add(argument);
                     notForBrightScript.Add(argument);
                     break;
+                case "--cpu-level":
+                    {
+                        string? value = Next();
+                        if (value == null) return ExitUsage;
+                        if (CEmitter.ParseCpuLevel(value) is not CCpuLevel level)
+                        {
+                            Console.Error.WriteLine($"cs2x: unknown CPU level '{value}'. It is {CEmitter.CpuLevelOption} {string.Join(", ", CEmitter.CpuLevelNames)}.");
+                            return ExitUsage;
+                        }
+                        emitterOptions.CpuLevel = level;
+                        cpuOption ??= argument;
+                        onlyC.Add(argument);
+                        notForJava.Add(argument);
+                        notForPython.Add(argument);
+                        notForBrightScript.Add(argument);
+                        break;
+                    }
+
+                case "--simd-vector":
+                case "--simd-vector64":
+                case "--simd-vector128":
+                case "--simd-vector256":
+                case "--simd-vector512":
+                    {
+                        string? value = Next();
+                        if (value == null) return ExitUsage;
+                        if (CEmitter.ParseSimdSet(value) is not CSimdSet set)
+                        {
+                            Console.Error.WriteLine($"cs2x: unknown instruction set '{value}'. It is {argument} {string.Join(", ", CEmitter.SimdSetNames)}.");
+                            return ExitUsage;
+                        }
+                        CEmitter.SimdVectorTypes.First(type => type.Option == argument).Give(emitterOptions, set);
+                        cpuOption ??= argument;
+                        onlyC.Add(argument);
+                        notForJava.Add(argument);
+                        notForPython.Add(argument);
+                        notForBrightScript.Add(argument);
+                        break;
+                    }
+
                 case "--thread-emulation":
                     // The target brightscript takes it as well: it emulates the threads of every program that can start one.
                     emitterOptions.ThreadEmulation = CThreadEmulation.Best;
@@ -360,6 +403,13 @@ public static class Program
         if (target.CannotBuildFor(emitterOptions.Platform) is string unsupported)
         {
             Console.Error.WriteLine("cs2x: " + unsupported);
+            return ExitUsage;
+        }
+
+        // The CPU level and the instruction sets of the vector types are a matter of x64 processors.
+        if (cpuOption != null && (CEmitter.NotForX64(cpuOption, emitterOptions.Platform) ?? CEmitter.CpuProblem(emitterOptions, emitterOptions.Platform)) is string cpuProblem)
+        {
+            Console.Error.WriteLine("cs2x: " + char.ToLowerInvariant(cpuProblem[0]) + cpuProblem.Substring(1));
             return ExitUsage;
         }
 
@@ -500,6 +550,8 @@ public static class Program
             "--multi-file" => "a JavaScript program is always one file",
             "--collections" => "the collections of a JavaScript program have one layout, the one of the target",
             "--no-simd" => "only the target c has the vector types of System.Numerics, so a JavaScript program has no SIMD to turn off",
+            "--cpu-level" or "--simd-vector" or "--simd-vector64" or "--simd-vector128" or "--simd-vector256" or "--simd-vector512" =>
+                "a JavaScript program is not built for a processor: the JavaScript engine that runs it decides which instructions compute it",
             _ => "a JavaScript program has one thread"
         };
         return $"cs2x: option '{option}' is not for target 'js': {reason}.";
@@ -592,6 +644,8 @@ public static class Program
             "--single-file" => "a Java program is one .java file for each type, which is what --multi-file means",
             "--collections" => "the collections of a Java program have one layout, the one of the target",
             "--no-simd" => "only the target c has the vector types of System.Numerics, so a Java program has no SIMD to turn off",
+            "--cpu-level" or "--simd-vector" or "--simd-vector64" or "--simd-vector128" or "--simd-vector256" or "--simd-vector512" =>
+                "a Java program is not built for a processor: the Java virtual machine that runs it decides which instructions compute it",
 
             _ => "a Java program does not emulate threads"
         };
@@ -702,6 +756,8 @@ public static class Program
             "--multi-file" => "a Python program is always one file",
             "--collections" => "the collections of a Python program have one layout, the one of the target",
             "--no-simd" => "only the target c has the vector types of System.Numerics, so a Python program has no SIMD to turn off",
+            "--cpu-level" or "--simd-vector" or "--simd-vector64" or "--simd-vector128" or "--simd-vector256" or "--simd-vector512" =>
+                "a Python program is not built for a processor: the Python that runs it decides which instructions compute it",
 
             _ => "a Python program has the threads of Python and does not emulate threads"
         };
@@ -793,6 +849,8 @@ public static class Program
             "--multi-file" => "a BrightScript program is always one source file",
             "--collections" => "the collections of a BrightScript program have one layout, the one of the target",
             "--no-simd" => "only the target c has the vector types of System.Numerics, so a BrightScript program has no SIMD to turn off",
+            "--cpu-level" or "--simd-vector" or "--simd-vector64" or "--simd-vector128" or "--simd-vector256" or "--simd-vector512" =>
+                "a BrightScript program is not built for a processor: the Roku device that runs it decides which instructions compute it",
 
             // --thread-emulation=stackful: the only thread option that reaches this.
             _ => "BrightScript has no stack switch, so the threads of a BrightScript program are emulated without a stack per thread (--thread-emulation=nested, which the target uses by itself)"
@@ -890,6 +948,8 @@ public static class Program
             "--multi-file" => "a shader is always one file of HLSL, with both of its stages",
             "--collections" => "a shader has no collections",
             "--no-simd" => "the vectors of a shader are the ones of HLSL, which the graphics hardware computes",
+            "--cpu-level" or "--simd-vector" or "--simd-vector64" or "--simd-vector128" or "--simd-vector256" or "--simd-vector512" =>
+                "a shader is not built for a processor: the graphics hardware computes it, and its vectors are the ones of HLSL",
             "--no-try-catch" => "a shader has no exceptions, so there is no try and catch to leave out",
             "--null-checks" or "--bounds-checks" or "--cast-checks" or "--arithmetic-checks" or "--argument-checks" or "--checks" or "--stack-nulling" =>
                 "a shader has no exceptions and no references, so there is nothing such a check could report",
@@ -1428,18 +1488,56 @@ public static class Program
                                          brightscript: their collections have one layout, the
                                          one of the target. Not for the target hlsl, which has
                                          no collections.
-                  --no-simd              compute the vector types of System.Numerics (Vector<T>,
-                                         Vector4, Quaternion, Matrix4x4) with plain C that is
-                                         the same for every processor. Without the option they
-                                         are computed with SIMD instructions where the platform
-                                         and the C compiler have them: on x64 (SSE2, which
-                                         every x64 processor has) with GCC, Clang and Visual
-                                         C++. Every other processor, the hosted platforms and
-                                         a platform whose C is C89 (win-xp) get the plain C
-                                         with or without the option. A program prints the same
-                                         either way, and one that uses none of the types is
-                                         the same C either way. For the target c only: no
-                                         other target has these types.
+                  --no-simd              compute the vector types of System.Numerics and
+                                         System.Runtime.Intrinsics (Vector<T>, Vector64<T> to
+                                         Vector512<T>, Vector4, Quaternion, Matrix4x4) with
+                                         plain C that is the same for every processor. Without
+                                         the option they are computed with SIMD instructions
+                                         where the platform and the C compiler have them: on
+                                         x64 with GCC, Clang and Visual C++, with the
+                                         instructions of the CPU level (--cpu-level; SSE2, which
+                                         every x64 processor has, without it). Every other
+                                         processor, the hosted platforms and a platform whose C
+                                         is C89 (win-xp) get the plain C with or without the
+                                         option. A program prints the same either way, and one
+                                         that uses none of the types is the same C either way.
+                                         The option turns SIMD off for every vector type, also
+                                         for one that was given instructions of its own
+                                         (--simd-vector256 and the like). For the target c
+                                         only: no other target has these types.
+                  --cpu-level <none|x86-64-v1|x86-64-v2|x86-64-v3|x86-64-v4>
+                                         the level of x64 processors the program is built for
+                                         (default: x86-64-v1, which every x64 processor is).
+                                         v2 adds SSE4.2 and POPCNT, v3 AVX2, FMA and BMI, v4
+                                         AVX-512. The C compiler may use the instructions of
+                                         the level for the whole program, and the level is the
+                                         instruction set every vector type starts with: SSE2
+                                         at v1, SSE4.2 at v2, AVX2 at v3, AVX-512 at v4. none
+                                         builds for the processors of v1 and starts every
+                                         vector type as plain C. A vector type wider than the
+                                         registers of its set is computed in halves. A
+                                         Vector<T> is as wide as the registers of its set: 128
+                                         bits, 256 with AVX2, 512 with AVX-512 (a program that
+                                         prints whole vectors of that type prints more then).
+                                         A program built above v1 checks the processor when it
+                                         starts, and on one without the instructions it ends
+                                         with a message and exit code 70. For x64 platforms of
+                                         the target c only.
+                  --simd-vector <none|sse2|sse4.2|avx2|avx512>
+                  --simd-vector64 <set>, --simd-vector128 <set>,
+                  --simd-vector256 <set>, --simd-vector512 <set>
+                                         the instruction set of one vector type, whatever the
+                                         level is: --simd-vector for Vector<T>, the others for
+                                         Vector64<T>, Vector128<T> (and Vector4, Quaternion and
+                                         Matrix4x4, which are computed with it), Vector256<T>
+                                         and Vector512<T>. --simd-vector256 avx2 at the level
+                                         x86-64-v1 computes Vector256<T> with AVX2 and
+                                         everything else as v1 does; none makes a type plain
+                                         C. A set above the level lets the C compiler use its
+                                         SIMD instructions for the whole program, and the check
+                                         at the start of the program covers it. An option for a
+                                         type the program does not use changes nothing. For
+                                         x64 platforms of the target c only.
             C# code can test an option with #if: CS2X_NULL_CHECKS, CS2X_BOUNDS_CHECKS,
             CS2X_CAST_CHECKS, CS2X_ARITHMETIC_CHECKS, CS2X_ARGUMENT_CHECKS and CS2X_STACK_NULLING
             are defined in every project exactly when the option is on,

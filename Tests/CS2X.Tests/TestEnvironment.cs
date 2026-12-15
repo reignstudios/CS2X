@@ -164,16 +164,21 @@ internal static class TestEnvironment
     /// null); a copy for a platform is named after it.
     /// <paramref name="threads"/> is how the threads of the program run (as the platform decides when
     /// null); a copy for a way of running threads is named after it.
-    /// The variant <see cref="StressVariant"/> is built with PortableGC and the collector's
-    /// stress mode, whatever collector the test run asks for.
+    /// The variant <see cref="StressVariant"/>, and any variant with <paramref name="stress"/>, is
+    /// built with PortableGC and the collector's stress mode, whatever collector the test run asks for.
     /// <paramref name="collections"/> is the layout of the generic collections ("cs2x --collections";
     /// as the platform decides when null); a copy for a layout is named after it.
     /// <paramref name="simd"/> false is "cs2x --no-simd"; that copy is named "no-simd".
+    /// <paramref name="configure"/> gives the options of the emitter what a variant builds with
+    /// that has no parameter of its own here (the CPU level and the instruction sets of the vector
+    /// types): the variant names the copy, so one name always goes with the same settings.
     /// </summary>
     public static CCompileResult Transpile(
         string program, COutputMode mode, BuildOptions options, string? variant = null, CS2X.Core.Platforms.Platform? platform = null, ThreadSetup? threads = null,
-        CCollectionLayout? collections = null, bool simd = true)
+        CCollectionLayout? collections = null, bool simd = true, Action<CEmitterOptions>? configure = null, bool stress = false)
     {
+        if (configure != null && variant == null) throw new ArgumentException("Settings of a variant need its name.", nameof(configure));
+        stress |= variant == StressVariant;
         string directory = ProgramDirectory(program);
         string folder = Path.GetFileName(directory)
             + (mode == COutputMode.MultipleFiles ? "-multi" : "")
@@ -183,17 +188,18 @@ internal static class TestEnvironment
             + (simd ? "" : "-no-simd")
             + (variant == null ? "" : "-" + variant)
             + (platform == null ? "" : "-" + platform.Name)
-            + (variant == StressVariant ? "" : CollectorSuffixFor(platform));
+            + (stress ? "" : CollectorSuffixFor(platform));
         return Transpiled.GetOrAdd(folder, _ => new Lazy<CCompileResult>(() =>
         {
             string output = Path.Combine(ArtifactsDirectory, folder);
             Directory.CreateDirectory(output);
-            var emitterOptions = variant == StressVariant
+            var emitterOptions = stress
                 ? new CEmitterOptions { OutputMode = mode, Platform = platform, GarbageCollector = CEmitter.PortableCollector, CollectorStress = 1 }
                 : WithCollector(new CEmitterOptions { OutputMode = mode, Platform = platform });
             threads?.Apply(emitterOptions);
             if (collections != null) emitterOptions.Collections = collections;
             emitterOptions.Simd = simd;
+            configure?.Invoke(emitterOptions);
             return CCompiler.Compile(directory, output, options.Apply(emitterOptions));
         })).Value;
     }
@@ -455,6 +461,27 @@ internal static class TestEnvironment
         Architecture.RiscV64 => CpuArchitecture.RiscV64,
         _ => null
     };
+
+    /// <summary>
+    /// The highest level of x64 processors ("cs2x --cpu-level": 1 to 4) the processor of the
+    /// machine of the test run is, as .NET sees it; 0 on another kind of processor. A program
+    /// built for a higher level, or with a vector type on an instruction set above it, is built
+    /// and not run here: its test verifies that it refuses to start (SimdTests).
+    /// </summary>
+    public static int MachineCpuLevel
+    {
+        get
+        {
+            if (MachineProcessor != CpuArchitecture.X64 || RuntimeInformation.ProcessArchitecture != Architecture.X64) return 0;
+            if (!System.Runtime.Intrinsics.X86.Sse42.IsSupported || !System.Runtime.Intrinsics.X86.Popcnt.IsSupported) return 1;
+            bool v3 = System.Runtime.Intrinsics.X86.Avx2.IsSupported && System.Runtime.Intrinsics.X86.Fma.IsSupported
+                && System.Runtime.Intrinsics.X86.Bmi1.IsSupported && System.Runtime.Intrinsics.X86.Bmi2.IsSupported && System.Runtime.Intrinsics.X86.Lzcnt.IsSupported;
+            if (!v3) return 2;
+            bool v4 = System.Runtime.Intrinsics.X86.Avx512F.IsSupported && System.Runtime.Intrinsics.X86.Avx512F.VL.IsSupported && System.Runtime.Intrinsics.X86.Avx512BW.IsSupported
+                && System.Runtime.Intrinsics.X86.Avx512CD.IsSupported && System.Runtime.Intrinsics.X86.Avx512DQ.IsSupported;
+            return v4 ? 4 : 3;
+        }
+    }
 
     /// <summary>
     /// True when a program built for the platform runs on the machine of the test run (null: the

@@ -5,17 +5,82 @@ using Xunit;
 namespace CS2X.Tests;
 
 /// <summary>
-/// End-to-end tests of the vector types of System.Numerics (DOCS.md, "Vectors and SIMD"), which
-/// only the C target has: the programs under Tests/Simd are transpiled, built with one C
-/// compiler and the garbage collector of the test run, run, and their output compared with
+/// One way of building a program of Tests/Simd (<see cref="SimdTests"/>): what cs2x is asked for
+/// (no SIMD, a CPU level, instruction sets for vector types), and what the test does to the C
+/// that no option of cs2x does.
+/// </summary>
+public sealed class SimdBuild
+{
+    public SimdBuild(string name) => Name = name;
+
+    public string Name { get; }
+
+    /// <summary>False is "cs2x --no-simd".</summary>
+    public bool Simd { get; init; } = true;
+
+    /// <summary>"cs2x --cpu-level".</summary>
+    public CCpuLevel Level { get; init; } = CCpuLevel.V1;
+
+    /// <summary>"cs2x --simd-vector" and the four options after it, in the order of CEmitter.SimdVectorTypes; null where the type has the set of the level.</summary>
+    public CSimdSet?[] Sets { get; init; } = new CSimdSet?[5];
+
+    /// <summary>The default C compiled as strict C89 (CBuildOptions.Standard).</summary>
+    public bool C89 { get; init; }
+
+    /// <summary>CS2X_SIMD_TEST_INTRINSICS: GCC and Clang take the side of Visual C++.</summary>
+    public bool Intrinsics { get; init; }
+
+    /// <summary>PortableGC collecting at every allocation and overwriting what it frees.</summary>
+    public bool Stress { get; init; }
+
+    /// <summary>
+    /// Not something cs2x does: the test gives Vector&lt;T&gt;, Vector256&lt;T&gt; and Vector512&lt;T&gt; the
+    /// set of AVX-512 by their macros, without the options of the C compiler for it and without
+    /// the check at the start of the program. The source a build for x86-64-v4 has is then
+    /// compiled for the instructions of the level of the build, and can run on this machine.
+    /// </summary>
+    public bool Lowered512 { get; init; }
+
+    /// <summary>The set of each vector type as the native header sees it.</summary>
+    public int SetOf(int type) => Lowered512 && type is 0 or 3 or 4 ? 4 : (int)(Sets[type] ?? (CSimdSet)(int)Level);
+
+    /// <summary>
+    /// The level of x64 processors a program needs to start: the level of the build, or the
+    /// highest set a vector type was given above it. Without SIMD the sets of the types give
+    /// them no instructions, so only the level counts.
+    /// </summary>
+    public int Requires => Math.Max(1, Math.Max((int)Level, Simd ? Sets.Max(set => (int)(set ?? CSimdSet.None)) : 0));
+
+    /// <summary>True for a build every platform has; the others are for x64 processors only.</summary>
+    public bool Everywhere => Level == CCpuLevel.V1 && Sets.All(set => set == null) && !Lowered512;
+
+    /// <summary>How many bits a Vector&lt;T&gt; has in this build.</summary>
+    public int VectorBits => SetOf(0) >= 4 ? 512 : SetOf(0) == 3 ? 256 : 128;
+
+    public void Apply(CEmitterOptions options)
+    {
+        options.CpuLevel = Level;
+        for (int type = 0; type < Sets.Length; type++)
+        {
+            if (Sets[type] is CSimdSet set) CEmitter.SimdVectorTypes[type].Give(options, set);
+        }
+    }
+
+    public override string ToString() => Name;
+}
+
+/// <summary>
+/// End-to-end tests of the vector types of System.Numerics and System.Runtime.Intrinsics
+/// (DOCS.md, "Vectors and SIMD"): the programs under Tests/Simd are transpiled, built with one
+/// C compiler and the garbage collector of the test run, run, and their output compared with
 /// expected.txt.
 ///
 /// What a vector is in C is decided by the native header (cs2x_vectors.h), which has three
-/// sides. Every program is built in each way that takes a different one, and must print the
-/// same in all of them:
+/// sides and, on x64, five instruction sets for each vector type. Every program is built in
+/// each way that takes a different part of it, and must print the same in all of them:
 ///   simd         the default build. On x64, GCC and Clang take the side of their vector types
-///                and Visual C++ the side of the SSE2 intrinsics; on every other processor this
-///                is the plain side.
+///                and Visual C++ the side of the intrinsics, both with SSE2; on every other
+///                processor this is the plain side.
 ///   no-simd      "cs2x --no-simd": the plain side, compiled as the C standard of the platform.
 ///   c89          the default C compiled as strict C89 (CBuildOptions.Standard), which a legacy
 ///                platform is: the plain side, with its functions as ordinary functions.
@@ -25,11 +90,36 @@ namespace CS2X.Tests;
 ///   stress       PortableGC collecting at every allocation and overwriting what it frees: a
 ///                vector the collector moved, freed or put where a SIMD register cannot be
 ///                loaded from fails the test.
+///   v2, v3, v4   "cs2x --cpu-level x86-64-v2" and so on, alone and together with the ways above
+///                (v3-no-simd, v3-c89, v3-intrinsics, v3-stress).
+///   none         "cs2x --cpu-level none": every vector type in plain C on the side that has SIMD.
+///   forced-...   a level with "cs2x --simd-vector256 avx2" and the like: types on a set above
+///                the level (forced-up), below it (forced-down), on AVX-512 (forced-avx512), on
+///                a set at the level "none" (none-forced), and with "--no-simd", which leaves
+///                the sets nothing but the width of a Vector&lt;T&gt; (forced-up-no-simd).
+///   ...-512      the test gives the types the set of AVX-512 without its instructions
+///                (SimdBuild.Lowered512), so that two things a build for x86-64-v4 has are run
+///                on a machine without AVX-512: a Vector&lt;T&gt; of 512 bits in plain C
+///                (no-simd-512), and the halves of AVX2 that Visual C++ computes 512 bits with
+///                (v3-512-intrinsics). What GCC and Clang compute 512 bits with needs the
+///                instructions, so it only runs where the processor has them (v4).
+/// The builds for a level are for x64 processors: on another processor they are not part of
+/// the test run. A build for more than the processor of this machine has
+/// (TestEnvironment.MachineCpuLevel) is built and then must refuse to start, with the message
+/// that names what it was built for; on a processor that has it, it must print the same as
+/// every other build.
 ///
-/// The programs are Vectors (Vector&lt;T&gt; with every element type), Geometry (Vector2, Vector3,
-/// Vector4, Quaternion and Matrix4x4) and Checks (the checks of a build in the native code: it
-/// fails them on purpose, so it is built with the options of its required-options.txt, as the
-/// applications of Tests/Apps are).
+/// A Vector&lt;T&gt; is 128 bits wide, and 256 or 512 in a build that gives it AVX2 or AVX-512
+/// (also without SIMD). A program that prints whole vectors of that type prints more of them
+/// then, and has an expected-256.txt and an expected-512.txt for it (Vectors). The other
+/// programs print the same at every width.
+///
+/// The programs are Vectors (Vector&lt;T&gt; with every element type), Fixed (Vector64&lt;T&gt;,
+/// Vector128&lt;T&gt;, Vector256&lt;T&gt; and Vector512&lt;T&gt; with every element type), Geometry (Vector2,
+/// Vector3, Vector4, Quaternion and Matrix4x4) and Checks (the checks of a build in the native
+/// code: it fails them on purpose, so it is built with the options of its required-options.txt,
+/// as the applications of Tests/Apps are). Accelerated and Registers have no expected.txt:
+/// they say what a build computes its vectors with, which is what differs between the builds.
 ///
 /// A compiler that is not installed makes its tests report as skipped, never as passed.
 /// </summary>
@@ -44,10 +134,58 @@ public abstract class SimdTests
 
     protected virtual COutputMode OutputMode => COutputMode.SingleFile;
 
-    public static readonly string[] Builds = { "simd", "no-simd", "c89", "intrinsics", "stress" };
+    private static CSimdSet?[] Sets(CSimdSet? vector = null, CSimdSet? vector64 = null, CSimdSet? vector128 = null, CSimdSet? vector256 = null, CSimdSet? vector512 = null)
+    {
+        return new[] { vector, vector64, vector128, vector256, vector512 };
+    }
 
-    /// <summary>The program that prints something else with SIMD than without. It has no expected.txt.</summary>
+    public static readonly SimdBuild[] AllBuilds =
+    {
+        new("simd"),
+        new("no-simd") { Simd = false },
+        new("c89") { C89 = true },
+        new("intrinsics") { Intrinsics = true },
+        new("stress") { Stress = true },
+        new("v2") { Level = CCpuLevel.V2 },
+        new("v2-intrinsics") { Level = CCpuLevel.V2, Intrinsics = true },
+        new("v3") { Level = CCpuLevel.V3 },
+        new("v3-no-simd") { Level = CCpuLevel.V3, Simd = false },
+        new("v3-c89") { Level = CCpuLevel.V3, C89 = true },
+        new("v3-intrinsics") { Level = CCpuLevel.V3, Intrinsics = true },
+        new("v3-stress") { Level = CCpuLevel.V3, Stress = true },
+        new("v4") { Level = CCpuLevel.V4 },
+        new("v4-no-simd") { Level = CCpuLevel.V4, Simd = false },
+        new("v4-intrinsics") { Level = CCpuLevel.V4, Intrinsics = true },
+        new("forced-up") { Sets = Sets(CSimdSet.Avx2, CSimdSet.None, CSimdSet.Sse42, CSimdSet.Avx2, CSimdSet.Avx2) },
+        new("forced-up-intrinsics") { Sets = Sets(CSimdSet.Avx2, CSimdSet.None, CSimdSet.Sse42, CSimdSet.Avx2, CSimdSet.Avx2), Intrinsics = true },
+        new("forced-down") { Level = CCpuLevel.V3, Sets = Sets(CSimdSet.Sse2, CSimdSet.Sse2, CSimdSet.None, CSimdSet.Sse42, CSimdSet.Sse2) },
+        new("forced-down-intrinsics") { Level = CCpuLevel.V3, Sets = Sets(CSimdSet.Sse2, CSimdSet.Sse2, CSimdSet.None, CSimdSet.Sse42, CSimdSet.Sse2), Intrinsics = true },
+        new("forced-up-no-simd") { Sets = Sets(CSimdSet.Avx2, CSimdSet.None, CSimdSet.Sse42, CSimdSet.Avx2, CSimdSet.Avx2), Simd = false },
+        new("none") { Level = CCpuLevel.None },
+        new("none-forced") { Level = CCpuLevel.None, Sets = Sets(null, null, CSimdSet.Sse2, CSimdSet.Avx2, null) },
+        new("forced-avx512") { Level = CCpuLevel.V2, Sets = Sets(CSimdSet.Avx512, null, null, CSimdSet.Avx512, CSimdSet.Avx512) },
+        new("no-simd-512") { Lowered512 = true, Simd = false },
+        new("v3-512-intrinsics") { Level = CCpuLevel.V3, Lowered512 = true, Intrinsics = true }
+    };
+
+    /// <summary>The builds of this test run, by name: those of a level only on an x64 processor.</summary>
+    public static IEnumerable<string> Builds => AllBuilds
+        .Where(build => build.Everywhere || TestEnvironment.MachineProcessor == CS2X.Core.Platforms.CpuArchitecture.X64)
+        .Select(build => build.Name);
+
+    /// <summary>
+    /// The builds that are also made as one C file per type ("cs2x --multi-file"): the ones that
+    /// take another part of the native code there (its functions are ordinary functions of
+    /// cs2x_vectors.c in C89, and each file of the program compiles the header), and one of each
+    /// kind of the others. A level and a set change nothing in how the files are written.
+    /// </summary>
+    public static IEnumerable<string> MultiFileBuilds => Builds.Where(name => name is "simd" or "no-simd" or "c89" or "intrinsics" or "stress" or "v3" or "v3-c89" or "forced-up" or "none-forced");
+
+    private static SimdBuild Build(string name) => AllBuilds.Single(build => build.Name == name);
+
+    /// <summary>The programs that say what a build computes its vectors with. They have no expected.txt.</summary>
     private const string Accelerated = "Simd/Accelerated";
+    private const string Registers = "Simd/Registers";
 
     internal static IEnumerable<string> SimdPrograms()
     {
@@ -57,42 +195,87 @@ public abstract class SimdTests
         }
     }
 
-    public static IEnumerable<TheoryDataRow<string, string>> Programs()
+    protected static IEnumerable<TheoryDataRow<string, string>> ProgramsOf(IEnumerable<string> builds)
     {
         foreach (string program in SimdPrograms())
         {
-            foreach (string build in Builds) yield return new TheoryDataRow<string, string>(program, build);
+            foreach (string build in builds) yield return new TheoryDataRow<string, string>(program, build);
         }
     }
 
-    public static IEnumerable<TheoryDataRow<string>> AllBuilds() => Builds.Select(build => new TheoryDataRow<string>(build));
+    /// <summary>The rows of the theories. A class with fewer builds has members of the same names (MultiFileSimdTests).</summary>
+    public static IEnumerable<TheoryDataRow<string, string>> Programs() => ProgramsOf(Builds);
 
-    /// <summary>Transpiles, builds and runs a program in one of the ways of <see cref="Builds"/>; each has a copy of the C of its own.</summary>
-    private ProcessResult BuildAndRun(string program, string build, CToolchain toolchain)
+    public static IEnumerable<TheoryDataRow<string>> BuildNames() => Builds.Select(build => new TheoryDataRow<string>(build));
+
+    /// <summary>What a program prints in a build: expected.txt, or the file for the width of a Vector&lt;T&gt; where the program has one.</summary>
+    private static string Expected(string program, SimdBuild build)
     {
-        bool simd = build != "no-simd";
-        string? variant = build is "simd" or "no-simd" ? null : build == "stress" ? TestEnvironment.StressVariant : build;
-        CCompileResult compiled = TestEnvironment.Transpile(program, OutputMode, TestEnvironment.RequiredOptions(program), variant, simd: simd);
+        string wide = Path.Combine(TestEnvironment.ProgramDirectory(program), "expected-" + build.VectorBits + ".txt");
+        if (build.VectorBits != 128 && File.Exists(wide)) return TestEnvironment.NormalizeNewlines(File.ReadAllText(wide));
+        return TestEnvironment.ExpectedOutput(program, TestEnvironment.RequiredOptions(program));
+    }
+
+    /// <summary>The message of a program that was built for more than the processor has (cs2x_runtime.c).</summary>
+    public static string RefusalMessage(CCpuLevel level, CSimdSet? set)
+    {
+        string also = set switch { null => "", CSimdSet.Sse42 => " that also have SSE4.2", CSimdSet.Avx2 => " that also have AVX2", _ => " that also have AVX-512" };
+        return $"CS2X: this program was built for x64 processors of the level {CEmitter.CpuLevelName(level)}{also}, and the processor of this machine is not one "
+            + "(or this system does not let a program use its instructions). A CS2X program runs only on the processors it was built for. "
+            + "Build it for this machine (cs2x --cpu-level and the options for the vector types), or run it on such a processor.\n";
+    }
+
+    /// <summary>
+    /// Transpiles, builds and runs a program in one of the ways of <see cref="AllBuilds"/>; each
+    /// has a copy of the C of its own. Null when the program was built for more than the
+    /// processor of this machine has and refused to start as it must.
+    /// </summary>
+    private ProcessResult? BuildAndRun(string program, string name, CToolchain toolchain)
+    {
+        SimdBuild build = Build(name);
+        string? variant = name is "simd" or "no-simd" ? null : name;
+        CCompileResult compiled = TestEnvironment.Transpile(program, OutputMode, TestEnvironment.RequiredOptions(program), variant,
+            simd: build.Simd, configure: build.Everywhere ? null : build.Apply, stress: build.Stress);
         Assert.True(compiled.Success, "Transpiling failed:\n" + string.Join("\n", compiled.Diagnostics));
 
         // The option is a macro for the native header, and nothing else is.
-        Assert.Equal(!simd, compiled.Emit!.Defines.Contains(CEmitter.NoSimdDefine));
+        Assert.Equal(!build.Simd, compiled.Emit!.Defines.Contains(CEmitter.NoSimdDefine));
+        Assert.Equal(build.Level, compiled.Emit.CpuLevel);
 
-        if (build == "intrinsics")
+        lock (compiled.Emit.Defines)
         {
-            lock (compiled.Emit.Defines)
+            if (build.Intrinsics && !compiled.Emit.Defines.Contains(TestIntrinsicsDefine)) compiled.Emit.Defines.Add(TestIntrinsicsDefine);
+            if (build.Lowered512)
             {
-                if (!compiled.Emit.Defines.Contains(TestIntrinsicsDefine)) compiled.Emit.Defines.Add(TestIntrinsicsDefine);
+                foreach (int type in new[] { 0, 3, 4 })
+                {
+                    // Once: the C of a build is shared by the tests of every compiler, which may be reading the list.
+                    string define = CEmitter.SimdVectorTypes[type].Define;
+                    if (compiled.Emit.Defines.Contains(define + "=4")) continue;
+                    compiled.Emit.Defines.RemoveAll(other => other.StartsWith(define + "=", StringComparison.Ordinal));
+                    compiled.Emit.Defines.Add(define + "=4");
+                }
             }
         }
 
-        CBuildResult built = CBuilder.Build(compiled.Emit, toolchain, build == "c89" ? new CBuildOptions { Standard = CStandard.C89 } : null);
-        Assert.True(built.Success, $"Building with {Compiler} ({build}) failed:\n{built.Log}");
-        if (build == "c89") Assert.Contains(toolchain.Kind == CCompilerKind.Msvc ? " /Za " : " -std=c89 -pedantic-errors ", built.Log);
+        CBuildResult built = CBuilder.Build(compiled.Emit, toolchain, build.C89 ? new CBuildOptions { Standard = CStandard.C89 } : null);
+        Assert.True(built.Success, $"Building with {Compiler} ({name}) failed:\n{built.Log}");
+        if (build.C89) Assert.Contains(toolchain.Kind == CCompilerKind.Msvc ? " /Za " : " -std=c89 -pedantic-errors ", built.Log);
         TestEnvironment.AssertNoUninitializedRead(built);
 
         ProcessResult run = ProcessRunner.Run(built.ExecutablePath!, Array.Empty<string>(), timeout: TimeSpan.FromMinutes(2));
         Assert.False(run.TimedOut, "The program did not finish in time.\n" + run.Output);
+
+        // What the program needs is what the build asked for, as far as the program has the vector types the sets were for.
+        int requires = Math.Max((int)compiled.Emit.CpuLevel, (int)(compiled.Emit.SimdSet ?? CSimdSet.None));
+        Assert.True(requires <= build.Requires, $"The program needs level {requires} and the build asked for {build.Requires}.");
+        if (requires > TestEnvironment.MachineCpuLevel)
+        {
+            Assert.Equal("", run.StandardOutput);
+            Assert.Equal(RefusalMessage(compiled.Emit.CpuLevel, compiled.Emit.SimdSet), TestEnvironment.NormalizeNewlines(run.StandardError));
+            Assert.Equal(CPlatformSettings.WrongSystemExitCode, run.ExitCode);
+            return null;
+        }
         Assert.True(run.ExitCode == 0, $"Exit code {run.ExitCode}.\nStandard error:\n{run.StandardError}");
         return run;
     }
@@ -104,8 +287,8 @@ public abstract class SimdTests
         CToolchain? toolchain = CToolchainLocator.Find(Compiler);
         Assert.SkipWhen(toolchain == null, $"C compiler '{Compiler}' was not found on this machine.");
 
-        ProcessResult run = BuildAndRun(program, build, toolchain!);
-        Assert.Equal(TestEnvironment.ExpectedOutput(program, TestEnvironment.RequiredOptions(program)), TestEnvironment.NormalizeNewlines(run.StandardOutput));
+        ProcessResult? run = BuildAndRun(program, build, toolchain!);
+        if (run != null) Assert.Equal(Expected(program, Build(build)), TestEnvironment.NormalizeNewlines(run.StandardOutput));
     }
 
     /// <summary>
@@ -114,15 +297,59 @@ public abstract class SimdTests
     /// build that is neither "cs2x --no-simd" nor strict C89, and nowhere else.
     /// </summary>
     [TheoryWhen(nameof(InThisRun))]
-    [MemberData(nameof(AllBuilds))]
+    [InlineData("simd")]
+    [InlineData("no-simd")]
+    [InlineData("c89")]
+    [InlineData("intrinsics")]
+    [InlineData("stress")]
     public void Uses_SIMD_on_x64_unless_it_is_turned_off_or_the_C_is_C89(string build)
     {
         CToolchain? toolchain = CToolchainLocator.Find(Compiler);
         Assert.SkipWhen(toolchain == null, $"C compiler '{Compiler}' was not found on this machine.");
 
-        ProcessResult run = BuildAndRun(Accelerated, build, toolchain!);
+        ProcessResult run = Assert.IsType<ProcessResult>(BuildAndRun(Accelerated, build, toolchain!));
         bool expected = TestEnvironment.MachineProcessor == CS2X.Core.Platforms.CpuArchitecture.X64 && build is "simd" or "intrinsics" or "stress";
         Assert.Equal($"accelerated: {expected}\ndot: 30\n", TestEnvironment.NormalizeNewlines(run.StandardOutput));
+    }
+
+    /// <summary>
+    /// What each vector type is computed in, in every build: one SIMD register as wide as the
+    /// type or not (IsHardwareAccelerated), and how wide a Vector&lt;T&gt; is. This is what the level
+    /// and the options for the vector types decide (DOCS.md, "Vectors and SIMD"):
+    ///   a set has registers of 128 bits (SSE2, SSE4.2), 256 (AVX2) or 512 (AVX-512), and none
+    ///   without SIMD; the intrinsics of Visual C++ are used up to 256 bits;
+    ///   a type is one register when the registers of its set are at least as wide as it, and a
+    ///   Vector64&lt;T&gt; is half a register for GCC and Clang and plain C for Visual C++;
+    ///   a Vector&lt;T&gt; is as wide as the registers of its set, and 128 bits without one.
+    /// </summary>
+    [TheoryWhen(nameof(InThisRun))]
+    [MemberData(nameof(BuildNames))]
+    public void Each_vector_type_is_computed_with_the_set_of_the_build(string name)
+    {
+        CToolchain? toolchain = CToolchainLocator.Find(Compiler);
+        Assert.SkipWhen(toolchain == null, $"C compiler '{Compiler}' was not found on this machine.");
+
+        ProcessResult? run = BuildAndRun(Registers, name, toolchain!);
+        if (run == null) return;
+
+        SimdBuild build = Build(name);
+        bool simd = TestEnvironment.MachineProcessor == CS2X.Core.Platforms.CpuArchitecture.X64 && build.Simd && !build.C89;
+        bool intrinsics = build.Intrinsics || toolchain!.Kind == CCompilerKind.Msvc;
+        int widest = !simd ? 0 : intrinsics ? 256 : 512;
+        int Register(int type, int bits)
+        {
+            int set = build.SetOf(type);
+            int register = set >= 4 ? 512 : set == 3 ? 256 : set >= 1 ? 128 : 0;
+            return Math.Min(bits, Math.Min(widest, register));
+        }
+        string expected =
+            $"Vector<T>: {Register(0, build.VectorBits) == build.VectorBits}, {build.VectorBits} bits\n" +
+            $"Vector64<T>: {simd && !intrinsics && build.SetOf(1) >= 1}\n" +
+            $"Vector128<T>: {Register(2, 128) == 128}\n" +
+            $"Vector256<T>: {Register(3, 256) == 256}\n" +
+            $"Vector512<T>: {Register(4, 512) == 512}\n" +
+            "33\n";
+        Assert.Equal(expected, TestEnvironment.NormalizeNewlines(run.StandardOutput));
     }
 }
 
@@ -142,23 +369,30 @@ public sealed class GccSimdTests : SimdTests
     protected override string Compiler => "gcc";
 }
 
-public sealed class ClangMultiFileSimdTests : SimdTests
+/// <summary>The same tests with one C file per type, for the builds of <see cref="SimdTests.MultiFileBuilds"/>.</summary>
+public abstract class MultiFileSimdTests : SimdTests
+{
+    protected override COutputMode OutputMode => COutputMode.MultipleFiles;
+
+    public static new IEnumerable<TheoryDataRow<string, string>> Programs() => ProgramsOf(MultiFileBuilds);
+
+    public static new IEnumerable<TheoryDataRow<string>> BuildNames() => MultiFileBuilds.Select(build => new TheoryDataRow<string>(build));
+}
+
+public sealed class ClangMultiFileSimdTests : MultiFileSimdTests
 {
     protected override string Compiler => "clang";
-    protected override COutputMode OutputMode => COutputMode.MultipleFiles;
 }
 
-public sealed class MsvcMultiFileSimdTests : SimdTests
+public sealed class MsvcMultiFileSimdTests : MultiFileSimdTests
 {
     protected override string Compiler => "msvc";
-    protected override COutputMode OutputMode => COutputMode.MultipleFiles;
 }
 
-public sealed class GccMultiFileSimdTests : SimdTests
+public sealed class GccMultiFileSimdTests : MultiFileSimdTests
 {
     public static new bool InThisRun => TestEnvironment.GccInThisRun;
     protected override string Compiler => "gcc";
-    protected override COutputMode OutputMode => COutputMode.MultipleFiles;
 }
 
 /// <summary>
@@ -266,5 +500,271 @@ public sealed class SimdEmitTests
         Assert.Equal(0, help.ExitCode);
         Assert.Contains("--no-simd", help.Output);
         Assert.Contains(CEmitter.NoSimdDefine, help.Output);
+        Assert.Contains("--cpu-level <" + string.Join("|", CEmitter.CpuLevelNames) + ">", help.Output);
+        Assert.Contains("--simd-vector <" + string.Join("|", CEmitter.SimdSetNames) + ">", help.Output);
+        foreach (CEmitter.SimdVectorType type in CEmitter.SimdVectorTypes) Assert.Contains(type.Option + " <", help.Output);
+    }
+
+    // ---- The CPU level and the instruction sets of the vector types ------------------------------
+
+    private const string Fixed = "Simd/Fixed";
+
+    private static CCompileResult With(string program, string variant, Action<CEmitterOptions> configure, bool simd = true)
+    {
+        CCompileResult compiled = TestEnvironment.Transpile(program, COutputMode.SingleFile, BuildOptions.Default, "emit-" + variant, simd: simd, configure: configure);
+        Assert.True(compiled.Success, "Transpiling failed:\n" + string.Join("\n", compiled.Diagnostics));
+        return compiled;
+    }
+
+    private static string[] CpuDefines(CCompileResult compiled)
+    {
+        return compiled.Emit!.Defines.Where(define => define.StartsWith("CS2X_SIMD_", StringComparison.Ordinal) || define.StartsWith("CS2X_CPU_", StringComparison.Ordinal)).ToArray();
+    }
+
+    /// <summary>The C without the comment at its top and the macros of the build, which is where a level and a set show.</summary>
+    private static string Code(CCompileResult compiled)
+    {
+        string source = Source(compiled);
+        return source.Substring(source.IndexOf("#include", StringComparison.Ordinal));
+    }
+
+    private const string CheckPart = "#if defined(CS2X_CPU_LEVEL) || defined(CS2X_CPU_SIMD) /* cs2x-feature: cpu-level */\n";
+    private const string Check = CheckPart + "    cs2x_require_cpu_level();\n#endif /* cs2x-feature */\n";
+
+    [Fact]
+    public void The_names_of_the_levels_and_the_sets()
+    {
+        Assert.Equal(new[] { "none", "x86-64-v1", "x86-64-v2", "x86-64-v3", "x86-64-v4" }, CEmitter.CpuLevelNames);
+        Assert.Equal(new[] { "none", "sse2", "sse4.2", "avx2", "avx512" }, CEmitter.SimdSetNames);
+        Assert.Equal(CCpuLevel.V1, new CEmitterOptions().CpuLevel);
+        Assert.Equal(CCpuLevel.V3, CEmitter.ParseCpuLevel("X86-64-V3"));
+        Assert.Equal(CCpuLevel.None, CEmitter.ParseCpuLevel("none"));
+        Assert.Null(CEmitter.ParseCpuLevel("x86-64-v5"));
+        Assert.Null(CEmitter.ParseCpuLevel("avx2"));
+        Assert.Equal(CSimdSet.Sse42, CEmitter.ParseSimdSet("sse4.2"));
+        Assert.Null(CEmitter.ParseSimdSet("sse4"));
+        Assert.Equal(new[] { "--simd-vector", "--simd-vector64", "--simd-vector128", "--simd-vector256", "--simd-vector512" }, CEmitter.SimdVectorTypes.Select(type => type.Option));
+        foreach (CEmitter.SimdVectorType type in CEmitter.SimdVectorTypes) Assert.Null(type.Given(new CEmitterOptions()));
+    }
+
+    [Fact]
+    public void A_build_without_a_level_has_nothing_of_one()
+    {
+        foreach (string program in new[] { Vectors, Fixed, Accelerated, Plain })
+        {
+            CCompileResult compiled = TestEnvironment.Transpile(program, COutputMode.SingleFile, BuildOptions.Default);
+            Assert.Empty(CpuDefines(compiled));
+            Assert.Equal(CCpuLevel.V1, compiled.Emit!.CpuLevel);
+            Assert.Null(compiled.Emit.SimdSet);
+            string source = Source(compiled);
+            Assert.DoesNotContain("cs2x_require_cpu_level", source);
+            Assert.DoesNotContain("CS2X_CPU_", source);
+            Assert.DoesNotContain("Built with: the CPU level", source);
+        }
+    }
+
+    [Fact]
+    public void A_level_is_macros_and_the_check_at_the_start()
+    {
+        CCompileResult plain = TestEnvironment.Transpile(Vectors, COutputMode.SingleFile, BuildOptions.Default);
+        CCompileResult v2 = With(Vectors, "v2", options => options.CpuLevel = CCpuLevel.V2);
+        CCompileResult v3 = With(Vectors, "v3", options => options.CpuLevel = CCpuLevel.V3);
+        CCompileResult v4 = With(Vectors, "v4", options => options.CpuLevel = CCpuLevel.V4);
+
+        // Vector<T> is the one vector type of the program, so it is the one that gets its set.
+        Assert.Equal(new[] { "CS2X_SIMD_VECTOR=2", "CS2X_CPU_LEVEL=2" }, CpuDefines(v2));
+        Assert.Equal(new[] { "CS2X_SIMD_VECTOR=3", "CS2X_CPU_LEVEL=3" }, CpuDefines(v3));
+        Assert.Equal(new[] { "CS2X_SIMD_VECTOR=4", "CS2X_CPU_LEVEL=4" }, CpuDefines(v4));
+        Assert.Equal(CCpuLevel.V3, v3.Emit!.CpuLevel);
+        Assert.Null(v3.Emit.SimdSet);
+
+        string source = Source(v3);
+        Assert.Contains(" * Built with: the CPU level x86-64-v3.\n", source);
+        Assert.Contains("#ifndef CS2X_SIMD_VECTOR\n#define CS2X_SIMD_VECTOR 3\n#endif\n", source);
+        Assert.Contains("#ifndef CS2X_CPU_LEVEL\n#define CS2X_CPU_LEVEL 3\n#endif\n", source);
+        Assert.Contains(Check, source);
+        Assert.Contains("static void cs2x_require_cpu_level(void)\n", source);
+
+        // Nothing else: the C of the program is the same at every level, but for the check.
+        string code = Code(plain);
+        Assert.DoesNotContain("cs2x_require_cpu_level", code);
+        Assert.Contains("#endif\n" + Check + "    cs2x_gc_init();\n", source);
+        foreach (CCompileResult level in new[] { v2, v3, v4 })
+        {
+            string leveled = Code(level);
+            int start = leveled.IndexOf(CheckPart, StringComparison.Ordinal);
+            int end = leveled.IndexOf("void cs2x_runtime_init(const cs2x_type* string_type)\n{", StringComparison.Ordinal);
+            Assert.True(start > 0 && end > start, "The check is not where it is expected.");
+            int plainEnd = code.IndexOf("void cs2x_runtime_init(const cs2x_type* string_type)\n{", StringComparison.Ordinal);
+            Assert.Equal(code.Substring(0, start), leveled.Substring(0, start));
+            Assert.Equal(code.Substring(plainEnd), leveled.Substring(end).Replace(Check, ""));
+        }
+
+        // A program without vector types has the level for the C compiler and the check, and no macro for a type.
+        CCompileResult hello = With(Plain, "v3", options => options.CpuLevel = CCpuLevel.V3);
+        Assert.Equal(new[] { "CS2X_CPU_LEVEL=3" }, CpuDefines(hello));
+        Assert.Contains(Check, Source(hello));
+        Assert.DoesNotContain("cs2x_vector", Source(hello));
+    }
+
+    [Fact]
+    public void A_set_for_a_vector_type_counts_whatever_the_level_is()
+    {
+        // Above the level: the set is checked for at the start.
+        CCompileResult up = With(Fixed, "256-avx2", options => options.SimdVector256 = CSimdSet.Avx2);
+        Assert.Equal(new[] { "CS2X_SIMD_VECTOR256=3", "CS2X_CPU_SIMD=3" }, CpuDefines(up));
+        Assert.Equal(CCpuLevel.V1, up.Emit!.CpuLevel);
+        Assert.Equal(CSimdSet.Avx2, up.Emit.SimdSet);
+        Assert.Contains(" * Built with: Vector256<T> computed with AVX2.\n", Source(up));
+        Assert.Contains(Check, Source(up));
+
+        // Below it: the level is checked for, and the type has its own set.
+        CCompileResult down = With(Fixed, "v3-128-none-512-sse2", options =>
+        {
+            options.CpuLevel = CCpuLevel.V3;
+            options.SimdVector128 = CSimdSet.None;
+            options.SimdVector512 = CSimdSet.Sse2;
+        });
+        Assert.Equal(new[] { "CS2X_SIMD_VECTOR64=3", "CS2X_SIMD_VECTOR128=0", "CS2X_SIMD_VECTOR256=3", "CS2X_CPU_LEVEL=3" }, CpuDefines(down));
+        Assert.Null(down.Emit!.SimdSet);
+        Assert.Contains(" * Built with: the CPU level x86-64-v3, Vector128<T> computed with plain C, Vector512<T> computed with SSE2.\n", Source(down));
+
+        // At the level "none": every type is plain C but the one with a set. SSE2 is part of every x64 processor, so nothing is checked.
+        CCompileResult none = With(Fixed, "none", options => options.CpuLevel = CCpuLevel.None);
+        Assert.Equal(new[] { "CS2X_SIMD_VECTOR64=0", "CS2X_SIMD_VECTOR128=0", "CS2X_SIMD_VECTOR256=0", "CS2X_SIMD_VECTOR512=0" }, CpuDefines(none));
+        Assert.Equal(CCpuLevel.None, none.Emit!.CpuLevel);
+        Assert.Null(none.Emit.SimdSet);
+        Assert.DoesNotContain(Check, Source(none));
+        Assert.Contains(" * Built with: the CPU level none.\n", Source(none));
+
+        CCompileResult one = With(Fixed, "none-128-sse2-256-avx2", options =>
+        {
+            options.CpuLevel = CCpuLevel.None;
+            options.SimdVector128 = CSimdSet.Sse2;
+            options.SimdVector256 = CSimdSet.Avx2;
+        });
+        Assert.Equal(new[] { "CS2X_SIMD_VECTOR64=0", "CS2X_SIMD_VECTOR256=3", "CS2X_SIMD_VECTOR512=0", "CS2X_CPU_SIMD=3" }, CpuDefines(one));
+        Assert.Equal(CSimdSet.Avx2, one.Emit!.SimdSet);
+
+        CCompileResult sse2 = With(Fixed, "none-128-sse2", options =>
+        {
+            options.CpuLevel = CCpuLevel.None;
+            options.SimdVector128 = CSimdSet.Sse2;
+        });
+        Assert.Equal(new[] { "CS2X_SIMD_VECTOR64=0", "CS2X_SIMD_VECTOR256=0", "CS2X_SIMD_VECTOR512=0" }, CpuDefines(sse2));
+        Assert.Null(sse2.Emit!.SimdSet);
+        Assert.DoesNotContain(Check, Source(sse2));
+
+        // A set for a type the program does not use changes nothing: this program has Vector4, and Vector for its IsHardwareAccelerated.
+        CCompileResult unused = With(Accelerated, "512-avx512", options =>
+        {
+            options.SimdVector512 = CSimdSet.Avx512;
+            options.SimdVector256 = CSimdSet.Avx2;
+            options.SimdVector64 = CSimdSet.None;
+        });
+        Assert.Empty(CpuDefines(unused));
+        Assert.Null(unused.Emit!.SimdSet);
+        Assert.Equal(Source(TestEnvironment.Transpile(Accelerated, COutputMode.SingleFile, BuildOptions.Default)), Source(unused));
+    }
+
+    [Fact]
+    public void No_SIMD_turns_the_sets_of_the_types_off_too()
+    {
+        CCompileResult off = With(Fixed, "no-simd-256-avx2", options => options.SimdVector256 = CSimdSet.Avx2, simd: false);
+        Assert.Contains(CEmitter.NoSimdDefine, off.Emit!.Defines);
+        Assert.Empty(CpuDefines(off));
+        Assert.Null(off.Emit.SimdSet);
+        Assert.DoesNotContain(Check, Source(off));
+        Assert.Contains(" * Built with: no SIMD.\n", Source(off));
+
+        // What is left of a set is how wide a Vector<T> is, so that the program prints the same with and without SIMD.
+        CCompileResult wide = With(Vectors, "no-simd-avx2", options => options.SimdVector = CSimdSet.Avx2, simd: false);
+        Assert.Equal(new[] { "CS2X_SIMD_VECTOR=3" }, CpuDefines(wide));
+        Assert.Null(wide.Emit!.SimdSet);
+        Assert.DoesNotContain(Check, Source(wide));
+
+        // The level is about the whole program, and stays.
+        CCompileResult level = With(Vectors, "no-simd-v3", options => options.CpuLevel = CCpuLevel.V3, simd: false);
+        Assert.Equal(new[] { "CS2X_SIMD_VECTOR=3", "CS2X_CPU_LEVEL=3" }, CpuDefines(level));
+        Assert.Contains(Check, Source(level));
+    }
+
+    [Fact]
+    public void A_program_has_the_native_code_of_the_vector_types_it_uses()
+    {
+        static string Part(string features) => "/* cs2x-feature: " + features + " */";
+
+        // Vector4 is the vector of 128 bits of floats. The program asks Vector.IsHardwareAccelerated too, which is of Vector<T>.
+        string four = Source(TestEnvironment.Transpile(Accelerated, COutputMode.SingleFile, BuildOptions.Default));
+        Assert.Contains("CS2X_VECTOR_REGISTER_128(cs2x_vector128_, CS2X_SIMD_VECTOR128)\n", four);
+        Assert.Contains("typedef cs2x_vector128_single cs2x_vector4;\n", four);
+        foreach (string part in new[] { "vectors-128", "vectors-t", "vectors-t, vectors-128" }) Assert.Contains(Part(part), four);
+        foreach (string other in new[] { "vectors-64", "vectors-256", "vectors-512", "vectors-128, vectors-64", "vectors-256, vectors-128" }) Assert.DoesNotContain(Part(other), four);
+
+        string flexible = Source(TestEnvironment.Transpile(Vectors, COutputMode.SingleFile, BuildOptions.Default));
+        Assert.Contains("CS2X_VECTOR_REGISTER_128(cs2x_vector_, CS2X_SIMD_VECTOR)\n", flexible);
+        Assert.Contains(Part("vectors-t"), flexible);
+        foreach (string other in new[] { "vectors-64", "vectors-128", "vectors-256", "vectors-512", "vectors-t, vectors-128" }) Assert.DoesNotContain(Part(other), flexible);
+        Assert.DoesNotContain("typedef cs2x_vector128_single cs2x_vector4;", flexible);
+
+        // The halves of a type are for a program that has the type of half the width as well.
+        string all = Source(TestEnvironment.Transpile(Fixed, COutputMode.SingleFile, BuildOptions.Default));
+        foreach (string part in new[] { "vectors-64", "vectors-128", "vectors-256", "vectors-512", "vectors-128, vectors-64", "vectors-256, vectors-128", "vectors-512, vectors-256" }) Assert.Contains(Part(part), all);
+        foreach (string other in new[] { "vectors-t", "vectors-t, vectors-128" }) Assert.DoesNotContain(Part(other), all);
+
+        // And a program without vectors has none of it.
+        Assert.DoesNotContain("cs2x-feature: vectors", Source(TestEnvironment.Transpile(Plain, COutputMode.SingleFile, BuildOptions.Default)));
+    }
+
+    [Fact]
+    public void The_command_line_takes_the_level_and_the_sets_for_the_C_target()
+    {
+        string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "simd", "cli-level");
+        if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+        TestEnvironment.CommandLineResult written = TestEnvironment.CommandLine(
+            TestEnvironment.ProgramDirectory(Fixed), "-o", directory, "-q", "--platform", "linux-standard", "--cpu-level", "x86-64-v2", "--simd-vector256", "avx2", "--simd-vector64", "none", "--simd-vector", "avx512");
+        Assert.True(written.ExitCode == 0, written.Error);
+        string source = TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(directory, "Fixed.c")));
+        Assert.Contains(" * Built with: the CPU level x86-64-v2, Vector64<T> computed with plain C, Vector256<T> computed with AVX2.\n", source);
+        foreach (string define in new[] { "CS2X_SIMD_VECTOR64 0", "CS2X_SIMD_VECTOR128 2", "CS2X_SIMD_VECTOR256 3", "CS2X_SIMD_VECTOR512 2", "CS2X_CPU_LEVEL 2", "CS2X_CPU_SIMD 3" })
+        {
+            Assert.Contains("#define " + define + "\n", source);
+        }
+        Assert.DoesNotContain("#define CS2X_SIMD_VECTOR 4\n", source); // the program has no Vector<T>
+
+        // "--no-simd" with a set for a type is no error: it turns the set off.
+        string off = Path.Combine(TestEnvironment.ArtifactsDirectory, "simd", "cli-level-no-simd");
+        if (Directory.Exists(off)) Directory.Delete(off, recursive: true);
+        written = TestEnvironment.CommandLine(TestEnvironment.ProgramDirectory(Fixed), "-o", off, "-q", "--platform", "linux-standard", "--no-simd", "--simd-vector256", "avx2");
+        Assert.True(written.ExitCode == 0, written.Error);
+        source = TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(off, "Fixed.c")));
+        Assert.Contains("#define " + CEmitter.NoSimdDefine + " 1\n", source);
+        Assert.DoesNotContain("CS2X_SIMD_VECTOR256 3", source);
+        Assert.DoesNotContain("#define CS2X_CPU_", source);
+    }
+
+    [Theory]
+    [InlineData("--cpu-level", "x86-64-v5", null, "cs2x: unknown CPU level 'x86-64-v5'. It is --cpu-level none, x86-64-v1, x86-64-v2, x86-64-v3, x86-64-v4.\n")]
+    [InlineData("--cpu-level", "avx2", null, "cs2x: unknown CPU level 'avx2'. It is --cpu-level none, x86-64-v1, x86-64-v2, x86-64-v3, x86-64-v4.\n")]
+    [InlineData("--simd-vector256", "avx", null, "cs2x: unknown instruction set 'avx'. It is --simd-vector256 none, sse2, sse4.2, avx2, avx512.\n")]
+    [InlineData("--simd-vector", "x86-64-v3", null, "cs2x: unknown instruction set 'x86-64-v3'. It is --simd-vector none, sse2, sse4.2, avx2, avx512.\n")]
+    [InlineData("--cpu-level", "x86-64-v3", "win-10-arm64",
+        "cs2x: option '--cpu-level' sets the level of x64 processors a program is built for, and platform 'win-10-arm64' is for another kind of processor. Leave the option out, or build for an x64 platform (--platform).\n")]
+    [InlineData("--cpu-level", "none", "win-10-x86",
+        "cs2x: option '--cpu-level' sets the level of x64 processors a program is built for, and platform 'win-10-x86' is for another kind of processor. Leave the option out, or build for an x64 platform (--platform).\n")]
+    [InlineData("--simd-vector128", "sse4.2", "wasm-2.0",
+        "cs2x: option '--simd-vector128' gives a vector type the SIMD instructions of x64 processors, and platform 'wasm-2.0' is a hosted platform, whose host decides what a program may contain. Leave the option out, or build for an x64 platform (--platform).\n")]
+    [InlineData("--simd-vector512", "none", "asmjs",
+        "cs2x: option '--simd-vector512' gives a vector type the SIMD instructions of x64 processors, and platform 'asmjs' is a hosted platform, whose host decides what a program may contain. Leave the option out, or build for an x64 platform (--platform).\n")]
+    public void The_command_line_refuses_a_level_or_a_set_it_cannot_build(string option, string value, string? platform, string message)
+    {
+        string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "simd", "cli-refused-" + option.TrimStart('-') + "-" + value + (platform == null ? "" : "-" + platform));
+        if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+        var arguments = new List<string> { TestEnvironment.ProgramDirectory(Accelerated), "-o", directory, "-q", option, value };
+        if (platform != null) arguments.AddRange(new[] { "--platform", platform });
+        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(arguments.ToArray());
+        Assert.Equal(2, refused.ExitCode);
+        Assert.Equal(message, refused.Error);
+        Assert.False(Directory.Exists(directory), "A rejected command line must not write anything.");
     }
 }

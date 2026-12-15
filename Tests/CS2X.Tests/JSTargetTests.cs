@@ -173,6 +173,10 @@ public sealed class JSTargetTests
     [InlineData("--collections", "memory", "the collections of a JavaScript program have one layout, the one of the target")]
     [InlineData("--collections", "speed", "the collections of a JavaScript program have one layout, the one of the target")]
     [InlineData("--no-simd", null, "only the target c has the vector types of System.Numerics, so a JavaScript program has no SIMD to turn off")]
+    [InlineData("--cpu-level", "x86-64-v3", "a JavaScript program is not built for a processor: the JavaScript engine that runs it decides which instructions compute it")]
+    [InlineData("--cpu-level", "none", "a JavaScript program is not built for a processor: the JavaScript engine that runs it decides which instructions compute it")]
+    [InlineData("--simd-vector", "avx2", "a JavaScript program is not built for a processor: the JavaScript engine that runs it decides which instructions compute it")]
+    [InlineData("--simd-vector256", "none", "a JavaScript program is not built for a processor: the JavaScript engine that runs it decides which instructions compute it")]
 
     [InlineData("--thread-emulation", null, "a JavaScript program has one thread")]
     [InlineData("--thread-emulation=stackful", null, "a JavaScript program has one thread")]

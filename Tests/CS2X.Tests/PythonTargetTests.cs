@@ -200,6 +200,10 @@ public sealed class PythonTargetTests
     [InlineData("--collections", "memory", "the collections of a Python program have one layout, the one of the target")]
     [InlineData("--collections", "speed", "the collections of a Python program have one layout, the one of the target")]
     [InlineData("--no-simd", null, "only the target c has the vector types of System.Numerics, so a Python program has no SIMD to turn off")]
+    [InlineData("--cpu-level", "x86-64-v3", "a Python program is not built for a processor: the Python that runs it decides which instructions compute it")]
+    [InlineData("--cpu-level", "none", "a Python program is not built for a processor: the Python that runs it decides which instructions compute it")]
+    [InlineData("--simd-vector", "avx2", "a Python program is not built for a processor: the Python that runs it decides which instructions compute it")]
+    [InlineData("--simd-vector256", "none", "a Python program is not built for a processor: the Python that runs it decides which instructions compute it")]
 
     [InlineData("--thread-emulation", null, "a Python program has the threads of Python and does not emulate threads")]
     [InlineData("--thread-emulation=stackful", null, "a Python program has the threads of Python and does not emulate threads")]

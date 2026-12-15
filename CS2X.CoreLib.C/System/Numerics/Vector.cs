@@ -11,17 +11,20 @@ namespace System.Numerics
     // The type and all its operations are native code (Native/cs2x_vectors.h), which a program
     // gets only when it uses one of the vector types. "{T}" in a native name stands for the
     // element type, so Vector<float> is the C type cs2x_vector_single and its + is the C function
-    // cs2x_vector_single_add. What a vector is in C is decided there, by the platform and the C
-    // compiler: a SIMD register on x64, a struct of the elements everywhere else and with
-    // "cs2x --no-simd". The C# here and the C generated from it are the same in both cases.
+    // cs2x_vector_single_add. What a vector is in C is decided there, by the platform, the C
+    // compiler and the options of the build: a SIMD register on x64, a struct of the elements
+    // everywhere else and with "cs2x --no-simd". The C# here and the C generated from it are the
+    // same in both cases.
     //
-    // A vector is 128 bits wide on every platform, so Count is 16, 8, 4 or 2 and a constant of
-    // the build. (In .NET it is as wide as the processor the program happens to run on allows.)
+    // A vector is as wide as the SIMD registers of the instruction set the build gives it: 128
+    // bits unless the build says otherwise, 256 bits with AVX2 and 512 bits with AVX-512
+    // ("cs2x --cpu-level", "cs2x --simd-vector"). Count is a constant of the build. (In .NET a
+    // vector is as wide as the processor the program happens to run on allows.)
     //
     // A vector is a value type and no object, so it has no Equals(object).
 
     [CS2X.Native("cs2x_vector_{T}")]
-    [CS2X.NativeFeature("vectors")]
+    [CS2X.NativeFeature("vectors-t")]
     public struct Vector<T> where T : struct
     {
         /// <summary>The number of elements of a vector.</summary>
@@ -132,6 +135,7 @@ namespace System.Numerics
     // The operations on Vector<T> that are not operators. The comparisons give a vector with all
     // bits of an element set where the comparison holds and no bit set where it does not, which
     // is what ConditionalSelect takes; "All" and "Any" give a bool for the whole vector.
+    [CS2X.NativeFeature("vectors-t")]
     public static class Vector
     {
         /// <summary>True when vectors are computed with SIMD instructions in this build.</summary>
@@ -229,12 +233,12 @@ namespace System.Numerics
         [CS2X.Native("cs2x_vector_{T}_with_element")]
         public static extern Vector<T> WithElement<T>(Vector<T> vector, int index, T value) where T : struct;
 
-        /// <summary>The same four floats as a Vector&lt;float&gt;.</summary>
+        /// <summary>The four floats as a Vector&lt;float&gt;, with zeros after them where it has more elements.</summary>
         [CS2X.Native("cs2x_vector4_as_vector")]
         public static extern Vector<float> AsVector(Vector4 value);
 
-        /// <summary>The same four floats as a Vector4.</summary>
-        [CS2X.Native("cs2x_vector4_as_vector")]
+        /// <summary>The first four floats as a Vector4.</summary>
+        [CS2X.Native("cs2x_vector_as_vector4")]
         public static extern Vector4 AsVector4(Vector<float> value);
     }
 }

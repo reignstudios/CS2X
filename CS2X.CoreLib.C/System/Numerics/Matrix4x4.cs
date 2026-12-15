@@ -15,7 +15,7 @@ namespace System.Numerics
     // A value type and no object, so it has no Equals(object).
 
     [CS2X.Native("cs2x_matrix4x4")]
-    [CS2X.NativeFeature("vectors")]
+    [CS2X.NativeFeature("vectors-128")]
     public struct Matrix4x4
     {
         [CS2X.Native("m11")] public float M11;

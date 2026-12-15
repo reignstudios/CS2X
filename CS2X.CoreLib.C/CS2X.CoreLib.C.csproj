@@ -43,8 +43,11 @@
       thread-stacks      they are emulated with a stack each (the collector must know the stacks)
       threads-native     its threads are threads of the system (the collector starts them)
       gc-portable        it is built with PortableGC, which needs to know where the references are
-      vectors            the program uses a vector type of System.Numerics (a type names its
-                         feature with [CS2X.NativeFeature])
+      vectors-64         the program uses a vector type of System.Runtime.Intrinsics or of
+      vectors-128        System.Numerics (a type names its feature with [CS2X.NativeFeature]):
+      vectors-256        Vector64<T>, Vector128<T> (also Vector4, Quaternion and Matrix4x4),
+      vectors-512        Vector256<T>, Vector512<T> and Vector<T>. They share their files, and
+      vectors-t          each feature is also the part of cs2x_vectors.h for its type.
   -->
   <ItemGroup>
     <CS2XNativeHeader Include="Native\cs2x_gc_portable.h" Feature="gc-portable" />
@@ -55,8 +58,16 @@
     <CS2XNativeSource Include="Native\cs2x_threads_native.c" Feature="threads-native" />
     <CS2XNativeGC Include="Native\cs2x_gc_boehm_threads.c" GC="boehm" Feature="threads-native" />
     <CS2XNativeGC Include="Native\cs2x_gc_portable_threads.c" GC="portable" Feature="threads-native" />
-    <CS2XNativeHeader Include="Native\cs2x_vectors.h" Feature="vectors" />
-    <CS2XNativeSource Include="Native\cs2x_vectors.c" Feature="vectors" />
+    <CS2XNativeHeader Include="Native\cs2x_vectors.h" Feature="vectors-64" />
+    <CS2XNativeSource Include="Native\cs2x_vectors.c" Feature="vectors-64" />
+    <CS2XNativeHeader Include="Native\cs2x_vectors.h" Feature="vectors-128" />
+    <CS2XNativeSource Include="Native\cs2x_vectors.c" Feature="vectors-128" />
+    <CS2XNativeHeader Include="Native\cs2x_vectors.h" Feature="vectors-256" />
+    <CS2XNativeSource Include="Native\cs2x_vectors.c" Feature="vectors-256" />
+    <CS2XNativeHeader Include="Native\cs2x_vectors.h" Feature="vectors-512" />
+    <CS2XNativeSource Include="Native\cs2x_vectors.c" Feature="vectors-512" />
+    <CS2XNativeHeader Include="Native\cs2x_vectors.h" Feature="vectors-t" />
+    <CS2XNativeSource Include="Native\cs2x_vectors.c" Feature="vectors-t" />
   </ItemGroup>
 
 </Project>

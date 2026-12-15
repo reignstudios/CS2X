@@ -136,6 +136,7 @@ public sealed partial class CEmitter
                 "a standard Linux has threads of its own, and a program for it always uses them. Build the program without the option" +
                 (embedded != null ? $", or for an embedded Linux (--platform {embedded.Name}), where the option is allowed." : "."));
         }
+        if (CpuProblem(options, _settings.Platform) is string cpuProblem) throw new CEmitException(cpuProblem);
         _types = OrderTypes(program);
         _linkage = options.OutputMode == COutputMode.MultipleFiles ? "" : "static ";
         _threadModel = SelectThreadModel();
@@ -294,6 +295,7 @@ public sealed partial class CEmitter
         }
         if (Portable && _options.CollectorStress > 0) result.Defines.Add("CS2X_GC_STRESS=" + _options.CollectorStress.ToString(System.Globalization.CultureInfo.InvariantCulture));
         AddThreadSettings(result);
+        AddCpuSettings(result);
         Directory.CreateDirectory(result.OutputDirectory);
 
         AssignNames();
@@ -486,6 +488,7 @@ public sealed partial class CEmitter
         if (_options.StackNulling) options.Add("stack nulling");
         if (CollectionLayout(_options) == CCollectionLayout.Memory) options.Add("collections that favor memory");
         if (!_options.Simd) options.Add("no SIMD");
+        options.AddRange(CpuComment());
         if (_shadow) options.Add("a shadow stack");
         if (options.Count > 0) builder.Append(" * Built with: ").Append(string.Join(", ", options)).Append(".\n");
         if (ThreadComment() is { } threads) builder.Append(" * ").Append(threads).Append('\n');
@@ -519,6 +522,10 @@ public sealed partial class CEmitter
     /// lines: nothing in its C tells that the feature exists, and adding a feature to the runtime
     /// leaves the C of every program that does not use it exactly as it was.
     ///
+    /// A part may name several features, separated by commas. It is for the programs that have
+    /// all of them. A part may also be without the "#else" line and what follows it, when the
+    /// other programs get nothing in its place.
+    ///
     /// Returns the text of the file for this program, or null when that is the file as it is.
     /// </summary>
     private string? WithoutFeatureParts(string path)
@@ -548,12 +555,12 @@ public sealed partial class CEmitter
             bool outside = dropping == null && !inActive;
             if (rest.StartsWith(":", StringComparison.Ordinal) && rest.EndsWith("*/", StringComparison.Ordinal) && directive.StartsWith("#if", StringComparison.Ordinal) && outside)
             {
-                string name = rest.Substring(1, rest.Length - 3).Trim();
-                if (_nativeFeatures.Contains(name)) inActive = true;
-                else dropping = name;
+                string names = rest.Substring(1, rest.Length - 3).Trim();
+                if (names.Split(',').All(name => _nativeFeatures.Contains(name.Trim()))) inActive = true;
+                else dropping = names;
             }
             else if (directive.StartsWith("#else", StringComparison.Ordinal) && dropping != null && !keepingOther) keepingOther = true;
-            else if (directive.StartsWith("#endif", StringComparison.Ordinal) && dropping != null && keepingOther)
+            else if (directive.StartsWith("#endif", StringComparison.Ordinal) && dropping != null)
             {
                 dropping = null;
                 keepingOther = false;
@@ -566,7 +573,7 @@ public sealed partial class CEmitter
             }
             else if (!(inActive && directive.StartsWith("#else", StringComparison.Ordinal)))
             {
-                throw new CEmitException($"Native runtime file '{path}', line {i + 1}: the '{FeatureMark} */' lines of a part for a feature must be '#if ... {FeatureMark}: name */', '#else {FeatureMark} */' and '#endif {FeatureMark} */', in that order.");
+                throw new CEmitException($"Native runtime file '{path}', line {i + 1}: the '{FeatureMark} */' lines of a part for a feature must be '#if ... {FeatureMark}: name */', '#else {FeatureMark} */' (which may be left out) and '#endif {FeatureMark} */', in that order.");
             }
 
             if (inActive) kept.Add(line);

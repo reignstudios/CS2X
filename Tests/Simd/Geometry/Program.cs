@@ -89,7 +89,7 @@ public static class Program
         Console.WriteLine(array[0] + " " + array[1] + " " + array[2] + " " + array[3] + " " + array[4] + " " + array[5]);
 
         Vector<float> lanes = Vector.AsVector(b) * new Vector<float>(2);
-        Console.WriteLine(lanes + " " + Vector.AsVector4(lanes));
+        Console.WriteLine(Vector.Sum(lanes) + " " + Vector.AsVector4(lanes));
 
         // Sums that depend on their order: the same with and without SIMD.
         Vector4 parts = new Vector4(1e8f, 1, -1e8f, 1);

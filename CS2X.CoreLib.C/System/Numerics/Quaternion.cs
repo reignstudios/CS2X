@@ -11,7 +11,7 @@ namespace System.Numerics
     // A value type and no object, so it has no Equals(object).
 
     [CS2X.Native("cs2x_quaternion")]
-    [CS2X.NativeFeature("vectors")]
+    [CS2X.NativeFeature("vectors-128")]
     public struct Quaternion
     {
         [CS2X.Native("cs2x_vector4_create")]
@@ -27,16 +27,16 @@ namespace System.Numerics
 
         public bool IsIdentity { get { return this == Identity; } }
 
-        [CS2X.Native("cs2x_vector_single_add")]
+        [CS2X.Native("cs2x_vector128_single_add")]
         public static extern Quaternion operator +(Quaternion left, Quaternion right);
 
-        [CS2X.Native("cs2x_vector_single_subtract")]
+        [CS2X.Native("cs2x_vector128_single_subtract")]
         public static extern Quaternion operator -(Quaternion left, Quaternion right);
 
-        [CS2X.Native("cs2x_vector_single_negate")]
+        [CS2X.Native("cs2x_vector128_single_negate")]
         public static extern Quaternion operator -(Quaternion value);
 
-        [CS2X.Native("cs2x_vector_single_multiply")]
+        [CS2X.Native("cs2x_vector128_single_multiply")]
         private static extern Quaternion Scale(Quaternion left, Quaternion right);
 
         public static Quaternion operator *(Quaternion left, float right) { return Scale(left, new Quaternion(right, right, right, right)); }
@@ -53,7 +53,7 @@ namespace System.Numerics
                 lw * rw - (lx * rx + ly * ry + lz * rz));
         }
 
-        [CS2X.Native("cs2x_vector_single_equals_all")]
+        [CS2X.Native("cs2x_vector128_single_equals_all")]
         public static extern bool operator ==(Quaternion left, Quaternion right);
 
         public static bool operator !=(Quaternion left, Quaternion right) { return !(left == right); }
@@ -67,7 +67,7 @@ namespace System.Numerics
         /// <summary>The rotation "left" followed by the rotation "right".</summary>
         public static Quaternion Concatenate(Quaternion left, Quaternion right) { return right * left; }
 
-        [CS2X.Native("cs2x_vector_single_dot")]
+        [CS2X.Native("cs2x_vector128_single_dot")]
         public static extern float Dot(Quaternion left, Quaternion right);
 
         public float LengthSquared() { return Dot(this, this); }

@@ -31,9 +31,20 @@ public static class Program
         return new Vector<T>(values);
     }
 
+    // The values over and over, as many as a vector has elements: how wide a Vector<T> is depends
+    // on the build (128 bits, and 256 or 512 for a build with AVX2 or AVX-512).
+    private static T[] Wide<T>(T[] values) where T : struct
+    {
+        T[] wide = new T[Vector<T>.Count];
+        for (int i = 0; i < wide.Length; i++) wide[i] = values[i % values.Length];
+        return wide;
+    }
+
     // The same operations for every element type: written once, a copy for each.
     private static void Common<T>(string name, T[] first, T[] second, T two) where T : struct
     {
+        first = Wide(first);
+        second = Wide(second);
         Vector<T> a = new Vector<T>(first, 0);
         Vector<T> b = new Vector<T>(second, 0);
 
@@ -124,8 +135,8 @@ public static class Program
         Console.WriteLine("-- floats");
         float zero = 0;
         float nan = zero / zero;
-        float[] values = { 1.5f, nan, -0.0f, 1e30f };
-        float[] others = { nan, 2.5f, 0.0f, 1e30f };
+        float[] values = Wide(new float[] { 1.5f, nan, -0.0f, 1e30f });
+        float[] others = Wide(new float[] { nan, 2.5f, 0.0f, 1e30f });
         Vector<float> a = new Vector<float>(values, 0);
         Vector<float> b = new Vector<float>(others, 0);
 
@@ -142,11 +153,11 @@ public static class Program
         Show("a * a", new Vector<float>(1e30f) * new Vector<float>(1e30f));
         Show("1 / 0", Vector<float>.One / Vector<float>.Zero);
 
-        float[] parts = { 1e8f, 1.0f, -1e8f, 1.0f };
+        float[] parts = Wide(new float[] { 1e8f, 1.0f, -1e8f, 1.0f });
         Console.WriteLine("sum in order: " + Vector.Sum(new Vector<float>(parts, 0)));
         Console.WriteLine("dot in order: " + Vector.Dot(new Vector<float>(parts, 0), Vector<float>.One));
 
-        double[] doubles = { 2.0, 0.1 };
+        double[] doubles = Wide(new double[] { 2.0, 0.1 });
         Vector<double> d = new Vector<double>(doubles, 0);
         Show("sqrt", Vector.SquareRoot(d));
         Show("d * d - d", d * d - d);

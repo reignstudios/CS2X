@@ -64,7 +64,9 @@
     <File Path="Tests/Simd/Directory.Build.props" />
     <Project Path="Tests/Simd/Accelerated/Accelerated.csproj" />
     <Project Path="Tests/Simd/Checks/Checks.csproj" />
+    <Project Path="Tests/Simd/Fixed/Fixed.csproj" />
     <Project Path="Tests/Simd/Geometry/Geometry.csproj" />
+    <Project Path="Tests/Simd/Registers/Registers.csproj" />
     <Project Path="Tests/Simd/Vectors/Vectors.csproj" />
   </Folder>
   <Folder Name="/Tests/Options/">

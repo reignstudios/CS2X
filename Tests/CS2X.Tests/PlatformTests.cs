@@ -541,6 +541,91 @@ public sealed class PlatformTests
         Assert.Equal(options, string.Join(" ", CBuilder.CpuOptions(Msvc, Platform(name))));
     }
 
+    private const string LevelV2 = "-mpopcnt -msse3 -mssse3 -msse4.1 -msse4.2";
+    private const string LevelV3 = LevelV2 + " -mavx -mavx2 -mbmi -mbmi2 -mf16c -mfma -mlzcnt -mmovbe -mxsave";
+    private const string LevelV4 = LevelV3 + " -mavx512f -mavx512bw -mavx512cd -mavx512dq -mavx512vl";
+
+    // win-10 already has -mcx16 and -msahf (above), which are of x86-64-v2, so the level adds the rest: an option is given once.
+    [Theory]
+    [InlineData(CCpuLevel.None, null, "")]
+    [InlineData(CCpuLevel.V1, null, "")]
+    [InlineData(CCpuLevel.V1, CSimdSet.Sse2, "")]
+    [InlineData(CCpuLevel.V2, null, LevelV2)]
+    [InlineData(CCpuLevel.V3, null, LevelV3 + " -ffp-contract=off")]
+    [InlineData(CCpuLevel.V4, null, LevelV4 + " -ffp-contract=off")]
+    [InlineData(CCpuLevel.V1, CSimdSet.Sse42, "-msse3 -mssse3 -msse4.1 -msse4.2")]
+    [InlineData(CCpuLevel.None, CSimdSet.Avx2, "-msse3 -mssse3 -msse4.1 -msse4.2 -mavx -mavx2 -ffp-contract=off")]
+    [InlineData(CCpuLevel.V1, CSimdSet.Avx2, "-msse3 -mssse3 -msse4.1 -msse4.2 -mavx -mavx2 -ffp-contract=off")]
+    [InlineData(CCpuLevel.V2, CSimdSet.Avx2, LevelV2 + " -mavx -mavx2 -ffp-contract=off")]
+    [InlineData(CCpuLevel.V1, CSimdSet.Avx512, "-msse3 -mssse3 -msse4.1 -msse4.2 -mavx -mavx2 -mavx512f -mavx512bw -mavx512cd -mavx512dq -mavx512vl -ffp-contract=off")]
+    [InlineData(CCpuLevel.V3, CSimdSet.Avx512, LevelV3 + " -mavx512f -mavx512bw -mavx512cd -mavx512dq -mavx512vl -ffp-contract=off")]
+    public void GCC_and_Clang_get_the_features_of_the_CPU_level_and_of_a_set_above_it(CCpuLevel level, CSimdSet? set, string options)
+    {
+        NativePlatform platform = Platform("win-10");
+        Assert.Equal(options, string.Join(" ", CBuilder.LevelOptions(LinuxGcc, platform, level, set)));
+        Assert.Equal(options, string.Join(" ", CBuilder.LevelOptions(LinuxClang, platform, level, set)));
+        Assert.Equal(options, string.Join(" ", CBuilder.LevelOptions(ClangForMsvc, platform, level, set)));
+
+        // A platform that guarantees less gets what it lacks as well (win-7: no CMPXCHG16B and no LAHF-SAHF).
+        string seven = string.Join(" ", CBuilder.LevelOptions(LinuxGcc, Platform("win-7"), level, set));
+        Assert.Equal(level >= CCpuLevel.V2 ? "-mcx16 -msahf " + options : options, seven);
+    }
+
+    [Theory]
+    [InlineData(CCpuLevel.None, null, 1944, "")]
+    [InlineData(CCpuLevel.V1, null, 1944, "")]
+    [InlineData(CCpuLevel.V2, null, 1944, "/arch:SSE4.2")]
+    [InlineData(CCpuLevel.V2, null, 1939, "")] // before Visual Studio 2022 17.10 there is no /arch:SSE4.2
+    [InlineData(CCpuLevel.V3, null, 1928, "/arch:AVX2")]
+    [InlineData(CCpuLevel.V4, null, 1928, "/arch:AVX512")]
+    [InlineData(CCpuLevel.V1, CSimdSet.Avx2, 1944, "")] // the intrinsics of a set need no option
+    [InlineData(CCpuLevel.V2, CSimdSet.Avx512, 1944, "/arch:SSE4.2")]
+    public void MSVC_gets_the_arch_option_of_the_CPU_level(CCpuLevel level, CSimdSet? set, int version, string options)
+    {
+        var toolchain = new CToolchain(CCompilerKind.Msvc, "msvc", "test", null) { MsvcVersion = version };
+        Assert.Equal(options, string.Join(" ", CBuilder.LevelOptions(toolchain, Platform("win-10"), level, set)));
+    }
+
+    [Fact]
+    public void A_CPU_level_is_for_x64_and_nothing_else()
+    {
+        foreach (CS2X.Core.Platforms.Platform platform in PlatformCatalog.All)
+        {
+            bool x64 = platform is NativePlatform { Architecture: CpuArchitecture.X64 };
+            foreach (CToolchain toolchain in new[] { LinuxGcc, LinuxClang, ClangForMsvc, Msvc })
+            {
+                // The builder gives nothing for another processor, whatever it is asked.
+                if (!x64) Assert.Empty(CBuilder.LevelOptions(toolchain, platform, CCpuLevel.V4, CSimdSet.Avx512));
+            }
+
+            // And the emitter refuses to be asked: the level, and a set for a vector type.
+            Assert.Null(CEmitter.CpuProblem(new CEmitterOptions(), platform));
+            Assert.Null(CEmitter.CpuProblem(new CEmitterOptions { Simd = false }, platform));
+            foreach (CCpuLevel level in new[] { CCpuLevel.None, CCpuLevel.V2, CCpuLevel.V3, CCpuLevel.V4 })
+            {
+                string? problem = CEmitter.CpuProblem(new CEmitterOptions { CpuLevel = level }, platform);
+                Assert.Equal(x64, problem == null);
+                if (!x64) Assert.StartsWith($"Option '--cpu-level' sets the level of x64 processors a program is built for, and platform '{platform.Name}' ", problem);
+            }
+            foreach (CEmitter.SimdVectorType type in CEmitter.SimdVectorTypes)
+            {
+                var options = new CEmitterOptions();
+                type.Give(options, CSimdSet.None);
+                string? problem = CEmitter.CpuProblem(options, platform);
+                Assert.Equal(x64, problem == null);
+                if (!x64) Assert.StartsWith($"Option '{type.Option}' gives a vector type the SIMD instructions of x64 processors, and platform '{platform.Name}' ", problem);
+
+                // "--no-simd" turns the sets of the types off; it does not make them an error.
+                options.Simd = false;
+                Assert.Equal(x64, CEmitter.CpuProblem(options, platform) == null);
+            }
+        }
+        Assert.Equal("Option '--cpu-level' sets the level of x64 processors a program is built for, and platform 'win-10-arm64' is for another kind of processor. Leave the option out, or build for an x64 platform (--platform).",
+            CEmitter.CpuProblem(new CEmitterOptions { CpuLevel = CCpuLevel.V3 }, Platform("win-10-arm64")));
+        Assert.Equal("Option '--simd-vector256' gives a vector type the SIMD instructions of x64 processors, and platform 'wasm-2.0' is a hosted platform, whose host decides what a program may contain. Leave the option out, or build for an x64 platform (--platform).",
+            CEmitter.CpuProblem(new CEmitterOptions { SimdVector256 = CSimdSet.Avx2 }, PlatformCatalog.Find("wasm-2.0")!));
+    }
+
     [Fact]
     public void No_compiler_option_names_an_instruction_set_above_the_platform()
     {
@@ -818,7 +903,7 @@ public sealed class PlatformTests
             // A platform with a system or a processor the runtime cannot ask about yet needs its part of cs2x_runtime.c.
             Assert.True(CPlatformSettings.For(platform).ChecksProcessorAtStart, platform.Name);
             string text = Generate(platform.Name, COutputMode.SingleFile, out _);
-            Assert.Contains("#if defined(CS2X_PROCESSOR)\n    cs2x_require_own_processor();\n#endif\n    cs2x_gc_init();\n", text);
+            Assert.Contains("    volatile double zero = 0.0;\n#if defined(CS2X_PROCESSOR)\n    cs2x_require_own_processor();\n#endif\n    cs2x_gc_init();\n", text);
             Assert.Contains("GetProcAddress(kernel, \"IsWow64Process2\")", text);
             Assert.Contains("GetProcAddress(kernel, \"GetNativeSystemInfo\")", text);
             Assert.Contains("    exit(" + CPlatformSettings.WrongSystemExitCode + ");\n", text);

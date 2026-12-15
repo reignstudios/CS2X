@@ -1,46 +1,72 @@
 /*
- * cs2x_vectors.h - the vector types of System.Numerics for the CS2X C emitter.
+ * cs2x_vectors.h - the vector types of System.Numerics and System.Runtime.Intrinsics for the
+ * CS2X C emitter.
  *
- * Only a program that uses one of those types gets this file (the native feature "vectors" of
- * CS2X.CoreLib.C.csproj, which the types name with [CS2X.NativeFeature]). Every other program
- * is the C it was before the types existed.
+ * Only a program that uses one of those types gets this file, and of this file only the parts
+ * of the types it uses: each of the five generic types is a native feature of
+ * CS2X.CoreLib.C.csproj ("vectors-64", "vectors-128", "vectors-256", "vectors-512" and
+ * "vectors-t" for Vector<T>), which the C# type names with [CS2X.NativeFeature], and its part
+ * of this file is marked with that name. Vector4, Quaternion and Matrix4x4 are in the part of
+ * "vectors-128". A program without these types is the C it was before they existed.
  *
  * What is here
  *
- *   cs2x_vector_<element>   System.Numerics.Vector<T>, one type for each of the ten element
- *                           types (sbyte, byte, int16, uint16, int32, uint32, int64, uint64,
- *                           single, double). A vector is 128 bits wide on every platform, so
- *                           it has 16, 8, 4 or 2 elements.
- *   cs2x_vector4            System.Numerics.Vector4, and cs2x_quaternion for Quaternion: both
- *                           are cs2x_vector_single, so they share its functions.
- *   cs2x_matrix4x4          System.Numerics.Matrix4x4: sixteen floats in every build. Only
- *                           the functions that multiply with it are here.
+ *   cs2x_vector64_<element>    System.Runtime.Intrinsics.Vector64<T>, Vector128<T>, Vector256<T>
+ *   cs2x_vector128_<element>   and Vector512<T>: that many bits of one of the ten element types
+ *   cs2x_vector256_<element>   (sbyte, byte, int16, uint16, int32, uint32, int64, uint64,
+ *   cs2x_vector512_<element>   single, double).
+ *   cs2x_vector_<element>      System.Numerics.Vector<T>: 128, 256 or 512 bits, as the build
+ *                              says (CS2X_SIMD_VECTOR below).
+ *   cs2x_vector4               System.Numerics.Vector4, and cs2x_quaternion for Quaternion: both
+ *                              are cs2x_vector128_single, so they share its functions.
+ *   cs2x_matrix4x4             System.Numerics.Matrix4x4: sixteen floats in every build. Only
+ *                              the functions that multiply with it are here.
  *
- * Generated code is the same for every platform and compiler: it declares, copies and passes
- * values of these types and calls the functions below by name. This file decides what a vector
- * is, in one of three ways ("sides"):
+ * Generated code is the same for every platform, compiler and CPU level: it declares, copies
+ * and passes values of these types and calls the functions below by name. This file decides
+ * what a vector is.
  *
- *   CS2X_SIMD_GNU     GCC and Clang (Microsoft's Clang included) for x64. A vector is a vector
- *                     type of the compiler (__attribute__((vector_size(16)))) and the
- *                     operations are the C operators on it, which the compiler turns into the
- *                     SSE instructions of the baseline it was given.
- *   CS2X_SIMD_SSE2    Visual C++ for x64. A vector is __m128, __m128i or __m128d and the
- *                     operations are the SSE2 intrinsics of <emmintrin.h>. Where SSE2 has no
- *                     instruction (most integer multiplications, divisions and unsigned
- *                     comparisons) the operation is done element by element.
- *   neither           Plain C89: a vector is a struct of an array of its elements and every
- *                     operation is a loop over them. This is what a compiler in C89 mode gets,
- *                     every processor other than x64, every hosted platform, and every build
- *                     with "cs2x --no-simd" (CS2X_NO_SIMD).
+ * Sides. Which means of the C compiler the SIMD code is written with:
  *
- * SSE2 is part of every x64 processor, so neither SIMD side asks for more than the platform
- * guarantees, and the three sides compute the same values: an element is computed with the
- * same C arithmetic or with the instruction a C compiler uses for it. A program prints the
- * same with and without SIMD.
+ *   CS2X_SIMD_GNU          GCC and Clang (Microsoft's Clang included) for x64: the vector
+ *                          types of the compiler (__attribute__((vector_size(n)))) and the C
+ *                          operators on them, which the compiler turns into the instructions
+ *                          of the sets it was given.
+ *   CS2X_SIMD_INTRINSICS   Visual C++ for x64: __m128 and __m256 with the intrinsics of
+ *                          <immintrin.h>. Where a set has no instruction for an operation it
+ *                          is done element by element.
+ *   neither                Plain C89: a vector is a struct of an array of its elements and
+ *                          every operation is a loop over them. This is what a compiler in C89
+ *                          mode gets, every processor other than x64, every hosted platform,
+ *                          and every build with "cs2x --no-simd" (CS2X_NO_SIMD).
  *
- * In memory a SIMD vector is aligned to 16 bytes. Both garbage collectors align every object
- * to 16 bytes on a 64-bit platform, and the C compiler aligns locals, fields and array
- * elements, so nothing else has to know.
+ * Sets. Each of the five vector types has an instruction set, a number the build gives
+ * (CS2X_SIMD_VECTOR, CS2X_SIMD_VECTOR64, CS2X_SIMD_VECTOR128, CS2X_SIMD_VECTOR256,
+ * CS2X_SIMD_VECTOR512): it comes from the CPU level of the build ("cs2x --cpu-level") unless
+ * the type was given one of its own ("cs2x --simd-vector256 avx2").
+ *
+ *   0   none      the type is plain C, as without SIMD
+ *   1   SSE2      registers of 128 bits; x86-64-v1, and what a build has without options
+ *   2   SSE4.2    registers of 128 bits with SSE3, SSSE3, SSE4.1 and SSE4.2; x86-64-v2
+ *   3   AVX2      registers of 256 bits; x86-64-v3
+ *   4   AVX-512   registers of 512 bits (F, BW, CD, DQ, VL); x86-64-v4
+ *
+ * A type that is no wider than the registers of its set is one register. A type that is
+ * wider is two halves, each a vector of half the width on the same set, so a Vector512<T> on
+ * SSE2 is four registers of 128 bits. Vector<T> is as wide as the registers of its set.
+ *
+ * The C compiler is given the options for the sets by cs2x, and the program checks at its
+ * start that the processor has them (cs2x_runtime.c). Nothing here asks the processor.
+ *
+ * Every way computes the same values: an element is computed with the same C arithmetic or
+ * with the instruction a C compiler uses for it, and a sum adds the elements in order. A
+ * program prints the same with and without SIMD and on every set, as long as Vector<T> is
+ * as wide.
+ *
+ * In memory a SIMD vector is aligned to 16 bytes at most. Both garbage collectors align every
+ * object to 16 bytes on a 64-bit platform, and the C compiler aligns locals, fields and array
+ * elements, so nothing else has to know. A register of 256 or 512 bits is therefore loaded and
+ * stored with the instructions that do not need its own alignment.
  */
 #ifndef CS2X_VECTORS_H
 #define CS2X_VECTORS_H
@@ -48,7 +74,23 @@
 #include "cs2x_runtime.h"
 #include <string.h>
 
-/* ---- Which side ---------------------------------------------------------------------------- */
+/* ---- Which side, and which registers ------------------------------------------------------- */
+
+#ifndef CS2X_SIMD_VECTOR
+#define CS2X_SIMD_VECTOR 1
+#endif
+#ifndef CS2X_SIMD_VECTOR64
+#define CS2X_SIMD_VECTOR64 1
+#endif
+#ifndef CS2X_SIMD_VECTOR128
+#define CS2X_SIMD_VECTOR128 1
+#endif
+#ifndef CS2X_SIMD_VECTOR256
+#define CS2X_SIMD_VECTOR256 1
+#endif
+#ifndef CS2X_SIMD_VECTOR512
+#define CS2X_SIMD_VECTOR512 1
+#endif
 
 /*
  * SIMD needs a compiler that is not in C89 mode (CS2X_INLINE of cs2x_runtime.h is defined
@@ -59,177 +101,253 @@
  *   CS2X_SIMD_TEST_INTRINSICS   Not an option of cs2x; the tests of CS2X define it. GCC and
  *                               Clang then take the side of Visual C++, which is how that
  *                               side is compiled and run on a machine without Visual C++.
+ *
+ * CS2X_SIMD_WIDEST is the widest register the side has code for. The intrinsics side has none
+ * for 512 bits yet: there a type on AVX-512 is two registers of 256 bits.
  */
 #if !defined(CS2X_NO_SIMD) && defined(CS2X_INLINE) && !defined(__native_client__) \
     && (defined(__x86_64__) || (defined(_M_X64) && !defined(_M_ARM64EC)))
 #if defined(CS2X_SIMD_TEST_INTRINSICS)
-#define CS2X_SIMD_SSE2 1
+#define CS2X_SIMD_INTRINSICS 1
 #elif defined(__GNUC__) || defined(__clang__)
 #define CS2X_SIMD_GNU 1
 #elif defined(_MSC_VER)
-#define CS2X_SIMD_SSE2 1
+#define CS2X_SIMD_INTRINSICS 1
 #endif
 #endif
 
-#if defined(CS2X_SIMD_GNU) || defined(CS2X_SIMD_SSE2)
-#include <emmintrin.h>
+#if defined(CS2X_SIMD_GNU)
 #define CS2X_SIMD 1
+#define CS2X_SIMD_WIDEST 512
+#elif defined(CS2X_SIMD_INTRINSICS)
+#define CS2X_SIMD 1
+#define CS2X_SIMD_WIDEST 256
+#else
+#define CS2X_SIMD_WIDEST 0
 #endif
 
-/* System.Numerics.Vector.IsHardwareAccelerated */
 #if defined(CS2X_SIMD)
-#define cs2x_vector_is_hardware_accelerated() ((cs2x_bool)1)
+#if CS2X_SIMD_VECTOR >= 2 || CS2X_SIMD_VECTOR64 >= 2 || CS2X_SIMD_VECTOR128 >= 2 || CS2X_SIMD_VECTOR256 >= 2 || CS2X_SIMD_VECTOR512 >= 2
+#include <immintrin.h>
 #else
-#define cs2x_vector_is_hardware_accelerated() ((cs2x_bool)0)
+#include <emmintrin.h>
 #endif
+#endif
+
+/* The bits of the registers a type of "bits" bits on the set "set" is computed in: 0 for plain C. */
+#define CS2X_SIMD_LESSER(a, b) ((a) < (b) ? (a) : (b))
+#define CS2X_SIMD_REGISTER(set) ((set) >= 4 ? 512 : (set) == 3 ? 256 : (set) >= 1 ? 128 : 0)
+#define CS2X_VECTOR_REGISTER(bits, set) CS2X_SIMD_LESSER(bits, CS2X_SIMD_LESSER(CS2X_SIMD_WIDEST, CS2X_SIMD_REGISTER(set)))
+
+/* x64 has no register of 64 bits. GCC and Clang compute a vector of 64 bits in half a register of 128; Visual C++ gets plain C. */
+#if defined(CS2X_SIMD_GNU) && CS2X_SIMD_VECTOR64 >= 1
+#define CS2X_VECTOR64_REGISTER 64
+#else
+#define CS2X_VECTOR64_REGISTER 0
+#endif
+#define CS2X_VECTOR128_REGISTER CS2X_VECTOR_REGISTER(128, CS2X_SIMD_VECTOR128)
+#define CS2X_VECTOR256_REGISTER CS2X_VECTOR_REGISTER(256, CS2X_SIMD_VECTOR256)
+#define CS2X_VECTOR512_REGISTER CS2X_VECTOR_REGISTER(512, CS2X_SIMD_VECTOR512)
+
+/* System.Numerics.Vector<T> is as wide as the registers of its set, with and without SIMD. */
+#if CS2X_SIMD_VECTOR >= 4
+#define CS2X_VECTOR_BITS 512
+#elif CS2X_SIMD_VECTOR == 3
+#define CS2X_VECTOR_BITS 256
+#else
+#define CS2X_VECTOR_BITS 128
+#endif
+#define CS2X_VECTOR_T_REGISTER CS2X_VECTOR_REGISTER(CS2X_VECTOR_BITS, CS2X_SIMD_VECTOR)
+
+/* IsHardwareAccelerated of each type: whether it is one register as wide as itself. */
+#define cs2x_vector_is_hardware_accelerated() ((cs2x_bool)(CS2X_VECTOR_T_REGISTER == CS2X_VECTOR_BITS))
+#define cs2x_vector64_is_hardware_accelerated() ((cs2x_bool)(CS2X_VECTOR64_REGISTER == 64))
+#define cs2x_vector128_is_hardware_accelerated() ((cs2x_bool)(CS2X_VECTOR128_REGISTER == 128))
+#define cs2x_vector256_is_hardware_accelerated() ((cs2x_bool)(CS2X_VECTOR256_REGISTER == 256))
+#define cs2x_vector512_is_hardware_accelerated() ((cs2x_bool)(CS2X_VECTOR512_REGISTER == 512))
+
+/*
+ * Count of each type: a constant of the build, so a loop over the elements of a vector has a
+ * fixed length.
+ */
+#define cs2x_vector64_sbyte_count() 8
+#define cs2x_vector64_byte_count() 8
+#define cs2x_vector64_int16_count() 4
+#define cs2x_vector64_uint16_count() 4
+#define cs2x_vector64_int32_count() 2
+#define cs2x_vector64_uint32_count() 2
+#define cs2x_vector64_int64_count() 1
+#define cs2x_vector64_uint64_count() 1
+#define cs2x_vector64_single_count() 2
+#define cs2x_vector64_double_count() 1
+
+#define cs2x_vector128_sbyte_count() 16
+#define cs2x_vector128_byte_count() 16
+#define cs2x_vector128_int16_count() 8
+#define cs2x_vector128_uint16_count() 8
+#define cs2x_vector128_int32_count() 4
+#define cs2x_vector128_uint32_count() 4
+#define cs2x_vector128_int64_count() 2
+#define cs2x_vector128_uint64_count() 2
+#define cs2x_vector128_single_count() 4
+#define cs2x_vector128_double_count() 2
+
+#define cs2x_vector256_sbyte_count() 32
+#define cs2x_vector256_byte_count() 32
+#define cs2x_vector256_int16_count() 16
+#define cs2x_vector256_uint16_count() 16
+#define cs2x_vector256_int32_count() 8
+#define cs2x_vector256_uint32_count() 8
+#define cs2x_vector256_int64_count() 4
+#define cs2x_vector256_uint64_count() 4
+#define cs2x_vector256_single_count() 8
+#define cs2x_vector256_double_count() 4
+
+#define cs2x_vector512_sbyte_count() 64
+#define cs2x_vector512_byte_count() 64
+#define cs2x_vector512_int16_count() 32
+#define cs2x_vector512_uint16_count() 32
+#define cs2x_vector512_int32_count() 16
+#define cs2x_vector512_uint32_count() 16
+#define cs2x_vector512_int64_count() 8
+#define cs2x_vector512_uint64_count() 8
+#define cs2x_vector512_single_count() 16
+#define cs2x_vector512_double_count() 8
+
+#define cs2x_vector_sbyte_count() (CS2X_VECTOR_BITS / 8)
+#define cs2x_vector_byte_count() (CS2X_VECTOR_BITS / 8)
+#define cs2x_vector_int16_count() (CS2X_VECTOR_BITS / 16)
+#define cs2x_vector_uint16_count() (CS2X_VECTOR_BITS / 16)
+#define cs2x_vector_int32_count() (CS2X_VECTOR_BITS / 32)
+#define cs2x_vector_uint32_count() (CS2X_VECTOR_BITS / 32)
+#define cs2x_vector_int64_count() (CS2X_VECTOR_BITS / 64)
+#define cs2x_vector_uint64_count() (CS2X_VECTOR_BITS / 64)
+#define cs2x_vector_single_count() (CS2X_VECTOR_BITS / 32)
+#define cs2x_vector_double_count() (CS2X_VECTOR_BITS / 64)
 
 /*
  * The functions of this file are small. Like the small functions of cs2x_runtime.h they are
- * static inline functions with C99 or later, and in C89 ordinary functions that exist once: in
- * cs2x_vectors.c, which defines CS2X_VECTORS_SOURCE before it includes this file, or in the one
- * file of single-file output. Every other C89 translation unit only sees their prototypes.
+ * static inline functions with C99 or later. In C89 they are ordinary functions: static ones
+ * in the one file of single-file output, and in multi-file output functions that exist once,
+ * in cs2x_vectors.c, which defines CS2X_VECTORS_SOURCE before it includes this file. Every
+ * other C89 translation unit only sees their prototypes.
  */
 #if defined(CS2X_INLINE)
 #define CS2X_VECTOR_FUNCTION CS2X_INLINE
-#elif defined(CS2X_VECTORS_SOURCE) || defined(CS2X_SINGLE_FILE)
+#elif defined(CS2X_SINGLE_FILE)
+#define CS2X_VECTOR_FUNCTION static
+#elif defined(CS2X_VECTORS_SOURCE)
 #define CS2X_VECTOR_FUNCTION
 #endif
 
-/* ---- The types ----------------------------------------------------------------------------- */
+/* The layout the C emitter gives an array of an element type: where a vector is loaded from and stored to. */
+typedef struct cs2x_int8_vector_array { cs2x_array base; cs2x_int8 items[1]; } cs2x_int8_vector_array;
+typedef struct cs2x_uint8_vector_array { cs2x_array base; cs2x_uint8 items[1]; } cs2x_uint8_vector_array;
+typedef struct cs2x_int16_vector_array { cs2x_array base; cs2x_int16 items[1]; } cs2x_int16_vector_array;
+typedef struct cs2x_uint16_vector_array { cs2x_array base; cs2x_uint16 items[1]; } cs2x_uint16_vector_array;
+typedef struct cs2x_int32_vector_array { cs2x_array base; cs2x_int32 items[1]; } cs2x_int32_vector_array;
+typedef struct cs2x_uint32_vector_array { cs2x_array base; cs2x_uint32 items[1]; } cs2x_uint32_vector_array;
+typedef struct cs2x_int64_vector_array { cs2x_array base; cs2x_int64 items[1]; } cs2x_int64_vector_array;
+typedef struct cs2x_uint64_vector_array { cs2x_array base; cs2x_uint64 items[1]; } cs2x_uint64_vector_array;
+typedef struct cs2x_single_vector_array { cs2x_array base; cs2x_single items[1]; } cs2x_single_vector_array;
+typedef struct cs2x_double_vector_array { cs2x_array base; cs2x_double items[1]; } cs2x_double_vector_array;
 
-#if defined(CS2X_SIMD_GNU)
+/*
+ * How this file is written. A macro below writes the types or the functions of one vector
+ * type for all ten element types. "P" is what the names of that vector type start with
+ * (cs2x_vector128_), and c8, c16, c32 and c64 are the numbers of elements of 8, 16, 32 and 64
+ * bits it has. The macros for one element type take the C type ("type": cs2x_vector128_int32),
+ * the element type and the number of elements ("count").
+ */
 
-#define CS2X_VECTOR_TYPE(name, element, count) typedef element cs2x_vector_##name __attribute__((vector_size(16)));
+/* Plain C: a struct of the elements. Also what a register of 256 bits is kept in for Visual C++. */
+#define CS2X_VECTOR_PLAIN_TYPES(P, c8, c16, c32, c64) \
+    typedef struct P##sbyte { cs2x_int8 e[c8]; } P##sbyte; \
+    typedef struct P##byte { cs2x_uint8 e[c8]; } P##byte; \
+    typedef struct P##int16 { cs2x_int16 e[c16]; } P##int16; \
+    typedef struct P##uint16 { cs2x_uint16 e[c16]; } P##uint16; \
+    typedef struct P##int32 { cs2x_int32 e[c32]; } P##int32; \
+    typedef struct P##uint32 { cs2x_uint32 e[c32]; } P##uint32; \
+    typedef struct P##int64 { cs2x_int64 e[c64]; } P##int64; \
+    typedef struct P##uint64 { cs2x_uint64 e[c64]; } P##uint64; \
+    typedef struct P##single { cs2x_single e[c32]; } P##single; \
+    typedef struct P##double { cs2x_double e[c64]; } P##double;
 
-#elif defined(CS2X_SIMD_SSE2)
-
-typedef __m128i cs2x_vector_sbyte;
-typedef __m128i cs2x_vector_byte;
-typedef __m128i cs2x_vector_int16;
-typedef __m128i cs2x_vector_uint16;
-typedef __m128i cs2x_vector_int32;
-typedef __m128i cs2x_vector_uint32;
-typedef __m128i cs2x_vector_int64;
-typedef __m128i cs2x_vector_uint64;
-typedef __m128 cs2x_vector_single;
-typedef __m128d cs2x_vector_double;
-#define CS2X_VECTOR_TYPE(name, element, count)
-
-#else
-
-#define CS2X_VECTOR_TYPE(name, element, count) typedef struct cs2x_vector_##name { element e[count]; } cs2x_vector_##name;
-
-#endif
-
-/* The layout the C emitter gives an array of the element type: where a vector is loaded from and stored to. */
-#define CS2X_VECTOR_ARRAY(name, element, count) \
-    CS2X_VECTOR_TYPE(name, element, count) \
-    typedef struct cs2x_vector_##name##_array { cs2x_array base; element items[1]; } cs2x_vector_##name##_array;
-
-CS2X_VECTOR_ARRAY(sbyte, cs2x_int8, 16)
-CS2X_VECTOR_ARRAY(byte, cs2x_uint8, 16)
-CS2X_VECTOR_ARRAY(int16, cs2x_int16, 8)
-CS2X_VECTOR_ARRAY(uint16, cs2x_uint16, 8)
-CS2X_VECTOR_ARRAY(int32, cs2x_int32, 4)
-CS2X_VECTOR_ARRAY(uint32, cs2x_uint32, 4)
-CS2X_VECTOR_ARRAY(int64, cs2x_int64, 2)
-CS2X_VECTOR_ARRAY(uint64, cs2x_uint64, 2)
-CS2X_VECTOR_ARRAY(single, cs2x_single, 4)
-CS2X_VECTOR_ARRAY(double, cs2x_double, 2)
-
-/* Vector<T>.Count: a constant of the build, so a loop over the elements of a vector has a fixed length. */
-#define cs2x_vector_sbyte_count() 16
-#define cs2x_vector_byte_count() 16
-#define cs2x_vector_int16_count() 8
-#define cs2x_vector_uint16_count() 8
-#define cs2x_vector_int32_count() 4
-#define cs2x_vector_uint32_count() 4
-#define cs2x_vector_int64_count() 2
-#define cs2x_vector_uint64_count() 2
-#define cs2x_vector_single_count() 4
-#define cs2x_vector_double_count() 2
-
-/* Vector4 and Quaternion are four floats: the vector of floats under another name. */
-typedef cs2x_vector_single cs2x_vector4;
-typedef cs2x_vector_single cs2x_quaternion;
-
-/* Matrix4x4: sixteen floats row after row, so m23 is row 2, column 3. The same on every side. */
-typedef struct cs2x_matrix4x4 {
-    cs2x_single m11, m12, m13, m14;
-    cs2x_single m21, m22, m23, m24;
-    cs2x_single m31, m32, m33, m34;
-    cs2x_single m41, m42, m43, m44;
-} cs2x_matrix4x4;
-
-/* ---- Prototypes ---------------------------------------------------------------------------- */
+/* Two halves: "H" is what the names of the half start with. */
+#define CS2X_VECTOR_PAIR_TYPES(P, H) \
+    typedef struct P##sbyte { H##sbyte lower; H##sbyte upper; } P##sbyte; \
+    typedef struct P##byte { H##byte lower; H##byte upper; } P##byte; \
+    typedef struct P##int16 { H##int16 lower; H##int16 upper; } P##int16; \
+    typedef struct P##uint16 { H##uint16 lower; H##uint16 upper; } P##uint16; \
+    typedef struct P##int32 { H##int32 lower; H##int32 upper; } P##int32; \
+    typedef struct P##uint32 { H##uint32 lower; H##uint32 upper; } P##uint32; \
+    typedef struct P##int64 { H##int64 lower; H##int64 upper; } P##int64; \
+    typedef struct P##uint64 { H##uint64 lower; H##uint64 upper; } P##uint64; \
+    typedef struct P##single { H##single lower; H##single upper; } P##single; \
+    typedef struct P##double { H##double lower; H##double upper; } P##double;
 
 #if !defined(CS2X_VECTOR_FUNCTION)
 
-/* A C89 translation unit that does not hold the functions (see CS2X_VECTOR_FUNCTION). */
-#define CS2X_VECTOR_ALL_ANY_PROTOTYPES(name, operation) \
-    cs2x_bool cs2x_vector_##name##_##operation##_all(cs2x_vector_##name left, cs2x_vector_##name right); \
-    cs2x_bool cs2x_vector_##name##_##operation##_any(cs2x_vector_##name left, cs2x_vector_##name right);
+/* ---- A C89 translation unit that does not hold the functions: their prototypes ------------- */
 
-#define CS2X_VECTOR_PROTOTYPES(name, element) \
-    cs2x_vector_##name cs2x_vector_##name##_zero(void); \
-    cs2x_vector_##name cs2x_vector_##name##_one(void); \
-    cs2x_vector_##name cs2x_vector_##name##_all_bits_set(void); \
-    cs2x_vector_##name cs2x_vector_##name##_create(element value); \
-    cs2x_vector_##name cs2x_vector_##name##_from_array(cs2x_array* values, cs2x_int32 index); \
-    void cs2x_vector_##name##_copy_to(const cs2x_vector_##name* self, cs2x_array* destination, cs2x_int32 index); \
-    element cs2x_vector_##name##_get_element(const cs2x_vector_##name* self, cs2x_int32 index); \
-    cs2x_vector_##name cs2x_vector_##name##_with_element(cs2x_vector_##name vector, cs2x_int32 index, element value); \
-    cs2x_vector_##name cs2x_vector_##name##_add(cs2x_vector_##name left, cs2x_vector_##name right); \
-    cs2x_vector_##name cs2x_vector_##name##_subtract(cs2x_vector_##name left, cs2x_vector_##name right); \
-    cs2x_vector_##name cs2x_vector_##name##_multiply(cs2x_vector_##name left, cs2x_vector_##name right); \
-    cs2x_vector_##name cs2x_vector_##name##_divide(cs2x_vector_##name left, cs2x_vector_##name right); \
-    cs2x_vector_##name cs2x_vector_##name##_negate(cs2x_vector_##name value); \
-    cs2x_vector_##name cs2x_vector_##name##_bitwise_and(cs2x_vector_##name left, cs2x_vector_##name right); \
-    cs2x_vector_##name cs2x_vector_##name##_bitwise_or(cs2x_vector_##name left, cs2x_vector_##name right); \
-    cs2x_vector_##name cs2x_vector_##name##_xor(cs2x_vector_##name left, cs2x_vector_##name right); \
-    cs2x_vector_##name cs2x_vector_##name##_and_not(cs2x_vector_##name left, cs2x_vector_##name right); \
-    cs2x_vector_##name cs2x_vector_##name##_ones_complement(cs2x_vector_##name value); \
-    cs2x_vector_##name cs2x_vector_##name##_conditional_select(cs2x_vector_##name condition, cs2x_vector_##name left, cs2x_vector_##name right); \
-    cs2x_vector_##name cs2x_vector_##name##_equals(cs2x_vector_##name left, cs2x_vector_##name right); \
-    cs2x_vector_##name cs2x_vector_##name##_less_than(cs2x_vector_##name left, cs2x_vector_##name right); \
-    cs2x_vector_##name cs2x_vector_##name##_less_than_or_equal(cs2x_vector_##name left, cs2x_vector_##name right); \
-    cs2x_vector_##name cs2x_vector_##name##_greater_than(cs2x_vector_##name left, cs2x_vector_##name right); \
-    cs2x_vector_##name cs2x_vector_##name##_greater_than_or_equal(cs2x_vector_##name left, cs2x_vector_##name right); \
-    CS2X_VECTOR_ALL_ANY_PROTOTYPES(name, equals) \
-    CS2X_VECTOR_ALL_ANY_PROTOTYPES(name, less_than) \
-    CS2X_VECTOR_ALL_ANY_PROTOTYPES(name, less_than_or_equal) \
-    CS2X_VECTOR_ALL_ANY_PROTOTYPES(name, greater_than) \
-    CS2X_VECTOR_ALL_ANY_PROTOTYPES(name, greater_than_or_equal) \
-    cs2x_vector_##name cs2x_vector_##name##_min(cs2x_vector_##name left, cs2x_vector_##name right); \
-    cs2x_vector_##name cs2x_vector_##name##_max(cs2x_vector_##name left, cs2x_vector_##name right); \
-    cs2x_vector_##name cs2x_vector_##name##_abs(cs2x_vector_##name value); \
-    cs2x_vector_##name cs2x_vector_##name##_square_root(cs2x_vector_##name value); \
-    element cs2x_vector_##name##_sum(cs2x_vector_##name value); \
-    element cs2x_vector_##name##_dot(cs2x_vector_##name left, cs2x_vector_##name right);
+#define CS2X_VECTOR_ALL_ANY_PROTOTYPES(type, operation) \
+    cs2x_bool type##_##operation##_all(type left, type right); \
+    cs2x_bool type##_##operation##_any(type left, type right);
 
-CS2X_VECTOR_PROTOTYPES(sbyte, cs2x_int8)
-CS2X_VECTOR_PROTOTYPES(byte, cs2x_uint8)
-CS2X_VECTOR_PROTOTYPES(int16, cs2x_int16)
-CS2X_VECTOR_PROTOTYPES(uint16, cs2x_uint16)
-CS2X_VECTOR_PROTOTYPES(int32, cs2x_int32)
-CS2X_VECTOR_PROTOTYPES(uint32, cs2x_uint32)
-CS2X_VECTOR_PROTOTYPES(int64, cs2x_int64)
-CS2X_VECTOR_PROTOTYPES(uint64, cs2x_uint64)
-CS2X_VECTOR_PROTOTYPES(single, cs2x_single)
-CS2X_VECTOR_PROTOTYPES(double, cs2x_double)
+#define CS2X_VECTOR_PROTOTYPES(type, element) \
+    type type##_zero(void); \
+    type type##_one(void); \
+    type type##_all_bits_set(void); \
+    type type##_create(element value); \
+    type type##_from_array(cs2x_array* values, cs2x_int32 index); \
+    void type##_copy_to(const type* self, cs2x_array* destination, cs2x_int32 index); \
+    element type##_get_element(const type* self, cs2x_int32 index); \
+    type type##_with_element(type vector, cs2x_int32 index, element value); \
+    type type##_add(type left, type right); \
+    type type##_subtract(type left, type right); \
+    type type##_multiply(type left, type right); \
+    type type##_divide(type left, type right); \
+    type type##_negate(type value); \
+    type type##_bitwise_and(type left, type right); \
+    type type##_bitwise_or(type left, type right); \
+    type type##_xor(type left, type right); \
+    type type##_and_not(type left, type right); \
+    type type##_ones_complement(type value); \
+    type type##_conditional_select(type condition, type left, type right); \
+    type type##_equals(type left, type right); \
+    type type##_less_than(type left, type right); \
+    type type##_less_than_or_equal(type left, type right); \
+    type type##_greater_than(type left, type right); \
+    type type##_greater_than_or_equal(type left, type right); \
+    CS2X_VECTOR_ALL_ANY_PROTOTYPES(type, equals) \
+    CS2X_VECTOR_ALL_ANY_PROTOTYPES(type, less_than) \
+    CS2X_VECTOR_ALL_ANY_PROTOTYPES(type, less_than_or_equal) \
+    CS2X_VECTOR_ALL_ANY_PROTOTYPES(type, greater_than) \
+    CS2X_VECTOR_ALL_ANY_PROTOTYPES(type, greater_than_or_equal) \
+    type type##_min(type left, type right); \
+    type type##_max(type left, type right); \
+    type type##_abs(type value); \
+    type type##_square_root(type value); \
+    element type##_sum(type value); \
+    element type##_dot(type left, type right);
 
-cs2x_vector4 cs2x_vector4_create(cs2x_single x, cs2x_single y, cs2x_single z, cs2x_single w);
-cs2x_single cs2x_vector4_get_x(const cs2x_vector4* self);
-cs2x_single cs2x_vector4_get_y(const cs2x_vector4* self);
-cs2x_single cs2x_vector4_get_z(const cs2x_vector4* self);
-cs2x_single cs2x_vector4_get_w(const cs2x_vector4* self);
-void cs2x_vector4_set_x(cs2x_vector4* self, cs2x_single value);
-void cs2x_vector4_set_y(cs2x_vector4* self, cs2x_single value);
-void cs2x_vector4_set_z(cs2x_vector4* self, cs2x_single value);
-void cs2x_vector4_set_w(cs2x_vector4* self, cs2x_single value);
-cs2x_vector_single cs2x_vector4_as_vector(cs2x_vector4 value);
-cs2x_vector4 cs2x_vector4_transform(cs2x_vector4 vector, cs2x_matrix4x4 matrix);
-cs2x_matrix4x4 cs2x_matrix4x4_multiply(cs2x_matrix4x4 left, cs2x_matrix4x4 right);
+#define CS2X_VECTOR_PLAIN(P, c8, c16, c32, c64) \
+    CS2X_VECTOR_PLAIN_TYPES(P, c8, c16, c32, c64) \
+    CS2X_VECTOR_PROTOTYPES(P##sbyte, cs2x_int8) \
+    CS2X_VECTOR_PROTOTYPES(P##byte, cs2x_uint8) \
+    CS2X_VECTOR_PROTOTYPES(P##int16, cs2x_int16) \
+    CS2X_VECTOR_PROTOTYPES(P##uint16, cs2x_uint16) \
+    CS2X_VECTOR_PROTOTYPES(P##int32, cs2x_int32) \
+    CS2X_VECTOR_PROTOTYPES(P##uint32, cs2x_uint32) \
+    CS2X_VECTOR_PROTOTYPES(P##int64, cs2x_int64) \
+    CS2X_VECTOR_PROTOTYPES(P##uint64, cs2x_uint64) \
+    CS2X_VECTOR_PROTOTYPES(P##single, cs2x_single) \
+    CS2X_VECTOR_PROTOTYPES(P##double, cs2x_double)
+
+#define CS2X_VECTOR_HALVES_OF(type, half, KIND) \
+    half type##_get_lower(type value); \
+    half type##_get_upper(type value); \
+    type type##_from_halves(half lower, half upper);
 
 #else
 
@@ -266,98 +384,137 @@ cs2x_matrix4x4 cs2x_matrix4x4_multiply(cs2x_matrix4x4 left, cs2x_matrix4x4 right
 #define CS2X_VECTOR_QUOTIENT(kind, left, right) ((left) / (right))
 #endif
 
-/* ---- Operations written once for every side ------------------------------------------------ */
+/* ---- Operations done element by element ---------------------------------------------------- */
 
 /*
- * The elements of a vector as an array "into", and a vector made from such an array.
+ * The elements of a vector as an array "into", and a vector made from such an array. "MODE"
+ * says how:
  *
- * On the plain side the vector is that array. On a SIMD side the elements are copied out and
- * back with memcpy, which a compiler turns into one move of the register; this is how an
- * operation without an instruction of its own is done element by element.
+ *   IN_PLACE   the vector is a struct of that array (plain C, and a register kept in memory).
+ *   COPIED     the vector is a register. The elements are copied out and back with memcpy,
+ *              which a compiler turns into one move of the register; this is how an operation
+ *              without an instruction of its own is done.
  */
-#if defined(CS2X_SIMD)
-#define CS2X_VECTOR_ELEMENTS(element, count, into, vector) element into[count]; memcpy(into, &(vector), sizeof(vector));
-#define CS2X_VECTOR_RETURN(from, vector) memcpy(&(vector), from, sizeof(vector)); return vector;
-#else
-#define CS2X_VECTOR_ELEMENTS(element, count, into, vector) element* into = (vector).e;
-#define CS2X_VECTOR_RETURN(from, vector) return vector;
-#endif
+#define CS2X_VECTOR_ELEMENTS_IN_PLACE(element, count, into, vector) element* into = (vector).e;
+#define CS2X_VECTOR_RETURN_IN_PLACE(from, vector) return vector;
+#define CS2X_VECTOR_ELEMENTS_COPIED(element, count, into, vector) element into[count]; memcpy(into, &(vector), sizeof(vector));
+#define CS2X_VECTOR_RETURN_COPIED(from, vector) memcpy(&(vector), from, sizeof(vector)); return vector;
 
 /* result[i] = EXPRESSION of a[i] and b[i], for every element. */
-#define CS2X_VECTOR_EACH_BINARY(name, element, count, operation, EXPRESSION) \
-    CS2X_VECTOR_FUNCTION cs2x_vector_##name cs2x_vector_##name##_##operation(cs2x_vector_##name left, cs2x_vector_##name right) \
+#define CS2X_VECTOR_EACH_BINARY(MODE, type, element, count, operation, EXPRESSION) \
+    CS2X_VECTOR_FUNCTION type type##_##operation(type left, type right) \
     { \
-        CS2X_VECTOR_ELEMENTS(element, count, a, left) \
-        CS2X_VECTOR_ELEMENTS(element, count, b, right) \
+        CS2X_VECTOR_ELEMENTS_##MODE(element, count, a, left) \
+        CS2X_VECTOR_ELEMENTS_##MODE(element, count, b, right) \
         int i; \
         for (i = 0; i < count; i++) a[i] = (element)(EXPRESSION); \
-        CS2X_VECTOR_RETURN(a, left) \
+        CS2X_VECTOR_RETURN_##MODE(a, left) \
     }
 
 /* result[i] = EXPRESSION of a[i], for every element. */
-#define CS2X_VECTOR_EACH_UNARY(name, element, count, operation, EXPRESSION) \
-    CS2X_VECTOR_FUNCTION cs2x_vector_##name cs2x_vector_##name##_##operation(cs2x_vector_##name value) \
+#define CS2X_VECTOR_EACH_UNARY(MODE, type, element, count, operation, EXPRESSION) \
+    CS2X_VECTOR_FUNCTION type type##_##operation(type value) \
     { \
-        CS2X_VECTOR_ELEMENTS(element, count, a, value) \
+        CS2X_VECTOR_ELEMENTS_##MODE(element, count, a, value) \
         int i; \
         for (i = 0; i < count; i++) a[i] = (element)(EXPRESSION); \
-        CS2X_VECTOR_RETURN(a, value) \
+        CS2X_VECTOR_RETURN_##MODE(a, value) \
     }
 
 /* result[i] = all bits set where CONDITION of a[i] and b[i] holds, and no bit set where it does not. */
-#define CS2X_VECTOR_EACH_COMPARE(name, element, count, operation, CONDITION) \
-    CS2X_VECTOR_FUNCTION cs2x_vector_##name cs2x_vector_##name##_##operation(cs2x_vector_##name left, cs2x_vector_##name right) \
+#define CS2X_VECTOR_EACH_COMPARE(MODE, type, element, count, operation, CONDITION) \
+    CS2X_VECTOR_FUNCTION type type##_##operation(type left, type right) \
     { \
-        CS2X_VECTOR_ELEMENTS(element, count, a, left) \
-        CS2X_VECTOR_ELEMENTS(element, count, b, right) \
+        CS2X_VECTOR_ELEMENTS_##MODE(element, count, a, left) \
+        CS2X_VECTOR_ELEMENTS_##MODE(element, count, b, right) \
         int i; \
         for (i = 0; i < count; i++) memset(&a[i], (CONDITION) ? 0xFF : 0, sizeof(element)); \
-        CS2X_VECTOR_RETURN(a, left) \
+        CS2X_VECTOR_RETURN_##MODE(a, left) \
     }
 
 /* The same on the bytes of the vectors, x[i] and y[i]: the bits of a float cannot be reached through its value. */
-#define CS2X_VECTOR_EACH_BYTE(name, element, count, operation, EXPRESSION) \
-    CS2X_VECTOR_FUNCTION cs2x_vector_##name cs2x_vector_##name##_##operation(cs2x_vector_##name left, cs2x_vector_##name right) \
+#define CS2X_VECTOR_EACH_BYTE(MODE, type, element, count, operation, EXPRESSION) \
+    CS2X_VECTOR_FUNCTION type type##_##operation(type left, type right) \
     { \
-        CS2X_VECTOR_ELEMENTS(element, count, a, left) \
-        CS2X_VECTOR_ELEMENTS(element, count, b, right) \
+        CS2X_VECTOR_ELEMENTS_##MODE(element, count, a, left) \
+        CS2X_VECTOR_ELEMENTS_##MODE(element, count, b, right) \
         unsigned char* x = (unsigned char*)a; \
         const unsigned char* y = (const unsigned char*)b; \
         int i; \
         for (i = 0; i < (int)sizeof(left); i++) x[i] = (unsigned char)(EXPRESSION); \
-        CS2X_VECTOR_RETURN(a, left) \
+        CS2X_VECTOR_RETURN_##MODE(a, left) \
     }
+
+/*
+ * The operations that have no instruction in a set: element by element. Plain C has all of
+ * them this way.
+ *
+ * "wide" is the type the integers are computed in: an unsigned type of 32 bits or more, where
+ * a result that does not fit wraps around, which is what C# does and what the instructions do.
+ * (In C the result of two signed integers that does not fit is undefined, and two ushort are
+ * multiplied as int.) For floats it is the element type.
+ */
+#define CS2X_VECTOR_EACH_DIVIDE(MODE, type, element, count, kind) CS2X_VECTOR_EACH_BINARY(MODE, type, element, count, divide, CS2X_VECTOR_QUOTIENT(kind, a[i], b[i]))
+#define CS2X_VECTOR_EACH_MULTIPLY(MODE, type, element, count, wide) CS2X_VECTOR_EACH_BINARY(MODE, type, element, count, multiply, (wide)a[i] * (wide)b[i])
+#define CS2X_VECTOR_EACH_MIN_MAX(MODE, type, element, count) \
+    CS2X_VECTOR_EACH_BINARY(MODE, type, element, count, min, a[i] < b[i] ? a[i] : b[i]) \
+    CS2X_VECTOR_EACH_BINARY(MODE, type, element, count, max, a[i] > b[i] ? a[i] : b[i])
+#define CS2X_VECTOR_EACH_EQUALS(MODE, type, element, count) CS2X_VECTOR_EACH_COMPARE(MODE, type, element, count, equals, a[i] == b[i])
+#define CS2X_VECTOR_EACH_ORDER(MODE, type, element, count) \
+    CS2X_VECTOR_EACH_COMPARE(MODE, type, element, count, less_than, a[i] < b[i]) \
+    CS2X_VECTOR_EACH_COMPARE(MODE, type, element, count, less_than_or_equal, a[i] <= b[i]) \
+    CS2X_VECTOR_EACH_COMPARE(MODE, type, element, count, greater_than, a[i] > b[i]) \
+    CS2X_VECTOR_EACH_COMPARE(MODE, type, element, count, greater_than_or_equal, a[i] >= b[i])
+#define CS2X_VECTOR_EACH_SIGNED_ABS(MODE, type, element, count, wide) CS2X_VECTOR_EACH_UNARY(MODE, type, element, count, abs, a[i] < 0 ? (wide)0 - (wide)a[i] : (wide)a[i])
+/* Math.Sqrt of each element, as System.Numerics does for integers too. */
+#define CS2X_VECTOR_EACH_SQUARE_ROOT(MODE, type, element, count) CS2X_VECTOR_EACH_UNARY(MODE, type, element, count, square_root, sqrt((cs2x_double)a[i]))
+
+/* ---- Operations that are the same for every kind of vector --------------------------------- */
 
 /*
  * Whether a comparison holds for every element, and for at least one. A comparison gives a
  * vector with all bits of an element set where it holds and none where it does not, so these
- * look at the bytes of that vector.
+ * look at the bytes of that vector, "size" of them.
  */
 #if defined(CS2X_SIMD)
-CS2X_VECTOR_FUNCTION cs2x_bool cs2x_vector_holds_all(const void* comparison)
-{
-    return _mm_movemask_epi8(_mm_loadu_si128((const __m128i*)comparison)) == 0xFFFF;
-}
-CS2X_VECTOR_FUNCTION cs2x_bool cs2x_vector_holds_any(const void* comparison)
-{
-    return _mm_movemask_epi8(_mm_loadu_si128((const __m128i*)comparison)) != 0;
-}
-#else
-CS2X_VECTOR_FUNCTION cs2x_bool cs2x_vector_holds_all(const void* comparison)
+CS2X_VECTOR_FUNCTION cs2x_bool cs2x_vector_holds_all(const void* comparison, int size)
 {
     const unsigned char* bytes = (const unsigned char*)comparison;
     int i;
-    for (i = 0; i < 16; i++)
+    if (size == 8) return (_mm_movemask_epi8(_mm_loadl_epi64((const __m128i*)bytes)) & 0xFF) == 0xFF;
+    for (i = 0; i < size; i += 16)
+    {
+        if (_mm_movemask_epi8(_mm_loadu_si128((const __m128i*)(bytes + i))) != 0xFFFF) return 0;
+    }
+    return 1;
+}
+CS2X_VECTOR_FUNCTION cs2x_bool cs2x_vector_holds_any(const void* comparison, int size)
+{
+    const unsigned char* bytes = (const unsigned char*)comparison;
+    int i;
+    if (size == 8) return (_mm_movemask_epi8(_mm_loadl_epi64((const __m128i*)bytes)) & 0xFF) != 0;
+    for (i = 0; i < size; i += 16)
+    {
+        if (_mm_movemask_epi8(_mm_loadu_si128((const __m128i*)(bytes + i))) != 0) return 1;
+    }
+    return 0;
+}
+#else
+CS2X_VECTOR_FUNCTION cs2x_bool cs2x_vector_holds_all(const void* comparison, int size)
+{
+    const unsigned char* bytes = (const unsigned char*)comparison;
+    int i;
+    for (i = 0; i < size; i++)
     {
         if (bytes[i] == 0) return 0;
     }
     return 1;
 }
-CS2X_VECTOR_FUNCTION cs2x_bool cs2x_vector_holds_any(const void* comparison)
+CS2X_VECTOR_FUNCTION cs2x_bool cs2x_vector_holds_any(const void* comparison, int size)
 {
     const unsigned char* bytes = (const unsigned char*)comparison;
     int i;
-    for (i = 0; i < 16; i++)
+    for (i = 0; i < size; i++)
     {
         if (bytes[i] != 0) return 1;
     }
@@ -365,60 +522,90 @@ CS2X_VECTOR_FUNCTION cs2x_bool cs2x_vector_holds_any(const void* comparison)
 }
 #endif
 
-#define CS2X_VECTOR_ALL_ANY(name, operation) \
-    CS2X_VECTOR_FUNCTION cs2x_bool cs2x_vector_##name##_##operation##_all(cs2x_vector_##name left, cs2x_vector_##name right) \
+#define CS2X_VECTOR_ALL_ANY(type, operation) \
+    CS2X_VECTOR_FUNCTION cs2x_bool type##_##operation##_all(type left, type right) \
     { \
-        cs2x_vector_##name comparison = cs2x_vector_##name##_##operation(left, right); \
-        return cs2x_vector_holds_all(&comparison); \
+        type comparison = type##_##operation(left, right); \
+        return cs2x_vector_holds_all(&comparison, (int)sizeof(comparison)); \
     } \
-    CS2X_VECTOR_FUNCTION cs2x_bool cs2x_vector_##name##_##operation##_any(cs2x_vector_##name left, cs2x_vector_##name right) \
+    CS2X_VECTOR_FUNCTION cs2x_bool type##_##operation##_any(type left, type right) \
     { \
-        cs2x_vector_##name comparison = cs2x_vector_##name##_##operation(left, right); \
-        return cs2x_vector_holds_any(&comparison); \
+        type comparison = type##_##operation(left, right); \
+        return cs2x_vector_holds_any(&comparison, (int)sizeof(comparison)); \
     }
 
-#define CS2X_VECTOR_COMMON(name, element, count, wide) \
-    CS2X_VECTOR_FUNCTION cs2x_vector_##name cs2x_vector_##name##_zero(void) \
+/*
+ * A vector from the bytes at "source", and to the bytes at "target". A vector that is one
+ * register, or plain C, is moved as a whole: the C compiler makes one load or store of it.
+ * A pair is moved a half at a time (CS2X_VECTOR_PAIR_MOVE_OF), so that each half is the load
+ * or store of its register; moved as a whole it would go through memory, and be read there
+ * in other pieces than it was written in, which a processor waits for.
+ */
+#define CS2X_VECTOR_MOVE_OF(type) \
+    CS2X_VECTOR_FUNCTION type type##_load(const void* source) \
     { \
-        cs2x_vector_##name result; \
+        type result; \
+        memcpy(&result, source, sizeof(result)); \
+        return result; \
+    } \
+    CS2X_VECTOR_FUNCTION void type##_store(void* target, const type* self) \
+    { \
+        memcpy(target, self, sizeof(*self)); \
+    }
+
+#define CS2X_VECTOR_MOVE(P) \
+    CS2X_VECTOR_MOVE_OF(P##sbyte) \
+    CS2X_VECTOR_MOVE_OF(P##byte) \
+    CS2X_VECTOR_MOVE_OF(P##int16) \
+    CS2X_VECTOR_MOVE_OF(P##uint16) \
+    CS2X_VECTOR_MOVE_OF(P##int32) \
+    CS2X_VECTOR_MOVE_OF(P##uint32) \
+    CS2X_VECTOR_MOVE_OF(P##int64) \
+    CS2X_VECTOR_MOVE_OF(P##uint64) \
+    CS2X_VECTOR_MOVE_OF(P##single) \
+    CS2X_VECTOR_MOVE_OF(P##double)
+
+/* A vector is its elements one after the other in memory, whatever it is made of, so these reach them with memcpy. */
+#define CS2X_VECTOR_COMMON_OF(type, element, count, wide) \
+    CS2X_VECTOR_FUNCTION type type##_zero(void) \
+    { \
+        type result; \
         memset(&result, 0, sizeof(result)); \
         return result; \
     } \
-    CS2X_VECTOR_FUNCTION cs2x_vector_##name cs2x_vector_##name##_all_bits_set(void) \
+    CS2X_VECTOR_FUNCTION type type##_all_bits_set(void) \
     { \
-        cs2x_vector_##name result; \
+        type result; \
         memset(&result, 0xFF, sizeof(result)); \
         return result; \
     } \
-    CS2X_VECTOR_FUNCTION cs2x_vector_##name cs2x_vector_##name##_one(void) \
+    CS2X_VECTOR_FUNCTION type type##_one(void) \
     { \
-        return cs2x_vector_##name##_create((element)1); \
+        return type##_create((element)1); \
     } \
-    /* new Vector<T>(values, index): the elements values[index] and up. */ \
-    CS2X_VECTOR_FUNCTION cs2x_vector_##name cs2x_vector_##name##_from_array(cs2x_array* values, cs2x_int32 index) \
+    /* A vector of the elements values[index] and up. */ \
+    CS2X_VECTOR_FUNCTION type type##_from_array(cs2x_array* values, cs2x_int32 index) \
     { \
-        cs2x_vector_##name result; \
         CS2X_VECTOR_NOT_NULL(values) \
         CS2X_VECTOR_IN_RANGE(index >= 0 && index <= values->length - count) \
-        memcpy(&result, ((cs2x_vector_##name##_array*)values)->items + index, sizeof(result)); \
-        return result; \
+        return type##_load(((element##_vector_array*)values)->items + index); \
     } \
     /* vector.CopyTo(destination, index) */ \
-    CS2X_VECTOR_FUNCTION void cs2x_vector_##name##_copy_to(const cs2x_vector_##name* self, cs2x_array* destination, cs2x_int32 index) \
+    CS2X_VECTOR_FUNCTION void type##_copy_to(const type* self, cs2x_array* destination, cs2x_int32 index) \
     { \
         CS2X_VECTOR_NOT_NULL(destination) \
         CS2X_VECTOR_IN_RANGE(index >= 0 && index <= destination->length - count) \
-        memcpy(((cs2x_vector_##name##_array*)destination)->items + index, self, sizeof(*self)); \
+        type##_store(((element##_vector_array*)destination)->items + index, self); \
     } \
     /* vector[index] */ \
-    CS2X_VECTOR_FUNCTION element cs2x_vector_##name##_get_element(const cs2x_vector_##name* self, cs2x_int32 index) \
+    CS2X_VECTOR_FUNCTION element type##_get_element(const type* self, cs2x_int32 index) \
     { \
         element elements[count]; \
         CS2X_VECTOR_IN_RANGE(index >= 0 && index < count) \
         memcpy(elements, self, sizeof(*self)); \
         return elements[index]; \
     } \
-    CS2X_VECTOR_FUNCTION cs2x_vector_##name cs2x_vector_##name##_with_element(cs2x_vector_##name vector, cs2x_int32 index, element value) \
+    CS2X_VECTOR_FUNCTION type type##_with_element(type vector, cs2x_int32 index, element value) \
     { \
         element elements[count]; \
         CS2X_VECTOR_IN_RANGE(index >= 0 && index < count) \
@@ -427,9 +614,9 @@ CS2X_VECTOR_FUNCTION cs2x_bool cs2x_vector_holds_any(const void* comparison)
         memcpy(&vector, elements, sizeof(vector)); \
         return vector; \
     } \
-    /* The elements are added from the first to the last on every side, so that a sum of floats is the same number with and without SIMD. */ \
+    /* The elements are added from the first to the last in every build, so that a sum of floats is the same number with and without SIMD. */ \
     /* "wide" is the type they are added in: an unsigned type for integers, where a sum that does not fit wraps around. */ \
-    CS2X_VECTOR_FUNCTION element cs2x_vector_##name##_sum(cs2x_vector_##name value) \
+    CS2X_VECTOR_FUNCTION element type##_sum(type value) \
     { \
         element elements[count]; \
         element sum; \
@@ -439,138 +626,891 @@ CS2X_VECTOR_FUNCTION cs2x_bool cs2x_vector_holds_any(const void* comparison)
         for (i = 1; i < count; i++) sum = (element)((wide)sum + (wide)elements[i]); \
         return sum; \
     } \
-    CS2X_VECTOR_FUNCTION element cs2x_vector_##name##_dot(cs2x_vector_##name left, cs2x_vector_##name right) \
+    CS2X_VECTOR_FUNCTION element type##_dot(type left, type right) \
     { \
-        return cs2x_vector_##name##_sum(cs2x_vector_##name##_multiply(left, right)); \
+        return type##_sum(type##_multiply(left, right)); \
     } \
-    CS2X_VECTOR_ALL_ANY(name, equals) \
-    CS2X_VECTOR_ALL_ANY(name, less_than) \
-    CS2X_VECTOR_ALL_ANY(name, less_than_or_equal) \
-    CS2X_VECTOR_ALL_ANY(name, greater_than) \
-    CS2X_VECTOR_ALL_ANY(name, greater_than_or_equal)
+    CS2X_VECTOR_ALL_ANY(type, equals) \
+    CS2X_VECTOR_ALL_ANY(type, less_than) \
+    CS2X_VECTOR_ALL_ANY(type, less_than_or_equal) \
+    CS2X_VECTOR_ALL_ANY(type, greater_than) \
+    CS2X_VECTOR_ALL_ANY(type, greater_than_or_equal)
+
+#define CS2X_VECTOR_COMMON(P, c8, c16, c32, c64) \
+    CS2X_VECTOR_COMMON_OF(P##sbyte, cs2x_int8, c8, cs2x_uint32) \
+    CS2X_VECTOR_COMMON_OF(P##byte, cs2x_uint8, c8, cs2x_uint32) \
+    CS2X_VECTOR_COMMON_OF(P##int16, cs2x_int16, c16, cs2x_uint32) \
+    CS2X_VECTOR_COMMON_OF(P##uint16, cs2x_uint16, c16, cs2x_uint32) \
+    CS2X_VECTOR_COMMON_OF(P##int32, cs2x_int32, c32, cs2x_uint32) \
+    CS2X_VECTOR_COMMON_OF(P##uint32, cs2x_uint32, c32, cs2x_uint32) \
+    CS2X_VECTOR_COMMON_OF(P##int64, cs2x_int64, c64, cs2x_uint64) \
+    CS2X_VECTOR_COMMON_OF(P##uint64, cs2x_uint64, c64, cs2x_uint64) \
+    CS2X_VECTOR_COMMON_OF(P##single, cs2x_single, c32, cs2x_single) \
+    CS2X_VECTOR_COMMON_OF(P##double, cs2x_double, c64, cs2x_double)
 
 /*
- * The operations that have no instruction on a side: element by element. The plain side has
- * all of them this way.
+ * The two halves of a vector as vectors of half the width, and a vector made of two such:
+ * GetLower, GetUpper and Create. The type of half the width is a vector type of its own (a
+ * Vector128<T> for a Vector256<T>), with its own set, so the bytes go from one to the other.
+ * "KIND" is what the wider vector is, and decides how:
  *
- * "wide" is the type the integers are computed in: an unsigned type of 32 bits or more, where
- * a result that does not fit wraps around, which is what C# does and what the instructions do.
- * (In C the result of two signed integers that does not fit is undefined, and two ushort are
- * multiplied as int.) For floats it is the element type.
+ *   WHOLE          plain C: the bytes are copied.
+ *   PAIR           two halves: each is copied to and from the vector of half the width.
+ *   REGISTER_128   one register: its halves are taken out of it and put into it with the
+ *   REGISTER_256   instructions for that. Copied as bytes the register would be written to
+ *   REGISTER_512   memory in two pieces and read back in one, which a processor waits for.
  */
-#define CS2X_VECTOR_EACH_DIVIDE(name, element, count, kind) CS2X_VECTOR_EACH_BINARY(name, element, count, divide, CS2X_VECTOR_QUOTIENT(kind, a[i], b[i]))
-#define CS2X_VECTOR_EACH_MULTIPLY(name, element, count, wide) CS2X_VECTOR_EACH_BINARY(name, element, count, multiply, (wide)a[i] * (wide)b[i])
-#define CS2X_VECTOR_EACH_MIN_MAX(name, element, count) \
-    CS2X_VECTOR_EACH_BINARY(name, element, count, min, a[i] < b[i] ? a[i] : b[i]) \
-    CS2X_VECTOR_EACH_BINARY(name, element, count, max, a[i] > b[i] ? a[i] : b[i])
-#define CS2X_VECTOR_EACH_EQUALS(name, element, count) CS2X_VECTOR_EACH_COMPARE(name, element, count, equals, a[i] == b[i])
-#define CS2X_VECTOR_EACH_ORDER(name, element, count) \
-    CS2X_VECTOR_EACH_COMPARE(name, element, count, less_than, a[i] < b[i]) \
-    CS2X_VECTOR_EACH_COMPARE(name, element, count, less_than_or_equal, a[i] <= b[i]) \
-    CS2X_VECTOR_EACH_COMPARE(name, element, count, greater_than, a[i] > b[i]) \
-    CS2X_VECTOR_EACH_COMPARE(name, element, count, greater_than_or_equal, a[i] >= b[i])
-#define CS2X_VECTOR_EACH_SIGNED_ABS(name, element, count, wide) CS2X_VECTOR_EACH_UNARY(name, element, count, abs, a[i] < 0 ? (wide)0 - (wide)a[i] : (wide)a[i])
-/* Math.Sqrt of each element, as System.Numerics does for integers too. */
-#define CS2X_VECTOR_EACH_SQUARE_ROOT(name, element, count) CS2X_VECTOR_EACH_UNARY(name, element, count, square_root, sqrt((cs2x_double)a[i]))
+#define CS2X_VECTOR_HALVES_OF(type, half, KIND) CS2X_VECTOR_HALVES_##KIND(type, half)
+
+#define CS2X_VECTOR_HALVES_WHOLE(type, half) \
+    CS2X_VECTOR_FUNCTION half type##_get_lower(type value) \
+    { \
+        half result; \
+        memcpy(&result, &value, sizeof(result)); \
+        return result; \
+    } \
+    CS2X_VECTOR_FUNCTION half type##_get_upper(type value) \
+    { \
+        half result; \
+        memcpy(&result, (const char*)&value + sizeof(result), sizeof(result)); \
+        return result; \
+    } \
+    CS2X_VECTOR_FUNCTION type type##_from_halves(half lower, half upper) \
+    { \
+        type result; \
+        memcpy(&result, &lower, sizeof(lower)); \
+        memcpy((char*)&result + sizeof(lower), &upper, sizeof(upper)); \
+        return result; \
+    }
+
+#define CS2X_VECTOR_HALVES_PAIR(type, half) \
+    CS2X_VECTOR_FUNCTION half type##_get_lower(type value) \
+    { \
+        half result; \
+        memcpy(&result, &value.lower, sizeof(result)); \
+        return result; \
+    } \
+    CS2X_VECTOR_FUNCTION half type##_get_upper(type value) \
+    { \
+        half result; \
+        memcpy(&result, &value.upper, sizeof(result)); \
+        return result; \
+    } \
+    CS2X_VECTOR_FUNCTION type type##_from_halves(half lower, half upper) \
+    { \
+        type result; \
+        memcpy(&result.lower, &lower, sizeof(lower)); \
+        memcpy(&result.upper, &upper, sizeof(upper)); \
+        return result; \
+    }
+
+#if defined(CS2X_SIMD)
+
+/* "whole" and "part" are the registers as the intrinsics name them; LOWER, UPPER and JOIN are expressions of "bits", and of "low" and "high". */
+#define CS2X_VECTOR_HALVES_REGISTER(type, half, whole, part, LOWER, UPPER, JOIN) \
+    CS2X_VECTOR_FUNCTION half type##_get_lower(type value) \
+    { \
+        half result; \
+        whole bits; \
+        part taken; \
+        memcpy(&bits, &value, sizeof(bits)); \
+        taken = LOWER; \
+        memcpy(&result, &taken, sizeof(result)); \
+        return result; \
+    } \
+    CS2X_VECTOR_FUNCTION half type##_get_upper(type value) \
+    { \
+        half result; \
+        whole bits; \
+        part taken; \
+        memcpy(&bits, &value, sizeof(bits)); \
+        taken = UPPER; \
+        memcpy(&result, &taken, sizeof(result)); \
+        return result; \
+    } \
+    CS2X_VECTOR_FUNCTION type type##_from_halves(half lower, half upper) \
+    { \
+        type result; \
+        whole bits; \
+        part low; \
+        part high; \
+        memset(&low, 0, sizeof(low)); \
+        memset(&high, 0, sizeof(high)); \
+        memcpy(&low, &lower, sizeof(lower)); \
+        memcpy(&high, &upper, sizeof(upper)); \
+        bits = JOIN; \
+        memcpy(&result, &bits, sizeof(result)); \
+        return result; \
+    }
+
+/* A half of 64 bits is the low half of a register of 128. */
+#define CS2X_VECTOR_HALVES_REGISTER_128(type, half) \
+    CS2X_VECTOR_HALVES_REGISTER(type, half, __m128i, __m128i, bits, _mm_unpackhi_epi64(bits, bits), _mm_unpacklo_epi64(low, high))
+#define CS2X_VECTOR_HALVES_REGISTER_256(type, half) \
+    CS2X_VECTOR_HALVES_REGISTER(type, half, __m256i, __m128i, _mm256_castsi256_si128(bits), _mm256_extractf128_si256(bits, 1), \
+        _mm256_insertf128_si256(_mm256_castsi128_si256(low), high, 1))
+#define CS2X_VECTOR_HALVES_REGISTER_512(type, half) \
+    CS2X_VECTOR_HALVES_REGISTER(type, half, __m512i, __m256i, _mm512_castsi512_si256(bits), _mm512_extracti64x4_epi64(bits, 1), \
+        _mm512_inserti64x4(_mm512_castsi256_si512(low), high, 1))
+
+#endif
+
+/* ---- Plain C: a struct of the elements, and loops ------------------------------------------ */
+
+#define CS2X_VECTOR_PLAIN_OF(type, element, count, wide) \
+    CS2X_VECTOR_FUNCTION type type##_create(element value) \
+    { \
+        type result; \
+        int i; \
+        for (i = 0; i < count; i++) result.e[i] = value; \
+        return result; \
+    } \
+    CS2X_VECTOR_EACH_BINARY(IN_PLACE, type, element, count, add, (wide)a[i] + (wide)b[i]) \
+    CS2X_VECTOR_EACH_BINARY(IN_PLACE, type, element, count, subtract, (wide)a[i] - (wide)b[i]) \
+    CS2X_VECTOR_EACH_MULTIPLY(IN_PLACE, type, element, count, wide) \
+    CS2X_VECTOR_EACH_BYTE(IN_PLACE, type, element, count, bitwise_and, x[i] & y[i]) \
+    CS2X_VECTOR_EACH_BYTE(IN_PLACE, type, element, count, bitwise_or, x[i] | y[i]) \
+    CS2X_VECTOR_EACH_BYTE(IN_PLACE, type, element, count, xor, x[i] ^ y[i]) \
+    CS2X_VECTOR_EACH_BYTE(IN_PLACE, type, element, count, and_not, x[i] & ~y[i]) \
+    CS2X_VECTOR_FUNCTION type type##_ones_complement(type value) \
+    { \
+        unsigned char* x = (unsigned char*)value.e; \
+        int i; \
+        for (i = 0; i < (int)sizeof(value); i++) x[i] = (unsigned char)~x[i]; \
+        return value; \
+    } \
+    CS2X_VECTOR_FUNCTION type type##_conditional_select(type condition, type left, type right) \
+    { \
+        const unsigned char* which = (const unsigned char*)condition.e; \
+        unsigned char* x = (unsigned char*)left.e; \
+        const unsigned char* y = (const unsigned char*)right.e; \
+        int i; \
+        for (i = 0; i < (int)sizeof(left); i++) x[i] = (unsigned char)((which[i] & x[i]) | (~which[i] & y[i])); \
+        return left; \
+    } \
+    CS2X_VECTOR_EACH_EQUALS(IN_PLACE, type, element, count) \
+    CS2X_VECTOR_EACH_ORDER(IN_PLACE, type, element, count) \
+    CS2X_VECTOR_EACH_MIN_MAX(IN_PLACE, type, element, count) \
+    CS2X_VECTOR_EACH_SQUARE_ROOT(IN_PLACE, type, element, count)
+
+#define CS2X_VECTOR_PLAIN_SIGNED(type, element, count, wide, kind) \
+    CS2X_VECTOR_EACH_DIVIDE(IN_PLACE, type, element, count, kind) \
+    CS2X_VECTOR_EACH_UNARY(IN_PLACE, type, element, count, negate, (wide)0 - (wide)a[i]) \
+    CS2X_VECTOR_EACH_SIGNED_ABS(IN_PLACE, type, element, count, wide) \
+    CS2X_VECTOR_PLAIN_OF(type, element, count, wide)
+
+#define CS2X_VECTOR_PLAIN_UNSIGNED(type, element, count, wide, kind) \
+    CS2X_VECTOR_EACH_DIVIDE(IN_PLACE, type, element, count, kind) \
+    CS2X_VECTOR_EACH_UNARY(IN_PLACE, type, element, count, negate, (wide)0 - (wide)a[i]) \
+    CS2X_VECTOR_FUNCTION type type##_abs(type value) { return value; } \
+    CS2X_VECTOR_PLAIN_OF(type, element, count, wide)
+
+#define CS2X_VECTOR_PLAIN_FLOAT(type, element, count) \
+    CS2X_VECTOR_EACH_BINARY(IN_PLACE, type, element, count, divide, a[i] / b[i]) \
+    CS2X_VECTOR_EACH_UNARY(IN_PLACE, type, element, count, negate, -a[i]) \
+    CS2X_VECTOR_EACH_UNARY(IN_PLACE, type, element, count, abs, fabs(a[i])) \
+    CS2X_VECTOR_PLAIN_OF(type, element, count, element)
+
+#define CS2X_VECTOR_PLAIN(P, c8, c16, c32, c64) \
+    CS2X_VECTOR_PLAIN_TYPES(P, c8, c16, c32, c64) \
+    CS2X_VECTOR_PLAIN_SIGNED(P##sbyte, cs2x_int8, c8, cs2x_uint32, int32) \
+    CS2X_VECTOR_PLAIN_UNSIGNED(P##byte, cs2x_uint8, c8, cs2x_uint32, uint32) \
+    CS2X_VECTOR_PLAIN_SIGNED(P##int16, cs2x_int16, c16, cs2x_uint32, int32) \
+    CS2X_VECTOR_PLAIN_UNSIGNED(P##uint16, cs2x_uint16, c16, cs2x_uint32, uint32) \
+    CS2X_VECTOR_PLAIN_SIGNED(P##int32, cs2x_int32, c32, cs2x_uint32, int32) \
+    CS2X_VECTOR_PLAIN_UNSIGNED(P##uint32, cs2x_uint32, c32, cs2x_uint32, uint32) \
+    CS2X_VECTOR_PLAIN_SIGNED(P##int64, cs2x_int64, c64, cs2x_uint64, int64) \
+    CS2X_VECTOR_PLAIN_UNSIGNED(P##uint64, cs2x_uint64, c64, cs2x_uint64, uint64) \
+    CS2X_VECTOR_PLAIN_FLOAT(P##single, cs2x_single, c32) \
+    CS2X_VECTOR_PLAIN_FLOAT(P##double, cs2x_double, c64) \
+    CS2X_VECTOR_MOVE(P) \
+    CS2X_VECTOR_COMMON(P, c8, c16, c32, c64)
+
+/* ---- Two halves: every operation is the operation of the half, twice ----------------------- */
+
+#define CS2X_VECTOR_PAIR_BINARY(type, half, operation) \
+    CS2X_VECTOR_FUNCTION type type##_##operation(type left, type right) \
+    { \
+        left.lower = half##_##operation(left.lower, right.lower); \
+        left.upper = half##_##operation(left.upper, right.upper); \
+        return left; \
+    }
+
+#define CS2X_VECTOR_PAIR_UNARY(type, half, operation) \
+    CS2X_VECTOR_FUNCTION type type##_##operation(type value) \
+    { \
+        value.lower = half##_##operation(value.lower); \
+        value.upper = half##_##operation(value.upper); \
+        return value; \
+    }
+
+#define CS2X_VECTOR_PAIR_MOVE_OF(type, half) \
+    CS2X_VECTOR_FUNCTION type type##_load(const void* source) \
+    { \
+        type result; \
+        result.lower = half##_load(source); \
+        result.upper = half##_load((const char*)source + sizeof(result.lower)); \
+        return result; \
+    } \
+    CS2X_VECTOR_FUNCTION void type##_store(void* target, const type* self) \
+    { \
+        half##_store(target, &self->lower); \
+        half##_store((char*)target + sizeof(self->lower), &self->upper); \
+    }
+
+#define CS2X_VECTOR_PAIR_OF(type, half, element) \
+    CS2X_VECTOR_PAIR_MOVE_OF(type, half) \
+    CS2X_VECTOR_FUNCTION type type##_create(element value) \
+    { \
+        type result; \
+        result.lower = half##_create(value); \
+        result.upper = result.lower; \
+        return result; \
+    } \
+    CS2X_VECTOR_FUNCTION type type##_conditional_select(type condition, type left, type right) \
+    { \
+        left.lower = half##_conditional_select(condition.lower, left.lower, right.lower); \
+        left.upper = half##_conditional_select(condition.upper, left.upper, right.upper); \
+        return left; \
+    } \
+    CS2X_VECTOR_PAIR_BINARY(type, half, add) \
+    CS2X_VECTOR_PAIR_BINARY(type, half, subtract) \
+    CS2X_VECTOR_PAIR_BINARY(type, half, multiply) \
+    CS2X_VECTOR_PAIR_BINARY(type, half, divide) \
+    CS2X_VECTOR_PAIR_UNARY(type, half, negate) \
+    CS2X_VECTOR_PAIR_BINARY(type, half, bitwise_and) \
+    CS2X_VECTOR_PAIR_BINARY(type, half, bitwise_or) \
+    CS2X_VECTOR_PAIR_BINARY(type, half, xor) \
+    CS2X_VECTOR_PAIR_BINARY(type, half, and_not) \
+    CS2X_VECTOR_PAIR_UNARY(type, half, ones_complement) \
+    CS2X_VECTOR_PAIR_BINARY(type, half, equals) \
+    CS2X_VECTOR_PAIR_BINARY(type, half, less_than) \
+    CS2X_VECTOR_PAIR_BINARY(type, half, less_than_or_equal) \
+    CS2X_VECTOR_PAIR_BINARY(type, half, greater_than) \
+    CS2X_VECTOR_PAIR_BINARY(type, half, greater_than_or_equal) \
+    CS2X_VECTOR_PAIR_BINARY(type, half, min) \
+    CS2X_VECTOR_PAIR_BINARY(type, half, max) \
+    CS2X_VECTOR_PAIR_UNARY(type, half, abs) \
+    CS2X_VECTOR_PAIR_UNARY(type, half, square_root)
+
+#define CS2X_VECTOR_PAIR(P, H) \
+    CS2X_VECTOR_PAIR_TYPES(P, H) \
+    CS2X_VECTOR_PAIR_OF(P##sbyte, H##sbyte, cs2x_int8) \
+    CS2X_VECTOR_PAIR_OF(P##byte, H##byte, cs2x_uint8) \
+    CS2X_VECTOR_PAIR_OF(P##int16, H##int16, cs2x_int16) \
+    CS2X_VECTOR_PAIR_OF(P##uint16, H##uint16, cs2x_uint16) \
+    CS2X_VECTOR_PAIR_OF(P##int32, H##int32, cs2x_int32) \
+    CS2X_VECTOR_PAIR_OF(P##uint32, H##uint32, cs2x_uint32) \
+    CS2X_VECTOR_PAIR_OF(P##int64, H##int64, cs2x_int64) \
+    CS2X_VECTOR_PAIR_OF(P##uint64, H##uint64, cs2x_uint64) \
+    CS2X_VECTOR_PAIR_OF(P##single, H##single, cs2x_single) \
+    CS2X_VECTOR_PAIR_OF(P##double, H##double, cs2x_double)
 
 #if defined(CS2X_SIMD_GNU)
 
 /* ---- GCC and Clang: vector types and the C operators --------------------------------------- */
 
-#define CS2X_VECTOR_SPLAT_2(value) { value, value }
-#define CS2X_VECTOR_SPLAT_4(value) { value, value, value, value }
-#define CS2X_VECTOR_SPLAT_8(value) { value, value, value, value, value, value, value, value }
-#define CS2X_VECTOR_SPLAT_16(value) { value, value, value, value, value, value, value, value, value, value, value, value, value, value, value, value }
+/*
+ * "bytes" is the size of the vector. A vector type of the compiler is aligned to its size;
+ * "alignment" is the 16 bytes an object has at most (see the top of this file).
+ */
+#define CS2X_VECTOR_GNU_TYPES(P, bytes, alignment) \
+    typedef cs2x_int8 P##sbyte __attribute__((vector_size(bytes), aligned(alignment))); \
+    typedef cs2x_uint8 P##byte __attribute__((vector_size(bytes), aligned(alignment))); \
+    typedef cs2x_int16 P##int16 __attribute__((vector_size(bytes), aligned(alignment))); \
+    typedef cs2x_uint16 P##uint16 __attribute__((vector_size(bytes), aligned(alignment))); \
+    typedef cs2x_int32 P##int32 __attribute__((vector_size(bytes), aligned(alignment))); \
+    typedef cs2x_uint32 P##uint32 __attribute__((vector_size(bytes), aligned(alignment))); \
+    typedef cs2x_int64 P##int64 __attribute__((vector_size(bytes), aligned(alignment))); \
+    typedef cs2x_uint64 P##uint64 __attribute__((vector_size(bytes), aligned(alignment))); \
+    typedef cs2x_single P##single __attribute__((vector_size(bytes), aligned(alignment))); \
+    typedef cs2x_double P##double __attribute__((vector_size(bytes), aligned(alignment)));
 
-#define CS2X_VECTOR_BINARY(name, operation, EXPRESSION) \
-    CS2X_VECTOR_FUNCTION cs2x_vector_##name cs2x_vector_##name##_##operation(cs2x_vector_##name left, cs2x_vector_##name right) { return EXPRESSION; }
-#define CS2X_VECTOR_UNARY(name, operation, EXPRESSION) \
-    CS2X_VECTOR_FUNCTION cs2x_vector_##name cs2x_vector_##name##_##operation(cs2x_vector_##name value) { return EXPRESSION; }
+#define CS2X_VECTOR_SPLAT_1(v) { v }
+#define CS2X_VECTOR_SPLAT_2(v) { v, v }
+#define CS2X_VECTOR_SPLAT_4(v) { v, v, v, v }
+#define CS2X_VECTOR_SPLAT_8(v) { v, v, v, v, v, v, v, v }
+#define CS2X_VECTOR_SPLAT_16(v) { v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v }
+#define CS2X_VECTOR_SPLAT_32(v) { v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v }
+#define CS2X_VECTOR_SPLAT_64(v) \
+    { v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, \
+      v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v }
+
+#define CS2X_VECTOR_GNU_BINARY(type, operation, EXPRESSION) \
+    CS2X_VECTOR_FUNCTION type type##_##operation(type left, type right) { return EXPRESSION; }
+#define CS2X_VECTOR_GNU_UNARY(type, operation, EXPRESSION) \
+    CS2X_VECTOR_FUNCTION type type##_##operation(type value) { return EXPRESSION; }
 
 /*
  * "bits" is the vector of unsigned integers as wide as the elements. A cast between two
  * vector types keeps the bits, so a vector is cast to it for the operations on bits, and the
  * result of a comparison (all bits of an element set, or none) is cast to the vector type.
  */
-#define CS2X_VECTOR_OPERATORS(name, element, count, bits) \
-    CS2X_VECTOR_FUNCTION cs2x_vector_##name cs2x_vector_##name##_create(element value) \
+#define CS2X_VECTOR_GNU_OPERATORS(type, element, count, bits) \
+    CS2X_VECTOR_FUNCTION type type##_create(element value) \
     { \
-        cs2x_vector_##name result = CS2X_VECTOR_SPLAT_##count(value); \
+        type result = CS2X_VECTOR_SPLAT_##count(value); \
         return result; \
     } \
-    CS2X_VECTOR_BINARY(name, bitwise_and, (cs2x_vector_##name)((bits)left & (bits)right)) \
-    CS2X_VECTOR_BINARY(name, bitwise_or, (cs2x_vector_##name)((bits)left | (bits)right)) \
-    CS2X_VECTOR_BINARY(name, xor, (cs2x_vector_##name)((bits)left ^ (bits)right)) \
-    CS2X_VECTOR_BINARY(name, and_not, (cs2x_vector_##name)((bits)left & ~(bits)right)) \
-    CS2X_VECTOR_UNARY(name, ones_complement, (cs2x_vector_##name)~(bits)value) \
-    CS2X_VECTOR_FUNCTION cs2x_vector_##name cs2x_vector_##name##_conditional_select(cs2x_vector_##name condition, cs2x_vector_##name left, cs2x_vector_##name right) \
+    CS2X_VECTOR_GNU_BINARY(type, bitwise_and, (type)((bits)left & (bits)right)) \
+    CS2X_VECTOR_GNU_BINARY(type, bitwise_or, (type)((bits)left | (bits)right)) \
+    CS2X_VECTOR_GNU_BINARY(type, xor, (type)((bits)left ^ (bits)right)) \
+    CS2X_VECTOR_GNU_BINARY(type, and_not, (type)((bits)left & ~(bits)right)) \
+    CS2X_VECTOR_GNU_UNARY(type, ones_complement, (type)~(bits)value) \
+    CS2X_VECTOR_FUNCTION type type##_conditional_select(type condition, type left, type right) \
     { \
-        return (cs2x_vector_##name)(((bits)condition & (bits)left) | (~(bits)condition & (bits)right)); \
+        return (type)(((bits)condition & (bits)left) | (~(bits)condition & (bits)right)); \
     } \
-    CS2X_VECTOR_BINARY(name, equals, (cs2x_vector_##name)(left == right)) \
-    CS2X_VECTOR_BINARY(name, less_than, (cs2x_vector_##name)(left < right)) \
-    CS2X_VECTOR_BINARY(name, less_than_or_equal, (cs2x_vector_##name)(left <= right)) \
-    CS2X_VECTOR_BINARY(name, greater_than, (cs2x_vector_##name)(left > right)) \
-    CS2X_VECTOR_BINARY(name, greater_than_or_equal, (cs2x_vector_##name)(left >= right)) \
+    CS2X_VECTOR_GNU_BINARY(type, equals, (type)(left == right)) \
+    CS2X_VECTOR_GNU_BINARY(type, less_than, (type)(left < right)) \
+    CS2X_VECTOR_GNU_BINARY(type, less_than_or_equal, (type)(left <= right)) \
+    CS2X_VECTOR_GNU_BINARY(type, greater_than, (type)(left > right)) \
+    CS2X_VECTOR_GNU_BINARY(type, greater_than_or_equal, (type)(left >= right)) \
     /* "left < right ? left : right" for each element, which is also what the instructions for floats do with a NaN. */ \
-    CS2X_VECTOR_BINARY(name, min, (cs2x_vector_##name)(((bits)left & (bits)(left < right)) | ((bits)right & ~(bits)(left < right)))) \
-    CS2X_VECTOR_BINARY(name, max, (cs2x_vector_##name)(((bits)left & (bits)(left > right)) | ((bits)right & ~(bits)(left > right))))
+    CS2X_VECTOR_GNU_BINARY(type, min, (type)(((bits)left & (bits)(left < right)) | ((bits)right & ~(bits)(left < right)))) \
+    CS2X_VECTOR_GNU_BINARY(type, max, (type)(((bits)left & (bits)(left > right)) | ((bits)right & ~(bits)(left > right))))
 
 /*
  * Integers are added, subtracted and multiplied as unsigned integers: the bits are the same,
  * and a result that does not fit wraps around. No processor divides integers in a SIMD
  * register, so they are divided element by element.
  */
-#define CS2X_VECTOR_INTEGER(name, element, count, bits, kind) \
-    CS2X_VECTOR_OPERATORS(name, element, count, bits) \
-    CS2X_VECTOR_EACH_DIVIDE(name, element, count, kind) \
-    CS2X_VECTOR_BINARY(name, add, (cs2x_vector_##name)((bits)left + (bits)right)) \
-    CS2X_VECTOR_BINARY(name, subtract, (cs2x_vector_##name)((bits)left - (bits)right)) \
-    CS2X_VECTOR_BINARY(name, multiply, (cs2x_vector_##name)((bits)left * (bits)right)) \
-    CS2X_VECTOR_UNARY(name, negate, (cs2x_vector_##name)(-(bits)value)) \
-    CS2X_VECTOR_EACH_SQUARE_ROOT(name, element, count)
+#define CS2X_VECTOR_GNU_INTEGER(type, element, count, bits, kind) \
+    CS2X_VECTOR_GNU_OPERATORS(type, element, count, bits) \
+    CS2X_VECTOR_EACH_DIVIDE(COPIED, type, element, count, kind) \
+    CS2X_VECTOR_GNU_BINARY(type, add, (type)((bits)left + (bits)right)) \
+    CS2X_VECTOR_GNU_BINARY(type, subtract, (type)((bits)left - (bits)right)) \
+    CS2X_VECTOR_GNU_BINARY(type, multiply, (type)((bits)left * (bits)right)) \
+    CS2X_VECTOR_GNU_UNARY(type, negate, (type)(-(bits)value)) \
+    CS2X_VECTOR_EACH_SQUARE_ROOT(COPIED, type, element, count)
 
 /* (value ^ sign) - sign, where sign is all bits set for a negative element: the element negated, or itself. */
-#define CS2X_VECTOR_SIGNED(name, element, count, bits, kind) \
-    CS2X_VECTOR_INTEGER(name, element, count, bits, kind) \
-    CS2X_VECTOR_UNARY(name, abs, (cs2x_vector_##name)((((bits)value) ^ (bits)(value < 0)) - (bits)(value < 0)))
+#define CS2X_VECTOR_GNU_SIGNED(type, element, count, bits, kind) \
+    CS2X_VECTOR_GNU_INTEGER(type, element, count, bits, kind) \
+    CS2X_VECTOR_GNU_UNARY(type, abs, (type)((((bits)value) ^ (bits)(value < 0)) - (bits)(value < 0)))
 
-#define CS2X_VECTOR_UNSIGNED(name, element, count, bits, kind) \
-    CS2X_VECTOR_INTEGER(name, element, count, bits, kind) \
-    CS2X_VECTOR_UNARY(name, abs, value)
+#define CS2X_VECTOR_GNU_UNSIGNED(type, element, count, bits, kind) \
+    CS2X_VECTOR_GNU_INTEGER(type, element, count, bits, kind) \
+    CS2X_VECTOR_GNU_UNARY(type, abs, value)
 
 /* The sign of a float is its highest bit, which is the one bit of -0.0. */
-#define CS2X_VECTOR_FLOAT(name, element, count, bits, SQUARE_ROOT) \
-    CS2X_VECTOR_OPERATORS(name, element, count, bits) \
-    CS2X_VECTOR_BINARY(name, add, left + right) \
-    CS2X_VECTOR_BINARY(name, subtract, left - right) \
-    CS2X_VECTOR_BINARY(name, multiply, left * right) \
-    CS2X_VECTOR_BINARY(name, divide, left / right) \
-    CS2X_VECTOR_UNARY(name, negate, -value) \
-    CS2X_VECTOR_UNARY(name, abs, (cs2x_vector_##name)((bits)value & ~(bits)cs2x_vector_##name##_create((element)-0.0))) \
-    CS2X_VECTOR_UNARY(name, square_root, SQUARE_ROOT(value))
+#define CS2X_VECTOR_GNU_FLOAT(type, element, count, bits) \
+    CS2X_VECTOR_GNU_OPERATORS(type, element, count, bits) \
+    CS2X_VECTOR_GNU_BINARY(type, add, left + right) \
+    CS2X_VECTOR_GNU_BINARY(type, subtract, left - right) \
+    CS2X_VECTOR_GNU_BINARY(type, multiply, left * right) \
+    CS2X_VECTOR_GNU_BINARY(type, divide, left / right) \
+    CS2X_VECTOR_GNU_UNARY(type, negate, -value) \
+    CS2X_VECTOR_GNU_UNARY(type, abs, (type)((bits)value & ~(bits)type##_create((element)-0.0)))
 
-CS2X_VECTOR_SIGNED(sbyte, cs2x_int8, 16, cs2x_vector_byte, int32)
-CS2X_VECTOR_UNSIGNED(byte, cs2x_uint8, 16, cs2x_vector_byte, uint32)
-CS2X_VECTOR_SIGNED(int16, cs2x_int16, 8, cs2x_vector_uint16, int32)
-CS2X_VECTOR_UNSIGNED(uint16, cs2x_uint16, 8, cs2x_vector_uint16, uint32)
-CS2X_VECTOR_SIGNED(int32, cs2x_int32, 4, cs2x_vector_uint32, int32)
-CS2X_VECTOR_UNSIGNED(uint32, cs2x_uint32, 4, cs2x_vector_uint32, uint32)
-CS2X_VECTOR_SIGNED(int64, cs2x_int64, 2, cs2x_vector_uint64, int64)
-CS2X_VECTOR_UNSIGNED(uint64, cs2x_uint64, 2, cs2x_vector_uint64, uint64)
-CS2X_VECTOR_FLOAT(single, cs2x_single, 4, cs2x_vector_uint32, _mm_sqrt_ps)
-CS2X_VECTOR_FLOAT(double, cs2x_double, 2, cs2x_vector_uint64, _mm_sqrt_pd)
+/*
+ * The square root of floats is the one operation without a C operator. "ROOTS" writes it for
+ * the two float types of a vector type: with the instruction for registers of that width, or
+ * element by element for a vector of 64 bits, which has none.
+ */
+#define CS2X_VECTOR_GNU_ROOTS_64(P) \
+    CS2X_VECTOR_EACH_SQUARE_ROOT(COPIED, P##single, cs2x_single, 2) \
+    CS2X_VECTOR_EACH_SQUARE_ROOT(COPIED, P##double, cs2x_double, 1)
+#define CS2X_VECTOR_GNU_ROOTS_128(P) \
+    CS2X_VECTOR_GNU_UNARY(P##single, square_root, _mm_sqrt_ps(value)) \
+    CS2X_VECTOR_GNU_UNARY(P##double, square_root, _mm_sqrt_pd(value))
+#define CS2X_VECTOR_GNU_ROOTS_256(P) \
+    CS2X_VECTOR_GNU_UNARY(P##single, square_root, _mm256_sqrt_ps(value)) \
+    CS2X_VECTOR_GNU_UNARY(P##double, square_root, _mm256_sqrt_pd(value))
+#define CS2X_VECTOR_GNU_ROOTS_512(P) \
+    CS2X_VECTOR_GNU_UNARY(P##single, square_root, _mm512_sqrt_ps(value)) \
+    CS2X_VECTOR_GNU_UNARY(P##double, square_root, _mm512_sqrt_pd(value))
 
-CS2X_VECTOR_COMMON(sbyte, cs2x_int8, 16, cs2x_uint32)
-CS2X_VECTOR_COMMON(byte, cs2x_uint8, 16, cs2x_uint32)
-CS2X_VECTOR_COMMON(int16, cs2x_int16, 8, cs2x_uint32)
-CS2X_VECTOR_COMMON(uint16, cs2x_uint16, 8, cs2x_uint32)
-CS2X_VECTOR_COMMON(int32, cs2x_int32, 4, cs2x_uint32)
-CS2X_VECTOR_COMMON(uint32, cs2x_uint32, 4, cs2x_uint32)
-CS2X_VECTOR_COMMON(int64, cs2x_int64, 2, cs2x_uint64)
-CS2X_VECTOR_COMMON(uint64, cs2x_uint64, 2, cs2x_uint64)
-CS2X_VECTOR_COMMON(single, cs2x_single, 4, cs2x_single)
-CS2X_VECTOR_COMMON(double, cs2x_double, 2, cs2x_double)
+#define CS2X_VECTOR_GNU(P, bytes, alignment, c8, c16, c32, c64, ROOTS) \
+    CS2X_VECTOR_GNU_TYPES(P, bytes, alignment) \
+    CS2X_VECTOR_GNU_SIGNED(P##sbyte, cs2x_int8, c8, P##byte, int32) \
+    CS2X_VECTOR_GNU_UNSIGNED(P##byte, cs2x_uint8, c8, P##byte, uint32) \
+    CS2X_VECTOR_GNU_SIGNED(P##int16, cs2x_int16, c16, P##uint16, int32) \
+    CS2X_VECTOR_GNU_UNSIGNED(P##uint16, cs2x_uint16, c16, P##uint16, uint32) \
+    CS2X_VECTOR_GNU_SIGNED(P##int32, cs2x_int32, c32, P##uint32, int32) \
+    CS2X_VECTOR_GNU_UNSIGNED(P##uint32, cs2x_uint32, c32, P##uint32, uint32) \
+    CS2X_VECTOR_GNU_SIGNED(P##int64, cs2x_int64, c64, P##uint64, int64) \
+    CS2X_VECTOR_GNU_UNSIGNED(P##uint64, cs2x_uint64, c64, P##uint64, uint64) \
+    CS2X_VECTOR_GNU_FLOAT(P##single, cs2x_single, c32, P##uint32) \
+    CS2X_VECTOR_GNU_FLOAT(P##double, cs2x_double, c64, P##uint64) \
+    ROOTS(P) \
+    CS2X_VECTOR_MOVE(P)
+
+/* One register of that many bits. The set does not matter here: the compiler was given it. */
+#define CS2X_VECTOR_REGISTER_64(P) CS2X_VECTOR_GNU(P, 8, 8, 8, 4, 2, 1, CS2X_VECTOR_GNU_ROOTS_64)
+#define CS2X_VECTOR_REGISTER_128(P, set) CS2X_VECTOR_GNU(P, 16, 16, 16, 8, 4, 2, CS2X_VECTOR_GNU_ROOTS_128)
+#define CS2X_VECTOR_REGISTER_256(P) CS2X_VECTOR_GNU(P, 32, 16, 32, 16, 8, 4, CS2X_VECTOR_GNU_ROOTS_256)
+#define CS2X_VECTOR_REGISTER_512(P) CS2X_VECTOR_GNU(P, 64, 16, 64, 32, 16, 8, CS2X_VECTOR_GNU_ROOTS_512)
+
+#elif defined(CS2X_SIMD_INTRINSICS)
+
+/* ---- Visual C++: the intrinsics ------------------------------------------------------------ */
+
+/*
+ * The macros here are written once for registers of 128 and of 256 bits. They take
+ *
+ *   MM      what the names of the intrinsics start with: _mm or _mm256
+ *   W       the bits of the register: 128 or 256
+ *   K       the kind of register an operation is done in, as the name of its type ends:
+ *           128i, 128, 128d, 256i, 256 or 256d (__m128i is a register of integers, __m128 of
+ *           floats and __m128d of doubles)
+ *   MODE    how an operation without an instruction reaches the elements (see above)
+ *
+ * A vector of 128 bits is the register type itself. A vector of 256 bits is a struct of its
+ * elements that is loaded into a register and stored from it around each operation: __m256
+ * is aligned to 32 bytes, which an object of the program is not.
+ */
+#define CS2X_VECTOR_M128_TYPES(P) \
+    typedef __m128i P##sbyte; \
+    typedef __m128i P##byte; \
+    typedef __m128i P##int16; \
+    typedef __m128i P##uint16; \
+    typedef __m128i P##int32; \
+    typedef __m128i P##uint32; \
+    typedef __m128i P##int64; \
+    typedef __m128i P##uint64; \
+    typedef __m128 P##single; \
+    typedef __m128d P##double;
+
+#define CS2X_VECTOR_LOAD_128i(vector) (vector)
+#define CS2X_VECTOR_LOAD_128(vector) (vector)
+#define CS2X_VECTOR_LOAD_128d(vector) (vector)
+#define CS2X_VECTOR_STORE_128i(type, EXPRESSION) return EXPRESSION;
+#define CS2X_VECTOR_STORE_128(type, EXPRESSION) return EXPRESSION;
+#define CS2X_VECTOR_STORE_128d(type, EXPRESSION) return EXPRESSION;
+
+#define CS2X_VECTOR_LOAD_256i(vector) _mm256_loadu_si256((const __m256i*)(vector).e)
+#define CS2X_VECTOR_LOAD_256(vector) _mm256_loadu_ps((vector).e)
+#define CS2X_VECTOR_LOAD_256d(vector) _mm256_loadu_pd((vector).e)
+#define CS2X_VECTOR_STORE_256i(type, EXPRESSION) type result; _mm256_storeu_si256((__m256i*)result.e, EXPRESSION); return result;
+#define CS2X_VECTOR_STORE_256(type, EXPRESSION) type result; _mm256_storeu_ps(result.e, EXPRESSION); return result;
+#define CS2X_VECTOR_STORE_256d(type, EXPRESSION) type result; _mm256_storeu_pd(result.e, EXPRESSION); return result;
+
+/* EXPRESSION is written with the registers "left" and "right", or "value", or "condition", "left" and "right". */
+#define CS2X_VECTOR_M_CREATE(type, element, K, EXPRESSION) \
+    CS2X_VECTOR_FUNCTION type type##_create(element value) \
+    { \
+        CS2X_VECTOR_STORE_##K(type, EXPRESSION) \
+    }
+#define CS2X_VECTOR_M_BINARY(type, K, operation, EXPRESSION) \
+    CS2X_VECTOR_FUNCTION type type##_##operation(type left_vector, type right_vector) \
+    { \
+        __m##K left = CS2X_VECTOR_LOAD_##K(left_vector); \
+        __m##K right = CS2X_VECTOR_LOAD_##K(right_vector); \
+        CS2X_VECTOR_STORE_##K(type, EXPRESSION) \
+    }
+#define CS2X_VECTOR_M_UNARY(type, K, operation, EXPRESSION) \
+    CS2X_VECTOR_FUNCTION type type##_##operation(type value_vector) \
+    { \
+        __m##K value = CS2X_VECTOR_LOAD_##K(value_vector); \
+        CS2X_VECTOR_STORE_##K(type, EXPRESSION) \
+    }
+#define CS2X_VECTOR_M_SELECT(type, K, EXPRESSION) \
+    CS2X_VECTOR_FUNCTION type type##_conditional_select(type condition_vector, type left_vector, type right_vector) \
+    { \
+        __m##K condition = CS2X_VECTOR_LOAD_##K(condition_vector); \
+        __m##K left = CS2X_VECTOR_LOAD_##K(left_vector); \
+        __m##K right = CS2X_VECTOR_LOAD_##K(right_vector); \
+        CS2X_VECTOR_STORE_##K(type, EXPRESSION) \
+    }
+
+/* What every integer vector has an instruction for. "width" is the number of bits of an element, as the intrinsics name it. */
+#define CS2X_VECTOR_M_INTEGER(type, element, count, width, kind, MM, W, MODE, CREATE) \
+    CS2X_VECTOR_M_CREATE(type, element, W##i, CREATE) \
+    CS2X_VECTOR_M_BINARY(type, W##i, add, MM##_add_epi##width(left, right)) \
+    CS2X_VECTOR_M_BINARY(type, W##i, subtract, MM##_sub_epi##width(left, right)) \
+    CS2X_VECTOR_M_UNARY(type, W##i, negate, MM##_sub_epi##width(MM##_setzero_si##W(), value)) \
+    CS2X_VECTOR_M_BINARY(type, W##i, bitwise_and, MM##_and_si##W(left, right)) \
+    CS2X_VECTOR_M_BINARY(type, W##i, bitwise_or, MM##_or_si##W(left, right)) \
+    CS2X_VECTOR_M_BINARY(type, W##i, xor, MM##_xor_si##W(left, right)) \
+    CS2X_VECTOR_M_BINARY(type, W##i, and_not, MM##_andnot_si##W(right, left)) \
+    CS2X_VECTOR_M_UNARY(type, W##i, ones_complement, MM##_xor_si##W(value, MM##_set1_epi32(-1))) \
+    CS2X_VECTOR_M_SELECT(type, W##i, MM##_or_si##W(MM##_and_si##W(condition, left), MM##_andnot_si##W(condition, right))) \
+    CS2X_VECTOR_M_BINARY(type, W##i, equals, MM##_cmpeq_epi##width(left, right)) \
+    CS2X_VECTOR_EACH_DIVIDE(MODE, type, element, count, kind) \
+    CS2X_VECTOR_EACH_SQUARE_ROOT(MODE, type, element, count)
+
+/* The comparisons of signed integers, from the one instruction there is: greater than. */
+#define CS2X_VECTOR_M_SIGNED_ORDER(type, width, MM, W) \
+    CS2X_VECTOR_M_BINARY(type, W##i, less_than, MM##_cmpgt_epi##width(right, left)) \
+    CS2X_VECTOR_M_BINARY(type, W##i, less_than_or_equal, MM##_xor_si##W(MM##_cmpgt_epi##width(left, right), MM##_set1_epi32(-1))) \
+    CS2X_VECTOR_M_BINARY(type, W##i, greater_than, MM##_cmpgt_epi##width(left, right)) \
+    CS2X_VECTOR_M_BINARY(type, W##i, greater_than_or_equal, MM##_xor_si##W(MM##_cmpgt_epi##width(right, left), MM##_set1_epi32(-1)))
+
+/* The comparisons of unsigned integers, from the smaller and the larger of two: left <= right where the smaller is left. */
+#define CS2X_VECTOR_M_UNSIGNED_ORDER(type, width, MM, W) \
+    CS2X_VECTOR_M_BINARY(type, W##i, less_than, MM##_xor_si##W(MM##_cmpeq_epi##width(MM##_max_epu##width(left, right), left), MM##_set1_epi32(-1))) \
+    CS2X_VECTOR_M_BINARY(type, W##i, less_than_or_equal, MM##_cmpeq_epi##width(MM##_min_epu##width(left, right), left)) \
+    CS2X_VECTOR_M_BINARY(type, W##i, greater_than, MM##_xor_si##W(MM##_cmpeq_epi##width(MM##_min_epu##width(left, right), left), MM##_set1_epi32(-1))) \
+    CS2X_VECTOR_M_BINARY(type, W##i, greater_than_or_equal, MM##_cmpeq_epi##width(MM##_max_epu##width(left, right), left))
+
+/* The smaller or the larger of two signed elements, chosen by a comparison, where the set has no instruction for it. */
+#define CS2X_VECTOR_M_SIGNED_CHOICE(type, width, MM, W) \
+    CS2X_VECTOR_M_BINARY(type, W##i, min, MM##_or_si##W(MM##_and_si##W(MM##_cmpgt_epi##width(right, left), left), MM##_andnot_si##W(MM##_cmpgt_epi##width(right, left), right))) \
+    CS2X_VECTOR_M_BINARY(type, W##i, max, MM##_or_si##W(MM##_and_si##W(MM##_cmpgt_epi##width(left, right), left), MM##_andnot_si##W(MM##_cmpgt_epi##width(left, right), right)))
+
+/* (value ^ sign) - sign, where sign is all bits set for a negative element: the element negated, or itself. */
+#define CS2X_VECTOR_M_SIGNED_ABS(type, width, MM, W) \
+    CS2X_VECTOR_M_UNARY(type, W##i, abs, MM##_sub_epi##width(MM##_xor_si##W(value, MM##_cmpgt_epi##width(MM##_setzero_si##W(), value)), MM##_cmpgt_epi##width(MM##_setzero_si##W(), value)))
+
+#define CS2X_VECTOR_M_MIN_MAX(type, W, MM, suffix) \
+    CS2X_VECTOR_M_BINARY(type, W##i, min, MM##_min_##suffix(left, right)) \
+    CS2X_VECTOR_M_BINARY(type, W##i, max, MM##_max_##suffix(left, right))
+
+/* The comparisons of floats: an instruction each with registers of 128 bits, and one with a number for the kind of comparison with 256. */
+#define CS2X_VECTOR_M_COMPARE_128(kind, how, left, right) _mm_cmp##how##_##kind(left, right)
+#define CS2X_VECTOR_M_COMPARE_256(kind, how, left, right) _mm256_cmp_##kind(left, right, CS2X_VECTOR_M_COMPARE_##how)
+#define CS2X_VECTOR_M_COMPARE_eq _CMP_EQ_OQ
+#define CS2X_VECTOR_M_COMPARE_lt _CMP_LT_OQ
+#define CS2X_VECTOR_M_COMPARE_le _CMP_LE_OQ
+#define CS2X_VECTOR_M_COMPARE_gt _CMP_GT_OQ
+#define CS2X_VECTOR_M_COMPARE_ge _CMP_GE_OQ
+
+/*
+ * Floats have an instruction for everything. "kind" is ps or pd, as the intrinsics name it.
+ * The sign of a float is its highest bit, which is the one bit of -0.0.
+ */
+#define CS2X_VECTOR_M_FLOAT(type, element, kind, MM, W, K) \
+    CS2X_VECTOR_M_CREATE(type, element, K, MM##_set1_##kind(value)) \
+    CS2X_VECTOR_M_BINARY(type, K, add, MM##_add_##kind(left, right)) \
+    CS2X_VECTOR_M_BINARY(type, K, subtract, MM##_sub_##kind(left, right)) \
+    CS2X_VECTOR_M_BINARY(type, K, multiply, MM##_mul_##kind(left, right)) \
+    CS2X_VECTOR_M_BINARY(type, K, divide, MM##_div_##kind(left, right)) \
+    CS2X_VECTOR_M_UNARY(type, K, negate, MM##_xor_##kind(value, MM##_set1_##kind((element)-0.0))) \
+    CS2X_VECTOR_M_BINARY(type, K, bitwise_and, MM##_and_##kind(left, right)) \
+    CS2X_VECTOR_M_BINARY(type, K, bitwise_or, MM##_or_##kind(left, right)) \
+    CS2X_VECTOR_M_BINARY(type, K, xor, MM##_xor_##kind(left, right)) \
+    CS2X_VECTOR_M_BINARY(type, K, and_not, MM##_andnot_##kind(right, left)) \
+    CS2X_VECTOR_M_UNARY(type, K, ones_complement, MM##_xor_##kind(value, MM##_castsi##W##_##kind(MM##_set1_epi32(-1)))) \
+    CS2X_VECTOR_M_SELECT(type, K, MM##_or_##kind(MM##_and_##kind(condition, left), MM##_andnot_##kind(condition, right))) \
+    CS2X_VECTOR_M_BINARY(type, K, equals, CS2X_VECTOR_M_COMPARE_##W(kind, eq, left, right)) \
+    CS2X_VECTOR_M_BINARY(type, K, less_than, CS2X_VECTOR_M_COMPARE_##W(kind, lt, left, right)) \
+    CS2X_VECTOR_M_BINARY(type, K, less_than_or_equal, CS2X_VECTOR_M_COMPARE_##W(kind, le, left, right)) \
+    CS2X_VECTOR_M_BINARY(type, K, greater_than, CS2X_VECTOR_M_COMPARE_##W(kind, gt, left, right)) \
+    CS2X_VECTOR_M_BINARY(type, K, greater_than_or_equal, CS2X_VECTOR_M_COMPARE_##W(kind, ge, left, right)) \
+    CS2X_VECTOR_M_BINARY(type, K, min, MM##_min_##kind(left, right)) \
+    CS2X_VECTOR_M_BINARY(type, K, max, MM##_max_##kind(left, right)) \
+    CS2X_VECTOR_M_UNARY(type, K, abs, MM##_andnot_##kind(MM##_set1_##kind((element)-0.0), value)) \
+    CS2X_VECTOR_M_UNARY(type, K, square_root, MM##_sqrt_##kind(value))
+
+/*
+ * SSE2. It multiplies integers of 16 bits, compares signed integers of 8, 16 and 32 bits, and
+ * has the smaller and the larger of two bytes and of two shorts. The rest is done element by
+ * element or chosen by a comparison.
+ */
+#define CS2X_VECTOR_M_SSE2(P, MM, W, MODE, c8, c16, c32, c64) \
+    CS2X_VECTOR_M_INTEGER(P##sbyte, cs2x_int8, c8, 8, int32, MM, W, MODE, MM##_set1_epi8((char)value)) \
+    CS2X_VECTOR_EACH_MULTIPLY(MODE, P##sbyte, cs2x_int8, c8, cs2x_uint32) \
+    CS2X_VECTOR_M_SIGNED_ORDER(P##sbyte, 8, MM, W) \
+    CS2X_VECTOR_M_SIGNED_CHOICE(P##sbyte, 8, MM, W) \
+    CS2X_VECTOR_M_SIGNED_ABS(P##sbyte, 8, MM, W) \
+    \
+    CS2X_VECTOR_M_INTEGER(P##byte, cs2x_uint8, c8, 8, uint32, MM, W, MODE, MM##_set1_epi8((char)value)) \
+    CS2X_VECTOR_EACH_MULTIPLY(MODE, P##byte, cs2x_uint8, c8, cs2x_uint32) \
+    CS2X_VECTOR_M_UNSIGNED_ORDER(P##byte, 8, MM, W) \
+    CS2X_VECTOR_M_MIN_MAX(P##byte, W, MM, epu8) \
+    CS2X_VECTOR_M_UNARY(P##byte, W##i, abs, value) \
+    \
+    CS2X_VECTOR_M_INTEGER(P##int16, cs2x_int16, c16, 16, int32, MM, W, MODE, MM##_set1_epi16((short)value)) \
+    CS2X_VECTOR_M_BINARY(P##int16, W##i, multiply, MM##_mullo_epi16(left, right)) \
+    CS2X_VECTOR_M_SIGNED_ORDER(P##int16, 16, MM, W) \
+    CS2X_VECTOR_M_MIN_MAX(P##int16, W, MM, epi16) \
+    CS2X_VECTOR_M_SIGNED_ABS(P##int16, 16, MM, W) \
+    \
+    CS2X_VECTOR_M_INTEGER(P##uint16, cs2x_uint16, c16, 16, uint32, MM, W, MODE, MM##_set1_epi16((short)value)) \
+    CS2X_VECTOR_M_BINARY(P##uint16, W##i, multiply, MM##_mullo_epi16(left, right)) \
+    CS2X_VECTOR_EACH_ORDER(MODE, P##uint16, cs2x_uint16, c16) \
+    CS2X_VECTOR_EACH_MIN_MAX(MODE, P##uint16, cs2x_uint16, c16) \
+    CS2X_VECTOR_M_UNARY(P##uint16, W##i, abs, value) \
+    \
+    CS2X_VECTOR_M_INTEGER(P##int32, cs2x_int32, c32, 32, int32, MM, W, MODE, MM##_set1_epi32((int)value)) \
+    CS2X_VECTOR_EACH_MULTIPLY(MODE, P##int32, cs2x_int32, c32, cs2x_uint32) \
+    CS2X_VECTOR_M_SIGNED_ORDER(P##int32, 32, MM, W) \
+    CS2X_VECTOR_M_SIGNED_CHOICE(P##int32, 32, MM, W) \
+    CS2X_VECTOR_M_SIGNED_ABS(P##int32, 32, MM, W) \
+    \
+    CS2X_VECTOR_M_INTEGER(P##uint32, cs2x_uint32, c32, 32, uint32, MM, W, MODE, MM##_set1_epi32((int)value)) \
+    CS2X_VECTOR_EACH_MULTIPLY(MODE, P##uint32, cs2x_uint32, c32, cs2x_uint32) \
+    CS2X_VECTOR_EACH_ORDER(MODE, P##uint32, cs2x_uint32, c32) \
+    CS2X_VECTOR_EACH_MIN_MAX(MODE, P##uint32, cs2x_uint32, c32) \
+    CS2X_VECTOR_M_UNARY(P##uint32, W##i, abs, value) \
+    \
+    CS2X_VECTOR_M_INTEGER_64(P##int64, cs2x_int64, c64, int64, MM, W, MODE) \
+    CS2X_VECTOR_EACH_ORDER(MODE, P##int64, cs2x_int64, c64) \
+    CS2X_VECTOR_EACH_MIN_MAX(MODE, P##int64, cs2x_int64, c64) \
+    CS2X_VECTOR_EACH_SIGNED_ABS(MODE, P##int64, cs2x_int64, c64, cs2x_uint64) \
+    \
+    CS2X_VECTOR_M_INTEGER_64(P##uint64, cs2x_uint64, c64, uint64, MM, W, MODE) \
+    CS2X_VECTOR_EACH_ORDER(MODE, P##uint64, cs2x_uint64, c64) \
+    CS2X_VECTOR_EACH_MIN_MAX(MODE, P##uint64, cs2x_uint64, c64) \
+    CS2X_VECTOR_M_UNARY(P##uint64, W##i, abs, value) \
+    \
+    CS2X_VECTOR_M_FLOAT(P##single, cs2x_single, ps, MM, W, W) \
+    CS2X_VECTOR_M_FLOAT(P##double, cs2x_double, pd, MM, W, W##d)
+
+/* SSE2 does not compare integers of 64 bits, so "equals" is not the instruction CS2X_VECTOR_M_INTEGER takes. */
+#define CS2X_VECTOR_M_INTEGER_64(type, element, count, kind, MM, W, MODE) \
+    CS2X_VECTOR_M_CREATE(type, element, W##i, MM##_set1_epi64x((cs2x_int64)value)) \
+    CS2X_VECTOR_M_BINARY(type, W##i, add, MM##_add_epi64(left, right)) \
+    CS2X_VECTOR_M_BINARY(type, W##i, subtract, MM##_sub_epi64(left, right)) \
+    CS2X_VECTOR_M_UNARY(type, W##i, negate, MM##_sub_epi64(MM##_setzero_si##W(), value)) \
+    CS2X_VECTOR_M_BINARY(type, W##i, bitwise_and, MM##_and_si##W(left, right)) \
+    CS2X_VECTOR_M_BINARY(type, W##i, bitwise_or, MM##_or_si##W(left, right)) \
+    CS2X_VECTOR_M_BINARY(type, W##i, xor, MM##_xor_si##W(left, right)) \
+    CS2X_VECTOR_M_BINARY(type, W##i, and_not, MM##_andnot_si##W(right, left)) \
+    CS2X_VECTOR_M_UNARY(type, W##i, ones_complement, MM##_xor_si##W(value, MM##_set1_epi32(-1))) \
+    CS2X_VECTOR_M_SELECT(type, W##i, MM##_or_si##W(MM##_and_si##W(condition, left), MM##_andnot_si##W(condition, right))) \
+    CS2X_VECTOR_EACH_EQUALS(MODE, type, element, count) \
+    CS2X_VECTOR_EACH_MULTIPLY(MODE, type, element, count, cs2x_uint64) \
+    CS2X_VECTOR_EACH_DIVIDE(MODE, type, element, count, kind) \
+    CS2X_VECTOR_EACH_SQUARE_ROOT(MODE, type, element, count)
+
+/*
+ * SSE4.2 with registers of 128 bits, and AVX2 with registers of 256, which has the same
+ * instructions for them. Beyond SSE2: integers of 32 bits are multiplied, every integer but
+ * those of 64 bits has the smaller and the larger of two and an absolute value, and signed
+ * integers of 64 bits are compared.
+ */
+#define CS2X_VECTOR_M_SSE42(P, MM, W, MODE, c8, c16, c32, c64) \
+    CS2X_VECTOR_M_INTEGER(P##sbyte, cs2x_int8, c8, 8, int32, MM, W, MODE, MM##_set1_epi8((char)value)) \
+    CS2X_VECTOR_EACH_MULTIPLY(MODE, P##sbyte, cs2x_int8, c8, cs2x_uint32) \
+    CS2X_VECTOR_M_SIGNED_ORDER(P##sbyte, 8, MM, W) \
+    CS2X_VECTOR_M_MIN_MAX(P##sbyte, W, MM, epi8) \
+    CS2X_VECTOR_M_UNARY(P##sbyte, W##i, abs, MM##_abs_epi8(value)) \
+    \
+    CS2X_VECTOR_M_INTEGER(P##byte, cs2x_uint8, c8, 8, uint32, MM, W, MODE, MM##_set1_epi8((char)value)) \
+    CS2X_VECTOR_EACH_MULTIPLY(MODE, P##byte, cs2x_uint8, c8, cs2x_uint32) \
+    CS2X_VECTOR_M_UNSIGNED_ORDER(P##byte, 8, MM, W) \
+    CS2X_VECTOR_M_MIN_MAX(P##byte, W, MM, epu8) \
+    CS2X_VECTOR_M_UNARY(P##byte, W##i, abs, value) \
+    \
+    CS2X_VECTOR_M_INTEGER(P##int16, cs2x_int16, c16, 16, int32, MM, W, MODE, MM##_set1_epi16((short)value)) \
+    CS2X_VECTOR_M_BINARY(P##int16, W##i, multiply, MM##_mullo_epi16(left, right)) \
+    CS2X_VECTOR_M_SIGNED_ORDER(P##int16, 16, MM, W) \
+    CS2X_VECTOR_M_MIN_MAX(P##int16, W, MM, epi16) \
+    CS2X_VECTOR_M_UNARY(P##int16, W##i, abs, MM##_abs_epi16(value)) \
+    \
+    CS2X_VECTOR_M_INTEGER(P##uint16, cs2x_uint16, c16, 16, uint32, MM, W, MODE, MM##_set1_epi16((short)value)) \
+    CS2X_VECTOR_M_BINARY(P##uint16, W##i, multiply, MM##_mullo_epi16(left, right)) \
+    CS2X_VECTOR_M_UNSIGNED_ORDER(P##uint16, 16, MM, W) \
+    CS2X_VECTOR_M_MIN_MAX(P##uint16, W, MM, epu16) \
+    CS2X_VECTOR_M_UNARY(P##uint16, W##i, abs, value) \
+    \
+    CS2X_VECTOR_M_INTEGER(P##int32, cs2x_int32, c32, 32, int32, MM, W, MODE, MM##_set1_epi32((int)value)) \
+    CS2X_VECTOR_M_BINARY(P##int32, W##i, multiply, MM##_mullo_epi32(left, right)) \
+    CS2X_VECTOR_M_SIGNED_ORDER(P##int32, 32, MM, W) \
+    CS2X_VECTOR_M_MIN_MAX(P##int32, W, MM, epi32) \
+    CS2X_VECTOR_M_UNARY(P##int32, W##i, abs, MM##_abs_epi32(value)) \
+    \
+    CS2X_VECTOR_M_INTEGER(P##uint32, cs2x_uint32, c32, 32, uint32, MM, W, MODE, MM##_set1_epi32((int)value)) \
+    CS2X_VECTOR_M_BINARY(P##uint32, W##i, multiply, MM##_mullo_epi32(left, right)) \
+    CS2X_VECTOR_M_UNSIGNED_ORDER(P##uint32, 32, MM, W) \
+    CS2X_VECTOR_M_MIN_MAX(P##uint32, W, MM, epu32) \
+    CS2X_VECTOR_M_UNARY(P##uint32, W##i, abs, value) \
+    \
+    CS2X_VECTOR_M_INTEGER(P##int64, cs2x_int64, c64, 64, int64, MM, W, MODE, MM##_set1_epi64x((cs2x_int64)value)) \
+    CS2X_VECTOR_EACH_MULTIPLY(MODE, P##int64, cs2x_int64, c64, cs2x_uint64) \
+    CS2X_VECTOR_M_SIGNED_ORDER(P##int64, 64, MM, W) \
+    CS2X_VECTOR_M_SIGNED_CHOICE(P##int64, 64, MM, W) \
+    CS2X_VECTOR_M_SIGNED_ABS(P##int64, 64, MM, W) \
+    \
+    CS2X_VECTOR_M_INTEGER(P##uint64, cs2x_uint64, c64, 64, uint64, MM, W, MODE, MM##_set1_epi64x((cs2x_int64)value)) \
+    CS2X_VECTOR_EACH_MULTIPLY(MODE, P##uint64, cs2x_uint64, c64, cs2x_uint64) \
+    CS2X_VECTOR_EACH_ORDER(MODE, P##uint64, cs2x_uint64, c64) \
+    CS2X_VECTOR_EACH_MIN_MAX(MODE, P##uint64, cs2x_uint64, c64) \
+    CS2X_VECTOR_M_UNARY(P##uint64, W##i, abs, value) \
+    \
+    CS2X_VECTOR_M_FLOAT(P##single, cs2x_single, ps, MM, W, W) \
+    CS2X_VECTOR_M_FLOAT(P##double, cs2x_double, pd, MM, W, W##d)
+
+/* One register of 128 bits, with the instructions of the set (1 to 4): SSE2 for set 1, and those of SSE4.2 for every set above it. */
+#define CS2X_VECTOR_M128_SET_1(P) CS2X_VECTOR_M_SSE2(P, _mm, 128, COPIED, 16, 8, 4, 2)
+#define CS2X_VECTOR_M128_SET_2(P) CS2X_VECTOR_M_SSE42(P, _mm, 128, COPIED, 16, 8, 4, 2)
+#define CS2X_VECTOR_M128_SET_3(P) CS2X_VECTOR_M_SSE42(P, _mm, 128, COPIED, 16, 8, 4, 2)
+#define CS2X_VECTOR_M128_SET_4(P) CS2X_VECTOR_M_SSE42(P, _mm, 128, COPIED, 16, 8, 4, 2)
+#define CS2X_VECTOR_M128_SET(P, set) CS2X_VECTOR_M128_SET_##set(P)
+
+#define CS2X_VECTOR_REGISTER_128(P, set) \
+    CS2X_VECTOR_M128_TYPES(P) \
+    CS2X_VECTOR_M128_SET(P, set) \
+    CS2X_VECTOR_MOVE(P)
+
+/* One register of 256 bits, with AVX2. */
+#define CS2X_VECTOR_REGISTER_256(P) \
+    CS2X_VECTOR_PLAIN_TYPES(P, 32, 16, 8, 4) \
+    CS2X_VECTOR_M_SSE42(P, _mm256, 256, IN_PLACE, 32, 16, 8, 4) \
+    CS2X_VECTOR_MOVE(P)
+
+#endif
+
+#endif /* CS2X_VECTOR_FUNCTION */
+
+#define CS2X_VECTOR_HALVES(P, H, KIND) \
+    CS2X_VECTOR_HALVES_OF(P##sbyte, H##sbyte, KIND) \
+    CS2X_VECTOR_HALVES_OF(P##byte, H##byte, KIND) \
+    CS2X_VECTOR_HALVES_OF(P##int16, H##int16, KIND) \
+    CS2X_VECTOR_HALVES_OF(P##uint16, H##uint16, KIND) \
+    CS2X_VECTOR_HALVES_OF(P##int32, H##int32, KIND) \
+    CS2X_VECTOR_HALVES_OF(P##uint32, H##uint32, KIND) \
+    CS2X_VECTOR_HALVES_OF(P##int64, H##int64, KIND) \
+    CS2X_VECTOR_HALVES_OF(P##uint64, H##uint64, KIND) \
+    CS2X_VECTOR_HALVES_OF(P##single, H##single, KIND) \
+    CS2X_VECTOR_HALVES_OF(P##double, H##double, KIND)
+
+/* ---- The five vector types ----------------------------------------------------------------- */
+
+/*
+ * Each type is written here in the way its set and the side decide: one register, two halves
+ * (whose names start with the name of the type and "half_", and with "quarter_" for the halves
+ * of a half), or plain C.
+ *
+ * Each is a part of its own for the C emitter (the lines with a "feature" mark at their end,
+ * see CEmitter.WithoutFeatureParts): a program gets the parts of the vector types it uses,
+ * and nothing of the others. A part with two names is for programs that use both types.
+ */
+
+#if 1 /* cs2x-feature: vectors-64 */
+/* Vector64<T> */
+#if CS2X_VECTOR64_REGISTER == 64
+CS2X_VECTOR_REGISTER_64(cs2x_vector64_)
+CS2X_VECTOR_COMMON(cs2x_vector64_, 8, 4, 2, 1)
+#else
+CS2X_VECTOR_PLAIN(cs2x_vector64_, 8, 4, 2, 1)
+#endif
+#endif /* cs2x-feature */
+
+#if 1 /* cs2x-feature: vectors-128 */
+/* Vector128<T> */
+#if CS2X_VECTOR128_REGISTER == 128
+CS2X_VECTOR_REGISTER_128(cs2x_vector128_, CS2X_SIMD_VECTOR128)
+CS2X_VECTOR_COMMON(cs2x_vector128_, 16, 8, 4, 2)
+#else
+CS2X_VECTOR_PLAIN(cs2x_vector128_, 16, 8, 4, 2)
+#endif
+#endif /* cs2x-feature */
+
+#if 1 /* cs2x-feature: vectors-256 */
+/* Vector256<T> */
+#if CS2X_VECTOR256_REGISTER == 256
+CS2X_VECTOR_REGISTER_256(cs2x_vector256_)
+CS2X_VECTOR_COMMON(cs2x_vector256_, 32, 16, 8, 4)
+#elif CS2X_VECTOR256_REGISTER == 128
+CS2X_VECTOR_REGISTER_128(cs2x_vector256_half_, CS2X_SIMD_VECTOR256)
+CS2X_VECTOR_PAIR(cs2x_vector256_, cs2x_vector256_half_)
+CS2X_VECTOR_COMMON(cs2x_vector256_, 32, 16, 8, 4)
+#else
+CS2X_VECTOR_PLAIN(cs2x_vector256_, 32, 16, 8, 4)
+#endif
+#endif /* cs2x-feature */
+
+#if 1 /* cs2x-feature: vectors-512 */
+/* Vector512<T> */
+#if CS2X_VECTOR512_REGISTER == 512
+CS2X_VECTOR_REGISTER_512(cs2x_vector512_)
+CS2X_VECTOR_COMMON(cs2x_vector512_, 64, 32, 16, 8)
+#elif CS2X_VECTOR512_REGISTER == 256
+CS2X_VECTOR_REGISTER_256(cs2x_vector512_half_)
+CS2X_VECTOR_PAIR(cs2x_vector512_, cs2x_vector512_half_)
+CS2X_VECTOR_COMMON(cs2x_vector512_, 64, 32, 16, 8)
+#elif CS2X_VECTOR512_REGISTER == 128
+CS2X_VECTOR_REGISTER_128(cs2x_vector512_quarter_, CS2X_SIMD_VECTOR512)
+CS2X_VECTOR_PAIR(cs2x_vector512_half_, cs2x_vector512_quarter_)
+CS2X_VECTOR_PAIR(cs2x_vector512_, cs2x_vector512_half_)
+CS2X_VECTOR_COMMON(cs2x_vector512_, 64, 32, 16, 8)
+#else
+CS2X_VECTOR_PLAIN(cs2x_vector512_, 64, 32, 16, 8)
+#endif
+#endif /* cs2x-feature */
+
+#if 1 /* cs2x-feature: vectors-t */
+/* Vector<T> */
+#if CS2X_VECTOR_BITS == 512
+#if CS2X_VECTOR_T_REGISTER == 512
+CS2X_VECTOR_REGISTER_512(cs2x_vector_)
+CS2X_VECTOR_COMMON(cs2x_vector_, 64, 32, 16, 8)
+#elif CS2X_VECTOR_T_REGISTER == 256
+CS2X_VECTOR_REGISTER_256(cs2x_vector_half_)
+CS2X_VECTOR_PAIR(cs2x_vector_, cs2x_vector_half_)
+CS2X_VECTOR_COMMON(cs2x_vector_, 64, 32, 16, 8)
+#else
+CS2X_VECTOR_PLAIN(cs2x_vector_, 64, 32, 16, 8)
+#endif
+#elif CS2X_VECTOR_BITS == 256
+#if CS2X_VECTOR_T_REGISTER == 256
+CS2X_VECTOR_REGISTER_256(cs2x_vector_)
+CS2X_VECTOR_COMMON(cs2x_vector_, 32, 16, 8, 4)
+#else
+CS2X_VECTOR_PLAIN(cs2x_vector_, 32, 16, 8, 4)
+#endif
+#else
+#if CS2X_VECTOR_T_REGISTER == 128
+CS2X_VECTOR_REGISTER_128(cs2x_vector_, CS2X_SIMD_VECTOR)
+CS2X_VECTOR_COMMON(cs2x_vector_, 16, 8, 4, 2)
+#else
+CS2X_VECTOR_PLAIN(cs2x_vector_, 16, 8, 4, 2)
+#endif
+#endif
+#endif /* cs2x-feature */
+
+/* GetLower, GetUpper and Create(lower, upper) of a type, for a program that also uses the type of half the width. */
+#if 1 /* cs2x-feature: vectors-128, vectors-64 */
+#if CS2X_VECTOR128_REGISTER == 128
+CS2X_VECTOR_HALVES(cs2x_vector128_, cs2x_vector64_, REGISTER_128)
+#else
+CS2X_VECTOR_HALVES(cs2x_vector128_, cs2x_vector64_, WHOLE)
+#endif
+#endif /* cs2x-feature */
+#if 1 /* cs2x-feature: vectors-256, vectors-128 */
+#if CS2X_VECTOR256_REGISTER == 256
+CS2X_VECTOR_HALVES(cs2x_vector256_, cs2x_vector128_, REGISTER_256)
+#elif CS2X_VECTOR256_REGISTER == 128
+CS2X_VECTOR_HALVES(cs2x_vector256_, cs2x_vector128_, PAIR)
+#else
+CS2X_VECTOR_HALVES(cs2x_vector256_, cs2x_vector128_, WHOLE)
+#endif
+#endif /* cs2x-feature */
+#if 1 /* cs2x-feature: vectors-512, vectors-256 */
+#if CS2X_VECTOR512_REGISTER == 512
+CS2X_VECTOR_HALVES(cs2x_vector512_, cs2x_vector256_, REGISTER_512)
+#elif CS2X_VECTOR512_REGISTER != 0
+CS2X_VECTOR_HALVES(cs2x_vector512_, cs2x_vector256_, PAIR)
+#else
+CS2X_VECTOR_HALVES(cs2x_vector512_, cs2x_vector256_, WHOLE)
+#endif
+#endif /* cs2x-feature */
+
+/* ---- Vector4, Quaternion and Matrix4x4 ----------------------------------------------------- */
+
+#if 1 /* cs2x-feature: vectors-128 */
+/* Vector4 and Quaternion are four floats: the vector of 128 bits of floats under another name. */
+typedef cs2x_vector128_single cs2x_vector4;
+typedef cs2x_vector128_single cs2x_quaternion;
+
+/* Matrix4x4: sixteen floats row after row, so m23 is row 2, column 3. The same in every build. */
+typedef struct cs2x_matrix4x4 {
+    cs2x_single m11, m12, m13, m14;
+    cs2x_single m21, m22, m23, m24;
+    cs2x_single m31, m32, m33, m34;
+    cs2x_single m41, m42, m43, m44;
+} cs2x_matrix4x4;
+
+#if !defined(CS2X_VECTOR_FUNCTION)
+
+cs2x_vector4 cs2x_vector4_create(cs2x_single x, cs2x_single y, cs2x_single z, cs2x_single w);
+cs2x_single cs2x_vector4_get_x(const cs2x_vector4* self);
+cs2x_single cs2x_vector4_get_y(const cs2x_vector4* self);
+cs2x_single cs2x_vector4_get_z(const cs2x_vector4* self);
+cs2x_single cs2x_vector4_get_w(const cs2x_vector4* self);
+void cs2x_vector4_set_x(cs2x_vector4* self, cs2x_single value);
+void cs2x_vector4_set_y(cs2x_vector4* self, cs2x_single value);
+void cs2x_vector4_set_z(cs2x_vector4* self, cs2x_single value);
+void cs2x_vector4_set_w(cs2x_vector4* self, cs2x_single value);
+cs2x_vector4 cs2x_vector4_transform(cs2x_vector4 vector, cs2x_matrix4x4 matrix);
+cs2x_matrix4x4 cs2x_matrix4x4_multiply(cs2x_matrix4x4 left, cs2x_matrix4x4 right);
+
+#else
+
+#if CS2X_VECTOR128_REGISTER == 128 && defined(CS2X_SIMD_GNU)
 
 CS2X_VECTOR_FUNCTION cs2x_vector4 cs2x_vector4_create(cs2x_single x, cs2x_single y, cs2x_single z, cs2x_single w)
 {
@@ -580,221 +1520,16 @@ CS2X_VECTOR_FUNCTION cs2x_vector4 cs2x_vector4_create(cs2x_single x, cs2x_single
 
 #define CS2X_VECTOR4_SET(self, index, value) ((*(self))[index] = (value))
 
-#elif defined(CS2X_SIMD_SSE2)
-
-/* ---- Visual C++: the SSE2 intrinsics ------------------------------------------------------- */
-
-#define CS2X_VECTOR_BINARY(name, operation, EXPRESSION) \
-    CS2X_VECTOR_FUNCTION cs2x_vector_##name cs2x_vector_##name##_##operation(cs2x_vector_##name left, cs2x_vector_##name right) { return EXPRESSION; }
-#define CS2X_VECTOR_UNARY(name, operation, EXPRESSION) \
-    CS2X_VECTOR_FUNCTION cs2x_vector_##name cs2x_vector_##name##_##operation(cs2x_vector_##name value) { return EXPRESSION; }
-
-/* What every integer vector has an instruction for. "width" is the number of bits of an element, as the intrinsics name it. */
-#define CS2X_VECTOR_INTEGER(name, element, count, width, kind, CREATE) \
-    CS2X_VECTOR_FUNCTION cs2x_vector_##name cs2x_vector_##name##_create(element value) { return CREATE; } \
-    CS2X_VECTOR_BINARY(name, add, _mm_add_epi##width(left, right)) \
-    CS2X_VECTOR_BINARY(name, subtract, _mm_sub_epi##width(left, right)) \
-    CS2X_VECTOR_UNARY(name, negate, _mm_sub_epi##width(_mm_setzero_si128(), value)) \
-    CS2X_VECTOR_BINARY(name, bitwise_and, _mm_and_si128(left, right)) \
-    CS2X_VECTOR_BINARY(name, bitwise_or, _mm_or_si128(left, right)) \
-    CS2X_VECTOR_BINARY(name, xor, _mm_xor_si128(left, right)) \
-    CS2X_VECTOR_BINARY(name, and_not, _mm_andnot_si128(right, left)) \
-    CS2X_VECTOR_UNARY(name, ones_complement, _mm_xor_si128(value, _mm_set1_epi32(-1))) \
-    CS2X_VECTOR_FUNCTION cs2x_vector_##name cs2x_vector_##name##_conditional_select(cs2x_vector_##name condition, cs2x_vector_##name left, cs2x_vector_##name right) \
-    { \
-        return _mm_or_si128(_mm_and_si128(condition, left), _mm_andnot_si128(condition, right)); \
-    } \
-    CS2X_VECTOR_EACH_DIVIDE(name, element, count, kind) \
-    CS2X_VECTOR_EACH_SQUARE_ROOT(name, element, count)
-
-/* SSE2 compares signed integers of 8, 16 and 32 bits. */
-#define CS2X_VECTOR_SIGNED_ORDER(name, width) \
-    CS2X_VECTOR_BINARY(name, less_than, _mm_cmplt_epi##width(left, right)) \
-    CS2X_VECTOR_BINARY(name, less_than_or_equal, _mm_xor_si128(_mm_cmpgt_epi##width(left, right), _mm_set1_epi32(-1))) \
-    CS2X_VECTOR_BINARY(name, greater_than, _mm_cmpgt_epi##width(left, right)) \
-    CS2X_VECTOR_BINARY(name, greater_than_or_equal, _mm_xor_si128(_mm_cmplt_epi##width(left, right), _mm_set1_epi32(-1))) \
-    CS2X_VECTOR_UNARY(name, abs, _mm_sub_epi##width(_mm_xor_si128(value, _mm_cmplt_epi##width(value, _mm_setzero_si128())), _mm_cmplt_epi##width(value, _mm_setzero_si128())))
-
-/* The smaller or the larger of two elements, chosen by a comparison, where SSE2 has no instruction for it. */
-#define CS2X_VECTOR_SIGNED_MIN_MAX(name, width) \
-    CS2X_VECTOR_BINARY(name, min, _mm_or_si128(_mm_and_si128(_mm_cmplt_epi##width(left, right), left), _mm_andnot_si128(_mm_cmplt_epi##width(left, right), right))) \
-    CS2X_VECTOR_BINARY(name, max, _mm_or_si128(_mm_and_si128(_mm_cmpgt_epi##width(left, right), left), _mm_andnot_si128(_mm_cmpgt_epi##width(left, right), right)))
-
-CS2X_VECTOR_INTEGER(sbyte, cs2x_int8, 16, 8, int32, _mm_set1_epi8((char)value))
-CS2X_VECTOR_EACH_MULTIPLY(sbyte, cs2x_int8, 16, cs2x_uint32)
-CS2X_VECTOR_BINARY(sbyte, equals, _mm_cmpeq_epi8(left, right))
-CS2X_VECTOR_SIGNED_ORDER(sbyte, 8)
-CS2X_VECTOR_SIGNED_MIN_MAX(sbyte, 8)
-
-CS2X_VECTOR_INTEGER(byte, cs2x_uint8, 16, 8, uint32, _mm_set1_epi8((char)value))
-CS2X_VECTOR_EACH_MULTIPLY(byte, cs2x_uint8, 16, cs2x_uint32)
-CS2X_VECTOR_BINARY(byte, equals, _mm_cmpeq_epi8(left, right))
-CS2X_VECTOR_EACH_ORDER(byte, cs2x_uint8, 16)
-CS2X_VECTOR_BINARY(byte, min, _mm_min_epu8(left, right))
-CS2X_VECTOR_BINARY(byte, max, _mm_max_epu8(left, right))
-CS2X_VECTOR_UNARY(byte, abs, value)
-
-CS2X_VECTOR_INTEGER(int16, cs2x_int16, 8, 16, int32, _mm_set1_epi16((short)value))
-CS2X_VECTOR_BINARY(int16, multiply, _mm_mullo_epi16(left, right))
-CS2X_VECTOR_BINARY(int16, equals, _mm_cmpeq_epi16(left, right))
-CS2X_VECTOR_SIGNED_ORDER(int16, 16)
-CS2X_VECTOR_BINARY(int16, min, _mm_min_epi16(left, right))
-CS2X_VECTOR_BINARY(int16, max, _mm_max_epi16(left, right))
-
-CS2X_VECTOR_INTEGER(uint16, cs2x_uint16, 8, 16, uint32, _mm_set1_epi16((short)value))
-CS2X_VECTOR_BINARY(uint16, multiply, _mm_mullo_epi16(left, right))
-CS2X_VECTOR_BINARY(uint16, equals, _mm_cmpeq_epi16(left, right))
-CS2X_VECTOR_EACH_ORDER(uint16, cs2x_uint16, 8)
-CS2X_VECTOR_EACH_MIN_MAX(uint16, cs2x_uint16, 8)
-CS2X_VECTOR_UNARY(uint16, abs, value)
-
-CS2X_VECTOR_INTEGER(int32, cs2x_int32, 4, 32, int32, _mm_set1_epi32((int)value))
-CS2X_VECTOR_EACH_MULTIPLY(int32, cs2x_int32, 4, cs2x_uint32)
-CS2X_VECTOR_BINARY(int32, equals, _mm_cmpeq_epi32(left, right))
-CS2X_VECTOR_SIGNED_ORDER(int32, 32)
-CS2X_VECTOR_SIGNED_MIN_MAX(int32, 32)
-
-CS2X_VECTOR_INTEGER(uint32, cs2x_uint32, 4, 32, uint32, _mm_set1_epi32((int)value))
-CS2X_VECTOR_EACH_MULTIPLY(uint32, cs2x_uint32, 4, cs2x_uint32)
-CS2X_VECTOR_BINARY(uint32, equals, _mm_cmpeq_epi32(left, right))
-CS2X_VECTOR_EACH_ORDER(uint32, cs2x_uint32, 4)
-CS2X_VECTOR_EACH_MIN_MAX(uint32, cs2x_uint32, 4)
-CS2X_VECTOR_UNARY(uint32, abs, value)
-
-CS2X_VECTOR_INTEGER(int64, cs2x_int64, 2, 64, int64, _mm_set1_epi64x((cs2x_int64)value))
-CS2X_VECTOR_EACH_MULTIPLY(int64, cs2x_int64, 2, cs2x_uint64)
-CS2X_VECTOR_EACH_EQUALS(int64, cs2x_int64, 2)
-CS2X_VECTOR_EACH_ORDER(int64, cs2x_int64, 2)
-CS2X_VECTOR_EACH_MIN_MAX(int64, cs2x_int64, 2)
-CS2X_VECTOR_EACH_SIGNED_ABS(int64, cs2x_int64, 2, cs2x_uint64)
-
-CS2X_VECTOR_INTEGER(uint64, cs2x_uint64, 2, 64, uint64, _mm_set1_epi64x((cs2x_int64)value))
-CS2X_VECTOR_EACH_MULTIPLY(uint64, cs2x_uint64, 2, cs2x_uint64)
-CS2X_VECTOR_EACH_EQUALS(uint64, cs2x_uint64, 2)
-CS2X_VECTOR_EACH_ORDER(uint64, cs2x_uint64, 2)
-CS2X_VECTOR_EACH_MIN_MAX(uint64, cs2x_uint64, 2)
-CS2X_VECTOR_UNARY(uint64, abs, value)
-
-/*
- * Floats have an instruction for everything. "kind" is ps or pd, as the intrinsics name it.
- * The sign of a float is its highest bit, which is the one bit of -0.0.
- */
-#define CS2X_VECTOR_FLOAT(name, element, kind) \
-    CS2X_VECTOR_FUNCTION cs2x_vector_##name cs2x_vector_##name##_create(element value) { return _mm_set1_##kind(value); } \
-    CS2X_VECTOR_BINARY(name, add, _mm_add_##kind(left, right)) \
-    CS2X_VECTOR_BINARY(name, subtract, _mm_sub_##kind(left, right)) \
-    CS2X_VECTOR_BINARY(name, multiply, _mm_mul_##kind(left, right)) \
-    CS2X_VECTOR_BINARY(name, divide, _mm_div_##kind(left, right)) \
-    CS2X_VECTOR_UNARY(name, negate, _mm_xor_##kind(value, _mm_set1_##kind((element)-0.0))) \
-    CS2X_VECTOR_BINARY(name, bitwise_and, _mm_and_##kind(left, right)) \
-    CS2X_VECTOR_BINARY(name, bitwise_or, _mm_or_##kind(left, right)) \
-    CS2X_VECTOR_BINARY(name, xor, _mm_xor_##kind(left, right)) \
-    CS2X_VECTOR_BINARY(name, and_not, _mm_andnot_##kind(right, left)) \
-    CS2X_VECTOR_UNARY(name, ones_complement, _mm_xor_##kind(value, _mm_castsi128_##kind(_mm_set1_epi32(-1)))) \
-    CS2X_VECTOR_FUNCTION cs2x_vector_##name cs2x_vector_##name##_conditional_select(cs2x_vector_##name condition, cs2x_vector_##name left, cs2x_vector_##name right) \
-    { \
-        return _mm_or_##kind(_mm_and_##kind(condition, left), _mm_andnot_##kind(condition, right)); \
-    } \
-    CS2X_VECTOR_BINARY(name, equals, _mm_cmpeq_##kind(left, right)) \
-    CS2X_VECTOR_BINARY(name, less_than, _mm_cmplt_##kind(left, right)) \
-    CS2X_VECTOR_BINARY(name, less_than_or_equal, _mm_cmple_##kind(left, right)) \
-    CS2X_VECTOR_BINARY(name, greater_than, _mm_cmpgt_##kind(left, right)) \
-    CS2X_VECTOR_BINARY(name, greater_than_or_equal, _mm_cmpge_##kind(left, right)) \
-    CS2X_VECTOR_BINARY(name, min, _mm_min_##kind(left, right)) \
-    CS2X_VECTOR_BINARY(name, max, _mm_max_##kind(left, right)) \
-    CS2X_VECTOR_UNARY(name, abs, _mm_andnot_##kind(_mm_set1_##kind((element)-0.0), value)) \
-    CS2X_VECTOR_UNARY(name, square_root, _mm_sqrt_##kind(value))
-
-CS2X_VECTOR_FLOAT(single, cs2x_single, ps)
-CS2X_VECTOR_FLOAT(double, cs2x_double, pd)
-
-CS2X_VECTOR_COMMON(sbyte, cs2x_int8, 16, cs2x_uint32)
-CS2X_VECTOR_COMMON(byte, cs2x_uint8, 16, cs2x_uint32)
-CS2X_VECTOR_COMMON(int16, cs2x_int16, 8, cs2x_uint32)
-CS2X_VECTOR_COMMON(uint16, cs2x_uint16, 8, cs2x_uint32)
-CS2X_VECTOR_COMMON(int32, cs2x_int32, 4, cs2x_uint32)
-CS2X_VECTOR_COMMON(uint32, cs2x_uint32, 4, cs2x_uint32)
-CS2X_VECTOR_COMMON(int64, cs2x_int64, 2, cs2x_uint64)
-CS2X_VECTOR_COMMON(uint64, cs2x_uint64, 2, cs2x_uint64)
-CS2X_VECTOR_COMMON(single, cs2x_single, 4, cs2x_single)
-CS2X_VECTOR_COMMON(double, cs2x_double, 2, cs2x_double)
+#elif CS2X_VECTOR128_REGISTER == 128
 
 CS2X_VECTOR_FUNCTION cs2x_vector4 cs2x_vector4_create(cs2x_single x, cs2x_single y, cs2x_single z, cs2x_single w)
 {
     return _mm_setr_ps(x, y, z, w);
 }
 
-#define CS2X_VECTOR4_SET(self, index, value) (*(self) = cs2x_vector_single_with_element(*(self), index, value))
+#define CS2X_VECTOR4_SET(self, index, value) (*(self) = cs2x_vector128_single_with_element(*(self), index, value))
 
 #else
-
-/* ---- Plain C: a struct of the elements, and loops ------------------------------------------ */
-
-#define CS2X_VECTOR_PLAIN(name, element, count, wide) \
-    CS2X_VECTOR_FUNCTION cs2x_vector_##name cs2x_vector_##name##_create(element value) \
-    { \
-        cs2x_vector_##name result; \
-        int i; \
-        for (i = 0; i < count; i++) result.e[i] = value; \
-        return result; \
-    } \
-    CS2X_VECTOR_EACH_BINARY(name, element, count, add, (wide)a[i] + (wide)b[i]) \
-    CS2X_VECTOR_EACH_BINARY(name, element, count, subtract, (wide)a[i] - (wide)b[i]) \
-    CS2X_VECTOR_EACH_MULTIPLY(name, element, count, wide) \
-    CS2X_VECTOR_EACH_BYTE(name, element, count, bitwise_and, x[i] & y[i]) \
-    CS2X_VECTOR_EACH_BYTE(name, element, count, bitwise_or, x[i] | y[i]) \
-    CS2X_VECTOR_EACH_BYTE(name, element, count, xor, x[i] ^ y[i]) \
-    CS2X_VECTOR_EACH_BYTE(name, element, count, and_not, x[i] & ~y[i]) \
-    CS2X_VECTOR_FUNCTION cs2x_vector_##name cs2x_vector_##name##_ones_complement(cs2x_vector_##name value) \
-    { \
-        unsigned char* x = (unsigned char*)value.e; \
-        int i; \
-        for (i = 0; i < (int)sizeof(value); i++) x[i] = (unsigned char)~x[i]; \
-        return value; \
-    } \
-    CS2X_VECTOR_FUNCTION cs2x_vector_##name cs2x_vector_##name##_conditional_select(cs2x_vector_##name condition, cs2x_vector_##name left, cs2x_vector_##name right) \
-    { \
-        const unsigned char* which = (const unsigned char*)condition.e; \
-        unsigned char* x = (unsigned char*)left.e; \
-        const unsigned char* y = (const unsigned char*)right.e; \
-        int i; \
-        for (i = 0; i < (int)sizeof(left); i++) x[i] = (unsigned char)((which[i] & x[i]) | (~which[i] & y[i])); \
-        return left; \
-    } \
-    CS2X_VECTOR_EACH_EQUALS(name, element, count) \
-    CS2X_VECTOR_EACH_ORDER(name, element, count) \
-    CS2X_VECTOR_EACH_MIN_MAX(name, element, count) \
-    CS2X_VECTOR_EACH_SQUARE_ROOT(name, element, count) \
-    CS2X_VECTOR_COMMON(name, element, count, wide)
-
-#define CS2X_VECTOR_SIGNED(name, element, count, wide, kind) \
-    CS2X_VECTOR_EACH_DIVIDE(name, element, count, kind) \
-    CS2X_VECTOR_EACH_UNARY(name, element, count, negate, (wide)0 - (wide)a[i]) \
-    CS2X_VECTOR_EACH_SIGNED_ABS(name, element, count, wide) \
-    CS2X_VECTOR_PLAIN(name, element, count, wide)
-
-#define CS2X_VECTOR_UNSIGNED(name, element, count, wide, kind) \
-    CS2X_VECTOR_EACH_DIVIDE(name, element, count, kind) \
-    CS2X_VECTOR_EACH_UNARY(name, element, count, negate, (wide)0 - (wide)a[i]) \
-    CS2X_VECTOR_FUNCTION cs2x_vector_##name cs2x_vector_##name##_abs(cs2x_vector_##name value) { return value; } \
-    CS2X_VECTOR_PLAIN(name, element, count, wide)
-
-#define CS2X_VECTOR_FLOAT(name, element, count) \
-    CS2X_VECTOR_EACH_BINARY(name, element, count, divide, a[i] / b[i]) \
-    CS2X_VECTOR_EACH_UNARY(name, element, count, negate, -a[i]) \
-    CS2X_VECTOR_EACH_UNARY(name, element, count, abs, fabs(a[i])) \
-    CS2X_VECTOR_PLAIN(name, element, count, element)
-
-CS2X_VECTOR_SIGNED(sbyte, cs2x_int8, 16, cs2x_uint32, int32)
-CS2X_VECTOR_UNSIGNED(byte, cs2x_uint8, 16, cs2x_uint32, uint32)
-CS2X_VECTOR_SIGNED(int16, cs2x_int16, 8, cs2x_uint32, int32)
-CS2X_VECTOR_UNSIGNED(uint16, cs2x_uint16, 8, cs2x_uint32, uint32)
-CS2X_VECTOR_SIGNED(int32, cs2x_int32, 4, cs2x_uint32, int32)
-CS2X_VECTOR_UNSIGNED(uint32, cs2x_uint32, 4, cs2x_uint32, uint32)
-CS2X_VECTOR_SIGNED(int64, cs2x_int64, 2, cs2x_uint64, int64)
-CS2X_VECTOR_UNSIGNED(uint64, cs2x_uint64, 2, cs2x_uint64, uint64)
-CS2X_VECTOR_FLOAT(single, cs2x_single, 4)
-CS2X_VECTOR_FLOAT(double, cs2x_double, 2)
 
 CS2X_VECTOR_FUNCTION cs2x_vector4 cs2x_vector4_create(cs2x_single x, cs2x_single y, cs2x_single z, cs2x_single w)
 {
@@ -810,35 +1545,30 @@ CS2X_VECTOR_FUNCTION cs2x_vector4 cs2x_vector4_create(cs2x_single x, cs2x_single
 
 #endif
 
-/* ---- Vector4, Quaternion and Matrix4x4 ----------------------------------------------------- */
-
 /* X, Y, Z and W of a Vector4 or a Quaternion are its four elements. */
-CS2X_VECTOR_FUNCTION cs2x_single cs2x_vector4_get_x(const cs2x_vector4* self) { return cs2x_vector_single_get_element(self, 0); }
-CS2X_VECTOR_FUNCTION cs2x_single cs2x_vector4_get_y(const cs2x_vector4* self) { return cs2x_vector_single_get_element(self, 1); }
-CS2X_VECTOR_FUNCTION cs2x_single cs2x_vector4_get_z(const cs2x_vector4* self) { return cs2x_vector_single_get_element(self, 2); }
-CS2X_VECTOR_FUNCTION cs2x_single cs2x_vector4_get_w(const cs2x_vector4* self) { return cs2x_vector_single_get_element(self, 3); }
+CS2X_VECTOR_FUNCTION cs2x_single cs2x_vector4_get_x(const cs2x_vector4* self) { return cs2x_vector128_single_get_element(self, 0); }
+CS2X_VECTOR_FUNCTION cs2x_single cs2x_vector4_get_y(const cs2x_vector4* self) { return cs2x_vector128_single_get_element(self, 1); }
+CS2X_VECTOR_FUNCTION cs2x_single cs2x_vector4_get_z(const cs2x_vector4* self) { return cs2x_vector128_single_get_element(self, 2); }
+CS2X_VECTOR_FUNCTION cs2x_single cs2x_vector4_get_w(const cs2x_vector4* self) { return cs2x_vector128_single_get_element(self, 3); }
 CS2X_VECTOR_FUNCTION void cs2x_vector4_set_x(cs2x_vector4* self, cs2x_single value) { CS2X_VECTOR4_SET(self, 0, value); }
 CS2X_VECTOR_FUNCTION void cs2x_vector4_set_y(cs2x_vector4* self, cs2x_single value) { CS2X_VECTOR4_SET(self, 1, value); }
 CS2X_VECTOR_FUNCTION void cs2x_vector4_set_z(cs2x_vector4* self, cs2x_single value) { CS2X_VECTOR4_SET(self, 2, value); }
 CS2X_VECTOR_FUNCTION void cs2x_vector4_set_w(cs2x_vector4* self, cs2x_single value) { CS2X_VECTOR4_SET(self, 3, value); }
-
-/* Vector.AsVector(Vector4) and Vector.AsVector4(Vector<float>): the same value under its other type. */
-CS2X_VECTOR_FUNCTION cs2x_vector_single cs2x_vector4_as_vector(cs2x_vector4 value) { return value; }
 
 /*
  * x * row 1 + y * row 2 + z * row 3 + w * row 4 of a matrix, added in that order: what
  * System.Numerics computes for a vector (x, y, z, w) times a matrix, and for one row of a
  * product of two matrices. With SIMD it is four multiplications and three additions of whole rows.
  */
-CS2X_VECTOR_FUNCTION cs2x_vector_single cs2x_matrix4x4_combine(cs2x_single x, cs2x_single y, cs2x_single z, cs2x_single w, const cs2x_matrix4x4* matrix)
+CS2X_VECTOR_FUNCTION cs2x_vector128_single cs2x_matrix4x4_combine(cs2x_single x, cs2x_single y, cs2x_single z, cs2x_single w, const cs2x_matrix4x4* matrix)
 {
-    cs2x_vector_single rows[4];
-    cs2x_vector_single result;
+    cs2x_vector128_single rows[4];
+    cs2x_vector128_single result;
     memcpy(rows, matrix, sizeof(rows));
-    result = cs2x_vector_single_multiply(cs2x_vector_single_create(x), rows[0]);
-    result = cs2x_vector_single_add(result, cs2x_vector_single_multiply(cs2x_vector_single_create(y), rows[1]));
-    result = cs2x_vector_single_add(result, cs2x_vector_single_multiply(cs2x_vector_single_create(z), rows[2]));
-    result = cs2x_vector_single_add(result, cs2x_vector_single_multiply(cs2x_vector_single_create(w), rows[3]));
+    result = cs2x_vector128_single_multiply(cs2x_vector128_single_create(x), rows[0]);
+    result = cs2x_vector128_single_add(result, cs2x_vector128_single_multiply(cs2x_vector128_single_create(y), rows[1]));
+    result = cs2x_vector128_single_add(result, cs2x_vector128_single_multiply(cs2x_vector128_single_create(z), rows[2]));
+    result = cs2x_vector128_single_add(result, cs2x_vector128_single_multiply(cs2x_vector128_single_create(w), rows[3]));
     return result;
 }
 
@@ -853,7 +1583,7 @@ CS2X_VECTOR_FUNCTION cs2x_vector4 cs2x_vector4_transform(cs2x_vector4 vector, cs
 /* left * right */
 CS2X_VECTOR_FUNCTION cs2x_matrix4x4 cs2x_matrix4x4_multiply(cs2x_matrix4x4 left, cs2x_matrix4x4 right)
 {
-    cs2x_vector_single rows[4];
+    cs2x_vector128_single rows[4];
     cs2x_matrix4x4 result;
     rows[0] = cs2x_matrix4x4_combine(left.m11, left.m12, left.m13, left.m14, &right);
     rows[1] = cs2x_matrix4x4_combine(left.m21, left.m22, left.m23, left.m24, &right);
@@ -864,5 +1594,68 @@ CS2X_VECTOR_FUNCTION cs2x_matrix4x4 cs2x_matrix4x4_multiply(cs2x_matrix4x4 left,
 }
 
 #endif /* CS2X_VECTOR_FUNCTION */
+#endif /* cs2x-feature */
+
+#if 1 /* cs2x-feature: vectors-t, vectors-128 */
+#if !defined(CS2X_VECTOR_FUNCTION)
+cs2x_vector_single cs2x_vector4_as_vector(cs2x_vector4 value);
+cs2x_vector4 cs2x_vector_as_vector4(cs2x_vector_single value);
+#else
+
+/*
+ * Vector.AsVector(Vector4): the four floats, and zeros after them where a Vector<float> has
+ * more. Vector.AsVector4(Vector<float>): its first four floats. A Vector<float> that is one
+ * register wider than four floats takes them in and gives them out as the low part of the
+ * register, for the reason the halves of a register do (CS2X_VECTOR_HALVES_OF).
+ */
+#if CS2X_VECTOR_BITS == 256 && CS2X_VECTOR_T_REGISTER == 256
+#define CS2X_VECTOR_T_BITS __m256i
+#define CS2X_VECTOR_T_WIDEN(low) _mm256_insertf128_si256(_mm256_setzero_si256(), low, 0)
+#define CS2X_VECTOR_T_NARROW(bits) _mm256_castsi256_si128(bits)
+#elif CS2X_VECTOR_BITS == 512 && CS2X_VECTOR_T_REGISTER == 512
+#define CS2X_VECTOR_T_BITS __m512i
+#define CS2X_VECTOR_T_WIDEN(low) _mm512_inserti32x4(_mm512_setzero_si512(), low, 0)
+#define CS2X_VECTOR_T_NARROW(bits) _mm512_castsi512_si128(bits)
+#endif
+
+#if defined(CS2X_VECTOR_T_BITS)
+CS2X_VECTOR_FUNCTION cs2x_vector_single cs2x_vector4_as_vector(cs2x_vector4 value)
+{
+    cs2x_vector_single result;
+    CS2X_VECTOR_T_BITS bits;
+    __m128i low;
+    memcpy(&low, &value, sizeof(low));
+    bits = CS2X_VECTOR_T_WIDEN(low);
+    memcpy(&result, &bits, sizeof(result));
+    return result;
+}
+CS2X_VECTOR_FUNCTION cs2x_vector4 cs2x_vector_as_vector4(cs2x_vector_single value)
+{
+    cs2x_vector4 result;
+    CS2X_VECTOR_T_BITS bits;
+    __m128i low;
+    memcpy(&bits, &value, sizeof(bits));
+    low = CS2X_VECTOR_T_NARROW(bits);
+    memcpy(&result, &low, sizeof(result));
+    return result;
+}
+#else
+CS2X_VECTOR_FUNCTION cs2x_vector_single cs2x_vector4_as_vector(cs2x_vector4 value)
+{
+    cs2x_vector_single result;
+    memset(&result, 0, sizeof(result));
+    memcpy(&result, &value, sizeof(value));
+    return result;
+}
+CS2X_VECTOR_FUNCTION cs2x_vector4 cs2x_vector_as_vector4(cs2x_vector_single value)
+{
+    cs2x_vector4 result;
+    memcpy(&result, &value, sizeof(result));
+    return result;
+}
+#endif
+
+#endif
+#endif /* cs2x-feature */
 
 #endif /* CS2X_VECTORS_H */

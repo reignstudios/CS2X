@@ -251,6 +251,7 @@ public static partial class CBuilder
             if (options.Optimize) arguments.AddRange(SizeCompileOptions(toolchain));
             arguments.AddRange(StandardOptions(toolchain, standard));
             arguments.AddRange(CpuOptions(toolchain, settings.Platform));
+            arguments.AddRange(LevelOptions(toolchain, settings.Platform, emit.CpuLevel, emit.SimdSet));
             arguments.AddRange(ThreadOptions(toolchain, settings.Platform, emit.ThreadModel));
             foreach (string define in collectorDefines.Concat(toolchain.Defines).Concat(settings.Defines).Concat(emit.Defines)) arguments.Add("/D" + define);
             foreach (string include in includes) arguments.Add("/I" + include);
@@ -272,6 +273,7 @@ public static partial class CBuilder
         {
             arguments.AddRange(StandardOptions(toolchain, standard));
             arguments.AddRange(CpuOptions(toolchain, settings.Platform));
+            arguments.AddRange(LevelOptions(toolchain, settings.Platform, emit.CpuLevel, emit.SimdSet));
             arguments.AddRange(SubsystemOptions(toolchain, settings));
             arguments.Add("-Wall");
             arguments.Add("-Wextra");
@@ -394,6 +396,62 @@ public static partial class CBuilder
         {
             options.Add("-march=armv8.1-a");
         }
+        return options;
+    }
+
+    /// <summary>
+    /// The options that let the compiler use the instructions of the level of x64 processors a
+    /// program is built for ("cs2x --cpu-level"), and the SIMD instructions of an instruction
+    /// set a vector type of the program was given above that level ("cs2x --simd-vector256 avx2").
+    /// They add to <see cref="CpuOptions"/>, the features the platform guarantees, and take
+    /// nothing from them. Nothing at x86-64-v1 (and at the level "none", which is built for the
+    /// same processors) without such a set, and nothing for a platform that is not x64. They are for the program alone: BoehmGC is built for the platform.
+    ///   GCC, Clang   one option per feature of the level, as the level is defined:
+    ///                  v2  -mcx16 -msahf -mpopcnt -msse3 -mssse3 -msse4.1 -msse4.2
+    ///                  v3  -mavx -mavx2 -mbmi -mbmi2 -mf16c -mfma -mlzcnt -mmovbe -mxsave
+    ///                  v4  -mavx512f -mavx512bw -mavx512cd -mavx512dq -mavx512vl
+    ///                A set above the level adds its SIMD features and those of the sets below
+    ///                it (sse4.2: -msse3 -mssse3 -msse4.1 -msse4.2; avx2: -mavx -mavx2; avx512: the
+    ///                five of v4). They hold for the whole program, because neither compiler
+    ///                inlines a function into one that is compiled for other instructions.
+    ///                With AVX2 or more also -ffp-contract=off: those sets can multiply and add
+    ///                floats in one instruction that rounds once (FMA), and a compiler that
+    ///                used it where the C# multiplies and then adds would make the program
+    ///                print other numbers than at a lower level. Clang does that by default.
+    ///   MSVC         /arch:AVX2 for v3 and /arch:AVX512 for v4. For v2 /arch:SSE4.2, which
+    ///                Visual C++ has from version 19.40 (Visual Studio 2022 17.10); an older one
+    ///                compiles v2 as v1. Nothing for a set above the level: Visual C++ compiles
+    ///                the intrinsics of every set without an option, and uses a set only there.
+    ///                It does not contract floats unless it is asked to (/fp:contract).
+    /// </summary>
+    public static IReadOnlyList<string> LevelOptions(CToolchain toolchain, Platform of, CCpuLevel level, CSimdSet? set)
+    {
+        var options = new List<string>();
+        if (of is not NativePlatform { Architecture: CpuArchitecture.X64 } platform) return options;
+        int simd = Math.Max((int)level, (int)(set ?? CSimdSet.None));
+        if (simd <= 1) return options;
+        if (toolchain.Kind == CCompilerKind.Msvc)
+        {
+            if (level == CCpuLevel.V4) options.Add("/arch:AVX512");
+            else if (level == CCpuLevel.V3) options.Add("/arch:AVX2");
+            else if (level == CCpuLevel.V2 && toolchain.MsvcVersion >= 1940) options.Add("/arch:SSE4.2");
+            return options;
+        }
+
+        IReadOnlyList<string> given = CpuOptions(toolchain, platform);
+        void Add(params string[] features)
+        {
+            foreach (string feature in features)
+            {
+                if (!given.Contains(feature) && !options.Contains(feature)) options.Add(feature);
+            }
+        }
+        if (level >= CCpuLevel.V2) Add("-mcx16", "-msahf", "-mpopcnt");
+        if (simd >= 2) Add("-msse3", "-mssse3", "-msse4.1", "-msse4.2");
+        if (simd >= 3) Add("-mavx", "-mavx2");
+        if (level >= CCpuLevel.V3) Add("-mbmi", "-mbmi2", "-mf16c", "-mfma", "-mlzcnt", "-mmovbe", "-mxsave");
+        if (simd >= 4) Add("-mavx512f", "-mavx512bw", "-mavx512cd", "-mavx512dq", "-mavx512vl");
+        if (simd >= 3) Add("-ffp-contract=off");
         return options;
     }
 

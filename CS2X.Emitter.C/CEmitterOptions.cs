@@ -68,6 +68,56 @@ public enum CCollectionLayout
     Memory
 }
 
+/// <summary>
+/// The level of x64 processors a program is built for ("cs2x --cpu-level"), as the processor
+/// makers and the Linux systems name them. Each level has the instructions of the one below.
+/// The level is where a build starts: it is the instruction set every vector type has unless
+/// the type was given one of its own, which always counts for that type.
+/// </summary>
+public enum CCpuLevel
+{
+    /// <summary>
+    /// "none": the program is built for every x64 processor, as with x86-64-v1, and no vector
+    /// type is computed with SIMD instructions unless it was given a set of its own.
+    /// </summary>
+    None = 0,
+
+    /// <summary>x86-64-v1: what every x64 processor has, SSE2 at most. The default.</summary>
+    V1 = 1,
+
+    /// <summary>x86-64-v2: CMPXCHG16B, LAHF-SAHF, POPCNT, SSE3, SSSE3, SSE4.1 and SSE4.2.</summary>
+    V2 = 2,
+
+    /// <summary>x86-64-v3: AVX, AVX2, BMI1, BMI2, F16C, FMA, LZCNT, MOVBE and OSXSAVE.</summary>
+    V3 = 3,
+
+    /// <summary>x86-64-v4: AVX-512 (F, BW, CD, DQ and VL).</summary>
+    V4 = 4
+}
+
+/// <summary>
+/// The instructions a vector type of the core library is computed with ("cs2x --simd-vector"
+/// and the options named after it). The numbers are the ones of the levels: a level gives
+/// every vector type the set of its number (CEmitter.Simd.cs, cs2x_vectors.h).
+/// </summary>
+public enum CSimdSet
+{
+    /// <summary>Plain C, as with "cs2x --no-simd".</summary>
+    None = 0,
+
+    /// <summary>SSE2: registers of 128 bits.</summary>
+    Sse2 = 1,
+
+    /// <summary>SSE3, SSSE3, SSE4.1 and SSE4.2: registers of 128 bits.</summary>
+    Sse42 = 2,
+
+    /// <summary>AVX and AVX2: registers of 256 bits.</summary>
+    Avx2 = 3,
+
+    /// <summary>AVX-512 (F, BW, CD, DQ and VL): registers of 512 bits.</summary>
+    Avx512 = 4
+}
+
 public sealed class CEmitterOptions
 {
     public COutputMode OutputMode { get; set; } = COutputMode.SingleFile;
@@ -88,6 +138,38 @@ public sealed class CEmitterOptions
     /// SIMD types. Everywhere else the vector types are plain C whatever this says.
     /// </summary>
     public bool Simd { get; set; } = true;
+
+    /// <summary>
+    /// The level of x64 processors the program is built for ("cs2x --cpu-level"): the C compiler
+    /// may use the instructions of the level for the whole program, every vector type of the
+    /// core library is computed with the SIMD instructions of the level unless it was given a
+    /// set of its own, and the program ends with a message at its start on a processor that is
+    /// below the level. For x64 platforms only; anything but the default is an error elsewhere
+    /// (CEmitter.CpuProblem).
+    /// </summary>
+    public CCpuLevel CpuLevel { get; set; } = CCpuLevel.V1;
+
+    /// <summary>
+    /// The instruction set of System.Numerics.Vector&lt;T&gt; where it is not the one of the level
+    /// ("cs2x --simd-vector"), or null. It also decides how wide a Vector&lt;T&gt; is: 128 bits,
+    /// 256 with AVX2 and 512 with AVX-512. Like the four below it counts whatever the level is,
+    /// only in a program that uses the type, and it is for x64 platforms only. With
+    /// <see cref="Simd"/> off none of the five gives a type instructions: the width of a
+    /// Vector&lt;T&gt; is all that is left of them.
+    /// </summary>
+    public CSimdSet? SimdVector { get; set; }
+
+    /// <summary>The instruction set of Vector64&lt;T&gt; where it is not the one of the level ("cs2x --simd-vector64"), or null.</summary>
+    public CSimdSet? SimdVector64 { get; set; }
+
+    /// <summary>The instruction set of Vector128&lt;T&gt;, Vector4 and Quaternion where it is not the one of the level ("cs2x --simd-vector128"), or null.</summary>
+    public CSimdSet? SimdVector128 { get; set; }
+
+    /// <summary>The instruction set of Vector256&lt;T&gt; where it is not the one of the level ("cs2x --simd-vector256"), or null.</summary>
+    public CSimdSet? SimdVector256 { get; set; }
+
+    /// <summary>The instruction set of Vector512&lt;T&gt; where it is not the one of the level ("cs2x --simd-vector512"), or null.</summary>
+    public CSimdSet? SimdVector512 { get; set; }
 
     /// <summary>
     /// Thread emulation: run every thread of the program on one thread of the system. It is what a
@@ -240,6 +322,17 @@ public sealed class CEmitResult
 
     /// <summary>How the threads of the program run.</summary>
     public CThreadModel ThreadModel { get; set; }
+
+    /// <summary>The level of x64 processors the program is built for: the C compiler is given the instructions of the level (those of x86-64-v1 for "none").</summary>
+    public CCpuLevel CpuLevel { get; set; } = CCpuLevel.V1;
+
+    /// <summary>
+    /// The highest instruction set a vector type of the program was given above the level
+    /// (CEmitterOptions.SimdVector and the others), or null when none is above it. The C
+    /// compiler is given the SIMD instructions of that set as well. Never SSE2, which every
+    /// level has, and null in a build without SIMD.
+    /// </summary>
+    public CSimdSet? SimdSet { get; set; }
 
     /// <summary>
     /// Macros the garbage collector itself must be built with for this program, beyond the ones

@@ -149,7 +149,10 @@ public sealed partial class CEmitter
         }
     }
 
-    /// <summary>Adds the native files of a feature of the core libraries to those of the program.</summary>
+    /// <summary>
+    /// Adds the native files of a feature of the core libraries to those of the program. A file
+    /// may belong to several features (cs2x_vectors.h, to that of each vector type) and is added once.
+    /// </summary>
     private void AddNativeFeature(ProjectInfo project, string name, List<string> headers, List<string> sources, List<string> collectorSources)
     {
         bool found = false;
@@ -158,8 +161,8 @@ public sealed partial class CEmitter
             if (!dependency.NativeFeatures.TryGetValue(name, out NativeFeature? feature)) continue;
             found = true;
             _nativeFeatures.Add(name);
-            headers.AddRange(feature.Headers);
-            sources.AddRange(feature.Sources);
+            headers.AddRange(feature.Headers.Where(file => !headers.Contains(file)));
+            sources.AddRange(feature.Sources.Where(file => !sources.Contains(file)));
             if (feature.GCSources.TryGetValue(_options.GarbageCollector, out List<string>? files)) collectorSources.AddRange(files);
             else if (feature.GCSources.Count > 0)
             {

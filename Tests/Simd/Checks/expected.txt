@@ -1,29 +1,60 @@
-from 0: <1, 2, 3, 4>
-from 2: <3, 4, 5, 6>
-from 3: IndexOutOfRangeException
+from the start: 1 0
+from the last place: 3 2
+from one too far: IndexOutOfRangeException
 from -1: IndexOutOfRangeException
-from 0: IndexOutOfRangeException
-from 0: NullReferenceException
 from a short array: IndexOutOfRangeException
+from no array: NullReferenceException
+from an array of two: IndexOutOfRangeException
 to 0: 1 4
 to 2: 1 4
 to 3: IndexOutOfRangeException
 to -1: IndexOutOfRangeException
 to 0: NullReferenceException
-element 0: 7
-element 7: 7
-element 8: IndexOutOfRangeException
+element first: 7
+element last: 7
+element after the last: IndexOutOfRangeException
 element -1: IndexOutOfRangeException
-with element 8: IndexOutOfRangeException
-int / 2: <0, 1, 1, 2>
+with element after the last: IndexOutOfRangeException
+int / 2: 0 1
 int / 0: DivideByZeroException
 int / one 0: DivideByZeroException
 int min / -1: OverflowException
 long min / -1: OverflowException
-sbyte min / -1: <-128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128>
+sbyte min / -1: -128 -128
 byte / 0: DivideByZeroException
-ushort / 3: <20000, 20000, 20000, 20000, 20000, 20000, 20000, 20000>
+ushort / 3: 20000 20000
 ulong / 0: DivideByZeroException
-float / 0: <∞, ∞, ∞, ∞>
-double / 0: <-∞, -∞>
+float / 0: ∞ ∞
+double / 0: -∞ -∞
+128 from 0: <1, 2, 3, 4>
+128 from 2: <3, 4, 5, 6>
+128 from 3: IndexOutOfRangeException
+128 from -1: IndexOutOfRangeException
+128 from 0: NullReferenceException
+512 from 1: <0, 0, 0, 0, 0, 0, 0, 0>
+512 from 2: IndexOutOfRangeException
+512 from 0: IndexOutOfRangeException
+512 from 0: NullReferenceException
+256 to 0: 5 5
+256 to 2: 5 5
+256 to 3: IndexOutOfRangeException
+256 to -1: IndexOutOfRangeException
+256 to 0: NullReferenceException
+256 to a short array: IndexOutOfRangeException
+64 element 0: 9 9
+64 with element 0: <1, 9, 9, 9, 9, 9, 9, 9>
+64 element 7: 9 9
+64 with element 7: <9, 9, 9, 9, 9, 9, 9, 1>
+64 element 8: IndexOutOfRangeException
+64 with element 8: IndexOutOfRangeException
+64 element -1: IndexOutOfRangeException
+64 with element -1: IndexOutOfRangeException
+256 int / 2: <0, 1, 1, 2, 2, 3, 3, 4>
+256 int / 0: DivideByZeroException
+256 int / one 0 in the upper half: DivideByZeroException
+256 int min / -1: OverflowException
+512 long / 3: <3, 3, 3, 3, 3, 3, 3, 3>
+512 long / 0: DivideByZeroException
+512 long min / -1: OverflowException
+64 float / 0: <∞, ∞>
 done
