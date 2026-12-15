@@ -723,6 +723,14 @@ public sealed class PlatformTests
         Assert.Contains("\"CS2X: this program was built for \" CS2X_PROCESSOR_NAME \" processors and this machine has \"", runtime);
         Assert.Contains("\"an x86\" : machine == 0x8664 ? \"an x64\" : machine == 0xaa64 ? \"an ARM64\" : \"another kind of\"", runtime);
         Assert.Contains("\" processor. A CS2X program runs only on the kind of processor it was built for. Build it for this machine (cs2x --platform), or run it on a machine with \" CS2X_PROCESSOR_NAME \" processors.\\n\"", runtime);
+
+        // A Linux program asks with uname, and also ends on a system that says it is not Linux (LinuxStartTests runs one).
+        NativePlatform linux = PlatformCatalog.ForHost(OperatingSystemFamily.Linux, new Version(6, 1), CpuArchitecture.X64, 64, Endianness.Little);
+        Assert.True(CPlatformSettings.For(linux).ChecksProcessorAtStart);
+        Assert.Contains("#elif defined(CS2X_LINUX)\n", runtime);
+        Assert.Contains("    if (uname(&said) != 0) return CS2X_PROCESSOR;\n", runtime);
+        Assert.Contains("\"CS2X: this program was built for Linux and this system is \"", runtime);
+        Assert.Contains("\". A CS2X program runs only on the system it was built for. Build it for this system (cs2x --platform), or run it on Linux.\\n\"", runtime);
     }    [Fact]
     public void Windows_10_and_Windows_11_generate_the_same_C_except_for_two_lines()
     {

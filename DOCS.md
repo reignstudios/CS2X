@@ -319,6 +319,8 @@ A platform is what the program runs on.
 - The generated C compiles as C89 for every platform. Where the table says C11, the compiler is asked for C11 and the native runtime may use it.
 - A program for an older Windows also starts on a newer one. An older Windows refuses to start a program made for a newer one.
 - **A program runs only on the kind of processor it was built for.** Started on a machine with another kind (an x86 program on x64 or ARM64, an x64 program on ARM64), it says so and ends with exit code 70. No option changes that. Building for another processor is always allowed.
+  - Windows and Linux programs have this check. A Linux program asks the kernel (`uname`), so an x86 program started by a kernel for x64 ends this way, as it does on Windows.
+  - A Linux program also ends with exit code 70 on a system that says it is not Linux: `CS2X: this program was built for Linux and this system is FreeBSD. A CS2X program runs only on the system it was built for. Build it for this system (cs2x --platform), or run it on Linux.` A system that starts Linux programs and answers "Linux" is not noticed.
 - On Windows platforms a program allocates at least 1 MB between two garbage collections.
 - Linux has no platform in the list yet. On a Linux machine the program is for that machine as it is, without `--platform`, and `cs2x platforms` shows what that is. It is built with `gcc` or `clang`, as C89 and with no CPU features beyond its processor. A program that starts threads gets threads of the system (POSIX threads), `--thread-emulation` has both kinds, PortableGC finds references by reading the stack and the registers, and `--gc boehm` is allowed. This is tested on x64.
 

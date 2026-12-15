@@ -53,9 +53,37 @@ cs2x_double cs2x_double_infinity = 0.0;
 #define CS2X_PROCESSOR 0xaa64
 #define CS2X_PROCESSOR_NAME "ARM64"
 #endif
+#elif defined(CS2X_LINUX)
+/*
+ * Linux: the same rule, and the same answer for the system itself. A Linux program can be
+ * started where it was not built for: a kernel for x64 starts an x86 program, and other
+ * systems have a layer that starts Linux programs. The program asks what it runs on with
+ * uname (The Linux man-pages project: "uname(2)"), before it does anything else:
+ *
+ *   sysname   the system. Anything but "Linux" is another system, and the program says so
+ *             and ends. A layer that answers "Linux" for another system is not seen.
+ *   machine   the processor the kernel was made for: "x86_64", "i386" to "i686", "aarch64".
+ *
+ * A kernel can be told to give a program the name of the 32-bit form of its processor
+ * ("setarch": "i686" from a kernel for x64, "armv8l" from one for ARM64). A 64-bit program
+ * that gets that name is on its own processor, since no 32-bit kernel starts it.
+ *
+ * The numbers are those of the Windows part above: they only name the kinds here.
+ */
+#if defined(__i386__)
+#define CS2X_PROCESSOR 0x014c
+#define CS2X_PROCESSOR_NAME "x86"
+#elif defined(__x86_64__)
+#define CS2X_PROCESSOR 0x8664
+#define CS2X_PROCESSOR_NAME "x64"
+#elif defined(__aarch64__)
+#define CS2X_PROCESSOR 0xaa64
+#define CS2X_PROCESSOR_NAME "ARM64"
+#endif
 #endif
 
 #if defined(CS2X_PROCESSOR)
+#if defined(_WIN32)
 typedef int (__stdcall *cs2x_system_function)(void);
 extern void* __stdcall GetModuleHandleA(const char* name);
 extern cs2x_system_function __stdcall GetProcAddress(void* module, const char* name);
@@ -99,6 +127,36 @@ static unsigned cs2x_machine_processor(void)
     if (info.architecture == 12) return 0xaa64;
     return 0;
 }
+
+#else /* CS2X_LINUX */
+
+#include <sys/utsname.h>
+
+static unsigned cs2x_machine_processor(void)
+{
+    struct utsname said;
+    const char* machine;
+    if (uname(&said) != 0) return CS2X_PROCESSOR;
+    if (strcmp(said.sysname, "Linux") != 0)
+    {
+        fputs("CS2X: this program was built for Linux and this system is ", stderr);
+        fputs(said.sysname, stderr);
+        fputs(". A CS2X program runs only on the system it was built for. Build it for this system (cs2x --platform), or run it on Linux.\n", stderr);
+        fflush(stderr);
+        exit(70);
+    }
+    machine = said.machine;
+    if (strcmp(machine, "x86_64") == 0) return 0x8664;
+    if (strncmp(machine, "aarch64", 7) == 0) return 0xaa64;
+    if (machine[0] == 'i' && machine[1] >= '3' && machine[1] <= '6' && strcmp(machine + 2, "86") == 0)
+    {
+        return CS2X_PROCESSOR == 0x8664 ? 0x8664 : 0x014c;
+    }
+    if (CS2X_PROCESSOR == 0xaa64 && strncmp(machine, "armv8", 5) == 0) return 0xaa64;
+    return 0;
+}
+
+#endif
 
 static void cs2x_require_own_processor(void)
 {

@@ -191,19 +191,21 @@ public sealed class CPlatformSettings
     /// (cs2x_require_own_processor in cs2x_runtime.c), no option turns it off, and building for
     /// another processor is never refused. The check asks the system, so a platform with a
     /// system the runtime does not know yet needs its part there when it is added
-    /// (<see cref="ChecksProcessorAtStart"/>).
+    /// (<see cref="ChecksProcessorAtStart"/>). A Linux program ends with the same code when
+    /// the system it is started on says that it is not Linux.
     /// </summary>
     public const int WrongSystemExitCode = 70;
 
     /// <summary>
     /// True when cs2x_runtime.c knows how to ask the system of this platform for the processor of
-    /// the machine. So far that is Windows. A hosted program has no such check, and needs none:
+    /// the machine. So far that is Windows and Linux (macOS gets its part when it is added). A
+    /// hosted program has no such check, and needs none:
     /// what it runs on is its host, and the host decides. WebAssembly, asm.js and Portable Native
     /// Client programs have no processor of their own, so there is none to be wrong; the host
     /// runs them on whatever it runs on. A Native Client program is machine code, and the Native
     /// Client loader starts only one made for the processor it runs on itself.
     /// </summary>
-    public bool ChecksProcessorAtStart => IsWindows
+    public bool ChecksProcessorAtStart => (IsWindows || IsLinux)
         && Native!.Architecture is CpuArchitecture.X86 or CpuArchitecture.X64 or CpuArchitecture.Arm64;
 
     /// <summary>
