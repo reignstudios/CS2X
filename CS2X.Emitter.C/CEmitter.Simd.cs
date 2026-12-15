@@ -5,8 +5,9 @@ namespace CS2X.Emitter.C;
 // The CPU level of a build and the instruction sets of the vector types.
 //
 // A program for an x64 platform is built for a level of x64 processors (CEmitterOptions.CpuLevel,
-// "cs2x --cpu-level"): x86-64-v1, which every x64 processor is, unless the build says otherwise.
-// The level does three things.
+// "cs2x --cpu-level"). Without the option the level is "none": the program is built for
+// x86-64-v1, which every x64 processor is, and no vector type is computed with SIMD. A level
+// does three things.
 //
 //   The C compiler may use the instructions of the level for the whole program (CBuilder.LevelOptions).
 //   Every vector type of the core library is computed with the SIMD instructions of the level:
@@ -28,8 +29,9 @@ namespace CS2X.Emitter.C;
 // same with and without the option.
 //
 // The generated C does not change with any of this: it names the vector types and calls their
-// functions. The macros are defined for the vector types the program uses, and a build at the
-// default level without such an option defines none, so it is the C it was before levels existed.
+// functions. The macros are defined for the vector types the program uses that have a set, and
+// a build at the default level "none" without an option for a type defines none: a type
+// without a macro is plain C (cs2x_vectors.h).
 public sealed partial class CEmitter
 {
     public const string CpuLevelOption = "--cpu-level";
@@ -113,8 +115,8 @@ public sealed partial class CEmitter
     public static string? CpuProblem(CEmitterOptions options, Platform platform)
     {
         SimdVectorType? given = SimdVectorTypes.FirstOrDefault(type => type.Given(options) != null);
-        if (options.CpuLevel == CCpuLevel.V1 && given == null) return null;
-        return NotForX64(options.CpuLevel != CCpuLevel.V1 ? CpuLevelOption : given!.Option, platform);
+        if (options.CpuLevel == CCpuLevel.None && given == null) return null;
+        return NotForX64(options.CpuLevel != CCpuLevel.None ? CpuLevelOption : given!.Option, platform);
     }
 
     /// <summary>Why an option for x64 processors ("--cpu-level", "--simd-vector256") is not one of the platform, or null when it is.</summary>
@@ -149,8 +151,10 @@ public sealed partial class CEmitter
             int set = (int)(type.Given(_options) ?? (CSimdSet)level);
             if (_options.Simd) highest = Math.Max(highest, set);
 
-            // Without SIMD the set only says how wide a Vector<T> is; the other types have nothing that reads it.
-            if (set != (int)CSimdSet.Sse2 && (_options.Simd || type.Feature == "vectors-t")) result.Defines.Add(type.Define + "=" + Digit(set));
+            // A type without a macro is plain C. Without SIMD the set only says how wide a Vector<T> is
+            // (wider than 128 bits from AVX2 on); the other types have nothing that reads it.
+            bool read = _options.Simd || (type.Feature == "vectors-t" && set >= (int)CSimdSet.Avx2);
+            if (set != (int)CSimdSet.None && read) result.Defines.Add(type.Define + "=" + Digit(set));
         }
 
         result.CpuLevel = _options.CpuLevel;
@@ -168,7 +172,7 @@ public sealed partial class CEmitter
     /// <summary>The level and the instruction sets the options ask for, for the comment at the top of the generated C: what was turned on, as for the other options.</summary>
     private IEnumerable<string> CpuComment()
     {
-        if (_options.CpuLevel != CCpuLevel.V1) yield return "the CPU level " + CpuLevelName(_options.CpuLevel);
+        if (_options.CpuLevel != CCpuLevel.None) yield return "the CPU level " + CpuLevelName(_options.CpuLevel);
         if (!_options.Simd) yield break;
         foreach (SimdVectorType type in SimdVectorTypes)
         {

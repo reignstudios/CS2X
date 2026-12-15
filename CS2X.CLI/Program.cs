@@ -1491,32 +1491,33 @@ public static class Program
                   --no-simd              compute the vector types of System.Numerics and
                                          System.Runtime.Intrinsics (Vector<T>, Vector64<T> to
                                          Vector512<T>, Vector4, Quaternion, Matrix4x4) with
-                                         plain C that is the same for every processor. Without
-                                         the option they are computed with SIMD instructions
-                                         where the platform and the C compiler have them: on
-                                         x64 with GCC, Clang and Visual C++, with the
-                                         instructions of the CPU level (--cpu-level; SSE2, which
-                                         every x64 processor has, without it). Every other
-                                         processor, the hosted platforms and a platform whose C
-                                         is C89 (win-xp) get the plain C with or without the
-                                         option. A program prints the same either way, and one
-                                         that uses none of the types is the same C either way.
-                                         The option turns SIMD off for every vector type, also
-                                         for one that was given instructions of its own
-                                         (--simd-vector256 and the like). For the target c
+                                         plain C that is the same for every processor, whatever
+                                         --cpu-level and the options for the vector types ask
+                                         for. That is also what a build without those options
+                                         does: SIMD is off until a level or a set for a type
+                                         asks for it, so the option changes something only next
+                                         to one of them. With a level and without this option
+                                         the types are computed with SIMD instructions where
+                                         the platform and the C compiler have them: on x64 with
+                                         GCC, Clang and Visual C++. Every other processor, the
+                                         hosted platforms and a platform whose C is C89
+                                         (win-xp) get the plain C in every build. A program
+                                         prints the same either way, and one that uses none of
+                                         the types is the same C either way. For the target c
                                          only: the targets js, java, python and brightscript
                                          compute these types in their own language and have no
                                          SIMD, and the target hlsl does not have the types.
                   --cpu-level <none|x86-64-v1|x86-64-v2|x86-64-v3|x86-64-v4>
                                          the level of x64 processors the program is built for
-                                         (default: x86-64-v1, which every x64 processor is).
-                                         v2 adds SSE4.2 and POPCNT, v3 AVX2, FMA and BMI, v4
-                                         AVX-512. The C compiler may use the instructions of
-                                         the level for the whole program, and the level is the
-                                         instruction set every vector type starts with: SSE2
-                                         at v1, SSE4.2 at v2, AVX2 at v3, AVX-512 at v4. none
-                                         builds for the processors of v1 and starts every
-                                         vector type as plain C. A vector type wider than the
+                                         (default: none). none builds for every x64 processor
+                                         and computes every vector type with plain C: SIMD is
+                                         something a build asks for. x86-64-v1 is every x64
+                                         processor too, v2 adds SSE4.2 and POPCNT, v3 AVX2, FMA
+                                         and BMI, v4 AVX-512. The C compiler may use the
+                                         instructions of the level for the whole program, and
+                                         the level is the instruction set every vector type
+                                         starts with: SSE2 at v1, SSE4.2 at v2, AVX2 at v3,
+                                         AVX-512 at v4. A vector type wider than the
                                          registers of its set is computed in halves. A
                                          Vector<T> is as wide as the registers of its set: 128
                                          bits, 256 with AVX2, 512 with AVX-512 (a program that
@@ -1532,9 +1533,9 @@ public static class Program
                                          level is: --simd-vector for Vector<T>, the others for
                                          Vector64<T>, Vector128<T> (and Vector4, Quaternion and
                                          Matrix4x4, which are computed with it), Vector256<T>
-                                         and Vector512<T>. --simd-vector256 avx2 at the level
-                                         x86-64-v1 computes Vector256<T> with AVX2 and
-                                         everything else as v1 does; none makes a type plain
+                                         and Vector512<T>. --simd-vector256 avx2 without a
+                                         level computes Vector256<T> with AVX2 and every other
+                                         vector type with plain C; none makes a type plain
                                          C. A set above the level lets the C compiler use its
                                          SIMD instructions for the whole program, and the check
                                          at the start of the program covers it. An option for a

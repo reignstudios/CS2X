@@ -78,11 +78,12 @@ public enum CCpuLevel
 {
     /// <summary>
     /// "none": the program is built for every x64 processor, as with x86-64-v1, and no vector
-    /// type is computed with SIMD instructions unless it was given a set of its own.
+    /// type is computed with SIMD instructions unless it was given a set of its own. The
+    /// default: a build uses SIMD only where it asks for it, with a level or a set for a type.
     /// </summary>
     None = 0,
 
-    /// <summary>x86-64-v1: what every x64 processor has, SSE2 at most. The default.</summary>
+    /// <summary>x86-64-v1: what every x64 processor has, SSE2 at most.</summary>
     V1 = 1,
 
     /// <summary>x86-64-v2: CMPXCHG16B, LAHF-SAHF, POPCNT, SSE3, SSSE3, SSE4.1 and SSE4.2.</summary>
@@ -133,9 +134,11 @@ public sealed class CEmitterOptions
     /// the C compiler. On by default; "cs2x --no-simd" turns it off, and then every vector type
     /// is plain C that asks nothing of the processor (CEmitter.NoSimdDefine).
     ///
-    /// On only allows it. The native runtime (cs2x_vectors.h) uses SIMD where the platform of
-    /// the build has it: an x64 processor, and a C compiler that is not in C89 mode and has
-    /// SIMD types. Everywhere else the vector types are plain C whatever this says.
+    /// On only allows it, and a build has to ask for it: with a level (<see cref="CpuLevel"/>,
+    /// "none" by default) or with a set for a vector type. The native runtime (cs2x_vectors.h)
+    /// then uses SIMD where the platform of the build has it: an x64 processor, and a C
+    /// compiler that is not in C89 mode and has SIMD types. Everywhere else the vector types
+    /// are plain C whatever this says.
     /// </summary>
     public bool Simd { get; set; } = true;
 
@@ -144,10 +147,11 @@ public sealed class CEmitterOptions
     /// may use the instructions of the level for the whole program, every vector type of the
     /// core library is computed with the SIMD instructions of the level unless it was given a
     /// set of its own, and the program ends with a message at its start on a processor that is
-    /// below the level. For x64 platforms only; anything but the default is an error elsewhere
-    /// (CEmitter.CpuProblem).
+    /// below the level. The default is "none": no vector type is computed with SIMD unless the
+    /// build asks for it. For x64 platforms only; anything but the default is an error
+    /// elsewhere (CEmitter.CpuProblem).
     /// </summary>
-    public CCpuLevel CpuLevel { get; set; } = CCpuLevel.V1;
+    public CCpuLevel CpuLevel { get; set; } = CCpuLevel.None;
 
     /// <summary>
     /// The instruction set of System.Numerics.Vector&lt;T&gt; where it is not the one of the level
@@ -324,7 +328,7 @@ public sealed class CEmitResult
     public CThreadModel ThreadModel { get; set; }
 
     /// <summary>The level of x64 processors the program is built for: the C compiler is given the instructions of the level (those of x86-64-v1 for "none").</summary>
-    public CCpuLevel CpuLevel { get; set; } = CCpuLevel.V1;
+    public CCpuLevel CpuLevel { get; set; } = CCpuLevel.None;
 
     /// <summary>
     /// The highest instruction set a vector type of the program was given above the level

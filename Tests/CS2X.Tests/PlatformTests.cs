@@ -601,7 +601,9 @@ public sealed class PlatformTests
             // And the emitter refuses to be asked: the level, and a set for a vector type.
             Assert.Null(CEmitter.CpuProblem(new CEmitterOptions(), platform));
             Assert.Null(CEmitter.CpuProblem(new CEmitterOptions { Simd = false }, platform));
-            foreach (CCpuLevel level in new[] { CCpuLevel.None, CCpuLevel.V2, CCpuLevel.V3, CCpuLevel.V4 })
+            // The level "none" is what a build has without the option: it asks for nothing, on any processor.
+            Assert.Null(CEmitter.CpuProblem(new CEmitterOptions { CpuLevel = CCpuLevel.None }, platform));
+            foreach (CCpuLevel level in new[] { CCpuLevel.V1, CCpuLevel.V2, CCpuLevel.V3, CCpuLevel.V4 })
             {
                 string? problem = CEmitter.CpuProblem(new CEmitterOptions { CpuLevel = level }, platform);
                 Assert.Equal(x64, problem == null);
