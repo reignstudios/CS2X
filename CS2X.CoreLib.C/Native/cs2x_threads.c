@@ -655,7 +655,7 @@ static void cs2x_switched(void)
     cs2x_slice_begin();
 }
 
-static void cs2x_switch_to(cs2x_thread* to)
+CS2X_HOLDS_REGISTERS static void cs2x_switch_to(cs2x_thread* to)
 {
     cs2x_registers registers;
     cs2x_thread* from = cs2x_current;

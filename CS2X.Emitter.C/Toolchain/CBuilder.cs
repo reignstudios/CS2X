@@ -367,6 +367,13 @@ public static partial class CBuilder
     /// beyond them. Without a feature list a compiler uses the base of its architecture.
     ///   GCC, Clang   one option per feature: -msse4.1, -mcx16 (CMPXCHG16b), -msahf (LAHF/SAHF),
     ///                -mprfchw (PrefetchW), -msse2 on 32-bit x86, -march=armv8.1-a on ARM64.
+    ///                Every processor that is not x86 or x64 (ARM64, RISC-V) also gets
+    ///                -ffp-contract=off. Those can multiply and add floats in one instruction
+    ///                that rounds once, as a part of what every such processor has, and Clang
+    ///                uses it for "a * b + c" unless it is told not to. C# multiplies and then
+    ///                adds, so a program would print other numbers there than on x64 and on
+    ///                .NET. (x64 gets the option with the instruction sets that have such an
+    ///                instruction: <see cref="SimdSetOptions"/>.)
     ///   MSVC         x64: nothing. Its /arch levels are SSE2 (the default), SSE4.2, AVX and up; SSE4.1 of
     ///                Windows 11 is below the first step, and the other features have no option.
     ///                x86: /arch:SSE2 is the default; a platform without SSE2 (Windows 7) gets /arch:IA32.
@@ -392,9 +399,10 @@ public static partial class CBuilder
             if (platform.Has(CpuFeature.LahfSahf)) options.Add("-msahf");
             if (platform.Has(CpuFeature.PrefetchW)) options.Add("-mprfchw");
         }
-        else if (platform.Architecture == CpuArchitecture.Arm64 && platform.Has(CpuFeature.ArmV81Atomics))
+        else
         {
-            options.Add("-march=armv8.1-a");
+            if (platform.Architecture == CpuArchitecture.Arm64 && platform.Has(CpuFeature.ArmV81Atomics)) options.Add("-march=armv8.1-a");
+            options.Add("-ffp-contract=off");
         }
         return options;
     }

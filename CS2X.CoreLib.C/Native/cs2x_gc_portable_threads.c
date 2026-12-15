@@ -162,11 +162,11 @@ static unsigned long cs2x_gc_safe_wait(cs2x_gc_wait_function wait, void* argumen
 /* Called through a pointer, so that it is a real call: its frame, and the end of the stack it names, lie below the registers. */
 static unsigned long (* volatile cs2x_gc_safe_wait_call)(cs2x_gc_wait_function, void*, unsigned long, void*) = cs2x_gc_safe_wait;
 
-static unsigned long cs2x_gc_safe(cs2x_gc_wait_function wait, void* argument, unsigned long time)
+CS2X_HOLDS_REGISTERS static unsigned long cs2x_gc_safe(cs2x_gc_wait_function wait, void* argument, unsigned long time)
 {
-    /* setjmp stores the registers a function must preserve, which may hold references of the callers, in this frame. */
-    jmp_buf registers;
-    (void)setjmp(registers);
+    /* The registers a function must preserve, which may hold references of the callers, go into this frame (cs2x_runtime.h). */
+    cs2x_registers registers;
+    CS2X_HOLD_REGISTERS(registers);
     return cs2x_gc_safe_wait_call(wait, argument, time, (void*)registers);
 }
 

@@ -293,7 +293,24 @@ public sealed class PlatformTests
         Assert.True(settings.HasStackScan);
         Assert.True(PlatformCatalog.AllowsBoehm(riscv));
         Assert.Equal(1024 * 1024, settings.PortableMinimumAllocation);
-        Assert.Empty(CBuilder.CpuOptions(new CToolchain(CCompilerKind.Gcc, "gcc", "", new Dictionary<string, string>()) { Architecture = CpuArchitecture.RiscV64 }, riscv));
+        // Nothing of the processor beyond its base, and no multiplication and addition in one instruction, which that base has.
+        Assert.Equal(new[] { "-ffp-contract=off" }, CBuilder.CpuOptions(new CToolchain(CCompilerKind.Gcc, "gcc", "", new Dictionary<string, string>()) { Architecture = CpuArchitecture.RiscV64 }, riscv));
+
+        // ARM64 likewise.
+        NativePlatform arm64 = PlatformCatalog.ForHost(OperatingSystemFamily.Linux, new Version(6, 6, 10), CpuArchitecture.Arm64, 64, Endianness.Little);
+        Assert.Equal("linux-6.6-arm64", arm64.Name);
+        Assert.Equal("this machine (Linux 6.6, arm64); CS2X has no profile for it", arm64.Description);
+        Assert.Empty(arm64.CpuFeatures);
+        Assert.Equal(SystemKind.Standard, arm64.SystemKind);
+        settings = CPlatformSettings.For(arm64);
+        Assert.False(settings.AllowsThreadEmulation);
+        Assert.True(settings.HasStackScan);
+        Assert.True(PlatformCatalog.AllowsBoehm(arm64));
+        Assert.Equal(1024 * 1024, settings.PortableMinimumAllocation);
+        foreach (CCompilerKind kind in new[] { CCompilerKind.Gcc, CCompilerKind.Clang })
+        {
+            Assert.Equal(new[] { "-ffp-contract=off" }, CBuilder.CpuOptions(new CToolchain(kind, kind == CCompilerKind.Gcc ? "gcc" : "clang", "", new Dictionary<string, string>()) { Architecture = CpuArchitecture.Arm64 }, arm64));
+        }
     }
 
     [Fact]
@@ -514,12 +531,13 @@ public sealed class PlatformTests
     [InlineData("win-7-x86", "")]
     [InlineData("win-10", "-mcx16 -msahf -mprfchw")]
     [InlineData("win-10-x86", "-msse2")]
-    [InlineData("win-10-arm64", "")]
+    [InlineData("win-10-arm64", "-ffp-contract=off")]
     [InlineData("win-11", "-msse4.1 -mcx16 -msahf -mprfchw")]
-    [InlineData("win-11-arm64", "-march=armv8.1-a")]
+    [InlineData("win-11-arm64", "-march=armv8.1-a -ffp-contract=off")]
     public void GCC_and_Clang_get_the_CPU_features_of_the_platform_and_no_others(string name, string options)
     {
         // The options are those of the platform's processor, and GCC and Clang take the same ones.
+        // ARM64 can multiply and add floats in one instruction that rounds once, which C# does not do: -ffp-contract=off.
         NativePlatform platform = Platform(name);
         Assert.Equal(options, string.Join(" ", CBuilder.CpuOptions(LinuxGcc, platform)));
         Assert.Equal(options, string.Join(" ", CBuilder.CpuOptions(LinuxClang, platform)));
@@ -650,6 +668,7 @@ public sealed class PlatformTests
             ["-msahf"] = CpuFeature.LahfSahf,
             ["-mprfchw"] = CpuFeature.PrefetchW,
             ["-march=armv8.1-a"] = CpuFeature.ArmV81Atomics,
+            ["-ffp-contract=off"] = null, // names no instruction: it forbids one the processor has
             ["/arch:IA32"] = null // lowers the baseline
         };
 

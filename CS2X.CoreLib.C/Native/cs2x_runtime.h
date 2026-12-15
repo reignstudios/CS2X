@@ -353,11 +353,14 @@ extern cs2x_double cs2x_double_infinity;
  * a function must preserve for its caller, so those are the ones that can still hold a
  * reference of a caller:
  *
- *     cs2x_registers registers;
- *     CS2X_HOLD_REGISTERS(registers);
- *     next((void*)registers);          a real call that is given the address
+ *     CS2X_HOLDS_REGISTERS static void function(void)
+ *     {
+ *         cs2x_registers registers;
+ *         CS2X_HOLD_REGISTERS(registers);
+ *         next((void*)registers);      a real call that is given the address
+ *     }
  *
- * What those registers held when the function was entered is then in the frame of the
+ * What those registers held when the function was called is then in the frame of the
  * function, for as long as that frame exists.
  *
  *   Linux, GCC and Clang   __builtin_unwind_init(): the function saves every such register
@@ -366,14 +369,26 @@ extern cs2x_double cs2x_double_infinity;
  *                          scrambles it, with the stack pointer and the return address, so
  *                          that a jmp_buf gives no address away), and compilers use that
  *                          register like any other. A reference in it would not be found.
- *   everything else        setjmp, which stores them in a jmp_buf of the frame as they are.
+ *                          The registers are saved when the function is entered, so it has
+ *                          to be entered where it is called: CS2X_HOLDS_REGISTERS keeps the
+ *                          compiler from making it a part of its caller. As a part of a
+ *                          caller it would save what the registers held when that caller
+ *                          was entered, and a reference the caller has put into one since
+ *                          would be saved by a function further down, where no one reads
+ *                          (GCC for ARM64 keeps the registers a function saves below its
+ *                          local variables, and the collector then freed an array that
+ *                          Array.Resize was still copying).
+ *   everything else        setjmp, which stores them in a jmp_buf of the frame as they are
+ *                          at that place, in whatever function that ends up in.
  */
 #if defined(CS2X_LINUX) && (defined(__GNUC__) || defined(__clang__))
 typedef void* cs2x_registers[1];
 #define CS2X_HOLD_REGISTERS(registers) (__builtin_unwind_init(), (void)((registers)[0] = NULL))
+#define CS2X_HOLDS_REGISTERS __attribute__((noinline))
 #else
 typedef jmp_buf cs2x_registers;
 #define CS2X_HOLD_REGISTERS(registers) ((void)setjmp(registers))
+#define CS2X_HOLDS_REGISTERS
 #endif
 
 /* ---- Exceptions (setjmp/longjmp unwinding) ------------------------------------------------ */

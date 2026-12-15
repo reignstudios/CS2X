@@ -1026,7 +1026,7 @@ static void cs2x_gc_run(void* registers)
 static void (* volatile cs2x_gc_run_call)(void*) = cs2x_gc_run;
 
 /* Where the heap is guarded by a lock, the caller holds it. */
-static void cs2x_gc_collect_now(void)
+CS2X_HOLDS_REGISTERS static void cs2x_gc_collect_now(void)
 {
 #if defined(CS2X_SHADOW_STACK) /* cs2x-feature: shadow-stack */
     cs2x_gc_run_call(NULL);
