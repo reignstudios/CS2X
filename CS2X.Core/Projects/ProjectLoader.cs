@@ -124,7 +124,7 @@ public sealed class ProjectLoader
                     if (string.Equals(item.Metadata("ReferenceOutputAssembly"), "false", StringComparison.OrdinalIgnoreCase)) break;
                     foreach (string include in item.Include.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
                     {
-                        ProjectInfo reference = LoadProject(Path.GetFullPath(Path.Combine(item.BaseDirectory, include)));
+                        ProjectInfo reference = LoadProject(Path.GetFullPath(Path.Combine(item.BaseDirectory, ItemPath(include))));
                         if (!project.References.Contains(reference)) project.References.Add(reference);
                     }
                     break;
@@ -149,8 +149,8 @@ public sealed class ProjectLoader
                 case "CS2XNativeGC":
                     if (item.Include != null)
                     {
-                        string gc = item.Metadata("GC") ?? Path.GetFileNameWithoutExtension(item.Include);
-                        string path = Path.GetFullPath(Path.Combine(item.BaseDirectory, item.Include));
+                        string gc = item.Metadata("GC") ?? Path.GetFileNameWithoutExtension(ItemPath(item.Include));
+                        string path = Path.GetFullPath(Path.Combine(item.BaseDirectory, ItemPath(item.Include)));
                         if (item.Metadata("Feature") is { Length: > 0 } feature)
                         {
                             Dictionary<string, List<string>> byCollector = project.GetNativeFeature(feature).GCSources;
@@ -178,6 +178,13 @@ public sealed class ProjectLoader
     }
 
     private static bool IsTrue(string? value) => string.Equals(value, "true", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// A path as a project file writes it, for the system this runs on. Project files are written
+    /// with "\" between folders, which MSBuild reads as "/" on a system whose paths have "/"
+    /// (Linux, macOS). On Windows the path is returned as it is.
+    /// </summary>
+    internal static string ItemPath(string path) => Path.DirectorySeparatorChar == '\\' ? path : path.Replace('\\', '/');
 
     private static string? FindUpwards(string directory, string fileName)
     {
@@ -359,7 +366,7 @@ public sealed class ProjectLoader
                         case "Import":
                             string? importPath = ExpandAttribute(element, "Project");
                             if (string.IsNullOrEmpty(importPath) || element.Attribute("Sdk") != null) break;
-                            string resolved = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(file)!, importPath));
+                            string resolved = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(file)!, ItemPath(importPath)));
                             if (File.Exists(resolved)) Evaluate(resolved);
                             break;
                     }
@@ -428,7 +435,7 @@ public sealed class ProjectLoader
             Match exists = Regex.Match(expanded, @"^(!)?\s*Exists\(\s*'([^']*)'\s*\)$", RegexOptions.IgnoreCase);
             if (exists.Success)
             {
-                string path = Path.Combine(Path.GetDirectoryName(_currentFile)!, exists.Groups[2].Value);
+                string path = Path.Combine(Path.GetDirectoryName(_currentFile)!, ItemPath(exists.Groups[2].Value));
                 bool found = File.Exists(path) || Directory.Exists(path);
                 return exists.Groups[1].Success ? !found : found;
             }
