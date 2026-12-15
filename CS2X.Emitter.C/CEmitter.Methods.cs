@@ -219,7 +219,7 @@ public sealed partial class CEmitter
         if (!_options.StackNulling) return "";
         if (cType.EndsWith("*", StringComparison.Ordinal)) return " = NULL";
 
-        _structNames ??= new HashSet<string>(_types.Where(type => type.Kind == IRTypeKind.Struct).Select(type => _names.Type(type)), StringComparer.Ordinal);
+        _structNames ??= new HashSet<string>(_types.Where(type => type.Kind == IRTypeKind.Struct).Select(CType), StringComparer.Ordinal);
         return _structNames.Contains(cType) ? " = {0}" : " = 0";
     }
 

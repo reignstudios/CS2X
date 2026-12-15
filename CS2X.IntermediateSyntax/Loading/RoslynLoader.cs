@@ -511,7 +511,7 @@ public sealed partial class RoslynLoader
             IsAbstract = symbol.IsAbstract,
             IsSealed = symbol.IsSealed || symbol.IsValueType || symbol.IsStatic,
             IsStatic = symbol.IsStatic,
-            NativeName = GetNativeName(symbol.OriginalDefinition)
+            NativeName = NativeNameFor(GetNativeName(symbol.OriginalDefinition), symbol, null)
         };
         LoadAttributes(symbol.OriginalDefinition, type.Attributes);
         Register(symbol, type);
@@ -551,6 +551,100 @@ public sealed partial class RoslynLoader
     }
 
     private static string? GetNativeName(ISymbol symbol) => GetNameAttribute(symbol, "NativeAttribute");
+
+    /// <summary>
+    /// The native name of one copy of a generic type, or of a member of it or of a generic method.
+    /// A native runtime is written by hand and has no generics, so it has one name for every
+    /// type argument it serves. Where the name written in [CS2X.Native] has the name of a type
+    /// parameter in braces, that part becomes the name of the type argument of this copy, in
+    /// lower case:
+    ///
+    ///     [CS2X.Native("cs2x_vector_{T}")]
+    ///     public struct Vector&lt;T&gt;          cs2x_vector_single for Vector&lt;float&gt;
+    ///
+    ///     [CS2X.Native("cs2x_vector_{T}_add")]
+    ///     public static extern Vector&lt;T&gt; operator +(...)
+    ///                                     cs2x_vector_int32_add for Vector&lt;int&gt;
+    ///
+    /// The type argument is a primitive number type (<see cref="NativeTypeName"/>): those are
+    /// the types a native runtime has names for. Any other one is an error here, where the copy
+    /// is made, because there is nothing native it could be bound to. A name without braces is
+    /// the same for every copy, as before.
+    /// </summary>
+    private string? NativeNameFor(string? name, INamedTypeSymbol? containingType, IMethodSymbol? method)
+    {
+        if (name == null || name.IndexOf('{') < 0) return name;
+
+        Dictionary<ITypeParameterSymbol, ITypeSymbol> map = BuildTypeMap(containingType, method);
+        var result = new System.Text.StringBuilder();
+        int position = 0;
+        while (position < name.Length)
+        {
+            int open = name.IndexOf('{', position);
+            int close = open < 0 ? -1 : name.IndexOf('}', open);
+            if (close < 0)
+            {
+                result.Append(name, position, name.Length - position);
+                break;
+            }
+
+            result.Append(name, position, open - position);
+            string parameter = name.Substring(open + 1, close - open - 1);
+            position = close + 1;
+
+            ITypeSymbol? argument = null;
+            foreach (KeyValuePair<ITypeParameterSymbol, ITypeSymbol> entry in map)
+            {
+                if (entry.Key.Name == parameter) argument = entry.Value;
+            }
+
+            string owner = (method ?? (ISymbol?)containingType)?.ToDisplayString() ?? name;
+            if (argument == null)
+            {
+                Report(UnsupportedId, $"The native name '{name}' of '{owner}' has '{{{parameter}}}', and neither the member nor its type has a type parameter of that name.", _currentLocation);
+                result.Append(parameter);
+            }
+            else if (NativeTypeName(argument) is string native)
+            {
+                result.Append(native);
+            }
+            else
+            {
+                Report(UnsupportedId,
+                    $"'{owner}' cannot have the type argument '{argument.ToDisplayString()}': it is native code ('{name}'), which exists for the primitive number types only " +
+                    "(sbyte, byte, short, ushort, int, uint, long, ulong, float, double).",
+                    _currentLocation);
+                result.Append(parameter);
+            }
+        }
+        return result.ToString();
+    }
+
+    /// <summary>
+    /// What a native name has for a type argument (<see cref="NativeNameFor"/>): the name of a
+    /// primitive number type as System declares it, in lower case ("int32", "single", "sbyte"),
+    /// and null for every other type. The integers of the size of a pointer are not among them:
+    /// their size is the platform's, and one native name could not stand for both.
+    /// </summary>
+    private static string? NativeTypeName(ITypeSymbol type)
+    {
+        switch (type.SpecialType)
+        {
+            case SpecialType.System_SByte:
+            case SpecialType.System_Byte:
+            case SpecialType.System_Int16:
+            case SpecialType.System_UInt16:
+            case SpecialType.System_Int32:
+            case SpecialType.System_UInt32:
+            case SpecialType.System_Int64:
+            case SpecialType.System_UInt64:
+            case SpecialType.System_Single:
+            case SpecialType.System_Double:
+                return type.Name.ToLowerInvariant();
+            default:
+                return null;
+        }
+    }
 
     /// <summary>
     /// The path given by [CS2X.NativeFieldName("path")] on a property, or null. Such a property has
@@ -666,7 +760,7 @@ public sealed partial class RoslynLoader
         {
             IsReadOnly = symbol.IsReadOnly,
             IsProperty = symbol.AssociatedSymbol is IPropertySymbol,
-            NativeName = GetNativeName(symbol.OriginalDefinition.AssociatedSymbol ?? symbol.OriginalDefinition),
+            NativeName = NativeNameFor(GetNativeName(symbol.OriginalDefinition.AssociatedSymbol ?? symbol.OriginalDefinition), symbol.ContainingType, null),
             IsVolatile = symbol.IsVolatile,
             IsThreadStatic = symbol.IsStatic && IsThreadStatic(symbol.OriginalDefinition)
         };
@@ -887,7 +981,8 @@ public sealed partial class RoslynLoader
         {
             if (declaringType.Namespace == ThreadingNamespace) _program.UsesThreadingRuntime = true;
             method.IsExtern = true;
-            method.NativeName = GetNativeName(symbol.OriginalDefinition) ?? GetNativeName(symbol.OriginalDefinition.AssociatedSymbol ?? symbol.OriginalDefinition);
+            method.NativeName = NativeNameFor(
+                GetNativeName(symbol.OriginalDefinition) ?? GetNativeName(symbol.OriginalDefinition.AssociatedSymbol ?? symbol.OriginalDefinition), symbol.ContainingType, symbol);
             method.IsNativeFactory = kind == IRMethodKind.Constructor;
             if (method.NativeName == null)
             {

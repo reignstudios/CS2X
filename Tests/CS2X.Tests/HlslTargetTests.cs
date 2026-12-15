@@ -733,6 +733,7 @@ public sealed class HlslTargetTests
     [InlineData("--gc-min-allocation", "a shader allocates nothing, so it has no garbage collector")]
     [InlineData("--multi-file", "a shader is always one file of HLSL, with both of its stages")]
     [InlineData("--collections", "a shader has no collections")]
+    [InlineData("--no-simd", "the vectors of a shader are the ones of HLSL, which the graphics hardware computes")]
     [InlineData("--null-checks", "a shader has no exceptions and no references")]
     [InlineData("--no-try-catch", "a shader has no exceptions")]
     [InlineData("--checks", "a shader has no exceptions and no references")]

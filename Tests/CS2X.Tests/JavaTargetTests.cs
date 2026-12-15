@@ -197,6 +197,7 @@ public sealed class JavaTargetTests
     [InlineData("--gc-min-allocation", "4096", "the garbage collector of a Java program is the one of the Java virtual machine that runs it")]
     [InlineData("--collections", "memory", "the collections of a Java program have one layout, the one of the target")]
     [InlineData("--collections", "speed", "the collections of a Java program have one layout, the one of the target")]
+    [InlineData("--no-simd", null, "only the target c has the vector types of System.Numerics, so a Java program has no SIMD to turn off")]
 
     [InlineData("--thread-emulation", null, "a Java program does not emulate threads")]
     [InlineData("--thread-emulation=stackful", null, "a Java program does not emulate threads")]

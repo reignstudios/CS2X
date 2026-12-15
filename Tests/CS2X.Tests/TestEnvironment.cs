@@ -141,6 +141,12 @@ internal static class TestEnvironment
     public static string OptionsDirectory => Path.Combine(RepositoryRoot, "Tests", "Options");
 
     /// <summary>
+    /// The programs of the tests of the vector types of System.Numerics, which only the C target
+    /// has (SimdTests): one folder each under Tests/Simd.
+    /// </summary>
+    public static string SimdDirectory => Path.Combine(RepositoryRoot, "Tests", "Simd");
+
+    /// <summary>
     /// Resolves a program named as "Apps/Name" or "Options/Name" to its folder. Test names carry
     /// this form so that a failure shows which set the program belongs to.
     /// </summary>
@@ -162,10 +168,11 @@ internal static class TestEnvironment
     /// stress mode, whatever collector the test run asks for.
     /// <paramref name="collections"/> is the layout of the generic collections ("cs2x --collections";
     /// as the platform decides when null); a copy for a layout is named after it.
+    /// <paramref name="simd"/> false is "cs2x --no-simd"; that copy is named "no-simd".
     /// </summary>
     public static CCompileResult Transpile(
         string program, COutputMode mode, BuildOptions options, string? variant = null, CS2X.Core.Platforms.Platform? platform = null, ThreadSetup? threads = null,
-        CCollectionLayout? collections = null)
+        CCollectionLayout? collections = null, bool simd = true)
     {
         string directory = ProgramDirectory(program);
         string folder = Path.GetFileName(directory)
@@ -173,6 +180,7 @@ internal static class TestEnvironment
             + (options.IsDefault ? "" : "-" + options.Name)
             + (collections == null ? "" : "-collections-" + collections.Value.ToString().ToLowerInvariant())
             + (threads == null ? "" : "-" + threads.Name)
+            + (simd ? "" : "-no-simd")
             + (variant == null ? "" : "-" + variant)
             + (platform == null ? "" : "-" + platform.Name)
             + (variant == StressVariant ? "" : CollectorSuffixFor(platform));
@@ -185,6 +193,7 @@ internal static class TestEnvironment
                 : WithCollector(new CEmitterOptions { OutputMode = mode, Platform = platform });
             threads?.Apply(emitterOptions);
             if (collections != null) emitterOptions.Collections = collections;
+            emitterOptions.Simd = simd;
             return CCompiler.Compile(directory, output, options.Apply(emitterOptions));
         })).Value;
     }

@@ -241,6 +241,13 @@ public static class Program
                         break;
                     }
 
+                case "--no-simd":
+                    emitterOptions.Simd = false;
+                    onlyC.Add(argument);
+                    notForJava.Add(argument);
+                    notForPython.Add(argument);
+                    notForBrightScript.Add(argument);
+                    break;
                 case "--thread-emulation":
                     // The target brightscript takes it as well: it emulates the threads of every program that can start one.
                     emitterOptions.ThreadEmulation = CThreadEmulation.Best;
@@ -492,6 +499,7 @@ public static class Program
             "--gc" or "--bdwgc" or "--gc-min-allocation" => "the garbage collector of a JavaScript program is the one of the JavaScript engine that runs it",
             "--multi-file" => "a JavaScript program is always one file",
             "--collections" => "the collections of a JavaScript program have one layout, the one of the target",
+            "--no-simd" => "only the target c has the vector types of System.Numerics, so a JavaScript program has no SIMD to turn off",
             _ => "a JavaScript program has one thread"
         };
         return $"cs2x: option '{option}' is not for target 'js': {reason}.";
@@ -583,6 +591,7 @@ public static class Program
             "--gc" or "--bdwgc" or "--gc-min-allocation" => "the garbage collector of a Java program is the one of the Java virtual machine that runs it",
             "--single-file" => "a Java program is one .java file for each type, which is what --multi-file means",
             "--collections" => "the collections of a Java program have one layout, the one of the target",
+            "--no-simd" => "only the target c has the vector types of System.Numerics, so a Java program has no SIMD to turn off",
 
             _ => "a Java program does not emulate threads"
         };
@@ -692,6 +701,7 @@ public static class Program
             "--gc" or "--bdwgc" or "--gc-min-allocation" => "the garbage collector of a Python program is the one of the Python that runs it",
             "--multi-file" => "a Python program is always one file",
             "--collections" => "the collections of a Python program have one layout, the one of the target",
+            "--no-simd" => "only the target c has the vector types of System.Numerics, so a Python program has no SIMD to turn off",
 
             _ => "a Python program has the threads of Python and does not emulate threads"
         };
@@ -782,6 +792,7 @@ public static class Program
             "--gc" or "--bdwgc" or "--gc-min-allocation" => "the garbage collector of a BrightScript program is the one of the Roku device that runs it",
             "--multi-file" => "a BrightScript program is always one source file",
             "--collections" => "the collections of a BrightScript program have one layout, the one of the target",
+            "--no-simd" => "only the target c has the vector types of System.Numerics, so a BrightScript program has no SIMD to turn off",
 
             // --thread-emulation=stackful: the only thread option that reaches this.
             _ => "BrightScript has no stack switch, so the threads of a BrightScript program are emulated without a stack per thread (--thread-emulation=nested, which the target uses by itself)"
@@ -878,6 +889,7 @@ public static class Program
             "--gc" or "--bdwgc" or "--gc-min-allocation" => "a shader allocates nothing, so it has no garbage collector",
             "--multi-file" => "a shader is always one file of HLSL, with both of its stages",
             "--collections" => "a shader has no collections",
+            "--no-simd" => "the vectors of a shader are the ones of HLSL, which the graphics hardware computes",
             "--no-try-catch" => "a shader has no exceptions, so there is no try and catch to leave out",
             "--null-checks" or "--bounds-checks" or "--cast-checks" or "--arithmetic-checks" or "--argument-checks" or "--checks" or "--stack-nulling" =>
                 "a shader has no exceptions and no references, so there is nothing such a check could report",
@@ -1416,10 +1428,23 @@ public static class Program
                                          brightscript: their collections have one layout, the
                                          one of the target. Not for the target hlsl, which has
                                          no collections.
+                  --no-simd              compute the vector types of System.Numerics (Vector<T>,
+                                         Vector4, Quaternion, Matrix4x4) with plain C that is
+                                         the same for every processor. Without the option they
+                                         are computed with SIMD instructions where the platform
+                                         and the C compiler have them: on x64 (SSE2, which
+                                         every x64 processor has) with GCC, Clang and Visual
+                                         C++. Every other processor, the hosted platforms and
+                                         a platform whose C is C89 (win-xp) get the plain C
+                                         with or without the option. A program prints the same
+                                         either way, and one that uses none of the types is
+                                         the same C either way. For the target c only: no
+                                         other target has these types.
             C# code can test an option with #if: CS2X_NULL_CHECKS, CS2X_BOUNDS_CHECKS,
             CS2X_CAST_CHECKS, CS2X_ARITHMETIC_CHECKS, CS2X_ARGUMENT_CHECKS and CS2X_STACK_NULLING
             are defined in every project exactly when the option is on,
-            CS2X_COLLECTIONS_MEMORY when the collections have the memory layout, and
+            CS2X_COLLECTIONS_MEMORY when the collections have the memory layout,
+            CS2X_NO_SIMD in a build with --no-simd, and
             CS2X_NO_TRY_CATCH in a build without try and catch. A shader can test its version:
             CS2X_HLSL_5_0 is defined when the shaders are built for hlsl-5.0, and
             CS2X_HLSL_4_0_OR_GREATER for hlsl-4.0 and every later version (so for each version).

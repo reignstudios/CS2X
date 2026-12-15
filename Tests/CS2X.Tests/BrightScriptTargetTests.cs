@@ -199,6 +199,7 @@ public sealed class BrightScriptTargetTests
     [InlineData("--gc-min-allocation", "4096", "the garbage collector of a BrightScript program is the one of the Roku device that runs it")]
     [InlineData("--collections", "memory", "the collections of a BrightScript program have one layout, the one of the target")]
     [InlineData("--collections", "speed", "the collections of a BrightScript program have one layout, the one of the target")]
+    [InlineData("--no-simd", null, "only the target c has the vector types of System.Numerics, so a BrightScript program has no SIMD to turn off")]
     [InlineData("--thread-emulation=stackful", null, "BrightScript has no stack switch, so the threads of a BrightScript program are emulated without a stack per thread (--thread-emulation=nested, which the target uses by itself)")]
     public void An_option_of_another_target_is_refused_for_BrightScript(string option, string? value, string reason)
     {

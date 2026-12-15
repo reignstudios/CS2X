@@ -1,0 +1,29 @@
+from 0: <1, 2, 3, 4>
+from 2: <3, 4, 5, 6>
+from 3: IndexOutOfRangeException
+from -1: IndexOutOfRangeException
+from 0: IndexOutOfRangeException
+from 0: NullReferenceException
+from a short array: IndexOutOfRangeException
+to 0: 1 4
+to 2: 1 4
+to 3: IndexOutOfRangeException
+to -1: IndexOutOfRangeException
+to 0: NullReferenceException
+element 0: 7
+element 7: 7
+element 8: IndexOutOfRangeException
+element -1: IndexOutOfRangeException
+with element 8: IndexOutOfRangeException
+int / 2: <0, 1, 1, 2>
+int / 0: DivideByZeroException
+int / one 0: DivideByZeroException
+int min / -1: OverflowException
+long min / -1: OverflowException
+sbyte min / -1: <-128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128>
+byte / 0: DivideByZeroException
+ushort / 3: <20000, 20000, 20000, 20000, 20000, 20000, 20000, 20000>
+ulong / 0: DivideByZeroException
+float / 0: <∞, ∞, ∞, ∞>
+double / 0: <-∞, -∞>
+done

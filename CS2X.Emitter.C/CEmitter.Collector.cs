@@ -110,7 +110,7 @@ public sealed partial class CEmitter
     {
         if (!_shadow) return false;
         if (cType.EndsWith("*", StringComparison.Ordinal)) return true;
-        _slotStructs ??= new HashSet<string>(_types.Where(type => type.Kind == IRTypeKind.Struct && type.ContainsReferences).Select(type => _names.Type(type)), StringComparer.Ordinal);
+        _slotStructs ??= new HashSet<string>(_types.Where(type => type.Kind == IRTypeKind.Struct && type.ContainsReferences).Select(CType), StringComparer.Ordinal);
         return _slotStructs.Contains(cType);
     }
 
@@ -254,7 +254,7 @@ public sealed partial class CEmitter
     private void ReferenceOffsets(IRType type, string prefix, List<string> offsets)
     {
         if (type.Kind != IRTypeKind.Struct && type.BaseType != null) ReferenceOffsets(type.BaseType, prefix, offsets);
-        string holder = type.Kind == IRTypeKind.Struct ? _names.Type(type) : CStruct(type);
+        string holder = CStruct(type);
         foreach (IRField field in type.Fields)
         {
             string offset = $"{prefix}offsetof({holder}, {_names.Field(field)})";
@@ -281,11 +281,19 @@ public sealed partial class CEmitter
                     _ => 8
                 };
             case IRTypeKind.Struct:
-                return Math.Max(1, type.Fields.Sum(field => 2 * SizeBound(field.Type)));
+                // A native layout may hold more than the fields the C# type declares.
+                return Math.Max(type.NativeName != null ? NativeLayoutBound : 1, type.Fields.Sum(field => 2 * SizeBound(field.Type)));
             default:
                 return 8;
         }
     }
+
+    /// <summary>
+    /// The most bytes a struct of the native runtime has beyond the fields its C# type declares
+    /// (a vector: 16 today, 64 for the widest there is). It only sizes the tables of reference
+    /// slots, and a table that is too short for the real size does not compile (WriteReferenceWords).
+    /// </summary>
+    private const int NativeLayoutBound = 64;
 
     /// <summary>The same for an instance of a class: the object header, the fields of its base classes and its own.</summary>
     private static int InstanceSizeBound(IRType type)
@@ -327,7 +335,7 @@ public sealed partial class CEmitter
         var offsets = new List<string>();
         ReferenceOffsets(type, "", offsets);
         bool isStruct = type.Kind == IRTypeKind.Struct;
-        WriteReferenceWords(w, ReferenceTableName(type), isStruct ? _names.Type(type) : CStruct(type), isStruct ? SizeBound(type) : InstanceSizeBound(type), offsets, _linkage);
+        WriteReferenceWords(w, ReferenceTableName(type), CStruct(type), isStruct ? SizeBound(type) : InstanceSizeBound(type), offsets, _linkage);
     }
 
     /// <summary>

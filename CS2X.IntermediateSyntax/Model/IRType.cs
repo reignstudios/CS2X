@@ -103,7 +103,9 @@ public sealed class IRType
 
     /// <summary>
     /// Name of a hand-written native type that provides this type's layout (from <c>[CS2X.Native]</c>).
-    /// Fields of such a type map onto members of the native type.
+    /// Fields of such a type map onto members of the native type. A copy of a generic type has
+    /// the name for its type arguments: <c>cs2x_vector_{T}</c> is <c>cs2x_vector_single</c> here
+    /// for <c>Vector&lt;float&gt;</c>.
     /// </summary>
     public string? NativeName { get; set; }
 

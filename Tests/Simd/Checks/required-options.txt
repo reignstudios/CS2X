@@ -1,0 +1,7 @@
+# This program reads a vector from an array that is too short and from no array, asks a vector
+# for an element it does not have and divides integers by zero, on purpose, and expects the
+# exceptions of the checks. CS2X builds without run-time checks by default; without the options
+# below this program would be undefined behaviour. The tests add them to every build of it.
+--null-checks
+--bounds-checks
+--arithmetic-checks

@@ -79,6 +79,17 @@ public sealed class CEmitterOptions
     public CCollectionLayout? Collections { get; set; }
 
     /// <summary>
+    /// Whether the vector types of the core library (System.Numerics) may use the SIMD types of
+    /// the C compiler. On by default; "cs2x --no-simd" turns it off, and then every vector type
+    /// is plain C that asks nothing of the processor (CEmitter.NoSimdDefine).
+    ///
+    /// On only allows it. The native runtime (cs2x_vectors.h) uses SIMD where the platform of
+    /// the build has it: an x64 processor, and a C compiler that is not in C89 mode and has
+    /// SIMD types. Everywhere else the vector types are plain C whatever this says.
+    /// </summary>
+    public bool Simd { get; set; } = true;
+
+    /// <summary>
     /// Thread emulation: run every thread of the program on one thread of the system. It is what a
     /// platform without threads gets anyway; asking for it on a platform with threads is for testing
     /// that path. It changes nothing in a program that cannot start a thread.

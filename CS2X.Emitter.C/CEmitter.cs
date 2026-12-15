@@ -264,6 +264,7 @@ public sealed partial class CEmitter
         if (_threadModel is CThreadModel.Nested or CThreadModel.Stackful) AddNativeFeature(project, ThreadEmulationFeature, headers, sources, collectorSources);
         if (_threadModel == CThreadModel.Stackful) AddNativeFeature(project, ThreadStacksFeature, headers, sources, collectorSources);
         if (_threadModel == CThreadModel.Native) AddNativeFeature(project, ThreadsNativeFeature, headers, sources, collectorSources);
+        foreach (string feature in TypeFeatures()) AddNativeFeature(project, feature, headers, sources, collectorSources);
 
         // Parts of the collector's files, not files of their own.
         if (_shadow) _nativeFeatures.Add(ShadowStackFeature);
@@ -305,6 +306,32 @@ public sealed partial class CEmitter
         return result;
     }
 
+    /// <summary>The attribute of the core library that names the native feature a type needs: [CS2X.NativeFeature("name")].</summary>
+    private const string NativeFeatureAttribute = "CS2X.NativeFeature";
+
+    /// <summary>
+    /// The native features the types of the program name ([CS2X.NativeFeature] on a type of the
+    /// core library), each once, in the order the types are in. A type is only in the program
+    /// when the program reaches it, so the native files of such a feature are part of the
+    /// programs that use the type and of no other.
+    /// </summary>
+    private List<string> TypeFeatures()
+    {
+        var features = new List<string>();
+        foreach (IRType type in _types)
+        {
+            foreach (IRAttribute attribute in type.Attributes)
+            {
+                if (attribute.Is(NativeFeatureAttribute) && attribute.Arguments.Count == 1 && attribute.Arguments[0] is string name
+                    && !features.Contains(name, StringComparer.OrdinalIgnoreCase))
+                {
+                    features.Add(name);
+                }
+            }
+        }
+        return features;
+    }
+
     // Each is defined for every translation unit when the program is built with the option of that name.
     public const string NullChecksDefine = "CS2X_NULL_CHECKS";
     public const string BoundsChecksDefine = "CS2X_BOUNDS_CHECKS";
@@ -319,6 +346,15 @@ public sealed partial class CEmitter
     /// The core library has each layout of a collection in a file of its own and compiles one.
     /// </summary>
     public const string CollectionsMemoryDefine = "CS2X_COLLECTIONS_MEMORY";
+
+    /// <summary>
+    /// Defined when the program is built with "--no-simd". The vector types of the core library
+    /// (System.Numerics) are then plain C on every platform: the native runtime (cs2x_vectors.h)
+    /// uses no SIMD type of the C compiler and no instruction set beyond what plain C compiles
+    /// to. Without it SIMD is used where the platform has it. A program without vector types has
+    /// nothing that reads the macro.
+    /// </summary>
+    public const string NoSimdDefine = "CS2X_NO_SIMD";
 
     /// <summary>
     /// The layout the generic collections of a build have: the one the options ask for, or
@@ -347,7 +383,8 @@ public sealed partial class CEmitter
             [ArithmeticChecksDefine] = options.ArithmeticChecks,
             [ArgumentChecksDefine] = options.ArgumentChecks,
             [StackNullingDefine] = options.StackNulling,
-            [CollectionsMemoryDefine] = CollectionLayout(options) == CCollectionLayout.Memory
+            [CollectionsMemoryDefine] = CollectionLayout(options) == CCollectionLayout.Memory,
+            [NoSimdDefine] = !options.Simd
         };
     }
 
@@ -448,6 +485,7 @@ public sealed partial class CEmitter
         if (_options.ArgumentChecks) options.Add("argument checks");
         if (_options.StackNulling) options.Add("stack nulling");
         if (CollectionLayout(_options) == CCollectionLayout.Memory) options.Add("collections that favor memory");
+        if (!_options.Simd) options.Add("no SIMD");
         if (_shadow) options.Add("a shadow stack");
         if (options.Count > 0) builder.Append(" * Built with: ").Append(string.Join(", ", options)).Append(".\n");
         if (ThreadComment() is { } threads) builder.Append(" * ").Append(threads).Append('\n');
@@ -654,14 +692,21 @@ public sealed partial class CEmitter
             case IRTypeKind.Primitive:
                 return PrimitiveName(type.Primitive);
             case IRTypeKind.Enum:
-            case IRTypeKind.Struct:
                 return _names.Type(type);
+            case IRTypeKind.Struct:
+                return CStruct(type);
             default:
                 return CStruct(type) + "*";
         }
     }
 
-    /// <summary>The C struct (typedef name) that lays out instances of a reference type.</summary>
+    /// <summary>
+    /// The C type (typedef name) that lays out instances of a class or values of a struct: the
+    /// one the emitter writes for the type, or the one of the native runtime where the type has
+    /// a native layout ([CS2X.Native] on the type). The native runtime owns such a type whole:
+    /// generated code declares, copies and passes its values, takes their addresses and zeroes
+    /// them with "{0}", and reads only the members the C# type declares as fields.
+    /// </summary>
     private string CStruct(IRType type) => type.NativeName ?? _names.Type(type);
 
     /// <summary>
@@ -726,7 +771,7 @@ public sealed partial class CEmitter
                     w.Line($"typedef {CType(type.EnumUnderlyingType!)} {_names.Type(type)};");
                     break;
                 case IRTypeKind.Struct:
-                    w.Line($"typedef struct {_names.Type(type)} {_names.Type(type)};");
+                    if (type.NativeName == null) w.Line($"typedef struct {_names.Type(type)} {_names.Type(type)};");
                     break;
                 case IRTypeKind.Class:
                 case IRTypeKind.Delegate:
@@ -743,6 +788,7 @@ public sealed partial class CEmitter
             switch (type.Kind)
             {
                 case IRTypeKind.Struct:
+                    if (type.NativeName != null) break;
                     w.Comment(type.FullName);
                     w.Line($"struct {_names.Type(type)}");
                     w.Open();
@@ -890,7 +936,7 @@ public sealed partial class CEmitter
 
     private void WriteDefaultValue(CWriter w, IRType type)
     {
-        if (type.Kind == IRTypeKind.Struct) w.Line($"{_linkage}const {_names.Type(type)} {_names.DefaultValue(type)} = {{0}};");
+        if (type.Kind == IRTypeKind.Struct) w.Line($"{_linkage}const {CType(type)} {_names.DefaultValue(type)} = {{0}};");
     }
 
     private void WriteStaticFields(CWriter w, IRType type)
@@ -922,7 +968,7 @@ public sealed partial class CEmitter
         w.Comment("Zero values of structs (default(T))");
         foreach (IRType type in _types)
         {
-            if (type.Kind == IRTypeKind.Struct) w.Line($"extern const {_names.Type(type)} {_names.DefaultValue(type)};");
+            if (type.Kind == IRTypeKind.Struct) w.Line($"extern const {CType(type)} {_names.DefaultValue(type)};");
         }
         w.Line();
 
