@@ -19,6 +19,9 @@ namespace CS2X.Tests;
 /// the program ends with a report on standard error and exit code 70; an application that such a
 /// build cannot run has expected.nested.txt, exitcode.nested.txt and stderr.nested.txt, and the
 /// test then verifies exactly that report.
+///
+/// On Linux the emulated builds are paused (ThreadSetup.EmulationRunsArePausedOnLinux): only the
+/// builds with real threads run there.
 /// </summary>
 public abstract class ThreadAppTests
 {

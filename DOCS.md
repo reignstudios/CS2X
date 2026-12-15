@@ -328,6 +328,7 @@ A platform is what the program runs on.
   - `linux-standard` is a Linux with the kernel features and the C library a PC or a server has. Its programs always have real threads: `--thread-emulation`, of either kind, is refused for it.
   - `linux-embedded` is a Linux on a device. It is the same as `linux-standard` in everything but one thing: `--thread-emulation` is allowed, with both kinds. Without that option its programs have real threads too. The generated C and the build are the same for both; only the comment that names the platform differs.
   - A Linux machine is never taken for `linux-embedded`: a program is for it only when `--platform linux-embedded` says so.
+  - Thread emulation on Linux is not tested at present: the tests that run a Linux program with emulated threads are paused. They passed with `gcc` and `clang` when they were paused.
   - Both are x64. A Linux machine with another processor has no platform in the list: its programs are for that machine as it is, a standard system, and `cs2x platforms` shows what that is.
 
 ### Hosted platforms

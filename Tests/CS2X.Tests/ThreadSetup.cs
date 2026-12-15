@@ -121,16 +121,30 @@ internal sealed class ThreadSetup
         }
     }
 
+    /// <summary>
+    /// The tests that build and run a program with emulated threads are paused on Linux until
+    /// the user says otherwise (AGENTS.md, "Threads"): real threads are what a Linux program
+    /// has, and the time of a test run goes to them. This is the one switch: with false they
+    /// run again, built for linux-embedded. Nothing is paused on Windows, and the hosted
+    /// platforms that need thread emulation run theirs (HostedThreadTests). The tests that only
+    /// look at generated C still run on Linux; they build no program.
+    /// </summary>
+    public static bool EmulationRunsArePausedOnLinux => true;
+
+    public const string PausedOnLinux = "Thread emulation tests are paused on Linux until the user says otherwise (ThreadSetup.EmulationRunsArePausedOnLinux).";
+
     public override string ToString() => Name;
 
     /// <summary>
     /// Skips a test of a way of running threads that the machine of the test run does not have:
     /// real threads where the C runtime has none for its system, and emulation with a stack per
     /// thread where it has no stack switch (CPlatformSettings.HasNativeThreads, HasStackSwitch).
-    /// The other kind of emulation runs everywhere.
+    /// The other kind of emulation runs everywhere. On Linux every test with emulated threads
+    /// is skipped while they are paused (<see cref="EmulationRunsArePausedOnLinux"/>).
     /// </summary>
     public static void SkipWhereThisMachineHasNone(ThreadSetup threads)
     {
+        Assert.SkipWhen(!threads.IsNative && OperatingSystem.IsLinux() && EmulationRunsArePausedOnLinux, PausedOnLinux);
         CPlatformSettings machine = CPlatformSettings.For(PlatformCatalog.Host());
         Assert.SkipWhen(threads.IsNative && !machine.HasNativeThreads,
             $"The C runtime has no real threads for this machine ({machine.Platform.Name}).");
