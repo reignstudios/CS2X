@@ -78,6 +78,11 @@ public sealed class PlatformBuildTests
             Assert.Contains(" /D_WIN32_WINNT=0x0A00 /DWINVER=0x0A00 /DNTDDI_VERSION=" + ntddi + " ", built.Log);
             Assert.Contains(" /link /SUBSYSTEM:CONSOLE,10.00", built.Log);
             Assert.DoesNotContain("/arch:", built.Log);
+
+            // /O2, and for ARM64 a Visual C++ 14.52 without three parts of its optimizer (MsvcOptimizerFaults).
+            Assert.Contains(" /O2 ", built.Log);
+            Assert.Equal(arm64 && toolchain.MsvcVersion == 1952, built.Log.Contains(" " + WithoutArm64Faults + " ", StringComparison.Ordinal));
+            if (!arm64) Assert.DoesNotContain("/d2", built.Log);
         }
         else
         {
@@ -299,7 +304,7 @@ public sealed class PlatformBuildTests
         // A Visual C++ whose optimizer is on the list (MsvcOptimizerFaults) is not given its global
         // optimizations: the rest of /O2 by name, and never /Og or the level that contains it. Every
         // other one gets /O2. The compiler for Windows XP is always one of the list.
-        bool withoutGlobal = MsvcOptimizerFaults.Of(toolchain) != null;
+        bool withoutGlobal = MsvcOptimizerFaults.Of(toolchain)?.TurnedOff == "/Og";
         if (xp) Assert.True(withoutGlobal);
         Assert.Equal(withoutGlobal, built.Log.Contains(" " + WithoutGlobalOptimizations + " ", StringComparison.Ordinal));
         Assert.Equal(!withoutGlobal, built.Log.Contains(" /O2 ", StringComparison.Ordinal));
@@ -358,6 +363,10 @@ public sealed class PlatformBuildTests
 
     private const string WithoutGlobalOptimizations = "/Oi /Ot /Oy /Ob2 /GF /Gy";
 
+    /// <summary>What Visual C++ 14.52 for ARM64 is given after /O2: the switch that turns off the sums of its SLP vectorizer.</summary>
+    private const string WithoutArm64Faults = "/O2 /d2slp-reductions- /d2loop-reroller- /d2ssa-bit-track-opt-";
+    private const string Arm64FaultsTurnedOff = "/d2slp-reductions, /d2loop-reroller and /d2ssa-bit-track-opt";
+
     private static CToolchain VisualCPlusPlus(int version) => new(CCompilerKind.Msvc, "cl.exe", "test", null) { MsvcVersion = version };
 
     [Fact]
@@ -369,7 +378,10 @@ public sealed class PlatformBuildTests
         foreach (int version in new[] { 1910, 1911, 1914, 1916, 1919 })
         {
             Assert.Equal(withoutGlobal, CBuilder.OptimizeOptions(VisualCPlusPlus(version)));
-            Assert.Equal("/Og", MsvcOptimizerFaults.Of(version)!.TurnedOff);
+            foreach (CpuArchitecture architecture in new[] { CpuArchitecture.X86, CpuArchitecture.X64, CpuArchitecture.Arm64 })
+            {
+                Assert.Equal("/Og", MsvcOptimizerFaults.Of(version, architecture)!.TurnedOff);
+            }
 
             // The Windows XP setup and a setup for a newer Windows are the same compiler, and get the same.
             foreach (Version oldest in new[] { new Version(5, 1), new Version(5, 2), new Version(6, 0), new Version(10, 0) })
@@ -393,7 +405,8 @@ public sealed class PlatformBuildTests
         // The versions that were tested and are right, the ones next to the family, and an unknown one keep /O2.
         foreach (int version in new[] { 0, 1900, 1909, 1920, 1929, 1930, 1944, 1950, 1952 })
         {
-            Assert.Null(MsvcOptimizerFaults.Of(version));
+            Assert.Null(MsvcOptimizerFaults.Of(version, CpuArchitecture.X86));
+            Assert.Null(MsvcOptimizerFaults.Of(version, CpuArchitecture.X64));
             Assert.Equal(new[] { "/O2" }, CBuilder.OptimizeOptions(VisualCPlusPlus(version)));
         }
 
@@ -402,6 +415,52 @@ public sealed class PlatformBuildTests
         Assert.Equal(new[] { "-O2" }, CBuilder.OptimizeOptions(new CToolchain(CCompilerKind.Clang, "clang", "test", null)));
         Assert.Equal(new[] { "-O2" }, CBuilder.OptimizeOptions(new CToolchain(CCompilerKind.Clang, "clang", "test", null) { MsvcVersion = 1916 }));
         Assert.Null(MsvcOptimizerFaults.Of(new CToolchain(CCompilerKind.Clang, "clang", "test", null) { MsvcVersion = 1916 }));
+    }
+
+    private static CToolchain VisualCPlusPlus(int version, CpuArchitecture architecture) => new(CCompilerKind.Msvc, "cl.exe", "test", null)
+    {
+        MsvcVersion = version,
+        OperatingSystem = OperatingSystemFamily.Windows,
+        Architecture = architecture,
+        MinimumOperatingSystemVersion = new Version(10, 0)
+    };
+
+    [Fact]
+    public void A_Visual_C_plus_plus_with_a_fault_in_the_code_of_one_processor_is_optimized_without_that_part_for_that_processor_alone()
+    {
+        // Visual C++ 14.52 for ARM64 takes a negative sum of eight shorts for a positive one, among other faults: it gets /O2 without three parts of its optimizer.
+        string[] withoutThreeParts = WithoutArm64Faults.Split(' ');
+        CToolchain arm64 = VisualCPlusPlus(1952, CpuArchitecture.Arm64);
+        Assert.Equal(withoutThreeParts, CBuilder.OptimizeOptions(arm64));
+        MsvcOptimizerFault fault = MsvcOptimizerFaults.Of(arm64)!;
+        Assert.Equal(CpuArchitecture.Arm64, fault.Architecture);
+        Assert.Equal(Arm64FaultsTurnedOff, fault.TurnedOff);
+        Assert.Same(fault, MsvcOptimizerFaults.Of(1952, CpuArchitecture.Arm64));
+
+        // For every platform that compiler builds for.
+        foreach (string name in new[] { "win-10-arm64", "win-11-arm64" })
+        {
+            NativePlatform platform = Assert.IsType<NativePlatform>(PlatformCatalog.Find(name));
+            Assert.Equal(CpuArchitecture.Arm64, platform.Architecture);
+            Assert.Null(arm64.CannotBuildFor(platform));
+        }
+
+        // The compilers of that version for x64 and x86 are other compilers, which keep the sign: /O2.
+        foreach (CpuArchitecture architecture in new[] { CpuArchitecture.X64, CpuArchitecture.X86 })
+        {
+            Assert.Null(MsvcOptimizerFaults.Of(1952, architecture));
+            Assert.Equal(new[] { "/O2" }, CBuilder.OptimizeOptions(VisualCPlusPlus(1952, architecture)));
+        }
+
+        // The entry is the one version that was seen with the fault: a code generator that does not know the switch stops with an error.
+        foreach (int version in new[] { 1929, 1944, 1950, 1951, 1953, 1960 })
+        {
+            Assert.Null(MsvcOptimizerFaults.Of(version, CpuArchitecture.Arm64));
+            Assert.Equal(new[] { "/O2" }, CBuilder.OptimizeOptions(VisualCPlusPlus(version, CpuArchitecture.Arm64)));
+        }
+
+        // Clang for ARM64 with the Microsoft libraries has its own optimizer.
+        Assert.Equal(new[] { "-O2" }, CBuilder.OptimizeOptions(new CToolchain(CCompilerKind.Clang, "clang", "test", null) { MsvcVersion = 1952, Architecture = CpuArchitecture.Arm64 }));
     }
 
     [Fact]
@@ -414,25 +473,45 @@ public sealed class PlatformBuildTests
             Assert.NotEqual("", fault.Versions);
             Assert.NotEqual("", fault.Tested);
             Assert.NotEqual("", fault.Fault);
-            Assert.StartsWith("/O", fault.TurnedOff);
+            Assert.StartsWith("/", fault.TurnedOff);
 
-            // What is given is an optimized build: neither the level that contains what is turned off, nor no optimization.
+            // What is given is an optimized build without what is turned off: the parts of /O2 by name without
+            // that one, or /O2 and the switches that turn the parts off. Never another level, and never no optimization.
             Assert.NotEmpty(fault.OptimizeOptions);
             Assert.DoesNotContain(fault.TurnedOff, fault.OptimizeOptions);
-            Assert.DoesNotContain(fault.OptimizeOptions, option => option is "/O1" or "/O2" or "/Ox" or "/Od");
+            Assert.DoesNotContain(fault.OptimizeOptions, option => option is "/O1" or "/Ox" or "/Od");
+            if (fault.OptimizeOptions.Contains("/O2"))
+            {
+                // /O2 first, then the switch of each part that is turned off, which are the parts the entry names.
+                Assert.Equal("/O2", fault.OptimizeOptions[0]);
+                string[] switches = fault.OptimizeOptions.Skip(1).ToArray();
+                Assert.NotEmpty(switches);
+                Assert.All(switches, option => Assert.Matches("^/d2[A-Za-z-]+-$", option));
+                Assert.Equal(switches.Select(option => option[..^1]), fault.TurnedOff.Replace(" and ", ", ").Split(", "));
+            }
 
-            // One entry for a version: the first and the last find it, and no other entry covers them.
-            Assert.Same(fault, MsvcOptimizerFaults.Of(fault.FirstCompilerVersion));
-            Assert.Same(fault, MsvcOptimizerFaults.Of(fault.LastCompilerVersion));
-            Assert.DoesNotContain(MsvcOptimizerFaults.All, other => other != fault && (other.Covers(fault.FirstCompilerVersion) || other.Covers(fault.LastCompilerVersion)));
+            // One entry for a version and a processor: the first and the last find it, and no other entry covers them.
+            CpuArchitecture architecture = fault.Architecture ?? CpuArchitecture.X64;
+            Assert.Same(fault, MsvcOptimizerFaults.Of(fault.FirstCompilerVersion, architecture));
+            Assert.Same(fault, MsvcOptimizerFaults.Of(fault.LastCompilerVersion, architecture));
+            Assert.DoesNotContain(MsvcOptimizerFaults.All, other => other != fault && (other.Covers(fault.FirstCompilerVersion, architecture) || other.Covers(fault.LastCompilerVersion, architecture)));
         }
 
-        // The one entry there is. /O2 is /Og and exactly these: nothing else of it is left out, and /Og is.
-        MsvcOptimizerFault visualStudio2017 = Assert.Single(MsvcOptimizerFaults.All);
+        // The two entries there are. The first is for every processor: /O2 is /Og and exactly these, nothing else of it is left out, and /Og is.
+        Assert.Equal(2, MsvcOptimizerFaults.All.Count);
+        MsvcOptimizerFault visualStudio2017 = MsvcOptimizerFaults.All[0];
         Assert.Equal((1910, 1919), (visualStudio2017.FirstCompilerVersion, visualStudio2017.LastCompilerVersion));
+        Assert.Null(visualStudio2017.Architecture);
         Assert.Equal("/Og", visualStudio2017.TurnedOff);
         Assert.Equal(new[] { "/GF", "/Gy", "/Ob2", "/Oi", "/Ot", "/Oy" }, visualStudio2017.OptimizeOptions.OrderBy(option => option, StringComparer.Ordinal));
         Assert.Equal(WithoutGlobalOptimizations.Split(' '), visualStudio2017.OptimizeOptions);
+
+        // The second is one version for one processor: all of /O2 but three parts of its optimizer.
+        MsvcOptimizerFault arm64 = MsvcOptimizerFaults.All[1];
+        Assert.Equal((1952, 1952), (arm64.FirstCompilerVersion, arm64.LastCompilerVersion));
+        Assert.Equal(CpuArchitecture.Arm64, arm64.Architecture);
+        Assert.Equal(Arm64FaultsTurnedOff, arm64.TurnedOff);
+        Assert.Equal(WithoutArm64Faults.Split(' '), arm64.OptimizeOptions);
     }
 
     [Fact]
@@ -450,10 +529,11 @@ public sealed class PlatformBuildTests
             CToolchain toolchain = CToolchainLocator.Find("msvc", platform)!;
             served++;
 
-            // The version decides, for every platform that compiler serves.
+            // The version decides, for every platform that compiler serves; 14.52 has a fault in its compiler for ARM64 alone.
             bool family = setup.ToolsVersion.Major == 14 && setup.ToolsVersion.Minor is >= 10 and <= 19;
-            Assert.Equal(family, MsvcOptimizerFaults.Of(toolchain) != null);
-            Assert.Equal(family ? WithoutGlobalOptimizations.Split(' ') : new[] { "/O2" }, CBuilder.OptimizeOptions(toolchain));
+            bool arm64 = setup.ToolsVersion.Major == 14 && setup.ToolsVersion.Minor == 52 && platform.Architecture == CpuArchitecture.Arm64;
+            Assert.Equal(family || arm64, MsvcOptimizerFaults.Of(toolchain) != null);
+            Assert.Equal(family ? WithoutGlobalOptimizations.Split(' ') : arm64 ? WithoutArm64Faults.Split(' ') : new[] { "/O2" }, CBuilder.OptimizeOptions(toolchain));
 
             // The Windows XP setup exists for that family only, so Windows XP is always built without /Og.
             if (setup.WindowsXP) Assert.True(family);
@@ -469,7 +549,7 @@ public sealed class PlatformBuildTests
     {
         foreach (MsvcSetup setup in CToolchainLocator.MsvcSetups)
         {
-            if (setup.WindowsXP || setup.Architecture != CpuArchitecture.X64 || MsvcOptimizerFaults.Of(setup.CompilerVersion) == null) continue;
+            if (setup.WindowsXP || setup.Architecture != CpuArchitecture.X64 || MsvcOptimizerFaults.Of(setup.CompilerVersion, setup.Architecture) == null) continue;
             string vcvars = Path.Combine(setup.InstallationPath, "VC", "Auxiliary", "Build", "vcvars64.bat");
             if (File.Exists(vcvars)) return vcvars;
         }

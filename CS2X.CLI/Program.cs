@@ -1069,7 +1069,8 @@ public static class Program
             // A compiler whose optimizer is known to compile correct C wrongly is used without that part of it.
             if (MsvcOptimizerFaults.Of(toolchain) is MsvcOptimizerFault fault)
             {
-                Console.WriteLine($"  optimized without {fault.TurnedOff}: with it {fault.Versions} compiles correct C wrongly ({fault.Fault})");
+                string parts = fault.TurnedOff.Contains(" and ", StringComparison.Ordinal) ? "them" : "it";
+                Console.WriteLine($"  optimized without {fault.TurnedOff}: with {parts} {fault.Versions} compiles correct C wrongly ({fault.Fault})");
             }
             if (toolchain.Architecture == CpuArchitecture.RiscV64 && CBuilder.ClangRiscVVectorFault(toolchain))
             {
@@ -1096,8 +1097,14 @@ public static class Program
                 // The oldest Windows can differ by architecture: Windows XP is 5.1 on x86 and 5.2 on x64.
                 string builds = string.Join("; ", group.GroupBy(setup => setup.MinimumWindows).Select(oldest =>
                     string.Join(", ", oldest.Select(setup => PlatformCatalog.ArchitectureName(setup.Architecture))) + $" for Windows {oldest.Key} and later"));
-                MsvcOptimizerFault? fault = MsvcOptimizerFaults.Of(group.First().CompilerVersion);
-                Console.WriteLine($"  {group.Key}: {builds}" + (fault != null ? $"; optimized without {fault.TurnedOff}" : ""));
+
+                // A fault of the optimizer can be in the compiler for one processor alone: that one is named then.
+                string faults = string.Concat(group
+                    .Select(setup => (Setup: setup, Fault: MsvcOptimizerFaults.Of(setup.CompilerVersion, setup.Architecture)))
+                    .Where(found => found.Fault != null)
+                    .GroupBy(found => found.Fault!)
+                    .Select(found => "; " + (found.Key.Architecture is CpuArchitecture only ? PlatformCatalog.ArchitectureName(only) + " " : "") + $"optimized without {found.Key.TurnedOff}"));
+                Console.WriteLine($"  {group.Key}: {builds}{faults}");
             }
         }
 
