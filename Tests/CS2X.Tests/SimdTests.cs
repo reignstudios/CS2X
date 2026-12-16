@@ -489,7 +489,8 @@ public abstract class SimdTests
     /// took. This program says it (Vector.IsHardwareAccelerated): SIMD is used by a build that
     /// asks for it with a level of the processor, and is neither "cs2x --no-simd" nor strict
     /// C89, and nowhere else. The default build does not ask for it. (A GCC older than 14 has
-    /// no SIMD on RISC-V, whatever a build asks for: rvv-gnu is the test of its side.)
+    /// no SIMD on RISC-V, whatever a build asks for: rvv-gnu is the test of its side. Visual
+    /// C++ has none on ARM64.)
     /// </summary>
     [TheoryWhen(nameof(InThisRun))]
     [InlineData("none", false)]
@@ -516,12 +517,18 @@ public abstract class SimdTests
         Assert.Equal($"accelerated: {Accelerates(Build(build), toolchain!, asks)}\ndot: 30\n", TestEnvironment.NormalizeNewlines(run.StandardOutput));
     }
 
-    /// <summary>What Vector.IsHardwareAccelerated is in a build that asks for SIMD or does not: true where it asks, but for a GCC that has no SIMD on RISC-V.</summary>
+    /// <summary>
+    /// What Vector.IsHardwareAccelerated is in a build that asks for SIMD or does not: true where
+    /// it asks, but for a compiler that has no SIMD there: a GCC before 14 on RISC-V, and Visual
+    /// C++ on ARM64, which gets plain C at every level.
+    /// </summary>
     public static bool Accelerates(SimdBuild build, CToolchain toolchain, bool asks)
     {
         bool plainGcc = build.Processor == CpuArchitecture.RiscV64 && toolchain.Kind == CCompilerKind.Gcc && !build.Gnu && SimdBuild.GccVersion(toolchain) < 14;
-        Assert.Equal(asks && !plainGcc, build.Register(0, toolchain) == build.VectorBits);
-        return asks && !plainGcc;
+        bool plainMsvc = build.Processor == CpuArchitecture.Arm64 && toolchain.Kind == CCompilerKind.Msvc;
+        bool accelerated = asks && !plainGcc && !plainMsvc;
+        Assert.Equal(accelerated, build.Register(0, toolchain) == build.VectorBits);
+        return accelerated;
     }
 
     /// <summary>
