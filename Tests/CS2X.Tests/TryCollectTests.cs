@@ -18,7 +18,7 @@ namespace CS2X.Tests;
 ///   the stack and the registers are read
 ///     Windows, PortableGC         AppTests; here in stress mode, with every C compiler
 ///     Windows, BoehmGC            AppTests in a test run with CS2X_TEST_GC=boehm
-///     nacl-37, pnacl-37           HostedAppTests; here in stress mode
+///     nacl-37-x64, pnacl-37           HostedAppTests; here in stress mode
 ///   a shadow stack
 ///     wasm-2.0, asmjs             HostedAppTests; ShadowStackTests in stress mode
 ///
@@ -29,7 +29,7 @@ public sealed class TryCollectTests
     private const string Program = "Apps/TryCollect";
 
     /// <summary>The hosted platforms whose stack and registers the collector reads, and that this machine runs.</summary>
-    public static readonly string[] StackScanPlatforms = { "nacl-37", "pnacl-37" };
+    public static readonly string[] StackScanPlatforms = { "nacl-37-x64", "pnacl-37" };
 
     /// <summary>True when the programs of the hosted platforms are built and run in this test run (TheoryWhen).</summary>
     public static bool HostedInThisRun => TestEnvironment.HostedInThisRun;

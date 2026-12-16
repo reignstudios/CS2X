@@ -165,7 +165,7 @@ public sealed class BrightScriptTargetTests
     }
 
     [Theory]
-    [InlineData("brightscript", "win-11", "cs2x: Target 'brightscript' does not support platform 'win-11', which is a native platform. It supports Roku platforms (Roku OS from a version on: roku-11.5, roku-9.4, roku-7.1) only.")]
+    [InlineData("brightscript", "win-11-x64", "cs2x: Target 'brightscript' does not support platform 'win-11-x64', which is a native platform. It supports Roku platforms (Roku OS from a version on: roku-11.5, roku-9.4, roku-7.1) only.")]
     [InlineData("brightscript", "wasm-2.0", "cs2x: Target 'brightscript' does not support platform 'wasm-2.0', which is a hosted platform.")]
     [InlineData("brightscript", "es-2015", "cs2x: Target 'brightscript' does not support platform 'es-2015', which is a general JavaScript platform.")]
     [InlineData("brightscript", "java-25", "cs2x: Target 'brightscript' does not support platform 'java-25', which is a Java platform.")]
@@ -258,7 +258,7 @@ public sealed class BrightScriptTargetTests
 
         TestEnvironment.CommandLineResult platforms = TestEnvironment.CommandLine("platforms");
         Assert.Equal(0, platforms.ExitCode);
-        Assert.Contains("\nroku-11.5     Roku OS 11.5 and later, on a Roku streaming player or television; for the target brightscript\n", platforms.Output);
+        Assert.Contains("\nroku-11.5           Roku OS 11.5 and later, on a Roku streaming player or television; for the target brightscript\n", platforms.Output);
         Assert.Contains("\nWithout --platform, for the target brightscript: roku-11.5.\n", platforms.Output);
 
         TestEnvironment.CommandLineResult help = TestEnvironment.CommandLine("--help");

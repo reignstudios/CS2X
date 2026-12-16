@@ -16,7 +16,7 @@ namespace CS2X.Tests;
 /// </summary>
 public sealed class MacPlatformTests
 {
-    private static NativePlatform Intel => Assert.IsType<NativePlatform>(PlatformCatalog.Find("macos-11"));
+    private static NativePlatform Intel => Assert.IsType<NativePlatform>(PlatformCatalog.Find("macos-11-x64"));
     private static NativePlatform Silicon => Assert.IsType<NativePlatform>(PlatformCatalog.Find("macos-11-arm64"));
 
     /// <summary>The Clang of Apple's build tools as it is found on a Mac with an Intel processor, without the machine.</summary>
@@ -33,12 +33,11 @@ public sealed class MacPlatformTests
     [Fact]
     public void The_profiles_are_macOS_11_for_the_two_processors_of_a_Mac()
     {
-        Assert.Equal("macos-11", Intel.Name);
+        Assert.Equal("macos-11-x64", Intel.Name);
         Assert.Equal("macos-11-arm64", Silicon.Name);
-        Assert.Same(Intel, PlatformCatalog.Find("macos-11-x64"));
-        Assert.Same(Intel, PlatformCatalog.Find("MacOS-11"));
+        Assert.Same(Intel, PlatformCatalog.Find("MacOS-11-x64"));
         Assert.Same(Silicon, PlatformCatalog.Find("MACOS-11-ARM64"));
-        foreach (string name in new[] { "macos", "macos-10.15", "macos-12", "macos-11-x86", "macos-standard", "mac-11", "osx-11", "darwin-20" })
+        foreach (string name in new[] { "macos", "macos-11", "macos-10.15", "macos-10.15-x64", "macos-12", "macos-12-x64", "macos-11-x86", "macos-standard", "mac-11", "osx-11", "darwin-20" })
         {
             Assert.Null(PlatformCatalog.Find(name));
         }
@@ -61,7 +60,7 @@ public sealed class MacPlatformTests
             Assert.Null(PlatformCatalog.EmbeddedLike(platform));
         }
         Assert.Equal(CpuArchitecture.X64, Intel.Architecture);
-        Assert.Null(Intel.Variant);
+        Assert.Equal("x64", Intel.Variant);
         Assert.Equal("macOS 11, x64", Intel.Description);
         Assert.Equal(CpuArchitecture.Arm64, Silicon.Architecture);
         Assert.Equal("arm64", Silicon.Variant);
@@ -69,10 +68,10 @@ public sealed class MacPlatformTests
     }
 
     [Theory]
-    [InlineData("11.0", CpuArchitecture.X64, "macos-11")]
-    [InlineData("12.7.6", CpuArchitecture.X64, "macos-11")]
-    [InlineData("15.6", CpuArchitecture.X64, "macos-11")]
-    [InlineData("26.7.3", CpuArchitecture.X64, "macos-11")]
+    [InlineData("11.0", CpuArchitecture.X64, "macos-11-x64")]
+    [InlineData("12.7.6", CpuArchitecture.X64, "macos-11-x64")]
+    [InlineData("15.6", CpuArchitecture.X64, "macos-11-x64")]
+    [InlineData("26.7.3", CpuArchitecture.X64, "macos-11-x64")]
     [InlineData("11.0", CpuArchitecture.Arm64, "macos-11-arm64")]
     [InlineData("14.0", CpuArchitecture.Arm64, "macos-11-arm64")]
     [InlineData("27.2.1", CpuArchitecture.Arm64, "macos-11-arm64")]
@@ -85,7 +84,7 @@ public sealed class MacPlatformTests
     public void A_Mac_with_an_older_macOS_describes_itself_and_is_a_macOS_all_the_same()
     {
         NativePlatform older = PlatformCatalog.ForHost(OperatingSystemFamily.MacOS, new Version(10, 15, 7), CpuArchitecture.X64, 64, Endianness.Little);
-        Assert.Equal("macos-10.15", older.Name);
+        Assert.Equal("macos-10.15-x64", older.Name);
         Assert.Equal("this machine (macOS 10.15, x64); CS2X has no profile for it", older.Description);
         Assert.Null(PlatformCatalog.Find(older.Name));
         Assert.Empty(older.CpuFeatures);
@@ -100,7 +99,7 @@ public sealed class MacPlatformTests
         // What the SDK of the tools does not reach is refused, with what the SDK says.
         NativePlatform tooOld = PlatformCatalog.ForHost(OperatingSystemFamily.MacOS, new Version(10, 12), CpuArchitecture.X64, 64, Endianness.Little);
         Assert.Equal(
-            "clang cannot build for platform 'macos-10.12': the macOS SDK 26.1 of Apple's build tools on this machine builds programs for macOS 10.13 and later.",
+            "clang cannot build for platform 'macos-10.12-x64': the macOS SDK 26.1 of Apple's build tools on this machine builds programs for macOS 10.13 and later.",
             AppleClang.CannotBuildFor(tooOld));
     }
 
@@ -154,7 +153,7 @@ public sealed class MacPlatformTests
         Assert.Equal(new[] { "--target=arm64-apple-macos11.0" }, CBuilder.SystemOptions(clang, Silicon));
         Assert.Equal("x86_64-apple-macos11.0", CToolchainLocator.AppleTarget(Intel));
         Assert.Equal("arm64-apple-macos11.0", CToolchainLocator.AppleTarget(Silicon));
-        Assert.Null(CToolchainLocator.AppleTarget(PlatformCatalog.Find("linux-standard")!));
+        Assert.Null(CToolchainLocator.AppleTarget(PlatformCatalog.Find("linux-standard-x64")!));
         Assert.Null(CToolchainLocator.AppleTarget(PlatformCatalog.Find("win-11-arm64")!));
         Assert.Null(CToolchainLocator.AppleTarget(PlatformCatalog.Find("wasm-2.0")!));
 
@@ -170,21 +169,21 @@ public sealed class MacPlatformTests
 
         // It is a compiler for macOS and for nothing else.
         Assert.Equal(
-            "clang cannot build for platform 'linux-standard': this compiler produces programs for macOS, the platform is Linux with a standard kernel and C library, as on a PC, x64.",
-            clang.CannotBuildFor(PlatformCatalog.Find("linux-standard")!));
+            "clang cannot build for platform 'linux-standard-x64': this compiler produces programs for macOS, the platform is Linux with a standard kernel and C library, as on a PC, x64.",
+            clang.CannotBuildFor(PlatformCatalog.Find("linux-standard-x64")!));
         Assert.StartsWith("clang cannot build for platform 'win-11-arm64': this compiler produces programs for macOS, ", clang.CannotBuildFor(PlatformCatalog.Find("win-11-arm64")!));
 
         // Every other compiler builds for the processor it was found for, as before.
         var linuxClang = new CToolchain(CCompilerKind.Clang, "clang", "clang version 21.1.8", null) { Triple = "x86_64-redhat-linux-gnu", OperatingSystem = OperatingSystemFamily.Linux, Architecture = CpuArchitecture.X64 };
         Assert.Empty(linuxClang.OtherArchitectures);
-        Assert.Empty(CBuilder.SystemOptions(linuxClang, PlatformCatalog.Find("linux-standard")!));
+        Assert.Empty(CBuilder.SystemOptions(linuxClang, PlatformCatalog.Find("linux-standard-x64")!));
         Assert.Equal(
-            "clang cannot build for platform 'macos-11': this compiler produces programs for Linux, the platform is macOS 11, x64.",
+            "clang cannot build for platform 'macos-11-x64': this compiler produces programs for Linux, the platform is macOS 11, x64.",
             linuxClang.CannotBuildFor(Intel));
     }
 
     [Theory]
-    [InlineData("macos-11", "x86_64-apple-macos11.0")]
+    [InlineData("macos-11-x64", "x86_64-apple-macos11.0")]
     [InlineData("macos-11-arm64", "arm64-apple-macos11.0")]
     public void The_command_that_compiles_a_program_names_the_Mac_it_is_for(string name, string target)
     {
@@ -225,10 +224,10 @@ public sealed class MacPlatformTests
     {
         const string refusal = "GCC is not supported for macOS platforms. The C compiler for a macOS platform is clang, the one of Apple's build tools.";
         Assert.Equal(refusal, CToolchainLocator.GccNotForMacOS);
-        Assert.Equal("gcc cannot build for platform 'macos-11': " + refusal, CToolchainLocator.NotFor("gcc", Intel));
+        Assert.Equal("gcc cannot build for platform 'macos-11-x64': " + refusal, CToolchainLocator.NotFor("gcc", Intel));
         Assert.Equal("gcc cannot build for platform 'macos-11-arm64': " + refusal, CToolchainLocator.NotFor("GCC", Silicon));
         Assert.Null(CToolchainLocator.NotFor("clang", Intel));
-        Assert.Null(CToolchainLocator.NotFor("gcc", PlatformCatalog.Find("linux-standard")!));
+        Assert.Null(CToolchainLocator.NotFor("gcc", PlatformCatalog.Find("linux-standard-x64")!));
 
         // A GCC that says it builds for macOS is refused all the same, and so is one for another system.
         foreach (string triple in new[] { "x86_64-apple-darwin23", "aarch64-apple-darwin24", "x86_64-linux-gnu" })
@@ -239,16 +238,16 @@ public sealed class MacPlatformTests
                 OperatingSystem = triple.Contains("apple", StringComparison.Ordinal) ? OperatingSystemFamily.MacOS : OperatingSystemFamily.Linux,
                 Architecture = triple.StartsWith("x86_64", StringComparison.Ordinal) ? CpuArchitecture.X64 : CpuArchitecture.Arm64
             };
-            Assert.Equal("gcc cannot build for platform 'macos-11': " + refusal, gcc.CannotBuildFor(Intel));
+            Assert.Equal("gcc cannot build for platform 'macos-11-x64': " + refusal, gcc.CannotBuildFor(Intel));
         }
 
         // The command line says it without looking for a compiler, on a machine with a GCC and on one without. The C was written before.
         string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "platforms", "mac-gcc");
         if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
         TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(
-            TestEnvironment.ProgramDirectory("Apps/HelloWorld"), "-o", directory, "--platform", "macos-11", "--compiler", "gcc");
+            TestEnvironment.ProgramDirectory("Apps/HelloWorld"), "-o", directory, "--platform", "macos-11-x64", "--compiler", "gcc");
         Assert.Equal(3, refused.ExitCode);
-        Assert.Contains("gcc cannot build for platform 'macos-11': " + refusal, refused.Error);
+        Assert.Contains("gcc cannot build for platform 'macos-11-x64': " + refusal, refused.Error);
         Assert.True(File.Exists(Path.Combine(directory, "HelloWorld.c")), "The C is written before a compiler is asked for.");
     }
 

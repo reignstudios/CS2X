@@ -194,9 +194,9 @@ public sealed class GccThreadStrictC89Tests : ThreadStrictC89Tests
 
 /// <summary>
 /// The thread applications built for the other platforms (see PlatformAppTests): an older Windows
-/// (win-xp, win-xp-x64, win-7) and 32-bit x86 (win-xp, win-7-x86, win-10-x86), with the Visual
+/// (win-xp-x86, win-xp-x64, win-7-x64) and 32-bit x86 (win-xp-x86, win-7-x86, win-10-x86), with the Visual
 /// C++ the platform selects. 32-bit x86 is where a stack switch differs most (another calling
-/// convention, x87 arithmetic for win-xp and win-7-x86), and Windows XP is the oldest system
+/// convention, x87 arithmetic for win-xp-x86 and win-7-x86), and Windows XP is the oldest system
 /// with the fiber functions the runtime uses. With real threads, 32-bit x86 is where 64-bit
 /// atomic operations are loops, and each platform has its own build of the collector for threads.
 ///
@@ -207,7 +207,7 @@ public sealed class GccThreadStrictC89Tests : ThreadStrictC89Tests
 /// </summary>
 public sealed class ThreadPlatformTests
 {
-    private static readonly string[] Platforms = { "win-xp", "win-xp-x64", "win-7", "win-7-x86", "win-10-x86" };
+    private static readonly string[] Platforms = { "win-xp-x86", "win-xp-x64", "win-7-x64", "win-7-x86", "win-10-x86" };
 
     public static IEnumerable<TheoryDataRow<string, string, string, string>> Builds()
     {

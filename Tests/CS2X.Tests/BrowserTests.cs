@@ -14,7 +14,7 @@ namespace CS2X.Tests;
 ///
 ///   wasm-2.0    Firefox
 ///   asmjs       Firefox, which must also say that it compiled the program as asm.js
-///   nacl-37     Chrome, where the program is a Pepper plugin
+///   nacl-37-x64     Chrome, where the program is a Pepper plugin
 ///   pnacl-37    Chrome, when it has the component that translates the bitcode. A Chrome
 ///               without it says so, and the tests are skipped with what it said
 ///
@@ -146,7 +146,7 @@ public sealed class FirefoxAsmJsTests : BrowserAppTests
 
 public sealed class ChromeNaClTests : BrowserAppTests
 {
-    protected override string PlatformName => "nacl-37";
+    protected override string PlatformName => "nacl-37-x64";
     protected override BrowserKind Browser => BrowserKind.Chrome;
 }
 

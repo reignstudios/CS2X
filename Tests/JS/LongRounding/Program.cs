@@ -3,7 +3,7 @@ using System;
 // Conversions between 64-bit integers and floating point that must round as .NET does.
 // They are not in Tests/Apps/Long, which every C compiler of every platform builds: two older
 // Visual C++ compilers give other results for them (the one for win-xp-x64 rounds a ulong of
-// 2^63 or more twice, the one for win-7 drops a conversion to double and back). DOCS.md has
+// 2^63 or more twice, the one for Windows 7 drops a conversion to double and back). DOCS.md has
 // both under "Runtime differences from .NET".
 public static class Program
 {

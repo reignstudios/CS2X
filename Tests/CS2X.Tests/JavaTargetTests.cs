@@ -170,7 +170,7 @@ public sealed class JavaTargetTests
     }
 
     [Theory]
-    [InlineData("java", "win-11", "cs2x: Target 'java' does not support platform 'win-11', which is a native platform. It supports Java platforms (a Java SE release such as java-25) only.")]
+    [InlineData("java", "win-11-x64", "cs2x: Target 'java' does not support platform 'win-11-x64', which is a native platform. It supports Java platforms (a Java SE release such as java-25) only.")]
     [InlineData("java", "wasm-2.0", "cs2x: Target 'java' does not support platform 'wasm-2.0', which is a hosted platform.")]
     [InlineData("java", "es-2015", "cs2x: Target 'java' does not support platform 'es-2015', which is a general JavaScript platform.")]
     [InlineData("js", "java-25", "cs2x: Target 'js' does not support platform 'java-25', which is a Java platform.")]
@@ -274,7 +274,7 @@ public sealed class JavaTargetTests
 
         TestEnvironment.CommandLineResult platforms = TestEnvironment.CommandLine("platforms");
         Assert.Equal(0, platforms.ExitCode);
-        Assert.Contains("\njava-25       Java SE 25 and later, on a PC (Windows, Linux, macOS); for the target java\n", platforms.Output);
+        Assert.Contains("\njava-25             Java SE 25 and later, on a PC (Windows, Linux, macOS); for the target java\n", platforms.Output);
         Assert.Contains("\nWithout --platform, for the target java: java-25.\n", platforms.Output);
 
         TestEnvironment.CommandLineResult help = TestEnvironment.CommandLine("--help");

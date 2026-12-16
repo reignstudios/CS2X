@@ -770,9 +770,9 @@ public sealed class HlslTargetTests
         TestEnvironment.CommandLineResult withoutTarget = TestEnvironment.CommandLine(project, "--platform", "hlsl-5.0", "-o", output);
         Assert.Equal(2, withoutTarget.ExitCode);
         Assert.Contains("hlsl-5.0", withoutTarget.Error);
-        TestEnvironment.CommandLineResult otherPlatform = TestEnvironment.CommandLine(project, "--target", "hlsl", "--platform", "win-11", "-o", output);
+        TestEnvironment.CommandLineResult otherPlatform = TestEnvironment.CommandLine(project, "--target", "hlsl", "--platform", "win-11-x64", "-o", output);
         Assert.Equal(2, otherPlatform.ExitCode);
-        Assert.Contains("win-11", otherPlatform.Error);
+        Assert.Contains("win-11-x64", otherPlatform.Error);
         Assert.Contains("HLSL platforms", otherPlatform.Error);
 
         // A version is not a target.
@@ -785,7 +785,7 @@ public sealed class HlslTargetTests
         Assert.Equal("hlsl-5.0", HlslCompiler.DefaultPlatform.Name);
         Assert.Equal(11, PlatformCatalog.All.OfType<HlslPlatform>().Count());
         Assert.All(PlatformCatalog.All.OfType<HlslPlatform>(), platform => Assert.Null(HlslCompiler.Target.CannotBuildFor(platform)));
-        Assert.NotNull(HlslCompiler.Target.CannotBuildFor(PlatformCatalog.Find("win-11")!));
+        Assert.NotNull(HlslCompiler.Target.CannotBuildFor(PlatformCatalog.Find("win-11-x64")!));
     }
 
     // ---- The core library on the CPU -------------------------------------------------------------

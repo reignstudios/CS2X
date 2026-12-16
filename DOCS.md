@@ -156,8 +156,8 @@ The test program is `Tests/BrightScript/NoTryCatch`, and the test applications r
 | `--simd-vector64 <set>`, `--simd-vector128 <set>`, `--simd-vector256 <set>`, `--simd-vector512 <set>` | the set of the level | The same for `Vector64<T>`, for `Vector128<T>` (and `Vector4`, `Quaternion` and `Matrix4x4`, which are computed with it), for `Vector256<T>` and for `Vector512<T>`. |
 
 - **SIMD is off until a build asks for it.** Without an option every vector type is plain C, on every platform: a vector is a struct of its elements and an operation is one statement for each element, written out (sixteen statements for the sixteen `int` of a `Vector512<int>`, and no loop that the C compiler would have to unroll), in plain C89. It is the same C for every compiler; one of them, Visual C++, makes slower programs of it than it would of loops ("Compilers"). The types work and give the same results; they are not computed with SIMD instructions, and `Vector.IsHardwareAccelerated` is false. That is the baseline a program is first built and tested with. A build asks for SIMD with a set for a vector type (`--simd-vector128 sse2`), or with a level (`--simd-level x86-64-v1` and up), which is a set for all five types at once.
-- **Where SIMD is used.** In a build that asks for it, when the C is compiled as C99 or later: on x64 with GCC, Clang and Visual C++, on ARM64 with GCC and Clang, and on 64-bit RISC-V with Clang, and with GCC from version 14 on. A vector is a SIMD register and an operation is one instruction, or a few. `--simd-level x86-64-v1` is SSE2, which is part of every x64 processor, and `--simd-level armv8-a` is NEON, which is part of every ARM64 processor, so those programs need nothing the platform does not promise. A platform with a higher baseline (`win-11`: SSE4.1) lets GCC and Clang use it for the same code.
-- **Where it is not.** Every build without a level and without a set for a type, every build with `--no-simd`, 32-bit x86, the hosted platforms, and a platform whose C is C89 (`win-xp`): plain C89. Two compilers get plain C whatever the build asks for: Visual C++ for ARM64 (`win-10-arm64`, `win-11-arm64`; Clang computes the same program with NEON there), and a GCC older than 14 for RISC-V, which would compute the vectors without one instruction of the vector extension. `IsHardwareAccelerated` is false in those programs, and they print the same.
+- **Where SIMD is used.** In a build that asks for it, when the C is compiled as C99 or later: on x64 with GCC, Clang and Visual C++, on ARM64 with GCC and Clang, and on 64-bit RISC-V with Clang, and with GCC from version 14 on. A vector is a SIMD register and an operation is one instruction, or a few. `--simd-level x86-64-v1` is SSE2, which is part of every x64 processor, and `--simd-level armv8-a` is NEON, which is part of every ARM64 processor, so those programs need nothing the platform does not promise. A platform with a higher baseline (`win-11-x64`: SSE4.1) lets GCC and Clang use it for the same code.
+- **Where it is not.** Every build without a level and without a set for a type, every build with `--no-simd`, 32-bit x86, the hosted platforms, and a platform whose C is C89 (`win-xp-x86`, `win-xp-x64`): plain C89. Two compilers get plain C whatever the build asks for: Visual C++ for ARM64 (`win-10-arm64`, `win-11-arm64`; Clang computes the same program with NEON there), and a GCC older than 14 for RISC-V, which would compute the vectors without one instruction of the vector extension. `IsHardwareAccelerated` is false in those programs, and they print the same.
 - **The sets.** Each of the five vector types has an instruction set: `--simd-vector`, `--simd-vector64`, `--simd-vector128`, `--simd-vector256` and `--simd-vector512` with `none` (plain C, the default), with `sse2`, `sse4.2`, `avx2` or `avx512` for an x64 processor, with `neon` for ARM64, and with `rvv` or `rvv256` for 64-bit RISC-V (the vector extension, and the same with registers of at least 256 bits). `cs2x App --simd-vector256 avx2` builds a program whose `Vector256<T>` is computed with AVX2 and whose other vector types are plain C; `cs2x App --simd-vector128 sse2` computes `Vector128<T>` and `Vector4` with SSE2 and every other vector type with plain C. An option for a type the program does not use changes nothing.
 - **The level is a preset.** `--simd-level` names a level of processors as their makers and the C compilers do (`x86-64-v3`, `-march=armv8-a`, `-march=rv64gcv`), and gives every vector type the set of that level. That is all a level is: `cs2x App --simd-level x86-64-v3` is the same build as `cs2x App --simd-vector avx2 --simd-vector64 avx2 --simd-vector128 avx2 --simd-vector256 avx2 --simd-vector512 avx2`. An option for one type replaces the set of the level for that type, above it or below it: `cs2x App --simd-level x86-64-v3 --simd-vector128 none` computes `Vector128<T>` and `Vector4` with plain C and the other vector types with AVX2. `none`, which is what a build has without the option, gives every type plain C.
 
@@ -196,7 +196,7 @@ A program that starts threads gets threads of the system where the platform has 
 
 | Option | Default | What it does |
 |---|---|---|
-| `--thread-emulation` | off | Runs every thread of the program on one thread of the system, taking turns. A platform without threads gets this without asking; on other platforms it is for testing, and for a device whose Linux lacks what real threads need (`linux-embedded`). Refused for `linux-standard` and for the macOS platforms, with or without a kind. Emulated threads behave like real ones before they are fast. Without a kind it is `stackful` where the platform has it, and `nested` otherwise. |
+| `--thread-emulation` | off | Runs every thread of the program on one thread of the system, taking turns. A platform without threads gets this without asking; on other platforms it is for testing, and for a device whose Linux lacks what real threads need (`linux-embedded-x64`). Refused for `linux-standard-x64` and for the macOS platforms, with or without a kind. Emulated threads behave like real ones before they are fast. Without a kind it is `stackful` where the platform has it, and `nested` otherwise. |
 | `--thread-emulation=stackful` | | Emulation where every thread has its own stack (fibers on Windows, the contexts of the C library on Linux). An error for a platform without a way to switch stacks. |
 | `--thread-emulation=nested` | | Emulation in plain C89 without stack switching. A started thread runs to its end on top of another thread's stack, and a program that needs more than that stops with a message. |
 
@@ -223,7 +223,7 @@ A target is the output: what the program is transpiled to.
 | `brightscript` | BrightScript source: a Roku channel with one source file, which a Roku device runs. | Roku platforms |
 | `hlsl` | HLSL source: the shaders of a project, one file with a vertex and a pixel function for each, the metadata of each, and its stages compiled by fxc or dxc. | HLSL platforms |
 
-`c` is the default. A target has its own platforms, and the platform does not choose the target: `--platform es-2015` without `--target js` is refused, and so are `--target js --platform win-11`, `--target java --platform win-11`, `--target python --platform win-11`, `--target brightscript --platform win-11` and `--target hlsl --platform win-11`.
+`c` is the default. A target has its own platforms, and the platform does not choose the target: `--platform es-2015` without `--target js` is refused, and so are `--target js --platform win-11-x64`, `--target java --platform win-11-x64`, `--target python --platform win-11-x64`, `--target brightscript --platform win-11-x64` and `--target hlsl --platform win-11-x64`.
 
 ### The JavaScript target
 
@@ -352,24 +352,24 @@ A platform is what the program runs on.
 
 | Platform | System | Processor | C standard | CPU features the compiler may use |
 |---|---|---|---|---|
-| `win-xp` | Windows XP | x86 | C89 | none beyond x86 |
+| `win-xp-x86` | Windows XP | x86 | C89 | none beyond x86 |
 | `win-xp-x64` | Windows XP Professional x64 Edition | x64 | C89 | none beyond x64 |
-| `win-7` | Windows 7 | x64 | C11 | none beyond x64 |
+| `win-7-x64` | Windows 7 | x64 | C11 | none beyond x64 |
 | `win-7-x86` | Windows 7 | x86 | C11 | none beyond x86 |
-| `win-10` | Windows 10 | x64 | C11 | SSE2, CMPXCHG16b, LAHF/SAHF, PrefetchW |
+| `win-10-x64` | Windows 10 | x64 | C11 | SSE2, CMPXCHG16b, LAHF/SAHF, PrefetchW |
 | `win-10-x86` | Windows 10 | x86 | C11 | SSE2 |
 | `win-10-arm64` | Windows 10 | ARM64 | C11 | none beyond ARM64 |
-| `win-11` | Windows 11 | x64 | C11 | SSE2, SSE4.1, CMPXCHG16b, LAHF/SAHF, PrefetchW |
+| `win-11-x64` | Windows 11 | x64 | C11 | SSE2, SSE4.1, CMPXCHG16b, LAHF/SAHF, PrefetchW |
 | `win-11-arm64` | Windows 11 | ARM64 | C11 | ARMv8.1 atomics |
-| `linux-standard` | Linux with a standard kernel and C library, as on a PC | x64 | C11 | none beyond x64 |
-| `linux-embedded` | Linux on an embedded device | x64 | C11 | none beyond x64 |
-| `macos-11` | macOS 11 and later, on a Mac with an Intel processor | x64 | C11 | what Apple's Clang uses for every Mac with that processor |
+| `linux-standard-x64` | Linux with a standard kernel and C library, as on a PC | x64 | C11 | none beyond x64 |
+| `linux-embedded-x64` | Linux on an embedded device | x64 | C11 | none beyond x64 |
+| `macos-11-x64` | macOS 11 and later, on a Mac with an Intel processor | x64 | C11 | what Apple's Clang uses for every Mac with that processor |
 | `macos-11-arm64` | macOS 11 and later, on a Mac with Apple silicon | ARM64 | C11 | what Apple's Clang uses for every Mac with that processor |
 
-- A name without a processor means the processor most machines of that system have: x64, and x86 for `win-xp`. That processor may be spelled out: `win-11-x64` is `win-11`, and `win-xp-x86` is `win-xp`.
+- **Every name ends with its processor**: `-x86`, `-x64` or `-arm64`. A name without it is not accepted: `win-11` is no platform, `win-11-x64` is, and the message for such a name lists the platforms that begin with it. Only a hosted platform whose programs are for no processor has none in its name (`wasm-2.0`, `asmjs`, `pnacl-37`).
 - There is no `win-11-x86`: Windows 11 has no 32-bit edition.
-- Without `--platform` the program is for this machine: the newest platform in the list that is not newer than its system, for its processor. A Linux machine is `linux-standard`, whatever its kernel version. A Mac with macOS 11 or later is `macos-11` or `macos-11-arm64`, by its processor. `cs2x platforms` says which.
-  - A Linux machine with another processor than x64 has no name in the list, and its programs are built the same way: as `linux-standard` is, for the processor of the machine, with `gcc` or `clang`. Linux on ARM64 (`aarch64`) and on 64-bit RISC-V (`riscv64`) are built and tested this way, with PortableGC and BoehmGC, with real threads, and with the SIMD of the processor where a build asks for it (NEON; the vector extension of RISC-V).
+- Without `--platform` the program is for this machine: the newest platform in the list that is not newer than its system, for its processor. A Linux machine with an x64 processor is `linux-standard-x64`, whatever its kernel version. A Mac with macOS 11 or later is `macos-11-x64` or `macos-11-arm64`, by its processor. `cs2x platforms` says which.
+  - A Linux machine with another processor than x64 has no name in the list (`cs2x platforms` shows the name it gives itself, which ends with its processor too, such as `linux-6.6-riscv64`), and its programs are built the same way: as `linux-standard-x64` is, for the processor of the machine, with `gcc` or `clang`. Linux on ARM64 (`aarch64`) and on 64-bit RISC-V (`riscv64`) are built and tested this way, with PortableGC and BoehmGC, with real threads, and with the SIMD of the processor where a build asks for it (NEON; the vector extension of RISC-V).
 - **Floats are the same on every processor.** ARM64 and RISC-V processors can multiply and add in one instruction that rounds once, which C# never does. `gcc` and `clang` are told not to use it (`-ffp-contract=off`) for every processor that is not x86 or x64, so a program prints the same numbers there as on x64.
 - The generated C compiles as C89 for every platform. Where the table says C11, the compiler is asked for C11 and the native runtime may use it.
 - A program for an older Windows also starts on a newer one. An older Windows refuses to start a program made for a newer one.
@@ -379,12 +379,12 @@ A platform is what the program runs on.
   - A Linux program also ends with exit code 70 on a system that says it is not Linux: `CS2X: this program was built for Linux and this system is FreeBSD. A CS2X program runs only on the system it was built for. Build it for this system (cs2x --platform), or run it on Linux.` A system that starts Linux programs and answers "Linux" is not noticed. A macOS program does the same on a system that does not say it is macOS (`uname` says "Darwin" there).
 - With PortableGC a program allocates at least 1 MB between two garbage collections on Windows, Linux and macOS platforms, and at least 64 KB on hosted platforms; `--gc-min-allocation` sets another number. With BoehmGC it is 1 MB on Windows platforms and BoehmGC's own rule on Linux and macOS.
 - Linux has two platforms, named by the kind of system and not by a version of the kernel. A program for either is built with `gcc` or `clang`, as C11 and with no CPU features beyond its processor. A program that starts threads gets threads of the system (POSIX threads), PortableGC finds references by reading the stack and the registers, and `--gc boehm` is allowed.
-  - `linux-standard` is a Linux with the kernel features and the C library a PC or a server has. Its programs always have real threads: `--thread-emulation`, of either kind, is refused for it.
-  - `linux-embedded` is a Linux on a device. It is the same as `linux-standard` in everything but one thing: `--thread-emulation` is allowed, with both kinds. Without that option its programs have real threads too. The generated C and the build are the same for both; only the comment that names the platform differs.
-  - A Linux machine is never taken for `linux-embedded`: a program is for it only when `--platform linux-embedded` says so.
+  - `linux-standard-x64` is a Linux with the kernel features and the C library a PC or a server has. Its programs always have real threads: `--thread-emulation`, of either kind, is refused for it.
+  - `linux-embedded-x64` is a Linux on a device. It is the same as `linux-standard-x64` in everything but one thing: `--thread-emulation` is allowed, with both kinds. Without that option its programs have real threads too. The generated C and the build are the same for both; only the comment that names the platform differs.
+  - A Linux machine is never taken for `linux-embedded-x64`: a program is for it only when `--platform linux-embedded-x64` says so.
   - Thread emulation on Linux is not tested at present: the tests that run a Linux program with emulated threads are paused. They passed with `gcc` and `clang` when they were paused.
   - Both are x64. A Linux machine with another processor has no platform in the list: its programs are for that machine as it is, a standard system, and `cs2x platforms` shows what that is.
-- macOS has two platforms, one for each processor a Mac has: `macos-11` for a Mac with an Intel processor (x64) and `macos-11-arm64` for a Mac with Apple silicon (ARM64). macOS 11 is the first macOS for both, and a program for it starts on macOS 11 and on every later one.
+- macOS has two platforms, one for each processor a Mac has: `macos-11-x64` for a Mac with an Intel processor (x64) and `macos-11-arm64` for a Mac with Apple silicon (ARM64). macOS 11 is the first macOS for both, and a program for it starts on macOS 11 and on every later one.
   - A program for either is built with `clang`, the one of Apple's build tools, and with no other compiler (see "Compilers"). It is built as C11.
   - **A Mac builds for both.** The one Clang of Apple's build tools builds for either processor, on either Mac: `cs2x --platform macos-11-arm64 -c clang` on a Mac with an Intel processor gives a program for a Mac with Apple silicon, and the other way round. The program is then copied to such a Mac and run there. `--run` is for the processor of this machine: an ARM64 program does not start on a Mac with an Intel processor, and an x64 program on a Mac with Apple silicon says that it was built for x64 and ends.
   - `cs2x` names no CPU feature for a Mac. Apple's Clang builds for what every Mac with that processor has, and `--simd-level` names more where a program is for newer ones.
@@ -400,19 +400,19 @@ A program for a hosted platform runs inside a host: a browser, node.js, or the l
 |---|---|---|---|---|---|---|---|
 | `wasm-2.0` | WebAssembly 2.0 with its JavaScript | `emcc` | `.js` and `.wasm` | node.js | C11 | threads of the host | a shadow stack |
 | `asmjs` | JavaScript in the asm.js subset | `emcc-fastcomp` | `.js` | node.js | C11 | none: they take turns on one | a shadow stack |
-| `nacl-37` | Native Client machine code for x64, Pepper 37 | `nacl-gcc` | `.nexe` | the loader of the SDK | C99 | threads of the host | reading the stack and the registers |
+| `nacl-37-x64` | Native Client machine code for x64, Pepper 37 | `nacl-gcc` | `.nexe` | the loader of the SDK | C99 | threads of the host | reading the stack and the registers |
 | `nacl-37-x86` | Native Client machine code for x86, Pepper 37 | `nacl-gcc` | `.nexe` | nothing on a 64-bit Windows: it is built only | C99 | threads of the host | reading the stack and the registers |
 | `pnacl-37` | Portable Native Client bitcode, Pepper 37 | `pnacl-clang` | `.pexe`, and its translation for this machine (`.nexe`) | the loader of the SDK | C11 | threads of the host | reading the stack and the registers |
 
 - `wasm-2.0` is named by the version of the WebAssembly specification. A program that starts threads needs a host with the threads feature (shared memory and atomics), which today's browsers and node.js have.
 - `asmjs` has no version. Its heap has one size for the whole run: 256 MB.
-- `nacl-37` and `pnacl-37` are named by the Pepper version, which is the oldest Chrome that runs the program. `nacl-37-x64` is `nacl-37`.
+- `nacl-37-x64`, `nacl-37-x86` and `pnacl-37` are named by the Pepper version, which is the oldest Chrome that runs the program. A Native Client program is machine code, so its platforms end with their processor, as the native ones do. `wasm-2.0`, `asmjs` and `pnacl-37` are for no processor and have none in their name.
 - The check of the processor at the start of a program is for native platforms. A hosted program has none: its host decides what it runs on.
 - No hosted platform lets one thread stop another, so the threads of a program stop for a garbage collection themselves: a program that starts threads checks in its loops, and in functions that can call themselves, whether a collection is waiting for it. A program that cannot start a thread has no such checks.
 - `--thread-emulation=stackful` is refused for every hosted platform: none has a way to switch stacks.
 - A build (`-c`) also writes a page, `<program>.html`, next to the program, and `cs2x` names it. A browser that loads the page runs the program; the page shows what the program prints, and when the program ends the title of the page ends with its exit code: `(exit code 0)`. The page is meant to come from a web server (`http://`): a browser loads neither a WebAssembly module nor a Native Client program from a file.
 - A `wasm-2.0` program that starts threads gets them in a browser only when the server sends the page with the headers `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`.
-- For `nacl-37`, `nacl-37-x86` and `pnacl-37` the page loads a second build of the program, `<program>_pepper.nexe` or `<program>_pepper.pexe`, which `<program>.nmf` names. Chrome loads a Native Client program only as a plugin, and the loader of the SDK only a program that is none, so there is one of each. Chrome runs it when it is started with that turned on (`chrome --enable-nacl`), and a `pnacl-37` program only when that Chrome has its PNaCl component.
+- For `nacl-37-x64`, `nacl-37-x86` and `pnacl-37` the page loads a second build of the program, `<program>_pepper.nexe` or `<program>_pepper.pexe`, which `<program>.nmf` names. Chrome loads a Native Client program only as a plugin, and the loader of the SDK only a program that is none, so there is one of each. Chrome runs it when it is started with that turned on (`chrome --enable-nacl`), and a `pnacl-37` program only when that Chrome has its PNaCl component.
 - A hosted platform has PortableGC only. BoehmGC (`--gc boehm`) is refused for it, and nothing is written.
 
 ### JavaScript platforms
@@ -519,7 +519,7 @@ The platforms of the target `hlsl`: each is a version of HLSL, which Direct3D ca
 - On macOS, Clang is the one of Apple's build tools: Xcode, or the Command Line Tools for Xcode. It is the only C compiler for a macOS platform.
   - It is found through the tools the Mac has selected (`xcode-select -p`, then `xcrun`), and nowhere else: not on `PATH`, not in a Homebrew or MacPorts installation. `cs2x` runs it with the macOS SDK of the same tools.
   - A Mac without the tools has no C compiler. `cs2x toolchains` then says so, and that `xcode-select --install` installs the Command Line Tools. `cs2x` never starts that installation itself.
-  - It builds for both processors of a Mac, x64 and ARM64, whichever of them the Mac has. `cs2x` tells it which the platform is, and the oldest macOS the program starts on (as its target: `x86_64-apple-macos11.0` for `macos-11`, `arm64-apple-macos11.0` for `macos-11-arm64`). BoehmGC is built with the same.
+  - It builds for both processors of a Mac, x64 and ARM64, whichever of them the Mac has. `cs2x` tells it which the platform is, and the oldest macOS the program starts on (as its target: `x86_64-apple-macos11.0` for `macos-11-x64`, `arm64-apple-macos11.0` for `macos-11-arm64`). BoehmGC is built with the same.
   - GCC is not supported for macOS platforms. `-c gcc` for a macOS platform is an error that says so, with exit code 3. On a Mac no GCC is looked for, also when `CS2X_GCC` or `PATH` names one; the `gcc` of Apple's build tools is Clang under another name.
   - It is the only Clang that is supported and tested on macOS. `CS2X_CLANG` may name any other Clang. It is used as it is, whatever it is; such a Clang is not supported and not tested, and using it is at your own risk.
 - BoehmGC for a macOS platform is built without memory that can be executed (its own build option `NO_EXECUTE_PERMISSION`). A Mac with Apple silicon does not give a program such memory, and BoehmGC built without the option ends the program when it starts.
@@ -529,7 +529,7 @@ The platforms of the target `hlsl`: each is a version of HLSL, which Direct3D ca
   - Windows 7: a toolset of Visual Studio 2022 or older.
   - Windows XP: the Windows XP setup of Visual Studio 2017 (the v141 tools with "C++ Windows XP Support", which brings Windows SDK 7.1A).
 - An optimized build is `-O2` with GCC and Clang and `/O2` with Visual C++. A Visual C++ whose optimizer compiles correct C wrongly is the exception: it is used without the optimization that does, for every platform it builds for. Its programs run slower, and they are right. The rule goes by the version of the compiler, and one family is known to need it: Visual C++ 14.10 to 14.16 (Visual Studio 2017, `cl` 19.10 to 19.16).
-  - Where that compiler is used: for `win-xp` and `win-xp-x64` always (the Windows XP setup is that compiler), and for a newer Windows when Visual Studio 2017 is the only one on the machine or `CS2X_VCVARS` names it.
+  - Where that compiler is used: for `win-xp-x86` and `win-xp-x64` always (the Windows XP setup is that compiler), and for a newer Windows when Visual Studio 2017 is the only one on the machine or `CS2X_VCVARS` names it.
   - What it is given: `/Oi /Ot /Oy /Ob2 /GF /Gy`, which is `/O2` without `/Og`, the global optimizations. BoehmGC is built the same way by that compiler.
   - Why: with `/Og` that compiler compiles correct C wrongly. When a program has just stored a value in a field, the second of two `field++` in one statement gives the value after the increment: after `Number = 1`, `Rotate(Number++, Number++)` is called with 1 and 3. Two `field--` and three `field++` go wrong the same way. `/O1`, `/O2` and `/Ox` all contain `/Og`.
   - What was tested: Visual C++ 14.16.27023 (`cl` 19.16.27054), for x64 and x86, has the fault, and the whole 14.1x family is taken to have it. Visual C++ 14.29, 14.44 and 14.52 do not have it and keep `/O2`. Visual C++ older than 14.10 was not tested.
@@ -566,7 +566,7 @@ The compilers of the hosted platforms come with an SDK. `cs2x` finds an SDK and 
 |---|---|---|---|
 | `emcc` | Emscripten 2.0 or later | `wasm-2.0` | `CS2X_EMSCRIPTEN` (the directory of `emcc`), then `emcc` on `PATH`, then the emsdk that `EMSDK` names |
 | `emcc-fastcomp` | Emscripten 1.x with the fastcomp backend (1.40.1 is the last) | `asmjs` | `CS2X_EMSCRIPTEN_FASTCOMP` (an emsdk, or the directory with `emscripten` and `fastcomp` in it), then the emsdk of `EMSDK` or `PATH`, then an emsdk next to that one |
-| `nacl-gcc` | GCC of the Native Client SDK | `nacl-37`, `nacl-37-x86` | `CS2X_NACL_SDK` (a `pepper_NN` directory), then `NACL_SDK_ROOT` |
+| `nacl-gcc` | GCC of the Native Client SDK | `nacl-37-x64`, `nacl-37-x86` | `CS2X_NACL_SDK` (a `pepper_NN` directory), then `NACL_SDK_ROOT` |
 | `pnacl-clang` | Clang of the Native Client SDK | `pnacl-37` | as `nacl-gcc`; it also needs Python 2.7 |
 
 - Python 2.7, for `pnacl-clang`: `CS2X_PYTHON2`, then `python2` or `python` on `PATH` when it is 2.7, then the installation in the registry or `C:\Python27`.
@@ -636,9 +636,9 @@ All of these end with exit code 2 and a message on standard error.
 | no project, or two projects | One project is needed. |
 | an option that does not exist | This includes `--help` and `--version` after a project. |
 | an option without its value | `--target`, `--platform`, `--output`, `--compiler`, `--gc` and `--bdwgc` need one. |
-| `--target` with a name that is no target | When the name is a platform, such as `--target win-11`, the message names `--platform`. |
+| `--target` with a name that is no target | When the name is a platform, such as `--target win-11-x64`, the message names `--platform`. |
 | `--platform` with a name that is no platform | When the name is a target, such as `--platform c`, the message names `--target`. |
-| a platform the target does not support | The target `c` supports native platforms and hosted platforms, the target `js` supports JavaScript platforms, the target `java` supports Java platforms, the target `python` supports Python platforms, the target `brightscript` supports Roku platforms, and the target `hlsl` supports HLSL platforms: `--target js --platform win-11`, `--platform es-2015` without `--target js`, `--platform java-25` without `--target java`, `--platform python-2.7` without `--target python`, `--platform roku-11.5` without `--target brightscript` and `--platform hlsl-5.0` without `--target hlsl` are refused. |
+| a platform the target does not support | The target `c` supports native platforms and hosted platforms, the target `js` supports JavaScript platforms, the target `java` supports Java platforms, the target `python` supports Python platforms, the target `brightscript` supports Roku platforms, and the target `hlsl` supports HLSL platforms: `--target js --platform win-11-x64`, `--platform es-2015` without `--target js`, `--platform java-25` without `--target java`, `--platform python-2.7` without `--target python`, `--platform roku-11.5` without `--target brightscript` and `--platform hlsl-5.0` without `--target hlsl` are refused. |
 | `--compiler`, `--gc`, `--bdwgc`, `--gc-min-allocation`, `--multi-file`, `--collections`, `--no-simd`, `--simd-level`, `--simd-vector` (and `--simd-vector64` to `--simd-vector512`) or `--thread-emulation` with `--target js` | They are options of the target `c`. The message says why the option is not one of JavaScript. |
 | `--single-file`, `--gc`, `--bdwgc`, `--gc-min-allocation`, `--collections`, `--no-simd`, `--simd-level`, `--simd-vector` (and `--simd-vector64` to `--simd-vector512`) or `--thread-emulation` with `--target java` | The message says why the option is not one of Java. |
 | `--compiler` with anything but `javac` or `auto` with `--target java` | A Java program is compiled by the Java compiler of a JDK. |
@@ -672,11 +672,11 @@ Refused later, with another exit code:
 | `--target hlsl` for a project without a class marked `[ShaderEmit]` | 1 | There is no shader to write. |
 | `--target hlsl` and no compiler of HLSL for the version, or a stage the compiler refuses | 3 | The HLSL and the metadata were written before. The message says what was looked for. |
 | `--thread-emulation=stackful` for a platform without a way to switch stacks | 1 | Every hosted platform, and a machine that is neither Windows nor Linux. |
-| `--thread-emulation`, with or without a kind, for `linux-standard` | 1 | A standard Linux has threads of its own. The message names `linux-embedded`, where the option is allowed, and no C is written. A Linux machine is `linux-standard` without `--platform`. |
+| `--thread-emulation`, with or without a kind, for `linux-standard-x64` | 1 | A standard Linux has threads of its own. The message names `linux-embedded-x64`, where the option is allowed, and no C is written. A Linux machine is `linux-standard-x64` without `--platform`. |
 | `--thread-emulation`, with or without a kind, for a macOS platform | 1 | macOS has threads of its own, and a program for it always uses them. No C is written. |
 | `--gc boehm` for a platform BoehmGC is not allowed on | 1 | Every platform but Windows, Linux and macOS, so every hosted platform. The message names PortableGC, and no C is written. |
 | `--compiler` with a name that is no compiler, or a compiler that was not found | 3 | The C code was written before. |
-| a compiler that cannot build for the platform, such as a `clang` for x64 with `--platform win-xp` | 3 | The message says what the compiler builds for. |
+| a compiler that cannot build for the platform, such as a `clang` for x64 with `--platform win-xp-x86` | 3 | The message says what the compiler builds for. |
 | `--compiler gcc` for a Windows platform | 3 | GCC is not supported for Windows platforms. The C code was written before; the message names `clang` and `msvc`. |
 | `--compiler gcc` for a macOS platform | 3 | GCC is not supported for macOS platforms. The C code was written before; the message names `clang`, the one of Apple's build tools. |
 | `--gc boehm` with a compiler, and no BoehmGC source | 3 | Run `ThirdParty/fetch-bdwgc.ps1` (on Linux and macOS `sh ThirdParty/fetch-bdwgc.sh`), or give the source with `--bdwgc` or `CS2X_BDWGC`. |
@@ -692,7 +692,7 @@ Refused later, with another exit code:
 | `CS2X_LIBATOMIC_OPS` | The libatomic_ops source tree. Only BoehmGC with real threads and Visual C++ needs it. The default is `libatomic_ops` next to the BoehmGC source. |
 | `CS2X_EMSCRIPTEN` | The directory of `emcc` of an Emscripten 2.0 or later, for `wasm-2.0`. |
 | `CS2X_EMSCRIPTEN_FASTCOMP` | An Emscripten 1.x with the fastcomp backend, for `asmjs`: its emsdk, or the directory that has `emscripten` and `fastcomp` in it. |
-| `CS2X_NACL_SDK` | A `pepper_NN` directory of the Native Client SDK, for `nacl-37`, `nacl-37-x86` and `pnacl-37`. `NACL_SDK_ROOT`, the SDK's own variable, is read after it. |
+| `CS2X_NACL_SDK` | A `pepper_NN` directory of the Native Client SDK, for `nacl-37-x64`, `nacl-37-x86` and `pnacl-37`. `NACL_SDK_ROOT`, the SDK's own variable, is read after it. |
 | `CS2X_PYTHON2` | Full path of a Python 2.7, which the `pnacl-clang` tools are written in. It is also the Python 2.7 that runs a program of the target `python` for `python-2.7`; for that it may be the folder the executable is in as well. |
 | `CS2X_PYTHON3` | The Python 3 (3.4 or later) that runs a program of the target `python` for `python-3.4`: the executable, or the folder it is in. |
 | `CS2X_NODE` | Full path of the node.js that runs a `wasm-2.0` or `asmjs` program, a program of the target `js`, or brs-node for a program of the target `brightscript`. |
@@ -709,9 +709,9 @@ Refused later, with another exit code:
 cs2x MyApp                                   write C for this machine to MyApp/obj/cs2x
 cs2x MyApp --run                             build with the first compiler found, and run
 cs2x MyApp -c clang,msvc --run -- one two    build with both, run both with two arguments
-cs2x MyApp --platform win-xp -c msvc         a program for Windows XP
+cs2x MyApp --platform win-xp-x86 -c msvc         a program for Windows XP
 cs2x MyApp --platform wasm-2.0 --run         WebAssembly, built with emcc and run by node.js
-cs2x MyApp --platform nacl-37 -c auto        a Native Client program (.nexe)
+cs2x MyApp --platform nacl-37-x64 -c auto        a Native Client program (.nexe)
 cs2x MyApp --checks --debug --run            every check on, not optimized, for debugging
 cs2x MyApp --gc boehm -c clang               BoehmGC instead of PortableGC
 cs2x MyApp --multi-file -o out               one .c file per C# type, written to out
@@ -1066,7 +1066,7 @@ The test programs are those of `Tests/Simd`, run by `SoftwareVectorTests`. `Port
 
 ### A 64-bit integer to `double` or `float` with an older Visual C++ (C target)
 
-The C target writes a conversion between a 64-bit integer and a `double` or `float` as a plain C cast, which is the fastest form, and the C compiler decides what it does. Two older Visual C++ compilers give other results than .NET. `-c msvc` uses them for the older Windows platforms, because it takes the newest Visual C++ on the machine that builds for the platform (`cs2x toolchains` shows which). GCC, Clang, Visual C++ 14.52 (Visual Studio 2026), the compilers of `wasm-2.0`, `asmjs`, `nacl-37` and `pnacl-37`, the JavaScript target and the Java target give the results of .NET. So does the Python target for a `double`; its `float` is another matter (see "Floating point (Python target)").
+The C target writes a conversion between a 64-bit integer and a `double` or `float` as a plain C cast, which is the fastest form, and the C compiler decides what it does. Two older Visual C++ compilers give other results than .NET. `-c msvc` uses them for the older Windows platforms, because it takes the newest Visual C++ on the machine that builds for the platform (`cs2x toolchains` shows which). GCC, Clang, Visual C++ 14.52 (Visual Studio 2026), the compilers of `wasm-2.0`, `asmjs`, `nacl-37-x64` and `pnacl-37`, the JavaScript target and the Java target give the results of .NET. So does the Python target for a `double`; its `float` is another matter (see "Floating point (Python target)").
 
 **Visual C++ 14.16 (Visual Studio 2017), the compiler for `win-xp-x64`: a `ulong` of 2^63 or more is rounded twice on its way to a `double` or a `float`.** With and without `--debug`. A `ulong` below 2^63 and every `long` are converted as in .NET.
 
@@ -1077,7 +1077,7 @@ double result = value;
 // Visual C++ 14.16:  9223372036854775808   (2^63)
 ```
 
-**Visual C++ 14.44 (Visual Studio 2022), the compiler for `win-7`: in some loops a `long` or `ulong` that is converted to `double` and straight back keeps its value**, where .NET gives the value rounded to the 53 bits a `double` holds. Only in an optimized build: with `--debug` the results are those of .NET. A conversion outside a loop was never seen to differ.
+**Visual C++ 14.44 (Visual Studio 2022), the compiler for `win-7-x64`: in some loops a `long` or `ulong` that is converted to `double` and straight back keeps its value**, where .NET gives the value rounded to the 53 bits a `double` holds. Only in an optimized build: with `--debug` the results are those of .NET. A conversion outside a loop was never seen to differ.
 
 ```csharp
 int same = 0;
@@ -1090,7 +1090,7 @@ for (int k = 0; k < 1000; k++)
 // Visual C++ 14.44:  same is 1000
 ```
 
-`win-xp` and `win-7-x86` are built with the same two compilers for x86 processors. They were not checked: the machine these results come from runs no x86 program. The conversions are in the test program `Tests/JS/LongRounding`, which runs on the JavaScript target, and in its copy `Tests/Java/LongRounding`, which runs on the Java target.
+`win-xp-x86` and `win-7-x86` are built with the same two compilers for x86 processors. They were not checked: the machine these results come from runs no x86 program. The conversions are in the test program `Tests/JS/LongRounding`, which runs on the JavaScript target, and in its copy `Tests/Java/LongRounding`, which runs on the Java target.
 
 ### A field or an array element passed by reference (Java, Python and BrightScript targets)
 

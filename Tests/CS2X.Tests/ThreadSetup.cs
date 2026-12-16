@@ -109,8 +109,8 @@ internal sealed class ThreadSetup
     /// <summary>
     /// The platform a test builds a program with emulated threads for when it names none: null,
     /// which is the machine of the test run, where that platform allows thread emulation, and
-    /// the embedded platform of the same system and processor where it does not (linux-embedded
-    /// on a Linux machine, which is linux-standard).
+    /// the embedded platform of the same system and processor where it does not (linux-embedded-x64
+    /// on a Linux machine, which is linux-standard-x64).
     /// </summary>
     public static NativePlatform? MachineForEmulation
     {
@@ -125,7 +125,7 @@ internal sealed class ThreadSetup
     /// True for a machine no platform with thread emulation is like: its own platform refuses
     /// the option and there is no embedded platform of its system and processor. That is a
     /// Linux machine with another processor than x64 (ARM64, RISC-V), which describes itself
-    /// as a standard Linux, while linux-embedded is for x64 only.
+    /// as a standard Linux, while linux-embedded-x64 is for x64 only.
     /// </summary>
     public static bool HasNoPlatformForEmulation(NativePlatform machine)
     {
@@ -152,10 +152,10 @@ internal sealed class ThreadSetup
     /// The tests that build and run a program with emulated threads are paused on Linux until
     /// the user says otherwise (AGENTS.md, "Threads"): real threads are what a Linux program
     /// has, and the time of a test run goes to them. This is the one switch: with false they
-    /// run again, built for linux-embedded. Nothing is paused on Windows, and the hosted
+    /// run again, built for linux-embedded-x64. Nothing is paused on Windows, and the hosted
     /// platforms that need thread emulation run theirs (HostedThreadTests). The tests that only
     /// look at generated C still run on Linux; they build no program. They generate it for
-    /// linux-embedded, so on a Linux machine that has no such platform for its processor they
+    /// linux-embedded-x64, so on a Linux machine that has no such platform for its processor they
     /// are skipped (<see cref="SkipWhereNoPlatformIsForEmulation"/>).
     /// </summary>
     public static bool EmulationRunsArePausedOnLinux => true;

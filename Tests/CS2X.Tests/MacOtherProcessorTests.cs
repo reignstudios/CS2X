@@ -9,7 +9,7 @@ namespace CS2X.Tests;
 
 /// <summary>
 /// On a Mac, the test programs built for the Mac with the other processor: macos-11-arm64 on a
-/// Mac with an Intel processor, macos-11 on one with Apple silicon. The one Clang of Apple's
+/// Mac with an Intel processor, macos-11-x64 on one with Apple silicon. The one Clang of Apple's
 /// build tools builds for both (DOCS.md, "Compilers"), so every Mac tests the build for the
 /// other. The classes are <see cref="MacAppTests"/>, <see cref="MacOptionAppTests"/>,
 /// <see cref="MacThreadAppTests"/> and <see cref="MacSimdTests"/>, which build what the Clang
@@ -46,7 +46,7 @@ internal static class MacOtherProcessor
 
     /// <summary>The platform of the Mac with the other processor than this one's, or null where this is not a Mac.</summary>
     public static NativePlatform? Platform => !OperatingSystem.IsMacOS() ? null
-        : PlatformCatalog.Find(TestEnvironment.MachineProcessor == CpuArchitecture.Arm64 ? "macos-11" : "macos-11-arm64") as NativePlatform;
+        : PlatformCatalog.Find(TestEnvironment.MachineProcessor == CpuArchitecture.Arm64 ? "macos-11-x64" : "macos-11-arm64") as NativePlatform;
 
     public static string? PackageDirectory
     {
@@ -187,10 +187,10 @@ public sealed class MacAppTests
         Assert.True(clang.Environment != null && Directory.Exists(clang.Environment["SDKROOT"]), "The compiler is told where the macOS SDK is.");
 
         // Both processors of a Mac, and every macOS the SDK reaches: the two profiles among them.
-        Assert.Null(clang.CannotBuildFor(PlatformCatalog.Find("macos-11")!));
+        Assert.Null(clang.CannotBuildFor(PlatformCatalog.Find("macos-11-x64")!));
         Assert.Null(clang.CannotBuildFor(PlatformCatalog.Find("macos-11-arm64")!));
         Assert.Null(clang.CannotBuildFor(PlatformCatalog.Host()));
-        Assert.NotNull(clang.CannotBuildFor(PlatformCatalog.Find("linux-standard")!));
+        Assert.NotNull(clang.CannotBuildFor(PlatformCatalog.Find("linux-standard-x64")!));
         Assert.True(clang.MinimumOperatingSystemVersion == null || clang.MinimumOperatingSystemVersion <= new Version(11, 0), "The SDK builds for macOS 11.");
     }
 

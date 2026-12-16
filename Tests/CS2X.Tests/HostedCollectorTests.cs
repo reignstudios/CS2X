@@ -12,7 +12,7 @@ namespace CS2X.Tests;
 ///
 ///   platform                                         BoehmGC
 ///   Windows, Linux, macOS                            yes
-///   wasm-2.0, asmjs, nacl-37, nacl-37-x86, pnacl-37  refused: a hosted platform has PortableGC only
+///   wasm-2.0, asmjs, nacl-37-x64, nacl-37-x86, pnacl-37  refused: a hosted platform has PortableGC only
 ///
 /// Nothing is built here, so these run without the SDKs and whatever collector the test run
 /// asks for. That the programs of the listed platforms run with BoehmGC is what the test run
@@ -38,9 +38,9 @@ public sealed class HostedCollectorTests
     public void The_platforms_BoehmGC_is_allowed_on_are_Windows_Linux_and_macOS()
     {
         string[] allowed = PlatformCatalog.All.Where(PlatformCatalog.AllowsBoehm).Select(platform => platform.Name).ToArray();
-        Assert.Equal(new[] { "win-xp", "win-xp-x64", "win-7", "win-7-x86", "win-10", "win-10-x86", "win-10-arm64", "win-11", "win-11-arm64", "linux-standard", "linux-embedded", "macos-11", "macos-11-arm64" }, allowed);
+        Assert.Equal(new[] { "win-xp-x86", "win-xp-x64", "win-7-x64", "win-7-x86", "win-10-x64", "win-10-x86", "win-10-arm64", "win-11-x64", "win-11-arm64", "linux-standard-x64", "linux-embedded-x64", "macos-11-x64", "macos-11-arm64" }, allowed);
 
-        // A Linux machine is linux-standard, and a Mac is the profile of its processor. A Mac with a macOS older than the profiles is a macOS too.
+        // A Linux machine is linux-standard-x64, and a Mac is the profile of its processor. A Mac with a macOS older than the profiles is a macOS too.
         Assert.True(PlatformCatalog.AllowsBoehm(PlatformCatalog.ForHost(OperatingSystemFamily.Linux, new Version(6, 1), CpuArchitecture.X64, 64, Endianness.Little)));
         Assert.True(PlatformCatalog.AllowsBoehm(PlatformCatalog.ForHost(OperatingSystemFamily.MacOS, new Version(14, 0), CpuArchitecture.Arm64, 64, Endianness.Little)));
         Assert.True(PlatformCatalog.AllowsBoehm(PlatformCatalog.ForHost(OperatingSystemFamily.MacOS, new Version(10, 15), CpuArchitecture.X64, 64, Endianness.Little)));
@@ -49,7 +49,7 @@ public sealed class HostedCollectorTests
         Assert.False(PlatformCatalog.AllowsBoehm(PlatformCatalog.ForHost(OperatingSystemFamily.Other, new Version(1, 0), CpuArchitecture.Other, 32, Endianness.Big)));
         Assert.False(PlatformCatalog.AllowsBoehm(PlatformCatalog.ForHost(OperatingSystemFamily.ClassicMacOS, new Version(9, 2), CpuArchitecture.PowerPC, 32, Endianness.Big)));
         Assert.DoesNotContain(PlatformCatalog.All.OfType<HostedPlatform>(), PlatformCatalog.AllowsBoehm);
-        Assert.Equal(new[] { "wasm-2.0", "asmjs", "nacl-37", "nacl-37-x86", "pnacl-37" }, PlatformCatalog.All.OfType<HostedPlatform>().Select(platform => platform.Name));
+        Assert.Equal(new[] { "wasm-2.0", "asmjs", "nacl-37-x64", "nacl-37-x86", "pnacl-37" }, PlatformCatalog.All.OfType<HostedPlatform>().Select(platform => platform.Name));
     }
 
     [Theory]
@@ -75,7 +75,7 @@ public sealed class HostedCollectorTests
     [Fact]
     public void BoehmGC_builds_a_Windows_program_with_real_threads()
     {
-        CCompileResult compiled = Compile("Threads/ThreadBasics", PlatformCatalog.Find("win-10")!, CEmitter.BoehmCollector);
+        CCompileResult compiled = Compile("Threads/ThreadBasics", PlatformCatalog.Find("win-10-x64")!, CEmitter.BoehmCollector);
         Assert.True(compiled.Success, Errors(compiled));
         Assert.Equal(CEmitter.BoehmCollector, compiled.Emit!.GarbageCollector);
         Assert.Equal(CThreadModel.Native, compiled.Emit.ThreadModel);

@@ -12,9 +12,9 @@ namespace CS2X.Tests;
 ///
 ///   wasm-2.0                real threads (POSIX threads of Emscripten, each a worker of the
 ///                           host), a shadow stack
-///   nacl-37, pnacl-37       real threads (POSIX threads of Native Client), the stack and the
+///   nacl-37-x64, pnacl-37       real threads (POSIX threads of Native Client), the stack and the
 ///                           registers of each thread read
-///   nacl-37-x86             as nacl-37; built and not run on a 64-bit machine
+///   nacl-37-x86             as nacl-37-x64; built and not run on a 64-bit machine
 ///   asmjs                   no threads: every thread of the program on one, without stack
 ///                           switching (nested). Programs that kind cannot run say so and end
 ///                           (expected.nested.txt)
@@ -90,7 +90,7 @@ public sealed class AsmJsThreadTests : HostedThreadTests
 
 public sealed class NaClThreadTests : HostedThreadTests
 {
-    protected override string PlatformName => "nacl-37";
+    protected override string PlatformName => "nacl-37-x64";
 }
 
 public sealed class NaClX86ThreadTests : HostedThreadTests

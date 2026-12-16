@@ -760,7 +760,7 @@ public sealed class SimdEmitTests
     /// of another. These tests read the C and build nothing, so they name the platform the C is
     /// for, and are the same tests on every machine: an x64 platform where nothing else is said.
     /// </summary>
-    private static readonly Platform X64 = PlatformCatalog.Find("linux-standard")!;
+    private static readonly Platform X64 = PlatformCatalog.Find("linux-standard-x64")!;
     private static readonly Platform Arm64 = PlatformCatalog.Find("win-11-arm64")!;
     private static readonly Platform RiscV = PlatformCatalog.ForHost(OperatingSystemFamily.Linux, new Version(6, 6), CpuArchitecture.RiscV64, 64, Endianness.Little);
 
@@ -1087,7 +1087,7 @@ public sealed class SimdEmitTests
         string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "simd", "cli-level");
         if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
         TestEnvironment.CommandLineResult written = TestEnvironment.CommandLine(
-            TestEnvironment.ProgramDirectory(Fixed), "-o", directory, "-q", "--platform", "linux-standard", "--simd-level", "x86-64-v2", "--simd-vector256", "avx2", "--simd-vector64", "none", "--simd-vector", "avx512");
+            TestEnvironment.ProgramDirectory(Fixed), "-o", directory, "-q", "--platform", "linux-standard-x64", "--simd-level", "x86-64-v2", "--simd-vector256", "avx2", "--simd-vector64", "none", "--simd-vector", "avx512");
         Assert.True(written.ExitCode == 0, written.Error);
         string source = TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(directory, "Fixed.c")));
         Assert.Contains(" * Built with: Vector128<T> computed with SSE4.2, Vector256<T> computed with AVX2, Vector512<T> computed with SSE4.2.\n", source);
@@ -1101,7 +1101,7 @@ public sealed class SimdEmitTests
 
         // "--no-simd" with a level and a set for a type is no error: it turns them off, and the C is the one without them.
         // That is so for a platform that has no level and no sets as well, where they are refused without it.
-        foreach (string platform in new[] { "linux-standard", "win-10-arm64" })
+        foreach (string platform in new[] { "linux-standard-x64", "win-10-arm64" })
         {
             string plain = Path.Combine(TestEnvironment.ArtifactsDirectory, "simd", "cli-level-plain-" + platform);
             string off = Path.Combine(TestEnvironment.ArtifactsDirectory, "simd", "cli-level-no-simd-" + platform);
@@ -1131,10 +1131,10 @@ public sealed class SimdEmitTests
     [InlineData("--simd-level", "avx2", null, "cs2x: unknown SIMD level 'avx2'. It is --simd-level none, x86-64-v1, x86-64-v2, x86-64-v3, x86-64-v4, armv8-a, rv64gcv, rv64gcv_zvl256b.\n")]
     [InlineData("--simd-vector256", "avx", null, "cs2x: unknown instruction set 'avx'. It is --simd-vector256 none, sse2, sse4.2, avx2, avx512, neon, rvv, rvv256.\n")]
     [InlineData("--simd-vector", "x86-64-v3", null, "cs2x: unknown instruction set 'x86-64-v3'. It is --simd-vector none, sse2, sse4.2, avx2, avx512, neon, rvv, rvv256.\n")]
-    [InlineData("--simd-level", "armv8-a", "win-11",
-        "cs2x: option '--simd-level' sets the level of ARM64 processors a program is built for, and platform 'win-11' is for another kind of processor. Leave the option out, or build for an ARM64 platform (--platform).\n")]
-    [InlineData("--simd-vector128", "neon", "linux-standard",
-        "cs2x: option '--simd-vector128' gives a vector type the SIMD instructions of ARM64 processors, and platform 'linux-standard' is for another kind of processor. Leave the option out, or build for an ARM64 platform (--platform).\n")]
+    [InlineData("--simd-level", "armv8-a", "win-11-x64",
+        "cs2x: option '--simd-level' sets the level of ARM64 processors a program is built for, and platform 'win-11-x64' is for another kind of processor. Leave the option out, or build for an ARM64 platform (--platform).\n")]
+    [InlineData("--simd-vector128", "neon", "linux-standard-x64",
+        "cs2x: option '--simd-vector128' gives a vector type the SIMD instructions of ARM64 processors, and platform 'linux-standard-x64' is for another kind of processor. Leave the option out, or build for an ARM64 platform (--platform).\n")]
     [InlineData("--simd-level", "rv64gcv", "win-11-arm64",
         "cs2x: option '--simd-level' sets the level of 64-bit RISC-V processors a program is built for, and platform 'win-11-arm64' is for another kind of processor. Leave the option out, or build for a 64-bit RISC-V platform, which so far is a Linux machine with such a processor.\n")]
     [InlineData("--simd-vector", "rvv256", "wasm-2.0",

@@ -8,52 +8,52 @@ namespace CS2X.Core.Platforms;
 ///
 /// Windows profiles. Each fact is from Microsoft's documentation, named in the entry:
 ///
-///   name      version      architectures (first is the default)   CPU baseline beyond the architecture
+///   name      version      architectures                          CPU baseline beyond the architecture
 ///   win-xp    5.1.2600     x86; x64 is version 5.2.3790           none
 ///   win-7     6.1          x64, x86                                none
 ///   win-10    10.0.10240   x64, x86, arm64                         x86: SSE2. x64: CMPXCHG16b, LAHF/SAHF, PrefetchW
 ///   win-11    10.0.22000   x64, arm64                              x64: SSE4.1, CMPXCHG16b, LAHF/SAHF, PrefetchW.
 ///                                                                  arm64: ARMv8.1 atomics
 ///
-/// "win-10" means "win-10-x64": the name without an architecture is the architecture most machines
-/// of that system have, on any host, so a command line means the same everywhere. That is x64 from
-/// Windows 7 on and 32-bit x86 for Windows XP: "win-xp" means "win-xp-x86". Windows XP for x64
+/// Every name ends with its architecture, on every system: "win-10-x64", "win-10-x86",
+/// "win-10-arm64". No name stands for an architecture it does not say: "win-10" is no platform.
+/// A command line so means the same on every host, and a system that gets another architecture
+/// later gets another name, with no name changing its meaning. Windows XP for x64
 /// (Windows XP Professional x64 Edition) is a different system version, 5.2, the one of Windows
 /// Server 2003, and so a profile of its own, "win-xp-x64". Windows 11 has no 32-bit x86 edition.
 /// Windows 10 was also made for 32-bit ARM devices; that edition is not a profile.
 ///
 /// Windows XP names no instruction set: its requirement is a Pentium at 233 MHz, so a program for
-/// win-xp may not even use SSE. Microsoft's own C libraries for Windows XP (Visual Studio 2017)
+/// Windows XP may not even use SSE. Microsoft's own C libraries for Windows XP (Visual Studio 2017)
 /// need Service Pack 3 on x86 and Service Pack 2 on x64; that is a fact about that compiler, kept
 /// with the compiler (MsvcSetup in CS2X.Emitter.C), not about the system.
 ///
 /// What is deliberately not claimed: Windows 11 version 24H2 does not start on a CPU without
-/// SSE4.2 and POPCNT, but Microsoft's published minimum for Windows 11 is SSE4.1, and "win-11"
-/// covers every Windows 11 version, so the baseline stays at SSE4.1.
+/// SSE4.2 and POPCNT, but Microsoft's published minimum for Windows 11 is SSE4.1, and a profile of
+/// Windows 11 covers every Windows 11 version, so the baseline stays at SSE4.1.
 ///
 /// Linux profiles. Linux is not named by a version: a program is built against the C library
 /// of the machine that builds it and asks nothing of one kernel version. What a program can
 /// rely on differs by the kind of system (<see cref="SystemKind"/>), and that is the name:
 ///
-///   name             kind       architectures   what a program may rely on
-///   linux-standard   standard   x64             a kernel with its common features and a full C
-///                                               library: threads, signals, mapped memory
-///   linux-embedded   embedded   x64             the same today; a program may be built with what
-///                                               stands in for a feature (emulated threads)
+///   name                 kind       what a program may rely on
+///   linux-standard-x64   standard   a kernel with its common features and a full C library:
+///                                   threads, signals, mapped memory
+///   linux-embedded-x64   embedded   the same today; a program may be built with what stands
+///                                   in for a feature (emulated threads)
 ///
-/// A Linux machine is linux-standard: nothing tells a device from a PC, and a program for a
-/// device is built by naming linux-embedded. Both name no instruction set beyond the
+/// A Linux machine is linux-standard-x64: nothing tells a device from a PC, and a program for a
+/// device is built by naming linux-embedded-x64. Both name no instruction set beyond the
 /// architecture. Other architectures are not profiles yet.
 ///
 /// macOS profiles. macOS is named by a version, as Windows is: the oldest macOS the program
 /// starts on, which the compiler writes into the executable.
 ///
-///   name       version   architectures (first is the default)   CPU baseline beyond the architecture
-///   macos-11   11.0      x64, arm64                              none
+///   name       version   architectures   CPU baseline beyond the architecture
+///   macos-11   11.0      x64, arm64      none
 ///
 /// macOS 11 (Big Sur) is the first macOS for both processors a Mac has had since: Intel (x64)
-/// and Apple silicon (ARM64). "macos-11" means "macos-11-x64", by the rule of the Windows
-/// names: the Macs macOS 11 ran on were mostly Macs with an Intel processor. A Mac is the
+/// and Apple silicon (ARM64): "macos-11-x64" and "macos-11-arm64". A Mac is the
 /// profile for its own processor, whatever its macOS is from 11 on. Apple names no instruction
 /// set for either processor, so none is claimed: the Clang of Apple's build tools, the only
 /// compiler for macOS, builds for what every Mac of that processor has (x64: a Core 2, the
@@ -67,8 +67,8 @@ namespace CS2X.Core.Platforms;
 ///   wasm-2.0      a WebAssembly 2.0 module with JavaScript   32 bits    yes (the threads feature:
 ///                                                                       shared memory and atomics)
 ///   asmjs         JavaScript in the asm.js subset            32 bits    no
-///   nacl-37       Native Client machine code, Pepper 37:     32 bits    yes
-///                 x64; nacl-37-x86 is 32-bit x86
+///   nacl-37-x64   Native Client machine code, Pepper 37,     32 bits    yes
+///   nacl-37-x86   for x64 and for 32-bit x86
 ///   pnacl-37      Portable Native Client bitcode, Pepper 37  32 bits    yes
 ///
 /// WebAssembly is named by the version of its specification, because that is what tells what a
@@ -77,7 +77,10 @@ namespace CS2X.Core.Platforms;
 /// that starts threads needs a host with the threads feature, which today's hosts have.
 /// asm.js never came in versions. Native Client is named by its Pepper version, which is also
 /// the oldest Chrome that runs the program, the way a Windows version is the oldest Windows.
-/// Native Client on x64 has 32-bit pointers: the sandbox is 4 GB of addresses.
+/// Native Client on x64 has 32-bit pointers: the sandbox is 4 GB of addresses. A hosted
+/// platform whose program is machine code has the architecture in its name, as every native
+/// platform has; one whose program is for no processor (WebAssembly, asm.js, the bitcode of
+/// Portable Native Client) has none to name.
 ///
 /// JavaScript platforms (<see cref="JavaScriptPlatform"/>): a program for one of them is
 /// JavaScript source, which a JavaScript engine runs.
@@ -208,11 +211,11 @@ public static class PlatformCatalog
 
     private static readonly string[] None = Array.Empty<string>();
 
-    /// <summary>Every platform that has a name, the default architecture first within a system.</summary>
+    /// <summary>Every platform that has a name.</summary>
     public static IReadOnlyList<Platform> All { get; } = new Platform[]
     {
-        Windows("xp", "Windows XP", new Version(5, 1, 2600), CpuArchitecture.X86, None, WindowsXPRequirements, CpuArchitecture.X86),
-        Windows("xp", "Windows XP Professional x64 Edition", new Version(5, 2, 3790), CpuArchitecture.X64, None, WindowsXP64Requirements, CpuArchitecture.X86),
+        Windows("xp", "Windows XP", new Version(5, 1, 2600), CpuArchitecture.X86, None, WindowsXPRequirements),
+        Windows("xp", "Windows XP Professional x64 Edition", new Version(5, 2, 3790), CpuArchitecture.X64, None, WindowsXP64Requirements),
 
         Windows("7", "Windows 7", new Version(6, 1), CpuArchitecture.X64, None, Windows7Requirements),
         Windows("7", "Windows 7", new Version(6, 1), CpuArchitecture.X86, None, Windows7Requirements),
@@ -236,7 +239,7 @@ public static class PlatformCatalog
             HostedCode.WebAssembly, null, 32, ThreadSupport.Preemptive, new[] { WebAssemblySpecification }),
         new HostedPlatform("asmjs", "", null, "asm.js, in a browser or node.js",
             HostedCode.AsmJs, null, 32, ThreadSupport.None, new[] { AsmJsSpecification }),
-        new HostedPlatform("nacl", "37", null, "Native Client with Pepper 37 (Chrome 37 and later), x64",
+        new HostedPlatform("nacl", "37", "x64", "Native Client with Pepper 37 (Chrome 37 and later), x64",
             HostedCode.NativeClient, CpuArchitecture.X64, 32, ThreadSupport.Preemptive, new[] { NativeClientDocumentation }),
         new HostedPlatform("nacl", "37", "x86", "Native Client with Pepper 37 (Chrome 37 and later), x86",
             HostedCode.NativeClient, CpuArchitecture.X86, 32, ThreadSupport.Preemptive, new[] { NativeClientDocumentation }),
@@ -278,7 +281,7 @@ public static class PlatformCatalog
     /// The platforms a program may be built with BoehmGC for ("--gc boehm"): the PC, which is
     /// Windows, Linux and macOS, every version and architecture. This is the one list of them,
     /// and it is a list of what is allowed: a platform that is not on it has PortableGC only.
-    /// No hosted platform is on it (wasm-2.0, asmjs, nacl-37, nacl-37-x86, pnacl-37), nor a
+    /// No hosted platform is on it (wasm-2.0, asmjs, nacl-37-x64, nacl-37-x86, pnacl-37), nor a
     /// machine with any other system, nor any platform that is added, until a rule puts it here
     /// (AGENTS.md, "PortableGC", BoehmGC platforms). BoehmGC is built and tested for these and
     /// for nothing else.
@@ -290,8 +293,8 @@ public static class PlatformCatalog
     public const string BoehmPlatforms = "Windows, Linux and macOS";
 
     /// <summary>
-    /// The platform with this name, or null. Case does not matter, and the default architecture may be
-    /// spelled out: "win-11-x64" is "win-11", "win-xp-x86" is "win-xp". A JavaScript engine may be
+    /// The platform with this name, or null. Case does not matter. The name is the whole name,
+    /// architecture included: "win-11" is no platform, "win-11-x64" is. A JavaScript engine may be
     /// named without its version: "chrome" is "chrome-41".
     /// </summary>
     public static Platform? Find(string name)
@@ -299,16 +302,6 @@ public static class PlatformCatalog
         foreach (Platform platform in All)
         {
             if (string.Equals(platform.Name, name, StringComparison.OrdinalIgnoreCase)) return platform;
-            if (platform is NativePlatform { Variant: null } native
-                && string.Equals(native.Name + "-" + ArchitectureName(native.Architecture), name, StringComparison.OrdinalIgnoreCase))
-            {
-                return platform;
-            }
-            if (platform is HostedPlatform { Variant: null, Architecture: CpuArchitecture architecture }
-                && string.Equals(platform.Name + "-" + ArchitectureName(architecture), name, StringComparison.OrdinalIgnoreCase))
-            {
-                return platform;
-            }
             if (platform is JavaScriptEnginePlatform && string.Equals(platform.Family, name, StringComparison.OrdinalIgnoreCase)) return platform;
         }
         return null;
@@ -318,13 +311,13 @@ public static class PlatformCatalog
     /// The platform used when none is named: the machine CS2X runs on.
     ///
     /// The host maps to the newest profile that is not newer than its operating system, for its own
-    /// CPU architecture: Windows 11 (build 22000 or later) is win-11, any other Windows 10 is win-10,
-    /// Windows 7, 8 and 8.1 are win-7, Windows XP and Vista are win-xp (32-bit) or win-xp-x64. Only
+    /// CPU architecture: on x64, Windows 11 (build 22000 or later) is win-11-x64, any other Windows 10 is win-10-x64,
+    /// Windows 7, 8 and 8.1 are win-7-x64, Windows XP and Vista are win-xp-x86 (32-bit) or win-xp-x64. Only
     /// the operating system version is looked at, never the CPU model: the program runs on every
     /// machine that can run that system, not just this one.
-    /// A Linux machine is linux-standard, whatever its kernel version: a machine is never taken
+    /// A Linux machine with an x64 processor is linux-standard-x64, whatever its kernel version: a machine is never taken
     /// for an embedded device.
-    /// A Mac with macOS 11 or later is macos-11 (Intel) or macos-11-arm64 (Apple silicon).
+    /// A Mac with macOS 11 or later is macos-11-x64 (Intel) or macos-11-arm64 (Apple silicon).
     /// A host without a profile (Linux on another processor than x64, a Mac with an older
     /// macOS) gets a description of itself with no CPU features.
     /// </summary>
@@ -378,7 +371,7 @@ public static class PlatformCatalog
         };
         string versionText = version.Major + "." + Math.Max(0, version.Minor);
         return new NativePlatform(
-            name, versionText, architecture == CpuArchitecture.X64 ? null : ArchitectureName(architecture),
+            name, versionText, ArchitectureName(architecture),
             $"this machine ({SystemName(family)} {versionText}, {ArchitectureName(architecture)}); CS2X has no profile for it",
             family, version, architecture, pointerBits, endianness, None, format);
     }
@@ -416,7 +409,7 @@ public static class PlatformCatalog
     {
         // No kernel version is named (0.0): every Linux machine is at least that.
         return new NativePlatform(
-            "linux", kind == SystemKind.Embedded ? "embedded" : "standard", architecture == CpuArchitecture.X64 ? null : ArchitectureName(architecture),
+            "linux", kind == SystemKind.Embedded ? "embedded" : "standard", ArchitectureName(architecture),
             product + ", " + ArchitectureName(architecture),
             OperatingSystemFamily.Linux, new Version(0, 0, 0),
             architecture, architecture == CpuArchitecture.X86 ? 32 : 64, Endianness.Little,
@@ -428,9 +421,8 @@ public static class PlatformCatalog
 
     private static NativePlatform MacOS(string version, string product, Version systemVersion, CpuArchitecture architecture)
     {
-        // x64 is not part of the name, as for Windows.
         return new NativePlatform(
-            "macos", version, architecture == CpuArchitecture.X64 ? null : ArchitectureName(architecture),
+            "macos", version, ArchitectureName(architecture),
             product + ", " + ArchitectureName(architecture),
             OperatingSystemFamily.MacOS, Normalize(systemVersion),
             architecture, 64, Endianness.Little,
@@ -438,13 +430,10 @@ public static class PlatformCatalog
     }
 
     private static NativePlatform Windows(
-        string version, string product, Version systemVersion, CpuArchitecture architecture, string[] cpuFeatures, string source,
-        CpuArchitecture defaultArchitecture = CpuArchitecture.X64)
+        string version, string product, Version systemVersion, CpuArchitecture architecture, string[] cpuFeatures, string source)
     {
-        // The default architecture of a Windows version is not part of the name.
-        string? variant = architecture == defaultArchitecture ? null : ArchitectureName(architecture);
         return new NativePlatform(
-            "win", version, variant, product + ", " + ArchitectureName(architecture),
+            "win", version, ArchitectureName(architecture), product + ", " + ArchitectureName(architecture),
             OperatingSystemFamily.Windows, Normalize(systemVersion),
             architecture, architecture == CpuArchitecture.X86 ? 32 : 64, Endianness.Little,
             cpuFeatures, ExecutableFormat.PE, new[] { source });

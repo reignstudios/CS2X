@@ -36,7 +36,7 @@ public sealed class TargetTests
 
         Assert.Same(target, Target.Find(CS2X.CLI.Program.Targets, "c"));
         Assert.Same(target, Target.Find(CS2X.CLI.Program.Targets, "C"));
-        Assert.Null(Target.Find(CS2X.CLI.Program.Targets, "win-11"));
+        Assert.Null(Target.Find(CS2X.CLI.Program.Targets, "win-11-x64"));
         Assert.Null(Target.Find(CS2X.CLI.Program.Targets, "hlsl-5.0"));
     }
 
@@ -75,17 +75,16 @@ public sealed class TargetTests
     public void The_target_and_the_platform_are_given_side_by_side()
     {
         string directory = FreshDirectory("with-platform");
-        Assert.Equal(0, TestEnvironment.CommandLine(Project, "-o", directory, "--quiet", "--platform", "win-10", "--target", "c").ExitCode);
+        Assert.Equal(0, TestEnvironment.CommandLine(Project, "-o", directory, "--quiet", "--platform", "win-10-x64", "--target", "c").ExitCode);
         string text = TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(directory, "HelloWorld.c")));
-        Assert.Contains(" * Platform: win-10 (Windows 10, x64). ", text);
+        Assert.Contains(" * Platform: win-10-x64 (Windows 10, x64). ", text);
     }
 
     [Theory]
-    [InlineData("win-11")]
+    [InlineData("win-11-x64")]
     [InlineData("win-10-x86")]
-    [InlineData("win-xp")]
-    [InlineData("WIN-7")]
-    [InlineData("win-11-x64")] // the default architecture spelled out is a platform too
+    [InlineData("win-xp-x86")]
+    [InlineData("WIN-7-X64")]
     [InlineData("java-25")] // the platform of the target java is not that target
     [InlineData("python-2.7")] // nor is a platform of the target python
     [InlineData("roku-11.5")] // nor is the platform of the target brightscript
@@ -115,7 +114,7 @@ public sealed class TargetTests
 
         Assert.Equal(2, refused.ExitCode);
         Assert.Contains(
-            $"cs2x: unknown target '{name}'. The targets are: c, js, java, python, brightscript, hlsl. Run 'cs2x targets' for what each one is. A platform, such as win-11, is given with --platform.",
+            $"cs2x: unknown target '{name}'. The targets are: c, js, java, python, brightscript, hlsl. Run 'cs2x targets' for what each one is. A platform, such as win-11-x64, is given with --platform.",
             refused.Error);
         Assert.False(Directory.Exists(directory), "A rejected command line must not write anything.");
     }
@@ -127,7 +126,7 @@ public sealed class TargetTests
         TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(Project, "-o", directory, "--platform", "c");
 
         Assert.Equal(2, refused.ExitCode);
-        Assert.Contains("cs2x: 'c' is a target, not a platform. Give it with --target: --target c. --platform names what the program runs on; the platforms are: win-xp, ", refused.Error);
+        Assert.Contains("cs2x: 'c' is a target, not a platform. Give it with --target: --target c. --platform names what the program runs on; the platforms are: win-xp-x86, ", refused.Error);
         Assert.False(Directory.Exists(directory), "A rejected command line must not write anything.");
     }
 
@@ -154,7 +153,7 @@ public sealed class TargetTests
         Assert.Equal(0, platforms.ExitCode);
         string[] lines = platforms.Output.Split('\n');
         Assert.Equal(PlatformCatalog.Names, lines.Take(PlatformCatalog.Names.Count).Select(line => line.Split(' ')[0]));
-        Assert.StartsWith("win-11        Windows 11, x64; CPU: sse2, sse4.1, cmpxchg16b, lahf-sahf, prefetchw", lines.Single(line => line.StartsWith("win-11 ", StringComparison.Ordinal)));
+        Assert.StartsWith("win-11-x64          Windows 11, x64; CPU: sse2, sse4.1, cmpxchg16b, lahf-sahf, prefetchw", lines.Single(line => line.StartsWith("win-11-x64 ", StringComparison.Ordinal)));
         Assert.Contains("\nWithout --platform: ", platforms.Output);
         Assert.DoesNotContain("--target", platforms.Output);
     }
@@ -165,7 +164,8 @@ public sealed class TargetTests
         TestEnvironment.CommandLineResult help = TestEnvironment.CommandLine("--help");
         Assert.Equal(0, help.ExitCode);
         Assert.Contains("\n      --target <name>        the output the program is transpiled to: c ", help.Output);
-        Assert.Contains("\n      --platform <name>      the platform the program is for: win-xp, win-7, win-10,\n", help.Output);
+        Assert.Contains("\n      --platform <name>      the platform the program is for. The name of a platform\n", help.Output);
+        Assert.Contains(" win-xp-x86, win-xp-x64, win-7-x64, win-7-x86,\n", help.Output);
         Assert.Contains("\n  cs2x targets               list the targets (the outputs)\n", help.Output);
         Assert.Contains("\n  cs2x platforms             list the platforms\n", help.Output);
     }

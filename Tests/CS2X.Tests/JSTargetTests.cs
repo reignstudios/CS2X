@@ -142,7 +142,7 @@ public sealed class JSTargetTests
     }
 
     [Theory]
-    [InlineData("js", "win-11", "cs2x: Target 'js' does not support platform 'win-11', which is a native platform. It supports JavaScript platforms (a language level such as es-2015, or one engine such as chrome-41) only.")]
+    [InlineData("js", "win-11-x64", "cs2x: Target 'js' does not support platform 'win-11-x64', which is a native platform. It supports JavaScript platforms (a language level such as es-2015, or one engine such as chrome-41) only.")]
     [InlineData("js", "asmjs", "cs2x: Target 'js' does not support platform 'asmjs', which is a hosted platform. It supports JavaScript platforms (a language level such as es-2015, or one engine such as chrome-41) only.")]
     [InlineData("js", "wasm-2.0", "cs2x: Target 'js' does not support platform 'wasm-2.0', which is a hosted platform.")]
     [InlineData("c", "es-2015", "cs2x: Target 'c' does not support platform 'es-2015', which is a general JavaScript platform. It supports native platforms (an operating system on a CPU) and hosted platforms (WebAssembly, asm.js, Native Client) only.")]
@@ -226,11 +226,11 @@ public sealed class JSTargetTests
 
         TestEnvironment.CommandLineResult platforms = TestEnvironment.CommandLine("platforms");
         Assert.Equal(0, platforms.ExitCode);
-        Assert.Contains("\nes-2015       JavaScript ES2015, in any browser or node.js that has it; for the target js\n", platforms.Output);
-        Assert.Contains("\nchrome-41     JavaScript for Chrome 41 and later only; for the target js\n", platforms.Output);
-        Assert.Contains("\nfirefox-40    JavaScript for Firefox 40 and later only; for the target js\n", platforms.Output);
-        Assert.Contains("\nsafari-9      JavaScript for Safari 9 and later only; for the target js\n", platforms.Output);
-        Assert.Contains("\nnode-4        JavaScript for node.js 4 and later only; for the target js\n", platforms.Output);
+        Assert.Contains("\nes-2015             JavaScript ES2015, in any browser or node.js that has it; for the target js\n", platforms.Output);
+        Assert.Contains("\nchrome-41           JavaScript for Chrome 41 and later only; for the target js\n", platforms.Output);
+        Assert.Contains("\nfirefox-40          JavaScript for Firefox 40 and later only; for the target js\n", platforms.Output);
+        Assert.Contains("\nsafari-9            JavaScript for Safari 9 and later only; for the target js\n", platforms.Output);
+        Assert.Contains("\nnode-4              JavaScript for node.js 4 and later only; for the target js\n", platforms.Output);
         Assert.Contains("\nWithout --platform, for the target js: es-2015.\n", platforms.Output);
 
         TestEnvironment.CommandLineResult help = TestEnvironment.CommandLine("--help");

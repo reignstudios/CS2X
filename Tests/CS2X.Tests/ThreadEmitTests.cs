@@ -252,7 +252,7 @@ public sealed class ThreadEmitTests
     [Fact]
     public void A_platform_with_threads_gets_real_threads_and_a_collector_built_for_them()
     {
-        NativePlatform windows = Assert.IsType<NativePlatform>(PlatformCatalog.Find("win-10"));
+        NativePlatform windows = Assert.IsType<NativePlatform>(PlatformCatalog.Find("win-10-x64"));
         Assert.True(CPlatformSettings.For(windows).HasNativeThreads);
 
         CCompileResult compiled = Compiled("Threads/ThreadBasics", COutputMode.MultipleFiles, ThreadSetup.Native, BuildOptions.Default, windows);
@@ -384,7 +384,7 @@ public sealed class ThreadEmitTests
             Array.Empty<string>(), ExecutableFormat.Other) { Threads = ThreadSupport.Preemptive };
         Assert.Equal(ThreadSupport.Preemptive, other.Threads);
         Assert.False(CPlatformSettings.For(other).HasStackSwitch);
-        Assert.True(CPlatformSettings.For(Assert.IsType<NativePlatform>(PlatformCatalog.Find("win-xp"))).HasStackSwitch);
+        Assert.True(CPlatformSettings.For(Assert.IsType<NativePlatform>(PlatformCatalog.Find("win-xp-x86"))).HasStackSwitch);
 
         CCompileResult best = CompileFor(other, CThreadEmulation.Best, "other-best");
         Assert.True(best.Success, string.Join("\n", best.Diagnostics));
@@ -419,14 +419,14 @@ public sealed class ThreadEmitTests
     /// <summary>
     /// The two Linux platforms. Their threads are real ones (POSIX threads), which PortableGC
     /// stops for a collection with a signal, so generated code is what it is without threads:
-    /// no polls, no shadow stack. That is all linux-standard has: thread emulation, of either
-    /// kind, is refused for it. linux-embedded takes the option, and gives every thread a
+    /// no polls, no shadow stack. That is all linux-standard-x64 has: thread emulation, of either
+    /// kind, is refused for it. linux-embedded-x64 takes the option, and gives every thread a
     /// stack (the contexts of the C library) or runs them nested; without the option its
     /// threads are real ones as well.
     /// </summary>
     [Theory]
-    [InlineData("linux-standard", false)]
-    [InlineData("linux-embedded", true)]
+    [InlineData("linux-standard-x64", false)]
+    [InlineData("linux-embedded-x64", true)]
     public void Linux_gets_real_threads_that_are_suspended_and_emulation_only_on_the_embedded_platform(string name, bool emulation)
     {
         NativePlatform linux = Assert.IsType<NativePlatform>(PlatformCatalog.Find(name));
@@ -483,7 +483,7 @@ public sealed class ThreadEmitTests
 
     /// <summary>
     /// The tests that read the C of a program with emulated threads generate it for the machine
-    /// of the test run, and on a Linux machine for linux-embedded, which is for x64. A Linux
+    /// of the test run, and on a Linux machine for linux-embedded-x64, which is for x64. A Linux
     /// machine with another processor has no platform for it: those tests are skipped there
     /// (ThreadSetup.SkipWhereNoPlatformIsForEmulation), where the emitter would refuse the option.
     /// </summary>
@@ -514,8 +514,8 @@ public sealed class ThreadEmitTests
     }
 
     private const string LinuxStandardRefusal =
-        "Thread emulation (--thread-emulation) is not available for platform 'linux-standard': a standard Linux has threads of its own, and a program for it always uses them. " +
-        "Build the program without the option, or for an embedded Linux (--platform linux-embedded), where the option is allowed.";
+        "Thread emulation (--thread-emulation) is not available for platform 'linux-standard-x64': a standard Linux has threads of its own, and a program for it always uses them. " +
+        "Build the program without the option, or for an embedded Linux (--platform linux-embedded-x64), where the option is allowed.";
 
     /// <summary>
     /// The option at the command line, for the two Linux platforms. Nothing is built or run:
@@ -534,13 +534,13 @@ public sealed class ThreadEmitTests
 
         string standard = Path.Combine(TestEnvironment.ArtifactsDirectory, "cli", "threads-linux-standard" + kind);
         if (Directory.Exists(standard)) Directory.Delete(standard, recursive: true);
-        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(project, "-o", standard, "--multi-file", "--platform", "linux-standard", argument);
+        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(project, "-o", standard, "--multi-file", "--platform", "linux-standard-x64", argument);
         Assert.Equal(1, refused.ExitCode);
         Assert.Contains("error " + CCompiler.EmitErrorId + ": " + LinuxStandardRefusal, refused.Output + refused.Error);
         Assert.False(File.Exists(Path.Combine(standard, "ThreadBasics.h")), "A refused option must not write any C.");
 
-        // A Linux machine is linux-standard: without --platform the answer is the same.
-        if (OperatingSystem.IsLinux() && PlatformCatalog.Host().Name == "linux-standard")
+        // A Linux machine is linux-standard-x64: without --platform the answer is the same.
+        if (OperatingSystem.IsLinux() && PlatformCatalog.Host().Name == "linux-standard-x64")
         {
             TestEnvironment.CommandLineResult here = TestEnvironment.CommandLine(project, "-o", standard, "--multi-file", argument);
             Assert.Equal(1, here.ExitCode);
@@ -549,13 +549,13 @@ public sealed class ThreadEmitTests
 
         string embedded = Path.Combine(TestEnvironment.ArtifactsDirectory, "cli", "threads-linux-embedded" + kind);
         if (Directory.Exists(embedded)) Directory.Delete(embedded, recursive: true);
-        Assert.Equal(0, TestEnvironment.CommandLine(project, "-o", embedded, "--multi-file", "--quiet", "--platform", "linux-embedded", argument).ExitCode);
+        Assert.Equal(0, TestEnvironment.CommandLine(project, "-o", embedded, "--multi-file", "--quiet", "--platform", "linux-embedded-x64", argument).ExitCode);
         string header = TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(embedded, "ThreadBasics.h")));
         Assert.Contains("#define " + (argument.EndsWith("nested", StringComparison.Ordinal) ? CEmitter.ThreadsNestedDefine : CEmitter.ThreadsStackfulDefine) + " 1\n", header);
 
         // The option is not the default there: without it the threads are those of the system.
         string real = Path.Combine(TestEnvironment.ArtifactsDirectory, "cli", "threads-linux-embedded-real");
-        Assert.Equal(0, TestEnvironment.CommandLine(project, "-o", real, "--multi-file", "--quiet", "--platform", "linux-embedded").ExitCode);
+        Assert.Equal(0, TestEnvironment.CommandLine(project, "-o", real, "--multi-file", "--quiet", "--platform", "linux-embedded-x64").ExitCode);
         string realHeader = TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(real, "ThreadBasics.h")));
         Assert.DoesNotContain(CEmitter.ThreadsStackfulDefine, realHeader);
         Assert.DoesNotContain(CEmitter.ThreadsNestedDefine, realHeader);
@@ -574,7 +574,7 @@ public sealed class ThreadEmitTests
         {
             string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "cli", "threads" + argument.Replace("--thread-emulation", "").Replace('=', '-'));
             if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
-            Assert.Equal(0, TestEnvironment.CommandLine(project, "-o", directory, "--multi-file", "--quiet", "--platform", "win-10", argument).ExitCode);
+            Assert.Equal(0, TestEnvironment.CommandLine(project, "-o", directory, "--multi-file", "--quiet", "--platform", "win-10-x64", argument).ExitCode);
             string header = TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(directory, "ThreadBasics.h")));
             Assert.Contains("#define " + define + " 1\n", header);
         }
@@ -798,9 +798,9 @@ public sealed class ThreadEmitTests
     /// for WebAssembly, the stack with the registers stored on it for Native Client).
     /// </summary>
     [Theory]
-    [InlineData("win-10", false, false)]
+    [InlineData("win-10-x64", false, false)]
     [InlineData("wasm-2.0", true, true)]
-    [InlineData("nacl-37", true, false)]
+    [InlineData("nacl-37-x64", true, false)]
     [InlineData("nacl-37-x86", true, false)]
     [InlineData("pnacl-37", true, false)]
     public void Real_threads_stop_for_a_collection_by_being_asked_where_the_system_cannot_suspend_them(string name, bool asked, bool shadow)

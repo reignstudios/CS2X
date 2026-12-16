@@ -19,12 +19,15 @@ namespace CS2X.Core.Platforms;
 /// of HLSL, the shader model of the graphics hardware that runs a program written as shaders.
 /// Another kind of platform is another subclass, and a target says which platforms it supports.
 ///
-/// Names have the form family-version, or family-version-variant:
-///   win-11, win-10-x86     Windows 11; Windows 10 on 32-bit x86
-///   linux-standard         Linux as a PC has it; the version part names the kind of system,
+/// Names have the form family-version, or family-version-variant. A platform whose programs
+/// are machine code always has the variant, which is its processor architecture: no name
+/// stands for an architecture it does not say.
+///   win-11-x64, win-10-x86 Windows 11 on x64; Windows 10 on 32-bit x86
+///   linux-standard-x64     Linux as a PC has it; the version part names the kind of system,
 ///                          because a Linux program is not built for one version of the kernel
-///   macos-11, macos-11-arm64   macOS 11 and later on an Intel Mac; on a Mac with Apple silicon
-///   wasm-2.0, nacl-37      WebAssembly 2.0; Native Client with Pepper 37
+///   macos-11-x64, macos-11-arm64
+///                          macOS 11 and later on an Intel Mac; on a Mac with Apple silicon
+///   wasm-2.0, nacl-37-x64  WebAssembly 2.0; Native Client with Pepper 37 on x64
 ///   es-2015, chrome-41     JavaScript ES2015 in any engine; Chrome 41 and later only
 ///   java-25                Java SE 25 and later
 ///   python-3.4, python-2.7 Python 3 from 3.4 on; Python 2.7
@@ -59,7 +62,7 @@ public abstract class Platform
     /// <summary>The version as it is written in the name: "11", "os9". Empty for a platform that never came in versions.</summary>
     public string Version { get; }
 
-    /// <summary>The part after the version, or null: "x86" in "win-10-x86".</summary>
+    /// <summary>The part after the version, or null: "x86" in "win-10-x86". The processor architecture, for every platform whose programs are machine code.</summary>
     public string? Variant { get; }
 
     /// <summary>One line for people: "Windows 11, x64".</summary>

@@ -426,7 +426,7 @@ typedef jmp_buf cs2x_registers;
  *   method of the struct or a "ref" parameter has, and C does not say what a compiler makes of
  *   a volatile struct that is copied or passed as a whole. Measured with Tests/Apps/TryStructs
  *   when struct locals were volatile: the optimized build of every compiler tried used values
- *   from before the try statement (GCC, Clang and MSVC on Windows, wasm-2.0, asmjs, nacl-37),
+ *   from before the try statement (GCC, Clang and MSVC on Windows, wasm-2.0, asmjs, Native Client),
  *   and pnacl-37 did not build a copy of a struct of 2, 4 or 8 bytes that is aligned to less.
  *
  *   Such locals are members of one struct of the function, "kept", or their addresses are, and

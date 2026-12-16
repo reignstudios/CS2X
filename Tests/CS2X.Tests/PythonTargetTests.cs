@@ -167,7 +167,7 @@ public sealed class PythonTargetTests
     }
 
     [Theory]
-    [InlineData("python", "win-11", "cs2x: Target 'python' does not support platform 'win-11', which is a native platform. It supports Python platforms (Python 3 as python-3.4, Python 2.7 as python-2.7) only.")]
+    [InlineData("python", "win-11-x64", "cs2x: Target 'python' does not support platform 'win-11-x64', which is a native platform. It supports Python platforms (Python 3 as python-3.4, Python 2.7 as python-2.7) only.")]
     [InlineData("python", "wasm-2.0", "cs2x: Target 'python' does not support platform 'wasm-2.0', which is a hosted platform.")]
     [InlineData("python", "es-2015", "cs2x: Target 'python' does not support platform 'es-2015', which is a general JavaScript platform.")]
     [InlineData("python", "java-25", "cs2x: Target 'python' does not support platform 'java-25', which is a Java platform.")]
@@ -261,8 +261,8 @@ public sealed class PythonTargetTests
 
         TestEnvironment.CommandLineResult platforms = TestEnvironment.CommandLine("platforms");
         Assert.Equal(0, platforms.ExitCode);
-        Assert.Contains("\npython-3.4    Python 3, version 3.4 and later, on a PC (Windows, Linux, macOS); for the target python\n", platforms.Output);
-        Assert.Contains("\npython-2.7    Python 2.7, on a PC (Windows, Linux, macOS); for the target python\n", platforms.Output);
+        Assert.Contains("\npython-3.4          Python 3, version 3.4 and later, on a PC (Windows, Linux, macOS); for the target python\n", platforms.Output);
+        Assert.Contains("\npython-2.7          Python 2.7, on a PC (Windows, Linux, macOS); for the target python\n", platforms.Output);
         Assert.Contains("\nWithout --platform, for the target python: python-3.4.\n", platforms.Output);
 
         TestEnvironment.CommandLineResult help = TestEnvironment.CommandLine("--help");

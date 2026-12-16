@@ -88,7 +88,7 @@ public sealed class ShadowStackTests
     public void A_program_for_a_platform_whose_stack_is_read_has_nothing_of_the_shadow_stack()
     {
         // Without threads, with real threads and with both kinds of emulation: no frame, no chain, no poll.
-        NativePlatform windows = Assert.IsType<NativePlatform>(PlatformCatalog.Find("win-10"));
+        NativePlatform windows = Assert.IsType<NativePlatform>(PlatformCatalog.Find("win-10-x64"));
         foreach ((string program, string folder, CThreadEmulation emulation) in new[]
         {
             ("Apps/Classes", "plain", CThreadEmulation.None),
@@ -171,7 +171,7 @@ public sealed class ShadowStackTests
         Assert.Contains(CEmitter.ShadowStackDefine, emit.Defines);
         Assert.Contains("CS2X_SHADOW_PUSH(roots);", text);
 
-        foreach (string name in new[] { "win-xp", "win-7", "win-7-x86", "win-10", "win-10-x86", "win-11" })
+        foreach (string name in new[] { "win-xp-x86", "win-7-x64", "win-7-x86", "win-10-x64", "win-10-x86", "win-11-x64" })
         {
             Assert.True(CPlatformSettings.For(Assert.IsType<NativePlatform>(PlatformCatalog.Find(name))).HasStackScan, name);
         }
@@ -186,7 +186,7 @@ public sealed class ShadowStackTests
     [Fact]
     public void Of_the_hosted_platforms_only_Native_Client_has_a_stack_the_collector_reads()
     {
-        foreach (string name in new[] { "nacl-37", "nacl-37-x86", "pnacl-37" })
+        foreach (string name in new[] { "nacl-37-x64", "nacl-37-x86", "pnacl-37" })
         {
             CS2X.Core.Platforms.Platform platform = Assert.IsType<HostedPlatform>(PlatformCatalog.Find(name));
             Assert.True(CPlatformSettings.For(platform).HasStackScan, name);
@@ -231,7 +231,7 @@ public sealed class ShadowStackTests
         Assert.False(Directory.Exists(rejected), "A rejected command line must not write anything.");
 
         // The same command line writes a program with a shadow stack for a platform that has one, and without for one that has none.
-        foreach ((string platform, bool shadow) in new[] { ("win-10", false), ("nacl-37", false), ("pnacl-37", false), ("wasm-2.0", true), ("asmjs", true) })
+        foreach ((string platform, bool shadow) in new[] { ("win-10-x64", false), ("nacl-37-x64", false), ("pnacl-37", false), ("wasm-2.0", true), ("asmjs", true) })
         {
             string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "cli", "shadow-stack-" + platform);
             if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);

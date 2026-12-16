@@ -12,7 +12,7 @@ namespace CS2X.Tests;
 /// What this machine can show and what it cannot: it runs one Windows version on one CPU, so a
 /// program built for an older Windows is shown to carry that system in its header and to start
 /// and work here, not on the oldest machine its platform allows. That a compiler is refused for a
-/// platform it cannot serve (win-7 with the compilers of 2026, a 32-bit platform with a Clang
+/// platform it cannot serve (win-7-x64 with the compilers of 2026, a 32-bit platform with a Clang
 /// for x64, ARM64 without its compiler, any Windows platform with GCC) is shown in full.
 ///
 /// Compilers are looked up for the platform (CToolchainLocator.Find(name, platform)): "msvc" is every
@@ -50,7 +50,7 @@ public sealed class PlatformBuildTests
     {
         foreach (string compiler in new[] { "clang", "msvc" })
         {
-            foreach (string platform in new[] { "win-10", "win-11" }) yield return new TheoryDataRow<string, string>(compiler, platform);
+            foreach (string platform in new[] { "win-10-x64", "win-11-x64" }) yield return new TheoryDataRow<string, string>(compiler, platform);
         }
     }
 
@@ -58,7 +58,7 @@ public sealed class PlatformBuildTests
     [MemberData(nameof(ModernPlatforms))]
     public void A_program_built_for_Windows_10_or_11_carries_its_platform_and_runs(string compiler, string platform)
     {
-        Assert.SkipUnless(OperatingSystem.IsWindows() && Environment.OSVersion.Version >= new Version(10, 0, 22000), "Needs Windows 11 to run a program built for win-11.");
+        Assert.SkipUnless(OperatingSystem.IsWindows() && Environment.OSVersion.Version >= new Version(10, 0, 22000), "Needs Windows 11 to run a program built for win-11-x64.");
         CEmitResult emit = Emit(platform);
         CToolchain? toolchain = CToolchainLocator.Find(compiler, emit.PlatformSettings.Platform);
         Assert.SkipWhen(toolchain == null, $"C compiler '{compiler}' was not found on this machine.");
@@ -68,7 +68,7 @@ public sealed class PlatformBuildTests
         Assert.True(built.Success, $"Building with {compiler} failed:\n{built.Log}");
 
         // The command line: the C standard, the Windows version macros, the CPU baseline.
-        bool eleven = platform == "win-11";
+        bool eleven = platform == "win-11-x64";
         string ntddi = eleven ? "0x0A00000B" : "0x0A000000";
         if (toolchain.Kind == CCompilerKind.Msvc)
         {
@@ -138,7 +138,7 @@ public sealed class PlatformBuildTests
     public void A_compiler_that_cannot_produce_Windows_7_programs_is_refused_for_win_7(string compiler)
     {
         // The C is generated for any platform; only the build depends on the compiler.
-        CEmitResult emit = Emit("win-7");
+        CEmitResult emit = Emit("win-7-x64");
         TestEnvironment.SkipOlderMsvc(compiler, emit.PlatformSettings.Platform);
         CToolchain? toolchain = CToolchainLocator.Find(compiler, emit.PlatformSettings.Platform);
         Assert.SkipWhen(toolchain == null, $"C compiler '{compiler}' was not found on this machine.");
@@ -152,7 +152,7 @@ public sealed class PlatformBuildTests
         {
             Assert.False(built.Success);
             Assert.Null(built.ExecutablePath);
-            Assert.StartsWith($"{toolchain.Name} cannot build for platform 'win-7': ", built.Log);
+            Assert.StartsWith($"{toolchain.Name} cannot build for platform 'win-7-x64': ", built.Log);
             Assert.Contains("Windows 10", built.Log);
             Assert.DoesNotContain("> ", built.Log); // no compiler was run
             Assert.False(File.Exists(executable), "A refused build must not leave an executable.");
@@ -244,7 +244,7 @@ public sealed class PlatformBuildTests
 
     public static IEnumerable<TheoryDataRow<string>> OlderAndOtherPlatforms()
     {
-        foreach (string platform in new[] { "win-xp", "win-xp-x64", "win-7", "win-7-x86", "win-10-x86" }) yield return new TheoryDataRow<string>(platform);
+        foreach (string platform in new[] { "win-xp-x86", "win-xp-x64", "win-7-x64", "win-7-x86", "win-10-x86" }) yield return new TheoryDataRow<string>(platform);
     }
 
     [Theory]
@@ -263,7 +263,7 @@ public sealed class PlatformBuildTests
         Assert.True(built.Success, $"Building for {platform} failed:\n{built.Log}");
 
         // The command line: what the platform asks of this compiler.
-        bool xp = name.StartsWith("win-xp", StringComparison.Ordinal);
+        bool xp = name.StartsWith("win-xp-x86", StringComparison.Ordinal);
         bool x86 = platform.Architecture == CpuArchitecture.X86;
         Assert.Equal(x86 && !platform.Has(CpuFeature.Sse2), built.Log.Contains(" /arch:IA32 ", StringComparison.Ordinal));
         Assert.Equal(xp, built.Log.Contains(" /D_USING_V110_SDK71_ ", StringComparison.Ordinal));
@@ -457,9 +457,9 @@ public sealed class PlatformBuildTests
     /// CS2X_VCVARS sets it up, building the application of the pattern for Windows 7 and 11.
     /// </summary>
     [Theory]
-    [InlineData("win-7")]
-    [InlineData("win-10")]
-    [InlineData("win-11")]
+    [InlineData("win-7-x64")]
+    [InlineData("win-10-x64")]
+    [InlineData("win-11-x64")]
     public void A_pinned_Visual_C_plus_plus_with_a_faulty_optimizer_builds_a_newer_Windows_without_that_part(string name)
     {
         Assert.SkipUnless(OperatingSystem.IsWindows(), "Needs Windows.");
@@ -502,9 +502,9 @@ public sealed class PlatformBuildTests
     /// change its own.
     /// </summary>
     [Theory]
-    [InlineData("win-7", false)]
-    [InlineData("win-11", false)]
-    [InlineData("win-11", true)]
+    [InlineData("win-7-x64", false)]
+    [InlineData("win-11-x64", false)]
+    [InlineData("win-11-x64", true)]
     public void With_CS2X_VCVARS_naming_such_a_compiler_cs2x_builds_a_newer_Windows_right(string name, bool boehm)
     {
         Assert.SkipUnless(OperatingSystem.IsWindows(), "Needs Windows.");
@@ -606,9 +606,9 @@ public sealed class PlatformBuildTests
     [InlineData("clang", null)]
     [InlineData("msvc", null)]
     [InlineData("msvc", "win-10-x86")]
-    [InlineData("msvc", "win-xp")]
+    [InlineData("msvc", "win-xp-x86")]
     [InlineData("msvc", "win-xp-x64")]
-    [InlineData("msvc", "win-7")]
+    [InlineData("msvc", "win-7-x64")]
     public void A_program_for_Windows_collects_about_once_per_megabyte_it_allocates(string compiler, string? name)
     {
         Assert.SkipUnless(OperatingSystem.IsWindows(), "Needs Windows to run a program built for it.");

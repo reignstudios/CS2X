@@ -17,7 +17,7 @@ namespace CS2X.CLI;
 /// The cs2x command line: transpiles a C# project to a target (C, JavaScript, Java, Python or BrightScript)
 /// for a platform and optionally builds and runs it. The target is the output ("--target c",
 /// "--target js", "--target java", "--target python"), the platform is what the program runs on
-/// ("--platform win-11", "--platform chrome-41", "--platform java-25", "--platform python-2.7").
+/// ("--platform win-11-x64", "--platform chrome-41", "--platform java-25", "--platform python-2.7").
 /// Exit codes: 0 success, 1 errors in the C# program, 2 bad command line, 3 native build failed
 /// or nothing was found that runs the program.
 /// With --run the exit code of the program is returned.
@@ -166,7 +166,7 @@ public static class Program
                             // The platform was given with this option once; say where it goes now.
                             Console.Error.WriteLine(PlatformCatalog.Find(value) != null
                                 ? $"cs2x: '{value}' is a platform, not a target. Give it with --platform: --platform {value}. --target names the output; the targets are: {TargetNames}."
-                                : $"cs2x: unknown target '{value}'. The targets are: {TargetNames}. Run 'cs2x targets' for what each one is. A platform, such as win-11, is given with --platform.");
+                                : $"cs2x: unknown target '{value}'. The targets are: {TargetNames}. Run 'cs2x targets' for what each one is. A platform, such as win-11-x64, is given with --platform.");
                             return ExitUsage;
                         }
                         target = named;
@@ -181,7 +181,7 @@ public static class Program
                         {
                             Console.Error.WriteLine(Target.Find(Targets, value) != null
                                 ? $"cs2x: '{value}' is a target, not a platform. Give it with --target: --target {value}. --platform names what the program runs on; the platforms are: {string.Join(", ", PlatformCatalog.Names)}."
-                                : $"cs2x: unknown platform '{value}'. The platforms are: {string.Join(", ", PlatformCatalog.Names)}. Run 'cs2x platforms' for what each one is.");
+                                : $"cs2x: unknown platform '{value}'.{WithProcessor(value)} The platforms are: {string.Join(", ", PlatformCatalog.Names)}. Run 'cs2x platforms' for what each one is.");
                             return ExitUsage;
                         }
                         break;
@@ -1208,11 +1208,24 @@ public static class Program
     }
 
     /// <summary>
-    /// A platform name as the first column of a list: 14 characters wide, as the lists have always
-    /// been. A name that fills the column (linux-standard) is followed by two spaces and moves the
-    /// rest of its own line.
+    /// What an unknown platform name is told when it is the name of platforms without their
+    /// processor ("win-11"): a platform name ends with its processor, and these are the ones that begin so.
     /// </summary>
-    private static string PlatformColumn(string name) => name.Length < 14 ? name.PadRight(14) : name + "  ";
+    private static string WithProcessor(string name)
+    {
+        string[] architectures = { "x86", "x64", "arm64" };
+        string[] named = PlatformCatalog.Names
+            .Where(known => known.StartsWith(name + "-", StringComparison.OrdinalIgnoreCase) && architectures.Contains(known.Substring(name.Length + 1), StringComparer.OrdinalIgnoreCase))
+            .ToArray();
+        return named.Length == 0 ? "" : $" A platform name ends with its processor: {string.Join(", ", named)}.";
+    }
+
+    /// <summary>
+    /// A platform name as the first column of a list: 20 characters wide, which holds every name
+    /// of the catalog with its processor (linux-standard-x64). A longer name, which a machine
+    /// without a profile may have, is followed by two spaces and moves the rest of its own line.
+    /// </summary>
+    private static string PlatformColumn(string name) => name.Length < 19 ? name.PadRight(20) : name + "  ";
 
     private static int ListPlatforms()
     {
@@ -1298,19 +1311,22 @@ public static class Program
                                          what the shader reads and writes; fxc or dxc compiles
                                          each stage: <Class>.vs.cso, <Class>.ps.cso).
                                          Default: c.
-                  --platform <name>      the platform the program is for: win-xp, win-7, win-10,
-                                         win-11 (x64, and 32-bit x86 for win-xp; add -x86, -x64
-                                         or -arm64 for another architecture where the system has
-                                         one), linux-standard (Linux as a PC has it; what a
-                                         Linux machine is), linux-embedded (Linux on a device;
-                                         the same, and --thread-emulation is allowed), macos-11
-                                         (macOS 11 and later on a Mac with an Intel processor),
-                                         macos-11-arm64 (the same on a Mac with Apple silicon;
-                                         a Mac builds for both), or a
-                                         hosted platform, whose programs run inside
-                                         a host: wasm-2.0 (WebAssembly), asmjs (asm.js), nacl-37,
-                                         nacl-37-x86 (Native Client) and pnacl-37 (Portable
-                                         Native Client). Default: the system of this machine.
+                  --platform <name>      the platform the program is for. The name of a platform
+                                         for a processor always ends with that processor (-x86,
+                                         -x64 or -arm64); a name without it is not accepted.
+                                         Windows: win-xp-x86, win-xp-x64, win-7-x64, win-7-x86,
+                                         win-10-x64, win-10-x86, win-10-arm64, win-11-x64,
+                                         win-11-arm64. Linux: linux-standard-x64 (Linux as a PC
+                                         has it; what a Linux machine is), linux-embedded-x64
+                                         (Linux on a device; the same, and --thread-emulation is
+                                         allowed). macOS: macos-11-x64 (macOS 11 and later on a
+                                         Mac with an Intel processor), macos-11-arm64 (the same
+                                         on a Mac with Apple silicon; a Mac builds for both).
+                                         Or a hosted platform, whose programs run inside
+                                         a host: wasm-2.0 (WebAssembly), asmjs (asm.js),
+                                         nacl-37-x64, nacl-37-x86 (Native Client) and pnacl-37
+                                         (Portable Native Client), of which only Native Client
+                                         is for a processor. Default: the system of this machine.
                                          The platform decides what the target may use: for C, the
                                          C standard (C89 always compiles; newer C only where the
                                          platform has it), the CPU features and the oldest system
@@ -1384,7 +1400,7 @@ public static class Program
                                          there. A hosted platform has
                                          one compiler of its own, from its SDK, and auto is that
                                          one: emcc (wasm-2.0), emcc-fastcomp (asmjs), nacl-gcc
-                                         (nacl-37), pnacl-clang (pnacl-37). 'cs2x toolchains'
+                                         (nacl-37-x64, nacl-37-x86), pnacl-clang (pnacl-37). 'cs2x toolchains'
                                          says what was found and what was looked for.
                                          Not for the target js: JavaScript is not compiled.
                                          For the target java: javac (or auto), the Java compiler
@@ -1528,7 +1544,7 @@ public static class Program
                                          C++, on ARM64 with GCC and Clang, on 64-bit RISC-V
                                          with Clang and with GCC from version 14 on. Every
                                          other processor, the hosted platforms and a platform
-                                         whose C is C89 (win-xp) get the plain C in every
+                                         whose C is C89 (win-xp-x86, win-xp-x64) get the plain C in every
                                          build. A program that does not depend on how
                                          wide a Vector<T> is prints the same either way, and
                                          one that uses none of the types is the same C either
@@ -1613,8 +1629,8 @@ public static class Program
                                          run every thread of the program on one thread of the
                                          system, taking turns. It is what a platform without threads
                                          gets; on other platforms it is for testing that path,
-                                         and for a device (linux-embedded). Refused for
-                                         linux-standard and for the macOS platforms, which always
+                                         and for a device (linux-embedded-x64). Refused for
+                                         linux-standard-x64 and for the macOS platforms, which always
                                          have real threads.
                                          Emulated threads behave like real ones before they are
                                          fast: every loop checks whether another thread is due.

@@ -21,7 +21,7 @@ namespace CS2X.Emitter.C;
 //   Measured with Tests/Apps/TryStructs, which was written for this, when the struct locals
 //   were volatile too (CS2X wrote the cast to the plain pointer then): the optimized build of
 //   every compiler tried printed values from before the try statement for some of the structs
-//   (GCC, Clang and MSVC on Windows, wasm-2.0, asmjs, nacl-37), and all of them but MSVC and
+//   (GCC, Clang and MSVC on Windows, wasm-2.0, asmjs, Native Client), and all of them but MSVC and
 //   asmjs for an int, a long or a string that was passed as "ref" or "out"; every build without
 //   optimization printed the right ones. pnacl-37 did not build at all: Portable Native Client
 //   takes every volatile access as an atomic one that must be aligned to its size, and the
