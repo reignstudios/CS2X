@@ -597,7 +597,8 @@ public static partial class CBuilder
     /// keeps a vector in one register, and computes a vector type that is wider than a
     /// register in halves it moves through memory; with it such a type is a group of
     /// registers. A program with Vector256 and Vector512 took 22.8 s without the option and
-    /// 4.5 with it for registers of 128 bits, 8.5 and 2.6 for registers of 256.
+    /// 4.5 with it for registers of 128 bits, 8.5 and 2.6 for registers of 256 (GCC 14.2.0,
+    /// given the option by hand; GCC 15.2.0: 11.5 and 6.0, 7.9 and 4.5).
     ///
     /// GCC 14.1 and 14.2 are not given it, by the rule of <see cref="MsvcOptimizerFaults"/>:
     /// with it they compile correct C wrongly. Where the upper half of a vector in a group of
@@ -614,8 +615,9 @@ public static partial class CBuilder
     /// gave zeros that way on a processor with registers of 256 bits (GCC 14.2.0, multi-file
     /// builds of Tests/Simd/Fixed and Tests/Simd/Portable). Their programs keep a vector in one
     /// register, and are right and slower in the wider types. The assembly of GCC 14.3, 14.4,
-    /// 15.1 to 15.3, 16.1 and 16.2 moves the half down (vslidedown) for the same C. A GCC whose
-    /// version is not known is not given the option.
+    /// 15.1 to 15.3, 16.1 and 16.2 moves the half down (vslidedown) for the same C, and GCC
+    /// 15.2.0 ran every such build of the SIMD tests right with the option on that processor.
+    /// A GCC whose version is not known is not given the option.
     /// </summary>
     public static bool GccRiscVVectorGroups(CToolchain toolchain)
     {
@@ -656,7 +658,7 @@ public static partial class CBuilder
     /// keeps the two operations. Only turning that whole pass off (-fdisable-rtl-combine)
     /// prevents it, with which a loop that multiplies and adds took 14% and 18% longer.
     ///
-    /// Seen with GCC 14.2.0 on a RISC-V machine (-O2 with -march=rv64gcv and with
+    /// Seen with GCC 14.2.0 and 15.2.0 on a RISC-V machine (-O2 with -march=rv64gcv and with
     /// -march=rv64gcv_zvl256b). The assembly of GCC 14.1 to 14.4, 15.1 to 15.3, 16.1 and 16.2
     /// has the fused instruction for the same C; GCC 13 makes no vector instruction; the
     /// development version that becomes GCC 17 describes the instruction as a fused one and

@@ -646,6 +646,7 @@ public sealed class PlatformTests
             ("gcc (GCC) 14.1.0", false, true),
             ("riscv64-linux-gnu-gcc-14 (Bianbu 14.2.0-4ubuntu2~24.04bb1) 14.2.0", false, true),
             ("gcc (GCC) 14.3.0", true, true),
+            ("riscv64-linux-gnu-gcc-15 (Ubuntu 15.2.0-14ubuntu1~24~ppa1) 15.2.0", true, true),
             ("gcc (GCC) 15.3.0", true, true),
             ("gcc (GCC) 16.2.1 20261105 (Red Hat 16.2.1-3)", true, true),
             ("gcc (GCC) 17.1.0", true, false),
@@ -663,6 +664,7 @@ public sealed class PlatformTests
         Assert.Equal("-O2", string.Join(" ", CBuilder.OptimizeOptions(LinuxGcc, platform, set)));
         Assert.Equal(new Version(14, 2), CBuilder.GccFullVersion(Gcc("riscv64-linux-gnu-gcc-14 (Bianbu 14.2.0-4ubuntu2~24.04bb1) 14.2.0")));
         Assert.Equal(new Version(16, 2), CBuilder.GccFullVersion(Gcc("gcc (GCC) 16.2.1 20261105 (Red Hat 16.2.1-3)")));
+        Assert.Equal(new Version(15, 2), CBuilder.GccFullVersion(Gcc("riscv64-linux-gnu-gcc-15 (Ubuntu 15.2.0-14ubuntu1~24~ppa1) 15.2.0")));
         Assert.Equal(14, CBuilder.GccVersion(Gcc("riscv64-linux-gnu-gcc-14 (Bianbu 14.2.0-4ubuntu2~24.04bb1) 14.2.0")));
         Assert.Null(CBuilder.GccFullVersion(Gcc("test")));
         Assert.Equal(0, CBuilder.GccVersion(Gcc("test")));
