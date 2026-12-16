@@ -50,7 +50,7 @@ public sealed class PlatformBuildTests
     {
         foreach (string compiler in new[] { "clang", "msvc" })
         {
-            foreach (string platform in new[] { "win-10-x64", "win-11-x64" }) yield return new TheoryDataRow<string, string>(compiler, platform);
+            foreach (string platform in new[] { "win-10-x64", "win-11-x64", "win-10-arm64", "win-11-arm64" }) yield return new TheoryDataRow<string, string>(compiler, platform);
         }
     }
 
@@ -58,17 +58,19 @@ public sealed class PlatformBuildTests
     [MemberData(nameof(ModernPlatforms))]
     public void A_program_built_for_Windows_10_or_11_carries_its_platform_and_runs(string compiler, string platform)
     {
-        Assert.SkipUnless(OperatingSystem.IsWindows() && Environment.OSVersion.Version >= new Version(10, 0, 22000), "Needs Windows 11 to run a program built for win-11-x64.");
+        Assert.SkipUnless(OperatingSystem.IsWindows() && Environment.OSVersion.Version >= new Version(10, 0, 22000), "Needs Windows 11 to run a program built for Windows 11.");
         CEmitResult emit = Emit(platform);
-        CToolchain? toolchain = CToolchainLocator.Find(compiler, emit.PlatformSettings.Platform);
+        NativePlatform native = Assert.IsType<NativePlatform>(emit.PlatformSettings.Platform);
+        bool arm64 = native.Architecture == CpuArchitecture.Arm64;
+        CToolchain? toolchain = CToolchainLocator.Find(compiler, native);
         Assert.SkipWhen(toolchain == null, $"C compiler '{compiler}' was not found on this machine.");
-        Assert.SkipWhen(toolchain!.Architecture != CpuArchitecture.X64, $"'{compiler}' does not build for x64.");
+        Assert.SkipWhen(toolchain!.Architecture != native.Architecture, $"'{compiler}' does not build for {(arm64 ? "ARM64" : "x64")}.");
 
         CBuildResult built = CBuilder.Build(emit, toolchain);
         Assert.True(built.Success, $"Building with {compiler} failed:\n{built.Log}");
 
         // The command line: the C standard, the Windows version macros, the CPU baseline.
-        bool eleven = platform == "win-11-x64";
+        bool eleven = platform.StartsWith("win-11-", StringComparison.Ordinal);
         string ntddi = eleven ? "0x0A00000B" : "0x0A000000";
         if (toolchain.Kind == CCompilerKind.Msvc)
         {
@@ -81,10 +83,22 @@ public sealed class PlatformBuildTests
         {
             Assert.Contains(" -std=c11 -pedantic-errors ", built.Log);
             Assert.Contains(" -D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00 -DNTDDI_VERSION=" + ntddi + " ", built.Log);
-            Assert.Contains(" -mcx16 -msahf -mprfchw ", built.Log);
-            Assert.Equal(eleven, built.Log.Contains(" -msse4.1 ", StringComparison.Ordinal));
-            Assert.DoesNotContain("-march", built.Log);
-            Assert.DoesNotContain("-mavx", built.Log);
+            if (arm64)
+            {
+                // Windows 11 asks for the atomics of ARMv8.1; floats are computed as C# computes them on every ARM64.
+                Assert.Equal(eleven, built.Log.Contains(" -march=armv8.1-a ", StringComparison.Ordinal));
+                if (!eleven) Assert.DoesNotContain("-march", built.Log);
+                Assert.Contains(" -ffp-contract=off ", built.Log);
+                Assert.DoesNotContain(" -msse", built.Log);
+                Assert.DoesNotContain(" -mcx16", built.Log);
+            }
+            else
+            {
+                Assert.Contains(" -mcx16 -msahf -mprfchw ", built.Log);
+                Assert.Equal(eleven, built.Log.Contains(" -msse4.1 ", StringComparison.Ordinal));
+                Assert.DoesNotContain("-march", built.Log);
+                Assert.DoesNotContain("-mavx", built.Log);
+            }
         }
 
         // The executable: the oldest Windows it starts on.
@@ -92,9 +106,20 @@ public sealed class PlatformBuildTests
         Assert.Equal(new Version(10, 0), operatingSystem);
         Assert.Equal(new Version(10, 0), subsystem);
 
-        ProcessResult run = ProcessRunner.Run(built.ExecutablePath!, Array.Empty<string>(), timeout: TimeSpan.FromMinutes(2));
-        Assert.Equal(TestEnvironment.ExpectedOutput("Apps/HelloWorld", BuildOptions.Default), TestEnvironment.NormalizeNewlines(run.StandardOutput));
-        Assert.Equal(0, run.ExitCode);
+        // The processor in its header (the machine field: 0xAA64 is ARM64, 0x8664 is x64).
+        Assert.Equal(arm64 ? 0xAA64 : 0x8664, PortableExecutable.Read(built.ExecutablePath!).Machine);
+
+        // It runs on a machine with the processor it was built for; on another one it says so and ends.
+        if (TestEnvironment.RunsHere(native))
+        {
+            ProcessResult run = ProcessRunner.Run(built.ExecutablePath!, Array.Empty<string>(), timeout: TimeSpan.FromMinutes(2));
+            Assert.Equal(TestEnvironment.ExpectedOutput("Apps/HelloWorld", BuildOptions.Default), TestEnvironment.NormalizeNewlines(run.StandardOutput));
+            Assert.Equal(0, run.ExitCode);
+        }
+        else
+        {
+            TestEnvironment.AssertRefusesToRun(built, native);
+        }
 
         // BoehmGC was built for the same platform: its cache holds an object made with these macros.
         // (PortableGC is part of the program, which was built for the platform above.)
