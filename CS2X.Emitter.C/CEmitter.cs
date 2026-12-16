@@ -133,9 +133,10 @@ public sealed partial class CEmitter
         if (options.ThreadEmulation != CThreadEmulation.None && !_settings.AllowsThreadEmulation)
         {
             NativePlatform? embedded = _settings.Platform is NativePlatform native ? PlatformCatalog.EmbeddedLike(native) : null;
+            bool macOS = _settings.Platform is NativePlatform { OperatingSystem: OperatingSystemFamily.MacOS };
             throw new CEmitException(
                 $"Thread emulation (--thread-emulation) is not available for platform '{_settings.Platform.Name}': " +
-                "a standard Linux has threads of its own, and a program for it always uses them. Build the program without the option" +
+                (macOS ? "macOS" : "a standard Linux") + " has threads of its own, and a program for it always uses them. Build the program without the option" +
                 (embedded != null ? $", or for an embedded Linux (--platform {embedded.Name}), where the option is allowed." : "."));
         }
         if (SimdProblem(options, _settings.Platform) is string simdProblem) throw new CEmitException(simdProblem);

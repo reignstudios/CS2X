@@ -68,6 +68,16 @@
 #define CS2X_LINUX 1
 #endif
 
+/*
+ * CS2X_MACOS: the program is for macOS. Its compiler is the Clang of Apple's build tools,
+ * and the system is the one under macOS, which names itself "Darwin". The runtime reads its
+ * stacks and stops its threads as it does on Linux, with what macOS has for it (mmap,
+ * signals, POSIX threads).
+ */
+#if defined(__APPLE__) && defined(__MACH__) && !defined(__EMSCRIPTEN__)
+#define CS2X_MACOS 1
+#endif
+
 /* ---- Garbage collector selection ------------------------------------------------------- */
 
 #if defined(CS2X_GC_PORTABLE) /* cs2x-feature: gc-portable */
@@ -378,10 +388,12 @@ extern cs2x_double cs2x_double_infinity;
  *                          (GCC for ARM64 keeps the registers a function saves below its
  *                          local variables, and the collector then freed an array that
  *                          Array.Resize was still copying).
+ *   macOS, Clang           the same, for the same reason: the setjmp of macOS scrambles the
+ *                          frame pointer, the stack pointer and the return address as well.
  *   everything else        setjmp, which stores them in a jmp_buf of the frame as they are
  *                          at that place, in whatever function that ends up in.
  */
-#if defined(CS2X_LINUX) && (defined(__GNUC__) || defined(__clang__))
+#if (defined(CS2X_LINUX) || defined(CS2X_MACOS)) && (defined(__GNUC__) || defined(__clang__))
 typedef void* cs2x_registers[1];
 #define CS2X_HOLD_REGISTERS(registers) (__builtin_unwind_init(), (void)((registers)[0] = NULL))
 #define CS2X_HOLDS_REGISTERS __attribute__((noinline))

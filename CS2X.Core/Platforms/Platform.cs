@@ -23,6 +23,7 @@ namespace CS2X.Core.Platforms;
 ///   win-11, win-10-x86     Windows 11; Windows 10 on 32-bit x86
 ///   linux-standard         Linux as a PC has it; the version part names the kind of system,
 ///                          because a Linux program is not built for one version of the kernel
+///   macos-11, macos-11-arm64   macOS 11 and later on an Intel Mac; on a Mac with Apple silicon
 ///   wasm-2.0, nacl-37      WebAssembly 2.0; Native Client with Pepper 37
 ///   es-2015, chrome-41     JavaScript ES2015 in any engine; Chrome 41 and later only
 ///   java-25                Java SE 25 and later

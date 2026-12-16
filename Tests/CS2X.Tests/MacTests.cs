@@ -1,0 +1,450 @@
+using CS2X.Core.Platforms;
+using CS2X.Core.Tools;
+using CS2X.Emitter.C;
+using CS2X.Emitter.C.Toolchain;
+using Xunit;
+
+namespace CS2X.Tests;
+
+/// <summary>
+/// macOS as a platform of the C target (AGENTS.md, "Targets and Platforms"; DOCS.md,
+/// "Platforms" and "Compilers"): the two profiles, what the C target decides for them, and the
+/// one compiler, the Clang of Apple's build tools, which builds for both processors of a Mac.
+/// These tests need no Mac: they ask the catalog, the settings and the rules of the compilers.
+/// What runs on a Mac is in <see cref="MacStartTests"/> and <see cref="MacAppTests"/>, and in
+/// the tests of every platform, which on a Mac build and run for it (the Clang classes).
+/// </summary>
+public sealed class MacPlatformTests
+{
+    private static NativePlatform Intel => Assert.IsType<NativePlatform>(PlatformCatalog.Find("macos-11"));
+    private static NativePlatform Silicon => Assert.IsType<NativePlatform>(PlatformCatalog.Find("macos-11-arm64"));
+
+    /// <summary>The Clang of Apple's build tools as it is found on a Mac with an Intel processor, without the machine.</summary>
+    private static CToolchain AppleClang => new(CCompilerKind.Clang, "/usr/bin/clang", "Apple clang version 17.0.0 (clang-1700.4.4.1)", null)
+    {
+        Triple = "x86_64-apple-darwin25.6.0",
+        OperatingSystem = OperatingSystemFamily.MacOS,
+        Architecture = CpuArchitecture.X64,
+        OtherArchitectures = new[] { CpuArchitecture.Arm64 },
+        MinimumOperatingSystemVersion = new Version(10, 13),
+        MinimumOperatingSystemReason = "the macOS SDK 26.1 of Apple's build tools on this machine builds programs for macOS 10.13 and later."
+    };
+
+    [Fact]
+    public void The_profiles_are_macOS_11_for_the_two_processors_of_a_Mac()
+    {
+        Assert.Equal("macos-11", Intel.Name);
+        Assert.Equal("macos-11-arm64", Silicon.Name);
+        Assert.Same(Intel, PlatformCatalog.Find("macos-11-x64"));
+        Assert.Same(Intel, PlatformCatalog.Find("MacOS-11"));
+        Assert.Same(Silicon, PlatformCatalog.Find("MACOS-11-ARM64"));
+        foreach (string name in new[] { "macos", "macos-10.15", "macos-12", "macos-11-x86", "macos-standard", "mac-11", "osx-11", "darwin-20" })
+        {
+            Assert.Null(PlatformCatalog.Find(name));
+        }
+
+        foreach (NativePlatform platform in new[] { Intel, Silicon })
+        {
+            Assert.Equal("macos", platform.Family);
+            Assert.Equal("11", platform.Version);
+            Assert.Equal(new Version(11, 0, 0), platform.OperatingSystemVersion);
+            Assert.Equal(OperatingSystemFamily.MacOS, platform.OperatingSystem);
+            Assert.Equal(ExecutableFormat.MachO, platform.ExecutableFormat);
+            Assert.Equal(64, platform.PointerBits);
+            Assert.Equal(Endianness.Little, platform.Endianness);
+            Assert.Equal(SystemKind.Standard, platform.SystemKind);
+            Assert.Equal(ThreadSupport.Preemptive, platform.Threads);
+
+            // Apple names no instruction set for a Mac: none is claimed.
+            Assert.Empty(platform.CpuFeatures);
+            Assert.Contains("Apple", Assert.Single(platform.Sources));
+            Assert.Null(PlatformCatalog.EmbeddedLike(platform));
+        }
+        Assert.Equal(CpuArchitecture.X64, Intel.Architecture);
+        Assert.Null(Intel.Variant);
+        Assert.Equal("macOS 11, x64", Intel.Description);
+        Assert.Equal(CpuArchitecture.Arm64, Silicon.Architecture);
+        Assert.Equal("arm64", Silicon.Variant);
+        Assert.Equal("macOS 11, arm64", Silicon.Description);
+    }
+
+    [Theory]
+    [InlineData("11.0", CpuArchitecture.X64, "macos-11")]
+    [InlineData("12.7.6", CpuArchitecture.X64, "macos-11")]
+    [InlineData("15.6", CpuArchitecture.X64, "macos-11")]
+    [InlineData("26.7.3", CpuArchitecture.X64, "macos-11")]
+    [InlineData("11.0", CpuArchitecture.Arm64, "macos-11-arm64")]
+    [InlineData("14.0", CpuArchitecture.Arm64, "macos-11-arm64")]
+    [InlineData("27.2.1", CpuArchitecture.Arm64, "macos-11-arm64")]
+    public void A_Mac_is_the_profile_of_its_processor_whatever_its_macOS_is_from_11_on(string version, CpuArchitecture architecture, string name)
+    {
+        Assert.Same(PlatformCatalog.Find(name), PlatformCatalog.ForHost(OperatingSystemFamily.MacOS, Version.Parse(version), architecture, 64, Endianness.Little));
+    }
+
+    [Fact]
+    public void A_Mac_with_an_older_macOS_describes_itself_and_is_a_macOS_all_the_same()
+    {
+        NativePlatform older = PlatformCatalog.ForHost(OperatingSystemFamily.MacOS, new Version(10, 15, 7), CpuArchitecture.X64, 64, Endianness.Little);
+        Assert.Equal("macos-10.15", older.Name);
+        Assert.Equal("this machine (macOS 10.15, x64); CS2X has no profile for it", older.Description);
+        Assert.Null(PlatformCatalog.Find(older.Name));
+        Assert.Empty(older.CpuFeatures);
+        Assert.Equal(ExecutableFormat.MachO, older.ExecutableFormat);
+
+        CPlatformSettings settings = CPlatformSettings.For(older);
+        Assert.True(settings.HasStackScan && settings.HasNativeThreads && settings.HasThreadSuspend && settings.ChecksProcessorAtStart);
+        Assert.False(settings.AllowsThreadEmulation);
+        Assert.Equal(new[] { "--target=x86_64-apple-macos10.15" }, CBuilder.SystemOptions(AppleClang, older));
+        Assert.Null(AppleClang.CannotBuildFor(older));
+
+        // What the SDK of the tools does not reach is refused, with what the SDK says.
+        NativePlatform tooOld = PlatformCatalog.ForHost(OperatingSystemFamily.MacOS, new Version(10, 12), CpuArchitecture.X64, 64, Endianness.Little);
+        Assert.Equal(
+            "clang cannot build for platform 'macos-10.12': the macOS SDK 26.1 of Apple's build tools on this machine builds programs for macOS 10.13 and later.",
+            AppleClang.CannotBuildFor(tooOld));
+    }
+
+    [Fact]
+    public void The_C_target_decides_the_same_for_both_processors()
+    {
+        foreach (NativePlatform platform in new[] { Intel, Silicon })
+        {
+            CPlatformSettings settings = CPlatformSettings.For(platform);
+            Assert.Equal(CStandard.C11, settings.Standard);
+
+            // Nothing is asked of the headers of macOS, which declare what the system has unless they are told not to, and there is no subsystem version.
+            Assert.Empty(settings.Defines);
+            Assert.Null(settings.SubsystemVersion);
+
+            // The collector reads the stacks and the registers, and stops a thread with a signal, as on Linux.
+            Assert.True(settings.HasStackScan);
+            Assert.True(settings.MarksStackInMain);
+            Assert.True(settings.HasThreadSuspend);
+
+            // Real threads, and nothing else: no emulation of any kind, so no stack switch is written for it.
+            Assert.Equal(ThreadSupport.Preemptive, settings.Threads);
+            Assert.True(settings.HasNativeThreads);
+            Assert.False(settings.AllowsThreadEmulation);
+            Assert.False(settings.HasStackSwitch);
+
+            Assert.True(settings.ChecksProcessorAtStart);
+            Assert.Equal(1024 * 1024, settings.PortableMinimumAllocation);
+            Assert.Null(settings.BoehmMinimumAllocation);
+            Assert.Equal(CCollectionLayout.Speed, settings.Collections);
+
+            // BoehmGC is allowed, and is built without memory that can be executed, which macOS on Apple silicon does not give a program.
+            Assert.True(PlatformCatalog.AllowsBoehm(platform));
+            Assert.Equal(new[] { "NO_EXECUTE_PERMISSION" }, settings.BoehmDefines);
+        }
+        foreach (Platform other in PlatformCatalog.All.Where(platform => CPlatformSettings.Supports(platform) && platform.Family != "macos"))
+        {
+            Assert.Empty(CPlatformSettings.For(other).BoehmDefines);
+        }
+    }
+
+    [Fact]
+    public void The_one_Clang_of_Apple_builds_for_both_processors_and_is_told_which_Mac_the_program_is_for()
+    {
+        CToolchain clang = AppleClang;
+        Assert.Null(clang.CannotBuildFor(Intel));
+        Assert.Null(clang.CannotBuildFor(Silicon));
+
+        // The processor and the oldest macOS, as one target; BoehmGC is built with the same.
+        Assert.Equal(new[] { "--target=x86_64-apple-macos11.0" }, CBuilder.SystemOptions(clang, Intel));
+        Assert.Equal(new[] { "--target=arm64-apple-macos11.0" }, CBuilder.SystemOptions(clang, Silicon));
+        Assert.Equal("x86_64-apple-macos11.0", CToolchainLocator.AppleTarget(Intel));
+        Assert.Equal("arm64-apple-macos11.0", CToolchainLocator.AppleTarget(Silicon));
+        Assert.Null(CToolchainLocator.AppleTarget(PlatformCatalog.Find("linux-standard")!));
+        Assert.Null(CToolchainLocator.AppleTarget(PlatformCatalog.Find("win-11-arm64")!));
+        Assert.Null(CToolchainLocator.AppleTarget(PlatformCatalog.Find("wasm-2.0")!));
+
+        // No feature of a processor is named: the compiler builds for what every Mac of that processor has. ARM64 keeps a
+        // multiplication and an addition apart, as every processor but x64 does.
+        Assert.Empty(CBuilder.CpuOptions(clang, Intel));
+        Assert.Equal(new[] { "-ffp-contract=off" }, CBuilder.CpuOptions(clang, Silicon));
+        Assert.Empty(CBuilder.SubsystemOptions(clang, CPlatformSettings.For(Intel)));
+
+        // POSIX threads are in the library every macOS program is linked with.
+        Assert.Empty(CBuilder.ThreadOptions(clang, Silicon, CThreadModel.Native));
+        Assert.Equal(new[] { "-std=c11", "-pedantic-errors" }, CBuilder.StandardOptions(clang, CPlatformSettings.For(Intel).Standard));
+
+        // It is a compiler for macOS and for nothing else.
+        Assert.Equal(
+            "clang cannot build for platform 'linux-standard': this compiler produces programs for macOS, the platform is Linux with a standard kernel and C library, as on a PC, x64.",
+            clang.CannotBuildFor(PlatformCatalog.Find("linux-standard")!));
+        Assert.StartsWith("clang cannot build for platform 'win-11-arm64': this compiler produces programs for macOS, ", clang.CannotBuildFor(PlatformCatalog.Find("win-11-arm64")!));
+
+        // Every other compiler builds for the processor it was found for, as before.
+        var linuxClang = new CToolchain(CCompilerKind.Clang, "clang", "clang version 21.1.8", null) { Triple = "x86_64-redhat-linux-gnu", OperatingSystem = OperatingSystemFamily.Linux, Architecture = CpuArchitecture.X64 };
+        Assert.Empty(linuxClang.OtherArchitectures);
+        Assert.Empty(CBuilder.SystemOptions(linuxClang, PlatformCatalog.Find("linux-standard")!));
+        Assert.Equal(
+            "clang cannot build for platform 'macos-11': this compiler produces programs for Linux, the platform is macOS 11, x64.",
+            linuxClang.CannotBuildFor(Intel));
+    }
+
+    [Theory]
+    [InlineData("macos-11", "x86_64-apple-macos11.0")]
+    [InlineData("macos-11-arm64", "arm64-apple-macos11.0")]
+    public void The_command_that_compiles_a_program_names_the_Mac_it_is_for(string name, string target)
+    {
+        // A compiler that is not there: the build fails, and its log begins with the command it would have run.
+        NativePlatform platform = Assert.IsType<NativePlatform>(PlatformCatalog.Find(name));
+        var absent = new CToolchain(CCompilerKind.Clang, Path.Combine(TestEnvironment.ArtifactsDirectory, "no-such-compiler", "clang"), "none", null)
+        {
+            OperatingSystem = OperatingSystemFamily.MacOS,
+            Architecture = CpuArchitecture.X64,
+            OtherArchitectures = new[] { CpuArchitecture.Arm64 }
+        };
+        string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "platforms", "mac-command-" + name);
+        if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+        CCompileResult compiled = CCompiler.Compile(
+            TestEnvironment.ProgramDirectory("Threads/ThreadBasics"), directory, TestEnvironment.WithCollector(new CEmitterOptions { Platform = platform }));
+        Assert.True(compiled.Success, string.Join("\n", compiled.Diagnostics));
+
+        CBuildResult built = CBuilder.Build(compiled.Emit!, absent);
+        Assert.False(built.Success);
+        string log = TestEnvironment.NormalizeNewlines(built.Log);
+        Assert.StartsWith("> ", log);
+        string command = log.Substring(0, log.IndexOf('\n'));
+        Assert.Contains(" -std=c11 -pedantic-errors --target=" + target + " ", command);
+        Assert.Contains(" -O2 ", command);
+
+        // Nothing for threads, nothing for a subsystem, no feature of a processor, and no feature macro for the headers.
+        Assert.DoesNotContain("-pthread", command);
+        Assert.DoesNotContain("-march", command);
+        Assert.DoesNotContain("-m64", command);
+        Assert.DoesNotContain("_POSIX_C_SOURCE", command);
+        Assert.DoesNotContain("_GNU_SOURCE", command);
+        Assert.DoesNotContain("_DARWIN_C_SOURCE", command);
+        Assert.Equal(name == "macos-11-arm64", command.Contains(" -ffp-contract=off ", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void GCC_is_refused_for_macOS_whatever_the_machine_has()
+    {
+        const string refusal = "GCC is not supported for macOS platforms. The C compiler for a macOS platform is clang, the one of Apple's build tools.";
+        Assert.Equal(refusal, CToolchainLocator.GccNotForMacOS);
+        Assert.Equal("gcc cannot build for platform 'macos-11': " + refusal, CToolchainLocator.NotFor("gcc", Intel));
+        Assert.Equal("gcc cannot build for platform 'macos-11-arm64': " + refusal, CToolchainLocator.NotFor("GCC", Silicon));
+        Assert.Null(CToolchainLocator.NotFor("clang", Intel));
+        Assert.Null(CToolchainLocator.NotFor("gcc", PlatformCatalog.Find("linux-standard")!));
+
+        // A GCC that says it builds for macOS is refused all the same, and so is one for another system.
+        foreach (string triple in new[] { "x86_64-apple-darwin23", "aarch64-apple-darwin24", "x86_64-linux-gnu" })
+        {
+            var gcc = new CToolchain(CCompilerKind.Gcc, "gcc", "gcc (GCC) 15.2.0", null)
+            {
+                Triple = triple,
+                OperatingSystem = triple.Contains("apple", StringComparison.Ordinal) ? OperatingSystemFamily.MacOS : OperatingSystemFamily.Linux,
+                Architecture = triple.StartsWith("x86_64", StringComparison.Ordinal) ? CpuArchitecture.X64 : CpuArchitecture.Arm64
+            };
+            Assert.Equal("gcc cannot build for platform 'macos-11': " + refusal, gcc.CannotBuildFor(Intel));
+        }
+
+        // The command line says it without looking for a compiler, on a machine with a GCC and on one without. The C was written before.
+        string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "platforms", "mac-gcc");
+        if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(
+            TestEnvironment.ProgramDirectory("Apps/HelloWorld"), "-o", directory, "--platform", "macos-11", "--compiler", "gcc");
+        Assert.Equal(3, refused.ExitCode);
+        Assert.Contains("gcc cannot build for platform 'macos-11': " + refusal, refused.Error);
+        Assert.True(File.Exists(Path.Combine(directory, "HelloWorld.c")), "The C is written before a compiler is asked for.");
+    }
+
+    [Fact]
+    public void A_program_for_macOS_has_real_threads_and_no_emulation()
+    {
+        foreach (NativePlatform platform in new[] { Intel, Silicon })
+        {
+            string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "platforms", "mac-threads-" + platform.Name);
+            if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+            CCompileResult real = CCompiler.Compile(
+                TestEnvironment.ProgramDirectory("Threads/ThreadBasics"), directory, TestEnvironment.WithCollector(new CEmitterOptions { Platform = platform }));
+            Assert.True(real.Success, string.Join("\n", real.Diagnostics));
+            Assert.Equal(CThreadModel.Native, real.Emit!.ThreadModel);
+
+            foreach (CThreadEmulation emulation in new[] { CThreadEmulation.Best, CThreadEmulation.Stackful, CThreadEmulation.Nested })
+            {
+                CCompileResult refused = CCompiler.Compile(
+                    TestEnvironment.ProgramDirectory("Threads/ThreadBasics"), directory + "-" + emulation,
+                    TestEnvironment.WithCollector(new CEmitterOptions { Platform = platform, ThreadEmulation = emulation }));
+                Assert.False(refused.Success);
+                string message = Assert.Single(refused.Diagnostics, diagnostic => diagnostic.IsError).ToString();
+                Assert.Contains(
+                    $"Thread emulation (--thread-emulation) is not available for platform '{platform.Name}': macOS has threads of its own, and a program for it always uses them. " +
+                    "Build the program without the option.", message);
+            }
+        }
+    }
+
+    [Fact]
+    public void The_runtime_has_its_part_for_macOS_next_to_the_one_for_Linux()
+    {
+        string native = Path.Combine(TestEnvironment.RepositoryRoot, "CS2X.CoreLib.C", "Native");
+        string Read(string file) => TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(native, file)));
+
+        Assert.Contains("#if defined(__APPLE__) && defined(__MACH__) && !defined(__EMSCRIPTEN__)\n#define CS2X_MACOS 1\n#endif\n", Read("cs2x_runtime.h"));
+
+        // The registers a function must preserve are saved by the compiler, as on Linux: the setjmp of macOS scrambles what it stores.
+        Assert.Contains("#if (defined(CS2X_LINUX) || defined(CS2X_MACOS)) && (defined(__GNUC__) || defined(__clang__))\ntypedef void* cs2x_registers[1];\n", Read("cs2x_runtime.h"));
+
+        // The heap is mapped, and a thread is stopped with a signal: the signals and the semaphore are those macOS has.
+        Assert.Contains("#elif defined(CS2X_LINUX) || defined(CS2X_MACOS)\n", Read("cs2x_gc_portable.c"));
+        string threads = Read("cs2x_gc_portable_threads.c");
+        Assert.Contains("#elif defined(CS2X_LINUX) || defined(CS2X_MACOS)\n", threads);
+        Assert.Contains("#define CS2X_GC_SIGNAL_STOP SIGUSR1\n#define CS2X_GC_SIGNAL_START SIGUSR2\n", threads);
+        Assert.Contains("#define CS2X_GC_SIGNAL_STOP (SIGRTMIN + 5)\n#define CS2X_GC_SIGNAL_START (SIGRTMIN + 6)\n", threads);
+        Assert.Contains("        cs2x_gc_stopped_semaphore = sem_open(name, O_CREAT | O_EXCL, 0600, 0);\n", threads);
+        Assert.Contains("            (void)sem_unlink(name);\n", threads);
+        Assert.Contains("    return sem_init(&cs2x_gc_stopped_semaphore, 0, 0) == 0;\n", threads);
+
+        // A thread has the stack of the main thread, with either collector.
+        Assert.Contains("#define CS2X_GC_THREAD_STACK ((size_t)8 * 1024 * 1024)\n", threads);
+        Assert.Contains("#define CS2X_GC_THREAD_STACK ((size_t)8 * 1024 * 1024)\n", Read("cs2x_gc_boehm_threads.c"));
+        Assert.Contains("#elif defined(CS2X_LINUX) || defined(CS2X_MACOS)\n", Read("cs2x_gc_boehm_threads.c"));
+    }
+}
+
+/// <summary>
+/// A program for macOS asks the system what it runs on before it does anything else, and ends
+/// where that is not what it was built for (cs2x_require_own_processor in cs2x_runtime.c): on
+/// another kind of processor, and on a system that says it is not macOS. It is the test of
+/// <see cref="LinuxStartTests"/> for a Mac, with what a Mac has.
+///
+/// A Mac has one system and one processor, and nothing here runs a program under the
+/// translation of another (AGENTS.md, "Targets and Platforms"). So the program is told the
+/// answer: a library that is loaded with the started program only (DYLD_INSERT_LIBRARIES)
+/// stands in for two functions of the system (the section "__DATA,__interpose" of the library
+/// names them): uname, which says what two environment variables of the test name, and
+/// sysctlbyname for the one name that says whether macOS translates the program (Rosetta),
+/// which says what a third one names. The program, its check and its exit are the real ones.
+/// </summary>
+public sealed class MacStartTests
+{
+    private const string Told =
+        "#include <errno.h>\n" +
+        "#include <stdlib.h>\n" +
+        "#include <string.h>\n" +
+        "#include <sys/types.h>\n" +
+        "#include <sys/sysctl.h>\n" +
+        "#include <sys/utsname.h>\n" +
+        "\n" +
+        "static int told_uname(struct utsname* said)\n" +
+        "{\n" +
+        "    const char* system = getenv(\"CS2X_TEST_UNAME_SYSTEM\");\n" +
+        "    const char* machine = getenv(\"CS2X_TEST_UNAME_MACHINE\");\n" +
+        "    memset(said, 0, sizeof(*said));\n" +
+        "    strcpy(said->sysname, system != NULL ? system : \"\");\n" +
+        "    strcpy(said->machine, machine != NULL ? machine : \"\");\n" +
+        "    return 0;\n" +
+        "}\n" +
+        "\n" +
+        "static int told_sysctlbyname(const char* name, void* value, size_t* size, void* new_value, size_t new_size)\n" +
+        "{\n" +
+        "    const char* translated = getenv(\"CS2X_TEST_TRANSLATED\");\n" +
+        "    if (strcmp(name, \"sysctl.proc_translated\") != 0 || translated == NULL) return sysctlbyname(name, value, size, new_value, new_size);\n" +
+        "    if (translated[0] == 'n')\n" +
+        "    {\n" +
+        "        errno = ENOENT;\n" +
+        "        return -1;\n" +
+        "    }\n" +
+        "    *(int*)value = atoi(translated);\n" +
+        "    *size = sizeof(int);\n" +
+        "    return 0;\n" +
+        "}\n" +
+        "\n" +
+        "typedef struct { const void* stand_in; const void* function; } told_pair;\n" +
+        "__attribute__((used)) static const told_pair told_pairs[] __attribute__((section(\"__DATA,__interpose\"))) =\n" +
+        "{\n" +
+        "    { (const void*)(unsigned long)&told_uname, (const void*)(unsigned long)&uname },\n" +
+        "    { (const void*)(unsigned long)&told_sysctlbyname, (const void*)(unsigned long)&sysctlbyname }\n" +
+        "};\n";
+
+    [Fact]
+    public void A_program_for_macOS_ends_at_once_where_it_was_not_built_for()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Needs macOS to run a program built for it.");
+        CpuArchitecture? processor = TestEnvironment.MachineProcessor;
+        Assert.SkipUnless(processor is CpuArchitecture.X64 or CpuArchitecture.Arm64, "A Mac has an x64 or an ARM64 processor.");
+        CToolchain? toolchain = CToolchainLocator.Find("clang");
+        Assert.SkipWhen(toolchain == null, "C compiler 'clang' was not found on this machine.");
+
+        CCompileResult compiled = TestEnvironment.Transpile("Apps/HelloWorld", COutputMode.SingleFile, BuildOptions.Default, "start-clang");
+        Assert.True(compiled.Success, "Transpiling failed:\n" + string.Join("\n", compiled.Diagnostics));
+        Assert.True(compiled.Emit!.PlatformSettings.ChecksProcessorAtStart);
+        CBuildResult built = CBuilder.Build(compiled.Emit, toolchain!);
+        Assert.True(built.Success, $"Building with clang failed:\n{built.Log}");
+
+        string folder = Path.GetDirectoryName(built.ExecutablePath!)!;
+        string source = Path.Combine(folder, "told.c");
+        string library = Path.Combine(folder, "told.dylib");
+        File.WriteAllText(source, Told);
+        var arguments = new List<string>(CBuilder.SystemOptions(toolchain!, compiled.Emit.PlatformSettings.Platform)) { "-dynamiclib", source, "-o", library };
+        ProcessResult made = ProcessRunner.Run(toolchain!.CompilerPath, arguments, environment: toolchain.Environment, timeout: TimeSpan.FromMinutes(2));
+        Assert.True(made.ExitCode == 0, "Building the library failed:\n" + made.Output);
+
+        bool x64 = processor == CpuArchitecture.X64;
+        string own = x64 ? "x86_64" : "arm64";
+        string other = x64 ? "arm64" : "x86_64";
+        CpuArchitecture otherProcessor = x64 ? CpuArchitecture.Arm64 : CpuArchitecture.X64;
+        string built64 = x64 ? "x64" : "ARM64";
+        string expected = TestEnvironment.ExpectedOutput("Apps/HelloWorld", BuildOptions.Default);
+
+        ProcessResult Start(string system, string machine, string translated)
+        {
+            var environment = new Dictionary<string, string>
+            {
+                ["DYLD_INSERT_LIBRARIES"] = library,
+                ["CS2X_TEST_UNAME_SYSTEM"] = system,
+                ["CS2X_TEST_UNAME_MACHINE"] = machine,
+                ["CS2X_TEST_TRANSLATED"] = translated
+            };
+            ProcessResult run = ProcessRunner.Run(built.ExecutablePath!, Array.Empty<string>(), environment: environment, timeout: TimeSpan.FromMinutes(2));
+            Assert.False(run.TimedOut, "The program did not finish in time.\n" + run.Output);
+            return run;
+        }
+
+        void Runs(string system, string machine, string translated)
+        {
+            ProcessResult run = Start(system, machine, translated);
+            Assert.Equal("", run.StandardError);
+            Assert.Equal(expected, TestEnvironment.NormalizeNewlines(run.StandardOutput));
+            Assert.Equal(0, run.ExitCode);
+        }
+
+        void Ends(string system, string machine, string translated, string said)
+        {
+            ProcessResult run = Start(system, machine, translated);
+            Assert.Equal("", run.StandardOutput);
+            Assert.Equal(said, TestEnvironment.NormalizeNewlines(run.StandardError));
+            Assert.Equal(CPlatformSettings.WrongSystemExitCode, run.ExitCode);
+        }
+
+        // Its own system and processor: on a Mac that can translate and does not ("0"), and on one that has no translation at all ("none").
+        Runs("Darwin", own, "0");
+        Runs("Darwin", own, "none");
+
+        // An x64 program that macOS translates on a Mac with an ARM64 processor (Rosetta) is told that the machine is "x86_64". It asks, and ends.
+        if (x64) Ends("Darwin", "x86_64", "1", TestEnvironment.WrongProcessorMessage(CpuArchitecture.X64, CpuArchitecture.Arm64));
+
+        // Another kind of processor, with a name and without one.
+        Ends("Darwin", other, "0", TestEnvironment.WrongProcessorMessage(processor!.Value, otherProcessor));
+        Ends("Darwin", "riscv64", "none", TestEnvironment.WrongProcessorMessage(processor.Value, CpuArchitecture.RiscV64));
+        Ends("Darwin", "Power Macintosh", "none",
+            $"CS2X: this program was built for {built64} processors and this machine has another kind of processor. " +
+            "A CS2X program runs only on the kind of processor it was built for. " +
+            $"Build it for this machine (cs2x --platform), or run it on a machine with {built64} processors.\n");
+
+        // Another system, whatever its processor.
+        Ends("Linux", own, "0",
+            "CS2X: this program was built for macOS and this system is Linux. A CS2X program runs only on the system it was built for. " +
+            "Build it for this system (cs2x --platform), or run it on macOS.\n");
+
+        // And without the library, on the machine as it is.
+        ProcessResult plain = ProcessRunner.Run(built.ExecutablePath!, Array.Empty<string>(), timeout: TimeSpan.FromMinutes(2));
+        Assert.Equal(expected, TestEnvironment.NormalizeNewlines(plain.StandardOutput));
+        Assert.Equal("", plain.StandardError);
+        Assert.Equal(0, plain.ExitCode);
+    }
+}

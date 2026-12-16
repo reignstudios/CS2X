@@ -317,13 +317,13 @@ internal static class TestEnvironment
     // ---- GCC --------------------------------------------------------------------------------------
 
     /// <summary>
-    /// True when the tests of GCC are part of this test run: everywhere but on Windows, where
-    /// GCC is not a compiler CS2X builds with (DOCS.md, "Compilers"). A run on Windows has
-    /// nothing of them: no test is listed, run or skipped (TheoryWhen, GccData). Where they
+    /// True when the tests of GCC are part of this test run: everywhere but on Windows and on
+    /// macOS, where GCC is not a compiler CS2X builds with (DOCS.md, "Compilers"). A run there
+    /// has nothing of them: no test is listed, run or skipped (TheoryWhen, GccData). Where they
     /// are part of the run and the machine has no GCC, they are reported as skipped, like the
     /// tests of any compiler that is not installed.
     /// </summary>
-    public static bool GccInThisRun => !OperatingSystem.IsWindows();
+    public static bool GccInThisRun => !OperatingSystem.IsWindows() && !OperatingSystem.IsMacOS();
 
     // ---- Visual C++ -------------------------------------------------------------------------------
 

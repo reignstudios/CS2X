@@ -377,17 +377,20 @@ public sealed class ThreadEmitTests
     [Fact]
     public void A_platform_without_a_stack_switch_gets_the_nested_kind_and_refuses_the_other()
     {
-        // No profile exists for macOS yet; this is what a macOS host is described as. The C runtime has a stack switch for Windows and Linux only.
-        NativePlatform mac = PlatformCatalog.ForHost(OperatingSystemFamily.MacOS, new Version(14, 0), CpuArchitecture.Arm64, 64, Endianness.Little);
-        Assert.Equal(ThreadSupport.Preemptive, mac.Threads);
-        Assert.False(CPlatformSettings.For(mac).HasStackSwitch);
+        // A system CS2X does not know that has threads of its own. The C runtime has a stack switch for Windows and Linux only.
+        NativePlatform other = new(
+            "othersystem", "1", null, "another system, x64",
+            OperatingSystemFamily.Other, new Version(1, 0), CpuArchitecture.X64, 64, Endianness.Little,
+            Array.Empty<string>(), ExecutableFormat.Other) { Threads = ThreadSupport.Preemptive };
+        Assert.Equal(ThreadSupport.Preemptive, other.Threads);
+        Assert.False(CPlatformSettings.For(other).HasStackSwitch);
         Assert.True(CPlatformSettings.For(Assert.IsType<NativePlatform>(PlatformCatalog.Find("win-xp"))).HasStackSwitch);
 
-        CCompileResult best = CompileFor(mac, CThreadEmulation.Best, "mac-best");
+        CCompileResult best = CompileFor(other, CThreadEmulation.Best, "other-best");
         Assert.True(best.Success, string.Join("\n", best.Diagnostics));
         Assert.Equal(CThreadModel.Nested, best.Emit!.ThreadModel);
 
-        CCompileResult refused = CompileFor(mac, CThreadEmulation.Stackful, "mac-stackful");
+        CCompileResult refused = CompileFor(other, CThreadEmulation.Stackful, "other-stackful");
         Assert.False(refused.Success);
         Assert.Null(refused.Emit);
         string message = Assert.Single(refused.Diagnostics, diagnostic => diagnostic.IsError).ToString();
@@ -395,8 +398,8 @@ public sealed class ThreadEmitTests
         Assert.Contains("Thread emulation with a stack per thread (--thread-emulation=stackful) is not available for platform", message);
         Assert.Contains("Use --thread-emulation=nested, or --thread-emulation to get the best there is.", message);
 
-        // Real threads are written for Windows, Linux and the hosted platforms so far. Another system that has threads says so, and what to do.
-        CCompileResult real = CompileFor(mac, CThreadEmulation.None, "mac-real");
+        // Real threads are written for Windows, Linux, macOS and the hosted platforms so far. Another system that has threads says so, and what to do.
+        CCompileResult real = CompileFor(other, CThreadEmulation.None, "other-real");
         Assert.False(real.Success);
         string notYet = Assert.Single(real.Diagnostics, diagnostic => diagnostic.IsError).ToString();
         Assert.Contains("real threads are not implemented yet for platform", notYet);

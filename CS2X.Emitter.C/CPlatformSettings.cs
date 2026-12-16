@@ -26,7 +26,8 @@ public enum CStandard
 ///   Windows 7 and later                          C11          the compilers CS2X builds with for these systems
 ///                                                             have it (MSVC from Visual Studio 2019 16.8, Clang
 ///                                                             from 3.1)
-///   Linux, macOS (the host, without a profile)   C11          GCC from 4.9 and Clang from 3.1 have it
+///   Linux, macOS                                 C11          GCC from 4.9 and Clang from 3.1 have it (on macOS
+///                                                             the Clang of Apple's build tools, the only compiler)
 ///   WebAssembly, asm.js, Portable Native Client  C11          their compilers are Clang (Emscripten; the PNaCl
 ///                                                             toolchain of Pepper 37 is Clang 3.4)
 ///   Native Client                                C99          its compiler in the SDK of Pepper 37 is GCC 4.4.3,
@@ -58,6 +59,13 @@ public enum CStandard
 ///
 /// The linker's own minimum for these two fields is 5.01 on x86 and 5.02 on x64 (/SUBSYSTEM in
 /// Microsoft's linker reference), which is exactly what the two Windows XP platforms ask for.
+///
+/// macOS. The oldest system the program must run on is the version in the platform's name. It
+/// is given to the compiler with the processor (--target=x86_64-apple-macos11.0,
+/// --target=arm64-apple-macos11.0: CBuilder.SystemOptions), which writes it into the executable
+/// (its "minimum deployment target"; Apple: "Xcode build settings reference",
+/// MACOSX_DEPLOYMENT_TARGET), so an older macOS refuses to start the program, and the headers
+/// of the system declare only what that version has.
 ///
 /// Identifiers. C89 only guarantees 31 significant characters in an internal name and 6 in an
 /// external one; C99 guarantees 63 and 31. Generated names are longer than that and are not
@@ -94,6 +102,8 @@ public sealed class CPlatformSettings
 
     private bool IsLinux => Native?.OperatingSystem == OperatingSystemFamily.Linux;
 
+    private bool IsMacOS => Native?.OperatingSystem == OperatingSystemFamily.MacOS;
+
     /// <summary>The newest C standard the native runtime may use for this platform, and the one the C compiler is asked for.</summary>
     public CStandard Standard { get; }
 
@@ -118,19 +128,21 @@ public sealed class CPlatformSettings
     /// Other platforms get an entry here when the runtime gets a stack switch for them; until
     /// then their threads can only be emulated without one (CThreadModel.Nested). No hosted
     /// platform has one: a WebAssembly or asm.js program cannot reach its own stack, and Native
-    /// Client has no call for it.
+    /// Client has no call for it. macOS has none either, and needs none: a program for it always
+    /// has real threads (<see cref="AllowsThreadEmulation"/>).
     /// </summary>
     public bool HasStackSwitch => IsWindows || IsLinux;
 
     /// <summary>
     /// True when a program for this platform may be built with thread emulation
-    /// ("cs2x --thread-emulation", any kind). Everywhere but on a standard Linux: such a system
-    /// has threads of its own, a program for it always uses them, and nothing is built or tested
-    /// for anything else there. An embedded Linux may lack what real threads need, so there the
-    /// option is allowed, and without it a program has real threads as well. On Windows the
-    /// option is for testing the emulation, and a hosted platform may need it (asmjs).
+    /// ("cs2x --thread-emulation", any kind). Everywhere but on a standard Linux and on macOS:
+    /// such a system has threads of its own, a program for it always uses them, and nothing is
+    /// built or tested for anything else there. An embedded Linux may lack what real threads
+    /// need, so there the option is allowed, and without it a program has real threads as well.
+    /// There is no macOS for a device. On Windows the option is for testing the emulation, and
+    /// a hosted platform may need it (asmjs).
     /// </summary>
-    public bool AllowsThreadEmulation => !(IsLinux && Native!.SystemKind == SystemKind.Standard);
+    public bool AllowsThreadEmulation => !(IsLinux && Native!.SystemKind == SystemKind.Standard) && !IsMacOS;
 
     /// <summary>
     /// True when the C runtime can run the threads of a program as threads of the system on this
@@ -139,28 +151,28 @@ public sealed class CPlatformSettings
     /// version with a profile has (Windows XP and later, per Microsoft's documentation of each),
     /// and the hosted platforms that have threads, which all have POSIX threads: WebAssembly
     /// (Emscripten's pthreads, each thread a worker of the host), Native Client and Portable
-    /// Native Client. Linux has POSIX threads too, and is built and run with them. Any other
-    /// platform with POSIX threads gets an entry here when it is tested.
+    /// Native Client. Linux and macOS have POSIX threads too, and are built and run with them.
+    /// Any other platform with POSIX threads gets an entry here when it is tested.
     /// </summary>
-    public bool HasNativeThreads => Threads == ThreadSupport.Preemptive && (IsWindows || IsLinux || Hosted != null);
+    public bool HasNativeThreads => Threads == ThreadSupport.Preemptive && (IsWindows || IsLinux || IsMacOS || Hosted != null);
 
     /// <summary>
     /// True when the system of this platform can stop a thread wherever it is and hand out its
     /// registers, which is how PortableGC stops the threads of a program for a collection
-    /// (Windows: SuspendThread, GetThreadContext; Linux: a signal sent to the thread, whose
-    /// handler runs on the thread's own stack with the registers on it). No hosted platform
+    /// (Windows: SuspendThread, GetThreadContext; Linux and macOS: a signal sent to the thread,
+    /// whose handler runs on the thread's own stack with the registers on it). No hosted platform
     /// can: a WebAssembly thread is a worker of its host, and Native Client has no call for it.
     /// There the threads stop when the collector asks them to (cs2x_gc_portable.h, "Real
     /// threads that stop when they are asked"), which costs a poll in every loop.
     /// </summary>
-    public bool HasThreadSuspend => IsWindows || IsLinux;
+    public bool HasThreadSuspend => IsWindows || IsLinux || IsMacOS;
 
     /// <summary>
     /// True when PortableGC can find what running code holds by reading the registers and the
     /// stack of the program on this platform (register scanning): cs2x_gc_portable.c knows how
     /// to find the ends of a stack there, and cs2x_gc_portable_threads.c how to stop a thread
-    /// and read its registers. So far that is Windows on x86, x64 and ARM64, Linux, and Native
-    /// Client and Portable Native Client, whose programs are machine code with a stack and
+    /// and read its registers. So far that is Windows on x86, x64 and ARM64, Linux, macOS, and
+    /// Native Client and Portable Native Client, whose programs are machine code with a stack and
     /// registers like any other (measured there: equal to a shadow stack or faster, up to 1.3
     /// times in code that allocates and many times in recursion).
     ///
@@ -168,6 +180,7 @@ public sealed class CPlatformSettings
     /// (a stack that grows down, the C compiler's own way of putting the registers a function
     /// must preserve into its frame, and a signal handler that runs on the stack of the thread
     /// it stops), so nothing in it names a processor. It is built and run on x64 so far.
+    /// macOS has it the same way, with the same code, on x64 and on ARM64.
     ///
     /// A platform has one way, and this says which: the stack is read wherever it can be, and
     /// a shadow stack (CEmitter.Collector.cs) is only for a platform that cannot run without
@@ -183,7 +196,7 @@ public sealed class CPlatformSettings
     /// </summary>
     public bool HasStackScan => IsWindows
         ? Native!.Architecture is CpuArchitecture.X86 or CpuArchitecture.X64 or CpuArchitecture.Arm64
-        : IsLinux || Hosted is { Code: HostedCode.NativeClient or HostedCode.PortableNativeClient };
+        : IsLinux || IsMacOS || Hosted is { Code: HostedCode.NativeClient or HostedCode.PortableNativeClient };
 
     /// <summary>
     /// True when the main function of a program tells PortableGC where the stack it runs on
@@ -202,14 +215,16 @@ public sealed class CPlatformSettings
     /// another processor is never refused. The check asks the system, so a platform with a
     /// system the runtime does not know yet needs its part there when it is added
     /// (<see cref="ChecksProcessorAtStart"/>). A Linux program ends with the same code when
-    /// the system it is started on says that it is not Linux.
+    /// the system it is started on says that it is not Linux, and a macOS program when the
+    /// system says that it is not macOS.
     /// </summary>
     public const int WrongSystemExitCode = 70;
 
     /// <summary>
     /// True when cs2x_runtime.c knows how to ask the system of this platform for the processor of
-    /// the machine. So far that is Windows and Linux (macOS gets its part when it is added), for
-    /// x86, x64 and ARM64, and Linux for 64-bit RISC-V. A
+    /// the machine. So far that is Windows and Linux for x86, x64 and ARM64, Linux for 64-bit
+    /// RISC-V, and macOS for x64 and ARM64 (an x64 program that macOS translates on an ARM64
+    /// Mac, with Rosetta, says so and ends). A
     /// hosted program has no such check, and needs none:
     /// what it runs on is its host, and the host decides. WebAssembly, asm.js and Portable Native
     /// Client programs have no processor of their own, so there is none to be wrong; the host
@@ -218,7 +233,8 @@ public sealed class CPlatformSettings
     /// </summary>
     public bool ChecksProcessorAtStart =>
         ((IsWindows || IsLinux) && Native!.Architecture is CpuArchitecture.X86 or CpuArchitecture.X64 or CpuArchitecture.Arm64)
-        || (IsLinux && Native!.Architecture == CpuArchitecture.RiscV64);
+        || (IsLinux && Native!.Architecture == CpuArchitecture.RiscV64)
+        || (IsMacOS && Native!.Architecture is CpuArchitecture.X64 or CpuArchitecture.Arm64);
 
     /// <summary>
     /// With PortableGC, the least a program allocates between two collections, in bytes, when
@@ -231,6 +247,7 @@ public sealed class CPlatformSettings
     ///   Windows, every version                      1 MB
     ///   Linux (linux-standard, linux-embedded,      1 MB
     ///   and a Linux machine no profile describes)
+    ///   macOS, every version                        1 MB
     ///   hosted (WebAssembly, asm.js, Native         64 KB, the collector's own number
     ///   Client, Portable Native Client)
     ///   anything else                               64 KB, the collector's own number
@@ -240,13 +257,14 @@ public sealed class CPlatformSettings
     /// data on one thread (Tests/Apps/GarbageCollection) takes the same, and a program holds up
     /// to 1 MB more garbage. 4 MB takes 30 to 45 % off both and is slower for a program that
     /// keeps nothing alive, for 2.5 to 4 MB more memory; it is no platform's number, and a
-    /// build that wants it names it.
+    /// build that wants it names it. macOS has the number of the other two PC systems; it was
+    /// not measured again there.
     ///
     /// It is given to the compiler (CBuilder.Build) and not written into the generated C, which
     /// is the same for every value; a build that names a number has that one instead, in the
     /// program as well.
     /// </summary>
-    public long? PortableMinimumAllocation => IsWindows || IsLinux ? 1024 * 1024 : null;
+    public long? PortableMinimumAllocation => IsWindows || IsLinux || IsMacOS ? 1024 * 1024 : null;
 
     /// <summary>
     /// With BoehmGC, the least a program allocates between two collections, in bytes, or null
@@ -271,6 +289,23 @@ public sealed class CPlatformSettings
     /// the generated C is the same with any value.
     /// </summary>
     public long? BoehmMinimumAllocation => IsWindows ? 1024 * 1024 : null;
+
+    /// <summary>
+    /// Macros the build of BoehmGC is given for this platform beyond those of every build
+    /// (CBuilder.BuildBoehm). They are settings BoehmGC has for whoever builds it (its
+    /// README.macros); its source is not changed.
+    ///
+    ///   platform   macro                   why
+    ///   macOS      NO_EXECUTE_PERMISSION   BoehmGC asks the system for heap memory that may be
+    ///                                      executed unless it is built with this macro (its own
+    ///                                      configure and CMake builds define it). macOS on Apple
+    ///                                      silicon gives a program no such memory, and the
+    ///                                      program ends when it starts ("Cannot allocate
+    ///                                      executable pages"). A CS2X program executes nothing
+    ///                                      in its heap. Both processors are built alike.
+    ///   others     none
+    /// </summary>
+    public IReadOnlyList<string> BoehmDefines => IsMacOS ? new[] { "NO_EXECUTE_PERMISSION" } : Array.Empty<string>();
 
     /// <summary>
     /// How the generic collections keep their items on this platform unless the build says

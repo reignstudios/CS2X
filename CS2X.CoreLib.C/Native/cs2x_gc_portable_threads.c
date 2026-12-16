@@ -66,6 +66,22 @@
  *   sleep, which the thread runtime goes on with for the time that was left
  *   (cs2x_threads_native.c).
  *
+ * Stopping the others by suspending them (macOS)
+ *
+ *   The same as on Linux, with the same code: a signal sent to one thread, whose handler
+ *   runs on the stack of that thread with all its registers on it (Apple, the manual pages
+ *   of macOS: "pthread_kill(3)", "sigaction(2)", "sigsuspend(2)", "sem_post(2)"). Three
+ *   things macOS has differently:
+ *
+ *     the signals     macOS has no signals without a meaning (no real-time signals), so the
+ *                     two are the ones it leaves to a program, SIGUSR1 and SIGUSR2.
+ *     the semaphore   macOS has no semaphore without a name (sem_init fails there), so the
+ *                     one that counts the stopped threads is made with a name and the name
+ *                     is taken away at once: no other program ever sees it.
+ *     the stack       macOS gives a thread a stack of 512 KB where the main thread has
+ *                     8 MB. A thread a program starts gets 8 MB as well, so that what runs
+ *                     in Main runs in a thread; only the pages it touches use memory.
+ *
  * Stopping the others by asking them (CS2X_GC_COOPERATIVE: every hosted platform)
  *
  *   Where the system cannot suspend a thread and hand out its registers, no thread is
@@ -717,14 +733,59 @@ int cs2x_gc_thread_start(cs2x_thread* thread)
     return 1;
 }
 
-#elif defined(CS2X_LINUX)
-/* ---- Stopping the others by suspending them (Linux) --------------------------------------------- */
+#elif defined(CS2X_LINUX) || defined(CS2X_MACOS)
+/* ---- Stopping the others by suspending them (Linux, macOS) -------------------------------------- */
 
 #include <errno.h>
 #include <pthread.h>
 #include <semaphore.h>
 #include <signal.h>
 
+#if defined(CS2X_MACOS)
+#include <fcntl.h>
+#include <stdio.h>
+#include <unistd.h>
+
+/*
+ * macOS: the two signals the system leaves to a program (Apple: "signal(3)", SIGUSR1 and
+ * SIGUSR2, "User defined signal 1" and "2"). It has no real-time signals. A CS2X program has
+ * no other use for a signal.
+ */
+#define CS2X_GC_SIGNAL_STOP SIGUSR1
+#define CS2X_GC_SIGNAL_START SIGUSR2
+
+/* The stack of a thread the program starts: 8 MB, which is what the main thread of a macOS program has. */
+#define CS2X_GC_THREAD_STACK ((size_t)8 * 1024 * 1024)
+
+/* Counts the threads that have stopped and that the collecting thread has not counted yet. */
+static sem_t* cs2x_gc_stopped_semaphore = NULL;
+#define CS2X_GC_STOPPED cs2x_gc_stopped_semaphore
+
+/*
+ * A semaphore of macOS has a name (Apple: "sem_open(2)"; sem_init is not implemented there).
+ * The name holds the number of the process, so no two programs that run ask for the same,
+ * and it is taken away as soon as the semaphore exists (sem_unlink): the semaphore lives
+ * as long as the program has it open. A name a program left behind that ended between the
+ * two calls is passed over.
+ */
+static int cs2x_gc_stopped_init(void)
+{
+    char name[32];
+    int attempt;
+    for (attempt = 0; attempt < 64; attempt++)
+    {
+        sprintf(name, "/cs2x-%ld-%d", (long)getpid(), attempt);
+        cs2x_gc_stopped_semaphore = sem_open(name, O_CREAT | O_EXCL, 0600, 0);
+        if (cs2x_gc_stopped_semaphore != SEM_FAILED)
+        {
+            (void)sem_unlink(name);
+            return 1;
+        }
+        if (errno != EEXIST) return 0;
+    }
+    return 0;
+}
+#else
 /*
  * The signal that stops a thread and the one that lets it go on. They are two of the
  * signals the system keeps for a program's own use and gives no meaning to (The Linux
@@ -735,10 +796,17 @@ int cs2x_gc_thread_start(cs2x_thread* thread)
 #define CS2X_GC_SIGNAL_STOP (SIGRTMIN + 5)
 #define CS2X_GC_SIGNAL_START (SIGRTMIN + 6)
 
-static pthread_mutex_t cs2x_gc_mutex = PTHREAD_MUTEX_INITIALIZER;
-
 /* Counts the threads that have stopped and that the collecting thread has not counted yet. */
-static sem_t cs2x_gc_stopped;
+static sem_t cs2x_gc_stopped_semaphore;
+#define CS2X_GC_STOPPED (&cs2x_gc_stopped_semaphore)
+
+static int cs2x_gc_stopped_init(void)
+{
+    return sem_init(&cs2x_gc_stopped_semaphore, 0, 0) == 0;
+}
+#endif
+
+static pthread_mutex_t cs2x_gc_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 static pthread_t cs2x_gc_main_handle;
 
@@ -772,7 +840,7 @@ static void cs2x_gc_stop_handler(int signal)
     (void)signal;
     self->context = (void*)((size_t)&here & ~(sizeof(void*) - 1));
     cs2x_volatile_write_32(&self->stopped, 1);
-    (void)sem_post(&cs2x_gc_stopped);
+    (void)sem_post(CS2X_GC_STOPPED);
 
     (void)sigfillset(&others);
     (void)sigdelset(&others, CS2X_GC_SIGNAL_START);
@@ -823,7 +891,7 @@ void cs2x_gc_world_stop(void)
     }
     while (asked > 0)
     {
-        if (sem_wait(&cs2x_gc_stopped) == 0)
+        if (sem_wait(CS2X_GC_STOPPED) == 0)
         {
             asked--;
         }
@@ -872,7 +940,7 @@ void cs2x_gc_threads_init(void)
     /* A call of the system that the signal interrupts is made again (SA_RESTART), so the program sees nothing of a collection. */
     action.sa_flags = SA_RESTART;
     action.sa_handler = cs2x_gc_stop_handler;
-    if (sem_init(&cs2x_gc_stopped, 0, 0) != 0 || sigaction(CS2X_GC_SIGNAL_STOP, &action, NULL) != 0)
+    if (!cs2x_gc_stopped_init() || sigaction(CS2X_GC_SIGNAL_STOP, &action, NULL) != 0)
     {
         cs2x_fatal("the garbage collector cannot set up the signals that stop the threads of the program");
     }
@@ -941,6 +1009,7 @@ int cs2x_gc_thread_start(cs2x_thread* thread)
     /*
      * Nobody joins the thread of the system: Thread.Join waits for the state of the Thread
      * object. Its stack has the size the system gives a thread, and gets its memory as it grows.
+     * On macOS that size is the one of the main thread (CS2X_GC_THREAD_STACK).
      */
     if (pthread_attr_init(&attributes) != 0)
     {
@@ -948,6 +1017,9 @@ int cs2x_gc_thread_start(cs2x_thread* thread)
         return 0;
     }
     (void)pthread_attr_setdetachstate(&attributes, PTHREAD_CREATE_DETACHED);
+#if defined(CS2X_GC_THREAD_STACK)
+    (void)pthread_attr_setstacksize(&attributes, CS2X_GC_THREAD_STACK);
+#endif
     (void)sigemptyset(&stop);
     (void)sigaddset(&stop, CS2X_GC_SIGNAL_STOP);
 
@@ -980,7 +1052,7 @@ int cs2x_gc_thread_start(cs2x_thread* thread)
 }
 
 #else
-#error "CS2X: PortableGC stops the threads of a program by suspending them on Windows and on Linux only. For another system the emitter builds the program with CS2X_GC_COOPERATIVE."
+#error "CS2X: PortableGC stops the threads of a program by suspending them on Windows, on Linux and on macOS only. For another system the emitter builds the program with CS2X_GC_COOPERATIVE."
 #endif
 
 #endif /* cs2x-feature */

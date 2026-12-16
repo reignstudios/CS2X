@@ -17,12 +17,12 @@
 #include <string.h>
 #include <time.h>
 
-#if defined(CS2X_LINUX)
+#if defined(CS2X_LINUX) || defined(CS2X_MACOS)
 #include <errno.h>
-#if defined(CS2X_THREADS_FIBERS)
+#endif
+#if defined(CS2X_LINUX) && defined(CS2X_THREADS_FIBERS)
 #include <sys/mman.h>
 #include <ucontext.h>
-#endif
 #endif
 
 /* What a thread waits for (cs2x_thread.wait). */
@@ -154,12 +154,13 @@ static void cs2x_idle(cs2x_int64 microseconds)
     Sleep((unsigned long)((microseconds + 999) / 1000));
 }
 
-#elif defined(CS2X_LINUX)
+#elif defined(CS2X_LINUX) || defined(CS2X_MACOS)
 
 /*
  * The clock that counts real time and is never set (POSIX: clock_gettime, CLOCK_MONOTONIC),
  * and a wait that uses no processor time (nanosleep). A signal ends that wait early and it
- * says how much is left, so it goes on from there.
+ * says how much is left, so it goes on from there. macOS has both as well (clock_gettime
+ * from macOS 10.12 on).
  */
 static cs2x_int64 cs2x_now(void)
 {
@@ -593,6 +594,7 @@ static void* cs2x_fiber_new(void)
 #define CS2X_FIBER_DELETE(fiber) ((void)munmap(((cs2x_fiber*)(fiber))->memory, CS2X_FIBER_STACK))
 
 #else
+/* macOS is here on purpose: a program for it always has real threads (CPlatformSettings.AllowsThreadEmulation). */
 #error "CS2X: thread emulation with a stack per thread has no stack switch for this system."
 #endif
 

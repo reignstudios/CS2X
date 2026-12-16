@@ -86,6 +86,29 @@ cs2x_double cs2x_double_infinity = 0.0;
 #define CS2X_PROCESSOR 0x5064
 #define CS2X_PROCESSOR_NAME "64-bit RISC-V"
 #endif
+#elif defined(CS2X_MACOS)
+/*
+ * macOS: the same rule, and the same answer for the system itself as on Linux. The program
+ * asks what it runs on before it does anything else:
+ *
+ *   uname     sysname is the system, "Darwin" for macOS. Anything else is another system,
+ *             and the program says so and ends. machine is the processor: "x86_64", "arm64".
+ *   sysctl    A Mac with an ARM64 processor can start an x64 program: macOS translates it
+ *             (Rosetta), and tells the program that the machine is "x86_64". Whether a
+ *             program is being translated is "sysctl.proc_translated" (Apple: "About the
+ *             Rosetta translation environment", "Determine whether your app is running as a
+ *             translated binary"): 1 when it is, 0 when not, and no such name on a system
+ *             that has no translation. A translated program is on an ARM64 machine.
+ *
+ * No Mac with an x64 processor starts an ARM64 program, so that one needs no question.
+ */
+#if defined(__x86_64__)
+#define CS2X_PROCESSOR 0x8664
+#define CS2X_PROCESSOR_NAME "x64"
+#elif defined(__aarch64__) || defined(__arm64__)
+#define CS2X_PROCESSOR 0xaa64
+#define CS2X_PROCESSOR_NAME "ARM64"
+#endif
 #endif
 
 #if defined(CS2X_PROCESSOR)
@@ -134,24 +157,42 @@ static unsigned cs2x_machine_processor(void)
     return 0;
 }
 
-#else /* CS2X_LINUX */
+#else /* CS2X_LINUX, CS2X_MACOS */
 
 #include <sys/utsname.h>
+
+#if defined(CS2X_MACOS)
+#include <sys/types.h>
+#include <sys/sysctl.h>
+#define CS2X_SYSTEM "macOS"
+#define CS2X_SYSTEM_SAYS "Darwin"
+#else
+#define CS2X_SYSTEM "Linux"
+#define CS2X_SYSTEM_SAYS "Linux"
+#endif
 
 static unsigned cs2x_machine_processor(void)
 {
     struct utsname said;
     const char* machine;
     if (uname(&said) != 0) return CS2X_PROCESSOR;
-    if (strcmp(said.sysname, "Linux") != 0)
+    if (strcmp(said.sysname, CS2X_SYSTEM_SAYS) != 0)
     {
-        fputs("CS2X: this program was built for Linux and this system is ", stderr);
+        fputs("CS2X: this program was built for " CS2X_SYSTEM " and this system is ", stderr);
         fputs(said.sysname, stderr);
-        fputs(". A CS2X program runs only on the system it was built for. Build it for this system (cs2x --platform), or run it on Linux.\n", stderr);
+        fputs(". A CS2X program runs only on the system it was built for. Build it for this system (cs2x --platform), or run it on " CS2X_SYSTEM ".\n", stderr);
         fflush(stderr);
         exit(70);
     }
     machine = said.machine;
+#if defined(CS2X_MACOS)
+    {
+        int translated = 0;
+        size_t size = sizeof(translated);
+        if (sysctlbyname("sysctl.proc_translated", &translated, &size, NULL, 0) == 0 && translated == 1) return 0xaa64;
+    }
+    if (strncmp(machine, "arm64", 5) == 0) return 0xaa64;
+#endif
     if (strcmp(machine, "x86_64") == 0) return 0x8664;
     if (strncmp(machine, "aarch64", 7) == 0) return 0xaa64;
     if (machine[0] == 'i' && machine[1] >= '3' && machine[1] <= '6' && strcmp(machine + 2, "86") == 0)

@@ -146,7 +146,7 @@ public static class Program
                         {
                             Console.Error.WriteLine(
                                 $"cs2x: '{value}' is not a least allocation between two collections. --gc-min-allocation takes a whole number of kilobytes " +
-                                $"from {least} to {most}. Without it a program has 1024 (1 MB) on Windows and Linux platforms and 64 on hosted platforms.");
+                                $"from {least} to {most}. Without it a program has 1024 (1 MB) on Windows, Linux and macOS platforms and 64 on hosted platforms.");
                             return ExitUsage;
                         }
                         emitterOptions.CollectorMinimumAllocation = kilobytes * 1024;
@@ -1063,7 +1063,8 @@ public static class Program
 
             // What it can build for decides which platforms it is refused for (CToolchain.CannotBuildFor).
             string oldest = toolchain.MinimumOperatingSystemVersion != null ? $" {toolchain.MinimumOperatingSystemVersion} and later" : "";
-            Console.WriteLine($"  builds for {toolchain.OperatingSystem}{oldest}, {PlatformCatalog.ArchitectureName(toolchain.Architecture)}");
+            string processors = string.Join(" and ", new[] { toolchain.Architecture }.Concat(toolchain.OtherArchitectures).Select(PlatformCatalog.ArchitectureName));
+            Console.WriteLine($"  builds for {PlatformCatalog.SystemName(toolchain.OperatingSystem)}{oldest}, {processors}");
 
             // A compiler whose optimizer is known to compile correct C wrongly is used without that part of it.
             if (MsvcOptimizerFaults.Of(toolchain) is MsvcOptimizerFault fault)
@@ -1143,7 +1144,7 @@ public static class Program
             Console.WriteLine("  " + PlatformColumn(platform.Name) + (able.Count > 0 ? string.Join(", ", able) : "none"));
         }
 
-        // A machine without a profile (macOS, Linux on another processor than x64) is a platform too: the one a build without --platform is for.
+        // A machine without a profile (Linux on another processor than x64, a macOS older than the profiles) is a platform too: the one a build without --platform is for.
         NativePlatform machine = PlatformCatalog.Host();
         if (!PlatformCatalog.All.Contains(machine))
         {
@@ -1302,7 +1303,10 @@ public static class Program
                                          or -arm64 for another architecture where the system has
                                          one), linux-standard (Linux as a PC has it; what a
                                          Linux machine is), linux-embedded (Linux on a device;
-                                         the same, and --thread-emulation is allowed), or a
+                                         the same, and --thread-emulation is allowed), macos-11
+                                         (macOS 11 and later on a Mac with an Intel processor),
+                                         macos-11-arm64 (the same on a Mac with Apple silicon;
+                                         a Mac builds for both), or a
                                          hosted platform, whose programs run inside
                                          a host: wasm-2.0 (WebAssembly), asmjs (asm.js), nacl-37,
                                          nacl-37-x86 (Native Client) and pnacl-37 (Portable
@@ -1373,7 +1377,11 @@ public static class Program
                                          and is refused there, and clang is the one Microsoft
                                          provides with Visual Studio, the only Clang supported
                                          and tested on Windows (CS2X_CLANG may name another,
-                                         unsupported and untested). A hosted platform has
+                                         unsupported and untested). For a macOS platform it is
+                                         clang, the one of Apple's build tools (Xcode or the
+                                         Command Line Tools), which builds for both processors
+                                         of a Mac; gcc is not supported for macOS and is refused
+                                         there. A hosted platform has
                                          one compiler of its own, from its SDK, and auto is that
                                          one: emcc (wasm-2.0), emcc-fastcomp (asmjs), nacl-gcc
                                          (nacl-37), pnacl-clang (pnacl-37). 'cs2x toolchains'
@@ -1452,7 +1460,7 @@ public static class Program
                   --gc-min-allocation <KB>
                                          the least a program allocates between two collections
                                          of PortableGC, in kilobytes: 64 to 1048576 (default:
-                                         1024, which is 1 MB, on Windows and Linux platforms;
+                                         1024, which is 1 MB, on Windows, Linux and macOS platforms;
                                          64 on hosted platforms). More is fewer collections
                                          and that much more garbage in memory; less is a
                                          smaller heap and more collections. It is a lower
@@ -1606,7 +1614,8 @@ public static class Program
                                          system, taking turns. It is what a platform without threads
                                          gets; on other platforms it is for testing that path,
                                          and for a device (linux-embedded). Refused for
-                                         linux-standard, which always has real threads.
+                                         linux-standard and for the macOS platforms, which always
+                                         have real threads.
                                          Emulated threads behave like real ones before they are
                                          fast: every loop checks whether another thread is due.
                                          stackful: every thread has its own stack (Windows:

@@ -288,7 +288,7 @@ char* cs2x_gc_find_stack_cold(void)
 }
 
 
-#elif defined(CS2X_LINUX)
+#elif defined(CS2X_LINUX) || defined(CS2X_MACOS)
 
 /*
  * Linux (The Linux man-pages project: "mmap(2)", "munmap(2)"). As on Windows a range of
@@ -299,6 +299,10 @@ char* cs2x_gc_find_stack_cold(void)
  *
  * The collector's own memory comes from mmap as well, never from malloc: a thread that is
  * stopped for a collection may be inside malloc (cs2x_gc_portable_threads.c).
+ *
+ * macOS has the same calls and the same rule (Apple: "mmap(2)" in the manual pages of
+ * macOS; MAP_ANONYMOUS is its MAP_ANON, and MAP_NORESERVE is accepted and changes nothing
+ * there, where no swap space is ever set aside in advance).
  */
 #include <sys/mman.h>
 
@@ -343,7 +347,8 @@ static void cs2x_gc_os_free(void* memory)
  * The stack and the registers are read as on Windows. Nothing every Linux has tells where a
  * stack ends, so the program's main has said it before anything else ran
  * (CEmitter.WriteHooksAndMain, CPlatformSettings.MarksStackInMain), and a thread the
- * program starts says it for its own stack (cs2x_gc_portable_threads.c).
+ * program starts says it for its own stack (cs2x_gc_portable_threads.c). A program for
+ * macOS does the same.
  */
 char* cs2x_gc_find_stack_cold(void)
 {

@@ -68,8 +68,8 @@ The output directory of the target `c` also gets `cs2x-output.txt`, which lists 
 | Option | Values | Default | What it does |
 |---|---|---|---|
 | `--gc <name>` | `portable`, `boehm` | `portable` | `portable` is PortableGC, which is part of the generated program. `boehm` is BoehmGC, which is built from its source and linked in. BoehmGC is only for Windows, Linux and macOS; every other platform, the hosted ones among them, has PortableGC only, and `--gc boehm` is refused for it. |
-| `--bdwgc <dir>` | a directory | the directory the environment variable `CS2X_BDWGC` names, else `ThirdParty/bdwgc` | The BoehmGC source tree. Only used with `--gc boehm` and a compiler. `ThirdParty/fetch-bdwgc.ps1` puts the stable release of `https://github.com/bdwgc/bdwgc` there that CS2X is tested with; on Linux `sh ThirdParty/fetch-bdwgc.sh` does the same. |
-| `--gc-min-allocation <KB>` | a whole number of kilobytes, `64` to `1048576` | `1024`, which is 1 MB, on Windows and Linux platforms; `64` on hosted platforms | The least a program allocates between two collections of PortableGC. A larger number is fewer collections and that much more garbage held in memory; a smaller one is a smaller heap and more collections. It is a lower bound and nothing else: PortableGC collects when the program has allocated as much as was in use after the last collection, and not before it has allocated this much. So a program with more live data than the number is not changed by it. The option writes its number into the generated C. The default is not in the generated C, which is the same for every platform: `cs2x` gives the megabyte of a Windows or Linux platform to the C compiler when it builds the program, so C that is compiled by hand has 64 KB unless the compiler is given the macro `CS2X_GC_MIN_BYTES_ALLOCD` (in bytes). Refused with `--gc boehm`: BoehmGC decides by its own rule, and no option of CS2X changes that. |
+| `--bdwgc <dir>` | a directory | the directory the environment variable `CS2X_BDWGC` names, else `ThirdParty/bdwgc` | The BoehmGC source tree. Only used with `--gc boehm` and a compiler. `ThirdParty/fetch-bdwgc.ps1` puts the stable release of `https://github.com/bdwgc/bdwgc` there that CS2X is tested with; on Linux and macOS `sh ThirdParty/fetch-bdwgc.sh` does the same. |
+| `--gc-min-allocation <KB>` | a whole number of kilobytes, `64` to `1048576` | `1024`, which is 1 MB, on Windows, Linux and macOS platforms; `64` on hosted platforms | The least a program allocates between two collections of PortableGC. A larger number is fewer collections and that much more garbage held in memory; a smaller one is a smaller heap and more collections. It is a lower bound and nothing else: PortableGC collects when the program has allocated as much as was in use after the last collection, and not before it has allocated this much. So a program with more live data than the number is not changed by it. The option writes its number into the generated C. The default is not in the generated C, which is the same for every platform: `cs2x` gives the megabyte of a Windows, Linux or macOS platform to the C compiler when it builds the program, so C that is compiled by hand has 64 KB unless the compiler is given the macro `CS2X_GC_MIN_BYTES_ALLOCD` (in bytes). Refused with `--gc boehm`: BoehmGC decides by its own rule, and no option of CS2X changes that. |
 
 These options are for the target `c` and are refused for the targets `js`, `java`, `python` and `brightscript`: the collector of a JavaScript program is the one of the engine that runs it (see "The JavaScript target"), the collector of a Java program is the one of the Java virtual machine (see "The Java target"), the collector of a Python program is the one of the Python that runs it (see "The Python target"), and the collector of a BrightScript program is the one of the Roku device that runs it (see "The BrightScript target"). They are refused for the target `hlsl` as well: a shader allocates nothing and has no collector.
 
@@ -196,7 +196,7 @@ A program that starts threads gets threads of the system where the platform has 
 
 | Option | Default | What it does |
 |---|---|---|
-| `--thread-emulation` | off | Runs every thread of the program on one thread of the system, taking turns. A platform without threads gets this without asking; on other platforms it is for testing, and for a device whose Linux lacks what real threads need (`linux-embedded`). Refused for `linux-standard`, with or without a kind. Emulated threads behave like real ones before they are fast. Without a kind it is `stackful` where the platform has it, and `nested` otherwise. |
+| `--thread-emulation` | off | Runs every thread of the program on one thread of the system, taking turns. A platform without threads gets this without asking; on other platforms it is for testing, and for a device whose Linux lacks what real threads need (`linux-embedded`). Refused for `linux-standard` and for the macOS platforms, with or without a kind. Emulated threads behave like real ones before they are fast. Without a kind it is `stackful` where the platform has it, and `nested` otherwise. |
 | `--thread-emulation=stackful` | | Emulation where every thread has its own stack (fibers on Windows, the contexts of the C library on Linux). An error for a platform without a way to switch stacks. |
 | `--thread-emulation=nested` | | Emulation in plain C89 without stack switching. A started thread runs to its end on top of another thread's stack, and a program that needs more than that stops with a message. |
 
@@ -363,24 +363,34 @@ A platform is what the program runs on.
 | `win-11-arm64` | Windows 11 | ARM64 | C11 | ARMv8.1 atomics |
 | `linux-standard` | Linux with a standard kernel and C library, as on a PC | x64 | C11 | none beyond x64 |
 | `linux-embedded` | Linux on an embedded device | x64 | C11 | none beyond x64 |
+| `macos-11` | macOS 11 and later, on a Mac with an Intel processor | x64 | C11 | what Apple's Clang uses for every Mac with that processor |
+| `macos-11-arm64` | macOS 11 and later, on a Mac with Apple silicon | ARM64 | C11 | what Apple's Clang uses for every Mac with that processor |
 
 - A name without a processor means the processor most machines of that system have: x64, and x86 for `win-xp`. That processor may be spelled out: `win-11-x64` is `win-11`, and `win-xp-x86` is `win-xp`.
 - There is no `win-11-x86`: Windows 11 has no 32-bit edition.
-- Without `--platform` the program is for this machine: the newest platform in the list that is not newer than its system, for its processor. A Linux machine is `linux-standard`, whatever its kernel version. `cs2x platforms` says which.
+- Without `--platform` the program is for this machine: the newest platform in the list that is not newer than its system, for its processor. A Linux machine is `linux-standard`, whatever its kernel version. A Mac with macOS 11 or later is `macos-11` or `macos-11-arm64`, by its processor. `cs2x platforms` says which.
   - A Linux machine with another processor than x64 has no name in the list, and its programs are built the same way: as `linux-standard` is, for the processor of the machine, with `gcc` or `clang`. Linux on ARM64 (`aarch64`) and on 64-bit RISC-V (`riscv64`) are built and tested this way, with PortableGC and BoehmGC, with real threads, and with the SIMD of the processor where a build asks for it (NEON; the vector extension of RISC-V).
 - **Floats are the same on every processor.** ARM64 and RISC-V processors can multiply and add in one instruction that rounds once, which C# never does. `gcc` and `clang` are told not to use it (`-ffp-contract=off`) for every processor that is not x86 or x64, so a program prints the same numbers there as on x64.
 - The generated C compiles as C89 for every platform. Where the table says C11, the compiler is asked for C11 and the native runtime may use it.
 - A program for an older Windows also starts on a newer one. An older Windows refuses to start a program made for a newer one.
 - **A program runs only on the kind of processor it was built for.** Started on a machine with another kind (an x86 program on x64 or ARM64, an x64 program on ARM64), it says so and ends with exit code 70. No option changes that. Building for another processor is always allowed.
-  - Windows and Linux programs have this check, for x86, x64 and ARM64, and Linux programs for 64-bit RISC-V. A Linux program asks the kernel (`uname`), so an x86 program started by a kernel for x64 ends this way, as it does on Windows.
-  - A Linux program also ends with exit code 70 on a system that says it is not Linux: `CS2X: this program was built for Linux and this system is FreeBSD. A CS2X program runs only on the system it was built for. Build it for this system (cs2x --platform), or run it on Linux.` A system that starts Linux programs and answers "Linux" is not noticed.
-- With PortableGC a program allocates at least 1 MB between two garbage collections on Windows and Linux platforms, and at least 64 KB on hosted platforms; `--gc-min-allocation` sets another number. With BoehmGC it is 1 MB on Windows platforms and BoehmGC's own rule on Linux.
+  - Windows, Linux and macOS programs have this check, for x86, x64 and ARM64, and Linux programs for 64-bit RISC-V. A Linux program asks the kernel (`uname`), so an x86 program started by a kernel for x64 ends this way, as it does on Windows.
+  - A macOS program asks the same way. A Mac with Apple silicon can start an x64 program by translating it (Rosetta), and tells such a program that the processor is x64. So an x64 program also asks macOS whether it is being translated (`sysctl.proc_translated`), and ends this way when it is.
+  - A Linux program also ends with exit code 70 on a system that says it is not Linux: `CS2X: this program was built for Linux and this system is FreeBSD. A CS2X program runs only on the system it was built for. Build it for this system (cs2x --platform), or run it on Linux.` A system that starts Linux programs and answers "Linux" is not noticed. A macOS program does the same on a system that does not say it is macOS (`uname` says "Darwin" there).
+- With PortableGC a program allocates at least 1 MB between two garbage collections on Windows, Linux and macOS platforms, and at least 64 KB on hosted platforms; `--gc-min-allocation` sets another number. With BoehmGC it is 1 MB on Windows platforms and BoehmGC's own rule on Linux and macOS.
 - Linux has two platforms, named by the kind of system and not by a version of the kernel. A program for either is built with `gcc` or `clang`, as C11 and with no CPU features beyond its processor. A program that starts threads gets threads of the system (POSIX threads), PortableGC finds references by reading the stack and the registers, and `--gc boehm` is allowed.
   - `linux-standard` is a Linux with the kernel features and the C library a PC or a server has. Its programs always have real threads: `--thread-emulation`, of either kind, is refused for it.
   - `linux-embedded` is a Linux on a device. It is the same as `linux-standard` in everything but one thing: `--thread-emulation` is allowed, with both kinds. Without that option its programs have real threads too. The generated C and the build are the same for both; only the comment that names the platform differs.
   - A Linux machine is never taken for `linux-embedded`: a program is for it only when `--platform linux-embedded` says so.
   - Thread emulation on Linux is not tested at present: the tests that run a Linux program with emulated threads are paused. They passed with `gcc` and `clang` when they were paused.
   - Both are x64. A Linux machine with another processor has no platform in the list: its programs are for that machine as it is, a standard system, and `cs2x platforms` shows what that is.
+- macOS has two platforms, one for each processor a Mac has: `macos-11` for a Mac with an Intel processor (x64) and `macos-11-arm64` for a Mac with Apple silicon (ARM64). macOS 11 is the first macOS for both, and a program for it starts on macOS 11 and on every later one.
+  - A program for either is built with `clang`, the one of Apple's build tools, and with no other compiler (see "Compilers"). It is built as C11.
+  - **A Mac builds for both.** The one Clang of Apple's build tools builds for either processor, on either Mac: `cs2x --platform macos-11-arm64 -c clang` on a Mac with an Intel processor gives a program for a Mac with Apple silicon, and the other way round. The program is then copied to such a Mac and run there. `--run` is for the processor of this machine: an ARM64 program does not start on a Mac with an Intel processor, and an x64 program on a Mac with Apple silicon says that it was built for x64 and ends.
+  - `cs2x` names no CPU feature for a Mac. Apple's Clang builds for what every Mac with that processor has, and `--simd-level` names more where a program is for newer ones.
+  - A program that starts threads gets threads of the system (POSIX threads), PortableGC finds references by reading the stack and the registers, and `--gc boehm` is allowed, all as on Linux.
+  - A program for macOS always has real threads: `--thread-emulation`, of either kind, is refused for it.
+  - A Mac with a macOS older than 11 has no platform in the list: its programs are for that machine as it is, built the same way, and `cs2x platforms` shows what that is. That is not tested.
 
 ### Hosted platforms
 
@@ -493,8 +503,8 @@ The platforms of the target `hlsl`: each is a version of HLSL, which Direct3D ca
 
 | Name | Compiler | How it is found |
 |---|---|---|
-| `gcc` | GCC, for Linux; not for Windows | `CS2X_GCC`, then `PATH` |
-| `clang` | Clang; on Windows the one Microsoft provides with Visual Studio | On Windows: `CS2X_CLANG`, then the newest Visual Studio installation with the C++ tools. Elsewhere: `CS2X_CLANG`, then `PATH` |
+| `gcc` | GCC, for Linux; not for Windows and not for macOS | `CS2X_GCC`, then `PATH` |
+| `clang` | Clang; on Windows the one Microsoft provides with Visual Studio; on macOS the one of Apple's build tools | On Windows: `CS2X_CLANG`, then the newest Visual Studio installation with the C++ tools. On macOS: `CS2X_CLANG`, then the build tools the Mac has selected (`xcode-select`). Elsewhere: `CS2X_CLANG`, then `PATH` |
 | `msvc` | Visual C++ | `CS2X_VCVARS`, else every Visual Studio installation with the C++ tools |
 
 - GCC is not supported for Windows platforms. The C compilers for a Windows platform are `clang` and `msvc`.
@@ -506,7 +516,14 @@ The platforms of the target `hlsl`: each is a version of HLSL, which Direct3D ca
   - Visual Studio has one for each processor it runs on, and each builds for its own. On a machine with an ARM64 processor it is the one for ARM64 (`VC\Tools\Llvm\ARM64`), which builds for `win-10-arm64` and `win-11-arm64`; on an x64 machine the one for x64, which builds for the x64 platforms.
   - It is the only Clang that is supported and tested on Windows.
   - `CS2X_CLANG` may name any other Clang. It is used as it is, whatever it is; such a Clang is not supported and not tested, and using it is at your own risk.
-- GCC and Clang are used as they are found, for the system and processor they were set up for. `cs2x` cannot select another processor for them.
+- On macOS, Clang is the one of Apple's build tools: Xcode, or the Command Line Tools for Xcode. It is the only C compiler for a macOS platform.
+  - It is found through the tools the Mac has selected (`xcode-select -p`, then `xcrun`), and nowhere else: not on `PATH`, not in a Homebrew or MacPorts installation. `cs2x` runs it with the macOS SDK of the same tools.
+  - A Mac without the tools has no C compiler. `cs2x toolchains` then says so, and that `xcode-select --install` installs the Command Line Tools. `cs2x` never starts that installation itself.
+  - It builds for both processors of a Mac, x64 and ARM64, whichever of them the Mac has. `cs2x` tells it which the platform is, and the oldest macOS the program starts on (as its target: `x86_64-apple-macos11.0` for `macos-11`, `arm64-apple-macos11.0` for `macos-11-arm64`). BoehmGC is built with the same.
+  - GCC is not supported for macOS platforms. `-c gcc` for a macOS platform is an error that says so, with exit code 3. On a Mac no GCC is looked for, also when `CS2X_GCC` or `PATH` names one; the `gcc` of Apple's build tools is Clang under another name.
+  - It is the only Clang that is supported and tested on macOS. `CS2X_CLANG` may name any other Clang. It is used as it is, whatever it is; such a Clang is not supported and not tested, and using it is at your own risk.
+- BoehmGC for a macOS platform is built without memory that can be executed (its own build option `NO_EXECUTE_PERMISSION`). A Mac with Apple silicon does not give a program such memory, and BoehmGC built without the option ends the program when it starts.
+- GCC and Clang are used as they are found, for the system and processor they were set up for. `cs2x` cannot select another processor for them. Apple's Clang on a Mac is the exception: it builds for both processors of a Mac.
 - `msvc` is every Visual C++ on the machine. The platform picks: the newest one that can build for it.
   - Windows 10 and Windows 11: any toolset.
   - Windows 7: a toolset of Visual Studio 2022 or older.
@@ -656,18 +673,20 @@ Refused later, with another exit code:
 | `--target hlsl` and no compiler of HLSL for the version, or a stage the compiler refuses | 3 | The HLSL and the metadata were written before. The message says what was looked for. |
 | `--thread-emulation=stackful` for a platform without a way to switch stacks | 1 | Every hosted platform, and a machine that is neither Windows nor Linux. |
 | `--thread-emulation`, with or without a kind, for `linux-standard` | 1 | A standard Linux has threads of its own. The message names `linux-embedded`, where the option is allowed, and no C is written. A Linux machine is `linux-standard` without `--platform`. |
+| `--thread-emulation`, with or without a kind, for a macOS platform | 1 | macOS has threads of its own, and a program for it always uses them. No C is written. |
 | `--gc boehm` for a platform BoehmGC is not allowed on | 1 | Every platform but Windows, Linux and macOS, so every hosted platform. The message names PortableGC, and no C is written. |
 | `--compiler` with a name that is no compiler, or a compiler that was not found | 3 | The C code was written before. |
 | a compiler that cannot build for the platform, such as a `clang` for x64 with `--platform win-xp` | 3 | The message says what the compiler builds for. |
 | `--compiler gcc` for a Windows platform | 3 | GCC is not supported for Windows platforms. The C code was written before; the message names `clang` and `msvc`. |
-| `--gc boehm` with a compiler, and no BoehmGC source | 3 | Run `ThirdParty/fetch-bdwgc.ps1` (on Linux `sh ThirdParty/fetch-bdwgc.sh`), or give the source with `--bdwgc` or `CS2X_BDWGC`. |
+| `--compiler gcc` for a macOS platform | 3 | GCC is not supported for macOS platforms. The C code was written before; the message names `clang`, the one of Apple's build tools. |
+| `--gc boehm` with a compiler, and no BoehmGC source | 3 | Run `ThirdParty/fetch-bdwgc.ps1` (on Linux and macOS `sh ThirdParty/fetch-bdwgc.sh`), or give the source with `--bdwgc` or `CS2X_BDWGC`. |
 
 ## Environment variables
 
 | Variable | What it does |
 |---|---|
-| `CS2X_GCC` | Full path of the GCC executable to use. A GCC that produces Windows programs is not used. |
-| `CS2X_CLANG` | Full path of the Clang executable to use. On Windows only the Clang that Microsoft provides with Visual Studio is supported and tested, and it is found without this variable; any other Clang named here is used as it is, unsupported and untested. |
+| `CS2X_GCC` | Full path of the GCC executable to use. A GCC that produces Windows programs is not used, and on a Mac the variable is not read. |
+| `CS2X_CLANG` | Full path of the Clang executable to use. On Windows only the Clang that Microsoft provides with Visual Studio is supported and tested, and it is found without this variable; any other Clang named here is used as it is, unsupported and untested. On macOS the same holds for the Clang of Apple's build tools. |
 | `CS2X_VCVARS` | Full path of `vcvars64.bat`. With it, that one Visual C++ is the only one. |
 | `CS2X_BDWGC` | The BoehmGC source tree, when `--bdwgc` is not given. |
 | `CS2X_LIBATOMIC_OPS` | The libatomic_ops source tree. Only BoehmGC with real threads and Visual C++ needs it. The default is `libatomic_ops` next to the BoehmGC source. |

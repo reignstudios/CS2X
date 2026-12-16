@@ -84,8 +84,8 @@ public sealed class CBuildResult
 /// built for threads (see BuildBoehm).
 ///
 /// The platform of the emit (CPlatformSettings) decides the C standard, the CPU baseline, the Windows
-/// version macros and the subsystem version; see StandardOptions, CpuOptions and
-/// SubsystemOptions below. A compiler that cannot produce programs for the platform is refused
+/// version macros and the subsystem version, and for macOS the processor and the oldest macOS;
+/// see StandardOptions, CpuOptions, SubsystemOptions and SystemOptions below. A compiler that cannot produce programs for the platform is refused
 /// with a message (CToolchain.CannotBuildFor) instead of being run.
 ///
 /// The generated code is compiled strictly (-pedantic-errors) as the C standard of the platform, or
@@ -272,6 +272,7 @@ public static partial class CBuilder
         else
         {
             arguments.AddRange(StandardOptions(toolchain, standard));
+            arguments.AddRange(SystemOptions(toolchain, settings.Platform));
             arguments.AddRange(CpuOptions(toolchain, settings.Platform));
             arguments.AddRange(SimdSetOptions(toolchain, settings.Platform, emit.SimdSet));
             arguments.AddRange(SubsystemOptions(toolchain, settings));
@@ -499,6 +500,8 @@ public static partial class CBuilder
     ///                  functions for it (CS2X_VOLATILE_READ and CS2X_VOLATILE_WRITE in cs2x_threads.h),
     ///                  because C's volatile does not have the C# meaning with them on any processor.
     ///                  Where the threads are POSIX threads (Linux, the hosted platforms): -pthread.
+    ///                  macOS has POSIX threads in the library every program is linked with,
+    ///                  and needs no option.
     /// </summary>
     public static IReadOnlyList<string> ThreadOptions(CToolchain toolchain, Platform platform, CThreadModel model)
     {
@@ -529,6 +532,21 @@ public static partial class CBuilder
 
         string microsoft = "/SUBSYSTEM:CONSOLE," + version.Major + "." + version.Minor.ToString("00", System.Globalization.CultureInfo.InvariantCulture);
         return toolchain.Kind == CCompilerKind.Msvc ? new[] { microsoft } : new[] { "-Xlinker", microsoft };
+    }
+
+    /// <summary>
+    /// The option that tells the Clang of Apple's build tools which Mac a program is for: its
+    /// processor and the oldest macOS it starts on, as one target (--target=x86_64-apple-macos11.0,
+    /// --target=arm64-apple-macos11.0). The compiler builds for either processor on either Mac,
+    /// and writes the version into the executable, so an older macOS refuses to start the
+    /// program instead of failing inside it; the headers and libraries of the SDK then offer
+    /// only what that version has. It is the Windows subsystem version of macOS
+    /// (<see cref="SubsystemOptions"/>), and BoehmGC is built with the same. Nothing for other systems.
+    /// </summary>
+    public static IReadOnlyList<string> SystemOptions(CToolchain toolchain, Platform of)
+    {
+        if (toolchain.Kind == CCompilerKind.Msvc || toolchain.Hosted != null) return Array.Empty<string>();
+        return CToolchainLocator.AppleTarget(of) is string target ? new[] { "--target=" + target } : Array.Empty<string>();
     }
 
     /// <summary>The first Clang, by its major version, that is given its SLP vectorizer in a program for the vector extension of RISC-V.</summary>
@@ -797,8 +815,9 @@ public static partial class CBuilder
         // emulated threads with a stack each, real threads); those macros are part of the options,
         // so such a collector is a build of its own in the cache, next to the ordinary one.
         var platformOptions = new List<string>(SizeCompileOptions(toolchain));
+        platformOptions.AddRange(SystemOptions(toolchain, settings.Platform));
         platformOptions.AddRange(CpuOptions(toolchain, settings.Platform));
-        foreach (string define in toolchain.Defines.Concat(settings.Defines).Concat(collectorDefines)) platformOptions.Add((toolchain.Kind == CCompilerKind.Msvc ? "/D" : "-D") + define);
+        foreach (string define in toolchain.Defines.Concat(settings.Defines).Concat(settings.BoehmDefines).Concat(collectorDefines)) platformOptions.Add((toolchain.Kind == CCompilerKind.Msvc ? "/D" : "-D") + define);
 
         // A collector for real threads needs atomic operations. GCC and Clang have them built in
         // (GC_BUILTIN_ATOMIC); with Visual C++ BoehmGC takes them from the headers of libatomic_ops,

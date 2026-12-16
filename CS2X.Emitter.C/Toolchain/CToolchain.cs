@@ -87,6 +87,13 @@ public sealed class CToolchain
     public CpuArchitecture Architecture { get; init; } = CpuArchitecture.Other;
 
     /// <summary>
+    /// The other CPU architectures this one compiler produces programs for when it is told to on
+    /// its command line. Empty for every compiler but the Clang of Apple's build tools, which
+    /// builds for both processors of a Mac (CToolchain.Apple.cs).
+    /// </summary>
+    public IReadOnlyList<CpuArchitecture> OtherArchitectures { get; init; } = Array.Empty<CpuArchitecture>();
+
+    /// <summary>
     /// What tells this compiler apart from another one of the same name on this machine: for
     /// Visual C++ its version, installation and Windows libraries (<see cref="MsvcSetup.Name"/>).
     /// Empty when there is only one.
@@ -137,6 +144,7 @@ public sealed class CToolchain
             ForwardSlashes = ForwardSlashes,
             OperatingSystem = OperatingSystem,
             Architecture = Architecture,
+            OtherArchitectures = OtherArchitectures,
             Setup = Setup,
             Defines = Defines,
             MsvcVersion = MsvcVersion,
@@ -176,13 +184,13 @@ public sealed class CToolchain
             return $"{Name} cannot build for platform '{platform.Name}': this compiler produces programs for a hosted platform ({Triple}), the platform is {platform.Description}.";
         }
 
-        // Whatever the GCC is: one for Windows is not looked for, and one for another system is not one for Windows either.
+        // Whatever the GCC is: one for Windows or macOS is not looked for, and one for another system is not one for them either.
         if (Kind == CCompilerKind.Gcc && CToolchainLocator.NotFor(Name, platform) is string notForWindows) return notForWindows;
         if (OperatingSystem != platform.OperatingSystem)
         {
-            return $"{Name} cannot build for platform '{platform.Name}': this compiler produces programs for {OperatingSystem}, the platform is {platform.Description}.";
+            return $"{Name} cannot build for platform '{platform.Name}': this compiler produces programs for {PlatformCatalog.SystemName(OperatingSystem)}, the platform is {platform.Description}.";
         }
-        if (Architecture != platform.Architecture)
+        if (Architecture != platform.Architecture && !OtherArchitectures.Contains(platform.Architecture))
         {
             // Visual C++ is looked up per platform (CToolchainLocator.Find(name, platform)); GCC and Clang are used as they were found.
             // (A GCC gets here for a platform that is not Windows.)
@@ -194,6 +202,7 @@ public sealed class CToolchain
         }
         if (MinimumOperatingSystemVersion != null && platform.OperatingSystemVersion < MinimumOperatingSystemVersion)
         {
+            if (platform.OperatingSystem == OperatingSystemFamily.MacOS) return $"{Name} cannot build for platform '{platform.Name}': {MinimumOperatingSystemReason}";
             string windowsXP = platform.OperatingSystem == OperatingSystemFamily.Windows && platform.OperatingSystemVersion < new Version(6, 0)
                 ? " Windows XP needs the Windows XP setup of Visual Studio 2017 (its 14.1x compiler with 'C++ Windows XP Support for VS 2017 (v141) tools', which brings Windows SDK 7.1A)."
                 : "";
@@ -222,10 +231,13 @@ public sealed class CToolchain
 /// that is supported and tested on Windows. CS2X_CLANG names any other Clang by hand, and it is
 /// used as it is, whatever it produces programs for and whichever C library it uses: that is
 /// the user's own choice, unsupported and untested, and nothing here is written for it. On
-/// other systems Clang is found through CS2X_CLANG and PATH.
+/// Linux Clang is found through CS2X_CLANG and PATH.
+///
+/// On macOS, Clang is the one Apple provides, with its build tools, and it is the only C
+/// compiler there: no GCC and no other Clang is looked for or tested (CToolchain.Apple.cs).
 ///
 /// GCC and Clang are used as they are found: one of each, for the system and architecture it was
-/// built for. Visual C++ is different. A machine can have several versions side by side, each
+/// built for (the Clang of Apple's build tools for both processors of a Mac). Visual C++ is different. A machine can have several versions side by side, each
 /// for several architectures, and an old one is the only way to reach an old Windows
 /// (<see cref="MsvcSetup"/>). So "msvc" is every Visual C++ on the machine, and the platform picks:
 /// <see cref="Find(string, Platform)"/> returns the newest one that produces
@@ -245,17 +257,18 @@ public static partial class CToolchainLocator
 
     /// <summary>
     /// Why the compiler of this name is not one for a platform, whatever this machine has, or
-    /// null: "gcc" for a Windows platform. It is asked before a compiler is looked up, so the
-    /// answer is the same on a machine with a GCC and on one without.
+    /// null: "gcc" for a Windows platform and for a macOS platform. It is asked before a
+    /// compiler is looked up, so the answer is the same on a machine with a GCC and on one without.
     /// </summary>
     public static string? NotFor(string name, Platform platform)
     {
         if (!string.Equals(name, "gcc", StringComparison.OrdinalIgnoreCase)) return null;
+        if (platform is NativePlatform { OperatingSystem: OperatingSystemFamily.MacOS }) return $"gcc cannot build for platform '{platform.Name}': {GccNotForMacOS}";
         if (platform is not NativePlatform { OperatingSystem: OperatingSystemFamily.Windows }) return null;
         return $"gcc cannot build for platform '{platform.Name}': {GccNotForWindows}";
     }
 
-    /// <summary>Every compiler found, in the order gcc, clang, msvc. On Windows there is no gcc among them.</summary>
+    /// <summary>Every compiler found, in the order gcc, clang, msvc. On Windows and on macOS there is no gcc among them.</summary>
     public static IReadOnlyList<CToolchain> FindAll()
     {
         lock (Gate)
@@ -405,6 +418,9 @@ public static partial class CToolchainLocator
 
     private static CToolchain? FindGcc()
     {
+        // On macOS nothing is looked for and nothing is missing: GCC is not a compiler for the platforms a Mac builds for.
+        if (IsMacOS) return null;
+
         var candidates = new List<string>();
         string? pinned = Environment.GetEnvironmentVariable("CS2X_GCC");
         if (!string.IsNullOrEmpty(pinned)) candidates.Add(pinned);
@@ -459,6 +475,9 @@ public static partial class CToolchainLocator
         var candidates = new List<string>();
         string? pinned = Environment.GetEnvironmentVariable("CS2X_CLANG");
         if (!string.IsNullOrEmpty(pinned)) candidates.Add(pinned);
+
+        // The Clang of Apple, and no other: PATH is not looked at. Only CS2X_CLANG names another one.
+        if (IsMacOS && candidates.Count == 0) return FindAppleClang();
         if (IsWindows)
         {
             // The Clang of Microsoft, and no other: PATH, C:\Program Files\LLVM and MSYS2 are not looked at.
@@ -472,7 +491,7 @@ public static partial class CToolchainLocator
                 candidates.Add(Path.Combine(visualStudio, "VC", "Tools", "Llvm", "bin", "clang.exe"));
             }
         }
-        else
+        else if (!IsMacOS)
         {
             foreach (string directory in PathDirectories()) candidates.Add(Path.Combine(directory, Executable("clang")));
         }
@@ -482,6 +501,7 @@ public static partial class CToolchainLocator
         {
             Notes.Add(IsWindows
                 ? "clang: not found in Visual Studio (its component 'C++ Clang tools for Windows' installs it). CS2X_CLANG names any other Clang by its full path; such a Clang is not supported and not tested."
+                : IsMacOS ? $"clang: '{pinned}', which CS2X_CLANG names, does not exist."
                 : "clang: not found on PATH (set CS2X_CLANG to its full path).");
             return null;
         }

@@ -138,9 +138,9 @@ public sealed partial class CEmitter
                 {
                     if (_settings.HasNativeThreads) return CThreadModel.Native;
 
-                    // Deferred: the native thread runtime is written for Windows, for Linux and for
-                    // the hosted platforms (cs2x_threads_native.c); its POSIX part is not tested on
-                    // another system yet. Until then such a program says so.
+                    // Deferred: the native thread runtime is written for Windows, for Linux, for macOS
+                    // and for the hosted platforms (cs2x_threads_native.c); its POSIX part is not
+                    // tested on another system yet. Until then such a program says so.
                     throw new CEmitException(
                         $"The program starts threads (System.Threading.Thread.Start), and real threads are not implemented yet for platform '{platform.Name}'. " +
                         "Build it with --thread-emulation, which runs every thread of the program on one thread of the system.");

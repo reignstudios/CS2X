@@ -11,7 +11,7 @@ namespace CS2X.Tests;
 /// the property is false the theory has no tests in that run at all: nothing is listed, run
 /// or skipped. It is for the tests of the hosted platforms, which a run with BoehmGC has
 /// nothing of (TestEnvironment.HostedInThisRun), and for the tests of GCC, which is a compiler
-/// for Linux and not for Windows (TestEnvironment.GccInThisRun). A row for every build, each
+/// for Linux and not for Windows or macOS (TestEnvironment.GccInThisRun). A row for every build, each
 /// of them skipped in such a run, is what this replaces.
 /// </summary>
 [XunitTestCaseDiscoverer(typeof(TheoryWhenDiscoverer))]
@@ -49,14 +49,14 @@ public sealed class TheoryWhenDiscoverer : TheoryDiscoverer
 
 /// <summary>
 /// A row of a theory for GCC: "gcc" and the values that follow it. The row is run only where
-/// GCC is a compiler CS2X builds with (TestEnvironment.GccInThisRun); on Windows it is skipped
-/// with that reason. It cannot be left out there: xUnit fails a whole theory, with the rows of
+/// GCC is a compiler CS2X builds with (TestEnvironment.GccInThisRun); on Windows and on macOS
+/// it is skipped with that reason. It cannot be left out there: xUnit fails a whole theory, with the rows of
 /// its other attributes, when the first data attribute it reads has no row.
 /// </summary>
 [AttributeUsage(AttributeTargets.Method, AllowMultiple = true)]
 public sealed class GccDataAttribute : DataAttribute
 {
-    public const string NotOnWindows = "GCC is a compiler for Linux and not for Windows.";
+    public const string OnlyOnLinux = "GCC is a compiler for Linux and not for Windows or macOS.";
 
     private readonly object?[] _row;
 
@@ -68,7 +68,7 @@ public sealed class GccDataAttribute : DataAttribute
     public override ValueTask<IReadOnlyCollection<ITheoryDataRow>> GetData(MethodInfo testMethod, DisposalTracker disposalTracker)
     {
         var row = new TheoryDataRow(_row);
-        if (!TestEnvironment.GccInThisRun) row.Skip = NotOnWindows;
+        if (!TestEnvironment.GccInThisRun) row.Skip = OnlyOnLinux;
         return new ValueTask<IReadOnlyCollection<ITheoryDataRow>>(new ITheoryDataRow[] { row });
     }
 

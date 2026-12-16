@@ -81,7 +81,7 @@ public sealed class PlatformTests
     public void The_catalog_has_the_Windows_profiles_the_hosted_platforms_the_JavaScript_platforms_and_the_Java_platform_and_nothing_else()
     {
         Assert.Equal(
-            new[] { "win-xp", "win-xp-x64", "win-7", "win-7-x86", "win-10", "win-10-x86", "win-10-arm64", "win-11", "win-11-arm64", "linux-standard", "linux-embedded", "wasm-2.0", "asmjs", "nacl-37", "nacl-37-x86", "pnacl-37", "es-2015", "chrome-41", "firefox-40", "safari-9", "node-4", "java-25", "python-3.4", "python-2.7", "roku-11.5", "roku-9.4", "roku-7.1", "hlsl-6.0", "hlsl-5.1", "hlsl-5.0", "hlsl-4.1", "hlsl-4.0", "hlsl-3.0", "hlsl-2.0", "hlsl-1.4", "hlsl-1.3", "hlsl-1.2", "hlsl-1.1" },
+            new[] { "win-xp", "win-xp-x64", "win-7", "win-7-x86", "win-10", "win-10-x86", "win-10-arm64", "win-11", "win-11-arm64", "linux-standard", "linux-embedded", "macos-11", "macos-11-arm64", "wasm-2.0", "asmjs", "nacl-37", "nacl-37-x86", "pnacl-37", "es-2015", "chrome-41", "firefox-40", "safari-9", "node-4", "java-25", "python-3.4", "python-2.7", "roku-11.5", "roku-9.4", "roku-7.1", "hlsl-6.0", "hlsl-5.1", "hlsl-5.0", "hlsl-4.1", "hlsl-4.0", "hlsl-3.0", "hlsl-2.0", "hlsl-1.4", "hlsl-1.3", "hlsl-1.2", "hlsl-1.1" },
             PlatformCatalog.Names);
 
         // A hosted platform runs inside a host: it has no operating system and no executable format of its own, and pointers of 32 bits.
@@ -107,10 +107,11 @@ public sealed class PlatformTests
             NativePlatform platform = Assert.IsType<NativePlatform>(each);
             Assert.Equal("native platform", platform.KindName);
             bool linux = platform.Family == "linux";
-            Assert.Equal(linux ? "linux" : "win", platform.Family);
-            Assert.Equal(linux ? OperatingSystemFamily.Linux : OperatingSystemFamily.Windows, platform.OperatingSystem);
+            bool mac = platform.Family == "macos";
+            Assert.Equal(linux ? "linux" : mac ? "macos" : "win", platform.Family);
+            Assert.Equal(linux ? OperatingSystemFamily.Linux : mac ? OperatingSystemFamily.MacOS : OperatingSystemFamily.Windows, platform.OperatingSystem);
             Assert.Equal(Endianness.Little, platform.Endianness);
-            Assert.Equal(linux ? ExecutableFormat.Elf : ExecutableFormat.PE, platform.ExecutableFormat);
+            Assert.Equal(linux ? ExecutableFormat.Elf : mac ? ExecutableFormat.MachO : ExecutableFormat.PE, platform.ExecutableFormat);
             Assert.Equal(ThreadSupport.Preemptive, platform.Threads);
 
             // Only Linux comes in kinds, and the kind is the version part of the name.
@@ -261,7 +262,7 @@ public sealed class PlatformTests
         // Every other platform the C target builds for allows the option, as before.
         foreach (Platform platform in PlatformCatalog.All.Where(CPlatformSettings.Supports))
         {
-            Assert.Equal(platform.Name != "linux-standard", CPlatformSettings.For(platform).AllowsThreadEmulation);
+            Assert.Equal(platform.Name != "linux-standard" && platform.Family != "macos", CPlatformSettings.For(platform).AllowsThreadEmulation);
         }
     }
 
@@ -452,7 +453,7 @@ public sealed class PlatformTests
         // Every platform of the catalog. PortableGC: 1 MB on Windows and on Linux, and its own
         // number (64 KB, cs2x_gc_portable.c) on a hosted platform. BoehmGC: 1 MB on Windows,
         // and its own rule anywhere else.
-        int windows = 0, linux = 0, hosted = 0;
+        int windows = 0, linux = 0, mac = 0, hosted = 0;
         foreach (Platform platform in PlatformCatalog.All.Where(CPlatformSettings.Supports))
         {
             CPlatformSettings settings = CPlatformSettings.For(platform);
@@ -468,6 +469,11 @@ public sealed class PlatformTests
                     Assert.Null(settings.BoehmMinimumAllocation);
                     linux++;
                     break;
+                case NativePlatform { OperatingSystem: OperatingSystemFamily.MacOS }:
+                    Assert.Equal(1024 * 1024, settings.PortableMinimumAllocation);
+                    Assert.Null(settings.BoehmMinimumAllocation);
+                    mac++;
+                    break;
                 default:
                     Assert.IsType<HostedPlatform>(platform);
                     Assert.Null(settings.PortableMinimumAllocation);
@@ -478,6 +484,7 @@ public sealed class PlatformTests
         }
         Assert.True(windows >= 4, "Windows platforms: " + windows);
         Assert.Equal(2, linux);
+        Assert.Equal(2, mac);
         Assert.Equal(5, hosted);
         Assert.Equal(1024 * 1024, CPlatformSettings.For(Platform("win-xp")).PortableMinimumAllocation);
         Assert.Equal(1024 * 1024, CPlatformSettings.For(Platform("win-11")).PortableMinimumAllocation);
@@ -1091,8 +1098,21 @@ public sealed class PlatformTests
             "CS2X: this program was built for x64 processors and this machine has a 64-bit RISC-V processor. A CS2X program runs only on the kind of processor it was built for. " +
             "Build it for this machine (cs2x --platform), or run it on a machine with x64 processors.\n", TestEnvironment.WrongProcessorMessage(CpuArchitecture.X64, CpuArchitecture.RiscV64));
         Assert.False(CPlatformSettings.For(PlatformCatalog.ForHost(OperatingSystemFamily.Linux, new Version(6, 6), CpuArchitecture.Other, 64, Endianness.Little)).ChecksProcessorAtStart);
-        Assert.Contains("\"CS2X: this program was built for Linux and this system is \"", runtime);
-        Assert.Contains("\". A CS2X program runs only on the system it was built for. Build it for this system (cs2x --platform), or run it on Linux.\\n\"", runtime);
+        Assert.Contains("#define CS2X_SYSTEM \"Linux\"\n#define CS2X_SYSTEM_SAYS \"Linux\"\n", runtime);
+        Assert.Contains("    if (strcmp(said.sysname, CS2X_SYSTEM_SAYS) != 0)\n", runtime);
+        Assert.Contains("\"CS2X: this program was built for \" CS2X_SYSTEM \" and this system is \"", runtime);
+        Assert.Contains("\". A CS2X program runs only on the system it was built for. Build it for this system (cs2x --platform), or run it on \" CS2X_SYSTEM \".\\n\"", runtime);
+
+        // A macOS program asks the same way, and ends on a system that says it is not macOS ("Darwin"). On a Mac with an ARM64
+        // processor macOS can translate an x64 program (Rosetta); the program asks whether it is being translated (MacStartTests runs both).
+        foreach (string name in new[] { "macos-11", "macos-11-arm64" })
+        {
+            Assert.True(CPlatformSettings.For(Platform(name)).ChecksProcessorAtStart, name);
+        }
+        Assert.Contains("#elif defined(CS2X_MACOS)\n", runtime);
+        Assert.Contains("#define CS2X_SYSTEM \"macOS\"\n#define CS2X_SYSTEM_SAYS \"Darwin\"\n", runtime);
+        Assert.Contains("        if (sysctlbyname(\"sysctl.proc_translated\", &translated, &size, NULL, 0) == 0 && translated == 1) return 0xaa64;\n", runtime);
+        Assert.Contains("    if (strncmp(machine, \"arm64\", 5) == 0) return 0xaa64;\n", runtime);
     }    [Fact]
     public void Windows_10_and_Windows_11_generate_the_same_C_except_for_two_lines()
     {
@@ -1142,7 +1162,7 @@ public sealed class PlatformTests
     // ---- The command line -------------------------------------------------------------------------
 
     [Theory]
-    [InlineData("--platform", "win-9", "cs2x: unknown platform 'win-9'. The platforms are: win-xp, win-xp-x64, win-7, win-7-x86, win-10, win-10-x86, win-10-arm64, win-11, win-11-arm64, linux-standard, linux-embedded, wasm-2.0, asmjs, nacl-37, nacl-37-x86, pnacl-37, es-2015, chrome-41, firefox-40, safari-9, node-4, java-25, python-3.4, python-2.7, roku-11.5, roku-9.4, roku-7.1, hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1. Run 'cs2x platforms' for what each one is.")]
+    [InlineData("--platform", "win-9", "cs2x: unknown platform 'win-9'. The platforms are: win-xp, win-xp-x64, win-7, win-7-x86, win-10, win-10-x86, win-10-arm64, win-11, win-11-arm64, linux-standard, linux-embedded, macos-11, macos-11-arm64, wasm-2.0, asmjs, nacl-37, nacl-37-x86, pnacl-37, es-2015, chrome-41, firefox-40, safari-9, node-4, java-25, python-3.4, python-2.7, roku-11.5, roku-9.4, roku-7.1, hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1. Run 'cs2x platforms' for what each one is.")]
     [InlineData("--platform", "classic_mac-os9", "cs2x: unknown platform 'classic_mac-os9'.")]
     [InlineData("--platform", "win-11-x86", "cs2x: unknown platform 'win-11-x86'.")]
     [InlineData("--platform", "roku-7.0", "cs2x: unknown platform 'roku-7.0'.")]

@@ -9,7 +9,7 @@ namespace CS2X.Tests;
 /// The least a program allocates between two collections of PortableGC, and the option that
 /// sets it ("cs2x --gc-min-allocation", in kilobytes):
 ///
-///   - without the option it is the platform's: 1 MB on Windows and Linux, which the command
+///   - without the option it is the platform's: 1 MB on Windows, Linux and macOS, which the command
 ///     that compiles the program names, and the collector's own 64 KB (cs2x_gc_portable.c) on
 ///     a hosted platform, whose command names none. The generated C is the same for all;
 ///   - the option writes its number into the program as a macro, and changes nothing else,
@@ -130,7 +130,7 @@ public sealed class LeastAllocationTests
     }
 
     /// <summary>
-    /// What the compiler is told. Windows and Linux: the megabyte of the platform, once, unless
+    /// What the compiler is told. Windows, Linux and macOS: the megabyte of the platform, once, unless
     /// the build names a number; then that number, once, and not the platform's as well. A
     /// hosted platform: nothing without the option, so its programs have the collector's 64 KB.
     /// </summary>
@@ -144,11 +144,13 @@ public sealed class LeastAllocationTests
     [InlineData("clang", "linux-standard", "-D")]
     [InlineData("gcc", "linux-embedded", "-D")]
     [InlineData("clang", "linux-embedded", "-D")]
+    [InlineData("clang", "macos-11", "-D")]
+    [InlineData("clang", "macos-11-arm64", "-D")]
     [InlineData("clang", "wasm-2.0", null)]
     [InlineData("clang", "asmjs", null)]
     [InlineData("gcc", "nacl-37", null)]
     [InlineData("clang", "pnacl-37", null)]
-    public void The_compiler_is_given_the_megabyte_of_Windows_and_Linux_and_nothing_for_a_hosted_platform(string compiler, string name, string? option)
+    public void The_compiler_is_given_the_megabyte_of_Windows_Linux_and_macOS_and_nothing_for_a_hosted_platform(string compiler, string name, string? option)
     {
         Platform platform = PlatformCatalog.Find(name)!;
         CToolchain absent = Absent(compiler, platform);
@@ -245,7 +247,7 @@ public sealed class LeastAllocationTests
         Assert.Equal(2, refused.ExitCode);
         Assert.Equal(
             $"cs2x: '{value}' is not a least allocation between two collections. --gc-min-allocation takes a whole number of kilobytes from 64 to 1048576. " +
-            "Without it a program has 1024 (1 MB) on Windows and Linux platforms and 64 on hosted platforms.\n",
+            "Without it a program has 1024 (1 MB) on Windows, Linux and macOS platforms and 64 on hosted platforms.\n",
             TestEnvironment.NormalizeNewlines(refused.Error));
         Assert.False(Directory.Exists(directory), "A rejected command line must not write anything.");
     }
@@ -279,7 +281,7 @@ public sealed class LeastAllocationTests
     /// <summary>
     /// What the number does, on this machine: the program allocates 128 MB and keeps nothing,
     /// so it collects once per least allocation. Without the option that is the megabyte of
-    /// Windows and Linux: 128 collections. The option is a lower bound and no more; a program
+    /// Windows, Linux and macOS: 128 collections. The option is a lower bound and no more; a program
     /// with more live data than it collects by the collector's other rule, which it does not change.
     /// </summary>
     [Theory]

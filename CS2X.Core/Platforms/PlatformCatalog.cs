@@ -45,6 +45,22 @@ namespace CS2X.Core.Platforms;
 /// device is built by naming linux-embedded. Both name no instruction set beyond the
 /// architecture. Other architectures are not profiles yet.
 ///
+/// macOS profiles. macOS is named by a version, as Windows is: the oldest macOS the program
+/// starts on, which the compiler writes into the executable.
+///
+///   name       version   architectures (first is the default)   CPU baseline beyond the architecture
+///   macos-11   11.0      x64, arm64                              none
+///
+/// macOS 11 (Big Sur) is the first macOS for both processors a Mac has had since: Intel (x64)
+/// and Apple silicon (ARM64). "macos-11" means "macos-11-x64", by the rule of the Windows
+/// names: the Macs macOS 11 ran on were mostly Macs with an Intel processor. A Mac is the
+/// profile for its own processor, whatever its macOS is from 11 on. Apple names no instruction
+/// set for either processor, so none is claimed: the Clang of Apple's build tools, the only
+/// compiler for macOS, builds for what every Mac of that processor has (x64: a Core 2, the
+/// first 64-bit processor of a Mac; ARM64: the M1, the first Apple silicon of a Mac). Later
+/// versions of macOS would be more entries; none is needed yet, because nothing a program uses
+/// is newer than macOS 11.
+///
 /// Hosted platforms (<see cref="HostedPlatform"/>): a program for one of them runs inside a host.
 ///
 ///   name          what a program is                          pointers   threads
@@ -166,6 +182,8 @@ public static class PlatformCatalog
 
     private const string LinuxDocumentation = "The Linux man-pages project (man7.org): pthreads(7), signal(7), mmap(2), clock_gettime(2), makecontext(3) and uname(2) are what a program uses of the system. No kernel version and no instruction set is named. Programs are tested on Fedora 45 (kernel 7.3, glibc 2.44), x64";
 
+    private const string MacOSDocumentation = "macOS Big Sur 11 release notes and \"macOS Big Sur is compatible with these computers\" (Apple): macOS 11 runs on Macs with an Intel processor (x64) and is the first macOS for Macs with Apple silicon (ARM64). No instruction set is named. The manual pages of macOS: pthread(3), sigaction(2), pthread_kill(2), sem_open(2), mmap(2), clock_gettime(3), uname(3) and sysctlbyname(3) are what a program uses of the system. Programs are built with the Clang of Xcode 26.1 and tested on macOS 26.7 (x64) and macOS 27.2 (ARM64)";
+
     private const string WebAssemblySpecification = "WebAssembly Core Specification, version 2.0 (W3C): 32-bit linear memory. Threads are a separate proposal (shared memory and atomic instructions), which Emscripten's pthreads use";
     private const string AsmJsSpecification = "asm.js, Working Draft of 18 August 2014 (asmjs.org), the last one: a typed-array heap of a fixed size, one thread";
     private const string NativeClientDocumentation = "Native Client SDK, pepper_37 (Google): programs are built per architecture (x86-32, x86-64, ARM) or as portable bitcode, use ILP32 on every architecture, and have POSIX threads";
@@ -210,6 +228,9 @@ public static class PlatformCatalog
 
         Linux(SystemKind.Standard, "Linux with a standard kernel and C library, as on a PC", CpuArchitecture.X64),
         Linux(SystemKind.Embedded, "Linux on an embedded device", CpuArchitecture.X64),
+
+        MacOS("11", "macOS 11", new Version(11, 0), CpuArchitecture.X64),
+        MacOS("11", "macOS 11", new Version(11, 0), CpuArchitecture.Arm64),
 
         new HostedPlatform("wasm", "2.0", null, "WebAssembly 2.0, in a browser or node.js",
             HostedCode.WebAssembly, null, 32, ThreadSupport.Preemptive, new[] { WebAssemblySpecification }),
@@ -303,8 +324,9 @@ public static class PlatformCatalog
     /// machine that can run that system, not just this one.
     /// A Linux machine is linux-standard, whatever its kernel version: a machine is never taken
     /// for an embedded device.
-    /// A host without a profile (macOS, Linux on another processor than x64) gets a description
-    /// of itself with no CPU features.
+    /// A Mac with macOS 11 or later is macos-11 (Intel) or macos-11-arm64 (Apple silicon).
+    /// A host without a profile (Linux on another processor than x64, a Mac with an older
+    /// macOS) gets a description of itself with no CPU features.
     /// </summary>
     public static NativePlatform Host()
     {
@@ -357,9 +379,12 @@ public static class PlatformCatalog
         string versionText = version.Major + "." + Math.Max(0, version.Minor);
         return new NativePlatform(
             name, versionText, architecture == CpuArchitecture.X64 ? null : ArchitectureName(architecture),
-            $"this machine ({family} {versionText}, {ArchitectureName(architecture)}); CS2X has no profile for it",
+            $"this machine ({SystemName(family)} {versionText}, {ArchitectureName(architecture)}); CS2X has no profile for it",
             family, version, architecture, pointerBits, endianness, None, format);
     }
+
+    /// <summary>The name of a system as its maker writes it.</summary>
+    public static string SystemName(OperatingSystemFamily family) => family == OperatingSystemFamily.MacOS ? "macOS" : family.ToString();
 
     public static string ArchitectureName(CpuArchitecture architecture) => architecture switch
     {
@@ -399,6 +424,17 @@ public static class PlatformCatalog
         {
             SystemKind = kind
         };
+    }
+
+    private static NativePlatform MacOS(string version, string product, Version systemVersion, CpuArchitecture architecture)
+    {
+        // x64 is not part of the name, as for Windows.
+        return new NativePlatform(
+            "macos", version, architecture == CpuArchitecture.X64 ? null : ArchitectureName(architecture),
+            product + ", " + ArchitectureName(architecture),
+            OperatingSystemFamily.MacOS, Normalize(systemVersion),
+            architecture, 64, Endianness.Little,
+            None, ExecutableFormat.MachO, new[] { MacOSDocumentation });
     }
 
     private static NativePlatform Windows(
