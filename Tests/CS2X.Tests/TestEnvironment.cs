@@ -478,6 +478,10 @@ internal static class TestEnvironment
     /// with a vector type on the instruction set of a higher level is built and not run here:
     /// nothing checks the processor at its start, so it would crash, and its test reports as
     /// skipped once the build has succeeded (SimdTests, <see cref="MachineHas"/>).
+    ///
+    /// On a Mac .NET does not use AVX-512 and says the processor has none, also where it has:
+    /// macOS gives a thread the registers of AVX-512 when it first uses them. There the system
+    /// is asked (<see cref="MacHasAvx512"/>).
     /// </summary>
     public static int MachineSimdLevel
     {
@@ -490,9 +494,26 @@ internal static class TestEnvironment
             if (!v3) return 2;
             bool v4 = System.Runtime.Intrinsics.X86.Avx512F.IsSupported && System.Runtime.Intrinsics.X86.Avx512F.VL.IsSupported && System.Runtime.Intrinsics.X86.Avx512BW.IsSupported
                 && System.Runtime.Intrinsics.X86.Avx512CD.IsSupported && System.Runtime.Intrinsics.X86.Avx512DQ.IsSupported;
-            return v4 ? 4 : 3;
+            return v4 || MacHasAvx512.Value ? 4 : 3;
         }
     }
+
+    /// <summary>What macOS says of the processor of a Mac ("sysctl hw.optional.avx512f" and the four next to it): true when it has what the level x86-64-v4 names.</summary>
+    private static readonly Lazy<bool> MacHasAvx512 = new(() =>
+    {
+        if (!OperatingSystem.IsMacOS()) return false;
+        try
+        {
+            string[] names = { "hw.optional.avx512f", "hw.optional.avx512vl", "hw.optional.avx512bw", "hw.optional.avx512cd", "hw.optional.avx512dq" };
+            ProcessResult said = ProcessRunner.Run("/usr/sbin/sysctl", new[] { "-n" }.Concat(names).ToArray(), timeout: TimeSpan.FromSeconds(30));
+            string[] lines = NormalizeNewlines(said.StandardOutput).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+            return said.ExitCode == 0 && lines.Length == names.Length && lines.All(line => line.Trim() == "1");
+        }
+        catch (Exception exception) when (exception is IOException or System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            return false;
+        }
+    });
 
     /// <summary>The environment variable that says how many bits the vector registers of a RISC-V machine have (<see cref="MachineVectorBits"/>).</summary>
     public const string RiscVVectorBitsVariable = "CS2X_TEST_RISCV_VLEN";
@@ -609,9 +630,16 @@ internal static class TestEnvironment
     }
 
     /// <summary>
+    /// What translates an x64 program on a Mac with Apple silicon (Rosetta), where macOS has it: it is installed
+    /// on request and not part of every macOS (Apple, "If you need to install Rosetta on your Mac").
+    /// </summary>
+    public const string MacTranslation = "/Library/Apple/usr/libexec/oah/libRosettaRuntime";
+
+    /// <summary>
     /// The program, started on this machine, says that this machine has another processor than
     /// the one it was built for, and ends; it prints nothing else. Nothing is verified where the
-    /// system cannot start the program at all (an ARM64 program on x64, a 64-bit one on x86):
+    /// system cannot start the program at all (an ARM64 program on x64, a 64-bit one on x86, an
+    /// x64 program on a Mac with Apple silicon whose macOS does not have its translation):
     /// the refusal is then the system's.
     /// </summary>
     public static void AssertRefusesToRun(CBuildResult built, NativePlatform platform)
@@ -619,6 +647,7 @@ internal static class TestEnvironment
         CpuArchitecture machine = Assert.NotNull(MachineProcessor);
         Assert.NotEqual(machine, platform.Architecture);
         bool starts = platform.Architecture == CpuArchitecture.X86 || machine == CpuArchitecture.Arm64;
+        if (OperatingSystem.IsMacOS() && !File.Exists(MacTranslation)) starts = false;
         if (!starts) return;
 
         ProcessResult run = ProcessRunner.Run(built.ExecutablePath!, Array.Empty<string>(), timeout: TimeSpan.FromMinutes(2));
