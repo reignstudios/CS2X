@@ -1220,7 +1220,7 @@ public static class Program
     /// </summary>
     private static string WithProcessor(string name)
     {
-        string[] architectures = { "x86", "x64", "arm64" };
+        string[] architectures = { "x86", "x64", "arm64", "riscv64" };
         string[] named = PlatformCatalog.Names
             .Where(known => known.StartsWith(name + "-", StringComparison.OrdinalIgnoreCase) && architectures.Contains(known.Substring(name.Length + 1), StringComparer.OrdinalIgnoreCase))
             .ToArray();
@@ -1228,9 +1228,10 @@ public static class Program
     }
 
     /// <summary>
-    /// A platform name as the first column of a list: 20 characters wide, which holds every name
-    /// of the catalog with its processor (linux-standard-x64). A longer name, which a machine
-    /// without a profile may have, is followed by two spaces and moves the rest of its own line.
+    /// A platform name as the first column of a list: 20 characters wide, which holds nearly every
+    /// name of the catalog with its processor (linux-standard-x64). A longer name
+    /// (linux-embedded-arm64, linux-embedded-riscv64, and what a machine without a profile may
+    /// have) is followed by two spaces and moves the rest of its own line.
     /// </summary>
     private static string PlatformColumn(string name) => name.Length < 19 ? name.PadRight(20) : name + "  ";
 
@@ -1320,12 +1321,15 @@ public static class Program
                                          Default: c.
                   --platform <name>      the platform the program is for. The name of a platform
                                          for a processor always ends with that processor (-x86,
-                                         -x64 or -arm64); a name without it is not accepted.
+                                         -x64, -arm64 or -riscv64); a name without it is not
+                                         accepted.
                                          Windows: win-xp-x86, win-xp-x64, win-7-x64, win-7-x86,
                                          win-10-x64, win-10-x86, win-10-arm64, win-11-x64,
                                          win-11-arm64. Linux: linux-standard-x64 (Linux as a PC
-                                         has it; what a Linux machine is), linux-embedded-x64
-                                         (Linux on a device; the same, and --thread-emulation is
+                                         has it; what a Linux machine with an x64 processor is),
+                                         linux-embedded-x64, linux-embedded-arm64 and
+                                         linux-embedded-riscv64 (Linux on a device, for each
+                                         processor; the same, and --thread-emulation is
                                          allowed). macOS: macos-11-x64 (macOS 11 and later on a
                                          Mac with an Intel processor), macos-11-arm64 (the same
                                          on a Mac with Apple silicon; a Mac builds for both).
@@ -1636,9 +1640,11 @@ public static class Program
                                          run every thread of the program on one thread of the
                                          system, taking turns. It is what a platform without threads
                                          gets; on other platforms it is for testing that path,
-                                         and for a device (linux-embedded-x64). Refused for
-                                         linux-standard-x64 and for the macOS platforms, which always
-                                         have real threads.
+                                         and for a device (linux-embedded-x64, linux-embedded-arm64,
+                                         linux-embedded-riscv64). Refused for linux-standard-x64,
+                                         for a Linux machine with another processor, which is a
+                                         standard Linux too, and for the macOS platforms: they
+                                         always have real threads.
                                          Emulated threads behave like real ones before they are
                                          fast: every loop checks whether another thread is due.
                                          stackful: every thread has its own stack (Windows:

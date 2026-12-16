@@ -417,16 +417,19 @@ public sealed class ThreadEmitTests
     }
 
     /// <summary>
-    /// The two Linux platforms. Their threads are real ones (POSIX threads), which PortableGC
+    /// The Linux platforms. Their threads are real ones (POSIX threads), which PortableGC
     /// stops for a collection with a signal, so generated code is what it is without threads:
     /// no polls, no shadow stack. That is all linux-standard-x64 has: thread emulation, of either
-    /// kind, is refused for it. linux-embedded-x64 takes the option, and gives every thread a
+    /// kind, is refused for it. The embedded platform of every processor (linux-embedded-x64,
+    /// linux-embedded-arm64, linux-embedded-riscv64) takes the option, and gives every thread a
     /// stack (the contexts of the C library) or runs them nested; without the option its
     /// threads are real ones as well.
     /// </summary>
     [Theory]
     [InlineData("linux-standard-x64", false)]
     [InlineData("linux-embedded-x64", true)]
+    [InlineData("linux-embedded-arm64", true)]
+    [InlineData("linux-embedded-riscv64", true)]
     public void Linux_gets_real_threads_that_are_suspended_and_emulation_only_on_the_embedded_platform(string name, bool emulation)
     {
         NativePlatform linux = Assert.IsType<NativePlatform>(PlatformCatalog.Find(name));
@@ -483,26 +486,37 @@ public sealed class ThreadEmitTests
 
     /// <summary>
     /// The tests that read the C of a program with emulated threads generate it for the machine
-    /// of the test run, and on a Linux machine for linux-embedded-x64, which is for x64. A Linux
-    /// machine with another processor has no platform for it: those tests are skipped there
-    /// (ThreadSetup.SkipWhereNoPlatformIsForEmulation), where the emitter would refuse the option.
+    /// of the test run, and on a Linux machine for the embedded platform of its processor, which
+    /// every processor a Linux program is built for has. Only a Mac has no platform for it:
+    /// those tests are skipped there (ThreadSetup.SkipWhereNoPlatformIsForEmulation), where the
+    /// emitter would refuse the option.
     /// </summary>
     [Theory]
-    [InlineData(OperatingSystemFamily.Linux, CpuArchitecture.X64, false)]
-    [InlineData(OperatingSystemFamily.Linux, CpuArchitecture.Arm64, true)]
-    [InlineData(OperatingSystemFamily.Linux, CpuArchitecture.RiscV64, true)]
-    [InlineData(OperatingSystemFamily.Windows, CpuArchitecture.X64, false)]
-    [InlineData(OperatingSystemFamily.Windows, CpuArchitecture.Arm64, false)]
-    public void Only_a_Linux_machine_with_another_processor_than_x64_has_no_platform_for_emulated_threads(OperatingSystemFamily system, CpuArchitecture processor, bool none)
+    [InlineData(OperatingSystemFamily.Linux, CpuArchitecture.X64, "linux-embedded-x64")]
+    [InlineData(OperatingSystemFamily.Linux, CpuArchitecture.Arm64, "linux-embedded-arm64")]
+    [InlineData(OperatingSystemFamily.Linux, CpuArchitecture.RiscV64, "linux-embedded-riscv64")]
+    [InlineData(OperatingSystemFamily.Windows, CpuArchitecture.X64, "")]
+    [InlineData(OperatingSystemFamily.Windows, CpuArchitecture.Arm64, "")]
+    [InlineData(OperatingSystemFamily.MacOS, CpuArchitecture.X64, null)]
+    [InlineData(OperatingSystemFamily.MacOS, CpuArchitecture.Arm64, null)]
+    public void Every_machine_but_a_Mac_has_a_platform_for_emulated_threads(OperatingSystemFamily system, CpuArchitecture processor, string? platform)
     {
-        Version version = system == OperatingSystemFamily.Windows ? new Version(10, 0, 22631) : new Version(6, 6, 10);
+        Version version = system == OperatingSystemFamily.Windows ? new Version(10, 0, 22631) : system == OperatingSystemFamily.MacOS ? new Version(14, 0) : new Version(6, 6, 10);
         NativePlatform machine = PlatformCatalog.ForHost(system, version, processor, 64, Endianness.Little);
-        Assert.Equal(none, ThreadSetup.HasNoPlatformForEmulation(machine));
-        if (none)
+        Assert.Equal(platform == null, ThreadSetup.HasNoPlatformForEmulation(machine));
+        if (platform == null)
         {
             Assert.Equal(
                 $"Thread emulation is not available for this machine ({machine.Name}), and CS2X has no embedded platform for its system and processor to generate the program for.",
                 ThreadSetup.NoPlatformForEmulation(machine));
+        }
+        else
+        {
+            // The machine itself where it allows the option (""), and the embedded platform of its system and processor where it does not.
+            Assert.Equal(platform.Length == 0, CPlatformSettings.For(machine).AllowsThreadEmulation);
+            NativePlatform generatedFor = platform.Length == 0 ? machine : Assert.IsType<NativePlatform>(PlatformCatalog.EmbeddedLike(machine));
+            if (platform.Length > 0) Assert.Equal(platform, generatedFor.Name);
+            Assert.True(CPlatformSettings.For(generatedFor).AllowsThreadEmulation);
         }
 
         // What the tests of this run get: a platform to generate for, or the skip.
@@ -513,15 +527,72 @@ public sealed class ThreadEmitTests
         }
     }
 
+    /// <summary>
+    /// The tests that build a program with emulated threads are skipped for every PC target and
+    /// for nothing else (ThreadSetup.EmulationBuildsAreSkippedForPC): a PC is Windows, macOS and
+    /// Linux, every version, kind and processor, and the machine of the test run. A hosted
+    /// platform is none, so the tests of the hosted platforms that need thread emulation run.
+    /// </summary>
+    [Fact]
+    public void A_PC_is_every_Windows_macOS_and_Linux_platform_and_no_hosted_one()
+    {
+        foreach (CS2X.Core.Platforms.Platform platform in PlatformCatalog.All.Where(CPlatformSettings.Supports))
+        {
+            Assert.Equal(platform is NativePlatform, ThreadSetup.IsPC(platform));
+            Assert.Equal(PlatformCatalog.AllowsBoehm(platform), ThreadSetup.IsPC(platform));
+        }
+        foreach (string name in new[] { "win-xp-x86", "win-11-arm64", "linux-standard-x64", "linux-embedded-x64", "linux-embedded-arm64", "linux-embedded-riscv64", "macos-11-x64", "macos-11-arm64" })
+        {
+            Assert.True(ThreadSetup.IsPC(PlatformCatalog.Find(name)), name);
+        }
+        foreach (string name in new[] { "wasm-2.0", "asmjs", "nacl-37-x64", "nacl-37-x86", "pnacl-37" })
+        {
+            Assert.False(ThreadSetup.IsPC(PlatformCatalog.Find(name)), name);
+        }
+
+        // A machine without a profile is a PC too, and so is the machine of the test run, which a test names with null.
+        Assert.True(ThreadSetup.IsPC(PlatformCatalog.ForHost(OperatingSystemFamily.Linux, new Version(6, 6, 36), CpuArchitecture.RiscV64, 64, Endianness.Little)));
+        Assert.True(ThreadSetup.IsPC(PlatformCatalog.ForHost(OperatingSystemFamily.Linux, new Version(6, 6, 10), CpuArchitecture.Arm64, 64, Endianness.Little)));
+        Assert.True(ThreadSetup.IsPC(null));
+        Assert.False(ThreadSetup.IsPC(PlatformCatalog.ForHost(OperatingSystemFamily.Other, new Version(1, 0), CpuArchitecture.Other, 32, Endianness.Big)));
+    }
+
+    /// <summary>
+    /// A Linux machine with another processor than x64 has no profile and describes itself, as a
+    /// standard Linux: thread emulation is refused for it, as for linux-standard-x64, and the
+    /// message names the embedded platform of its processor.
+    /// </summary>
+    [Theory]
+    [InlineData(CpuArchitecture.Arm64, "linux-6.6-arm64", "linux-embedded-arm64")]
+    [InlineData(CpuArchitecture.RiscV64, "linux-6.6-riscv64", "linux-embedded-riscv64")]
+    public void A_Linux_machine_with_another_processor_refuses_thread_emulation_and_names_the_embedded_platform_of_its_processor(CpuArchitecture processor, string name, string embedded)
+    {
+        NativePlatform machine = PlatformCatalog.ForHost(OperatingSystemFamily.Linux, new Version(6, 6, 10), processor, 64, Endianness.Little);
+        Assert.Equal(name, machine.Name);
+        Assert.Same(PlatformCatalog.Find(embedded), PlatformCatalog.EmbeddedLike(machine));
+
+        foreach (CThreadEmulation kind in new[] { CThreadEmulation.Best, CThreadEmulation.Stackful, CThreadEmulation.Nested })
+        {
+            CCompileResult refused = CompileFor(machine, kind, name + "-" + kind.ToString().ToLowerInvariant());
+            Assert.False(refused.Success);
+            Assert.Null(refused.Emit);
+            Assert.Contains(
+                $"Thread emulation (--thread-emulation) is not available for platform '{name}': a standard Linux has threads of its own, and a program for it always uses them. " +
+                $"Build the program without the option, or for an embedded Linux (--platform {embedded}), where the option is allowed.",
+                Assert.Single(refused.Diagnostics, diagnostic => diagnostic.IsError).ToString());
+        }
+        Assert.Equal(CThreadModel.Native, CompileFor(machine, CThreadEmulation.None, name + "-real").Emit!.ThreadModel);
+    }
+
     private const string LinuxStandardRefusal =
         "Thread emulation (--thread-emulation) is not available for platform 'linux-standard-x64': a standard Linux has threads of its own, and a program for it always uses them. " +
         "Build the program without the option, or for an embedded Linux (--platform linux-embedded-x64), where the option is allowed.";
 
     /// <summary>
-    /// The option at the command line, for the two Linux platforms. Nothing is built or run:
+    /// The option at the command line, for the Linux platforms. Nothing is built or run:
     /// a refused command line writes no C, and a taken one is asked for the C only. This runs
-    /// on every machine, and on a Linux machine while the tests that run emulated threads are
-    /// paused there (ThreadSetup.EmulationRunsArePausedOnLinux).
+    /// on every machine, while the tests that build a program with emulated threads are skipped
+    /// (ThreadSetup.EmulationBuildsAreSkippedForPC).
     /// </summary>
     [Theory]
     [InlineData("--thread-emulation")]
@@ -547,18 +618,25 @@ public sealed class ThreadEmitTests
             Assert.Contains(LinuxStandardRefusal, here.Output + here.Error);
         }
 
-        string embedded = Path.Combine(TestEnvironment.ArtifactsDirectory, "cli", "threads-linux-embedded" + kind);
-        if (Directory.Exists(embedded)) Directory.Delete(embedded, recursive: true);
-        Assert.Equal(0, TestEnvironment.CommandLine(project, "-o", embedded, "--multi-file", "--quiet", "--platform", "linux-embedded-x64", argument).ExitCode);
-        string header = TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(embedded, "ThreadBasics.h")));
-        Assert.Contains("#define " + (argument.EndsWith("nested", StringComparison.Ordinal) ? CEmitter.ThreadsNestedDefine : CEmitter.ThreadsStackfulDefine) + " 1\n", header);
+        // The embedded platform of every processor takes it.
+        foreach (string processor in new[] { "x64", "arm64", "riscv64" })
+        {
+            string name = "linux-embedded-" + processor;
+            string embedded = Path.Combine(TestEnvironment.ArtifactsDirectory, "cli", "threads-" + name + kind);
+            if (Directory.Exists(embedded)) Directory.Delete(embedded, recursive: true);
+            Assert.Equal(0, TestEnvironment.CommandLine(project, "-o", embedded, "--multi-file", "--quiet", "--platform", name, argument).ExitCode);
+            string header = TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(embedded, "ThreadBasics.h")));
+            Assert.Contains("#define " + (argument.EndsWith("nested", StringComparison.Ordinal) ? CEmitter.ThreadsNestedDefine : CEmitter.ThreadsStackfulDefine) + " 1\n", header);
 
-        // The option is not the default there: without it the threads are those of the system.
-        string real = Path.Combine(TestEnvironment.ArtifactsDirectory, "cli", "threads-linux-embedded-real");
-        Assert.Equal(0, TestEnvironment.CommandLine(project, "-o", real, "--multi-file", "--quiet", "--platform", "linux-embedded-x64").ExitCode);
-        string realHeader = TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(real, "ThreadBasics.h")));
-        Assert.DoesNotContain(CEmitter.ThreadsStackfulDefine, realHeader);
-        Assert.DoesNotContain(CEmitter.ThreadsNestedDefine, realHeader);
+            // The option is not the default there: without it the threads are those of the system.
+            // (A folder for each kind: the three rows of this test run at the same time.)
+            string real = Path.Combine(TestEnvironment.ArtifactsDirectory, "cli", "threads-" + name + "-real" + kind);
+            if (Directory.Exists(real)) Directory.Delete(real, recursive: true);
+            Assert.Equal(0, TestEnvironment.CommandLine(project, "-o", real, "--multi-file", "--quiet", "--platform", name).ExitCode);
+            string realHeader = TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(real, "ThreadBasics.h")));
+            Assert.DoesNotContain(CEmitter.ThreadsStackfulDefine, realHeader);
+            Assert.DoesNotContain(CEmitter.ThreadsNestedDefine, realHeader);
+        }
     }
 
     [Fact]

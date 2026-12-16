@@ -81,7 +81,7 @@ public sealed class PlatformTests
     public void The_catalog_has_the_Windows_profiles_the_hosted_platforms_the_JavaScript_platforms_and_the_Java_platform_and_nothing_else()
     {
         Assert.Equal(
-            new[] { "win-xp-x86", "win-xp-x64", "win-7-x64", "win-7-x86", "win-10-x64", "win-10-x86", "win-10-arm64", "win-11-x64", "win-11-arm64", "linux-standard-x64", "linux-embedded-x64", "macos-11-x64", "macos-11-arm64", "wasm-2.0", "asmjs", "nacl-37-x64", "nacl-37-x86", "pnacl-37", "es-2015", "chrome-41", "firefox-40", "safari-9", "node-4", "java-25", "python-3.4", "python-2.7", "roku-11.5", "roku-9.4", "roku-7.1", "hlsl-6.0", "hlsl-5.1", "hlsl-5.0", "hlsl-4.1", "hlsl-4.0", "hlsl-3.0", "hlsl-2.0", "hlsl-1.4", "hlsl-1.3", "hlsl-1.2", "hlsl-1.1" },
+            new[] { "win-xp-x86", "win-xp-x64", "win-7-x64", "win-7-x86", "win-10-x64", "win-10-x86", "win-10-arm64", "win-11-x64", "win-11-arm64", "linux-standard-x64", "linux-embedded-x64", "linux-embedded-arm64", "linux-embedded-riscv64", "macos-11-x64", "macos-11-arm64", "wasm-2.0", "asmjs", "nacl-37-x64", "nacl-37-x86", "pnacl-37", "es-2015", "chrome-41", "firefox-40", "safari-9", "node-4", "java-25", "python-3.4", "python-2.7", "roku-11.5", "roku-9.4", "roku-7.1", "hlsl-6.0", "hlsl-5.1", "hlsl-5.0", "hlsl-4.1", "hlsl-4.0", "hlsl-3.0", "hlsl-2.0", "hlsl-1.4", "hlsl-1.3", "hlsl-1.2", "hlsl-1.1" },
             PlatformCatalog.Names);
 
         // A hosted platform runs inside a host: it has no operating system and no executable format of its own, and pointers of 32 bits.
@@ -120,11 +120,13 @@ public sealed class PlatformTests
             Assert.Equal(ThreadSupport.Preemptive, platform.Threads);
 
             // Only Linux comes in kinds, and the kind is the version part of the name.
-            Assert.Equal(platform.Name == "linux-embedded-x64" ? SystemKind.Embedded : SystemKind.Standard, platform.SystemKind);
+            Assert.Equal(platform.Name.StartsWith("linux-embedded-", StringComparison.Ordinal) ? SystemKind.Embedded : SystemKind.Standard, platform.SystemKind);
             if (linux)
             {
                 Assert.Equal(platform.SystemKind == SystemKind.Embedded ? "embedded" : "standard", platform.Version);
-                Assert.Equal(CpuArchitecture.X64, platform.Architecture);
+                // The standard kind is a profile for x64 only; the embedded kind is one for every processor a Linux program is built for.
+                if (platform.SystemKind == SystemKind.Standard) Assert.Equal(CpuArchitecture.X64, platform.Architecture);
+                else Assert.Contains(platform.Architecture, new[] { CpuArchitecture.X64, CpuArchitecture.Arm64, CpuArchitecture.RiscV64 });
                 Assert.Empty(platform.CpuFeatures);
             }
 
@@ -147,6 +149,8 @@ public sealed class PlatformTests
     [InlineData("Win-XP-x64", "win-xp-x64")]
     [InlineData("linux-standard-x64", "linux-standard-x64")]
     [InlineData("Linux-Embedded-x64", "linux-embedded-x64")]
+    [InlineData("linux-embedded-arm64", "linux-embedded-arm64")]
+    [InlineData("Linux-Embedded-RISCV64", "linux-embedded-riscv64")]
     [InlineData("MacOS-11-X64", "macos-11-x64")]
     [InlineData("NaCl-37-x64", "nacl-37-x64")]
     public void A_platform_is_found_by_name(string given, string name)
@@ -163,7 +167,7 @@ public sealed class PlatformTests
     [InlineData("win-11", "win-11-x64, win-11-arm64")]
     [InlineData("WIN-11", "win-11-x64, win-11-arm64")]
     [InlineData("linux-standard", "linux-standard-x64")]
-    [InlineData("linux-embedded", "linux-embedded-x64")]
+    [InlineData("linux-embedded", "linux-embedded-x64, linux-embedded-arm64, linux-embedded-riscv64")]
     [InlineData("macos-11", "macos-11-x64, macos-11-arm64")]
     [InlineData("nacl-37", "nacl-37-x64, nacl-37-x86")]
     public void A_name_without_its_processor_is_no_platform_and_the_command_line_names_those_that_begin_with_it(string name, string named)
@@ -263,8 +267,10 @@ public sealed class PlatformTests
     }
 
     /// <summary>
-    /// A Linux machine is linux-standard-x64, whatever its kernel: nothing tells a device from a PC,
-    /// so no machine is taken for linux-embedded-x64. That platform is only ever named.
+    /// A Linux machine with an x64 processor is linux-standard-x64, whatever its kernel: nothing
+    /// tells a device from a PC, so no machine is taken for linux-embedded-x64. That platform is
+    /// only ever named, as the embedded platform of every other processor is
+    /// (linux-embedded-arm64, linux-embedded-riscv64).
     /// </summary>
     [Theory]
     [InlineData("2.6.32")]
@@ -294,6 +300,37 @@ public sealed class PlatformTests
         Assert.Equal(standard.Collections, device.Collections);
         Assert.True(PlatformCatalog.AllowsBoehm(host) && PlatformCatalog.AllowsBoehm(embedded));
 
+        // The embedded platform of another processor is the same in everything but the processor, and no machine is one.
+        foreach ((string name, CpuArchitecture processor) in new[] { ("linux-embedded-arm64", CpuArchitecture.Arm64), ("linux-embedded-riscv64", CpuArchitecture.RiscV64) })
+        {
+            NativePlatform other = Assert.IsType<NativePlatform>(PlatformCatalog.Find(name));
+            Assert.Equal(SystemKind.Embedded, other.SystemKind);
+            Assert.Equal(processor, other.Architecture);
+            Assert.Equal("Linux on an embedded device, " + PlatformCatalog.ArchitectureName(processor), other.Description);
+            Assert.Equal(64, other.PointerBits);
+
+            NativePlatform machine = PlatformCatalog.ForHost(OperatingSystemFamily.Linux, Version.Parse(kernel), processor, 64, Endianness.Little);
+            Assert.NotSame(other, machine);
+            Assert.Null(PlatformCatalog.Find(machine.Name));
+            Assert.Equal(SystemKind.Standard, machine.SystemKind);
+            Assert.Same(other, PlatformCatalog.EmbeddedLike(machine));
+            Assert.Same(other, PlatformCatalog.EmbeddedLike(other));
+
+            CPlatformSettings otherDevice = CPlatformSettings.For(other);
+            CPlatformSettings otherMachine = CPlatformSettings.For(machine);
+            Assert.True(otherDevice.AllowsThreadEmulation);
+            Assert.False(otherMachine.AllowsThreadEmulation);
+            Assert.True(otherDevice.HasNativeThreads && otherMachine.HasNativeThreads);
+            Assert.Equal(device.HasStackSwitch, otherDevice.HasStackSwitch);
+            Assert.Equal(otherMachine.HasStackScan, otherDevice.HasStackScan);
+            Assert.Equal(otherMachine.HasThreadSuspend, otherDevice.HasThreadSuspend);
+            Assert.Equal(otherMachine.ChecksProcessorAtStart, otherDevice.ChecksProcessorAtStart);
+            Assert.Equal(otherMachine.Collections, otherDevice.Collections);
+            Assert.Equal(otherMachine.PortableMinimumAllocation, otherDevice.PortableMinimumAllocation);
+            Assert.Equal(otherMachine.Standard, otherDevice.Standard);
+            Assert.True(PlatformCatalog.AllowsBoehm(other));
+        }
+
         // Every other platform the C target builds for allows the option, as before.
         foreach (Platform platform in PlatformCatalog.All.Where(CPlatformSettings.Supports))
         {
@@ -309,7 +346,8 @@ public sealed class PlatformTests
         Assert.Empty(windows2000.CpuFeatures);
         Assert.Null(PlatformCatalog.Find(windows2000.Name));
 
-        // Linux has profiles for x64 only so far: a machine with another processor describes itself, and is a standard system.
+        // A standard Linux is a profile for x64 only: a machine with another processor describes itself, and is a standard system.
+        // The embedded platform of its processor is what thread emulation is allowed for.
         NativePlatform linux = PlatformCatalog.ForHost(OperatingSystemFamily.Linux, new Version(6, 8), CpuArchitecture.Arm64, 64, Endianness.Little);
         Assert.Equal("linux-6.8-arm64", linux.Name);
         Assert.Equal(OperatingSystemFamily.Linux, linux.OperatingSystem);
@@ -317,7 +355,7 @@ public sealed class PlatformTests
         Assert.Empty(linux.CpuFeatures);
         Assert.Equal(SystemKind.Standard, linux.SystemKind);
         Assert.False(CPlatformSettings.For(linux).AllowsThreadEmulation);
-        Assert.Null(PlatformCatalog.EmbeddedLike(linux));
+        Assert.Same(PlatformCatalog.Find("linux-embedded-arm64"), PlatformCatalog.EmbeddedLike(linux));
 
         // 64-bit RISC-V likewise: a standard Linux with real threads, the collector reading its stacks, and the megabyte of a PC.
         NativePlatform riscv = PlatformCatalog.ForHost(OperatingSystemFamily.Linux, new Version(6, 6, 36), CpuArchitecture.RiscV64, 64, Endianness.Little);
@@ -325,6 +363,7 @@ public sealed class PlatformTests
         Assert.Equal("this machine (Linux 6.6, riscv64); CS2X has no profile for it", riscv.Description);
         Assert.Empty(riscv.CpuFeatures);
         Assert.Equal(SystemKind.Standard, riscv.SystemKind);
+        Assert.Same(PlatformCatalog.Find("linux-embedded-riscv64"), PlatformCatalog.EmbeddedLike(riscv));
         CPlatformSettings settings = CPlatformSettings.For(riscv);
         Assert.False(settings.AllowsThreadEmulation);
         Assert.True(settings.HasStackScan);
@@ -520,13 +559,15 @@ public sealed class PlatformTests
             }
         }
         Assert.True(windows >= 4, "Windows platforms: " + windows);
-        Assert.Equal(2, linux);
+        Assert.Equal(4, linux);
         Assert.Equal(2, mac);
         Assert.Equal(5, hosted);
         Assert.Equal(1024 * 1024, CPlatformSettings.For(Platform("win-xp-x86")).PortableMinimumAllocation);
         Assert.Equal(1024 * 1024, CPlatformSettings.For(Platform("win-11-x64")).PortableMinimumAllocation);
         Assert.Equal(1024 * 1024, CPlatformSettings.For(Platform("linux-standard-x64")).PortableMinimumAllocation);
         Assert.Equal(1024 * 1024, CPlatformSettings.For(Platform("linux-embedded-x64")).PortableMinimumAllocation);
+        Assert.Equal(1024 * 1024, CPlatformSettings.For(Platform("linux-embedded-arm64")).PortableMinimumAllocation);
+        Assert.Equal(1024 * 1024, CPlatformSettings.For(Platform("linux-embedded-riscv64")).PortableMinimumAllocation);
         foreach (string name in new[] { "wasm-2.0", "asmjs", "nacl-37-x64", "nacl-37-x86", "pnacl-37" })
         {
             Assert.Null(CPlatformSettings.For(PlatformCatalog.Find(name)!).PortableMinimumAllocation);
@@ -1199,7 +1240,7 @@ public sealed class PlatformTests
     // ---- The command line -------------------------------------------------------------------------
 
     [Theory]
-    [InlineData("--platform", "win-9", "cs2x: unknown platform 'win-9'. The platforms are: win-xp-x86, win-xp-x64, win-7-x64, win-7-x86, win-10-x64, win-10-x86, win-10-arm64, win-11-x64, win-11-arm64, linux-standard-x64, linux-embedded-x64, macos-11-x64, macos-11-arm64, wasm-2.0, asmjs, nacl-37-x64, nacl-37-x86, pnacl-37, es-2015, chrome-41, firefox-40, safari-9, node-4, java-25, python-3.4, python-2.7, roku-11.5, roku-9.4, roku-7.1, hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1. Run 'cs2x platforms' for what each one is.")]
+    [InlineData("--platform", "win-9", "cs2x: unknown platform 'win-9'. The platforms are: win-xp-x86, win-xp-x64, win-7-x64, win-7-x86, win-10-x64, win-10-x86, win-10-arm64, win-11-x64, win-11-arm64, linux-standard-x64, linux-embedded-x64, linux-embedded-arm64, linux-embedded-riscv64, macos-11-x64, macos-11-arm64, wasm-2.0, asmjs, nacl-37-x64, nacl-37-x86, pnacl-37, es-2015, chrome-41, firefox-40, safari-9, node-4, java-25, python-3.4, python-2.7, roku-11.5, roku-9.4, roku-7.1, hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1. Run 'cs2x platforms' for what each one is.")]
     [InlineData("--platform", "classic_mac-os9", "cs2x: unknown platform 'classic_mac-os9'.")]
     [InlineData("--platform", "win-11-x86", "cs2x: unknown platform 'win-11-x86'.")]
     [InlineData("--platform", "roku-7.0", "cs2x: unknown platform 'roku-7.0'.")]

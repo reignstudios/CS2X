@@ -777,6 +777,7 @@ public sealed class PlatformBuildTests
         CToolchain? toolchain = CToolchainLocator.Find(compiler);
         Assert.SkipWhen(toolchain == null, $"C compiler '{compiler}' was not found on this machine.");
         Assert.SkipWhen(toolchain!.CannotBuildFor(PlatformCatalog.Host()) != null, $"'{compiler}' does not build for this machine.");
+        ThreadSetup.SkipEmulationForPC(ThreadSetup.Parse(threads));
 
         // A copy of its own: the thread tests build the same program with the same compiler, in their own folder, while this runs.
         CCompileResult compiled = TestEnvironment.Transpile("Threads/ThreadGarbage", COutputMode.SingleFile, BuildOptions.Default, "least", threads: ThreadSetup.Parse(threads));

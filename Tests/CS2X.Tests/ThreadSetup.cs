@@ -102,15 +102,16 @@ internal sealed class ThreadSetup
         options.YieldInterval = YieldInterval;
 
         // A program for this machine with emulated threads: on Linux that is a program for the
-        // embedded platform, because the standard one, which the machine is, has real threads only.
+        // embedded platform of its processor, because a Linux machine is a standard one, which has real threads only.
         if (!IsNative && options.Platform == null) options.Platform = MachineForEmulation;
     }
 
     /// <summary>
     /// The platform a test builds a program with emulated threads for when it names none: null,
     /// which is the machine of the test run, where that platform allows thread emulation, and
-    /// the embedded platform of the same system and processor where it does not (linux-embedded-x64
-    /// on a Linux machine, which is linux-standard-x64).
+    /// the embedded platform of the same system and processor where it does not: a Linux machine
+    /// is a standard Linux, so that is linux-embedded-x64, linux-embedded-arm64 or
+    /// linux-embedded-riscv64, by its processor.
     /// </summary>
     public static NativePlatform? MachineForEmulation
     {
@@ -124,8 +125,9 @@ internal sealed class ThreadSetup
     /// <summary>
     /// True for a machine no platform with thread emulation is like: its own platform refuses
     /// the option and there is no embedded platform of its system and processor. That is a
-    /// Linux machine with another processor than x64 (ARM64, RISC-V), which describes itself
-    /// as a standard Linux, while linux-embedded-x64 is for x64 only.
+    /// Mac: a program for macOS always has real threads, and there is no macOS for a device.
+    /// A Linux machine has one for each processor a Linux program is built for (x64, ARM64 and
+    /// 64-bit RISC-V), and Windows allows the option itself.
     /// </summary>
     public static bool HasNoPlatformForEmulation(NativePlatform machine)
     {
@@ -149,18 +151,40 @@ internal sealed class ThreadSetup
         $"Thread emulation is not available for this machine ({machine.Name}), and CS2X has no embedded platform for its system and processor to generate the program for.";
 
     /// <summary>
-    /// The tests that build and run a program with emulated threads are paused on Linux until
-    /// the user says otherwise (AGENTS.md, "Threads"): real threads are what a Linux program
-    /// has, and the time of a test run goes to them. This is the one switch: with false they
-    /// run again, built for linux-embedded-x64. Nothing is paused on Windows, and the hosted
-    /// platforms that need thread emulation run theirs (HostedThreadTests). The tests that only
-    /// look at generated C still run on Linux; they build no program. They generate it for
-    /// linux-embedded-x64, so on a Linux machine that has no such platform for its processor they
-    /// are skipped (<see cref="SkipWhereNoPlatformIsForEmulation"/>).
+    /// The tests that build a program with emulated threads for a PC are skipped until the user
+    /// says otherwise (AGENTS.md, "Threads"): real threads are what a program for a PC has, and
+    /// the time of a test run goes to them. A PC is Windows, macOS and Linux, with any processor
+    /// (<see cref="IsPC"/>), linux-embedded-x64, linux-embedded-arm64 and linux-embedded-riscv64
+    /// included. This is the one switch: with false they run again, and a program for a Linux
+    /// machine is then built for the embedded platform of its processor
+    /// (<see cref="MachineForEmulation"/>). The hosted platforms that need thread emulation run
+    /// theirs (HostedThreadTests): a hosted platform is no PC. The tests that only look at
+    /// generated C still run on every machine that has a platform for emulated threads; they
+    /// build no program.
     /// </summary>
-    public static bool EmulationRunsArePausedOnLinux => true;
+    public static bool EmulationBuildsAreSkippedForPC => true;
 
-    public const string PausedOnLinux = "Thread emulation tests are paused on Linux until the user says otherwise (ThreadSetup.EmulationRunsArePausedOnLinux).";
+    public const string SkippedForPC = "Thread emulation tests are skipped for every PC target (Windows, macOS and Linux, with any processor) until the user says otherwise (ThreadSetup.EmulationBuildsAreSkippedForPC).";
+
+    /// <summary>
+    /// True for a platform that is a PC: Windows, macOS and Linux, every version, kind and
+    /// processor, and the machine of the test run when no platform is named (null). No hosted
+    /// platform is one.
+    /// </summary>
+    public static bool IsPC(Platform? platform)
+    {
+        return (platform ?? PlatformCatalog.Host()) is NativePlatform { OperatingSystem: OperatingSystemFamily.Windows or OperatingSystemFamily.Linux or OperatingSystemFamily.MacOS };
+    }
+
+    /// <summary>
+    /// Skips a test that builds a program with emulated threads for a PC
+    /// (<see cref="EmulationBuildsAreSkippedForPC"/>). <paramref name="platform"/> is what the
+    /// program is for; null is the machine of the test run.
+    /// </summary>
+    public static void SkipEmulationForPC(ThreadSetup threads, Platform? platform = null)
+    {
+        Assert.SkipWhen(!threads.IsNative && EmulationBuildsAreSkippedForPC && IsPC(platform), SkippedForPC);
+    }
 
     public override string ToString() => Name;
 
@@ -168,12 +192,13 @@ internal sealed class ThreadSetup
     /// Skips a test of a way of running threads that the machine of the test run does not have:
     /// real threads where the C runtime has none for its system, and emulation with a stack per
     /// thread where it has no stack switch (CPlatformSettings.HasNativeThreads, HasStackSwitch).
-    /// The other kind of emulation runs everywhere. On Linux every test with emulated threads
-    /// is skipped while they are paused (<see cref="EmulationRunsArePausedOnLinux"/>).
+    /// The other kind of emulation runs everywhere. Every test with emulated threads is skipped
+    /// first, while those are skipped for a PC (<see cref="SkipEmulationForPC"/>): the machine
+    /// of a test run is one.
     /// </summary>
     public static void SkipWhereThisMachineHasNone(ThreadSetup threads)
     {
-        Assert.SkipWhen(!threads.IsNative && OperatingSystem.IsLinux() && EmulationRunsArePausedOnLinux, PausedOnLinux);
+        SkipEmulationForPC(threads);
         CPlatformSettings machine = CPlatformSettings.For(PlatformCatalog.Host());
         Assert.SkipWhen(threads.IsNative && !machine.HasNativeThreads,
             $"The C runtime has no real threads for this machine ({machine.Platform.Name}).");
@@ -188,11 +213,13 @@ internal sealed class ThreadSetup
     /// Standard error is only compared when the program has a file for it.
     /// <paramref name="expectedName"/> names another file than expected.txt to compare the output with.
     /// A program for a hosted platform is run by what runs such a program on this machine.
+    /// A program with emulated threads for a PC is not built: the test is skipped (<see cref="SkipEmulationForPC"/>).
     /// </summary>
     public static void BuildRunAndCompare(
         string program, ThreadSetup threads, BuildOptions options, COutputMode mode, CToolchain toolchain,
         Platform? platform = null, string? variant = null, CBuildOptions? buildOptions = null, string expectedName = "expected")
     {
+        SkipEmulationForPC(threads, platform);
         CCompileResult compiled = TestEnvironment.Transpile(program, mode, options, variant, platform, threads);
         Assert.True(compiled.Success, "Transpiling failed:\n" + string.Join("\n", compiled.Diagnostics));
 

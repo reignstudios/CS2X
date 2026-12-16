@@ -36,15 +36,20 @@ namespace CS2X.Core.Platforms;
 /// of the machine that builds it and asks nothing of one kernel version. What a program can
 /// rely on differs by the kind of system (<see cref="SystemKind"/>), and that is the name:
 ///
-///   name                 kind       what a program may rely on
-///   linux-standard-x64   standard   a kernel with its common features and a full C library:
-///                                   threads, signals, mapped memory
-///   linux-embedded-x64   embedded   the same today; a program may be built with what stands
-///                                   in for a feature (emulated threads)
+///   name                     kind       what a program may rely on
+///   linux-standard-x64       standard   a kernel with its common features and a full C library:
+///                                       threads, signals, mapped memory
+///   linux-embedded-x64       embedded   the same today; a program may be built with what stands
+///   linux-embedded-arm64                in for a feature (emulated threads)
+///   linux-embedded-riscv64
 ///
-/// A Linux machine is linux-standard-x64: nothing tells a device from a PC, and a program for a
-/// device is built by naming linux-embedded-x64. Both name no instruction set beyond the
-/// architecture. Other architectures are not profiles yet.
+/// The embedded kind is a profile for every processor a Linux program is built and tested for:
+/// x64, ARM64 and 64-bit RISC-V. The standard kind is a profile for x64 only: a Linux machine
+/// with an x64 processor is linux-standard-x64, and one with another processor has no profile
+/// and describes itself (linux-6.6-arm64), as a standard system. Nothing tells a device from a
+/// PC, so no machine is ever taken for an embedded one: a program for a device is built by
+/// naming the embedded platform of its processor. None names an instruction set beyond the
+/// architecture.
 ///
 /// macOS profiles. macOS is named by a version, as Windows is: the oldest macOS the program
 /// starts on, which the compiler writes into the executable.
@@ -183,7 +188,15 @@ public static class PlatformCatalog
 
     private const string WindowsOnArm = "Windows on Arm documentation (Microsoft): Windows 10 and Windows 11 run on Arm64 devices";
 
-    private const string LinuxDocumentation = "The Linux man-pages project (man7.org): pthreads(7), signal(7), mmap(2), clock_gettime(2), makecontext(3) and uname(2) are what a program uses of the system. No kernel version and no instruction set is named. Programs are tested on Fedora 45 (kernel 7.3, glibc 2.44), x64";
+    private const string LinuxDocumentation = "The Linux man-pages project (man7.org): pthreads(7), signal(7), mmap(2), clock_gettime(2), makecontext(3) and uname(2) are what a program uses of the system. No kernel version and no instruction set is named. ";
+
+    /// <summary>The Linux system the programs for a processor are tested on.</summary>
+    private static string LinuxTestedOn(CpuArchitecture architecture) => architecture switch
+    {
+        CpuArchitecture.Arm64 => "Programs are tested on Debian 12 (kernel 6.6, glibc 2.36), ARM64",
+        CpuArchitecture.RiscV64 => "Programs are tested on Ubuntu 24.04 (kernel 6.6, glibc 2.39), 64-bit RISC-V",
+        _ => "Programs are tested on Fedora 45 (kernel 7.3, glibc 2.44), x64"
+    };
 
     private const string MacOSDocumentation = "macOS Big Sur 11 release notes and \"macOS Big Sur is compatible with these computers\" (Apple): macOS 11 runs on Macs with an Intel processor (x64) and is the first macOS for Macs with Apple silicon (ARM64). No instruction set is named. The manual pages of macOS: pthread(3), sigaction(2), pthread_kill(2), sem_open(2), mmap(2), clock_gettime(3), uname(3) and sysctlbyname(3) are what a program uses of the system. Programs are built with the Clang of Xcode 26.1 and tested on macOS 26.7 (x64) and macOS 27.2 (ARM64)";
 
@@ -231,6 +244,8 @@ public static class PlatformCatalog
 
         Linux(SystemKind.Standard, "Linux with a standard kernel and C library, as on a PC", CpuArchitecture.X64),
         Linux(SystemKind.Embedded, "Linux on an embedded device", CpuArchitecture.X64),
+        Linux(SystemKind.Embedded, "Linux on an embedded device", CpuArchitecture.Arm64),
+        Linux(SystemKind.Embedded, "Linux on an embedded device", CpuArchitecture.RiscV64),
 
         MacOS("11", "macOS 11", new Version(11, 0), CpuArchitecture.X64),
         MacOS("11", "macOS 11", new Version(11, 0), CpuArchitecture.Arm64),
@@ -316,7 +331,7 @@ public static class PlatformCatalog
     /// the operating system version is looked at, never the CPU model: the program runs on every
     /// machine that can run that system, not just this one.
     /// A Linux machine with an x64 processor is linux-standard-x64, whatever its kernel version: a machine is never taken
-    /// for an embedded device.
+    /// for an embedded device, with any processor.
     /// A Mac with macOS 11 or later is macos-11-x64 (Intel) or macos-11-arm64 (Apple silicon).
     /// A host without a profile (Linux on another processor than x64, a Mac with an older
     /// macOS) gets a description of itself with no CPU features.
@@ -413,7 +428,7 @@ public static class PlatformCatalog
             product + ", " + ArchitectureName(architecture),
             OperatingSystemFamily.Linux, new Version(0, 0, 0),
             architecture, architecture == CpuArchitecture.X86 ? 32 : 64, Endianness.Little,
-            None, ExecutableFormat.Elf, new[] { LinuxDocumentation })
+            None, ExecutableFormat.Elf, new[] { LinuxDocumentation + LinuxTestedOn(architecture) })
         {
             SystemKind = kind
         };

@@ -20,8 +20,9 @@ namespace CS2X.Tests;
 /// build cannot run has expected.nested.txt, exitcode.nested.txt and stderr.nested.txt, and the
 /// test then verifies exactly that report.
 ///
-/// On Linux the emulated builds are paused (ThreadSetup.EmulationRunsArePausedOnLinux): only the
-/// builds with real threads run there.
+/// The emulated builds are skipped on every machine, as every test that builds a program with
+/// emulated threads for a PC is (ThreadSetup.EmulationBuildsAreSkippedForPC): only the builds
+/// with real threads run.
 /// </summary>
 public abstract class ThreadAppTests
 {
