@@ -38,10 +38,12 @@ public sealed class HostedCollectorTests
     public void The_platforms_BoehmGC_is_allowed_on_are_Windows_Linux_and_macOS()
     {
         string[] allowed = PlatformCatalog.All.Where(PlatformCatalog.AllowsBoehm).Select(platform => platform.Name).ToArray();
-        Assert.Equal(new[] { "win-xp-x86", "win-xp-x64", "win-7-x64", "win-7-x86", "win-10-x64", "win-10-x86", "win-10-arm64", "win-11-x64", "win-11-arm64", "linux-standard-x64", "linux-embedded-x64", "linux-embedded-arm64", "linux-embedded-riscv64", "macos-11-x64", "macos-11-arm64" }, allowed);
+        Assert.Equal(new[] { "win-xp-x86", "win-xp-x64", "win-7-x64", "win-7-x86", "win-10-x64", "win-10-x86", "win-10-arm64", "win-11-x64", "win-11-arm64", "linux-standard-x64", "linux-standard-arm64", "linux-standard-riscv64", "linux-embedded-x64", "linux-embedded-arm64", "linux-embedded-riscv64", "macos-11-x64", "macos-11-arm64" }, allowed);
 
-        // A Linux machine is linux-standard-x64, and a Mac is the profile of its processor. A Mac with a macOS older than the profiles is a macOS too.
+        // A Linux machine is the standard Linux of its processor, and a Mac is the profile of its processor. A Linux machine with a processor
+        // that has no profile is a Linux too, and a Mac with a macOS older than the profiles is a macOS too.
         Assert.True(PlatformCatalog.AllowsBoehm(PlatformCatalog.ForHost(OperatingSystemFamily.Linux, new Version(6, 1), CpuArchitecture.X64, 64, Endianness.Little)));
+        Assert.True(PlatformCatalog.AllowsBoehm(PlatformCatalog.ForHost(OperatingSystemFamily.Linux, new Version(6, 1), CpuArchitecture.X86, 32, Endianness.Little)));
         Assert.True(PlatformCatalog.AllowsBoehm(PlatformCatalog.ForHost(OperatingSystemFamily.MacOS, new Version(14, 0), CpuArchitecture.Arm64, 64, Endianness.Little)));
         Assert.True(PlatformCatalog.AllowsBoehm(PlatformCatalog.ForHost(OperatingSystemFamily.MacOS, new Version(10, 15), CpuArchitecture.X64, 64, Endianness.Little)));
 

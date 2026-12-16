@@ -38,18 +38,20 @@ namespace CS2X.Core.Platforms;
 ///
 ///   name                     kind       what a program may rely on
 ///   linux-standard-x64       standard   a kernel with its common features and a full C library:
-///                                       threads, signals, mapped memory
+///   linux-standard-arm64                threads, signals, mapped memory
+///   linux-standard-riscv64
 ///   linux-embedded-x64       embedded   the same today; a program may be built with what stands
 ///   linux-embedded-arm64                in for a feature (emulated threads)
 ///   linux-embedded-riscv64
 ///
-/// The embedded kind is a profile for every processor a Linux program is built and tested for:
-/// x64, ARM64 and 64-bit RISC-V. The standard kind is a profile for x64 only: a Linux machine
-/// with an x64 processor is linux-standard-x64, and one with another processor has no profile
-/// and describes itself (linux-6.6-arm64), as a standard system. Nothing tells a device from a
-/// PC, so no machine is ever taken for an embedded one: a program for a device is built by
-/// naming the embedded platform of its processor. None names an instruction set beyond the
-/// architecture.
+/// The kinds are about what the system has and have nothing to do with processors: each kind
+/// is a profile for every processor a Linux program is built and tested for (x64, ARM64 and
+/// 64-bit RISC-V), and a processor that is added gets both. A Linux machine is the standard
+/// profile of its processor (linux-standard-x64, linux-standard-arm64, linux-standard-riscv64),
+/// and one with a processor that has no profile describes itself (linux-6.6-x86), as a
+/// standard system. Nothing tells a device from a PC, so no machine is ever taken for an
+/// embedded one: a program for a device is built by naming the embedded platform of its
+/// processor. None names an instruction set beyond the architecture.
 ///
 /// macOS profiles. macOS is named by a version, as Windows is: the oldest macOS the program
 /// starts on, which the compiler writes into the executable.
@@ -243,6 +245,8 @@ public static class PlatformCatalog
         Windows("11", "Windows 11", new Version(10, 0, 22000), CpuArchitecture.Arm64, new[] { CpuFeature.ArmV81Atomics }, Windows11Requirements),
 
         Linux(SystemKind.Standard, "Linux with a standard kernel and C library, as on a PC", CpuArchitecture.X64),
+        Linux(SystemKind.Standard, "Linux with a standard kernel and C library, as on a PC", CpuArchitecture.Arm64),
+        Linux(SystemKind.Standard, "Linux with a standard kernel and C library, as on a PC", CpuArchitecture.RiscV64),
         Linux(SystemKind.Embedded, "Linux on an embedded device", CpuArchitecture.X64),
         Linux(SystemKind.Embedded, "Linux on an embedded device", CpuArchitecture.Arm64),
         Linux(SystemKind.Embedded, "Linux on an embedded device", CpuArchitecture.RiscV64),
@@ -330,10 +334,11 @@ public static class PlatformCatalog
     /// Windows 7, 8 and 8.1 are win-7-x64, Windows XP and Vista are win-xp-x86 (32-bit) or win-xp-x64. Only
     /// the operating system version is looked at, never the CPU model: the program runs on every
     /// machine that can run that system, not just this one.
-    /// A Linux machine with an x64 processor is linux-standard-x64, whatever its kernel version: a machine is never taken
-    /// for an embedded device, with any processor.
+    /// A Linux machine is the standard Linux of its processor (linux-standard-x64, linux-standard-arm64,
+    /// linux-standard-riscv64), whatever its kernel version: a machine is never taken for an embedded
+    /// device, with any processor.
     /// A Mac with macOS 11 or later is macos-11-x64 (Intel) or macos-11-arm64 (Apple silicon).
-    /// A host without a profile (Linux on another processor than x64, a Mac with an older
+    /// A host without a profile (Linux on a processor that has none, a Mac with an older
     /// macOS) gets a description of itself with no CPU features.
     /// </summary>
     public static NativePlatform Host()

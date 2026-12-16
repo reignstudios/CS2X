@@ -424,6 +424,14 @@ internal static class TestEnvironment
 
     public static string NormalizeNewlines(string text) => text.Replace("\r\n", "\n").Replace('\r', '\n');
 
+    /// <summary>
+    /// A line of "cs2x platforms": the name in the first column, which is as wide as the longest
+    /// platform name and two spaces (CS2X.CLI.Program.PlatformColumnWidth; TargetTests has the
+    /// number), and what follows it. The tests of every target write their lines with this, so
+    /// a longer name in the catalog changes one test and not one in every target.
+    /// </summary>
+    public static string PlatformLine(string name, string rest) => name.PadRight(CS2X.CLI.Program.PlatformColumnWidth) + rest;
+
     // ---- The command line -------------------------------------------------------------------------
 
     private static readonly object CommandLineGate = new();

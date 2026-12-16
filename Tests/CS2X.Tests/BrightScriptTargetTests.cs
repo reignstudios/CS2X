@@ -258,7 +258,7 @@ public sealed class BrightScriptTargetTests
 
         TestEnvironment.CommandLineResult platforms = TestEnvironment.CommandLine("platforms");
         Assert.Equal(0, platforms.ExitCode);
-        Assert.Contains("\nroku-11.5           Roku OS 11.5 and later, on a Roku streaming player or television; for the target brightscript\n", platforms.Output);
+        Assert.Contains("\n" + TestEnvironment.PlatformLine("roku-11.5", "Roku OS 11.5 and later, on a Roku streaming player or television; for the target brightscript") + "\n", platforms.Output);
         Assert.Contains("\nWithout --platform, for the target brightscript: roku-11.5.\n", platforms.Output);
 
         TestEnvironment.CommandLineResult help = TestEnvironment.CommandLine("--help");

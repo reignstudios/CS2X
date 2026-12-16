@@ -248,7 +248,8 @@ public sealed class CPlatformSettings
     ///   platform                                    least allocation between collections, with PortableGC
     ///   Windows, every version                      1 MB
     ///   Linux (linux-standard, linux-embedded,      1 MB
-    ///   and a Linux machine no profile describes)
+    ///   of every processor, and a Linux machine
+    ///   no profile describes)
     ///   macOS, every version                        1 MB
     ///   hosted (WebAssembly, asm.js, Native         64 KB, the collector's own number
     ///   Client, Portable Native Client)

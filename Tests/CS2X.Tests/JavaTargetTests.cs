@@ -274,7 +274,7 @@ public sealed class JavaTargetTests
 
         TestEnvironment.CommandLineResult platforms = TestEnvironment.CommandLine("platforms");
         Assert.Equal(0, platforms.ExitCode);
-        Assert.Contains("\njava-25             Java SE 25 and later, on a PC (Windows, Linux, macOS); for the target java\n", platforms.Output);
+        Assert.Contains("\n" + TestEnvironment.PlatformLine("java-25", "Java SE 25 and later, on a PC (Windows, Linux, macOS); for the target java") + "\n", platforms.Output);
         Assert.Contains("\nWithout --platform, for the target java: java-25.\n", platforms.Output);
 
         TestEnvironment.CommandLineResult help = TestEnvironment.CommandLine("--help");

@@ -226,11 +226,11 @@ public sealed class JSTargetTests
 
         TestEnvironment.CommandLineResult platforms = TestEnvironment.CommandLine("platforms");
         Assert.Equal(0, platforms.ExitCode);
-        Assert.Contains("\nes-2015             JavaScript ES2015, in any browser or node.js that has it; for the target js\n", platforms.Output);
-        Assert.Contains("\nchrome-41           JavaScript for Chrome 41 and later only; for the target js\n", platforms.Output);
-        Assert.Contains("\nfirefox-40          JavaScript for Firefox 40 and later only; for the target js\n", platforms.Output);
-        Assert.Contains("\nsafari-9            JavaScript for Safari 9 and later only; for the target js\n", platforms.Output);
-        Assert.Contains("\nnode-4              JavaScript for node.js 4 and later only; for the target js\n", platforms.Output);
+        Assert.Contains("\n" + TestEnvironment.PlatformLine("es-2015", "JavaScript ES2015, in any browser or node.js that has it; for the target js") + "\n", platforms.Output);
+        Assert.Contains("\n" + TestEnvironment.PlatformLine("chrome-41", "JavaScript for Chrome 41 and later only; for the target js") + "\n", platforms.Output);
+        Assert.Contains("\n" + TestEnvironment.PlatformLine("firefox-40", "JavaScript for Firefox 40 and later only; for the target js") + "\n", platforms.Output);
+        Assert.Contains("\n" + TestEnvironment.PlatformLine("safari-9", "JavaScript for Safari 9 and later only; for the target js") + "\n", platforms.Output);
+        Assert.Contains("\n" + TestEnvironment.PlatformLine("node-4", "JavaScript for node.js 4 and later only; for the target js") + "\n", platforms.Output);
         Assert.Contains("\nWithout --platform, for the target js: es-2015.\n", platforms.Output);
 
         TestEnvironment.CommandLineResult help = TestEnvironment.CommandLine("--help");

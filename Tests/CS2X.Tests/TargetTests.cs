@@ -153,7 +153,35 @@ public sealed class TargetTests
         Assert.Equal(0, platforms.ExitCode);
         string[] lines = platforms.Output.Split('\n');
         Assert.Equal(PlatformCatalog.Names, lines.Take(PlatformCatalog.Names.Count).Select(line => line.Split(' ')[0]));
-        Assert.StartsWith("win-11-x64          Windows 11, x64; CPU: sse2, sse4.1, cmpxchg16b, lahf-sahf, prefetchw", lines.Single(line => line.StartsWith("win-11-x64 ", StringComparison.Ordinal)));
+        Assert.StartsWith("win-11-x64              Windows 11, x64; CPU: sse2, sse4.1, cmpxchg16b, lahf-sahf, prefetchw", lines.Single(line => line.StartsWith("win-11-x64 ", StringComparison.Ordinal)));
+
+        // The first column holds the longest name and two spaces, so what follows a name starts in one place on every line.
+        Assert.Equal(24, CS2X.CLI.Program.PlatformColumnWidth);
+        Assert.Equal(PlatformCatalog.Names.Max(name => name.Length) + 2, CS2X.CLI.Program.PlatformColumnWidth);
+        Assert.Contains("linux-standard-riscv64  Linux with a standard kernel and C library, as on a PC, riscv64; CPU: the base of the architecture", lines);
+        Assert.Contains("linux-embedded-riscv64  Linux on an embedded device, riscv64; CPU: the base of the architecture", lines);
+        Assert.Contains("asmjs                   asm.js, in a browser or node.js; built with emcc-fastcomp", lines);
+        foreach (string line in lines.Take(PlatformCatalog.Names.Count))
+        {
+            Assert.Equal(' ', line[CS2X.CLI.Program.PlatformColumnWidth - 1]);
+            Assert.NotEqual(' ', line[CS2X.CLI.Program.PlatformColumnWidth]);
+        }
+        Assert.Equal("java-25                 rest", TestEnvironment.PlatformLine("java-25", "rest"));
+
+        // "cs2x toolchains" has the same column, two spaces in, for the platforms a C compiler builds for.
+        TestEnvironment.CommandLineResult toolchains = TestEnvironment.CommandLine("toolchains");
+        string[] listed = TestEnvironment.NormalizeNewlines(toolchains.Output).Split('\n');
+        int first = Array.IndexOf(listed, "Platforms and the compilers that can build for them:");
+        Assert.True(first >= 0, toolchains.Output);
+        string[] buildable = PlatformCatalog.All.Where(platform => platform is NativePlatform or HostedPlatform).Select(platform => platform.Name).ToArray();
+        foreach (string name in buildable)
+        {
+            string line = Assert.Single(listed, line => line.StartsWith("  " + name + " ", StringComparison.Ordinal));
+            Assert.Equal(' ', line[2 + CS2X.CLI.Program.PlatformColumnWidth - 1]);
+            Assert.NotEqual(' ', line[2 + CS2X.CLI.Program.PlatformColumnWidth]);
+        }
+        Assert.Contains(listed, line => line.StartsWith("  linux-standard-riscv64  ", StringComparison.Ordinal) && line.Length > 26 && line[26] != ' ');
+        Assert.Contains(listed, line => line.StartsWith("  win-11-x64              ", StringComparison.Ordinal) && line.Length > 26 && line[26] != ' ');
         Assert.Contains("\nWithout --platform: ", platforms.Output);
         Assert.DoesNotContain("--target", platforms.Output);
     }

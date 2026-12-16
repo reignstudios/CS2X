@@ -419,14 +419,17 @@ public sealed class ThreadEmitTests
     /// <summary>
     /// The Linux platforms. Their threads are real ones (POSIX threads), which PortableGC
     /// stops for a collection with a signal, so generated code is what it is without threads:
-    /// no polls, no shadow stack. That is all linux-standard-x64 has: thread emulation, of either
-    /// kind, is refused for it. The embedded platform of every processor (linux-embedded-x64,
-    /// linux-embedded-arm64, linux-embedded-riscv64) takes the option, and gives every thread a
-    /// stack (the contexts of the C library) or runs them nested; without the option its
-    /// threads are real ones as well.
+    /// no polls, no shadow stack. That is all the standard platform of every processor has
+    /// (linux-standard-x64, linux-standard-arm64, linux-standard-riscv64): thread emulation, of
+    /// either kind, is refused for it. The embedded platform of every processor
+    /// (linux-embedded-x64, linux-embedded-arm64, linux-embedded-riscv64) takes the option, and
+    /// gives every thread a stack (the contexts of the C library) or runs them nested; without
+    /// the option its threads are real ones as well.
     /// </summary>
     [Theory]
     [InlineData("linux-standard-x64", false)]
+    [InlineData("linux-standard-arm64", false)]
+    [InlineData("linux-standard-riscv64", false)]
     [InlineData("linux-embedded-x64", true)]
     [InlineData("linux-embedded-arm64", true)]
     [InlineData("linux-embedded-riscv64", true)]
@@ -458,7 +461,7 @@ public sealed class ThreadEmitTests
                 Assert.Null(refused.Emit);
                 string message = Assert.Single(refused.Diagnostics, diagnostic => diagnostic.IsError).ToString();
                 Assert.Contains(CCompiler.EmitErrorId, message);
-                Assert.Contains(LinuxStandardRefusal, message);
+                Assert.Contains(LinuxStandardRefusal(linux.Variant!), message);
             }
         }
 
@@ -541,7 +544,7 @@ public sealed class ThreadEmitTests
             Assert.Equal(platform is NativePlatform, ThreadSetup.IsPC(platform));
             Assert.Equal(PlatformCatalog.AllowsBoehm(platform), ThreadSetup.IsPC(platform));
         }
-        foreach (string name in new[] { "win-xp-x86", "win-11-arm64", "linux-standard-x64", "linux-embedded-x64", "linux-embedded-arm64", "linux-embedded-riscv64", "macos-11-x64", "macos-11-arm64" })
+        foreach (string name in new[] { "win-xp-x86", "win-11-arm64", "linux-standard-x64", "linux-standard-arm64", "linux-standard-riscv64", "linux-embedded-x64", "linux-embedded-arm64", "linux-embedded-riscv64", "macos-11-x64", "macos-11-arm64" })
         {
             Assert.True(ThreadSetup.IsPC(PlatformCatalog.Find(name)), name);
         }
@@ -551,42 +554,45 @@ public sealed class ThreadEmitTests
         }
 
         // A machine without a profile is a PC too, and so is the machine of the test run, which a test names with null.
-        Assert.True(ThreadSetup.IsPC(PlatformCatalog.ForHost(OperatingSystemFamily.Linux, new Version(6, 6, 36), CpuArchitecture.RiscV64, 64, Endianness.Little)));
-        Assert.True(ThreadSetup.IsPC(PlatformCatalog.ForHost(OperatingSystemFamily.Linux, new Version(6, 6, 10), CpuArchitecture.Arm64, 64, Endianness.Little)));
+        Assert.True(ThreadSetup.IsPC(PlatformCatalog.ForHost(OperatingSystemFamily.Linux, new Version(6, 6, 36), CpuArchitecture.X86, 32, Endianness.Little)));
+        Assert.True(ThreadSetup.IsPC(PlatformCatalog.ForHost(OperatingSystemFamily.MacOS, new Version(10, 15), CpuArchitecture.X64, 64, Endianness.Little)));
         Assert.True(ThreadSetup.IsPC(null));
         Assert.False(ThreadSetup.IsPC(PlatformCatalog.ForHost(OperatingSystemFamily.Other, new Version(1, 0), CpuArchitecture.Other, 32, Endianness.Big)));
     }
 
     /// <summary>
-    /// A Linux machine with another processor than x64 has no profile and describes itself, as a
-    /// standard Linux: thread emulation is refused for it, as for linux-standard-x64, and the
-    /// message names the embedded platform of its processor.
+    /// A Linux machine is the standard Linux of its processor, whatever the processor is:
+    /// thread emulation is refused for it, and the message names the embedded platform of that
+    /// processor. A program without the option has real threads.
     /// </summary>
     [Theory]
-    [InlineData(CpuArchitecture.Arm64, "linux-6.6-arm64", "linux-embedded-arm64")]
-    [InlineData(CpuArchitecture.RiscV64, "linux-6.6-riscv64", "linux-embedded-riscv64")]
-    public void A_Linux_machine_with_another_processor_refuses_thread_emulation_and_names_the_embedded_platform_of_its_processor(CpuArchitecture processor, string name, string embedded)
+    [InlineData(CpuArchitecture.X64, "linux-standard-x64", "linux-embedded-x64")]
+    [InlineData(CpuArchitecture.Arm64, "linux-standard-arm64", "linux-embedded-arm64")]
+    [InlineData(CpuArchitecture.RiscV64, "linux-standard-riscv64", "linux-embedded-riscv64")]
+    public void A_Linux_machine_of_every_processor_refuses_thread_emulation_and_names_the_embedded_platform_of_its_processor(CpuArchitecture processor, string name, string embedded)
     {
         NativePlatform machine = PlatformCatalog.ForHost(OperatingSystemFamily.Linux, new Version(6, 6, 10), processor, 64, Endianness.Little);
         Assert.Equal(name, machine.Name);
+        Assert.Same(PlatformCatalog.Find(name), machine);
         Assert.Same(PlatformCatalog.Find(embedded), PlatformCatalog.EmbeddedLike(machine));
+        Assert.Equal(LinuxStandardRefusal(PlatformCatalog.ArchitectureName(processor)),
+            $"Thread emulation (--thread-emulation) is not available for platform '{name}': a standard Linux has threads of its own, and a program for it always uses them. " +
+            $"Build the program without the option, or for an embedded Linux (--platform {embedded}), where the option is allowed.");
 
         foreach (CThreadEmulation kind in new[] { CThreadEmulation.Best, CThreadEmulation.Stackful, CThreadEmulation.Nested })
         {
             CCompileResult refused = CompileFor(machine, kind, name + "-" + kind.ToString().ToLowerInvariant());
             Assert.False(refused.Success);
             Assert.Null(refused.Emit);
-            Assert.Contains(
-                $"Thread emulation (--thread-emulation) is not available for platform '{name}': a standard Linux has threads of its own, and a program for it always uses them. " +
-                $"Build the program without the option, or for an embedded Linux (--platform {embedded}), where the option is allowed.",
-                Assert.Single(refused.Diagnostics, diagnostic => diagnostic.IsError).ToString());
+            Assert.Contains(LinuxStandardRefusal(PlatformCatalog.ArchitectureName(processor)), Assert.Single(refused.Diagnostics, diagnostic => diagnostic.IsError).ToString());
         }
         Assert.Equal(CThreadModel.Native, CompileFor(machine, CThreadEmulation.None, name + "-real").Emit!.ThreadModel);
     }
 
-    private const string LinuxStandardRefusal =
-        "Thread emulation (--thread-emulation) is not available for platform 'linux-standard-x64': a standard Linux has threads of its own, and a program for it always uses them. " +
-        "Build the program without the option, or for an embedded Linux (--platform linux-embedded-x64), where the option is allowed.";
+    /// <summary>What a standard Linux says to the option: the same for every processor, with the names of that processor.</summary>
+    private static string LinuxStandardRefusal(string processor) =>
+        $"Thread emulation (--thread-emulation) is not available for platform 'linux-standard-{processor}': a standard Linux has threads of its own, and a program for it always uses them. " +
+        $"Build the program without the option, or for an embedded Linux (--platform linux-embedded-{processor}), where the option is allowed.";
 
     /// <summary>
     /// The option at the command line, for the Linux platforms. Nothing is built or run:
@@ -603,19 +609,24 @@ public sealed class ThreadEmitTests
         string project = TestEnvironment.ProgramDirectory("Threads/ThreadBasics");
         string kind = argument.Replace("--thread-emulation", "").Replace('=', '-');
 
-        string standard = Path.Combine(TestEnvironment.ArtifactsDirectory, "cli", "threads-linux-standard" + kind);
-        if (Directory.Exists(standard)) Directory.Delete(standard, recursive: true);
-        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(project, "-o", standard, "--multi-file", "--platform", "linux-standard-x64", argument);
-        Assert.Equal(1, refused.ExitCode);
-        Assert.Contains("error " + CCompiler.EmitErrorId + ": " + LinuxStandardRefusal, refused.Output + refused.Error);
-        Assert.False(File.Exists(Path.Combine(standard, "ThreadBasics.h")), "A refused option must not write any C.");
-
-        // A Linux machine is linux-standard-x64: without --platform the answer is the same.
-        if (OperatingSystem.IsLinux() && PlatformCatalog.Host().Name == "linux-standard-x64")
+        // The standard platform of every processor refuses it.
+        foreach (string processor in new[] { "x64", "arm64", "riscv64" })
         {
-            TestEnvironment.CommandLineResult here = TestEnvironment.CommandLine(project, "-o", standard, "--multi-file", argument);
-            Assert.Equal(1, here.ExitCode);
-            Assert.Contains(LinuxStandardRefusal, here.Output + here.Error);
+            string name = "linux-standard-" + processor;
+            string standard = Path.Combine(TestEnvironment.ArtifactsDirectory, "cli", "threads-" + name + kind);
+            if (Directory.Exists(standard)) Directory.Delete(standard, recursive: true);
+            TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(project, "-o", standard, "--multi-file", "--platform", name, argument);
+            Assert.Equal(1, refused.ExitCode);
+            Assert.Contains("error " + CCompiler.EmitErrorId + ": " + LinuxStandardRefusal(processor), refused.Output + refused.Error);
+            Assert.False(File.Exists(Path.Combine(standard, "ThreadBasics.h")), "A refused option must not write any C.");
+
+            // A Linux machine is the standard Linux of its processor: without --platform the answer is the same.
+            if (OperatingSystem.IsLinux() && PlatformCatalog.Host().Name == name)
+            {
+                TestEnvironment.CommandLineResult here = TestEnvironment.CommandLine(project, "-o", standard, "--multi-file", argument);
+                Assert.Equal(1, here.ExitCode);
+                Assert.Contains(LinuxStandardRefusal(processor), here.Output + here.Error);
+            }
         }
 
         // The embedded platform of every processor takes it.

@@ -1151,7 +1151,7 @@ public static class Program
             Console.WriteLine("  " + PlatformColumn(platform.Name) + (able.Count > 0 ? string.Join(", ", able) : "none"));
         }
 
-        // A machine without a profile (Linux on another processor than x64, a macOS older than the profiles) is a platform too: the one a build without --platform is for.
+        // A machine without a profile (Linux on a processor that has none, a macOS older than the profiles) is a platform too: the one a build without --platform is for.
         NativePlatform machine = PlatformCatalog.Host();
         if (!PlatformCatalog.All.Contains(machine))
         {
@@ -1228,12 +1228,14 @@ public static class Program
     }
 
     /// <summary>
-    /// A platform name as the first column of a list: 20 characters wide, which holds nearly every
-    /// name of the catalog with its processor (linux-standard-x64). A longer name
-    /// (linux-embedded-arm64, linux-embedded-riscv64, and what a machine without a profile may
-    /// have) is followed by two spaces and moves the rest of its own line.
+    /// The width of the first column of a list of platforms: the longest name of the catalog
+    /// (linux-standard-riscv64 and linux-embedded-riscv64, 22 characters) and two spaces, so
+    /// that what follows a name starts in the same place on every line.
     /// </summary>
-    private static string PlatformColumn(string name) => name.Length < 19 ? name.PadRight(20) : name + "  ";
+    public static int PlatformColumnWidth { get; } = PlatformCatalog.Names.Max(name => name.Length) + 2;
+
+    /// <summary>A platform name as the first column of a list (<see cref="PlatformColumnWidth"/>).</summary>
+    private static string PlatformColumn(string name) => name.PadRight(PlatformColumnWidth);
 
     private static int ListPlatforms()
     {
@@ -1325,14 +1327,16 @@ public static class Program
                                          accepted.
                                          Windows: win-xp-x86, win-xp-x64, win-7-x64, win-7-x86,
                                          win-10-x64, win-10-x86, win-10-arm64, win-11-x64,
-                                         win-11-arm64. Linux: linux-standard-x64 (Linux as a PC
-                                         has it; what a Linux machine with an x64 processor is),
-                                         linux-embedded-x64, linux-embedded-arm64 and
-                                         linux-embedded-riscv64 (Linux on a device, for each
-                                         processor; the same, and --thread-emulation is
-                                         allowed). macOS: macos-11-x64 (macOS 11 and later on a
-                                         Mac with an Intel processor), macos-11-arm64 (the same
-                                         on a Mac with Apple silicon; a Mac builds for both).
+                                         win-11-arm64. Linux: linux-standard-x64,
+                                         linux-standard-arm64 and linux-standard-riscv64 (Linux
+                                         as a PC has it, for each processor; what a Linux
+                                         machine with that processor is), linux-embedded-x64,
+                                         linux-embedded-arm64 and linux-embedded-riscv64 (Linux
+                                         on a device, for each processor; the same, and
+                                         --thread-emulation is allowed). macOS: macos-11-x64
+                                         (macOS 11 and later on a Mac with an Intel processor),
+                                         macos-11-arm64 (the same on a Mac with Apple silicon;
+                                         a Mac builds for both).
                                          Or a hosted platform, whose programs run inside
                                          a host: wasm-2.0 (WebAssembly), asmjs (asm.js),
                                          nacl-37-x64, nacl-37-x86 (Native Client) and pnacl-37
@@ -1641,10 +1645,11 @@ public static class Program
                                          system, taking turns. It is what a platform without threads
                                          gets; on other platforms it is for testing that path,
                                          and for a device (linux-embedded-x64, linux-embedded-arm64,
-                                         linux-embedded-riscv64). Refused for linux-standard-x64,
-                                         for a Linux machine with another processor, which is a
-                                         standard Linux too, and for the macOS platforms: they
-                                         always have real threads.
+                                         linux-embedded-riscv64). Refused for a standard Linux
+                                         (linux-standard-x64, linux-standard-arm64,
+                                         linux-standard-riscv64), which every Linux machine is,
+                                         and for the macOS platforms: they always have real
+                                         threads.
                                          Emulated threads behave like real ones before they are
                                          fast: every loop checks whether another thread is due.
                                          stackful: every thread has its own stack (Windows:

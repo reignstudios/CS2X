@@ -23,8 +23,10 @@ namespace CS2X.Core.Platforms;
 /// are machine code always has the variant, which is its processor architecture: no name
 /// stands for an architecture it does not say.
 ///   win-11-x64, win-10-x86 Windows 11 on x64; Windows 10 on 32-bit x86
-///   linux-standard-x64     Linux as a PC has it; the version part names the kind of system,
-///                          because a Linux program is not built for one version of the kernel
+///   linux-standard-x64, linux-embedded-arm64
+///                          Linux as a PC has it on x64; Linux on a device on ARM64. The version
+///                          part names the kind of system, because a Linux program is not built
+///                          for one version of the kernel
 ///   macos-11-x64, macos-11-arm64
 ///                          macOS 11 and later on an Intel Mac; on a Mac with Apple silicon
 ///   wasm-2.0, nacl-37-x64  WebAssembly 2.0; Native Client with Pepper 37 on x64
