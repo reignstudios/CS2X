@@ -122,12 +122,41 @@ internal sealed class ThreadSetup
     }
 
     /// <summary>
+    /// True for a machine no platform with thread emulation is like: its own platform refuses
+    /// the option and there is no embedded platform of its system and processor. That is a
+    /// Linux machine with another processor than x64 (ARM64, RISC-V), which describes itself
+    /// as a standard Linux, while linux-embedded is for x64 only.
+    /// </summary>
+    public static bool HasNoPlatformForEmulation(NativePlatform machine)
+    {
+        return !CPlatformSettings.For(machine).AllowsThreadEmulation && PlatformCatalog.EmbeddedLike(machine) == null;
+    }
+
+    /// <summary>
+    /// Skips a test that generates a program with emulated threads for the machine of the test
+    /// run where no platform is for that (<see cref="HasNoPlatformForEmulation"/>): the emitter
+    /// refuses the option for the machine, and <see cref="MachineForEmulation"/> has nothing to
+    /// name instead. TestEnvironment.Transpile calls this for every such program, so the tests
+    /// that only read generated C are skipped there too, and not failed by the refusal.
+    /// </summary>
+    public static void SkipWhereNoPlatformIsForEmulation()
+    {
+        NativePlatform machine = PlatformCatalog.Host();
+        Assert.SkipWhen(HasNoPlatformForEmulation(machine), NoPlatformForEmulation(machine));
+    }
+
+    public static string NoPlatformForEmulation(NativePlatform machine) =>
+        $"Thread emulation is not available for this machine ({machine.Name}), and CS2X has no embedded platform for its system and processor to generate the program for.";
+
+    /// <summary>
     /// The tests that build and run a program with emulated threads are paused on Linux until
     /// the user says otherwise (AGENTS.md, "Threads"): real threads are what a Linux program
     /// has, and the time of a test run goes to them. This is the one switch: with false they
     /// run again, built for linux-embedded. Nothing is paused on Windows, and the hosted
     /// platforms that need thread emulation run theirs (HostedThreadTests). The tests that only
-    /// look at generated C still run on Linux; they build no program.
+    /// look at generated C still run on Linux; they build no program. They generate it for
+    /// linux-embedded, so on a Linux machine that has no such platform for its processor they
+    /// are skipped (<see cref="SkipWhereNoPlatformIsForEmulation"/>).
     /// </summary>
     public static bool EmulationRunsArePausedOnLinux => true;
 

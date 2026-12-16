@@ -85,6 +85,7 @@ public sealed class ThreadEmitTests
     [MemberData(nameof(ProgramsWithoutThreads))]
     public void A_program_without_threads_is_generated_the_same_with_and_without_thread_emulation(string app, COutputMode mode, string threads)
     {
+        ThreadSetup.SkipWhereNoPlatformIsForEmulation();
         string program = "Apps/" + app;
         // Both for the platform the emulated one is for: a platform's name is in a comment of the generated C.
         CCompileResult plain = Compiled(program, mode, null, platform: ThreadSetup.MachineForEmulation);
@@ -475,6 +476,38 @@ public sealed class ThreadEmitTests
         string runtime = string.Join("\n", Files(real, runtime: true).Where(file => file.Key.StartsWith("cs2x_", StringComparison.Ordinal)).Select(file => file.Value));
         Assert.DoesNotContain("cs2x_gc_stop_wanted", runtime);
         Assert.Contains("pthread_kill(*(pthread_t*)thread->handle, CS2X_GC_SIGNAL_STOP)", runtime);
+    }
+
+    /// <summary>
+    /// The tests that read the C of a program with emulated threads generate it for the machine
+    /// of the test run, and on a Linux machine for linux-embedded, which is for x64. A Linux
+    /// machine with another processor has no platform for it: those tests are skipped there
+    /// (ThreadSetup.SkipWhereNoPlatformIsForEmulation), where the emitter would refuse the option.
+    /// </summary>
+    [Theory]
+    [InlineData(OperatingSystemFamily.Linux, CpuArchitecture.X64, false)]
+    [InlineData(OperatingSystemFamily.Linux, CpuArchitecture.Arm64, true)]
+    [InlineData(OperatingSystemFamily.Linux, CpuArchitecture.RiscV64, true)]
+    [InlineData(OperatingSystemFamily.Windows, CpuArchitecture.X64, false)]
+    [InlineData(OperatingSystemFamily.Windows, CpuArchitecture.Arm64, false)]
+    public void Only_a_Linux_machine_with_another_processor_than_x64_has_no_platform_for_emulated_threads(OperatingSystemFamily system, CpuArchitecture processor, bool none)
+    {
+        Version version = system == OperatingSystemFamily.Windows ? new Version(10, 0, 22631) : new Version(6, 6, 10);
+        NativePlatform machine = PlatformCatalog.ForHost(system, version, processor, 64, Endianness.Little);
+        Assert.Equal(none, ThreadSetup.HasNoPlatformForEmulation(machine));
+        if (none)
+        {
+            Assert.Equal(
+                $"Thread emulation is not available for this machine ({machine.Name}), and CS2X has no embedded platform for its system and processor to generate the program for.",
+                ThreadSetup.NoPlatformForEmulation(machine));
+        }
+
+        // What the tests of this run get: a platform to generate for, or the skip.
+        NativePlatform here = PlatformCatalog.Host();
+        if (!ThreadSetup.HasNoPlatformForEmulation(here))
+        {
+            Assert.True(CPlatformSettings.For(ThreadSetup.MachineForEmulation ?? here).AllowsThreadEmulation);
+        }
     }
 
     private const string LinuxStandardRefusal =

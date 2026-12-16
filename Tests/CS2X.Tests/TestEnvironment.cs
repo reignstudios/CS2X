@@ -185,6 +185,8 @@ internal static class TestEnvironment
         if (configure != null && variant == null) throw new ArgumentException("Settings of a variant need its name.", nameof(configure));
         if (prepare != null && variant == null) throw new ArgumentException("Changes to a variant need its name.", nameof(prepare));
         stress |= variant == StressVariant;
+        // Emulated threads for this machine, which names no platform: where no platform is for that, the test is skipped.
+        if (threads != null && !threads.IsNative && platform == null) ThreadSetup.SkipWhereNoPlatformIsForEmulation();
         string directory = ProgramDirectory(program);
         string folder = Path.GetFileName(directory)
             + (mode == COutputMode.MultipleFiles ? "-multi" : "")
