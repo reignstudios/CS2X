@@ -197,8 +197,9 @@ public sealed class MacPlatformTests
         };
         string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "platforms", "mac-command-" + name);
         if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+        // With PortableGC in every test run: BoehmGC would be built first, and the log would begin with that.
         CCompileResult compiled = CCompiler.Compile(
-            TestEnvironment.ProgramDirectory("Threads/ThreadBasics"), directory, TestEnvironment.WithCollector(new CEmitterOptions { Platform = platform }));
+            TestEnvironment.ProgramDirectory("Threads/ThreadBasics"), directory, new CEmitterOptions { Platform = platform });
         Assert.True(compiled.Success, string.Join("\n", compiled.Diagnostics));
 
         CBuildResult built = CBuilder.Build(compiled.Emit!, absent);
