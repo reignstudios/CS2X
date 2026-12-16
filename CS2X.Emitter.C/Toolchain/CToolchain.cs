@@ -465,6 +465,9 @@ public static partial class CToolchainLocator
             string? visualStudio = FindVisualStudio();
             if (visualStudio != null)
             {
+                // Visual Studio has one Clang for each processor it runs on, and each builds for its own: on an
+                // ARM64 machine the one for ARM64 is the compiler of the machine, and the one for x64 is not looked at.
+                if (RuntimeInformation.OSArchitecture == Architecture.Arm64) candidates.Add(Path.Combine(visualStudio, "VC", "Tools", "Llvm", "ARM64", "bin", "clang.exe"));
                 candidates.Add(Path.Combine(visualStudio, "VC", "Tools", "Llvm", "x64", "bin", "clang.exe"));
                 candidates.Add(Path.Combine(visualStudio, "VC", "Tools", "Llvm", "bin", "clang.exe"));
             }

@@ -503,6 +503,7 @@ The platforms of the target `hlsl`: each is a version of HLSL, which Direct3D ca
   - GCC stays the compiler of the platforms whose own toolchain it is: `nacl-gcc` of the Native Client SDK (the second table below), and `gcc` on Linux.
 - On Windows, Clang is the one Microsoft provides: the LLVM that Visual Studio installs with its component "C++ Clang tools for Windows". It produces programs for the MSVC environment (its target ends in `windows-msvc`) and uses the Microsoft C libraries.
   - It is looked for in Visual Studio and nowhere else: not on `PATH`, not in `C:\Program Files\LLVM`, not in an MSYS2 installation.
+  - Visual Studio has one for each processor it runs on, and each builds for its own. On a machine with an ARM64 processor it is the one for ARM64 (`VC\Tools\Llvm\ARM64`), which builds for `win-10-arm64` and `win-11-arm64`; on an x64 machine the one for x64, which builds for the x64 platforms.
   - It is the only Clang that is supported and tested on Windows.
   - `CS2X_CLANG` may name any other Clang. It is used as it is, whatever it is; such a Clang is not supported and not tested, and using it is at your own risk.
 - GCC and Clang are used as they are found, for the system and processor they were set up for. `cs2x` cannot select another processor for them.
