@@ -115,7 +115,7 @@ public sealed class MacPlatformTests
             Assert.Empty(settings.Defines);
             Assert.Null(settings.SubsystemVersion);
 
-            // The collector reads the stacks and the registers, and stops a thread with a signal, as on Linux.
+            // The collector reads the stacks and the registers, and stops a thread by suspending it, as on Windows.
             Assert.True(settings.HasStackScan);
             Assert.True(settings.MarksStackInMain);
             Assert.True(settings.HasThreadSuspend);
@@ -289,15 +289,29 @@ public sealed class MacPlatformTests
         // The registers a function must preserve are saved by the compiler, as on Linux: the setjmp of macOS scrambles what it stores.
         Assert.Contains("#if (defined(CS2X_LINUX) || defined(CS2X_MACOS)) && (defined(__GNUC__) || defined(__clang__))\ntypedef void* cs2x_registers[1];\n", Read("cs2x_runtime.h"));
 
-        // The heap is mapped, and a thread is stopped with a signal: the signals and the semaphore are those macOS has.
+        // The heap is mapped, as on Linux.
         Assert.Contains("#elif defined(CS2X_LINUX) || defined(CS2X_MACOS)\n", Read("cs2x_gc_portable.c"));
+
+        // A thread is stopped by suspending it and its registers are read, as on Windows, and not with a
+        // signal, as on Linux: the part of macOS has no signal, no signal mask and no semaphore in it.
         string threads = Read("cs2x_gc_portable_threads.c");
-        Assert.Contains("#elif defined(CS2X_LINUX) || defined(CS2X_MACOS)\n", threads);
-        Assert.Contains("#define CS2X_GC_SIGNAL_STOP SIGUSR1\n#define CS2X_GC_SIGNAL_START SIGUSR2\n", threads);
-        Assert.Contains("#define CS2X_GC_SIGNAL_STOP (SIGRTMIN + 5)\n#define CS2X_GC_SIGNAL_START (SIGRTMIN + 6)\n", threads);
-        Assert.Contains("        cs2x_gc_stopped_semaphore = sem_open(name, O_CREAT | O_EXCL, 0600, 0);\n", threads);
-        Assert.Contains("            (void)sem_unlink(name);\n", threads);
-        Assert.Contains("    return sem_init(&cs2x_gc_stopped_semaphore, 0, 0) == 0;\n", threads);
+        int mac = threads.IndexOf("#elif defined(CS2X_MACOS)\n", StringComparison.Ordinal);
+        int linux = threads.IndexOf("#elif defined(CS2X_LINUX)\n", StringComparison.Ordinal);
+        Assert.True(mac > 0 && linux > mac);
+        string macPart = threads.Substring(mac, linux - mac);
+        string linuxPart = threads.Substring(linux);
+        Assert.Contains("#include <mach/mach.h>\n", macPart);
+        Assert.Contains("        do suspended = cs2x_gc_thread_suspend(system->port);\n        while (suspended == KERN_ABORTED);\n", macPart);
+        Assert.Contains("        if (!cs2x_gc_registers_read(system))\n", macPart);
+        Assert.Contains("            (void)cs2x_gc_thread_resume(((cs2x_gc_stopped_thread*)thread->handle)->port);\n", macPart);
+        Assert.Contains("size_t hot = (CS2X_GC_REGISTERS_SP(system->registers) - CS2X_GC_RED_ZONE) & ~(sizeof(void*) - 1);\n", macPart);
+        foreach (string word in new[] { "pthread_kill", "sigaction", "sigsuspend", "pthread_sigmask", "sem_", "SIGUSR" })
+        {
+            Assert.DoesNotContain(word, macPart.Substring(macPart.IndexOf("#include <mach/mach.h>\n", StringComparison.Ordinal)));
+        }
+        Assert.Contains("#define CS2X_GC_SIGNAL_STOP (SIGRTMIN + 5)\n#define CS2X_GC_SIGNAL_START (SIGRTMIN + 6)\n", linuxPart);
+        Assert.Contains("    if (sem_init(&cs2x_gc_stopped, 0, 0) != 0 || sigaction(CS2X_GC_SIGNAL_STOP, &action, NULL) != 0)\n", linuxPart);
+        Assert.DoesNotContain("CS2X_MACOS", linuxPart.Substring(0, linuxPart.IndexOf("#error", StringComparison.Ordinal)));
 
         // A thread has the stack of the main thread, with either collector.
         Assert.Contains("#define CS2X_GC_THREAD_STACK ((size_t)8 * 1024 * 1024)\n", threads);

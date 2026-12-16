@@ -159,8 +159,9 @@ public sealed class CPlatformSettings
     /// <summary>
     /// True when the system of this platform can stop a thread wherever it is and hand out its
     /// registers, which is how PortableGC stops the threads of a program for a collection
-    /// (Windows: SuspendThread, GetThreadContext; Linux and macOS: a signal sent to the thread,
-    /// whose handler runs on the thread's own stack with the registers on it). No hosted platform
+    /// (Windows: SuspendThread, GetThreadContext; macOS: thread_suspend, thread_get_state; Linux:
+    /// a signal sent to the thread, whose handler runs on the thread's own stack with the
+    /// registers on it). No hosted platform
     /// can: a WebAssembly thread is a worker of its host, and Native Client has no call for it.
     /// There the threads stop when the collector asks them to (cs2x_gc_portable.h, "Real
     /// threads that stop when they are asked"), which costs a poll in every loop.
@@ -180,7 +181,8 @@ public sealed class CPlatformSettings
     /// (a stack that grows down, the C compiler's own way of putting the registers a function
     /// must preserve into its frame, and a signal handler that runs on the stack of the thread
     /// it stops), so nothing in it names a processor. It is built and run on x64 so far.
-    /// macOS has it the same way, with the same code, on x64 and on ARM64.
+    /// macOS has it on x64 and on ARM64, with the same code for the stack of the thread that
+    /// collects; the registers of the threads it stops are read as on Windows, for each processor.
     ///
     /// A platform has one way, and this says which: the stack is read wherever it can be, and
     /// a shadow stack (CEmitter.Collector.cs) is only for a platform that cannot run without

@@ -68,19 +68,32 @@
  *
  * Stopping the others by suspending them (macOS)
  *
- *   The same as on Linux, with the same code: a signal sent to one thread, whose handler
- *   runs on the stack of that thread with all its registers on it (Apple, the manual pages
- *   of macOS: "pthread_kill(3)", "sigaction(2)", "sigsuspend(2)", "sem_post(2)"). Three
- *   things macOS has differently:
+ *   As on Windows: the collecting thread suspends every other thread and reads its
+ *   registers (Apple, the Mach interface of the kernel: "thread_suspend",
+ *   "thread_get_state", "thread_resume", and <mach/thread_status.h> for the registers of
+ *   each processor). What a stopped thread holds is every word of its registers and of
+ *   its stack from the stack pointer to the cold end. Below the stack pointer a function
+ *   that calls no other may keep 128 bytes more (the "red zone" of the calling
+ *   conventions of x64 and of Apple's ARM64), so the stack is read from there.
  *
- *     the signals     macOS has no signals without a meaning (no real-time signals), so the
- *                     two are the ones it leaves to a program, SIGUSR1 and SIGUSR2.
- *     the semaphore   macOS has no semaphore without a name (sem_init fails there), so the
- *                     one that counts the stopped threads is made with a name and the name
- *                     is taken away at once: no other program ever sees it.
- *     the stack       macOS gives a thread a stack of 512 KB where the main thread has
- *                     8 MB. A thread a program starts gets 8 MB as well, so that what runs
- *                     in Main runs in a thread; only the pages it touches use memory.
+ *   thread_suspend only counts the suspension; reading the registers waits until the
+ *   thread has really stopped, so they are read before the collection begins, as on
+ *   Windows. The vector registers are read with the general ones, for the reason given
+ *   there: XMM, and the wider YMM and ZMM where the thread has them in use, or V0 to V31.
+ *
+ *   What is said under Windows of a thread that is stopped inside the C library, and of
+ *   one that is stopped while it takes a cell, holds here as well.
+ *
+ *   Not with signals, as on Linux, although macOS has them. That was built first, and a
+ *   program that collected at every allocation hung or crashed in about one run of ten:
+ *   a thread that had waited in sigsuspend inside a signal handler sometimes started a
+ *   new thread that did not have the signal mask of its maker, and the signal that stops
+ *   a thread then came to a thread that was not ready for it. Suspending needs no signal,
+ *   no mask and no semaphore. (BoehmGC stops the threads of a macOS program this way too.)
+ *
+ *   macOS gives a thread a stack of 512 KB where the main thread has 8 MB. A thread a
+ *   program starts gets 8 MB as well, so that what runs in Main runs in a thread; only
+ *   the pages it touches use memory.
  *
  * Stopping the others by asking them (CS2X_GC_COOPERATIVE: every hosted platform)
  *
@@ -733,59 +746,319 @@ int cs2x_gc_thread_start(cs2x_thread* thread)
     return 1;
 }
 
-#elif defined(CS2X_LINUX) || defined(CS2X_MACOS)
-/* ---- Stopping the others by suspending them (Linux, macOS) -------------------------------------- */
+#elif defined(CS2X_MACOS)
+/* ---- Stopping the others by suspending them (macOS) --------------------------------------------- */
+
+#include <mach/mach.h>
+#include <pthread.h>
+
+/* The stack of a thread the program starts: 8 MB, which is what the main thread of a macOS program has. */
+#define CS2X_GC_THREAD_STACK ((size_t)8 * 1024 * 1024)
+
+/* What a function that calls no other may use below the stack pointer (x64 and Apple's ARM64). */
+#define CS2X_GC_RED_ZONE ((size_t)128)
+
+/*
+ * The registers of a thread as the system hands them out (<mach/thread_status.h>, and
+ * <mach/i386/_structs.h> or <mach/arm/_structs.h>): the general ones, and the vector ones in
+ * the widest form the thread has. On x64 the system refuses a form the thread does not have
+ * in use, so the forms are asked for from the widest down; the plain one is always there.
+ *
+ * CS2X_GC_VECTORS_SHIFT: on x64 the system lays the forms out in steps of 4 bytes, and the
+ * upper parts of YMM and ZMM begin at an odd multiple of 4 where XMM begins at a multiple of
+ * 8. A reference in a vector register is at a multiple of 8 bytes of that register, so the
+ * area is read twice, the second time from 4 bytes on (through a copy that begins at a
+ * multiple of 8, which is what cs2x_gc_mark_words reads).
+ */
+#if defined(__x86_64__)
+typedef x86_thread_state64_t cs2x_gc_registers;
+typedef union cs2x_gc_vectors {
+    void* aligned;
+    x86_float_state64_t plain;
+    x86_avx_state64_t avx;
+    x86_avx512_state64_t avx512;
+} cs2x_gc_vectors;
+#define CS2X_GC_REGISTERS_FLAVOR x86_THREAD_STATE64
+#define CS2X_GC_REGISTERS_COUNT x86_THREAD_STATE64_COUNT
+#define CS2X_GC_REGISTERS_SP(registers) ((size_t)(registers).__rsp)
+#define CS2X_GC_VECTORS_SHIFT 4
+static const thread_state_flavor_t cs2x_gc_vector_flavors[3] = { x86_AVX512_STATE64, x86_AVX_STATE64, x86_FLOAT_STATE64 };
+static const mach_msg_type_number_t cs2x_gc_vector_counts[3] = { x86_AVX512_STATE64_COUNT, x86_AVX_STATE64_COUNT, x86_FLOAT_STATE64_COUNT };
+#elif defined(__arm64__) || defined(__aarch64__)
+typedef arm_thread_state64_t cs2x_gc_registers;
+typedef union cs2x_gc_vectors {
+    void* aligned;
+    arm_neon_state64_t neon;
+} cs2x_gc_vectors;
+#define CS2X_GC_REGISTERS_FLAVOR ARM_THREAD_STATE64
+#define CS2X_GC_REGISTERS_COUNT ARM_THREAD_STATE64_COUNT
+#define CS2X_GC_REGISTERS_SP(registers) ((size_t)arm_thread_state64_get_sp(registers))
+static const thread_state_flavor_t cs2x_gc_vector_flavors[1] = { ARM_NEON_STATE64 };
+static const mach_msg_type_number_t cs2x_gc_vector_counts[1] = { ARM_NEON_STATE64_COUNT };
+#else
+#error "CS2X: PortableGC reads the registers of a suspended thread on macOS for x64 and ARM64 only."
+#endif
+#define CS2X_GC_VECTOR_FLAVORS (sizeof(cs2x_gc_vector_flavors) / sizeof(cs2x_gc_vector_flavors[0]))
+
+/* What the collector needs of a thread of the system: how to name it, and its registers while it is stopped. */
+typedef struct cs2x_gc_stopped_thread {
+    pthread_t thread;
+    thread_act_t port;                      /* the name of the thread for the calls below; it lasts as long as the thread */
+    size_t vectors_size;                    /* how many bytes of "vectors" the system wrote */
+    cs2x_gc_registers registers;
+    cs2x_gc_vectors vectors;
+#if defined(CS2X_GC_VECTORS_SHIFT)
+    cs2x_gc_vectors shifted;                /* "vectors" from CS2X_GC_VECTORS_SHIFT bytes on */
+#endif
+} cs2x_gc_stopped_thread;
+
+/* The record of a thread the program starts, and what the collector needs of it, in one piece of memory. */
+typedef struct cs2x_gc_started_thread {
+    cs2x_gc_thread record;
+    cs2x_gc_stopped_thread system;
+} cs2x_gc_started_thread;
+
+static cs2x_gc_stopped_thread cs2x_gc_main_system;
+
+static pthread_mutex_t cs2x_gc_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+/*
+ * The three calls that are made while the other threads stand still, through pointers. A
+ * function of a library is looked up by the loader of the system at its first call, and
+ * the first call of these would be made while a stopped thread may be inside the loader
+ * itself. A pointer is filled in when the program is loaded, before any thread exists.
+ */
+static kern_return_t (* volatile cs2x_gc_thread_suspend)(thread_act_t) = thread_suspend;
+static kern_return_t (* volatile cs2x_gc_thread_resume)(thread_act_t) = thread_resume;
+static kern_return_t (* volatile cs2x_gc_thread_get_state)(thread_act_t, thread_state_flavor_t, thread_state_t, mach_msg_type_number_t*) = thread_get_state;
+
+void cs2x_gc_lock(void)
+{
+    (void)pthread_mutex_lock(&cs2x_gc_mutex);
+}
+
+void cs2x_gc_unlock(void)
+{
+    (void)pthread_mutex_unlock(&cs2x_gc_mutex);
+}
+
+/*
+ * One form of the registers of a thread that is suspended. The system may break a call off
+ * (KERN_ABORTED) when something else happens to the thread meanwhile; it is made again then.
+ */
+static int cs2x_gc_registers_form(cs2x_gc_stopped_thread* thread, thread_state_flavor_t form, void* registers, mach_msg_type_number_t* count)
+{
+    mach_msg_type_number_t room = *count;
+    kern_return_t result;
+    do
+    {
+        *count = room;
+        result = cs2x_gc_thread_get_state(thread->port, form, (thread_state_t)registers, count);
+    }
+    while (result == KERN_ABORTED);
+    return result == KERN_SUCCESS;
+}
+
+/* Reads the registers of a thread that is suspended. */
+static int cs2x_gc_registers_read(cs2x_gc_stopped_thread* thread)
+{
+    mach_msg_type_number_t count = CS2X_GC_REGISTERS_COUNT;
+    size_t form;
+    if (!cs2x_gc_registers_form(thread, CS2X_GC_REGISTERS_FLAVOR, &thread->registers, &count)) return 0;
+    for (form = 0; form < CS2X_GC_VECTOR_FLAVORS; form++)
+    {
+        count = cs2x_gc_vector_counts[form];
+        if (cs2x_gc_registers_form(thread, cs2x_gc_vector_flavors[form], &thread->vectors, &count))
+        {
+            /* The system counts in words of 4 bytes. */
+            thread->vectors_size = (size_t)count * sizeof(natural_t);
+            return thread->vectors_size <= sizeof(thread->vectors);
+        }
+    }
+    return 0;
+}
+
+/* Every word of the registers that were read. */
+static void cs2x_gc_registers_roots(cs2x_gc_stopped_thread* thread)
+{
+    size_t words = thread->vectors_size & ~(sizeof(void*) - 1);
+    cs2x_gc_mark_words(&thread->registers, &thread->registers + 1);
+    cs2x_gc_mark_words(&thread->vectors, (char*)&thread->vectors + words);
+#if defined(CS2X_GC_VECTORS_SHIFT)
+    if (thread->vectors_size > CS2X_GC_VECTORS_SHIFT)
+    {
+        words = (thread->vectors_size - CS2X_GC_VECTORS_SHIFT) & ~(sizeof(void*) - 1);
+        memcpy(&thread->shifted, (char*)&thread->vectors + CS2X_GC_VECTORS_SHIFT, words);
+        cs2x_gc_mark_words(&thread->shifted, (char*)&thread->shifted + words);
+    }
+#endif
+}
+
+/* Lets the threads that were stopped so far run again. */
+static void cs2x_gc_resume_stopped(void)
+{
+    cs2x_gc_thread* self = cs2x_gc_self;
+    cs2x_gc_thread* thread;
+    for (thread = cs2x_gc_threads; thread != NULL; thread = thread->next)
+    {
+        if (thread != self && thread->stopped)
+        {
+            thread->stopped = 0;
+            (void)cs2x_gc_thread_resume(((cs2x_gc_stopped_thread*)thread->handle)->port);
+        }
+    }
+}
+
+/* Stops every other thread and reads its registers. */
+void cs2x_gc_world_stop(void)
+{
+    cs2x_gc_thread* self = cs2x_gc_self;
+    cs2x_gc_thread* thread;
+    for (thread = cs2x_gc_threads; thread != NULL; thread = thread->next)
+    {
+        cs2x_gc_stopped_thread* system = (cs2x_gc_stopped_thread*)thread->handle;
+        kern_return_t suspended;
+        if (thread == self) continue;
+        do suspended = cs2x_gc_thread_suspend(system->port);
+        while (suspended == KERN_ABORTED);
+
+        /* Where the system refuses, nothing can be collected; the threads run again for the message. */
+        if (suspended != KERN_SUCCESS)
+        {
+            cs2x_gc_resume_stopped();
+            cs2x_fatal("the garbage collector cannot stop a thread");
+        }
+        thread->stopped = 1;
+        if (!cs2x_gc_registers_read(system))
+        {
+            cs2x_gc_resume_stopped();
+            cs2x_fatal("the garbage collector cannot read the registers of a thread");
+        }
+    }
+}
+
+void cs2x_gc_world_roots(void)
+{
+    cs2x_gc_thread* self = cs2x_gc_self;
+    cs2x_gc_thread* thread;
+    for (thread = cs2x_gc_threads; thread != NULL; thread = thread->next)
+    {
+        cs2x_gc_stopped_thread* system = (cs2x_gc_stopped_thread*)thread->handle;
+        cs2x_gc_mark_object(thread->object);
+        cs2x_gc_keep_free_cells(thread);
+        if (thread == self || !thread->stopped) continue;
+
+        cs2x_gc_registers_roots(system);
+
+        /* A thread that has not found the cold end of its stack yet has nothing on it. */
+        if (thread->stack_cold != NULL)
+        {
+            size_t hot = (CS2X_GC_REGISTERS_SP(system->registers) - CS2X_GC_RED_ZONE) & ~(sizeof(void*) - 1);
+            if (hot < (size_t)thread->stack_cold) cs2x_gc_mark_words((void*)hot, thread->stack_cold);
+        }
+    }
+}
+
+void cs2x_gc_world_start(void)
+{
+    cs2x_gc_resume_stopped();
+}
+
+/* On the main thread, before anything is allocated. */
+void cs2x_gc_threads_init(void)
+{
+    memset(&cs2x_gc_main_thread, 0, sizeof(cs2x_gc_main_thread));
+    cs2x_gc_main_system.thread = pthread_self();
+    cs2x_gc_main_system.port = pthread_mach_thread_np(cs2x_gc_main_system.thread);
+    cs2x_gc_main_thread.handle = &cs2x_gc_main_system;
+    cs2x_gc_threads = &cs2x_gc_main_thread;
+    cs2x_gc_self = &cs2x_gc_main_thread;
+}
+
+/* ---- Starting a thread ------------------------------------------------------------------------- */
+
+static void cs2x_gc_thread_run(cs2x_gc_thread* self)
+{
+    cs2x_gc_thread** link;
+    cs2x_thread_main(self->object);
+
+    /* The thread holds nothing any more. What is left in its free lists is found unused by the next collection. */
+    cs2x_gc_lock();
+    link = &cs2x_gc_threads;
+    while (*link != self) link = &(*link)->next;
+    *link = self->next;
+    cs2x_gc_unlock();
+    free(self);
+}
+
+/* Called through a pointer, so that it is a real call: everything the thread holds lies below the frame of its entry. */
+static void (* volatile cs2x_gc_thread_run_call)(cs2x_gc_thread*) = cs2x_gc_thread_run;
+
+static void* cs2x_gc_thread_entry(void* argument)
+{
+    cs2x_gc_thread* self = (cs2x_gc_thread*)argument;
+
+    /* Nothing tells where the stack of a thread ends, and nothing above this frame is the program's. */
+    volatile char here = 0;
+    cs2x_gc_self = self;
+    self->stack_cold = (char*)(((size_t)&here + sizeof(void*)) & ~(sizeof(void*) - 1));
+
+    cs2x_gc_thread_run_call(self);
+    return NULL;
+}
+
+int cs2x_gc_thread_start(cs2x_thread* thread)
+{
+    cs2x_gc_started_thread* memory = (cs2x_gc_started_thread*)calloc(1, sizeof(cs2x_gc_started_thread));
+    cs2x_gc_thread* record;
+    pthread_attr_t attributes;
+    int started;
+    if (memory == NULL) return 0;
+    record = &memory->record;
+    record->object = thread;
+    record->handle = &memory->system;
+
+    /* Nobody joins the thread of the system: Thread.Join waits for the state of the Thread object. */
+    if (pthread_attr_init(&attributes) != 0)
+    {
+        free(memory);
+        return 0;
+    }
+    (void)pthread_attr_setdetachstate(&attributes, PTHREAD_CREATE_DETACHED);
+    (void)pthread_attr_setstacksize(&attributes, CS2X_GC_THREAD_STACK);
+
+    /*
+     * The lock is held from before the thread exists until its record is in the list, so no
+     * collection runs in between: from the first collection after its first instruction on,
+     * a collection stops it and looks at what it holds. Until it has found the cold end of
+     * its stack it holds nothing but its Thread object, which its record keeps.
+     */
+    cs2x_gc_lock();
+    started = pthread_create(&memory->system.thread, &attributes, cs2x_gc_thread_entry, record) == 0;
+    if (started)
+    {
+        memory->system.port = pthread_mach_thread_np(memory->system.thread);
+        record->next = cs2x_gc_threads;
+        cs2x_gc_threads = record;
+    }
+    cs2x_gc_unlock();
+    (void)pthread_attr_destroy(&attributes);
+    if (!started)
+    {
+        free(memory);
+        return 0;
+    }
+    return 1;
+}
+
+#elif defined(CS2X_LINUX)
+/* ---- Stopping the others by suspending them (Linux) --------------------------------------------- */
 
 #include <errno.h>
 #include <pthread.h>
 #include <semaphore.h>
 #include <signal.h>
 
-#if defined(CS2X_MACOS)
-#include <fcntl.h>
-#include <stdio.h>
-#include <unistd.h>
-
-/*
- * macOS: the two signals the system leaves to a program (Apple: "signal(3)", SIGUSR1 and
- * SIGUSR2, "User defined signal 1" and "2"). It has no real-time signals. A CS2X program has
- * no other use for a signal.
- */
-#define CS2X_GC_SIGNAL_STOP SIGUSR1
-#define CS2X_GC_SIGNAL_START SIGUSR2
-
-/* The stack of a thread the program starts: 8 MB, which is what the main thread of a macOS program has. */
-#define CS2X_GC_THREAD_STACK ((size_t)8 * 1024 * 1024)
-
-/* Counts the threads that have stopped and that the collecting thread has not counted yet. */
-static sem_t* cs2x_gc_stopped_semaphore = NULL;
-#define CS2X_GC_STOPPED cs2x_gc_stopped_semaphore
-
-/*
- * A semaphore of macOS has a name (Apple: "sem_open(2)"; sem_init is not implemented there).
- * The name holds the number of the process, so no two programs that run ask for the same,
- * and it is taken away as soon as the semaphore exists (sem_unlink): the semaphore lives
- * as long as the program has it open. A name a program left behind that ended between the
- * two calls is passed over.
- */
-static int cs2x_gc_stopped_init(void)
-{
-    char name[32];
-    int attempt;
-    for (attempt = 0; attempt < 64; attempt++)
-    {
-        sprintf(name, "/cs2x-%ld-%d", (long)getpid(), attempt);
-        cs2x_gc_stopped_semaphore = sem_open(name, O_CREAT | O_EXCL, 0600, 0);
-        if (cs2x_gc_stopped_semaphore != SEM_FAILED)
-        {
-            (void)sem_unlink(name);
-            return 1;
-        }
-        if (errno != EEXIST) return 0;
-    }
-    return 0;
-}
-#else
 /*
  * The signal that stops a thread and the one that lets it go on. They are two of the
  * signals the system keeps for a program's own use and gives no meaning to (The Linux
@@ -796,17 +1069,10 @@ static int cs2x_gc_stopped_init(void)
 #define CS2X_GC_SIGNAL_STOP (SIGRTMIN + 5)
 #define CS2X_GC_SIGNAL_START (SIGRTMIN + 6)
 
-/* Counts the threads that have stopped and that the collecting thread has not counted yet. */
-static sem_t cs2x_gc_stopped_semaphore;
-#define CS2X_GC_STOPPED (&cs2x_gc_stopped_semaphore)
-
-static int cs2x_gc_stopped_init(void)
-{
-    return sem_init(&cs2x_gc_stopped_semaphore, 0, 0) == 0;
-}
-#endif
-
 static pthread_mutex_t cs2x_gc_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+/* Counts the threads that have stopped and that the collecting thread has not counted yet. */
+static sem_t cs2x_gc_stopped;
 
 static pthread_t cs2x_gc_main_handle;
 
@@ -840,7 +1106,7 @@ static void cs2x_gc_stop_handler(int signal)
     (void)signal;
     self->context = (void*)((size_t)&here & ~(sizeof(void*) - 1));
     cs2x_volatile_write_32(&self->stopped, 1);
-    (void)sem_post(CS2X_GC_STOPPED);
+    (void)sem_post(&cs2x_gc_stopped);
 
     (void)sigfillset(&others);
     (void)sigdelset(&others, CS2X_GC_SIGNAL_START);
@@ -891,7 +1157,7 @@ void cs2x_gc_world_stop(void)
     }
     while (asked > 0)
     {
-        if (sem_wait(CS2X_GC_STOPPED) == 0)
+        if (sem_wait(&cs2x_gc_stopped) == 0)
         {
             asked--;
         }
@@ -940,7 +1206,7 @@ void cs2x_gc_threads_init(void)
     /* A call of the system that the signal interrupts is made again (SA_RESTART), so the program sees nothing of a collection. */
     action.sa_flags = SA_RESTART;
     action.sa_handler = cs2x_gc_stop_handler;
-    if (!cs2x_gc_stopped_init() || sigaction(CS2X_GC_SIGNAL_STOP, &action, NULL) != 0)
+    if (sem_init(&cs2x_gc_stopped, 0, 0) != 0 || sigaction(CS2X_GC_SIGNAL_STOP, &action, NULL) != 0)
     {
         cs2x_fatal("the garbage collector cannot set up the signals that stop the threads of the program");
     }
@@ -1009,7 +1275,6 @@ int cs2x_gc_thread_start(cs2x_thread* thread)
     /*
      * Nobody joins the thread of the system: Thread.Join waits for the state of the Thread
      * object. Its stack has the size the system gives a thread, and gets its memory as it grows.
-     * On macOS that size is the one of the main thread (CS2X_GC_THREAD_STACK).
      */
     if (pthread_attr_init(&attributes) != 0)
     {
@@ -1017,9 +1282,6 @@ int cs2x_gc_thread_start(cs2x_thread* thread)
         return 0;
     }
     (void)pthread_attr_setdetachstate(&attributes, PTHREAD_CREATE_DETACHED);
-#if defined(CS2X_GC_THREAD_STACK)
-    (void)pthread_attr_setstacksize(&attributes, CS2X_GC_THREAD_STACK);
-#endif
     (void)sigemptyset(&stop);
     (void)sigaddset(&stop, CS2X_GC_SIGNAL_STOP);
 
