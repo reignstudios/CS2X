@@ -292,6 +292,12 @@ public static class Program
         lock (s_gate)
         {
             waiter.Start();
+
+            // The time given to the thread begins when it has tried: on a busy machine a new thread
+            // can wait longer than that for a processor. Sleep, and not an empty loop: thread
+            // emulation that has no stack per thread begins no thread while a lock is held
+            // unless the thread that holds it waits.
+            while (!blocked.Trying) Thread.Sleep(1);
             bool ended = waiter.Join(100);
             Console.WriteLine("the thread ended while the lock was held: " + ended + ", it tried: " + blocked.Trying + ", value " + blocked.Value);
         }

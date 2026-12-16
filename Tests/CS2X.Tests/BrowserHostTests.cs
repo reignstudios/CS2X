@@ -22,10 +22,12 @@ public sealed class BrowserHostTests
         File.WriteAllText(page, "<html><body><pre id=\"output\"></pre></body></html>\n");
         string work = Path.Combine(folder, "work");
 
-        BrowserRun run = BrowserHost.Run(BrowserKind.Chrome, standIn!, page, work, TimeSpan.FromSeconds(4), TimeSpan.FromSeconds(1));
+        // Three starts and two seconds of silence have to fit into the whole time, and while every other
+        // test class starts its first programs a start alone has taken seconds: so the whole time is long.
+        BrowserRun run = BrowserHost.Run(BrowserKind.Chrome, standIn!, page, work, TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(1));
 
         Assert.False(run.Ended);
-        Assert.Equal("the page reported nothing within 4 s", run.Failure);
+        Assert.Equal("the page reported nothing within 15 s", run.Failure);
         Assert.Equal(
             new[]
             {
