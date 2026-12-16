@@ -625,12 +625,50 @@ public sealed class PlatformTests
             Assert.Equal(faulty, string.Join(" ", CBuilder.OptimizeOptions(Clang(banner), platform, set)));
         }
         Assert.Equal("-O2", string.Join(" ", CBuilder.OptimizeOptions(Clang("clang version 23.1.6 (Fedora 23.1.6-1.fc45)"), platform, set)));
-        Assert.Equal("-O2", string.Join(" ", CBuilder.OptimizeOptions(LinuxGcc, platform, set)));
         Assert.Equal("-O2", string.Join(" ", CBuilder.OptimizeOptions(Clang("Bianbu clang version 18.1.8 (11bb1)"), Platform("linux-standard"), CSimdSet.Avx2)));
         Assert.Equal(18, CBuilder.ClangVersion(Clang("Bianbu clang version 18.1.8 (11bb1)")));
         Assert.False(CBuilder.ClangRiscVVectorFault(Clang("clang version 23.1.6 (Fedora 23.1.6-1.fc45)")));
         Assert.False(CBuilder.ClangRiscVVectorFault(Clang("clang version 24.0.0")));
         Assert.False(CBuilder.ClangRiscVVectorFault(new CToolchain(CCompilerKind.Gcc, "gcc", "gcc (Bianbu 13.2.0-23ubuntu4bb3) 13.2.0", null)));
+
+        // From version 14.3 on GCC is told how many registers a vector may take, which is what a Vector512 takes:
+        // without that it keeps a vector in one register. GCC 14.1 and 14.2 compile correct C wrongly with the
+        // option (CBuilder.GccRiscVVectorGroups), an older GCC does not know it, and one whose version is not
+        // known is not given it. GCC 14 to 16 multiply and add float vectors in one instruction for the vector
+        // extension, whatever they are told (CBuilder.GccRiscVVectorFuses): no option is for that.
+        CToolchain Gcc(string banner) => new(CCompilerKind.Gcc, "gcc", banner, null);
+        bool vectorExtension = options.Length > 0 && processor == CpuArchitecture.RiscV64;
+        string grouped = !vectorExtension ? options : options + (set == CSimdSet.Rvv256 ? " -mrvv-max-lmul=m2" : " -mrvv-max-lmul=m4");
+        var compilers = new (string Banner, bool Groups, bool Fuses)[]
+        {
+            ("gcc (Debian 12.2.0-14+deb12u1) 12.2.0", false, false),
+            ("gcc (Ubuntu 13.2.0-23ubuntu4bb2) 13.2.0", false, false),
+            ("gcc (GCC) 14.1.0", false, true),
+            ("riscv64-linux-gnu-gcc-14 (Bianbu 14.2.0-4ubuntu2~24.04bb1) 14.2.0", false, true),
+            ("gcc (GCC) 14.3.0", true, true),
+            ("gcc (GCC) 15.3.0", true, true),
+            ("gcc (GCC) 16.2.1 20261105 (Red Hat 16.2.1-3)", true, true),
+            ("gcc (GCC) 17.1.0", true, false),
+            ("gcc (GCC) 18.0.1 20280101 (experimental)", true, false),
+            ("test", false, false),
+        };
+        foreach ((string banner, bool groups, bool fuses) in compilers)
+        {
+            Assert.Equal(groups, CBuilder.GccRiscVVectorGroups(Gcc(banner)));
+            Assert.Equal(banner.Contains(" 14.1.") || banner.Contains(" 14.2."), CBuilder.GccRiscVVectorGroupsFault(Gcc(banner)));
+            Assert.Equal(fuses, CBuilder.GccRiscVVectorFuses(Gcc(banner)));
+            Assert.Equal(groups ? grouped : options, string.Join(" ", CBuilder.SimdSetOptions(Gcc(banner), platform, set)));
+            Assert.Equal("-O2", string.Join(" ", CBuilder.OptimizeOptions(Gcc(banner), platform, set)));
+        }
+        Assert.Equal("-O2", string.Join(" ", CBuilder.OptimizeOptions(LinuxGcc, platform, set)));
+        Assert.Equal(new Version(14, 2), CBuilder.GccFullVersion(Gcc("riscv64-linux-gnu-gcc-14 (Bianbu 14.2.0-4ubuntu2~24.04bb1) 14.2.0")));
+        Assert.Equal(new Version(16, 2), CBuilder.GccFullVersion(Gcc("gcc (GCC) 16.2.1 20261105 (Red Hat 16.2.1-3)")));
+        Assert.Equal(14, CBuilder.GccVersion(Gcc("riscv64-linux-gnu-gcc-14 (Bianbu 14.2.0-4ubuntu2~24.04bb1) 14.2.0")));
+        Assert.Null(CBuilder.GccFullVersion(Gcc("test")));
+        Assert.Equal(0, CBuilder.GccVersion(Gcc("test")));
+        Assert.False(CBuilder.GccRiscVVectorFuses(Clang("Bianbu clang version 18.1.8 (11bb1)")));
+        Assert.False(CBuilder.GccRiscVVectorGroups(Clang("Bianbu clang version 18.1.8 (11bb1)")));
+        Assert.False(CBuilder.GccRiscVVectorGroupsFault(Clang("Bianbu clang version 18.1.8 (11bb1)")));
         if (processor == CpuArchitecture.Arm64)
         {
             foreach (string windows in new[] { "win-10-arm64", "win-11-arm64" })

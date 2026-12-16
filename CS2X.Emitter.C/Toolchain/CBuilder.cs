@@ -430,10 +430,21 @@ public static partial class CBuilder
     ///                  rvv     -march=rv64gcv
     ///                  rvv256  -march=rv64gcv_zvl256b
     ///                (-ffp-contract=off is one of the options of the platform there.)
+    ///                GCC from version 14.3 on also gets -mrvv-max-lmul=m4 with rvv and
+    ///                -mrvv-max-lmul=m2 with rvv256. By itself GCC keeps a vector in one
+    ///                register and computes a wider vector type in halves that it moves
+    ///                through memory; the option lets a vector be a group of that many
+    ///                registers, which is what a Vector512 takes. GCC 14.1 and 14.2 compile
+    ///                correct C wrongly with it and are not given it
+    ///                (<see cref="GccRiscVVectorGroups"/>); an older GCC does not know the
+    ///                option, and makes no vector instruction anyway.
     ///                A Clang before version 23 is then optimized without its SLP vectorizer,
     ///                with which it compiles correct C wrongly for the vector extension
     ///                (<see cref="ClangRiscVVectorFault"/>; the option is one of
     ///                <see cref="OptimizeOptions(CToolchain, Platform, CSimdSet)"/>).
+    ///                A GCC from version 14 to 16 multiplies and adds float vectors in one
+    ///                instruction there in spite of -ffp-contract=off, and is left to
+    ///                (<see cref="GccRiscVVectorFuses"/>).
     ///   MSVC         /arch:AVX2 for avx2 and /arch:AVX512 for avx512. For sse4.2
     ///                /arch:SSE4.2, which Visual C++ has from version 19.40 (Visual Studio 2022
     ///                17.10); an older one compiles the intrinsics of the set without an option.
@@ -446,7 +457,9 @@ public static partial class CBuilder
         if (platform.Architecture == CpuArchitecture.RiscV64)
         {
             // Visual C++ does not build for RISC-V.
-            if (toolchain.Kind != CCompilerKind.Msvc) options.Add(set == CSimdSet.Rvv256 ? "-march=rv64gcv_zvl256b" : "-march=rv64gcv");
+            if (toolchain.Kind == CCompilerKind.Msvc) return options;
+            options.Add(set == CSimdSet.Rvv256 ? "-march=rv64gcv_zvl256b" : "-march=rv64gcv");
+            if (GccRiscVVectorGroups(toolchain)) options.Add(set == CSimdSet.Rvv256 ? "-mrvv-max-lmul=m2" : "-mrvv-max-lmul=m4");
             return options;
         }
         if (platform.Architecture != CpuArchitecture.X64 || set <= CSimdSet.Sse2) return options;
@@ -566,6 +579,112 @@ public static partial class CBuilder
     {
         System.Text.RegularExpressions.Match match = System.Text.RegularExpressions.Regex.Match(toolchain.Version, @"clang version (\d+)\.");
         return match.Success && int.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int major) ? major : 0;
+    }
+
+    /// <summary>
+    /// The first GCC, by its major version, that makes instructions of the vector extension of RISC-V for vector
+    /// types and at -O2. An older one makes none: it does not know the option for a group of registers
+    /// (<see cref="GccRiscVVectorGroups"/>), and it has no float vectors to fuse (<see cref="GccRiscVVectorFuses"/>).
+    /// </summary>
+    public const int GccRiscVVectorStart = 14;
+
+    /// <summary>The first GCC that is told how many registers a vector may take (<see cref="GccRiscVVectorGroups"/>).</summary>
+    public static readonly Version GccRiscVVectorGroupsStart = new(14, 3);
+
+    /// <summary>
+    /// True for a GCC that is given -mrvv-max-lmul in a program for the vector extension of
+    /// RISC-V (<see cref="SimdSetOptions"/>): one from version 14.3 on. Without the option GCC
+    /// keeps a vector in one register, and computes a vector type that is wider than a
+    /// register in halves it moves through memory; with it such a type is a group of
+    /// registers. A program with Vector256 and Vector512 took 22.8 s without the option and
+    /// 4.5 with it for registers of 128 bits, 8.5 and 2.6 for registers of 256.
+    ///
+    /// GCC 14.1 and 14.2 are not given it, by the rule of <see cref="MsvcOptimizerFaults"/>:
+    /// with it they compile correct C wrongly. Where the upper half of a vector in a group of
+    /// registers is taken, they take the later registers of the group, which are that half
+    /// only on a processor whose registers are exactly as wide as the build names at least
+    /// (128 bits for -march=rv64gcv); on a processor with wider registers the half is in the
+    /// first register, and the program reads other bits:
+    ///
+    ///     typedef unsigned long long wide __attribute__((vector_size(64)));
+    ///     typedef unsigned long long half __attribute__((vector_size(32)));
+    ///     half upper(wide bits) { return __builtin_shufflevector(bits, bits, 4, 5, 6, 7); }
+    ///
+    /// is "vle64.v v4; vse64.v v6" with -march=rv64gcv -mrvv-max-lmul=m4. Vector512.GetUpper
+    /// gave zeros that way on a processor with registers of 256 bits (GCC 14.2.0, multi-file
+    /// builds of Tests/Simd/Fixed and Tests/Simd/Portable). Their programs keep a vector in one
+    /// register, and are right and slower in the wider types. The assembly of GCC 14.3, 14.4,
+    /// 15.1 to 15.3, 16.1 and 16.2 moves the half down (vslidedown) for the same C. A GCC whose
+    /// version is not known is not given the option.
+    /// </summary>
+    public static bool GccRiscVVectorGroups(CToolchain toolchain)
+    {
+        return toolchain.Kind == CCompilerKind.Gcc && GccFullVersion(toolchain) is Version version && version >= GccRiscVVectorGroupsStart;
+    }
+
+    /// <summary>True for a GCC that knows -mrvv-max-lmul and is not given it because it compiles correct C wrongly with it (<see cref="GccRiscVVectorGroups"/>): GCC 14.1 and 14.2.</summary>
+    public static bool GccRiscVVectorGroupsFault(CToolchain toolchain)
+    {
+        return toolchain.Kind == CCompilerKind.Gcc && GccFullVersion(toolchain) is Version version && version.Major >= GccRiscVVectorStart && version < GccRiscVVectorGroupsStart;
+    }
+
+    /// <summary>The first GCC, by its major version, that keeps a multiplication and an addition of float vectors apart in a program for the vector extension of RISC-V.</summary>
+    public const int GccRiscVVectorFusesEnd = 17;
+
+    /// <summary>
+    /// True for a GCC that multiplies and adds float vectors in one instruction that rounds
+    /// once (vfmadd.vv, vfmsub.vv and the like) in a program for the vector extension of
+    /// RISC-V, although it is told not to (-ffp-contract=off, one of <see cref="CpuOptions"/>).
+    /// cs2x leaves it to: the fused instruction is faster, the difference is the last digit of
+    /// a float, and who needs the digits of C# there builds with Clang, which keeps the two
+    /// operations. So this changes no command line. It says which compiler it is, for
+    /// "cs2x toolchains" and for the tests that compare what such a program prints.
+    ///
+    /// What GCC does: GCC 14 to 16 describe the fused instruction to their optimizer as a
+    /// product that is then added, which is two roundings, so the pass that combines
+    /// instructions puts the fused instruction wherever a float vector is multiplied and the
+    /// product only added to or subtracted from another:
+    ///
+    ///     typedef double pair __attribute__((vector_size(16)));
+    ///     pair f(pair d) { return d * d - d; }
+    ///
+    /// is one vfmsub.vv, and gives -0.09000000000000001 for 0.1 where the two operations give
+    /// -0.09, as every other compiler and .NET do. It is so for the vector types of the
+    /// compiler, which are the vector types of a program, and for plain C that GCC turns into
+    /// vector instructions by itself: a loop of a fixed count over floats, or the four floats
+    /// of a struct. Without the vector extension GCC has no float vectors, and its scalar code
+    /// keeps the two operations. Only turning that whole pass off (-fdisable-rtl-combine)
+    /// prevents it, with which a loop that multiplies and adds took 14% and 18% longer.
+    ///
+    /// Seen with GCC 14.2.0 on a RISC-V machine (-O2 with -march=rv64gcv and with
+    /// -march=rv64gcv_zvl256b). The assembly of GCC 14.1 to 14.4, 15.1 to 15.3, 16.1 and 16.2
+    /// has the fused instruction for the same C; GCC 13 makes no vector instruction; the
+    /// development version that becomes GCC 17 describes the instruction as a fused one and
+    /// keeps the two operations.
+    /// </summary>
+    public static bool GccRiscVVectorFuses(CToolchain toolchain)
+    {
+        if (toolchain.Kind != CCompilerKind.Gcc) return false;
+        int version = GccVersion(toolchain);
+        return version >= GccRiscVVectorStart && version < GccRiscVVectorFusesEnd;
+    }
+
+    /// <summary>The major version of a GCC, from the line it prints, or 0 when the line does not say it (<see cref="GccFullVersion"/>).</summary>
+    public static int GccVersion(CToolchain toolchain) => GccFullVersion(toolchain)?.Major ?? 0;
+
+    /// <summary>
+    /// The version of a GCC as its first two numbers, from the line it prints, or null when the line does not say
+    /// it. The version is the first number with a point outside the brackets, where a distribution names its
+    /// package: "gcc (Ubuntu 13.2.0-23ubuntu4) 13.2.0" is 13.2, "gcc (GCC) 16.2.1 20261105 (Red Hat 16.2.1-3)" is 16.2.
+    /// </summary>
+    public static Version? GccFullVersion(CToolchain toolchain)
+    {
+        string line = System.Text.RegularExpressions.Regex.Replace(toolchain.Version, @"\([^)]*\)", " ");
+        System.Text.RegularExpressions.Match match = System.Text.RegularExpressions.Regex.Match(line, @"(?<![\w.])(\d+)\.(\d+)");
+        if (!match.Success) return null;
+        bool read = int.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int major);
+        read &= int.TryParse(match.Groups[2].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int minor);
+        return read ? new Version(major, minor) : null;
     }
 
     /// <summary>

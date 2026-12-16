@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using CS2X.Core.Platforms;
 using CS2X.Emitter.C;
 using CS2X.Emitter.C.Toolchain;
@@ -128,9 +127,7 @@ public sealed class SimdBuild
     /// <summary>The first number of the version of a GCC, from the line it prints ("gcc (Ubuntu 13.2.0-23ubuntu4) 13.2.0"), or 0.</summary>
     public static int GccVersion(CToolchain toolchain)
     {
-        if (toolchain.Kind != CCompilerKind.Gcc) return 0;
-        Match version = Regex.Match(toolchain.Version, @"(\d+)\.\d+(\.\d+)?\s*$");
-        return version.Success ? int.Parse(version.Groups[1].Value) : 0;
+        return toolchain.Kind == CCompilerKind.Gcc ? CBuilder.GccVersion(toolchain) : 0;
     }
 
     public void Apply(CEmitterOptions options)
@@ -374,12 +371,53 @@ public abstract class SimdTests
     }
 
     /// <summary>
+    /// The one place where a compiler prints other digits than C#, and is left to. GCC 14 to 16
+    /// multiply and add float vectors in one instruction that rounds once in a program for the
+    /// vector extension of RISC-V (<see cref="CBuilder.GccRiscVVectorFuses"/>), so the lines of
+    /// the programs that print "d * d - d" for 0.1 have the number of the fused instruction
+    /// there. A line that starts with "Line" may have "Fused" where C# prints "Exact".
+    /// </summary>
+    public static readonly (string Line, string Fused, string Exact)[] FusedDigits =
+    {
+        ("d * d - d = ", "-0.09000000000000001", "-0.09"),
+    };
+
+    /// <summary>True when the lines of <see cref="FusedDigits"/> may have the fused digits: the compiler is one that fuses, and the program was built for the vector extension of RISC-V ("set" is its highest set).</summary>
+    public static bool Fuses(CToolchain toolchain, CSimdSet set) => CBuilder.GccRiscVVectorFuses(toolchain) && CEmitter.SimdSetProcessor(set) == CpuArchitecture.RiscV64;
+
+    /// <summary>
+    /// What a program printed, for the comparison with what C# prints: as it is, and for a
+    /// compiler that fuses (<see cref="Fuses"/>) with the digits of C# in the lines of
+    /// <see cref="FusedDigits"/>. Nothing else of the output is touched, and nothing for any
+    /// other compiler, processor or build.
+    /// </summary>
+    public static string Printed(string output, CToolchain toolchain, CSimdSet set)
+    {
+        output = TestEnvironment.NormalizeNewlines(output);
+        if (!Fuses(toolchain, set)) return output;
+        string[] lines = output.Split('\n');
+        for (int i = 0; i < lines.Length; i++)
+        {
+            foreach ((string line, string fused, string exact) in FusedDigits)
+            {
+                if (lines[i].StartsWith(line, StringComparison.Ordinal)) lines[i] = lines[i].Replace(fused, exact);
+            }
+        }
+        return string.Join("\n", lines);
+    }
+
+    private ProcessResult BuildAndRun(string program, string name, CToolchain toolchain) => BuildAndRun(program, name, toolchain, out _);
+
+    /// <summary>
     /// Transpiles, builds and runs a program in one of the ways of <see cref="AllBuilds"/>; each
     /// has a copy of the C of its own. A program that was built for more than the processor of
     /// this machine has is built, and the test is then reported as skipped: it is not run.
+    /// "set" is the highest set a vector type of the program has, which is what the C compiler
+    /// was given the instructions of.
     /// </summary>
-    private ProcessResult BuildAndRun(string program, string name, CToolchain toolchain)
+    private ProcessResult BuildAndRun(string program, string name, CToolchain toolchain, out CSimdSet set)
     {
+        set = CSimdSet.None;
         SimdBuild build = Build(name);
         Assert.SkipWhen(!IsFor(build, TestEnvironment.MachineProcessor),
             $"The build '{name}' asks for the SIMD instructions of another kind of processor than the one of this machine.");
@@ -392,7 +430,8 @@ public abstract class SimdTests
 
         // The C compiler is given the instructions of the highest set a vector type of the program has: no more than the build asked for,
         // and nothing with "--no-simd", which leaves nothing of the level and the sets.
-        int requires = (int)compiled.Emit!.SimdSet;
+        set = compiled.Emit!.SimdSet;
+        int requires = (int)set;
         Assert.True(requires <= build.Requires, $"The program is built for the set {requires} and the build asked for {build.Requires}.");
         Assert.DoesNotContain(compiled.Emit.Defines, define => define.StartsWith("CS2X_CPU_", StringComparison.Ordinal));
         if (!build.Simd) Assert.DoesNotContain(compiled.Emit.Defines, define => define.StartsWith("CS2X_SIMD_", StringComparison.Ordinal));
@@ -421,8 +460,8 @@ public abstract class SimdTests
         CToolchain? toolchain = CToolchainLocator.Find(Compiler);
         Assert.SkipWhen(toolchain == null, $"C compiler '{Compiler}' was not found on this machine.");
 
-        ProcessResult run = BuildAndRun(program, build, toolchain!);
-        Assert.Equal(Expected(program, Build(build)), TestEnvironment.NormalizeNewlines(run.StandardOutput));
+        ProcessResult run = BuildAndRun(program, build, toolchain!, out CSimdSet set);
+        Assert.Equal(Expected(program, Build(build)), Printed(run.StandardOutput, toolchain!, set));
     }
 
     [TheoryWhen(nameof(InThisRun))]
@@ -441,8 +480,8 @@ public abstract class SimdTests
         CToolchain? toolchain = CToolchainLocator.Find(Compiler);
         Assert.SkipWhen(toolchain == null, $"C compiler '{Compiler}' was not found on this machine.");
 
-        ProcessResult run = BuildAndRun(program, build, toolchain!);
-        Assert.Equal(Expected(program, Build(build)), TestEnvironment.NormalizeNewlines(run.StandardOutput));
+        ProcessResult run = BuildAndRun(program, build, toolchain!, out CSimdSet set);
+        Assert.Equal(Expected(program, Build(build)), Printed(run.StandardOutput, toolchain!, set));
     }
 
     /// <summary>
@@ -579,6 +618,36 @@ public sealed class SimdEmitTests
     {
         Assert.True(compiled.Success, "Transpiling failed:\n" + string.Join("\n", compiled.Diagnostics));
         return TestEnvironment.NormalizeNewlines(File.ReadAllText(Assert.Single(compiled.Emit!.SourceFiles)));
+    }
+
+    [Fact]
+    public void Only_GCC_14_to_16_for_the_vector_extension_of_RISC_V_may_print_the_digits_of_a_fused_multiply_and_add()
+    {
+        static CToolchain Compiler(CCompilerKind kind, string banner) => new(kind, kind == CCompilerKind.Gcc ? "gcc" : "clang", banner, null);
+        CToolchain fusing = Compiler(CCompilerKind.Gcc, "riscv64-linux-gnu-gcc-14 (Bianbu 14.2.0-4ubuntu2~24.04bb1) 14.2.0");
+        const string exact = "d * d = <4, 0.010000000000000002>\nd * d - d = <2, -0.09, 2, -0.09>\nsum = -0.09000000000000001\n";
+        const string fused = "d * d = <4, 0.010000000000000002>\nd * d - d = <2, -0.09000000000000001, 2, -0.09000000000000001>\nsum = -0.09000000000000001\n";
+
+        // The line of the fused digits is read as C# prints it, and only that line: the same digits anywhere else stay.
+        foreach (CSimdSet set in new[] { CSimdSet.Rvv, CSimdSet.Rvv256 })
+        {
+            Assert.True(SimdTests.Fuses(fusing, set));
+            Assert.Equal(exact, SimdTests.Printed(fused, fusing, set));
+            Assert.Equal(exact, SimdTests.Printed(exact, fusing, set));
+            Assert.Equal(exact, SimdTests.Printed(fused.Replace("\n", "\r\n"), fusing, set));
+        }
+
+        // A program of that compiler without the vector extension, and every other compiler, must print what C# prints.
+        Assert.Equal(fused, SimdTests.Printed(fused, fusing, CSimdSet.None));
+        foreach (CSimdSet set in Enum.GetValues<CSimdSet>())
+        {
+            if (CEmitter.SimdSetProcessor(set) != CpuArchitecture.RiscV64) Assert.Equal(fused, SimdTests.Printed(fused, fusing, set));
+            Assert.Equal(fused, SimdTests.Printed(fused, Compiler(CCompilerKind.Gcc, "gcc (Ubuntu 13.2.0-23ubuntu4bb2) 13.2.0"), set));
+            Assert.Equal(fused, SimdTests.Printed(fused, Compiler(CCompilerKind.Gcc, "gcc (GCC) 17.1.0"), set));
+            Assert.Equal(fused, SimdTests.Printed(fused, Compiler(CCompilerKind.Gcc, "test"), set));
+            Assert.Equal(fused, SimdTests.Printed(fused, Compiler(CCompilerKind.Clang, "Bianbu clang version 18.1.8 (11bb1)"), set));
+            Assert.Equal(fused, SimdTests.Printed(fused, Compiler(CCompilerKind.Clang, "clang version 23.1.6 (Fedora 23.1.6-1.fc45)"), set));
+        }
     }
 
     [Fact]

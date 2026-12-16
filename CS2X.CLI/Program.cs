@@ -1074,6 +1074,14 @@ public static class Program
             {
                 Console.WriteLine($"  with the SIMD sets rvv and rvv256 given {CBuilder.ClangRiscVVectorFaultOption}: without it Clang before {CBuilder.ClangRiscVVectorFaultEnd} compiles correct C wrongly for the vector extension");
             }
+            if (toolchain.Architecture == CpuArchitecture.RiscV64 && CBuilder.GccRiscVVectorGroupsFault(toolchain))
+            {
+                Console.WriteLine($"  with the SIMD sets rvv and rvv256 not given -mrvv-max-lmul: with it GCC before {CBuilder.GccRiscVVectorGroupsStart} compiles correct C wrongly for the vector extension, so a vector type wider than a register is computed in halves");
+            }
+            if (toolchain.Architecture == CpuArchitecture.RiscV64 && CBuilder.GccRiscVVectorFuses(toolchain))
+            {
+                Console.WriteLine($"  with the SIMD sets rvv and rvv256 GCC {CBuilder.GccRiscVVectorStart} to {CBuilder.GccRiscVVectorFusesEnd - 1} multiplies and adds float vectors in one instruction that rounds once: the last digit of a float can differ from C#, and Clang keeps the two operations");
+            }
         }
 
         // "msvc" is every Visual C++ on the machine; the platform picks one of them.
