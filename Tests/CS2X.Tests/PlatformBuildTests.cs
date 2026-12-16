@@ -178,7 +178,7 @@ public sealed class PlatformBuildTests
         Assert.SkipWhen(toolchain!.Architecture == platform.Architecture, $"'{compiler}' builds for {platform}.");
 
         // A compiler for another system is refused for that, before its processor is looked at (PlatformTests).
-        Assert.SkipWhen(toolchain.OperatingSystem != platform.OperatingSystem, $"'{compiler}' on this machine builds programs for {toolchain.OperatingSystem}, and '{name}' is a platform of another system.");
+        Assert.SkipWhen(toolchain.OperatingSystem != platform.OperatingSystem, $"'{compiler}' on this machine builds programs for {PlatformCatalog.SystemName(toolchain.OperatingSystem)}, and '{name}' is a platform of another system.");
 
         CBuildResult built = CBuilder.Build(Emit(name), toolchain);
         Assert.False(built.Success);
