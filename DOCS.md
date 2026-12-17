@@ -388,7 +388,7 @@ A platform is what the program runs on.
   - `linux-embedded-x64`, `linux-embedded-arm64` and `linux-embedded-riscv64` are a Linux on a device, one for each processor as well. Each is the same as the standard Linux of its processor in everything but one thing: `--thread-emulation` is allowed, with both kinds. Without that option its programs have real threads too. The generated C and the build are the same for both kinds; only the comment that names the platform differs.
   - The two kinds are about what the system has and have nothing to do with processors: every processor has both, and a processor that is added gets both.
   - A Linux machine is never taken for an embedded platform, whatever its processor: a program is for one only when `--platform` names it (`--platform linux-embedded-arm64`).
-  - A program for a Linux platform of another processor than the machine's (`--platform linux-standard-riscv64` on a machine with an x64 processor) needs a `gcc` or `clang` that builds for that processor (a cross compiler), named with `CS2X_GCC` or `CS2X_CLANG`. `cs2x toolchains` shows which platforms each compiler it found builds for. The compiler of the machine is refused for such a platform, with exit code 3, after the C is written. The program is then copied to a machine with that processor and run there: `--run` is for the processor of this machine.
+  - A program for a Linux platform of another processor than the machine's (`--platform linux-standard-riscv64` on a machine with an x64 processor) needs a `gcc` or `clang` that builds for that processor (a cross compiler): one named with `CS2X_GCC` or `CS2X_CLANG`, or one found as `gcc` or `clang` on `PATH` ("Compilers"). `cs2x toolchains` shows which platforms each compiler it found builds for. When there is none, the compiler of the machine is refused for such a platform, with exit code 3, after the C is written. The program is then copied to a machine with that processor and run there: `--run` is for the processor of this machine.
   - Thread emulation on Linux is not tested at present: the tests that build a Linux program with emulated threads are skipped, as they are for a Windows program. They passed with `gcc` and `clang` when they last ran: for x64 before they were skipped, and for ARM64 and 64-bit RISC-V once, when `linux-embedded-arm64` and `linux-embedded-riscv64` were added. The hosted platforms that need thread emulation are tested with it.
 - macOS has two platforms, one for each processor a Mac has: `macos-11-x64` for a Mac with an Intel processor (x64) and `macos-11-arm64` for a Mac with Apple silicon (ARM64). macOS 11 is the first macOS for both, and a program for it starts on macOS 11 and on every later one.
   - A program for either is built with `clang`, the one of Apple's build tools, and with no other compiler (see "Compilers"). It is built as C11.
@@ -509,8 +509,8 @@ The platforms of the target `hlsl`: each is a version of HLSL, which Direct3D ca
 
 | Name | Compiler | How it is found |
 |---|---|---|
-| `gcc` | GCC, for Linux; not for Windows and not for macOS | `CS2X_GCC`, then `PATH` |
-| `clang` | Clang; on Windows the one Microsoft provides with Visual Studio; on macOS the one of Apple's build tools | On Windows: `CS2X_CLANG`, then the newest Visual Studio installation with the C++ tools. On macOS: `CS2X_CLANG`, then the build tools the Mac has selected (`xcode-select`). Elsewhere: `CS2X_CLANG`, then `PATH` |
+| `gcc` | GCC, for Linux; not for Windows and not for macOS | `CS2X_GCC`, then `PATH`: the first `gcc` on it that builds for the platform |
+| `clang` | Clang; on Windows the one Microsoft provides with Visual Studio; on macOS the one of Apple's build tools | On Windows: `CS2X_CLANG`, then the newest Visual Studio installation with the C++ tools. On macOS: `CS2X_CLANG`, then the build tools the Mac has selected (`xcode-select`). Elsewhere: `CS2X_CLANG`, then `PATH`: the first `clang` on it that builds for the platform |
 | `msvc` | Visual C++ | `CS2X_VCVARS`, else every Visual Studio installation with the C++ tools |
 
 - GCC is not supported for Windows platforms. The C compilers for a Windows platform are `clang` and `msvc`.
@@ -530,6 +530,15 @@ The platforms of the target `hlsl`: each is a version of HLSL, which Direct3D ca
   - It is the only Clang that is supported and tested on macOS. `CS2X_CLANG` may name any other Clang. It is used as it is, whatever it is; such a Clang is not supported and not tested, and using it is at your own risk.
 - BoehmGC for a macOS platform is built without memory that can be executed (its own build option `NO_EXECUTE_PERMISSION`). A Mac with Apple silicon does not give a program such memory, and BoehmGC built without the option ends the program when it starts.
 - GCC and Clang are used as they are found, for the system and processor they were set up for. `cs2x` cannot select another processor for them. Apple's Clang on a Mac is the exception: it builds for both processors of a Mac.
+- On Linux, `PATH` can have more than one `gcc` or `clang`, and the first one need not build for the machine: the system image of a board can put a Clang for another processor in front of the system's own.
+  - The compiler of a name is the first one on `PATH` that builds for the processor of the machine. When none does, it is the first one.
+  - For a platform that compiler cannot build for, `cs2x` looks further: it uses the first `gcc` or `clang` on `PATH`, in the order of `PATH`, that builds for the platform. That holds for `-c gcc`, for `-c clang` and for `-c auto`.
+  - When no compiler of the name on `PATH` builds for the platform, the build is refused as before, with the message of the compiler of the machine and exit code 3.
+  - A compiler named with `CS2X_GCC` or `CS2X_CLANG` is taken as given. It is the only one of its name: `PATH` is not looked at, and no other compiler is used in its place, whatever it builds for.
+  - The lookup costs nothing more on a machine whose first compiler builds for it. A compiler is asked for its version and what it builds for only when the lookup gets to it, and each one once; the same compiler found a second time on `PATH` (through a link, or a folder named twice) is not asked again.
+  - A file on `PATH` that does not run, or a `gcc` that is not GCC, is passed over, and `cs2x toolchains` says so.
+  - Only the names `gcc` and `clang` are looked for. A cross compiler under another name (`riscv64-linux-gnu-gcc`) is named with `CS2X_GCC` or `CS2X_CLANG`.
+  - On Windows and on macOS nothing changes: Clang is not looked up on `PATH` there, and Visual C++ is chosen by the platform (below).
 - `msvc` is every Visual C++ on the machine. The platform picks: the newest one that can build for it.
   - Windows 10 and Windows 11: any toolset.
   - Windows 7: a toolset of Visual Studio 2022 or older.
@@ -574,7 +583,7 @@ The platforms of the target `hlsl`: each is a version of HLSL, which Direct3D ca
   - What avoids it: a level, or the Clang of Visual Studio. With `--simd-level x86-64-v2` Visual C++ takes 105, 76, 164 and 128 for the four programs: the vector types are SIMD instructions there, and no plain C. With `-c clang` the plain C takes 93, 98, 190 and 114. For ARM64, where Visual C++ gets plain C at every level ("Where it is not"), `-c clang` is the way; nothing was measured there.
 - No C compiler is told that a signed integer wraps around: `-fwrapv` and the like are not passed, to GCC, to Clang or to the compiler of a hosted platform. In generated C a signed integer that leaves its range is undefined behaviour, as in any C ("Numbers on each target" in `SPEC.md`).
 - A compiler that cannot build for the platform is refused with a message that says why. Nothing is compiled.
-- `cs2x toolchains` shows what this machine has, and which compiler builds for which platform.
+- `cs2x toolchains` shows what this machine has, and which compiler builds for which platform. Another `gcc` or `clang` on `PATH` that a build uses for a platform is listed after the compilers of the machine, and named with its file next to that platform: `clang (/usr/bin/clang)`.
 
 The compilers of the hosted platforms come with an SDK. `cs2x` finds an SDK and never installs or changes one. What it has to write for a compiler (Emscripten's settings file and cache) goes to its own cache directory.
 
@@ -701,8 +710,8 @@ Refused later, with another exit code:
 
 | Variable | What it does |
 |---|---|
-| `CS2X_GCC` | Full path of the GCC executable to use. A GCC that produces Windows programs is not used, and on a Mac the variable is not read. |
-| `CS2X_CLANG` | Full path of the Clang executable to use. On Windows only the Clang that Microsoft provides with Visual Studio is supported and tested, and it is found without this variable; any other Clang named here is used as it is, unsupported and untested. On macOS the same holds for the Clang of Apple's build tools. |
+| `CS2X_GCC` | Full path of the GCC executable to use. It is then the only GCC: no other is looked for, whatever platform is built for. A GCC that produces Windows programs is not used, and on a Mac the variable is not read. |
+| `CS2X_CLANG` | Full path of the Clang executable to use. It is then the only Clang: no other is looked for, whatever platform is built for. On Windows only the Clang that Microsoft provides with Visual Studio is supported and tested, and it is found without this variable; any other Clang named here is used as it is, unsupported and untested. On macOS the same holds for the Clang of Apple's build tools. |
 | `CS2X_VCVARS` | Full path of `vcvars64.bat`. With it, that one Visual C++ is the only one. |
 | `CS2X_BDWGC` | The BoehmGC source tree, when `--bdwgc` is not given. |
 | `CS2X_LIBATOMIC_OPS` | The libatomic_ops source tree. Only BoehmGC with real threads and Visual C++ needs it. The default is `libatomic_ops` next to the BoehmGC source. |

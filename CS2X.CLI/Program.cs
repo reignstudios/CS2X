@@ -1057,9 +1057,23 @@ public static class Program
     private static int ListToolchains()
     {
         IReadOnlyList<CToolchain> toolchains = CToolchainLocator.FindAll();
-        foreach (CToolchain toolchain in toolchains)
+
+        // Another gcc or clang on PATH that a build uses: for a platform the one of this machine cannot build for.
+        // (One that builds for nothing more than that one, such as the same compiler behind a cache, is not listed.)
+        var others = new List<CToolchain>();
+        foreach (NativePlatform platform in PlatformCatalog.All.OfType<NativePlatform>())
+        {
+            foreach (CToolchain toolchain in toolchains.Where(each => each.Kind != CCompilerKind.Msvc))
+            {
+                CToolchain? used = CToolchainLocator.Find(toolchain.Name, platform);
+                if (used != null && !toolchains.Contains(used) && !others.Contains(used) && used.CannotBuildFor(platform) == null) others.Add(used);
+            }
+        }
+
+        foreach (CToolchain toolchain in toolchains.Concat(others))
         {
             Console.WriteLine(toolchain);
+            if (others.Contains(toolchain)) Console.WriteLine($"  another {toolchain.Name} on PATH, used for the platforms the {toolchain.Name} above cannot build for");
 
             // What it can build for decides which platforms it is refused for (CToolchain.CannotBuildFor).
             string oldest = toolchain.MinimumOperatingSystemVersion != null ? $" {toolchain.MinimumOperatingSystemVersion} and later" : "";
@@ -1143,9 +1157,10 @@ public static class Program
                     MsvcSetup? setup = CToolchainLocator.MsvcSetupFor(platform);
                     if (setup != null) able.Add($"msvc ({setup.ToolsVersion}{(setup.WindowsXP ? ", Windows XP setup" : "")})");
                 }
-                else if (toolchain.CannotBuildFor(platform) == null)
+                else if (CToolchainLocator.Find(toolchain.Name, platform) is CToolchain used && used.CannotBuildFor(platform) == null)
                 {
-                    able.Add(toolchain.Name);
+                    // Named with its file when it is not the one of this machine: another gcc or clang on PATH.
+                    able.Add(ReferenceEquals(used, toolchain) ? toolchain.Name : $"{toolchain.Name} ({used.CompilerPath})");
                 }
             }
             Console.WriteLine("  " + PlatformColumn(platform.Name) + (able.Count > 0 ? string.Join(", ", able) : "none"));
