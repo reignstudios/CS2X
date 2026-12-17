@@ -5,7 +5,7 @@ using System;
 // .NET runs the static constructor of a type when the type is first used: what the program
 // does decides their order, and the static constructor of a type that is never used never
 // runs. CS2X runs every static constructor of the program once, before Main, in an order the
-// text of the program decides (DOCS.md, "When a static constructor runs"):
+// text of the program decides (SPEC.md, "When a static constructor runs"):
 //
 //   1. the order in which the types are declared;
 //   2. a type that the static constructor of another type uses runs before that one;

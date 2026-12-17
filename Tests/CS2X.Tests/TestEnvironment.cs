@@ -38,7 +38,7 @@ internal static class TestEnvironment
     /// <summary>
     /// Applications of Tests/Apps that are not for the C target. Apps/IntSums is about sums and
     /// differences of int that leave the range of an int, in every place a value is read from.
-    /// In C that is undefined behaviour (DOCS.md, "Numbers on each target"), so the program has
+    /// In C that is undefined behaviour (SPEC.md, "Numbers on each target"), so the program has
     /// no expected output there; the other applications compute such a number by hand, on the
     /// unsigned type.
     /// </summary>

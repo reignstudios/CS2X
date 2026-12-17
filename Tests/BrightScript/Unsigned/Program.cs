@@ -1,6 +1,6 @@
 using System;
 
-// The unsigned integers of the BrightScript target (DOCS.md, "Numbers on each target").
+// The unsigned integers of the BrightScript target (SPEC.md, "Numbers on each target").
 // BrightScript has two integers, both signed: Integer (32 bits) and LongInteger (64 bits).
 //
 // A uint is a LongInteger. Every value of a uint fits, so it is compared, divided and printed

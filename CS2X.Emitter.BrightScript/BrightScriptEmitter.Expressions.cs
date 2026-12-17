@@ -1438,7 +1438,7 @@ public sealed partial class BrightScriptEmitter
         if (IsString(type)) return Tested.String;
         if (IsDelegate(type)) return Tested.Delegate;
 
-        // An array of BrightScript does not say what it is an array of: every array is an array of every type (DOCS.md, "What BrightScript cannot tell apart").
+        // An array of BrightScript does not say what it is an array of: every array is an array of every type (SPEC.md, "What BrightScript cannot tell apart").
         if (ReferenceEquals(type, _program.ArrayType) || type.Kind == IRTypeKind.Array) return Tested.Array;
         return Tested.Class;
     }

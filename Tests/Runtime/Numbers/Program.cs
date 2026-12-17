@@ -1,7 +1,7 @@
 using System;
 
 // What the numbers of a target do where a number of C# leaves the range of its type, and how a
-// program asks for the value of C# by hand (DOCS.md, "Numbers on each target").
+// program asks for the value of C# by hand (SPEC.md, "Numbers on each target").
 //
 // No target makes its numbers overflow as those of C# do. Java has integers of the same
 // sizes, so it prints what .NET prints (dotnet.txt, expected.txt). On the JavaScript target

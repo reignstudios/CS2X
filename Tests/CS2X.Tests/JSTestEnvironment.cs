@@ -123,7 +123,7 @@ internal static class JSTestEnvironment
     /// <summary>
     /// The expected standard output of a program on the JavaScript target. A program prints the
     /// same on every target, so the file is expected.txt, or expected.&lt;option&gt;.txt with an
-    /// option that changes the output. Where the JavaScript target differs from .NET (DOCS.md,
+    /// option that changes the output. Where the JavaScript target differs from .NET (SPEC.md,
     /// "Numbers on each target": a uint, a byte or a short that leaves the range of its type),
     /// the folder of the program has expected.js.txt, which is used before expected.txt and
     /// after the file of an option.

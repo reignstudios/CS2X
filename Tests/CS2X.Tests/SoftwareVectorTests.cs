@@ -74,7 +74,7 @@ public sealed class SoftwareVectorTests
 
     /// <summary>
     /// Fixed and Checks divide a float by zero before they have printed much, which is an error
-    /// of Python (DOCS.md, "Numbers on each target"): Portable and FloatBits are their part for
+    /// of Python (SPEC.md, "Numbers on each target"): Portable and FloatBits are their part for
     /// this target, and Vectors runs up to that division.
     /// </summary>
     [TheoryWhen(nameof(InThisRun))]

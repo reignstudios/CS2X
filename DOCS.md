@@ -1,6 +1,6 @@
-# CS2X command line
+# CS2X command line and core library
 
-This file lists every command and argument of `cs2x` as they are now. It is changed together with the command line, so it should always match `cs2x --help`.
+This file lists every command and argument of `cs2x` as they are now, and then what the core library does differently from the library of .NET. It is changed together with the command line, so it should always match `cs2x --help`. What the language does differently from C# is in `SPEC.md`.
 
 ## Commands
 
@@ -229,7 +229,7 @@ A target is the output: what the program is transpiled to.
 
 - The program is one file, `<project>.js`, in strict mode and inside one function, so it adds no name to the page or the module that loads it. The syntax is the one of ES5; what it needs beyond that is typed arrays and a few functions of the ES2015 library, which "JavaScript platforms" lists.
 - A project is compiled against `CS2X.CoreLib.JS`. A project file picks the core library by the property `CS2XTarget`, which `cs2x` sets to the name of the target, and every project of the build has the symbol `CS2X_JS`.
-- `long` and `ulong` are two 32-bit numbers each: two variables, two fields, two arguments, two elements of an `Int32Array`. No object is made for a value and `BigInt` is not used, and every operation gives what it gives in C. The other integers, `char` and `float` are numbers of JavaScript: an `int` is kept a 32-bit integer, which is its fast form in an engine, and the others are in the range of their type where the program casts them (see "Numbers on each target"). A string is a JavaScript string, and an array of numbers is a typed array.
+- `long` and `ulong` are two 32-bit numbers each: two variables, two fields, two arguments, two elements of an `Int32Array`. No object is made for a value and `BigInt` is not used, and every operation gives what it gives in C. The other integers, `char` and `float` are numbers of JavaScript: an `int` is kept a 32-bit integer, which is its fast form in an engine, and the others are in the range of their type where the program casts them (see "Numbers on each target" in `SPEC.md`). A string is a JavaScript string, and an array of numbers is a typed array.
 - The garbage collector is the one of the engine, which cannot be told to run and reports nothing. No method of `GC` throws: `GC.Collect()` does nothing, and `GC.GetTotalMemory()` and `GC.CollectionCount()` return 0. They are silent; in a build with `--debug` each says so once on standard error.
 - Next to the program `cs2x` writes a page, `<project>.html`, and names it. A browser that loads the page runs the program; the page shows what the program prints, and when the program ends the title of the page ends with its exit code: `(exit code 0)`. Everything is in the two files, so the page loads from a file as well as from a web server. `Main` runs while the page loads, so the page shows the output when `Main` has returned. A program for `node-4` has no page.
 - A page of its own loads the program with one `script` element. Before that it may define an object `cs2x_host` with any of `write(text)`, `error(text)`, `exit(code)` and `args` (an array of strings, the arguments of `Main`). Without it, what the program prints goes to the console of the browser.
@@ -260,10 +260,10 @@ A target is the output: what the program is transpiled to.
 - The program is one file, `<project>.py`, which needs nothing but the standard library of Python. It has three parts: a check of the Python that runs it, the runtime of the core library, and below the line `# ---- The program ----` what is made from the C#. That last part is the same text for both platforms, in the syntax Python 2.7 and Python 3 share; only the runtime above it has parts for one or the other.
 - A project is compiled against `CS2X.CoreLib.Python`. A project file picks the core library by the property `CS2XTarget`, which `cs2x` sets to the name of the target, and every project of the build has the symbol `CS2X_PYTHON`.
 - Generic types and generic methods are one class or one function for each combination of types they are used with. A class of C# is a class of Python with `__slots__`, and a method is a function of the module, so a call that is not virtual looks nothing up in a class.
-- An integer is the integer of Python, which has no size: a sum or a product that leaves the range of its C# type is that number, and a cast of the program brings it back (see "Numbers on each target"). `char` is an integer, `bool` is `True` or `False`, and `double` and `float` are the `float` of Python (see "Floating point (Python target)"). A string is the Unicode string of Python with the UTF-16 units of .NET as its characters. An array is a `list`. A struct is a class whose objects are copied where C# copies the value. A `ref` or `out` parameter is passed in a list of one element; a field or an array element that is passed by reference is copied into it and copied back when the call ends. A delegate is a function, or a method bound to its object.
+- An integer is the integer of Python, which has no size: a sum or a product that leaves the range of its C# type is that number, and a cast of the program brings it back (see "Numbers on each target" in `SPEC.md`). `char` is an integer, `bool` is `True` or `False`, and `double` and `float` are the `float` of Python (see "Floating point (Python target)" in `SPEC.md`). A string is the Unicode string of Python with the UTF-16 units of .NET as its characters. An array is a `list`. A struct is a class whose objects are copied where C# copies the value. A `ref` or `out` parameter is passed in a list of one element; a field or an array element that is passed by reference is copied into it and copied back when the call ends. A delegate is a function, or a method bound to its object.
 - The garbage collector is the one of Python: reference counts, and a collector for objects that refer to each other. No method of `GC` throws. `GC.Collect()` asks Python for a collection. `GC.CollectionCount()` is what Python 3 has counted, and 0 on Python 2.7, which does not count. `GC.GetTotalMemory()` returns 0: Python does not say how much memory is in use. They are silent; in a build with `--debug` a method that returns 0 for that reason says so once on standard error.
 - Threads are threads of Python. `lock` is a lock the runtime keeps for the object while it is used, and a `System.Threading.Lock` has its own. `Interlocked` works on the variable itself, and a `[ThreadStatic]` field is a field of each thread. A program ends when `Main` has returned and its foreground threads have ended. A program that cannot start a thread has none of this: `lock` is its body alone.
-- The checks (`--null-checks` and the others) are the same options as for C, and a check raises the same exception at the same point. A check is written into the program where the C# has the operation, so a build without checks has none. Without them, what a check would have caught is not undefined: it is an error of Python, or the answer Python gives (see "Without the checks (Python target)").
+- The checks (`--null-checks` and the others) are the same options as for C, and a check raises the same exception at the same point. A check is written into the program where the C# has the operation, so a build without checks has none. Without them, what a check would have caught is not undefined: it is an error of Python, or the answer Python gives (see "Without the checks (Python target)" in `SPEC.md`).
 - `--single-file` and `--stack-nulling` are taken and change nothing: the program is always one file, and a local of Python has no value before it is assigned.
 - Unsafe code and native code in a project are refused when the program is transpiled.
 - Refused on the command line for this target: `--multi-file`, `--compiler`, `--gc`, `--bdwgc`, `--gc-min-allocation`, `--collections`, `--no-simd`, `--simd-level`, `--simd-vector` (and `--simd-vector64` to `--simd-vector512`) and `--thread-emulation`.
@@ -277,13 +277,13 @@ A target is the output: what the program is transpiled to.
 - The program is a Roku channel: a folder with a `manifest`, one source file, `source/<project>.brs`, and both as `<project>.zip`, which is what is sideloaded onto a Roku device. The source file is plain ASCII and has two parts: the runtime of the core library, and below the line `' ---- The program ----` what is made from the C#. A channel starts at `sub Main`, which runs the static constructors and then the `Main` of the program.
 - A project is compiled against `CS2X.CoreLib.BrightScript`. A project file picks the core library by the property `CS2XTarget`, which `cs2x` sets to the name of the target, and every project of the build has the symbol `CS2X_BRIGHTSCRIPT`.
 - BrightScript has functions, numbers, strings, arrays and associative arrays. An object of a class is an associative array with its fields and the table of its class, and a method is a function of the file that takes the object first, so a call that is not virtual looks nothing up. A struct is an associative array that nothing shares: it is copied where C# copies the value. A delegate is an associative array with the function and the object it is called with. A `ref` or `out` parameter is passed in an array of one element; a field or an array element that is passed by reference is copied into it and copied back when the call ends, and a struct is passed as it is. Generic types and generic methods are one type or one function for each combination of types they are used with.
-- `int`, `char`, `byte`, `sbyte`, `short`, `ushort` and an enum are the `Integer` of BrightScript (32 bits), `uint`, `long` and `ulong` are its `LongInteger` (64 bits, signed), `float` is its `Float` and `double` its `Double` (see "Numbers on each target"). A string is the `String` of BrightScript and null is `invalid`. An array is an `roArray`.
+- `int`, `char`, `byte`, `sbyte`, `short`, `ushort` and an enum are the `Integer` of BrightScript (32 bits), `uint`, `long` and `ulong` are its `LongInteger` (64 bits, signed), `float` is its `Float` and `double` its `Double` (see "Numbers on each target" in `SPEC.md`). A string is the `String` of BrightScript and null is `invalid`. An array is an `roArray`.
 - BrightScript does not tell upper case from lower case in a name. Two names of a program that differ in case only, and a name that is a word or a function of BrightScript (`end`, `step`, `rem`, `m`, `Len`, `Count`), are other names in the file (`Count_2`, `step_2`, `f_count`). A program sees nothing of it.
 - `try`, `catch`, `finally` and `throw` are those of BrightScript; `finally`, a `catch` for one type and `switch` are written as statements, since BrightScript has none. BrightScript has `try`, `catch` and `throw` from Roku OS 9.4 on: a program for an older platform (`roku-7.1`), or one built with `--no-try-catch`, has none of them (see "A program without try and catch").
 - `continue` is the `continue for` and `continue while` of BrightScript, which it has from Roku OS 11.5 on. A program for an older platform (`roku-9.4`, `roku-7.1`) has no such statement: what follows an `if` that continues is written as the other branch of that `if`, and where that is not enough the round of the loop is a loop of one round, which `continue` leaves. It runs the same, and a little slower in such a loop.
 - The garbage collector is the one of the Roku device: reference counts, and a collector for objects that refer to each other. No method of `GC` throws. `GC.Collect()` asks BrightScript for a collection (`RunGarbageCollector`). `GC.GetTotalMemory()` and `GC.CollectionCount()` return 0: BrightScript does not say how much memory is in use and does not count its collections. They are silent; in a build with `--debug` a method that returns 0 for that reason says so once.
 - BrightScript has no threads, so the threads of a program are emulated on the one thread a Roku channel runs its code on, without a stack per thread (the `nested` kind of the C target, here in BrightScript): see "Threads (BrightScript target)". A program that cannot start a thread has nothing of it: `lock` is its body alone, `Interlocked` and `Volatile` are their C# code, a `[ThreadStatic]` field is a static field, `Thread.Sleep` waits, and `Thread.Yield()` returns false. It is the program it was before the target had threads, unless it names something only the thread runtime has (an event, `Monitor.Wait`, `Pulse` or `IsEntered`, a lock entered by a call), which adds that runtime and nothing else.
-- The checks (`--null-checks` and the others) are the same options as for C, and a check raises the same exception at the same point. A check is written into the program where the C# has the operation, so a build without checks has none. Without them, what a check would have caught is not undefined: it is the answer BrightScript gives, or an error of BrightScript (see "Without the checks (BrightScript target)").
+- The checks (`--null-checks` and the others) are the same options as for C, and a check raises the same exception at the same point. A check is written into the program where the C# has the operation, so a build without checks has none. Without them, what a check would have caught is not undefined: it is the answer BrightScript gives, or an error of BrightScript (see "Without the checks (BrightScript target)" in `SPEC.md`).
 - `--single-file` and `--stack-nulling` are taken and change nothing: the program is always one source file, and a local of BrightScript has no value before it is assigned.
 - Unsafe code and native code in a project are refused when the program is transpiled.
 - Refused on the command line for this target: `--multi-file`, `--compiler`, `--gc`, `--bdwgc`, `--gc-min-allocation`, `--collections`, `--no-simd`, `--simd-level`, `--simd-vector` (and `--simd-vector64` to `--simd-vector512`) and `--thread-emulation=stackful`. `--thread-emulation` and `--thread-emulation=nested` are taken and change nothing: they name what the target does by itself. `--no-try-catch` is an option of this target alone.
@@ -340,7 +340,7 @@ A target is the output: what the program is transpiled to.
 - With the symbol `CS2X_HLSL` the members of the core library are `extern`: each is the HLSL function, type or operator itself, and CS2X writes it and adds nothing. Without the symbol, built by .NET, the same members have C# bodies (the operators, the swizzles, the functions), so that a shader can be run and debugged on the CPU. What needs the graphics hardware throws `NotSupportedException` there: reading a texture, `Ddx`, `Ddy`, `Fwidth`, `Clip` and `Discard`; so do `FirstBitHigh`, `FirstBitLow` and `ReverseBits`, which have no body yet. `cs2x` has no command that builds a project that way.
 - The metadata is written and read by `CS2X.Shaders`, a .NET library without a dependency that a game or a tool references to learn what a shader exposes without the reflection API of a platform. It knows no emitter and no shader language: a program fills in a `ShaderMetadataDesc` and `ShaderMetadataWriter.Write` saves it, and `ShaderMetadataReader.Read` returns a `ShaderMetadata`. The file has the stages (function, profile, source file, compiled file), the vertex stream (name, semantic, type, stream, offset), what the vertex function returns and what the pixel function writes, the constant buffers and the loose constants (name, type, offset or register, size, the stages that read it, the value it starts with), the textures (name, kind, slot) and the samplers. A value inside an array of structs has the name of its element (`Lights[1].Color`). `ShaderMetadataText.Describe` gives the same as text.
 - The stages of every shader are compiled, with or without `--compiler`: `<Class>.vs.cso` and `<Class>.ps.cso`, which the metadata then names. Without the compiler of the version the HLSL and the metadata are written and the build ends with exit code 3 (see "Compilers").
-- What a shader does not have, each an error when the project is transpiled: a class that is neither a shader nor static (CS2X1050); a class as the type of a value, and `new` of one (CS2X1051); `try`, `throw`, `lock`, `using`, `goto`, `foreach`, `is`, delegates, local functions, text, an array made anywhere but where a local is declared, an array stored in another variable, and two arrays compared (CS2X1052); recursion, direct or through other methods (CS2X1053); what the version of HLSL lacks (CS2X1054); `byte`, `sbyte`, `short`, `ushort`, `char`, `string`, `decimal`, a nullable value, an array as a parameter or a return value, a local array that is not made where it is declared with a length that is a constant, and an array of more than one dimension or of anything but numbers, vectors, matrices and structs of those (CS2X1055); a stage function that does not read and return the structs of its stage (CS2X1056); a field of such a struct without a semantic, or with one of the other stage (CS2X1057); a constructor of a shader with code, a static constructor, a field of a shader that the shader writes, a texture or a sampler that is not a field of a shader, a value of a field that is not made of numbers, an array of constant buffers, a struct that holds itself through an array, `new` of the array of a struct with another length or with values, and the shader itself (`this`) as a value (CS2X1058). The rules of every target apply as well (no lambdas, no pattern matching, no unsafe code, no native code in a project).
+- What a shader does not have is an error when the project is transpiled (CS2X1050 to CS2X1058). `SPEC.md` lists each under "HLSL shaders". The rules of every target apply as well (no lambdas, no pattern matching, no unsafe code, no native code in a project).
 - A shader has no garbage collector, no threads, no exceptions and no checks. Refused on the command line for this target: `--run`, `--multi-file`, `--gc`, `--bdwgc`, `--gc-min-allocation`, `--collections`, `--no-simd`, `--simd-level`, `--simd-vector` (and `--simd-vector64` to `--simd-vector512`), `--no-try-catch`, `--null-checks`, `--bounds-checks`, `--cast-checks`, `--arithmetic-checks`, `--argument-checks`, `--checks`, `--stack-nulling` and `--thread-emulation`. `--single-file` is taken and changes nothing.
 - A name of a program that HLSL keeps for itself (`half`, `float4`, `lerp`) is another name in the file (`half_`). Two methods of one name are two functions (`Square`, `Square_2`).
 - The HLSL is written to be read and debugged, and nothing in it is packed: one statement or declaration on a line, four spaces for each level, every brace on a line of its own, and a blank line between structs, constant buffers, the constants, the textures with their samplers, and functions. The names are those of the program.
@@ -572,7 +572,7 @@ The platforms of the target `hlsl`: each is a version of HLSL, which Direct3D ca
   - What it costs, measured on Windows x64 with Visual C++ 14.52 and PortableGC, as milliseconds for a whole run of the program with the plain C as it is, and with a form of it that has loops, which was measured and not taken. `left * right + one` with `Vector<float>`: 188 and 105. The largest of `int` with `Vector128<int>`: 163 and 87. 1024 `Vector4` moved by a `Matrix4x4`: 328 and 167. `Vector256<float>` and `Vector512<int>` together: 615 and 175. So about two times as long, and 3.5 times in the last. A program that adds and compares `Vector512<byte>` and `Vector512<short>` takes 1,934 and 474. The C compiler takes longer as well: 7.9 s and 5.0 for a program that uses every vector type (`Tests/Simd/Portable`).
   - Why it is left: statements that are written out do not depend on the optimizer of a C compiler, which is what makes plain C fast with a compiler that optimizes less, and they are the faster form with GCC and Clang (GCC's plain C was up to 18 times slower with loops). One compiler that does better with loops does not get a form of its own.
   - What avoids it: a level, or the Clang of Visual Studio. With `--simd-level x86-64-v2` Visual C++ takes 105, 76, 164 and 128 for the four programs: the vector types are SIMD instructions there, and no plain C. With `-c clang` the plain C takes 93, 98, 190 and 114. For ARM64, where Visual C++ gets plain C at every level ("Where it is not"), `-c clang` is the way; nothing was measured there.
-- No C compiler is told that a signed integer wraps around: `-fwrapv` and the like are not passed, to GCC, to Clang or to the compiler of a hosted platform. In generated C a signed integer that leaves its range is undefined behaviour, as in any C ("Numbers on each target").
+- No C compiler is told that a signed integer wraps around: `-fwrapv` and the like are not passed, to GCC, to Clang or to the compiler of a hosted platform. In generated C a signed integer that leaves its range is undefined behaviour, as in any C ("Numbers on each target" in `SPEC.md`).
 - A compiler that cannot build for the platform is refused with a message that says why. Nothing is compiled.
 - `cs2x toolchains` shows what this machine has, and which compiler builds for which platform.
 
@@ -743,70 +743,9 @@ cs2x Shaders --target hlsl                   each shader as HLSL 5.0 with its me
 cs2x Shaders --target hlsl --platform hlsl-3.0   the same shaders for Direct3D 9 (shader model 3.0)
 ```
 
-## Runtime differences from .NET
+## The core library: differences from .NET
 
-What a program built by CS2X does differently from the same program on .NET when the program stays inside the subset: on every target, unless the heading names one.
-
-### When a static constructor runs
-
-.NET runs the static constructor of a type (and its static field initializers, which are part of it) when the type is first used. A CS2X program runs every static constructor of the program once when the program starts, before `Main`, on every target. No code asks whether one has run, so the use of a static member costs what the use of a variable costs.
-
-The order is the same on every target, and the text of the program decides it:
-
-1. Types run in the order in which they are declared: the core library first, then each project after the projects it references, the files of a project by path, the types of a file from top to bottom. The types made from one generic type run in the order of their full names.
-2. A type that the static constructor of another type uses runs before that one. A static constructor uses a type when it, or anything it calls, reads or writes a static field of the type, calls a static method or a constructor of it, or makes a delegate from one of its static methods. Calls are followed through every method that can be reached: every override of a virtual method, and the method a delegate is made from.
-3. Where types use each other in a circle, the type of the circle that rule 1 puts first runs last. The others find its static fields as they are before it has run: zero or null, or the value where the initializer is a constant (`static int Size = 8;`).
-
-```csharp
-public static class Needs { public static int Value = Later.Value + 1; }   // runs second: it uses Later
-public static class Later { public static int Value = 10; }                // runs first
-```
-
-What differs from .NET:
-
-- **Every static constructor runs, and before `Main`.** Also the one of a type that the program only uses on a path it never takes. What a static constructor prints comes before what `Main` prints, and it cannot depend on anything `Main` does. Only the types of the program count: a type nothing can reach from `Main` is not part of it.
-- **The order does not depend on what the program does.** .NET runs them in the order of first use at run time. Two types that do not use each other run in the order they are declared, whichever `Main` uses first.
-- **A circle.** .NET lets the type that is used first begin first; in CS2X the type declared first runs last (rule 3). Each type of the circle still sees the default values of the one that has not run.
-- **An exception in a static constructor** is an unhandled exception at the start of the program. There is no `TypeInitializationException`, and no `try` in `Main` can catch it.
-- **Threads.** They all run on the first thread, before any other thread exists, so no thread ever waits for a static constructor. A static constructor that starts a thread and waits for it, while the thread uses the type, hangs a .NET program for ever; in CS2X the thread reads the static fields as they are then, and the program goes on.
-
-The test programs are `Tests/Runtime/StaticConstructorOrder` and `Tests/Runtime/StaticConstructorThread`, each with what CS2X prints (`expected.txt`) and what .NET prints (`dotnet.txt`).
-
-### A value type is not an object
-
-A value type (a primitive, an enum, a struct, a tuple, a nullable value) is not an object in CS2X, and nothing is boxed. What .NET does by boxing is an error when the program is built:
-
-```csharp
-object held = 5;                  // CS2X1033: a value type is not an object
-Console.WriteLine(point);         // CS2X1033: write Console.WriteLine(point.ToString())
-string.Format("{0}", 5);          // CS2X1033: write 5.ToString()
-int back = (int)held;             // CS2X1034: an object never holds a value type
-bool same = point.Equals(held);   // CS2X1035: a value type has no Equals(object)
-string name = day.ToString();     // CS2X1036: an enum has no ToString()
-int hash = plain.GetHashCode();   // CS2X1036: a struct that declares no GetHashCode() has none
-```
-
-- **What a value type has.** The methods it declares, `==`, and typed equality (`Equals(T)`). `ToString()` and `GetHashCode()` are called on the value itself. A struct that declares no `ToString()` gives the name of its type, as in .NET. `Equals(object)` may be declared in a struct where C# asks for it; it is not part of the program that is built.
-- **`value is object`.** Answered when the program is built: true for a value, and whether there is a value for a nullable one. A test of an object for a value type (`held is int`) is CS2X1034.
-- **Generic code.** `EqualityComparer<T>.Default.Equals(a, b)` and `.GetHashCode(a)` compare and hash values of a type parameter. They are written out for each type argument: `==` for a primitive or an enum, `Equals(T)` for a struct, the text for strings, `object.Equals` for a class. For `double` and `float` that is `==`, so `NaN` is not equal to `NaN`, where .NET says it is.
-- **A value in an object.** A program that needs one puts the value into an instance of a class it declares.
-
-### A nullable value type
-
-A nullable value type (`int?`, `Nullable<T>`) is a struct of a flag and a value, as in .NET: `null` is the struct with the flag off. It is kept where it is declared, nothing is allocated for it, and a copy is a value of its own. Like every value type it is not an object: it is not converted to or from `object`.
-
-```csharp
-int? none = null;
-int a = none.Value;        // .NET: InvalidOperationException
-int b = (int)none;         // .NET: InvalidOperationException
-```
-
-- **The value of one that has none.** Nothing is checked by default: `none.Value` and `(int)none` give the default of the type (0, false, a struct of zeroes). With `--null-checks` they throw `InvalidOperationException`, as in .NET.
-- **What is not there.** `&` and `|` on `bool?`, a conversion operator of a struct applied to a nullable value, `switch` over a nullable value, `+=` and `++` on a nullable value that an indexer or a property with accessors holds, `Equals(object)`, and the static class `System.Nullable`. Each is an error when the program is built, and says what to write.
-
-Nullable reference types (`string?`, `#nullable enable`, `<Nullable>enable</Nullable>`, the `!` operator) are not part of CS2X and are refused when the program is built: every reference can be null.
-
-The test programs are `Tests/Apps/Nullables` and, with the checks, `Tests/Apps/NullableChecks`.
+What the core library of a program built by CS2X does differently from the library of .NET when the program stays inside the subset: on every target, unless the heading names one. What the language does differently is in `SPEC.md`: when a static constructor runs, value types and nullable values, the numbers of each target, what a build without the checks does, what a target cannot tell apart, and what a shader does differently.
 
 ### `Array.Resize`
 
@@ -851,7 +790,7 @@ public sealed class Ring<T> : IEnumerable<T>
 }
 ```
 
-- **`List<T>`.** `Add`, `Insert`, `RemoveAt`, `Remove`, `Clear`, `Contains`, `IndexOf`, `ToArray`, `Count`, the indexer, and `foreach`. `Contains`, `IndexOf` and `Remove` compare with `EqualityComparer<T>.Default` (see "A value type is not an object"). How a list keeps its items is the target's, and on C the layout's (`--collections`, see "Collection layout (speed or memory)"):
+- **`List<T>`.** `Add`, `Insert`, `RemoveAt`, `Remove`, `Clear`, `Contains`, `IndexOf`, `ToArray`, `Count`, the indexer, and `foreach`. `Contains`, `IndexOf` and `Remove` compare with `EqualityComparer<T>.Default` (see "A value type is not an object" in `SPEC.md`). How a list keeps its items is the target's, and on C the layout's (`--collections`, see "Collection layout (speed or memory)"):
 
 | Target | The array of a list | `Count` | `Add` |
 |---|---|---|---|
@@ -899,7 +838,7 @@ if (seen.Add(number)) Console.WriteLine("first time");
 - **`Dictionary<TKey, TValue>`.** `new Dictionary<TKey, TValue>()`, with a capacity, and with the pairs of another dictionary or of anything `foreach` gives pairs of. `Count`, the indexer, `Add`, `TryAdd`, `ContainsKey`, `ContainsValue`, `TryGetValue`, `GetValueOrDefault` (with and without a default), `Remove` (with and without the removed value), `Clear`, `EnsureCapacity`, `TrimExcess`, `Keys`, `Values`, and `foreach` over the pairs (`KeyValuePair<TKey, TValue>`), the keys and the values.
 - **`HashSet<T>`.** `new HashSet<T>()`, with a capacity, and with the items of an array, a list, another set or anything else `foreach` walks. `Count`, `Add`, `Contains`, `TryGetValue`, `Remove`, `RemoveWhere`, `Clear`, `UnionWith`, `IntersectWith`, `ExceptWith`, `SymmetricExceptWith`, `IsSubsetOf`, `IsProperSubsetOf`, `IsSupersetOf`, `IsProperSupersetOf`, `Overlaps`, `SetEquals`, `CopyTo`, `EnsureCapacity`, `TrimExcess`, and `foreach`. A set operation is compiled once for each type it is called with (a set, a list, an array, the keys of a dictionary).
 - **What they do not have.** Comparers: there is no constructor that takes an `IEqualityComparer<T>` and no `Comparer`. The interfaces `IDictionary<TKey, TValue>`, `ISet<T>`, `ICollection<T>` and the read-only ones. `Keys` and `Values` are collections of their own types with `Count`, `CopyTo` and `foreach` and nothing else. Using a member that is not there is an error of the C# compiler, before anything is built: no member throws to say it is not supported.
-- **Keys.** A key is compared and hashed as `EqualityComparer<T>.Default` says (see "A value type is not an object"), and nothing is boxed:
+- **Keys.** A key is compared and hashed as `EqualityComparer<T>.Default` says (see "A value type is not an object" in `SPEC.md`), and nothing is boxed:
 
 | Key | Equal when | Needs |
 |---|---|---|
@@ -961,68 +900,6 @@ for (int i = 0; i < used; i++)
 
 The test programs are `Tests/Apps/Dictionaries` and `Tests/Apps/HashSets`, which every target runs against what .NET prints, `Tests/Runtime/Tables` (what CS2X does and .NET does not), and `Tests/Diagnostics/Keys.cs` (CS2X1039).
 
-### Numbers on each target
-
-A number of a CS2X program is the number of its target, and it does what that number does. Nothing is written into a program to make a number overflow the way the C# type does, or to make `&`, `|`, `^`, `~`, `<<` and `>>` give what they give in C#: where a target has the type and the operator, the two agree, and where it has not, a value can leave the range of its C# type. This holds for every target, C included, and for those that are added. Where it matters, the program says so with a cast (see "By hand" below).
-
-| | C | Java | JavaScript | Python | BrightScript |
-|---|---|---|---|---|---|
-| `int`: `+` `-` `*`, unary `-` | undefined behaviour where the result leaves the range | wraps around | wraps around | the number as it is | wraps around |
-| `uint`: `+` `-` | wraps around | wraps around | the number as it is | the number as it is | the number as it is |
-| `uint`: `*` | wraps around | wraps around | wraps around | the number as it is | the number as it is |
-| `byte`, `sbyte`, `short`, `ushort`, `char`: `+=`, `-=`, `++`, `--` and the like | wraps around | wraps around | the number as it is | the number as it is | the number as it is |
-| `long`: `+` `-` `*`, unary `-` | undefined behaviour where the result leaves the range | wraps around | wraps around | the number as it is | wraps around |
-| `ulong`: `+` `-` `*` | wraps around | wraps around | wraps around | the number as it is | wraps around; from 2^63 up the result is a negative number |
-| `<<` | the low bits; of `int` and `long` undefined behaviour where a bit is moved into or past the sign | the low bits | the low bits, as a signed 32-bit integer for `int` and `uint` | the number as it is | the low bits for `int`, `long` and `ulong`; the number as it is for `uint` |
-| `&` `\|` `^` `~` | the value of the type | the value of the type | a signed 32-bit integer for `int` and `uint`: below zero where the highest bit is set | those of Python; `~` of an unsigned type is the value of its type | the value of the type; for a `ulong` from 2^63 up a negative number |
-| `>>` | the value of the type | the value of the type | the value of the type | that of Python | of an `int`: zeros are moved in, so a negative number becomes a large one; of `uint`, `long` and `ulong` the value of the type |
-| A shift count of the size of the type or more, or below zero | undefined behaviour (a count that is a constant: modulo the size) | the count modulo the size | the count modulo the size | the count as it is: `1 << 40` is 2^40, and a count below zero is `ValueError` of Python | of an `int`: an error of BrightScript that ends the program (a count that is a constant: modulo the size); of `uint`, `long` and `ulong`: the count modulo 64 |
-| `float`: arithmetic | single precision | single precision | double precision | double precision | single precision |
-| A cast the program writes: `(int)x`, `(byte)x`, `(uint)x` | the value of the type | the value of the type | the value of the type | the value of the type | the value of the type |
-| `(float)x` | single precision | single precision | single precision | changes nothing | single precision |
-
-- **C** has the integers and the `float` of C#, with the rules of C. An unsigned integer wraps around as in C#. Three things are undefined behaviour, and nothing is written or passed to a compiler to change that (no `-fwrapv`, no mask on a shift count):
-  - an `int` or a `long` that leaves its range in `+`, `-`, `*`, the unary `-`, `+=`, `++` and the like;
-  - a shift by a count that is the size of the type or more, or below zero (a count that is a constant is written as the count C# uses);
-  - a left shift of an `int` or a `long` that moves a bit into or past the sign. GCC documents that it gives the low bits, and Clang and Visual C++ gave them in every test.
-
-  What a program gets there depends on the compiler and on the code around it: in the tests a product of `int` that left its range was printed as 2147483650 by Clang, and `1 << 33` with the count in a variable gave 0 where C# gives 2. A program that relies on such a number computes it by hand, on the unsigned type (below). A small type (`byte`, `sbyte`, `short`, `ushort`, `char`) is computed as `int`, as in C#, and `+=` and `++` on it wrap around.
-- **Java** has the integers and the `float` of C#, with unsigned operations for the unsigned types, and prints what .NET prints.
-- **JavaScript** has one number, a double. An `int` is kept a 32-bit integer (`(x + y) | 0`, `Math.imul`), because that is the form in which an engine computes with integers: it is faster than the plain sum, so an `int` wraps around as in C#. A `long` or `ulong` is two such integers and wraps around as well. A product of `uint` is `Math.imul` too, since a double cannot hold the low bits of a large product. Every other result is the number as it is: `0u - 1` is -1, `uint.MaxValue + 1` is 4294967296, a `byte` of 250 plus 10 is 260, and a `float` has the digits of a double. A number is exact up to 2^53. `&`, `|`, `^`, `~` and `<<` are the operators of JavaScript, whose result is a signed 32-bit integer (adding `>>> 0` for a `uint` made a generator of shifts and exclusive ors three times as slow). For an `int` that is the value of C#. For a `uint` it is below zero where the highest bit is set: `flags | 0x80000000u` is a number below zero, and `(flags & 0x80000000u) == 0x80000000u` is false; write `(flags & 0x80000000u) != 0`, or cast (`(uint)(flags & 0x80000000u)`). `>>` of a `uint` is `>>>`, which reads its operand as a `uint` and gives one, and integer division gives a value in the range of its type. An element of an array is always in the range of its type, because an array of numbers is a typed array: the value is brought into range when it is stored.
-- **Python** has one integer, which has no size, and one floating-point type, a double. A sum, a difference, a product, a negation and a left shift are the number as it is, however large. So a loop that relies on numbers that wrap around (a hash, a random number generator) computes with numbers that grow in every round: it gets slower and slower, and Python refuses to print a number of more than 4300 digits. `/` and `%` round towards zero as in C#, for values in the range of their type. `&`, `|`, `^` and `>>` are those of Python, which treats a negative number as one with endless leading ones, and `~` of an unsigned type is the value of its type.
-- **BrightScript** has a 32-bit integer (`Integer`), a 64-bit integer (`LongInteger`), both signed and both wrapping around, a `Float` and a `Double`. It has no unsigned integer and nothing wider than 64 bits. An `int` and a `long` are those two integers and wrap around as in C#. The other integer types are the math oddities of this target:
-  - **A `uint` is the 64-bit integer.** It holds every value of a `uint`, so a `uint` compares, divides, shifts right, converts and prints as in C#. It does not wrap around at 32 bits by itself: `uint.MaxValue + 1` is 4294967296, `0u - 1` is -1, `uint.MaxValue * uint.MaxValue` is -8589934591 (the product wrapped around at 64 bits), and `uint.MaxValue << 4` is 68719476720. A cast brings it back: `(uint)(all + 1)` is 0. `~` of a `uint` is the value of its type.
-  - **A `ulong` is the signed 64-bit integer.** Its 64 bits are those of C#, so `==`, `!=`, `+`, `-`, `*`, `&`, `|`, `^`, `~`, `<<`, `>>` (which moves zeros in) and casts give the bits C# gives. What reads those bits as a number reads them signed, so a value from 2^63 up is a negative number: it prints as one (2^63 as -9223372036854775808, `ulong.MaxValue` as -1), it compares below every value under 2^63 (`big > 2` is false), `/` and `%` are the signed ones (2^63 divided by 2 is -4611686018427387904, `ulong.MaxValue / 2` is 0, and 2^63 `% 10` is -8), and it converts to `double` and `float` as the negative number. A `ulong` below 2^63 is as in C# in all of it.
-  - **A small type** (`byte`, `sbyte`, `short`, `ushort`, `char`) is the 32-bit integer and does not wrap around at its size: a `byte` of 250 plus 10 is 260.
-  - **`>>` of an `int` moves zeros in**, where C# keeps the sign: `-8 >> 1` is 2147483644. It is the value of C# for an `int` that is not negative.
-  - **A shift of an `int` by a count that is not a constant and is 32 or more, or below zero,** is the error "Invalid Bitwise Shift." of BrightScript, which ends the program. A count that is a constant is written as the count C# uses.
-  - A `float` is single precision, as in C#.
-
-What reads a value that has left its range sees it as it is: a comparison, a division, a remainder, a right shift, a conversion to `double`, and `ToString`.
-
-**By hand.** A cast of the program always gives a value of its type, on every target, also a cast to the type the value has already. That is how a program says where it relies on a number that wraps around. A signed number is computed on the unsigned type and cast back: an unsigned integer wraps around in C, and a cast after a signed overflow comes too late there, because the overflow itself is what is undefined.
-
-```csharp
-hash = (int)((uint)hash * 31 + (uint)value);     // a hash in an int
-total = (long)((ulong)total * 31 + (ulong)item); // the same in a long
-state = (uint)(state ^ (state << 13));           // a random number generator in a uint
-seed = (ulong)(seed * 6364136223846793005UL + 1442695040888963407UL);
-level = (byte)(level + 10);                      // instead of: level += 10;
-int low = (total + ten) & 0xFF;                  // a mask does the same
-int bit = 1 << (count & 31);                     // a shift count: the mask C# applies
-int top = (int)((uint)value << 4);               // a left shift that reaches the sign
-float product = (float)(a * b);                  // single precision (not on the Python target)```
-
-On the Java, JavaScript, Python and BrightScript targets the cast alone is enough for a signed number as well (`hash = (int)(hash * 31 + value);`), since nothing is undefined there; it is the C target that needs the unsigned type. One cast at the end of a sum of products is enough: the low bits of `+`, `-`, `*`, `<<`, `&`, `|` and `^` do not depend on the bits above them. `/`, `%`, `>>`, a comparison and a conversion need the value in range, so cast before them. On the JavaScript target a total of `uint` values that is never cast loses its low bits beyond 2^53. The unsigned form costs nothing on C and Java; on JavaScript a cast to `uint` is `>>> 0` and one to `int` is `| 0`, and on Python each cast that can change the value is a mask (one that cannot, such as `(long)k` of an `int`, is `int(k)`). On BrightScript a cast to `uint`, `byte`, `ushort` or `char` is a mask (`and &hFFFFFFFF&`), a cast to `int` of a 64-bit integer is a call of a function of the runtime, and a cast that cannot change the value is not written. A cast to `ulong` gives the 64 bits of C#, which are a negative number from 2^63 up, as every `ulong` of this target.
-
-`unchecked(...)` is accepted and changes nothing, on every target: no target has numbers that are checked, so there is nothing to turn off (`checked` is refused when the program is built).
-
-A hash code (`GetHashCode`) is the one of its target as well. It need not be the number .NET gives, nor the one another target gives: equal values have equal hash codes while a program runs, and that is all a program can rely on.
-
-The options that turn checks on are not part of this: `--arithmetic-checks` still raises the exceptions of C# for a division by zero and for the smallest integer divided by -1.
-
-The test program is `Tests/Runtime/Numbers`: the same computations as they come and by hand, with what .NET prints (`dotnet.txt`, which is also what Java prints, `expected.txt`) and what the JavaScript, the Python and the BrightScript target print (`expected.js.txt`, `expected.python.txt`, `expected.brightscript.txt`). Its part by hand prints the same on every target but BrightScript, where it is the same but for a `ulong` from 2^63 up, which prints as a negative number, and for the text of a `float` (see "Number text (BrightScript target)"). On the BrightScript target the first part of the program ends at a shift of an `int` by a count of 40 (`exitcode.brightscript.txt`), and `Tests/BrightScript/Unsigned` is the test program for `uint` and `ulong` there, with what .NET prints in `dotnet.txt`. For the C target the program is built without its first part (`Tests/Runtime/NumbersByHand`), which has no expected output there. The test applications `Arithmetic`, `CompoundValues`, `IntSums` and `Nullables` have their own expected output for the JavaScript and the Python target for the same reason, `Arrays` and `Threads/ThreadCompoundValues` for the Python target. For the BrightScript target eleven test applications have their own expected output (`expected.brightscript.txt`): `ArgumentChecks`, `Arithmetic`, `ArrayResize`, `Arrays`, `CompoundValues`, `CompoundWrites`, `IntSums`, `Long`, `Nullables`, `Strings` and `Unwinding`, for the numbers above and for the text of a number. `Tests/Apps/IntSums`, which is about sums of `int` that leave their range, is not run on the C target, and `Tests/Apps/Long`, which is about 64-bit integers from its first line to its last, is not run on the Python target. `Tests/Apps/GarbageCollection`, which makes eight million objects, is not run on the BrightScript target: the simulator the tests run in is too slow for it. The other test applications compute a signed number that wraps around by hand.
-
 ### Vectors (C target)
 
 The C target has the vector types of `System.Numerics` and `System.Runtime.Intrinsics`. It is the one target that computes them with SIMD: the JavaScript, the Java, the Python and the BrightScript target have the same types in their own language ("Vectors on the other targets", below), and the HLSL target has none of them. On the C target they are computed with plain C unless the build asks for SIMD, and then with SIMD instructions where the platform has them ("Vectors and SIMD" under "Options"); a program prints the same either way.
@@ -1048,7 +925,7 @@ What differs from .NET:
 - **Integers wrap around** in `+`, `-`, `*`, unary `-`, `Vector.Abs`, `Vector.Sum` and `Vector.Dot`, as in .NET. `Vector.SquareRoot` of an integer vector is the square root of each element as a `double`, cut to an integer; of a negative element it is not defined.
 - **Nothing is checked by default.** A vector made from an array that is too short, `CopyTo` into one, an element index outside the vector and an integer vector divided by a zero are undefined behaviour. `--bounds-checks` raises `IndexOutOfRangeException` for the first three (.NET: `IndexOutOfRangeException`, `ArgumentException` and `ArgumentOutOfRangeException`), `--null-checks` raises `NullReferenceException` for an array that is null, and `--arithmetic-checks` raises `DivideByZeroException` and `OverflowException` as for an `int`.
 - **`Matrix4x4.Invert`** of a matrix that has no inverse returns false and a matrix of zeros (.NET: of NaN). `CreatePerspectiveFieldOfView` and the other `Create` methods do not validate their arguments.
-- **A vector is a value type and no object**, as every value type in CS2X ("A value type is not an object"): there is no `Equals(object)`, and `Console.WriteLine(vector)` is written `Console.WriteLine(vector.ToString())`. `ToString()` gives the form of .NET (`<1, 2, 3, 4>`, a quaternion as `{X:0 Y:0 Z:0 W:1}`), with the numbers as CS2X writes them, and takes no format.
+- **A vector is a value type and no object**, as every value type in CS2X ("A value type is not an object" in `SPEC.md`): there is no `Equals(object)`, and `Console.WriteLine(vector)` is written `Console.WriteLine(vector.ToString())`. `ToString()` gives the form of .NET (`<1, 2, 3, 4>`, a quaternion as `{X:0 Y:0 Z:0 W:1}`), with the numbers as CS2X writes them, and takes no format.
 - **`Vector.IsHardwareAccelerated`**, and `IsHardwareAccelerated` of `Vector64`, `Vector128`, `Vector256` and `Vector512`, are constants of the build: true where the type is one SIMD register as wide as itself (with the vector extension of RISC-V: one vector, in a register or a group of them), false where it is computed in halves or in plain C: in a build without a level and without a set for the type, with `--no-simd`, and on every platform and with every compiler without SIMD. In .NET they say what the processor the program runs on has.
 - **The types of a fixed width** (`Vector64<T>`, `Vector128<T>`, `Vector256<T>`, `Vector512<T>`, and the static classes `Vector64`, `Vector128`, `Vector256` and `Vector512`) have the same members as each other, and each is there in every build and on every platform: a `Vector512<T>` works on a processor without AVX-512 and without SIMD, in halves or in plain C. What is said above about `Vector<T>` holds for them: the element types, the sums in order, `Min` and `Max`, the integers that wrap around, what a build checks, and that a vector is no object. They have no `IsSupported`: every one of the ten element types is supported, and another one does not compile.
 - **What is there.** `Vector<T>`: `Count`, `Zero`, `One`, `AllBitsSet`, the constructors from a value, from an array and from an array and an index, the indexer, `CopyTo`, `+ - * /` (and `*` and `/` with a single value), unary `-`, `& | ^ ~`, `==`, `!=`, `Equals`, `GetHashCode`, `ToString`. `Vector`: `Add`, `Subtract`, `Multiply`, `Divide`, `Negate`, `BitwiseAnd`, `BitwiseOr`, `Xor`, `AndNot`, `OnesComplement`, `ConditionalSelect`, `Equals`, `LessThan`, `LessThanOrEqual`, `GreaterThan`, `GreaterThanOrEqual` and each of the five with `All` and `Any`, `Min`, `Max`, `Abs`, `SquareRoot`, `Sum`, `Dot`, and three that .NET spells otherwise: `WithElement(vector, index, value)`, `AsVector(Vector4)` (the four floats, and zeros after them in a wider vector) and `AsVector4(Vector<float>)` (its first four floats). `Vector64<T>`, `Vector128<T>`, `Vector256<T>` and `Vector512<T>`: `Count`, `Zero`, `One`, `AllBitsSet`, the indexer, `+ - * /` (and `*` and `/` with a single value), unary `-`, `& | ^ ~`, `==`, `!=`, `Equals`, `GetHashCode`, `ToString`. `Vector64`, `Vector128`, `Vector256` and `Vector512`: `IsHardwareAccelerated`, `Create` from a value, from an array and from an array and an index, `GetElement`, `WithElement`, `ToScalar`, `CopyTo` to an array and to an array and an index, `Add`, `Subtract`, `Multiply`, `Divide`, `Negate`, `BitwiseAnd`, `BitwiseOr`, `Xor`, `AndNot`, `OnesComplement`, `ConditionalSelect`, `Equals`, `LessThan`, `LessThanOrEqual`, `GreaterThan`, `GreaterThanOrEqual` and each of the five with `All` and `Any`, `Min`, `Max`, `Abs`, `Sqrt`, `Sum`, `Dot`; and for the three wider ones `Create(lower, upper)` from two vectors of half the width, `GetLower` and `GetUpper`. `Vector2`, `Vector3` and `Vector4`: the constructors, `Zero`, `One`, the unit vectors, the operators and their named forms, `Dot`, `Length`, `LengthSquared`, `Distance`, `DistanceSquared`, `Normalize`, `Min`, `Max`, `Abs`, `SquareRoot`, `Clamp`, `Lerp`, `CopyTo`, and for `Vector2` and `Vector3` `Reflect`, for `Vector3` `Cross`, `TransformNormal` and `Transform` by a `Matrix4x4` and by a `Quaternion`, for `Vector4` `Transform` by a `Matrix4x4`. `Quaternion`: the constructor of four numbers, `Identity`, `IsIdentity`, `+`, `-`, `==`, `!=`, `*` (two rotations, and a rotation and a number), `Concatenate`, `Dot`, `Length`, `LengthSquared`, `Normalize`, `Conjugate`, `Inverse`, `CreateFromAxisAngle`, `CreateFromYawPitchRoll`. `Matrix4x4`: the constructor of sixteen numbers, `Identity`, `IsIdentity`, `Translation`, `*` (two matrices, and a matrix and a number), `+`, `-`, `==`, `!=`, `Transpose`, `GetDeterminant`, `Invert`, `CreateTranslation`, `CreateScale`, `CreateRotationX`, `CreateRotationY`, `CreateRotationZ`, `CreateFromQuaternion`, `CreateLookAt`, `CreatePerspectiveFieldOfView`, `CreateOrthographic`.
@@ -1070,151 +947,15 @@ What these targets do differently from the C target (what "Vectors (C target)" s
 - **What a vector is.** A `Vector<T>`, a `Vector64<T>`, a `Vector128<T>`, a `Vector256<T>` and a `Vector512<T>` are a struct with one field, an array of `T` as the target has it (`T[]`). No operation changes an array that a vector has: each makes a new one, so a copy of a vector is a copy of one reference. A vector that was never given a value (`default`, a field of a new object, an element of a new array) has no array and is all zeros. `Vector2`, `Vector3`, `Vector4` and `Quaternion` are structs of two, three and four `float` fields, and a `Matrix4x4` is sixteen.
 - **`X`, `Y`, `Z` and `W` of a `Vector4` and a `Quaternion` are fields**, as in .NET, where they are properties on the C target. A program that is built for C as well does not take them by `ref` or `out`.
 - **The element types** are the ten of the C target, and a vector of anything else (`bool`, `char`, a struct) is the same error when the program is built (CS2X2001).
-- **Integer elements wrap around** as on the C target, in `+`, `-`, `*`, unary `-`, `Abs`, `Sum` and `Dot`, on all four targets, although a single `uint` or `byte` of these targets does not ("Numbers on each target"): a program can write a cast for a number of its own, and has no place to write one for the elements of a vector, so the core library writes it. `&`, `|`, `^` and `~` of integer elements give the value of the type.
-- **`float` and `double` elements are the numbers of the target.** Java computes a `float` in single precision, as C does, and prints what C prints. JavaScript and Python compute it in double precision ("Numbers on each target"): `Sum`, `Dot` and the lengths add `float` elements as doubles, so where the digits of a sum do not fit a `float` the result differs from C (the sum of the four elements `1E+08f`, `1f`, `-1E+08f` and `1f` is 2 there and 1 in single precision). In JavaScript an element is rounded to single precision where it is stored in the vector; in Python it is not ("Floating point (Python target)").
-- **A `float` or `double` element divided by zero on the Python target** is `ZeroDivisionError`, as for a single number there ("Floating point (Python target)"). The other targets give infinity or NaN.
+- **Integer elements wrap around** as on the C target, in `+`, `-`, `*`, unary `-`, `Abs`, `Sum` and `Dot`, on all four targets, although a single `uint` or `byte` of these targets does not ("Numbers on each target" in `SPEC.md`): a program can write a cast for a number of its own, and has no place to write one for the elements of a vector, so the core library writes it. `&`, `|`, `^` and `~` of integer elements give the value of the type.
+- **`float` and `double` elements are the numbers of the target.** Java computes a `float` in single precision, as C does, and prints what C prints. JavaScript and Python compute it in double precision ("Numbers on each target" in `SPEC.md`): `Sum`, `Dot` and the lengths add `float` elements as doubles, so where the digits of a sum do not fit a `float` the result differs from C (the sum of the four elements `1E+08f`, `1f`, `-1E+08f` and `1f` is 2 there and 1 in single precision). In JavaScript an element is rounded to single precision where it is stored in the vector; in Python it is not ("Floating point (Python target)" in `SPEC.md`).
+- **A `float` or `double` element divided by zero on the Python target** is `ZeroDivisionError`, as for a single number there ("Floating point (Python target)" in `SPEC.md`). The other targets give infinity or NaN.
 - **A comparison** (`Equals`, `LessThan`, `GreaterThan` and the like) gives an element with all bits set where it holds, as on the C target; for `float` and `double` that element is a NaN. A JavaScript engine, Java and Python do not promise to keep which NaN a number is, so `&`, `|`, `^`, `~`, `AndNot` and `ConditionalSelect` of `float` and `double` vectors take every NaN element as the one with all bits set. The result of a comparison works as a mask as it does in C; a NaN that a computation gave (`0f / 0f`) is such a mask too, which in C it is not.
 - **BrightScript has no operators on the bits of a `float` or `double` vector.** The language cannot read the bits of a `Float` or a `Double`. `&`, `|`, `^`, `~`, `BitwiseAnd`, `BitwiseOr`, `Xor`, `AndNot` and `OnesComplement` of a vector of `float` or `double` elements are an error when the program is built (CS2X2001: `'CS2X.Numeric<float>.And': a 'float' has no operators on its bits. '&', '|', '^' and '~' of a vector of float or double elements are not available for this target.`); vectors of integer elements have them. `ConditionalSelect` of `float` and `double` vectors is there and takes whole elements: the left one where the element of the condition is a NaN (what a comparison gives where it holds) and the right one everywhere else.
-- **64-bit elements on BrightScript** are `LongInteger`, which every Roku platform of CS2X has. A `ulong` element from 2^63 up prints as a negative number and a `float` or `double` element prints at most six digits, as every such number there ("Numbers on each target", "Number text (BrightScript target)").
-- **What is checked.** An element index outside a vector, a vector made from an array that is too short and `CopyTo` into one do what an array of the target does without the checks ("Without the checks (Python target)", "Without the checks (BrightScript target)"), and an integer vector divided by a zero does what an integer of the target does. `--bounds-checks`, `--null-checks` and `--arithmetic-checks` are the checks of the arrays and the numbers of the target: with them `Tests/Simd/Checks` prints on JavaScript and on Java what it prints on C.
+- **64-bit elements on BrightScript** are `LongInteger`, which every Roku platform of CS2X has. A `ulong` element from 2^63 up prints as a negative number and a `float` or `double` element prints at most six digits, as every such number there ("Numbers on each target" in `SPEC.md`, "Number text (BrightScript target)" in `SPEC.md`).
+- **What is checked.** An element index outside a vector, a vector made from an array that is too short and `CopyTo` into one do what an array of the target does without the checks ("Without the checks (Python target)" and "Without the checks (BrightScript target)" in `SPEC.md`), and an integer vector divided by a zero does what an integer of the target does. `--bounds-checks`, `--null-checks` and `--arithmetic-checks` are the checks of the arrays and the numbers of the target: with them `Tests/Simd/Checks` prints on JavaScript and on Java what it prints on C.
 
 The test programs are those of `Tests/Simd`, run by `SoftwareVectorTests`. `Portable` has every vector type with every element type, in numbers that every target has, and one expected output for the C target (without an option, with SIMD and with `--no-simd`) and these four. `FloatBits` has the operators on the bits of `float` and `double` vectors: the same output on C, JavaScript, Java and Python, and the error on BrightScript. Of the programs of the C target, Java prints `expected.txt` of `Vectors`, `Fixed`, `Geometry` and `Checks`; JavaScript has its own output where a sum of `float` differs (`expected.js.txt` of `Vectors`, `Fixed` and `Geometry`); Python runs `Geometry` (`expected.python.txt`) and `Vectors` up to its first `float` divided by zero (`expected.python.txt`, `exitcode.python.txt`), and not `Fixed` and `Checks`, which divide by zero early. BrightScript runs `Portable`; `Geometry` and `Checks` are written as BrightScript and not run, and `Vectors` and `Fixed` use the bits of `float` vectors and are refused. `Elements` has the element types a vector cannot have, for all five targets.
-
-### A 64-bit integer to `double` or `float` with an older Visual C++ (C target)
-
-The C target writes a conversion between a 64-bit integer and a `double` or `float` as a plain C cast, which is the fastest form, and the C compiler decides what it does. Two older Visual C++ compilers give other results than .NET. `-c msvc` uses them for the older Windows platforms, because it takes the newest Visual C++ on the machine that builds for the platform (`cs2x toolchains` shows which). GCC, Clang, Visual C++ 14.52 (Visual Studio 2026), the compilers of `wasm-2.0`, `asmjs`, `nacl-37-x64` and `pnacl-37`, the JavaScript target and the Java target give the results of .NET. So does the Python target for a `double`; its `float` is another matter (see "Floating point (Python target)").
-
-**Visual C++ 14.16 (Visual Studio 2017), the compiler for `win-xp-x64`: a `ulong` of 2^63 or more is rounded twice on its way to a `double` or a `float`.** With and without `--debug`. A `ulong` below 2^63 and every `long` are converted as in .NET.
-
-```csharp
-ulong value = 0x8000000000000401;   // 2^63 + 1025
-double result = value;
-// .NET:              9223372036854777856   (2^63 + 2048, the double nearest to the value)
-// Visual C++ 14.16:  9223372036854775808   (2^63)
-```
-
-**Visual C++ 14.44 (Visual Studio 2022), the compiler for `win-7-x64`: in some loops a `long` or `ulong` that is converted to `double` and straight back keeps its value**, where .NET gives the value rounded to the 53 bits a `double` holds. Only in an optimized build: with `--debug` the results are those of .NET. A conversion outside a loop was never seen to differ.
-
-```csharp
-int same = 0;
-for (int k = 0; k < 1000; k++)
-{
-    long value = (long)Next();                  // 1000 random 64-bit values
-    if ((long)(double)value == value) same++;   // true only for a value that a double holds exactly
-}
-// .NET:              same is 6
-// Visual C++ 14.44:  same is 1000
-```
-
-`win-xp-x86` and `win-7-x86` are built with the same two compilers for x86 processors. They were not checked: the machine these results come from runs no x86 program. The conversions are in the test program `Tests/JS/LongRounding`, which runs on the JavaScript target, and in its copy `Tests/Java/LongRounding`, which runs on the Java target.
-
-### A field or an array element passed by reference (Java, Python and BrightScript targets)
-
-Java, Python and BrightScript have no reference to a variable. A `ref` or `out` argument that is a local is kept in a holder object (in Python a list of one element, in BrightScript an array of one element), and the method works on the local itself. A field, a static field or an array element is copied into a holder for the call and copied back when the call ends, however it ends. A program sees it when the variable is read or written by another way while the call runs:
-
-```csharp
-static int total;
-static void Add(ref int sum) { sum += 5; Console.WriteLine(total); }
-Add(ref total);
-// .NET:                     prints 5: sum is total
-// Java, Python and BrightScript targets:  prints 0: total is written when Add returns
-```
-
-`Interlocked` and `Volatile` are not such calls: they work on the field or the element itself. A method of the program that takes a `ref` parameter and passes it on to `Interlocked` works on the holder, so it is atomic for a local and not for a field of an object that several threads share. On the BrightScript target a struct that is passed by reference is passed itself, as an object is, so the method works on the field or the element as in .NET; it is a number, a string or a reference that is copied.
-
-### What Java cannot tell apart (Java target)
-
-- An array of an unsigned integer type is the Java array of the signed type of that size: `object o = new int[1]; o is uint[]` is true, where .NET says false. The same holds for `byte[]` and `sbyte[]`, and for `long[]` and `ulong[]`. A `ushort[]` is the Java array of `char`, so it is a `char[]` as well, and not a `short[]`.
-- Two delegates are equal when they are the same object. .NET also calls two delegates equal that were made from the same method and the same target.
-
-### Where the Python target takes the fast form (Python target)
-
-No target has to do what .NET does with a primitive in a rare case, and none is made slower for one. The Python target takes the fast form wherever the exact one would cost time in every operation and only tells in such a case. "Numbers on each target" and the five sections that follow are the list. A `double` is the same 64 bits as in .NET, and integer division and remainder round towards zero as in C#.
-
-### Floating point (Python target)
-
-- **A `float` is a `double` inside.** Python has one floating-point type, so arithmetic on `float` is done in double precision and is not rounded to single precision after each operation. A `float` is rounded to single precision where it is written as a constant and where it becomes text (`ToString`, `Console.WriteLine`). So a `float` can hold more digits than in .NET, and one beyond the range of a `float` is not infinity before it is printed.
-
-```csharp
-float f = 16777216f;
-float g = f + 1f;
-Console.WriteLine(g == f);   // .NET: True (a float cannot hold 16777217).  Python target: False
-Console.WriteLine(g);        // both: 16777216
-float third = 1f / 3f;
-Console.WriteLine(third * 3f == 1f);   // .NET: True.  Python target: False
-```
-
-  A `long` or `ulong` converted to `float` is likewise the `double` nearest to it, not the `float`, and a cast to `float` changes nothing. The test program is `Tests/Runtime/Numbers`.
-- **What .NET answers with infinity or NaN is an error of Python** where Python has one: a floating-point division by zero (`ZeroDivisionError`), a floating-point remainder by zero and `Math.Sqrt` of a negative number (`ValueError`), and `Math.Pow` with a result too large for a `double` (`OverflowError`). Nothing is tested before the operation, with or without the check options. The error is not an exception of C#: no `catch` of the program sees it, `finally` blocks run, and a program it ends prints the traceback of Python and ends with exit code 1. Infinity and NaN themselves are values of Python as of .NET, and arithmetic that overflows gives infinity (`double.MaxValue * 2`). The test program is `Tests/Python/FloatErrors`; the test application `Tests/Apps/Arithmetic` divides 0.0 by 0.0 and ends there on this target (`expected.python.txt`, `exitcode.python.txt`).
-- **A `double` or `float` converted to `int`, `uint`, `long` or `ulong` that does not fit in it** is that whole number, outside the range of the type, as every integer of this target can be; .NET gives the nearest value of the type. Infinity and NaN converted to an integer are `OverflowError` and `ValueError` of Python. A cast to a smaller integer type (`byte`, `short`, `char` and the like) keeps the low bits, as in .NET.
-
-### Without the checks (Python target)
-
-A build without a check option has no checks, as on every target. What the check would have caught is undefined behaviour in a C program. In a Python program it is one of these, and none of them is an exception of C#: an error of Python goes past every `catch` of the program, runs its `finally` blocks, and ends the program with the traceback of Python and exit code 1.
-
-| Without | What happens |
-|---|---|
-| `--null-checks` | Using a null reference is `AttributeError` or `TypeError` of Python. A call of a method that does not use its object runs; the error comes where a field is read. |
-| `--bounds-checks` | An index past the end of an array or a string is `IndexError` of Python. A negative index counts from the end, as in Python: `a[-1]` is the last element. A new array with a negative length is empty. The test program `Tests/Options/StringEnd`, which reads the character at the length of a string, has its own expected output for this target. |
-| `--cast-checks` | A wrong cast does nothing where it is written; the object is used as it is, and the error of Python comes where a member it does not have is used. |
-| `--arithmetic-checks` | An integer division or remainder by zero is `ZeroDivisionError` of Python. The smallest `int` or `long` divided by -1 is the positive number, outside the range of the type. |
-
-### What Python cannot tell apart (Python target)
-
-- A delegate is a function or a bound method of Python, which does not know the delegate type it was made for: `is`, `as` and a cast to a delegate type are true for every delegate, and `ToString()` of a delegate is `System.Delegate`. Two delegates are equal when they call the same method of the same object, as in .NET.
-- An array knows its element type only in a program that asks for the type of an array (`is`, `as` or a cast to an array type, or an array of a class stored in an array variable of a base class). `ToString()` of an array is `System.Object[]` in a program that does not.
-- Two strings with the same text may or may not be the same object, as in .NET, but not in the same cases: `ReferenceEquals` and `==` on two strings typed `object` are the identity of Python.
-- `GetHashCode()` is the hash of Python, in 32 bits: other numbers than in .NET.
-- `Thread.Yield()` always returns true.
-
-### A struct argument and another thread (Python target)
-
-A struct that is passed by value to a function that only reads it is not copied: the function reads the caller's value.
-
-One thread cannot tell that from a copy. The value is passed without a copy only where the function, and everything it calls, stores into nothing but its own variables, so that nothing it does can change what the argument was taken from: not through an object, a static, an array or a `ref` it also has, and not through a method, a delegate or a `Dispose` it runs. A later argument of the same call that changes anything, and a call through a delegate or a virtual method, get a copy as well. What such a function copies, keeps or returns is a value of its own. The test applications are `Tests/Apps/StructArguments` and `Tests/Apps/StructAliases`.
-
-Several threads cannot tell either, in a program whose threads take a lock around what they share. Where one thread passes a struct while another changes it without a lock, the function can see the change after the call began; in .NET it is the copy that can be half changed.
-
-### Without the checks (BrightScript target)
-
-A build without a check option has no checks, as on every target. What the check would have caught is undefined behaviour in a C program. In a BrightScript program it is the answer BrightScript gives, or an error of BrightScript. Such an error is not an exception of C#: it goes past every `catch` of the program, runs its `finally` blocks, and ends the program with the message of BrightScript (on a device on the debug console; with `--run` on standard error, with exit code 1).
-
-| Without | What happens |
-|---|---|
-| `--null-checks` | Reading a field of a null reference, or calling a virtual method of it, is an error of BrightScript ("'Dot' Operator attempted with invalid BrightScript Component or interface reference"). A call of a method that is not virtual and does not use its object runs. |
-| `--bounds-checks` | An array of BrightScript is as long as what was stored into it. Reading an element past the end, or at a negative index, gives null; for an element that is a number or a struct the error of BrightScript comes where the value is used ("Type Mismatch"). Storing past the end makes the array longer, and the elements between are null. Storing at a negative index stores nothing. The character past the end of a string is the character 0. A new array with a negative length is empty. |
-| `--cast-checks` | A wrong cast does nothing where it is written; the object is used as it is. A field it does not have reads as null, and calling a method it does not have is an error of BrightScript. |
-| `--arithmetic-checks` | In the simulator a division of an `int` by zero is 2147483647 and its remainder is not a number, the smallest `int` divided by -1 is 2147483647, and a division of a `long`, `uint` or `ulong` by zero ends the simulator. What a Roku device does there was not run; BrightScript has an error "Divide by Zero" for it. |
-
-The test program is `Tests/BrightScript/Errors`.
-
-### Number text (BrightScript target)
-
-The text of a number (`ToString()`, `Console.WriteLine`, a number in a string concatenation) is the one BrightScript gives, which a Roku device makes in its own code; a text made digit by digit by the program would cost a loop for each number. Integers, 64-bit ones included, have the text of .NET. A `double` and a `float` have at most six significant digits and the exponent form of C:
-
-```csharp
-Console.WriteLine(1.0 / 3.0);       // .NET: 0.3333333333333333    BrightScript target: 0.333333
-Console.WriteLine(123456789.125);   // .NET: 123456789.125         BrightScript target: 1.23457e+08
-Console.WriteLine(0.1 + 0.2);       // .NET: 0.30000000000000004   BrightScript target: 0.3
-Console.WriteLine(1e21);            // .NET: 1E+21                 BrightScript target: 1e+21
-Console.WriteLine(1.0 / zero);      // .NET: the infinity sign     BrightScript target: inf
-Console.WriteLine(100.0);           // both: 100
-Console.WriteLine(1.5f);            // both: 1.5
-```
-
-The value itself has all its digits: a `double` is 64 bits and computes as in .NET, and only its text is short. A `uint` that is converted to `double` prints as one (`(double)uint.MaxValue` is `4.29497e+09`).
-
-A `double` or `float` converted to `int` or `long` that does not fit is the largest or the smallest value of the type, as in .NET.
-
-### What BrightScript cannot tell apart (BrightScript target)
-
-- An array is an `roArray`, which does not know the type of its elements: `is`, `as` and a cast to an array type are true for every array, and `ToString()` of an array is `System.Object[]`. `Array.Copy` between two arrays typed `System.Array` copies what is there.
-- A delegate does not know the delegate type it was made for: `is`, `as` and a cast to a delegate type are true for every delegate, and `ToString()` of a delegate is `System.Delegate`. Two delegates are equal when they call the same method of the same object, as in .NET.
-- A string is a value of BrightScript, not an object: two strings with the same text are always the same string to `ReferenceEquals` and to `==` on two strings typed `object`.
-- A string cannot hold the character U+0000: one in a string of the program is not there (`"a\0b".Length` is 2).
-- `GetHashCode()` of a string is the CRC-32 of its text, and of an object a number counted up from 1 the first time it is asked for: other numbers than in .NET. The hash code of an array is 0.
-- `Thread.Yield()` returns false in a program that cannot start a thread. In one that can it returns true when another thread began and ran because of the call.
-- `Math.Sin` and `Math.Cos` are the `Sin` and `Cos` of BrightScript, which compute in single precision. `Math.Sqrt` and `Math.Pow` are its `^`, in double precision.
 
 ### Threads (BrightScript target)
 
@@ -1246,20 +987,10 @@ The test programs are those of the C target, `Tests/Threads` and `Tests/ThreadRe
 Every test of this target ran in brs-node 2.7.3, which simulates Roku OS 16.0 on node.js. No program was run on a Roku device, so these are what the simulator does, and a device may differ:
 
 - The length of a string and the index of a character count UTF-16 units, as in .NET. A device may count characters, which is another number for a character beyond U+FFFF.
-- The text of a `double` and a `float`, and what an integer division by zero gives (above).
+- The text of a `double` and a `float`, and what an integer division by zero gives (`SPEC.md`: "Number text (BrightScript target)", "Without the checks (BrightScript target)").
 - The order in which the operands of an operation and the arguments of a call are evaluated, where it is the order of BrightScript: left to right in the simulator.
 - `>>` of a negative `int`.
 - How deep calls can nest, and how long a chain of objects can be when its last reference is dropped: the simulator frees a chain one call deep for each object and fails beyond some tens of thousands of them. For that reason the test application `ArrayResize` is not run in the simulator with `--null-checks` or `--bounds-checks`.
 - Speed. The simulator interprets a program in JavaScript; nothing was measured that says how fast a device runs it.
 - Thread emulation: the clock a time slice is measured with (`roTimespan`), `Sleep`, and how many calls deep the threads of a program get on a device.
 - A channel that is sideloaded: the `.zip` file was read back and run by the simulator, never installed.
-
-### What a shader does differently (HLSL target)
-
-A shader is HLSL, and it computes what HLSL computes. Nothing is added to make it compute what .NET would.
-
-- `a && b`, `a || b` and `c ? a : b` are the operators of HLSL. fxc evaluates both sides whatever the first one is, so a call on the right-hand side is made every time.
-- Numbers are those of HLSL and of the graphics hardware: a `float` may be computed less precisely than IEEE 754 asks, an integer division by zero and an overflow give what the hardware gives, and a `float` to `int` conversion out of range is not defined.
-- Before HLSL 4.0 graphics hardware has no integers: an `int` is computed as a float, so it is exact up to 2^24 only, and `/` and `%` of two `int` are what the compiler of HLSL makes of them with floats.
-- A static field of a static class is a global of the stage that is set again for every vertex and every pixel: nothing is kept from one run of a function to the next, and the vertex function and the pixel function do not share it.
-- A field of a shader has the value it was declared with only when the program that draws sets it: Direct3D does not apply the default of a constant by itself. The metadata has the value for that.

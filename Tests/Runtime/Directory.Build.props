@@ -2,7 +2,7 @@
 
   <!--
     Programs of the tests of what a CS2X program does differently from .NET at run time
-    (Tests\CS2X.Tests\RuntimeDifferenceTests.cs; DOCS.md, "Runtime differences from .NET").
+    (Tests\CS2X.Tests\RuntimeDifferenceTests.cs; SPEC.md; the core library in DOCS.md).
     Their expected.txt is what CS2X prints, not what .NET prints, so Tests\reference.ps1 leaves
     them out. They share the settings of the test applications.
   -->

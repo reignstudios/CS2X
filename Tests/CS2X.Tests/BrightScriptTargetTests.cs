@@ -17,7 +17,7 @@ namespace CS2X.Tests;
 /// test applications, which BrightScriptAppTests does: the target and its platform, the command
 /// line ("cs2x --target brightscript"), what the target refuses, the channel a build writes,
 /// the names of a program, the methods of GC, the checks, what the target leaves to
-/// BrightScript (DOCS.md, "Runtime differences from .NET"), and its unsigned integers.
+/// BrightScript (SPEC.md), and its unsigned integers.
 /// </summary>
 public sealed class BrightScriptTargetTests
 {

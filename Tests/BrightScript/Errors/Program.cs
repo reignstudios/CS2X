@@ -1,7 +1,7 @@
 using System;
 
 // What a BrightScript program does, without the check options, with what a check would have
-// caught (DOCS.md, "Without the checks (BrightScript target)"). The argument chooses the case:
+// caught (SPEC.md, "Without the checks (BrightScript target)"). The argument chooses the case:
 //
 //   null      a field of a null reference is read: an error of BrightScript, which no catch of
 //             the program sees. The finally blocks run, and the program ends.

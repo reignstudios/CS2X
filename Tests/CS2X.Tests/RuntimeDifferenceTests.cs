@@ -5,8 +5,8 @@ using Xunit;
 namespace CS2X.Tests;
 
 /// <summary>
-/// What a CS2X program does differently from .NET at run time, as DOCS.md says under "Runtime
-/// differences from .NET": the programs under Tests/Runtime, on every target. Their
+/// What a CS2X program does differently from .NET at run time, as SPEC.md says, and for the core
+/// library DOCS.md: the programs under Tests/Runtime, on every target. Their
 /// expected.txt is what CS2X prints and dotnet.txt is what .NET prints, so a change to either
 /// is noticed here.
 ///
@@ -17,7 +17,7 @@ namespace CS2X.Tests;
 /// StaticConstructorThread: a static constructor that starts a thread and waits for it, while
 /// the thread needs the type. .NET hangs; in CS2X no thread waits for a static constructor.
 ///
-/// Numbers: what a number does when it leaves the range of its type (DOCS.md, "Numbers on each
+/// Numbers: what a number does when it leaves the range of its type (SPEC.md, "Numbers on each
 /// target"). No target makes its numbers overflow as those of C# do. Java prints what .NET
 /// prints, the JavaScript target has its own output (expected.js.txt) and so have the Python
 /// target (expected.python.txt) and the BrightScript target (expected.brightscript.txt). In C a signed integer that leaves its range is undefined

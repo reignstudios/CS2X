@@ -3,7 +3,7 @@ using System;
 // The part of Tests/Apps/Arithmetic that comes after its floating-point part: the order in
 // which the operands of an expression are evaluated. On the Python target that application
 // ends in its floating-point part, where it divides 0.0 by 0.0, which is an error of Python
-// (DOCS.md, "Runtime differences from .NET"), so what follows it there is run here.
+// (SPEC.md, "Floating point (Python target)"), so what follows it there is run here.
 // expected.txt is the end of the expected output of that application.
 public static class Program
 {

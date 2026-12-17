@@ -17,7 +17,7 @@ namespace CS2X.Tests;
 ///
 /// Expected output. A program prints the same on every target, so the file is expected.txt, or
 /// expected.&lt;option&gt;.txt with an option that changes the output. Where the Python target
-/// differs from .NET (DOCS.md, "Runtime differences from .NET", Python), the folder of the
+/// differs from .NET (SPEC.md, the sections of the Python target), the folder of the
 /// program has expected.python.txt, which is used before expected.txt and after the file of an
 /// option, and exitcode.python.txt next to it.
 ///
@@ -132,7 +132,7 @@ internal static class PythonTestEnvironment
     /// Applications of Tests/Apps that are not for this target. Apps/Long is about the 64 bits of
     /// long and ulong from its first line to its last: sums and products that wrap around,
     /// shifts whose count is taken modulo 64, hashes of thousands of values that rely on both. An
-    /// integer of Python has no size (DOCS.md, "Numbers on each target"), so the program would
+    /// integer of Python has no size (SPEC.md, "Numbers on each target"), so the program would
     /// compute with numbers of thousands of digits and end at the first negative shift count.
     /// What a long is on this target, and how a program wraps one by hand, is tested with
     /// Runtime/IntegerMath.

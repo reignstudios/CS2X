@@ -716,7 +716,7 @@ public sealed class JSTargetTests
         string script = JSTestEnvironment.Script(JSTestEnvironment.Transpile("Apps/IntSums", BuildOptions.Default));
 
         // An argument, on both sides. A sum of uint is the sum of two numbers: nothing brings it back into the range of
-        // uint but a cast of the program (DOCS.md, "Numbers on each target"; WrittenCastTests).
+        // uint but a cast of the program (SPEC.md, "Numbers on each target"; WrittenCastTests).
         Assert.Contains("\n    return ((a | 0) + (b | 0)) | 0;\n", JSTestEnvironment.Function(script, "Program_Add"));
         Assert.Contains("\n    return ((a | 0) - (b | 0)) | 0;\n", JSTestEnvironment.Function(script, "Program_Subtract"));
         Assert.Contains("\n    return a + b;\n", JSTestEnvironment.Function(script, "Program_AddUnsigned"));

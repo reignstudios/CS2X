@@ -6,7 +6,7 @@ using System.Threading;
 // thread waits for the static constructor, and the static constructor waits for the thread.
 //
 // CS2X runs every static constructor on the first thread before Main, and no thread waits for
-// one (DOCS.md, "When a static constructor runs"): the thread reads the static field as it is
+// one (SPEC.md, "When a static constructor runs"): the thread reads the static field as it is
 // then, and the program goes on. expected.txt is what CS2X prints; dotnet.txt is what .NET
 // prints before it hangs.
 

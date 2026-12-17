@@ -18,7 +18,7 @@ namespace CS2X.Emitter.BrightScript;
 // StoredAs is the one place that says so. A uint is a LongInteger, which holds every value of
 // it: it compares, divides and prints as in C#, and it does not wrap around at 32 bits by
 // itself. A ulong is the signed 64-bit integer, since BrightScript has nothing wider: a value
-// from 2^63 up is a negative number there (DOCS.md, "Numbers on each target").
+// from 2^63 up is a negative number there (SPEC.md, "Numbers on each target").
 //
 // Every number is used as BrightScript has it. No code brings the result of an operation back
 // into the range of its C# type: a byte counted up from 255 is 256, and a uint counted up from

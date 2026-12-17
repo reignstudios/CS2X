@@ -30,7 +30,7 @@ namespace CS2X.IntermediateSyntax.Loading;
 ///                                      an unsigned type, NaN for float and double
 ///
 /// Nothing is called when the program runs, and an emitter sees the operators and conversions it
-/// knows: each target computes them by its own rules ("Numbers on each target" in DOCS.md). T
+/// knows: each target computes them by its own rules ("Numbers on each target" in SPEC.md). T
 /// is sbyte, byte, short, ushort, int, uint, long, ulong, float or double; a call for another
 /// type is an error. The class itself is declared by the core library that uses it and has no
 /// code (as CS2X.TypeTraits&lt;T&gt;).

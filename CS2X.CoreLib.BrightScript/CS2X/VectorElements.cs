@@ -10,7 +10,7 @@ namespace CS2X
     //
     // What a single element does is the operator of its type (CS2X.Numeric<T>). An integer
     // element is a value of its type and wraps around as in C#; a float and a double are the
-    // numbers of this target ("Numbers on each target" in DOCS.md).
+    // numbers of this target ("Numbers on each target" in SPEC.md).
     //
     // A comparison gives the element with all bits set where it holds and the element 0 where
     // it does not. For float and double that element is NaN. BrightScript has nothing that gives

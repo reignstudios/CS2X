@@ -18,7 +18,7 @@ namespace CS2X.Tests;
 ///
 /// Expected output. A program prints the same on every target, so the file is expected.txt, or
 /// expected.&lt;option&gt;.txt with an option that changes the output. Where the BrightScript
-/// target differs from .NET (DOCS.md, "Runtime differences from .NET", BrightScript), the
+/// target differs from .NET (SPEC.md, the sections of the BrightScript target), the
 /// folder of the program has expected.brightscript.txt, which is used before expected.txt and
 /// after the file of an option, and exitcode.brightscript.txt next to it.
 ///

@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using CS2X.Core;
 using CS2X.Core.Platforms;
 using CS2X.Emitter.BrightScript;
 using CS2X.Emitter.C;
@@ -7,6 +8,9 @@ using CS2X.Emitter.HLSL;
 using CS2X.Emitter.Java;
 using CS2X.Emitter.Python;
 using CS2X.Emitter.JS;
+using CS2X.IntermediateSyntax.Loading;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Diagnostics;
 using Xunit;
 
 namespace CS2X.Tests;
@@ -18,6 +22,11 @@ namespace CS2X.Tests;
 /// argument that is added without a line in DOCS.md and in the help fails here, and so does a
 /// line in DOCS.md for an argument that no longer exists. What an argument means is not
 /// something a test can read; that is kept right by whoever changes it.
+///
+/// SPEC.md lists every place where the CS2X language differs from C#. The tests of the last
+/// part keep it and the rules together: every error an analyzer of any target or the compiler
+/// can report for a program is named in SPEC.md, SPEC.md names no error that does not exist,
+/// and a document that points to a section of another one names a section that is there.
 /// </summary>
 public sealed class DocsTests
 {
@@ -174,6 +183,124 @@ public sealed class DocsTests
         // A JavaScript program in an engine it was not built for ends with the same code, and so does a Python program in the other Python.
         Assert.Equal(CPlatformSettings.WrongSystemExitCode, JSEmitter.WrongEngineExitCode);
         Assert.Equal(CPlatformSettings.WrongSystemExitCode, PythonEmitter.WrongPythonExitCode);
+    }
+
+    // ---- SPEC.md ---------------------------------------------------------------------------------
+
+    private static string Spec => TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(TestEnvironment.RepositoryRoot, "SPEC.md")));
+
+    /// <summary>
+    /// The errors of the language: every rule of the analyzers of every target (CS2X1xxx), and
+    /// what the compiler reports when it reads a program (CS2X2001, CS2X2002). The errors of an
+    /// emitter are not among them: they are about a platform or a build, not about C#.
+    /// </summary>
+    private static SortedSet<string> LanguageErrors()
+    {
+        var errors = new SortedSet<string>(StringComparer.Ordinal) { RoslynLoader.UnsupportedId, RoslynLoader.TypeClassId, FrontEnd.NullableReferenceId };
+        var targets = new[] { CCompiler.Analyzers, JSCompiler.Analyzers, JavaCompiler.Analyzers, PythonCompiler.Analyzers, BrightScriptCompiler.Analyzers, HlslCompiler.Analyzers };
+        foreach (Func<IEnumerable<DiagnosticAnalyzer>>? analyzers in targets)
+        {
+            Assert.NotNull(analyzers);
+            foreach (DiagnosticAnalyzer analyzer in analyzers())
+            {
+                foreach (DiagnosticDescriptor rule in analyzer.SupportedDiagnostics) errors.Add(rule.Id);
+            }
+        }
+        return errors;
+    }
+
+    /// <summary>The headings of a document, without the "#" before them.</summary>
+    private static HashSet<string> Sections(string document)
+    {
+        return Regex.Matches(document, "(?m)^#{1,6} (.+)$").Select(match => match.Groups[1].Value).ToHashSet(StringComparer.Ordinal);
+    }
+
+    /// <summary>The section names in what a pattern finds: each name between double quotes in group 1 of a match.</summary>
+    private static IReadOnlyList<string> Named(string document, string pattern)
+    {
+        return Regex.Matches(document, pattern)
+            .SelectMany(match => Regex.Matches(match.Groups[1].Value, "\"([^\"\n]+)\"").Select(name => name.Groups[1].Value))
+            .Distinct()
+            .ToArray();
+    }
+
+    [Fact]
+    public void The_errors_of_the_language_are_read_as_expected()
+    {
+        // The two tests below are only worth something when this list is what a program can be refused with.
+        SortedSet<string> errors = LanguageErrors();
+        Assert.Contains("CS2X1001", errors); // every target
+        Assert.Contains("CS2X1028", errors);
+        Assert.Contains("CS2X1029", errors);
+        Assert.Contains("CS2X1039", errors);
+        Assert.Contains("CS2X1040", errors); // every target but C
+        Assert.Contains("CS2X1058", errors); // HLSL
+        Assert.Contains("CS2X2001", errors); // the compiler
+        Assert.Contains("CS2X2002", errors);
+        Assert.DoesNotContain("CS2X1010", errors); // retired
+        Assert.All(errors, error => Assert.Matches("^CS2X[12][0-9]{3}$", error));
+        Assert.True(errors.Count >= 47, $"Only {errors.Count} errors were found.");
+    }
+
+    [Fact]
+    public void SPEC_md_names_every_error_of_the_language()
+    {
+        string spec = Spec;
+        var missing = LanguageErrors().Where(error => !spec.Contains("`" + error + "`", StringComparison.Ordinal)).ToList();
+        Assert.True(missing.Count == 0, "Not in SPEC.md: " + string.Join(", ", missing) + ". A rule of the language is described in SPEC.md, with its error.");
+    }
+
+    [Fact]
+    public void SPEC_md_names_no_error_the_language_does_not_have()
+    {
+        SortedSet<string> errors = LanguageErrors();
+        var unknown = Regex.Matches(Spec, "CS2X[12][0-9]{3}").Select(match => match.Value).Distinct().Where(error => !errors.Contains(error)).ToList();
+        Assert.True(unknown.Count == 0, "In SPEC.md, and no analyzer and no compiler reports it: " + string.Join(", ", unknown));
+    }
+
+    [Fact]
+    public void The_language_sections_are_in_SPEC_md_and_not_in_DOCS_md()
+    {
+        HashSet<string> spec = Sections(Spec);
+        HashSet<string> docs = Sections(Docs);
+        foreach (string section in new[]
+        {
+            "C# features that are refused", "Interfaces", "A value type is not an object", "A nullable value type", "Properties and indexers",
+            "When a static constructor runs", "Numbers on each target", "Without the checks", "What a target cannot tell apart", "HLSL shaders"
+        })
+        {
+            Assert.Contains(section, spec);
+            Assert.DoesNotContain(section, docs);
+        }
+
+        // DOCS.md keeps the tool and the core library.
+        foreach (string section in new[] { "Commands", "Options", "Targets", "Platforms", "Compilers", "Exit codes", "`Array.Resize`", "Dictionaries and sets", "Vectors (C target)" })
+        {
+            Assert.Contains(section, docs);
+            Assert.DoesNotContain(section, spec);
+        }
+    }
+
+    [Fact]
+    public void A_document_that_points_to_a_section_of_another_one_names_a_section_that_is_there()
+    {
+        HashSet<string> spec = Sections(Spec);
+        HashSet<string> docs = Sections(Docs);
+
+        // DOCS.md: "Numbers on each target" in `SPEC.md`, and `SPEC.md`: "one", "another".
+        IReadOnlyList<string> fromDocs = Named(Docs, "(\"[^\"\n]+\") in `SPEC\\.md`")
+            .Concat(Named(Docs, "`SPEC\\.md`: ((?:\"[^\"\n]+\"(?:, )?)+)"))
+            .Concat(Named(Docs, "`SPEC\\.md` lists each under (\"[^\"\n]+\")"))
+            .Distinct().ToArray();
+        Assert.True(fromDocs.Count >= 6, "The pointers of DOCS.md to SPEC.md were not found.");
+        Assert.All(fromDocs, section => Assert.Contains(section, spec));
+
+        // SPEC.md: `DOCS.md` ("Collections", "Dictionaries and sets"), and `DOCS.md` has it under "Threads (BrightScript target)".
+        IReadOnlyList<string> fromSpec = Named(Spec, "`DOCS\\.md` \\(((?:\"[^\"\n]+\"(?:, )?)+)")
+            .Concat(Named(Spec, "`DOCS\\.md` has it under (\"[^\"\n]+\")"))
+            .Distinct().ToArray();
+        Assert.True(fromSpec.Count >= 6, "The pointers of SPEC.md to DOCS.md were not found.");
+        Assert.All(fromSpec, section => Assert.Contains(section, docs));
     }
 
     /// <summary>

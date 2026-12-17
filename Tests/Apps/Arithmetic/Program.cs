@@ -33,7 +33,7 @@ public static class Program
 
         // An int that leaves its range: by hand, on the unsigned type, which gives the bits C#
         // gives on every target. As it comes, a signed overflow is undefined behaviour in C
-        // (DOCS.md, "Numbers on each target"; Tests/Runtime/Numbers prints both ways).
+        // (SPEC.md, "Numbers on each target"; Tests/Runtime/Numbers prints both ways).
         int max = int.MaxValue;
         max = (int)((uint)max + 1);
         Console.WriteLine(max);

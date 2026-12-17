@@ -15,7 +15,7 @@ namespace CS2X.Tests;
 /// applications, which PythonAppTests does: the target and its two platforms, the command line
 /// ("cs2x --target python"), what the target refuses, the one file of a program, the text that
 /// Python 2.7 and Python 3 share, the methods of GC, the checks, what the target leaves to
-/// Python (DOCS.md, "Runtime differences from .NET"), and what a program with and without
+/// Python (SPEC.md), and what a program with and without
 /// threads has.
 /// </summary>
 public sealed class PythonTargetTests
@@ -535,7 +535,7 @@ public sealed class PythonTargetTests
     [InlineData(Python2, "values", null)]
     public void A_floating_point_operation_that_NET_answers_with_infinity_or_NaN_is_an_error_of_Python(string platform, string operation, string? error)
     {
-        // One of the differences from .NET that the target has for speed (DOCS.md, "Runtime differences from .NET"):
+        // One of the differences from .NET that the target has for speed (SPEC.md, "Floating point (Python target)"):
         // nothing is tested before a division or a call of Math, with or without the check options.
         PythonTestEnvironment.SkipWithoutPython(platform);
         foreach (BuildOptions options in new[] { BuildOptions.Default, BuildOptions.Checks })
@@ -566,7 +566,7 @@ public sealed class PythonTargetTests
         string[] whole = TestEnvironment.ExpectedOutput("Apps/Arithmetic", BuildOptions.Default).Split('\n');
         string[] here = PythonTestEnvironment.ExpectedOutput("Apps/Arithmetic", BuildOptions.Default).Split('\n');
         string[] rest = TestEnvironment.ExpectedOutput("Python/ArithmeticOrder", BuildOptions.Default).Split('\n');
-        // Before the division the two differ only where a number leaves the range of its type (DOCS.md, "Numbers on each
+        // Before the division the two differ only where a number leaves the range of its type (SPEC.md, "Numbers on each
         // target"): 8 lines of integers that wrap around in .NET and are the number as it is here. What the program
         // wraps by hand, on the unsigned type, is the same on both.
         Assert.Equal(8, Enumerable.Range(0, here.Length - 1).Count(line => whole[line] != here[line]));
@@ -777,7 +777,7 @@ public sealed class PythonTargetTests
     [InlineData(Python2)]
     public void Static_constructors_run_before_Main_in_the_order_every_target_has(string platform)
     {
-        // The one order every target has (DOCS.md, "When a static constructor runs").
+        // The one order every target has (SPEC.md, "When a static constructor runs").
         PythonTestEnvironment.AssertRuns("Runtime/StaticConstructorOrder", BuildOptions.Default, platform);
     }
 }

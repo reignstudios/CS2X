@@ -12,7 +12,7 @@ using System;
 // int wraps around there, and a uint does not (expected.js.txt). On the Python target no
 // integer does (expected.python.txt). What the program carries from one round to the next
 // (the random numbers and the totals) it casts by hand, so those stay in their range on every
-// target (DOCS.md, "Numbers on each target").
+// target (SPEC.md, "Numbers on each target").
 public sealed class Counter
 {
     public int Value;

@@ -457,7 +457,7 @@ public sealed class WrittenFormTests
     public void JavaScript_writes_a_cast_of_the_program_as_what_brings_a_number_into_the_type()
     {
         // The five statements. "(int)x" is "x | 0", also around an int, and "(uint)x" is "x >>> 0". An int that is
-        // read in a sum is "(c | 0)": that is how an int is written there, and no conversion (DOCS.md, "Numbers on each target").
+        // read in a sum is "(c | 0)": that is how an int is written there, and no conversion (SPEC.md, "Numbers on each target").
         AssertLines(JS("One"), "hash = ((Math.imul(hash, 31) + (c | 0)) | 0) | 0;");
         AssertLines(JS("Two"), "hash = ((Math.imul(hash >>> 0, 31) >>> 0) + (c >>> 0)) | 0;");
         AssertLines(JS("Three"), "hash = (Math.imul(hash, 31) + (c | 0)) | 0;");

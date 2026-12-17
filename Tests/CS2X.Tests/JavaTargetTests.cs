@@ -598,7 +598,7 @@ public sealed class JavaTargetTests
     [Fact]
     public void Static_constructors_run_before_Main_in_the_order_every_target_has()
     {
-        // The one order every target has (DOCS.md, "When a static constructor runs").
+        // The one order every target has (SPEC.md, "When a static constructor runs").
         JavaTestEnvironment.SkipWithoutJdk();
         JavaTestEnvironment.AssertRuns("Runtime/StaticConstructorOrder", BuildOptions.Default);
     }
