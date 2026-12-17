@@ -198,7 +198,7 @@ A core library can give a field of another object a name of its own: a property 
 
 **`switch` is over an integer, a `char`, an enum, a `bool` or a `string`, with constants as labels.** `switch` over a `double` or another type is refused. `CS2X2001`.
 
-**`foreach` is over an array, a string, or a type that declares a public `GetEnumerator()` itself.** `CS2X2001`. An interface is never the type of a value, so nothing is enumerated through `IEnumerable<T>`.
+**`foreach` is over an array, a string, or a type that declares a public `GetEnumerator()` itself.** `CS2X2001`. An interface is never the type of a value: a parameter of the type `IEnumerable<T>` is enumerated as the type of its argument.
 
 **In a build without `try` and `catch`, a `catch` clause is never entered and `throw` ends the program.** A `finally` block still runs on every way out that is no exception. This is the BrightScript target only: the platform `roku-7.1`, or `--no-try-catch`. `DOCS.md` has it under "A program without try and catch".
 
