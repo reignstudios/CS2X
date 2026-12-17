@@ -189,6 +189,8 @@ public sealed class DocsTests
 
     private static string Spec => TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(TestEnvironment.RepositoryRoot, "SPEC.md")));
 
+    private static string Agents => TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(TestEnvironment.RepositoryRoot, "AGENTS.md")));
+
     /// <summary>
     /// The errors of the language: every rule of the analyzers of every target (CS2X1xxx), and
     /// what the compiler reports when it reads a program (CS2X2001, CS2X2002). The errors of an
@@ -301,6 +303,14 @@ public sealed class DocsTests
             .Distinct().ToArray();
         Assert.True(fromSpec.Count >= 6, "The pointers of SPEC.md to DOCS.md were not found.");
         Assert.All(fromSpec, section => Assert.Contains(section, docs));
+
+        // AGENTS.md: `SPEC.md` ("Tuples"), and `SPEC.md`, "C# features that are refused".
+        IReadOnlyList<string> fromAgents = Named(Agents, "`SPEC\\.md` \\((\"[^\"\n]+\")\\)")
+            .Concat(Named(Agents, "`SPEC\\.md`, (\"[^\"\n]+\")"))
+            .Concat(Named(Agents, "`SPEC\\.md` lists the differences \\((\"[^\"\n]+\")\\)"))
+            .Distinct().ToArray();
+        Assert.True(fromAgents.Count >= 6, "The pointers of AGENTS.md to SPEC.md were not found.");
+        Assert.All(fromAgents, section => Assert.Contains(section, spec));
     }
 
     /// <summary>
