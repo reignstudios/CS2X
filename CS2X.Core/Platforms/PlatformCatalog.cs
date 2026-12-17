@@ -203,7 +203,7 @@ public static class PlatformCatalog
     private const string MacOSDocumentation = "macOS Big Sur 11 release notes and \"macOS Big Sur is compatible with these computers\" (Apple): macOS 11 runs on Macs with an Intel processor (x64) and is the first macOS for Macs with Apple silicon (ARM64). No instruction set is named. The manual pages of macOS: pthread(3), sigaction(2), pthread_kill(2), sem_open(2), mmap(2), clock_gettime(3), uname(3) and sysctlbyname(3) are what a program uses of the system. Programs are built with the Clang of Xcode 26.1 and tested on macOS 26.7 (x64) and macOS 27.2 (ARM64)";
 
     private const string WebAssemblySpecification = "WebAssembly Core Specification, version 2.0 (W3C): 32-bit linear memory. Threads are a separate proposal (shared memory and atomic instructions), which Emscripten's pthreads use";
-    private const string AsmJsSpecification = "asm.js, Working Draft of 18 August 2014 (asmjs.org), the last one: a typed-array heap of a fixed size, one thread";
+    private const string AsmJsSpecification = "asm.js, Working Draft of 18 August 2014 (asmjs.org), the last one: a typed-array heap of a fixed size, one thread. Programs are tested in the asm.js compiler of Firefox 147 and run in nothing else";
     private const string NativeClientDocumentation = "Native Client SDK, pepper_37 (Google): programs are built per architecture (x86-32, x86-64, ARM) or as portable bitcode, use ILP32 on every architecture, and have POSIX threads";
 
     private const string JavaScriptCompatibility = "MDN browser compatibility data (developer.mozilla.org): String.prototype.repeat, startsWith and endsWith in Chrome 41, Firefox 24, Safari 9, node.js 4; String.prototype.includes in Firefox 40; Math.imul, Math.fround, Math.trunc, WeakMap and ArrayBuffer.isView in older versions of each. ECMAScript 2015 (ECMA-262, 6th edition) is the edition that has them all";
@@ -256,7 +256,7 @@ public static class PlatformCatalog
 
         new HostedPlatform("wasm", "2.0", null, "WebAssembly 2.0, in a browser or node.js",
             HostedCode.WebAssembly, null, 32, ThreadSupport.Preemptive, new[] { WebAssemblySpecification }),
-        new HostedPlatform("asmjs", "", null, "asm.js, in a browser or node.js",
+        new HostedPlatform("asmjs", "", null, "asm.js, in a browser that compiles asm.js (Firefox)",
             HostedCode.AsmJs, null, 32, ThreadSupport.None, new[] { AsmJsSpecification }),
         new HostedPlatform("nacl", "37", "x64", "Native Client with Pepper 37 (Chrome 37 and later), x64",
             HostedCode.NativeClient, CpuArchitecture.X64, 32, ThreadSupport.Preemptive, new[] { NativeClientDocumentation }),

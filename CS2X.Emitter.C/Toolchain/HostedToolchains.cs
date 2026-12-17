@@ -18,8 +18,10 @@ public sealed class HostedTools
 
     /// <summary>
     /// What starts a program, before the program's file and its arguments: node.js for
-    /// WebAssembly and asm.js, the loader of the Native Client SDK (sel_ldr) for a .nexe.
-    /// Empty when nothing on this machine can run a program of the compiler.
+    /// WebAssembly, the loader of the Native Client SDK (sel_ldr) for a .nexe.
+    /// Empty when nothing on this machine can run a program of the compiler, and always for
+    /// asm.js: its programs are for the asm.js compiler of a browser, and CS2X runs them in
+    /// nothing else (<see cref="CToolchainLocator.AsmJsRunNote"/>).
     /// </summary>
     public IReadOnlyList<string> RunCommand { get; init; } = Array.Empty<string>();
 
@@ -70,7 +72,8 @@ public sealed class HostedTools
 ///                Emscripten 1.x and the PNaCl drivers of the Native Client SDK need a Python
 ///                2.7: CS2X_PYTHON2, python2 or python on PATH when it is 2.7, the installation
 ///                the registry names (Windows: Python\PythonCore\2.7\InstallPath), C:\Python27.
-///   node.js      runs WebAssembly and asm.js programs, and is used by Emscripten 1.x itself.
+///   node.js      runs WebAssembly programs, and is used by Emscripten 1.x itself: the compiler
+///                of asm.js needs it to build a program, and no asm.js program is run with it.
 ///                CS2X_NODE, the node.js of the Emscripten's own emsdk, node on PATH.
 ///
 /// Nothing is installed, and nothing is written into an SDK. What an Emscripten builds on first
@@ -342,15 +345,24 @@ public static partial class CToolchainLocator
 
     private static string? EmsdkNode(string? emsdk) => EmsdkTool(emsdk, "node", "node.exe", Path.Combine("bin", "node.exe"), Path.Combine("bin", "node"));
 
-    /// <summary>What runs a WebAssembly or asm.js program: CS2X_NODE, the node.js of the Emscripten's own emsdk, or the one FindNode finds.</summary>
-    private static IReadOnlyList<string> NodeRunCommand(string? emsdk, List<string> notes, string compiler, out string runNote)
+    /// <summary>What runs a WebAssembly program: CS2X_NODE, the node.js of the Emscripten's own emsdk, or the one FindNode finds.</summary>
+    private static IReadOnlyList<string> NodeRunCommand(string? emsdk, List<string> notes, out string runNote)
     {
         string? pinned = Setting("CS2X_NODE");
         string? node = pinned != null ? (File.Exists(pinned) ? Path.GetFullPath(pinned) : null) : EmsdkNode(emsdk) ?? FindNode();
         runNote = node == null ? "node.js was not found (set CS2X_NODE to its executable); it runs the program." : "";
-        if (node == null) notes.Add(compiler + ": " + runNote);
+        if (node == null) notes.Add(EmscriptenName + ": " + runNote);
         return node == null ? Array.Empty<string>() : new[] { node };
     }
+
+    /// <summary>
+    /// Why no asm.js program is run by cs2x. asm.js is for the engines that compile it ahead of
+    /// time, the asm.js compiler of Firefox and of Firefox OS; WebAssembly took its place
+    /// everywhere else. So a program is run by the page written next to it, in such a browser,
+    /// and by nothing else: node.js is not that engine, and nothing is run, tuned or tested
+    /// for another one. node.js is still looked for, because Emscripten 1.x builds with it.
+    /// </summary>
+    public const string AsmJsRunNote = "An asm.js program is for the asm.js compiler of a browser (Firefox): the page written next to it loads it there.";
 
     private static CToolchain? FindEmscripten(List<string> notes)
     {
@@ -409,7 +421,7 @@ public static partial class CToolchainLocator
             return null;
         }
 
-        IReadOnlyList<string> run = NodeRunCommand(emsdk, notes, EmscriptenName, out string runNote);
+        IReadOnlyList<string> run = NodeRunCommand(emsdk, notes, out string runNote);
         return new CToolchain(CCompilerKind.Clang, python, version, environment)
         {
             HostedName = EmscriptenName,
@@ -577,14 +589,14 @@ public static partial class CToolchainLocator
             return null;
         }
 
-        IReadOnlyList<string> run = NodeRunCommand(emsdk, notes, FastcompName, out string runNote);
+        // node.js is for the build alone (the configuration above): nothing here runs the program.
         return new CToolchain(CCompilerKind.Clang, python, version, environment)
         {
             HostedName = FastcompName,
             Hosted = HostedCode.AsmJs,
             Triple = "asmjs-unknown-emscripten",
             CompilerArguments = new[] { script },
-            Tools = new HostedTools { Root = root, RunCommand = run, RunNote = runNote }
+            Tools = new HostedTools { Root = root, RunNote = AsmJsRunNote }
         };
     }
 

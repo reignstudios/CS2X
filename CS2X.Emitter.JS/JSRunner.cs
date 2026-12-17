@@ -4,7 +4,7 @@ namespace CS2X.Emitter.JS;
 /// Runs an emitted JavaScript program with node.js: what "cs2x --run" and the tests do. A
 /// browser runs the same file from the page that is written next to it.
 ///
-/// node.js is looked for as the C emitter looks for it for asm.js and WebAssembly programs, in
+/// node.js is looked for as the C emitter looks for it for WebAssembly programs, in
 /// code of its own (emitters share no source):
 ///
 ///   CS2X_NODE      the executable to use. When it is set, nothing else is looked at.

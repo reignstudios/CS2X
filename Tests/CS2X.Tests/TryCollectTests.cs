@@ -20,7 +20,8 @@ namespace CS2X.Tests;
 ///     Windows, BoehmGC            AppTests in a test run with CS2X_TEST_GC=boehm
 ///     nacl-37-x64, pnacl-37           HostedAppTests; here in stress mode
 ///   a shadow stack
-///     wasm-2.0, asmjs             HostedAppTests; ShadowStackTests in stress mode
+///     wasm-2.0                    HostedAppTests; ShadowStackTests in stress mode
+///     asmjs                       FirefoxAsmJsTests (an asm.js program runs in Firefox only)
 ///
 /// The stress mode is PortableGC's, so these tests are the same in a test run with BoehmGC.
 /// </summary>

@@ -8,7 +8,8 @@ namespace CS2X.Tests;
 /// <summary>
 /// The thread applications (Tests/Threads) built for a hosted platform and
 /// run by what runs such a program on this machine (see HostedAppTests), with the threads the
-/// platform has:
+/// platform has. The programs for asm.js are run in Firefox, as every asm.js program is
+/// (BrowserProgram), and are skipped without CS2X_FIREFOX:
 ///
 ///   wasm-2.0                real threads (POSIX threads of Emscripten, each a worker of the
 ///                           host), a shadow stack
@@ -17,7 +18,8 @@ namespace CS2X.Tests;
 ///   nacl-37-x86             as nacl-37-x64; built and not run on a 64-bit machine
 ///   asmjs                   no threads: every thread of the program on one, without stack
 ///                           switching (nested). Programs that kind cannot run say so and end
-///                           (expected.nested.txt)
+///                           (expected.nested.txt). It is the one platform whose own threads
+///                           are that emulation, so every build of it is run here for it
 ///
 /// No hosted platform can suspend a thread, so with PortableGC the real threads of a program
 /// stop for a collection when the collector asks them to (cs2x_gc_portable.h, "Real threads
@@ -72,9 +74,39 @@ public abstract class HostedThreadTests
             _ => own
         };
 
-        ThreadSetup.BuildRunAndCompare(
-            program, setup, BuildOptions.Parse(optionsName), COutputMode.SingleFile, toolchain, platform,
-            variant: stress ? TestEnvironment.StressVariant : null);
+        BuildOptions options = BuildOptions.Parse(optionsName);
+        string? variant = stress ? TestEnvironment.StressVariant : null;
+        if (platform.Code == HostedCode.AsmJs)
+        {
+            ShowsInFirefox(program, setup, options, variant, platform, toolchain);
+            return;
+        }
+
+        ThreadSetup.BuildRunAndCompare(program, setup, options, COutputMode.SingleFile, toolchain, platform, variant: variant);
+    }
+
+    /// <summary>
+    /// The same as ThreadSetup.BuildRunAndCompare for a program that only a browser runs: the
+    /// page of the program is loaded in Firefox, and what it shows is compared with the same
+    /// files. A page shows standard output and standard error as one text.
+    /// </summary>
+    private static void ShowsInFirefox(string program, ThreadSetup threads, BuildOptions options, string? variant, HostedPlatform platform, CToolchain toolchain)
+    {
+        string firefox = BrowserProgram.FirefoxForAsmJs();
+        CCompileResult compiled = TestEnvironment.Transpile(program, COutputMode.SingleFile, options, variant, platform, threads);
+        Assert.True(compiled.Success, "Transpiling failed:\n" + string.Join("\n", compiled.Diagnostics));
+
+        string? expected = TestEnvironment.ThreadFile(program, "expected", "txt", threads);
+        Assert.True(expected != null, $"'{program}' has no expected.txt.");
+        string? exitCode = TestEnvironment.ThreadFile(program, "exitcode", "txt", threads);
+        int expectedExitCode = exitCode == null ? 0 : int.Parse(exitCode.Trim());
+        string? expectedError = TestEnvironment.ThreadFile(program, "stderr", "txt", threads);
+
+        for (int i = 0; i < threads.Runs; i++)
+        {
+            BrowserRun run = BrowserProgram.RunAsmJs(compiled.Emit!, toolchain, firefox);
+            BrowserProgram.AssertShows(run, expected!, expectedExitCode, expectedError);
+        }
     }
 }
 

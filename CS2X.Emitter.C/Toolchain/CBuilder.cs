@@ -53,8 +53,9 @@ public sealed class CBuildResult
 
     /// <summary>
     /// What starts the program, before the program's own arguments: the executable itself, or
-    /// for a hosted platform what runs it with the program's file (node.js, the Native Client
-    /// loader). Empty when nothing on this machine can run it; <see cref="CannotRun"/> says why.
+    /// for a hosted platform what runs it with the program's file (node.js for WebAssembly, the
+    /// Native Client loader). Empty when nothing on this machine can run it, and for every
+    /// asm.js program, which only a browser runs; <see cref="CannotRun"/> says why.
     /// </summary>
     public IReadOnlyList<string> RunCommand { get; init; } = Array.Empty<string>();
 

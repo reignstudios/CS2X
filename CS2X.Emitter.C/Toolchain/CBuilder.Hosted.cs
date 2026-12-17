@@ -11,7 +11,9 @@ namespace CS2X.Emitter.C.Toolchain;
 //
 //   platform   compiler        what is built                      what runs it here
 //   wasm       emcc            NAME-emcc.js and NAME-emcc.wasm    node.js
-//   asmjs      emcc-fastcomp   NAME-emcc-fastcomp.js              node.js
+//   asmjs      emcc-fastcomp   NAME-emcc-fastcomp.js              nothing: it is for the asm.js
+//                                                                 compiler of a browser (Firefox),
+//                                                                 which loads its page
 //   nacl       nacl-gcc        NAME-nacl-gcc.nexe                 the loader of the SDK (sel_ldr)
 //   pnacl      pnacl-clang     NAME-pnacl-clang.pexe, and that    the loader of the SDK, with the
 //                              translated to machine code of      translated program

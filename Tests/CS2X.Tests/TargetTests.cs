@@ -160,7 +160,7 @@ public sealed class TargetTests
         Assert.Equal(PlatformCatalog.Names.Max(name => name.Length) + 2, CS2X.CLI.Program.PlatformColumnWidth);
         Assert.Contains("linux-standard-riscv64  Linux with a standard kernel and C library, as on a PC, riscv64; CPU: the base of the architecture", lines);
         Assert.Contains("linux-embedded-riscv64  Linux on an embedded device, riscv64; CPU: the base of the architecture", lines);
-        Assert.Contains("asmjs                   asm.js, in a browser or node.js; built with emcc-fastcomp", lines);
+        Assert.Contains("asmjs                   asm.js, in a browser that compiles asm.js (Firefox); built with emcc-fastcomp", lines);
         foreach (string line in lines.Take(PlatformCatalog.Names.Count))
         {
             Assert.Equal(' ', line[CS2X.CLI.Program.PlatformColumnWidth - 1]);

@@ -12,13 +12,22 @@ namespace CS2X.Tests;
 /// platform has its stack and registers read, and no option of a build changes either
 /// (CPlatformSettings.HasStackScan). So it is tested for those two platforms only.
 ///
-/// Every test application is built for both and run in the collector's stress mode
+/// Every test application is built for WebAssembly and run in the collector's stress mode
 /// (CEmitterOptions.CollectorStress): a collection at every allocation, and what it frees is
 /// overwritten. These are builds with PortableGC for platforms that have no other collector,
 /// so a test run with BoehmGC has none of them (TestEnvironment.HostedInThisRun). A reference the generated code does
 /// not show the collector is then used after its object was overwritten, and the program prints
 /// something else or ends with an error. Without the SDK of a platform its tests are reported
 /// as skipped (TestEnvironment.HostedToolchain).
+///
+/// The applications are not run that way for asm.js. The generated C of an application is the
+/// same for both platforms, line for line but the one that names the platform, and the shadow
+/// stack is plain C of the generated code and the collector, which a compiler adds nothing
+/// to, so the builds for WebAssembly are the test of it. An asm.js program runs in a browser
+/// only (BrowserProgram), and every such run is a start of Firefox. What asm.js has of its
+/// own under the shadow stack is the threads of a program taking turns on one thread, and
+/// those are run for it in the stress mode: AsmJsThreadTests. The tests below that read
+/// generated C read that of asm.js too.
 /// </summary>
 public sealed class ShadowStackTests
 {
@@ -30,9 +39,12 @@ public sealed class ShadowStackTests
     /// <summary>True when the programs of the platforms with a shadow stack are built and run in this test run.</summary>
     public static bool InThisRun => TestEnvironment.HostedInThisRun;
 
+    /// <summary>The ones whose applications are run in the stress mode: see above.</summary>
+    public static readonly string[] StressPlatforms = { "wasm-2.0" };
+
     public static IEnumerable<TheoryDataRow<string, string, bool>> Apps()
     {
-        foreach (string platform in Platforms)
+        foreach (string platform in StressPlatforms)
         {
             foreach (string app in TestEnvironment.AppNames())
             {

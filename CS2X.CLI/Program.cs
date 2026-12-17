@@ -1134,7 +1134,7 @@ public static class Program
             if (toolchain != null && toolchain.CannotBuildFor(hosted) is string refusal && !hostedNotes.Contains(refusal)) hostedNotes.Add(refusal);
             bool builds = toolchain != null && toolchain.CannotBuildFor(hosted) == null;
             hostedLines.Add("  " + PlatformColumn(hosted.Name) + (builds
-                ? toolchain!.Name + (toolchain.Tools is { RunCommand.Count: > 0 } tools ? "; run by " + Path.GetFileName(tools.RunCommand[0]) : "; built only, nothing here runs it")
+                ? toolchain!.Name + (toolchain.Tools is { RunCommand.Count: > 0 } tools ? "; run by " + Path.GetFileName(tools.RunCommand[0]) : hosted.Code == HostedCode.AsmJs ? "; built only, a browser runs it" : "; built only, nothing here runs it")
                 : "none"));
             if (builds && !toolchains.Contains(toolchain!) && !hostedShown.Contains(toolchain!.Name))
             {
@@ -1447,7 +1447,10 @@ public static class Program
                                          2010 (CS2X_DXSDK, else DXSDK_DIR, else its folder under
                                          Program Files). The option names one: fxc, dxc or auto.
                   --run                  run the executable after building it (implies --compiler
-                                         auto). For the target js: run the program with node.js
+                                         auto). An asmjs program is built and not run: it is for
+                                         the asm.js compiler of a browser (Firefox), which loads
+                                         the page written next to it.
+                                         For the target js: run the program with node.js
                                          (CS2X_NODE, else node on PATH). For the target java: run
                                          the .jar with the Java virtual machine of the same JDK.
                                          For the target python: run the program with the Python

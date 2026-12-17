@@ -6,9 +6,14 @@ using Xunit;
 namespace CS2X.Tests;
 
 /// <summary>
-/// The test applications built for the hosted platforms (WebAssembly, asm.js, Native Client and
-/// Portable Native Client) and run by what runs such a program on this machine: node.js for the
-/// first two, the loader of the Native Client SDK for the others.
+/// The test applications built for the hosted platforms that something on a machine runs
+/// without a browser (WebAssembly, Native Client and Portable Native Client), and run by it:
+/// node.js for the first, the loader of the Native Client SDK for the others.
+///
+/// asm.js is not among them. An asm.js program is for the asm.js compiler of a browser, so it
+/// is run in Firefox and in nothing else (FirefoxAsmJsTests, which runs every application
+/// here, and BrowserProgram); cs2x builds it with its page and does not run it, which is the
+/// last test here.
 ///
 /// Each platform has one compiler, from an SDK that CS2X finds and does not install
 /// (CToolchainLocator.FindHosted). A platform whose SDK is not on the machine is reported as
@@ -32,6 +37,8 @@ public sealed class HostedAppTests
     {
         foreach (HostedPlatform platform in PlatformCatalog.All.OfType<HostedPlatform>())
         {
+            // An asm.js program is run in a browser only (FirefoxAsmJsTests).
+            if (platform.Code == HostedCode.AsmJs) continue;
             foreach (string app in TestEnvironment.AppNames()) yield return new TheoryDataRow<string, string>(platform.Name, app);
         }
     }
@@ -64,5 +71,35 @@ public sealed class HostedAppTests
         Assert.Equal(TestEnvironment.ExpectedOutput(program, options), TestEnvironment.NormalizeNewlines(run.StandardOutput));
         int expectedExitCode = TestEnvironment.ExpectedExitCode(program);
         Assert.True(expectedExitCode == run.ExitCode, $"Exit code {run.ExitCode}, expected {expectedExitCode}.\nStandard error:\n{run.StandardError}");
+    }
+
+    /// <summary>
+    /// The compiler of asm.js has nothing that runs its programs, whatever the machine has
+    /// (node.js is there: the compiler needs it to build). "cs2x --run" builds the program and
+    /// its page, says that a browser runs it, and ends as it does for every program nothing
+    /// here runs.
+    /// </summary>
+    [TheoryWhen(nameof(InThisRun))]
+    [InlineData("asmjs")]
+    public void An_asm_js_program_is_built_with_its_page_and_run_by_nothing_but_a_browser(string name)
+    {
+        HostedPlatform platform = Assert.IsType<HostedPlatform>(PlatformCatalog.Find(name));
+        CToolchain toolchain = TestEnvironment.HostedToolchain(platform);
+        Assert.NotNull(toolchain.Tools);
+        Assert.Empty(toolchain.Tools!.RunCommand);
+        Assert.Equal(CToolchainLocator.AsmJsRunNote, toolchain.Tools.RunNote);
+
+        string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "cli", "asmjs-run");
+        if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+        TestEnvironment.CommandLineResult run = TestEnvironment.CommandLine(TestEnvironment.ProgramDirectory("Apps/HelloWorld"), "-o", directory, "--platform", name, "--run");
+        Assert.Equal(3, run.ExitCode);
+        Assert.Equal("cs2x: the program was built and cannot be run here. " + CToolchainLocator.AsmJsRunNote + "\n", run.Error);
+        Assert.Contains("HelloWorld-emcc-fastcomp.html loads the program in its host\n", run.Output);
+        Assert.True(File.Exists(Path.Combine(directory, "HelloWorld-emcc-fastcomp.js")));
+        Assert.True(File.Exists(Path.Combine(directory, "HelloWorld-emcc-fastcomp.html")));
+        Assert.DoesNotContain("Hello, World!", run.Output);
+
+        TestEnvironment.CommandLineResult toolchains = TestEnvironment.CommandLine("toolchains");
+        Assert.Contains("\n" + "  " + TestEnvironment.PlatformLine(name, "emcc-fastcomp; built only, a browser runs it") + "\n", toolchains.Output);
     }
 }

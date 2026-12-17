@@ -262,7 +262,8 @@ public enum HostedCode
 
 /// <summary>
 /// A platform whose programs do not run on an operating system but inside a host: a browser, or
-/// a program that stands in for one (node.js, the loader of the Native Client SDK). The host is
+/// a program that stands in for one (node.js for WebAssembly, the loader of the Native Client
+/// SDK; an asm.js program has the browser only). The host is
 /// what starts the program, gives it memory and a console, and decides which machines it runs
 /// on; the program never sees the operating system.
 ///

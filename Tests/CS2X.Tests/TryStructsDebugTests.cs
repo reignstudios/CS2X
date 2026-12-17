@@ -13,6 +13,11 @@ namespace CS2X.Tests;
 /// how the C compiler keeps the local, and a compiler keeps it differently with and without
 /// optimization. The optimized builds of the application are the tests of every application
 /// (AppTests, HostedAppTests and the others); these are the builds without optimization.
+///
+/// The program for asm.js is run in Firefox, as every asm.js program is (BrowserProgram), and
+/// is skipped without CS2X_FIREFOX. It is the one build without optimization that is tested
+/// for that platform, and it is no asm.js: Firefox runs it as plain JavaScript
+/// (BrowserProgram.RunAsmJs).
 /// </summary>
 public sealed class TryStructsDebugTests
 {
@@ -54,11 +59,19 @@ public sealed class TryStructsDebugTests
     public void Builds_for_a_hosted_platform_without_optimization_and_prints_the_expected_output(string name)
     {
         HostedPlatform platform = Assert.IsType<HostedPlatform>(PlatformCatalog.Find(name));
+        string? firefox = platform.Code == HostedCode.AsmJs ? BrowserProgram.FirefoxForAsmJs() : null;
         CToolchain toolchain = TestEnvironment.HostedToolchain(platform);
 
         BuildOptions options = TestEnvironment.RequiredOptions(Program);
         CCompileResult compiled = TestEnvironment.Transpile(Program, COutputMode.SingleFile, options, Variant, platform);
         Assert.True(compiled.Success, "Transpiling failed:\n" + string.Join("\n", compiled.Diagnostics));
+
+        if (firefox != null)
+        {
+            BrowserRun shown = BrowserProgram.RunAsmJs(compiled.Emit!, toolchain, firefox, optimize: false);
+            BrowserProgram.AssertShows(shown, TestEnvironment.ExpectedOutput(Program, options), 0);
+            return;
+        }
 
         CBuildResult built = CBuilder.Build(compiled.Emit!, toolchain, new CBuildOptions { Optimize = false });
         Assert.True(built.Success, $"Building for {platform.Name} failed:\n{built.Log}");
