@@ -10,7 +10,7 @@ using Microsoft.CodeAnalysis.Operations;
 namespace CS2X.Analyzer.HLSL;
 
 /// <summary>
-/// The rules only a shader has (CS2X1050 to CS2X1059). HLSL has functions, structs and numbers
+/// The rules only a shader has (CS2X1050 to CS2X1058). HLSL has functions, structs and numbers
 /// and nothing else, so beyond what every target leaves out a shader project has:
 ///
 ///   Classes only as shaders (a class that derives from CS2X.Shader) and as static classes.

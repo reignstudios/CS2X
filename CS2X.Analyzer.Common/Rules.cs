@@ -70,7 +70,7 @@ public static partial class Rules
     // until the C target got using statements and declarations, and then lock statements with threads.
     public static readonly DiagnosticDescriptor ExceptionFilter = Unsupported("CS2X1014", "Exception filters ('when')");
     public static readonly DiagnosticDescriptor Checked = Rule("CS2X1015", "'checked' is not supported",
-        "'checked' is not supported by the CS2X " + Target + " target; integer arithmetic always wraps");
+        "'checked' is not supported by the CS2X " + Target + " target; no target checks its numbers, and a number that leaves its range does what the number of the target does");
     public static readonly DiagnosticDescriptor MultiDimensionalArray = Rule("CS2X1016", "Multi-dimensional arrays are not supported",
         "Multi-dimensional arrays are not supported by the CS2X " + Target + " target; use an array of arrays or compute the index");
     public static readonly DiagnosticDescriptor RefLocal = Unsupported("CS2X1017", "ref locals, ref returns and ref structs");
@@ -87,8 +87,8 @@ public static partial class Rules
         "Alignment and format specifiers in interpolated strings are not supported by the CS2X " + Target + " target");
     public static readonly DiagnosticDescriptor CollectionExpression = Rule("CS2X1025", "Collection expressions are not supported",
         "Collection expressions are not supported by the CS2X " + Target + " target; use 'new T[] { ... }'");
-    public static readonly DiagnosticDescriptor InterfaceMember = Rule("CS2X1026", "Interfaces can only declare instance methods and properties",
-        "Interface member '{0}' is not supported by the CS2X " + Target + " target: interfaces are type classes and can only declare instance methods and properties without a body");
+    public static readonly DiagnosticDescriptor InterfaceMember = Rule("CS2X1026", "Interfaces can only declare instance methods, properties and indexers",
+        "Interface member '{0}' is not supported by the CS2X " + Target + " target: interfaces are type classes and can only declare instance methods, properties and indexers without a body");
     public static readonly DiagnosticDescriptor PrimaryConstructor = Unsupported("CS2X1027", "Primary constructors");
     // A property whose accessors have no body is a field, and one whose accessors have bodies is
     // methods (SPEC.md, "Properties and indexers"). C# 14 has a third kind, which has both a body
