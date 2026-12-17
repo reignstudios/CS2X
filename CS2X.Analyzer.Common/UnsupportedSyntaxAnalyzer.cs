@@ -325,10 +325,11 @@ public sealed class UnsupportedSyntaxAnalyzer : DiagnosticAnalyzer
         if (declaration.Parent is InterfaceDeclarationSyntax) return;
 
         string? overridable = null;
+        bool partial = false;
         foreach (SyntaxToken modifier in declaration.Modifiers)
         {
-            // The two halves of a partial property are one property, which the half with the bodies decides.
-            if (modifier.IsKind(SyntaxKind.AbstractKeyword) || modifier.IsKind(SyntaxKind.ExternKeyword) || modifier.IsKind(SyntaxKind.PartialKeyword)) return;
+            if (modifier.IsKind(SyntaxKind.AbstractKeyword) || modifier.IsKind(SyntaxKind.ExternKeyword)) return;
+            if (modifier.IsKind(SyntaxKind.PartialKeyword)) partial = true;
             if (modifier.IsKind(SyntaxKind.VirtualKeyword) || modifier.IsKind(SyntaxKind.OverrideKeyword)) overridable ??= modifier.ValueText;
         }
 
@@ -345,6 +346,8 @@ public sealed class UnsupportedSyntaxAnalyzer : DiagnosticAnalyzer
 
         if (!anyBody)
         {
+            // The two halves of a partial property are one property, which the half with the bodies decides.
+            if (partial) return;
             if (overridable != null) context.ReportDiagnostic(Diagnostic.Create(Rules.FieldProperty, declaration.Identifier.GetLocation(), declaration.Identifier.ValueText, overridable));
             return;
         }

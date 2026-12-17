@@ -53,6 +53,23 @@ public class Counter
     public void Add(int amount) { Count += amount; }
 }
 
+// The two halves of a partial property are one property: the half with the bodies decides.
+public abstract partial class Parts
+{
+    public partial int Whole { get; set; }
+    public virtual partial int Open { get; }
+    public partial int Hidden { get; set; }
+}
+
+public abstract partial class Parts
+{
+    private int whole;
+
+    public partial int Whole { get { return whole; } set { whole = value; } }
+    public virtual partial int Open { get { return 1; } }
+    public partial int Hidden { get => field; set => field = value; } // expect: CS2X1028
+}
+
 public static class Program
 {
     private static int Grow(ISized sized) { sized.Size += 5; return sized.Size; }

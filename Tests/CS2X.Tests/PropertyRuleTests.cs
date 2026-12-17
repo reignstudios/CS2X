@@ -71,7 +71,7 @@ public sealed class PropertyRuleTests
             if (!match.Success) continue;
             foreach (string id in match.Groups["ids"].Value.Split(new[] { ' ', ',' }, StringSplitOptions.RemoveEmptyEntries)) expected.Add($"line {i + 1}: {id}");
         }
-        Assert.Equal(11, expected.Count);
+        Assert.Equal(12, expected.Count);
 
         FrontEndResult result = Load(target, withAnalyzers: true);
         Assert.Null(result.Program);
