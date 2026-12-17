@@ -488,7 +488,7 @@ Only what a C# programmer meets in the language is here. The collection types, t
 
 ## Native code
 
-**A project has no native code of its own on the JS, Java, Python, BrightScript and HLSL targets.** An `extern` member in a project is refused there (`CS2X1040`): those targets have native code in their core library only. On the C target a project can declare an `extern` method with `[CS2X.Native("name")]`, which names the C function; one without the attribute is refused (`CS2X2001`).
+**A project has no native code of its own on the JS, Java, Python, BrightScript and HLSL targets.** An `extern` member in a project is refused there (`CS2X1040`): those targets have native code in their core library only. The C target has no such rule: an `extern` method there is a call of the C function that `[CS2X.Native("name")]` names, and one without the attribute is refused (`CS2X2001`). CS2X writes the call and nothing else: it does not declare the function and includes no header for it.
 
 ## HLSL shaders
 
