@@ -304,6 +304,11 @@ public sealed class DocsTests
         Assert.True(fromSpec.Count >= 6, "The pointers of SPEC.md to DOCS.md were not found.");
         Assert.All(fromSpec, section => Assert.Contains(section, docs));
 
+        // DOCS.md: under "Options", for a section of its own, which a section that moved or was renamed no longer is.
+        IReadOnlyList<string> own = Named(Docs, "under (\"[^\"\n]+\")").ToArray();
+        Assert.True(own.Count >= 4, "The pointers of DOCS.md to its own sections were not found.");
+        Assert.All(own, section => Assert.True(docs.Contains(section) || spec.Contains(section), "DOCS.md names the section \"" + section + "\", which no document has."));
+
         // AGENTS.md: `SPEC.md` ("Tuples"), and `SPEC.md`, "C# features that are refused".
         IReadOnlyList<string> fromAgents = Named(Agents, "`SPEC\\.md` \\((\"[^\"\n]+\")\\)")
             .Concat(Named(Agents, "`SPEC\\.md`, (\"[^\"\n]+\")"))

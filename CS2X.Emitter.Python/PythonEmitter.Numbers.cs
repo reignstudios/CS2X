@@ -41,7 +41,7 @@ namespace CS2X.Emitter.Python;
 // ordinary values: "/" and "%" round towards zero where an operand is negative ("//" and "%" of
 // Python round down), and "~" of a uint or ulong turns its 32 or 64 bits.
 //
-// What Python does differently from C# in a rare case is left as it is (see DOCS.md, "Python"):
+// What Python does differently from C# in a rare case is left as it is (see SPEC.md, "Floating point (Python target)"):
 // a division by zero and other errors of floating point operations are errors of Python, a
 // floating point value outside the range of int or long converts to a number outside that range,
 // and the count of a shift is used as it is (C# uses its lowest five or six bits).

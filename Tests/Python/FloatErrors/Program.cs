@@ -1,6 +1,6 @@
 using System;
 
-// Where the Python target differs from .NET in floating-point arithmetic (DOCS.md, "Python"):
+// Where the Python target differs from .NET in floating-point arithmetic (SPEC.md, "Floating point (Python target)"):
 // .NET gives infinity or NaN where Python raises an error of its own. The program does not
 // test for it, because the test would cost time in every division. No catch of the program
 // sees the error; the finally blocks run, and Python ends the program with exit code 1.
