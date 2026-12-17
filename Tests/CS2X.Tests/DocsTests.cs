@@ -236,6 +236,7 @@ public sealed class DocsTests
         Assert.Contains("CS2X1029", errors);
         Assert.Contains("CS2X1039", errors);
         Assert.Contains("CS2X1040", errors); // every target but C
+        Assert.Contains("CS2X1041", errors); // every target but C
         Assert.Contains("CS2X1058", errors); // HLSL
         Assert.Contains("CS2X2001", errors); // the compiler
         Assert.Contains("CS2X2002", errors);

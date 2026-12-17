@@ -27,6 +27,10 @@ public static partial class Rules
     public static readonly DiagnosticDescriptor NativeCode = Rule("CS2X1040", "An extern member needs [CS2X.Native]",
         "'{0}' is extern and has no [CS2X.Native(\"...\")] attribute, so the CS2X HLSL target has nothing to write for it: name what it is in HLSL with the attribute, or give it a body");
 
+    // {0} is the constructor, {1} its type.
+    public static readonly DiagnosticDescriptor NativeConstructor = Rule("CS2X1041", "An extern constructor needs a native type",
+        "'{0}' is an extern constructor of '{1}', a type that CS2X writes itself, so there is nothing of HLSL it can make: give the type a [CS2X.Native(\"...\")] attribute that names what it is in HLSL, or give the constructor a body");
+
     // {0} is the class.
     public static readonly DiagnosticDescriptor ShaderClass = Rule("CS2X1050", "A class is a shader or a static class",
         "Class '{0}' is neither a shader nor static: the CS2X HLSL target has a class only as a shader (a class that derives from CS2X.Shader) or as a static class of functions and constants; a value is a struct");

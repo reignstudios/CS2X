@@ -1019,6 +1019,11 @@ public sealed partial class RoslynLoader
             {
                 Report(UnsupportedId, $"Extern method '{symbol.ToDisplayString()}' needs a [CS2X.Native(\"name\")] attribute naming the native function.", _currentLocation);
             }
+            else if (method.IsNativeFactory && declaringType.NativeName == null)
+            {
+                // What an extern constructor makes is a value of the target, and only a native type says what that is.
+                Report(UnsupportedId, $"Extern constructor '{symbol.ToDisplayString()}' needs a [CS2X.Native(\"name\")] attribute on its type '{declaringType.Name}' as well: it makes a value of the target, and the type has to name what that is.", _currentLocation);
+            }
         }
         else if (kind == IRMethodKind.Ordinary)
         {

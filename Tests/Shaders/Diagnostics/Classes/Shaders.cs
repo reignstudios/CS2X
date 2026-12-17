@@ -15,6 +15,13 @@ namespace Refused
         public Texture2D Shadow; // expect: CS2X1058
     }
 
+    // An extern constructor makes a value of HLSL, so its type names what that is. This one does not.
+    public struct Pair
+    {
+        public Float2 Value;
+        [Native("float2")] public extern Pair(float x, float y); // expect: CS2X1041
+    }
+
     public enum Small : byte // expect: CS2X1055
     {
         One

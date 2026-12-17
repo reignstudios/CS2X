@@ -11,12 +11,16 @@ namespace CS2X.Analyzer.Python;
 /// the attribute says and does not check that Python has it. Without the attribute there is
 /// nothing to write.
 ///
+/// Rejects an extern constructor of a type that has no [CS2X.Native] attribute as well
+/// (CS2X1041): what such a constructor makes is a value of the target, and only the type can
+/// say what that is.
+///
 /// The core library is not checked: it is the project that declares System.Object.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class NativeCodeAnalyzer : DiagnosticAnalyzer
 {
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } = ImmutableArray.Create(Rules.NativeCode);
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } = ImmutableArray.Create(Rules.NativeCode, Rules.NativeConstructor);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -34,8 +38,16 @@ public sealed class NativeCodeAnalyzer : DiagnosticAnalyzer
     {
         var method = (IMethodSymbol)context.Symbol;
         if (!method.IsExtern || method.Locations.Length == 0) return;
-        if (HasNativeName(method) || (method.AssociatedSymbol != null && HasNativeName(method.AssociatedSymbol))) return;
-        context.ReportDiagnostic(Diagnostic.Create(Rules.NativeCode, method.Locations[0], method.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)));
+        string name = method.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat);
+        if (!HasNativeName(method) && (method.AssociatedSymbol == null || !HasNativeName(method.AssociatedSymbol)))
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Rules.NativeCode, method.Locations[0], name));
+        }
+        else if (method.MethodKind == MethodKind.Constructor && !HasNativeName(method.ContainingType))
+        {
+            // What an extern constructor makes is a value of the target, and only a native type says what that is.
+            context.ReportDiagnostic(Diagnostic.Create(Rules.NativeConstructor, method.Locations[0], name, method.ContainingType.Name));
+        }
     }
 
     /// <summary>[CS2X.Native("...")] on the member, or on the property of an accessor.</summary>

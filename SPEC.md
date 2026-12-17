@@ -501,6 +501,12 @@ Only what a C# programmer meets in the language is here. The collection types, t
 
 The operands are the arguments, after the instance when the method has one. Text takes no parameter by reference. On JS, Python and BrightScript a name that starts with `cs2x_` is a function of the runtime of the core library and must be in it.
 
+**An `extern` property has the attribute on itself or on each accessor.** On the property it names what both accessors are, which fits a property that is only read: `[CS2X.Native("Math.PI")] static extern double Pi { get; }`. A property that is read and written has an attribute on each accessor, and the value written is the last operand: `static extern int Counter { [CS2X.Native("counter_get")] get; [CS2X.Native("counter_set")] set; }`. On Java, where a name alone is a static method, a field or a constant is text: `[CS2X.Native("(java.lang.Integer.MAX_VALUE)")]`. On HLSL the attribute of an instance property names the members it reads and writes: `[Native("rgb")] extern Float3 Color { get; set; }`.
+
+**An `extern` constructor makes a value of the target, so its type has the attribute as well.** `[CS2X.Native("java.lang.StringBuilder")]` on a class says that the class is that type of Java and not one CS2X writes, and `new` of it is what the attribute of the constructor names: `[CS2X.Native("new java.lang.StringBuilder()")]`. On C the type is a struct, the C type of that name, the constructor a function that returns one, and a field with the attribute the member of that name. On HLSL it is a type of HLSL and its constructor: `[Native("float4")]` on both. An `extern` constructor of a type without the attribute would make something that is not the type CS2X writes, and is refused: on JS, Java, Python, BrightScript and HLSL wherever it is declared (`CS2X1041`), on C where `Main` reaches it (`CS2X2001`).
+
+**On C a project brings the C that its attributes name.** A `CS2XNativeHeader` item of the project file is a header that becomes part of the program, and a `CS2XNativeSource` item a C file that is compiled with it. Without them, a program can name only what the header of the runtime of the core library declares, `<math.h>` among it. The other targets take files of native code from their core library only.
+
 **An `extern` member without the attribute has nothing to be written as.** It is refused: on JS, Java, Python, BrightScript and HLSL wherever it is declared (`CS2X1040`), on C where `Main` reaches it (`CS2X2001`).
 
 ## HLSL shaders

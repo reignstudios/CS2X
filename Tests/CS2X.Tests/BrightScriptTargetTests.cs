@@ -332,6 +332,34 @@ public sealed class BrightScriptTargetTests
     }
 
     [Fact]
+    public void An_extern_property_and_constructor_of_a_project_are_what_their_attributes_name()
+    {
+        // A property that is read is its text, one that is written the text of its set accessor with the value in
+        // it, and "new" of a type that is an object of BrightScript is the text of its extern constructor.
+        BrightScriptCompileResult compiled = BrightScriptTestEnvironment.Transpile("BrightScript/NativeMembers", BuildOptions.Default);
+        Assert.True(compiled.Success, "Transpiling failed:\n" + string.Join("\n", compiled.Diagnostics));
+        string source = BrightScriptTestEnvironment.Source(compiled);
+        Assert.Contains("cs2x_console_write_line(Chr(65))", source);
+        Assert.Contains("GetGlobalAA().AddReplace(\"cs2xTestCounter\", 5)", source);
+        Assert.Contains("= CreateObject(\"roArray\", 4, true)", source);
+        Assert.Contains(".Count()", source);
+    }
+
+    [Fact]
+    public void An_extern_property_and_constructor_of_a_project_run_as_what_their_attributes_name()
+    {
+        BrightScriptTestEnvironment.AssertRuns("BrightScript/NativeMembers", BuildOptions.Default);
+    }
+
+    [Fact]
+    public void An_extern_constructor_of_a_type_CS2X_writes_is_refused()
+    {
+        // What an extern constructor makes is a value of BrightScript, and only [CS2X.Native] on the type says what that is.
+        AssertRefused("BrightScript/NativeConstructor", "CS2X1041",
+            "'Table.Table()' is an extern constructor of 'Table', a type that CS2X writes itself, so there is nothing of BrightScript it can make: give the type a [CS2X.Native(\"...\")] attribute that names what it is in BrightScript, or give the constructor a body");
+    }
+
+    [Fact]
     public void A_program_that_cannot_start_a_thread_has_lock_as_its_body_and_Interlocked_as_its_code()
     {
         // A program that only names what threads have (lock, Interlocked, [ThreadStatic], Thread.Sleep) pays nothing

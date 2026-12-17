@@ -344,6 +344,29 @@ public sealed class JavaTargetTests
             "'Program.Now()' is extern and has no [CS2X.Native(\"...\")] attribute, so the CS2X Java target has nothing to write for it: name what it is in Java with the attribute, or give it a body");
     }
 
+    [Fact]
+    public void An_extern_property_and_constructor_of_a_project_are_what_their_attributes_name()
+    {
+        // A property that is read is its text, one that is written the text of its set accessor with the value in
+        // it, and a type with [CS2X.Native] is that type of Java: "new" of it is the text of its extern constructor.
+        string source = JavaTestEnvironment.Source(JavaTestEnvironment.Transpile("Java/NativeMembers", BuildOptions.Default), "program/Program.java");
+        Assert.Contains("WriteLine__Int32(java.lang.Integer.MAX_VALUE);", source);
+        Assert.Contains("java.lang.System.setProperty(\"cs2x.test.name\", \"abc\");", source);
+        Assert.Contains("java.lang.StringBuilder builder = new java.lang.StringBuilder();", source);
+        Assert.Contains("builder.length()", source);
+
+        JavaTestEnvironment.SkipWithoutJdk();
+        JavaTestEnvironment.AssertRuns("Java/NativeMembers", BuildOptions.Default);
+    }
+
+    [Fact]
+    public void An_extern_constructor_of_a_type_CS2X_writes_is_refused()
+    {
+        // What an extern constructor makes is a value of Java, and only [CS2X.Native] on the type says what that is.
+        AssertRefused("Java/NativeConstructor", "CS2X1041",
+            "'Table.Table()' is an extern constructor of 'Table', a type that CS2X writes itself, so there is nothing of Java it can make: give the type a [CS2X.Native(\"...\")] attribute that names what it is in Java, or give the constructor a body");
+    }
+
     // ---- The files of a program ---------------------------------------------------------------------------
 
     [Theory]

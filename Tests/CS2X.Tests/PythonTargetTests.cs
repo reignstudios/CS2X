@@ -337,6 +337,32 @@ public sealed class PythonTargetTests
             "'Program.Now()' is extern and has no [CS2X.Native(\"...\")] attribute, so the CS2X Python target has nothing to write for it: name what it is in Python with the attribute, or give it a body");
     }
 
+    [Theory]
+    [InlineData("python-3.4")]
+    [InlineData("python-2.7")]
+    public void An_extern_property_and_constructor_of_a_project_are_what_their_attributes_name(string platform)
+    {
+        // A property that is read is its text or a call of its function, one that is written the text of its set
+        // accessor with the value in it, and "new" of a type that is one of Python is a call of what its extern
+        // constructor names.
+        string source = PythonTestEnvironment.Source(PythonTestEnvironment.Transpile("Python/NativeMembers", BuildOptions.Default, platform));
+        Assert.Contains("WriteLine__Boolean(sys.maxsize > 0)", source);
+        Assert.Contains("globals().__setitem__(\"cs2x_test_counter\", 5)", source);
+        Assert.Contains("items = list()", source);
+        Assert.Contains("len(items)", source);
+
+        PythonTestEnvironment.SkipWithoutPython(platform);
+        PythonTestEnvironment.AssertRuns("Python/NativeMembers", BuildOptions.Default, platform);
+    }
+
+    [Fact]
+    public void An_extern_constructor_of_a_type_CS2X_writes_is_refused()
+    {
+        // What an extern constructor makes is a value of Python, and only [CS2X.Native] on the type says what that is.
+        AssertRefused("Python/NativeConstructor", "CS2X1041",
+            "'Table.Table()' is an extern constructor of 'Table', a type that CS2X writes itself, so there is nothing of Python it can make: give the type a [CS2X.Native(\"...\")] attribute that names what it is in Python, or give the constructor a body");
+    }
+
     // ---- One file, and one text for Python 2.7 and Python 3 ---------------------------------------------
 
     public static IEnumerable<TheoryDataRow<string>> EveryProgram()

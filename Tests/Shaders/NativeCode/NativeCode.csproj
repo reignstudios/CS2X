@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- A shader every version of HLSL can build, the pixel shaders of HLSL 1.1 included. -->
+  <!-- Settings come from ..\Directory.Build.props -->
 
 </Project>

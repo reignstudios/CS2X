@@ -294,6 +294,29 @@ public sealed class JSTargetTests
     }
 
     [Fact]
+    public void An_extern_property_and_constructor_of_a_project_are_what_their_attributes_name()
+    {
+        // A property that is read is its text, one that is written the text of its set accessor with the value in
+        // it, and "new" of a type that is one of JavaScript is the text of its extern constructor.
+        string script = JSTestEnvironment.Script(JSTestEnvironment.Transpile("JS/NativeMembers", BuildOptions.Default));
+        Assert.Contains("Math.PI > 3.14", script);
+        Assert.Contains("globalThis.cs2xCounter = 5;", script);
+        Assert.Contains("var table = new Map();", script);
+        Assert.Contains("table.size", script);
+
+        JSTestEnvironment.SkipWithoutNode();
+        JSTestEnvironment.AssertRuns("JS/NativeMembers", BuildOptions.Default);
+    }
+
+    [Fact]
+    public void An_extern_constructor_of_a_type_CS2X_writes_is_refused()
+    {
+        // What an extern constructor makes is a value of JavaScript, and only [CS2X.Native] on the type says what that is.
+        AssertRefused("JS/NativeConstructor", "CS2X1041",
+            "'Table.Table()' is an extern constructor of 'Table', a type that CS2X writes itself, so there is nothing of JavaScript it can make: give the type a [CS2X.Native(\"...\")] attribute that names what it is in JavaScript, or give the constructor a body");
+    }
+
+    [Fact]
     public void JavaScript_text_that_takes_a_long_is_refused()
     {
         // A long is two numbers in JavaScript, and text has one operand for each operand of C#.

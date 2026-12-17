@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Settings come from ..\Directory.Build.props -->
+
+  <ItemGroup>
+    <CS2XNativeHeader Include="native_members.h" />
+    <CS2XNativeSource Include="native_members.c" />
+  </ItemGroup>
+
+</Project>
