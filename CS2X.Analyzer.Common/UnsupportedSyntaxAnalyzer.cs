@@ -82,7 +82,7 @@ public sealed class UnsupportedSyntaxAnalyzer : DiagnosticAnalyzer
         Rules.NullableReference, Rules.Unsafe, Rules.Event, Rules.ExceptionFilter,
         Rules.Checked, Rules.MultiDimensionalArray, Rules.RefLocal, Rules.AnonymousType, Rules.IndexRange,
         Rules.TypeOf, Rules.Finalizer, Rules.TopLevelStatement, Rules.InterpolationFormat, Rules.CollectionExpression,
-        Rules.InterfaceMember, Rules.PrimaryConstructor);
+        Rules.InterfaceMember, Rules.PrimaryConstructor, Rules.HiddenField, Rules.FieldProperty);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -104,6 +104,7 @@ public sealed class UnsupportedSyntaxAnalyzer : DiagnosticAnalyzer
         context.RegisterSyntaxNodeAction(CheckDynamic, SyntaxKind.IdentifierName);
         context.RegisterSyntaxNodeAction(CheckInterface, SyntaxKind.InterfaceDeclaration);
         context.RegisterSyntaxNodeAction(CheckPrimaryConstructor, SyntaxKind.ClassDeclaration, SyntaxKind.StructDeclaration);
+        context.RegisterSyntaxNodeAction(CheckProperty, SyntaxKind.PropertyDeclaration);
     }
 
     private static void ReportSimple(SyntaxNodeAnalysisContext context)
@@ -305,6 +306,74 @@ public sealed class UnsupportedSyntaxAnalyzer : DiagnosticAnalyzer
         foreach (SyntaxToken modifier in modifiers)
         {
             if (modifier.IsKind(SyntaxKind.StaticKeyword)) return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// A property is a field or it is methods. Its accessors have no body, and it is a field: a
+    /// read or a write of it is one of the field, no accessor is called, and so it cannot be
+    /// virtual. Or its accessors have bodies, and they are methods as in C#. What is neither is
+    /// refused: a property that has a body and the hidden field of C# 14 as well.
+    ///
+    /// An abstract property and an extern one have no field, and a property of an interface is
+    /// checked with the interface. An indexer is not a property in this sense: it is a method.
+    /// </summary>
+    private static void CheckProperty(SyntaxNodeAnalysisContext context)
+    {
+        var declaration = (PropertyDeclarationSyntax)context.Node;
+        if (declaration.Parent is InterfaceDeclarationSyntax) return;
+
+        string? overridable = null;
+        foreach (SyntaxToken modifier in declaration.Modifiers)
+        {
+            // The two halves of a partial property are one property, which the half with the bodies decides.
+            if (modifier.IsKind(SyntaxKind.AbstractKeyword) || modifier.IsKind(SyntaxKind.ExternKeyword) || modifier.IsKind(SyntaxKind.PartialKeyword)) return;
+            if (modifier.IsKind(SyntaxKind.VirtualKeyword) || modifier.IsKind(SyntaxKind.OverrideKeyword)) overridable ??= modifier.ValueText;
+        }
+
+        bool anyBody = declaration.ExpressionBody != null;
+        bool anyWithout = false;
+        if (declaration.AccessorList != null)
+        {
+            foreach (AccessorDeclarationSyntax accessor in declaration.AccessorList.Accessors)
+            {
+                if (accessor.Body != null || accessor.ExpressionBody != null) anyBody = true;
+                else anyWithout = true;
+            }
+        }
+
+        if (!anyBody)
+        {
+            if (overridable != null) context.ReportDiagnostic(Diagnostic.Create(Rules.FieldProperty, declaration.Identifier.GetLocation(), declaration.Identifier.ValueText, overridable));
+            return;
+        }
+
+        // The hidden field is asked of the compiler and not looked for as a keyword, so that this
+        // is right with every version of the compiler an analyzer is loaded into.
+        if (context.SemanticModel.GetDeclaredSymbol(declaration, context.CancellationToken) is not IPropertySymbol property) return;
+        bool hidden = false;
+        foreach (ISymbol member in property.ContainingType.GetMembers())
+        {
+            if (member is IFieldSymbol field && SymbolEqualityComparer.Default.Equals(field.AssociatedSymbol, property)) hidden = true;
+        }
+        if (!hidden) return;
+
+        context.ReportDiagnostic(Diagnostic.Create(Rules.HiddenField, declaration.Identifier.GetLocation(), declaration.Identifier.ValueText,
+            UsesFieldKeyword(declaration) || !anyWithout ? "uses the 'field' keyword" : "has one accessor with a body and one without"));
+    }
+
+    /// <summary>
+    /// Whether a body of the property names its hidden field. The analyzers are built with a
+    /// version of the compiler that is older than the keyword, so that an older editor loads
+    /// them, and its syntax has no name for the expression: it is the token "field" where it is
+    /// an expression and not a name (a name is a field, a local or a parameter called "field").
+    /// </summary>
+    private static bool UsesFieldKeyword(PropertyDeclarationSyntax declaration)
+    {
+        foreach (SyntaxToken token in declaration.DescendantTokens())
+        {
+            if (token.ValueText == "field" && token.Parent is ExpressionSyntax and not IdentifierNameSyntax) return true;
         }
         return false;
     }

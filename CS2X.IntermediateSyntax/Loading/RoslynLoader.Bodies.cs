@@ -173,6 +173,16 @@ public sealed partial class RoslynLoader
 
         if (body == null)
         {
+            // The accessor of a property without bodies is only asked for when the property is
+            // virtual: the property is a field, and every read and write of it is one of the field.
+            if (_ctx.OwnerSymbol?.AssociatedSymbol is IPropertySymbol property && FindBackingField(property) != null)
+            {
+                Report(UnsupportedId,
+                    $"Property '{property.ToDisplayString()}' cannot be '{(property.IsOverride ? "override" : "virtual")}': its accessors have no body, so it is a field in CS2X, and a field cannot be overridden. " +
+                    "Give the accessors bodies, or write a virtual method.",
+                    property.Locations.FirstOrDefault());
+                return;
+            }
             Unsupported("A method without a body", syntax);
             return;
         }

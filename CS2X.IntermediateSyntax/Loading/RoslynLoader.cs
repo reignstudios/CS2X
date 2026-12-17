@@ -705,6 +705,15 @@ public sealed partial class RoslynLoader
                 if (type.Kind == IRTypeKind.Primitive && !field.IsStatic) continue;
                 // A property that is another field under its own name has no storage ([NativeFieldName]).
                 if (field.AssociatedSymbol is IPropertySymbol named && GetNativeFieldName(named) != null) continue;
+                if (field.AssociatedSymbol is IPropertySymbol hidden && HasAccessorBody(hidden))
+                {
+                    // The analyzers refuse this first (CS2X1028). A build without them must not read
+                    // the property as a field and drop the bodies of its accessors.
+                    Report(UnsupportedId,
+                        $"Property '{hidden.OriginalDefinition.ToDisplayString()}' has an accessor with a body and the hidden field C# gives such a property (the 'field' keyword, or one accessor with a body and one without), which is not supported by CS2X. " +
+                        "The accessors of a property all have bodies and are methods, or none has and the property is a field; keep the value in a field the type declares.",
+                        hidden.Locations.FirstOrDefault());
+                }
                 CreateField(type, field);
             }
         }
@@ -847,6 +856,27 @@ public sealed partial class RoslynLoader
             PropertyDeclarationSyntax property => property.Initializer,
             _ => null
         };
+    }
+
+    /// <summary>
+    /// Whether the property is written with a body: an expression body, or an accessor that has
+    /// one. A property is a field (no accessor has a body, <see cref="FindBackingField"/>) or it
+    /// is methods (every accessor has one); one with a body and a field of the compiler as well
+    /// is neither, and is refused where the fields of its type are made.
+    /// </summary>
+    private static bool HasAccessorBody(IPropertySymbol property)
+    {
+        foreach (SyntaxReference reference in property.OriginalDefinition.DeclaringSyntaxReferences)
+        {
+            if (reference.GetSyntax() is not PropertyDeclarationSyntax declaration) continue;
+            if (declaration.ExpressionBody != null) return true;
+            if (declaration.AccessorList == null) continue;
+            foreach (AccessorDeclarationSyntax accessor in declaration.AccessorList.Accessors)
+            {
+                if (accessor.Body != null || accessor.ExpressionBody != null) return true;
+            }
+        }
+        return false;
     }
 
     /// <summary>The compiler-generated storage of an auto-property, or null when the property has accessor bodies.</summary>

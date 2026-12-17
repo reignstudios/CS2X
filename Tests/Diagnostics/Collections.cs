@@ -43,7 +43,7 @@ public class Stack
     public static int Shared { get; } // expect: CS2X1038
 
     [NativeFieldName("_items.Length")]
-    public virtual int Virtual { get; } // expect: CS2X1038
+    public virtual int Virtual { get; } // expect: CS2X1038 CS2X1029
 
     [NativeFieldName("")]
     public int Nameless { get; } // expect: CS2X1038

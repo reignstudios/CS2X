@@ -69,6 +69,10 @@ namespace Refused
         public float Computed = Tools.Twice(2f); // expect: CS2X1058
         public Float4 Constant = new Float4(1f, -2f, 3f, 4f);
         public static float Counter;
+        public float Scale { get; set; }
+        public float Doubled { get => field * 2f; set; } // expect: CS2X1028
+        public float Kept { get; set { } } // expect: CS2X1028
+        public virtual float Gain { get; set; } // expect: CS2X1029
 
         public Holder()
         {

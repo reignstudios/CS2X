@@ -90,6 +90,15 @@ public static partial class Rules
     public static readonly DiagnosticDescriptor InterfaceMember = Rule("CS2X1026", "Interfaces can only declare instance methods and properties",
         "Interface member '{0}' is not supported by the CS2X " + Target + " target: interfaces are type classes and can only declare instance methods and properties without a body");
     public static readonly DiagnosticDescriptor PrimaryConstructor = Unsupported("CS2X1027", "Primary constructors");
+    // A property whose accessors have no body is a field, and one whose accessors have bodies is
+    // methods (SPEC.md, "Properties and indexers"). C# 14 has a third kind, which has both a body
+    // and a hidden field: one that uses the 'field' keyword, or where only one of two accessors
+    // has a body. {0} is the property, {1} which of the two it is.
+    public static readonly DiagnosticDescriptor HiddenField = Rule("CS2X1028", "The accessors of a property all have bodies or none has",
+        "Property '{0}' {1}: C# gives such a property a hidden field, which CS2X does not have. The accessors of a property all have bodies and are methods, or none has and the property is a field; keep the value in a field the type declares");
+    // {0} is the property, {1} the modifier ("virtual", "override").
+    public static readonly DiagnosticDescriptor FieldProperty = Rule("CS2X1029", "A property without accessor bodies is a field",
+        "Property '{0}' cannot be '{1}': its accessors have no body, so it is a field in CS2X, and a field cannot be overridden; give the accessors bodies, or write a virtual method");
 
     public static readonly DiagnosticDescriptor InterfaceAsType = Rule("CS2X1030", "An interface cannot be used as the type of a value",
         "Interface '{0}' is a type class: it can only be used as a parameter type or a generic constraint, not as the type of a {1}");
