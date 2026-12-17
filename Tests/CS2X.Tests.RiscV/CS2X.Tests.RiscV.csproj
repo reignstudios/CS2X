@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The tests of the C target for Linux on 64-bit RISC-V, built on a PC with a cross compiler and run on the
+    RISC-V machine (run.sh). This program builds them. It compiles the test code itself, so the programs, the
+    options and the expected output are the tests' own, and a change to those tests that breaks it breaks the build.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>CS2X.Tests.RiscV</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="xunit.v3.assert" Version="4.0.4" />
+    <PackageReference Include="xunit.v3.extensibility.core" Version="4.0.4" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\CS2X.CLI\CS2X.CLI.csproj" />
+    <ProjectReference Include="..\..\CS2X.Emitter.C\CS2X.Emitter.C.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\CS2X.Tests\TestEnvironment.cs" Link="Tests\TestEnvironment.cs" />
+    <Compile Include="..\CS2X.Tests\BuildOptions.cs" Link="Tests\BuildOptions.cs" />
+    <Compile Include="..\CS2X.Tests\ThreadSetup.cs" Link="Tests\ThreadSetup.cs" />
+    <Compile Include="..\CS2X.Tests\GlobalUsings.cs" Link="Tests\GlobalUsings.cs" />
+    <Compile Include="..\CS2X.Tests\TheoryWhen.cs" Link="Tests\TheoryWhen.cs" />
+    <Compile Include="..\CS2X.Tests\OptionAppTests.cs" Link="Tests\OptionAppTests.cs" />
+    <Compile Include="..\CS2X.Tests\SimdTests.cs" Link="Tests\SimdTests.cs" />
+  </ItemGroup>
+
+</Project>

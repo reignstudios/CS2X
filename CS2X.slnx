@@ -23,6 +23,7 @@
   <Project Path="CS2X.Shaders/CS2X.Shaders.csproj" />
   <Folder Name="/Tests/">
     <Project Path="Tests/CS2X.Tests/CS2X.Tests.csproj" />
+    <Project Path="Tests/CS2X.Tests.RiscV/CS2X.Tests.RiscV.csproj" />
   </Folder>
   <Folder Name="/Tests/Apps/">
     <File Path="Tests/Apps/Directory.Build.props" />
