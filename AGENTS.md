@@ -12,7 +12,7 @@ It uses a modified type system and produces a single native binary. All source m
 - Interfaces are treated as Type Classes: methods generate monomorphic permutations based on arguments (similar to generics). No casting to interfaces.
 - Generic types and generic methods never use a target language's own generics: in every emitter they unfold into one concrete type or method per combination of caller types, as interface-typed parameters do.
 - Primitives can represent non-standard bit widths on special targets (e.g. 10/12/16-bit bytes).
-- Properties are compiled as fields (getter/setter only; no other accessors).
+- A property without accessor bodies is compiled as a field; one with accessor bodies is methods.
 - Only basic C# features are supported. No async, LINQ, pattern matching, record structs, lambdas, etc.
 - Supported basics include operators, extension methods, delegates, closures, virtual methods, foreach (over arrays, strings and generic collections) and try/catch/finally/using (implimented with jmp_buf, setjmp etc) etc.
 - CS2X.IntermediateSyntax is the central, language-agnostic pre-processed representation loaded from Roslyn syntax.
