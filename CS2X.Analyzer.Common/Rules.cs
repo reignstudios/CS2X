@@ -63,7 +63,7 @@ public static partial class Rules
     // or "?[]" that ends in a member of a value type until nullable value types joined the subset.
     // UnsafeOutlook is " yet" for a target that may get unsafe code later and nothing for one that never will.
     public static readonly DiagnosticDescriptor Unsafe = Rule("CS2X1011", "Unsafe code is not supported",
-        "Unsafe code (pointers, stackalloc, fixed, sizeof) is not supported by the CS2X " + Target + " target" + UnsafeOutlook);
+        "Unsafe code (pointers, stackalloc, fixed, sizeof of a type that is not a primitive) is not supported by the CS2X " + Target + " target" + UnsafeOutlook);
     public static readonly DiagnosticDescriptor Event = Rule("CS2X1012", "Events are not supported",
         "Events are not supported by the CS2X " + Target + " target; use a delegate field or property");
     // CS2X1013 is retired and must not be given to another rule. It rejected 'using' and 'lock'

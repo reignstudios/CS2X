@@ -53,7 +53,6 @@ public sealed class UnsupportedSyntaxAnalyzer : DiagnosticAnalyzer
         [SyntaxKind.StackAllocArrayCreationExpression] = Rules.Unsafe,
         [SyntaxKind.ImplicitStackAllocArrayCreationExpression] = Rules.Unsafe,
         [SyntaxKind.FixedStatement] = Rules.Unsafe,
-        [SyntaxKind.SizeOfExpression] = Rules.Unsafe,
         [SyntaxKind.AddressOfExpression] = Rules.Unsafe,
         [SyntaxKind.PointerIndirectionExpression] = Rules.Unsafe,
         [SyntaxKind.PointerMemberAccessExpression] = Rules.Unsafe,
@@ -105,6 +104,7 @@ public sealed class UnsupportedSyntaxAnalyzer : DiagnosticAnalyzer
         context.RegisterSyntaxNodeAction(CheckInterface, SyntaxKind.InterfaceDeclaration);
         context.RegisterSyntaxNodeAction(CheckPrimaryConstructor, SyntaxKind.ClassDeclaration, SyntaxKind.StructDeclaration);
         context.RegisterSyntaxNodeAction(CheckProperty, SyntaxKind.PropertyDeclaration);
+        context.RegisterSyntaxNodeAction(CheckSizeOf, SyntaxKind.SizeOfExpression);
     }
 
     private static void ReportSimple(SyntaxNodeAnalysisContext context)
@@ -132,6 +132,23 @@ public sealed class UnsupportedSyntaxAnalyzer : DiagnosticAnalyzer
             return;
         }
         context.ReportDiagnostic(Diagnostic.Create(rule, location));
+    }
+
+    /// <summary>
+    /// "sizeof" of a primitive type is a constant of C#, the same number on every target:
+    /// sizeof(int) is 4 and sizeof(char) is 2 also where the target keeps the value in something
+    /// else. Every other "sizeof" asks how a target lays a type out, and is refused: of a struct
+    /// or a pointer, which is unsafe code in C# as well, and of an enum.
+    /// </summary>
+    private static void CheckSizeOf(SyntaxNodeAnalysisContext context)
+    {
+        var node = (SizeOfExpressionSyntax)context.Node;
+        ITypeSymbol? type = context.SemanticModel.GetTypeInfo(node.Type, context.CancellationToken).Type;
+        bool isPrimitive = type?.SpecialType is SpecialType.System_Boolean or SpecialType.System_Char
+            or SpecialType.System_SByte or SpecialType.System_Byte or SpecialType.System_Int16 or SpecialType.System_UInt16
+            or SpecialType.System_Int32 or SpecialType.System_UInt32 or SpecialType.System_Int64 or SpecialType.System_UInt64
+            or SpecialType.System_Single or SpecialType.System_Double;
+        if (!isPrimitive) context.ReportDiagnostic(Diagnostic.Create(Rules.Unsafe, node.GetLocation()));
     }
 
     private static void CheckModifiers(SyntaxNodeAnalysisContext context)

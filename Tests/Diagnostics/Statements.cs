@@ -78,7 +78,6 @@ public static class Program
         unsafe // expect: CS2X1011
         {
             int* pointer = stackalloc int[4]; // expect: CS2X1011
-            Console.WriteLine(sizeof(int)); // expect: CS2X1011
         }
     }
 }

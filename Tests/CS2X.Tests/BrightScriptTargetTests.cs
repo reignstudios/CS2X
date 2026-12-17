@@ -298,7 +298,7 @@ public sealed class BrightScriptTargetTests
     public void Unsafe_code_is_refused_for_good()
     {
         // The C target says "not supported ... yet"; a BrightScript program has no memory to point into.
-        AssertRefused("BrightScript/Unsafe", "CS2X1011", "Unsafe code (pointers, stackalloc, fixed, sizeof) is not supported by the CS2X BrightScript target");
+        AssertRefused("BrightScript/Unsafe", "CS2X1011", "Unsafe code (pointers, stackalloc, fixed, sizeof of a type that is not a primitive) is not supported by the CS2X BrightScript target");
         BrightScriptCompileResult compiled = BrightScriptTestEnvironment.Transpile("BrightScript/Unsafe", BuildOptions.Default);
         Assert.DoesNotContain(compiled.Diagnostics, diagnostic => diagnostic.ToString().Contains(" yet", StringComparison.Ordinal));
     }

@@ -1,0 +1,18 @@
+bool 1
+char 2
+sbyte 1
+byte 1
+short 2
+ushort 2
+int 4
+uint 4
+long 8
+ulong 8
+float 4
+double 8
+Int32 4 System.Double 8
+header 9
+words 8
+eight bytes, two bytes, another size
+bits 64 16
+total 67372036

@@ -308,7 +308,7 @@ public sealed class PythonTargetTests
     public void Unsafe_code_is_refused_for_good()
     {
         // The C target says "not supported ... yet"; a Python program has no memory to point into.
-        AssertRefused("Python/Unsafe", "CS2X1011", "Unsafe code (pointers, stackalloc, fixed, sizeof) is not supported by the CS2X Python target");
+        AssertRefused("Python/Unsafe", "CS2X1011", "Unsafe code (pointers, stackalloc, fixed, sizeof of a type that is not a primitive) is not supported by the CS2X Python target");
         PythonCompileResult compiled = PythonTestEnvironment.Transpile("Python/Unsafe", BuildOptions.Default);
         Assert.DoesNotContain(compiled.Diagnostics, diagnostic => diagnostic.ToString().Contains(" yet", StringComparison.Ordinal));
     }

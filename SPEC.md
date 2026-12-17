@@ -46,7 +46,7 @@ Each row is refused on every target.
 | Iterators (`yield return`, `yield break`) | `CS2X1006` |
 | `dynamic` | `CS2X1007` |
 | Nullable reference types: `string?`, `#nullable enable`, the `!` operator, and `<Nullable>enable</Nullable>` in the project file. Every reference can be null. | `CS2X1009` |
-| Unsafe code: pointers, `stackalloc`, `fixed`, `unsafe` blocks, and `sizeof`, also `sizeof(int)` | `CS2X1011` |
+| Unsafe code: pointers, `stackalloc`, `fixed`, `unsafe` blocks, and `sizeof` of a type that is not a primitive: of a struct or a pointer, and of an enum, which C# has as a constant. `sizeof` of a primitive type stays: `sizeof(int)` is the constant 4 on every target, also where the target keeps an `int` in something else. | `CS2X1011` |
 | Events | `CS2X1012` |
 | Exception filters (`catch (E e) when (...)`) | `CS2X1014` |
 | `checked`. `unchecked` is accepted and changes nothing ("Numbers on each target"). | `CS2X1015` |
