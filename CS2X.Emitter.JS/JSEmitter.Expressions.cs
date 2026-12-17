@@ -1019,7 +1019,7 @@ public sealed partial class JSEmitter
                 IRExpression operand = i == 0 ? receiver : arguments[i - 1];
                 if (i > 0 && i - 1 < target.Parameters.Count && target.Parameters[i - 1].IsByReference)
                 {
-                    throw new JSEmitException($"Internal error: '{target.DisplayName}' is JavaScript text and takes a parameter by reference.");
+                    throw new JSEmitException($"'{target.DisplayName}' is JavaScript text and takes a parameter by reference.");
                 }
                 string temporary = NewTemporary();
                 before.Add($"{temporary} = {(i > 0 && operand.Type.Kind == IRTypeKind.Struct ? Own(operand) : Unwrap(Val(operand)))}");
@@ -1035,7 +1035,7 @@ public sealed partial class JSEmitter
             IRParameter? parameter = index - first < target.Parameters.Count ? target.Parameters[index - first] : null;
             if (parameter is { IsByReference: true })
             {
-                throw new JSEmitException($"Internal error: '{target.DisplayName}' is JavaScript text and takes a parameter by reference.");
+                throw new JSEmitException($"'{target.DisplayName}' is JavaScript text and takes a parameter by reference.");
             }
             if (asString) return StringOperand(argument);
             return argument.Type.Kind == IRTypeKind.Struct ? Own(argument) : Val(argument);

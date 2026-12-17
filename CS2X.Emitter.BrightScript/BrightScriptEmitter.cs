@@ -479,7 +479,7 @@ public sealed partial class BrightScriptEmitter
 
     private BrightScriptEmitResult Write(ProjectInfo project, string outputDirectory)
     {
-        // The native code of a BrightScript program is the BrightScript runtime of its core library and nothing else.
+        // The native files of a BrightScript program are the BrightScript runtime of its core library and nothing else.
         var runtime = new List<string>();
         var threads = new List<string>();
         (ProjectInfo Project, string File)? foreign = null;
@@ -509,8 +509,8 @@ public sealed partial class BrightScriptEmitter
         if (foreign != null)
         {
             throw new BrightScriptEmitException(
-                $"Project '{foreign.Value.Project.Name}' has native code ('{Path.GetFileName(foreign.Value.File)}'). " +
-                "The BrightScript target has native code in its core library only; a project cannot add its own yet.");
+                $"Project '{foreign.Value.Project.Name}' has a native file ('{Path.GetFileName(foreign.Value.File)}'). " +
+                "The BrightScript target takes native files from its core library only. A project names what it calls with [CS2X.Native(\"...\")] and cannot add a file of its own yet.");
         }
 
         var w = new BrightScriptWriter();
@@ -748,7 +748,7 @@ public sealed partial class BrightScriptEmitter
             int index = int.Parse(template.AsSpan(digits, end - digits), NumberStyles.None, CultureInfo.InvariantCulture);
             if (index >= operandCount || index > highest + 1)
             {
-                throw new BrightScriptEmitException($"Internal error: the BrightScript of '{member}' ('{template}') must use each of its {operandCount} operands, the first use of each in order.");
+                throw new BrightScriptEmitException($"The BrightScript of '{member}' ('{template}') must use each of its {operandCount} operands, the first use of each in order.");
             }
             highest = Math.Max(highest, index);
             uses[index]++;
@@ -756,7 +756,7 @@ public sealed partial class BrightScriptEmitter
         }
         if (highest != operandCount - 1)
         {
-            throw new BrightScriptEmitException($"Internal error: the BrightScript of '{member}' ('{template}') must use each of its {operandCount} operands, the first use of each in order.");
+            throw new BrightScriptEmitException($"The BrightScript of '{member}' ('{template}') must use each of its {operandCount} operands, the first use of each in order.");
         }
         return uses;
     }

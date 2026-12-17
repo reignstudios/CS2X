@@ -255,7 +255,7 @@ public sealed partial class JavaEmitter
 
     private JavaEmitResult Write(ProjectInfo project, string outputDirectory)
     {
-        // The native code of a Java program is the Java runtime of its core library and nothing else.
+        // The native files of a Java program are the Java runtime of its core library and nothing else.
         var runtime = new List<string>();
         (ProjectInfo Project, string File)? foreign = null;
         foreach (ProjectInfo dependency in project.GetBuildOrder())
@@ -278,8 +278,8 @@ public sealed partial class JavaEmitter
         if (foreign != null)
         {
             throw new JavaEmitException(
-                $"Project '{foreign.Value.Project.Name}' has native code ('{Path.GetFileName(foreign.Value.File)}'). " +
-                "The Java target has native code in its core library only; a project cannot add its own yet.");
+                $"Project '{foreign.Value.Project.Name}' has a native file ('{Path.GetFileName(foreign.Value.File)}'). " +
+                "The Java target takes native files from its core library only. A project names what it calls with [CS2X.Native(\"...\")] and cannot add a file of its own yet.");
         }
         if (_program.CanStartThreads || _program.UsesThreadingRuntime)
         {
@@ -573,7 +573,7 @@ public sealed partial class JavaEmitter
             int index = int.Parse(template.AsSpan(digits, end - digits), NumberStyles.None, CultureInfo.InvariantCulture);
             if (index != next || index >= operandCount)
             {
-                throw new JavaEmitException($"Internal error: the Java of '{member}' ('{template}') must use each of its {operandCount} operands once, in order.");
+                throw new JavaEmitException($"The Java of '{member}' ('{template}') must use each of its {operandCount} operands once, in order.");
             }
             builder.Append(operand(index, asString));
             next++;
@@ -581,7 +581,7 @@ public sealed partial class JavaEmitter
         }
         if (next != operandCount)
         {
-            throw new JavaEmitException($"Internal error: the Java of '{member}' ('{template}') must use each of its {operandCount} operands once, in order.");
+            throw new JavaEmitException($"The Java of '{member}' ('{template}') must use each of its {operandCount} operands once, in order.");
         }
         return builder.ToString();
     }

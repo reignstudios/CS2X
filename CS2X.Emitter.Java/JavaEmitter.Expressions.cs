@@ -884,7 +884,7 @@ public sealed partial class JavaEmitter
             IRParameter? parameter = index >= first && index - first < target.Parameters.Count ? target.Parameters[index - first] : null;
             if (parameter is { IsByReference: true })
             {
-                throw new JavaEmitException($"Internal error: '{target.DisplayName}' is Java text and takes a parameter by reference.");
+                throw new JavaEmitException($"'{target.DisplayName}' is Java text and takes a parameter by reference.");
             }
             if (asString) return StringOperand(operand, sequence);
 

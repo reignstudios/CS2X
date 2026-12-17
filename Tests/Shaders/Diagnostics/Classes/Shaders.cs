@@ -26,6 +26,10 @@ namespace Refused
         public static readonly Light Sun = new Light { Direction = new Float3(0f, 1f, 0f) }; // expect: CS2X1058
         public static float Doubled = Twice(2f); // expect: CS2X1058
 
+        // An extern function of a project is the function of HLSL its attribute names. Without the attribute it is nothing.
+        [Native("frac")] public static extern float Fraction(float x);
+        public static extern float Missing(float x); // expect: CS2X1040
+
         public static float Twice(float x)
         {
             return x * 2f;

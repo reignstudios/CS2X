@@ -272,9 +272,33 @@ public sealed class JSTargetTests
     }
 
     [Fact]
-    public void Native_code_in_a_project_is_refused()
+    public void An_extern_member_of_a_project_is_what_its_attribute_names()
     {
-        AssertRefused("JS/NativeCode", "CS2X1040", "'Program.Now()' is extern: the CS2X JS target has native code in its core library only");
+        // JavaScript text is written as it is, with the arguments in it, and so is a function the runtime file of the
+        // core library does not have: nothing checks that JavaScript has what is named.
+        string script = JSTestEnvironment.Script(JSTestEnvironment.Transpile("JS/NativeCode", BuildOptions.Default));
+        Assert.Contains("Date.now() > 0", script);
+        Assert.Contains("Math.max(2.5, 7.5)", script);
+        Assert.Contains("\"abc\".toUpperCase()", script);
+        Assert.Contains("parseInt(\"42\")", script);
+
+        JSTestEnvironment.SkipWithoutNode();
+        JSTestEnvironment.AssertRuns("JS/NativeCode", BuildOptions.Default);
+    }
+
+    [Fact]
+    public void An_extern_member_without_the_attribute_is_refused()
+    {
+        AssertRefused("JS/NativeCodeUnnamed", "CS2X1040",
+            "'Program.Now()' is extern and has no [CS2X.Native(\"...\")] attribute, so the CS2X JS target has nothing to write for it: name what it is in JavaScript with the attribute, or give it a body");
+    }
+
+    [Fact]
+    public void JavaScript_text_that_takes_a_long_is_refused()
+    {
+        // A long is two numbers in JavaScript, and text has one operand for each operand of C#.
+        AssertRefused("JS/NativeCodeLong", JSCompiler.EmitErrorId,
+            "'Program.Abs(System.Int64)' is JavaScript text ('Math.abs($0)') and takes or returns a long or ulong, which is two numbers in JavaScript. Text has one operand for each operand of C#: name a function instead.");
     }
 
     [Fact]

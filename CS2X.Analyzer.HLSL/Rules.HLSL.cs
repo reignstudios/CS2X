@@ -24,8 +24,8 @@ public static partial class Rules
             customTags: new[] { WellKnownDiagnosticTags.NotConfigurable, WellKnownDiagnosticTags.CompilationEnd });
     }
 
-    public static readonly DiagnosticDescriptor NativeCode = Rule("CS2X1040", "Native code is only in the core library",
-        "'{0}' is extern: the CS2X HLSL target has the functions of HLSL in its core library only, a project cannot declare its own");
+    public static readonly DiagnosticDescriptor NativeCode = Rule("CS2X1040", "An extern member needs [CS2X.Native]",
+        "'{0}' is extern and has no [CS2X.Native(\"...\")] attribute, so the CS2X HLSL target has nothing to write for it: name what it is in HLSL with the attribute, or give it a body");
 
     // {0} is the class.
     public static readonly DiagnosticDescriptor ShaderClass = Rule("CS2X1050", "A class is a shader or a static class",

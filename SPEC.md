@@ -488,11 +488,24 @@ Only what a C# programmer meets in the language is here. The collection types, t
 
 ## Native code
 
-**A project has no native code of its own on the JS, Java, Python, BrightScript and HLSL targets.** An `extern` member in a project is refused there (`CS2X1040`): those targets have native code in their core library only. The C target has no such rule: an `extern` method there is a call of the C function that `[CS2X.Native("name")]` names, and one without the attribute is refused (`CS2X2001`). CS2X writes the call and nothing else: it does not declare the function and includes no header for it.
+**An `extern` member is what `[CS2X.Native("...")]` names in the language of the target.** A program's own code may declare one on every target, as the core library does. CS2X writes what the attribute names and nothing else: it declares nothing and includes or imports nothing for it, and it does not check that the target has it. A name the target does not have is an error of the compiler of the target or of the run, not of CS2X.
+
+| Target | What the attribute names |
+| --- | --- |
+| C | A C function or macro, called with the arguments: `[CS2X.Native("floor")]`. |
+| JS | A function, called with the arguments: `[CS2X.Native("parseInt")]`. Anything that is not one identifier is JavaScript text, in which `$0`, `$1` and so on are the operands: `[CS2X.Native("Math.max($0, $1)")]`. Text uses each operand once, in order, and has no `long` or `ulong`, which is two numbers in JavaScript: name a function for those. |
+| Java | A static method under its full name, called with the arguments: `[CS2X.Native("java.lang.Math.max")]`. Anything else is Java text with `$0`, `$1`: `[CS2X.Native("$0.toUpperCase()")]`. Text uses each operand once, in order. |
+| Python | A function, called with the arguments: `[CS2X.Native("max")]`. Anything that is not one identifier is Python text with `$0`, `$1`: `[CS2X.Native("$0.upper()")]`. Text uses each operand, and the first use of each is in order. |
+| BrightScript | A function, called with the arguments: `[CS2X.Native("Len")]`. Anything that is not one identifier is BrightScript text with `$0`, `$1`: `[CS2X.Native("Asc(Mid($0, $1, 1))")]`. Text uses each operand, and the first use of each is in order. |
+| HLSL | An HLSL function, called with the arguments: `[Native("fwidth")]` on a static method. |
+
+The operands are the arguments, after the instance when the method has one. Text takes no parameter by reference. On JS, Python and BrightScript a name that starts with `cs2x_` is a function of the runtime of the core library and must be in it.
+
+**An `extern` member without the attribute has nothing to be written as.** It is refused: on JS, Java, Python, BrightScript and HLSL wherever it is declared (`CS2X1040`), on C where `Main` reaches it (`CS2X2001`).
 
 ## HLSL shaders
 
-A shader project is a library without `Main`. Every rule above holds for it (no lambdas, no pattern matching, no unsafe code, no native code in a project), and these hold as well. Each is an error when the project is transpiled. How a shader is written as HLSL is in `DOCS.md` ("The HLSL target").
+A shader project is a library without `Main`. Every rule above holds for it (no lambdas, no pattern matching, no unsafe code), and these hold as well. Each is an error when the project is transpiled. How a shader is written as HLSL is in `DOCS.md` ("The HLSL target").
 
 **A class is a shader (it derives from `CS2X.Shader`) or a static class.** `CS2X1050`.
 

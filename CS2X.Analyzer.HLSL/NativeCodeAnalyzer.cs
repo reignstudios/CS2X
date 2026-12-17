@@ -5,12 +5,13 @@ using Microsoft.CodeAnalysis.Diagnostics;
 namespace CS2X.Analyzer.HLSL;
 
 /// <summary>
-/// Rejects extern members outside the core library (CS2X1040). An extern member is bound to
-/// HLSL with [CS2X.Native]: it is a function, a type or an operator of HLSL itself, which the emitter
-/// writes by that name. Those are the declarations of CS2X.CoreLib.HLSL and nothing else, so an
-/// extern member of a project has nothing to be bound to.
+/// Rejects an extern member that has no [CS2X.Native] attribute (CS2X1040). An extern member is
+/// what its attribute names in HLSL: a function, a type or an operator of HLSL.
+/// The core library declares most of them, and a project can declare its own: CS2X writes what
+/// the attribute says and does not check that HLSL has it. Without the attribute there is
+/// nothing to write.
 ///
-/// The core library is the project that declares System.Object.
+/// The core library is not checked: it is the project that declares System.Object.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class NativeCodeAnalyzer : DiagnosticAnalyzer
@@ -33,6 +34,17 @@ public sealed class NativeCodeAnalyzer : DiagnosticAnalyzer
     {
         var method = (IMethodSymbol)context.Symbol;
         if (!method.IsExtern || method.Locations.Length == 0) return;
+        if (HasNativeName(method) || (method.AssociatedSymbol != null && HasNativeName(method.AssociatedSymbol))) return;
         context.ReportDiagnostic(Diagnostic.Create(Rules.NativeCode, method.Locations[0], method.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)));
+    }
+
+    /// <summary>[CS2X.Native("...")] on the member, or on the property of an accessor.</summary>
+    private static bool HasNativeName(ISymbol symbol)
+    {
+        foreach (AttributeData attribute in symbol.GetAttributes())
+        {
+            if (attribute.AttributeClass is { Name: "NativeAttribute", ContainingNamespace: { Name: "CS2X", ContainingNamespace.IsGlobalNamespace: true } }) return true;
+        }
+        return false;
     }
 }

@@ -5,12 +5,13 @@ using Microsoft.CodeAnalysis.Diagnostics;
 namespace CS2X.Analyzer.Python;
 
 /// <summary>
-/// Rejects extern members outside the core library (CS2X1040). An extern member is bound to
-/// native code with [CS2X.Native]. For the Python target that code is the Python runtime of
-/// CS2X.CoreLib.Python and nothing else: a project cannot bring Python code of its own yet, so
-/// an extern member of a project has nothing to be bound to.
+/// Rejects an extern member that has no [CS2X.Native] attribute (CS2X1040). An extern member is
+/// what its attribute names in Python: a function of Python, or Python text with the operands in it.
+/// The core library declares most of them, and a project can declare its own: CS2X writes what
+/// the attribute says and does not check that Python has it. Without the attribute there is
+/// nothing to write.
 ///
-/// The core library is the project that declares System.Object.
+/// The core library is not checked: it is the project that declares System.Object.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class NativeCodeAnalyzer : DiagnosticAnalyzer
@@ -33,6 +34,17 @@ public sealed class NativeCodeAnalyzer : DiagnosticAnalyzer
     {
         var method = (IMethodSymbol)context.Symbol;
         if (!method.IsExtern || method.Locations.Length == 0) return;
+        if (HasNativeName(method) || (method.AssociatedSymbol != null && HasNativeName(method.AssociatedSymbol))) return;
         context.ReportDiagnostic(Diagnostic.Create(Rules.NativeCode, method.Locations[0], method.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)));
+    }
+
+    /// <summary>[CS2X.Native("...")] on the member, or on the property of an accessor.</summary>
+    private static bool HasNativeName(ISymbol symbol)
+    {
+        foreach (AttributeData attribute in symbol.GetAttributes())
+        {
+            if (attribute.AttributeClass is { Name: "NativeAttribute", ContainingNamespace: { Name: "CS2X", ContainingNamespace.IsGlobalNamespace: true } }) return true;
+        }
+        return false;
     }
 }

@@ -256,7 +256,7 @@ public sealed partial class JSEmitter
 
     private JSEmitResult Write(ProjectInfo project, string outputDirectory)
     {
-        // The native code of a JavaScript program is the runtime file of its core library and nothing else.
+        // The native files of a JavaScript program are the runtime file of its core library and nothing else.
         var runtime = new List<string>();
         (ProjectInfo Project, string File)? foreign = null;
         foreach (ProjectInfo dependency in project.GetBuildOrder())
@@ -279,8 +279,8 @@ public sealed partial class JSEmitter
         if (foreign != null)
         {
             throw new JSEmitException(
-                $"Project '{foreign.Value.Project.Name}' has native code ('{Path.GetFileName(foreign.Value.File)}'). " +
-                "The JS target has native code in its core library only; a project cannot add its own yet.");
+                $"Project '{foreign.Value.Project.Name}' has a native file ('{Path.GetFileName(foreign.Value.File)}'). " +
+                "The JS target takes native files from its core library only. A project names what it calls with [CS2X.Native(\"...\")] and cannot add a file of its own yet.");
         }
         if (_program.CanStartThreads)
         {
@@ -766,12 +766,12 @@ public sealed partial class JSEmitter
         return name[0] == '!' ? name.Substring(1) : name;
     }
 
-    /// <summary>JavaScript text has one operand for each operand of C#, so it cannot take or give a 64-bit value: such a method is a function of the runtime file.</summary>
+    /// <summary>JavaScript text has one operand for each operand of C#, so it cannot take or give a 64-bit value, which is two numbers: such a method names a function.</summary>
     private static void RefuseWideText(IRMethod method)
     {
         if (IsWide(method.ReturnType) || (method.HasThis && IsWide(method.DeclaringType)) || method.Parameters.Any(parameter => IsWide(parameter.Type)))
         {
-            throw new JSEmitException($"Internal error: '{method.DisplayName}' is JavaScript text and takes or returns a long or ulong. It has to be a function of the runtime file.");
+            throw new JSEmitException($"'{method.DisplayName}' is JavaScript text ('{method.NativeName}') and takes or returns a long or ulong, which is two numbers in JavaScript. Text has one operand for each operand of C#: name a function instead.");
         }
     }
 
@@ -785,10 +785,15 @@ public sealed partial class JSEmitter
         return true;
     }
 
-    /// <summary>The runtime function that implements an extern method, when its native name is one.</summary>
+    /// <summary>
+    /// The function an extern method names. A name that starts with "cs2x_" is a function of the
+    /// runtime file of the core library and must be there. Any other name is a function of
+    /// JavaScript or of the page, which a program names for an extern method of its own: it is
+    /// written as it is, and nothing checks that it exists.
+    /// </summary>
     private string RuntimeFunctionName(IRMethod method, string name)
     {
-        if (!_runtimeFunctions.Contains(name))
+        if (name.StartsWith("cs2x_", StringComparison.Ordinal) && !_runtimeFunctions.Contains(name))
         {
             throw new JSEmitException($"'{method.DisplayName}' is implemented by the function '{name}', which the JavaScript runtime of the core library does not have. The JS target does not support it yet.");
         }
@@ -824,7 +829,7 @@ public sealed partial class JSEmitter
             int index = int.Parse(template.AsSpan(digits, end - digits), NumberStyles.None, CultureInfo.InvariantCulture);
             if (index != next || index >= operandCount)
             {
-                throw new JSEmitException($"Internal error: the JavaScript of '{method.DisplayName}' ('{template}') must use each of its {operandCount} operands once, in order.");
+                throw new JSEmitException($"The JavaScript of '{method.DisplayName}' ('{template}') must use each of its {operandCount} operands once, in order.");
             }
             int before = i - 1;
             while (before >= 0 && template[before] == ' ') before--;
@@ -838,7 +843,7 @@ public sealed partial class JSEmitter
         }
         if (next != operandCount)
         {
-            throw new JSEmitException($"Internal error: the JavaScript of '{method.DisplayName}' ('{template}') must use each of its {operandCount} operands once, in order.");
+            throw new JSEmitException($"The JavaScript of '{method.DisplayName}' ('{template}') must use each of its {operandCount} operands once, in order.");
         }
         return builder.ToString();
     }
@@ -865,7 +870,7 @@ public sealed partial class JSEmitter
             int count = (method.HasThis ? 1 : 0) + method.Parameters.Count;
             if (method.Parameters.Any(parameter => parameter.IsByReference))
             {
-                throw new JSEmitException($"Internal error: '{method.DisplayName}' is JavaScript text and takes a parameter by reference.");
+                throw new JSEmitException($"'{method.DisplayName}' is JavaScript text and takes a parameter by reference.");
             }
             var parameters = Enumerable.Range(0, count).Select(i => "a" + i.ToString(CultureInfo.InvariantCulture)).ToList();
             string body = ExpandNative(method, native, count, (index, asString) => asString ? $"(({parameters[index]} === null) ? \"\" : {parameters[index]})" : parameters[index]);

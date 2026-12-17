@@ -304,9 +304,31 @@ public sealed class BrightScriptTargetTests
     }
 
     [Fact]
-    public void Native_code_in_a_project_is_refused()
+    public void An_extern_member_of_a_project_is_what_its_attribute_names()
     {
-        AssertRefused("BrightScript/NativeCode", "CS2X1040", "'Program.Now()' is extern: the CS2X BrightScript target has native code in its core library only");
+        // A function of BrightScript is called with the arguments, and BrightScript text is written as it is, with the
+        // arguments in it: nothing checks that BrightScript has what is named.
+        BrightScriptCompileResult compiled = BrightScriptTestEnvironment.Transpile("BrightScript/NativeCode", BuildOptions.Default);
+        Assert.True(compiled.Success, "Transpiling failed:\n" + string.Join("\n", compiled.Diagnostics));
+        string source = BrightScriptTestEnvironment.Source(compiled);
+        Assert.Contains("UpTime(0) >= 0", source);
+        Assert.Contains("Len(\"four\")", source);
+        Assert.Contains("UCase(\"abc\")", source);
+        Assert.Contains("Asc(Mid(\"abc\", 2, 1))", source);
+    }
+
+    [Fact]
+    public void An_extern_member_of_a_project_runs_as_what_its_attribute_names()
+    {
+        // The four functions are ones the simulator has, as a Roku device does.
+        BrightScriptTestEnvironment.AssertRuns("BrightScript/NativeCode", BuildOptions.Default);
+    }
+
+    [Fact]
+    public void An_extern_member_without_the_attribute_is_refused()
+    {
+        AssertRefused("BrightScript/NativeCodeUnnamed", "CS2X1040",
+            "'Program.Now()' is extern and has no [CS2X.Native(\"...\")] attribute, so the CS2X BrightScript target has nothing to write for it: name what it is in BrightScript with the attribute, or give it a body");
     }
 
     [Fact]

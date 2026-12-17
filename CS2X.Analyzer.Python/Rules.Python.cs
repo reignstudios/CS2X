@@ -13,6 +13,6 @@ public static partial class Rules
     /// <summary>Unsafe code is excluded for good: a Python program has no memory to point into.</summary>
     private const string UnsafeOutlook = "";
 
-    public static readonly DiagnosticDescriptor NativeCode = Rule("CS2X1040", "Native code is only in the core library",
-        "'{0}' is extern: the CS2X Python target has native code in its core library only, a project cannot add its own yet");
+    public static readonly DiagnosticDescriptor NativeCode = Rule("CS2X1040", "An extern member needs [CS2X.Native]",
+        "'{0}' is extern and has no [CS2X.Native(\"...\")] attribute, so the CS2X Python target has nothing to write for it: name what it is in Python with the attribute, or give it a body");
 }

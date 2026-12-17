@@ -313,10 +313,28 @@ public sealed class PythonTargetTests
         Assert.DoesNotContain(compiled.Diagnostics, diagnostic => diagnostic.ToString().Contains(" yet", StringComparison.Ordinal));
     }
 
-    [Fact]
-    public void Native_code_in_a_project_is_refused()
+    [Theory]
+    [InlineData("python-3.4")]
+    [InlineData("python-2.7")]
+    public void An_extern_member_of_a_project_is_what_its_attribute_names(string platform)
     {
-        AssertRefused("Python/NativeCode", "CS2X1040", "'Program.Now()' is extern: the CS2X Python target has native code in its core library only");
+        // A function of Python is called with the arguments, and Python text is written as it is, with the arguments
+        // in it: nothing checks that Python has what is named.
+        string source = PythonTestEnvironment.Source(PythonTestEnvironment.Transpile("Python/NativeCode", BuildOptions.Default, platform));
+        Assert.Contains("time.time() > 0.0", source);
+        Assert.Contains("max(2.5, 7.5)", source);
+        Assert.Contains("u\"abc\".upper()", source);
+        Assert.Contains("int(u\"42\")", source);
+
+        PythonTestEnvironment.SkipWithoutPython(platform);
+        PythonTestEnvironment.AssertRuns("Python/NativeCode", BuildOptions.Default, platform);
+    }
+
+    [Fact]
+    public void An_extern_member_without_the_attribute_is_refused()
+    {
+        AssertRefused("Python/NativeCodeUnnamed", "CS2X1040",
+            "'Program.Now()' is extern and has no [CS2X.Native(\"...\")] attribute, so the CS2X Python target has nothing to write for it: name what it is in Python with the attribute, or give it a body");
     }
 
     // ---- One file, and one text for Python 2.7 and Python 3 ---------------------------------------------

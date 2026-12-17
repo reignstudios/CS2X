@@ -1123,7 +1123,7 @@ public sealed partial class BrightScriptEmitter
         {
             if (i < target.Parameters.Count && target.Parameters[i].IsByReference)
             {
-                throw new BrightScriptEmitException($"Internal error: '{target.DisplayName}' is BrightScript text and takes a parameter by reference.");
+                throw new BrightScriptEmitException($"'{target.DisplayName}' is BrightScript text and takes a parameter by reference.");
             }
             parts.Add(operands.Add(arguments[i], Own));
             sources.Add(arguments[i]);

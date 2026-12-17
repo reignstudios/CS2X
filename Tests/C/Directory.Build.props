@@ -1,0 +1,9 @@
+<Project>
+
+  <!--
+    Programs of the tests of what only the C target does (Tests\CS2X.Tests\NativeCodeTests.cs).
+    They share the settings of the test applications.
+  -->
+  <Import Project="$(MSBuildThisFileDirectory)..\Apps\Directory.Build.props" />
+
+</Project>

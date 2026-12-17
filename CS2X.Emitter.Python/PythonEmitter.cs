@@ -359,7 +359,7 @@ public sealed partial class PythonEmitter
 
     private PythonEmitResult Write(ProjectInfo project, string outputDirectory)
     {
-        // The native code of a Python program is the Python runtime of its core library and nothing else.
+        // The native files of a Python program are the Python runtime of its core library and nothing else.
         var runtime = new List<string>();
         (ProjectInfo Project, string File)? foreign = null;
         foreach (ProjectInfo dependency in project.GetBuildOrder())
@@ -382,8 +382,8 @@ public sealed partial class PythonEmitter
         if (foreign != null)
         {
             throw new PythonEmitException(
-                $"Project '{foreign.Value.Project.Name}' has native code ('{Path.GetFileName(foreign.Value.File)}'). " +
-                "The Python target has native code in its core library only; a project cannot add its own yet.");
+                $"Project '{foreign.Value.Project.Name}' has a native file ('{Path.GetFileName(foreign.Value.File)}'). " +
+                "The Python target takes native files from its core library only. A project names what it calls with [CS2X.Native(\"...\")] and cannot add a file of its own yet.");
         }
         if (HasThreadsRuntime)
         {
@@ -586,7 +586,7 @@ public sealed partial class PythonEmitter
             int index = int.Parse(template.AsSpan(digits, end - digits), NumberStyles.None, CultureInfo.InvariantCulture);
             if (index >= operandCount || index > highest + 1)
             {
-                throw new PythonEmitException($"Internal error: the Python of '{member}' ('{template}') must use each of its {operandCount} operands, the first use of each in order.");
+                throw new PythonEmitException($"The Python of '{member}' ('{template}') must use each of its {operandCount} operands, the first use of each in order.");
             }
             highest = Math.Max(highest, index);
             uses[index]++;
@@ -594,7 +594,7 @@ public sealed partial class PythonEmitter
         }
         if (highest != operandCount - 1)
         {
-            throw new PythonEmitException($"Internal error: the Python of '{member}' ('{template}') must use each of its {operandCount} operands, the first use of each in order.");
+            throw new PythonEmitException($"The Python of '{member}' ('{template}') must use each of its {operandCount} operands, the first use of each in order.");
         }
         return uses;
     }

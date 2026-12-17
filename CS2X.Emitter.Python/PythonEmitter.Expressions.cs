@@ -1097,7 +1097,7 @@ public sealed partial class PythonEmitter
         {
             if (i < target.Parameters.Count && target.Parameters[i].IsByReference)
             {
-                throw new PythonEmitException($"Internal error: '{target.DisplayName}' is Python text and takes a parameter by reference.");
+                throw new PythonEmitException($"'{target.DisplayName}' is Python text and takes a parameter by reference.");
             }
             parts.Add(operands.Add(arguments[i], Own));
             sources.Add(arguments[i]);

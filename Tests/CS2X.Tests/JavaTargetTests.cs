@@ -323,9 +323,25 @@ public sealed class JavaTargetTests
     }
 
     [Fact]
-    public void Native_code_in_a_project_is_refused()
+    public void An_extern_member_of_a_project_is_what_its_attribute_names()
     {
-        AssertRefused("Java/NativeCode", "CS2X1040", "'Program.Now()' is extern: the CS2X Java target has native code in its core library only");
+        // The qualified name of a static method is called with the arguments, and Java text is written as it is, with
+        // the arguments in it: nothing checks that Java has what is named. javac does.
+        string source = JavaTestEnvironment.Source(JavaTestEnvironment.Transpile("Java/NativeCode", BuildOptions.Default), "program/Program.java");
+        Assert.Contains("java.lang.System.nanoTime() > 0", source);
+        Assert.Contains("java.lang.Math.max(2.5d, 7.5d)", source);
+        Assert.Contains("\"abc\".toUpperCase()", source);
+        Assert.Contains("java.lang.Integer.parseInt(\"42\")", source);
+
+        JavaTestEnvironment.SkipWithoutJdk();
+        JavaTestEnvironment.AssertRuns("Java/NativeCode", BuildOptions.Default);
+    }
+
+    [Fact]
+    public void An_extern_member_without_the_attribute_is_refused()
+    {
+        AssertRefused("Java/NativeCodeUnnamed", "CS2X1040",
+            "'Program.Now()' is extern and has no [CS2X.Native(\"...\")] attribute, so the CS2X Java target has nothing to write for it: name what it is in Java with the attribute, or give it a body");
     }
 
     // ---- The files of a program ---------------------------------------------------------------------------
