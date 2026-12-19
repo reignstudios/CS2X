@@ -10,30 +10,27 @@ namespace CS2X.Analyzer.C.Micro;
 
 /// <summary>
 /// The rules of a program without a garbage collector (the Micro runtime of the C target). Such
-/// a program frees its objects itself, with GC.Free, so it must be able to: every object that is
-/// made has to reach a name the program wrote. What would make an object the program never
-/// sees is refused here, when the program is built, in preference to a leak when it runs.
+/// a program frees its objects itself, with GC.Free, so every object that is made has an owner:
+/// the program, where the object reaches a name the program wrote, or the compiler, which frees
+/// an object nothing took once the expression it stands in has been evaluated
+/// (IRTemporaryObjects in CS2X.IntermediateSyntax). What would make an object neither of them
+/// could free is refused here, when the program is built, in preference to a leak when it runs.
 ///
 /// What makes a new object:
 ///   - "new" of a class and of an array;
 ///   - a method group that becomes a delegate;
-///   - "+" of two strings that is not a constant;
+///   - "+" of strings that is not a constant, and an interpolated string;
 ///   - a call of a method marked [CS2X.ReturnsNew], which says that the caller owns the result
 ///     (an operator the program declares is such a method).
 ///
-/// Where a new object may stand:
-///   - as the value a variable or a field is declared with;
-///   - as the value of an assignment ("x = ...", also to a field, an element or a member written
-///     in an object initializer), and as an element of an array initializer;
-///   - as what a method marked [CS2X.ReturnsNew] returns (CS2X1060 without the mark);
-///   - as what is thrown: an exception nothing catches ends the program, and one that is caught
-///     has a name in its catch clause (CS2X1065).
-/// Anywhere else it is CS2X1059: an argument, an operand, a statement of its own.
-///
-/// The other rules refuse the objects C# or CS2X would make by themselves: the text of a value
-/// that is joined to a string (CS2X1061), an interpolated string (CS2X1062), the array of a
-/// "params" parameter (CS2X1063), the variables a local function shares with its method
-/// (CS2X1064) and an enumerator that is an object (CS2X1066).
+/// The rules:
+///   - a method that returns a new object is marked [CS2X.ReturnsNew] (CS2X1060);
+///   - a new object is not what a "switch", a "foreach" or a "using" statement is given
+///     directly: the statement uses it after its expression, when the compiler has freed it,
+///     and the program has no name to free it by (CS2X1059);
+///   - "+=" on a string would leave the old text without a name (CS2X1061);
+///   - a local function does not share variables with its method (CS2X1064), a catch clause
+///     names its exception (CS2X1065), and an enumerator is a struct (CS2X1066).
 ///
 /// The rules are about making objects, not about freeing them: nothing here checks that an
 /// object is freed, freed once, or not used afterwards. That is the program's, as in C.
@@ -46,8 +43,7 @@ public sealed class MicroAnalyzer : DiagnosticAnalyzer
     private const string ReturnsNewNamespace = "CS2X";
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } = ImmutableArray.Create(
-        Rules.UnownedObject, Rules.UnmarkedReturn, Rules.HiddenText, Rules.InterpolatedText, Rules.HiddenArray,
-        Rules.Capture, Rules.CatchWithoutVariable, Rules.EnumeratorObject);
+        Rules.UnownedObject, Rules.UnmarkedReturn, Rules.JoinedInPlace, Rules.Capture, Rules.CatchWithoutVariable, Rules.EnumeratorObject);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -55,10 +51,8 @@ public sealed class MicroAnalyzer : DiagnosticAnalyzer
         context.EnableConcurrentExecution();
         context.RegisterOperationAction(NewObject,
             OperationKind.ObjectCreation, OperationKind.ArrayCreation, OperationKind.DelegateCreation, OperationKind.Invocation, OperationKind.Binary,
-            OperationKind.Unary, OperationKind.Conversion);
-        context.RegisterOperationAction(JoinedText, OperationKind.Binary, OperationKind.CompoundAssignment);
-        context.RegisterOperationAction(Interpolated, OperationKind.InterpolatedString);
-        context.RegisterOperationAction(ParamsArgument, OperationKind.Argument);
+            OperationKind.Unary, OperationKind.Conversion, OperationKind.InterpolatedString);
+        context.RegisterOperationAction(JoinedInPlace, OperationKind.CompoundAssignment);
         context.RegisterSyntaxNodeAction(LocalFunction, SyntaxKind.LocalFunctionStatement);
         context.RegisterSyntaxNodeAction(Catch, SyntaxKind.CatchClause);
         context.RegisterSyntaxNodeAction(ForEach, SyntaxKind.ForEachStatement, SyntaxKind.ForEachVariableStatement);
@@ -95,26 +89,23 @@ public sealed class MicroAnalyzer : DiagnosticAnalyzer
 
         switch (parent)
         {
-            case IVariableInitializerOperation:
-            case IFieldInitializerOperation:
-            case IPropertyInitializerOperation:
-            case IArrayInitializerOperation:
-            case IThrowOperation:
-                return;
-
-            case ISimpleAssignmentOperation assignment when ReferenceEquals(assignment.Value, value):
-            case ICoalesceAssignmentOperation coalesceAssignment when ReferenceEquals(coalesceAssignment.Value, value):
-                return;
-
             case IReturnOperation:
                 if (context.ContainingSymbol is IMethodSymbol method && !ReturnsNew(method))
                 {
                     context.ReportDiagnostic(Diagnostic.Create(Rules.UnmarkedReturn, operation.Syntax.GetLocation(), method.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)));
                 }
                 return;
-        }
 
-        context.ReportDiagnostic(Diagnostic.Create(Rules.UnownedObject, operation.Syntax.GetLocation(), Shown(operation.Syntax)));
+            // A statement that goes on using the value of its expression: the compiler frees
+            // what nothing took once the expression has been evaluated, which is too early
+            // here, and the program has no name for the object.
+            case ISwitchOperation:
+            case IForEachLoopOperation loop when ReferenceEquals(loop.Collection, value):
+            case IUsingOperation usingStatement when ReferenceEquals(usingStatement.Resources, value):
+            case ILockOperation:
+                context.ReportDiagnostic(Diagnostic.Create(Rules.UnownedObject, operation.Syntax.GetLocation(), Shown(operation.Syntax)));
+                return;
+        }
     }
 
     private static bool MakesObject(IOperation operation)
@@ -124,9 +115,11 @@ public sealed class MicroAnalyzer : DiagnosticAnalyzer
             case IObjectCreationOperation creation:
                 return creation.Type is { IsReferenceType: true, TypeKind: not TypeKind.TypeParameter };
 
-            case IArrayCreationOperation array:
-                // The array of a "params" parameter is CS2X1063, reported at its argument.
-                return !(array.IsImplicit && array.Parent is IArgumentOperation { ArgumentKind: ArgumentKind.ParamArray });
+            case IArrayCreationOperation:
+                return true;
+
+            case IInterpolatedStringOperation interpolated:
+                return !interpolated.ConstantValue.HasValue;
 
             case IDelegateCreationOperation delegateCreation:
                 return delegateCreation.Target is IMethodReferenceOperation;
@@ -191,51 +184,13 @@ public sealed class MicroAnalyzer : DiagnosticAnalyzer
     // Objects C# and CS2X would make by themselves
     // ---------------------------------------------------------------------------------------------
 
-    /// <summary>An operand of "+" of strings that is no string: C# would make its text, and nothing could free that.</summary>
-    private static void JoinedText(OperationAnalysisContext context)
+    /// <summary>"text += more": the join is a new string, and the text the variable had is left with no name.</summary>
+    private static void JoinedInPlace(OperationAnalysisContext context)
     {
-        switch (context.Operation)
-        {
-            case IBinaryOperation binary when IsJoin(binary):
-                CheckOperand(context, binary.LeftOperand);
-                CheckOperand(context, binary.RightOperand);
-                break;
-
-            case ICompoundAssignmentOperation compound
-                when compound.OperatorKind == BinaryOperatorKind.Add && compound.OperatorMethod == null && compound.Target.Type?.SpecialType == SpecialType.System_String:
-                CheckOperand(context, compound.Value);
-                break;
-        }
-    }
-
-    private static void CheckOperand(OperationAnalysisContext context, IOperation operand)
-    {
-        while (operand is IConversionOperation { IsImplicit: true, OperatorMethod: null } conversion) operand = conversion.Operand;
-        while (operand is IParenthesizedOperation parenthesized) operand = parenthesized.Operand;
-        ITypeSymbol? type = operand.Type;
-        if (type == null || type.SpecialType == SpecialType.System_String) return; // null, or a string
-        context.ReportDiagnostic(Diagnostic.Create(Rules.HiddenText, operand.Syntax.GetLocation(), type.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)));
-    }
-
-    private static void Interpolated(OperationAnalysisContext context)
-    {
-        if (context.Operation.ConstantValue.HasValue) return;
-        context.ReportDiagnostic(Diagnostic.Create(Rules.InterpolatedText, context.Operation.Syntax.GetLocation()));
-    }
-
-    private static void ParamsArgument(OperationAnalysisContext context)
-    {
-        var argument = (IArgumentOperation)context.Operation;
-        if (argument.ArgumentKind != ArgumentKind.ParamArray) return;
-        ISymbol? called = argument.Parent switch
-        {
-            IInvocationOperation invocation => invocation.TargetMethod,
-            IObjectCreationOperation creation => creation.Constructor,
-            IPropertyReferenceOperation property => property.Property,
-            _ => null
-        };
-        SyntaxNode syntax = argument.Parent?.Syntax ?? argument.Syntax;
-        context.ReportDiagnostic(Diagnostic.Create(Rules.HiddenArray, syntax.GetLocation(), called?.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat) ?? Shown(syntax)));
+        var compound = (ICompoundAssignmentOperation)context.Operation;
+        if (compound.OperatorKind != BinaryOperatorKind.Add || compound.OperatorMethod != null) return;
+        if (compound.Target.Type?.SpecialType != SpecialType.System_String) return;
+        context.ReportDiagnostic(Diagnostic.Create(Rules.JoinedInPlace, compound.Syntax.GetLocation(), Shown(compound.Target.Syntax)));
     }
 
     /// <summary>

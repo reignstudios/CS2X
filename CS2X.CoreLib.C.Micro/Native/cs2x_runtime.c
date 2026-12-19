@@ -321,6 +321,12 @@ cs2x_delegate* cs2x_delegate_new(const cs2x_type* type, cs2x_object* target, cs2
 
 /* ---- Type checks -------------------------------------------------------------------------- */
 
+void cs2x_object_free(cs2x_object* object)
+{
+    if (object == NULL || (object->type->flags & CS2X_TYPE_LITERAL) != 0) return;
+    cs2x_gc_free(object);
+}
+
 cs2x_object* cs2x_cast(cs2x_object* object, const cs2x_type* type)
 {
 #if defined(CS2X_CAST_CHECKS)

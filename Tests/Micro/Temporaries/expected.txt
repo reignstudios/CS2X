@@ -1,0 +1,40 @@
+abcdeab
+ab-cde
+5
+5
+ab+cde
+number 42
+42 and True and x
+item: Item 7
+ab has 2 characters, Item 7
+42/43
+left after strings: 0
+3
+10
+6
+6
+6
+9
+abcde
+6
+0
+9
+6
+42
+8
+left after objects: 0
+5 True True
+-1 False True
+3
+3
+both
+2
+25
+none
+made
+4
+-1
+failed at 3
+a literal
+static text
+live at end: 0

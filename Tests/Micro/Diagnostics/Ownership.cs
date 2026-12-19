@@ -107,17 +107,18 @@ static class Ownership
         stored.Other = Make();
         Item same = Existing(stored);
 
-        new Item(); // expect: CS2X1059
-        Make(); // expect: CS2X1059
-        Take(new Item()); // expect: CS2X1059
-        Take(Make()); // expect: CS2X1059
-        Take(new int[3]); // expect: CS2X1059
-        Take(new[] { 1, 2 }); // expect: CS2X1059
-        Item nested = new Item(new Item()); // expect: CS2X1059
-        int value = new Item().Value; // expect: CS2X1059
-        int length = Make().Value; // expect: CS2X1059
-        Take(flag ? new Item() : given); // expect: CS2X1059
-        if (Make() == null) { } // expect: CS2X1059
+        // What nothing takes is the compiler's: it is freed after the expression.
+        new Item();
+        Make();
+        Take(new Item());
+        Take(Make());
+        Take(new int[3]);
+        Take(new[] { 1, 2 });
+        Item nested = new Item(new Item());
+        int value = new Item().Value;
+        int length = Make().Value;
+        Take(flag ? new Item() : given);
+        if (Make() == null) { }
 
         Point point = new Point(1, 2);
         TakePoint(new Point(3, 4));
@@ -136,29 +137,68 @@ static class Ownership
         string joined = a + b;
         string constant = "a" + "b";
         string withNull = a + null;
-        joined += b;
+        joined += b; // expect: CS2X1061
         string text = number.ToString();
         string copy = String.Copy(a);
         Take("literal");
         Take("a" + "b");
 
-        Take(a + b); // expect: CS2X1059
-        string three = a + b + a; // expect: CS2X1059
-        Take(number.ToString()); // expect: CS2X1059
-        Take(a.Substring(1)); // expect: CS2X1059
-        int length = a.ToUpper().Length; // expect: CS2X1059
-        string numbered = a + number; // expect: CS2X1061
-        string lettered = letter + a; // expect: CS2X1061
+        Take(a + b);
+        string three = a + b + a;
+        Take(number.ToString());
+        Take(a.Substring(1));
+        int length = a.ToUpper().Length;
+        string numbered = a + number;
+        string lettered = letter + a;
         joined += number; // expect: CS2X1061
-        joined += number.ToString(); // expect: CS2X1059
-        string interpolated = $"{a} and {b}"; // expect: CS2X1062
+        joined += number.ToString(); // expect: CS2X1061
+        string interpolated = $"{a} and {b}";
         string plain = $"no holes";
     }
+
+    class Scope : IDisposable
+    {
+        public void Dispose() { }
+    }
+
+    [CS2X.ReturnsNew]
+    static int[] MakeArray()
+    {
+        return new int[2];
+    }
+
+    // A statement that goes on using what its expression made, after the compiler freed it.
+    static void Statements(string a, string b)
+    {
+        int[] array = MakeArray();
+        foreach (int value in array) { }
+        foreach (int value in MakeArray()) { } // expect: CS2X1059
+        foreach (char c in a + b) { } // expect: CS2X1059
+        using (Scope scope = new Scope()) { }
+        using (new Scope()) { } // expect: CS2X1059
+        switch (a + b) // expect: CS2X1059
+        {
+            case "x":
+                break;
+        }
+        switch (a)
+        {
+            case "x":
+                break;
+        }
+        switch (Take2(a + b))
+        {
+            case 1:
+                break;
+        }
+    }
+
+    static int Take2(string text) { return text.Length; }
 
     static void Operators(Text a, Text b)
     {
         Text sum = a + b;
-        Text three = a + b + a; // expect: CS2X1059
+        Text three = a + b + a;
     }
 
     static void Delegates()
@@ -168,8 +208,8 @@ static class Ownership
         callback();
         Call(callback);
 
-        Call(Work); // expect: CS2X1059
-        Call(new Callback(Work)); // expect: CS2X1059
+        Call(Work);
+        Call(new Callback(Work));
     }
 
     static void Params()
@@ -177,8 +217,8 @@ static class Ownership
         int[] values = new int[] { 1, 2, 3 };
         Many(values);
 
-        Many(1, 2, 3); // expect: CS2X1063
-        Many(); // expect: CS2X1063
+        Many(1, 2, 3);
+        Many();
     }
 
     static void LocalFunctions(int outer)

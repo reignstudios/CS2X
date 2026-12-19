@@ -38,6 +38,27 @@ namespace System
         [CS2X.Native("cs2x_string_concat")]
         public static extern string Concat(string str0, string str1);
 
+        // C# compiles an interpolated string with a hole that is no string only when this method
+        // exists. CS2X joins the parts of an interpolated string itself and never calls it, and a
+        // program that calls it is refused: the method has nothing behind it.
+        [CS2X.ReturnsNew]
+        public static extern string Format(string format, params object[] args);
+
+        // The join of all the strings, in a new string. C# also needs this method to exist where
+        // more than four strings are joined with "+", which CS2X joins two at a time itself.
+        [CS2X.ReturnsNew]
+        public static string Concat(params string[] values)
+        {
+            string result = Copy("");
+            for (int i = 0; i < values.Length; i++)
+            {
+                string longer = Concat(result, values[i]);
+                GC.Free(result);
+                result = longer;
+            }
+            return result;
+        }
+
         [CS2X.ReturnsNew]
         public static string Concat(string str0, string str1, string str2)
         {

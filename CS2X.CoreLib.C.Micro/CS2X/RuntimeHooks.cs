@@ -14,6 +14,16 @@ namespace CS2X
     /// </summary>
     internal static class RuntimeHooks
     {
+        /// <summary>
+        /// Frees an object the compiler owns: one an expression made and gave to no one
+        /// ("Take(a + b)"). The compiler calls it after the expression. That this hook exists is
+        /// what tells the compiler that the objects of this runtime are freed by hand.
+        /// </summary>
+        private static void FreeTemporary(object obj)
+        {
+            GC.Free(obj);
+        }
+
 #if CS2X_BOUNDS_CHECKS || CS2X_ARGUMENT_CHECKS
         private static void ThrowIndexOutOfRange()
         {

@@ -1,0 +1,17 @@
+10
+285
+1 -5 100
+9 False True
+9 81
+True
+0
+9
+live: 0
+literal
+copied
+joined 2
+True -1
+2 5
+42
+1 False
+live at end: 0

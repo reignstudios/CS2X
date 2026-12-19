@@ -228,6 +228,7 @@ typedef char cs2x_check_double[sizeof(cs2x_double) == 8 ? 1 : -1];
 #define CS2X_TYPE_ARRAY 1u
 #define CS2X_TYPE_KIND_MASK 3u
 #define CS2X_TYPE_ATOMIC 4u /* instances hold no references, so the collector need not scan them */
+#define CS2X_TYPE_LITERAL 8u /* the record of string literals: static data, which is never freed */
 
 /* Runtime type information. Every virtual table starts with one of these. */
 typedef struct cs2x_type {
@@ -288,11 +289,17 @@ cs2x_int64 cs2x_gc_heap_size(void);
 cs2x_int32 cs2x_gc_collection_count(void);
 
 /*
- * GC.Free: gives the memory of an object back. NULL is allowed. Nothing is checked: the object
- * must come from cs2x_gc_alloc or cs2x_gc_alloc_atomic, must not have been freed, and must not
- * be a string literal, which is static data of the program.
+ * Gives the memory of an object back. NULL is allowed. Nothing is checked: the object must come
+ * from cs2x_gc_alloc or cs2x_gc_alloc_atomic and must not have been freed.
  */
 void cs2x_gc_free(void* object);
+
+/*
+ * GC.Free: cs2x_gc_free for everything but a string literal, which is static data of the program
+ * and is left alone. A literal has a type record of its own (CS2X_TYPE_LITERAL), so the test is
+ * one read of the object. The compiler frees its own temporaries with it as well.
+ */
+void cs2x_object_free(cs2x_object* object);
 
 /* GC.GetLiveObjectCount: how many objects were allocated and not freed yet. */
 cs2x_int32 cs2x_gc_live_objects(void);

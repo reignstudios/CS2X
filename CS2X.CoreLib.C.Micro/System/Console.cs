@@ -76,14 +76,14 @@ namespace System
     public static class GC
     {
         /// <summary>
-        /// Frees an object, an array, a string or a delegate. Null is allowed and does nothing.
-        /// Only the object itself is freed, not what its fields refer to. Nothing is checked:
-        /// the object must have been made by the program ("new", or a method marked
-        /// [CS2X.ReturnsNew]) and not be freed already, it must not be used afterwards, and a
-        /// string literal must never be freed. Each of those is undefined behaviour, as with
-        /// free in C.
+        /// Frees an object, an array, a string or a delegate. Null is allowed and does nothing,
+        /// and so is a string literal, which is static data of the program and is left alone: a
+        /// string may be freed without knowing where it came from. Only the object itself is
+        /// freed, not what its fields refer to. Nothing else is checked: the object must not be
+        /// freed already and must not be used afterwards. Each of those is undefined behaviour,
+        /// as with free in C.
         /// </summary>
-        [CS2X.Native("cs2x_gc_free")]
+        [CS2X.Native("cs2x_object_free")]
         public static extern void Free(object obj);
 
         /// <summary>How many objects the program has made and not freed yet.</summary>

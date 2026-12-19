@@ -513,23 +513,31 @@ The operands are the arguments, after the instance when the method has one. Text
 
 A C program that references the core library `CS2X.CoreLib.C.Micro` in place of `CS2X.CoreLib.C` has no garbage collector. An object is allocated where the program makes it and lives until the program frees it with `GC.Free(object)`; nothing else ever frees it. `DOCS.md` ("The Micro runtime (C target)") has how a project uses it and what its core library holds.
 
-The rules below are for such a program only. They refuse what would make an object the program has no name for, and so could never free. They are about making objects, not about freeing them: that an object is freed, freed once and not used afterwards is the program's, as in C, and so is never freeing a string literal.
+The rules below are for such a program only. Every object that is made has an owner that frees it: the program, or the compiler. What neither could free is refused. The rules are about making objects, not about freeing them: that an object the program owns is freed, freed once and not used afterwards is the program's, as in C.
 
-**A new object is stored before anything else is done with it.** What makes a new object is `new` of a class or of an array, a method that becomes a delegate, `+` of two strings that is not a constant, and a call of a method marked `[CS2X.ReturnsNew]`. It may be the value a variable or a field is declared with, the value of an assignment (to a variable, a field, an array element, or a member in an object initializer), an element of an array initializer, and what is thrown. Anywhere else it is refused: as an argument, as an operand (`a + b + c` makes a string in the middle), as a statement of its own. `CS2X1059`.
+**What makes a new object** is `new` of a class or of an array, a method that becomes a delegate, `+` of strings that is not a constant, an interpolated string, the text of a value that is joined to a string, the array of a `params` parameter whose arguments are listed, and a call of a method marked `[CS2X.ReturnsNew]`.
 
-**A method that returns a new object is marked `[CS2X.ReturnsNew]`.** Its caller owns the object and frees it, and every call is checked like `new`. An override of a marked method is marked by that, and an operator a program declares is marked the same way. A method without the mark that returns a new object is refused (`CS2X1060`). The mark is a promise of the method that nothing checks: it must never return an object something else still refers to. `ToString()` is marked, so its result is always a new string, also of a string.
+**The program owns a new object where it stores it,** and frees it with `GC.Free`: as the value a variable or a field is declared with, as the value of an assignment (to a variable, a field, an array element, a property or an indexer), as an element of the initializer of an array it owns, as what is returned and as what is thrown.
 
-**Only strings are joined with `+`.** In C# a value of another type joined to a string becomes text first, which would be a string nothing could free. Make the text with `ToString()`, store it, join it and free it. `CS2X1061`. **An interpolated string is refused** for the same reason, unless it is a constant. `CS2X1062`.
+**The compiler owns a new object that nothing takes,** and frees it when the expression it stands in has been evaluated: an argument (`Print(a + b)`, `Take(new Item())`), an operand (`a + b + c` makes a string in the middle), a receiver (`new Reader().Read()`), a result that is not used. The expression is the whole expression of a statement, a condition or an initializer, and its value is taken before anything is freed. Such an object is lent to what it is passed to: a method that keeps it, or returns it, is left with a freed object. An exception that is thrown in the middle of an expression leaves the objects the expression had made before it.
 
-**The arguments of a `params` parameter are passed as an array the program makes.** A call that lists them would make a hidden array. `CS2X1063`.
+**A parameter marked `[CS2X.Keeps]` takes a new object over.** The method keeps the object or frees it, and the compiler does not: `list.Add(new Item())`, `new InvalidOperationException("failed at " + line)`. The mark is a promise of the method that nothing checks, and it is read from the method that is called.
+
+**A method that returns a new object is marked `[CS2X.ReturnsNew]`.** Every call of it is treated like `new`. An override of a marked method is marked by that, and an operator a program declares is marked the same way. A method without the mark that returns a new object is refused (`CS2X1060`). The mark is a promise of the method that nothing checks: it must never return an object something else still refers to. `ToString()` is marked, so its result is always a new string, also of a string.
+
+**A `switch`, a `foreach` and a `using` statement are not given a new object directly.** The statement goes on using the object after its expression, when the compiler would have freed it, and the program has no name to free it by: `foreach (int n in MakeArray())`, `using (new Scope())`, `switch (a + b)`. Store it in a variable first. `CS2X1059`.
+
+**A string is not joined in place.** `text += more` would leave the text the variable had with no name. Join into a new variable, free the old text, and assign. `CS2X1061`.
 
 **A local function does not use the variables of the method around it,** nor `this`: what the two share would be kept in a hidden object. It takes what it needs as parameters. `CS2X1064`.
 
-**A `catch` clause names its exception,** so that the program can free it: `catch (Exception e) { ...; GC.Free(e); }`. `CS2X1065`. An exception does not own its message. An exception nothing catches ends the program, as everywhere. Where an exception passes a method, what that method had allocated is freed only by its `finally` blocks and `using` statements.
+**A `catch` clause names its exception,** so that the program can free it: `catch (Exception e) { ...; GC.Free(e); }`. `CS2X1065`. An exception keeps the message it is given, so a message that was made for it is freed with it: `GC.Free(e.Message)`, which does nothing for a literal. An exception nothing catches ends the program, as everywhere. Where an exception passes a method, what that method had allocated is freed only by its `finally` blocks and `using` statements.
 
 **`foreach` needs an enumerator that is a struct.** Over an array and a string it is an index loop, as everywhere. A collection whose `GetEnumerator()` returns an object is refused. `CS2X1066`.
 
-**What the runtime does not have.** No threads (`System.Threading`), no generic collections and no vector types yet: a program that names them does not compile. A tuple and a nullable value type have no `ToString()`.
+**`GC.Free` does nothing for a string literal** and for `null`. A literal is static data of the program, so a string can be freed without knowing where it came from.
+
+**What the runtime does not have.** No threads (`System.Threading`), no `Dictionary` and `HashSet`, no vector types and no `String.Format` yet: a program that names them does not compile. `List<T>` is the one collection. A tuple and a nullable value type have no `ToString()`.
 
 ## HLSL shaders
 

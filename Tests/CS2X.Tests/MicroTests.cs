@@ -4,6 +4,7 @@ using CS2X.Core;
 using CS2X.Core.Projects;
 using CS2X.Emitter.C;
 using CS2X.Emitter.C.Toolchain;
+using CS2X.IntermediateSyntax;
 using Xunit;
 
 namespace CS2X.Tests;
@@ -142,7 +143,7 @@ public sealed class MicroTests
             if (!match.Success) continue;
             foreach (string id in match.Groups["ids"].Value.Split(new[] { ' ', ',' }, StringSplitOptions.RemoveEmptyEntries)) expected.Add($"line {i + 1}: {id}");
         }
-        Assert.Equal(34, expected.Count);
+        Assert.Equal(15, expected.Count);
 
         FrontEndResult result = LoadDiagnostics(micro: true);
         Assert.Null(result.Program);
@@ -151,7 +152,7 @@ public sealed class MicroTests
         Assert.True(expected.SetEquals(actual), $"Missing: {string.Join(", ", expected.Except(actual))}\nUnexpected: {string.Join(", ", actual.Except(expected))}\n{reported}");
 
         // Every rule of the runtime is in the file.
-        foreach (string id in new[] { "CS2X1059", "CS2X1060", "CS2X1061", "CS2X1062", "CS2X1063", "CS2X1064", "CS2X1065", "CS2X1066" })
+        foreach (string id in new[] { "CS2X1059", "CS2X1060", "CS2X1061", "CS2X1064", "CS2X1065", "CS2X1066" })
         {
             Assert.Contains(actual, line => line.EndsWith(id, StringComparison.Ordinal));
         }
@@ -191,6 +192,45 @@ public sealed class MicroTests
         Assert.DoesNotContain("cs2x_gc_portable", all);
         Assert.DoesNotContain("GC_MALLOC", all);
         Assert.DoesNotContain("const cs2x_uint32* references;", all);
+    }
+
+    [Theory]
+    [InlineData(COutputMode.SingleFile)]
+    [InlineData(COutputMode.MultipleFiles)]
+    public void What_an_expression_makes_and_gives_to_no_one_is_freed_after_it(COutputMode mode)
+    {
+        CCompileResult compiled = MicroEnvironment.Transpile("Temporaries", mode, BuildOptions.Default);
+        Assert.True(compiled.Success, string.Join("\n", compiled.Diagnostics));
+        string all = string.Join("\n", compiled.Emit!.SourceFiles.Concat(compiled.Emit.HeaderFiles).Select(File.ReadAllText));
+
+        // "a + b + a": the string in the middle is held in a local and freed once the join is done.
+        Assert.Matches(@"cs2x_string_concat\(lent\d+ = cs2x_string_concat\(a, b\), a\);\s+\w*FreeTemporary\(\(cs2x_object\*\)lent\d+\);", all);
+        // A string literal has a type record of its own, by which GC.Free leaves it alone.
+        Assert.Contains("CS2X_TYPE_CLASS | CS2X_TYPE_LITERAL", all);
+        Assert.Contains("cs2x_object_free(", all);
+    }
+
+    [Fact]
+    public void A_program_with_a_collector_has_no_temporaries_to_free()
+    {
+        FrontEndResult micro = FrontEnd.Load(ProjectLoader.Load(Path.Combine(MicroEnvironment.Directory, "Temporaries")), CCompiler.MicroAnalyzers?.Invoke());
+        Assert.NotNull(micro.Program);
+        Assert.True(IRTemporaryObjects.AreFreedByHand(micro.Program!));
+        Assert.True(IRTemporaryObjects.Free(micro.Program!) > 40);
+
+        // The core library of a program with a collector has no hook that frees an object, so
+        // the same call changes nothing there, and no literal has a record of its own.
+        FrontEndResult ordinary = FrontEnd.Load(ProjectLoader.Load(TestEnvironment.AppDirectory("Strings")), CCompiler.Analyzers?.Invoke());
+        Assert.NotNull(ordinary.Program);
+        Assert.False(IRTemporaryObjects.AreFreedByHand(ordinary.Program!));
+        Assert.Equal(0, IRTemporaryObjects.Free(ordinary.Program!));
+
+        string output = Path.Combine(TestEnvironment.ArtifactsDirectory, "Micro-ordinary-strings");
+        CCompileResult compiled = CCompiler.Compile(TestEnvironment.AppDirectory("Strings"), output, new CEmitterOptions());
+        Assert.True(compiled.Success, string.Join("\n", compiled.Diagnostics));
+        string all = string.Join("\n", compiled.Emit!.SourceFiles.Select(File.ReadAllText));
+        Assert.DoesNotContain("FreeTemporary", all);
+        Assert.DoesNotContain("__vt_literal", all);
     }
 
     [Fact]

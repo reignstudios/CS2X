@@ -168,6 +168,10 @@ public sealed partial class CEmitter
         IRDeconstruction.UseLowered(program, NeedsSeparatedTargets);
         IRAssignedValue.UseLowered(program, value => NeedsWrittenValue(value, program));
 
+        // A program whose core library frees objects by hand (the Micro runtime) has the objects
+        // nothing owns freed after the expression they stand in. Every other program is unchanged.
+        IRTemporaryObjects.Free(program);
+
         // Every other compound assignment, "++" and "--" (IRCompoundWrite) keeps the direct form:
         // C has the operators, and they find the place once.
         var emitter = new CEmitter(program, options);
@@ -935,6 +939,35 @@ public sealed partial class CEmitter
         w.Line($"{_linkage}const struct {_names.VTableStruct(owner)} {_names.VTableInstance(type)} =");
         WriteVTable(w, owner, type, ";");
         w.Line();
+
+        if (LiteralsHaveTypeRecord && ReferenceEquals(type, _program.StringType))
+        {
+            // The type record of string literals: the one of System.String again, marked, with
+            // System.String as its base, so a literal is a string to "is" and to every virtual call.
+            _writesLiteralRecord = true;
+            w.Line($"{_linkage}const struct {_names.VTableStruct(owner)} {LiteralRecordName} =");
+            WriteVTable(w, owner, type, ";");
+            _writesLiteralRecord = false;
+            w.Line();
+        }
+    }
+
+    /// <summary>
+    /// True when string literals have a type record of their own, marked CS2X_TYPE_LITERAL, by
+    /// which the runtime tells a literal, which is static data, from a string that was allocated.
+    /// Only a runtime that gives memory back asks for it: without a collector GC.Free must leave
+    /// a literal alone. Every other program has one record for all its strings.
+    /// </summary>
+    private bool LiteralsHaveTypeRecord => string.Equals(_options.GarbageCollector, NoCollector, StringComparison.OrdinalIgnoreCase);
+
+    private bool _writesLiteralRecord;
+
+    private string LiteralRecordName => _names.VTableInstance(_program.StringType!) + "_literal";
+
+    /// <summary>The type record a string literal names.</summary>
+    private string LiteralTypeInfo()
+    {
+        return LiteralsHaveTypeRecord ? "((const cs2x_type*)&" + LiteralRecordName + ")" : TypeInfo(_program.StringType!);
     }
 
     private void WriteDefaultValue(CWriter w, IRType type)
@@ -964,6 +997,7 @@ public sealed partial class CEmitter
         foreach (IRType type in _types)
         {
             if (HasTypeInfo(type)) w.Line($"extern const struct {_names.VTableStruct(VTableOwner(type))} {_names.VTableInstance(type)};");
+            if (LiteralsHaveTypeRecord && ReferenceEquals(type, _program.StringType)) w.Line($"extern const struct {_names.VTableStruct(VTableOwner(type))} {LiteralRecordName};");
             if (HasReferenceTable(type)) w.Line($"extern const cs2x_uint32 {ReferenceTableName(type)}[];");
         }
         w.Line();
@@ -1081,6 +1115,12 @@ public sealed partial class CEmitter
             flags = "CS2X_TYPE_CLASS";
         }
 
+        if (_writesLiteralRecord)
+        {
+            baseInfo = TypeInfo(type);
+            atomic += " | CS2X_TYPE_LITERAL";
+        }
+
         string references = Portable ? ", " + ReferenceTable(type) : "";
         return $"{{ {baseInfo}, {CString(type.FullName)}, {size}, {offset}, {flags}{atomic}{references} }}";
     }
@@ -1102,7 +1142,7 @@ public sealed partial class CEmitter
             _literalObjects.Add((name, value.Length + 1));
             _literals.Line($"{_linkage}const struct {LiteralStruct(value.Length + 1)} {name} =");
             _literals.Indent();
-            builder.Append($"{{ {{ {TypeInfo(_program.StringType!)} }}, {value.Length}, {{ ");
+            builder.Append($"{{ {{ {LiteralTypeInfo()} }}, {value.Length}, {{ ");
             int column = 0;
             foreach (char c in value)
             {

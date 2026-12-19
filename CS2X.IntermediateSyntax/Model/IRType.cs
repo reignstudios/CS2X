@@ -399,6 +399,13 @@ public sealed class IRMethod
     public List<IRAttribute> Attributes { get; } = new();
 
     /// <summary>
+    /// The attributes written on the methods this one overrides, the nearest first. A value type
+    /// has no virtual table, so this is the only place that says what the ToString() of a struct
+    /// overrides.
+    /// </summary>
+    public List<IRAttribute> OverriddenAttributes { get; } = new();
+
+    /// <summary>
     /// True when the program asks for calls of the method to be replaced by its body:
     /// <c>[MethodImpl(MethodImplOptions.AggressiveInlining)]</c>. It is a wish and changes
     /// nothing a program computes. A target whose compiler takes such a wish passes it on,

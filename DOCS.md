@@ -362,24 +362,30 @@ A program has it by referencing the core library `CS2X.CoreLib.C.Micro` in place
 ```
 
 ```
-int[] numbers = new int[4];      // allocated; nothing watches it
-string text = 42.ToString();     // a new string, the caller's to free
+int[] numbers = new int[4];              // the program's: it stored the array
+string text = 42.ToString();             // a new string, the program's to free
 Console.WriteLine(text);
+Console.WriteLine("sum: " + (1 + 2));    // the compiler's: nothing took the strings, so it frees them
 GC.Free(text);
 GC.Free(numbers);
 ```
 
+An object has one of two owners. What the program stores (in a variable, a field, an element) is the program's, which frees it with `GC.Free`. What an expression makes and gives to no one (`a + b + c`, `Print(value.ToString())`, `Take(new Item())`, an interpolated string, the array of a `params` call) is the compiler's, which frees it when the expression has been evaluated. `SPEC.md` has the rules.
+
 | Member | What it does |
 |---|---|
-| `GC.Free(object)` | Frees one object: an instance, an array, a string or a delegate. `null` does nothing. Only the object itself is freed, not what its fields refer to. |
+| `GC.Free(object)` | Frees one object: an instance, an array, a string or a delegate. `null` and a string literal do nothing, so a string can be freed without knowing where it came from. Only the object itself is freed, not what its fields refer to. |
 | `GC.GetLiveObjectCount()` | How many objects the program has made and not freed yet. A program that prints it before it ends shows what it leaked. |
-| `[CS2X.ReturnsNew]` | On a method: it returns a new object, which the caller frees. |
+| `[CS2X.ReturnsNew]` | On a method: it returns a new object, which the caller owns. |
+| `[CS2X.Keeps]` | On a parameter: the method keeps the object it is given, or frees it. A new object written as that argument is not freed by the compiler. |
 
-Nothing of this is checked when the program runs. Freeing an object twice, using it after it was freed, freeing a string literal (which is static data of the program) and freeing something else than an object the program made are undefined behaviour, as with `free` in C.
+Nothing else is checked when the program runs. Freeing an object twice, using it after it was freed and freeing something that is no object the program made are undefined behaviour, as with `free` in C. An object the compiler owns is lent for its expression: a method that stores what it was lent, without `[CS2X.Keeps]` on the parameter, holds a freed object afterwards.
 
-What is in its core library: the primitive types, `String` (every method that makes a string is marked `[CS2X.ReturnsNew]` and always returns a new one, `Concat` with an empty side and `Substring` of the whole text included; `String.Copy` makes a copy), arrays with `Array.Resize` (`realloc`), `Array.Copy` and `Clone`, delegates, tuples, nullable value types, `Math`, `Console` (writing a number makes no string for the program to free), `Environment.Exit` and the exceptions. An exception has a message and nothing else: no inner exception, and no message put together from parts. What is not there yet: threads, the generic collections, the vector types, `Random`, `Stopwatch`, files and `Encoding`. A program writes a container of its own with `Dispose` and `using` (`Tests/Micro/Containers`).
+What is in its core library: the primitive types, `String` (every method that makes a string is marked `[CS2X.ReturnsNew]` and always returns a new one, `Concat` with an empty side and `Substring` of the whole text included; `String.Copy` makes a copy), arrays with `Array.Resize` (`realloc`), `Array.Copy` and `Clone`, `List<T>`, delegates, tuples, nullable value types, `Math`, `Console`, `Environment.Exit` and the exceptions. An exception has a message and nothing else, and keeps the message it is given: `catch (Exception e) { ...; GC.Free(e.Message); GC.Free(e); }`. What is not there yet: threads, `Dictionary` and `HashSet`, the vector types, `Random`, `Stopwatch`, files, `Encoding` and `String.Format`.
 
-Every option of the C target works as before, the checks included. `--gc boehm`, `--bdwgc` and `--gc-min-allocation` are for a collector and are refused for a Micro program (`CS2X3001`). `--collections` changes nothing, since there are no collections.
+`List<T>` is the list of the other core libraries without the interfaces: `Add`, `Insert`, `RemoveAt`, `Remove`, `Clear`, `Contains`, `IndexOf`, the indexer, `Count`, `ToArray` (a new array, the caller's), `GetBackingArray` and `foreach`. Its array has spare capacity that doubles. It owns its array and nothing else: `Dispose()` frees the array and the list itself, so a list is freed with `list.Dispose()` or by a `using` statement, and not with `GC.Free`, which would leave the array. Items that are objects are the program's, which frees them before the list; `Add` and `Insert` keep what they are given (`list.Add(new Item())`). `Tests/Micro/Lists` shows each case.
+
+Every option of the C target works as before, the checks included. `--gc boehm`, `--bdwgc` and `--gc-min-allocation` are for a collector and are refused for a Micro program (`CS2X3001`). `--collections` changes nothing: `List<T>` has one layout there.
 
 ## Platforms
 

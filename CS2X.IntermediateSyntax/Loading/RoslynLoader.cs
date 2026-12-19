@@ -988,6 +988,10 @@ public sealed partial class RoslynLoader
         method.IsAccessor = symbol.MethodKind is MethodKind.PropertyGet or MethodKind.PropertySet;
         if (method.IsAccessor) LoadAttributes(symbol.OriginalDefinition.AssociatedSymbol, method.Attributes);
         LoadAttributes(symbol.OriginalDefinition, method.Attributes);
+        for (IMethodSymbol? overridden = symbol.OriginalDefinition.OverriddenMethod; overridden != null; overridden = overridden.OverriddenMethod)
+        {
+            LoadAttributes(overridden.OriginalDefinition, method.OverriddenAttributes);
+        }
 
         foreach (ITypeSymbol argument in symbol.TypeArguments) method.TypeArguments.Add(GetType(argument));
         foreach (ITypeSymbol argument in typeClassArguments) method.TypeArguments.Add(GetType(argument));

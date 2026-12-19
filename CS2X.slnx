@@ -31,6 +31,8 @@
     <File Path="Tests/Micro/Directory.Build.props" />
     <Project Path="Tests/Micro/Basics/Basics.csproj" />
     <Project Path="Tests/Micro/Containers/Containers.csproj" />
+    <Project Path="Tests/Micro/Lists/Lists.csproj" />
+    <Project Path="Tests/Micro/Temporaries/Temporaries.csproj" />
     <Project Path="Tests/Micro/Unhandled/Unhandled.csproj" />
   </Folder>
   <Folder Name="/Tests/Apps/">
