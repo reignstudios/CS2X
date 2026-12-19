@@ -1043,12 +1043,13 @@ How a loop is run is decided by the target:
 
 | Target | How |
 | --- | --- |
-| C, Java | On threads. A loop starts its threads when it is called and waits for them before it returns, and the calling thread is one of them: with no thread pool, each call makes the threads again, so a loop is for work that takes much longer than starting a thread. There are as many threads as processors (`Environment.ProcessorCount`), no more than `MaxDegreeOfParallelism` and no more than rounds. The threads take the rounds in ranges, each from one shared position (a range is an eighth of the share of a thread, at least one round), so a thread whose rounds take longer leaves the rest to the others. A program that uses `Parallel` is a program that can start a thread, with everything that means for its target and platform ("Threads"). |
+| C, Java, Python | On threads. A loop starts its threads when it is called and waits for them before it returns, and the calling thread is one of them: with no thread pool, each call makes the threads again, so a loop is for work that takes much longer than starting a thread. There are as many threads as processors (`Environment.ProcessorCount`), no more than `MaxDegreeOfParallelism` and no more than rounds. The threads take the rounds in ranges, each from one shared position (a range is an eighth of the share of a thread, at least one round), so a thread whose rounds take longer leaves the rest to the others. A program that uses `Parallel` is a program that can start a thread, with everything that means for its target and platform ("Threads"). |
 | JavaScript | In order, on the calling thread. A JavaScript program has one thread, and a program that uses `Parallel` is not refused as one that starts a thread is. |
-| Python | In order, on the calling thread. The threads of Python run one at a time (the interpreter lock), so threads would only make a loop slower. The program stays a program that cannot start a thread, unless it starts one itself. |
 | BrightScript | In order, on the calling thread: a Roku channel runs its code on one thread. The loop does not use the thread emulation, and a program that only uses `Parallel` has none of it. |
 
-Running every round in order on the calling thread is one of the ways .NET may run such a loop, so a body that is right for .NET is right there. `MaxDegreeOfParallelism` changes nothing on those three targets.
+Running every round in order on the calling thread is one of the ways .NET may run such a loop, so a body that is right for .NET is right there. `MaxDegreeOfParallelism` changes nothing on those two targets.
+
+On Python the threads of a loop are threads of the system, and whether two of them compute at the same time is up to the Python that runs the program: the usual Python lets one thread run Python code at a time (the interpreter lock), so a loop that only computes is not faster there than on one thread; a Python built without that lock (free-threaded, from 3.13 on) runs them at once.
 
 The test program is `Tests/Threads/ThreadParallel`, which every target runs against what .NET prints.
 

@@ -237,8 +237,7 @@ namespace System.Threading.Tasks
             }
         }
 
-        // The rounds are in a method without a try statement, which the C target computes faster:
-        // ranges of rounds until none is left or a body threw.
+        // The rounds, in a method of their own: ranges of rounds until none is left or a body threw.
         private void Rounds()
         {
             Action<int> body = _body;
@@ -300,8 +299,7 @@ namespace System.Threading.Tasks
             }
         }
 
-        // The rounds are in a method without a try statement, which the C target computes faster:
-        // ranges of rounds until none is left or a body threw.
+        // The rounds, in a method of their own: ranges of rounds until none is left or a body threw.
         private void Rounds()
         {
             Action<long> body = _body;
