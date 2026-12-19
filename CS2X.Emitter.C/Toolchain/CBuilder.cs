@@ -40,6 +40,13 @@ public sealed class CBuildOptions
     /// a legacy platform will: as strict C89, where the compiler can check that.
     /// </summary>
     public CStandard? Standard { get; set; }
+
+    /// <summary>
+    /// "cs2x --llvm-jit": Clang writes the program as LLVM IR, and the program is a launcher that
+    /// compiles it with the LLVM JIT on the machine it is started on, and caches the result there
+    /// (CBuilder.LlvmJit.cs). For Clang and Windows x64 platforms; <see cref="CBuilder.LlvmJitRefusal"/> says so for anything else.
+    /// </summary>
+    public bool LlvmJit { get; set; }
 }
 
 public sealed class CBuildResult
@@ -218,6 +225,7 @@ public static partial class CBuilder
                 "or set CS2X_BDWGC to a bdwgc source tree (it must contain include/gc.h and extra/gc.c).\n");
         }
 
+        if (options.LlvmJit && LlvmJitRefusal(emit, toolchain) is string noJit) return new CBuildResult(false, null, noJit + "\n");
         CPlatformSettings settings = emit.PlatformSettings;
         string? refusal = toolchain.CannotBuildFor(settings.Platform);
         if (refusal != null) return new CBuildResult(false, null, refusal + "\n");
@@ -287,7 +295,7 @@ public static partial class CBuilder
             arguments.AddRange(SystemOptions(toolchain, settings.Platform));
             arguments.AddRange(CpuOptions(toolchain, settings.Platform));
             arguments.AddRange(SimdSetOptions(toolchain, settings.Platform, emit.SimdSet));
-            arguments.AddRange(SubsystemOptions(toolchain, settings));
+            if (!options.LlvmJit) arguments.AddRange(SubsystemOptions(toolchain, settings));
             arguments.Add("-Wall");
             arguments.Add("-Wextra");
 
@@ -310,6 +318,7 @@ public static partial class CBuilder
                 arguments.Add("-isystem");
                 arguments.Add(include);
             }
+            if (options.LlvmJit) return BuildLlvmJit(emit, toolchain, options, settings, arguments, executable, log);
             arguments.AddRange(sourceArguments);
             if (collector != null) arguments.Add(collector);
             arguments.Add("-o");

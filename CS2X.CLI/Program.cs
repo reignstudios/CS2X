@@ -69,6 +69,7 @@ public static class Program
         bool run = false;
         bool optimize = true;
         int optimizationLevel = 2;
+        bool llvmJit = false;
         bool quiet = false;
         bool noTryCatch = false;
         Target target = Targets[0];
@@ -220,6 +221,13 @@ public static class Program
                         notForBrightScript.Add(argument);
                         break;
                     }
+                case "--llvm-jit":
+                    llvmJit = true;
+                    onlyC.Add(argument);
+                    notForJava.Add(argument);
+                    notForPython.Add(argument);
+                    notForBrightScript.Add(argument);
+                    break;
                 case "--null-checks":
                     emitterOptions.NullChecks = true;
                     break;
@@ -442,6 +450,16 @@ public static class Program
 
         if (run && compilers.Count == 0) compilers.Add("auto");
 
+        // A program as LLVM IR is built with Clang: the option names the compiler where the command line names none.
+        if (llvmJit)
+        {
+            if (compilers.Count == 0) compilers.Add("clang");
+            for (int index = 0; index < compilers.Count; index++)
+            {
+                if (compilers[index] == "auto") compilers[index] = "clang";
+            }
+        }
+
         string projectFile;
         try
         {
@@ -541,6 +559,19 @@ public static class Program
             return ExitBuildError;
         }
 
+        // A program as LLVM IR: Clang, and the platforms the launcher is written for.
+        if (llvmJit)
+        {
+            foreach (CToolchain toolchain in toolchains)
+            {
+                if (CBuilder.LlvmJitRefusal(compiled.Emit, toolchain) is string refusal)
+                {
+                    Console.Error.WriteLine("cs2x: " + char.ToLowerInvariant(refusal[0]) + refusal.Substring(1));
+                    return ExitBuildError;
+                }
+            }
+        }
+
         // Visual C++ has no level above /O2.
         if (optimizationLevel == 3 && toolchains.Any(each => each.Kind == CCompilerKind.Msvc))
         {
@@ -553,7 +584,7 @@ public static class Program
         int exitCode = ExitSuccess;
         foreach (CToolchain toolchain in toolchains)
         {
-            CBuildResult built = CBuilder.Build(compiled.Emit, toolchain, new CBuildOptions { Optimize = optimize, OptimizationLevel = optimizationLevel, BoehmDirectory = boehm, HostFiles = platform is HostedPlatform });
+            CBuildResult built = CBuilder.Build(compiled.Emit, toolchain, new CBuildOptions { Optimize = optimize, OptimizationLevel = optimizationLevel, LlvmJit = llvmJit, BoehmDirectory = boehm, HostFiles = platform is HostedPlatform });
             if (!built.Success || built.ExecutablePath == null)
             {
                 Console.Error.WriteLine($"cs2x: building with {toolchain.Name} failed.");
@@ -595,6 +626,7 @@ public static class Program
             "--multi-file" => "a JavaScript program is always one file",
             "--collections" => "the collections of a JavaScript program have one layout, the one of the target",
             "--optimization-level" => "JavaScript is not compiled: the JavaScript engine that runs the program optimizes it",
+            "--llvm-jit" => "JavaScript is not compiled: the JavaScript engine that runs the program compiles it",
             "--no-simd" => "a JavaScript program computes the vector types in JavaScript: it has no SIMD to turn off",
             "--simd-level" or "--simd-vector" or "--simd-vector64" or "--simd-vector128" or "--simd-vector256" or "--simd-vector512" =>
                 "a JavaScript program is not built for a processor: the JavaScript engine that runs it decides which instructions compute it",
@@ -690,6 +722,7 @@ public static class Program
             "--single-file" => "a Java program is one .java file for each type, which is what --multi-file means",
             "--collections" => "the collections of a Java program have one layout, the one of the target",
             "--optimization-level" => "the Java virtual machine that runs a Java program optimizes it",
+            "--llvm-jit" => "the Java virtual machine that runs a Java program compiles it",
             "--no-simd" => "a Java program computes the vector types in Java: it has no SIMD to turn off",
             "--simd-level" or "--simd-vector" or "--simd-vector64" or "--simd-vector128" or "--simd-vector256" or "--simd-vector512" =>
                 "a Java program is not built for a processor: the Java virtual machine that runs it decides which instructions compute it",
@@ -803,6 +836,7 @@ public static class Program
             "--multi-file" => "a Python program is always one file",
             "--collections" => "the collections of a Python program have one layout, the one of the target",
             "--optimization-level" => "Python is not compiled",
+            "--llvm-jit" => "Python is not compiled",
             "--no-simd" => "a Python program computes the vector types in Python: it has no SIMD to turn off",
             "--simd-level" or "--simd-vector" or "--simd-vector64" or "--simd-vector128" or "--simd-vector256" or "--simd-vector512" =>
                 "a Python program is not built for a processor: the Python that runs it decides which instructions compute it",
@@ -897,6 +931,7 @@ public static class Program
             "--multi-file" => "a BrightScript program is always one source file",
             "--collections" => "the collections of a BrightScript program have one layout, the one of the target",
             "--optimization-level" => "BrightScript is not compiled",
+            "--llvm-jit" => "BrightScript is not compiled",
             "--no-simd" => "a BrightScript program computes the vector types in BrightScript: it has no SIMD to turn off",
             "--simd-level" or "--simd-vector" or "--simd-vector64" or "--simd-vector128" or "--simd-vector256" or "--simd-vector512" =>
                 "a BrightScript program is not built for a processor: the Roku device that runs it decides which instructions compute it",
@@ -997,6 +1032,7 @@ public static class Program
             "--multi-file" => "a shader is always one file of HLSL, with both of its stages",
             "--collections" => "a shader has no collections",
             "--optimization-level" => "the compiler of HLSL optimizes a shader as it always does",
+            "--llvm-jit" => "a shader is compiled by the compiler of HLSL",
             "--no-simd" => "the vectors of a shader are the ones of HLSL, which the graphics hardware computes",
             "--simd-level" or "--simd-vector" or "--simd-vector64" or "--simd-vector128" or "--simd-vector256" or "--simd-vector512" =>
                 "a shader is not built for a processor: the graphics hardware computes it, and its vectors are the ones of HLSL",
@@ -1521,6 +1557,16 @@ public static class Program
                                          above /O2, for a hosted platform, with --debug, and
                                          for the targets js, java, python, brightscript and
                                          hlsl.
+                  --llvm-jit             build the program as LLVM IR (bitcode) with a launcher
+                                         that compiles it with the LLVM JIT where it is started,
+                                         for the processor of that machine, and caches the
+                                         result there. Next to the launcher: the bitcode and the
+                                         LLVM library of the Clang that wrote it (LLVM-C.dll).
+                                         For Clang and Windows x64 platforms, with PortableGC
+                                         or the Micro runtime; without --compiler it uses clang.
+                                         CS2X_JIT_CACHE names the cache of a start (else
+                                         %LOCALAPPDATA%\CS2X\JitCache), and CS2X_JIT_LOG makes
+                                         the launcher say what it did.
                   --debug                build without optimization and with debug information.
                                          For the target js: the program says once for each
                                          method of GC it calls, on standard error, what that

@@ -7,6 +7,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- The program that a build with the option llvm-jit starts with (CBuilder.LlvmJit.cs). -->
+    <EmbeddedResource Include="Native\cs2x_llvm_jit.c" LogicalName="cs2x_llvm_jit.c" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\CS2X.Core\CS2X.Core.csproj" />
     <ProjectReference Include="..\CS2X.Analyzer.C\CS2X.Analyzer.C.csproj" />
     <ProjectReference Include="..\CS2X.Analyzer.C.Micro\CS2X.Analyzer.C.Micro.csproj" />
