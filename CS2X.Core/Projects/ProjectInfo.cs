@@ -26,6 +26,14 @@ public sealed class ProjectInfo
     public string? NullableSetting { get; set; }
     public string? LanguageVersion { get; set; }
 
+    /// <summary>
+    /// The runtime a core library is, when it is another one than the usual runtime of its
+    /// target: what its project file sets "CS2XRuntime" to ("micro" in CS2X.CoreLib.C.Micro),
+    /// null otherwise. A program has the runtime of the core library it references
+    /// (<see cref="RuntimeOfProgram"/>), and the target decides what that changes.
+    /// </summary>
+    public string? Runtime { get; set; }
+
     public List<string> SourceFiles { get; } = new();
     public List<string> DefineConstants { get; } = new();
     public List<ProjectInfo> References { get; } = new();
@@ -55,6 +63,16 @@ public sealed class ProjectInfo
             NativeFeatures.Add(name, feature);
         }
         return feature;
+    }
+
+    /// <summary>The runtime a project of this program names (<see cref="Runtime"/>), or null when none does.</summary>
+    public string? RuntimeOfProgram()
+    {
+        foreach (ProjectInfo part in GetBuildOrder())
+        {
+            if (part.Runtime != null) return part.Runtime;
+        }
+        return null;
     }
 
     /// <summary>This project and everything it references, dependencies first, each project once.</summary>

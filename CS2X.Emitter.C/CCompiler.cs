@@ -48,17 +48,68 @@ public static class CCompiler
     /// </summary>
     public static Func<IEnumerable<DiagnosticAnalyzer>>? Analyzers { get; set; } = () => CAnalyzers.Create();
 
+    /// <summary>
+    /// The name of the Micro runtime, as its core library gives it (CS2XRuntime in
+    /// CS2X.CoreLib.C.Micro.csproj): a C program without a garbage collector, whose objects
+    /// are freed by the program (GC.Free). A program has it by referencing that core library and
+    /// in no other way. It decides two things here and nothing else: the analyzers of the
+    /// program are those of CS2X.Analyzer.C.Micro, and its collector is
+    /// <see cref="CEmitter.NoCollector"/>.
+    /// </summary>
+    public const string MicroRuntime = "micro";
+
+    /// <summary>
+    /// The analyzers of a program of the Micro runtime (CS2X.Analyzer.C.Micro): the rules of the
+    /// C target and those that let a program free every object it makes. A host may replace them.
+    /// </summary>
+    public static Func<IEnumerable<DiagnosticAnalyzer>>? MicroAnalyzers { get; set; } = () => CS2X.Analyzer.C.Micro.CMicroAnalyzers.Create();
+
+    /// <summary>True when the program references the core library of the Micro runtime.</summary>
+    public static bool IsMicro(ProjectInfo project) => string.Equals(project.RuntimeOfProgram(), MicroRuntime, StringComparison.OrdinalIgnoreCase);
+
     public static CCompileResult Compile(string projectPath, string outputDirectory, CEmitterOptions? options = null)
     {
         if (UnsupportedPlatform(options) is CCompileResult unsupported) return unsupported;
-        FrontEndResult front = FrontEnd.Load(projectPath, Analyzers?.Invoke(), CEmitter.BuildSymbols(options));
-        return Emit(front, outputDirectory, options);
+        ProjectInfo project;
+        try
+        {
+            project = ProjectLoader.Load(projectPath);
+        }
+        catch (ProjectLoadException exception)
+        {
+            return new CCompileResult(new[] { CompilerDiagnostic.Error(FrontEnd.ProjectErrorId, exception.Message) }, null);
+        }
+        return Compile(project, outputDirectory, options);
     }
 
     public static CCompileResult Compile(ProjectInfo project, string outputDirectory, CEmitterOptions? options = null)
     {
         if (UnsupportedPlatform(options) is CCompileResult unsupported) return unsupported;
-        FrontEndResult front = FrontEnd.Load(project, Analyzers?.Invoke(), CEmitter.BuildSymbols(options));
+        bool micro = IsMicro(project);
+        if (micro)
+        {
+            options ??= new CEmitterOptions();
+            if (string.Equals(options.GarbageCollector, CEmitter.BoehmCollector, StringComparison.OrdinalIgnoreCase))
+            {
+                return new CCompileResult(new[]
+                {
+                    CompilerDiagnostic.Error(EmitErrorId,
+                        "BoehmGC (--gc boehm) is not for a program of the Micro runtime (CS2X.CoreLib.C.Micro), which has no garbage collector: " +
+                        "the program frees its objects itself (GC.Free). Leave the option out.")
+                }, null);
+            }
+            if (options.CollectorMinimumAllocation != null)
+            {
+                return new CCompileResult(new[]
+                {
+                    CompilerDiagnostic.Error(EmitErrorId,
+                        "The least allocation between two collections (--gc-min-allocation) is not for a program of the Micro runtime (CS2X.CoreLib.C.Micro), " +
+                        "which has no garbage collector and never collects. Leave the option out.")
+                }, null);
+            }
+            options.GarbageCollector = CEmitter.NoCollector;
+        }
+        FrontEndResult front = FrontEnd.Load(project, (micro ? MicroAnalyzers : Analyzers)?.Invoke(), CEmitter.BuildSymbols(options));
         return Emit(front, outputDirectory, options);
     }
 

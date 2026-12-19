@@ -509,6 +509,28 @@ The operands are the arguments, after the instance when the method has one. Text
 
 **An `extern` member without the attribute has nothing to be written as.** It is refused: on JS, Java, Python, BrightScript and HLSL wherever it is declared (`CS2X1040`), on C where `Main` reaches it (`CS2X2001`).
 
+## The Micro runtime (C target)
+
+A C program that references the core library `CS2X.CoreLib.C.Micro` in place of `CS2X.CoreLib.C` has no garbage collector. An object is allocated where the program makes it and lives until the program frees it with `GC.Free(object)`; nothing else ever frees it. `DOCS.md` ("The Micro runtime (C target)") has how a project uses it and what its core library holds.
+
+The rules below are for such a program only. They refuse what would make an object the program has no name for, and so could never free. They are about making objects, not about freeing them: that an object is freed, freed once and not used afterwards is the program's, as in C, and so is never freeing a string literal.
+
+**A new object is stored before anything else is done with it.** What makes a new object is `new` of a class or of an array, a method that becomes a delegate, `+` of two strings that is not a constant, and a call of a method marked `[CS2X.ReturnsNew]`. It may be the value a variable or a field is declared with, the value of an assignment (to a variable, a field, an array element, or a member in an object initializer), an element of an array initializer, and what is thrown. Anywhere else it is refused: as an argument, as an operand (`a + b + c` makes a string in the middle), as a statement of its own. `CS2X1059`.
+
+**A method that returns a new object is marked `[CS2X.ReturnsNew]`.** Its caller owns the object and frees it, and every call is checked like `new`. An override of a marked method is marked by that, and an operator a program declares is marked the same way. A method without the mark that returns a new object is refused (`CS2X1060`). The mark is a promise of the method that nothing checks: it must never return an object something else still refers to. `ToString()` is marked, so its result is always a new string, also of a string.
+
+**Only strings are joined with `+`.** In C# a value of another type joined to a string becomes text first, which would be a string nothing could free. Make the text with `ToString()`, store it, join it and free it. `CS2X1061`. **An interpolated string is refused** for the same reason, unless it is a constant. `CS2X1062`.
+
+**The arguments of a `params` parameter are passed as an array the program makes.** A call that lists them would make a hidden array. `CS2X1063`.
+
+**A local function does not use the variables of the method around it,** nor `this`: what the two share would be kept in a hidden object. It takes what it needs as parameters. `CS2X1064`.
+
+**A `catch` clause names its exception,** so that the program can free it: `catch (Exception e) { ...; GC.Free(e); }`. `CS2X1065`. An exception does not own its message. An exception nothing catches ends the program, as everywhere. Where an exception passes a method, what that method had allocated is freed only by its `finally` blocks and `using` statements.
+
+**`foreach` needs an enumerator that is a struct.** Over an array and a string it is an index loop, as everywhere. A collection whose `GetEnumerator()` returns an object is refused. `CS2X1066`.
+
+**What the runtime does not have.** No threads (`System.Threading`), no generic collections and no vector types yet: a program that names them does not compile. A tuple and a nullable value type have no `ToString()`.
+
 ## HLSL shaders
 
 A shader project is a library without `Main`. Every rule above holds for it (no lambdas, no pattern matching, no unsafe code), and these hold as well. Each is an error when the project is transpiled. How a shader is written as HLSL is in `DOCS.md` ("The HLSL target").

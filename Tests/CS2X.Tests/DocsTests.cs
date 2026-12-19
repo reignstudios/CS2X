@@ -199,7 +199,7 @@ public sealed class DocsTests
     private static SortedSet<string> LanguageErrors()
     {
         var errors = new SortedSet<string>(StringComparer.Ordinal) { RoslynLoader.UnsupportedId, RoslynLoader.TypeClassId, FrontEnd.NullableReferenceId };
-        var targets = new[] { CCompiler.Analyzers, JSCompiler.Analyzers, JavaCompiler.Analyzers, PythonCompiler.Analyzers, BrightScriptCompiler.Analyzers, HlslCompiler.Analyzers };
+        var targets = new[] { CCompiler.Analyzers, CCompiler.MicroAnalyzers, JSCompiler.Analyzers, JavaCompiler.Analyzers, PythonCompiler.Analyzers, BrightScriptCompiler.Analyzers, HlslCompiler.Analyzers };
         foreach (Func<IEnumerable<DiagnosticAnalyzer>>? analyzers in targets)
         {
             Assert.NotNull(analyzers);
@@ -238,6 +238,8 @@ public sealed class DocsTests
         Assert.Contains("CS2X1040", errors); // every target but C
         Assert.Contains("CS2X1041", errors); // every target but C
         Assert.Contains("CS2X1058", errors); // HLSL
+        Assert.Contains("CS2X1059", errors); // the Micro runtime of the C target
+        Assert.Contains("CS2X1066", errors);
         Assert.Contains("CS2X2001", errors); // the compiler
         Assert.Contains("CS2X2002", errors);
         Assert.DoesNotContain("CS2X1010", errors); // retired

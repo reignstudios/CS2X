@@ -1,0 +1,49 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    CS2X.CoreLib.C.Micro is the core library of the Micro runtime of the C target: a program
+    without a garbage collector. An object is allocated with the C library and lives until the
+    program frees it with GC.Free; nothing watches it. It is for small devices later, and it
+    works on a PC as well.
+
+    A program has this runtime by referencing this project in place of CS2X.CoreLib.C, and in
+    no other way: CS2XRuntime below tells CS2X, which then checks the program with
+    CS2X.Analyzer.C.Micro and builds it with the adapter of this project (cs2x_gc_none.c).
+
+    It is a core library of its own, complete without CS2X.CoreLib.C, and far smaller: it has
+    what a program can use without making an object it cannot free. A method that returns an
+    object its caller has to free is marked [CS2X.ReturnsNew].
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>System</RootNamespace>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <NoStdLib>true</NoStdLib>
+    <NoStandardLibraries>true</NoStandardLibraries>
+    <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <GenerateTargetFrameworkAttribute>false</GenerateTargetFrameworkAttribute>
+    <RuntimeMetadataVersion>v4.0.30319</RuntimeMetadataVersion>
+    <ProduceReferenceAssembly>false</ProduceReferenceAssembly>
+    <NoWarn>$(NoWarn);CS0626;CS0649;CS0169;CS0414;CS0660;CS0661;CS0824</NoWarn>
+    <CS2XRuntime>micro</CS2XRuntime>
+  </PropertyGroup>
+
+  <!-- The core library is transpiled like any other code, so it follows the rules of its own runtime. -->
+  <ItemGroup>
+    <ProjectReference Include="..\CS2X.Analyzer.C.Micro\CS2X.Analyzer.C.Micro.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+  <!--
+    Native runtime files that CS2X adds to every generated program. The "collector" of this
+    runtime is named "none": malloc, realloc and free behind the collector seam of the C emitter.
+  -->
+  <ItemGroup>
+    <CS2XNativeHeader Include="Native\cs2x_runtime.h" />
+    <CS2XNativeSource Include="Native\cs2x_runtime.c" />
+    <CS2XNativeGC Include="Native\cs2x_gc_none.c" GC="none" />
+  </ItemGroup>
+
+</Project>

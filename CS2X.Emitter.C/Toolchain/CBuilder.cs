@@ -203,13 +203,15 @@ public static partial class CBuilder
         // PortableGC is part of the program: cs2x_gc_portable.c is among its source files, and
         // there is nothing else to build or link. BoehmGC is a library of its own.
         bool portable = string.Equals(emit.GarbageCollector, CEmitter.PortableCollector, StringComparison.OrdinalIgnoreCase);
-        if (!portable && !string.Equals(emit.GarbageCollector, CEmitter.BoehmCollector, StringComparison.OrdinalIgnoreCase))
+        // A program of the Micro runtime has no collector: its adapter is one more source file.
+        bool none = string.Equals(emit.GarbageCollector, CEmitter.NoCollector, StringComparison.OrdinalIgnoreCase);
+        if (!portable && !none && !string.Equals(emit.GarbageCollector, CEmitter.BoehmCollector, StringComparison.OrdinalIgnoreCase))
         {
             return new CBuildResult(false, null, $"Garbage collector '{emit.GarbageCollector}' cannot be built; '{CEmitter.PortableCollector}' and '{CEmitter.BoehmCollector}' are supported.\n");
         }
 
-        string? boehm = portable ? null : options.BoehmDirectory ?? FindBoehm();
-        if (!portable && (boehm == null || !IsBoehm(boehm)))
+        string? boehm = portable || none ? null : options.BoehmDirectory ?? FindBoehm();
+        if (!portable && !none && (boehm == null || !IsBoehm(boehm)))
         {
             return new CBuildResult(false, null,
                 "The BoehmGC source was not found. Run " + BoehmFetchScript + " in the CS2X repository, " +
@@ -234,7 +236,7 @@ public static partial class CBuilder
             includes = BoehmIncludeDirectories(boehm);
             collectorDefines.Add("GC_NOT_DLL");
         }
-        else if (settings.PortableMinimumAllocation is { } minimumAllocation && !NamesMinimumAllocation(emit))
+        else if (portable && settings.PortableMinimumAllocation is { } minimumAllocation && !NamesMinimumAllocation(emit))
         {
             // The least a program allocates between two collections is the platform's. It is given
             // to the compiler and not written into the generated C, which stays the same for

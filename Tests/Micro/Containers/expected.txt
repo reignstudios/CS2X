@@ -1,0 +1,17 @@
+live at start: 2
+squares: 16
+default
+count: 10
+sum: 165
+popped: 30
+live with numbers: 4
+live without them: 2
+live with names: 16
+name5 name4 name3 name2 name1 name0 
+live with an empty stack: 4
+live after using: 2
+left1 right2
+rows: 6
+thrown inside using
+live at end: 3
+live without the static objects: 1

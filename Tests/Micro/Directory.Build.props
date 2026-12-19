@@ -1,0 +1,35 @@
+<Project>
+
+  <!--
+    Shared settings of the test applications of the Micro runtime of the C target: a program
+    without a garbage collector, which frees its objects itself (GC.Free). Each application is an
+    ordinary C# project that uses CS2X.CoreLib.C.Micro instead of the .NET base class library,
+    so it also opens and compiles in Visual Studio. Referencing that core library is what makes
+    a program a Micro program: cs2x needs no option for it.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <NoStdLib>true</NoStdLib>
+    <NoStandardLibraries>true</NoStandardLibraries>
+    <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <GenerateTargetFrameworkAttribute>false</GenerateTargetFrameworkAttribute>
+    <RuntimeMetadataVersion>v4.0.30319</RuntimeMetadataVersion>
+    <UseAppHost>false</UseAppHost>
+    <GenerateRuntimeConfigurationFiles>false</GenerateRuntimeConfigurationFiles>
+    <NoWarn>$(NoWarn);CS0649;CS0169;CS0414</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="$(MSBuildThisFileDirectory)..\..\CS2X.CoreLib.C.Micro\CS2X.CoreLib.C.Micro.csproj" />
+
+    <!-- Shows the CS2X1xxx errors of the Micro runtime in the IDE and in "dotnet build". -->
+    <ProjectReference Include="$(MSBuildThisFileDirectory)..\..\CS2X.Analyzer.C.Micro\CS2X.Analyzer.C.Micro.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+</Project>

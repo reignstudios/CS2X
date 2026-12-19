@@ -33,6 +33,16 @@ public sealed partial class CEmitter
     public const string BoehmCollector = "boehm";
 
     /// <summary>
+    /// No collector: the adapter of the Micro runtime (CS2X.CoreLib.C.Micro, cs2x_gc_none.c),
+    /// which takes memory from the C library and gives it back when the program says so
+    /// (GC.Free). It is not an option of a build: a program has it because of the core library
+    /// it references (<see cref="CCompiler.MicroRuntime"/>), and no other program can have it.
+    /// To the emitter it is a collector that needs nothing: no type bitmaps, no root table, no
+    /// shadow stack and no polls, which is what every collector but PortableGC gets.
+    /// </summary>
+    public const string NoCollector = "none";
+
+    /// <summary>
     /// The macro of the least a program allocates between two collections, in bytes. PortableGC
     /// reads it (cs2x_gc_portable.c, where it is 64 KB unless it is defined). A build that names
     /// a number has it in the program (CEmitterOptions.CollectorMinimumAllocation); otherwise the

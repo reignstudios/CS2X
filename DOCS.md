@@ -74,6 +74,8 @@ The output directory of the target `c` also gets `cs2x-output.txt`, which lists 
 
 These options are for the target `c` and are refused for the targets `js`, `java`, `python` and `brightscript`: the collector of a JavaScript program is the one of the engine that runs it (see "The JavaScript target"), the collector of a Java program is the one of the Java virtual machine (see "The Java target"), the collector of a Python program is the one of the Python that runs it (see "The Python target"), and the collector of a BrightScript program is the one of the Roku device that runs it (see "The BrightScript target"). They are refused for the target `hlsl` as well: a shader allocates nothing and has no collector.
 
+A program of the Micro runtime has no collector at all, and none of these options: see "The Micro runtime (C target)".
+
 How PortableGC finds the references that running code holds is decided by the platform, and there is no option for it. It reads the stack and the registers of the program. Only on a platform where a program cannot read its own stack (`asmjs` and `wasm-2.0`) the generated code keeps those references in a list of its own, a shadow stack, which is slower.
 
 ### Checks (off by default)
@@ -347,6 +349,37 @@ A target is the output: what the program is transpiled to.
 - A name of a program that HLSL keeps for itself (`half`, `float4`, `lerp`) is another name in the file (`half_`). Two methods of one name are two functions (`Square`, `Square_2`).
 - The HLSL is written to be read and debugged, and nothing in it is packed: one statement or declaration on a line, four spaces for each level, every brace on a line of its own, and a blank line between structs, constant buffers, the constants, the textures with their samplers, and functions. The names are those of the program.
 - Not part of the target: geometry, hull, domain and compute shaders, vectors of 64-bit integers, arrays as parameters and return values, `foreach`, and textures other than the four above. Nothing lowers an array to something else for a shader language or a version that has no arrays: that is later work, and HLSL needs none.
+
+### The Micro runtime (C target)
+
+A C program without a garbage collector. An object is allocated with the C library (`calloc`) where the program makes it and lives until the program frees it with `GC.Free`. It is meant for small devices later, and it works on every platform of the C target today.
+
+A program has it by referencing the core library `CS2X.CoreLib.C.Micro` in place of `CS2X.CoreLib.C`, and the analyzer `CS2X.Analyzer.C.Micro` to see its errors in an IDE. `cs2x` needs no option: it sees the core library, checks the program with the rules of the runtime (`SPEC.md`, "The Micro runtime (C target)") and builds it with the runtime's own native files. `Tests/Micro/Directory.Build.props` is a project file set up that way.
+
+```
+<ProjectReference Include="..\CS2X.CoreLib.C.Micro\CS2X.CoreLib.C.Micro.csproj" />
+<ProjectReference Include="..\CS2X.Analyzer.C.Micro\CS2X.Analyzer.C.Micro.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+```
+
+```
+int[] numbers = new int[4];      // allocated; nothing watches it
+string text = 42.ToString();     // a new string, the caller's to free
+Console.WriteLine(text);
+GC.Free(text);
+GC.Free(numbers);
+```
+
+| Member | What it does |
+|---|---|
+| `GC.Free(object)` | Frees one object: an instance, an array, a string or a delegate. `null` does nothing. Only the object itself is freed, not what its fields refer to. |
+| `GC.GetLiveObjectCount()` | How many objects the program has made and not freed yet. A program that prints it before it ends shows what it leaked. |
+| `[CS2X.ReturnsNew]` | On a method: it returns a new object, which the caller frees. |
+
+Nothing of this is checked when the program runs. Freeing an object twice, using it after it was freed, freeing a string literal (which is static data of the program) and freeing something else than an object the program made are undefined behaviour, as with `free` in C.
+
+What is in its core library: the primitive types, `String` (every method that makes a string is marked `[CS2X.ReturnsNew]` and always returns a new one, `Concat` with an empty side and `Substring` of the whole text included; `String.Copy` makes a copy), arrays with `Array.Resize` (`realloc`), `Array.Copy` and `Clone`, delegates, tuples, nullable value types, `Math`, `Console` (writing a number makes no string for the program to free), `Environment.Exit` and the exceptions. An exception has a message and nothing else: no inner exception, and no message put together from parts. What is not there yet: threads, the generic collections, the vector types, `Random`, `Stopwatch`, files and `Encoding`. A program writes a container of its own with `Dispose` and `using` (`Tests/Micro/Containers`).
+
+Every option of the C target works as before, the checks included. `--gc boehm`, `--bdwgc` and `--gc-min-allocation` are for a collector and are refused for a Micro program (`CS2X3001`). `--collections` changes nothing, since there are no collections.
 
 ## Platforms
 

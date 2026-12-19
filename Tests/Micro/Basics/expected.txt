@@ -1,0 +1,32 @@
+live at start: 0
+chain sum: 15
+live with a chain: 5
+live without it: 0
+point: 34
+pair: 7
+nullable: 3
+array total: 114
+points: 5
+Hello, World
+length: 12
+HELLO, WORLD
+World
+same text
+abc
+answer 42
+index: 7
+World
+12345
+-9876543210
+1.5
+True
+x
+area: 49
+Square 7
+add: 7
+multiply: 12
+twice: 42
+checked: 8
+caught: negative
+finally
+live at end: 0

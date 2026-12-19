@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    CS2X.Analyzer.C.Micro limits C# to the subset of the Micro runtime of the C target
+    (CS2X.CoreLib.C.Micro): a program without a garbage collector, which frees its objects
+    itself (GC.Free).
+    It has the rules of the C target, whose source is in the folder CS2X.Analyzer.Common and
+    which every analyzer project compiles as linked files (CS2X_ANALYZER_C_MICRO puts them into
+    the namespace of this project), and adds the rules that only this runtime has: every object
+    a program makes must reach a name, so that the program can free it (MicroAnalyzer).
+    Like CS2X.Analyzer.C it is an ordinary Roslyn analyzer (netstandard2.0): the same rules run
+    inside the CS2X compiler and, when a project references it as an analyzer, live in the IDE.
+  -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <EnforceExtendedAnalyzerRules>true</EnforceExtendedAnalyzerRules>
+    <IsRoslynComponent>true</IsRoslynComponent>
+    <DefineConstants>$(DefineConstants);CS2X_ANALYZER_C_MICRO</DefineConstants>
+    <!-- RS2008: analyzer release tracking files are not kept for this project. -->
+    <NoWarn>$(NoWarn);RS2008</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\CS2X.Analyzer.Common\**\*.cs" Link="Common\%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- An old Roslyn on purpose: an analyzer loads in every IDE whose Roslyn is at least this version. -->
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.8.0" PrivateAssets="all" />
+  </ItemGroup>
+
+</Project>
