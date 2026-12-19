@@ -68,6 +68,7 @@ public static class Program
         var compilers = new List<string>();
         bool run = false;
         bool optimize = true;
+        int optimizationLevel = 2;
         bool quiet = false;
         bool noTryCatch = false;
         Target target = Targets[0];
@@ -202,6 +203,23 @@ public static class Program
                 case "--debug":
                     optimize = false;
                     break;
+                case "--optimization-level":
+                    {
+                        string? value = Next();
+                        if (value == null) return ExitUsage;
+                        if (value == "2") optimizationLevel = 2;
+                        else if (value == "3") optimizationLevel = 3;
+                        else
+                        {
+                            Console.Error.WriteLine($"cs2x: unknown optimization level '{value}'. It is --optimization-level 2 or --optimization-level 3.");
+                            return ExitUsage;
+                        }
+                        onlyC.Add(argument);
+                        notForJava.Add(argument);
+                        notForPython.Add(argument);
+                        notForBrightScript.Add(argument);
+                        break;
+                    }
                 case "--null-checks":
                     emitterOptions.NullChecks = true;
                     break;
@@ -393,6 +411,13 @@ public static class Program
             return ExitUsage;
         }
 
+        // A level is for an optimized build.
+        if (optimizationLevel == 3 && !optimize)
+        {
+            Console.Error.WriteLine("cs2x: option '--optimization-level 3' is not for a build with --debug, which is built without optimization. Leave one of them out.");
+            return ExitUsage;
+        }
+
         // Without --platform the program is for this machine. The target says whether it has anything for the platform.
         emitterOptions.Platform ??= target.DefaultPlatform ?? PlatformCatalog.Host();
         if (target.CannotBuildFor(emitterOptions.Platform) is string unsupported)
@@ -456,6 +481,15 @@ public static class Program
         }
         if (compilers.Count == 0) return ExitSuccess;
 
+        // The compiler of a hosted platform is given what its platform is built with.
+        if (optimizationLevel == 3 && compiled.Emit.PlatformSettings.Platform is HostedPlatform)
+        {
+            Console.Error.WriteLine(
+                $"cs2x: option '--optimization-level 3' is not for platform '{compiled.Emit.PlatformSettings.Platform.Name}': the compiler of a hosted platform is given -O2. " +
+                "The option is for GCC and Clang on Windows, Linux and macOS platforms.");
+            return ExitBuildError;
+        }
+
         // Each compiler is looked up for the platform: of several Visual C++ versions on a machine,
         // the one that produces programs for the platform's system and architecture is used.
         // A hosted platform has one compiler, its own; "auto" and "all" are that one.
@@ -507,10 +541,19 @@ public static class Program
             return ExitBuildError;
         }
 
+        // Visual C++ has no level above /O2.
+        if (optimizationLevel == 3 && toolchains.Any(each => each.Kind == CCompilerKind.Msvc))
+        {
+            Console.Error.WriteLine(
+                "cs2x: option '--optimization-level 3' is for GCC and Clang, which are given -O3. Visual C++ has no level above /O2: " +
+                "build with --compiler clang, or leave the option out.");
+            return ExitBuildError;
+        }
+
         int exitCode = ExitSuccess;
         foreach (CToolchain toolchain in toolchains)
         {
-            CBuildResult built = CBuilder.Build(compiled.Emit, toolchain, new CBuildOptions { Optimize = optimize, BoehmDirectory = boehm, HostFiles = platform is HostedPlatform });
+            CBuildResult built = CBuilder.Build(compiled.Emit, toolchain, new CBuildOptions { Optimize = optimize, OptimizationLevel = optimizationLevel, BoehmDirectory = boehm, HostFiles = platform is HostedPlatform });
             if (!built.Success || built.ExecutablePath == null)
             {
                 Console.Error.WriteLine($"cs2x: building with {toolchain.Name} failed.");
@@ -551,6 +594,7 @@ public static class Program
             "--gc" or "--bdwgc" or "--gc-min-allocation" => "the garbage collector of a JavaScript program is the one of the JavaScript engine that runs it",
             "--multi-file" => "a JavaScript program is always one file",
             "--collections" => "the collections of a JavaScript program have one layout, the one of the target",
+            "--optimization-level" => "JavaScript is not compiled: the JavaScript engine that runs the program optimizes it",
             "--no-simd" => "a JavaScript program computes the vector types in JavaScript: it has no SIMD to turn off",
             "--simd-level" or "--simd-vector" or "--simd-vector64" or "--simd-vector128" or "--simd-vector256" or "--simd-vector512" =>
                 "a JavaScript program is not built for a processor: the JavaScript engine that runs it decides which instructions compute it",
@@ -645,6 +689,7 @@ public static class Program
             "--gc" or "--bdwgc" or "--gc-min-allocation" => "the garbage collector of a Java program is the one of the Java virtual machine that runs it",
             "--single-file" => "a Java program is one .java file for each type, which is what --multi-file means",
             "--collections" => "the collections of a Java program have one layout, the one of the target",
+            "--optimization-level" => "the Java virtual machine that runs a Java program optimizes it",
             "--no-simd" => "a Java program computes the vector types in Java: it has no SIMD to turn off",
             "--simd-level" or "--simd-vector" or "--simd-vector64" or "--simd-vector128" or "--simd-vector256" or "--simd-vector512" =>
                 "a Java program is not built for a processor: the Java virtual machine that runs it decides which instructions compute it",
@@ -757,6 +802,7 @@ public static class Program
             "--gc" or "--bdwgc" or "--gc-min-allocation" => "the garbage collector of a Python program is the one of the Python that runs it",
             "--multi-file" => "a Python program is always one file",
             "--collections" => "the collections of a Python program have one layout, the one of the target",
+            "--optimization-level" => "Python is not compiled",
             "--no-simd" => "a Python program computes the vector types in Python: it has no SIMD to turn off",
             "--simd-level" or "--simd-vector" or "--simd-vector64" or "--simd-vector128" or "--simd-vector256" or "--simd-vector512" =>
                 "a Python program is not built for a processor: the Python that runs it decides which instructions compute it",
@@ -850,6 +896,7 @@ public static class Program
             "--gc" or "--bdwgc" or "--gc-min-allocation" => "the garbage collector of a BrightScript program is the one of the Roku device that runs it",
             "--multi-file" => "a BrightScript program is always one source file",
             "--collections" => "the collections of a BrightScript program have one layout, the one of the target",
+            "--optimization-level" => "BrightScript is not compiled",
             "--no-simd" => "a BrightScript program computes the vector types in BrightScript: it has no SIMD to turn off",
             "--simd-level" or "--simd-vector" or "--simd-vector64" or "--simd-vector128" or "--simd-vector256" or "--simd-vector512" =>
                 "a BrightScript program is not built for a processor: the Roku device that runs it decides which instructions compute it",
@@ -949,6 +996,7 @@ public static class Program
             "--gc" or "--bdwgc" or "--gc-min-allocation" => "a shader allocates nothing, so it has no garbage collector",
             "--multi-file" => "a shader is always one file of HLSL, with both of its stages",
             "--collections" => "a shader has no collections",
+            "--optimization-level" => "the compiler of HLSL optimizes a shader as it always does",
             "--no-simd" => "the vectors of a shader are the ones of HLSL, which the graphics hardware computes",
             "--simd-level" or "--simd-vector" or "--simd-vector64" or "--simd-vector128" or "--simd-vector256" or "--simd-vector512" =>
                 "a shader is not built for a processor: the graphics hardware computes it, and its vectors are the ones of HLSL",
@@ -1466,6 +1514,13 @@ public static class Program
                                          the .zip file, which is sideloaded onto it.
                                          Not for the target hlsl: a shader does not run by
                                          itself.
+                  --optimization-level <2|3>
+                                         the level GCC and Clang optimize a program at: 2 (-O2,
+                                         the default) or 3 (-O3). For Windows, Linux and macOS
+                                         platforms. Refused with Visual C++, which has no level
+                                         above /O2, for a hosted platform, with --debug, and
+                                         for the targets js, java, python, brightscript and
+                                         hlsl.
                   --debug                build without optimization and with debug information.
                                          For the target js: the program says once for each
                                          method of GC it calls, on standard error, what that

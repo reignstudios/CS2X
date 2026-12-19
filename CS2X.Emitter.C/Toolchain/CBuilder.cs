@@ -11,6 +11,14 @@ public sealed class CBuildOptions
     /// <summary>Optimize the generated program (-O2 or /O2; see <see cref="CBuilder.OptimizeOptions"/> for a Visual C++ that is given less). Without it a debug build is made.</summary>
     public bool Optimize { get; set; } = true;
 
+    /// <summary>
+    /// The optimization level GCC and Clang are given for an optimized build of a program for a
+    /// machine: 2 (-O2, the default) or 3 (-O3, "cs2x --optimization-level 3"). Visual C++ has no
+    /// level above /O2 and the compiler of a hosted platform is given -O2, whatever this says,
+    /// and BoehmGC is built as it always is.
+    /// </summary>
+    public int OptimizationLevel { get; set; } = 2;
+
     /// <summary>Directory of the BoehmGC (bdwgc) source tree. Found automatically when null.</summary>
     public string? BoehmDirectory { get; set; }
 
@@ -288,7 +296,7 @@ public static partial class CBuilder
             arguments.Add("-Wno-unused-function");
             arguments.Add("-fno-strict-aliasing");
             arguments.AddRange(MathOptions(toolchain));
-            if (options.Optimize) arguments.AddRange(OptimizeOptions(toolchain, settings.Platform, emit.SimdSet)); else arguments.Add("-O0");
+            if (options.Optimize) arguments.AddRange(OptimizeOptions(toolchain, settings.Platform, emit.SimdSet, options.OptimizationLevel)); else arguments.Add("-O0");
             if (!options.Optimize) arguments.Add("-g");
             if (options.Optimize) arguments.AddRange(SizeCompileOptions(toolchain));
             arguments.AddRange(ThreadOptions(toolchain, settings.Platform, emit.ThreadModel));
@@ -735,11 +743,14 @@ public static partial class CBuilder
     /// What a compiler is given for an optimized build of a program for a platform whose highest
     /// set of a vector type is "set": <see cref="OptimizeOptions(CToolchain)"/>, and for a Clang
     /// with the fault of <see cref="ClangRiscVVectorFault"/> in a program for the vector
-    /// extension of RISC-V, the option that turns its SLP vectorizer off, after -O2.
+    /// extension of RISC-V, the option that turns its SLP vectorizer off, after -O2. With
+    /// "level" 3 GCC and Clang get -O3 in the place of -O2 (<see cref="CBuildOptions.OptimizationLevel"/>);
+    /// Visual C++ gets what it gets without it.
     /// </summary>
-    public static IReadOnlyList<string> OptimizeOptions(CToolchain toolchain, Platform of, CSimdSet set)
+    public static IReadOnlyList<string> OptimizeOptions(CToolchain toolchain, Platform of, CSimdSet set, int level = 2)
     {
         IReadOnlyList<string> options = OptimizeOptions(toolchain);
+        if (level == 3 && toolchain.Kind != CCompilerKind.Msvc) options = new[] { "-O3" };
         bool vectorExtension = of is NativePlatform { Architecture: CpuArchitecture.RiscV64 } && CEmitter.SimdSetProcessor(set) == CpuArchitecture.RiscV64;
         if (!vectorExtension || !ClangRiscVVectorFault(toolchain)) return options;
         return options.Append(ClangRiscVVectorFaultOption).ToList();

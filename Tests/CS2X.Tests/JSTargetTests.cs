@@ -172,6 +172,8 @@ public sealed class JSTargetTests
     [InlineData("--gc-min-allocation", "4096", "the garbage collector of a JavaScript program is the one of the JavaScript engine that runs it")]
     [InlineData("--collections", "memory", "the collections of a JavaScript program have one layout, the one of the target")]
     [InlineData("--collections", "speed", "the collections of a JavaScript program have one layout, the one of the target")]
+    [InlineData("--optimization-level", "3", "JavaScript is not compiled: the JavaScript engine that runs the program optimizes it")]
+    [InlineData("--optimization-level", "2", "JavaScript is not compiled: the JavaScript engine that runs the program optimizes it")]
     [InlineData("--no-simd", null, "a JavaScript program computes the vector types in JavaScript: it has no SIMD to turn off")]
     [InlineData("--simd-level", "x86-64-v3", "a JavaScript program is not built for a processor: the JavaScript engine that runs it decides which instructions compute it")]
     [InlineData("--simd-level", "none", "a JavaScript program is not built for a processor: the JavaScript engine that runs it decides which instructions compute it")]

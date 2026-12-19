@@ -197,6 +197,8 @@ public sealed class JavaTargetTests
     [InlineData("--gc-min-allocation", "4096", "the garbage collector of a Java program is the one of the Java virtual machine that runs it")]
     [InlineData("--collections", "memory", "the collections of a Java program have one layout, the one of the target")]
     [InlineData("--collections", "speed", "the collections of a Java program have one layout, the one of the target")]
+    [InlineData("--optimization-level", "3", "the Java virtual machine that runs a Java program optimizes it")]
+    [InlineData("--optimization-level", "2", "the Java virtual machine that runs a Java program optimizes it")]
     [InlineData("--no-simd", null, "a Java program computes the vector types in Java: it has no SIMD to turn off")]
     [InlineData("--simd-level", "x86-64-v3", "a Java program is not built for a processor: the Java virtual machine that runs it decides which instructions compute it")]
     [InlineData("--simd-level", "none", "a Java program is not built for a processor: the Java virtual machine that runs it decides which instructions compute it")]
