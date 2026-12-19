@@ -283,6 +283,19 @@ function cs2x_random_seed() as integer
     return cs2x_i32(seed&)
 end function
 
+' ---- Clock ----------------------------------------------------------------------------------
+'
+' Stopwatch counts in milliseconds: a roTimespan that is made the first time the clock is read
+' and kept. TotalMilliseconds is a 32-bit integer, so the count starts over after 24.8 days.
+' (TotalMicroseconds is finer, but its 32-bit integer starts over after 35 minutes, and the
+' functions that give a 64-bit integer are those of Roku OS 15.3.)
+function cs2x_stopwatch_timestamp() as longinteger
+    g = GetGlobalAA()
+    if g.cs2x_clock = invalid then g.cs2x_clock = CreateObject("roTimespan")
+    count& = g.cs2x_clock.TotalMilliseconds()
+    return count&
+end function
+
 ' ---- Objects --------------------------------------------------------------------------------
 '
 ' An object of a class is an associative array with the key "vt": the table of its class,
@@ -519,6 +532,38 @@ sub cs2x_array_copy_checked(source as dynamic, sourceIndex as integer, destinati
     cs2x_array_copy_check(source, sourceIndex, destination, destinationIndex, length)
     cs2x_array_copy(source, sourceIndex, destination, destinationIndex, length)
 end sub
+
+' Array.Clone. Numbers and references are appended to a new array, which BrightScript does
+' itself, in one call. (Append leaves out the elements that are invalid. Where it did, the new
+' array is shorter, and the elements are stored one by one, the last one first.)
+function cs2x_array_clone_plain(source as object) as object
+    n = source.Count()
+    made = CreateObject("roArray", n, true)
+    made.Append(source)
+    if made.Count() <> n then
+        for i = n - 1 to 0 step -1
+            made[i] = source[i]
+        end for
+    end if
+    return made
+end function
+
+' Elements of a struct type each get a new object, by the function that makes one from a value.
+function cs2x_array_clone_structs(source as object, clone as function) as object
+    n = source.Count()
+    made = CreateObject("roArray", n, true)
+    for i = 0 to n - 1
+        made[i] = clone(source[i])
+    end for
+    return made
+end function
+
+' Array.Clone where the code that calls it does not say what the array is an array of.
+function cs2x_array_clone(source as object) as object
+    if source.Count() = 0 then return []
+    if not cs2x_is_struct(source[0]) then return cs2x_array_clone_plain(source)
+    return cs2x_array_clone_structs(source, cs2x_struct_clone)
+end function
 
 sub cs2x_array_copy_check(source as dynamic, sourceIndex as integer, destination as dynamic, destinationIndex as integer, length as integer)
     if source = invalid or destination = invalid then

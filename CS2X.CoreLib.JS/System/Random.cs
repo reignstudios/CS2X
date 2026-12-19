@@ -130,6 +130,23 @@ namespace System
             return (high * 67108864.0 + low) * (1.0 / 9007199254740992.0);
         }
 
+        /// <summary>A number from 0.0 up to, but not including, 1.0.</summary>
+        public float NextSingle()
+        {
+            if (_seedArray != null)
+            {
+                // As .NET does with a seed: the double as a float, and again when that rounds up to 1.
+                while (true)
+                {
+                    float f = (float)(SeededSample() * (1.0 / int.MaxValue));
+                    if (f < 1.0f) return f;
+                }
+            }
+
+            // 24 random bits, as many as a float holds.
+            return (NextUInt32() >> 8) * (1.0f / 16777216.0f);
+        }
+
         // ---- With a seed ---------------------------------------------------------------------------
 
         private int SeededSample()

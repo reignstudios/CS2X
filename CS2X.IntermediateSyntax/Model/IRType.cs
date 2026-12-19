@@ -372,6 +372,25 @@ public sealed class IRMethod
     /// <summary>The attributes written on the method, or on the property an accessor belongs to (<see cref="IRAttribute"/>).</summary>
     public List<IRAttribute> Attributes { get; } = new();
 
+    /// <summary>
+    /// True when the program asks for calls of the method to be replaced by its body:
+    /// <c>[MethodImpl(MethodImplOptions.AggressiveInlining)]</c>. It is a wish and changes
+    /// nothing a program computes. A target whose compiler takes such a wish passes it on,
+    /// and every other target ignores it. The other values of MethodImplOptions
+    /// (AggressiveOptimization, NoInlining and the rest) mean nothing to CS2X.
+    /// </summary>
+    public bool IsAggressiveInlining
+    {
+        get
+        {
+            IRAttribute? attribute = IRAttribute.Find(Attributes, "System.Runtime.CompilerServices.MethodImpl");
+            return attribute != null && (attribute.Int32(0) & AggressiveInliningOption) != 0;
+        }
+    }
+
+    /// <summary>MethodImplOptions.AggressiveInlining, the number .NET gives it.</summary>
+    public const int AggressiveInliningOption = 256;
+
     /// <summary>For the accessor of a property or an indexer: true. Its name is "get_" or "set_" and the name of the property.</summary>
     public bool IsAccessor { get; set; }
 

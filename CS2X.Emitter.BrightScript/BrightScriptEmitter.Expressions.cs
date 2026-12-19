@@ -1079,19 +1079,27 @@ public sealed partial class BrightScriptEmitter
     /// Array.Copy: the function of the runtime for what the arrays hold, where the call says it.
     /// Elements of a struct type are copied into the objects of the destination, with the
     /// function that copies one, which the call passes; anything else is stored as it is.
+    /// Array.Clone is the same: the elements of a struct type each get a new object, from the
+    /// function that makes one, and anything else is appended to a new array as it is.
     /// </summary>
-    private string ArrayFunction(string native, IReadOnlyList<IRExpression> arguments, out string? extra)
+    private string ArrayFunction(string native, IRExpression? receiver, IReadOnlyList<IRExpression> arguments, out string? extra)
     {
         extra = null;
-        if (native is not ("cs2x_array_copy" or "cs2x_array_copy_checked") || arguments.Count == 0) return native;
-        IRExpression bare = StripSequences(arguments[0]);
+        bool clone = native == "cs2x_array_clone";
+        if (!clone && native is not ("cs2x_array_copy" or "cs2x_array_copy_checked")) return native;
+        IRExpression? array = clone ? receiver : arguments.Count > 0 ? arguments[0] : null;
+        if (array == null) return native;
+        IRExpression bare = StripSequences(array);
         while (bare is IRCast { Kind: IRCastKind.Upcast } cast) bare = StripSequences(cast.Operand);
 
         // Arrays of the type Array: the function of that name finds out when it runs whether the elements are structs.
         if (bare.Type.Kind != IRTypeKind.Array) return native;
-        if (bare.Type.ElementType!.Kind != IRTypeKind.Struct) return native == "cs2x_array_copy" ? "cs2x_array_copy_plain" : "cs2x_array_copy_plain_checked";
-        extra = _names.OfType(bare.Type.ElementType, "copy");
-        return native == "cs2x_array_copy" ? "cs2x_array_copy_structs" : "cs2x_array_copy_structs_checked";
+        if (bare.Type.ElementType!.Kind != IRTypeKind.Struct)
+        {
+            return clone ? "cs2x_array_clone_plain" : native == "cs2x_array_copy" ? "cs2x_array_copy_plain" : "cs2x_array_copy_plain_checked";
+        }
+        extra = _names.OfType(bare.Type.ElementType, clone ? "clone" : "copy");
+        return clone ? "cs2x_array_clone_structs" : native == "cs2x_array_copy" ? "cs2x_array_copy_structs" : "cs2x_array_copy_structs_checked";
     }
 
     /// <summary>The call of an extern method: a function of the BrightScript runtime, or its BrightScript text with the operands in it.</summary>
@@ -1115,7 +1123,7 @@ public sealed partial class BrightScriptEmitter
         {
             parts.AddRange(Arguments(target, arguments, operands, copies, loose: false));
             if (receiver != null) operands.NotNull(parts[0], afterLater: true);
-            string function = RuntimeFunction(target.DisplayName, ArrayFunction(native, arguments, out string? extra));
+            string function = RuntimeFunction(target.DisplayName, ArrayFunction(native, receiver, arguments, out string? extra));
             return Atom($"{function}({operands.Join(parts)}{(extra != null ? ", " + extra : "")})");
         }
 

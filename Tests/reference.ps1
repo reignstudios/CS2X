@@ -25,6 +25,10 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 # The applications are under Tests\Apps and, those for threads, under Tests\Threads.
 $sets = @((Join-Path $PSScriptRoot 'Apps'), (Join-Path $PSScriptRoot 'Threads'))
+# A program under Tests\C is for what the C target has in native code of its own (two of them, Stopwatch and
+# Processors, run on the other targets as well) and is checked only when it is named: some of them call native
+# code, which .NET does not have.
+$named = $sets + @((Join-Path $PSScriptRoot 'C'))
 $work = Join-Path $root 'artifacts\reference'
 
 if ($App) { $App = @($App | ForEach-Object { $_ -split ',' } | Where-Object { $_ }) }
@@ -34,7 +38,7 @@ if (-not $App) {
 
 $failed = 0
 foreach ($name in $App) {
-    $source = $sets | ForEach-Object { Join-Path $_ $name } | Where-Object { Test-Path $_ } | Select-Object -First 1
+    $source = $named | ForEach-Object { Join-Path $_ $name } | Where-Object { Test-Path $_ } | Select-Object -First 1
     if (-not $source) { Write-Host "$name : no such application"; $failed++; continue }
 
     $project = Join-Path $work $name

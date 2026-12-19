@@ -44,6 +44,28 @@ namespace System
 
         [CS2X.Native("cs2x_array_resize")]
         private static extern Array ResizeNative(Array array, int newSize);
+
+        /// <summary>
+        /// A new array of the same type and length with the same elements: the values of an
+        /// array of numbers or structs, and the references of an array of objects, which then
+        /// refer to the same objects. It is one allocation and one copy of the memory.
+        /// </summary>
+        [CS2X.Native("cs2x_array_clone")]
+        public extern object Clone();
+
+        /// <summary>
+        /// An array with no elements, the same one at every call for an element type, as in
+        /// .NET. A program has one for each element type it asks for.
+        /// </summary>
+        public static T[] Empty<T>()
+        {
+            return EmptyArray<T>.Value;
+        }
+    }
+
+    internal static class EmptyArray<T>
+    {
+        public static readonly T[] Value = new T[0];
     }
 
     /// <summary>Base of all delegate types. The layout is owned by the native runtime (cs2x_delegate).</summary>

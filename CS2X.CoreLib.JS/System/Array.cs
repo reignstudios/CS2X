@@ -59,6 +59,30 @@ namespace System
 
         [CS2X.Native("cs2x_array_append")]
         private static extern void Append(Array array, Array added);
+
+        /// <summary>
+        /// A new array of the same type and length with the same elements: the values of an
+        /// array of numbers or structs, and the references of an array of objects, which then
+        /// refer to the same objects. An array of numbers is copied by the engine as one block
+        /// (a typed array made from a typed array), an array of references by "slice", and an
+        /// array of structs value by value.
+        /// </summary>
+        [CS2X.Native("cs2x_array_clone")]
+        public extern object Clone();
+
+        /// <summary>
+        /// An array with no elements, the same one at every call for an element type, as in
+        /// .NET. A program has one for each element type it asks for.
+        /// </summary>
+        public static T[] Empty<T>()
+        {
+            return EmptyArray<T>.Value;
+        }
+    }
+
+    internal static class EmptyArray<T>
+    {
+        public static readonly T[] Value = new T[0];
     }
 
     /// <summary>Base of all delegate types. The layout is owned by the native runtime (cs2x_delegate).</summary>

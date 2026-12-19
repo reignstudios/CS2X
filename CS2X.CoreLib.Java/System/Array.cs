@@ -55,6 +55,29 @@ namespace System
 
         [CS2X.Native("cs2x.runtime.Arrays.copyOf")]
         private static extern Array CopyOf(Array array, int newSize);
+
+        /// <summary>
+        /// A new array of the same type and length with the same elements: the values of an
+        /// array of numbers or structs, and the references of an array of objects, which then
+        /// refer to the same objects. It is the clone() of the Java array, and for an array of
+        /// structs, which holds an object for each element, a copy of each value after it.
+        /// </summary>
+        [CS2X.Native("cs2x.runtime.Arrays.clone")]
+        public extern object Clone();
+
+        /// <summary>
+        /// An array with no elements, the same one at every call for an element type, as in
+        /// .NET. A program has one for each element type it asks for.
+        /// </summary>
+        public static T[] Empty<T>()
+        {
+            return EmptyArray<T>.Value;
+        }
+    }
+
+    internal static class EmptyArray<T>
+    {
+        public static readonly T[] Value = new T[0];
     }
 
     /// <summary>Base of all delegate types. A delegate type is a Java interface, and a variable of this type is a java.lang.Object.</summary>

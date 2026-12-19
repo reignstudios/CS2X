@@ -545,6 +545,8 @@ The platforms of the target `hlsl`: each is a version of HLSL, which Direct3D ca
   - Windows 10 and Windows 11: any toolset.
   - Windows 7: a toolset of Visual Studio 2022 or older.
   - Windows XP: the Windows XP setup of Visual Studio 2017 (the v141 tools with "C++ Windows XP Support", which brings Windows SDK 7.1A).
+- GCC and Clang are told that the math functions of the C library need not set `errno` (`-fno-math-errno`), in every build and for every platform, the hosted ones included. C# has no `errno` and nothing in a CS2X program reads it after a math function, so no result changes. Without the option a square root is the instruction of the processor and, for a negative number, a call of the library that sets `errno`, and the compiler keeps what it needs for that call. A ray tracer (SimpleRayBench, Clang 22.1, `win-11-x64`) took 11% less time with it (2.23 s to 1.99 s) where the function with the square root was called in its inner loop, and the same time with and without it where that function was inlined. Visual C++ has no such option: its `/fp:fast` does this and also changes what a float is computed to, and it is not given.
+- The optimization level is `-O2` and not `-O3`, and `cs2x` has no option that passes another one to the compiler. What `-O3` gained in the one program that was measured was the inlining of one function, which `[MethodImpl(MethodImplOptions.AggressiveInlining)]` on its C# method gets at `-O2` ("`[MethodImpl]`" under "The core library: differences from .NET"): with it, `-O3` renders in the time of `-O2` (1.79 s and 1.80 s).
 - An optimized build is `-O2` with GCC and Clang and `/O2` with Visual C++. A Visual C++ whose optimizer compiles correct C wrongly is the exception: it is used without the optimization that does, for every platform it builds for. Its programs run slower, and they are right. The rule goes by the version of the compiler, and two are known to need it: the family Visual C++ 14.10 to 14.16 (Visual Studio 2017, `cl` 19.10 to 19.16), and Visual C++ 14.52 where it builds for ARM64. First the family:
   - Where that compiler is used: for `win-xp-x86` and `win-xp-x64` always (the Windows XP setup is that compiler), and for a newer Windows when Visual Studio 2017 is the only one on the machine or `CS2X_VCVARS` names it.
   - What it is given: `/Oi /Ot /Oy /Ob2 /GF /Gy`, which is `/O2` without `/Og`, the global optimizations. BoehmGC is built the same way by that compiler.
@@ -912,6 +914,111 @@ for (int i = 0; i < used; i++)
 
 The test programs are `Tests/Apps/Dictionaries` and `Tests/Apps/HashSets`, which every target runs against what .NET prints, `Tests/Runtime/Tables` (what CS2X does and .NET does not), and `Tests/Diagnostics/Keys.cs` (CS2X1039).
 
+### `[MethodImpl]`
+
+`[MethodImpl(MethodImplOptions.AggressiveInlining)]` and the attribute with `NoInlining`, `NoOptimization`, `AggressiveOptimization` or no value are accepted on every target, so that code shared with .NET compiles. They ask something of a compiler and change nothing a program computes.
+
+- **C target:** `AggressiveInlining` is passed on to the C compiler, on the function of the method, in single-file output. GCC and Clang get the `inline` of C99, which is a hint: the compiler weighs the function as one its author wants inlined and still decides by itself. Visual C++ gets its `__forceinline`, because its `inline` weighs too little. A build as C89 and multi-file output get nothing: C89 has no `inline`, and a function of multi-file output is called from other files, which do not see its body. The other values are ignored.
+- **What it gains.** A method that is called in an inner loop and is too large for the compiler to inline by itself. SimpleRayBench has the attribute on such methods in its C# source, and its render time (the median of five runs, `win-11-x64`, 20 threads) is:
+
+  | Compiler | Attribute ignored | `inline` | The compiler's "always inline" |
+  |---|---|---|---|
+  | Clang 22.1, `-O2` | 1.99 s | **1.80 s** | 1.82 s (`__attribute__((always_inline))`) |
+  | Visual C++ 14.52, `/O2` | 2.60 s | 2.08 s | **1.88 s** (`__forceinline`) |
+
+  The form in bold is the one the compiler gets. A program without the attribute is the same C as before.
+- **JavaScript, Java, Python, BrightScript:** every value is ignored. These targets have nothing to pass the wish on to.
+- The values of .NET that change what a method is (`Synchronized`, `InternalCall`, `ForwardRef`, `PreserveSig`, `Unmanaged`) are not there, so a program that names one does not compile.
+
+### `Math` and `MathF`
+
+- **`Math.Clamp`** is there for `byte`, `sbyte`, `short`, `ushort`, `int`, `uint`, `long`, `ulong`, `float` and `double`, on every target. A least value above the greatest throws `ArgumentException` only with `--argument-checks`; without it the result is one of the two.
+- **`Math.Round(double)`, `Math.Round(double, int)`, `MathF.Round(float)` and `MathF.Round(float, int)`** round as .NET does without a `MidpointRounding`: to the nearest number, and a value halfway between two to the even one (`Math.Round(2.5)` is 2). A value from -0.5 up to zero gives the zero with the sign, as in .NET. The forms with `MidpointRounding` are not there. A number of digits outside 0 to 15 (`float`: 0 to 6) throws `ArgumentOutOfRangeException` only with `--argument-checks`.
+- **`MathF` on the C target calls the float functions of C** (`sqrtf`, `floorf`, `ceilf`, `rintf`, `powf`, `sinf`, `cosf`) where the C standard of the build is C99 or later, which is every platform but Windows XP. That is what .NET calls, so a float is computed as a float: faster than as a double, and with the digits of .NET wherever the C library is the one .NET uses (SimpleRayBench writes the same image as .NET with it, byte for byte, and did not before). A build as C89 has no float functions: it computes with the double functions and makes the result a float again. `Sqrt`, `Floor`, `Ceiling` and `Round` give the same float both ways; `Pow`, `Sin` and `Cos` can differ in the last digit.
+- **`MathF` on JavaScript, Java, Python and BrightScript** computes with the functions of `Math` and makes the result a `float` again, as before.
+
+### `Array.Empty`, `Array.Clone`, `Random.NextSingle` and `Encoding.ASCII`
+
+- **`Array.Empty<T>()`** is there on every target: an array without elements, the same one at every call for an element type, made when the program starts.
+- **`Array.Clone()`** is there on every target: a new array of the same type with the same elements. The values of an array of numbers or structs are copied; the references of an array of objects refer to the same objects. It returns `object`, as in .NET, so a program casts it: `(Light[])lights.Clone()`. Each target copies in the way that is fastest for what the array is there:
+
+  | Target | Numbers | References | Structs |
+  |---|---|---|---|
+  | C | one allocation and one copy of the memory | the same | the same |
+  | JavaScript | a typed array made from the typed array (`new array.constructor(array)`), which the engine copies as one block | `array.slice()` | a new value for each element, copied from the element |
+  | Java | `clone()` of the Java array | `clone()` of the Java array | `clone()` of the Java array, then an object of its own for each element |
+  | Python | the slice of the whole list, `array[:]`, written where the call is | the same | `cs2x_array_clone_structs(array, Light_clone)`: a list comprehension that makes a new object for each element |
+  | BrightScript | `cs2x_array_clone_plain(array)`: `Append` to a new `roArray`, one call of BrightScript | the same | `cs2x_array_clone_structs(array, Light_clone)`: a loop that makes a new object for each element |
+
+  On JavaScript and Java one function of the runtime finds out what the array is when it runs (a typed array, the class of the Java array). On Python and BrightScript the emitter writes the copy for the element type the call names, and an array that is known as an `Array` only goes to a function that finds out (`cs2x_array_clone`). A Python program whose arrays say what they are (a build with `--cast-checks`, a program that tests for an array type) always goes to that function, which keeps the class of the array.
+
+  What was measured for the choice: in node.js 24 the typed array made from a typed array was faster than `slice()` at every length (by 4 to 30 percent; 16, 1,000 and 100,000 elements of `int` and `double`) and as fast as `set` into a new array or faster, and `slice()` of a typed array is missing in Chrome before 45 and Safari before 10; `slice()` of an array of references was up to twice as fast as a loop. In Python 3.14 and 2.7 `array[:]` was as fast as `array.copy()`, which only Python 3 has, and faster than `list(array)` for a short array (16 elements: 40 ns against 48 ns in Python 3, 96 ns against 136 ns in Python 2.7), and a list comprehension was within a tenth of `map` (faster in Python 3, slower in Python 2.7 for a long array). In the BrightScript simulator `Append` was 13 times as fast as a loop that stores each element, and for structs a loop that stores each element a tenth faster than `for each` with `Push`; nothing was measured on a Roku device.
+- **`Random.NextSingle()`** is there on every target. With a seed it gives the numbers .NET gives for that seed; without one it has 24 random bits.
+- **`System.Text.Encoding.ASCII`** is there on every target, and it is the only encoding: `GetBytes(string)`, `GetBytes(string, int, int, byte[], int)`, `GetByteCount(string)`, `GetCharCount(byte[], int, int)`, `GetString(byte[])` and `GetString(byte[], int, int)`. A character above U+007F and a byte above 0x7F become a question mark, as in .NET. A null argument and a range outside a string or an array throw (`ArgumentNullException`, `ArgumentOutOfRangeException`, `ArgumentException`) only with `--argument-checks`. The other encodings of .NET (`UTF8`, `Unicode`, `GetEncoding`), the forms that take a `char[]` or a span, and encoders and decoders are not there.
+
+The test programs of the members every target has are `Tests/Apps/LibraryMembers` and, for `Array.Clone`, `Tests/Apps/ArrayClone`, which every target runs against what .NET prints.
+
+### Time, files and processors
+
+`System.Diagnostics.Stopwatch` with `System.TimeSpan`, and `Environment.ProcessorCount`, are there on the C, JavaScript, Java, Python and BrightScript targets. `System.IO.FileStream` is there on the C target only: a program that names it on another target is refused by the C# compiler. On C each is native code of its own that a program has only when it uses the type (`cs2x_clock.c`, `cs2x_files.c`, `cs2x_processors.c`). On the other targets the clock and the number of processors are a few functions of the runtime of the target, and a `TimeSpan` is C# of the core library, its own copy on each target.
+
+**`Stopwatch`** has `StartNew`, `Start`, `Stop`, `Reset`, `Restart`, `IsRunning`, `Elapsed`, `ElapsedMilliseconds`, `ElapsedTicks`, `Frequency`, `IsHighResolution`, `GetTimestamp` and `GetElapsedTime`, as in .NET. Its clock is one that never goes back, on C:
+
+| Platform | Clock | `Stopwatch.Frequency` |
+|---|---|---|
+| Windows | `QueryPerformanceCounter` | what Windows says: 10,000,000 on a current one |
+| Linux, macOS | `clock_gettime(CLOCK_MONOTONIC)` | 1,000,000,000 |
+| `wasm-2.0`, `asmjs` | the clock of the host (`emscripten_get_now`) | 1,000,000; a browser may round what it gives |
+| `nacl-37-x64`, `nacl-37-x86`, `pnacl-37` | none | the program does not build: the C compiler stops at an `#error` that says so |
+
+and on the other targets the finest clock of that kind the target has:
+
+| Target | Clock | `Stopwatch.Frequency` | `IsHighResolution` |
+|---|---|---|---|
+| JavaScript | `performance.now()` where the engine has it (a browser, node.js from version 16 on), else `process.hrtime()` of node.js, else `Date.now()`; chosen once when the program starts | 10,000,000 | true; false with `Date.now()` |
+| Java | `System.nanoTime()` | 1,000,000,000 | true |
+| Python 3 | `time.perf_counter()` | 10,000,000 | true |
+| Python 2.7 | `time.clock()` on Windows; `time.time()` on every other system | 10,000,000 | true |
+| BrightScript | one `roTimespan`, made at the first reading: `TotalMilliseconds()` | 1,000 | false |
+
+What differs on those targets:
+
+- **`Frequency` and `IsHighResolution` are constants** there (`IsHighResolution` of JavaScript is a property), where `Frequency` is a property that asks the system on C and both are fields in .NET.
+- **JavaScript and Python count in ticks of 100 nanoseconds**, the ticks of a `TimeSpan`, so no count is ever converted: a `long` is two numbers in JavaScript, and a conversion would be a 64-bit division at every reading. A browser makes `performance.now()` coarser on purpose (5 microseconds to 1 millisecond, by browser and setting), and `Date.now()`, which only an engine without the two others gets, is the time of day in milliseconds and can be set back.
+- **Python 2.7 off Windows has no clock that only goes forward** (`time.clock()` is the processor time of the program there), so a `Stopwatch` reads the time of day, which can be set back while it runs. Python 3 and Python 2.7 on Windows have the real one.
+- **BrightScript counts milliseconds**, and a time shorter than that is 0. The count is a 32-bit integer of BrightScript and starts over after 24.8 days of a channel that runs that long. `TotalMicroseconds()` of a `roTimespan` is finer and not used: its 32-bit integer starts over after 35 minutes, and the functions that give a 64-bit integer are those of Roku OS 15.3.
+
+**`TimeSpan`** is a value with one `long` of ticks of 100 nanoseconds, as in .NET: the constructors from ticks and from days, hours, minutes, seconds and milliseconds, `Ticks`, `Days`, `Hours`, `Minutes`, `Seconds`, `Milliseconds`, `TotalDays` to `TotalMilliseconds`, `FromTicks` and `FromDays` to `FromMilliseconds`, `Add`, `Subtract`, `Negate`, `Duration`, `+`, `-`, the comparisons, `Equals`, `CompareTo`, `GetHashCode`, and `ToString()`, which gives the text of .NET (`00:00:01.5000000`, `1.02:03:04`). What differs:
+
+- `Zero`, `MinValue` and `MaxValue` are properties, where they are fields in .NET.
+- Nothing is checked: a time outside the range of the type is a number that left its range, where .NET throws `OverflowException`.
+- `ToString` takes no format, and there is no `Parse`. The units smaller than a millisecond (`Microseconds`, `Nanoseconds`) and the arithmetic with a number (`*`, `/`) are not there.
+- On BrightScript the totals (`TotalDays` to `TotalMilliseconds`) are printed as BrightScript prints a `double`, with six digits, as every `double` there.
+
+**`FileStream`** (C target only) reads and writes a file as bytes: the constructors with a `FileMode`, a `FileAccess` and a `FileShare`, `Read`, `ReadByte`, `Write`, `WriteByte`, `Flush`, `Seek`, `Position`, `Length`, `CanRead`, `CanWrite`, `CanSeek`, `Close` and `Dispose`, so `using` works. It is a file of the C library, with the buffer of the C library, and the same code on every platform. What differs from .NET:
+
+- **It is no `Stream`.** There is no such base class, and no `StreamReader`, `StreamWriter` or `File`: a program reads and writes bytes, and makes them of text with `Encoding.ASCII`.
+- **What the system refuses is an exception, as in .NET:** `FileNotFoundException` for a file that has to be there and is not (`Open`, `Truncate`), `IOException` for a file that must not be there and is (`CreateNew`), for one that cannot be opened, and for a write, a flush, a seek or a close that fails. The exceptions for a folder that is not there and for a file the program may not open (`DirectoryNotFoundException`, `UnauthorizedAccessException`) are `IOException` here.
+- **What only a mistake of the program causes is checked with `--argument-checks` and not otherwise**, as everywhere: a `FileMode` and a `FileAccess` that do not go together, a buffer that is null or too short, reading a file that was opened to be written, and using a file after it was closed (`ObjectDisposedException`). Without the option the last one is undefined.
+- **`FileShare`** is kept on Windows, but for `Delete`. Linux and macOS let every program open a file, and the value means nothing there.
+- **A file that is opened to be written without being emptied** (`Open` or `OpenOrCreate` with `FileAccess.Write`) is opened for reading as well, which is the only way C has: the program needs the right to read it.
+- **`Append`** writes at the end of the file wherever `Seek` went, where .NET refuses to seek before the end.
+- **Whether a file exists** is found by opening it, so between that and making it (`CreateNew`) another program can make the file.
+- **A file that is not closed** stays open until the program ends, and what is in its buffer is written then. Nothing closes a `FileStream` that the garbage collector frees.
+- **The name** is given to Windows as it is (UTF-16) and to every other system in UTF-8. There are no asynchronous forms, no `SetLength`, no `Lock`, no buffer size and no `FileOptions`.
+- **On the hosted platforms** a file is what the host gives the program. A program built with Emscripten (`wasm-2.0`, `asmjs`) has a file system in its own memory: what it writes is gone when it ends, unless the page or the command that runs it gives it another one. A place in a file is a `long` of C there, 2 GB at most.
+
+**`Environment.ProcessorCount`** is the number of processors the system has: `GetActiveProcessorCount` on Windows (all processor groups), `sysconf(_SC_NPROCESSORS_ONLN)` on Linux, macOS and the hosted platforms, and 1 where the system does not say. .NET takes from that number what a limit on the process takes (an affinity mask, the processor quota of a container, `DOTNET_PROCESSOR_COUNT`); a CS2X program gets the number of the system. That is the C target. On the other targets it is what the target says:
+
+| Target | `Environment.ProcessorCount` |
+|---|---|
+| JavaScript | node.js: `os.availableParallelism()`, which takes off what an affinity mask takes, and the number of processors node.js lists before version 18.14. A browser: `navigator.hardwareConcurrency`, which a browser may make smaller than the truth. 1 where the engine does not say. Asked once, the first time. |
+| Java | `Runtime.availableProcessors()`, asked at each call: made smaller by an affinity mask and by the limit of a container, as in .NET. |
+| Python | `os.cpu_count()` on Python 3 and `multiprocessing.cpu_count()` on Python 2.7, asked at each call: the processors of the machine, whatever limit the process has. 1 where Python does not say. |
+| BrightScript | 1, always: a channel runs on one thread whatever processor the device has, and BrightScript has nothing that says how many there are. |
+
+The test programs are under `Tests/C`, run by `CoreLibraryTests`: `Stopwatch`, `Files`, `MathFloat`, `Inlining`, `Processors` and `TimedWorkers` (the clock, a file and the number of processors in a program with threads), each against what .NET prints, as one file and as many, as the C standard of the platform and as strict C89, and for `wasm-2.0`; `CheckedMembers` is what `--argument-checks` finds. `CoreLibraryTargetTests` runs `Stopwatch` and `Processors` on JavaScript, Java, Python 3, Python 2.7 and BrightScript as well (BrightScript prints its own numbers: `expected.brightscript.txt`), and reads the generated code of `Tests/Apps/ArrayClone` for the copy each target was said to make above.
+
 ### Vectors (C target)
 
 The C target has the vector types of `System.Numerics` and `System.Runtime.Intrinsics`. It is the one target that computes them with SIMD: the JavaScript, the Java, the Python and the BrightScript target have the same types in their own language ("Vectors on the other targets", below), and the HLSL target has none of them. On the C target they are computed with plain C unless the build asks for SIMD, and then with SIMD instructions where the platform has them ("Vectors and SIMD" under "Options"); a program prints the same either way.
@@ -924,7 +1031,7 @@ The C target has the vector types of `System.Numerics` and `System.Runtime.Intri
 | `Matrix4x4` | sixteen `float` fields, the same in every build | `*` of two matrices and `Vector4.Transform`: a row at a time |
 | `Vector2`, `Vector3` | a struct of two and of three `float` fields | none |
 
-`Vector2` and `Vector3` stay plain structs on purpose. A SIMD register holds four floats, so a `Vector3` in one would take 16 bytes where it takes 12, or would have to be loaded and stored around every operation, and both cost more than they save. `System.MathF` (`Sqrt`, `Sin`, `Cos`, `Floor`, `Ceiling`, `Pow`, `Abs`, `Min`, `Max`, `PI`, `E`) comes with the types.
+`Vector2` and `Vector3` stay plain structs on purpose. A SIMD register holds four floats, so a `Vector3` in one would take 16 bytes where it takes 12, or would have to be loaded and stored around every operation, and both cost more than they save. `System.MathF` (`Sqrt`, `Sin`, `Cos`, `Floor`, `Ceiling`, `Round`, `Pow`, `Abs`, `Min`, `Max`, `PI`, `E`) comes with the types; "`Math` and `MathF`" says what computes it.
 
 What differs from .NET:
 

@@ -1069,10 +1069,28 @@ public sealed partial class PythonEmitter
         return native == "cs2x_array_copy" ? "cs2x_array_copy_" + kind : $"cs2x_array_copy_{kind}_checked";
     }
 
+    /// <summary>
+    /// Array.Clone where the call says what the array holds, as Python text: the slice of the
+    /// whole list, which is the fastest copy Python has, and for elements of a struct type a
+    /// new object each. Null where the function of the runtime has to find out: the array is
+    /// known as System.Array only, or the arrays of the program say what they are (a slice of
+    /// such an array would be a plain list).
+    /// </summary>
+    private string? ArrayCloneText(IRExpression receiver)
+    {
+        if (_tagsArrays) return null;
+        IRExpression bare = StripSequences(receiver);
+        while (bare is IRCast { Kind: IRCastKind.Upcast } cast) bare = StripSequences(cast.Operand);
+        if (bare.Type.Kind != IRTypeKind.Array) return null;
+        IRType element = bare.Type.ElementType!;
+        return element.Kind == IRTypeKind.Struct ? $"cs2x_array_clone_structs($0, {_names.OfType(element, "clone")})" : "$0[:]";
+    }
+
     /// <summary>The call of an extern method: a function of the Python runtime, or its Python text with the operands in it.</summary>
     private Py NativeCall(IRMethod target, IRExpression? receiver, string? rawReceiver, IReadOnlyList<IRExpression> arguments, Operands operands, CopyBack copies)
     {
         string native = NativeText(target);
+        if (native == "cs2x_array_clone" && receiver != null && ArrayCloneText(receiver) is { } clone) native = clone;
         var parts = new List<int>();
         var sources = new List<IRExpression?>();
         if (receiver != null)

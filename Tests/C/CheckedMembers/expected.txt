@@ -1,0 +1,57 @@
+Math:
+  5 7
+Clamp in order: accepted
+Clamp of int with the least above the most: ArgumentException
+Clamp of long with the least above the most: ArgumentException
+Clamp of float with the least above the most: ArgumentException
+Clamp of double with the least above the most: ArgumentException
+  1.23456 2 1.25
+Round to digits: accepted
+Round to 16 digits: ArgumentOutOfRangeException
+Round to -1 digits: ArgumentOutOfRangeException
+Round of float to 7 digits: ArgumentOutOfRangeException
+Opening a file:
+A null name: ArgumentNullException
+An empty name: ArgumentException
+No mode: ArgumentOutOfRangeException
+No access: ArgumentOutOfRangeException
+Create to read: ArgumentException
+Truncate to read: ArgumentException
+Append to read and write: ArgumentException
+Reading and writing:
+Read of a file that is written: NotSupportedException
+ReadByte of a file that is written: NotSupportedException
+Write of a file that is read: NotSupportedException
+WriteByte of a file that is read: NotSupportedException
+Read into null: ArgumentNullException
+Read before the array: ArgumentOutOfRangeException
+Read past the array: ArgumentOutOfRangeException
+  4 0
+Read of the whole array: accepted
+Write of null: ArgumentNullException
+Write past the array: ArgumentOutOfRangeException
+Seek from nowhere: ArgumentException
+A closed file:
+Read: ObjectDisposedException
+ReadByte: ObjectDisposedException
+Write: ObjectDisposedException
+WriteByte: ObjectDisposedException
+Length: ObjectDisposedException
+Position: ObjectDisposedException
+Seek: ObjectDisposedException
+Flush: ObjectDisposedException
+Close: accepted
+ASCII:
+Bytes of null: ArgumentNullException
+Byte count of null: ArgumentNullException
+Bytes past the text: ArgumentOutOfRangeException
+Bytes before the text: ArgumentOutOfRangeException
+Bytes into null: ArgumentNullException
+Bytes past the array: ArgumentOutOfRangeException
+Bytes without room: ArgumentException
+  3 0
+Bytes that fit: accepted
+Text of null: ArgumentNullException
+Text past the array: ArgumentOutOfRangeException
+Text before the array: ArgumentOutOfRangeException
+Characters past the array: ArgumentOutOfRangeException

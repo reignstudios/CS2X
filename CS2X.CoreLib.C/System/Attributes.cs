@@ -118,6 +118,41 @@ namespace System.Runtime.CompilerServices
     public sealed class SkipLocalsInitAttribute : Attribute
     {
     }
+
+    /// <summary>
+    /// What a method asks of the compiler that makes its machine code, the values of .NET that
+    /// are wishes: they change nothing a program computes. The values of .NET that change what
+    /// a method is (Synchronized, InternalCall, ForwardRef, PreserveSig, Unmanaged) are not
+    /// here, so a program that names one does not compile.
+    /// </summary>
+    [Flags]
+    public enum MethodImplOptions
+    {
+        NoInlining = 0x0008,
+        NoOptimization = 0x0040,
+        AggressiveInlining = 0x0100,
+        AggressiveOptimization = 0x0200
+    }
+
+    /// <summary>
+    /// [MethodImpl(MethodImplOptions.AggressiveInlining)] on a method is passed on to the C
+    /// compiler as the "inline" of C99, on the functions of single-file output
+    /// (CS2X_AGGRESSIVE_INLINING in cs2x_runtime.h). It is a hint there, as it is in .NET: the C
+    /// compiler weighs the function as one its author wants inlined and still decides by itself.
+    /// A compiler in C89 mode, and multi-file output, get nothing. The other values are
+    /// accepted so that code shared with .NET compiles, and ignored.
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Constructor | AttributeTargets.Method, Inherited = false)]
+    public sealed class MethodImplAttribute : Attribute
+    {
+        public MethodImplAttribute()
+        {
+        }
+
+        public MethodImplAttribute(MethodImplOptions methodImplOptions)
+        {
+        }
+    }
 }
 
 namespace System.Collections

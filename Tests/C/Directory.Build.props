@@ -1,8 +1,10 @@
 <Project>
 
   <!--
-    Programs of the tests of what only the C target does (Tests\CS2X.Tests\NativeCodeTests.cs).
-    They share the settings of the test applications.
+    Programs of the tests of what only the C target does (Tests\CS2X.Tests\NativeCodeTests.cs) and of
+    what its core library has in native code of its own (CoreLibraryTests.cs). Stopwatch and Processors
+    are run on the other targets as well (CoreLibraryTargetTests.cs). They share the settings of the
+    test applications.
   -->
   <Import Project="$(MSBuildThisFileDirectory)..\Apps\Directory.Build.props" />
 

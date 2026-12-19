@@ -118,6 +118,38 @@ namespace System.Runtime.CompilerServices
     public sealed class SkipLocalsInitAttribute : Attribute
     {
     }
+
+    /// <summary>
+    /// What a method asks of the compiler that makes its machine code, the values of .NET that
+    /// are wishes: they change nothing a program computes. The values of .NET that change what
+    /// a method is (Synchronized, InternalCall, ForwardRef, PreserveSig, Unmanaged) are not
+    /// here, so a program that names one does not compile.
+    /// </summary>
+    [Flags]
+    public enum MethodImplOptions
+    {
+        NoInlining = 0x0008,
+        NoOptimization = 0x0040,
+        AggressiveInlining = 0x0100,
+        AggressiveOptimization = 0x0200
+    }
+
+    /// <summary>
+    /// Accepted so that code shared with .NET compiles, and ignored: this target has nothing
+    /// to pass a wish about inlining or optimizing on to. (The C target passes
+    /// AggressiveInlining on to the C compiler.)
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Constructor | AttributeTargets.Method, Inherited = false)]
+    public sealed class MethodImplAttribute : Attribute
+    {
+        public MethodImplAttribute()
+        {
+        }
+
+        public MethodImplAttribute(MethodImplOptions methodImplOptions)
+        {
+        }
+    }
 }
 
 namespace System.Collections

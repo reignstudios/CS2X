@@ -330,6 +330,35 @@ def cs2x_array_truncate(array, length):
 def cs2x_array_extend(array, added):
     array.extend(added)
 
+# Array.Clone. Where the call says what the array holds, the code has the copy itself: the slice
+# of the whole list for numbers and references (measured in Python 3 and in Python 2.7: faster
+# than list() for a short list, and as fast as the copy method, which only Python 3 has), and
+# cs2x_array_clone_structs for structs, which get an object each. A list comprehension that
+# calls a function for each element was within a tenth of map: faster in Python 3, and slower
+# in Python 2.7 for a long list.
+
+def cs2x_array_clone_structs(source, clone):
+    return [clone(value) for value in source]
+
+def cs2x_struct_clone(value):
+    # A new object with the value of a struct whose type is not known here: field by field, and
+    # a field that is a struct gets an object of its own.
+    result = type(value)()
+    for name in value.__slots__:
+        field = getattr(value, name)
+        setattr(result, name, cs2x_struct_clone(field) if getattr(field, "cs2x_copy", None) is not None else field)
+    return result
+
+def cs2x_array_clone(source):
+    # An array whose element type is not known where the call is written, and every array of a
+    # program whose arrays say what they are (objects of a class that derives from list, which
+    # a slice is not). Struct elements are told by the attribute their class has.
+    if len(source) > 0 and getattr(source[0], "cs2x_copy", None) is not None:
+        result = [cs2x_struct_clone(value) for value in source]
+    else:
+        result = source[:]
+    return result if type(source) is list else type(source)(result)
+
 def cs2x_array_copy_check(source, source_index, destination, destination_index, length):
     if source is None or destination is None:
         cs2x_argument_check_failed()
@@ -455,6 +484,39 @@ def cs2x_gc_collection_count(generation):
     for index in range(generation, len(statistics)):
         count += statistics[index]["collections"]
     return count & 0x7FFFFFFF
+
+# [both]
+# ---- Clock -----------------------------------------------------------------------------------
+#
+# Stopwatch counts in ticks of 100 nanoseconds, from the clock of Python that only goes forward
+# and counts finest. Python 3 has it as time.perf_counter(). Python 2.7 has it on Windows only,
+# as time.clock(); on every other system time.clock() is the processor time of the program, so
+# the clock there is time.time(), the time of day, which can be set back.
+
+# [python2]
+cs2x_clock = time.clock if sys.platform == "win32" else time.time
+
+# [python3]
+cs2x_clock = time.perf_counter
+
+# [both]
+def cs2x_stopwatch_timestamp():
+    return int(cs2x_clock() * 10000000.0)
+
+# ---- Processors ------------------------------------------------------------------------------
+
+# [python2]
+def cs2x_processor_count():
+    # The module is loaded only by a program that asks: it is large, and few programs do.
+    try:
+        import multiprocessing
+        return multiprocessing.cpu_count()
+    except (ImportError, NotImplementedError):
+        return 1
+
+# [python3]
+def cs2x_processor_count():
+    return os.cpu_count() or 1
 
 # [both]
 # ---- Start and end ---------------------------------------------------------------------------

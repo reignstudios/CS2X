@@ -267,7 +267,23 @@ public sealed partial class CEmitter
 
     private string Signature(IRMethod method)
     {
-        return $"{NeverReturns(method)}{_linkage}{CType(method.ReturnType)} {_names.Method(method)}({ParameterList(method, withNames: true)})";
+        return $"{NeverReturns(method)}{_linkage}{InlineWish(method)}{CType(method.ReturnType)} {_names.Method(method)}({ParameterList(method, withNames: true)})";
+    }
+
+    /// <summary>
+    /// What passes [MethodImpl(MethodImplOptions.AggressiveInlining)] on to the C compiler
+    /// (IRMethod.IsAggressiveInlining): CS2X_AGGRESSIVE_INLINING, which the native runtime
+    /// defines for each compiler (cs2x_runtime.h, with the measurements): the "inline" of C99
+    /// for GCC and Clang, a hint with which the compiler still decides; __forceinline for
+    /// Visual C++; nothing in C89.
+    ///
+    /// Only where the function is static, which is single-file output. In multi-file output a
+    /// function is defined in one translation unit and called from others, where the compiler
+    /// does not see its body, and "inline" without "static" is another thing in C.
+    /// </summary>
+    private string InlineWish(IRMethod method)
+    {
+        return _linkage.Length != 0 && method.IsAggressiveInlining ? "CS2X_AGGRESSIVE_INLINING " : "";
     }
 
     /// <summary>
