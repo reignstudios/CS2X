@@ -33,8 +33,8 @@ public static partial class Rules
     public static readonly DiagnosticDescriptor Capture = Rule("CS2X1064", "A local function cannot use the variables of its method",
         "The local function '{0}' uses '{1}' of the method around it, which would keep the variables in a hidden object that nothing could free: the Micro runtime has no garbage collector. Pass what it needs as parameters and make it 'static'");
 
-    public static readonly DiagnosticDescriptor CatchWithoutVariable = Rule("CS2X1065", "A catch clause names its exception",
-        "A catch clause without a variable could not free the exception it catches: the Micro runtime has no garbage collector. Write 'catch (Exception e)' and free it with GC.Free(e)");
+    public static readonly DiagnosticDescriptor Catch = Rule("CS2X1065", "The Micro runtime has no catch",
+        "A catch clause is not supported by the Micro runtime: nothing that is thrown is caught, and a throw ends the program. Test for the error before it happens and return a result; 'try' with 'finally', and 'using', are supported");
 
     // {0} is the type of the enumerator.
     public static readonly DiagnosticDescriptor EnumeratorObject = Rule("CS2X1066", "foreach needs an enumerator that is a struct",

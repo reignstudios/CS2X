@@ -1,13 +1,14 @@
 using System;
 
-// An exception nothing catches ends the program, as on every runtime: its text is reported,
-// and what the program had allocated goes with the program.
+// The Micro runtime has no catch: a throw reports the exception and ends the program, and what
+// the program had allocated goes with the program. The message is made for the exception,
+// which keeps it.
 
 static class Program
 {
     static int Half(int value)
     {
-        if ((value & 1) != 0) throw new ArgumentException("odd");
+        if ((value & 1) != 0) throw new ArgumentException("odd: " + value);
         return value / 2;
     }
 

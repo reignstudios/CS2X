@@ -26,7 +26,8 @@ Square 7
 add: 7
 multiply: 12
 twice: 42
-checked: 8
-caught: negative
 finally
+checked: 8
+finally
+checked: -1
 live at end: 0

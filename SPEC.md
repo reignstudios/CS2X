@@ -519,7 +519,7 @@ The rules below are for such a program only. Every object that is made has an ow
 
 **The program owns a new object where it stores it,** and frees it with `GC.Free`: as the value a variable or a field is declared with, as the value of an assignment (to a variable, a field, an array element, a property or an indexer), as an element of the initializer of an array it owns, as what is returned and as what is thrown.
 
-**The compiler owns a new object that nothing takes,** and frees it when the expression it stands in has been evaluated: an argument (`Print(a + b)`, `Take(new Item())`), an operand (`a + b + c` makes a string in the middle), a receiver (`new Reader().Read()`), a result that is not used. The expression is the whole expression of a statement, a condition or an initializer, and its value is taken before anything is freed. Such an object is lent to what it is passed to: a method that keeps it, or returns it, is left with a freed object. An exception that is thrown in the middle of an expression leaves the objects the expression had made before it.
+**The compiler owns a new object that nothing takes,** and frees it when the expression it stands in has been evaluated: an argument (`Print(a + b)`, `Take(new Item())`), an operand (`a + b + c` makes a string in the middle), a receiver (`new Reader().Read()`), a result that is not used. The expression is the whole expression of a statement, a condition or an initializer, and its value is taken before anything is freed. Such an object is lent to what it is passed to: a method that keeps it, or returns it, is left with a freed object.
 
 **A parameter marked `[CS2X.Keeps]` takes a new object over.** The method keeps the object or frees it, and the compiler does not: `list.Add(new Item())`, `new InvalidOperationException("failed at " + line)`. The mark is a promise of the method that nothing checks, and it is read from the method that is called.
 
@@ -531,7 +531,9 @@ The rules below are for such a program only. Every object that is made has an ow
 
 **A local function does not use the variables of the method around it,** nor `this`: what the two share would be kept in a hidden object. It takes what it needs as parameters. `CS2X1064`.
 
-**A `catch` clause names its exception,** so that the program can free it: `catch (Exception e) { ...; GC.Free(e); }`. `CS2X1065`. An exception keeps the message it is given, so a message that was made for it is freed with it: `GC.Free(e.Message)`, which does nothing for a literal. An exception nothing catches ends the program, as everywhere. Where an exception passes a method, what that method had allocated is freed only by its `finally` blocks and `using` statements.
+**There is no `catch`.** `CS2X1065`. Nothing that is thrown is caught: a `throw` reports the exception, as an exception nothing caught is reported everywhere, and ends the program with exit code 1. An exception that is caught would pass methods and expressions that had allocated objects, and nothing could free those. A program tests for an error before it happens and returns a result. `throw` itself stays, for what a program cannot go on after, and so do the checks a build asks for, which end the program the same way.
+
+**`try` with `finally`, and `using`, run their block on every way out that is no throw:** the end of the body, and a `return`, `break`, `continue` or `goto` out of it. They do not run for a throw, since the program ends there.
 
 **`foreach` needs an enumerator that is a struct.** Over an array and a string it is an index loop, as everywhere. A collection whose `GetEnumerator()` returns an object is refused. `CS2X1066`.
 

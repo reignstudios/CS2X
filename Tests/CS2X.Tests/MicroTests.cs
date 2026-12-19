@@ -143,7 +143,7 @@ public sealed class MicroTests
             if (!match.Success) continue;
             foreach (string id in match.Groups["ids"].Value.Split(new[] { ' ', ',' }, StringSplitOptions.RemoveEmptyEntries)) expected.Add($"line {i + 1}: {id}");
         }
-        Assert.Equal(15, expected.Count);
+        Assert.Equal(16, expected.Count);
 
         FrontEndResult result = LoadDiagnostics(micro: true);
         Assert.Null(result.Program);
@@ -192,6 +192,10 @@ public sealed class MicroTests
         Assert.DoesNotContain("cs2x_gc_portable", all);
         Assert.DoesNotContain("GC_MALLOC", all);
         Assert.DoesNotContain("const cs2x_uint32* references;", all);
+        // Nothing is caught in this runtime, so nothing is unwound: no exception frame and no setjmp.
+        Assert.DoesNotContain("jmp_buf", all);
+        Assert.DoesNotContain("cs2x_try_top", all);
+        Assert.DoesNotContain("setjmp(", all);
     }
 
     [Theory]

@@ -29,8 +29,8 @@ namespace CS2X.Analyzer.C.Micro;
 ///     directly: the statement uses it after its expression, when the compiler has freed it,
 ///     and the program has no name to free it by (CS2X1059);
 ///   - "+=" on a string would leave the old text without a name (CS2X1061);
-///   - a local function does not share variables with its method (CS2X1064), a catch clause
-///     names its exception (CS2X1065), and an enumerator is a struct (CS2X1066).
+///   - a local function does not share variables with its method (CS2X1064), there is no
+///     catch clause (CS2X1065), and an enumerator is a struct (CS2X1066).
 ///
 /// The rules are about making objects, not about freeing them: nothing here checks that an
 /// object is freed, freed once, or not used afterwards. That is the program's, as in C.
@@ -43,7 +43,7 @@ public sealed class MicroAnalyzer : DiagnosticAnalyzer
     private const string ReturnsNewNamespace = "CS2X";
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } = ImmutableArray.Create(
-        Rules.UnownedObject, Rules.UnmarkedReturn, Rules.JoinedInPlace, Rules.Capture, Rules.CatchWithoutVariable, Rules.EnumeratorObject);
+        Rules.UnownedObject, Rules.UnmarkedReturn, Rules.JoinedInPlace, Rules.Capture, Rules.Catch, Rules.EnumeratorObject);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -216,11 +216,15 @@ public sealed class MicroAnalyzer : DiagnosticAnalyzer
         }
     }
 
+    /// <summary>
+    /// A catch clause. A program without a collector cannot be unwound safely: what the methods
+    /// an exception passes had allocated, and what an expression had made before the throw, would
+    /// be left. So nothing is caught, and a throw ends the program.
+    /// </summary>
     private static void Catch(SyntaxNodeAnalysisContext context)
     {
         var clause = (CatchClauseSyntax)context.Node;
-        if (clause.Declaration != null && !clause.Declaration.Identifier.IsKind(SyntaxKind.None)) return;
-        context.ReportDiagnostic(Diagnostic.Create(Rules.CatchWithoutVariable, clause.CatchKeyword.GetLocation()));
+        context.ReportDiagnostic(Diagnostic.Create(Rules.Catch, clause.CatchKeyword.GetLocation()));
     }
 
     /// <summary>

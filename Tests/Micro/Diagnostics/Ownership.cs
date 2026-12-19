@@ -236,13 +236,16 @@ static class Ownership
         Parameter();
     }
 
-    static void Exceptions()
+    static void Exceptions(bool fail)
     {
+        // A throw ends the program, and nothing catches.
+        if (fail) throw new InvalidOperationException("thrown");
+
         try
         {
-            throw new InvalidOperationException("thrown");
+            Work();
         }
-        catch (InvalidOperationException e)
+        catch (InvalidOperationException e) // expect: CS2X1065
         {
             GC.Free(e);
         }
@@ -261,6 +264,10 @@ static class Ownership
         }
         catch (Exception) // expect: CS2X1065
         {
+        }
+        finally
+        {
+            Work();
         }
 
         try

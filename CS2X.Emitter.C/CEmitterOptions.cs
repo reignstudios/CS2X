@@ -259,6 +259,17 @@ public sealed class CEmitterOptions
     /// </summary>
     public string GarbageCollector { get; set; } = CEmitter.PortableCollector;
 
+    /// <summary>
+    /// True for a program without <c>try</c> and <c>catch</c>: nothing that is thrown is caught,
+    /// a throw ends the program, and a finally block and the Dispose of a using statement run
+    /// on every other way out of their body, as plain statements (IRWithoutCatch in
+    /// CS2X.IntermediateSyntax). The generated C then has no exception frame and no setjmp, and
+    /// the runtime it is built with must end the program in cs2x_throw. It is no option of the
+    /// command line: a program of the Micro runtime has it (<see cref="CCompiler.MicroRuntime"/>),
+    /// whose analyzer refuses a catch clause, and no other program does.
+    /// </summary>
+    public bool NoTryCatch { get; set; }
+
 
     /// <summary>
     /// With PortableGC, the least a program allocates between two collections, in bytes

@@ -168,6 +168,11 @@ public sealed partial class CEmitter
         IRDeconstruction.UseLowered(program, NeedsSeparatedTargets);
         IRAssignedValue.UseLowered(program, value => NeedsWrittenValue(value, program));
 
+        // A program without try and catch (the Micro runtime): every try, using and lock statement
+        // is plain statements before anything reads the method bodies, so no function has a frame.
+        // C keeps "goto" and "switch" as they are, so nothing else has to be chosen first.
+        if (options.NoTryCatch) IRWithoutCatch.UseLowered(program, _ => true);
+
         // A program whose core library frees objects by hand (the Micro runtime) has the objects
         // nothing owns freed after the expression they stand in. Every other program is unchanged.
         IRTemporaryObjects.Free(program);

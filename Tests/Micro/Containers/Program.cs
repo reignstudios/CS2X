@@ -117,13 +117,16 @@ static class Program
         GC.Free(name);
     }
 
-    static void Throws(Stack<int> stack)
+    // A using block that is left in the middle: Dispose runs before the method returns.
+    static int Leaves(Stack<int> stack)
     {
         using (Stack<int> scratch = new Stack<int>(2))
         {
             scratch.Push(stack.Count);
-            throw new InvalidOperationException("thrown inside using");
+            if (stack.Count > 0) return scratch.Count + 10;
+            scratch.Push(0);
         }
+        return 0;
     }
 
     static void Main()
@@ -192,18 +195,10 @@ static class Program
         for (int i = 0; i < rows.Length; i++) GC.Free(rows[i]);
         GC.Free(rows);
 
-        // An exception that passes a using block: Dispose runs, and the catch frees the exception
+        // A return out of a using block
         Stack<int> outer = new Stack<int>(1);
         outer.Push(1);
-        try
-        {
-            Throws(outer);
-        }
-        catch (InvalidOperationException e)
-        {
-            Console.WriteLine(e.Message);
-            GC.Free(e);
-        }
+        Label("left in the middle", Leaves(outer));
         outer.Dispose();
         GC.Free(outer);
 
@@ -211,7 +206,7 @@ static class Program
         Name nothing = null;
         GC.Free(nothing);
 
-        // What is left: the "scratch" stack of Throws, which nothing freed (its array was
+        // What is left: the "scratch" stack of Leaves, which nothing freed (its array was
         // freed by Dispose), and the two objects of the static fields.
         Label("live at end", GC.GetLiveObjectCount());
         GC.Free(Registry.Squares);

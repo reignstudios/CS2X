@@ -7,7 +7,7 @@
  * This file is portable C89 (see "C standard" below for the two things a newer compiler mode
  * adds). It owns everything generated code and CoreLib natives share:
  * primitive typedefs, the object header, the layout of strings, arrays and delegates,
- * exception unwinding and the garbage collector seam.
+ * the end of a program that throws, and the garbage collector seam.
  *
  * Generated code allocates through the cs2x_gc_* functions below, the collector seam of the C
  * emitter. Here they are implemented by cs2x_gc_none.c, with malloc, realloc and free.
@@ -18,7 +18,6 @@
 #include <stddef.h>
 #include <limits.h>
 #include <math.h> /* for the small functions at the end of this file */
-#include <setjmp.h>
 
 /* ---- C standard ------------------------------------------------------------------------ */
 
@@ -373,108 +372,15 @@ cs2x_double cs2x_double_remainder(cs2x_double left, cs2x_double right);
 extern cs2x_double cs2x_double_nan;
 extern cs2x_double cs2x_double_infinity;
 
-/* ---- The registers a function must preserve ------------------------------------------------ */
+/* ---- Exceptions ---------------------------------------------------------------------------- */
 
 /*
- * Where the collector finds what running code holds by reading its stack (PortableGC with
- * register scanning, and every stack of an emulated thread that does not run), a reference
- * that is only in a register has to be on the stack first. A call leaves alone the registers
- * a function must preserve for its caller, so those are the ones that can still hold a
- * reference of a caller:
- *
- *     CS2X_HOLDS_REGISTERS static void function(void)
- *     {
- *         cs2x_registers registers;
- *         CS2X_HOLD_REGISTERS(registers);
- *         next((void*)registers);      a real call that is given the address
- *     }
- *
- * What those registers held when the function was called is then in the frame of the
- * function, for as long as that frame exists.
- *
- *   Linux, GCC and Clang   __builtin_unwind_init(): the function saves every such register
- *                          in its frame when it is entered. setjmp is of no use there: the C
- *                          library of Linux does not store the frame pointer as it is (glibc
- *                          scrambles it, with the stack pointer and the return address, so
- *                          that a jmp_buf gives no address away), and compilers use that
- *                          register like any other. A reference in it would not be found.
- *                          The registers are saved when the function is entered, so it has
- *                          to be entered where it is called: CS2X_HOLDS_REGISTERS keeps the
- *                          compiler from making it a part of its caller. As a part of a
- *                          caller it would save what the registers held when that caller
- *                          was entered, and a reference the caller has put into one since
- *                          would be saved by a function further down, where no one reads
- *                          (GCC for ARM64 keeps the registers a function saves below its
- *                          local variables, and the collector then freed an array that
- *                          Array.Resize was still copying).
- *   macOS, Clang           the same, for the same reason: the setjmp of macOS scrambles the
- *                          frame pointer, the stack pointer and the return address as well.
- *   everything else        setjmp, which stores them in a jmp_buf of the frame as they are
- *                          at that place, in whatever function that ends up in.
+ * A program of the Micro runtime has no try and no catch: nothing that is thrown is caught, so
+ * there is nothing to unwind, no frame to keep and no setjmp. A throw reports the exception
+ * and ends the program with exit code 1. What a finally block or a using statement does runs
+ * on every other way out of its body, as plain statements (IRWithoutCatch in
+ * CS2X.IntermediateSyntax).
  */
-#if (defined(CS2X_LINUX) || defined(CS2X_MACOS)) && (defined(__GNUC__) || defined(__clang__))
-typedef void* cs2x_registers[1];
-#define CS2X_HOLD_REGISTERS(registers) (__builtin_unwind_init(), (void)((registers)[0] = NULL))
-#define CS2X_HOLDS_REGISTERS __attribute__((noinline))
-#else
-typedef jmp_buf cs2x_registers;
-#define CS2X_HOLD_REGISTERS(registers) ((void)setjmp(registers))
-#define CS2X_HOLDS_REGISTERS
-#endif
-
-/* ---- Exceptions (setjmp/longjmp unwinding) ------------------------------------------------ */
-
-/*
- * The statements a thrown exception has to stop at, innermost first: one chain of frames that
- * live in the C stack frames of the functions that entered those statements. A frame is pushed
- * on entry and popped on exit; cs2x_throw pops the ones it passes.
- *
- *   try      cs2x_try_frame: cleanup is NULL. cs2x_throw jumps to buffer, and the code there
- *            runs the catch or finally block.
- *   using    cs2x_using_frame: no jmp_buf and no setjmp. cs2x_throw calls cleanup(resource),
- *            which is the Dispose of the resource, and goes on to the next frame. A NULL
- *            resource is skipped, as "using" does for a null reference.
- *
- * What a function must still have after the jump
- *
- *   The jump of an exception returns into a function in the middle of it, and C promises the
- *   value of a local the function changed after setjmp only when the local is volatile. The
- *   scalar locals of a function with a try statement are volatile (the C emitter writes them
- *   so). Its struct locals are not, and no local whose address the function takes is: a
- *   volatile object may not be used through a pointer that is not volatile, which is what a
- *   method of the struct or a "ref" parameter has, and C does not say what a compiler makes of
- *   a volatile struct that is copied or passed as a whole. Measured with Tests/Apps/TryStructs
- *   when struct locals were volatile: the optimized build of every compiler tried used values
- *   from before the try statement (GCC, Clang and MSVC on Windows, wasm-2.0, asmjs, Native Client),
- *   and pnacl-37 did not build a copy of a struct of 2, 4 or 8 bytes that is aligned to less.
- *
- *   Such locals are members of one struct of the function, "kept", or their addresses are, and
- *   every try frame of the function holds its address in the member of that name. The frame is
- *   on the chain cs2x_try_top, which any function may read, so a compiler has to take every
- *   call as one that may read or change those locals: it stores them before a call and reads
- *   them again after one, and setjmp, when it returns the second time, is such a call. No
- *   "volatile" is involved, so the locals are copied, passed and used through pointers like
- *   any other. Nothing reads the member; it is there for the compiler. (CEmitter.Kept.cs)
- */
-typedef struct cs2x_frame {
-    struct cs2x_frame* previous;
-    void (*cleanup)(void* resource);
-} cs2x_frame;
-
-typedef struct cs2x_try_frame {
-    cs2x_frame link;
-    void* kept; /* the struct "kept" of the function, when it has one: see above */
-    jmp_buf buffer;
-} cs2x_try_frame;
-
-typedef struct cs2x_using_frame {
-    cs2x_frame link;
-    void* resource; /* the object, or the address of the struct variable */
-} cs2x_using_frame;
-
-extern cs2x_frame* cs2x_try_top;
-extern cs2x_object* cs2x_exception;
-
 CS2X_NORETURN void cs2x_throw(cs2x_object* exception);
 
 /*

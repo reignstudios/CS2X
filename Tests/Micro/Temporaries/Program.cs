@@ -96,11 +96,6 @@ static class Program
         return a + b + c;
     }
 
-    static void Fail(int number)
-    {
-        throw new InvalidOperationException("failed at " + number);
-    }
-
     static void Main()
     {
         string a = String.Copy("ab");
@@ -194,27 +189,7 @@ static class Program
         Console.WriteLine(MakeOrNull(true)?.Length ?? -1);
         Console.WriteLine(MakeOrNull(false)?.Length ?? -1);
 
-        // An exception keeps its message, and a literal may be freed like any string.
-        try
-        {
-            Fail(3);
-        }
-        catch (InvalidOperationException e)
-        {
-            Console.WriteLine(e.Message);
-            GC.Free(e.Message);
-            GC.Free(e);
-        }
-        try
-        {
-            throw new ArgumentException("a literal");
-        }
-        catch (ArgumentException e)
-        {
-            Console.WriteLine(e.Message);
-            GC.Free(e.Message);
-            GC.Free(e);
-        }
+        // A literal may be freed like any string.
         string literal = "static text";
         GC.Free(literal);
         GC.Free("another");

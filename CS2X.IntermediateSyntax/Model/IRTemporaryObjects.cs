@@ -38,8 +38,9 @@ namespace CS2X.IntermediateSyntax;
 ///
 /// A local of a temporary that is not always made (in a branch of <c>?:</c>, on the right of
 /// <c>&amp;&amp;</c>) is set to null first, and the hook does nothing for null. What is not covered:
-/// an exception that is thrown in the middle of an expression leaves the temporaries that were
-/// made before it.
+/// an exception that is thrown in the middle of an expression and caught leaves the temporaries
+/// that were made before it. The one runtime that takes this form has no catch for that reason:
+/// there a throw ends the program.
 /// </summary>
 public static class IRTemporaryObjects
 {

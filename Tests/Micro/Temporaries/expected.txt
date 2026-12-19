@@ -34,7 +34,5 @@ none
 made
 4
 -1
-failed at 3
-a literal
 static text
 live at end: 0

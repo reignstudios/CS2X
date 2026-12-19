@@ -101,10 +101,19 @@ static class Program
         return sum;
     }
 
+    // There is no catch: an error is tested for and returned. What a finally block does runs on
+    // every way out of its try, a return in the middle included.
     static int Checked(int value)
     {
-        if (value < 0) throw new ArgumentException("negative");
-        return value * 2;
+        try
+        {
+            if (value < 0) return -1;
+            return value * 2;
+        }
+        finally
+        {
+            Console.WriteLine("finally");
+        }
     }
 
     static void Main()
@@ -193,22 +202,9 @@ static class Program
         static int Twice(int value) { return value * 2; }
         Label("twice", Twice(21));
 
-        // Exceptions: whoever catches one frees it
-        try
-        {
-            Label("checked", Checked(4));
-            Label("checked", Checked(-1));
-        }
-        catch (ArgumentException e)
-        {
-            Console.Write("caught: ");
-            Console.WriteLine(e.Message);
-            GC.Free(e);
-        }
-        finally
-        {
-            Console.WriteLine("finally");
-        }
+        // A finally block
+        Label("checked", Checked(4));
+        Label("checked", Checked(-1));
 
         Label("live at end", GC.GetLiveObjectCount());
     }

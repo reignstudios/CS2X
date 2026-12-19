@@ -108,6 +108,7 @@ public static class CCompiler
                 }, null);
             }
             options.GarbageCollector = CEmitter.NoCollector;
+            options.NoTryCatch = true;
         }
         FrontEndResult front = FrontEnd.Load(project, (micro ? MicroAnalyzers : Analyzers)?.Invoke(), CEmitter.BuildSymbols(options));
         return Emit(front, outputDirectory, options);

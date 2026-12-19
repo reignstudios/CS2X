@@ -1,10 +1,10 @@
 namespace System
 {
-    // Exceptions of the Micro runtime. An exception is an object like any other: whoever
-    // catches it frees it (GC.Free), and one that nothing catches ends the program. It keeps the
-    // message it is given ([CS2X.Keeps]): a message that was made for it ("new Exception(a + b)")
-    // is freed by whoever frees the exception, with GC.Free(e.Message), which leaves a literal alone.
-    // There is no inner exception and no message that is put together from parts.
+    // Exceptions of the Micro runtime. Nothing catches one: a program of this runtime has no
+    // catch clause (CS2X1065), and a throw reports the exception and ends the program. So an
+    // exception is how a program says what went wrong when it cannot go on, and no one frees
+    // it. It keeps the message it is given ([CS2X.Keeps]), so a message that is made for it
+    // ("new Exception(a + b)") is still there when it is reported. There is no inner exception.
 
     public class Exception
     {

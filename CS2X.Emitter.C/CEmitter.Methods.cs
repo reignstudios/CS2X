@@ -649,6 +649,19 @@ public sealed partial class CEmitter
         effects.Clear();
     }
 
+    private readonly Dictionary<IRJumpBlock, string> _jumpBlockLabels = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>The C label of a block a jump leaves (it stands after the block) or starts again (before it).</summary>
+    private string JumpBlockLabel(IRJumpBlock block)
+    {
+        if (!_jumpBlockLabels.TryGetValue(block, out string? name))
+        {
+            name = "cs2x_block_" + _jumpBlockLabels.Count;
+            _jumpBlockLabels.Add(block, name);
+        }
+        return name;
+    }
+
     private void Statement(IRStatement statement)
     {
         if (_fn.Quiet != null && _fn.Quiet.Contains(statement))
@@ -741,6 +754,27 @@ public sealed partial class CEmitter
 
             case IRSwitch switchStatement:
                 Switch(switchStatement);
+                break;
+
+            case IRJumpBlock block:
+                {
+                    // Statements a jump leaves or starts again. Only a program without try and
+                    // catch has one (IRWithoutCatch): C keeps the labels of the program otherwise.
+                    string name = JumpBlockLabel(block);
+                    if (block.IsLoop) _fn.Body.Flush(name + ": ;");
+                    _fn.Body.Open();
+                    Statements(block.Statements);
+                    _fn.Body.Close();
+                    if (!block.IsLoop) _fn.Body.Flush(name + ": ;");
+                    break;
+                }
+
+            case IRBreak { Target: { } left }:
+                Line($"goto {JumpBlockLabel(left)};");
+                break;
+
+            case IRGoto { Target: IRJumpBlock target }:
+                Line($"goto {JumpBlockLabel(target)};");
                 break;
 
             case IRBreak:
