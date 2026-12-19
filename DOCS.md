@@ -404,7 +404,7 @@ Threads are those of the platform, as on the C target: `Thread`, `lock`, `Lock`,
 - Something a thread throws ends the program.
 - On a platform without threads (`asmjs`) the threads of a program are emulated on one thread, in the nested kind, which reports at run time what it cannot run. That is the only kind of emulation this runtime has: `--thread-emulation` and `--thread-emulation=nested` give it on a platform that takes the option, and `--thread-emulation=stackful` is refused (`CS2X3001`).
 
-`Tests/Micro/Threads` shows each case. It was run with Clang and Visual C++ on Windows, and on `wasm-2.0` with real threads. For `asmjs` it is built in every test run and run in Firefox only, when `CS2X_FIREFOX` names one.
+`Tests/Micro/Threads` shows each case. It was run with Clang and Visual C++ on Windows, with real threads on `wasm-2.0`, `nacl-37-x64` and `pnacl-37` (the last two also in Chrome), and with emulated threads on `asmjs` in Firefox. `nacl-37-x86` is built and not run on a 64-bit machine. For `asmjs` a program is built in every test run and run in Firefox only, when `CS2X_FIREFOX` names one.
 
 Every option of the C target works as before, the checks included. `--gc boehm`, `--bdwgc` and `--gc-min-allocation` are for a collector and are refused for a Micro program (`CS2X3001`). `--collections` changes nothing: `List<T>` and `Dictionary<TKey, TValue>` have one layout there.
 

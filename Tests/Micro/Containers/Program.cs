@@ -1,8 +1,9 @@
 using System;
 
-// A container a program writes for the Micro runtime: it owns the array it keeps its items in and
-// frees it in Dispose, and it does not own the items, which whoever made them frees. "using"
-// calls Dispose where the block ends, also when an exception passes it.
+// A container a program writes for the Micro runtime: it owns the array it keeps its items in,
+// and Dispose frees the array and the container, as the collections of the core library do. It
+// does not own the items, which whoever made them frees. "using" calls Dispose where the block
+// ends, so nothing in the block frees the container: Dispose would then run on a freed object.
 
 class Stack<T> : IDisposable
 {
@@ -60,8 +61,7 @@ class Stack<T> : IDisposable
     public void Dispose()
     {
         GC.Free(items);
-        items = null;
-        count = 0;
+        GC.Free(this);
     }
 }
 
@@ -146,7 +146,6 @@ static class Program
         Label("popped", numbers.Pop());
         Label("live with numbers", GC.GetLiveObjectCount());
         numbers.Dispose();
-        GC.Free(numbers);
         Label("live without them", GC.GetLiveObjectCount());
 
         // Objects in a container: the program frees each, then the container
@@ -170,7 +169,6 @@ static class Program
                 Free(name);
             }
             Label("live with an empty stack", GC.GetLiveObjectCount());
-            GC.Free(names);
         }
         Label("live after using", GC.GetLiveObjectCount());
 
@@ -200,14 +198,12 @@ static class Program
         outer.Push(1);
         Label("left in the middle", Leaves(outer));
         outer.Dispose();
-        GC.Free(outer);
 
         // Freeing null does nothing
         Name nothing = null;
         GC.Free(nothing);
 
-        // What is left: the "scratch" stack of Leaves, which nothing freed (its array was
-        // freed by Dispose), and the two objects of the static fields.
+        // What is left: the two objects of the static fields.
         Label("live at end", GC.GetLiveObjectCount());
         GC.Free(Registry.Squares);
         GC.Free(Registry.Default);

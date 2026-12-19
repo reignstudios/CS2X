@@ -131,6 +131,10 @@ public sealed class GccMicroAppTests : MicroAppTests
 /// but the C library either:
 ///
 ///   wasm-2.0   real threads (POSIX threads of Emscripten); run by node.js
+///   nacl-37-x64, nacl-37-x86, pnacl-37
+///              real threads (POSIX threads of Native Client); run by what the SDK has for it
+///              on this machine, and nacl-37-x64 and pnacl-37 also in Chrome, when CS2X_CHROME
+///              names one
 ///   asmjs      no threads, so the threads of a program are emulated on one, in the one kind
 ///              this runtime has (nested). It is the one platform whose Micro programs have
 ///              emulated threads without an option, and so the one where that is tested. Its
@@ -143,7 +147,7 @@ public sealed class MicroHostedTests
 
     public static IEnumerable<TheoryDataRow<string, string>> Builds()
     {
-        foreach (string platform in new[] { "wasm-2.0", "asmjs" })
+        foreach (string platform in new[] { "wasm-2.0", "asmjs", "nacl-37-x64", "nacl-37-x86", "pnacl-37" })
         {
             foreach (string app in MicroEnvironment.AppNames()) yield return new TheoryDataRow<string, string>(platform, app);
         }
@@ -174,11 +178,48 @@ public sealed class MicroHostedTests
             return;
         }
 
-        Assert.NotEmpty(built.RunCommand);
+        if (built.RunCommand.Count == 0)
+        {
+            Assert.False(string.IsNullOrEmpty(built.CannotRun), "A program that cannot be run here says why.");
+            return;
+        }
         ProcessResult run = built.Run(Array.Empty<string>(), TimeSpan.FromMinutes(10));
         Assert.False(run.TimedOut, "The program did not finish in time.\n" + run.Output);
         Assert.Equal(expected, TestEnvironment.NormalizeNewlines(run.StandardOutput));
         Assert.True(expectedExitCode == run.ExitCode, $"Exit code {run.ExitCode}, expected {expectedExitCode}.\nStandard error:\n{run.StandardError}");
+    }
+}
+
+/// <summary>The programs of Tests/Micro for Native Client in Chrome, which is skipped without CS2X_CHROME.</summary>
+public sealed class MicroChromeTests
+{
+    public static bool InThisRun => TestEnvironment.HostedInThisRun;
+
+    public static IEnumerable<TheoryDataRow<string, string>> Builds()
+    {
+        foreach (string platform in new[] { "nacl-37-x64", "pnacl-37" })
+        {
+            foreach (string app in MicroEnvironment.AppNames()) yield return new TheoryDataRow<string, string>(platform, app);
+        }
+    }
+
+    [TheoryWhen(nameof(InThisRun))]
+    [MemberData(nameof(Builds))]
+    public void The_page_of_a_program_shows_in_Chrome_what_the_program_prints(string name, string app)
+    {
+        string? chrome = BrowserHost.Find(BrowserKind.Chrome, out string note);
+        Assert.SkipWhen(chrome == null, note);
+        HostedPlatform platform = Assert.IsType<HostedPlatform>(PlatformCatalog.Find(name));
+        CToolchain toolchain = TestEnvironment.HostedToolchain(platform);
+
+        CCompileResult compiled = MicroEnvironment.Transpile(app, COutputMode.SingleFile, BuildOptions.Default, platform);
+        Assert.True(compiled.Success, "Transpiling failed:\n" + string.Join("\n", compiled.Diagnostics));
+        BrowserRun run = BrowserProgram.BuildAndRun(compiled.Emit!, toolchain, BrowserKind.Chrome, chrome!);
+        Assert.SkipWhen(
+            platform.Code == HostedCode.PortableNativeClient && !run.Ended && run.Failure.Contains("is not installed", StringComparison.Ordinal),
+            $"The browser does not run programs for platform '{platform.Name}': {run.Failure}");
+        Assert.True(run.Ended, "The program did not end in the browser.\n" + run.Describe());
+        BrowserProgram.AssertShows(run, MicroEnvironment.Expected(app), MicroEnvironment.ExpectedExitCode(app));
     }
 }
 
