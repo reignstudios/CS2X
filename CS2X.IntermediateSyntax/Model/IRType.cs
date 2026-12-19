@@ -280,6 +280,13 @@ public sealed class IRParameter
     public int Index { get; }
     public bool IsByReference => RefKind != IRRefKind.None;
 
+    /// <summary>
+    /// True when a ref local of the method is another name for the parameter, or for a field of
+    /// the struct in it, and can write it (<c>ref int r = ref value;</c>): a write through that
+    /// ref local changes the parameter without naming it.
+    /// </summary>
+    public bool IsAliased { get; internal set; }
+
     /// <summary>The attributes written on the parameter (<see cref="IRAttribute"/>).</summary>
     public List<IRAttribute> Attributes { get; } = new();
 
@@ -312,6 +319,13 @@ public sealed class IRLocal
 
     /// <summary>True for a ref local or a ref readonly local (<see cref="RefKind"/>).</summary>
     public bool IsByReference => RefKind != IRRefKind.None;
+
+    /// <summary>
+    /// True when a ref local of the method is another name for this local, or for a field of the
+    /// struct in it, and can write it (<c>ref int r = ref i;</c>): a write through that ref local
+    /// changes this local without naming it.
+    /// </summary>
+    public bool IsAliased { get; internal set; }
 
     public override string ToString() => Name;
 }

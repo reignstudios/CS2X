@@ -330,6 +330,15 @@ public sealed class JSTargetTests
         AssertRefused("Threads/ThreadBasics", JSCompiler.EmitErrorId, "The program starts a thread (System.Threading.Thread.Start). The JS target has no threads yet: a JavaScript program runs on one thread.");
     }
 
+    [Fact]
+    public void A_loop_of_Parallel_starts_no_thread_and_runs_in_order()
+    {
+        // Parallel is in the core library of JavaScript without a thread (DOCS.md, "Parallel"),
+        // so a program that uses it is not refused, and it prints what it prints with threads.
+        JSTestEnvironment.SkipWithoutNode();
+        JSTestEnvironment.AssertRuns("Threads/ThreadParallel", BuildOptions.Default);
+    }
+
     // ---- The check of the engine ------------------------------------------------------------------------
 
     [Fact]

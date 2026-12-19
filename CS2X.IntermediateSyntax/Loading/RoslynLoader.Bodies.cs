@@ -825,6 +825,20 @@ public sealed partial class RoslynLoader
             Unsupported("a ref local that refers to anything but a variable, a field or an array element");
             return;
         }
+        if (local.Local.RefKind == IRRefKind.Ref)
+        {
+            // The variable the storage is, or is in, is written through this local from here on.
+            // (A ref local it is found through was noted where that one was declared.)
+            switch (IRWalk.Root(place))
+            {
+                case IRLocal aliased:
+                    aliased.IsAliased = true;
+                    break;
+                case IRParameter aliased:
+                    aliased.IsAliased = true;
+                    break;
+            }
+        }
         statements.Add(new IRLocalDeclaration(local.Local, place) { Location = location });
     }
 

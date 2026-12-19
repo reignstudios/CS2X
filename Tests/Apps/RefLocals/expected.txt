@@ -16,3 +16,18 @@ reference: ab!c
 null tests: 19 z
 long: 8589934592
 try: 2207
+alias index: 0700 3
+alias array: 5 0
+alias field: 4600
+local function: 70 3
+ref param: 9 00 2
+swap: 321
+switch: 6 0
+switch: 0 8
+calls: 8 84 2
+generic: 2b
+nullable: 7 False
+goto: 123 5005
+try: 30 4000000001 1
+while: 4113
+strings: abc True

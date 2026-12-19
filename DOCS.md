@@ -1020,6 +1020,38 @@ What differs on those targets:
 
 The test programs are under `Tests/C`, run by `CoreLibraryTests`: `Stopwatch`, `Files`, `MathFloat`, `Inlining`, `Processors` and `TimedWorkers` (the clock, a file and the number of processors in a program with threads), each against what .NET prints, as one file and as many, as the C standard of the platform and as strict C89, and for `wasm-2.0`; `CheckedMembers` is what `--argument-checks` finds. `CoreLibraryTargetTests` runs `Stopwatch` and `Processors` on JavaScript, Java, Python 3, Python 2.7 and BrightScript as well (BrightScript prints its own numbers: `expected.brightscript.txt`), and reads the generated code of `Tests/Apps/ArrayClone` for the copy each target was said to make above.
 
+### `Parallel`
+
+`System.Threading.Tasks.Parallel` is there on the C, JavaScript, Java, Python and BrightScript targets, modified from .NET to fit CS2X. It has no task and no thread pool behind it, and `Task`, `async` and `await` are not part of it.
+
+| Member | What it does |
+| --- | --- |
+| `Parallel.For(from, to, body)` | The body for every index from `from` up to, not including, `to`. With `int` indices and an `Action<int>`, or with `long` indices and an `Action<long>`. |
+| `Parallel.ForEach(source, body)` | The body for every element of an array or every item of a `List<T>`. No other collection is taken: there is no overload for `IEnumerable<T>`. A list must not be changed while the loop runs, since the loop reads the array of the list (`GetBackingArray`). |
+| `Parallel.Invoke(actions)` | Every `Action`, each once. |
+| `ParallelOptions.MaxDegreeOfParallelism` | Each of the three takes a `ParallelOptions` in front of the body. The number is the most threads the loop runs on, the calling thread included; -1, the default, is one for each processor. |
+| `ParallelLoopResult.IsCompleted` | What `For` and `ForEach` return. It is always true. |
+
+What is different from .NET:
+
+- The body is a method or a local function, never a lambda (`Parallel.For(0, n, Render)`), as everywhere in CS2X. A local function reads and writes the variables of its method as in C#.
+- There is no `ParallelLoopState` (no `Break` and no `Stop`), no overload with a value for each thread (`localInit`, `localFinally`), no `Partitioner`, no `CancellationToken` and no `TaskScheduler`.
+- A body that throws ends the loop: the rounds that were not begun are not run, the loop waits for the rounds that are running, and the caller gets an `AggregateException` whose `InnerException` is the first exception a body threw. It holds that one exception only: there is no `InnerExceptions`. In a build without `try` and `catch` (BrightScript) the exception ends the program where it is thrown, as every exception does there.
+- Nothing of it is checked by default. With `--argument-checks` a body, a source or an array of actions that is null throws `ArgumentNullException`.
+
+How a loop is run is decided by the target:
+
+| Target | How |
+| --- | --- |
+| C, Java | On threads. A loop starts its threads when it is called and waits for them before it returns, and the calling thread is one of them: with no thread pool, each call makes the threads again, so a loop is for work that takes much longer than starting a thread. There are as many threads as processors (`Environment.ProcessorCount`), no more than `MaxDegreeOfParallelism` and no more than rounds. The threads take the rounds in ranges, each from one shared position (a range is an eighth of the share of a thread, at least one round), so a thread whose rounds take longer leaves the rest to the others. A program that uses `Parallel` is a program that can start a thread, with everything that means for its target and platform ("Threads"). |
+| JavaScript | In order, on the calling thread. A JavaScript program has one thread, and a program that uses `Parallel` is not refused as one that starts a thread is. |
+| Python | In order, on the calling thread. The threads of Python run one at a time (the interpreter lock), so threads would only make a loop slower. The program stays a program that cannot start a thread, unless it starts one itself. |
+| BrightScript | In order, on the calling thread: a Roku channel runs its code on one thread. The loop does not use the thread emulation, and a program that only uses `Parallel` has none of it. |
+
+Running every round in order on the calling thread is one of the ways .NET may run such a loop, so a body that is right for .NET is right there. `MaxDegreeOfParallelism` changes nothing on those three targets.
+
+The test program is `Tests/Threads/ThreadParallel`, which every target runs against what .NET prints.
+
 ### Vectors (C target)
 
 The C target has the vector types of `System.Numerics` and `System.Runtime.Intrinsics`. It is the one target that computes them with SIMD: the JavaScript, the Java, the Python and the BrightScript target have the same types in their own language ("Vectors on the other targets", below), and the HLSL target has none of them. On the C target they are computed with plain C unless the build asks for SIMD, and then with SIMD instructions where the platform has them ("Vectors and SIMD" under "Options"); a program prints the same either way.

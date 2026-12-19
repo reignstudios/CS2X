@@ -428,6 +428,7 @@ public sealed class BrightScriptThreadAppTests
         ["ThreadLocks"] = "System.InvalidOperationException: thrown inside two locks",
         ["ThreadNone"] = "System.InvalidOperationException: inside two locks",
         ["ThreadNoneWaits"] = "System.InvalidOperationException: thrown inside the lock",
+        ["ThreadParallel"] = "System.InvalidOperationException: round 37",
         ["ThreadThrowExpressions"] = "Missing: text"
     };
 

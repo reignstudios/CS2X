@@ -185,6 +185,9 @@ public static class Program
 
         // In a method with a try statement.
         Console.WriteLine("try: " + WithTry(lights));
+
+        // Two ref locals for one variable, labels, switch sections and the rest (More.cs).
+        More.Run();
     }
 
     static int WithTry(Light[] lights)

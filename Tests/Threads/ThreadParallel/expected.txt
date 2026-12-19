@@ -1,0 +1,10 @@
+for: True 998001 333328333350000
+range: 109285
+local function: 250 250 250 250 499500
+long: 400000004950
+options: -1
+threads: 332833500 332833500
+foreach: 3570 1494 504
+invoke: 55 5050 500500
+exception: True round 37
+after: 285

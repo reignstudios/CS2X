@@ -32,14 +32,16 @@ namespace CS2X.IntermediateSyntax;
 public sealed class IRRefLocal : IRLowering
 {
     private readonly List<IRStatement> _list;
+    private readonly List<IRStatement>? _labeledIn;
     private readonly IRExpression _place;
     private readonly List<IRStatement> _held;
 
-    private IRRefLocal(IRMethod method, IRLocalDeclaration declaration, List<IRStatement> list, IRExpression place, List<IRStatement> held, List<IRLocal> locals)
+    private IRRefLocal(IRMethod method, IRLocalDeclaration declaration, List<IRStatement> list, List<IRStatement>? labeledIn, IRExpression place, List<IRStatement> held, List<IRLocal> locals)
         : base(method, locals)
     {
         Declaration = declaration;
         _list = list;
+        _labeledIn = labeledIn;
         _place = place;
         _held = held;
     }
@@ -112,9 +114,7 @@ public sealed class IRRefLocal : IRLowering
 
         foreach (IRRefLocal refLocal in chosen.Values)
         {
-            int index = refLocal._list.IndexOf(refLocal.Declaration);
-            refLocal._list.RemoveAt(index);
-            refLocal._list.InsertRange(index, refLocal._held);
+            refLocal.Replace();
             method.Locals.Remove(refLocal.Local);
             method.Locals.AddRange(refLocal.Locals);
             refLocal.IsLowered = true;
@@ -130,6 +130,29 @@ public sealed class IRRefLocal : IRLowering
             if (!lowering.IsLowered) rewriter.Expression(lowering.Lowered);
         }
         return chosen.Count;
+    }
+
+    /// <summary>Puts the statements of <see cref="Held"/> where the declaration stands.</summary>
+    private void Replace()
+    {
+        if (_labeledIn == null)
+        {
+            int index = _list.IndexOf(Declaration);
+            _list.RemoveAt(index);
+            _list.InsertRange(index, _held);
+            return;
+        }
+
+        // A declaration with a label is a block of the label and the declaration, in the list the
+        // label belongs to. That block stays a label and one statement, which is how the jumps
+        // find the label (IRJumps): the first statement that is held takes the place of the
+        // declaration, and the others follow the block.
+        _labeledIn[1] = _held.Count > 0 ? _held[0] : new IREmptyStatement { Location = Declaration.Location };
+        if (_held.Count > 1)
+        {
+            int index = _list.FindIndex(statement => statement is IRBlock block && ReferenceEquals(block.Statements, _labeledIn));
+            _list.InsertRange(index + 1, _held.GetRange(1, _held.Count - 1));
+        }
     }
 
     /// <summary>The ref locals of a method body, each with its lowered form, in the order they are declared.</summary>
@@ -161,9 +184,15 @@ public sealed class IRRefLocal : IRLowering
 
     private static void Add(IRMethod method, List<IRStatement> list, IRStatement? loop, List<IRRefLocal> result)
     {
+        // A declaration with a label is found in the list its label belongs to (below).
+        if (IsLabeled(list)) return;
+
         for (int i = 0; i < list.Count; i++)
         {
-            if (list[i] is not IRLocalDeclaration { Local.IsByReference: true, Initializer: { } initializer } declaration) continue;
+            // The scope of a declaration with a label is the list the label stands in.
+            List<IRStatement>? labeledIn = list[i] is IRBlock labeled && IsLabeled(labeled.Statements) ? labeled.Statements : null;
+            IRStatement statement = labeledIn != null ? labeledIn[1] : list[i];
+            if (statement is not IRLocalDeclaration { Local.IsByReference: true, Initializer: { } initializer } declaration) continue;
 
             var after = new List<IRStatement>(list.Count - i - 1 + 1);
             for (int j = i + 1; j < list.Count; j++) after.Add(list[j]);
@@ -171,9 +200,12 @@ public sealed class IRRefLocal : IRLowering
 
             var builder = new Builder(declaration.Local, after);
             IRExpression place = builder.Storage(initializer);
-            result.Add(new IRRefLocal(method, declaration, list, place, builder.Held, builder.Locals));
+            result.Add(new IRRefLocal(method, declaration, list, labeledIn, place, builder.Held, builder.Locals));
         }
     }
+
+    /// <summary>True for the statements of a labeled statement: a label and the statement it names.</summary>
+    private static bool IsLabeled(List<IRStatement> statements) => statements.Count == 2 && statements[0] is IRLabel;
 
     /// <summary>Takes the storage of a declaration apart: what can change while the local is in use is held in a local.</summary>
     private sealed class Builder
@@ -223,9 +255,9 @@ public sealed class IRRefLocal : IRLowering
                     return Clone(value);
                 case IRThis when value.Type.IsReferenceType:
                     return Clone(value);
-                case IRLocalReference { Local.IsByReference: false } local when !IsWritten(local.Local):
+                case IRLocalReference { Local: { IsByReference: false, IsAliased: false } } local when !IsWritten(local.Local):
                     return Clone(value);
-                case IRParameterReference { Parameter.IsByReference: false } parameter when !IsWritten(parameter.Parameter):
+                case IRParameterReference { Parameter: { IsByReference: false, IsAliased: false } } parameter when !IsWritten(parameter.Parameter):
                     return Clone(value);
             }
 

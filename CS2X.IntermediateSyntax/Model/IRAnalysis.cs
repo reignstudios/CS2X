@@ -72,11 +72,12 @@ public static class IRAnalysis
                 // "this" of a struct is storage of the caller.
                 return expression.Type.Kind != IRTypeKind.Struct;
             case IRLocalReference local:
-                // What a ref local refers to is storage that other code reaches as well.
-                return !local.Local.IsByReference && !IRWalk.Writes(other, local.Local);
+                // What a ref local refers to is storage that other code reaches as well, and a
+                // local that a ref local is another name for is written without being named.
+                return !local.Local.IsByReference && !local.Local.IsAliased && !IRWalk.Writes(other, local.Local);
             case IRParameterReference parameter:
                 // What a by-reference parameter refers to is storage of the caller.
-                return !parameter.Parameter.IsByReference && !IRWalk.Writes(other, parameter.Parameter);
+                return !parameter.Parameter.IsByReference && !parameter.Parameter.IsAliased && !IRWalk.Writes(other, parameter.Parameter);
             case IRCast { Kind: IRCastKind.Numeric or IRCastKind.Upcast } cast:
                 return IsUnchangedBy(cast.Operand, other);
             default:
