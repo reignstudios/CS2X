@@ -53,6 +53,20 @@ namespace System
 
         [CS2X.Native("cs2x_array_extend")]
         private static extern void Extend(Array array, Array added);
+
+        /// <summary>
+        /// An array with no elements, the same one at every call for an element type, as in
+        /// .NET. A program has one for each element type it asks for.
+        /// </summary>
+        public static T[] Empty<T>()
+        {
+            return EmptyArray<T>.Value;
+        }
+    }
+
+    internal static class EmptyArray<T>
+    {
+        public static readonly T[] Value = new T[0];
     }
 
     /// <summary>

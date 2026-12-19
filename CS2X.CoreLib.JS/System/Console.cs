@@ -116,5 +116,134 @@ namespace System
         public static long Max(long val1, long val2) { return val1 > val2 ? val1 : val2; }
         public static float Max(float val1, float val2) { return val1 > val2 ? val1 : val2; }
         public static double Max(double val1, double val2) { return val1 > val2 ? val1 : val2; }
+
+        // Clamp: the value, or the bound it is beyond. A NaN stays a NaN, as in .NET. That min is
+        // not above max is checked only with --argument-checks (.NET: ArgumentException).
+        public static byte Clamp(byte value, byte min, byte max)
+        {
+#if CS2X_ARGUMENT_CHECKS
+            if (min > max) ThrowMinAboveMax();
+#endif
+            return value < min ? min : value > max ? max : value;
+        }
+
+        public static sbyte Clamp(sbyte value, sbyte min, sbyte max)
+        {
+#if CS2X_ARGUMENT_CHECKS
+            if (min > max) ThrowMinAboveMax();
+#endif
+            return value < min ? min : value > max ? max : value;
+        }
+
+        public static short Clamp(short value, short min, short max)
+        {
+#if CS2X_ARGUMENT_CHECKS
+            if (min > max) ThrowMinAboveMax();
+#endif
+            return value < min ? min : value > max ? max : value;
+        }
+
+        public static ushort Clamp(ushort value, ushort min, ushort max)
+        {
+#if CS2X_ARGUMENT_CHECKS
+            if (min > max) ThrowMinAboveMax();
+#endif
+            return value < min ? min : value > max ? max : value;
+        }
+
+        public static int Clamp(int value, int min, int max)
+        {
+#if CS2X_ARGUMENT_CHECKS
+            if (min > max) ThrowMinAboveMax();
+#endif
+            return value < min ? min : value > max ? max : value;
+        }
+
+        public static uint Clamp(uint value, uint min, uint max)
+        {
+#if CS2X_ARGUMENT_CHECKS
+            if (min > max) ThrowMinAboveMax();
+#endif
+            return value < min ? min : value > max ? max : value;
+        }
+
+        public static long Clamp(long value, long min, long max)
+        {
+#if CS2X_ARGUMENT_CHECKS
+            if (min > max) ThrowMinAboveMax();
+#endif
+            return value < min ? min : value > max ? max : value;
+        }
+
+        public static ulong Clamp(ulong value, ulong min, ulong max)
+        {
+#if CS2X_ARGUMENT_CHECKS
+            if (min > max) ThrowMinAboveMax();
+#endif
+            return value < min ? min : value > max ? max : value;
+        }
+
+        public static float Clamp(float value, float min, float max)
+        {
+#if CS2X_ARGUMENT_CHECKS
+            if (min > max) ThrowMinAboveMax();
+#endif
+            return value < min ? min : value > max ? max : value;
+        }
+
+        public static double Clamp(double value, double min, double max)
+        {
+#if CS2X_ARGUMENT_CHECKS
+            if (min > max) ThrowMinAboveMax();
+#endif
+            return value < min ? min : value > max ? max : value;
+        }
+
+#if CS2X_ARGUMENT_CHECKS
+        private static void ThrowMinAboveMax()
+        {
+            CS2X.ArgumentChecks.Failed();
+            throw new ArgumentException("'min' cannot be greater than 'max'.");
+        }
+#endif
+
+        /// <summary>
+        /// The whole number nearest to the value; a value halfway between two goes to the even
+        /// one, as in .NET. It is made of Floor: the difference between a value and its floor
+        /// is exact, so the halfway case is found exactly.
+        /// </summary>
+        public static double Round(double a)
+        {
+            double whole = Floor(a);
+            double rest = a - whole;
+            if (rest > 0.5 || (rest == 0.5 && Floor(whole * 0.5) * 2.0 != whole)) whole += 1.0;
+            // A value from -0.5 up to zero rounds to the zero with the sign, as in .NET.
+            return whole == 0.0 && a < 0.0 ? -0.0 : whole;
+        }
+
+        /// <summary>
+        /// The value with that many digits after the decimal point, 0 to 15, computed as .NET
+        /// computes it: the value times a power of ten, rounded (a value halfway goes to the
+        /// even one) and divided again. A number of digits outside 0 to 15 is checked only
+        /// with --argument-checks.
+        /// </summary>
+        public static double Round(double value, int digits)
+        {
+#if CS2X_ARGUMENT_CHECKS
+            if (digits < 0 || digits > 15)
+            {
+                CS2X.ArgumentChecks.Failed();
+                throw new ArgumentOutOfRangeException("digits");
+            }
+#endif
+            if (Abs(value) < 1e16)
+            {
+                // A power of ten up to the fifteenth is an exact double, and so is each product on the way to it.
+                double power = 1.0;
+                for (int i = 0; i < digits; i++) power *= 10.0;
+                value = Round(value * power) / power;
+            }
+            return value;
+        }
     }
 }

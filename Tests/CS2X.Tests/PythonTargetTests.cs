@@ -399,7 +399,8 @@ public sealed class PythonTargetTests
         ("except*", @"\bexcept\*"),
         ("a number with an underscore", @"\b\d+_\d"),
         ("a long literal of Python 2", @"\b\d+[lL]\b"),
-        ("an octal literal of Python 2", @"(?<![\w.])0\d"),
+        // The exponent of a float is no such literal (5.96E-08), and both read it as a decimal number.
+        ("an octal literal of Python 2", @"(?<![\w.])(?<!\d[eE][+-])0\d"),
         ("the operator <>", "<>"),
         ("a back quote", "`"),
         ("super() without arguments", @"\bsuper\(\)"),
