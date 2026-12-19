@@ -301,6 +301,18 @@ public sealed class IRLocal
     /// <summary>True for locals introduced by lowering rather than written in the source.</summary>
     public bool IsTemporary { get; }
 
+    /// <summary>
+    /// <see cref="IRRefKind.Ref"/> for a ref local (<c>ref var p = ref items[i];</c>) and
+    /// <see cref="IRRefKind.In"/> for a ref readonly local; <see cref="IRRefKind.None"/> for every
+    /// other local. A ref local is another name for the storage its declaration names, as a
+    /// by-reference parameter is: reading it reads that storage and writing it writes there
+    /// (<see cref="IRRefLocal"/>).
+    /// </summary>
+    public IRRefKind RefKind { get; internal set; }
+
+    /// <summary>True for a ref local or a ref readonly local (<see cref="RefKind"/>).</summary>
+    public bool IsByReference => RefKind != IRRefKind.None;
+
     public override string ToString() => Name;
 }
 
@@ -400,6 +412,22 @@ public sealed class IRMethod
     /// <summary>True when the body contains a try statement.</summary>
     public bool HasTry { get; set; }
 
+    /// <summary>
+    /// True when the body declares a ref local (<see cref="IRLocal.IsByReference"/>), which an
+    /// emitter keeps or takes apart (<see cref="IRRefLocal.UseLowered(IRProgram, Func{IRRefLocal, bool})"/>).
+    /// </summary>
+    public bool HasRefLocals { get; set; }
+
+    private IReadOnlyList<IRRefLocal>? _refLocals;
+
+    /// <summary>
+    /// The ref locals of the body, each in its direct and its lowered form, in the order they are
+    /// declared. An emitter chooses between the two for each
+    /// (<see cref="IRRefLocal.UseLowered(IRProgram, Func{IRRefLocal, bool})"/>). They are found when
+    /// this is first read.
+    /// </summary>
+    public IReadOnlyList<IRRefLocal> RefLocals => _refLocals ??= IRRefLocal.Find(this);
+
     /// <summary>True when the body contains a using statement or declaration (<see cref="IRUsing"/>).</summary>
     public bool HasUsing { get; set; }
 
@@ -480,6 +508,10 @@ public sealed class IRMethod
     /// it chose for the jumps and the switches. Every other emitter leaves them as they are.
     /// </summary>
     public List<IRWithoutCatch> WithoutCatch { get; } = new();
+
+    /// <summary>Every place of the body that is an expression in two forms (<see cref="IRExpressionLowering"/>), of whatever kind.</summary>
+    public IEnumerable<IRExpressionLowering> ExpressionLowerings =>
+        WrittenOrders.Concat<IRExpressionLowering>(AccessorWrites).Concat(NullTests).Concat(Deconstructions).Concat(AssignedValues).Concat(CompoundWrites);
 
     /// <summary>True when the body has a place that is an expression in two forms (<see cref="IRExpressionLowering"/>), of whatever kind.</summary>
     public bool HasLowerings => WrittenOrders.Count > 0 || AccessorWrites.Count > 0 || NullTests.Count > 0 || Deconstructions.Count > 0 || AssignedValues.Count > 0 || CompoundWrites.Count > 0;

@@ -470,6 +470,7 @@ public sealed partial class RoslynLoader
             case IRFieldAccess { Instance: null }:
             case IRArrayElement:
             case IRParameterReference { Parameter.IsByReference: true }:
+            case IRLocalReference { Local.IsByReference: true }:
                 return true;
             case IRFieldAccess { Instance: { } instance }:
                 // A field of a struct is where the struct is.
@@ -2102,7 +2103,7 @@ public sealed partial class RoslynLoader
         IRLocal? held = null;
         IRExpression lowered;
         IRAssignment store;
-        bool isReadAgain = value is IRLiteral or IRLocalReference or IRThis or IRParameterReference { Parameter.IsByReference: false };
+        bool isReadAgain = value is IRLiteral or IRLocalReference { Local.IsByReference: false } or IRThis or IRParameterReference { Parameter.IsByReference: false };
         if (isReadAgain && ReferenceEquals(value.Type, assignment.Type))
         {
             store = new IRAssignment(assignment.Target, value);

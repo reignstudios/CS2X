@@ -1,0 +1,18 @@
+loop: 1 4 4 0 0 | 104 110 7 0 0 | 207 216 10 0 0
+readonly: 2802
+nested: 1 4 4 77 5
+whole: 40 50 60 0 0 copy 999
+in: 4050
+method: 71 161
+replaced: -1 -2 -3 0 0
+number: 37 37
+bound once: 123 0 2
+evaluated once: 1 22 22
+local: 9 9
+static: 51 51
+object: 4 12 0 0 0 3 20
+object once: 40 0
+reference: ab!c
+null tests: 19 z
+long: 8589934592
+try: 2207

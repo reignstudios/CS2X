@@ -67,8 +67,10 @@ public static class Program
 
         int[] numbers = new int[] { 1, 2, 3 };
         int[] more = [4, 5, 6]; // expect: CS2X1025
-        ref int first = ref numbers[0]; // expect: CS2X1017
+        // A ref local is supported; giving it other storage later is not.
+        ref int first = ref numbers[0];
         first = more[0] + grid[0, 0];
+        first = ref numbers[1]; // expect: CS2X1017
 
         // A nullable value type is supported; a nullable reference type is not.
         int? maybe = null;

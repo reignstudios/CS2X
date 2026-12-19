@@ -99,6 +99,9 @@ public static class HlslEmitter
             throw new HlslEmitException($"Project '{project.Name}' has no shader to write: no class that derives from CS2X.Shader is marked [ShaderEmit].");
         }
 
+        // A ref local: HLSL has no reference to storage, so every use is the storage itself, found again (IRRefLocal).
+        IRRefLocal.UseLowered(program, refLocal => true);
+
         // HLSL has a switch over an integer from 4.0 on. Every other switch is the chain of tests.
         IRSwitchChain.UseLowered(program, chain => !version.HasSwitch || !HlslShaderWriter.IsSwitchValue(chain.Switch.Value.Type));
 

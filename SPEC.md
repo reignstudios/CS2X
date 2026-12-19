@@ -51,7 +51,7 @@ Each row is refused on every target.
 | Exception filters (`catch (E e) when (...)`) | `CS2X1014` |
 | `checked`. `unchecked` is accepted and changes nothing ("Numbers on each target"). | `CS2X1015` |
 | Arrays of more than one dimension (`int[,]`). An array of arrays (`int[][]`) stays. | `CS2X1016` |
-| `ref` locals, `ref` returns and `ref struct`. `ref`, `out` and `in` parameters stay. | `CS2X1017` |
+| `ref` returns, giving a `ref` local other storage (`p = ref other;`), `ref` foreach variables and `ref struct`. `ref`, `out` and `in` parameters stay, and so do `ref` locals and `ref readonly` locals (`ref var p = ref items[i];`), which name a variable, a field or an array element and do what they do in .NET on every target. | `CS2X1017` |
 | Anonymous types (`new { A = 1 }`) | `CS2X1018` |
 | Index from the end (`^1`) and ranges (`a..b`) | `CS2X1019`; C# reports `CS0518` first |
 | `typeof` | `CS2X1021` |

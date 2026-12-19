@@ -117,6 +117,9 @@ public sealed partial class JavaEmitter
         if (program.EntryPoint == null) throw new JavaEmitException("The program has no entry point.");
         if (program.ObjectType == null || program.StringType == null) throw new JavaEmitException("The program has no core library (System.Object and System.String are required).");
 
+        // A ref local: the target has no pointer to storage, so every use is the storage itself, found again (IRRefLocal).
+        // First: what the other places need depends on that storage.
+        IRRefLocal.UseLowered(program, refLocal => true);
         IRWrittenOrder.UseLowered(program, NeedsWrittenOrder);
         IRAccessorWrite.UseLowered(program, NeedsSeparatedParts);
         IRNullTest.UseLowered(program, test => NeedsOneRead(test, program));

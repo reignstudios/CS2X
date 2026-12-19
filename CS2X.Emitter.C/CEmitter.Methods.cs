@@ -396,7 +396,7 @@ public sealed partial class CEmitter
         {
             // "T volatile name" rather than "volatile T name": for pointer types the pointer itself must be volatile.
             if (_fn.InBlock.Contains(local.Key)) continue;
-            string type = CType(local.Key.Type);
+            string type = LocalCType(local.Key);
             if (InFrame(local.Key))
             {
                 members.Add($"{type}{Qualifier(local.Key.Type, local.Key)} {local.Value};");
@@ -614,6 +614,9 @@ public sealed partial class CEmitter
     }
 
     /// <summary>Declares a local at the top of the block that is open, where it is one of those (FindBlockLocals). At the top of the function otherwise, with the others.</summary>
+    /// <summary>The C type of a local: a pointer to the type of its storage for a ref local.</summary>
+    private string LocalCType(IRLocal local) => CType(local.Type) + (local.IsByReference ? "*" : "");
+
     private void DeclareInBlock(IRLocal local)
     {
         if (_fn.Scoped == null || !_fn.Scoped.Contains(local)) return;
@@ -621,7 +624,7 @@ public sealed partial class CEmitter
         {
             throw new CEmitException($"Internal error: the declaration of the local '{local.Name}' of '{_fn.Method.DisplayName}' is written twice.");
         }
-        string type = CType(local.Type);
+        string type = LocalCType(local);
         if (_fn.Body.Declare($"{type} {LocalName(local)}{StackNulling(type)};")) _fn.InBlock.Add(local);
     }
 
@@ -690,7 +693,8 @@ public sealed partial class CEmitter
                 if (declaration.Initializer != null)
                 {
                     var effects = new List<string>();
-                    string value = ValueCore(declaration.Initializer, effects);
+                    // A ref local is given the address of its storage, which is found once, here.
+                    string value = declaration.Local.IsByReference ? Address(declaration.Initializer, effects) : ValueCore(declaration.Initializer, effects);
                     Flush(effects);
                     Line($"{LocalName(declaration.Local)} = {Unwrap(value)};");
                 }
@@ -874,7 +878,7 @@ public sealed partial class CEmitter
         if (loop.Initializers.Count == 0) return "";
         foreach (IRStatement initializer in loop.Initializers)
         {
-            if (initializer is not IRLocalDeclaration { Initializer: not null }) return "";
+            if (initializer is not IRLocalDeclaration { Initializer: not null, Local.IsByReference: false }) return "";
         }
 
         var parts = new List<(List<string> Effects, string Text)>();

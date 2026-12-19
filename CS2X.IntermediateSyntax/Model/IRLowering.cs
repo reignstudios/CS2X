@@ -17,7 +17,8 @@ namespace CS2X.IntermediateSyntax;
 /// also be statements: the labels of a list of statements and the jumps to them, which a
 /// language without <c>goto</c> writes as blocks and loops it can leave and repeat
 /// (<see cref="IRJumps"/>), and a switch, which a language without one writes as a chain of
-/// tests (<see cref="IRSwitchChain"/>). The
+/// tests (<see cref="IRSwitchChain"/>). A ref local is one as well, a declaration and its uses
+/// (<see cref="IRRefLocal"/>). The
 /// rule for all of them is the same, and every such
 /// form of C# that an emitter cannot write down as it stands gets a helper of this kind here, in
 /// IntermediateSyntax, not a fix in one emitter:
@@ -70,7 +71,8 @@ public abstract class IRLowering
     /// <summary>The same for the places in the body of one method.</summary>
     public static int UseLowered(IRMethod method, Func<IRLowering, bool> useLowered)
     {
-        return IRExpressionLowering.UseLowered(method, useLowered) + IRJumps.UseLowered(method, useLowered) + IRSwitchChain.UseLowered(method, useLowered);
+        return IRExpressionLowering.UseLowered(method, useLowered) + IRRefLocal.UseLowered(method, useLowered)
+            + IRJumps.UseLowered(method, useLowered) + IRSwitchChain.UseLowered(method, useLowered);
     }
 }
 

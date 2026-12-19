@@ -144,8 +144,12 @@ public sealed partial class CEmitter
         _linkage = options.OutputMode == COutputMode.MultipleFiles ? "" : "static ";
         _threadModel = SelectThreadModel();
         _threaded = program.CanStartThreads;
-        FindAccessesMadeOnce(program);
         _shadow = SelectShadowStack();
+        // A ref local is a pointer to its storage. With a shadow stack the collector only sees what
+        // the frame holds, and a function with a try statement keeps its locals in a safe form
+        // (CEmitter.Kept.cs): there the storage is found again at each use instead (IRRefLocal).
+        IRRefLocal.UseLowered(program, refLocal => _shadow || refLocal.Method.HasTry);
+        FindAccessesMadeOnce(program);
         _threadStatics = _threaded
             ? _types.SelectMany(type => type.StaticFields).Where(field => field.IsThreadStatic).ToList()
             : new List<IRField>();

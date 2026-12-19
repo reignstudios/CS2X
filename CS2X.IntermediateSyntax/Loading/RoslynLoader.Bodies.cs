@@ -651,9 +651,14 @@ public sealed partial class RoslynLoader
     {
         if (_ctx.Locals.TryGetValue(symbol, out IRLocal? local)) return local;
         local = new IRLocal(symbol.Name, TypeOf(symbol.Type), isTemporary: false);
+        if (symbol.IsRef)
+        {
+            // A ref local (ref var p = ref items[i];) or a ref readonly local (IRRefLocal).
+            local.RefKind = symbol.RefKind == RefKind.RefReadOnly ? IRRefKind.In : IRRefKind.Ref;
+            _ctx.Method.HasRefLocals = true;
+        }
         _ctx.Locals.Add(symbol, local);
         _ctx.Method.Locals.Add(local);
-        if (symbol.IsRef) Unsupported("ref locals");
         return local;
     }
 
@@ -773,6 +778,11 @@ public sealed partial class RoslynLoader
         IOperation? initializer = (declarator.Initializer ?? declaration.Initializer)?.Value;
         IRExpression storage = LocalStorage(symbol);
         IRSourceLocation? location = ToSourceLocation(declarator.Syntax.GetLocation());
+        if (symbol.IsRef)
+        {
+            LowerRefLocal(symbol, initializer, storage, location, statements);
+            return;
+        }
         if (isInBlock && initializer != null && storage is IRLocalReference tested && DeclareTested(tested.Local, initializer, location, statements)) return;
 
         ThrowTest? outerTest = _throwTest;
@@ -795,6 +805,27 @@ public sealed partial class RoslynLoader
         {
             statements.Add(new IRExpressionStatement(new IRAssignment(storage, value)) { Location = location });
         }
+    }
+
+    /// <summary>
+    /// A ref local: its declaration names the storage it is another name for, and nothing is
+    /// copied (<see cref="IRRefLocal"/>). It can only name a variable, a field or an array
+    /// element; what C# allows beyond that needs a ref return, which is refused.
+    /// </summary>
+    private void LowerRefLocal(ILocalSymbol symbol, IOperation? initializer, IRExpression storage, IRSourceLocation? location, List<IRStatement> statements)
+    {
+        if (initializer == null || storage is not IRLocalReference local)
+        {
+            Unsupported("a ref local without the storage it refers to");
+            return;
+        }
+        IRExpression place = Expr(initializer);
+        if (!IRRefLocal.IsPlace(place))
+        {
+            Unsupported("a ref local that refers to anything but a variable, a field or an array element");
+            return;
+        }
+        statements.Add(new IRLocalDeclaration(local.Local, place) { Location = location });
     }
 
     private IRBlock Block(IOperation? operation)
@@ -1355,6 +1386,11 @@ public sealed partial class RoslynLoader
         if (loopVariable == null && !deconstructs)
         {
             Unsupported("This form of foreach");
+            return new IREmptyStatement();
+        }
+        if (loopVariable is { IsRef: true })
+        {
+            Unsupported("a ref foreach variable");
             return new IREmptyStatement();
         }
 

@@ -109,10 +109,11 @@ public sealed partial class CEmitter
             case IRDefault defaultValue:
                 return DefaultValue(defaultValue.Type);
 
-            case IRLocalReference:
+            case IRLocalReference { Local.IsByReference: false }:
             case IRThis:
                 return Place(expression, effects);
 
+            case IRLocalReference:
             case IRParameterReference:
             case IRArrayElement:
                 return Load(expression, Place(expression, effects));
@@ -217,7 +218,8 @@ public sealed partial class CEmitter
         switch (expression)
         {
             case IRLocalReference local:
-                return LocalName(local.Local);
+                // A ref local is a pointer to the storage it is another name for.
+                return local.Local.IsByReference ? $"(*{LocalName(local.Local)})" : LocalName(local.Local);
 
             case IRParameterReference parameter:
                 return parameter.Parameter.IsByReference ? $"(*{_fn.Scope.Parameters[parameter.Parameter]})" : ParameterText(parameter.Parameter);
@@ -301,6 +303,7 @@ public sealed partial class CEmitter
 
         if (instance is IRThis) return $"self->{member}";
         if (instance is IRParameterReference { Parameter.IsByReference: true } parameter) return $"{_fn.Scope.Parameters[parameter.Parameter]}->{member}";
+        if (instance is IRLocalReference { Local.IsByReference: true } refLocal) return $"{LocalName(refLocal.Local)}->{member}";
         return $"{Place(instance, effects)}.{member}";
     }
 
@@ -413,6 +416,7 @@ public sealed partial class CEmitter
     private string Address(IRExpression expression, List<string>? hoist = null)
     {
         if (expression is IRParameterReference { Parameter.IsByReference: true } parameter) return _fn.Scope.Parameters[parameter.Parameter];
+        if (expression is IRLocalReference { Local.IsByReference: true } refLocal) return LocalName(refLocal.Local);
         if (expression is IRThis { Type.Kind: IRTypeKind.Struct }) return "self";
 
         List<string> effects = hoist ?? new List<string>();
@@ -1413,7 +1417,7 @@ public sealed partial class CEmitter
         switch (expression)
         {
             case IRLocalReference local:
-                return local.Local;
+                return local.Local.IsByReference ? null : local.Local;
             case IRParameterReference parameter:
                 return parameter.Parameter.IsByReference ? null : parameter.Parameter;
             case IRArrayElement element:
@@ -1456,7 +1460,7 @@ public sealed partial class CEmitter
         var later = new List<IRExpression> { value };
         object? root = IRWalk.Root(target);
         bool simple = IRAnalysis.IsRepeatable(target)
-            && (!IRAnalysis.HasSideEffects(value) || (target is IRLocalReference or IRParameterReference && root != null && !IRWalk.Writes(value, root) && IsAddressStable(target, later)));
+            && (!IRAnalysis.HasSideEffects(value) || (target is IRLocalReference { Local.IsByReference: false } or IRParameterReference && root != null && !IRWalk.Writes(value, root) && IsAddressStable(target, later)));
 
         if (simple)
         {

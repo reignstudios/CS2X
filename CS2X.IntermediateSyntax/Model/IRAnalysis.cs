@@ -72,7 +72,8 @@ public static class IRAnalysis
                 // "this" of a struct is storage of the caller.
                 return expression.Type.Kind != IRTypeKind.Struct;
             case IRLocalReference local:
-                return !IRWalk.Writes(other, local.Local);
+                // What a ref local refers to is storage that other code reaches as well.
+                return !local.Local.IsByReference && !IRWalk.Writes(other, local.Local);
             case IRParameterReference parameter:
                 // What a by-reference parameter refers to is storage of the caller.
                 return !parameter.Parameter.IsByReference && !IRWalk.Writes(other, parameter.Parameter);
@@ -171,8 +172,8 @@ public static class IRAnalysis
         {
             switch (storage)
             {
-                case IRLocalReference:
-                    return true;
+                case IRLocalReference local:
+                    return !local.Local.IsByReference;
                 case IRParameterReference parameter:
                     return !parameter.Parameter.IsByReference;
                 case IRFieldAccess { Instance: IRThis } when fillsThis:
@@ -241,7 +242,7 @@ public static class IRAnalysis
             if (target == null) continue;
             // The variable itself, or a field of a struct that is in it.
             object? variable = target is IRSequence ? null : IRWalk.Root(target);
-            if (variable == null || variable is IRParameter { IsByReference: true }) return false;
+            if (variable is null or IRParameter { IsByReference: true } or IRLocal { IsByReference: true }) return false;
             written.Add(variable);
         }
         return true;
@@ -265,7 +266,7 @@ public static class IRAnalysis
                 IRParameterReference parameter => parameter.Parameter,
                 _ => null
             };
-            if (variable is IRParameter { IsByReference: true }) return false;
+            if (variable is IRParameter { IsByReference: true } or IRLocal { IsByReference: true }) return false;
             if (variable != null && written.Contains(variable)) return false;
         }
         return true;
@@ -314,6 +315,8 @@ public static class IRAnalysis
             case IRDefault:
                 return true;
             case IRLocalReference local:
+                // What a ref local refers to is storage that other code reaches as well.
+                if (local.Local.IsByReference) return false;
                 variables.Add(local.Local);
                 return true;
             case IRParameterReference parameter:

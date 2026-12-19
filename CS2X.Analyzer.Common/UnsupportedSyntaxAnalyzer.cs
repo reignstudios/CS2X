@@ -61,8 +61,8 @@ public sealed class UnsupportedSyntaxAnalyzer : DiagnosticAnalyzer
         [SyntaxKind.CatchFilterClause] = Rules.ExceptionFilter,
         [SyntaxKind.CheckedExpression] = Rules.Checked,
         [SyntaxKind.CheckedStatement] = Rules.Checked,
-        [SyntaxKind.RefType] = Rules.RefLocal,
-        [SyntaxKind.RefExpression] = Rules.RefLocal,
+        [SyntaxKind.RefType] = Rules.RefReturn,
+        [SyntaxKind.RefExpression] = Rules.RefReturn,
         [SyntaxKind.AnonymousObjectCreationExpression] = Rules.AnonymousType,
         [SyntaxKind.IndexExpression] = Rules.IndexRange,
         [SyntaxKind.RangeExpression] = Rules.IndexRange,
@@ -79,7 +79,7 @@ public sealed class UnsupportedSyntaxAnalyzer : DiagnosticAnalyzer
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } = ImmutableArray.Create(
         Rules.Async, Rules.Linq, Rules.Lambda, Rules.PatternMatching, Rules.Record, Rules.Iterator, Rules.Dynamic, Rules.Deconstruct,
         Rules.NullableReference, Rules.Unsafe, Rules.Event, Rules.ExceptionFilter,
-        Rules.Checked, Rules.MultiDimensionalArray, Rules.RefLocal, Rules.AnonymousType, Rules.IndexRange,
+        Rules.Checked, Rules.MultiDimensionalArray, Rules.RefReturn, Rules.AnonymousType, Rules.IndexRange,
         Rules.TypeOf, Rules.Finalizer, Rules.TopLevelStatement, Rules.InterpolationFormat, Rules.CollectionExpression,
         Rules.InterfaceMember, Rules.PrimaryConstructor, Rules.HiddenField, Rules.FieldProperty);
 
@@ -112,8 +112,9 @@ public sealed class UnsupportedSyntaxAnalyzer : DiagnosticAnalyzer
         SyntaxNode node = context.Node;
         if (!Simple.TryGetValue(node.Kind(), out DiagnosticDescriptor? rule)) return;
 
-        // "ref" before a parameter type or an argument is fine; ref locals and ref returns are not.
+        // "ref" before a parameter type or an argument is fine, and so is a ref local; ref returns are not.
         if (node is RefTypeSyntax && node.Parent is ParameterSyntax) return;
+        if (IsRefLocal(node)) return;
 
         // Report on the first token rather than on a whole block of code.
         Location location = node switch
@@ -132,6 +133,25 @@ public sealed class UnsupportedSyntaxAnalyzer : DiagnosticAnalyzer
             return;
         }
         context.ReportDiagnostic(Diagnostic.Create(rule, location));
+    }
+
+    /// <summary>
+    /// The type of a ref local or a ref readonly local ("ref var p"), or the storage it refers to
+    /// ("= ref items[i]"), declared in a block or in the header of a "for". A ref local is another
+    /// name for a variable, a field or an array element. Giving it other storage later
+    /// ("p = ref other"), a ref return, a ref foreach variable and a ref struct stay refused.
+    /// </summary>
+    private static bool IsRefLocal(SyntaxNode node)
+    {
+        if (node is RefTypeSyntax { Parent: VariableDeclarationSyntax declaration })
+        {
+            return declaration.Parent is LocalDeclarationStatementSyntax or ForStatementSyntax;
+        }
+        if (node is RefExpressionSyntax { Parent: EqualsValueClauseSyntax { Parent: VariableDeclaratorSyntax { Parent: VariableDeclarationSyntax refDeclaration } } })
+        {
+            return refDeclaration.Type is RefTypeSyntax && IsRefLocal(refDeclaration.Type);
+        }
+        return false;
     }
 
     /// <summary>
@@ -166,7 +186,7 @@ public sealed class UnsupportedSyntaxAnalyzer : DiagnosticAnalyzer
             {
                 SyntaxKind.AsyncKeyword => Rules.Async,
                 SyntaxKind.UnsafeKeyword => Rules.Unsafe,
-                SyntaxKind.RefKeyword when context.Node is StructDeclarationSyntax structDeclaration && !IsLockScope(structDeclaration) => Rules.RefLocal,
+                SyntaxKind.RefKeyword when context.Node is StructDeclarationSyntax structDeclaration && !IsLockScope(structDeclaration) => Rules.RefReturn,
                 _ => null
             };
             if (rule != null) context.ReportDiagnostic(Diagnostic.Create(rule, modifier.GetLocation()));

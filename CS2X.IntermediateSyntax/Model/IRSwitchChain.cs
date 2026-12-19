@@ -154,7 +154,7 @@ public sealed class IRSwitchChain : IRLowering
     public override IReadOnlyList<IRLocal> Locals => Selector is { } selector ? new[] { selector } : Array.Empty<IRLocal>();
 
     private bool NeedsSelector =>
-        _selector != null || Switch.IsReentered || Switch.Value is not (IRLocalReference or IRParameterReference { Parameter.IsByReference: false });
+        _selector != null || Switch.IsReentered || Switch.Value is not (IRLocalReference { Local.IsByReference: false } or IRParameterReference { Parameter.IsByReference: false });
 
     /// <summary>
     /// Puts the chain in the place of the switch for every switch of the program that

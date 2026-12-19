@@ -469,7 +469,7 @@ public sealed partial class CEmitter
     /// <summary>The parts of a counted loop (form 2), or null when the loop is not one.</summary>
     private (IRLocal Index, IRExpression Bound)? CountedLoop(IRFor loop)
     {
-        if (loop.Condition is not IRBinary { Operator: IRBinaryOperator.LessThan, Left: IRLocalReference index, Right: { } bound }) return null;
+        if (loop.Condition is not IRBinary { Operator: IRBinaryOperator.LessThan, Left: IRLocalReference { Local.IsByReference: false } index, Right: { } bound }) return null;
         if (!IsInt32(index.Type) || !IsInt32(bound.Type)) return null;
         if (loop.Increments.Count != 1) return null;
         if (loop.Increments[0] is not IRIncrement { IsDecrement: false, Target: IRLocalReference incremented } || !ReferenceEquals(incremented.Local, index.Local)) return null;
@@ -481,7 +481,7 @@ public sealed partial class CEmitter
             case IRLiteral:
                 boundVariable = null;
                 break;
-            case IRLocalReference local:
+            case IRLocalReference { Local.IsByReference: false } local:
                 boundVariable = local.Local;
                 break;
             case IRParameterReference { Parameter.IsByReference: false } parameter:
@@ -489,7 +489,7 @@ public sealed partial class CEmitter
                 break;
             case IRFieldAccess { Field: { NativeName: "length", DeclaringType.NativeName: "cs2x_array" or "cs2x_string" }, Instance: { } holder }:
                 // The length of an array or a string never changes; the variable that holds it must not either.
-                if (holder is IRLocalReference holderLocal) boundVariable = holderLocal.Local;
+                if (holder is IRLocalReference { Local.IsByReference: false } holderLocal) boundVariable = holderLocal.Local;
                 else if (holder is IRParameterReference { Parameter.IsByReference: false } holderParameter) boundVariable = holderParameter.Parameter;
                 else return null;
                 break;

@@ -73,7 +73,8 @@ public static partial class Rules
         "'checked' is not supported by the CS2X " + Target + " target; no target checks its numbers, and a number that leaves its range does what the number of the target does");
     public static readonly DiagnosticDescriptor MultiDimensionalArray = Rule("CS2X1016", "Multi-dimensional arrays are not supported",
         "Multi-dimensional arrays are not supported by the CS2X " + Target + " target; use an array of arrays or compute the index");
-    public static readonly DiagnosticDescriptor RefLocal = Unsupported("CS2X1017", "ref locals, ref returns and ref structs");
+    // Ref locals (ref var p = ref items[i];) are supported; what else C# builds on references is not.
+    public static readonly DiagnosticDescriptor RefReturn = Unsupported("CS2X1017", "ref returns, ref reassignments, ref foreach variables and ref structs");
     public static readonly DiagnosticDescriptor AnonymousType = Unsupported("CS2X1018", "Anonymous types");
     public static readonly DiagnosticDescriptor IndexRange = Unsupported("CS2X1019", "Index (^) and range (..) expressions");
     // CS2X1020 is retired and must not be given to another rule. It rejected 'throw' as an

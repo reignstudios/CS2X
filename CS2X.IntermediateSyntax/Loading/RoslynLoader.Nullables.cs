@@ -129,7 +129,7 @@ public sealed partial class RoslynLoader
     /// </summary>
     private IRExpression Hold(IRExpression value, List<IRExpression> effects)
     {
-        if (value is IRLiteral or IRDefault or IRLocalReference or IRParameterReference { Parameter.IsByReference: false }) return value;
+        if (value is IRLiteral or IRDefault or IRLocalReference { Local.IsByReference: false } or IRParameterReference { Parameter.IsByReference: false }) return value;
         var temporary = new IRLocalReference(NewTemporary(value.Type));
         effects.Add(new IRAssignment(temporary, value));
         return temporary;
