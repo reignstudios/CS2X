@@ -1,0 +1,18 @@
+live at start: 1
+False True
+False True
+False True
+False True
+80000 80000 160000 0
+-1 80005
+sum of 0..1000 = 499500
+sum of 1000..2000 = 1499500
+sum of 2000..3000 = 2499500
+own: 0
+1275 0
+ready: False
+True False
+ready: True 81000
+True True
+1 True
+live at end: 0

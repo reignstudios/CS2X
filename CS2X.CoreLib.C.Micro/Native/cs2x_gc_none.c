@@ -15,6 +15,19 @@
 /* Objects that were allocated and not freed yet (GC.GetLiveObjectCount). */
 static cs2x_int32 cs2x_gc_live = 0;
 
+#if defined(CS2X_THREADS_NATIVE) /* cs2x-feature: threads-native */
+/*
+ * With real threads every thread allocates and frees, so the count is changed with an atomic
+ * instruction (cs2x_threads.h). The C library guards its own memory. The lines marked
+ * "cs2x-feature" are for the C emitter: a program without real threads gets this file without
+ * this part and without those lines.
+ */
+#include "cs2x_threads.h"
+#define CS2X_GC_COUNT(change) ((void)cs2x_interlocked_add_32(&cs2x_gc_live, (change)))
+#else /* cs2x-feature */
+#define CS2X_GC_COUNT(change) (cs2x_gc_live += (change))
+#endif /* cs2x-feature */
+
 void cs2x_gc_init(void)
 {
 }
@@ -22,7 +35,7 @@ void cs2x_gc_init(void)
 void* cs2x_gc_alloc(size_t size)
 {
     void* memory = calloc(1, size != 0 ? size : 1);
-    if (memory != NULL) cs2x_gc_live++;
+    if (memory != NULL) CS2X_GC_COUNT(1);
     return memory;
 }
 
@@ -48,7 +61,7 @@ void* cs2x_gc_resize(void* object, size_t old_size, size_t size)
 void cs2x_gc_free(void* object)
 {
     if (object == NULL) return;
-    cs2x_gc_live--;
+    CS2X_GC_COUNT(-1);
     free(object);
 }
 

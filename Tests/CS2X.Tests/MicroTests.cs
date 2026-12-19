@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text.RegularExpressions;
 using CS2X.Core;
+using CS2X.Core.Platforms;
 using CS2X.Core.Projects;
 using CS2X.Emitter.C;
 using CS2X.Emitter.C.Toolchain;
@@ -40,15 +41,23 @@ internal static class MicroEnvironment
     private static readonly ConcurrentDictionary<string, Lazy<CCompileResult>> Transpiled = new();
 
     /// <summary>Transpiles a program of Tests/Micro, once for each output mode and combination of options: artifacts/tests/Micro-Basics-multi.</summary>
-    public static CCompileResult Transpile(string app, COutputMode mode, BuildOptions options)
+    public static CCompileResult Transpile(string app, COutputMode mode, BuildOptions options, Platform? platform = null)
     {
-        string folder = "Micro-" + app + (mode == COutputMode.MultipleFiles ? "-multi" : "") + (options.IsDefault ? "" : "-" + options.Name);
+        string folder = "Micro-" + app + (mode == COutputMode.MultipleFiles ? "-multi" : "") + (options.IsDefault ? "" : "-" + options.Name) + (platform == null ? "" : "-" + platform.Name);
         return Transpiled.GetOrAdd(folder, _ => new Lazy<CCompileResult>(() =>
         {
             string output = Path.Combine(TestEnvironment.ArtifactsDirectory, folder);
             System.IO.Directory.CreateDirectory(output);
-            return CCompiler.Compile(Path.Combine(Directory, app), output, options.Apply(new CEmitterOptions { OutputMode = mode }));
+            return CCompiler.Compile(Path.Combine(Directory, app), output, options.Apply(new CEmitterOptions { OutputMode = mode, Platform = platform }));
         })).Value;
+    }
+
+    public static string Expected(string app) => TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(Directory, app, "expected.txt")));
+
+    public static int ExpectedExitCode(string app)
+    {
+        string file = Path.Combine(Directory, app, "exitcode.txt");
+        return File.Exists(file) ? int.Parse(File.ReadAllText(file).Trim()) : 0;
     }
 }
 
@@ -115,6 +124,62 @@ public sealed class GccMicroAppTests : MicroAppTests
 {
     public static new bool InThisRun => TestEnvironment.GccInThisRun;
     protected override string Compiler => "gcc";
+}
+
+/// <summary>
+/// The programs of Tests/Micro built for the hosted platforms, where the runtime needs nothing
+/// but the C library either:
+///
+///   wasm-2.0   real threads (POSIX threads of Emscripten); run by node.js
+///   asmjs      no threads, so the threads of a program are emulated on one, in the one kind
+///              this runtime has (nested). It is the one platform whose Micro programs have
+///              emulated threads without an option, and so the one where that is tested. Its
+///              programs are built in every run and run in Firefox only (BrowserProgram), which
+///              is skipped without CS2X_FIREFOX.
+/// </summary>
+public sealed class MicroHostedTests
+{
+    public static bool InThisRun => TestEnvironment.HostedInThisRun;
+
+    public static IEnumerable<TheoryDataRow<string, string>> Builds()
+    {
+        foreach (string platform in new[] { "wasm-2.0", "asmjs" })
+        {
+            foreach (string app in MicroEnvironment.AppNames()) yield return new TheoryDataRow<string, string>(platform, app);
+        }
+    }
+
+    [TheoryWhen(nameof(InThisRun))]
+    [MemberData(nameof(Builds))]
+    public void Builds_and_where_this_machine_runs_it_prints_the_expected_output(string name, string app)
+    {
+        HostedPlatform platform = Assert.IsType<HostedPlatform>(PlatformCatalog.Find(name));
+        CToolchain toolchain = TestEnvironment.HostedToolchain(platform);
+
+        CCompileResult compiled = MicroEnvironment.Transpile(app, COutputMode.SingleFile, BuildOptions.Default, platform);
+        Assert.True(compiled.Success, "Transpiling failed:\n" + string.Join("\n", compiled.Diagnostics));
+        string expected = MicroEnvironment.Expected(app);
+        int expectedExitCode = MicroEnvironment.ExpectedExitCode(app);
+
+        CBuildResult built = CBuilder.Build(compiled.Emit!, toolchain);
+        Assert.True(built.Success, $"Building for {platform.Name} failed:\n{built.Log}");
+
+        if (platform.Code == HostedCode.AsmJs)
+        {
+            // Built above in every run; run by Firefox and by nothing else.
+            Assert.Empty(built.RunCommand);
+            string firefox = BrowserProgram.FirefoxForAsmJs();
+            BrowserRun shown = BrowserProgram.RunAsmJs(compiled.Emit!, toolchain, firefox);
+            BrowserProgram.AssertShows(shown, expected, expectedExitCode);
+            return;
+        }
+
+        Assert.NotEmpty(built.RunCommand);
+        ProcessResult run = built.Run(Array.Empty<string>(), TimeSpan.FromMinutes(10));
+        Assert.False(run.TimedOut, "The program did not finish in time.\n" + run.Output);
+        Assert.Equal(expected, TestEnvironment.NormalizeNewlines(run.StandardOutput));
+        Assert.True(expectedExitCode == run.ExitCode, $"Exit code {run.ExitCode}, expected {expectedExitCode}.\nStandard error:\n{run.StandardError}");
+    }
 }
 
 /// <summary>What makes a program a Micro program, what its C is, and what its analyzer refuses.</summary>
@@ -212,6 +277,51 @@ public sealed class MicroTests
         // A string literal has a type record of its own, by which GC.Free leaves it alone.
         Assert.Contains("CS2X_TYPE_CLASS | CS2X_TYPE_LITERAL", all);
         Assert.Contains("cs2x_object_free(", all);
+    }
+
+    [Fact]
+    public void Its_threads_are_those_of_the_platform_and_emulated_only_where_it_has_none()
+    {
+        // A machine: threads of the system, started without a collector, and a lock is entered and left with nothing to unwind.
+        CCompileResult native = MicroEnvironment.Transpile("Threads", COutputMode.SingleFile, BuildOptions.Default);
+        Assert.True(native.Success, string.Join("\n", native.Diagnostics));
+        Assert.Equal(CThreadModel.Native, native.Emit!.ThreadModel);
+        Assert.Contains(CEmitter.ThreadsNativeDefine, native.Emit.Defines);
+        string all = string.Join("\n", native.Emit.SourceFiles.Concat(native.Emit.HeaderFiles).Select(File.ReadAllText));
+        Assert.Contains("int cs2x_gc_thread_start(cs2x_thread* thread)\n{", all.Replace("\r\n", "\n")); // cs2x_gc_none_threads.c
+        Assert.Contains("cs2x_monitor_enter(", all);
+        Assert.DoesNotContain("cs2x_using_frame", all);
+        Assert.DoesNotContain("cs2x_try_top", all);
+        Assert.DoesNotMatch(@"\n\s+int yield_count = CS2X_YIELD_INTERVAL;", all);
+        Assert.DoesNotContain("cs2x_gc_add_roots", all);
+
+        // asm.js has no threads: the nested kind of emulation, with yield checks, without an option.
+        CCompileResult emulated = MicroEnvironment.Transpile("Threads", COutputMode.SingleFile, BuildOptions.Default, PlatformCatalog.Find("asmjs"));
+        Assert.True(emulated.Success, string.Join("\n", emulated.Diagnostics));
+        Assert.Equal(CThreadModel.Nested, emulated.Emit!.ThreadModel);
+        Assert.Contains(CEmitter.ThreadsNestedDefine, emulated.Emit.Defines);
+        string nested = string.Join("\n", emulated.Emit.SourceFiles.Concat(emulated.Emit.HeaderFiles).Select(File.ReadAllText));
+        Assert.Matches(@"\n\s+int yield_count = CS2X_YIELD_INTERVAL;", nested);
+        Assert.DoesNotContain("cs2x_gc_thread_entry", nested);
+        Assert.DoesNotContain("cs2x_shadow", nested);
+
+        // A program that starts no thread has nothing of threads.
+        CCompileResult plain = MicroEnvironment.Transpile("Basics", COutputMode.SingleFile, BuildOptions.Default);
+        Assert.Equal(CThreadModel.None, plain.Emit!.ThreadModel);
+        Assert.DoesNotContain("cs2x_thread", string.Join("\n", plain.Emit.SourceFiles.Concat(plain.Emit.HeaderFiles).Select(File.ReadAllText)));
+    }
+
+    [Fact]
+    public void Thread_emulation_with_a_stack_per_thread_is_refused_since_the_runtime_has_none()
+    {
+        string output = Path.Combine(TestEnvironment.ArtifactsDirectory, "Micro-Threads-stackful");
+        Directory.CreateDirectory(output);
+        NativePlatform? embedded = PlatformCatalog.Host() is NativePlatform host ? PlatformCatalog.EmbeddedLike(host) : null;
+        Assert.SkipWhen(OperatingSystem.IsMacOS(), "No platform of a Mac takes --thread-emulation.");
+        var options = new CEmitterOptions { ThreadEmulation = CThreadEmulation.Stackful, Platform = OperatingSystem.IsLinux() ? embedded : null };
+        CCompileResult compiled = CCompiler.Compile(Path.Combine(MicroEnvironment.Directory, "Threads"), output, options);
+        Assert.False(compiled.Success);
+        Assert.Contains(compiled.Diagnostics, diagnostic => diagnostic.ToString()!.Contains("the native runtime of its core library has none", StringComparison.Ordinal));
     }
 
     [Fact]

@@ -13,6 +13,9 @@ namespace CS2X
     /// promise of the method, and nothing checks that the method keeps it. A method that keeps
     /// an object without the attribute is left with a freed object when it is given a new one
     /// directly.
+    ///
+    /// On a parameter of an indexer it is about what is stored: reading an element lends its
+    /// arguments ("table[a + b]" frees the key after the read), and writing one keeps them.
     /// </summary>
     [AttributeUsage(AttributeTargets.Parameter)]
     public sealed class KeepsAttribute : Attribute

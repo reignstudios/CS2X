@@ -539,7 +539,17 @@ The rules below are for such a program only. Every object that is made has an ow
 
 **`GC.Free` does nothing for a string literal** and for `null`. A literal is static data of the program, so a string can be freed without knowing where it came from.
 
-**What the runtime does not have.** No threads (`System.Threading`), no `Dictionary` and `HashSet`, no vector types and no `String.Format` yet: a program that names them does not compile. `List<T>` is the one collection. A tuple and a nullable value type have no `ToString()`.
+**Threads are those of the platform.** `Thread`, `lock`, `Lock`, `Monitor` with `Wait` and `Pulse`, the events, `Interlocked`, `Volatile`, `volatile` and `[ThreadStatic]` are there. What differs from the C target with a collector:
+
+- A `Thread` keeps the delegate it is made with, and `Dispose()` frees the delegate and the thread. It is only for a thread that was never started or has ended. A `Lock` and an event are freed with `Dispose()` as well, which .NET does not have for a `Lock`.
+- What a thread allocates is the program's, whichever thread frees it. The `[ThreadStatic]` fields of a thread are gone when the thread ends; an object such a field refers to is the program's.
+- `Thread.CurrentThread` of the first thread is the runtime's and is not freed.
+- Something a thread throws ends the program, as on the first thread.
+- Only the nested kind of thread emulation exists, for a platform without threads (`asmjs`). `--thread-emulation=stackful` is refused.
+
+**A `Dictionary<TKey, TValue>` gives a key it has back,** with `Remove(key, out storedKey, out value)`, which .NET does not have: the key the dictionary kept is an object the program frees, and it need not be the one that was passed. `Keys` and `Values` are structs. `Add`, `TryAdd` and the indexer keep the key and the value; a new key written there that the dictionary has already is stored nowhere and so is left, so such a key is made in a variable first.
+
+**What the runtime does not have.** No `HashSet`, no `System.Threading.Tasks.Parallel`, no vector types and no `String.Format` yet: a program that names them does not compile. `List<T>` and `Dictionary<TKey, TValue>` are the collections. A tuple and a nullable value type have no `ToString()`.
 
 ## HLSL shaders
 

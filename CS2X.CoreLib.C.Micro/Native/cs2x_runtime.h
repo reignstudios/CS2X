@@ -303,6 +303,20 @@ void cs2x_object_free(cs2x_object* object);
 /* GC.GetLiveObjectCount: how many objects were allocated and not freed yet. */
 cs2x_int32 cs2x_gc_live_objects(void);
 
+#if defined(CS2X_THREADS_NATIVE) /* cs2x-feature: threads-native */
+/*
+ * A variable every thread has its own of, in a program with real threads (cs2x_threads.h). The
+ * lines marked "cs2x-feature" are for the C emitter: a program without real threads gets this
+ * file without this part and without those lines.
+ */
+#if defined(_MSC_VER)
+#define CS2X_THREAD_LOCAL __declspec(thread)
+#else
+#define CS2X_THREAD_LOCAL __thread
+#endif
+#else /* cs2x-feature */
+#endif /* cs2x-feature */
+
 /* ---- Runtime services -------------------------------------------------------------------- */
 
 void cs2x_runtime_init(const cs2x_type* string_type);

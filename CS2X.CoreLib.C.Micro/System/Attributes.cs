@@ -90,6 +90,11 @@ namespace System.Reflection
 
 namespace System.Runtime.CompilerServices
 {
+    /// <summary>What the C# compiler marks a volatile field with.</summary>
+    public static class IsVolatile
+    {
+    }
+
     [AttributeUsage(AttributeTargets.Assembly | AttributeTargets.Class | AttributeTargets.Method)]
     public sealed class ExtensionAttribute : Attribute
     {

@@ -102,9 +102,10 @@ public sealed partial class CEmitter
     /// <summary>Storage class of generated functions and data: "static " in a single file, nothing when they are shared between files.</summary>
     private readonly string _linkage;
 
-    private CEmitter(IRProgram program, CEmitterOptions options)
+    private CEmitter(IRProgram program, CEmitterOptions options, ProjectInfo project)
     {
         _program = program;
+        _runtimeSwitchesStacks = project.GetBuildOrder().Any(dependency => dependency.NativeFeatures.ContainsKey(ThreadStacksFeature));
         options.ApplyNoSimd();
         options.ApplySimdLevel();
         _options = options;
@@ -179,7 +180,7 @@ public sealed partial class CEmitter
 
         // Every other compound assignment, "++" and "--" (IRCompoundWrite) keeps the direct form:
         // C has the operators, and they find the place once.
-        var emitter = new CEmitter(program, options);
+        var emitter = new CEmitter(program, options, project);
         return emitter.Write(project, outputDirectory);
     }
 

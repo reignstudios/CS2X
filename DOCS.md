@@ -381,11 +381,32 @@ An object has one of two owners. What the program stores (in a variable, a field
 
 Nothing else is checked when the program runs. Freeing an object twice, using it after it was freed and freeing something that is no object the program made are undefined behaviour, as with `free` in C. An object the compiler owns is lent for its expression: a method that stores what it was lent, without `[CS2X.Keeps]` on the parameter, holds a freed object afterwards.
 
-What is in its core library: the primitive types, `String` (every method that makes a string is marked `[CS2X.ReturnsNew]` and always returns a new one, `Concat` with an empty side and `Substring` of the whole text included; `String.Copy` makes a copy), arrays with `Array.Resize` (`realloc`), `Array.Copy` and `Clone`, `List<T>`, delegates, tuples, nullable value types, `Math`, `Console`, `Environment.Exit` and the exceptions. An exception has a message and nothing else. Nothing catches one: the runtime has no `catch`, and a `throw` prints `Unhandled exception. <type>: <message>` on standard error and ends the program with exit code 1. `try` with `finally`, and `using`, are plain statements that run their block on every other way out, so the generated C has no `setjmp` and no exception frame. What is not there yet: threads, `Dictionary` and `HashSet`, the vector types, `Random`, `Stopwatch`, files, `Encoding` and `String.Format`.
+What is in its core library: the primitive types, `String` (every method that makes a string is marked `[CS2X.ReturnsNew]` and always returns a new one, `Concat` with an empty side and `Substring` of the whole text included; `String.Copy` makes a copy), arrays with `Array.Resize` (`realloc`), `Array.Copy` and `Clone`, `List<T>`, `Dictionary<TKey, TValue>`, `System.Threading`, delegates, tuples, nullable value types, `Math`, `Console`, `Environment.Exit` and the exceptions. An exception has a message and nothing else. Nothing catches one: the runtime has no `catch`, and a `throw` prints `Unhandled exception. <type>: <message>` on standard error and ends the program with exit code 1. `try` with `finally`, and `using`, are plain statements that run their block on every other way out, so the generated C has no `setjmp` and no exception frame. What is not there yet: `HashSet`, `Parallel`, the vector types, `Random`, `Stopwatch`, files, `Encoding` and `String.Format`.
 
 `List<T>` is the list of the other core libraries without the interfaces: `Add`, `Insert`, `RemoveAt`, `Remove`, `Clear`, `Contains`, `IndexOf`, the indexer, `Count`, `ToArray` (a new array, the caller's), `GetBackingArray` and `foreach`. Its array has spare capacity that doubles. It owns its array and nothing else: `Dispose()` frees the array and the list itself, so a list is freed with `list.Dispose()` or by a `using` statement, and not with `GC.Free`, which would leave the array. Items that are objects are the program's, which frees them before the list; `Add` and `Insert` keep what they are given (`list.Add(new Item())`). `Tests/Micro/Lists` shows each case.
 
-Every option of the C target works as before, the checks included. `--gc boehm`, `--bdwgc` and `--gc-min-allocation` are for a collector and are refused for a Micro program (`CS2X3001`). `--collections` changes nothing: `List<T>` has one layout there.
+`Dictionary<TKey, TValue>` is the hash table of the C target in its speed layout: `Add`, `TryAdd`, the indexer, `ContainsKey`, `ContainsValue`, `TryGetValue`, `GetValueOrDefault`, `Remove`, `Clear`, `EnsureCapacity`, `TrimExcess`, `Count`, `Keys`, `Values`, `GetBackingArray` and `foreach`. It owns its two arrays and nothing else, and `Dispose()` frees them and the dictionary, as with a list. Keys and values that are objects are the program's:
+
+- `Add`, `TryAdd` and the indexer keep the key and the value (`counts.Add("key" + i, i)`).
+- A key that is only looked up is lent, and the compiler frees a new one after the call (`counts["key" + i]`, `ContainsKey(a + b)`).
+- `Remove(key, out storedKey, out value)` gives the key and the value the dictionary had, so that both can be freed. A value that is replaced is read first and freed by the program.
+- A new key written to `Add`, `TryAdd` or the indexer that the dictionary has already is stored nowhere and is left: make it in a variable, and free it when `TryAdd` returns false.
+- Before `Dispose`, a program frees the keys and values that are objects (`foreach` over `Keys` or `Values`).
+
+`Tests/Micro/Dictionaries` shows each case.
+
+Threads are those of the platform, as on the C target: `Thread`, `lock`, `Lock`, `Monitor` (`Enter`, `Exit`, `TryEnter`, `Wait`, `Pulse`, `PulseAll`), `ManualResetEvent`, `AutoResetEvent`, `EventWaitHandle`, `ManualResetEventSlim`, `Interlocked`, `Volatile`, `volatile` fields and `[ThreadStatic]`. A program that cannot start a thread pays nothing for them.
+
+- A `Thread` keeps the delegate it is made with. `thread.Dispose()` frees the delegate and the thread, once the thread has ended (`Join` has returned) or when it was never started. A thread that is freed while it runs is a mistake nothing finds.
+- A `Lock` and an event are freed with `Dispose()`. The lock of any other object (`lock (x)`, `Monitor`) is kept by the runtime and costs the program nothing to free.
+- What a thread allocates is the program's, whichever thread frees it. `GC.Free` and `GC.GetLiveObjectCount` may be called from every thread.
+- What the thread runtime allocates for itself is not counted by `GC.GetLiveObjectCount`: the object of the first thread (`Thread.CurrentThread` there, which the program must not free) and the `[ThreadStatic]` fields of each thread, which are freed when the thread ends.
+- Something a thread throws ends the program.
+- On a platform without threads (`asmjs`) the threads of a program are emulated on one thread, in the nested kind, which reports at run time what it cannot run. That is the only kind of emulation this runtime has: `--thread-emulation` and `--thread-emulation=nested` give it on a platform that takes the option, and `--thread-emulation=stackful` is refused (`CS2X3001`).
+
+`Tests/Micro/Threads` shows each case. It was run with Clang and Visual C++ on Windows, and on `wasm-2.0` with real threads. For `asmjs` it is built in every test run and run in Firefox only, when `CS2X_FIREFOX` names one.
+
+Every option of the C target works as before, the checks included. `--gc boehm`, `--bdwgc` and `--gc-min-allocation` are for a collector and are refused for a Micro program (`CS2X3001`). `--collections` changes nothing: `List<T>` and `Dictionary<TKey, TValue>` have one layout there.
 
 ## Platforms
 

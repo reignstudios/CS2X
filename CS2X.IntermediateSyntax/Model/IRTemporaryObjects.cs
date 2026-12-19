@@ -412,7 +412,9 @@ public static class IRTemporaryObjects
             {
                 // The value a property or an indexer is set to is the value of an assignment.
                 bool isSetValue = method.IsAccessor && i == arguments.Count - 1 && method.Name.StartsWith("set_", StringComparison.Ordinal);
-                bool keeps = isSetValue || (i < method.Parameters.Count && IRAttribute.Find(method.Parameters[i].Attributes, KeepsAttribute) != null);
+                // The attribute on a parameter of an indexer is about what is stored: reading lends its arguments.
+                bool isGet = method.IsAccessor && method.Name.StartsWith("get_", StringComparison.Ordinal);
+                bool keeps = isSetValue || (!isGet && i < method.Parameters.Count && IRAttribute.Find(method.Parameters[i].Attributes, KeepsAttribute) != null);
                 Visit(arguments[i], keeps ? Owner.Program : Owner.None, isConditional);
             }
         }

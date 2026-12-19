@@ -776,30 +776,51 @@ static void cs2x_write_utf8(FILE* stream, cs2x_string* text)
     if (used > 0) fwrite(buffer, 1, used, stream);
 }
 
+#if defined(CS2X_THREADS_NATIVE) /* cs2x-feature: threads-native */
+/*
+ * A write is several calls of the C library. With real threads the calls of one write are made
+ * under a lock, so that what two threads write does not mix within a line. The lock is in
+ * cs2x_threads_native.c.
+ */
+void cs2x_console_enter(void);
+void cs2x_console_leave(void);
+#else /* cs2x-feature */
+#define cs2x_console_enter() ((void)0)
+#define cs2x_console_leave() ((void)0)
+#endif /* cs2x-feature */
+
 void cs2x_console_write(cs2x_string* text)
 {
+    cs2x_console_enter();
     cs2x_write_utf8(stdout, text);
+    cs2x_console_leave();
 }
 
 void cs2x_console_write_line(cs2x_string* text)
 {
+    cs2x_console_enter();
     cs2x_write_utf8(stdout, text);
     fputc('\n', stdout);
+    cs2x_console_leave();
 }
 
 void cs2x_console_error_write(cs2x_string* text)
 {
+    cs2x_console_enter();
     fflush(stdout);
     cs2x_write_utf8(stderr, text);
     fflush(stderr);
+    cs2x_console_leave();
 }
 
 void cs2x_console_error_write_line(cs2x_string* text)
 {
+    cs2x_console_enter();
     fflush(stdout);
     cs2x_write_utf8(stderr, text);
     fputc('\n', stderr);
     fflush(stderr);
+    cs2x_console_leave();
 }
 
 /* ---- Arrays ------------------------------------------------------------------------------- */

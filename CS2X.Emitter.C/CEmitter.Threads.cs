@@ -108,6 +108,15 @@ public sealed partial class CEmitter
     private HashSet<IRMethod>? _recursiveMethods;
 
 
+    /// <summary>
+    /// True when the native runtime of the program has thread emulation with a stack per thread:
+    /// a core library provides the feature "thread-stacks". The one of the Micro runtime does not.
+    /// </summary>
+    private readonly bool _runtimeSwitchesStacks;
+
+    /// <summary>True when the threads of the program can be emulated with a stack each: the platform has a stack switch, and the runtime uses it.</summary>
+    private bool HasStackSwitch => _settings.HasStackSwitch && _runtimeSwitchesStacks;
+
     private CThreadModel SelectThreadModel()
     {
         if (!_program.UsesThreadingRuntime && !_program.CanStartThreads) return CThreadModel.None;
@@ -119,6 +128,12 @@ public sealed partial class CEmitter
         switch (_options.ThreadEmulation)
         {
             case CThreadEmulation.Stackful:
+                if (!_runtimeSwitchesStacks)
+                {
+                    throw new CEmitException(
+                        "Thread emulation with a stack per thread (--thread-emulation=stackful) is not available for this program: " +
+                        "the native runtime of its core library has none. Use --thread-emulation=nested, or --thread-emulation to get the best there is.");
+                }
                 if (!_settings.HasStackSwitch)
                 {
                     throw new CEmitException(
@@ -131,7 +146,7 @@ public sealed partial class CEmitter
                 return CThreadModel.Nested;
 
             case CThreadEmulation.Best:
-                return _settings.HasStackSwitch ? CThreadModel.Stackful : CThreadModel.Nested;
+                return HasStackSwitch ? CThreadModel.Stackful : CThreadModel.Nested;
 
             default:
                 if (_settings.Threads == ThreadSupport.Preemptive)
@@ -145,7 +160,7 @@ public sealed partial class CEmitter
                         $"The program starts threads (System.Threading.Thread.Start), and real threads are not implemented yet for platform '{platform.Name}'. " +
                         "Build it with --thread-emulation, which runs every thread of the program on one thread of the system.");
                 }
-                return _settings.HasStackSwitch ? CThreadModel.Stackful : CThreadModel.Nested;
+                return HasStackSwitch ? CThreadModel.Stackful : CThreadModel.Nested;
         }
     }
 
@@ -365,6 +380,17 @@ public sealed partial class CEmitter
             enter = $"cs2x_monitor_enter({argument});";
             exit = $"cs2x_monitor_exit({argument});";
             cleanup = "cs2x_monitor_exit_cleanup";
+        }
+
+        if (_options.NoTryCatch)
+        {
+            // Nothing is caught in this build, and no jump leaves the body (IRWithoutCatch): the exit is one place.
+            _fn.Body.Open();
+            Line(enter);
+            Statements(statement.Body.Statements);
+            Line(exit);
+            _fn.Body.Close();
+            return;
         }
 
         string frame = UniqueLocal(_fn.Scope, "frame");

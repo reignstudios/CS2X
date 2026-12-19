@@ -46,4 +46,19 @@
     <CS2XNativeGC Include="Native\cs2x_gc_none.c" GC="none" />
   </ItemGroup>
 
+  <!--
+    Native runtime files with a Feature are only added to a program that needs the feature:
+      threads            a program that uses something native of System.Threading
+      thread-emulation   its threads are emulated on one thread (nested: the one kind this
+                         runtime has), or it cannot start a thread at all
+      threads-native     its threads are threads of the system
+    There is no "thread-stacks": this runtime has no thread emulation with a stack per thread.
+  -->
+  <ItemGroup>
+    <CS2XNativeHeader Include="Native\cs2x_threads.h" Feature="threads" />
+    <CS2XNativeSource Include="Native\cs2x_threads.c" Feature="thread-emulation" />
+    <CS2XNativeSource Include="Native\cs2x_threads_native.c" Feature="threads-native" />
+    <CS2XNativeGC Include="Native\cs2x_gc_none_threads.c" GC="none" Feature="threads-native" />
+  </ItemGroup>
+
 </Project>
