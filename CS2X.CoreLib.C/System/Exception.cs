@@ -41,6 +41,12 @@ namespace System
         public InvalidOperationException(string message, Exception innerException) : base(message, innerException) { }
     }
 
+    public class ObjectDisposedException : InvalidOperationException
+    {
+        public ObjectDisposedException(string objectName) : base("Cannot access a disposed object.") { }
+        public ObjectDisposedException(string objectName, string message) : base(message) { }
+    }
+
     public class NotSupportedException : SystemException
     {
         public NotSupportedException() : base("Specified method is not supported.") { }

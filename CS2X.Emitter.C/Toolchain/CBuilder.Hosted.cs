@@ -82,6 +82,7 @@ public static partial class CBuilder
             "-Wall", "-Wextra", "-Wno-unused-parameter", "-Wno-unused-variable", "-Wno-unused-function",
             "-fno-strict-aliasing", options.Optimize ? "-O2" : "-O0"
         });
+        compile.AddRange(MathOptions(toolchain));
 
         // The Clang of Emscripten 1.x (6.0) and of PNaCl (3.4) do not know this warning, and say so on every build.
         if (code is HostedCode.WebAssembly or HostedCode.NativeClient) compile.Add("-Wno-unused-but-set-variable");

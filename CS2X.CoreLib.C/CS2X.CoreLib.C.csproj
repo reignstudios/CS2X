@@ -48,6 +48,9 @@
       vectors-256        Vector64<T>, Vector128<T> (also Vector4, Quaternion and Matrix4x4),
       vectors-512        Vector256<T>, Vector512<T> and Vector<T>. They share their files, and
       vectors-t          each feature is also the part of cs2x_vectors.h for its type.
+      clock              the program uses System.Diagnostics.Stopwatch
+      files              the program uses System.IO.FileStream
+      processors         the program reads Environment.ProcessorCount (CS2X.Processors)
   -->
   <ItemGroup>
     <CS2XNativeHeader Include="Native\cs2x_gc_portable.h" Feature="gc-portable" />
@@ -68,6 +71,12 @@
     <CS2XNativeSource Include="Native\cs2x_vectors.c" Feature="vectors-512" />
     <CS2XNativeHeader Include="Native\cs2x_vectors.h" Feature="vectors-t" />
     <CS2XNativeSource Include="Native\cs2x_vectors.c" Feature="vectors-t" />
+    <CS2XNativeHeader Include="Native\cs2x_clock.h" Feature="clock" />
+    <CS2XNativeSource Include="Native\cs2x_clock.c" Feature="clock" />
+    <CS2XNativeHeader Include="Native\cs2x_files.h" Feature="files" />
+    <CS2XNativeSource Include="Native\cs2x_files.c" Feature="files" />
+    <CS2XNativeHeader Include="Native\cs2x_processors.h" Feature="processors" />
+    <CS2XNativeSource Include="Native\cs2x_processors.c" Feature="processors" />
   </ItemGroup>
 
 </Project>

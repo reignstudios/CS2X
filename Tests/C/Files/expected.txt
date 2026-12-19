@@ -1,0 +1,35 @@
+Writing:
+Made: read False, write True, seek True, length 0, position 0
+Written: read False, write True, seek True, length 15, position 15
+Flushed: read False, write True, seek True, length 15, position 15
+Reading:
+Opened: read True, write False, seek True, length 15, position 0
+11 bytes: P6|4 2|255|
+Byte 200, position 12
+3 bytes: 80 54 10 52 2 3 4 50, position 15
+At the end: 0 -1
+Seek 3 52, 6 10, 13 3
+Position 12 2 13
+Reading and writing:
+Opened: read True, write True, seek True, length 15, position 0
+80 54 52 10, position 7
+16 bytes: 80 54 88 52 89 90 10 50 53 53 10 200 2 3 4 7
+OpenOrCreate of a file that is there: read True, write True, seek True, length 16, position 0
+Modes:
+Append: read False, write True, seek True, length 16, position 16
+Appended: read False, write True, seek True, length 18, position 18
+Truncate: read False, write True, seek True, length 0, position 0
+CreateNew: read True, write True, seek True, length 0, position 0
+7 bytes: 99 97 102 63 32 63 33 = caf? ?!
+CreateNew of a file that is there: IOException
+Open of a file that is not there: FileNotFoundException
+Truncate of a file that is not there: FileNotFoundException
+Create in a folder that is not there: IOException
+Closed: read False, write False, seek False
+A megabyte:
+1048576 bytes, sum 4060610560
+ASCII:
+12: 72 101 108 108 111 44 32 63 63 126 127 63 4
+3: 0 0 0 0 99 100 101 0
+Hi!|??|A i! 5 0 0
+True

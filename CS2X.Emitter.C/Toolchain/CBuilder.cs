@@ -92,6 +92,7 @@ public sealed class CBuildResult
 /// The generated code is compiled strictly (-pedantic-errors) as the C standard of the platform, or
 /// as C89 when asked. GCC and Clang also get:
 ///   -fno-strict-aliasing  objects are accessed through pointers to their base structs
+///   -fno-math-errno       a math function need not set errno, which C# does not have (MathOptions)
 /// No compiler is told that a signed integer wraps around (-fwrapv and the like): an overflow
 /// of int or long is undefined behaviour in the generated C, which is accepted (AGENTS.md,
 /// "Numbers"), and code that needs a number to wrap computes with the unsigned type.
@@ -286,6 +287,7 @@ public static partial class CBuilder
             arguments.Add("-Wno-unused-but-set-variable");
             arguments.Add("-Wno-unused-function");
             arguments.Add("-fno-strict-aliasing");
+            arguments.AddRange(MathOptions(toolchain));
             if (options.Optimize) arguments.AddRange(OptimizeOptions(toolchain, settings.Platform, emit.SimdSet)); else arguments.Add("-O0");
             if (!options.Optimize) arguments.Add("-g");
             if (options.Optimize) arguments.AddRange(SizeCompileOptions(toolchain));
@@ -362,6 +364,27 @@ public static partial class CBuilder
         // The GCC of the Native Client SDK (4.4.3) knows C11 by no name; it gets the newest it has.
         if (toolchain.Hosted == HostedCode.NativeClient && standard > CStandard.C99) standard = CStandard.C99;
         return new[] { "-std=c" + ((int)standard % 100).ToString("00", System.Globalization.CultureInfo.InvariantCulture), "-pedantic-errors" };
+    }
+
+    /// <summary>
+    /// What tells a compiler that the math functions of the C library need not set errno:
+    ///   GCC, Clang   -fno-math-errno. C# has no errno and nothing of the native runtime reads
+    ///                it after a math function, so no result changes. Without the option a
+    ///                square root is the instruction and, for a negative number, a call of the
+    ///                library that sets errno, and the values around it are kept for that call.
+    ///                Measured with Clang 22.1 for win-11-x64 on a ray tracer (SimpleRayBench):
+    ///                11 % less run time (2.23 s to 1.99 s) where the function with the square
+    ///                root is called in the inner loop, and nothing that can be measured where
+    ///                it is inlined there. It is for every program these compilers build, the
+    ///                hosted platforms included.
+    ///   MSVC         nothing. It has no such option: its /fp:fast does this and also changes
+    ///                what a float is computed to. The square root as the instruction alone
+    ///                (_mm_sqrt_ss in place of sqrtf) was measured on the same program and
+    ///                gained nothing (2.09 s and 2.14 s), so the runtime calls sqrtf there too.
+    /// </summary>
+    public static IReadOnlyList<string> MathOptions(CToolchain toolchain)
+    {
+        return toolchain.Kind == CCompilerKind.Msvc ? Array.Empty<string>() : new[] { "-fno-math-errno" };
     }
 
     /// <summary>

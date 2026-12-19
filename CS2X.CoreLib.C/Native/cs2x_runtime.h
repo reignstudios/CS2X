@@ -60,6 +60,30 @@
 #endif
 
 /*
+ * CS2X_AGGRESSIVE_INLINING is on the static functions of generated code whose C# method has
+ * [MethodImpl(MethodImplOptions.AggressiveInlining)], and nothing in C89, which has no word
+ * for it.
+ *
+ * GCC and Clang get the "inline" of C99. It is a hint, as the attribute is in C#: the compiler
+ * weighs the function as one its author wants inlined and still decides by itself. Their
+ * "always inline" gained nothing over it. Visual C++ gets __forceinline, because its "inline"
+ * weighs too little. Measured on a ray tracer whose inner functions have the attribute
+ * (SimpleRayBench; without the word, with "inline", with the "always inline" of the compiler):
+ *
+ *   Clang 22.1          1.99 s   1.80 s   1.82 s
+ *   Visual C++ 14.52    2.60 s   2.08 s   1.88 s
+ */
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 199901L
+#if defined(_MSC_VER) && !defined(__clang__)
+#define CS2X_AGGRESSIVE_INLINING __forceinline
+#else
+#define CS2X_AGGRESSIVE_INLINING inline
+#endif
+#else
+#define CS2X_AGGRESSIVE_INLINING
+#endif
+
+/*
  * CS2X_LINUX: the program is for Linux itself. The compilers of the hosted platforms are not
  * meant, whatever they define: a program there has the system of its host, and nothing of
  * what this runtime uses of Linux (mmap, signals, the contexts of the C library).
@@ -514,12 +538,27 @@ void cs2x_console_write_line(cs2x_string* text);
 void cs2x_console_error_write_line(cs2x_string* text);
 
 void cs2x_array_copy(cs2x_array* source, cs2x_int32 source_index, cs2x_array* destination, cs2x_int32 destination_index, cs2x_int32 length);
+cs2x_object* cs2x_array_clone(cs2x_array* array);
 
 CS2X_NORETURN void cs2x_environment_exit(cs2x_int32 code);
 
 cs2x_double cs2x_math_pow(cs2x_double value, cs2x_double power);
 cs2x_double cs2x_math_sin(cs2x_double value);
 cs2x_double cs2x_math_cos(cs2x_double value);
+
+/*
+ * System.MathF. With C99 or later these are the float functions of the C library (powf,
+ * sinf, cosf, and sqrtf, floorf, ceilf and rintf among the small functions below), which is
+ * what .NET calls: a float is computed as a float, faster than as a double, and to the same
+ * digits as in .NET wherever the C library is the one .NET uses. C89 has no float functions,
+ * so there each is the double function with its result made a float again. The square
+ * root, the floor, the ceiling and the rounding are the same float both ways. The power,
+ * the sine and the cosine can differ in their last digit, because a float function need not
+ * round as the double function does.
+ */
+cs2x_single cs2x_mathf_pow(cs2x_single value, cs2x_single power);
+cs2x_single cs2x_mathf_sin(cs2x_single value);
+cs2x_single cs2x_mathf_cos(cs2x_single value);
 
 cs2x_int32 cs2x_random_seed(void);
 
@@ -548,6 +587,11 @@ cs2x_char cs2x_string_get_char(cs2x_string* text, cs2x_int32 index);
 cs2x_double cs2x_math_sqrt(cs2x_double value);
 cs2x_double cs2x_math_floor(cs2x_double value);
 cs2x_double cs2x_math_ceiling(cs2x_double value);
+cs2x_double cs2x_math_round(cs2x_double value);
+cs2x_single cs2x_mathf_sqrt(cs2x_single value);
+cs2x_single cs2x_mathf_floor(cs2x_single value);
+cs2x_single cs2x_mathf_ceiling(cs2x_single value);
+cs2x_single cs2x_mathf_round(cs2x_single value);
 
 #else
 
@@ -595,6 +639,34 @@ CS2X_SMALL cs2x_char cs2x_string_get_char(cs2x_string* text, cs2x_int32 index)
 CS2X_SMALL cs2x_double cs2x_math_sqrt(cs2x_double value) { return sqrt(value); }
 CS2X_SMALL cs2x_double cs2x_math_floor(cs2x_double value) { return floor(value); }
 CS2X_SMALL cs2x_double cs2x_math_ceiling(cs2x_double value) { return ceil(value); }
+
+/*
+ * Math.Round and MathF.Round: the whole number nearest to the value, and the even one of the
+ * two when the value is halfway between them. C99 has it as rint, which rounds the way the
+ * processor is set to round, and nothing in a CS2X program sets that to anything but "to
+ * nearest, ties to even", the way a program starts. C89 has no such function, so there it
+ * is made of floor: the difference between a value and its floor is exact, so the halfway
+ * case is found exactly. A value from -0.5 to -0.0 gives -0.0 both ways, as in .NET.
+ */
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 199901L
+CS2X_SMALL cs2x_double cs2x_math_round(cs2x_double value) { return rint(value); }
+CS2X_SMALL cs2x_single cs2x_mathf_sqrt(cs2x_single value) { return sqrtf(value); }
+CS2X_SMALL cs2x_single cs2x_mathf_floor(cs2x_single value) { return floorf(value); }
+CS2X_SMALL cs2x_single cs2x_mathf_ceiling(cs2x_single value) { return ceilf(value); }
+CS2X_SMALL cs2x_single cs2x_mathf_round(cs2x_single value) { return rintf(value); }
+#else
+CS2X_SMALL cs2x_double cs2x_math_round(cs2x_double value)
+{
+    cs2x_double whole = floor(value);
+    cs2x_double rest = value - whole;
+    if (rest > 0.5 || (rest == 0.5 && floor(whole * 0.5) * 2.0 != whole)) whole += 1.0;
+    return whole == 0.0 && value < 0.0 ? -0.0 : whole;
+}
+CS2X_SMALL cs2x_single cs2x_mathf_sqrt(cs2x_single value) { return (cs2x_single)sqrt((cs2x_double)value); }
+CS2X_SMALL cs2x_single cs2x_mathf_floor(cs2x_single value) { return (cs2x_single)floor((cs2x_double)value); }
+CS2X_SMALL cs2x_single cs2x_mathf_ceiling(cs2x_single value) { return (cs2x_single)ceil((cs2x_double)value); }
+CS2X_SMALL cs2x_single cs2x_mathf_round(cs2x_single value) { return (cs2x_single)cs2x_math_round((cs2x_double)value); }
+#endif
 
 #endif /* CS2X_SMALL */
 

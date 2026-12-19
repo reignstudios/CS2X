@@ -895,12 +895,35 @@ void cs2x_array_copy(cs2x_array* source, cs2x_int32 source_index, cs2x_array* de
         (size_t)type->size * (size_t)length);
 }
 
+/* Array.Clone: an array of the same type with the same memory after its header. */
+cs2x_object* cs2x_array_clone(cs2x_array* array)
+{
+    const cs2x_type* type = array->object.type;
+    cs2x_array* copy = cs2x_array_new(type, array->length);
+    if (array->length > 0)
+    {
+        memcpy((char*)copy + type->data_offset, (char*)array + type->data_offset, (size_t)type->size * (size_t)array->length);
+    }
+    return (cs2x_object*)copy;
+}
+
 /* ---- Math --------------------------------------------------------------------------------- */
 
-/* cs2x_math_sqrt, cs2x_math_floor and cs2x_math_ceiling are small functions of cs2x_runtime.h. */
+/* The square root, the floor, the ceiling and the rounding are small functions of cs2x_runtime.h. */
 cs2x_double cs2x_math_pow(cs2x_double value, cs2x_double power) { return pow(value, power); }
 cs2x_double cs2x_math_sin(cs2x_double value) { return sin(value); }
 cs2x_double cs2x_math_cos(cs2x_double value) { return cos(value); }
+
+/* System.MathF: the float functions of C99, and the double functions in C89, which has no others (cs2x_runtime.h). */
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 199901L
+cs2x_single cs2x_mathf_pow(cs2x_single value, cs2x_single power) { return powf(value, power); }
+cs2x_single cs2x_mathf_sin(cs2x_single value) { return sinf(value); }
+cs2x_single cs2x_mathf_cos(cs2x_single value) { return cosf(value); }
+#else
+cs2x_single cs2x_mathf_pow(cs2x_single value, cs2x_single power) { return (cs2x_single)pow((cs2x_double)value, (cs2x_double)power); }
+cs2x_single cs2x_mathf_sin(cs2x_single value) { return (cs2x_single)sin((cs2x_double)value); }
+cs2x_single cs2x_mathf_cos(cs2x_single value) { return (cs2x_single)cos((cs2x_double)value); }
+#endif
 
 /* ---- Random ------------------------------------------------------------------------------- */
 
