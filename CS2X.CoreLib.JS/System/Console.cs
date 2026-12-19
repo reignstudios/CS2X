@@ -50,6 +50,18 @@ namespace System
     {
         [CS2X.Native("cs2x_environment_exit")]
         public static extern void Exit(int exitCode);
+
+        /// <summary>
+        /// How many logical processors the engine says the machine has: what node.js gives
+        /// (os.availableParallelism(), the processors it lists before version 18.14),
+        /// navigator.hardwareConcurrency in a browser (which a browser may make smaller
+        /// than the truth), and 1 where the engine does not say. It is asked once, the first
+        /// time, and the same number is given after that.
+        /// </summary>
+        public static int ProcessorCount { get { return GetProcessorCount(); } }
+
+        [CS2X.Native("cs2x_processor_count")]
+        private static extern int GetProcessorCount();
     }
 
     /// <summary>

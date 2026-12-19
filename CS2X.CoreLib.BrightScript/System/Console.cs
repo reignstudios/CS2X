@@ -50,6 +50,13 @@ namespace System
     {
         [CS2X.Native("cs2x_environment_exit")]
         public static extern void Exit(int exitCode);
+
+        /// <summary>
+        /// 1, on every Roku device: a channel runs on one thread, whatever processor the device
+        /// has, and the threads of a program are emulated on it. BrightScript has nothing that
+        /// says how many processors there are.
+        /// </summary>
+        public static int ProcessorCount { get { return 1; } }
     }
 
     /// <summary>

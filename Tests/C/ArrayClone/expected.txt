@@ -1,9 +1,0 @@
-1 2 3 4 500 | 100 2 3 4 5 | True 5
-0.5 0 0 light 0 | 0.5 0 0 light 0
-1.5 -1 1000 light 1 | 99 -1 1000 moved
-2.5 -2 -1 light 2 | 2.5 -2 2000 light 2
-10 True 3 | 10 True 30 | True
-one two three | one zwei three
-9223372036854775807 -9223372036854775808 0 1.5 -2.25 255 0 127
-0 True
-1 2 3 4 500 0 True

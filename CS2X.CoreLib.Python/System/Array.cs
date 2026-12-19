@@ -54,6 +54,17 @@ namespace System
         private static extern void Extend(Array array, Array added);
 
         /// <summary>
+        /// A new array of the same type and length with the same elements: the values of an
+        /// array of numbers or structs, and the references of an array of objects, which then
+        /// refer to the same objects. Where the call says what the array holds, the emitter
+        /// writes the copy for it: the slice of the whole list ("array[:]") for numbers and
+        /// references, and a new object for each struct (cs2x_array_clone_structs). The
+        /// function named here is for an array whose element type the call does not say.
+        /// </summary>
+        [CS2X.Native("cs2x_array_clone")]
+        public extern object Clone();
+
+        /// <summary>
         /// An array with no elements, the same one at every call for an element type, as in
         /// .NET. A program has one for each element type it asks for.
         /// </summary>

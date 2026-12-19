@@ -7,9 +7,9 @@ using Xunit;
 namespace CS2X.Tests;
 
 /// <summary>
-/// What only the core library of the C target has (DOCS.md, "The core library: differences
-/// from .NET"): System.Diagnostics.Stopwatch with System.TimeSpan, System.IO.FileStream,
-/// Environment.ProcessorCount, Array.Clone, the float functions of System.MathF, and
+/// What the core library of the C target has in native code of its own (DOCS.md, "The core
+/// library: differences from .NET"): System.Diagnostics.Stopwatch with System.TimeSpan,
+/// System.IO.FileStream, Environment.ProcessorCount, the float functions of System.MathF, and
 /// [MethodImpl(MethodImplOptions.AggressiveInlining)] as a wish to the C compiler. The programs
 /// are under Tests/C; each prints what .NET prints (Tests\reference.ps1 makes expected.txt from
 /// .NET), and is built in the forms generated C has: a single file and many, as the C standard
@@ -18,7 +18,8 @@ namespace CS2X.Tests;
 ///
 /// The members every target has (Math.Clamp, Math.Round, MathF.Round, Array.Empty,
 /// Random.NextSingle, Encoding.ASCII, the attribute) are the program Tests/Apps/LibraryMembers,
-/// which the tests of every target run.
+/// and Array.Clone is the program Tests/Apps/ArrayClone; the tests of every target run both.
+/// CoreLibraryTargetTests runs the clock and the number of processors on the other targets.
 /// </summary>
 public sealed class CoreLibraryTests
 {
@@ -27,7 +28,7 @@ public sealed class CoreLibraryTests
 
     // TimedWorkers uses the clock, the files and the number of processors in a program with threads: in a single
     // file their native code is one C file with the thread runtime, and no name of one may be a name of another.
-    private static readonly string[] Programs = { "Stopwatch", "Files", "MathFloat", "ArrayClone", "Inlining", "TimedWorkers" };
+    private static readonly string[] Programs = { "Stopwatch", "Files", "MathFloat", "Inlining", "TimedWorkers" };
 
     private static readonly string[] Forms = { "single", "multi", "c89" };
 
@@ -130,7 +131,7 @@ public sealed class CoreLibraryTests
 
     public static IEnumerable<TheoryDataRow<string, string>> HostedBuilds()
     {
-        foreach (string program in new[] { "Stopwatch", "Files", "MathFloat", "ArrayClone", "Inlining", "Processors", "TimedWorkers" })
+        foreach (string program in new[] { "Stopwatch", "Files", "MathFloat", "Inlining", "Processors", "TimedWorkers" })
         {
             yield return new TheoryDataRow<string, string>("wasm-2.0", program);
             yield return new TheoryDataRow<string, string>("asmjs", program);

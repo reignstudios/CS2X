@@ -49,6 +49,30 @@ public final class Arrays
         return java.util.Arrays.copyOf((boolean[])array, length);
     }
 
+    /**
+     * Array.Clone: the clone() of the Java array, which the virtual machine copies as one
+     * block and which keeps the class of the array. An array of structs holds one object per
+     * element, so each element of the new array then gets an object of its own with the value.
+     */
+    public static java.lang.Object clone(java.lang.Object array)
+    {
+        if (array instanceof int[] values) return values.clone();
+        if (array instanceof Value[] values)
+        {
+            Value[] result = values.clone();
+            for (int i = 0; i < result.length; i++) result[i] = (Value)result[i].$copy();
+            return result;
+        }
+        if (array instanceof java.lang.Object[] values) return values.clone();
+        if (array instanceof byte[] values) return values.clone();
+        if (array instanceof char[] values) return values.clone();
+        if (array instanceof long[] values) return values.clone();
+        if (array instanceof double[] values) return values.clone();
+        if (array instanceof float[] values) return values.clone();
+        if (array instanceof short[] values) return values.clone();
+        return ((boolean[])array).clone();
+    }
+
     /** Array.Copy with --argument-checks. */
     public static void copyChecked(java.lang.Object source, int sourceIndex, java.lang.Object destination, int destinationIndex, int length)
     {

@@ -50,6 +50,17 @@ namespace System
     {
         [CS2X.Native("cs2x_environment_exit")]
         public static extern void Exit(int exitCode);
+
+        /// <summary>
+        /// How many logical processors Python says the machine has, asked at each call
+        /// (os.cpu_count() on Python 3, multiprocessing.cpu_count() on Python 2.7); 1 where
+        /// Python does not say. Unlike .NET it is not made smaller by the processors the
+        /// program is bound to or by the limit of a container.
+        /// </summary>
+        public static int ProcessorCount { get { return GetProcessorCount(); } }
+
+        [CS2X.Native("cs2x_processor_count")]
+        private static extern int GetProcessorCount();
     }
 
     /// <summary>

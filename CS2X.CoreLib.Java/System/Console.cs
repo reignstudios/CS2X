@@ -50,6 +50,17 @@ namespace System
     {
         [CS2X.Native("cs2x.runtime.Console.exit")]
         public static extern void Exit(int exitCode);
+
+        /// <summary>
+        /// How many processors the Java virtual machine has for this program, asked of it at
+        /// each call (Runtime.availableProcessors()): the logical processors of the machine,
+        /// made smaller by the processors the program is bound to and by the limit of a
+        /// container, as in .NET.
+        /// </summary>
+        public static int ProcessorCount { get { return AvailableProcessors(); } }
+
+        [CS2X.Native("java.lang.Runtime.getRuntime().availableProcessors()")]
+        private static extern int AvailableProcessors();
     }
 
     /// <summary>

@@ -1,0 +1,17 @@
+1 2 3 4 500 | 100 2 3 4 5 | True 5
+9223372036854775807 -9223372036854775808 0 1.5 -2.25 255 0 127
+True False 3 abc -32768 32767 65535 1 -128 127
+4000000000 5 1099511627776 3 2 1.5 -0.25
+0 True
+1 2 3 4 500 9223372036854775807 3 0 True
+0.5 0 0 light 0 | 0.5 0 0 light 0
+1.5 -1 1000 light 1 | 99 -1 1000 moved
+2.5 -2 -1 light 2 | 2.5 -2 2000 light 2
+0 light 0 -1 0 | 5 copy 1.5 11
+0 10 late | 77 78 light 1 2 | 0
+1 zwei | 10 two
+10 True 3 | 10 True 30 | True 3
+one two three | one zwei three
+7 2 3 True | 7 2 8 9 True 3
+3 True True 3 first True
+4 5 6 first second ab True
