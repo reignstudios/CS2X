@@ -3,7 +3,7 @@
 # CS2X
 C# subset compiled to non .NET languages or platforms. (Powered by Roslyn)<br>
 NOTE: <a href="https://github.com/reignstudios/IL2X">IL2X</a> is a feature rich .NET AOT runtime if you're looking for that.<br>
-See [Docs](DOCS.md) for usage!
+See [Docs](DOCS.md) for usage, and the [Spec](SPEC.md) for how the CS2X runtime differs from the other C# runtimes!
 
 ## Support
 
