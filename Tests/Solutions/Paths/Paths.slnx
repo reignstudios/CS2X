@@ -1,0 +1,7 @@
+<Solution>
+  <Folder Name="/Programs/">
+    <Project Path="App/App.csproj" />
+  </Folder>
+  <Project Path="Library/Library.csproj" />
+  <Project Path="Tool/Tool.csproj" />
+</Solution>

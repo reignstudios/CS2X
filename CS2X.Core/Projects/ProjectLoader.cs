@@ -12,6 +12,16 @@ public sealed class ProjectLoadException : Exception
 }
 
 /// <summary>
+/// Where the program of a run comes from (<see cref="ProjectLoader.ResolveProgram"/>): its project
+/// file, and the solution it was found in, if it was.
+/// </summary>
+public sealed record ProgramSource(string ProjectFile, SolutionFile? Solution)
+{
+    /// <summary>The properties of the solution, which every project of the program is loaded with, or null without a solution.</summary>
+    public IReadOnlyDictionary<string, string>? Properties => Solution?.Properties;
+}
+
+/// <summary>
 /// Loads SDK-style .csproj files without MSBuild.
 ///
 /// CS2X needs only a small part of a project: its source files, project references, a few compiler
@@ -22,7 +32,7 @@ public sealed class ProjectLoadException : Exception
 ///
 /// The caller can give properties of the build ("global properties" in MSBuild): each is set in
 /// every project that is loaded, the referenced ones included, and no project file changes it.
-/// CS2X sets one, <see cref="TargetProperty"/>.
+/// CS2X sets one, <see cref="TargetProperty"/>, and those of the solution a program was found in (<see cref="SolutionFile.Properties"/>).
 /// </summary>
 public sealed class ProjectLoader
 {
@@ -66,6 +76,125 @@ public sealed class ProjectLoader
                 : $"More than one .csproj file was found in '{fullPath}'. Pass the project file explicitly.");
         }
         throw new ProjectLoadException($"Project '{fullPath}' does not exist.");
+    }
+
+    /// <summary>
+    /// The project of the program a command line names: a project file, a solution file (.sln or
+    /// .slnx), or a directory with one project file or, when it has none, one solution file.
+    ///
+    /// A run builds one program, so a solution has to lead to one project. Its programs are the
+    /// projects that reference the core library of the target (<paramref name="coreLibrary"/>:
+    /// the name of its project, or a name that goes on with "." after it, as CS2X.CoreLib.C.Micro
+    /// does after CS2X.CoreLib.C) and, for a target whose programs start at Main, are executables.
+    /// Tools, tests and programs of other targets in the same solution are none of them. One such
+    /// project is the program; with several, <paramref name="projectName"/> ("--project") says
+    /// which, and it can name any C# project of the solution, so that one that is no program gets
+    /// the error of the compiler that says why.
+    /// </summary>
+    /// <param name="properties">The properties of the build the target loads its projects with.</param>
+    /// <param name="targetName">The name of the target, for the messages.</param>
+    public static ProgramSource ResolveProgram(
+        string path, string? projectName, IReadOnlyDictionary<string, string>? properties, string coreLibrary, bool startsAtMain, string targetName)
+    {
+        string fullPath = Path.GetFullPath(path);
+        string? solutionFile = null;
+        if (File.Exists(fullPath))
+        {
+            if (SolutionFile.IsSolution(fullPath)) solutionFile = fullPath;
+        }
+        else if (Directory.Exists(fullPath) && Directory.GetFiles(fullPath, "*.csproj").Length == 0)
+        {
+            // "*.sln" would also find the .slnx files on Windows, so the extension is compared here.
+            string[] solutions = Directory.GetFiles(fullPath).Where(SolutionFile.IsSolution).ToArray();
+            if (solutions.Length > 1) throw new ProjectLoadException($"More than one solution file was found in '{fullPath}'. Pass the solution file explicitly.");
+            if (solutions.Length == 0) throw new ProjectLoadException($"No .csproj file and no solution file (.sln, .slnx) was found in '{fullPath}'.");
+            solutionFile = solutions[0];
+        }
+
+        if (solutionFile == null)
+        {
+            string projectFile = ResolveProjectFile(path);
+            if (projectName != null) throw new ProjectLoadException($"'--project {projectName}' chooses a project of a solution, and '{projectFile}' is a project. Leave the option out.");
+            return new ProgramSource(projectFile, null);
+        }
+
+        SolutionFile solution = SolutionFile.Read(solutionFile);
+        if (projectName != null) return new ProgramSource(NamedProject(solution, projectName), solution);
+
+        Dictionary<string, string> all = WithProperties(properties, solution.Properties);
+        var programs = new List<string>();
+        var loader = new ProjectLoader(all);
+        foreach (string projectFile in solution.Projects)
+        {
+            ProjectInfo project;
+            try
+            {
+                project = loader.LoadProject(projectFile);
+            }
+            catch (ProjectLoadException)
+            {
+                // A project that cannot be read is no program of this run. The loader may hold half of it, so the next project gets a new one.
+                loader = new ProjectLoader(all);
+                continue;
+            }
+            if (startsAtMain && !project.IsExecutable) continue;
+            if (project.GetBuildOrder().Any(part => !ReferenceEquals(part, project) && IsCoreLibrary(part, coreLibrary))) programs.Add(projectFile);
+        }
+
+        if (programs.Count == 1) return new ProgramSource(programs[0], solution);
+
+        string what = startsAtMain ? "an executable (OutputType Exe) that references" : "a project that references";
+        if (programs.Count == 0)
+        {
+            throw new ProjectLoadException(
+                $"Solution '{solution.File}' has no program for the target '{targetName}': such a program is {what} the core library {coreLibrary}. " +
+                "Name the project with --project <name>, or pass the project file.");
+        }
+        throw new ProjectLoadException(
+            $"Solution '{solution.File}' has {programs.Count} programs for the target '{targetName}', and a run builds one: " +
+            string.Join(", ", programs.Select(Path.GetFileNameWithoutExtension)) + ". Name one with --project <name>.");
+    }
+
+    /// <summary>The properties of a build with those of the solution a project was found in.</summary>
+    public static Dictionary<string, string> WithProperties(IReadOnlyDictionary<string, string>? properties, IReadOnlyDictionary<string, string>? more)
+    {
+        var all = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (properties != null) foreach (KeyValuePair<string, string> property in properties) all[property.Key] = property.Value;
+        if (more != null) foreach (KeyValuePair<string, string> property in more) all[property.Key] = property.Value;
+        return all;
+    }
+
+    private static bool IsCoreLibrary(ProjectInfo project, string coreLibrary)
+    {
+        string name = Path.GetFileNameWithoutExtension(project.ProjectFile) ?? project.Name;
+        return string.Equals(name, coreLibrary, StringComparison.OrdinalIgnoreCase) || name.StartsWith(coreLibrary + ".", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>The project of a solution that "--project" names: by the name of its file, with or without ".csproj", or by its path.</summary>
+    private static string NamedProject(SolutionFile solution, string projectName)
+    {
+        string name = projectName.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase) ? projectName.Substring(0, projectName.Length - ".csproj".Length) : projectName;
+        List<string> found;
+        if (name.IndexOfAny(new[] { '/', '\\' }) >= 0)
+        {
+            string file = ItemPath(name) + ".csproj";
+            string here = Path.GetFullPath(file);
+            string inSolution = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(solution.File)!, file));
+            found = solution.Projects.Where(project => string.Equals(project, here, StringComparison.OrdinalIgnoreCase) || string.Equals(project, inSolution, StringComparison.OrdinalIgnoreCase)).ToList();
+        }
+        else
+        {
+            found = solution.Projects.Where(project => string.Equals(Path.GetFileNameWithoutExtension(project), name, StringComparison.OrdinalIgnoreCase)).ToList();
+        }
+
+        if (found.Count == 1) return found[0];
+        if (found.Count == 0)
+        {
+            throw new ProjectLoadException(
+                $"Solution '{solution.File}' has no C# project '{projectName}'. Its projects are: {string.Join(", ", solution.Projects.Select(Path.GetFileNameWithoutExtension))}.");
+        }
+        throw new ProjectLoadException(
+            $"Solution '{solution.File}' has {found.Count} projects named '{projectName}'. Name one by its path: {string.Join(", ", found.Select(project => Path.GetRelativePath(Path.GetDirectoryName(solution.File)!, project)))}.");
     }
 
     private ProjectInfo LoadProject(string projectFile)

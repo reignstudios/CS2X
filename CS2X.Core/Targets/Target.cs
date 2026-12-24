@@ -40,6 +40,17 @@ public sealed class Target
     /// </summary>
     public Platform? DefaultPlatform { get; }
 
+    /// <summary>
+    /// The name of the project of the core library of the target: "CS2X.CoreLib.C". A project is a
+    /// program of the target when it references that library, or one whose name goes on with "."
+    /// after it (CS2X.CoreLib.C.Micro), which is how the program of a solution is found
+    /// (<see cref="Projects.ProjectLoader.ResolveProgram"/>).
+    /// </summary>
+    public string CoreLibrary { get; init; } = "";
+
+    /// <summary>False for a target whose programs have no Main (HLSL): a program is then a library.</summary>
+    public bool StartsAtMain { get; init; } = true;
+
     /// <summary>The name the user gives to "cs2x --target": "c".</summary>
     public string Name { get; }
 

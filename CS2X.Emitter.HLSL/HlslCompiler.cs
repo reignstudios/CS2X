@@ -45,7 +45,7 @@ public static class HlslCompiler
         "HLSL source: the shaders of a project, each as one file with its vertex and its pixel function and a file of metadata next to it, which fxc or dxc compiles",
         "HLSL platforms (a version of HLSL: hlsl-1.1, hlsl-1.2, hlsl-1.3, hlsl-1.4, hlsl-2.0, hlsl-3.0, hlsl-4.0, hlsl-4.1, hlsl-5.0, hlsl-5.1, hlsl-6.0)",
         platform => platform is HlslPlatform,
-        DefaultPlatform);
+        DefaultPlatform) { CoreLibrary = "CS2X.CoreLib.HLSL", StartsAtMain = false };
 
     public const string EmitErrorId = "CS2X8001";
 
@@ -77,10 +77,10 @@ public static class HlslCompiler
     /// <summary>What every project file of an HLSL build sees: the name of the target, so that a project references CS2X.CoreLib.HLSL.</summary>
     public static IReadOnlyDictionary<string, string> BuildProperties { get; } = new Dictionary<string, string> { [ProjectLoader.TargetProperty] = Target.Name };
 
-    public static HlslCompileResult Compile(string projectPath, string outputDirectory, HlslEmitterOptions? options = null)
+    public static HlslCompileResult Compile(string projectPath, string outputDirectory, HlslEmitterOptions? options = null, IReadOnlyDictionary<string, string>? solution = null)
     {
         if (UnsupportedPlatform(options) is HlslCompileResult unsupported) return unsupported;
-        FrontEndResult front = FrontEnd.Load(projectPath, Analyzers?.Invoke(), HlslEmitter.BuildSymbols(options), BuildProperties, Roots);
+        FrontEndResult front = FrontEnd.Load(projectPath, Analyzers?.Invoke(), HlslEmitter.BuildSymbols(options), ProjectLoader.WithProperties(BuildProperties, solution), Roots);
         return Emit(front, outputDirectory, options);
     }
 

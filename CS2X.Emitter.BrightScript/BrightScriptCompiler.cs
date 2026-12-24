@@ -45,7 +45,7 @@ public static class BrightScriptCompiler
         "BrightScript source: a Roku channel with one source file, which a Roku device runs",
         "Roku platforms (Roku OS from a version on: roku-11.5, roku-9.4, roku-7.1)",
         platform => platform is RokuPlatform,
-        DefaultPlatform);
+        DefaultPlatform) { CoreLibrary = "CS2X.CoreLib.BrightScript" };
 
     public const string EmitErrorId = "CS2X7001";
 
@@ -64,10 +64,10 @@ public static class BrightScriptCompiler
     /// <summary>What every project file of a BrightScript build sees: the name of the target, so that a project references CS2X.CoreLib.BrightScript.</summary>
     public static IReadOnlyDictionary<string, string> BuildProperties { get; } = new Dictionary<string, string> { [ProjectLoader.TargetProperty] = Target.Name };
 
-    public static BrightScriptCompileResult Compile(string projectPath, string outputDirectory, BrightScriptEmitterOptions? options = null)
+    public static BrightScriptCompileResult Compile(string projectPath, string outputDirectory, BrightScriptEmitterOptions? options = null, IReadOnlyDictionary<string, string>? solution = null)
     {
         if (UnsupportedPlatform(options) is BrightScriptCompileResult unsupported) return unsupported;
-        FrontEndResult front = FrontEnd.Load(projectPath, Analyzers?.Invoke(), BrightScriptEmitter.BuildSymbols(options), BuildProperties);
+        FrontEndResult front = FrontEnd.Load(projectPath, Analyzers?.Invoke(), BrightScriptEmitter.BuildSymbols(options), ProjectLoader.WithProperties(BuildProperties, solution));
         return Emit(front, outputDirectory, options);
     }
 

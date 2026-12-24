@@ -63,6 +63,8 @@ public static class Program
         if (args[0] == "platforms") return ListPlatforms();
 
         string? project = null;
+        // The project of a solution that is the program, where the solution has several.
+        string? projectName = null;
         string? output = null;
         string? boehm = null;
         // One compiler for a run: another compiler is another run of cs2x.
@@ -105,6 +107,9 @@ public static class Program
 
             switch (argument)
             {
+                case "--project":
+                    if ((projectName = Next()) == null) return ExitUsage;
+                    break;
                 case "-o":
                 case "--output":
                     if ((output = Next()) == null) return ExitUsage;
@@ -391,27 +396,27 @@ public static class Program
 
         if (ReferenceEquals(target, JSCompiler.Target))
         {
-            return BuildJavaScript(project, output, emitterOptions, onlyC, run, debug: !optimize, quiet, programArguments);
+            return BuildJavaScript(project, projectName, output, emitterOptions, onlyC, run, debug: !optimize, quiet, programArguments);
         }
 
         if (ReferenceEquals(target, JavaCompiler.Target))
         {
-            return BuildJava(project, output, emitterOptions, notForJava, compiler, run, debug: !optimize, quiet, programArguments);
+            return BuildJava(project, projectName, output, emitterOptions, notForJava, compiler, run, debug: !optimize, quiet, programArguments);
         }
 
         if (ReferenceEquals(target, PythonCompiler.Target))
         {
-            return BuildPython(project, output, emitterOptions, notForPython, run, debug: !optimize, quiet, programArguments);
+            return BuildPython(project, projectName, output, emitterOptions, notForPython, run, debug: !optimize, quiet, programArguments);
         }
 
         if (ReferenceEquals(target, BrightScriptCompiler.Target))
         {
-            return BuildBrightScript(project, output, emitterOptions, notForBrightScript, noTryCatch, run, debug: !optimize, quiet, programArguments);
+            return BuildBrightScript(project, projectName, output, emitterOptions, notForBrightScript, noTryCatch, run, debug: !optimize, quiet, programArguments);
         }
 
         if (ReferenceEquals(target, HlslCompiler.Target))
         {
-            return BuildHlsl(project, output, emitterOptions.Platform, options, compiler, debug: !optimize, quiet);
+            return BuildHlsl(project, projectName, output, emitterOptions.Platform, options, compiler, debug: !optimize, quiet);
         }
 
         if (!string.Equals(emitterOptions.GarbageCollector, CEmitter.PortableCollector, StringComparison.OrdinalIgnoreCase)
@@ -464,20 +469,13 @@ public static class Program
         // A program as LLVM IR is built with Clang: the option names the compiler where the command line names none.
         if (llvmJit && compiler is null or "auto") compiler = "clang";
 
-        string projectFile;
-        try
-        {
-            projectFile = ProjectLoader.ResolveProjectFile(project);
-        }
-        catch (ProjectLoadException exception)
-        {
-            Console.Error.WriteLine(CompilerDiagnostic.Error(FrontEnd.ProjectErrorId, exception.Message));
-            return ExitCompileError;
-        }
+        ProgramSource? source = ResolveProgram(project, projectName, CCompiler.Target, null);
+        if (source == null) return ExitCompileError;
+        string projectFile = source.ProjectFile;
 
         output ??= Path.Combine(Path.GetDirectoryName(projectFile)!, "obj", "cs2x");
 
-        CCompileResult compiled = CCompiler.Compile(projectFile, output, emitterOptions);
+        CCompileResult compiled = CCompiler.Compile(projectFile, output, emitterOptions, source.Properties);
         foreach (CompilerDiagnostic diagnostic in compiled.Diagnostics)
         {
             // Standard output is reserved for the program's own output when --run is used.
@@ -611,7 +609,7 @@ public static class Program
     }
 
     /// <summary>"cs2x --target js": writes the program as one JavaScript file, and runs it with node.js for --run.</summary>
-    private static int BuildJavaScript(string project, string? output, CEmitterOptions given, List<string> onlyC, bool run, bool debug, bool quiet, List<string> programArguments)
+    private static int BuildJavaScript(string project, string? projectName, string? output, CEmitterOptions given, List<string> onlyC, bool run, bool debug, bool quiet, List<string> programArguments)
     {
         if (onlyC.Count > 0)
         {
@@ -640,20 +638,13 @@ public static class Program
             StackNulling = given.StackNulling
         };
 
-        string projectFile;
-        try
-        {
-            projectFile = ProjectLoader.ResolveProjectFile(project);
-        }
-        catch (ProjectLoadException exception)
-        {
-            Console.Error.WriteLine(CompilerDiagnostic.Error(FrontEnd.ProjectErrorId, exception.Message));
-            return ExitCompileError;
-        }
+        ProgramSource? source = ResolveProgram(project, projectName, JSCompiler.Target, JSCompiler.BuildProperties);
+        if (source == null) return ExitCompileError;
+        string projectFile = source.ProjectFile;
 
         output ??= Path.Combine(Path.GetDirectoryName(projectFile)!, "obj", "cs2x");
 
-        JSCompileResult compiled = JSCompiler.Compile(projectFile, output, options);
+        JSCompileResult compiled = JSCompiler.Compile(projectFile, output, options, source.Properties);
         foreach (CompilerDiagnostic diagnostic in compiled.Diagnostics)
         {
             // Standard output is reserved for the program's own output when --run is used.
@@ -711,7 +702,7 @@ public static class Program
     /// "cs2x --target java": writes the program as Java source, one file for each type. With
     /// --compiler javac (or auto) the JDK compiles it into one .jar, and --run runs that.
     /// </summary>
-    private static int BuildJava(string project, string? output, CEmitterOptions given, List<string> refused, string? compiler, bool run, bool debug, bool quiet, List<string> programArguments)
+    private static int BuildJava(string project, string? projectName, string? output, CEmitterOptions given, List<string> refused, string? compiler, bool run, bool debug, bool quiet, List<string> programArguments)
     {
         if (refused.Count > 0)
         {
@@ -745,20 +736,13 @@ public static class Program
             StackNulling = given.StackNulling
         };
 
-        string projectFile;
-        try
-        {
-            projectFile = ProjectLoader.ResolveProjectFile(project);
-        }
-        catch (ProjectLoadException exception)
-        {
-            Console.Error.WriteLine(CompilerDiagnostic.Error(FrontEnd.ProjectErrorId, exception.Message));
-            return ExitCompileError;
-        }
+        ProgramSource? source = ResolveProgram(project, projectName, JavaCompiler.Target, JavaCompiler.BuildProperties);
+        if (source == null) return ExitCompileError;
+        string projectFile = source.ProjectFile;
 
         output ??= Path.Combine(Path.GetDirectoryName(projectFile)!, "obj", "cs2x");
 
-        JavaCompileResult compiled = JavaCompiler.Compile(projectFile, output, options);
+        JavaCompileResult compiled = JavaCompiler.Compile(projectFile, output, options, source.Properties);
         foreach (CompilerDiagnostic diagnostic in compiled.Diagnostics)
         {
             // Standard output is reserved for the program's own output when --run is used.
@@ -821,7 +805,7 @@ public static class Program
     }
 
     /// <summary>"cs2x --target python": writes the program as one Python file, and runs it with Python for --run.</summary>
-    private static int BuildPython(string project, string? output, CEmitterOptions given, List<string> refused, bool run, bool debug, bool quiet, List<string> programArguments)
+    private static int BuildPython(string project, string? projectName, string? output, CEmitterOptions given, List<string> refused, bool run, bool debug, bool quiet, List<string> programArguments)
     {
         if (refused.Count > 0)
         {
@@ -850,20 +834,13 @@ public static class Program
             StackNulling = given.StackNulling
         };
 
-        string projectFile;
-        try
-        {
-            projectFile = ProjectLoader.ResolveProjectFile(project);
-        }
-        catch (ProjectLoadException exception)
-        {
-            Console.Error.WriteLine(CompilerDiagnostic.Error(FrontEnd.ProjectErrorId, exception.Message));
-            return ExitCompileError;
-        }
+        ProgramSource? source = ResolveProgram(project, projectName, PythonCompiler.Target, PythonCompiler.BuildProperties);
+        if (source == null) return ExitCompileError;
+        string projectFile = source.ProjectFile;
 
         output ??= Path.Combine(Path.GetDirectoryName(projectFile)!, "obj", "cs2x");
 
-        PythonCompileResult compiled = PythonCompiler.Compile(projectFile, output, options);
+        PythonCompileResult compiled = PythonCompiler.Compile(projectFile, output, options, source.Properties);
         foreach (CompilerDiagnostic diagnostic in compiled.Diagnostics)
         {
             // Standard output is reserved for the program's own output when --run is used.
@@ -917,7 +894,7 @@ public static class Program
     }
 
     /// <summary>"cs2x --target brightscript": writes the program as a Roku channel, and runs it in brs-node for --run.</summary>
-    private static int BuildBrightScript(string project, string? output, CEmitterOptions given, List<string> refused, bool noTryCatch, bool run, bool debug, bool quiet, List<string> programArguments)
+    private static int BuildBrightScript(string project, string? projectName, string? output, CEmitterOptions given, List<string> refused, bool noTryCatch, bool run, bool debug, bool quiet, List<string> programArguments)
     {
         if (refused.Count > 0)
         {
@@ -947,20 +924,13 @@ public static class Program
             NoTryCatch = noTryCatch
         };
 
-        string projectFile;
-        try
-        {
-            projectFile = ProjectLoader.ResolveProjectFile(project);
-        }
-        catch (ProjectLoadException exception)
-        {
-            Console.Error.WriteLine(CompilerDiagnostic.Error(FrontEnd.ProjectErrorId, exception.Message));
-            return ExitCompileError;
-        }
+        ProgramSource? source = ResolveProgram(project, projectName, BrightScriptCompiler.Target, BrightScriptCompiler.BuildProperties);
+        if (source == null) return ExitCompileError;
+        string projectFile = source.ProjectFile;
 
         output ??= Path.Combine(Path.GetDirectoryName(projectFile)!, "obj", "cs2x");
 
-        BrightScriptCompileResult compiled = BrightScriptCompiler.Compile(projectFile, output, options);
+        BrightScriptCompileResult compiled = BrightScriptCompiler.Compile(projectFile, output, options, source.Properties);
         foreach (CompilerDiagnostic diagnostic in compiled.Diagnostics)
         {
             // Standard output is reserved for the program's own output when --run is used.
@@ -1000,7 +970,7 @@ public static class Program
     {
         string? reason = option switch
         {
-            "-o" or "--output" or "--target" or "--platform" or "-c" or "--compiler" or "--debug" or "-q" or "--quiet" or "--single-file" => null,
+            "-o" or "--output" or "--project" or "--target" or "--platform" or "-c" or "--compiler" or "--debug" or "-q" or "--quiet" or "--single-file" => null,
             "--run" => "a shader is not a program that runs by itself: graphics hardware runs it when a program draws with it",
             "--gc" or "--bdwgc" or "--gc-min-allocation" => "a shader allocates nothing, so it has no garbage collector",
             "--multi-file" => "a shader is always one file of HLSL, with both of its stages",
@@ -1019,7 +989,7 @@ public static class Program
     }
 
     /// <summary>"cs2x --target hlsl": writes the shaders of the project as HLSL with their metadata, and compiles their stages.</summary>
-    private static int BuildHlsl(string project, string? output, Platform? given, List<string> written, string? compiler, bool debug, bool quiet)
+    private static int BuildHlsl(string project, string? projectName, string? output, Platform? given, List<string> written, string? compiler, bool debug, bool quiet)
     {
         foreach (string option in written)
         {
@@ -1063,20 +1033,13 @@ public static class Program
             return ExitUsage;
         }
 
-        string projectFile;
-        try
-        {
-            projectFile = ProjectLoader.ResolveProjectFile(project);
-        }
-        catch (ProjectLoadException exception)
-        {
-            Console.Error.WriteLine(CompilerDiagnostic.Error(FrontEnd.ProjectErrorId, exception.Message));
-            return ExitCompileError;
-        }
+        ProgramSource? source = ResolveProgram(project, projectName, HlslCompiler.Target, HlslCompiler.BuildProperties);
+        if (source == null) return ExitCompileError;
+        string projectFile = source.ProjectFile;
 
         output ??= Path.Combine(Path.GetDirectoryName(projectFile)!, "obj", "cs2x");
 
-        HlslCompileResult compiled = HlslCompiler.Compile(projectFile, output, options);
+        HlslCompileResult compiled = HlslCompiler.Compile(projectFile, output, options, source.Properties);
         foreach (CompilerDiagnostic diagnostic in compiled.Diagnostics) Console.Error.WriteLine(diagnostic);
         if (!compiled.Success || compiled.Emit == null)
         {
@@ -1353,6 +1316,23 @@ public static class Program
         return ExitSuccess;
     }
 
+    /// <summary>
+    /// The project of the program the command line names, and the solution it was found in
+    /// (ProjectLoader.ResolveProgram). Null after an error, which is written here.
+    /// </summary>
+    private static ProgramSource? ResolveProgram(string project, string? projectName, Target target, IReadOnlyDictionary<string, string>? properties)
+    {
+        try
+        {
+            return ProjectLoader.ResolveProgram(project, projectName, properties, target.CoreLibrary, target.StartsAtMain, target.Name);
+        }
+        catch (ProjectLoadException exception)
+        {
+            Console.Error.WriteLine(CompilerDiagnostic.Error(FrontEnd.ProjectErrorId, exception.Message));
+            return null;
+        }
+    }
+
     private static void PrintUsage()
     {
         Console.WriteLine(
@@ -1361,7 +1341,7 @@ public static class Program
             BrightScript or HLSL) for a platform
 
             Usage:
-              cs2x <project.csproj | directory> [options] [-- program arguments]
+              cs2x <project.csproj | solution.sln | solution.slnx | directory> [options] [-- program arguments]
               cs2x toolchains            list the C compilers, the BoehmGC source, the JDK, the Pythons,
                                          brs-node and the HLSL compilers that were found
               cs2x targets               list the targets (the outputs)
@@ -1453,6 +1433,12 @@ public static class Program
                                          on, long and ulong from hlsl-6.0 on, and a handful of
                                          functions in a pixel function before hlsl-2.0. What a
                                          version lacks is an error that names the version.
+                  --project <name>       for a solution with several programs: the project
+                                         to build, by the name of its project file (with or
+                                         without .csproj) or by its path. A solution with one
+                                         program needs no name: a program is an executable
+                                         project that references the core library of the
+                                         target (for the target hlsl: any such project)
               -o, --output <dir>         where to write the C, JavaScript, Java, Python,
                                          BrightScript or HLSL code, and the executable, the .jar
                                          or the compiled shaders when they are built

@@ -45,7 +45,7 @@ public static class PythonCompiler
         "Python source: one file that Python 3 or Python 2.7 runs",
         "Python platforms (Python 3 as python-3.4, Python 2.7 as python-2.7)",
         platform => platform is PythonPlatform,
-        DefaultPlatform);
+        DefaultPlatform) { CoreLibrary = "CS2X.CoreLib.Python" };
 
     public const string EmitErrorId = "CS2X6001";
 
@@ -64,10 +64,10 @@ public static class PythonCompiler
     /// <summary>What every project file of a Python build sees: the name of the target, so that a project references CS2X.CoreLib.Python.</summary>
     public static IReadOnlyDictionary<string, string> BuildProperties { get; } = new Dictionary<string, string> { [ProjectLoader.TargetProperty] = Target.Name };
 
-    public static PythonCompileResult Compile(string projectPath, string outputDirectory, PythonEmitterOptions? options = null)
+    public static PythonCompileResult Compile(string projectPath, string outputDirectory, PythonEmitterOptions? options = null, IReadOnlyDictionary<string, string>? solution = null)
     {
         if (UnsupportedPlatform(options) is PythonCompileResult unsupported) return unsupported;
-        FrontEndResult front = FrontEnd.Load(projectPath, Analyzers?.Invoke(), PythonEmitter.BuildSymbols(options), BuildProperties);
+        FrontEndResult front = FrontEnd.Load(projectPath, Analyzers?.Invoke(), PythonEmitter.BuildSymbols(options), ProjectLoader.WithProperties(BuildProperties, solution));
         return Emit(front, outputDirectory, options);
     }
 

@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The program of the solutions next to this folder (Tests\CS2X.Tests\SolutionTests.cs). One of
+    its sources is named from the folder of the solution, which only a build that starts at the
+    solution can find: "cs2x Paths.slnx", or the solution opened in an IDE.
+  -->
+  <Import Project="..\..\..\Apps\Directory.Build.props" />
+
+  <ItemGroup>
+    <Compile Include="$(SolutionDir)Shared\Message.cs" />
+    <ProjectReference Include="..\Library\Library.csproj" />
+  </ItemGroup>
+
+</Project>

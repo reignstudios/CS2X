@@ -41,7 +41,7 @@ public static class JavaCompiler
         "Java source: one .java file for each type, built into one .jar that a Java virtual machine runs",
         "Java platforms (a Java SE release such as java-25)",
         platform => platform is JavaPlatform,
-        DefaultPlatform);
+        DefaultPlatform) { CoreLibrary = "CS2X.CoreLib.Java" };
 
     public const string EmitErrorId = "CS2X5001";
 
@@ -63,10 +63,10 @@ public static class JavaCompiler
     /// <summary>What every project file of a Java build sees: the name of the target, so that a project references CS2X.CoreLib.Java.</summary>
     public static IReadOnlyDictionary<string, string> BuildProperties { get; } = new Dictionary<string, string> { [ProjectLoader.TargetProperty] = Target.Name };
 
-    public static JavaCompileResult Compile(string projectPath, string outputDirectory, JavaEmitterOptions? options = null)
+    public static JavaCompileResult Compile(string projectPath, string outputDirectory, JavaEmitterOptions? options = null, IReadOnlyDictionary<string, string>? solution = null)
     {
         if (UnsupportedPlatform(options) is JavaCompileResult unsupported) return unsupported;
-        FrontEndResult front = FrontEnd.Load(projectPath, Analyzers?.Invoke(), JavaEmitter.BuildSymbols(options), BuildProperties);
+        FrontEndResult front = FrontEnd.Load(projectPath, Analyzers?.Invoke(), JavaEmitter.BuildSymbols(options), ProjectLoader.WithProperties(BuildProperties, solution));
         return Emit(front, outputDirectory, options);
     }
 

@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- A class library of the solution: it references the core library and is no program. -->
+  <Import Project="..\..\..\Apps\Directory.Build.props" />
+
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+  </PropertyGroup>
+
+</Project>

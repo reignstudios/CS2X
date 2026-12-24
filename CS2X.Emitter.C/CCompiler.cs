@@ -35,7 +35,7 @@ public static class CCompiler
         "c",
         "C source (C89 as the baseline) and, with a C compiler, a program built from it",
         "native platforms (an operating system on a CPU) and hosted platforms (WebAssembly, asm.js, Native Client)",
-        CPlatformSettings.Supports);
+        CPlatformSettings.Supports) { CoreLibrary = "CS2X.CoreLib.C" };
 
     public const string EmitErrorId = "CS2X3001";
 
@@ -67,13 +67,13 @@ public static class CCompiler
     /// <summary>True when the program references the core library of the Micro runtime.</summary>
     public static bool IsMicro(ProjectInfo project) => string.Equals(project.RuntimeOfProgram(), MicroRuntime, StringComparison.OrdinalIgnoreCase);
 
-    public static CCompileResult Compile(string projectPath, string outputDirectory, CEmitterOptions? options = null)
+    public static CCompileResult Compile(string projectPath, string outputDirectory, CEmitterOptions? options = null, IReadOnlyDictionary<string, string>? solution = null)
     {
         if (UnsupportedPlatform(options) is CCompileResult unsupported) return unsupported;
         ProjectInfo project;
         try
         {
-            project = ProjectLoader.Load(projectPath);
+            project = ProjectLoader.Load(projectPath, solution);
         }
         catch (ProjectLoadException exception)
         {

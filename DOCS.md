@@ -8,7 +8,7 @@ This file lists every command and argument of `cs2x` as they are now, and then w
 
 | Command | What it does |
 |---|---|
-| `cs2x <project.csproj \| directory> [options] [-- program arguments]` | Transpiles a C# project to C, to JavaScript with `--target js`, to Java with `--target java`, to Python with `--target python`, to BrightScript with `--target brightscript`, or the shaders of a project to HLSL with `--target hlsl`. With `--compiler` it also builds an executable from the C, or a `.jar` from the Java, and with `--run` it runs the program. |
+| `cs2x <project.csproj \| solution.sln \| solution.slnx \| directory> [options] [-- program arguments]` | Transpiles a C# project to C, to JavaScript with `--target js`, to Java with `--target java`, to Python with `--target python`, to BrightScript with `--target brightscript`, or the shaders of a project to HLSL with `--target hlsl`. With `--compiler` it also builds an executable from the C, or a `.jar` from the Java, and with `--run` it runs the program. |
 | `cs2x toolchains` | Lists the C compilers found on this machine, what each can build for, which compiler builds for which platform, the BoehmGC source, the JDK, the Pythons, brs-node, and the compilers of HLSL. |
 | `cs2x targets` | Lists the targets (the outputs). |
 | `cs2x platforms` | Lists the platforms, and says which one a command line without `--platform` gets. |
@@ -17,7 +17,8 @@ This file lists every command and argument of `cs2x` as they are now, and then w
 
 - `cs2x` without any argument prints the help and ends with exit code 2.
 - `toolchains`, `targets`, `platforms`, `--version` and the help words are only read as the first argument.
-- The project is a `.csproj` file or a directory that contains one. Only one project can be given.
+- The project is a `.csproj` file, a solution file (`.sln` or `.slnx`), or a directory. A directory is the one `.csproj` file in it, or, when it has none, the one solution file in it. Only one can be given.
+- A run builds one program, so a solution has to lead to one project. See "A solution".
 - Everything after `--` is passed to the program when it is run with `--run`.
 
 ## What a build does
@@ -40,6 +41,17 @@ With `--target hlsl` the project is a library of shaders and has no `Main`. Ever
 
 Messages of `cs2x` and errors in the C# program go to standard error. Standard output has the lines "cs2x: wrote …" and "cs2x: built …" (not with `--quiet`) and what the program prints.
 
+## A solution
+
+A program is its project and the projects that one references, so a solution adds no source to it. `cs2x` reads a solution to find the project of the program, and it reads both forms itself, without MSBuild.
+
+- **Which project is the program.** A project of the solution is a program of the target when it references the core library of the target (`CS2X.CoreLib.C` or `CS2X.CoreLib.C.Micro` for `c`, `CS2X.CoreLib.JS` for `js`, and so on) and is an executable (`<OutputType>Exe</OutputType>`). For the target `hlsl`, whose projects have no `Main`, it is every project that references `CS2X.CoreLib.HLSL`. Class libraries, tests, tools and the programs of other targets in the same solution are none of them.
+- **One program.** A solution with one such project builds it: `cs2x App.slnx`. With several, `cs2x` names them and builds nothing, and `--project <name>` says which one: `cs2x App.slnx --project Game`. Another program is another run of `cs2x`.
+- **`--project`** names any C# project of the solution, by the name of its project file, with or without `.csproj`, or by its path where two projects have the same name. A project that is no program gets the error that says why.
+- **What a project file sees.** `$(SolutionDir)`, `$(SolutionPath)`, `$(SolutionFileName)`, `$(SolutionName)` and `$(SolutionExt)` are set in every project of the program, as MSBuild sets them. They are empty when the command line names a project.
+- **What is not read.** The configurations of the solution, its folders and its projects of other languages. A project of the solution that cannot be read is no program; named with `--project`, it is the error of the run.
+- The output directory without `-o` is the one of the project: `<project>/obj/cs2x`.
+
 ## Options
 
 Options and their values are written in lower case. The names of targets, platforms, collectors and of `gcc`, `clang` and `msvc` are also accepted in upper case. An option with a value that is given twice has the last value, except `--compiler`, which is refused when it is given twice.
@@ -50,6 +62,7 @@ Options and their values are written in lower case. The names of targets, platfo
 |---|---|---|---|
 | `--target <name>` | `c`, `js`, `java`, `python`, `brightscript`, `hlsl` | `c` | The output the program is transpiled to. See "Targets". |
 | `--platform <name>` | see "Platforms" | the system of this machine; `es-2015` for the target `js`; `java-25` for the target `java`; `python-3.4` for the target `python`; `roku-11.5` for the target `brightscript`; `hlsl-5.0` for the target `hlsl` | What the program runs on. For C it decides the C standard, the CPU features the compiler may use, and the oldest system the executable starts on. For JavaScript it decides what of the language the program may use and which engines run it. For Java it is the Java SE release whose language and library the program may use. For Python it is the Python that runs the program: Python 3 from a version on, or Python 2.7. For BrightScript it is the Roku OS release whose BrightScript the program may use. For HLSL it is the version of HLSL (the shader model) the shaders are written in and compiled for. |
+| `--project <name>` | a project of the solution | the one program of the solution | For a solution with several programs: the project to build. Only with a solution. See "A solution". |
 | `-o <dir>`, `--output <dir>` | a directory | `<project>/obj/cs2x` | Where the C, JavaScript, Java, Python, BrightScript or HLSL code is written, and the executable, the `.jar` or the compiled shaders when they are built. |
 | `--single-file` | | on | The whole program is one `.c` file. A JavaScript program is one `.js` file, a Python program one `.py` file and a BrightScript program one `.brs` file, with or without it. The target `hlsl` writes one `.hlsl` file for each shader, with or without it. Refused for the target `java`: a Java program is one `.java` file for each type. |
 | `--multi-file` | | off | One header and one `.c` file per C# type, and the native runtime as separate files. Only for the target `c`: it is refused for the targets `js`, `python` and `brightscript`, whose programs are always one file, and that will not change. The target `java` takes it and writes what it writes without it: one `.java` file for each C# type. Refused for the target `hlsl`: a shader is always one file. |
@@ -778,7 +791,10 @@ Refused later, with another exit code:
 
 | Command line | Exit code | Why |
 |---|---|---|
-| a project that does not exist, or a directory without a `.csproj` | 1 | |
+| a project or a solution that does not exist, or a directory without a `.csproj` and without a solution file | 1 | |
+| a directory with several `.csproj` files, or with no `.csproj` and several solution files | 1 | Pass the file. |
+| a solution with no program for the target, or with several and no `--project` | 1 | The message names the programs. See "A solution". |
+| `--project` with a name that is no C# project of the solution, with a name two of its projects have, or without a solution | 1 | |
 | C# the subset does not have | 1 | The errors name the file and the line. |
 | a project that turns nullable reference types on: `<Nullable>enable</Nullable>`, or any value but `disable` | 1 | CS2X has no nullable reference types (CS2X1009). The message names the project, and nothing is compiled or written. Remove the property, or set it to `disable`. |
 | `--target js` for a program with unsafe code, with an `extern` member that has no `[CS2X.Native]`, or one that can start a thread | 1 | No JavaScript is written. |

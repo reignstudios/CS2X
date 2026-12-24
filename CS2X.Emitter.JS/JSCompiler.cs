@@ -45,7 +45,7 @@ public static class JSCompiler
         "JavaScript source: one file that a browser or node.js runs",
         "JavaScript platforms (a language level such as es-2015, or one engine such as chrome-41)",
         platform => platform is JavaScriptPlatform,
-        DefaultPlatform);
+        DefaultPlatform) { CoreLibrary = "CS2X.CoreLib.JS" };
 
     public const string EmitErrorId = "CS2X4001";
 
@@ -64,10 +64,10 @@ public static class JSCompiler
     /// <summary>What every project file of a JavaScript build sees: the name of the target, so that a project references CS2X.CoreLib.JS.</summary>
     public static IReadOnlyDictionary<string, string> BuildProperties { get; } = new Dictionary<string, string> { [ProjectLoader.TargetProperty] = Target.Name };
 
-    public static JSCompileResult Compile(string projectPath, string outputDirectory, JSEmitterOptions? options = null)
+    public static JSCompileResult Compile(string projectPath, string outputDirectory, JSEmitterOptions? options = null, IReadOnlyDictionary<string, string>? solution = null)
     {
         if (UnsupportedPlatform(options) is JSCompileResult unsupported) return unsupported;
-        FrontEndResult front = FrontEnd.Load(projectPath, Analyzers?.Invoke(), JSEmitter.BuildSymbols(options), BuildProperties);
+        FrontEndResult front = FrontEnd.Load(projectPath, Analyzers?.Invoke(), JSEmitter.BuildSymbols(options), ProjectLoader.WithProperties(BuildProperties, solution));
         return Emit(front, outputDirectory, options);
     }
 
