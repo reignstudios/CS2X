@@ -40,7 +40,7 @@ Agents must prioritize the following. Everything else is deferred.
 
 - **Libraries to focus on**:
   - `CS2X.Core` – compiler library
-  - `CS2X.CLI` – command-line interface
+  - `CS2X.CLI` – command-line interface. Its program is named `cs2x` (`cs2x.exe` on Windows, `AssemblyName` of the project), not after the project.
   - `CS2X.IntermediateSyntax` – Roslyn → pre-processed subset
   - `CS2X.Analyzer.C` – C# syntax analyzer that limits unsupported features for the C emitter
   - `CS2X.Emitter.C` – C emitter and native build (C compilers, BoehmGC)

@@ -18,7 +18,7 @@ param(
 
 $root = Split-Path -Parent $PSScriptRoot
 $source = Join-Path $PSScriptRoot "Apps\$App"
-$cli = Join-Path $root 'CS2X.CLI\bin\Debug\net10.0\CS2X.CLI.dll'
+$cli = Join-Path $root 'CS2X.CLI\bin\Debug\net10.0\cs2x.dll'
 $output = Join-Path $root "artifacts\run\$App"
 New-Item -ItemType Directory -Force $output | Out-Null
 

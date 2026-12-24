@@ -618,7 +618,7 @@ public sealed class PlatformBuildTests
         Assert.SkipWhen(vcvars == null, "No Visual C++ on this machine is on the list of faulty optimizers (Visual Studio 2017, 14.1x).");
         Assert.SkipWhen(boehm && CBuilder.FindBoehm() == null, "The BoehmGC source was not found.");
 
-        string commandLine = Path.Combine(AppContext.BaseDirectory, "CS2X.CLI.exe");
+        string commandLine = Path.Combine(AppContext.BaseDirectory, "cs2x.exe");
         Assert.True(File.Exists(commandLine), $"'{commandLine}' was not found.");
 
         const string program = "Apps/RepeatedIncrements";

@@ -62,3 +62,4 @@ This project will focus on transpiling a C# subset with a modified type system.
 * Prerequisites
 	* VS 2026, Rider, Passenger, vscode, etc
 	* .NET 10
+* `dotnet build CS2X.CLI -c Release` builds the command line: `CS2X.CLI/bin/Release/net10.0/cs2x` (`cs2x.exe` on Windows)

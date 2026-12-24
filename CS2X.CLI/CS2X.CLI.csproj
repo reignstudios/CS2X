@@ -2,6 +2,8 @@
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
+    <!-- The program is "cs2x" ("cs2x.exe" on Windows), the name its messages and DOCS.md use. -->
+    <AssemblyName>cs2x</AssemblyName>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>

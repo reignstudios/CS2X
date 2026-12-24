@@ -2,6 +2,8 @@
 
 This file lists every command and argument of `cs2x` as they are now, and then what the core library does differently from the library of .NET. It is changed together with the command line, so it should always match `cs2x --help`. What the language does differently from C# is in `SPEC.md`.
 
+`cs2x` is the program the project `CS2X.CLI` builds: `dotnet build CS2X.CLI -c Release` writes it to `CS2X.CLI/bin/Release/net10.0`, as `cs2x.exe` on Windows and `cs2x` elsewhere. It runs from that folder, which also holds the libraries it needs; to call it as `cs2x` from anywhere, put the folder on `PATH`.
+
 ## Commands
 
 | Command | What it does |
