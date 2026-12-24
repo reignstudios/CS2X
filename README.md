@@ -100,3 +100,22 @@ cs2x App --target python --run           #write Python and run it
 cs2x App --target brightscript           #write a Roku channel (manifest, source/MyApp.brs and MyApp.zip)
 cs2x App --target brightscript --run     #write the channel and run it in brs-node
 ```
+* Configure .csproj to be CS2X compatible targeting the language emitter of choice
+* For existing code bases, simply create a new project and link files
+```xml
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <NoStdLib>true</NoStdLib>
+    <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\CS2X\CS2X.CoreLib.C\CS2X.CoreLib.C.csproj" />
+    <ProjectReference Include="..\CS2X\CS2X.Analyzer.C\CS2X.Analyzer.C.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+</Project>
+```
