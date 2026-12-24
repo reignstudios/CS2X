@@ -65,7 +65,8 @@ public static class Program
         string? project = null;
         string? output = null;
         string? boehm = null;
-        var compilers = new List<string>();
+        // One compiler for a run: another compiler is another run of cs2x.
+        string? compiler = null;
         bool run = false;
         bool optimize = true;
         int optimizationLevel = 2;
@@ -113,7 +114,17 @@ public static class Program
                     {
                         string? value = Next();
                         if (value == null) return ExitUsage;
-                        compilers.AddRange(value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+                        if (compiler != null)
+                        {
+                            Console.Error.WriteLine($"cs2x: option '{argument}' is given twice. A run builds with one compiler; another compiler is another run of cs2x.");
+                            return ExitUsage;
+                        }
+                        if (value.Contains(','))
+                        {
+                            Console.Error.WriteLine($"cs2x: option '{argument}' names one compiler, and '{value}' is a list. A run builds with one compiler; another compiler is another run of cs2x.");
+                            return ExitUsage;
+                        }
+                        compiler = value.Trim();
                         onlyC.Add(argument);
                         notForPython.Add(argument);
                         notForBrightScript.Add(argument);
@@ -385,7 +396,7 @@ public static class Program
 
         if (ReferenceEquals(target, JavaCompiler.Target))
         {
-            return BuildJava(project, output, emitterOptions, notForJava, compilers, run, debug: !optimize, quiet, programArguments);
+            return BuildJava(project, output, emitterOptions, notForJava, compiler, run, debug: !optimize, quiet, programArguments);
         }
 
         if (ReferenceEquals(target, PythonCompiler.Target))
@@ -400,7 +411,7 @@ public static class Program
 
         if (ReferenceEquals(target, HlslCompiler.Target))
         {
-            return BuildHlsl(project, output, emitterOptions.Platform, options, compilers, debug: !optimize, quiet);
+            return BuildHlsl(project, output, emitterOptions.Platform, options, compiler, debug: !optimize, quiet);
         }
 
         if (!string.Equals(emitterOptions.GarbageCollector, CEmitter.PortableCollector, StringComparison.OrdinalIgnoreCase)
@@ -448,17 +459,10 @@ public static class Program
             return ExitUsage;
         }
 
-        if (run && compilers.Count == 0) compilers.Add("auto");
+        if (run) compiler ??= "auto";
 
         // A program as LLVM IR is built with Clang: the option names the compiler where the command line names none.
-        if (llvmJit)
-        {
-            if (compilers.Count == 0) compilers.Add("clang");
-            for (int index = 0; index < compilers.Count; index++)
-            {
-                if (compilers[index] == "auto") compilers[index] = "clang";
-            }
-        }
+        if (llvmJit && compiler is null or "auto") compiler = "clang";
 
         string projectFile;
         try
@@ -497,7 +501,7 @@ public static class Program
                 Console.WriteLine($"cs2x: they are listed in {Path.Combine(compiled.Emit.OutputDirectory, CEmitter.ManifestFileName)}");
             }
         }
-        if (compilers.Count == 0) return ExitSuccess;
+        if (compiler == null) return ExitSuccess;
 
         // The compiler of a hosted platform is given what its platform is built with.
         if (optimizationLevel == 3 && compiled.Emit.PlatformSettings.Platform is HostedPlatform)
@@ -508,72 +512,48 @@ public static class Program
             return ExitBuildError;
         }
 
-        // Each compiler is looked up for the platform: of several Visual C++ versions on a machine,
+        // The compiler is looked up for the platform: of several Visual C++ versions on a machine,
         // the one that produces programs for the platform's system and architecture is used.
-        // A hosted platform has one compiler, its own; "auto" and "all" are that one.
+        // A hosted platform has one compiler, its own; "auto" is that one.
         Platform platform = compiled.Emit.PlatformSettings.Platform;
         IEnumerable<string> SearchNotes() => platform is HostedPlatform hosted
             ? new[] { CToolchainLocator.HostedNote(hosted) }.Where(note => note.Length > 0)
             : CToolchainLocator.SearchNotes;
-        var toolchains = new List<CToolchain>();
-        foreach (string name in compilers)
+        CToolchain? toolchain;
+        if (compiler == "auto")
         {
-            if (name is "all")
+            // The first compiler that can build for the platform; when none can, the first one says why.
+            IReadOnlyList<CToolchain> candidates = CToolchainLocator.FindAllFor(platform);
+            toolchain = candidates.FirstOrDefault(each => each.CannotBuildFor(platform) == null) ?? candidates.FirstOrDefault();
+        }
+        else
+        {
+            // GCC is not a compiler for a Windows platform: refused by its name, whether this machine has one or not.
+            if (CToolchainLocator.NotFor(compiler, platform) is string notFor)
             {
-                toolchains.AddRange(CToolchainLocator.FindAllFor(platform));
-                continue;
-            }
-
-            CToolchain? toolchain;
-            if (name == "auto")
-            {
-                // The first compiler that can build for the platform; when none can, the first one says why.
-                IReadOnlyList<CToolchain> candidates = CToolchainLocator.FindAllFor(platform);
-                toolchain = candidates.FirstOrDefault(each => each.CannotBuildFor(platform) == null) ?? candidates.FirstOrDefault();
-            }
-            else
-            {
-                // GCC is not a compiler for a Windows platform: refused by its name, whether this machine has one or not.
-                if (CToolchainLocator.NotFor(name, platform) is string notFor)
-                {
-                    Console.Error.WriteLine("cs2x: " + notFor);
-                    return ExitBuildError;
-                }
-                toolchain = CToolchainLocator.Find(name, platform);
-            }
-            if (toolchain == null)
-            {
-                Console.Error.WriteLine(name == "auto"
-                    ? (platform is HostedPlatform ? $"cs2x: the C compiler for platform '{platform.Name}' was not found." : "cs2x: no C compiler was found.")
-                    : $"cs2x: C compiler '{name}' was not found.");
-                foreach (string note in SearchNotes()) Console.Error.WriteLine("  " + note);
+                Console.Error.WriteLine("cs2x: " + notFor);
                 return ExitBuildError;
             }
-            toolchains.Add(toolchain);
+            toolchain = CToolchainLocator.Find(compiler, platform);
         }
-        toolchains = toolchains.Distinct().ToList();
-        if (toolchains.Count == 0)
+        if (toolchain == null)
         {
-            Console.Error.WriteLine(platform is HostedPlatform ? $"cs2x: the C compiler for platform '{platform.Name}' was not found." : "cs2x: no C compiler was found.");
+            Console.Error.WriteLine(compiler == "auto"
+                ? (platform is HostedPlatform ? $"cs2x: the C compiler for platform '{platform.Name}' was not found." : "cs2x: no C compiler was found.")
+                : $"cs2x: C compiler '{compiler}' was not found.");
             foreach (string note in SearchNotes()) Console.Error.WriteLine("  " + note);
             return ExitBuildError;
         }
 
         // A program as LLVM IR: Clang, and the platforms the launcher is written for.
-        if (llvmJit)
+        if (llvmJit && CBuilder.LlvmJitRefusal(compiled.Emit, toolchain) is string refusal)
         {
-            foreach (CToolchain toolchain in toolchains)
-            {
-                if (CBuilder.LlvmJitRefusal(compiled.Emit, toolchain) is string refusal)
-                {
-                    Console.Error.WriteLine("cs2x: " + char.ToLowerInvariant(refusal[0]) + refusal.Substring(1));
-                    return ExitBuildError;
-                }
-            }
+            Console.Error.WriteLine("cs2x: " + char.ToLowerInvariant(refusal[0]) + refusal.Substring(1));
+            return ExitBuildError;
         }
 
         // Visual C++ has no level above /O2.
-        if (optimizationLevel == 3 && toolchains.Any(each => each.Kind == CCompilerKind.Msvc))
+        if (optimizationLevel == 3 && toolchain.Kind == CCompilerKind.Msvc)
         {
             Console.Error.WriteLine(
                 "cs2x: option '--optimization-level 3' is for GCC and Clang, which are given -O3. Visual C++ has no level above /O2: " +
@@ -581,39 +561,34 @@ public static class Program
             return ExitBuildError;
         }
 
-        int exitCode = ExitSuccess;
-        foreach (CToolchain toolchain in toolchains)
+        CBuildResult built = CBuilder.Build(compiled.Emit, toolchain, new CBuildOptions { Optimize = optimize, OptimizationLevel = optimizationLevel, LlvmJit = llvmJit, BoehmDirectory = boehm, HostFiles = platform is HostedPlatform });
+        if (!built.Success || built.ExecutablePath == null)
         {
-            CBuildResult built = CBuilder.Build(compiled.Emit, toolchain, new CBuildOptions { Optimize = optimize, OptimizationLevel = optimizationLevel, LlvmJit = llvmJit, BoehmDirectory = boehm, HostFiles = platform is HostedPlatform });
-            if (!built.Success || built.ExecutablePath == null)
-            {
-                Console.Error.WriteLine($"cs2x: building with {toolchain.Name} failed.");
-                Console.Error.Write(built.Log);
-                return ExitBuildError;
-            }
-            if (!quiet)
-            {
-                Console.WriteLine($"cs2x: built {built.ExecutablePath} with {toolchain.Name}");
-                if (built.HostPage != null) Console.WriteLine($"cs2x: {built.HostPage} loads the program in its host");
-            }
-
-            if (!run) continue;
-            if (built.RunCommand.Count == 0)
-            {
-                Console.Error.WriteLine("cs2x: the program was built and cannot be run here. " + built.CannotRun);
-                return ExitBuildError;
-            }
-            ProcessResult result = built.Run(programArguments, TimeSpan.FromMinutes(10));
-            Console.Out.Write(result.StandardOutput);
-            Console.Error.Write(result.StandardError);
-            if (result.TimedOut)
-            {
-                Console.Error.WriteLine("cs2x: the program did not finish within the time limit.");
-                return ExitBuildError;
-            }
-            if (result.ExitCode != 0) exitCode = result.ExitCode;
+            Console.Error.WriteLine($"cs2x: building with {toolchain.Name} failed.");
+            Console.Error.Write(built.Log);
+            return ExitBuildError;
         }
-        return exitCode;
+        if (!quiet)
+        {
+            Console.WriteLine($"cs2x: built {built.ExecutablePath} with {toolchain.Name}");
+            if (built.HostPage != null) Console.WriteLine($"cs2x: {built.HostPage} loads the program in its host");
+        }
+
+        if (!run) return ExitSuccess;
+        if (built.RunCommand.Count == 0)
+        {
+            Console.Error.WriteLine("cs2x: the program was built and cannot be run here. " + built.CannotRun);
+            return ExitBuildError;
+        }
+        ProcessResult result = built.Run(programArguments, TimeSpan.FromMinutes(10));
+        Console.Out.Write(result.StandardOutput);
+        Console.Error.Write(result.StandardError);
+        if (result.TimedOut)
+        {
+            Console.Error.WriteLine("cs2x: the program did not finish within the time limit.");
+            return ExitBuildError;
+        }
+        return result.ExitCode;
     }
 
     /// <summary>Why an option of the C target is not one of the JS target.</summary>
@@ -736,17 +711,16 @@ public static class Program
     /// "cs2x --target java": writes the program as Java source, one file for each type. With
     /// --compiler javac (or auto) the JDK compiles it into one .jar, and --run runs that.
     /// </summary>
-    private static int BuildJava(string project, string? output, CEmitterOptions given, List<string> refused, List<string> compilers, bool run, bool debug, bool quiet, List<string> programArguments)
+    private static int BuildJava(string project, string? output, CEmitterOptions given, List<string> refused, string? compiler, bool run, bool debug, bool quiet, List<string> programArguments)
     {
         if (refused.Count > 0)
         {
             Console.Error.WriteLine(NotForJava(refused[0]));
             return ExitUsage;
         }
-        foreach (string name in compilers)
+        if (compiler is not (null or JavaToolchain.CompilerName or "auto"))
         {
-            if (name is JavaToolchain.CompilerName or "auto") continue;
-            Console.Error.WriteLine($"cs2x: compiler '{name}' is not for target 'java': a Java program is compiled by the Java compiler of a JDK. It is --compiler javac, or auto.");
+            Console.Error.WriteLine($"cs2x: compiler '{compiler}' is not for target 'java': a Java program is compiled by the Java compiler of a JDK. It is --compiler javac, or auto.");
             return ExitUsage;
         }
 
@@ -801,7 +775,7 @@ public static class Program
             Console.WriteLine($"cs2x: wrote {compiled.Emit.SourceFiles.Count} Java files to {compiled.Emit.SourceDirectory}");
             Console.WriteLine($"cs2x: they are listed in {compiled.Emit.SourceList}");
         }
-        if (!run && compilers.Count == 0) return ExitSuccess;
+        if (!run && compiler == null) return ExitSuccess;
 
         JavaBuildResult built = JavaBuilder.Build(compiled.Emit);
         if (!built.Success || built.JarFile == null)
@@ -1045,7 +1019,7 @@ public static class Program
     }
 
     /// <summary>"cs2x --target hlsl": writes the shaders of the project as HLSL with their metadata, and compiles their stages.</summary>
-    private static int BuildHlsl(string project, string? output, Platform? given, List<string> written, List<string> compilers, bool debug, bool quiet)
+    private static int BuildHlsl(string project, string? output, Platform? given, List<string> written, string? compiler, bool debug, bool quiet)
     {
         foreach (string option in written)
         {
@@ -1066,14 +1040,9 @@ public static class Program
         }
 
         var options = new HlslEmitterOptions { Platform = platform, Debug = debug };
-        if (compilers.Count > 1)
+        if (compiler != null)
         {
-            Console.Error.WriteLine("cs2x: the target hlsl takes one compiler: --compiler fxc or --compiler dxc. Without the option it is the compiler of the version: fxc up to HLSL 5.1, dxc for HLSL 6.0.");
-            return ExitUsage;
-        }
-        if (compilers.Count == 1)
-        {
-            switch (compilers[0].ToLowerInvariant())
+            switch (compiler.ToLowerInvariant())
             {
                 case "fxc":
                     options.Compiler = HlslCompilerChoice.Fxc;
@@ -1084,7 +1053,7 @@ public static class Program
                 case "auto":
                     break;
                 default:
-                    Console.Error.WriteLine($"cs2x: '{compilers[0]}' is not a compiler of the target hlsl. It is --compiler fxc or --compiler dxc; without the option it is the compiler of the version: fxc up to HLSL 5.1, dxc for HLSL 6.0.");
+                    Console.Error.WriteLine($"cs2x: '{compiler}' is not a compiler of the target hlsl. It is --compiler fxc or --compiler dxc; without the option it is the compiler of the version: fxc up to HLSL 5.1, dxc for HLSL 6.0.");
                     return ExitUsage;
             }
         }
@@ -1501,8 +1470,9 @@ public static class Program
                                          writes one .java file for each type, with or without
                                          it. Not for the target hlsl: a shader is always one
                                          file.
-              -c, --compiler <names>     also build an executable: gcc, clang, msvc, all or auto
-                                         (comma separated for several). For a Windows platform
+              -c, --compiler <name>      also build an executable: gcc, clang, msvc or auto. A
+                                         run builds with one compiler: a list of names, or the
+                                         option given twice, is refused. For a Windows platform
                                          it is clang or msvc: gcc is not supported for Windows
                                          and is refused there, and clang is the one Microsoft
                                          provides with Visual Studio, the only Clang supported

@@ -231,13 +231,11 @@ public sealed class JavaTargetTests
     [InlineData("clang")]
     [InlineData("msvc")]
     [InlineData("all")]
-    [InlineData("javac,gcc")]
-    public void A_compiler_of_C_is_refused_for_Java(string names)
+    public void A_compiler_of_C_is_refused_for_Java(string name)
     {
-        string directory = FreshDirectory("compiler-" + names.Replace(',', '-'));
-        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(Project, "-o", directory, "--target", "java", "--compiler", names);
+        string directory = FreshDirectory("compiler-" + name);
+        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(Project, "-o", directory, "--target", "java", "--compiler", name);
         Assert.Equal(2, refused.ExitCode);
-        string name = names.Split(',')[^1];
         Assert.Equal($"cs2x: compiler '{name}' is not for target 'java': a Java program is compiled by the Java compiler of a JDK. It is --compiler javac, or auto.\n", refused.Error);
         Assert.False(Directory.Exists(directory), "A rejected command line must not write anything.");
     }

@@ -1053,15 +1053,14 @@ public sealed class PlatformTests
     [InlineData("win-xp-x86", "gcc")]
     [InlineData("win-10-x86", "gcc")]
     [InlineData("win-11-arm64", "gcc")]
-    [InlineData("win-11-x64", "gcc,msvc")]
     [InlineData(null, "gcc")]
-    public void The_command_line_refuses_GCC_for_a_Windows_platform(string? name, string compilers)
+    public void The_command_line_refuses_GCC_for_a_Windows_platform(string? name, string compiler)
     {
         Assert.SkipUnless(name != null || OperatingSystem.IsWindows(), "Without --platform the platform is this machine, which is not a Windows machine.");
-        string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "platforms", "gcc-refused-" + (name ?? "host") + (compilers.Contains(',') ? "-second" : ""));
+        string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "platforms", "gcc-refused-" + (name ?? "host"));
         if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
 
-        var arguments = new List<string> { TestEnvironment.ProgramDirectory("Apps/HelloWorld"), "-o", directory, "--quiet", "-c", compilers };
+        var arguments = new List<string> { TestEnvironment.ProgramDirectory("Apps/HelloWorld"), "-o", directory, "--quiet", "-c", compiler };
         if (name != null) arguments.AddRange(new[] { "--platform", name });
 
         TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(arguments.ToArray());
@@ -1076,7 +1075,7 @@ public sealed class PlatformTests
     }
 
     [Fact]
-    public void Auto_and_all_build_for_Windows_without_GCC()
+    public void Auto_builds_for_Windows_without_GCC()
     {
         Assert.SkipUnless(OperatingSystem.IsWindows(), "This machine is not a Windows machine.");
         IReadOnlyList<CToolchain> all = CToolchainLocator.FindAllFor(PlatformCatalog.Host());

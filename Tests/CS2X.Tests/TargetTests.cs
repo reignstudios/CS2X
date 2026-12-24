@@ -140,6 +140,54 @@ public sealed class TargetTests
         Assert.False(Directory.Exists(directory), "A rejected command line must not write anything.");
     }
 
+    // ---- One compiler for a run -------------------------------------------------------------------
+    // A run builds with one compiler (AGENTS.md, "Targets and Platforms"): another compiler is another run.
+
+    [Theory]
+    [InlineData("c", "--compiler", "clang,msvc")]
+    [InlineData("c", "-c", "gcc,clang")]
+    [InlineData("c", "--compiler", "clang,")]
+    [InlineData("java", "--compiler", "javac,gcc")]
+    [InlineData("hlsl", "--compiler", "fxc,dxc")]
+    [InlineData("js", "-c", "clang,msvc")]
+    public void A_list_of_compilers_is_refused(string target, string option, string names)
+    {
+        string directory = FreshDirectory("compiler-list-" + target + "-" + names.Replace(',', '-'));
+        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(Project, "-o", directory, "--target", target, option, names, "--run");
+
+        Assert.Equal(2, refused.ExitCode);
+        Assert.Equal($"cs2x: option '{option}' names one compiler, and '{names}' is a list. A run builds with one compiler; another compiler is another run of cs2x.\n", refused.Error);
+        Assert.Equal("", refused.Output);
+        Assert.False(Directory.Exists(directory), "A rejected command line must not write anything.");
+    }
+
+    [Theory]
+    [InlineData("--compiler", "clang", "--compiler", "msvc")]
+    [InlineData("--compiler", "clang", "-c", "clang")]
+    [InlineData("-c", "auto", "--compiler", "clang")]
+    public void The_compiler_option_given_twice_is_refused(string first, string firstName, string second, string secondName)
+    {
+        string directory = FreshDirectory("compiler-twice-" + firstName + "-" + secondName + "-" + second.TrimStart('-'));
+        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(Project, "-o", directory, first, firstName, second, secondName);
+
+        Assert.Equal(2, refused.ExitCode);
+        Assert.Equal($"cs2x: option '{second}' is given twice. A run builds with one compiler; another compiler is another run of cs2x.\n", refused.Error);
+        Assert.Equal("", refused.Output);
+        Assert.False(Directory.Exists(directory), "A rejected command line must not write anything.");
+    }
+
+    [Fact]
+    public void All_is_no_name_for_the_compilers_of_a_machine()
+    {
+        // "--compiler all" built with every compiler found. It is a name like any other now, and no compiler has it.
+        string directory = FreshDirectory("compiler-all");
+        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(Project, "-o", directory, "--quiet", "--compiler", "all");
+
+        Assert.Equal(3, refused.ExitCode);
+        Assert.StartsWith("cs2x: C compiler 'all' was not found.\n", refused.Error);
+        Assert.Empty(Directory.GetFiles(directory, "*.exe"));
+    }
+
     [Fact]
     public void The_command_line_lists_the_targets_and_the_platforms_apart()
     {
