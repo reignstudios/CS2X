@@ -77,4 +77,26 @@ This applies to the Shader runtime features (everything here is a special featur
 	* .NET 10
 
 ### How to use
-* All C# source must be avaliable
+* All C# source must be avaliable (App.csproj or App.sln/slnx)
+* Look at DOCS.md for more commands
+```sh
+cs2x App -c auto                         #build an executable for this machine with the first compiler found (SIMD stays off by default)
+cs2x App -c auto --simd-level x86-64-v1  #the same, with SSE2 (every x64 processor)
+cs2x App -c auto --simd-level x86-64-v3  #the same, with AVX2
+cs2x App -c auto --simd-level x86-64-v4  #the same, with AVX-512
+cs2x App -c auto --simd-level armv8-a    #the same, with NEON (every ARM64 processor)
+cs2x App -c auto --simd-level armv9-a    #the same, with SVE2
+cs2x App -c auto --simd-level rv64gcv    #the same, with the RISC-V vector extension
+cs2x App -c clang                        #build it with Clang
+cs2x App -c msvc                         #build it with Visual C++
+cs2x App --run                           #build it with the first compiler found, and run it
+cs2x App -c clang --run             	   #build it with specific compiler
+cs2x App --target java -c javac          #write Java and build MyApp.jar
+cs2x App --target java --run             #build MyApp.jar and run it
+cs2x App --target js                     #write JavaScript (one .js file and a page that loads it)
+cs2x App --target js --run               #write JavaScript and run it with node.js
+cs2x App --target python                 #write Python (one .py file)
+cs2x App --target python --run           #write Python and run it
+cs2x App --target brightscript           #write a Roku channel (manifest, source/MyApp.brs and MyApp.zip)
+cs2x App --target brightscript --run     #write the channel and run it in brs-node
+```
