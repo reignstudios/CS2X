@@ -7,8 +7,9 @@ namespace CS2X.Emitter.C;
 // Each of the five vector types of the core library has an instruction set it is computed
 // with (CEmitterOptions.SimdVector and the four after it, "cs2x --simd-vector256 avx2"): none,
 // which is plain C and the default, SSE2, SSE4.2, AVX2 or AVX-512 of x64 processors, NEON of
-// ARM64, or the vector extension of 64-bit RISC-V (RVV, and RVV with registers of 256 bits).
-// The set is a number from 0 to 7, and the native runtime (cs2x_vectors.h) reads the number
+// ARM64, the vector extension of 64-bit RISC-V (RVV, and RVV with registers of 256 bits), or
+// SVE2 of ARM64 (the registers of NEON with the instructions of SVE).
+// The set is a number from 0 to 8, and the native runtime (cs2x_vectors.h) reads the number
 // of each type from a macro (CS2X_SIMD_VECTOR256=3 for Vector256<T> on AVX2). A set is one of
 // a kind of processor, and a build has sets of the processor of its platform only.
 //
@@ -34,6 +35,7 @@ public sealed partial class CEmitter
     {
         CSimdLevel.None => "none",
         CSimdLevel.ArmV8A => "armv8-a",
+        CSimdLevel.ArmV9A => "armv9-a",
         CSimdLevel.Rv64Gcv => "rv64gcv",
         CSimdLevel.Rv64GcvZvl256b => "rv64gcv_zvl256b",
         _ => "x86-64-v" + ((int)level).ToString(System.Globalization.CultureInfo.InvariantCulture)
@@ -63,7 +65,8 @@ public sealed partial class CEmitter
         CSimdSet.Avx512 => "avx512",
         CSimdSet.Neon => "neon",
         CSimdSet.Rvv => "rvv",
-        _ => "rvv256"
+        CSimdSet.Rvv256 => "rvv256",
+        _ => "sve2"
     };
 
     /// <summary>The name of an instruction set as its maker writes it, for a comment.</summary>
@@ -76,14 +79,15 @@ public sealed partial class CEmitter
         CSimdSet.Avx512 => "AVX-512",
         CSimdSet.Neon => "NEON",
         CSimdSet.Rvv => "RVV",
-        _ => "RVV of 256 bits"
+        CSimdSet.Rvv256 => "RVV of 256 bits",
+        _ => "SVE2"
     };
 
     /// <summary>The kind of processor a set is of, or null for "none", which every processor has.</summary>
     public static CpuArchitecture? SimdSetProcessor(CSimdSet set) => set switch
     {
         CSimdSet.None => null,
-        CSimdSet.Neon => CpuArchitecture.Arm64,
+        CSimdSet.Neon or CSimdSet.Sve2 => CpuArchitecture.Arm64,
         CSimdSet.Rvv or CSimdSet.Rvv256 => CpuArchitecture.RiscV64,
         _ => CpuArchitecture.X64
     };

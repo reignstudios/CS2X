@@ -71,7 +71,7 @@ public enum CCollectionLayout
 /// <summary>
 /// A level of processors ("cs2x --simd-level"), as the processor makers, the Linux systems
 /// and the C compilers name them: four of x64, each with the instructions of the one below,
-/// one of ARM64 and two of 64-bit RISC-V. A level is a preset and nothing more: it is the
+/// two of ARM64 and two of 64-bit RISC-V. A level is a preset and nothing more: it is the
 /// instruction set of every vector type that was not given one of its own
 /// (CEmitterOptions.ApplySimdLevel), and after that only the sets of the types count. The
 /// number of a level is the number of its set (<see cref="CSimdSet"/>).
@@ -104,7 +104,10 @@ public enum CSimdLevel
     Rv64Gcv = 6,
 
     /// <summary>rv64gcv_zvl256b: the same with vector registers of 256 bits or more (Zvl256b).</summary>
-    Rv64GcvZvl256b = 7
+    Rv64GcvZvl256b = 7,
+
+    /// <summary>armv9-a: an ARM64 processor of ARMv9, which has SVE2 (and so SVE) besides NEON.</summary>
+    ArmV9A = 8
 }
 
 /// <summary>
@@ -139,7 +142,13 @@ public enum CSimdSet
     Rvv = 6,
 
     /// <summary>The vector extension of RISC-V with registers of 256 bits or more (Zvl256b).</summary>
-    Rvv256 = 7
+    Rvv256 = 7,
+
+    /// <summary>
+    /// SVE2 of ARM64, for a processor of ARMv9: the registers of NEON (128 bits, and 64 for a
+    /// vector of 64), and the instructions of SVE where NEON has none (the division of integers).
+    /// </summary>
+    Sve2 = 8
 }
 
 public sealed class CEmitterOptions

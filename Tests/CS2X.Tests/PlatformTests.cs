@@ -711,11 +711,13 @@ public sealed class PlatformTests
         Assert.Equal(options, string.Join(" ", CBuilder.SimdSetOptions(toolchain, Platform("win-10-x64"), set)));
     }
 
-    // NEON is part of every ARM64 processor, so it needs no option. The vector extension of RISC-V is not part of
+    // NEON is part of every ARM64 processor, so it needs no option. SVE2 is not: its set is the architecture
+    // that has it, ARMv9. The vector extension of RISC-V is not part of
     // every one: its two sets are the two architectures GCC and Clang are told to build for.
     [Theory]
     [InlineData(CSimdSet.None, CpuArchitecture.Arm64, "")]
     [InlineData(CSimdSet.Neon, CpuArchitecture.Arm64, "")]
+    [InlineData(CSimdSet.Sve2, CpuArchitecture.Arm64, "-march=armv9-a")]
     [InlineData(CSimdSet.None, CpuArchitecture.RiscV64, "")]
     [InlineData(CSimdSet.Rvv, CpuArchitecture.RiscV64, "-march=rv64gcv")]
     [InlineData(CSimdSet.Rvv256, CpuArchitecture.RiscV64, "-march=rv64gcv_zvl256b")]
@@ -789,7 +791,7 @@ public sealed class PlatformTests
         {
             foreach (string windows in new[] { "win-10-arm64", "win-11-arm64" })
             {
-                Assert.Empty(CBuilder.SimdSetOptions(ClangForMsvc, Platform(windows), set));
+                Assert.Equal(options, string.Join(" ", CBuilder.SimdSetOptions(ClangForMsvc, Platform(windows), set)));
                 Assert.Empty(CBuilder.SimdSetOptions(Msvc, Platform(windows), set));
             }
         }

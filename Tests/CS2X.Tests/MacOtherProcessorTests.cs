@@ -351,8 +351,9 @@ public sealed class MacSimdTests
         if (built.Success && build.C89) Assert.Contains(" -std=c89 -pedantic-errors ", built.Log);
 
         // Every Mac with an Intel processor that macOS 11 runs on has SSE4.2; not every one has AVX2, and few have AVX-512.
+        // No Mac with Apple silicon has SVE2.
         CSimdSet set = compiled.Emit.SimdSet;
-        bool everyMacHasIt = CEmitter.SimdSetProcessor(set) != CpuArchitecture.X64 || set <= CSimdSet.Sse42;
+        bool everyMacHasIt = set != CSimdSet.Sve2 && (CEmitter.SimdSetProcessor(set) != CpuArchitecture.X64 || set <= CSimdSet.Sse42);
         MacOtherProcessor.Built(built, platform, SimdTests.Expected(program, build), everyMacRunsIt: everyMacHasIt);
     }
 }

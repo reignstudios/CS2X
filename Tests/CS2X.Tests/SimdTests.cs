@@ -211,6 +211,13 @@ public sealed class SimdBuild
 ///                off it (neon-forced-down), and NEON for two types at the level "none"
 ///                (none-forced-neon). A Vector64&lt;T&gt; and a Vector128&lt;T&gt; are one register; a
 ///                Vector256&lt;T&gt; is two and a Vector512&lt;T&gt; four.
+///   sve2...      ARM64 of ARMv9: "cs2x --simd-level armv9-a", which is SVE2 for every type (the
+///                registers of NEON, in a program the C compiler may use SVE for), alone, with
+///                "--no-simd" and the stress mode, with types on NEON or on none
+///                (sve2-forced-down), and SVE2 for two types at the level "none"
+///                (none-forced-sve2). Run where the processor has SVE2
+///                (TestEnvironment.MachineHasSve2); built and skipped on every other ARM64
+///                machine.
 ///   rvv...       64-bit RISC-V: "cs2x --simd-level rv64gcv" (rvv) and "rv64gcv_zvl256b"
 ///                (rvv256), alone, with "--no-simd" and the stress mode, with types on the
 ///                other set or on none (rvv-forced-up, rvv256-forced-down), and sets at the
@@ -292,6 +299,11 @@ public abstract class SimdTests
         new("neon-stress") { Level = CSimdLevel.ArmV8A, Stress = true },
         new("neon-forced-down") { Level = CSimdLevel.ArmV8A, Sets = Sets(CSimdSet.None, CSimdSet.None, null, CSimdSet.None, null) },
         new("none-forced-neon") { Sets = Sets(CSimdSet.Neon, null, null, CSimdSet.Neon, null) },
+        new("sve2") { Level = CSimdLevel.ArmV9A },
+        new("sve2-no-simd") { Level = CSimdLevel.ArmV9A, Simd = false },
+        new("sve2-stress") { Level = CSimdLevel.ArmV9A, Stress = true },
+        new("sve2-forced-down") { Level = CSimdLevel.ArmV9A, Sets = Sets(CSimdSet.Neon, CSimdSet.None, null, CSimdSet.Neon, null) },
+        new("none-forced-sve2") { Sets = Sets(CSimdSet.Sve2, null, null, CSimdSet.Sve2, null) },
 
         // 64-bit RISC-V.
         new("rvv") { Level = CSimdLevel.Rv64Gcv },
@@ -323,7 +335,7 @@ public abstract class SimdTests
     public static IEnumerable<string> MultiFileBuilds => Builds.Where(IsMultiFile);
 
     public static bool IsMultiFile(string name) => name is "none" or "simd" or "no-simd" or "c89" or "intrinsics" or "stress" or "v3" or "v3-c89" or "forced-up" or "none-forced"
-        or "neon" or "neon-c89" or "neon-stress" or "none-forced-neon"
+        or "neon" or "neon-c89" or "neon-stress" or "none-forced-neon" or "sve2"
         or "rvv" or "rvv-gnu" or "rvv-stress" or "rvv256" or "none-forced-rvv";
 
     public static SimdBuild Build(string name) => AllBuilds.Single(build => build.Name == name);
@@ -468,11 +480,13 @@ public abstract class SimdTests
     [InlineData("Simd/FloatBits", "none")]
     [InlineData("Simd/FloatBits", "simd")]
     [InlineData("Simd/FloatBits", "neon")]
+    [InlineData("Simd/FloatBits", "sve2")]
     [InlineData("Simd/FloatBits", "rvv")]
     [InlineData("Simd/FloatBits", "no-simd")]
     [InlineData("Simd/Portable", "none")]
     [InlineData("Simd/Portable", "simd")]
     [InlineData("Simd/Portable", "neon")]
+    [InlineData("Simd/Portable", "sve2")]
     [InlineData("Simd/Portable", "rvv")]
     [InlineData("Simd/Portable", "no-simd")]
     public void The_programs_of_every_target_print_the_same_with_and_without_SIMD(string program, string build)
@@ -503,6 +517,9 @@ public abstract class SimdTests
     [InlineData("neon-no-simd", false)]
     [InlineData("neon-c89", false)]
     [InlineData("neon-stress", true)]
+    [InlineData("sve2", true)]
+    [InlineData("sve2-no-simd", false)]
+    [InlineData("sve2-stress", true)]
     [InlineData("rvv", true)]
     [InlineData("rvv-no-simd", false)]
     [InlineData("rvv-gnu", true)]
@@ -800,8 +817,11 @@ public sealed class SimdEmitTests
     [Fact]
     public void The_names_of_the_levels_and_the_sets()
     {
-        Assert.Equal(new[] { "none", "x86-64-v1", "x86-64-v2", "x86-64-v3", "x86-64-v4", "armv8-a", "rv64gcv", "rv64gcv_zvl256b" }, CEmitter.SimdLevelNames);
-        Assert.Equal(new[] { "none", "sse2", "sse4.2", "avx2", "avx512", "neon", "rvv", "rvv256" }, CEmitter.SimdSetNames);
+        Assert.Equal(new[] { "none", "x86-64-v1", "x86-64-v2", "x86-64-v3", "x86-64-v4", "armv8-a", "rv64gcv", "rv64gcv_zvl256b", "armv9-a" }, CEmitter.SimdLevelNames);
+        Assert.Equal(new[] { "none", "sse2", "sse4.2", "avx2", "avx512", "neon", "rvv", "rvv256", "sve2" }, CEmitter.SimdSetNames);
+        Assert.Equal(CSimdLevel.ArmV9A, CEmitter.ParseSimdLevel("ARMv9-A"));
+        Assert.Equal(CSimdSet.Sve2, CEmitter.ParseSimdSet("sve2"));
+        Assert.Null(CEmitter.ParseSimdSet("sve"));
         Assert.Equal(CSimdLevel.ArmV8A, CEmitter.ParseSimdLevel("armv8-a"));
         Assert.Equal(CSimdLevel.Rv64Gcv, CEmitter.ParseSimdLevel("RV64GCV"));
         Assert.Equal(CSimdLevel.Rv64GcvZvl256b, CEmitter.ParseSimdLevel("rv64gcv_zvl256b"));
@@ -817,6 +837,7 @@ public sealed class SimdEmitTests
         Assert.Null(CEmitter.SimdSetProcessor(CSimdSet.None));
         foreach (CSimdSet set in new[] { CSimdSet.Sse2, CSimdSet.Sse42, CSimdSet.Avx2, CSimdSet.Avx512 }) Assert.Equal(CpuArchitecture.X64, CEmitter.SimdSetProcessor(set));
         Assert.Equal(CpuArchitecture.Arm64, CEmitter.SimdSetProcessor(CSimdSet.Neon));
+        Assert.Equal(CpuArchitecture.Arm64, CEmitter.SimdSetProcessor(CSimdSet.Sve2));
         Assert.Equal(CpuArchitecture.RiscV64, CEmitter.SimdSetProcessor(CSimdSet.Rvv));
         Assert.Equal(CpuArchitecture.RiscV64, CEmitter.SimdSetProcessor(CSimdSet.Rvv256));
         foreach (CSimdLevel level in Enum.GetValues<CSimdLevel>()) Assert.Equal((int)level, (int)CEmitter.SimdLevelSet(level));
@@ -851,7 +872,8 @@ public sealed class SimdEmitTests
         foreach ((CSimdLevel level, CSimdSet set) in new[]
         {
             (CSimdLevel.V1, CSimdSet.Sse2), (CSimdLevel.V2, CSimdSet.Sse42), (CSimdLevel.V3, CSimdSet.Avx2), (CSimdLevel.V4, CSimdSet.Avx512),
-            (CSimdLevel.ArmV8A, CSimdSet.Neon), (CSimdLevel.Rv64Gcv, CSimdSet.Rvv), (CSimdLevel.Rv64GcvZvl256b, CSimdSet.Rvv256)
+            (CSimdLevel.ArmV8A, CSimdSet.Neon), (CSimdLevel.Rv64Gcv, CSimdSet.Rvv), (CSimdLevel.Rv64GcvZvl256b, CSimdSet.Rvv256),
+            (CSimdLevel.ArmV9A, CSimdSet.Sve2)
         })
         {
             var leveled = new CEmitterOptions { SimdLevel = level };
@@ -887,6 +909,22 @@ public sealed class SimdEmitTests
         }, platform: Arm64);
         Assert.Equal(new[] { "CS2X_SIMD_VECTOR64=5", "CS2X_SIMD_VECTOR256=5" }, SetDefines(some));
         Assert.Equal(CSimdSet.Neon, some.Emit!.SimdSet);
+
+        // ARM64 of ARMv9: SVE2 for every type, which is the registers of NEON in a program the C compiler may use SVE for.
+        CCompileResult sve2 = With(Fixed, "sve2", options => options.SimdLevel = CSimdLevel.ArmV9A, platform: Arm64);
+        Assert.Equal(new[] { "CS2X_SIMD_VECTOR64=8", "CS2X_SIMD_VECTOR128=8", "CS2X_SIMD_VECTOR256=8", "CS2X_SIMD_VECTOR512=8" }, SetDefines(sve2));
+        Assert.Equal(CSimdSet.Sve2, sve2.Emit!.SimdSet);
+        Assert.Contains(" * Built with: Vector64<T> computed with SVE2, Vector128<T> computed with SVE2, Vector256<T> computed with SVE2, Vector512<T> computed with SVE2.\n", Source(sve2));
+        Assert.Equal(Code(neon), Code(sve2));
+
+        // One type on SVE2 next to the level of NEON: the program is one for ARMv9.
+        CCompileResult one128 = With(Fixed, "neon-128-sve2", options =>
+        {
+            options.SimdLevel = CSimdLevel.ArmV8A;
+            options.SimdVector128 = CSimdSet.Sve2;
+        }, platform: Arm64);
+        Assert.Equal(new[] { "CS2X_SIMD_VECTOR64=5", "CS2X_SIMD_VECTOR128=8", "CS2X_SIMD_VECTOR256=5", "CS2X_SIMD_VECTOR512=5" }, SetDefines(one128));
+        Assert.Equal(CSimdSet.Sve2, one128.Emit!.SimdSet);
 
         // RISC-V: the vector extension, and the one with registers of 256 bits, which is how wide a Vector<T> is then.
         CCompileResult rvv = With(Vectors, "rvv", options => options.SimdLevel = CSimdLevel.Rv64Gcv, platform: RiscV);
@@ -1134,10 +1172,10 @@ public sealed class SimdEmitTests
     }
 
     [Theory]
-    [InlineData("--simd-level", "x86-64-v5", null, "cs2x: unknown SIMD level 'x86-64-v5'. It is --simd-level none, x86-64-v1, x86-64-v2, x86-64-v3, x86-64-v4, armv8-a, rv64gcv, rv64gcv_zvl256b.\n")]
-    [InlineData("--simd-level", "avx2", null, "cs2x: unknown SIMD level 'avx2'. It is --simd-level none, x86-64-v1, x86-64-v2, x86-64-v3, x86-64-v4, armv8-a, rv64gcv, rv64gcv_zvl256b.\n")]
-    [InlineData("--simd-vector256", "avx", null, "cs2x: unknown instruction set 'avx'. It is --simd-vector256 none, sse2, sse4.2, avx2, avx512, neon, rvv, rvv256.\n")]
-    [InlineData("--simd-vector", "x86-64-v3", null, "cs2x: unknown instruction set 'x86-64-v3'. It is --simd-vector none, sse2, sse4.2, avx2, avx512, neon, rvv, rvv256.\n")]
+    [InlineData("--simd-level", "x86-64-v5", null, "cs2x: unknown SIMD level 'x86-64-v5'. It is --simd-level none, x86-64-v1, x86-64-v2, x86-64-v3, x86-64-v4, armv8-a, rv64gcv, rv64gcv_zvl256b, armv9-a.\n")]
+    [InlineData("--simd-level", "avx2", null, "cs2x: unknown SIMD level 'avx2'. It is --simd-level none, x86-64-v1, x86-64-v2, x86-64-v3, x86-64-v4, armv8-a, rv64gcv, rv64gcv_zvl256b, armv9-a.\n")]
+    [InlineData("--simd-vector256", "avx", null, "cs2x: unknown instruction set 'avx'. It is --simd-vector256 none, sse2, sse4.2, avx2, avx512, neon, rvv, rvv256, sve2.\n")]
+    [InlineData("--simd-vector", "x86-64-v3", null, "cs2x: unknown instruction set 'x86-64-v3'. It is --simd-vector none, sse2, sse4.2, avx2, avx512, neon, rvv, rvv256, sve2.\n")]
     [InlineData("--simd-level", "armv8-a", "win-11-x64",
         "cs2x: option '--simd-level' sets the level of ARM64 processors a program is built for, and platform 'win-11-x64' is for another kind of processor. Leave the option out, or build for an ARM64 platform (--platform).\n")]
     [InlineData("--simd-vector128", "neon", "linux-standard-x64",

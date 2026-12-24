@@ -1686,19 +1686,21 @@ public static class Program
                                          only: the targets js, java, python and brightscript
                                          compute these types in their own language and have no
                                          SIMD, and the target hlsl does not have the types.
-                  --simd-level <none|x86-64-v1|x86-64-v2|x86-64-v3|x86-64-v4|armv8-a|rv64gcv|rv64gcv_zvl256b>
+                  --simd-level <none|x86-64-v1|x86-64-v2|x86-64-v3|x86-64-v4|armv8-a|rv64gcv|rv64gcv_zvl256b|armv9-a>
                                          a preset for the instruction sets of the five vector
                                          types (default: none): the level is the set of every
                                          vector type that has no option of its own, and
                                          nothing else. none is plain C for each of them: SIMD
                                          is something a build asks for. For x64: x86-64-v1 is
                                          sse2, v2 sse4.2, v3 avx2, v4 avx512. For ARM64:
-                                         armv8-a is neon. For 64-bit RISC-V: rv64gcv is rvv
+                                         armv8-a is neon and armv9-a is sve2 (for a
+                                         processor with SVE2; no Apple processor has
+                                         it). For 64-bit RISC-V: rv64gcv is rvv
                                          and rv64gcv_zvl256b is rvv256. --simd-level x86-64-v3
                                          is the same build as the five options below with
                                          avx2. A level is refused for a platform with another
                                          kind of processor than its own. For the target c only.
-                  --simd-vector <none|sse2|sse4.2|avx2|avx512|neon|rvv|rvv256>
+                  --simd-vector <none|sse2|sse4.2|avx2|avx512|neon|rvv|rvv256|sve2>
                   --simd-vector64 <set>, --simd-vector128 <set>,
                   --simd-vector256 <set>, --simd-vector512 <set>
                                          the instruction set of one vector type, in place of
@@ -1709,7 +1711,10 @@ public static class Program
                                          avx2 without a level computes Vector256<T> with AVX2
                                          and every other vector type with plain C; none makes
                                          a type plain C. sse2, sse4.2, avx2 and avx512 are
-                                         for x64, neon (NEON) is for ARM64, and rvv and rvv256
+                                         for x64, neon (NEON) and sve2 (the registers of NEON
+                                         with the instructions of SVE and SVE2 where NEON has
+                                         none: integers are divided in a register, by Clang)
+                                         are for ARM64, and rvv and rvv256
                                          (the vector extension, and the same with registers
                                          of 256 bits or more) are for 64-bit RISC-V. A vector
                                          type wider than the registers of its set is computed
@@ -1722,7 +1727,8 @@ public static class Program
                                          for the whole program: those of x86-64-v2 for sse4.2
                                          (SSE4.2, POPCNT), of v3 for avx2 (AVX2, FMA, BMI), of
                                          v4 for avx512, -march=rv64gcv for rvv and
-                                         -march=rv64gcv_zvl256b for rvv256; neon needs none.
+                                         -march=rv64gcv_zvl256b for rvv256, -march=armv9-a for
+                                         sve2; neon needs none.
                                          Nothing checks the processor: a program runs on the
                                          processors it was built for. On one without the
                                          instructions it crashes, and a program for rvv256

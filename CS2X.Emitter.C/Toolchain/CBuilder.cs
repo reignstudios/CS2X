@@ -474,6 +474,11 @@ public static partial class CBuilder
     ///                  rvv     -march=rv64gcv
     ///                  rvv256  -march=rv64gcv_zvl256b
     ///                (-ffp-contract=off is one of the options of the platform there.)
+    ///                ARM64: nothing for neon, and for sve2 the processors of ARMv9:
+    ///                  sve2    -march=armv9-a
+    ///                It comes after the -march of the platform (<see cref="CpuOptions"/>), which
+    ///                it replaces: ARMv9 has everything a platform of ARM64 guarantees.
+    ///                (-ffp-contract=off is one of the options of the platform there too.)
     ///                GCC from version 14.3 on also gets -mrvv-max-lmul=m4 with rvv and
     ///                -mrvv-max-lmul=m2 with rvv256. By itself GCC keeps a vector in one
     ///                register and computes a wider vector type in halves that it moves
@@ -504,6 +509,12 @@ public static partial class CBuilder
             if (toolchain.Kind == CCompilerKind.Msvc) return options;
             options.Add(set == CSimdSet.Rvv256 ? "-march=rv64gcv_zvl256b" : "-march=rv64gcv");
             if (GccRiscVVectorGroups(toolchain)) options.Add(set == CSimdSet.Rvv256 ? "-mrvv-max-lmul=m2" : "-mrvv-max-lmul=m4");
+            return options;
+        }
+        if (platform.Architecture == CpuArchitecture.Arm64)
+        {
+            // Visual C++ computes the vector types with plain C on ARM64 and has no option for a set.
+            if (set == CSimdSet.Sve2 && toolchain.Kind != CCompilerKind.Msvc) options.Add("-march=armv9-a");
             return options;
         }
         if (platform.Architecture != CpuArchitecture.X64 || set <= CSimdSet.Sse2) return options;

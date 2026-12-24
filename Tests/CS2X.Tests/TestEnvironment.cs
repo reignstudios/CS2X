@@ -565,9 +565,42 @@ internal static class TestEnvironment
     }
 
     /// <summary>
+    /// True when the ARM64 processor of the machine has SVE2, and its system keeps the registers
+    /// of SVE: what a program built for the set "sve2" needs ("cs2x --simd-level armv9-a").
+    /// Linux names it in /proc/cpuinfo ("Features: ... sve2"), Windows answers
+    /// IsProcessorFeaturePresent, and no Mac has it.
+    /// </summary>
+    public static readonly Lazy<bool> MachineHasSve2 = new(() =>
+    {
+        if (MachineProcessor != CpuArchitecture.Arm64) return false;
+        if (OperatingSystem.IsWindows()) return IsProcessorFeaturePresent(ArmSve2InstructionsAvailable);
+        if (!OperatingSystem.IsLinux()) return false;
+        try
+        {
+            foreach (string line in File.ReadLines("/proc/cpuinfo"))
+            {
+                if (!line.StartsWith("Features", StringComparison.Ordinal) || line.IndexOf(':') < 0) continue;
+                return line.Substring(line.IndexOf(':') + 1).Split(' ', StringSplitOptions.RemoveEmptyEntries).Contains("sve2");
+            }
+        }
+        catch (IOException)
+        {
+        }
+        return false;
+    });
+
+    /// <summary>PF_ARM_SVE2_INSTRUCTIONS_AVAILABLE of the Windows SDK.</summary>
+    private const uint ArmSve2InstructionsAvailable = 47;
+
+    [DllImport("kernel32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsProcessorFeaturePresent(uint feature);
+
+    /// <summary>
     /// True when the processor of the machine of the test run has the instructions of a set of a
     /// vector type ("cs2x --simd-vector"), so that a program built for it can be run here: the
-    /// sets of x64 up to <see cref="MachineSimdLevel"/>, NEON on every ARM64 processor, and the
+    /// sets of x64 up to <see cref="MachineSimdLevel"/>, NEON on every ARM64 processor, SVE2 on
+    /// an ARM64 processor that has it (<see cref="MachineHasSve2"/>), and the
     /// vector extension of RISC-V with registers of at least the bits the set is for
     /// (<see cref="MachineVectorBits"/>). A program for a set the machine does not have is
     /// built and not run (SimdTests).
@@ -576,7 +609,7 @@ internal static class TestEnvironment
     {
         null => true,
         CpuArchitecture.X64 => (int)set <= MachineSimdLevel,
-        CpuArchitecture.Arm64 => MachineProcessor == CpuArchitecture.Arm64,
+        CpuArchitecture.Arm64 => MachineProcessor == CpuArchitecture.Arm64 && (set != CSimdSet.Sve2 || MachineHasSve2.Value),
         CpuArchitecture.RiscV64 => MachineVectorBits >= (set == CSimdSet.Rvv256 ? 256 : 128),
         _ => false
     };
