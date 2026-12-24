@@ -12,25 +12,38 @@ Sponsorships help cover development time, infrastructure, and ongoing maintenanc
 
 [Sponsor Reign-Studios on GitHub](https://github.com/sponsors/reignstudios)
 
-## Goals
-This project will focus on transpiling a C# subset with a modified type system.
+## CS2X Subset & Runtime differences
+This applies to the main runtime feature set
 * Interfaces are compiled and considered as Type Classes only where methods generate permutations based on whats passed into them similar to generics (no casting to them).
-* Primitives like byte, int etc can represent other bit-sizes for special targets. Example: 16-bit, 12-bit or 10-bit bytes
-* Primitives fields like short can have attributes to configure memory pool they live in if embedded/legacy platform have more than one. Or if memory pool masks bits in storage etc, such as the Intellivision
 * A property without accessor bodies is compiled as a field; one with accessor bodies is methods.
 * All source must be avaliable to compile an executable
-* Only a single binary is produced
-* CS2X.IntermediateSyntax loads Roslyn C# syntax only into a pre-processed language subset
-* Emitters like CS2X.Emitter.C etc, take CS2X.IntermediateSyntax and lower it if needed depending on language target.
-* CS2X.CoreLib.C etc target their emitter specific requirements and highly optimized for that language target
-* C89 target has a plugable GC supporting a BoehmGC, PortableGC or EmbeddedGC
+* Only a single binary is produced (with the exception of Clang => IR => LLVM-JIT)
+* CS2X.IntermediateSyntax loads Roslyn C# syntax only into a pre-processed language subset and custom object model
+* Emitters like CS2X.Emitter.C, CS2X.Emitter.JS etc, take CS2X.IntermediateSyntax and lower it if needed depending on language target
+* CS2X.CoreLib.C, CS2X.CoreLib.JS etc target their emitter specific requirements and are highly optimized for that language target
+* C89+ target has a plugable GC supporting PortableGC, EmbeddedGC or BoehmGC
 * Advanced C# features are not supported. Only the basics. No async, Linq, pattern-matching, record structs or lambdas etc.
 * Common features are supported like operators, extension methods, delegates, closures, virtual methods, threads, try/catch/finally/using etc
 * For capable targets, C# features will include SIMD, pointers, stackalloc etc
+* Targets that don't support Native Threads support a limited Thread Emulation system
 * Targets that don't support unsafe code like JS, Java or Python will give compiler errors if unsafe is used
-* Emitters for C89 supports producing a single .c file or multiple .c files with headers
+* Emitters for C89+ supports producing a single .c file or multiple .c files with headers
 * Embedded support to store/read string literals from ROM
----
+* Primitives like byte, int etc can represent other bit-sizes for special targets. Example: 16-bit, 12-bit or 10-bit bytes
+* Primitive fields like short can have attributes to configure memory pool they live in if embedded/legacy platform have more than one. Or if memory pool masks bits in storage etc, such as the Intellivision
+
+## CS2X Micro Subset & Runtime differences
+This applies to the Micro runtime feature set (everything here is a subset of the normal CS2X runtime)
+* Micro is a C89+ only subset for ultra low end systems or zero overhead situations and uses a special
+* No GC: Allocate as normal "new" but to free you must use GC.Free(...) method
+* The Micro CoreLib specifically deals with GC.Free(...) situations for you, like with strings etc
+* try/catch/finally are not supported. Any exception crashes the executable
+* Targets that don't support Native Threads support a limited Thread Emulation system
+
+## Shader Langs
+This applies to the Shader runtime features (everything here is a special feature set)
+
+## Goals
 * Native performance, faster or as close as we can get
 * C89+: modern, legacy and embedded platforms (x86, x64, MIPS, SPARK, RISC-V, PPC, 68k, AVR, etc)
 * CC65: 6502 platforms (Atari, C64, NES, Apple II, etc)
@@ -62,3 +75,6 @@ This project will focus on transpiling a C# subset with a modified type system.
 * Prerequisites
 	* VS 2026, Rider, Passenger, vscode, etc
 	* .NET 10
+
+### How to use
+* All C# source must be avaliable
