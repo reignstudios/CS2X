@@ -186,12 +186,14 @@ public sealed class MacAppTests
         Assert.False(clang.CompilerPath.StartsWith("/usr/bin/", StringComparison.Ordinal), clang.CompilerPath);
         Assert.True(clang.Environment != null && Directory.Exists(clang.Environment["SDKROOT"]), "The compiler is told where the macOS SDK is.");
 
-        // Both processors of a Mac, and every macOS the SDK reaches: the two profiles among them.
+        // Both processors of a Mac, whatever oldest macOS the SDK of the tools names for itself: a newer Xcode names a
+        // newer one than the platforms have, and they are built all the same (CToolchain.OlderPlatformNote).
         Assert.Null(clang.CannotBuildFor(PlatformCatalog.Find("macos-11-x64")!));
         Assert.Null(clang.CannotBuildFor(PlatformCatalog.Find("macos-11-arm64")!));
         Assert.Null(clang.CannotBuildFor(PlatformCatalog.Host()));
         Assert.NotNull(clang.CannotBuildFor(PlatformCatalog.Find("linux-standard-x64")!));
-        Assert.True(clang.MinimumOperatingSystemVersion == null || clang.MinimumOperatingSystemVersion <= new Version(11, 0), "The SDK builds for macOS 11.");
+        Assert.Equal(clang.MinimumOperatingSystemVersion != null && clang.MinimumOperatingSystemVersion > new Version(11, 0),
+            clang.OlderPlatformNote(PlatformCatalog.Find("macos-11-arm64")!) != null);
     }
 
     public static IEnumerable<TheoryDataRow<string, bool>> Builds()

@@ -101,8 +101,9 @@ public sealed class CBuildResult
 ///
 /// The platform of the emit (CPlatformSettings) decides the C standard, the CPU baseline, the Windows
 /// version macros and the subsystem version, and for macOS the processor and the oldest macOS;
-/// see StandardOptions, CpuOptions, SubsystemOptions and SystemOptions below. A compiler that cannot produce programs for the platform is refused
-/// with a message (CToolchain.CannotBuildFor) instead of being run.
+/// see StandardOptions, CpuOptions, SubsystemOptions and SystemOptions below. A compiler for another system or another processor is refused
+/// with a message (CToolchain.CannotBuildFor) instead of being run. The version of a platform refuses no compiler: a newer
+/// one builds an older platform (CToolchain.OlderPlatformNote).
 ///
 /// The generated code is compiled strictly (-pedantic-errors) as the C standard of the platform, or
 /// as C89 when asked. GCC and Clang also get:

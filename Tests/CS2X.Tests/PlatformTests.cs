@@ -1039,11 +1039,25 @@ public sealed class PlatformTests
         CToolchain modern = Toolchain(CCompilerKind.Msvc, "", new Version(10, 0));
         Assert.Null(modern.CannotBuildFor(Platform("win-10-x64")));
         Assert.Null(modern.CannotBuildFor(Platform("win-11-x64")));
-        Assert.Equal("msvc cannot build for platform 'win-7-x64': it is too new.", modern.CannotBuildFor(Platform("win-7-x64")));
+        Assert.Null(modern.OlderPlatformNote(Platform("win-10-x64")));
+        Assert.Null(modern.OlderPlatformNote(Platform("win-11-x64")));
+
+        // The version of a platform never refuses a newer compiler: the platform is built, and a note says what the libraries
+        // are for.
+        Platform seven = Platform("win-7-x64");
+        Platform xp = Platform("win-xp-x64");
+        Assert.Null(modern.CannotBuildFor(seven));
+        Assert.True(modern.IsNewerThan(seven));
+        Assert.Equal(
+            "platform 'win-7-x64' is older than the system the libraries of msvc are made for: it is too new. The program is built with it all the same, and may not start on a system that old.",
+            modern.OlderPlatformNote(seven));
 
         CToolchain old = Toolchain(CCompilerKind.Clang, "x86_64-pc-windows-msvc", new Version(6, 1));
-        Assert.Null(old.CannotBuildFor(Platform("win-7-x64")));
+        Assert.Null(old.CannotBuildFor(seven));
         Assert.Null(old.CannotBuildFor(Platform("win-11-x64")));
+        Assert.Null(old.OlderPlatformNote(seven));
+        Assert.False(old.IsNewerThan(seven));
+        Assert.Null(old.OlderPlatformNote(ClassicMacOS9()));
 
         // Another architecture, another operating system: never an attempt.
         Assert.Contains("is set up for x64, the platform is x86", modern.CannotBuildFor(Platform("win-10-x86")));
@@ -1053,9 +1067,10 @@ public sealed class PlatformTests
         // Clang is used as it was found.
         Assert.EndsWith("the platform is x86. cs2x cannot select another architecture of a compiler yet.", old.CannotBuildFor(Platform("win-10-x86")));
 
-        // Windows XP: the message says what it takes.
-        string? refused = modern.CannotBuildFor(Platform("win-xp-x64"));
-        Assert.StartsWith("msvc cannot build for platform 'win-xp-x64': it is too new. Windows XP needs the Windows XP setup of Visual Studio 2017", refused);
+        // Windows XP: built too, and the note says which compiler is the one for it.
+        Assert.Null(modern.CannotBuildFor(xp));
+        Assert.StartsWith("platform 'win-xp-x64' is older than the system the libraries of msvc are made for: it is too new. ", modern.OlderPlatformNote(xp));
+        Assert.Contains(" The compiler for Windows XP is the Windows XP setup of Visual Studio 2017 ", modern.OlderPlatformNote(xp));
     }
 
     // ---- GCC is not a compiler for Windows ---------------------------------------------------------

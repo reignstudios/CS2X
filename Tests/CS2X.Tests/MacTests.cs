@@ -27,7 +27,7 @@ public sealed class MacPlatformTests
         Architecture = CpuArchitecture.X64,
         OtherArchitectures = new[] { CpuArchitecture.Arm64 },
         MinimumOperatingSystemVersion = new Version(10, 13),
-        MinimumOperatingSystemReason = "the macOS SDK 26.1 of Apple's build tools on this machine builds programs for macOS 10.13 and later."
+        MinimumOperatingSystemReason = "the macOS SDK 26.1 of Apple's build tools on this machine names as the oldest macOS it is for (macOS 10.13)."
     };
 
     [Fact]
@@ -95,12 +95,42 @@ public sealed class MacPlatformTests
         Assert.False(settings.AllowsThreadEmulation);
         Assert.Equal(new[] { "--target=x86_64-apple-macos10.15" }, CBuilder.SystemOptions(AppleClang, older));
         Assert.Null(AppleClang.CannotBuildFor(older));
+        Assert.Null(AppleClang.OlderPlatformNote(older));
 
-        // What the SDK of the tools does not reach is refused, with what the SDK says.
+        // A platform below the oldest macOS the SDK of the tools names is built all the same, for the macOS of the platform,
+        // and cs2x says so: the version of a platform is the oldest system the program is for, never a reason to refuse
+        // newer tools. (The Xcode of a new macOS names a newer oldest macOS; its Clang still takes the older target.)
         NativePlatform tooOld = PlatformCatalog.ForHost(OperatingSystemFamily.MacOS, new Version(10, 12), CpuArchitecture.X64, 64, Endianness.Little);
+        Assert.Null(AppleClang.CannotBuildFor(tooOld));
+        Assert.Equal(new[] { "--target=x86_64-apple-macos10.12" }, CBuilder.SystemOptions(AppleClang, tooOld));
         Assert.Equal(
-            "clang cannot build for platform 'macos-10.12-x64': the macOS SDK 26.1 of Apple's build tools on this machine builds programs for macOS 10.13 and later.",
-            AppleClang.CannotBuildFor(tooOld));
+            "platform 'macos-10.12-x64' is older than what the macOS SDK 26.1 of Apple's build tools on this machine names as the oldest macOS it is for (macOS 10.13). " +
+            "The program is built for macOS 10.12 and later all the same, as the platform says: Apple's Clang takes that target, and Apple no longer tests this SDK on a macOS that old.",
+            AppleClang.OlderPlatformNote(tooOld));
+    }
+
+    [Fact]
+    public void The_platforms_of_macOS_are_built_with_tools_whose_SDK_names_a_newer_macOS()
+    {
+        // Xcode 27 on an ARM64 Mac: its SDK names macOS 12.0, and the platforms are macOS 11.
+        var newer = new CToolchain(CCompilerKind.Clang, "/usr/bin/clang", "Apple clang version 21.0.0", null)
+        {
+            Triple = "arm64-apple-darwin27.3.0",
+            OperatingSystem = OperatingSystemFamily.MacOS,
+            Architecture = CpuArchitecture.Arm64,
+            OtherArchitectures = new[] { CpuArchitecture.X64 },
+            MinimumOperatingSystemVersion = new Version(12, 0),
+            MinimumOperatingSystemReason = "the macOS SDK 27.3 of Apple's build tools on this machine names as the oldest macOS it is for (macOS 12.0)."
+        };
+        foreach (NativePlatform platform in new[] { Intel, Silicon })
+        {
+            Assert.Null(newer.CannotBuildFor(platform));
+            Assert.StartsWith($"platform '{platform.Name}' is older than what the macOS SDK 27.3 ", newer.OlderPlatformNote(platform));
+            Assert.Contains("The program is built for macOS 11.0 and later all the same", newer.OlderPlatformNote(platform));
+        }
+        Assert.Equal(new[] { "--target=arm64-apple-macos11.0" }, CBuilder.SystemOptions(newer, Silicon));
+        Assert.Null(newer.OlderPlatformNote(PlatformCatalog.Find("linux-standard-x64")!));
+        Assert.Null(AppleClang.OlderPlatformNote(Intel));
     }
 
     [Fact]

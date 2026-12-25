@@ -85,7 +85,7 @@ public static partial class CToolchainLocator
             OtherArchitectures = architectures.Where(each => each != found.Architecture).ToArray(),
             MinimumOperatingSystemVersion = minimum,
             MinimumOperatingSystemReason = minimum == null ? "" :
-                $"the macOS SDK{(sdkVersion.Length > 0 ? " " + sdkVersion : "")} of Apple's build tools on this machine builds programs for macOS {minimum.Major}.{minimum.Minor} and later."
+                $"the macOS SDK{(sdkVersion.Length > 0 ? " " + sdkVersion : "")} of Apple's build tools on this machine names as the oldest macOS it is for (macOS {minimum.Major}.{minimum.Minor})."
         };
     }
 

@@ -165,7 +165,7 @@ public sealed class PlatformBuildTests
     [Theory]
     [InlineData("clang")]
     [InlineData("msvc")]
-    public void A_compiler_that_cannot_produce_Windows_7_programs_is_refused_for_win_7(string compiler)
+    public void A_compiler_whose_libraries_are_for_a_newer_Windows_builds_for_win_7_all_the_same(string compiler)
     {
         // The C is generated for any platform; only the build depends on the compiler.
         CEmitResult emit = Emit("win-7-x64");
@@ -177,22 +177,18 @@ public sealed class PlatformBuildTests
         string executable = Path.Combine(emit.OutputDirectory, "HelloWorld-" + toolchain.Name + ".exe");
         if (File.Exists(executable)) File.Delete(executable);
 
+        // The newest compiler of a machine is never refused for an older platform. One whose libraries are made for
+        // Windows 10 and later (Visual C++ 14.50 and later, and the Clang that uses its libraries) has a note that says
+        // so; one that still serves Windows 7 has none. Either way the program is built, as one for Windows 7.
+        Assert.Null(toolchain.CannotBuildFor(emit.PlatformSettings.Platform));
+        bool newer = toolchain.MinimumOperatingSystemVersion != null && toolchain.MinimumOperatingSystemVersion > new Version(6, 1);
+        Assert.Equal(newer, toolchain.OlderPlatformNote(emit.PlatformSettings.Platform) != null);
+        if (newer) Assert.Contains("Windows 10", toolchain.OlderPlatformNote(emit.PlatformSettings.Platform));
+
         CBuildResult built = CBuilder.Build(emit, toolchain);
-        if (toolchain.MinimumOperatingSystemVersion != null && toolchain.MinimumOperatingSystemVersion > new Version(6, 1))
-        {
-            Assert.False(built.Success);
-            Assert.Null(built.ExecutablePath);
-            Assert.StartsWith($"{toolchain.Name} cannot build for platform 'win-7-x64': ", built.Log);
-            Assert.Contains("Windows 10", built.Log);
-            Assert.DoesNotContain("> ", built.Log); // no compiler was run
-            Assert.False(File.Exists(executable), "A refused build must not leave an executable.");
-        }
-        else
-        {
-            // A compiler that still serves Windows 7 (an older Visual C++, or a Clang that uses its libraries).
-            Assert.True(built.Success, $"Building with {compiler} failed:\n{built.Log}");
-            Assert.Equal(new Version(6, 1), ReadVersions(built.ExecutablePath!).Subsystem);
-        }
+        Assert.True(built.Success, $"Building with {compiler} failed:\n{built.Log}");
+        Assert.Equal(new Version(6, 1), ReadVersions(built.ExecutablePath!).Subsystem);
+        Assert.Equal("Hello, World!\nCS2X says 42\n", TestEnvironment.NormalizeNewlines(ProcessRunner.Run(built.ExecutablePath!, Array.Empty<string>(), emit.OutputDirectory, null, TimeSpan.FromSeconds(60)).StandardOutput));
     }
 
     [Theory]
@@ -232,7 +228,18 @@ public sealed class PlatformBuildTests
             CToolchain toolchain = CToolchainLocator.Find("msvc", platform)!;
             if (setup == null)
             {
-                // Nothing serves it: the compiler that comes back says so, and names what was looked at.
+                // No Visual C++ of the machine has libraries for that Windows. With one for the processor, the newest of
+                // them builds the platform and a note says so; without one, the compiler that comes back is refused for
+                // the processor. Both name what was looked at.
+                if (CToolchainLocator.MsvcSetups.Any(each => each.Architecture == platform.Architecture && !each.WindowsXP))
+                {
+                    Assert.Null(toolchain.CannotBuildFor(platform));
+                    Assert.Equal(platform.Architecture, toolchain.Architecture);
+                    Assert.Equal(CToolchainLocator.MsvcSetups.Where(each => each.Architecture == platform.Architecture && !each.WindowsXP).Max(each => each.CompilerVersion), toolchain.MsvcVersion);
+                    Assert.StartsWith($"platform '{platform.Name}' is older than the system the libraries of msvc are made for: ", toolchain.OlderPlatformNote(platform));
+                    Assert.Contains("Visual C++ on this machine", toolchain.OlderPlatformNote(platform));
+                    continue;
+                }
                 string? refusal = toolchain.CannotBuildFor(platform);
                 Assert.NotNull(refusal);
                 Assert.StartsWith($"msvc cannot build for platform '{platform.Name}': ", refusal);
@@ -242,6 +249,7 @@ public sealed class PlatformBuildTests
 
             // The newest setup that serves the platform, and no newer one that does not.
             Assert.Null(toolchain.CannotBuildFor(platform));
+            Assert.Null(toolchain.OlderPlatformNote(platform));
             Assert.Equal(setup.Name, toolchain.Setup);
             Assert.Equal(setup.CompilerVersion, toolchain.MsvcVersion);
             Assert.Equal(platform.Architecture, toolchain.Architecture);
@@ -293,7 +301,7 @@ public sealed class PlatformBuildTests
         Assert.True(built.Success, $"Building for {platform} failed:\n{built.Log}");
 
         // The command line: what the platform asks of this compiler.
-        bool xp = name.StartsWith("win-xp-x86", StringComparison.Ordinal);
+        bool xp = name.StartsWith("win-xp-", StringComparison.Ordinal);
         bool x86 = platform.Architecture == CpuArchitecture.X86;
         Assert.Equal(x86 && !platform.Has(CpuFeature.Sse2), built.Log.Contains(" /arch:IA32 ", StringComparison.Ordinal));
         Assert.Equal(xp, built.Log.Contains(" /D_USING_V110_SDK71_ ", StringComparison.Ordinal));

@@ -543,9 +543,11 @@ public static class Program
         CToolchain? toolchain;
         if (compiler == "auto")
         {
-            // The first compiler that can build for the platform; when none can, the first one says why.
+            // The first compiler that can build for the platform, one whose libraries are made for its system before one
+            // that builds it with a note (CToolchain.OlderPlatformNote); when none can, the first one says why.
             IReadOnlyList<CToolchain> candidates = CToolchainLocator.FindAllFor(platform);
-            toolchain = candidates.FirstOrDefault(each => each.CannotBuildFor(platform) == null) ?? candidates.FirstOrDefault();
+            toolchain = candidates.FirstOrDefault(each => each.CannotBuildFor(platform) == null && !each.IsNewerThan(platform))
+                ?? candidates.FirstOrDefault(each => each.CannotBuildFor(platform) == null) ?? candidates.FirstOrDefault();
         }
         else
         {
@@ -591,6 +593,7 @@ public static class Program
         }
         if (!quiet)
         {
+            if (toolchain.OlderPlatformNote(platform) is string olderPlatform) Console.WriteLine("cs2x: note: " + olderPlatform);
             Console.WriteLine($"cs2x: built {built.ExecutablePath} with {toolchain.Name}");
             if (built.HostPage != null) Console.WriteLine($"cs2x: {built.HostPage} loads the program in its host");
         }
@@ -1114,10 +1117,12 @@ public static class Program
             Console.WriteLine(toolchain);
             if (others.Contains(toolchain)) Console.WriteLine($"  another {toolchain.Name} on PATH, used for the platforms the {toolchain.Name} above cannot build for");
 
-            // What it can build for decides which platforms it is refused for (CToolchain.CannotBuildFor).
-            string oldest = toolchain.MinimumOperatingSystemVersion != null ? $" {toolchain.MinimumOperatingSystemVersion} and later" : "";
+            // The system and the processors decide which platforms it is refused for (CToolchain.CannotBuildFor). The oldest
+            // system its libraries or its SDK are made for is no such limit: an older platform is built all the same, with a
+            // note (CToolchain.OlderPlatformNote).
+            string oldest = toolchain.MinimumOperatingSystemVersion != null ? $"; its libraries are made for {PlatformCatalog.SystemName(toolchain.OperatingSystem)} {toolchain.MinimumOperatingSystemVersion} and later" : "";
             string processors = string.Join(" and ", new[] { toolchain.Architecture }.Concat(toolchain.OtherArchitectures).Select(PlatformCatalog.ArchitectureName));
-            Console.WriteLine($"  builds for {PlatformCatalog.SystemName(toolchain.OperatingSystem)}{oldest}, {processors}");
+            Console.WriteLine($"  builds for {PlatformCatalog.SystemName(toolchain.OperatingSystem)}, {processors}{oldest}");
 
             // A compiler whose optimizer is known to compile correct C wrongly is used without that part of it.
             if (MsvcOptimizerFaults.Of(toolchain) is MsvcOptimizerFault fault)
@@ -1144,12 +1149,12 @@ public static class Program
         if (setups.Count > 0)
         {
             Console.WriteLine();
-            Console.WriteLine("Visual C++ on this machine (msvc uses the newest one that builds for the platform):");
+            Console.WriteLine("Visual C++ on this machine (msvc uses the newest one whose libraries are made for the platform's Windows, and the newest one when none are):");
             foreach (IGrouping<string, MsvcSetup> group in setups.GroupBy(setup => setup.Name))
             {
                 // The oldest Windows can differ by architecture: Windows XP is 5.1 on x86 and 5.2 on x64.
                 string builds = string.Join("; ", group.GroupBy(setup => setup.MinimumWindows).Select(oldest =>
-                    string.Join(", ", oldest.Select(setup => PlatformCatalog.ArchitectureName(setup.Architecture))) + $" for Windows {oldest.Key} and later"));
+                    string.Join(", ", oldest.Select(setup => PlatformCatalog.ArchitectureName(setup.Architecture))) + $" with libraries for Windows {oldest.Key} and later"));
 
                 // A fault of the optimizer can be in the compiler for one processor alone: that one is named then.
                 string faults = string.Concat(group
@@ -1193,19 +1198,25 @@ public static class Program
             {
                 if (toolchain.Kind == CCompilerKind.Msvc && setups.Count > 0)
                 {
+                    // The newest one whose libraries are made for that Windows; without one, the newest for the processor, which builds with a note.
                     MsvcSetup? setup = CToolchainLocator.MsvcSetupFor(platform);
+                    MsvcSetup? newer = setup != null || platform.OperatingSystem != OperatingSystemFamily.Windows ? null
+                        : setups.FirstOrDefault(each => each.Architecture == platform.Architecture && !each.WindowsXP);
                     if (setup != null) able.Add($"msvc ({setup.ToolsVersion}{(setup.WindowsXP ? ", Windows XP setup" : "")})");
+                    else if (newer != null) able.Add($"msvc ({newer.ToolsVersion}, {NewerLibraries})");
                 }
                 else if (CToolchainLocator.Find(toolchain.Name, platform) is CToolchain used && used.CannotBuildFor(platform) == null)
                 {
                     // Named with its file when it is not the one of this machine: another gcc or clang on PATH.
-                    able.Add(ReferenceEquals(used, toolchain) ? toolchain.Name : $"{toolchain.Name} ({used.CompilerPath})");
+                    string name = ReferenceEquals(used, toolchain) ? toolchain.Name : $"{toolchain.Name} ({used.CompilerPath})";
+                    able.Add(used.IsNewerThan(platform) ? $"{name} ({NewerLibraries})" : name);
                 }
             }
             Console.WriteLine("  " + PlatformColumn(platform.Name) + (able.Count > 0 ? string.Join(", ", able) : "none"));
         }
 
         // A machine without a profile (Linux on a processor that has none, a macOS older than the profiles) is a platform too: the one a build without --platform is for.
+        // (A compiler listed with NewerLibraries builds the platform and says so in a note: CToolchain.OlderPlatformNote.)
         NativePlatform machine = PlatformCatalog.Host();
         if (!PlatformCatalog.All.Contains(machine))
         {
@@ -1287,6 +1298,9 @@ public static class Program
     /// that what follows a name starts in the same place on every line.
     /// </summary>
     public static int PlatformColumnWidth { get; } = PlatformCatalog.Names.Max(name => name.Length) + 2;
+
+    /// <summary>What "cs2x toolchains" says of a compiler that builds a platform with a note (CToolchain.OlderPlatformNote).</summary>
+    private const string NewerLibraries = "with a note: its libraries are made for a newer system";
 
     /// <summary>A platform name as the first column of a list (<see cref="PlatformColumnWidth"/>).</summary>
     private static string PlatformColumn(string name) => name.PadRight(PlatformColumnWidth);

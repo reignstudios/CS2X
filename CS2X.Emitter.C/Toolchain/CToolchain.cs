@@ -124,6 +124,11 @@ public sealed class CToolchain
     ///                                         Vista before, Windows XP for the Windows XP setup of 2017.
     /// GCC is not a compiler for Windows (<see cref="CToolchainLocator.GccNotForWindows"/>). A Clang
     /// that CS2X_CLANG names and that does not use the Microsoft C libraries has no known limit.
+    /// For macOS it is the oldest macOS the SDK of Apple's build tools names for itself.
+    ///
+    /// It is never a reason to refuse a platform: a platform below it is built by this compiler
+    /// all the same, with a note (<see cref="OlderPlatformNote"/>). It only decides which Visual
+    /// C++ of several a platform gets (<see cref="CToolchainLocator.Find(string, Platform)"/>).
     /// </summary>
     public Version? MinimumOperatingSystemVersion { get; init; }
 
@@ -158,6 +163,13 @@ public sealed class CToolchain
     /// Why this compiler cannot produce a program for a platform, or null when it can. A platform is
     /// refused here, before anything is compiled, rather than turned into a program that would not
     /// start on the system it was made for.
+    ///
+    /// The version of a platform is the oldest system the program is for, and never a reason to
+    /// refuse a newer compiler: the newest compiler of a machine is always allowed. A Mac's build
+    /// tools name an oldest macOS for their SDK that rises with every Xcode, and the libraries of
+    /// a new Visual C++ are made for Windows 10 and later; a platform older than that is built
+    /// all the same, with a note (<see cref="OlderPlatformNote"/>). What refuses is another
+    /// system, another processor, or a compiler that is not one for the platform at all.
     /// </summary>
     public string? CannotBuildFor(Platform of)
     {
@@ -200,15 +212,38 @@ public sealed class CToolchain
             return $"{Name} cannot build for platform '{platform.Name}': this compiler is set up for {PlatformCatalog.ArchitectureName(Architecture)}, " +
                 $"the platform is {PlatformCatalog.ArchitectureName(platform.Architecture)}. {other}";
         }
-        if (MinimumOperatingSystemVersion != null && platform.OperatingSystemVersion < MinimumOperatingSystemVersion)
-        {
-            if (platform.OperatingSystem == OperatingSystemFamily.MacOS) return $"{Name} cannot build for platform '{platform.Name}': {MinimumOperatingSystemReason}";
-            string windowsXP = platform.OperatingSystem == OperatingSystemFamily.Windows && platform.OperatingSystemVersion < new Version(6, 0)
-                ? " Windows XP needs the Windows XP setup of Visual Studio 2017 (its 14.1x compiler with 'C++ Windows XP Support for VS 2017 (v141) tools', which brings Windows SDK 7.1A)."
-                : "";
-            return $"{Name} cannot build for platform '{platform.Name}': {MinimumOperatingSystemReason}{windowsXP}{(SearchNote != null ? " " + SearchNote : "")}";
-        }
         return null;
+    }
+
+    /// <summary>True when the platform is older than <see cref="MinimumOperatingSystemVersion"/>: it is built with a note.</summary>
+    public bool IsNewerThan(Platform of)
+    {
+        return of is NativePlatform platform && platform.OperatingSystem == OperatingSystem
+            && MinimumOperatingSystemVersion != null && platform.OperatingSystemVersion < MinimumOperatingSystemVersion;
+    }
+
+    /// <summary>
+    /// What is said, and not refused, about a platform that is older than the system this
+    /// compiler's libraries or SDK are made for (<see cref="MinimumOperatingSystemVersion"/>), or
+    /// null when there is nothing to say. The program is built for the platform all the same.
+    /// On macOS Apple's Clang takes the target, and the program says of itself that it starts on
+    /// that macOS. On Windows the program is given the version of the platform as every program
+    /// for it is; whether it starts on a Windows that old is up to the libraries of the compiler.
+    /// </summary>
+    public string? OlderPlatformNote(Platform of)
+    {
+        if (!IsNewerThan(of) || of is not NativePlatform platform) return null;
+        if (platform.OperatingSystem == OperatingSystemFamily.MacOS)
+        {
+            Version version = platform.OperatingSystemVersion;
+            return $"platform '{platform.Name}' is older than what {MinimumOperatingSystemReason.TrimEnd('.')}. The program is built for macOS {version.Major}.{Math.Max(0, version.Minor)} and later " +
+                "all the same, as the platform says: Apple's Clang takes that target, and Apple no longer tests this SDK on a macOS that old.";
+        }
+        string windowsXP = platform.OperatingSystem == OperatingSystemFamily.Windows && platform.OperatingSystemVersion < new Version(6, 0)
+            ? " The compiler for Windows XP is the Windows XP setup of Visual Studio 2017 (its 14.1x compiler with 'C++ Windows XP Support for VS 2017 (v141) tools', which brings Windows SDK 7.1A)."
+            : "";
+        return $"platform '{platform.Name}' is older than the system the libraries of {Name} are made for: {MinimumOperatingSystemReason} " +
+            $"The program is built with it all the same, and may not start on a system that old.{windowsXP}{(SearchNote != null ? " " + SearchNote : "")}";
     }
 }
 
@@ -299,7 +334,11 @@ public static partial class CToolchainLocator
 
     /// <summary>
     /// The compiler of this name for a platform. For "msvc" that is the newest Visual C++ on this
-    /// machine that produces programs for the platform's Windows version and architecture. For
+    /// machine whose libraries are made for the platform's Windows version, for its architecture
+    /// (a known difference with a choice of its own: the libraries of Visual C++ 14.50 and later
+    /// are for Windows 10 and later, and Windows XP has a setup of its own); when the machine has
+    /// none, it is the newest Visual C++ for the architecture, which builds the platform with a
+    /// note (<see cref="CToolchain.OlderPlatformNote"/>). For
     /// GCC and Clang it is the one <see cref="Find(string)"/> returns when that one builds for
     /// the platform, and otherwise the first one further on in the lookup that does
     /// (<see cref="CompilerSearch"/>). When there is none it is the compiler as
@@ -311,13 +350,15 @@ public static partial class CToolchainLocator
         if (of is HostedPlatform hosted && string.Equals(name, HostedName(hosted), StringComparison.OrdinalIgnoreCase)) return FindHosted(hosted);
         if (of is not NativePlatform platform) return Find(name);
         CToolchain? found = Find(name);
-        if (found == null || found.CannotBuildFor(platform) == null) return found;
+        if (found == null || (found.CannotBuildFor(platform) == null && !(found.Kind == CCompilerKind.Msvc && found.IsNewerThan(platform)))) return found;
 
         lock (Gate)
         {
             // GCC and Clang: another one of the name, further on in the lookup, that builds for the platform.
             if (found.Kind != CCompilerKind.Msvc) return SearchOf(found.Kind)?.For(platform) ?? found;
             if (_setups == null || platform.OperatingSystem != OperatingSystemFamily.Windows) return found;
+
+            // The newest Visual C++ whose libraries are made for that Windows; without one, the newest for the architecture.
 
             foreach (MsvcSetup setup in _setups)
             {
@@ -339,9 +380,15 @@ public static partial class CToolchainLocator
             }
             else
             {
-                note = $"No other Visual C++ on this machine produces {architecture} programs for a Windows that old.";
+                note = $"No other Visual C++ on this machine has libraries for {architecture} programs on a Windows that old.";
                 string? unusable = Notes.FirstOrDefault(text => text.Contains("Windows XP", StringComparison.Ordinal));
                 if (unusable != null && platform.OperatingSystemVersion < new Version(6, 0)) note += " " + unusable.Substring("msvc: ".Length);
+                foreach (MsvcSetup setup in _setups)
+                {
+                    if (setup.Architecture != platform.Architecture || setup.WindowsXP) continue;
+                    CToolchain? newest = ToolchainOf(setup);
+                    if (newest != null) return newest.WithSearchNote(note);
+                }
             }
             return found.WithSearchNote(note);
         }
@@ -358,8 +405,9 @@ public static partial class CToolchainLocator
     }
 
     /// <summary>
-    /// The newest Visual C++ setup that produces programs for a platform, or null. Unlike
-    /// <see cref="Find(string, Platform)"/> this does not set a compiler up.
+    /// The newest Visual C++ setup whose libraries are made for a platform, or null. Unlike
+    /// <see cref="Find(string, Platform)"/> this does not set a compiler up, and it names none
+    /// for a platform that is then built by a newer one with a note.
     /// </summary>
     public static MsvcSetup? MsvcSetupFor(Platform of)
     {
