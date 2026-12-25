@@ -137,7 +137,14 @@ public sealed class CToolchain
 
     public override string ToString() => $"{Name}: {Version} ({CompilerPath})";
 
-    internal CToolchain WithSearchNote(string note)
+    /// <summary>
+    /// What is said when the Visual C++ that CS2X builds the platform with is not on this machine
+    /// and another one builds it (<see cref="CToolchainLocator.Find(string, Platform)"/>,
+    /// <see cref="MsvcSetup.ChoiceFor"/>): which one is missing, and which one is used.
+    /// </summary>
+    public string? ChoiceNote { get; init; }
+
+    internal CToolchain WithNotes(string? note, string? choice)
     {
         return new CToolchain(Kind, CompilerPath, Version, Environment)
         {
@@ -155,7 +162,8 @@ public sealed class CToolchain
             MsvcVersion = MsvcVersion,
             MinimumOperatingSystemVersion = MinimumOperatingSystemVersion,
             MinimumOperatingSystemReason = MinimumOperatingSystemReason,
-            SearchNote = note
+            SearchNote = note,
+            ChoiceNote = choice
         };
     }
 
@@ -333,12 +341,14 @@ public static partial class CToolchainLocator
     }
 
     /// <summary>
-    /// The compiler of this name for a platform. For "msvc" that is the newest Visual C++ on this
-    /// machine whose libraries are made for the platform's Windows version, for its architecture
-    /// (a known difference with a choice of its own: the libraries of Visual C++ 14.50 and later
-    /// are for Windows 10 and later, and Windows XP has a setup of its own); when the machine has
-    /// none, it is the newest Visual C++ for the architecture, which builds the platform with a
-    /// note (<see cref="CToolchain.OlderPlatformNote"/>). For
+    /// The compiler of this name for a platform. For "msvc" that is the Visual C++ the Windows
+    /// of the platform is built with (<see cref="MsvcSetup.ChoiceFor"/>: Visual Studio 2017 for
+    /// Windows XP and Vista, Visual Studio 2019 for Windows 7 and 8, the newest for Windows 10
+    /// and 11). Where the machine does not have that one, it is the newest Visual C++ whose
+    /// libraries are made for the platform's Windows version, for its architecture, with a note
+    /// that says which one is missing (<see cref="CToolchain.ChoiceNote"/>); when the machine
+    /// has none of those either, it is the newest Visual C++ for the architecture, which builds
+    /// the platform with a note (<see cref="CToolchain.OlderPlatformNote"/>). For
     /// GCC and Clang it is the one <see cref="Find(string)"/> returns when that one builds for
     /// the platform, and otherwise the first one further on in the lookup that does
     /// (<see cref="CompilerSearch"/>). When there is none it is the compiler as
@@ -350,25 +360,39 @@ public static partial class CToolchainLocator
         if (of is HostedPlatform hosted && string.Equals(name, HostedName(hosted), StringComparison.OrdinalIgnoreCase)) return FindHosted(hosted);
         if (of is not NativePlatform platform) return Find(name);
         CToolchain? found = Find(name);
-        if (found == null || (found.CannotBuildFor(platform) == null && !(found.Kind == CCompilerKind.Msvc && found.IsNewerThan(platform)))) return found;
+        if (found == null) return null;
+        MsvcSetup.Choice? wanted = found.Kind == CCompilerKind.Msvc ? MsvcSetup.ChoiceFor(platform) : null;
+        if (wanted == null && found.CannotBuildFor(platform) == null && !(found.Kind == CCompilerKind.Msvc && found.IsNewerThan(platform))) return found;
 
         lock (Gate)
         {
             // GCC and Clang: another one of the name, further on in the lookup, that builds for the platform.
             if (found.Kind != CCompilerKind.Msvc) return SearchOf(found.Kind)?.For(platform) ?? found;
             if (_setups == null || platform.OperatingSystem != OperatingSystemFamily.Windows) return found;
+            string architecture = PlatformCatalog.ArchitectureName(platform.Architecture);
 
-            // The newest Visual C++ whose libraries are made for that Windows; without one, the newest for the architecture.
+            // The Visual C++ this Windows is built with, where the machine has it.
+            string? missing = null;
+            if (wanted != null && _setups.Count > 0)
+            {
+                foreach (MsvcSetup setup in _setups)
+                {
+                    if (!wanted.Is(setup, platform)) continue;
+                    CToolchain? toolchain = ToolchainOf(setup);
+                    if (toolchain != null) return toolchain;
+                }
+                missing = wanted.Missing(platform);
+            }
 
+            // Otherwise the newest Visual C++ whose libraries are made for that Windows; without one, the newest for the architecture.
             foreach (MsvcSetup setup in _setups)
             {
                 if (setup.Architecture != platform.Architecture || setup.MinimumWindows > platform.OperatingSystemVersion) continue;
                 CToolchain? toolchain = ToolchainOf(setup);
-                if (toolchain != null) return toolchain;
+                if (toolchain != null) return missing == null ? toolchain : toolchain.WithNotes(toolchain.SearchNote, $"{missing} The program is built with {setup.Name} instead.");
             }
 
             // Nothing serves the platform: say what was looked at.
-            string architecture = PlatformCatalog.ArchitectureName(platform.Architecture);
             string note;
             if (!_setups.Any(setup => setup.Architecture == platform.Architecture))
             {
@@ -387,10 +411,10 @@ public static partial class CToolchainLocator
                 {
                     if (setup.Architecture != platform.Architecture || setup.WindowsXP) continue;
                     CToolchain? newest = ToolchainOf(setup);
-                    if (newest != null) return newest.WithSearchNote(note);
+                    if (newest != null) return newest.WithNotes(note, missing == null ? null : $"{missing} The program is built with {setup.Name} instead.");
                 }
             }
-            return found.WithSearchNote(note);
+            return found.WithNotes(note, missing);
         }
     }
 
@@ -405,14 +429,17 @@ public static partial class CToolchainLocator
     }
 
     /// <summary>
-    /// The newest Visual C++ setup whose libraries are made for a platform, or null. Unlike
+    /// The Visual C++ setup a platform is built with (<see cref="MsvcSetup.ChoiceFor"/>), or, where
+    /// the machine does not have that one, the newest whose libraries are made for it; null without either. Unlike
     /// <see cref="Find(string, Platform)"/> this does not set a compiler up, and it names none
     /// for a platform that is then built by a newer one with a note.
     /// </summary>
     public static MsvcSetup? MsvcSetupFor(Platform of)
     {
         if (of is not NativePlatform platform || platform.OperatingSystem != OperatingSystemFamily.Windows) return null;
-        return MsvcSetups.FirstOrDefault(setup => setup.Architecture == platform.Architecture && setup.MinimumWindows <= platform.OperatingSystemVersion);
+        MsvcSetup.Choice? wanted = MsvcSetup.ChoiceFor(platform);
+        return (wanted == null ? null : MsvcSetups.FirstOrDefault(setup => wanted.Is(setup, platform)))
+            ?? MsvcSetups.FirstOrDefault(setup => setup.Architecture == platform.Architecture && setup.MinimumWindows <= platform.OperatingSystemVersion);
     }
 
     /// <summary>Why compilers were not found, for diagnostics.</summary>

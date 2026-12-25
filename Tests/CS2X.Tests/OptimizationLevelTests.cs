@@ -25,7 +25,7 @@ public sealed class OptimizationLevelTests
     public void GCC_and_Clang_get_O3_for_level_3_and_Visual_Cpp_what_it_always_gets()
     {
         Platform platform = TestEnvironment.FindPlatform("win-11 x64")!;
-        Platform linux = TestEnvironment.FindPlatform("linux-standard x64")!;
+        Platform linux = TestEnvironment.FindPlatform("linux-standard-6 x64")!;
         var clang = new CToolchain(CCompilerKind.Clang, "clang", "clang version 20.1.0", null);
         var gcc = new CToolchain(CCompilerKind.Gcc, "gcc", "gcc (GCC) 14.2.0", null);
         var msvc = new CToolchain(CCompilerKind.Msvc, "cl", "19.52.0", null);

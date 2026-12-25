@@ -114,6 +114,66 @@ public sealed class MsvcSetup
         return (WindowsVista, $"{what} (Visual Studio 2019 or older, compiler version before 19.30) produce programs for Windows Vista and later.");
     }
 
+    // ---- The Visual C++ of a platform ------------------------------------------------------
+
+    /// <summary>
+    /// The Visual C++ a Windows platform is built with (a decision of the owner):
+    ///
+    ///   platform             Visual Studio   toolset
+    ///   win-xp, win-vista    2017            14.1x; for win-xp its Windows XP setup
+    ///   win-7, win-8         2019            14.2x
+    ///   win-10, win-11       the newest on the machine: no choice is made, and this is null
+    ///
+    /// Each is a Visual Studio of the time of its Windows, whose libraries are made for it, so
+    /// a program for an older Windows is built and tested with what was used for that Windows.
+    /// It is the first choice and no more: where the machine does not have it, another Visual
+    /// C++ builds the platform and the build says which one is missing
+    /// (CToolchainLocator.Find(string, Platform)). An older Windows than XP gets its entry here
+    /// when it becomes a platform.
+    /// </summary>
+    public static Choice? ChoiceFor(Platform of)
+    {
+        if (of is not NativePlatform platform || platform.OperatingSystem != OperatingSystemFamily.Windows) return null;
+        if (platform.OperatingSystemVersion < Windows7) return new Choice("Visual Studio 2017", 10, 19);
+        if (platform.OperatingSystemVersion < Windows10) return new Choice("Visual Studio 2019", 20, 29);
+        return null;
+    }
+
+    /// <summary>One row of <see cref="ChoiceFor"/>: a Visual Studio by its name and the toolsets it has (14.10 to 14.19).</summary>
+    public sealed class Choice
+    {
+        internal Choice(string product, int firstMinor, int lastMinor)
+        {
+            Product = product;
+            FirstMinor = firstMinor;
+            LastMinor = lastMinor;
+        }
+
+        /// <summary>"Visual Studio 2019".</summary>
+        public string Product { get; }
+
+        public int FirstMinor { get; }
+
+        public int LastMinor { get; }
+
+        /// <summary>"Visual C++ 14.2x".</summary>
+        public string Toolsets => "Visual C++ 14." + (FirstMinor / 10).ToString(System.Globalization.CultureInfo.InvariantCulture) + "x";
+
+        /// <summary>True for a setup of this Visual Studio that produces programs for the platform: its processor, and a Windows that old.</summary>
+        public bool Is(MsvcSetup setup, NativePlatform platform)
+        {
+            return setup.ToolsVersion.Major == 14 && setup.ToolsVersion.Minor >= FirstMinor && setup.ToolsVersion.Minor <= LastMinor
+                && setup.Architecture == platform.Architecture && setup.MinimumWindows <= platform.OperatingSystemVersion;
+        }
+
+        /// <summary>What is said on a machine that does not have it for the platform.</summary>
+        public string Missing(NativePlatform platform)
+        {
+            string xp = platform.OperatingSystemVersion < WindowsVista ? " with its Windows XP setup ('C++ Windows XP Support for VS 2017 (v141) tools')" : "";
+            return $"Platform '{platform.Name}' is built with {Product} ({Toolsets}){xp}, and this machine does not have it for {PlatformCatalog.ArchitectureName(platform.Architecture)}: it is installed with the Visual Studio Installer.";
+        }
+    }
+
     // ---- Discovery ----------------------------------------------------------------------
 
     private static readonly CpuArchitecture[] Architectures = { CpuArchitecture.X64, CpuArchitecture.X86, CpuArchitecture.Arm64 };

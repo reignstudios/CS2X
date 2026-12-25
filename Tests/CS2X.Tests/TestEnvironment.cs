@@ -328,12 +328,11 @@ internal static class TestEnvironment
     // ---- Visual C++ -------------------------------------------------------------------------------
 
     /// <summary>
-    /// The environment variable that, set to 1, lets the tests use every Visual C++ of the machine
-    /// again. Without it the tests run one Visual C++ and no other: the latest toolset installed
-    /// (<see cref="LatestMsvc"/>). Every test that would set up or build with another one (an
-    /// older toolset for Windows 7, the Windows XP setup of Visual Studio 2017, a compiler pinned
-    /// by its vcvars) is paused: reported as skipped, with this variable in its reason. Clang is
-    /// not affected. Nothing of those tests or of what they test is removed.
+    /// The environment variable that, set to 1, lets the tests that are about the compilers
+    /// themselves use every Visual C++ of the machine: a test that sets up every installed one in
+    /// turn, or one pinned by its vcvars. Without it such a test is paused: reported as skipped,
+    /// with this variable in its reason. A test of a platform is not paused: it builds with the
+    /// Visual C++ of the platform (<see cref="SkipMissingMsvc"/>). Clang is not affected.
     /// </summary>
     public const string OlderMsvcVariable = "CS2X_TEST_OLDER_MSVC";
 
@@ -347,40 +346,25 @@ internal static class TestEnvironment
         }
     }
 
-    /// <summary>
-    /// The latest Visual C++ toolset of this machine, in its ordinary setup, or null: when there
-    /// is no Visual C++, and when CS2X_VCVARS pins one, which then is the only one there is.
-    /// </summary>
-    public static MsvcSetup? LatestMsvc => CToolchainLocator.MsvcSetups.Where(setup => !setup.WindowsXP).OrderByDescending(setup => setup.ToolsVersion).FirstOrDefault();
-
-    /// <summary>True for a setup of Visual C++ the tests do not run unless they are asked to: any but the latest toolset, and every Windows XP setup.</summary>
-    public static bool IsOlderMsvc(MsvcSetup? setup)
-    {
-        return setup != null && LatestMsvc is { } latest && (setup.WindowsXP || setup.ToolsVersion != latest.ToolsVersion);
-    }
-
-    /// <summary>The same for a compiler that was set up.</summary>
-    public static bool IsOlderMsvc(CToolchain? toolchain)
-    {
-        if (toolchain == null || toolchain.Kind != CCompilerKind.Msvc || LatestMsvc is not { } latest) return false;
-        return toolchain.MsvcVersion != latest.CompilerVersion || toolchain.Setup.Contains("Windows XP", StringComparison.Ordinal);
-    }
-
     private static string OlderMsvcReason(string what)
     {
-        return $"Paused: {what}, and the tests run the latest Visual C++ only ({LatestMsvc?.Name ?? "none"}). Set {OlderMsvcVariable}=1 to run this test.";
+        return $"Paused: {what}, which is a test of the compilers and not of a platform. Set {OlderMsvcVariable}=1 to run this test.";
     }
 
     /// <summary>
-    /// Skips the test when the Visual C++ that builds for a platform is not the latest one. It is
-    /// called before the compiler is looked up, so that an older one is not even set up. A
-    /// compiler of another name, and a platform no Visual C++ serves, pass.
+    /// Skips the test when the machine does not have the Visual C++ a Windows platform is built
+    /// with (MsvcSetup.ChoiceFor: Visual Studio 2017 for Windows XP and Vista, Visual Studio 2019
+    /// for Windows 7 and 8), and says which one is missing. The platforms that take the newest
+    /// Visual C++ (Windows 10 and 11), a compiler of another name, and a platform no Visual C++
+    /// serves, pass. So the tests of every Windows platform run on a machine that has its
+    /// Visual Studio, and a platform is never tested with the compiler of another one.
     /// </summary>
-    public static void SkipOlderMsvc(string compiler, CS2X.Core.Platforms.Platform? platform)
+    public static void SkipMissingMsvc(string compiler, CS2X.Core.Platforms.Platform? platform)
     {
-        if (OlderMsvcInThisRun || platform == null || !string.Equals(compiler, "msvc", StringComparison.OrdinalIgnoreCase)) return;
-        MsvcSetup? setup = CToolchainLocator.MsvcSetupFor(platform);
-        Assert.SkipWhen(IsOlderMsvc(setup), OlderMsvcReason($"platform '{platform.FullName}' is built by {setup?.Name}"));
+        if (platform is not NativePlatform native || !string.Equals(compiler, "msvc", StringComparison.OrdinalIgnoreCase)) return;
+        if (MsvcSetup.ChoiceFor(native) is not { } choice) return;
+        MsvcSetup? setup = CToolchainLocator.MsvcSetupFor(native);
+        Assert.SkipWhen(setup == null || !choice.Is(setup, native), choice.Missing(native));
     }
 
     /// <summary>Skips a test that uses a Visual C++ other than the latest one whatever the machine has: <paramref name="what"/> says which.</summary>
@@ -796,7 +780,25 @@ internal static class TestEnvironment
     /// </summary>
     public static bool RunsHere(NativePlatform? platform)
     {
-        return platform == null || platform.Architecture == MachineProcessor;
+        return platform == null || (platform.Architecture == MachineProcessor && !IsNewerThanThisSystem(platform));
+    }
+
+    /// <summary>
+    /// True for a platform of the system of this machine with a newer version than the machine
+    /// has: linux-standard-7 on a machine with kernel 6, macos-27 on a Mac with macOS 26. Its
+    /// programs are built here and say on this machine that the system is older
+    /// (<see cref="AssertRefusesToRun"/>). The version of a Linux platform is the major version
+    /// of the kernel, and that of a macOS platform the macOS.
+    /// </summary>
+    public static bool IsNewerThanThisSystem(NativePlatform platform)
+    {
+        bool same = platform.OperatingSystem switch
+        {
+            OperatingSystemFamily.Linux => OperatingSystem.IsLinux(),
+            OperatingSystemFamily.MacOS => OperatingSystem.IsMacOS(),
+            _ => false
+        };
+        return same && platform.OperatingSystemVersion.Major > Environment.OSVersion.Version.Major;
     }
 
     /// <summary>
@@ -859,7 +861,23 @@ internal static class TestEnvironment
     public static void AssertRefusesToRun(CBuildResult built, NativePlatform platform)
     {
         CpuArchitecture machine = Assert.NotNull(MachineProcessor);
-        Assert.NotEqual(machine, platform.Architecture);
+        if (machine == platform.Architecture)
+        {
+            // The processor of this machine, and a system newer than it: the program says that the system is older.
+            Assert.True(IsNewerThanThisSystem(platform), platform.FullName);
+            ProcessResult started = ProcessRunner.Run(built.ExecutablePath!, Array.Empty<string>(), timeout: TimeSpan.FromMinutes(2));
+            Assert.False(started.TimedOut, "The program did not finish in time.\n" + started.Output);
+            Assert.Equal("", started.StandardOutput);
+            string what = platform.OperatingSystem == OperatingSystemFamily.Linux ? "Linux with kernel" : "macOS";
+            Assert.StartsWith($"CS2X: this program was built for {what} {platform.OperatingSystemVersion.Major} or later and this system has ", started.StandardError);
+            Assert.EndsWith(
+                platform.OperatingSystem == OperatingSystemFamily.Linux
+                    ? ". A CS2X program runs on the kernel version it was built for and on later ones. Build it for this kernel (cs2x --platform), or run it on a newer one.\n"
+                    : ". A CS2X program runs on the macOS version it was built for and on later ones. Build it for this macOS (cs2x --platform), or run it on a newer one.\n",
+                NormalizeNewlines(started.StandardError));
+            Assert.Equal(CPlatformSettings.WrongSystemExitCode, started.ExitCode);
+            return;
+        }
         bool starts = platform.Architecture == CpuArchitecture.X86 || machine == CpuArchitecture.Arm64;
         if (OperatingSystem.IsMacOS() && !File.Exists(MacTranslation)) starts = false;
         if (!starts) return;

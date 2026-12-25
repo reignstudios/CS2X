@@ -70,14 +70,14 @@ public sealed class CompilerSearchTests : IDisposable
         OnLinuxOnly();
         string first = Clang(X64);
         string second = Clang(Arm64);
-        CToolchainLocator.CompilerSearch search = Search(CCompilerKind.Clang, "linux-standard x64", null, first, second);
+        CToolchainLocator.CompilerSearch search = Search(CCompilerKind.Clang, "linux-standard-6 x64", null, first, second);
 
         CToolchain? found = search.ForMachine();
         Assert.Equal(first, found?.CompilerPath);
         Assert.Equal(CpuArchitecture.X64, found!.Architecture);
 
         // A build for a platform it builds for is the same compiler, and asks nothing again.
-        Assert.Same(found, search.For(Platform("linux-standard x64")));
+        Assert.Same(found, search.For(Platform("linux-standard-6 x64")));
         Assert.Same(found, search.ForMachine());
 
         // The cost of the lookup is the cost of one compiler: its version and its target, once.
@@ -95,15 +95,15 @@ public sealed class CompilerSearchTests : IDisposable
         // An ARM64 machine whose first clang on PATH is set up for x64, in front of the one of the system.
         string first = Clang(X64);
         string second = Clang(Arm64);
-        CToolchainLocator.CompilerSearch search = Search(CCompilerKind.Clang, "linux-standard arm64", null, first, second);
+        CToolchainLocator.CompilerSearch search = Search(CCompilerKind.Clang, "linux-standard-6 arm64", null, first, second);
 
         CToolchain? found = search.ForMachine();
         Assert.Equal(second, found?.CompilerPath);
-        Assert.Null(found!.CannotBuildFor(Platform("linux-standard arm64")));
+        Assert.Null(found!.CannotBuildFor(Platform("linux-standard-6 arm64")));
         Assert.Equal(2, search.Described);
 
         // The first one is still a compiler of the machine: a build for the processor it is set up for uses it.
-        CToolchain? forX64 = search.For(Platform("linux-standard x64"));
+        CToolchain? forX64 = search.For(Platform("linux-standard-6 x64"));
         Assert.Equal(first, forX64?.CompilerPath);
         Assert.Equal(2, search.Described);
         Assert.Equal(new[] { found, forX64 }, search.All());
@@ -117,21 +117,21 @@ public sealed class CompilerSearchTests : IDisposable
         string second = Gcc(Arm64);
         string third = Gcc(RiscV64);
         string fourth = Gcc(RiscV64);
-        CToolchainLocator.CompilerSearch search = Search(CCompilerKind.Gcc, "linux-standard x64", null, first, second, third, fourth);
+        CToolchainLocator.CompilerSearch search = Search(CCompilerKind.Gcc, "linux-standard-6 x64", null, first, second, third, fourth);
 
         Assert.Equal(first, search.ForMachine()?.CompilerPath);
         Assert.Equal(1, search.Described);
 
         // The lookup goes on only as far as it has to: the fourth one is never run.
-        CToolchain? riscV = search.For(Platform("linux-standard riscv64"));
+        CToolchain? riscV = search.For(Platform("linux-standard-6 riscv64"));
         Assert.Equal(third, riscV?.CompilerPath);
-        Assert.Null(riscV!.CannotBuildFor(Platform("linux-standard riscv64")));
+        Assert.Null(riscV!.CannotBuildFor(Platform("linux-standard-6 riscv64")));
         Assert.Equal(3, search.Described);
 
         // What it found it keeps: the same question again runs nothing.
         int runs = Runs().Length;
-        Assert.Same(riscV, search.For(Platform("linux-standard riscv64")));
-        Assert.Equal(second, search.For(Platform("linux-standard arm64"))?.CompilerPath);
+        Assert.Same(riscV, search.For(Platform("linux-standard-6 riscv64")));
+        Assert.Equal(second, search.For(Platform("linux-standard-6 arm64"))?.CompilerPath);
         Assert.Equal(runs, Runs().Length);
         Assert.DoesNotContain(Runs(), run => run.StartsWith(fourth, StringComparison.Ordinal));
     }
@@ -142,14 +142,14 @@ public sealed class CompilerSearchTests : IDisposable
         OnLinuxOnly();
         string first = Clang(X64);
         string second = Clang(X64);
-        CToolchainLocator.CompilerSearch search = Search(CCompilerKind.Clang, "linux-standard x64", null, first, second);
+        CToolchainLocator.CompilerSearch search = Search(CCompilerKind.Clang, "linux-standard-6 x64", null, first, second);
 
-        NativePlatform arm64 = Platform("linux-standard arm64");
+        NativePlatform arm64 = Platform("linux-standard-6 arm64");
         CToolchain? found = search.For(arm64);
         Assert.Same(search.ForMachine(), found);
         Assert.Equal(first, found?.CompilerPath);
         Assert.Equal(
-            "clang cannot build for platform 'linux-standard arm64': this compiler is set up for x64, the platform is arm64. cs2x cannot select another architecture of a compiler yet.",
+            "clang cannot build for platform 'linux-standard-6 arm64': this compiler is set up for x64, the platform is arm64. cs2x cannot select another architecture of a compiler yet.",
             found!.CannotBuildFor(arm64));
 
         // Every one was asked, each once.
@@ -164,10 +164,10 @@ public sealed class CompilerSearchTests : IDisposable
         OnLinuxOnly();
         string first = Clang(X64);
         string second = Clang(Arm64);
-        CToolchainLocator.CompilerSearch search = Search(CCompilerKind.Clang, "linux-standard riscv64", null, first, second);
+        CToolchainLocator.CompilerSearch search = Search(CCompilerKind.Clang, "linux-standard-6 riscv64", null, first, second);
 
         Assert.Equal(first, search.ForMachine()?.CompilerPath);
-        Assert.Equal(second, search.For(Platform("linux-standard arm64"))?.CompilerPath);
+        Assert.Equal(second, search.For(Platform("linux-standard-6 arm64"))?.CompilerPath);
     }
 
     [Fact]
@@ -176,14 +176,14 @@ public sealed class CompilerSearchTests : IDisposable
         OnLinuxOnly();
         string pinned = Clang(X64);
         string onPath = Clang(Arm64);
-        CToolchainLocator.CompilerSearch search = Search(CCompilerKind.Clang, "linux-standard arm64", pinned, onPath);
+        CToolchainLocator.CompilerSearch search = Search(CCompilerKind.Clang, "linux-standard-6 arm64", pinned, onPath);
 
         // It does not build for this machine, and it is the compiler all the same: for the machine and for every platform.
-        NativePlatform arm64 = Platform("linux-standard arm64");
+        NativePlatform arm64 = Platform("linux-standard-6 arm64");
         CToolchain? found = search.ForMachine();
         Assert.Equal(pinned, found?.CompilerPath);
         Assert.Same(found, search.For(arm64));
-        Assert.StartsWith("clang cannot build for platform 'linux-standard arm64': this compiler is set up for x64", found!.CannotBuildFor(arm64));
+        Assert.StartsWith("clang cannot build for platform 'linux-standard-6 arm64': this compiler is set up for x64", found!.CannotBuildFor(arm64));
         Assert.Equal(new[] { found }, search.All());
 
         // Nothing else is looked at.
@@ -197,7 +197,7 @@ public sealed class CompilerSearchTests : IDisposable
     {
         OnLinuxOnly();
         string onPath = Clang(X64);
-        CToolchainLocator.CompilerSearch search = Search(CCompilerKind.Clang, "linux-standard x64", Path.Combine(_root, "nothing", "clang"), onPath);
+        CToolchainLocator.CompilerSearch search = Search(CCompilerKind.Clang, "linux-standard-6 x64", Path.Combine(_root, "nothing", "clang"), onPath);
 
         Assert.Equal(onPath, search.ForMachine()?.CompilerPath);
         Assert.False(search.Pinned);
@@ -217,10 +217,10 @@ public sealed class CompilerSearchTests : IDisposable
         string named = Path.Combine(Directory.CreateDirectory(Path.Combine(_root, "named")).FullName, "clang");
         File.CreateSymbolicLink(named, first);
 
-        CToolchainLocator.CompilerSearch search = Search(CCompilerKind.Clang, "linux-standard x64", null, first, Path.Combine(link, "clang"), first, named);
+        CToolchainLocator.CompilerSearch search = Search(CCompilerKind.Clang, "linux-standard-6 x64", null, first, Path.Combine(link, "clang"), first, named);
 
         // A platform none of them builds for makes the lookup go to its end.
-        Assert.Equal(first, search.For(Platform("linux-standard arm64"))?.CompilerPath);
+        Assert.Equal(first, search.For(Platform("linux-standard-6 arm64"))?.CompilerPath);
         Assert.Single(search.All());
         Assert.Equal(1, search.Described);
         Assert.Equal(2, Runs().Length);
@@ -238,7 +238,7 @@ public sealed class CompilerSearchTests : IDisposable
         string clang = Compiler("gcc", "clang version 15.0.0", X64);
         string mingw = Compiler("gcc", "gcc (GCC) 13.2.0", "x86_64-w64-mingw32");
         string gcc = Gcc(X64);
-        CToolchainLocator.CompilerSearch search = Search(CCompilerKind.Gcc, "linux-standard x64", null, broken, clang, mingw, gcc);
+        CToolchainLocator.CompilerSearch search = Search(CCompilerKind.Gcc, "linux-standard-6 x64", null, broken, clang, mingw, gcc);
 
         Assert.Equal(gcc, search.ForMachine()?.CompilerPath);
         Assert.Single(search.All());
@@ -252,10 +252,10 @@ public sealed class CompilerSearchTests : IDisposable
     public void A_lookup_that_finds_no_file_says_so_once()
     {
         OnLinuxOnly();
-        CToolchainLocator.CompilerSearch search = Search(CCompilerKind.Clang, "linux-standard x64", null, Path.Combine(_root, "a", "clang"), Path.Combine(_root, "b", "clang"));
+        CToolchainLocator.CompilerSearch search = Search(CCompilerKind.Clang, "linux-standard-6 x64", null, Path.Combine(_root, "a", "clang"), Path.Combine(_root, "b", "clang"));
 
         Assert.Null(search.ForMachine());
-        Assert.Null(search.For(Platform("linux-standard arm64")));
+        Assert.Null(search.For(Platform("linux-standard-6 arm64")));
         Assert.Empty(search.All());
         Assert.Equal(new[] { "clang: not found" }, _notes);
         Assert.Equal(0, search.Described);
@@ -269,9 +269,9 @@ public sealed class CompilerSearchTests : IDisposable
         // Windows: the Clang of Visual Studio for the processor of the machine, and no other.
         string first = Clang(Arm64);
         string second = Clang(X64);
-        var search = new CToolchainLocator.CompilerSearch(CCompilerKind.Clang, null, new[] { first, second }, everyOne: false, Platform("linux-standard arm64"), _notes, "");
+        var search = new CToolchainLocator.CompilerSearch(CCompilerKind.Clang, null, new[] { first, second }, everyOne: false, Platform("linux-standard-6 arm64"), _notes, "");
 
-        NativePlatform x64 = Platform("linux-standard x64");
+        NativePlatform x64 = Platform("linux-standard-6 x64");
         Assert.Equal(first, search.For(x64)?.CompilerPath);
         Assert.NotNull(search.For(x64)!.CannotBuildFor(x64));
         Assert.Equal(1, search.Described);

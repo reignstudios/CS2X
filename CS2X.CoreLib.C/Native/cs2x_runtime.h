@@ -17,6 +17,36 @@
 #include <math.h> /* for the small functions at the end of this file */
 #include <setjmp.h>
 
+/* ---- The Windows of a build -------------------------------------------------------------- */
+
+/*
+ * A platform is a version of its system (cs2x --platform win-7), and a program for it calls
+ * the functions that version has: it does not look at run time for a function of a newer
+ * Windows to use it where it is there. What differs between the versions is chosen here, when
+ * the program is compiled, by the macro the emitter gives every file of a Windows program
+ * (_WIN32_WINNT, CPlatformSettings in CS2X.Emitter.C): 0x0501 Windows XP, 0x0502 its x64
+ * edition, 0x0600 Vista, 0x0601 Windows 7, 0x0602 Windows 8, 0x0A00 Windows 10 and 11.
+ * Windows 11 is told from Windows 10 by NTDDI_VERSION (0x0A00000B).
+ *
+ *   CS2X_WINDOWS_HAS(0x0601)   true in a program for that Windows or a later one
+ *   CS2X_WINDOWS_11            true in a program for Windows 11
+ *
+ * A file compiled without the macro (by hand, outside a build of CS2X) is one for the oldest
+ * Windows. What is chosen so far: the count of processors (cs2x_processors.c), the registers
+ * behind CONTEXT (cs2x_gc_portable_threads.c). One function is still looked up by name, in a
+ * program for a Windows before 11: IsWow64Process2 (cs2x_runtime.c says why).
+ */
+#if defined(_WIN32_WINNT)
+#define CS2X_WINDOWS_HAS(version) (_WIN32_WINNT >= (version))
+#else
+#define CS2X_WINDOWS_HAS(version) 0
+#endif
+#if defined(NTDDI_VERSION) && NTDDI_VERSION >= 0x0A00000B
+#define CS2X_WINDOWS_11 1
+#else
+#define CS2X_WINDOWS_11 0
+#endif
+
 /* ---- C standard ------------------------------------------------------------------------ */
 
 /*
@@ -231,6 +261,26 @@ typedef char cs2x_check_double[sizeof(cs2x_double) == 8 ? 1 : -1];
 /* 64-bit constants are built from two 32-bit halves because C89 has no 64-bit literal suffix. */
 #define CS2X_UINT64(high, low) ((((cs2x_uint64)(high)) << 32) | ((cs2x_uint64)(low)))
 #define CS2X_INT64(high, low) ((cs2x_int64)CS2X_UINT64(high, low))
+
+/*
+ * A 64-bit integer as a float (cs2x_single_of_int64, cs2x_single_of_uint64): what generated code
+ * writes for that conversion, also where C# makes it without a cast. The result is the float
+ * nearest to the number, and of two that are equally near the even one, as in .NET.
+ *
+ * It is the conversion of C but for Visual C++ before Visual Studio 2022, which rounds some
+ * numbers above 2^53 twice, to a double first: Visual C++ 14.29 (Visual Studio 2019) for x64
+ * where its optimizer computes the conversion of a number it knows, Visual C++ 14.16 (Visual
+ * Studio 2017) for x64 at run time for an unsigned number from 2^63 up, and both for x86 at run
+ * time for every such number (0x20000020000001 gave 9007199254740992 where 9007200328482816 is
+ * nearest). There the conversion is a function at the end of this file. Visual C++ 14.44 and
+ * 14.52 are right; no version between 14.29 and 14.44 was tried.
+ */
+#if defined(_MSC_VER) && !defined(__clang__) && _MSC_VER < 1930
+#define CS2X_SINGLE_OF_INT64_BY_HAND 1
+#else
+#define cs2x_single_of_int64(value) ((cs2x_single)(value))
+#define cs2x_single_of_uint64(value) ((cs2x_single)(value))
+#endif
 
 /* ---- Object model ---------------------------------------------------------------------- */
 
@@ -592,6 +642,10 @@ cs2x_single cs2x_mathf_sqrt(cs2x_single value);
 cs2x_single cs2x_mathf_floor(cs2x_single value);
 cs2x_single cs2x_mathf_ceiling(cs2x_single value);
 cs2x_single cs2x_mathf_round(cs2x_single value);
+#if defined(CS2X_SINGLE_OF_INT64_BY_HAND)
+cs2x_single cs2x_single_of_uint64(cs2x_uint64 value);
+cs2x_single cs2x_single_of_int64(cs2x_int64 value);
+#endif
 
 #else
 
@@ -666,6 +720,26 @@ CS2X_SMALL cs2x_single cs2x_mathf_sqrt(cs2x_single value) { return (cs2x_single)
 CS2X_SMALL cs2x_single cs2x_mathf_floor(cs2x_single value) { return (cs2x_single)floor((cs2x_double)value); }
 CS2X_SMALL cs2x_single cs2x_mathf_ceiling(cs2x_single value) { return (cs2x_single)ceil((cs2x_double)value); }
 CS2X_SMALL cs2x_single cs2x_mathf_round(cs2x_single value) { return (cs2x_single)cs2x_math_round((cs2x_double)value); }
+#endif
+
+#if defined(CS2X_SINGLE_OF_INT64_BY_HAND)
+/*
+ * A 64-bit integer as a float, rounded once (see "A 64-bit integer as a float" above). A double
+ * holds every number below 2^53, and a double as a float is rounded once. A larger number loses
+ * its lowest 11 bits first, which are far below what a float keeps, and the lowest bit that is
+ * left says whether one of them was set: that is all the rounding asks of them. Every step but
+ * the last is exact, so the result is also right where the compiler computes it itself.
+ */
+CS2X_SMALL cs2x_single cs2x_single_of_uint64(cs2x_uint64 value)
+{
+    if ((value >> 53) == 0) return (cs2x_single)(cs2x_double)(cs2x_int64)value;
+    return (cs2x_single)(cs2x_double)(cs2x_int64)((value >> 11) | (cs2x_uint64)((value & 0x7FFu) != 0)) * 2048.0f;
+}
+
+CS2X_SMALL cs2x_single cs2x_single_of_int64(cs2x_int64 value)
+{
+    return value < 0 ? -cs2x_single_of_uint64((cs2x_uint64)0 - (cs2x_uint64)value) : cs2x_single_of_uint64((cs2x_uint64)value);
+}
 #endif
 
 #endif /* CS2X_SMALL */

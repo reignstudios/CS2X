@@ -655,6 +655,7 @@ public static class Program
         }
         if (!quiet)
         {
+            if (toolchain.ChoiceNote is string choice) Console.WriteLine("cs2x: note: " + char.ToLowerInvariant(choice[0]) + choice.Substring(1));
             if (toolchain.OlderPlatformNote(platform) is string olderPlatform) Console.WriteLine("cs2x: note: " + olderPlatform);
             Console.WriteLine($"cs2x: built {built.ExecutablePath} with {toolchain.Name}");
             if (built.HostPage != null) Console.WriteLine($"cs2x: {built.HostPage} loads the program in its host");
@@ -1260,11 +1261,13 @@ public static class Program
             {
                 if (toolchain.Kind == CCompilerKind.Msvc && setups.Count > 0)
                 {
-                    // The newest one whose libraries are made for that Windows; without one, the newest for the processor, which builds with a note.
+                    // The Visual C++ of the time of that Windows (MsvcSetup.ChoiceFor); without it, the newest one whose libraries are
+                    // made for that Windows, and said so; without one, the newest for the processor, which builds with a note.
                     MsvcSetup? setup = CToolchainLocator.MsvcSetupFor(platform);
+                    string missing = setup != null && MsvcSetup.ChoiceFor(platform) is { } choice && !choice.Is(setup, platform) ? $", in place of {choice.Product}, which this machine does not have" : "";
                     MsvcSetup? newer = setup != null || platform.OperatingSystem != OperatingSystemFamily.Windows ? null
                         : setups.FirstOrDefault(each => each.Architecture == platform.Architecture && !each.WindowsXP);
-                    if (setup != null) able.Add($"msvc ({setup.ToolsVersion}{(setup.WindowsXP ? ", Windows XP setup" : "")})");
+                    if (setup != null) able.Add($"msvc ({setup.ToolsVersion}{(setup.WindowsXP ? ", Windows XP setup" : "")}{missing})");
                     else if (newer != null) able.Add($"msvc ({newer.ToolsVersion}, {NewerLibraries})");
                 }
                 else if (CToolchainLocator.Find(toolchain.Name, platform) is CToolchain used && used.CannotBuildFor(platform) == null)
@@ -1342,7 +1345,7 @@ public static class Program
 
     /// <summary>
     /// The width of the first column of a list of platforms: the longest name with its processor
-    /// (linux-standard riscv64 and linux-embedded riscv64, 22 characters) and two spaces, so
+    /// (linux-standard-6 riscv64 and its like, 24 characters) and two spaces, so
     /// that what follows starts in the same place on every line.
     /// </summary>
     public static int PlatformColumnWidth { get; } = PlatformCatalog.All.Max(platform => platform.FullName.Length) + 2;
@@ -1457,11 +1460,14 @@ public static class Program
                                          Default: c.
                   --platform <name>      the platform the program is for: a system or a host,
                                          without its processor (--arch).
-                                         Windows: win-xp, win-7, win-10, win-11. Linux:
-                                         linux-standard (Linux as a PC has it; what a Linux
-                                         machine is), linux-embedded (Linux on a device; the
-                                         same, and --thread-emulation is allowed). macOS:
-                                         macos-11 (macOS 11 and later).
+                                         Windows: win-xp, win-vista, win-7, win-8, win-10,
+                                         win-11. Linux, with the major version of the kernel:
+                                         linux-standard-6, linux-standard-7 (Linux as a PC has
+                                         it; what a Linux machine is), linux-embedded-6,
+                                         linux-embedded-7 (Linux on a device; the same, and
+                                         --thread-emulation is allowed). macOS: macos-11 to
+                                         macos-15, macos-26, macos-27. A version is the oldest
+                                         system the program starts on.
                                          Or a hosted platform, whose programs run inside
                                          a host: wasm-2.0 (WebAssembly), asmjs (asm.js),
                                          nacl-37 (Native Client) and pnacl-37 (Portable Native
@@ -1517,9 +1523,10 @@ public static class Program
                                          x86-64, x86_64; i386, i686, win32; aarch64; rv64).
                                          Default: the processor of this machine. A platform has
                                          the processors its system has (win-11: x64 and arm64;
-                                         win-10: also x86; linux-standard and linux-embedded:
-                                         x64, arm64, riscv64; macos-11: x64 and arm64; nacl-37:
-                                         x64 and x86), and any other is an error. Not for a
+                                         win-10: also x86; an older Windows: x64 and x86; Linux:
+                                         x64, arm64, riscv64; macOS: x64 and arm64, macos-27
+                                         arm64 only; nacl-37: x64 and x86), and any other is an
+                                         error. Not for a
                                          platform whose programs are for no processor (wasm-2.0,
                                          asmjs, pnacl-37, and the platforms of the other
                                          targets).
@@ -1854,9 +1861,9 @@ public static class Program
                                          run every thread of the program on one thread of the
                                          system, taking turns. It is what a platform without threads
                                          gets; on other platforms it is for testing that path,
-                                         and for a device (linux-embedded). Refused for a
-                                         standard Linux (linux-standard), which every Linux
-                                         machine is,
+                                         and for a device (linux-embedded-6, linux-embedded-7).
+                                         Refused for a standard Linux (linux-standard-6,
+                                         linux-standard-7), which every Linux machine is,
                                          and for the macOS platforms: they always have real
                                          threads.
                                          Emulated threads behave like real ones before they are

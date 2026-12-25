@@ -81,12 +81,19 @@ public sealed class PlatformTests
     public void The_catalog_has_the_Windows_profiles_the_hosted_platforms_the_JavaScript_platforms_and_the_Java_platform_and_nothing_else()
     {
         Assert.Equal(
-            new[] { "win-xp", "win-7", "win-10", "win-11", "linux-standard", "linux-embedded", "macos-11", "wasm-2.0", "asmjs", "nacl-37", "pnacl-37", "es-2015", "chrome-41", "firefox-40", "safari-9", "node-4", "java-25", "python-3.4", "python-2.7", "roku-11.5", "roku-9.4", "roku-7.1", "hlsl-6.0", "hlsl-5.1", "hlsl-5.0", "hlsl-4.1", "hlsl-4.0", "hlsl-3.0", "hlsl-2.0", "hlsl-1.4", "hlsl-1.3", "hlsl-1.2", "hlsl-1.1" },
+            new[] { "win-xp", "win-vista", "win-7", "win-8", "win-10", "win-11", "linux-standard-6", "linux-standard-7", "linux-embedded-6", "linux-embedded-7", "macos-11", "macos-12", "macos-13", "macos-14", "macos-15", "macos-26", "macos-27", "wasm-2.0", "asmjs", "nacl-37", "pnacl-37", "es-2015", "chrome-41", "firefox-40", "safari-9", "node-4", "java-25", "python-3.4", "python-2.7", "roku-11.5", "roku-9.4", "roku-7.1", "hlsl-6.0", "hlsl-5.1", "hlsl-5.0", "hlsl-4.1", "hlsl-4.0", "hlsl-3.0", "hlsl-2.0", "hlsl-1.4", "hlsl-1.3", "hlsl-1.2", "hlsl-1.1" },
             PlatformCatalog.Names);
 
         // A name is a system, and has a profile for each processor it is for. The two together are the full name of a profile.
         Assert.Equal(
-            new[] { "win-xp x86", "win-xp x64", "win-7 x64", "win-7 x86", "win-10 x64", "win-10 x86", "win-10 arm64", "win-11 x64", "win-11 arm64", "linux-standard x64", "linux-standard arm64", "linux-standard riscv64", "linux-embedded x64", "linux-embedded arm64", "linux-embedded riscv64", "macos-11 x64", "macos-11 arm64", "wasm-2.0", "asmjs", "nacl-37 x64", "nacl-37 x86", "pnacl-37" },
+            new[]
+            {
+                "win-xp x86", "win-xp x64", "win-vista x64", "win-vista x86", "win-7 x64", "win-7 x86", "win-8 x64", "win-8 x86", "win-10 x64", "win-10 x86", "win-10 arm64", "win-11 x64", "win-11 arm64",
+                "linux-standard-6 x64", "linux-standard-6 arm64", "linux-standard-6 riscv64", "linux-standard-7 x64", "linux-standard-7 arm64", "linux-standard-7 riscv64",
+                "linux-embedded-6 x64", "linux-embedded-6 arm64", "linux-embedded-6 riscv64", "linux-embedded-7 x64", "linux-embedded-7 arm64", "linux-embedded-7 riscv64",
+                "macos-11 x64", "macos-11 arm64", "macos-12 x64", "macos-12 arm64", "macos-13 x64", "macos-13 arm64", "macos-14 x64", "macos-14 arm64", "macos-15 x64", "macos-15 arm64", "macos-26 x64", "macos-26 arm64", "macos-27 arm64",
+                "wasm-2.0", "asmjs", "nacl-37 x64", "nacl-37 x86", "pnacl-37"
+            },
             PlatformCatalog.All.Where(platform => platform is NativePlatform or HostedPlatform).Select(platform => platform.FullName));
 
         // A hosted platform runs inside a host: it has no operating system and no executable format of its own, and pointers of 32 bits.
@@ -124,20 +131,23 @@ public sealed class PlatformTests
             Assert.Equal(linux ? ExecutableFormat.Elf : mac ? ExecutableFormat.MachO : ExecutableFormat.PE, platform.ExecutableFormat);
             Assert.Equal(ThreadSupport.Preemptive, platform.Threads);
 
-            // Only Linux comes in kinds, and the kind is the version part of the name.
-            Assert.Equal(platform.Name == "linux-embedded" ? SystemKind.Embedded : SystemKind.Standard, platform.SystemKind);
+            // Only Linux comes in kinds. The kind stands between the family and the version in the name, and the version is the major version of the kernel.
+            Assert.Equal(platform.Name.StartsWith("linux-embedded-", StringComparison.Ordinal) ? SystemKind.Embedded : SystemKind.Standard, platform.SystemKind);
+            Assert.Equal(linux ? (platform.SystemKind == SystemKind.Embedded ? "embedded" : "standard") : null, platform.Edition);
             if (linux)
             {
-                Assert.Equal(platform.SystemKind == SystemKind.Embedded ? "embedded" : "standard", platform.Version);
+                Assert.Contains(platform.Version, new[] { "6", "7" });
+                Assert.Equal(new Version(int.Parse(platform.Version), 0, 0), platform.OperatingSystemVersion);
+                string kernel = ", kernel " + platform.Version + " and later, ";
                 // A kind says nothing of the processor: each kind is a profile for every processor a Linux program is built for.
                 Assert.Contains(platform.Architecture, new[] { CpuArchitecture.X64, CpuArchitecture.Arm64, CpuArchitecture.RiscV64 });
-                Assert.Equal(platform.SystemKind == SystemKind.Embedded ? "Linux on an embedded device, " + platform.Variant : "Linux with a standard kernel and C library, as on a PC, " + platform.Variant, platform.Description);
+                Assert.Equal((platform.SystemKind == SystemKind.Embedded ? "Linux on an embedded device" : "Linux with a standard kernel and C library, as on a PC") + kernel + platform.Variant, platform.Description);
                 Assert.Empty(platform.CpuFeatures);
             }
 
             // The name is the system and never has the processor, which is named beside it ("--arch").
             Assert.Equal(PlatformCatalog.ArchitectureName(platform.Architecture), platform.Variant);
-            Assert.Equal(platform.Family + "-" + platform.Version, platform.Name);
+            Assert.Equal(platform.Family + (platform.Edition == null ? "" : "-" + platform.Edition) + "-" + platform.Version, platform.Name);
             Assert.Equal(platform.Name + " " + PlatformCatalog.ArchitectureName(platform.Architecture), platform.FullName);
             Assert.Same(platform, PlatformCatalog.Find(platform.Name, platform.Architecture));
             Assert.Contains(platform.Architecture, PlatformCatalog.ArchitecturesOf(platform.Name));
@@ -162,14 +172,21 @@ public sealed class PlatformTests
     [InlineData("win-7", "X86", "win-7 x86")]
     [InlineData("win-xp", "x86", "win-xp x86")]
     [InlineData("Win-XP", "x64", "win-xp x64")]
-    [InlineData("linux-standard", "x64", "linux-standard x64")]
-    [InlineData("Linux-Standard", "ARM64", "linux-standard arm64")]
-    [InlineData("linux-standard", "riscv64", "linux-standard riscv64")]
-    [InlineData("linux-standard", "rv64", "linux-standard riscv64")]
-    [InlineData("Linux-Embedded", "x64", "linux-embedded x64")]
-    [InlineData("linux-embedded", "arm64", "linux-embedded arm64")]
-    [InlineData("Linux-Embedded", "RISCV64", "linux-embedded riscv64")]
+    [InlineData("linux-standard-6", "x64", "linux-standard-6 x64")]
+    [InlineData("Linux-Standard-6", "ARM64", "linux-standard-6 arm64")]
+    [InlineData("linux-standard-7", "x64", "linux-standard-7 x64")]
+    [InlineData("LINUX-EMBEDDED-7", "aarch64", "linux-embedded-7 arm64")]
+    [InlineData("linux-standard-6", "riscv64", "linux-standard-6 riscv64")]
+    [InlineData("linux-standard-6", "rv64", "linux-standard-6 riscv64")]
+    [InlineData("Linux-Embedded-6", "x64", "linux-embedded-6 x64")]
+    [InlineData("linux-embedded-6", "arm64", "linux-embedded-6 arm64")]
+    [InlineData("Linux-Embedded-6", "RISCV64", "linux-embedded-6 riscv64")]
     [InlineData("MacOS-11", "X64", "macos-11 x64")]
+    [InlineData("macos-15", "arm64", "macos-15 arm64")]
+    [InlineData("macos-26", "x64", "macos-26 x64")]
+    [InlineData("macos-27", "arm64", "macos-27 arm64")]
+    [InlineData("win-vista", "x86", "win-vista x86")]
+    [InlineData("Win-8", "x64", "win-8 x64")]
     [InlineData("NaCl-37", "x64", "nacl-37 x64")]
     [InlineData("nacl-37", "x86", "nacl-37 x86")]
     public void A_platform_is_found_by_its_name_and_its_processor(string name, string processor, string profile)
@@ -199,8 +216,8 @@ public sealed class PlatformTests
     [InlineData("win-10", "x64, x86, arm64")]
     [InlineData("win-11", "x64, arm64")]
     [InlineData("WIN-11", "x64, arm64")]
-    [InlineData("linux-standard", "x64, arm64, riscv64")]
-    [InlineData("linux-embedded", "x64, arm64, riscv64")]
+    [InlineData("linux-standard-6", "x64, arm64, riscv64")]
+    [InlineData("linux-embedded-6", "x64, arm64, riscv64")]
     [InlineData("macos-11", "x64, arm64")]
     [InlineData("nacl-37", "x64, x86")]
     public void A_name_is_for_the_processors_its_system_has_and_without_one_for_the_processor_of_this_machine(string name, string processors)
@@ -243,8 +260,8 @@ public sealed class PlatformTests
     [InlineData("win-7-x64")]
     [InlineData("win-10-arm64")]
     [InlineData("win-11-x64")]
-    [InlineData("linux-standard-riscv64")]
-    [InlineData("linux-embedded-x64")]
+    [InlineData("linux-standard-6-riscv64")]
+    [InlineData("linux-embedded-6-x64")]
     [InlineData("macos-11-arm64")]
     [InlineData("nacl-37-x86")]
     public void A_name_with_a_processor_in_it_is_no_platform(string name)
@@ -361,8 +378,18 @@ public sealed class PlatformTests
     [InlineData("auto")] // the platform of this machine on the command line, and no name of the catalog
     [InlineData("win-7 arm64")]
     [InlineData("win-xp arm64")]
-    [InlineData("win-vista")]
-    [InlineData("win-8")]
+    [InlineData("win-vista arm64")]
+    [InlineData("win-8 arm64")]
+    [InlineData("win-8.1")]
+    [InlineData("win-2000")]
+    [InlineData("linux-standard")] // a Linux platform names its kernel
+    [InlineData("linux-embedded")]
+    [InlineData("linux-standard-5")]
+    [InlineData("linux-6")]
+    [InlineData("macos-27 x64")] // macOS 26 is the last one for a Mac with an Intel processor
+    [InlineData("macos-10")]
+    [InlineData("macos-16")] // Apple went from 15 to 26
+    [InlineData("macos")]
     [InlineData("win")]
     [InlineData("11")]
     [InlineData("")]
@@ -377,8 +404,12 @@ public sealed class PlatformTests
     [Theory]
     [InlineData("win-xp x86", "5.1.2600", CpuArchitecture.X86, new string[0])] // a Pentium at 233 MHz: not even SSE
     [InlineData("win-xp x64", "5.2.3790", CpuArchitecture.X64, new string[0])]
+    [InlineData("win-vista x64", "6.0.0", CpuArchitecture.X64, new string[0])]
+    [InlineData("win-vista x86", "6.0.0", CpuArchitecture.X86, new string[0])]
     [InlineData("win-7 x64", "6.1.0", CpuArchitecture.X64, new string[0])]
     [InlineData("win-7 x86", "6.1.0", CpuArchitecture.X86, new string[0])]
+    [InlineData("win-8 x64", "6.2.0", CpuArchitecture.X64, new[] { "sse2" })] // Windows 8 needs PAE, NX and SSE2
+    [InlineData("win-8 x86", "6.2.0", CpuArchitecture.X86, new[] { "sse2" })]
     [InlineData("win-10 x64", "10.0.10240", CpuArchitecture.X64, new[] { "sse2", "cmpxchg16b", "lahf-sahf", "prefetchw" })]
     [InlineData("win-10 x86", "10.0.10240", CpuArchitecture.X86, new[] { "sse2" })]
     [InlineData("win-10 arm64", "10.0.10240", CpuArchitecture.Arm64, new string[0])]
@@ -417,14 +448,15 @@ public sealed class PlatformTests
     [InlineData("10.0.21999", CpuArchitecture.X64, "win-10 x64")]
     [InlineData("10.0.19045", CpuArchitecture.X64, "win-10 x64")]
     [InlineData("10.0.10240", CpuArchitecture.X64, "win-10 x64")]
-    [InlineData("6.3.9600", CpuArchitecture.X64, "win-7 x64")]
-    [InlineData("6.2.9200", CpuArchitecture.X64, "win-7 x64")]
+    [InlineData("6.3.9600", CpuArchitecture.X64, "win-8 x64")] // Windows 8.1 has no profile of its own
+    [InlineData("6.2.9200", CpuArchitecture.X64, "win-8 x64")]
+    [InlineData("6.2.9200", CpuArchitecture.X86, "win-8 x86")]
     [InlineData("6.1.7601", CpuArchitecture.X64, "win-7 x64")]
     [InlineData("10.0.19045", CpuArchitecture.X86, "win-10 x86")]
     [InlineData("10.0.26100", CpuArchitecture.X86, "win-10 x86")] // an x86 system reporting a Windows 11 build: there is no such profile
     [InlineData("6.1.7601", CpuArchitecture.X86, "win-7 x86")]
-    [InlineData("6.0.6002", CpuArchitecture.X86, "win-xp x86")] // Windows Vista has no profile of its own
-    [InlineData("6.0.6002", CpuArchitecture.X64, "win-xp x64")]
+    [InlineData("6.0.6002", CpuArchitecture.X86, "win-vista x86")]
+    [InlineData("6.0.6002", CpuArchitecture.X64, "win-vista x64")]
     [InlineData("5.2.3790", CpuArchitecture.X64, "win-xp x64")]
     [InlineData("5.2.3790", CpuArchitecture.X86, "win-xp x86")] // Windows Server 2003, 32-bit
     [InlineData("5.1.2600", CpuArchitecture.X86, "win-xp x86")]
@@ -438,35 +470,39 @@ public sealed class PlatformTests
     }
 
     /// <summary>
-    /// A Linux machine is the standard Linux of its processor (linux-standard x64,
-    /// linux-standard arm64, linux-standard riscv64), whatever its kernel: nothing tells a device
-    /// from a PC, so no machine is taken for an embedded platform. That platform is only ever
-    /// named. The two kinds have nothing to do with processors: every processor has both, and
-    /// each relates to its machine as on x64.
+    /// A Linux machine is the standard Linux of its processor and of its kernel (linux-standard-6
+    /// with kernel 6.6, linux-standard-7 with kernel 7.3, and the newest one with a kernel newer
+    /// than every platform): nothing tells a device from a PC, so no machine is taken for an
+    /// embedded platform. That platform is only ever named. The two kinds have nothing to do
+    /// with processors: every processor has both, and each relates to its machine as on x64.
     /// </summary>
     [Theory]
-    [InlineData("2.6.32")]
-    [InlineData("6.1")]
-    [InlineData("7.3.8")]
-    public void A_Linux_host_is_the_standard_platform_of_its_processor_and_never_the_embedded_one(string kernel)
+    [InlineData("6.0", "6")]
+    [InlineData("6.6.36", "6")]
+    [InlineData("6.19", "6")]
+    [InlineData("7.0", "7")]
+    [InlineData("7.3.8", "7")]
+    [InlineData("8.1", "7")]
+    public void A_Linux_host_is_the_standard_platform_of_its_processor_and_its_kernel_and_never_the_embedded_one(string kernel, string major)
     {
         CPlatformSettings? first = null;
         foreach (CpuArchitecture processor in new[] { CpuArchitecture.X64, CpuArchitecture.Arm64, CpuArchitecture.RiscV64 })
         {
             string architecture = PlatformCatalog.ArchitectureName(processor);
             NativePlatform host = PlatformCatalog.ForHost(OperatingSystemFamily.Linux, Version.Parse(kernel), processor, 64, Endianness.Little);
-            Assert.Same(TestEnvironment.FindPlatform("linux-standard " + architecture), host);
-            Assert.Equal("linux-standard " + architecture, host.FullName);
+            Assert.Same(TestEnvironment.FindPlatform("linux-standard-" + major + " " + architecture), host);
+            Assert.Equal("linux-standard-" + major + " " + architecture, host.FullName);
+            Assert.Equal(new Version(int.Parse(major), 0, 0), host.OperatingSystemVersion);
             Assert.Equal(SystemKind.Standard, host.SystemKind);
             Assert.Equal(processor, host.Architecture);
-            Assert.Equal("Linux with a standard kernel and C library, as on a PC, " + architecture, host.Description);
+            Assert.Equal("Linux with a standard kernel and C library, as on a PC, kernel " + major + " and later, " + architecture, host.Description);
             Assert.Equal(64, host.PointerBits);
             Assert.Empty(host.CpuFeatures);
 
-            NativePlatform embedded = Assert.IsType<NativePlatform>(TestEnvironment.FindPlatform("linux-embedded " + architecture));
+            NativePlatform embedded = Assert.IsType<NativePlatform>(TestEnvironment.FindPlatform("linux-embedded-" + major + " " + architecture));
             Assert.Equal(SystemKind.Embedded, embedded.SystemKind);
             Assert.Equal(processor, embedded.Architecture);
-            Assert.Equal("Linux on an embedded device, " + architecture, embedded.Description);
+            Assert.Equal("Linux on an embedded device, kernel " + major + " and later, " + architecture, embedded.Description);
             Assert.Equal(64, embedded.PointerBits);
             Assert.NotSame(embedded, host);
             Assert.Same(embedded, PlatformCatalog.EmbeddedLike(host));
@@ -487,7 +523,7 @@ public sealed class PlatformTests
             Assert.Equal(standard.Standard, device.Standard);
             Assert.True(PlatformCatalog.AllowsBoehm(host) && PlatformCatalog.AllowsBoehm(embedded));
 
-            // The standard Linux of every processor is what linux-standard x64 is, for its processor.
+            // The standard Linux of every processor is what linux-standard-6 x64 is, for its processor.
             first ??= standard;
             Assert.Equal(first.HasNativeThreads, standard.HasNativeThreads);
             Assert.Equal(first.HasStackSwitch, standard.HasStackSwitch);
@@ -504,7 +540,7 @@ public sealed class PlatformTests
         // Every other platform the C target builds for allows the option, as before.
         foreach (Platform platform in PlatformCatalog.All.Where(CPlatformSettings.Supports))
         {
-            Assert.Equal(platform.Name != "linux-standard" && platform.Family != "macos", CPlatformSettings.For(platform).AllowsThreadEmulation);
+            Assert.Equal(!platform.Name.StartsWith("linux-standard-", StringComparison.Ordinal) && platform.Family != "macos", CPlatformSettings.For(platform).AllowsThreadEmulation);
         }
     }
 
@@ -526,6 +562,12 @@ public sealed class PlatformTests
         Assert.Equal(ExecutableFormat.Elf, linux.ExecutableFormat);
         Assert.Empty(linux.CpuFeatures);
         Assert.Equal(SystemKind.Standard, linux.SystemKind);
+
+        // So does one with a kernel older than every Linux platform: the platforms are the kernels of the test machines, 6 and 7.
+        NativePlatform older = PlatformCatalog.ForHost(OperatingSystemFamily.Linux, new Version(5, 15, 0), CpuArchitecture.X64, 64, Endianness.Little);
+        Assert.Equal("linux-5.15 x64", older.FullName);
+        Assert.Null(TestEnvironment.FindPlatform(older.FullName));
+        Assert.Equal(SystemKind.Standard, older.SystemKind);
         Assert.False(CPlatformSettings.For(linux).AllowsThreadEmulation);
         Assert.Null(PlatformCatalog.EmbeddedLike(linux));
         Assert.True(PlatformCatalog.AllowsBoehm(linux));
@@ -534,18 +576,18 @@ public sealed class PlatformTests
 
     /// <summary>
     /// A Linux machine with an ARM64 or a 64-bit RISC-V processor is the standard Linux of its
-    /// processor and is built as linux-standard x64 is: real threads, the collector reading its
+    /// processor and is built as linux-standard-6 x64 is: real threads, the collector reading its
     /// stacks, the megabyte of a PC, and nothing of the processor beyond its base.
     /// </summary>
     [Fact]
     public void A_Linux_machine_with_ARM64_or_RISC_V_is_built_as_one_with_x64_is()
     {
         NativePlatform riscv = PlatformCatalog.ForHost(OperatingSystemFamily.Linux, new Version(6, 6, 36), CpuArchitecture.RiscV64, 64, Endianness.Little);
-        Assert.Equal("linux-standard riscv64", riscv.FullName);
-        Assert.Same(TestEnvironment.FindPlatform("linux-standard riscv64"), riscv);
+        Assert.Equal("linux-standard-6 riscv64", riscv.FullName);
+        Assert.Same(TestEnvironment.FindPlatform("linux-standard-6 riscv64"), riscv);
         Assert.Empty(riscv.CpuFeatures);
         Assert.Equal(SystemKind.Standard, riscv.SystemKind);
-        Assert.Same(TestEnvironment.FindPlatform("linux-embedded riscv64"), PlatformCatalog.EmbeddedLike(riscv));
+        Assert.Same(TestEnvironment.FindPlatform("linux-embedded-6 riscv64"), PlatformCatalog.EmbeddedLike(riscv));
         CPlatformSettings settings = CPlatformSettings.For(riscv);
         Assert.False(settings.AllowsThreadEmulation);
         Assert.True(settings.HasStackScan);
@@ -556,11 +598,11 @@ public sealed class PlatformTests
 
         // ARM64 likewise.
         NativePlatform arm64 = PlatformCatalog.ForHost(OperatingSystemFamily.Linux, new Version(6, 6, 10), CpuArchitecture.Arm64, 64, Endianness.Little);
-        Assert.Equal("linux-standard arm64", arm64.FullName);
-        Assert.Same(TestEnvironment.FindPlatform("linux-standard arm64"), arm64);
+        Assert.Equal("linux-standard-6 arm64", arm64.FullName);
+        Assert.Same(TestEnvironment.FindPlatform("linux-standard-6 arm64"), arm64);
         Assert.Empty(arm64.CpuFeatures);
         Assert.Equal(SystemKind.Standard, arm64.SystemKind);
-        Assert.Same(TestEnvironment.FindPlatform("linux-embedded arm64"), PlatformCatalog.EmbeddedLike(arm64));
+        Assert.Same(TestEnvironment.FindPlatform("linux-embedded-6 arm64"), PlatformCatalog.EmbeddedLike(arm64));
         settings = CPlatformSettings.For(arm64);
         Assert.False(settings.AllowsThreadEmulation);
         Assert.True(settings.HasStackScan);
@@ -577,8 +619,8 @@ public sealed class PlatformTests
             string architecture = PlatformCatalog.ArchitectureName(processor);
             var gcc = new CToolchain(CCompilerKind.Gcc, "gcc", "", new Dictionary<string, string>()) { Architecture = processor };
             Assert.Equal(
-                CBuilder.CpuOptions(gcc, Platform("linux-embedded " + architecture)),
-                CBuilder.CpuOptions(gcc, Platform("linux-standard " + architecture)));
+                CBuilder.CpuOptions(gcc, Platform("linux-embedded-6 " + architecture)),
+                CBuilder.CpuOptions(gcc, Platform("linux-standard-6 " + architecture)));
         }
     }
 
@@ -591,7 +633,7 @@ public sealed class PlatformTests
         if (OperatingSystem.IsWindows()) Assert.Same(TestEnvironment.FindPlatform(host.FullName), host);
         if (OperatingSystem.IsLinux() && host.Architecture is CpuArchitecture.X64 or CpuArchitecture.Arm64 or CpuArchitecture.RiscV64)
         {
-            Assert.Same(TestEnvironment.FindPlatform("linux-standard " + PlatformCatalog.ArchitectureName(host.Architecture)), host);
+            Assert.Same(TestEnvironment.FindPlatform("linux-standard-6 " + PlatformCatalog.ArchitectureName(host.Architecture)), host);
         }
 
         Assert.Null(new CEmitterOptions().Platform);
@@ -758,17 +800,17 @@ public sealed class PlatformTests
             }
         }
         Assert.True(windows >= 4, "Windows platforms: " + windows);
-        Assert.Equal(6, linux);
-        Assert.Equal(2, mac);
+        Assert.Equal(12, linux);
+        Assert.Equal(13, mac);
         Assert.Equal(5, hosted);
         Assert.Equal(1024 * 1024, CPlatformSettings.For(Platform("win-xp x86")).PortableMinimumAllocation);
         Assert.Equal(1024 * 1024, CPlatformSettings.For(Platform("win-11 x64")).PortableMinimumAllocation);
-        Assert.Equal(1024 * 1024, CPlatformSettings.For(Platform("linux-standard x64")).PortableMinimumAllocation);
-        Assert.Equal(1024 * 1024, CPlatformSettings.For(Platform("linux-standard arm64")).PortableMinimumAllocation);
-        Assert.Equal(1024 * 1024, CPlatformSettings.For(Platform("linux-standard riscv64")).PortableMinimumAllocation);
-        Assert.Equal(1024 * 1024, CPlatformSettings.For(Platform("linux-embedded x64")).PortableMinimumAllocation);
-        Assert.Equal(1024 * 1024, CPlatformSettings.For(Platform("linux-embedded arm64")).PortableMinimumAllocation);
-        Assert.Equal(1024 * 1024, CPlatformSettings.For(Platform("linux-embedded riscv64")).PortableMinimumAllocation);
+        Assert.Equal(1024 * 1024, CPlatformSettings.For(Platform("linux-standard-6 x64")).PortableMinimumAllocation);
+        Assert.Equal(1024 * 1024, CPlatformSettings.For(Platform("linux-standard-6 arm64")).PortableMinimumAllocation);
+        Assert.Equal(1024 * 1024, CPlatformSettings.For(Platform("linux-standard-6 riscv64")).PortableMinimumAllocation);
+        Assert.Equal(1024 * 1024, CPlatformSettings.For(Platform("linux-embedded-6 x64")).PortableMinimumAllocation);
+        Assert.Equal(1024 * 1024, CPlatformSettings.For(Platform("linux-embedded-6 arm64")).PortableMinimumAllocation);
+        Assert.Equal(1024 * 1024, CPlatformSettings.For(Platform("linux-embedded-6 riscv64")).PortableMinimumAllocation);
         foreach (string name in new[] { "wasm-2.0", "asmjs", "nacl-37 x64", "nacl-37 x86", "pnacl-37" })
         {
             Assert.Null(CPlatformSettings.For(TestEnvironment.FindPlatform(name)!).PortableMinimumAllocation);
@@ -1003,7 +1045,7 @@ public sealed class PlatformTests
             Assert.Equal(faulty, string.Join(" ", CBuilder.OptimizeOptions(Clang(banner), platform, level)));
         }
         Assert.Equal("-O2", string.Join(" ", CBuilder.OptimizeOptions(Clang("clang version 23.1.6 (Fedora 23.1.6-1.fc45)"), platform, level)));
-        Assert.Equal("-O2", string.Join(" ", CBuilder.OptimizeOptions(Clang("Bianbu clang version 18.1.8 (11bb1)"), Platform("linux-standard x64"), CSimdLevel.V3)));
+        Assert.Equal("-O2", string.Join(" ", CBuilder.OptimizeOptions(Clang("Bianbu clang version 18.1.8 (11bb1)"), Platform("linux-standard-6 x64"), CSimdLevel.V3)));
         Assert.Equal(18, CBuilder.ClangVersion(Clang("Bianbu clang version 18.1.8 (11bb1)")));
         Assert.False(CBuilder.ClangRiscVVectorFault(Clang("clang version 23.1.6 (Fedora 23.1.6-1.fc45)")));
         Assert.False(CBuilder.ClangRiscVVectorFault(Clang("clang version 24.0.0")));
@@ -1067,6 +1109,12 @@ public sealed class PlatformTests
             // The levels and the sets of the processor of a platform that is a machine, and of no other: a hosted platform has none.
             bool Has(CpuArchitecture? processor) => platform is NativePlatform native && native.Architecture == processor;
             bool x64 = platform is NativePlatform { Architecture: CpuArchitecture.X64 };
+
+            // A build with AVX is not for a Windows before Windows 7, which keeps no AVX registers for a thread.
+            bool beforeAvx = platform is NativePlatform { OperatingSystem: OperatingSystemFamily.Windows } old && old.OperatingSystemVersion < new Version(6, 1);
+            string NoAvx(CSimdLevel level) =>
+                $"A program built for the SIMD level {CEmitter.SimdLevelName(level)} has AVX instructions, and platform '{platform.FullName}' is a Windows that does not keep the AVX registers of a thread: " +
+                "Windows 7 with Service Pack 1 is the first that does. Build for the level x86-64-v2, or for a later Windows (--platform win-7).";
             foreach (CToolchain toolchain in new[] { LinuxGcc, LinuxClang, ClangForMsvc, Msvc })
             {
                 // The builder gives nothing for another processor, whatever it is asked.
@@ -1086,7 +1134,9 @@ public sealed class PlatformTests
                 if (level == CSimdLevel.None) continue;
                 CpuArchitecture? of = CEmitter.SimdLevelProcessor(level);
                 string? problem = CEmitter.SimdProblem(new CEmitterOptions { SimdLevel = level }, platform);
-                Assert.Equal(Has(of), problem == null);
+                bool avx = Has(of) && beforeAvx && level is CSimdLevel.V3 or CSimdLevel.V4;
+                Assert.Equal(Has(of) && !avx, problem == null);
+                if (avx) Assert.Equal(NoAvx(level), problem);
                 if (!Has(of)) Assert.StartsWith($"Option '--simd-level' sets the level of {Kind(of)} processors a program is built for, and platform '{platform.FullName}' ", problem);
 
                 // The level is refused as the level after it has given the vector types their sets as well.
@@ -1116,7 +1166,9 @@ public sealed class PlatformTests
                     if (set == CSimdSet.Rvv256) options.SimdExtensions.Add("zvl256b");
                     CpuArchitecture? of = CEmitter.SimdSetProcessor(set);
                     string? problem = CEmitter.SimdProblem(options, platform);
-                    Assert.Equal(Has(of), problem == null);
+                    bool avx = Has(of) && beforeAvx && options.SimdBuildLevel is CSimdLevel.V3 or CSimdLevel.V4;
+                    Assert.Equal(Has(of) && !avx, problem == null);
+                    if (avx) Assert.Equal(NoAvx(options.SimdBuildLevel), problem);
                     if (!Has(of)) Assert.StartsWith($"Option '--simd-vector' gives a vector type the SIMD instructions of {Kind(of)} processors, and platform '{platform.FullName}' ", problem);
 
                     // And the sets of the types, in the same way.
@@ -1254,7 +1306,7 @@ public sealed class PlatformTests
     {
         NativePlatform linux = PlatformCatalog.ForHost(OperatingSystemFamily.Linux, new Version(6, 0), CpuArchitecture.X64, 64, Endianness.Little);
         var windows = PlatformCatalog.All.OfType<NativePlatform>().Where(platform => platform.OperatingSystem == OperatingSystemFamily.Windows).ToList();
-        Assert.Equal(9, windows.Count);
+        Assert.Equal(13, windows.Count);
 
         // By its name, before anything is looked up, and whatever the GCC is: one for Windows, one for Linux.
         CToolchain forWindows = Toolchain(CCompilerKind.Gcc, "x86_64-w64-mingw32");
@@ -1450,8 +1502,14 @@ public sealed class PlatformTests
             Assert.True(CPlatformSettings.For(platform).ChecksProcessorAtStart, platform.FullName);
             string text = Generate(platform.FullName, COutputMode.SingleFile, out _);
             Assert.Contains("    volatile double zero = 0.0;\n#if defined(CS2X_PROCESSOR)\n    cs2x_require_own_processor();\n#endif\n#if defined(CS2X_REQUIRE_SVE_WIDTH)\n    cs2x_require_sve_width();\n#endif\n#if defined(CS2X_REQUIRE_RVV_WIDTH)\n    cs2x_require_rvv_width();\n#endif\n    cs2x_gc_init();\n", text);
+            // A program calls what the Windows of its platform has: IsWow64Process2 by its name where the platform is Windows 11, and
+            // GetNativeSystemInfo, which every Windows from XP on has, by its name everywhere. The one function a program still
+            // looks up when it runs is IsWow64Process2 in a program for an older Windows, which has to see an ARM64 machine.
+            Assert.Contains("#if CS2X_WINDOWS_11\n    if (IsWow64Process2(GetCurrentProcess(), &process_machine, &native_machine)) return native_machine;\n#else\n", text);
             Assert.Contains("GetProcAddress(kernel, \"IsWow64Process2\")", text);
-            Assert.Contains("GetProcAddress(kernel, \"GetNativeSystemInfo\")", text);
+            Assert.DoesNotContain("GetProcAddress(kernel, \"GetNativeSystemInfo\")", text);
+            Assert.Contains("    GetNativeSystemInfo(&info);\n", text);
+            Assert.Equal(2, text.Split("GetProcAddress(kernel").Length);
             Assert.Contains("    exit(" + CPlatformSettings.WrongSystemExitCode + ");\n", text);
         }
 
@@ -1474,9 +1532,9 @@ public sealed class PlatformTests
         Assert.Contains("#elif defined(CS2X_LINUX)\n", runtime);
         Assert.Contains("    if (uname(&said) != 0) return CS2X_PROCESSOR;\n", runtime);
 
-        // Linux on 64-bit RISC-V: such a machine is linux-standard riscv64, and its programs have the check too.
+        // Linux on 64-bit RISC-V: such a machine is linux-standard-6 riscv64, and its programs have the check too.
         NativePlatform riscv = PlatformCatalog.ForHost(OperatingSystemFamily.Linux, new Version(6, 6), CpuArchitecture.RiscV64, 64, Endianness.Little);
-        Assert.Same(TestEnvironment.FindPlatform("linux-standard riscv64"), riscv);
+        Assert.Same(TestEnvironment.FindPlatform("linux-standard-6 riscv64"), riscv);
         Assert.True(CPlatformSettings.For(riscv).ChecksProcessorAtStart);
         Assert.Contains("#elif defined(__riscv) && defined(__riscv_xlen) && __riscv_xlen == 64\n#define CS2X_PROCESSOR 0x5064\n#define CS2X_PROCESSOR_NAME \"64-bit RISC-V\"\n", runtime);
         Assert.Contains("    if (strcmp(machine, \"riscv64\") == 0) return 0x5064;\n", runtime);
@@ -1533,8 +1591,8 @@ public sealed class PlatformTests
 
         string text = TestEnvironment.NormalizeNewlines(File.ReadAllText(Assert.Single(compiled.Emit.SourceFiles)));
         Assert.Contains(" * Platform: classic_mac-os9 (Mac OS 9, PowerPC). This is C89.\n", text);
-        Assert.DoesNotContain("_WIN32_WINNT", text);
-        Assert.DoesNotContain("NTDDI_VERSION", text);
+        Assert.DoesNotContain("#define _WIN32_WINNT", text);
+        Assert.DoesNotContain("#define NTDDI_VERSION", text);
 
         // No compiler on this machine produces programs for it, and none is tried.
         foreach (CToolchain toolchain in CToolchainLocator.FindAll())
@@ -1548,10 +1606,13 @@ public sealed class PlatformTests
     // ---- The command line -------------------------------------------------------------------------
 
     [Theory]
-    [InlineData("--platform", "win-9", "cs2x: unknown platform 'win-9'. The platforms are: win-xp, win-7, win-10, win-11, linux-standard, linux-embedded, macos-11, wasm-2.0, asmjs, nacl-37, pnacl-37, es-2015, chrome-41, firefox-40, safari-9, node-4, java-25, python-3.4, python-2.7, roku-11.5, roku-9.4, roku-7.1, hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1. Run 'cs2x platforms' for what each one is.")]
+    [InlineData("--platform", "win-9", "cs2x: unknown platform 'win-9'. The platforms are: win-xp, win-vista, win-7, win-8, win-10, win-11, linux-standard-6, linux-standard-7, linux-embedded-6, linux-embedded-7, macos-11, macos-12, macos-13, macos-14, macos-15, macos-26, macos-27, wasm-2.0, asmjs, nacl-37, pnacl-37, es-2015, chrome-41, firefox-40, safari-9, node-4, java-25, python-3.4, python-2.7, roku-11.5, roku-9.4, roku-7.1, hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1. Run 'cs2x platforms' for what each one is.")]
     [InlineData("--platform", "classic_mac-os9", "cs2x: unknown platform 'classic_mac-os9'.")]
     [InlineData("--platform", "win-11-x64", "cs2x: unknown platform 'win-11-x64'.")]
-    [InlineData("--platform", "win-vista", "cs2x: unknown platform 'win-vista'.")]
+    [InlineData("--platform", "win-8.1", "cs2x: unknown platform 'win-8.1'.")]
+    [InlineData("--platform", "linux-standard", "cs2x: unknown platform 'linux-standard'.")]
+    [InlineData("--platform", "linux-standard-5", "cs2x: unknown platform 'linux-standard-5'.")]
+    [InlineData("--platform", "macos-16", "cs2x: unknown platform 'macos-16'.")]
     [InlineData("--platform", "roku-7.0", "cs2x: unknown platform 'roku-7.0'.")]
     [InlineData("--platform", null, "cs2x: option '--platform' needs a value.")]
     [InlineData("--platform-win-11", null, "cs2x: unknown option '--platform-win-11'.")]

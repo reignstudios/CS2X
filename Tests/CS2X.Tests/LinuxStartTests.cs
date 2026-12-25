@@ -9,13 +9,14 @@ namespace CS2X.Tests;
 /// <summary>
 /// A program for Linux asks the system what it runs on before it does anything else, and ends
 /// where that is not what it was built for (cs2x_require_own_processor in cs2x_runtime.c): on
-/// another kind of processor, and on a system that says it is not Linux. The test runs on x64,
-/// on ARM64 and on 64-bit RISC-V, each with the names its own kernel gives.
+/// another kind of processor, on a system that says it is not Linux, and on a kernel older than
+/// the one its platform names (linux-standard-7 on kernel 6). The test runs on x64, on ARM64 and
+/// on 64-bit RISC-V, each with the names its own kernel gives.
 ///
 /// This machine has one system and one processor, and nothing here runs a program under the
 /// emulation of another (AGENTS.md, "Targets and Platforms"). So the program is told the
 /// answer: a library that is loaded before the C library (LD_PRELOAD, for the started program
-/// only) has a uname of its own, which says what two environment variables of the test name.
+/// only) has a uname of its own, which says what three environment variables of the test name.
 /// The program, its check and its exit are the real ones.
 /// </summary>
 public sealed class LinuxStartTests
@@ -29,9 +30,11 @@ public sealed class LinuxStartTests
         "{\n" +
         "    const char* system = getenv(\"CS2X_TEST_UNAME_SYSTEM\");\n" +
         "    const char* machine = getenv(\"CS2X_TEST_UNAME_MACHINE\");\n" +
+        "    const char* release = getenv(\"CS2X_TEST_UNAME_RELEASE\");\n" +
         "    memset(said, 0, sizeof(*said));\n" +
         "    strcpy(said->sysname, system != NULL ? system : \"\");\n" +
         "    strcpy(said->machine, machine != NULL ? machine : \"\");\n" +
+        "    strcpy(said->release, release != NULL ? release : \"\");\n" +
         "    return 0;\n" +
         "}\n";
 
@@ -67,9 +70,9 @@ public sealed class LinuxStartTests
         CpuArchitecture otherProcessor = x64 ? CpuArchitecture.Arm64 : CpuArchitecture.X64;
         string expected = TestEnvironment.ExpectedOutput("Apps/HelloWorld", BuildOptions.Default);
 
-        ProcessResult Start(string system, string machine)
+        ProcessResult Start(string system, string machine, string release = "")
         {
-            var environment = new Dictionary<string, string> { ["LD_PRELOAD"] = library, ["CS2X_TEST_UNAME_SYSTEM"] = system, ["CS2X_TEST_UNAME_MACHINE"] = machine };
+            var environment = new Dictionary<string, string> { ["LD_PRELOAD"] = library, ["CS2X_TEST_UNAME_SYSTEM"] = system, ["CS2X_TEST_UNAME_MACHINE"] = machine, ["CS2X_TEST_UNAME_RELEASE"] = release };
             ProcessResult run = ProcessRunner.Run(built.ExecutablePath!, Array.Empty<string>(), environment: environment, timeout: TimeSpan.FromMinutes(2));
             Assert.False(run.TimedOut, "The program did not finish in time.\n" + run.Output);
             return run;
@@ -112,9 +115,76 @@ public sealed class LinuxStartTests
             "CS2X: this program was built for Linux and this system is FreeBSD. A CS2X program runs only on the system it was built for. " +
             "Build it for this system (cs2x --platform), or run it on Linux.\n");
 
+        // The kernel. The program was built for the platform of this machine, which names the major version of its kernel
+        // (linux-standard-6, linux-standard-7): it runs on that kernel and on every later one, and on an older one it says so and ends.
+        // A release that does not begin with a number is not judged.
+        NativePlatform platform = Assert.IsType<NativePlatform>(compiled.Emit.PlatformSettings.Platform);
+        int kernel = platform.OperatingSystemVersion.Major;
+        Assert.Contains(CPlatformSettings.LinuxKernelDefine + "=" + kernel, compiled.Emit.PlatformSettings.Defines);
+        foreach (string release in new[] { kernel + ".0.0", kernel + ".6.36-generic", (kernel + 1) + ".2.1-arch1-1", (kernel + 10) + ".0", "", "generic", "-1" })
+        {
+            ProcessResult run = Start("Linux", own, release);
+            Assert.Equal("", run.StandardError);
+            Assert.Equal(expected, TestEnvironment.NormalizeNewlines(run.StandardOutput));
+            Assert.Equal(0, run.ExitCode);
+        }
+        foreach (string release in new[] { (kernel - 1) + ".19.300-generic", (kernel - 1) + ".0", "2.6.32", "0.9" })
+        {
+            ProcessResult run = Start("Linux", own, release);
+            Assert.Equal("", run.StandardOutput);
+            Assert.Equal(
+                $"CS2X: this program was built for Linux with kernel {kernel} or later and this system has kernel {release}. " +
+                "A CS2X program runs on the kernel version it was built for and on later ones. Build it for this kernel (cs2x --platform), or run it on a newer one.\n",
+                TestEnvironment.NormalizeNewlines(run.StandardError));
+            Assert.Equal(CPlatformSettings.WrongSystemExitCode, run.ExitCode);
+        }
+
         // And without the library, on the machine as it is.
         ProcessResult plain = ProcessRunner.Run(built.ExecutablePath!, Array.Empty<string>(), timeout: TimeSpan.FromMinutes(2));
         Assert.Equal(expected, TestEnvironment.NormalizeNewlines(plain.StandardOutput));
         Assert.Equal(0, plain.ExitCode);
+    }
+
+    public static IEnumerable<TheoryDataRow<string, string>> Kernels()
+    {
+        foreach (string name in PlatformCatalog.Names.Where(name => name.StartsWith("linux-", StringComparison.Ordinal)))
+        {
+            yield return new TheoryDataRow<string, string>("clang", name);
+            if (TestEnvironment.GccInThisRun) yield return new TheoryDataRow<string, string>("gcc", name);
+        }
+    }
+
+    /// <summary>
+    /// Every Linux platform is built on a Linux machine, for its processor. A program for the
+    /// kernel of the machine or an older one runs there, and one for a newer kernel
+    /// (linux-standard-7 on a machine with kernel 6) says that the kernel is older and ends.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Kernels))]
+    public void A_program_for_each_kernel_is_built_here_and_runs_on_that_kernel_and_later(string compiler, string name)
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Needs Linux to run a program built for it.");
+        CpuArchitecture processor = Assert.NotNull(TestEnvironment.MachineProcessor);
+        NativePlatform? platform = PlatformCatalog.Find(name, processor) as NativePlatform;
+        Assert.SkipWhen(platform == null, $"Platform '{name}' is not for the processor of this machine.");
+        CToolchain? toolchain = CToolchainLocator.Find(compiler, platform!);
+        Assert.SkipWhen(toolchain == null, $"C compiler '{compiler}' was not found on this machine.");
+        Assert.Null(toolchain!.CannotBuildFor(platform!));
+
+        CCompileResult compiled = TestEnvironment.Transpile("Apps/HelloWorld", COutputMode.SingleFile, BuildOptions.Default, platform: platform);
+        Assert.True(compiled.Success, "Transpiling failed:\n" + string.Join("\n", compiled.Diagnostics));
+        Assert.Contains(CPlatformSettings.LinuxKernelDefine + "=" + platform!.Version, compiled.Emit!.PlatformSettings.Defines);
+        CBuildResult built = CBuilder.Build(compiled.Emit, toolchain);
+        Assert.True(built.Success, $"Building for {platform} failed:\n{built.Log}");
+
+        if (!TestEnvironment.RunsHere(platform))
+        {
+            TestEnvironment.AssertRefusesToRun(built, platform);
+            return;
+        }
+        ProcessResult run = ProcessRunner.Run(built.ExecutablePath!, Array.Empty<string>(), timeout: TimeSpan.FromMinutes(2));
+        Assert.Equal(TestEnvironment.ExpectedOutput("Apps/HelloWorld", BuildOptions.Default), TestEnvironment.NormalizeNewlines(run.StandardOutput));
+        Assert.Equal("", run.StandardError);
+        Assert.Equal(0, run.ExitCode);
     }
 }

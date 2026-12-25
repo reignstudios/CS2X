@@ -169,7 +169,7 @@ public sealed class PlatformBuildTests
     {
         // The C is generated for any platform; only the build depends on the compiler.
         CEmitResult emit = Emit("win-7 x64");
-        TestEnvironment.SkipOlderMsvc(compiler, emit.PlatformSettings.Platform);
+        TestEnvironment.SkipMissingMsvc(compiler, emit.PlatformSettings.Platform);
         CToolchain? toolchain = CToolchainLocator.Find(compiler, emit.PlatformSettings.Platform);
         Assert.SkipWhen(toolchain == null, $"C compiler '{compiler}' was not found on this machine.");
         Assert.SkipWhen(toolchain!.OperatingSystem != OperatingSystemFamily.Windows || toolchain.Architecture != CpuArchitecture.X64, $"'{compiler}' does not build for Windows on x64.");
@@ -198,7 +198,7 @@ public sealed class PlatformBuildTests
     public void A_compiler_for_another_architecture_is_refused(string compiler, string name)
     {
         NativePlatform platform = Assert.IsType<NativePlatform>(TestEnvironment.FindPlatform(name));
-        TestEnvironment.SkipOlderMsvc(compiler, platform);
+        TestEnvironment.SkipMissingMsvc(compiler, platform);
         CToolchain? toolchain = CToolchainLocator.Find(compiler, platform);
         Assert.SkipWhen(toolchain == null, $"C compiler '{compiler}' was not found on this machine.");
         Assert.SkipWhen(toolchain!.Architecture == platform.Architecture, $"'{compiler}' builds for {platform}.");
@@ -282,7 +282,7 @@ public sealed class PlatformBuildTests
 
     public static IEnumerable<TheoryDataRow<string>> OlderAndOtherPlatforms()
     {
-        foreach (string platform in new[] { "win-xp x86", "win-xp x64", "win-7 x64", "win-7 x86", "win-10 x86" }) yield return new TheoryDataRow<string>(platform);
+        foreach (string platform in new[] { "win-xp x86", "win-xp x64", "win-vista x64", "win-vista x86", "win-7 x64", "win-7 x86", "win-8 x64", "win-8 x86", "win-10 x86" }) yield return new TheoryDataRow<string>(platform);
     }
 
     [Theory]
@@ -292,7 +292,7 @@ public sealed class PlatformBuildTests
         Assert.SkipUnless(OperatingSystem.IsWindows(), "Needs Windows.");
         CEmitResult emit = Emit(name);
         NativePlatform platform = emit.PlatformSettings.Native!;
-        TestEnvironment.SkipOlderMsvc("msvc", platform);
+        TestEnvironment.SkipMissingMsvc("msvc", platform);
         CToolchain? toolchain = CToolchainLocator.Find("msvc", platform);
         Assert.SkipWhen(toolchain == null, "Visual C++ was not found on this machine.");
         Assert.SkipWhen(toolchain!.CannotBuildFor(platform) != null, toolchain.CannotBuildFor(platform) ?? "");
@@ -305,8 +305,17 @@ public sealed class PlatformBuildTests
         bool x86 = platform.Architecture == CpuArchitecture.X86;
         Assert.Equal(x86 && !platform.Has(CpuFeature.Sse2), built.Log.Contains(" /arch:IA32 ", StringComparison.Ordinal));
         Assert.Equal(xp, built.Log.Contains(" /D_USING_V110_SDK71_ ", StringComparison.Ordinal));
-        Assert.Equal(xp, built.Log.Contains(" /Za ", StringComparison.Ordinal)); // Windows XP is pinned to C89
-        Assert.Equal(!xp, built.Log.Contains(" /std:c11 ", StringComparison.Ordinal));
+        bool c89 = emit.PlatformSettings.Standard == CStandard.C89;
+        Assert.Equal(xp || name.StartsWith("win-vista ", StringComparison.Ordinal), c89); // Windows XP and Vista are pinned to C89
+        Assert.Equal(c89, built.Log.Contains(" /Za ", StringComparison.Ordinal));
+        Assert.Equal(!c89, built.Log.Contains(" /std:c11 ", StringComparison.Ordinal));
+
+        // It was built with the Visual C++ of its time (MsvcSetup.ChoiceFor), which the test has made sure the machine has.
+        if (MsvcSetup.ChoiceFor(platform) is { } choice)
+        {
+            Assert.InRange(toolchain.MsvcVersion, 1900 + choice.FirstMinor, 1900 + choice.LastMinor);
+            Assert.Null(toolchain.ChoiceNote);
+        }
         Assert.Contains(" /D" + emit.PlatformSettings.Defines[0] + " ", built.Log);
 
         // A Visual C++ whose optimizer is on the list (MsvcOptimizerFaults) is not given its global
@@ -653,7 +662,7 @@ public sealed class PlatformBuildTests
     public void Without_its_compiler_Visual_C_plus_plus_is_refused_for_ARM64_and_says_what_it_found(string name)
     {
         NativePlatform platform = Assert.IsType<NativePlatform>(TestEnvironment.FindPlatform(name));
-        TestEnvironment.SkipOlderMsvc("msvc", platform);
+        TestEnvironment.SkipMissingMsvc("msvc", platform);
         CToolchain? toolchain = CToolchainLocator.Find("msvc", platform);
         Assert.SkipWhen(toolchain == null, "Visual C++ was not found on this machine.");
         Assert.SkipWhen(CToolchainLocator.MsvcSetupFor(platform) != null, "This machine has Visual C++ for ARM64.");
@@ -715,13 +724,222 @@ public sealed class PlatformBuildTests
         Assert.Contains("GC_set_min_bytes_allocd(" + CBuilder.MinimumAllocationDefine + ");", source);
     }
 
+    // ---- The system calls of a platform ---------------------------------------------------------
+
+    /// <summary>
+    /// A platform is the system calls of its own version: the runtime chooses what it calls of
+    /// Windows when the program is compiled, and never looks a function of a newer Windows up
+    /// when it runs to use it where it is there. What an executable imports shows it. The
+    /// processors are counted with GetActiveProcessorCount from Windows 7 on and with
+    /// GetSystemInfo before it; the AVX registers of a stopped thread are read with the XState
+    /// functions from Windows 7 on and not at all before it; and IsWow64Process2 is imported by
+    /// a program for Windows 11 and looked up by name by one for an older Windows (the one
+    /// lookup that is left, so that a program for Windows 10 sees an ARM64 machine).
+    /// </summary>
+    [Theory]
+    [InlineData("win-xp x64")]
+    [InlineData("win-vista x64")]
+    [InlineData("win-7 x64")]
+    [InlineData("win-8 x64")]
+    [InlineData("win-10 x64")]
+    [InlineData("win-11 x64")]
+    public void A_program_calls_the_functions_of_the_Windows_of_its_platform_and_looks_none_of_a_newer_one_up(string name)
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Needs Windows.");
+        NativePlatform platform = Assert.IsType<NativePlatform>(TestEnvironment.FindPlatform(name));
+        TestEnvironment.SkipMissingMsvc("msvc", platform);
+        CToolchain? toolchain = CToolchainLocator.Find("msvc", platform);
+        Assert.SkipWhen(toolchain == null, "Visual C++ was not found on this machine.");
+        Assert.SkipWhen(toolchain!.CannotBuildFor(platform) != null, toolchain.CannotBuildFor(platform) ?? "");
+        bool seven = platform.OperatingSystemVersion >= new Version(6, 1);
+        bool eleven = platform.OperatingSystemVersion >= new Version(10, 0, 22000);
+
+        // A program that counts the processors.
+        CCompileResult counts = TestEnvironment.Transpile("C/Processors", COutputMode.SingleFile, BuildOptions.Default, platform: platform);
+        Assert.True(counts.Success, "Transpiling failed:\n" + string.Join("\n", counts.Diagnostics));
+        string text = File.ReadAllText(Assert.Single(counts.Emit!.SourceFiles));
+        Assert.DoesNotContain("\"GetActiveProcessorCount\"", text);
+        Assert.DoesNotContain("\"GetNativeSystemInfo\"", text);
+        Assert.DoesNotContain("\"GetEnabledXStateFeatures\"", text);
+        CBuildResult built = CBuilder.Build(counts.Emit!, toolchain);
+        Assert.True(built.Success, $"Building for {platform} failed:\n{built.Log}");
+        string[] imports = PortableExecutable.Read(built.ExecutablePath!).Imports.Select(import => import.Function).ToArray();
+        Assert.Equal(seven, imports.Contains("GetActiveProcessorCount"));
+        Assert.Equal(!seven, imports.Contains("GetSystemInfo"));
+        Assert.Contains("GetNativeSystemInfo", imports);
+        Assert.Equal(eleven, imports.Contains("IsWow64Process2"));
+
+        ProcessResult run = ProcessRunner.Run(built.ExecutablePath!, Array.Empty<string>(), timeout: TimeSpan.FromMinutes(2));
+        Assert.Equal(0, run.ExitCode);
+        int counted = int.Parse(run.StandardOutput.Trim(), System.Globalization.CultureInfo.InvariantCulture);
+        // GetSystemInfo counts the processors of one group, 64 at most; this machine has one group unless it has more than 64.
+        Assert.Equal(seven ? Environment.ProcessorCount : Math.Min(64, Environment.ProcessorCount), counted);
+
+        // A program with threads, whose collector reads the registers of a thread it has stopped.
+        if (!TestEnvironment.Portable) return;
+        CCompileResult threads = TestEnvironment.Transpile("Threads/ThreadGarbage", COutputMode.SingleFile, BuildOptions.Default, platform: platform, threads: ThreadSetup.Native);
+        Assert.True(threads.Success, "Transpiling failed:\n" + string.Join("\n", threads.Diagnostics));
+        CBuildResult collected = CBuilder.Build(threads.Emit!, toolchain);
+        Assert.True(collected.Success, $"Building for {platform} failed:\n{collected.Log}");
+        imports = PortableExecutable.Read(collected.ExecutablePath!).Imports.Select(import => import.Function).ToArray();
+        foreach (string function in new[] { "GetEnabledXStateFeatures", "InitializeContext", "SetXStateFeaturesMask", "GetXStateFeaturesMask", "LocateXStateFeature" })
+        {
+            Assert.Equal(seven, imports.Contains(function));
+        }
+        Assert.Contains("GetThreadContext", imports);
+    }
+
+    /// <summary>
+    /// A 64-bit integer as a float is the float nearest to it, rounded once. Visual C++ before
+    /// Visual Studio 2022 rounds some numbers twice (cs2x_runtime.h, "A 64-bit integer as a
+    /// float"): 14.29 for x64 where its optimizer computes the conversion, 14.16 for x64 at run
+    /// time for an unsigned number from 2^63 up. So generated code writes a function of the
+    /// runtime for the conversion, and each Windows platform, built with the Visual C++ of its
+    /// time, prints what every other compiler prints.
+    /// </summary>
+    [Theory]
+    [InlineData("win-xp x64")]
+    [InlineData("win-vista x64")]
+    [InlineData("win-7 x64")]
+    [InlineData("win-8 x64")]
+    [InlineData("win-10 x64")]
+    [InlineData("win-11 x64")]
+    public void A_64_bit_integer_as_a_float_is_rounded_once_with_the_Visual_Cpp_of_every_platform(string name)
+    {
+        NativePlatform platform = Assert.IsType<NativePlatform>(TestEnvironment.FindPlatform(name));
+        CCompileResult compiled = TestEnvironment.Transpile("C/LongToFloat", COutputMode.SingleFile, BuildOptions.Default, platform: platform);
+        Assert.True(compiled.Success, "Transpiling failed:\n" + string.Join("\n", compiled.Diagnostics));
+        string text = TestEnvironment.NormalizeNewlines(File.ReadAllText(Assert.Single(compiled.Emit!.SourceFiles)));
+
+        // The conversion C# makes without a cast, in a return and in an operand, and the one the program wrote.
+        Assert.Contains("static cs2x_single Program_OfLong(cs2x_int64 value)\n{\n    return cs2x_single_of_int64(value);\n}\n", text);
+        Assert.Contains("static cs2x_single Program_OfULong(cs2x_uint64 value)\n{\n    return cs2x_single_of_uint64(value);\n}\n", text);
+        Assert.Contains("(1.0f * cs2x_single_of_int64(half)) + 0.0f", text);
+
+        // The conversion of C but for the Visual C++ that rounds twice, which gets the function.
+        Assert.Contains("#if defined(_MSC_VER) && !defined(__clang__) && _MSC_VER < 1930\n#define CS2X_SINGLE_OF_INT64_BY_HAND 1\n#else\n" +
+            "#define cs2x_single_of_int64(value) ((cs2x_single)(value))\n#define cs2x_single_of_uint64(value) ((cs2x_single)(value))\n#endif\n", text);
+
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Needs Windows to build with Visual C++.");
+        TestEnvironment.SkipMissingMsvc("msvc", platform);
+        CToolchain? toolchain = CToolchainLocator.Find("msvc", platform);
+        Assert.SkipWhen(toolchain == null, "Visual C++ was not found on this machine.");
+        Assert.SkipWhen(toolchain!.CannotBuildFor(platform) != null, toolchain.CannotBuildFor(platform) ?? "");
+        Assert.SkipUnless(TestEnvironment.RunsHere(platform), $"This machine does not run a program for {platform}.");
+        CBuildResult built = CBuilder.Build(compiled.Emit!, toolchain);
+        Assert.True(built.Success, $"Building for {platform} failed:\n{built.Log}");
+        ProcessResult run = ProcessRunner.Run(built.ExecutablePath!, Array.Empty<string>(), timeout: TimeSpan.FromMinutes(2));
+        Assert.Equal(TestEnvironment.ExpectedOutput("C/LongToFloat", BuildOptions.Default), TestEnvironment.NormalizeNewlines(run.StandardOutput));
+        Assert.Equal(0, run.ExitCode);
+    }
+
+    /// <summary>
+    /// A build with AVX is refused for a Windows before Windows 7, which keeps no AVX registers
+    /// for a thread, and the collector of a program for such a Windows reads none.
+    /// </summary>
+    [Theory]
+    [InlineData("win-xp", "x64", "x86-64-v3", false)]
+    [InlineData("win-vista", "x64", "x86-64-v4", false)]
+    [InlineData("win-vista", "x64", "x86-64-v2", true)]
+    [InlineData("win-xp", "x64", "x86-64-v1", true)]
+    [InlineData("win-7", "x64", "x86-64-v3", true)]
+    [InlineData("win-8", "x64", "x86-64-v4", true)]
+    public void A_build_with_AVX_is_for_Windows_7_and_later(string name, string processor, string level, bool allowed)
+    {
+        string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "platforms", $"avx-{name}-{level}");
+        if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+        TestEnvironment.CommandLineResult result = TestEnvironment.CommandLine(
+            TestEnvironment.ProgramDirectory("Apps/HelloWorld"), "-o", directory, "--platform", name, "--arch", processor, "--simd-level", level);
+        if (allowed)
+        {
+            Assert.Equal(0, result.ExitCode);
+            return;
+        }
+        Assert.NotEqual(0, result.ExitCode);
+        Assert.Contains(
+            $"cs2x: a program built for the SIMD level {level} has AVX instructions, and platform '{name} {processor}' is a Windows that does not keep the AVX registers of a thread: " +
+            "Windows 7 with Service Pack 1 is the first that does. Build for the level x86-64-v2, or for a later Windows (--platform win-7).", result.Error);
+    }
+
+    // ---- The Visual C++ of a platform ------------------------------------------------------------
+
+    /// <summary>
+    /// Each Windows platform is built with the Visual C++ of its time: Visual Studio 2017 for
+    /// Windows XP (its Windows XP setup) and Vista, Visual Studio 2019 for Windows 7 and 8, and
+    /// the newest Visual C++ of the machine for Windows 10 and 11. A machine without it builds
+    /// the platform with another one and says which Visual Studio is missing.
+    /// </summary>
+    [Theory]
+    [InlineData("win-xp x86", "Visual Studio 2017", 10, 19)]
+    [InlineData("win-xp x64", "Visual Studio 2017", 10, 19)]
+    [InlineData("win-vista x64", "Visual Studio 2017", 10, 19)]
+    [InlineData("win-vista x86", "Visual Studio 2017", 10, 19)]
+    [InlineData("win-7 x64", "Visual Studio 2019", 20, 29)]
+    [InlineData("win-7 x86", "Visual Studio 2019", 20, 29)]
+    [InlineData("win-8 x64", "Visual Studio 2019", 20, 29)]
+    [InlineData("win-8 x86", "Visual Studio 2019", 20, 29)]
+    [InlineData("win-10 x64", null, 0, 0)]
+    [InlineData("win-10 x86", null, 0, 0)]
+    [InlineData("win-10 arm64", null, 0, 0)]
+    [InlineData("win-11 x64", null, 0, 0)]
+    [InlineData("win-11 arm64", null, 0, 0)]
+    [InlineData("linux-standard-6 x64", null, 0, 0)]
+    [InlineData("macos-11 arm64", null, 0, 0)]
+    [InlineData("wasm-2.0", null, 0, 0)]
+    public void Each_Windows_platform_has_the_Visual_Studio_of_its_time(string name, string? product, int first, int last)
+    {
+        Platform platform = TestEnvironment.FindPlatform(name)!;
+        MsvcSetup.Choice? choice = MsvcSetup.ChoiceFor(platform);
+        if (product == null)
+        {
+            // The newest Visual C++ of the machine, which is no choice of one.
+            Assert.Null(choice);
+            if (OperatingSystem.IsWindows() && platform is NativePlatform { OperatingSystem: OperatingSystemFamily.Windows } newest && CToolchainLocator.Find("msvc", newest) is { } found && found.CannotBuildFor(newest) == null)
+            {
+                Assert.Null(found.ChoiceNote);
+                Assert.Equal(CToolchainLocator.MsvcSetups.Where(setup => !setup.WindowsXP && setup.Architecture == newest.Architecture).Max(setup => setup.CompilerVersion), found.MsvcVersion);
+            }
+            return;
+        }
+
+        NativePlatform native = Assert.IsType<NativePlatform>(platform);
+        Assert.NotNull(choice);
+        Assert.Equal(product, choice!.Product);
+        Assert.Equal(first, choice.FirstMinor);
+        Assert.Equal(last, choice.LastMinor);
+        Assert.Equal("Visual C++ 14." + (first / 10) + "x", choice.Toolsets);
+        bool xp = name.StartsWith("win-xp ", StringComparison.Ordinal);
+        string missing =
+            $"Platform '{native.Name}' is built with {product} ({choice.Toolsets})" + (xp ? " with its Windows XP setup ('C++ Windows XP Support for VS 2017 (v141) tools')" : "") +
+            $", and this machine does not have it for {native.Variant}: it is installed with the Visual Studio Installer.";
+        Assert.Equal(missing, choice.Missing(native));
+
+        // On this machine: the compiler of the platform is that Visual Studio where the machine has it, and another one with a note where it does not.
+        if (!OperatingSystem.IsWindows() || CToolchainLocator.Find("msvc", native) is not { } toolchain || toolchain.CannotBuildFor(native) != null) return;
+        bool has = CToolchainLocator.MsvcSetups.Any(setup => choice.Is(setup, native));
+        if (has)
+        {
+            Assert.InRange(toolchain.MsvcVersion, 1900 + first, 1900 + last);
+            Assert.Equal(xp, toolchain.Setup.Contains("Windows XP", StringComparison.Ordinal));
+            Assert.Null(toolchain.ChoiceNote);
+        }
+        else
+        {
+            Assert.NotInRange(toolchain.MsvcVersion, 1900 + first, 1900 + last);
+            Assert.StartsWith(missing + " The program is built with Visual C++ ", toolchain.ChoiceNote);
+            Assert.EndsWith(" instead.", toolchain.ChoiceNote);
+        }
+    }
+
     [Theory]
     [InlineData("clang", null)]
     [InlineData("msvc", null)]
     [InlineData("msvc", "win-10 x86")]
     [InlineData("msvc", "win-xp x86")]
     [InlineData("msvc", "win-xp x64")]
+    [InlineData("msvc", "win-vista x64")]
     [InlineData("msvc", "win-7 x64")]
+    [InlineData("msvc", "win-8 x64")]
     public void A_program_for_Windows_collects_about_once_per_megabyte_it_allocates(string compiler, string? name)
     {
         Assert.SkipUnless(OperatingSystem.IsWindows(), "Needs Windows to run a program built for it.");
@@ -729,7 +947,7 @@ public sealed class PlatformBuildTests
         CCompileResult compiled = TestEnvironment.Transpile("Platforms/Collections", COutputMode.SingleFile, BuildOptions.Default, platform: platform);
         Assert.True(compiled.Success, "Transpiling failed:\n" + string.Join("\n", compiled.Diagnostics));
         CEmitResult emit = compiled.Emit!;
-        TestEnvironment.SkipOlderMsvc(compiler, platform);
+        TestEnvironment.SkipMissingMsvc(compiler, platform);
         CToolchain? toolchain = CToolchainLocator.Find(compiler, emit.PlatformSettings.Platform);
         Assert.SkipWhen(toolchain == null, $"C compiler '{compiler}' was not found on this machine.");
         Assert.SkipWhen(toolchain!.CannotBuildFor(emit.PlatformSettings.Platform) != null, $"'{compiler}' does not build for {emit.PlatformSettings.Platform.FullName}.");

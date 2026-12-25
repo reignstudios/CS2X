@@ -1131,6 +1131,18 @@ public sealed partial class CEmitter
                 {
                     string value = ValueCore(operand, effects);
 
+                    // A 64-bit integer as a float is a function of the runtime, also where C# made the
+                    // conversion: the conversion of C in every compiler but Visual C++ before Visual
+                    // Studio 2022, which rounds some numbers twice (cs2x_runtime.h).
+                    if (cast.Type.Kind == IRTypeKind.Primitive && cast.Type.ScalarPrimitive == IRPrimitive.Single && operand.Type.Kind == IRTypeKind.Primitive)
+                    {
+                        switch (operand.Type.ScalarPrimitive)
+                        {
+                            case IRPrimitive.Int64 or IRPrimitive.IntPtr: return $"cs2x_single_of_int64({value})";
+                            case IRPrimitive.UInt64 or IRPrimitive.UIntPtr: return $"cs2x_single_of_uint64({value})";
+                        }
+                    }
+
                     // A cast the program wrote is written where it stands, also one C does not need
                     // ("(int)x" of an int): the C says what the program says. A conversion C# made
                     // is left to C where C makes the same one (FindUnwrittenConversions).

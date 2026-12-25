@@ -400,11 +400,6 @@ extern int __stdcall DuplicateHandle(void* source_process, void* source, void* t
 extern void __stdcall InitializeCriticalSection(void* section);
 extern void __stdcall EnterCriticalSection(void* section);
 extern void __stdcall LeaveCriticalSection(void* section);
-extern void* __stdcall GetModuleHandleA(const char* name);
-
-/* FARPROC: a function of the system that was looked up by name, to be cast to its real type. */
-typedef int (__stdcall *cs2x_gc_system_function)(void);
-extern cs2x_gc_system_function __stdcall GetProcAddress(void* module, const char* name);
 
 #define CS2X_GC_CREATE_SUSPENDED 0x4u
 #define CS2X_GC_DUPLICATE_SAME_ACCESS 0x2ul
@@ -421,6 +416,12 @@ static void* cs2x_gc_section[6];
  *   CS2X_GC_CONTEXT_PLAIN    control and integer registers: what is asked for when the
  *                            system refuses the above (a processor without those registers)
  *   CS2X_GC_CONTEXT_XSTATE   the area behind CONTEXT, with the upper parts of YMM and ZMM
+ *
+ * The area behind CONTEXT is read with functions that are new in Windows 7 (Service Pack 1;
+ * Microsoft: "Working with XState Context"), the first Windows that keeps those registers
+ * for a thread. A program calls the functions the Windows of its platform has
+ * (cs2x_runtime.h, "The Windows of a build"), so one for Windows 7 or later calls them, and
+ * one for an older Windows has no such area: the emitter builds no program with AVX for it.
  */
 #if defined(_M_X64) || defined(__x86_64__)
 #define CS2X_GC_CONTEXT_SIZE 1232
@@ -448,6 +449,17 @@ static void* cs2x_gc_section[6];
 #endif
 #define CS2X_GC_CONTEXT_ALIGN 16
 
+#if defined(CS2X_GC_CONTEXT_XSTATE) && !CS2X_WINDOWS_HAS(0x0601)
+#undef CS2X_GC_CONTEXT_XSTATE
+#endif
+#if defined(CS2X_GC_CONTEXT_XSTATE)
+extern cs2x_uint64 __stdcall GetEnabledXStateFeatures(void);
+extern int __stdcall InitializeContext(void* memory, unsigned long flags, void** context, unsigned long* length);
+extern int __stdcall SetXStateFeaturesMask(void* context, cs2x_uint64 features);
+extern int __stdcall GetXStateFeaturesMask(void* context, cs2x_uint64* features);
+extern void* __stdcall LocateXStateFeature(void* context, unsigned long feature, unsigned long* length);
+#endif
+
 /* The features of the area behind CONTEXT that can hold a reference: AVX (the upper half of YMM0 to YMM15) and AVX-512 (ZMM). */
 #define CS2X_GC_FEATURES CS2X_UINT64(0, 0xE4ul)
 #define CS2X_GC_FEATURE_FIRST 2
@@ -463,23 +475,19 @@ static unsigned long cs2x_gc_context_memory = CS2X_GC_CONTEXT_SIZE + CS2X_GC_CON
 /* The features of the area behind CONTEXT that are asked for; 0: there is no such area. */
 static cs2x_uint64 cs2x_gc_features = 0;
 
-/* InitializeContext, SetXStateFeaturesMask, GetXStateFeaturesMask, LocateXStateFeature. */
-static int (__stdcall *cs2x_gc_initialize_context)(void* memory, unsigned long flags, void** context, unsigned long* length) = NULL;
-static int (__stdcall *cs2x_gc_set_features)(void* context, cs2x_uint64 features) = NULL;
-static int (__stdcall *cs2x_gc_get_features)(void* context, cs2x_uint64* features) = NULL;
-static void* (__stdcall *cs2x_gc_locate_feature)(void* context, unsigned long feature, unsigned long* length) = NULL;
-
 
 /* Makes a CONTEXT in memory of cs2x_gc_context_memory bytes; NULL when the system refuses. */
 static void* cs2x_gc_context_in(char* memory)
 {
+#if defined(CS2X_GC_CONTEXT_XSTATE)
     if (cs2x_gc_features != 0)
     {
         void* context = NULL;
         unsigned long length = cs2x_gc_context_memory;
-        if (!cs2x_gc_initialize_context(memory, cs2x_gc_context_flags, &context, &length)) return NULL;
+        if (!InitializeContext(memory, cs2x_gc_context_flags, &context, &length)) return NULL;
         return context;
     }
+#endif
     return memory + (CS2X_GC_CONTEXT_ALIGN - ((size_t)memory & (CS2X_GC_CONTEXT_ALIGN - 1))) % CS2X_GC_CONTEXT_ALIGN;
 }
 
@@ -489,7 +497,9 @@ static int cs2x_gc_context_read(void* thread, void* context)
     *(unsigned long*)((char*)context + CS2X_GC_CONTEXT_FLAGS_AT) = cs2x_gc_context_flags;
 
     /* The system writes there which features the thread had in use; asked for anew every time. */
-    if (cs2x_gc_features != 0 && !cs2x_gc_set_features(context, cs2x_gc_features)) return 0;
+#if defined(CS2X_GC_CONTEXT_XSTATE)
+    if (cs2x_gc_features != 0 && !SetXStateFeaturesMask(context, cs2x_gc_features)) return 0;
+#endif
     return GetThreadContext(thread, context);
 }
 
@@ -497,24 +507,26 @@ static int cs2x_gc_context_read(void* thread, void* context)
 static void cs2x_gc_context_roots(char* context)
 {
     cs2x_gc_mark_words(context, context + CS2X_GC_CONTEXT_SIZE);
+#if defined(CS2X_GC_CONTEXT_XSTATE)
     if (cs2x_gc_features != 0)
     {
         /* Only what the thread had in use was written: the rest of the area is not looked at. */
         cs2x_uint64 used = 0;
         unsigned long feature;
-        if (!cs2x_gc_get_features(context, &used)) return;
+        if (!GetXStateFeaturesMask(context, &used)) return;
         for (feature = CS2X_GC_FEATURE_FIRST; feature <= CS2X_GC_FEATURE_LAST; feature++)
         {
             unsigned long length = 0;
             char* registers;
             if (((used & cs2x_gc_features) >> feature & 1) == 0) continue;
-            registers = (char*)cs2x_gc_locate_feature(context, feature, &length);
+            registers = (char*)LocateXStateFeature(context, feature, &length);
             if (registers == NULL) continue;
 
             /* Vector registers are at multiples of 16 bytes, so every word of them is at a multiple of the size of a pointer. */
             if (((size_t)registers & (sizeof(void*) - 1)) == 0) cs2x_gc_mark_words(registers, registers + length);
         }
     }
+#endif
 }
 
 /*
@@ -524,38 +536,25 @@ static void cs2x_gc_context_roots(char* context)
  */
 static void cs2x_gc_context_init(void)
 {
-    void* kernel = GetModuleHandleA("kernel32.dll");
     void* self = GetCurrentThread();
     char* memory;
     void* context;
 
-    if (kernel != NULL)
-    {
-        cs2x_uint64 (__stdcall *enabled)(void) = (cs2x_uint64 (__stdcall *)(void))GetProcAddress(kernel, "GetEnabledXStateFeatures");
-
 #if defined(CS2X_GC_CONTEXT_XSTATE)
-        cs2x_gc_initialize_context = (int (__stdcall *)(void*, unsigned long, void**, unsigned long*))GetProcAddress(kernel, "InitializeContext");
-        cs2x_gc_set_features = (int (__stdcall *)(void*, cs2x_uint64))GetProcAddress(kernel, "SetXStateFeaturesMask");
-        cs2x_gc_get_features = (int (__stdcall *)(void*, cs2x_uint64*))GetProcAddress(kernel, "GetXStateFeaturesMask");
-        cs2x_gc_locate_feature = (void* (__stdcall *)(void*, unsigned long, unsigned long*))GetProcAddress(kernel, "LocateXStateFeature");
-        if (enabled != NULL && cs2x_gc_initialize_context != NULL && cs2x_gc_set_features != NULL && cs2x_gc_get_features != NULL && cs2x_gc_locate_feature != NULL)
-        {
-            cs2x_uint64 features = enabled() & CS2X_GC_FEATURES;
-            unsigned long length = 0;
+    {
+        cs2x_uint64 features = GetEnabledXStateFeatures() & CS2X_GC_FEATURES;
+        unsigned long length = 0;
 
-            /* Asked without memory, it tells how much it needs. */
-            (void)cs2x_gc_initialize_context(NULL, CS2X_GC_CONTEXT_FLAGS | CS2X_GC_CONTEXT_XSTATE, NULL, &length);
-            if (features != 0 && length != 0)
-            {
-                cs2x_gc_features = features;
-                cs2x_gc_context_flags = CS2X_GC_CONTEXT_FLAGS | CS2X_GC_CONTEXT_XSTATE;
-                cs2x_gc_context_memory = length;
-            }
+        /* Asked without memory, it tells how much it needs. */
+        (void)InitializeContext(NULL, CS2X_GC_CONTEXT_FLAGS | CS2X_GC_CONTEXT_XSTATE, NULL, &length);
+        if (features != 0 && length != 0)
+        {
+            cs2x_gc_features = features;
+            cs2x_gc_context_flags = CS2X_GC_CONTEXT_FLAGS | CS2X_GC_CONTEXT_XSTATE;
+            cs2x_gc_context_memory = length;
         }
-#else
-        (void)enabled;
-#endif
     }
+#endif
 
     /* Step down until the system reads the registers that way: without the area behind CONTEXT, then without the vector registers. */
     for (;;)

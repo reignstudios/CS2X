@@ -34,8 +34,15 @@ cs2x_double cs2x_double_infinity = 0.0;
  * The processor of the machine comes from IsWow64Process2 (Microsoft: "pNativeMachine",
  * the native architecture of the host system; Windows 10 version 1511 and later) and, on an
  * older system, from GetNativeSystemInfo (Windows XP and later; no system that old runs
- * on ARM64). Both are looked up by name, so that the program starts on every Windows.
- * The numbers are the IMAGE_FILE_MACHINE values of <winnt.h>.
+ * on ARM64). The numbers are the IMAGE_FILE_MACHINE values of <winnt.h>.
+ *
+ * A program calls the functions the Windows of its platform has and looks for no newer one
+ * at run time (cs2x_runtime.h, "The Windows of a build"). So a program for Windows 11 calls
+ * IsWow64Process2, and every program calls GetNativeSystemInfo. IsWow64Process2 in a program
+ * for an older Windows is the one exception, looked up by name: such a program is started
+ * on a newer Windows too, an ARM64 machine with Windows 11 starts x86 and x64 programs, and
+ * there GetNativeSystemInfo answers with the processor the program was made for. Without
+ * the lookup a program for Windows 10 would run where this rule says it never does.
  */
 #if defined(_M_IX86) || defined(__i386__)
 #define CS2X_PROCESSOR 0x014c
@@ -58,6 +65,12 @@ cs2x_double cs2x_double_infinity = 0.0;
  *             and ends. A layer that answers "Linux" for another system is not seen.
  *   machine   the processor the kernel was made for: "x86_64", "i386" to "i686", "aarch64",
  *             "riscv64".
+ *   release   the version of the kernel, "6.6.36-generic". A Linux platform names the major
+ *             version of the oldest kernel its programs start on (cs2x --platform
+ *             linux-standard-7; CS2X_LINUX_KERNEL, which the emitter defines), as a Windows
+ *             or a macOS platform names its version. Windows refuses to start a program
+ *             made for a newer one itself; Linux starts it, so the program says that the
+ *             kernel is older and ends.
  *
  * A kernel can be told to give a program the name of the 32-bit form of its processor
  * ("setarch": "i686" from a kernel for x64, "armv8l" from one for ARM64, "riscv" from one
@@ -94,6 +107,13 @@ cs2x_double cs2x_double_infinity = 0.0;
  *             translated binary"): 1 when it is, 0 when not, and no such name on a system
  *             that has no translation. A translated program is on an ARM64 machine.
  *
+ *   sysctl    "kern.osproductversion" is the version of macOS, "26.7". A macOS platform
+ *             names the oldest macOS its programs start on (cs2x --platform macos-27;
+ *             CS2X_MACOS_VERSION, which the emitter defines), and a program started on an
+ *             older one says so and ends, as a Linux program does on an older kernel. A
+ *             system that does not say its version, and the "10.16" a macOS from 11 on
+ *             says to a program made with tools from before it, is not judged.
+ *
  * No Mac with an x64 processor starts an ARM64 program, so that one needs no question.
  */
 #if defined(__x86_64__)
@@ -107,10 +127,14 @@ cs2x_double cs2x_double_infinity = 0.0;
 
 #if defined(CS2X_PROCESSOR)
 #if defined(_WIN32)
+extern void* __stdcall GetCurrentProcess(void);
+#if CS2X_WINDOWS_11
+extern int __stdcall IsWow64Process2(void* process, unsigned short* process_machine, unsigned short* native_machine);
+#else
 typedef int (__stdcall *cs2x_system_function)(void);
 extern void* __stdcall GetModuleHandleA(const char* name);
 extern cs2x_system_function __stdcall GetProcAddress(void* module, const char* name);
-extern void* __stdcall GetCurrentProcess(void);
+#endif
 
 /* SYSTEM_INFO of <sysinfoapi.h>. */
 typedef struct cs2x_system_info
@@ -128,22 +152,27 @@ typedef struct cs2x_system_info
     unsigned short processor_revision;
 } cs2x_system_info;
 
+extern void __stdcall GetNativeSystemInfo(cs2x_system_info* info);
+
 static unsigned cs2x_machine_processor(void)
 {
-    void* kernel = GetModuleHandleA("kernel32.dll");
-    int (__stdcall *machines)(void* process, unsigned short* process_machine, unsigned short* native_machine);
-    void (__stdcall *system_info)(cs2x_system_info* info);
     unsigned short process_machine = 0;
     unsigned short native_machine = 0;
     cs2x_system_info info;
-    if (kernel == NULL) return CS2X_PROCESSOR;
-    machines = (int (__stdcall *)(void*, unsigned short*, unsigned short*))GetProcAddress(kernel, "IsWow64Process2");
-    if (machines != NULL && machines(GetCurrentProcess(), &process_machine, &native_machine)) return native_machine;
-    system_info = (void (__stdcall *)(cs2x_system_info*))GetProcAddress(kernel, "GetNativeSystemInfo");
-    if (system_info == NULL) return CS2X_PROCESSOR;
+#if CS2X_WINDOWS_11
+    if (IsWow64Process2(GetCurrentProcess(), &process_machine, &native_machine)) return native_machine;
+#else
+    void* kernel = GetModuleHandleA("kernel32.dll");
+    if (kernel != NULL)
+    {
+        int (__stdcall *machines)(void* process, unsigned short* process_machine, unsigned short* native_machine) =
+            (int (__stdcall *)(void*, unsigned short*, unsigned short*))GetProcAddress(kernel, "IsWow64Process2");
+        if (machines != NULL && machines(GetCurrentProcess(), &process_machine, &native_machine)) return native_machine;
+    }
+#endif
     memset(&info, 0, sizeof(info));
     info.architecture = 0xffff;
-    system_info(&info);
+    GetNativeSystemInfo(&info);
     /* PROCESSOR_ARCHITECTURE_INTEL, _AMD64 and _ARM64. */
     if (info.architecture == 0) return 0x014c;
     if (info.architecture == 9) return 0x8664;
@@ -164,6 +193,8 @@ static unsigned cs2x_machine_processor(void)
 #define CS2X_SYSTEM "Linux"
 #define CS2X_SYSTEM_SAYS "Linux"
 #endif
+#define CS2X_VERSION_TEXT_OF(number) #number
+#define CS2X_VERSION_TEXT(number) CS2X_VERSION_TEXT_OF(number)
 
 static unsigned cs2x_machine_processor(void)
 {
@@ -178,7 +209,45 @@ static unsigned cs2x_machine_processor(void)
         fflush(stderr);
         exit(70);
     }
+#if defined(CS2X_LINUX_KERNEL)
+    {
+        /* "6.6.36-generic": the number in front of the first point is the major version. One that does not begin with a number is not judged. */
+        const char* text = said.release;
+        int major = 0;
+        while (*text >= '0' && *text <= '9' && major < 10000) major = major * 10 + (*text++ - '0');
+        if (text != said.release && major < CS2X_LINUX_KERNEL)
+        {
+            fputs("CS2X: this program was built for Linux with kernel " CS2X_VERSION_TEXT(CS2X_LINUX_KERNEL) " or later and this system has kernel ", stderr);
+            fputs(said.release, stderr);
+            fputs(". A CS2X program runs on the kernel version it was built for and on later ones. Build it for this kernel (cs2x --platform), or run it on a newer one.\n", stderr);
+            fflush(stderr);
+            exit(70);
+        }
+    }
+#endif
     machine = said.machine;
+#if defined(CS2X_MACOS) && defined(CS2X_MACOS_VERSION)
+    {
+        /* "26.7": the number in front of the first point is the version a platform names. */
+        char version[64];
+        size_t length = sizeof(version) - 1;
+        if (sysctlbyname("kern.osproductversion", version, &length, NULL, 0) == 0 && length > 0)
+        {
+            const char* text = version;
+            int major = 0;
+            version[length < sizeof(version) ? length : sizeof(version) - 1] = '\0';
+            while (*text >= '0' && *text <= '9' && major < 10000) major = major * 10 + (*text++ - '0');
+            if (text != version && major < CS2X_MACOS_VERSION && strncmp(version, "10.16", 5) != 0)
+            {
+                fputs("CS2X: this program was built for macOS " CS2X_VERSION_TEXT(CS2X_MACOS_VERSION) " or later and this system has macOS ", stderr);
+                fputs(version, stderr);
+                fputs(". A CS2X program runs on the macOS version it was built for and on later ones. Build it for this macOS (cs2x --platform), or run it on a newer one.\n", stderr);
+                fflush(stderr);
+                exit(70);
+            }
+        }
+    }
+#endif
 #if defined(CS2X_MACOS)
     {
         int translated = 0;

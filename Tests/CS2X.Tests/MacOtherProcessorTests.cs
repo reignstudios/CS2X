@@ -191,7 +191,7 @@ public sealed class MacAppTests
         Assert.Null(clang.CannotBuildFor(TestEnvironment.FindPlatform("macos-11 x64")!));
         Assert.Null(clang.CannotBuildFor(TestEnvironment.FindPlatform("macos-11 arm64")!));
         Assert.Null(clang.CannotBuildFor(PlatformCatalog.Host()));
-        Assert.NotNull(clang.CannotBuildFor(TestEnvironment.FindPlatform("linux-standard x64")!));
+        Assert.NotNull(clang.CannotBuildFor(TestEnvironment.FindPlatform("linux-standard-6 x64")!));
         Assert.Equal(clang.MinimumOperatingSystemVersion != null && clang.MinimumOperatingSystemVersion > new Version(11, 0),
             clang.OlderPlatformNote(TestEnvironment.FindPlatform("macos-11 arm64")!) != null);
     }

@@ -208,7 +208,7 @@ public sealed class GccThreadStrictC89Tests : ThreadStrictC89Tests
 /// </summary>
 public sealed class ThreadPlatformTests
 {
-    private static readonly string[] Platforms = { "win-xp x86", "win-xp x64", "win-7 x64", "win-7 x86", "win-10 x86" };
+    private static readonly string[] Platforms = { "win-xp x86", "win-xp x64", "win-vista x64", "win-7 x64", "win-7 x86", "win-8 x64", "win-10 x86" };
 
     public static IEnumerable<TheoryDataRow<string, string, string, string>> Builds()
     {
@@ -234,7 +234,7 @@ public sealed class ThreadPlatformTests
     {
         Assert.SkipUnless(OperatingSystem.IsWindows(), "Needs Windows.");
         NativePlatform platform = Assert.IsType<NativePlatform>(TestEnvironment.FindPlatform(name));
-        TestEnvironment.SkipOlderMsvc("msvc", platform);
+        TestEnvironment.SkipMissingMsvc("msvc", platform);
         CToolchain? toolchain = CToolchainLocator.Find("msvc", platform);
         Assert.SkipWhen(toolchain == null, "Visual C++ was not found on this machine.");
         Assert.SkipWhen(toolchain!.CannotBuildFor(platform) != null, toolchain.CannotBuildFor(platform) ?? "");
@@ -260,7 +260,7 @@ public sealed class ThreadPlatformTests
     {
         Assert.SkipUnless(OperatingSystem.IsWindows(), "Needs Windows.");
         NativePlatform platform = Assert.IsType<NativePlatform>(TestEnvironment.FindPlatform("win-11 arm64"));
-        TestEnvironment.SkipOlderMsvc("msvc", platform);
+        TestEnvironment.SkipMissingMsvc("msvc", platform);
         CToolchain? toolchain = CToolchainLocator.Find("msvc", platform);
         Assert.SkipWhen(toolchain == null, "Visual C++ was not found on this machine.");
         Assert.SkipWhen(toolchain!.CannotBuildFor(platform) != null, toolchain.CannotBuildFor(platform) ?? "");

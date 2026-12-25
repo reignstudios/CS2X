@@ -8,12 +8,20 @@ namespace CS2X.Core.Platforms;
 ///
 /// Windows profiles. Each fact is from Microsoft's documentation, named in the entry:
 ///
-///   name      version      architectures                          CPU baseline beyond the architecture
-///   win-xp    5.1.2600     x86; x64 is version 5.2.3790           none
-///   win-7     6.1          x64, x86                                none
-///   win-10    10.0.10240   x64, x86, arm64                         x86: SSE2. x64: CMPXCHG16b, LAHF/SAHF, PrefetchW
-///   win-11    10.0.22000   x64, arm64                              x64: SSE4.1, CMPXCHG16b, LAHF/SAHF, PrefetchW.
-///                                                                  arm64: ARMv8.1 atomics
+///   name       version      architectures                          CPU baseline beyond the architecture
+///   win-xp     5.1.2600     x86; x64 is version 5.2.3790           none
+///   win-vista  6.0          x64, x86                                none
+///   win-7      6.1          x64, x86                                none
+///   win-8      6.2          x64, x86                                SSE2
+///   win-10     10.0.10240   x64, x86, arm64                         x86: SSE2. x64: CMPXCHG16b, LAHF/SAHF, PrefetchW
+///   win-11     10.0.22000   x64, arm64                              x64: SSE4.1, CMPXCHG16b, LAHF/SAHF, PrefetchW.
+///                                                                   arm64: ARMv8.1 atomics
+///
+/// Every Windows from XP to 11 is a platform (a decision of the owner): a version is there for
+/// what differs between the systems, and a program for one of them calls the functions that
+/// version has and does not look at run time for newer ones (cs2x_runtime.h, "The Windows of a
+/// build"). A Windows between two of them is the older one: Windows 8.1 is "win-8". Windows 8
+/// and Windows 10 were also made for 32-bit ARM devices; those editions are no profiles.
 ///
 /// A name is a system and says nothing of the processor, on every system: "win-10" is Windows
 /// 10 on x64, on 32-bit x86 and on ARM64, each a profile of its own here, and the processor is
@@ -22,8 +30,7 @@ namespace CS2X.Core.Platforms;
 /// processor that no profile has are an error (<see cref="Find(string, CpuArchitecture?)"/>):
 /// Windows 11 has no 32-bit x86 edition. Windows XP for x64 (Windows XP Professional x64
 /// Edition) is a different system version, 5.2, the one of Windows Server 2003; it is the
-/// profile of "win-xp" for x64. Windows 10 was also made for 32-bit ARM devices; that edition
-/// is not a profile.
+/// profile of "win-xp" for x64.
 ///
 /// Windows XP names no instruction set: its requirement is a Pentium at 233 MHz, so a program for
 /// Windows XP may not even use SSE. Microsoft's own C libraries for Windows XP (Visual Studio 2017)
@@ -34,21 +41,31 @@ namespace CS2X.Core.Platforms;
 /// SSE4.2 and POPCNT, but Microsoft's published minimum for Windows 11 is SSE4.1, and a profile of
 /// Windows 11 covers every Windows 11 version, so the baseline stays at SSE4.1.
 ///
-/// Linux profiles. Linux is not named by a version: a program is built against the C library
-/// of the machine that builds it and asks nothing of one kernel version. What a program can
-/// rely on differs by the kind of system (<see cref="SystemKind"/>), and that is the name:
+/// Linux profiles. A Linux platform is named by the kind of system (<see cref="SystemKind"/>)
+/// and by the major version of its kernel (a decision of the owner: the kernel is the one thing
+/// every Linux has a version of, whatever its distribution and its C library are). The version
+/// is the oldest kernel the program starts on, as the version of a Windows or a macOS platform
+/// is; the program says so and ends on an older one (cs2x_runtime.c). There is no name without
+/// a version.
 ///
-///   name                     kind       what a program may rely on
-///   linux-standard           standard   a kernel with its common features and a full C library:
-///                                       threads, signals, mapped memory
-///   linux-embedded           embedded   the same today; a program may be built with what stands
-///                                       in for a feature (emulated threads)
+///   name                     kind       kernel   what a program may rely on
+///   linux-standard-6         standard   6.0      a kernel with its common features and a full C
+///   linux-standard-7         standard   7.0      library: threads, signals, mapped memory
+///   linux-embedded-6         embedded   6.0      the same today; a program may be built with what
+///   linux-embedded-7         embedded   7.0      stands in for a feature (emulated threads)
+///
+/// The versions are those of the kernels programs are tested on (6.6 and 7.3); an older or a
+/// newer one is one more row for each kind. A program is built against the C library of the
+/// machine that builds it, and nothing it uses today differs between the two kernels: the
+/// version is there for the day something does.
 ///
 /// The kinds are about what the system has and have nothing to do with processors: each kind
 /// is a profile for every processor a Linux program is built and tested for (x64, ARM64 and
 /// 64-bit RISC-V), and a processor that is added gets both. A Linux machine is the standard
-/// profile of its processor, and one with a processor that has no profile describes itself
-/// (linux-6.6 for x86), as a standard system. Nothing tells a device from a PC, so no machine is ever taken for an
+/// profile of its processor and of the newest listed kernel that is not newer than its own
+/// (kernel 6.6: linux-standard-6; kernel 8: linux-standard-7), and one with a processor or a
+/// kernel that has no profile describes itself (linux-6.6 for x86, linux-5.15 for x64), as a
+/// standard system. Nothing tells a device from a PC, so no machine is ever taken for an
 /// embedded one: a program for a device is built by naming the embedded platform of its
 /// processor. None names an instruction set beyond the architecture.
 ///
@@ -57,15 +74,23 @@ namespace CS2X.Core.Platforms;
 ///
 ///   name       version   architectures   CPU baseline beyond the architecture
 ///   macos-11   11.0      x64, arm64      none
+///   macos-12   12.0      x64, arm64      none
+///   macos-13   13.0      x64, arm64      none
+///   macos-14   14.0      x64, arm64      none
+///   macos-15   15.0      x64, arm64      none
+///   macos-26   26.0      x64, arm64      none
+///   macos-27   27.0      arm64           none
 ///
 /// macOS 11 (Big Sur) is the first macOS for both processors a Mac has had since: Intel (x64)
-/// and Apple silicon (ARM64), the two profiles of "macos-11". A Mac is the
-/// profile for its own processor, whatever its macOS is from 11 on. Apple names no instruction
+/// and Apple silicon (ARM64), the two profiles of each name up to "macos-26". Apple went from
+/// version 15 to version 26, and macOS 26 is the last one for a Mac with an Intel processor:
+/// macOS 27 is for Apple silicon only. A Mac is the profile for its own processor of the newest
+/// listed macOS that is not newer than its own. Apple names no instruction
 /// set for either processor, so none is claimed: the Clang of Apple's build tools, the only
 /// compiler for macOS, builds for what every Mac of that processor has (x64: a Core 2, the
-/// first 64-bit processor of a Mac; ARM64: the M1, the first Apple silicon of a Mac). Later
-/// versions of macOS would be more entries; none is needed yet, because nothing a program uses
-/// is newer than macOS 11.
+/// first 64-bit processor of a Mac; ARM64: the M1, the first Apple silicon of a Mac). Nothing a
+/// program uses today is newer than macOS 11: the later versions are there for the day
+/// something is, and each is the oldest macOS its programs start on.
 ///
 /// Hosted platforms (<see cref="HostedPlatform"/>): a program for one of them runs inside a host.
 ///
@@ -183,13 +208,15 @@ public static class PlatformCatalog
 {
     private const string WindowsXPRequirements = "System requirements for Windows XP operating systems (Microsoft, KB314865): Pentium 233 MHz processor or faster; no instruction set is named. Operating System Version (Microsoft): Windows XP is 5.1";
     private const string WindowsXP64Requirements = "Operating System Version (Microsoft): Windows XP 64-Bit Edition is 5.2. Supported Platforms (Microsoft C++): Windows XP is supported for x86 and x64. No instruction set beyond x64 is named";
+    private const string WindowsVistaRequirements = "Windows Vista system requirements (Microsoft, KB919183): 800 MHz 32-bit (x86) or 64-bit (x64) processor; no instruction set is named. Operating System Version (Microsoft): Windows Vista is 6.0";
+    private const string Windows8Requirements = "Windows 8 system requirements (Microsoft): 1 GHz or faster processor with support for PAE, NX and SSE2. Operating System Version (Microsoft): Windows 8 is 6.2";
     private const string Windows7Requirements = "Windows 7 system requirements (Microsoft): 1 GHz or faster 32-bit (x86) or 64-bit (x64) processor; no instruction set is named";
     private const string Windows10Requirements = "Minimum Hardware Requirements for Windows 10 (Microsoft), section 3.1: x86 or x64, PAE, NX and SSE2; CMPXCHG16b, LAHF/SAHF and PrefetchW for 64-bit";
     private const string Windows11Requirements = "Minimum Hardware Requirements for Windows 11 (Microsoft, June 2021), section 3.5: x64 or ARM64, SSE4.1, CMPXCHG16b, LAHF/SAHF, PrefetchW; ARMv8.1 atomic instructions on ARM64";
 
     private const string WindowsOnArm = "Windows on Arm documentation (Microsoft): Windows 10 and Windows 11 run on Arm64 devices";
 
-    private const string LinuxDocumentation = "The Linux man-pages project (man7.org): pthreads(7), signal(7), mmap(2), clock_gettime(2), makecontext(3) and uname(2) are what a program uses of the system. No kernel version and no instruction set is named. ";
+    private const string LinuxDocumentation = "The Linux man-pages project (man7.org): pthreads(7), signal(7), mmap(2), clock_gettime(2), makecontext(3) and uname(2) are what a program uses of the system. No instruction set is named. ";
 
     /// <summary>The Linux system the programs for a processor are tested on.</summary>
     private static string LinuxTestedOn(CpuArchitecture architecture) => architecture switch
@@ -199,7 +226,7 @@ public static class PlatformCatalog
         _ => "Programs are tested on Fedora 45 (kernel 7.3, glibc 2.44), x64"
     };
 
-    private const string MacOSDocumentation = "macOS Big Sur 11 release notes and \"macOS Big Sur is compatible with these computers\" (Apple): macOS 11 runs on Macs with an Intel processor (x64) and is the first macOS for Macs with Apple silicon (ARM64). No instruction set is named. The manual pages of macOS: pthread(3), sigaction(2), pthread_kill(2), sem_open(2), mmap(2), clock_gettime(3), uname(3) and sysctlbyname(3) are what a program uses of the system. Programs are built with the Clang of Xcode 26.1 and tested on macOS 26.7 (x64) and macOS 27.2 (ARM64)";
+    private const string MacOSDocumentation = "macOS Big Sur 11 release notes and \"macOS Big Sur is compatible with these computers\" (Apple): macOS 11 runs on Macs with an Intel processor (x64) and is the first macOS for Macs with Apple silicon (ARM64). \"macOS Tahoe 26 is compatible with these computers\" and \"macOS 27 is compatible with these computers\" (Apple): macOS 26 is the last macOS for a Mac with an Intel processor. No instruction set is named. The manual pages of macOS: pthread(3), sigaction(2), pthread_kill(2), sem_open(2), mmap(2), clock_gettime(3), uname(3) and sysctlbyname(3) are what a program uses of the system. Programs are built with the Clang of Xcode 26.1 and tested on macOS 26.7 (x64) and macOS 27.2 (ARM64)";
 
     private const string WebAssemblySpecification = "WebAssembly Core Specification, version 2.0 (W3C): 32-bit linear memory. Threads are a separate proposal (shared memory and atomic instructions), which Emscripten's pthreads use";
     private const string AsmJsSpecification = "asm.js, Working Draft of 18 August 2014 (asmjs.org), the last one: a typed-array heap of a fixed size, one thread. Programs are tested in the asm.js compiler of Firefox 147 and run in nothing else";
@@ -231,8 +258,14 @@ public static class PlatformCatalog
         Windows("xp", "Windows XP", new Version(5, 1, 2600), CpuArchitecture.X86, None, WindowsXPRequirements),
         Windows("xp", "Windows XP Professional x64 Edition", new Version(5, 2, 3790), CpuArchitecture.X64, None, WindowsXP64Requirements),
 
+        Windows("vista", "Windows Vista", new Version(6, 0), CpuArchitecture.X64, None, WindowsVistaRequirements),
+        Windows("vista", "Windows Vista", new Version(6, 0), CpuArchitecture.X86, None, WindowsVistaRequirements),
+
         Windows("7", "Windows 7", new Version(6, 1), CpuArchitecture.X64, None, Windows7Requirements),
         Windows("7", "Windows 7", new Version(6, 1), CpuArchitecture.X86, None, Windows7Requirements),
+
+        Windows("8", "Windows 8", new Version(6, 2), CpuArchitecture.X64, new[] { CpuFeature.Sse2 }, Windows8Requirements),
+        Windows("8", "Windows 8", new Version(6, 2), CpuArchitecture.X86, new[] { CpuFeature.Sse2 }, Windows8Requirements),
 
         Windows("10", "Windows 10", new Version(10, 0, 10240), CpuArchitecture.X64,
             new[] { CpuFeature.Sse2, CpuFeature.Cmpxchg16b, CpuFeature.LahfSahf, CpuFeature.PrefetchW }, Windows10Requirements),
@@ -243,15 +276,32 @@ public static class PlatformCatalog
             new[] { CpuFeature.Sse2, CpuFeature.Sse41, CpuFeature.Cmpxchg16b, CpuFeature.LahfSahf, CpuFeature.PrefetchW }, Windows11Requirements),
         Windows("11", "Windows 11", new Version(10, 0, 22000), CpuArchitecture.Arm64, new[] { CpuFeature.ArmV81Atomics }, Windows11Requirements),
 
-        Linux(SystemKind.Standard, "Linux with a standard kernel and C library, as on a PC", CpuArchitecture.X64),
-        Linux(SystemKind.Standard, "Linux with a standard kernel and C library, as on a PC", CpuArchitecture.Arm64),
-        Linux(SystemKind.Standard, "Linux with a standard kernel and C library, as on a PC", CpuArchitecture.RiscV64),
-        Linux(SystemKind.Embedded, "Linux on an embedded device", CpuArchitecture.X64),
-        Linux(SystemKind.Embedded, "Linux on an embedded device", CpuArchitecture.Arm64),
-        Linux(SystemKind.Embedded, "Linux on an embedded device", CpuArchitecture.RiscV64),
+        Linux(SystemKind.Standard, 6, CpuArchitecture.X64),
+        Linux(SystemKind.Standard, 6, CpuArchitecture.Arm64),
+        Linux(SystemKind.Standard, 6, CpuArchitecture.RiscV64),
+        Linux(SystemKind.Standard, 7, CpuArchitecture.X64),
+        Linux(SystemKind.Standard, 7, CpuArchitecture.Arm64),
+        Linux(SystemKind.Standard, 7, CpuArchitecture.RiscV64),
+        Linux(SystemKind.Embedded, 6, CpuArchitecture.X64),
+        Linux(SystemKind.Embedded, 6, CpuArchitecture.Arm64),
+        Linux(SystemKind.Embedded, 6, CpuArchitecture.RiscV64),
+        Linux(SystemKind.Embedded, 7, CpuArchitecture.X64),
+        Linux(SystemKind.Embedded, 7, CpuArchitecture.Arm64),
+        Linux(SystemKind.Embedded, 7, CpuArchitecture.RiscV64),
 
-        MacOS("11", "macOS 11", new Version(11, 0), CpuArchitecture.X64),
-        MacOS("11", "macOS 11", new Version(11, 0), CpuArchitecture.Arm64),
+        MacOS(11, CpuArchitecture.X64),
+        MacOS(11, CpuArchitecture.Arm64),
+        MacOS(12, CpuArchitecture.X64),
+        MacOS(12, CpuArchitecture.Arm64),
+        MacOS(13, CpuArchitecture.X64),
+        MacOS(13, CpuArchitecture.Arm64),
+        MacOS(14, CpuArchitecture.X64),
+        MacOS(14, CpuArchitecture.Arm64),
+        MacOS(15, CpuArchitecture.X64),
+        MacOS(15, CpuArchitecture.Arm64),
+        MacOS(26, CpuArchitecture.X64),
+        MacOS(26, CpuArchitecture.Arm64),
+        MacOS(27, CpuArchitecture.Arm64),
 
         new HostedPlatform("wasm", "2.0", null, "WebAssembly 2.0, in a browser or node.js",
             HostedCode.WebAssembly, null, 32, ThreadSupport.Preemptive, new[] { WebAssemblySpecification }),
@@ -407,14 +457,16 @@ public static class PlatformCatalog
     ///
     /// The host maps to the newest profile that is not newer than its operating system, for its own
     /// CPU architecture: Windows 11 (build 22000 or later) is win-11, any other Windows 10 is win-10,
-    /// Windows 7, 8 and 8.1 are win-7, Windows XP and Vista are win-xp. Only
-    /// the operating system version is looked at, never the CPU model: the program runs on every
-    /// machine that can run that system, not just this one.
-    /// A Linux machine is the standard Linux of its processor (linux-standard), whatever its
-    /// kernel version: a machine is never taken for an embedded device, with any processor.
-    /// A Mac with macOS 11 or later is macos-11, for an Intel processor (x64) or Apple silicon (arm64).
-    /// A host without a profile (Linux on a processor that has none, a Mac with an older
-    /// macOS) gets a description of itself with no CPU features.
+    /// Windows 8 and 8.1 are win-8, Windows 7 is win-7, Windows Vista is win-vista and Windows XP
+    /// is win-xp. Only the operating system version is looked at, never the CPU model: the
+    /// program runs on every machine that can run that system, not just this one.
+    /// A Linux machine is the standard Linux of its processor and of its kernel (kernel 6.6:
+    /// linux-standard-6; a kernel newer than every listed one: the newest listed): a machine is
+    /// never taken for an embedded device, with any processor.
+    /// A Mac is the macOS of its version, for an Intel processor (x64) or Apple silicon (arm64):
+    /// macOS 26.7 is macos-26, and a macOS newer than every listed one is the newest listed.
+    /// A host without a profile (Linux on a processor that has none or with a kernel before 6,
+    /// a Mac with a macOS before 11) gets a description of itself with no CPU features.
     /// </summary>
     public static NativePlatform Host()
     {
@@ -482,35 +534,39 @@ public static class PlatformCatalog
     }
 
     /// <summary>
-    /// The profile of the same system and architecture as <paramref name="platform"/> that is
-    /// for an embedded device, or null: what a message names for an option only such a platform has.
+    /// The profile of the same system, version and architecture as <paramref name="platform"/>
+    /// that is for an embedded device, or null: what a message names for an option only such a
+    /// platform has. A machine without a profile of its version gets the oldest listed one.
     /// </summary>
     public static NativePlatform? EmbeddedLike(NativePlatform platform)
     {
-        return All.OfType<NativePlatform>().FirstOrDefault(profile =>
-            profile.SystemKind == SystemKind.Embedded && profile.OperatingSystem == platform.OperatingSystem && profile.Architecture == platform.Architecture);
+        NativePlatform[] embedded = All.OfType<NativePlatform>().Where(profile =>
+            profile.SystemKind == SystemKind.Embedded && profile.OperatingSystem == platform.OperatingSystem && profile.Architecture == platform.Architecture).ToArray();
+        return embedded.FirstOrDefault(profile => profile.OperatingSystemVersion.Major == platform.OperatingSystemVersion.Major)
+            ?? embedded.OrderBy(profile => profile.OperatingSystemVersion).FirstOrDefault();
     }
 
-    private static NativePlatform Linux(SystemKind kind, string product, CpuArchitecture architecture)
+    private static NativePlatform Linux(SystemKind kind, int kernel, CpuArchitecture architecture)
     {
-        // No kernel version is named (0.0): every Linux machine is at least that.
+        string product = (kind == SystemKind.Embedded ? "Linux on an embedded device" : "Linux with a standard kernel and C library, as on a PC") + ", kernel " + kernel + " and later";
         return new NativePlatform(
-            "linux", kind == SystemKind.Embedded ? "embedded" : "standard", ArchitectureName(architecture),
+            "linux", kernel.ToString(System.Globalization.CultureInfo.InvariantCulture), ArchitectureName(architecture),
             product + ", " + ArchitectureName(architecture),
-            OperatingSystemFamily.Linux, new Version(0, 0, 0),
+            OperatingSystemFamily.Linux, new Version(kernel, 0, 0),
             architecture, architecture == CpuArchitecture.X86 ? 32 : 64, Endianness.Little,
             None, ExecutableFormat.Elf, new[] { LinuxDocumentation + LinuxTestedOn(architecture) })
         {
-            SystemKind = kind
+            SystemKind = kind,
+            Edition = kind == SystemKind.Embedded ? "embedded" : "standard"
         };
     }
 
-    private static NativePlatform MacOS(string version, string product, Version systemVersion, CpuArchitecture architecture)
+    private static NativePlatform MacOS(int version, CpuArchitecture architecture)
     {
         return new NativePlatform(
-            "macos", version, ArchitectureName(architecture),
-            product + ", " + ArchitectureName(architecture),
-            OperatingSystemFamily.MacOS, Normalize(systemVersion),
+            "macos", version.ToString(System.Globalization.CultureInfo.InvariantCulture), ArchitectureName(architecture),
+            "macOS " + version + ", " + ArchitectureName(architecture),
+            OperatingSystemFamily.MacOS, new Version(version, 0, 0),
             architecture, 64, Endianness.Little,
             None, ExecutableFormat.MachO, new[] { MacOSDocumentation });
     }

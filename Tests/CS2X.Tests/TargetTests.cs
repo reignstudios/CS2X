@@ -84,7 +84,7 @@ public sealed class TargetTests
     [InlineData("win-11")]
     [InlineData("win-10")]
     [InlineData("win-xp")]
-    [InlineData("linux-standard")]
+    [InlineData("linux-standard-6")]
     [InlineData("nacl-37")]
     [InlineData("WIN-7")]
     [InlineData("java-25")] // the platform of the target java is not that target
@@ -128,7 +128,7 @@ public sealed class TargetTests
         TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(Project, "-o", directory, "--platform", "c");
 
         Assert.Equal(2, refused.ExitCode);
-        Assert.Contains("cs2x: 'c' is a target, not a platform. Give it with --target: --target c. --platform names what the program runs on; the platforms are: win-xp, win-7, ", refused.Error);
+        Assert.Contains("cs2x: 'c' is a target, not a platform. Give it with --target: --target c. --platform names what the program runs on; the platforms are: win-xp, win-vista, win-7, win-8, ", refused.Error);
         Assert.False(Directory.Exists(directory), "A rejected command line must not write anything.");
     }
 
@@ -205,20 +205,20 @@ public sealed class TargetTests
         // A line for each profile: the name, and the processor of a platform that has one.
         Assert.Equal(PlatformCatalog.All.Select(platform => platform.FullName), lines.Take(PlatformCatalog.All.Count).Select(line => line.Substring(0, CS2X.CLI.Program.PlatformColumnWidth).TrimEnd()));
         Assert.Contains("\nA platform is named with --platform, and its processor, where it has one, with --arch: --platform win-11 --arch arm64.\n", platforms.Output);
-        Assert.StartsWith("win-11 x64              Windows 11, x64; CPU: sse2, sse4.1, cmpxchg16b, lahf-sahf, prefetchw", lines.Single(line => line.StartsWith("win-11 x64 ", StringComparison.Ordinal)));
+        Assert.StartsWith("win-11 x64                Windows 11, x64; CPU: sse2, sse4.1, cmpxchg16b, lahf-sahf, prefetchw", lines.Single(line => line.StartsWith("win-11 x64 ", StringComparison.Ordinal)));
 
         // The first column holds the longest name and two spaces, so what follows a name starts in one place on every line.
-        Assert.Equal(24, CS2X.CLI.Program.PlatformColumnWidth);
+        Assert.Equal(26, CS2X.CLI.Program.PlatformColumnWidth);
         Assert.Equal(PlatformCatalog.All.Max(platform => platform.FullName.Length) + 2, CS2X.CLI.Program.PlatformColumnWidth);
-        Assert.Contains("linux-standard riscv64  Linux with a standard kernel and C library, as on a PC, riscv64; CPU: the base of the architecture", lines);
-        Assert.Contains("linux-embedded riscv64  Linux on an embedded device, riscv64; CPU: the base of the architecture", lines);
-        Assert.Contains("asmjs                   asm.js, in a browser that compiles asm.js (Firefox); built with emcc-fastcomp", lines);
+        Assert.Contains("linux-standard-6 riscv64  Linux with a standard kernel and C library, as on a PC, kernel 6 and later, riscv64; CPU: the base of the architecture", lines);
+        Assert.Contains("linux-embedded-6 riscv64  Linux on an embedded device, kernel 6 and later, riscv64; CPU: the base of the architecture", lines);
+        Assert.Contains("asmjs                     asm.js, in a browser that compiles asm.js (Firefox); built with emcc-fastcomp", lines);
         foreach (string line in lines.Take(PlatformCatalog.All.Count))
         {
             Assert.Equal(' ', line[CS2X.CLI.Program.PlatformColumnWidth - 1]);
             Assert.NotEqual(' ', line[CS2X.CLI.Program.PlatformColumnWidth]);
         }
-        Assert.Equal("java-25                 rest", TestEnvironment.PlatformLine("java-25", "rest"));
+        Assert.Equal("java-25                   rest", TestEnvironment.PlatformLine("java-25", "rest"));
 
         // "cs2x toolchains" has the same column, two spaces in, for the platforms a C compiler builds for.
         TestEnvironment.CommandLineResult toolchains = TestEnvironment.CommandLine("toolchains");
@@ -232,8 +232,8 @@ public sealed class TargetTests
             Assert.Equal(' ', line[2 + CS2X.CLI.Program.PlatformColumnWidth - 1]);
             Assert.NotEqual(' ', line[2 + CS2X.CLI.Program.PlatformColumnWidth]);
         }
-        Assert.Contains(listed, line => line.StartsWith("  linux-standard riscv64  ", StringComparison.Ordinal) && line.Length > 26 && line[26] != ' ');
-        Assert.Contains(listed, line => line.StartsWith("  win-11 x64              ", StringComparison.Ordinal) && line.Length > 26 && line[26] != ' ');
+        Assert.Contains(listed, line => line.StartsWith("  linux-standard-6 riscv64  ", StringComparison.Ordinal) && line.Length > 28 && line[28] != ' ');
+        Assert.Contains(listed, line => line.StartsWith("  win-11 x64                ", StringComparison.Ordinal) && line.Length > 28 && line[28] != ' ');
         Assert.Contains("\nWithout --platform, and with --platform auto: ", platforms.Output);
         Assert.DoesNotContain("--target", platforms.Output);
     }
@@ -245,7 +245,7 @@ public sealed class TargetTests
         Assert.Equal(0, help.ExitCode);
         Assert.Contains("\n      --target <name>        the output the program is transpiled to: c ", help.Output);
         Assert.Contains("\n      --platform <name>      the platform the program is for: a system or a host,\n", help.Output);
-        Assert.Contains(" Windows: win-xp, win-7, win-10, win-11. Linux:\n", help.Output);
+        Assert.Contains(" Windows: win-xp, win-vista, win-7, win-8, win-10,\n", help.Output);
         Assert.Contains("\n      --arch <processor>     the processor the program is for, where its platform\n", help.Output);
         Assert.Contains(" processor. Or auto, which is the default: the system\n", help.Output);
         Assert.Contains("\n  cs2x targets               list the targets (the outputs)\n", help.Output);

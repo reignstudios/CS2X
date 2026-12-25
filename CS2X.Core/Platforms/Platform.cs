@@ -24,8 +24,8 @@ namespace CS2X.Core.Platforms;
 /// platform ("cs2x --arch", <see cref="CpuArchitecture"/>), as in IL2X, and one name stands
 /// for the platform on every processor it has (<see cref="FullName"/> is the two together).
 ///   win-11, win-10         Windows 11 (x64, arm64); Windows 10 (x64, x86, arm64)
-///   linux-standard, linux-embedded
-///                          Linux as a PC has it; Linux on a device (x64, arm64, riscv64)
+///   linux-standard-6, linux-embedded-6
+///                          Linux as a PC has it; Linux on a device (x64, arm64, riscv64), kernel 6 and later
 ///   macos-11               macOS 11 and later (x64: an Intel Mac; arm64: Apple silicon)
 ///   wasm-2.0, nacl-37      WebAssembly 2.0; Native Client with Pepper 37 (x64, x86)
 ///   es-2015, chrome-41     JavaScript ES2015 in any engine; Chrome 41 and later only
@@ -62,6 +62,13 @@ public abstract class Platform
     public string Version { get; }
 
     /// <summary>
+    /// What kind of system of its family the platform is, where the family has kinds that a
+    /// version does not tell apart: "standard" and "embedded" for Linux. It stands between the
+    /// family and the version in the name ("linux-standard-6"). Null for every other platform.
+    /// </summary>
+    public string? Edition { get; init; }
+
+    /// <summary>
     /// The processor the programs of this platform are machine code for, as "cs2x --arch" names
     /// it ("x64", "arm64"), or null for a platform whose programs are the same on every machine.
     /// It is not part of the name: one name has a profile for each of its processors.
@@ -71,8 +78,8 @@ public abstract class Platform
     /// <summary>One line for people: "Windows 11, x64".</summary>
     public string Description { get; }
 
-    /// <summary>The name the user gives to "cs2x --platform": "win-11". The processor is no part of it.</summary>
-    public string Name => Family + (Version.Length == 0 ? "" : "-" + Version);
+    /// <summary>The name the user gives to "cs2x --platform": "win-11", "linux-standard-6". The processor is no part of it.</summary>
+    public string Name => Family + (Edition == null ? "" : "-" + Edition) + (Version.Length == 0 ? "" : "-" + Version);
 
     /// <summary>
     /// The name and the processor, which together are one profile: "win-11 arm64". The name

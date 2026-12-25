@@ -373,8 +373,8 @@ public sealed partial class CEmitter
     /// with another processor and for a hosted platform; "none" and "software" ask for nothing
     /// and are no error anywhere. A set has to fit its vector type, the 256 bits of RISC-V are
     /// a build with the extension "zvl256b", and an extension needs its level in the build
-    /// level, is named once, and is for the systems that can run it. It holds before and after
-    /// the level is applied.
+    /// level, is named once, and is for the systems that can run it. A build with AVX is not
+    /// for a Windows before Windows 7. It holds before and after the level is applied.
     /// </summary>
     public static string? SimdProblem(CEmitterOptions options, Platform platform)
     {
@@ -392,6 +392,15 @@ public sealed partial class CEmitter
         }
 
         CSimdLevel build = options.SimdBuildLevel;
+
+        // AVX needs a system that keeps the wider registers of a thread. Windows does from Windows 7 with Service Pack 1 on
+        // (Microsoft: "Working with XState Context"): on an older one the instructions are refused by the processor
+        // itself, and the collector of a program for it reads no such registers (cs2x_gc_portable_threads.c).
+        if (build is CSimdLevel.V3 or CSimdLevel.V4 && platform is NativePlatform { OperatingSystem: OperatingSystemFamily.Windows } windows && windows.OperatingSystemVersion < new Version(6, 1))
+        {
+            return $"A program built for the SIMD level {SimdLevelName(build)} has AVX instructions, and platform '{platform.FullName}' is a Windows that does not keep the AVX registers of a thread: " +
+                $"Windows 7 with Service Pack 1 is the first that does. Build for the level {SimdLevelName(CSimdLevel.V2)}, or for a later Windows (--platform win-7).";
+        }
         var named = new HashSet<string>(StringComparer.Ordinal);
         foreach (string given in options.SimdExtensions)
         {

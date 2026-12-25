@@ -28,7 +28,9 @@ public sealed class CoreLibraryTests
 
     // TimedWorkers uses the clock, the files and the number of processors in a program with threads: in a single
     // file their native code is one C file with the thread runtime, and no name of one may be a name of another.
-    private static readonly string[] Programs = { "Stopwatch", "Files", "MathFloat", "Inlining", "TimedWorkers" };
+    // LongToFloat is here for the conversion of a 64-bit integer to a float, which is a function of the runtime
+    // with some compilers (cs2x_runtime.h; PlatformBuildTests builds it with the Visual C++ of every Windows).
+    private static readonly string[] Programs = { "Stopwatch", "Files", "MathFloat", "Inlining", "TimedWorkers", "LongToFloat" };
 
     private static readonly string[] Forms = { "single", "multi", "c89" };
 
@@ -131,7 +133,7 @@ public sealed class CoreLibraryTests
 
     public static IEnumerable<TheoryDataRow<string, string>> HostedBuilds()
     {
-        foreach (string program in new[] { "Stopwatch", "Files", "MathFloat", "Inlining", "Processors", "TimedWorkers" })
+        foreach (string program in new[] { "Stopwatch", "Files", "MathFloat", "Inlining", "Processors", "TimedWorkers", "LongToFloat" })
         {
             yield return new TheoryDataRow<string, string>("wasm-2.0", program);
             yield return new TheoryDataRow<string, string>("asmjs", program);

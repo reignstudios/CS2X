@@ -47,13 +47,17 @@ public enum CStandard
 /// Windows. The oldest system the program must run on is given to the Windows headers
 /// (_WIN32_WINNT, WINVER, NTDDI_VERSION) and written into the executable as its subsystem
 /// version, so an older system refuses to start the program instead of failing inside it. The
-/// native runtime itself only uses the C library; these matter to BoehmGC and to native code a
-/// program adds.
+/// native runtime chooses by _WIN32_WINNT and NTDDI_VERSION which functions of Windows it calls
+/// (cs2x_runtime.h, "The Windows of a build"): a program calls what the Windows of its platform
+/// has and does not look at run time for a newer function. They also matter to BoehmGC and to
+/// native code a program adds.
 ///
 ///   platform     _WIN32_WINNT   NTDDI_VERSION   subsystem version
 ///   win-xp x86   0x0501         0x05010000      5.01
 ///   win-xp x64   0x0502         0x05020000      5.02    (Windows XP Professional x64 Edition is version 5.2)
+///   win-vista    0x0600         0x06000000      6.00
 ///   win-7        0x0601         0x06010000      6.01
+///   win-8        0x0602         0x06020000      6.02
 ///   win-10       0x0A00         0x0A000000      10.00
 ///   win-11       0x0A00         0x0A00000B      10.00   (Windows 11 is version 10.0 to both; only NTDDI_VERSION tells it apart)
 ///
@@ -247,8 +251,8 @@ public sealed class CPlatformSettings
     ///
     ///   platform                                    least allocation between collections, with PortableGC
     ///   Windows, every version                      1 MB
-    ///   Linux (linux-standard, linux-embedded,      1 MB
-    ///   of every processor, and a Linux machine
+    ///   Linux (standard and embedded, of every      1 MB
+    ///   kernel and processor, and a Linux machine
     ///   no profile describes)
     ///   macOS, every version                        1 MB
     ///   hosted (WebAssembly, asm.js, Native         64 KB, the collector's own number
@@ -330,6 +334,12 @@ public sealed class CPlatformSettings
     /// <summary>The macro every translation unit of a Linux program is compiled with: the C library declares what it has beyond standard C.</summary>
     public const string LinuxFeatureDefine = "_DEFAULT_SOURCE";
 
+    /// <summary>The macro a Linux program is compiled with that says the major version of the kernel it is for: CS2X_LINUX_KERNEL=6.</summary>
+    public const string LinuxKernelDefine = "CS2X_LINUX_KERNEL";
+
+    /// <summary>The macro a macOS program is compiled with that says the macOS it is for: CS2X_MACOS_VERSION=11.</summary>
+    public const string MacOSVersionDefine = "CS2X_MACOS_VERSION";
+
     /// <summary>The settings for a platform, or a <see cref="CEmitException"/> when the C emitter does not support it.</summary>
     public static CPlatformSettings For(Platform of)
     {
@@ -366,6 +376,20 @@ public sealed class CPlatformSettings
             // this macro asks for the declarations (The Linux man-pages project:
             // "feature_test_macros(7)"). It changes nothing in standard C itself.
             defines.Add(LinuxFeatureDefine + "=1");
+
+            // The major version of the oldest kernel the program starts on, which is the version
+            // in the platform's name: the program compares it with the kernel it is started on
+            // (cs2x_runtime.c), and the runtime can choose by it what it uses of the system.
+            if (platform.OperatingSystemVersion.Major > 0)
+            {
+                defines.Add(LinuxKernelDefine + "=" + platform.OperatingSystemVersion.Major.ToString(CultureInfo.InvariantCulture));
+            }
+        }
+        else if (platform.OperatingSystem == OperatingSystemFamily.MacOS)
+        {
+            // The oldest macOS the program starts on, which is the version in the platform's
+            // name: the program compares it with the macOS it is started on (cs2x_runtime.c).
+            defines.Add(MacOSVersionDefine + "=" + platform.OperatingSystemVersion.Major.ToString(CultureInfo.InvariantCulture));
         }
 
         return new CPlatformSettings(platform, standard, defines, subsystem, standard >= CStandard.C99 ? 63 : 31);
