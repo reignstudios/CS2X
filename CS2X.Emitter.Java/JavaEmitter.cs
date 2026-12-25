@@ -67,7 +67,7 @@ public sealed partial class JavaEmitter
         _options = options;
         Platform platform = options.Platform ?? JavaCompiler.DefaultPlatform;
         _platform = platform as JavaPlatform
-            ?? throw new JavaEmitException($"Platform '{platform.Name}' is a {platform.KindName}; the Java target builds for Java platforms only.");
+            ?? throw new JavaEmitException($"Platform '{platform.FullName}' is a {platform.KindName}; the Java target builds for Java platforms only.");
         _types = OrderTypes(program);
         _names = new JavaNames(program, IsStaticForm);
 

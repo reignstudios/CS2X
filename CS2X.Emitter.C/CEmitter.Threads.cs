@@ -137,7 +137,7 @@ public sealed partial class CEmitter
                 if (!_settings.HasStackSwitch)
                 {
                     throw new CEmitException(
-                        $"Thread emulation with a stack per thread (--thread-emulation=stackful) is not available for platform '{platform.Name}': " +
+                        $"Thread emulation with a stack per thread (--thread-emulation=stackful) is not available for platform '{platform.FullName}': " +
                         "the C runtime has no stack switch for it. Use --thread-emulation=nested, or --thread-emulation to get the best there is.");
                 }
                 return CThreadModel.Stackful;
@@ -157,7 +157,7 @@ public sealed partial class CEmitter
                     // and for the hosted platforms (cs2x_threads_native.c); its POSIX part is not
                     // tested on another system yet. Until then such a program says so.
                     throw new CEmitException(
-                        $"The program starts threads (System.Threading.Thread.Start), and real threads are not implemented yet for platform '{platform.Name}'. " +
+                        $"The program starts threads (System.Threading.Thread.Start), and real threads are not implemented yet for platform '{platform.FullName}'. " +
                         "Build it with --thread-emulation, which runs every thread of the program on one thread of the system.");
                 }
                 return HasStackSwitch ? CThreadModel.Stackful : CThreadModel.Nested;

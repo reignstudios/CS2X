@@ -51,8 +51,8 @@ public enum CStandard
 /// program adds.
 ///
 ///   platform     _WIN32_WINNT   NTDDI_VERSION   subsystem version
-///   win-xp-x86   0x0501         0x05010000      5.01
-///   win-xp-x64   0x0502         0x05020000      5.02    (Windows XP Professional x64 Edition is version 5.2)
+///   win-xp x86   0x0501         0x05010000      5.01
+///   win-xp x64   0x0502         0x05020000      5.02    (Windows XP Professional x64 Edition is version 5.2)
 ///   win-7        0x0601         0x06010000      6.01
 ///   win-10       0x0A00         0x0A000000      10.00
 ///   win-11       0x0A00         0x0A00000B      10.00   (Windows 11 is version 10.0 to both; only NTDDI_VERSION tells it apart)

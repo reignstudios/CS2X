@@ -16,7 +16,7 @@ public sealed class OptimizationLevelTests
 
     private static string Fresh(string folder)
     {
-        string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "optimization-level", folder);
+        string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "optimization-level", TestEnvironment.PathName(folder));
         if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
         return directory;
     }
@@ -24,8 +24,8 @@ public sealed class OptimizationLevelTests
     [Fact]
     public void GCC_and_Clang_get_O3_for_level_3_and_Visual_Cpp_what_it_always_gets()
     {
-        Platform platform = PlatformCatalog.Find("win-11-x64")!;
-        Platform linux = PlatformCatalog.Find("linux-standard-x64")!;
+        Platform platform = TestEnvironment.FindPlatform("win-11 x64")!;
+        Platform linux = TestEnvironment.FindPlatform("linux-standard x64")!;
         var clang = new CToolchain(CCompilerKind.Clang, "clang", "clang version 20.1.0", null);
         var gcc = new CToolchain(CCompilerKind.Gcc, "gcc", "gcc (GCC) 14.2.0", null);
         var msvc = new CToolchain(CCompilerKind.Msvc, "cl", "19.52.0", null);
@@ -45,7 +45,7 @@ public sealed class OptimizationLevelTests
     public void A_program_built_with_a_level_prints_what_it_prints_without(string level)
     {
         Platform host = PlatformCatalog.Host();
-        CToolchain? compiler = CToolchainLocator.Find(host.Name.StartsWith("linux", StringComparison.Ordinal) ? "gcc" : "clang", host);
+        CToolchain? compiler = CToolchainLocator.Find(host.FullName.StartsWith("linux", StringComparison.Ordinal) ? "gcc" : "clang", host);
         Assert.SkipWhen(compiler == null || compiler.CannotBuildFor(host) != null, "No GCC or Clang that builds for this machine was found.");
 
         string directory = Fresh("run-" + level);

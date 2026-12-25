@@ -392,7 +392,7 @@ public static partial class CBuilder
     ///                it after a math function, so no result changes. Without the option a
     ///                square root is the instruction and, for a negative number, a call of the
     ///                library that sets errno, and the values around it are kept for that call.
-    ///                Measured with Clang 22.1 for win-11-x64 on a ray tracer (SimpleRayBench):
+    ///                Measured with Clang 22.1 for win-11 on x64, on a ray tracer (SimpleRayBench):
     ///                11 % less run time (2.23 s to 1.99 s) where the function with the square
     ///                root is called in the inner loop, and nothing that can be measured where
     ///                it is inlined there. It is for every program these compilers build, the
@@ -1138,7 +1138,7 @@ public static partial class CBuilder
             }
             File.WriteAllText(Path.Combine(cache, "README.txt"),
                 $"BoehmGC object built by CS2X.\n" + (boehmVersion != null ? $"Source: bdwgc {boehmVersion}\n" : "") +
-                $"Platform: {settings.Platform.Name}\nCompiler: {toolchain.Version}\n" +
+                $"Platform: {settings.Platform.FullName}\nCompiler: {toolchain.Version}\n" +
                 (toolchain.Setup.Length > 0 ? $"Setup: {toolchain.Setup}\n" : "") +
                 $"Path: {toolchain.CompilerPath}\nCommand: {result.CommandLine}\n");
             return objectFile;

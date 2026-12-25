@@ -118,7 +118,7 @@ public sealed partial class JSEmitter
         _options = options;
         Platform platform = options.Platform ?? JSCompiler.DefaultPlatform;
         _platform = platform as JavaScriptPlatform
-            ?? throw new JSEmitException($"Platform '{platform.Name}' is a {platform.KindName}; the JS target builds for JavaScript platforms only.");
+            ?? throw new JSEmitException($"Platform '{platform.FullName}' is a {platform.KindName}; the JS target builds for JavaScript platforms only.");
         _types = OrderTypes(program);
 
         foreach (IRType type in _types)

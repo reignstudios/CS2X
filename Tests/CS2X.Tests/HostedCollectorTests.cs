@@ -12,7 +12,7 @@ namespace CS2X.Tests;
 ///
 ///   platform                                         BoehmGC
 ///   Windows, Linux, macOS                            yes
-///   wasm-2.0, asmjs, nacl-37-x64, nacl-37-x86, pnacl-37  refused: a hosted platform has PortableGC only
+///   wasm-2.0, asmjs, nacl-37 x64, nacl-37 x86, pnacl-37  refused: a hosted platform has PortableGC only
 ///
 /// Nothing is built here, so these run without the SDKs and whatever collector the test run
 /// asks for. That the programs of the listed platforms run with BoehmGC is what the test run
@@ -23,7 +23,7 @@ public sealed class HostedCollectorTests
 {
     private static CCompileResult Compile(string program, CS2X.Core.Platforms.Platform platform, string collector, CThreadEmulation emulation = CThreadEmulation.None)
     {
-        string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "hosted-collector", program.Replace('/', '-') + "-" + platform.Name + "-" + collector + "-" + emulation);
+        string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "hosted-collector", program.Replace('/', '-') + "-" + TestEnvironment.PathName(platform) + "-" + collector + "-" + emulation);
         if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
         var options = new CEmitterOptions { Platform = platform, GarbageCollector = collector, ThreadEmulation = emulation };
         return CCompiler.Compile(TestEnvironment.ProgramDirectory(program), directory, options);
@@ -32,13 +32,13 @@ public sealed class HostedCollectorTests
     private static string Errors(CCompileResult compiled) => string.Join("\n", compiled.Diagnostics.Where(diagnostic => diagnostic.IsError).Select(diagnostic => diagnostic.Message));
 
     public static IEnumerable<TheoryDataRow<string>> HostedPlatforms() =>
-        PlatformCatalog.All.OfType<HostedPlatform>().Select(platform => new TheoryDataRow<string>(platform.Name));
+        PlatformCatalog.All.OfType<HostedPlatform>().Select(platform => new TheoryDataRow<string>(platform.FullName));
 
     [Fact]
     public void The_platforms_BoehmGC_is_allowed_on_are_Windows_Linux_and_macOS()
     {
-        string[] allowed = PlatformCatalog.All.Where(PlatformCatalog.AllowsBoehm).Select(platform => platform.Name).ToArray();
-        Assert.Equal(new[] { "win-xp-x86", "win-xp-x64", "win-7-x64", "win-7-x86", "win-10-x64", "win-10-x86", "win-10-arm64", "win-11-x64", "win-11-arm64", "linux-standard-x64", "linux-standard-arm64", "linux-standard-riscv64", "linux-embedded-x64", "linux-embedded-arm64", "linux-embedded-riscv64", "macos-11-x64", "macos-11-arm64" }, allowed);
+        string[] allowed = PlatformCatalog.All.Where(PlatformCatalog.AllowsBoehm).Select(platform => platform.FullName).ToArray();
+        Assert.Equal(new[] { "win-xp x86", "win-xp x64", "win-7 x64", "win-7 x86", "win-10 x64", "win-10 x86", "win-10 arm64", "win-11 x64", "win-11 arm64", "linux-standard x64", "linux-standard arm64", "linux-standard riscv64", "linux-embedded x64", "linux-embedded arm64", "linux-embedded riscv64", "macos-11 x64", "macos-11 arm64" }, allowed);
 
         // A Linux machine is the standard Linux of its processor, and a Mac is the profile of its processor. A Linux machine with a processor
         // that has no profile is a Linux too, and a Mac with a macOS older than the profiles is a macOS too.
@@ -51,14 +51,14 @@ public sealed class HostedCollectorTests
         Assert.False(PlatformCatalog.AllowsBoehm(PlatformCatalog.ForHost(OperatingSystemFamily.Other, new Version(1, 0), CpuArchitecture.Other, 32, Endianness.Big)));
         Assert.False(PlatformCatalog.AllowsBoehm(PlatformCatalog.ForHost(OperatingSystemFamily.ClassicMacOS, new Version(9, 2), CpuArchitecture.PowerPC, 32, Endianness.Big)));
         Assert.DoesNotContain(PlatformCatalog.All.OfType<HostedPlatform>(), PlatformCatalog.AllowsBoehm);
-        Assert.Equal(new[] { "wasm-2.0", "asmjs", "nacl-37-x64", "nacl-37-x86", "pnacl-37" }, PlatformCatalog.All.OfType<HostedPlatform>().Select(platform => platform.Name));
+        Assert.Equal(new[] { "wasm-2.0", "asmjs", "nacl-37 x64", "nacl-37 x86", "pnacl-37" }, PlatformCatalog.All.OfType<HostedPlatform>().Select(platform => platform.FullName));
     }
 
     [Theory]
     [MemberData(nameof(HostedPlatforms))]
     public void BoehmGC_is_refused_for_a_hosted_platform_before_any_C_is_written_and_the_message_names_PortableGC(string name)
     {
-        CS2X.Core.Platforms.Platform platform = PlatformCatalog.Find(name)!;
+        CS2X.Core.Platforms.Platform platform = TestEnvironment.FindPlatform(name)!;
 
         // With threads or without, emulated or not: the platform is asked first.
         foreach ((string program, CThreadEmulation emulation) in new[] { ("Apps/HelloWorld", CThreadEmulation.None), ("Threads/ThreadBasics", CThreadEmulation.None), ("Threads/ThreadBasics", CThreadEmulation.Best) })
@@ -77,7 +77,7 @@ public sealed class HostedCollectorTests
     [Fact]
     public void BoehmGC_builds_a_Windows_program_with_real_threads()
     {
-        CCompileResult compiled = Compile("Threads/ThreadBasics", PlatformCatalog.Find("win-10-x64")!, CEmitter.BoehmCollector);
+        CCompileResult compiled = Compile("Threads/ThreadBasics", TestEnvironment.FindPlatform("win-10 x64")!, CEmitter.BoehmCollector);
         Assert.True(compiled.Success, Errors(compiled));
         Assert.Equal(CEmitter.BoehmCollector, compiled.Emit!.GarbageCollector);
         Assert.Equal(CThreadModel.Native, compiled.Emit.ThreadModel);

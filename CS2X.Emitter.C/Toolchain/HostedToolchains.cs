@@ -139,7 +139,7 @@ public static partial class CToolchainLocator
     {
         lock (Gate)
         {
-            if (HostedFound.TryGetValue(platform.Name, out CToolchain? known)) return known;
+            if (HostedFound.TryGetValue(platform.FullName, out CToolchain? known)) return known;
             var notes = new List<string>();
             CToolchain? found = platform.Code switch
             {
@@ -148,8 +148,8 @@ public static partial class CToolchainLocator
                 HostedCode.NativeClient => FindNativeClient(platform, notes),
                 _ => FindPortableNativeClient(notes)
             };
-            HostedFound[platform.Name] = found;
-            HostedNotes[platform.Name] = string.Join(" ", notes);
+            HostedFound[platform.FullName] = found;
+            HostedNotes[platform.FullName] = string.Join(" ", notes);
             return found;
         }
     }
@@ -158,7 +158,7 @@ public static partial class CToolchainLocator
     public static string HostedNote(HostedPlatform platform)
     {
         FindHosted(platform);
-        lock (Gate) return HostedNotes.TryGetValue(platform.Name, out string? note) ? note : "";
+        lock (Gate) return HostedNotes.TryGetValue(platform.FullName, out string? note) ? note : "";
     }
 
     private static string? Setting(string name)

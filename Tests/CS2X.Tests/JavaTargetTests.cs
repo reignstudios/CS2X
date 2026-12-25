@@ -22,7 +22,7 @@ public sealed class JavaTargetTests
 
     private static string FreshDirectory(string name)
     {
-        string directory = Path.Combine(JavaTestEnvironment.ArtifactsDirectory, "cli", name);
+        string directory = Path.Combine(JavaTestEnvironment.ArtifactsDirectory, "cli", TestEnvironment.PathName(name));
         if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
         return directory;
     }
@@ -54,10 +54,10 @@ public sealed class JavaTargetTests
         Assert.Same(JavaCompiler.Target, Target.Find(CS2X.CLI.Program.Targets, "JAVA"));
         Assert.Equal("Java platforms (a Java SE release such as java-25)", JavaCompiler.Target.SupportedPlatforms);
 
-        JavaPlatform platform = Assert.IsType<JavaPlatform>(PlatformCatalog.Find("java-25"));
+        JavaPlatform platform = Assert.IsType<JavaPlatform>(TestEnvironment.FindPlatform("java-25"));
         Assert.Equal(new[] { platform }, PlatformCatalog.All.OfType<JavaPlatform>());
         Assert.Equal("Java platform", platform.KindName);
-        Assert.Same(platform, PlatformCatalog.Find("JAVA-25"));
+        Assert.Same(platform, TestEnvironment.FindPlatform("JAVA-25"));
 
         foreach (Platform each in PlatformCatalog.All)
         {
@@ -170,7 +170,7 @@ public sealed class JavaTargetTests
     }
 
     [Theory]
-    [InlineData("java", "win-11-x64", "cs2x: Target 'java' does not support platform 'win-11-x64', which is a native platform. It supports Java platforms (a Java SE release such as java-25) only.")]
+    [InlineData("java", "win-11 x64", "cs2x: Target 'java' does not support platform 'win-11 x64', which is a native platform. It supports Java platforms (a Java SE release such as java-25) only.")]
     [InlineData("java", "wasm-2.0", "cs2x: Target 'java' does not support platform 'wasm-2.0', which is a hosted platform.")]
     [InlineData("java", "es-2015", "cs2x: Target 'java' does not support platform 'es-2015', which is a general JavaScript platform.")]
     [InlineData("js", "java-25", "cs2x: Target 'js' does not support platform 'java-25', which is a Java platform.")]

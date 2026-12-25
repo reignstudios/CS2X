@@ -57,7 +57,7 @@ internal static class BrightScriptTestEnvironment
 
     public static RokuPlatform Platform => Find(PlatformName);
 
-    public static RokuPlatform Find(string platform) => Assert.IsType<RokuPlatform>(PlatformCatalog.Find(platform));
+    public static RokuPlatform Find(string platform) => Assert.IsType<RokuPlatform>(TestEnvironment.FindPlatform(platform));
 
     public static BrightScriptEmitterOptions Options(BuildOptions options, Platform? platform = null, bool debug = false, bool noTryCatch = false, string threads = ByTheClock)
     {
@@ -335,7 +335,7 @@ internal static class BrightScriptTestEnvironment
     {
         BrightScriptCompileResult compiled = Transpile(program, options, debug, platform);
         Assert.True(compiled.Success, "Transpiling failed:\n" + string.Join("\n", compiled.Diagnostics));
-        Assert.Equal(platform, compiled.Emit!.Platform.Name);
+        Assert.Equal(platform, compiled.Emit!.Platform.FullName);
         AssertFiles(compiled.Emit);
 
         SkipWithoutSimulator();

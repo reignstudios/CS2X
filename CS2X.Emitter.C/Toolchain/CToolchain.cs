@@ -178,29 +178,29 @@ public sealed class CToolchain
             string compiler = CToolchainLocator.HostedName(hosted);
             if (Hosted == null)
             {
-                return $"{Name} cannot build for platform '{hosted.Name}': a program for {hosted.Description} is built with {compiler} ({CToolchainLocator.HostedDescription(hosted)}).";
+                return $"{Name} cannot build for platform '{hosted.FullName}': a program for {hosted.Description} is built with {compiler} ({CToolchainLocator.HostedDescription(hosted)}).";
             }
             if (Hosted != hosted.Code || (hosted.Architecture != null && hosted.Architecture != Architecture))
             {
-                return $"{Name} cannot build for platform '{hosted.Name}': this compiler produces {Triple}, the platform is {hosted.Description}. Its compiler is {compiler}.";
+                return $"{Name} cannot build for platform '{hosted.FullName}': this compiler produces {Triple}, the platform is {hosted.Description}. Its compiler is {compiler}.";
             }
             if (Tools is { Version: > 0 } tools && int.TryParse(hosted.Version, out int wanted) && tools.Version < wanted)
             {
-                return $"{Name} cannot build for platform '{hosted.Name}': the SDK in '{tools.Root}' is Pepper {tools.Version}, older than the platform.";
+                return $"{Name} cannot build for platform '{hosted.FullName}': the SDK in '{tools.Root}' is Pepper {tools.Version}, older than the platform.";
             }
             return null;
         }
-        if (of is not NativePlatform platform) return $"{Name} cannot build for platform '{of.Name}'.";
+        if (of is not NativePlatform platform) return $"{Name} cannot build for platform '{of.FullName}'.";
         if (Hosted != null)
         {
-            return $"{Name} cannot build for platform '{platform.Name}': this compiler produces programs for a hosted platform ({Triple}), the platform is {platform.Description}.";
+            return $"{Name} cannot build for platform '{platform.FullName}': this compiler produces programs for a hosted platform ({Triple}), the platform is {platform.Description}.";
         }
 
         // Whatever the GCC is: one for Windows or macOS is not looked for, and one for another system is not one for them either.
         if (Kind == CCompilerKind.Gcc && CToolchainLocator.NotFor(Name, platform) is string notForWindows) return notForWindows;
         if (OperatingSystem != platform.OperatingSystem)
         {
-            return $"{Name} cannot build for platform '{platform.Name}': this compiler produces programs for {PlatformCatalog.SystemName(OperatingSystem)}, the platform is {platform.Description}.";
+            return $"{Name} cannot build for platform '{platform.FullName}': this compiler produces programs for {PlatformCatalog.SystemName(OperatingSystem)}, the platform is {platform.Description}.";
         }
         if (Architecture != platform.Architecture && !OtherArchitectures.Contains(platform.Architecture))
         {
@@ -209,7 +209,7 @@ public sealed class CToolchain
             string other = SearchNote ?? (Kind == CCompilerKind.Msvc
                 ? "CToolchainLocator.Find(\"msvc\", platform) finds the Visual C++ for a platform."
                 : "cs2x cannot select another architecture of a compiler yet.");
-            return $"{Name} cannot build for platform '{platform.Name}': this compiler is set up for {PlatformCatalog.ArchitectureName(Architecture)}, " +
+            return $"{Name} cannot build for platform '{platform.FullName}': this compiler is set up for {PlatformCatalog.ArchitectureName(Architecture)}, " +
                 $"the platform is {PlatformCatalog.ArchitectureName(platform.Architecture)}. {other}";
         }
         return null;
@@ -236,13 +236,13 @@ public sealed class CToolchain
         if (platform.OperatingSystem == OperatingSystemFamily.MacOS)
         {
             Version version = platform.OperatingSystemVersion;
-            return $"platform '{platform.Name}' is older than what {MinimumOperatingSystemReason.TrimEnd('.')}. The program is built for macOS {version.Major}.{Math.Max(0, version.Minor)} and later " +
+            return $"platform '{platform.FullName}' is older than what {MinimumOperatingSystemReason.TrimEnd('.')}. The program is built for macOS {version.Major}.{Math.Max(0, version.Minor)} and later " +
                 "all the same, as the platform says: Apple's Clang takes that target, and Apple no longer tests this SDK on a macOS that old.";
         }
         string windowsXP = platform.OperatingSystem == OperatingSystemFamily.Windows && platform.OperatingSystemVersion < new Version(6, 0)
             ? " The compiler for Windows XP is the Windows XP setup of Visual Studio 2017 (its 14.1x compiler with 'C++ Windows XP Support for VS 2017 (v141) tools', which brings Windows SDK 7.1A)."
             : "";
-        return $"platform '{platform.Name}' is older than the system the libraries of {Name} are made for: {MinimumOperatingSystemReason} " +
+        return $"platform '{platform.FullName}' is older than the system the libraries of {Name} are made for: {MinimumOperatingSystemReason} " +
             $"The program is built with it all the same, and may not start on a system that old.{windowsXP}{(SearchNote != null ? " " + SearchNote : "")}";
     }
 }
@@ -301,9 +301,9 @@ public static partial class CToolchainLocator
     public static string? NotFor(string name, Platform platform)
     {
         if (!string.Equals(name, "gcc", StringComparison.OrdinalIgnoreCase)) return null;
-        if (platform is NativePlatform { OperatingSystem: OperatingSystemFamily.MacOS }) return $"gcc cannot build for platform '{platform.Name}': {GccNotForMacOS}";
+        if (platform is NativePlatform { OperatingSystem: OperatingSystemFamily.MacOS }) return $"gcc cannot build for platform '{platform.FullName}': {GccNotForMacOS}";
         if (platform is not NativePlatform { OperatingSystem: OperatingSystemFamily.Windows }) return null;
-        return $"gcc cannot build for platform '{platform.Name}': {GccNotForWindows}";
+        return $"gcc cannot build for platform '{platform.FullName}': {GccNotForWindows}";
     }
 
     /// <summary>

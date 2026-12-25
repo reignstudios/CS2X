@@ -43,7 +43,7 @@ internal static class MicroEnvironment
     /// <summary>Transpiles a program of Tests/Micro, once for each output mode and combination of options: artifacts/tests/Micro-Basics-multi.</summary>
     public static CCompileResult Transpile(string app, COutputMode mode, BuildOptions options, Platform? platform = null)
     {
-        string folder = "Micro-" + app + (mode == COutputMode.MultipleFiles ? "-multi" : "") + (options.IsDefault ? "" : "-" + options.Name) + (platform == null ? "" : "-" + platform.Name);
+        string folder = "Micro-" + app + (mode == COutputMode.MultipleFiles ? "-multi" : "") + (options.IsDefault ? "" : "-" + options.Name) + (platform == null ? "" : "-" + TestEnvironment.PathName(platform));
         return Transpiled.GetOrAdd(folder, _ => new Lazy<CCompileResult>(() =>
         {
             string output = Path.Combine(TestEnvironment.ArtifactsDirectory, folder);
@@ -131,9 +131,9 @@ public sealed class GccMicroAppTests : MicroAppTests
 /// but the C library either:
 ///
 ///   wasm-2.0   real threads (POSIX threads of Emscripten); run by node.js
-///   nacl-37-x64, nacl-37-x86, pnacl-37
+///   nacl-37 x64, nacl-37 x86, pnacl-37
 ///              real threads (POSIX threads of Native Client); run by what the SDK has for it
-///              on this machine, and nacl-37-x64 and pnacl-37 also in Chrome, when CS2X_CHROME
+///              on this machine, and nacl-37 x64 and pnacl-37 also in Chrome, when CS2X_CHROME
 ///              names one
 ///   asmjs      no threads, so the threads of a program are emulated on one, in the one kind
 ///              this runtime has (nested). It is the one platform whose Micro programs have
@@ -147,7 +147,7 @@ public sealed class MicroHostedTests
 
     public static IEnumerable<TheoryDataRow<string, string>> Builds()
     {
-        foreach (string platform in new[] { "wasm-2.0", "asmjs", "nacl-37-x64", "nacl-37-x86", "pnacl-37" })
+        foreach (string platform in new[] { "wasm-2.0", "asmjs", "nacl-37 x64", "nacl-37 x86", "pnacl-37" })
         {
             foreach (string app in MicroEnvironment.AppNames()) yield return new TheoryDataRow<string, string>(platform, app);
         }
@@ -157,7 +157,7 @@ public sealed class MicroHostedTests
     [MemberData(nameof(Builds))]
     public void Builds_and_where_this_machine_runs_it_prints_the_expected_output(string name, string app)
     {
-        HostedPlatform platform = Assert.IsType<HostedPlatform>(PlatformCatalog.Find(name));
+        HostedPlatform platform = Assert.IsType<HostedPlatform>(TestEnvironment.FindPlatform(name));
         CToolchain toolchain = TestEnvironment.HostedToolchain(platform);
 
         CCompileResult compiled = MicroEnvironment.Transpile(app, COutputMode.SingleFile, BuildOptions.Default, platform);
@@ -166,7 +166,7 @@ public sealed class MicroHostedTests
         int expectedExitCode = MicroEnvironment.ExpectedExitCode(app);
 
         CBuildResult built = CBuilder.Build(compiled.Emit!, toolchain);
-        Assert.True(built.Success, $"Building for {platform.Name} failed:\n{built.Log}");
+        Assert.True(built.Success, $"Building for {platform.FullName} failed:\n{built.Log}");
 
         if (platform.Code == HostedCode.AsmJs)
         {
@@ -197,7 +197,7 @@ public sealed class MicroChromeTests
 
     public static IEnumerable<TheoryDataRow<string, string>> Builds()
     {
-        foreach (string platform in new[] { "nacl-37-x64", "pnacl-37" })
+        foreach (string platform in new[] { "nacl-37 x64", "pnacl-37" })
         {
             foreach (string app in MicroEnvironment.AppNames()) yield return new TheoryDataRow<string, string>(platform, app);
         }
@@ -209,7 +209,7 @@ public sealed class MicroChromeTests
     {
         string? chrome = BrowserHost.Find(BrowserKind.Chrome, out string note);
         Assert.SkipWhen(chrome == null, note);
-        HostedPlatform platform = Assert.IsType<HostedPlatform>(PlatformCatalog.Find(name));
+        HostedPlatform platform = Assert.IsType<HostedPlatform>(TestEnvironment.FindPlatform(name));
         CToolchain toolchain = TestEnvironment.HostedToolchain(platform);
 
         CCompileResult compiled = MicroEnvironment.Transpile(app, COutputMode.SingleFile, BuildOptions.Default, platform);
@@ -217,7 +217,7 @@ public sealed class MicroChromeTests
         BrowserRun run = BrowserProgram.BuildAndRun(compiled.Emit!, toolchain, BrowserKind.Chrome, chrome!);
         Assert.SkipWhen(
             platform.Code == HostedCode.PortableNativeClient && !run.Ended && run.Failure.Contains("is not installed", StringComparison.Ordinal),
-            $"The browser does not run programs for platform '{platform.Name}': {run.Failure}");
+            $"The browser does not run programs for platform '{platform.FullName}': {run.Failure}");
         Assert.True(run.Ended, "The program did not end in the browser.\n" + run.Describe());
         BrowserProgram.AssertShows(run, MicroEnvironment.Expected(app), MicroEnvironment.ExpectedExitCode(app));
     }
@@ -337,7 +337,7 @@ public sealed class MicroTests
         Assert.DoesNotContain("cs2x_gc_add_roots", all);
 
         // asm.js has no threads: the nested kind of emulation, with yield checks, without an option.
-        CCompileResult emulated = MicroEnvironment.Transpile("Threads", COutputMode.SingleFile, BuildOptions.Default, PlatformCatalog.Find("asmjs"));
+        CCompileResult emulated = MicroEnvironment.Transpile("Threads", COutputMode.SingleFile, BuildOptions.Default, TestEnvironment.FindPlatform("asmjs"));
         Assert.True(emulated.Success, string.Join("\n", emulated.Diagnostics));
         Assert.Equal(CThreadModel.Nested, emulated.Emit!.ThreadModel);
         Assert.Contains(CEmitter.ThreadsNestedDefine, emulated.Emit.Defines);

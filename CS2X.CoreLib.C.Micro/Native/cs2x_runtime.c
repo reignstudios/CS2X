@@ -207,7 +207,7 @@ static void cs2x_require_own_processor(void)
     if (machine == CS2X_PROCESSOR) return;
     fputs("CS2X: this program was built for " CS2X_PROCESSOR_NAME " processors and this machine has ", stderr);
     fputs(machine == 0x014c ? "an x86" : machine == 0x8664 ? "an x64" : machine == 0xaa64 ? "an ARM64" : machine == 0x5064 ? "a 64-bit RISC-V" : "another kind of", stderr);
-    fputs(" processor. A CS2X program runs only on the kind of processor it was built for. Build it for this machine (cs2x --platform), or run it on a machine with " CS2X_PROCESSOR_NAME " processors.\n", stderr);
+    fputs(" processor. A CS2X program runs only on the kind of processor it was built for. Build it for this machine (cs2x --arch), or run it on a machine with " CS2X_PROCESSOR_NAME " processors.\n", stderr);
     fflush(stderr);
     exit(70);
 }

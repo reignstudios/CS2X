@@ -8,7 +8,7 @@ public sealed class OutputTests
 {
     private static string FreshDirectory(string name)
     {
-        string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "output", name);
+        string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "output", TestEnvironment.PathName(name));
         if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
         Directory.CreateDirectory(directory);
         return directory;

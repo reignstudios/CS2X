@@ -1,5 +1,5 @@
 #!/bin/bash
-# Tests CS2X's C target for Linux on 64-bit RISC-V (--platform linux-standard-riscv64). RISC-V programs are
+# Tests CS2X's C target for Linux on 64-bit RISC-V (--platform linux-standard --arch riscv64). RISC-V programs are
 # never built on the RISC-V machine: this PC generates the C and builds it with cross compilers, and the
 # RISC-V machine only runs the programs and compares what they print (run.py). It needs Python 3 and
 # nothing else: no compiler, no .NET.
@@ -13,7 +13,7 @@
 #                 headers of the RISC-V machine). CS2X gets it as CS2X_GCC or CS2X_CLANG.
 # CS2X_RV_SETS    What is built, as set:compiler. Sets: apps (AppTests, ThreadAppTests with real threads, two
 #                 rows of LeastAllocationTests, LinuxStartTests), options (OptionAppTests), simd (SimdTests),
-#                 emu (the builds with emulated threads, for linux-embedded-riscv64; not in the default).
+#                 emu (the builds with emulated threads, for linux-embedded on riscv64; not in the default).
 #                 Default: every set but emu with clang-18 and gcc-13, and simd with gcc-15 as well.
 # CS2X_RV_GC      The collectors, default "portable boehm". BoehmGC needs ThirdParty/bdwgc (its fetch script).
 # CS2X_RV_JOBS    Builds at a time here, default 8. CS2X_RV_RUNS: programs at a time there, default 8.

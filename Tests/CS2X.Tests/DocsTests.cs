@@ -132,12 +132,13 @@ public sealed class DocsTests
             if (!docs.Contains("`" + name + "`", StringComparison.Ordinal)) missing.Add(name);
         }
 
-        // The platforms are seven tables (native, hosted, JavaScript, Java, Python, Roku and HLSL): one row for each, and no row for a platform that does not exist.
+        // The platforms are seven tables (native, hosted, JavaScript, Java, Python, Roku and HLSL): a row for each, and no row for a platform that does not exist.
+        // A name whose processors differ in what the table says has a row for each of them, one after the other.
         int start = docs.IndexOf("\n## Platforms\n", StringComparison.Ordinal);
         int end = docs.IndexOf("\n## Compilers\n", StringComparison.Ordinal);
         Assert.True(start >= 0 && end > start, "DOCS.md has no section \"Platforms\" before \"Compilers\".");
-        string[] rows = Regex.Matches(docs.Substring(start, end - start), "^\\| `([a-z0-9.-]+)` \\|", RegexOptions.Multiline).Select(match => match.Groups[1].Value).ToArray();
-        Assert.Equal(PlatformCatalog.Names, rows);
+        string[] rows = Regex.Matches(docs.Substring(start, end - start), "^\\| `([a-z0-9.-]+)`(?: with `--arch [a-z0-9]+`)? \\|", RegexOptions.Multiline).Select(match => match.Groups[1].Value).ToArray();
+        Assert.Equal(PlatformCatalog.Names, rows.Where((row, index) => index == 0 || rows[index - 1] != row));
         Assert.True(missing.Count == 0, "Not in DOCS.md: " + string.Join(" ", missing));
     }
 

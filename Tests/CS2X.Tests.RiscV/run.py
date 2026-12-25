@@ -57,7 +57,7 @@ def start_check(case, exe, result):
     checks = []
     built = "64-bit RISC-V"
     wrong = lambda has: ("CS2X: this program was built for %s processors and this machine has %s processor. A CS2X program runs only on the kind of processor it was built for. "
-                         "Build it for this machine (cs2x --platform), or run it on a machine with %s processors.\n" % (built, has, built))
+                         "Build it for this machine (cs2x --arch), or run it on a machine with %s processors.\n" % (built, has, built))
     rows = [
         ("Linux", "riscv64", None),
         ("Linux", "riscv", None),

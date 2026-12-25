@@ -8,7 +8,7 @@ namespace CS2X.Core.Targets;
 /// targets, find one by name and say whether it can produce a program for a platform.
 ///
 /// A target is not a platform. The platform ("cs2x --platform", <see cref="Platform"/>) is what
-/// the program runs on, such as win-11-x64; the target is what is written for it, such as C. There
+/// the program runs on, such as win-11; the target is what is written for it, such as C. There
 /// are six targets: C, which is the default, JavaScript, Java, Python, BrightScript and HLSL.
 ///
 /// A target also says which platform a program gets when none is named: for C the machine CS2X
@@ -67,7 +67,7 @@ public sealed class Target
     {
         return Supports(platform)
             ? null
-            : $"Target '{Name}' does not support platform '{platform.Name}', which is a {platform.KindName}. It supports {SupportedPlatforms} only.";
+            : $"Target '{Name}' does not support platform '{platform.FullName}', which is a {platform.KindName}. It supports {SupportedPlatforms} only.";
     }
 
     /// <summary>The target with this name among those given, or null. Case does not matter.</summary>

@@ -30,7 +30,7 @@ internal static class JavaTestEnvironment
     /// <summary>Where the Java of the test programs is written: artifacts/tests/java.</summary>
     public static string ArtifactsDirectory => Path.Combine(TestEnvironment.ArtifactsDirectory, "java");
 
-    public static JavaPlatform Platform(string name) => Assert.IsAssignableFrom<JavaPlatform>(PlatformCatalog.Find(name));
+    public static JavaPlatform Platform(string name) => Assert.IsAssignableFrom<JavaPlatform>(TestEnvironment.FindPlatform(name));
 
     public static JavaEmitterOptions Options(BuildOptions options, Platform? platform = null, bool debug = false)
     {

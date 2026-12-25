@@ -361,9 +361,9 @@ public sealed partial class CEmitter
     /// <summary>What a kind of processor is called in a message, and the platforms that have it.</summary>
     private static (string Kind, string Platforms) SimdProcessorWords(CpuArchitecture processor) => processor switch
     {
-        CpuArchitecture.Arm64 => ("ARM64", "an ARM64 platform (--platform)"),
-        CpuArchitecture.RiscV64 => ("64-bit RISC-V", "a 64-bit RISC-V platform, which so far is a Linux machine with such a processor"),
-        _ => ("x64", "an x64 platform (--platform)")
+        CpuArchitecture.Arm64 => ("ARM64", "a platform on ARM64 (--arch arm64)"),
+        CpuArchitecture.RiscV64 => ("64-bit RISC-V", "a platform on 64-bit RISC-V (--arch riscv64), which so far is Linux"),
+        _ => ("x64", "a platform on x64 (--arch x64)")
     };
 
     /// <summary>
@@ -403,7 +403,7 @@ public sealed partial class CEmitter
             {
                 string kinds = string.Join(" and ", rows.Select(row => SimdProcessorWords(row.Processor).Kind));
                 string where = platform is NativePlatform ? "is for another kind of processor" : "is a hosted platform, whose host decides what a program may contain";
-                return $"The SIMD extension '{name}' ({SimdExtensionOption}) is one of {kinds} processors, and platform '{platform.Name}' {where}. Leave it out, or build for {SimdProcessorWords(rows[0].Processor).Platforms}.";
+                return $"The SIMD extension '{name}' ({SimdExtensionOption}) is one of {kinds} processors, and platform '{platform.FullName}' {where}. Leave it out, or build for {SimdProcessorWords(rows[0].Processor).Platforms}.";
             }
             if (!named.Add(name)) return $"The SIMD extension '{name}' is named more than once ({SimdExtensionOption}).";
             if (SimdLevelProcessor(build) != extension.Processor || build < extension.Level)
@@ -418,15 +418,15 @@ public sealed partial class CEmitter
             bool sve = has.Contains("sve"), sme = has.Contains("sme2");
             if (sve && arm.OperatingSystem is not (OperatingSystemFamily.Linux or OperatingSystemFamily.Windows))
             {
-                return $"SVE (the SIMD extensions sve, sve2, svesha3, svesm4, sveaes, svepmull128 and svebitperm) is for Linux and Windows, and platform '{platform.Name}' is neither: no processor of Apple has SVE.";
+                return $"SVE (the SIMD extensions sve, sve2, svesha3, svesm4, sveaes, svepmull128 and svebitperm) is for Linux and Windows, and platform '{platform.FullName}' is neither: no processor of Apple has SVE.";
             }
             if (has.Contains("sm4") && arm.OperatingSystem == OperatingSystemFamily.MacOS)
             {
-                return $"The SIMD extension 'sm4' is not for platform '{platform.Name}': no processor of Apple has the SM4 instructions.";
+                return $"The SIMD extension 'sm4' is not for platform '{platform.FullName}': no processor of Apple has the SM4 instructions.";
             }
             if (sme && arm.OperatingSystem == OperatingSystemFamily.Windows)
             {
-                return $"SME (the SIMD extensions sme2 and smef64f64) is for macOS and Linux, and platform '{platform.Name}' is neither.";
+                return $"SME (the SIMD extensions sme2 and smef64f64) is for macOS and Linux, and platform '{platform.FullName}' is neither.";
             }
             if (sme && sve)
             {
@@ -445,7 +445,7 @@ public sealed partial class CEmitter
         string where = platform is NativePlatform
             ? "is for another kind of processor"
             : "is a hosted platform, whose host decides what a program may contain";
-        return $"Option '{option}' {what}, and platform '{platform.Name}' {where}. Leave the option out, or build for {other}.";
+        return $"Option '{option}' {what}, and platform '{platform.FullName}' {where}. Leave the option out, or build for {other}.";
     }
 
     /// <summary>The native features of the intrinsics classes begin with this (CS2X.CoreLib.C.csproj).</summary>

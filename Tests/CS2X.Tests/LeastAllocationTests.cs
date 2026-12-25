@@ -28,7 +28,7 @@ public sealed class LeastAllocationTests
 
     private static string Fresh(string folder)
     {
-        string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "least-allocation", folder);
+        string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "least-allocation", TestEnvironment.PathName(folder));
         if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
         return directory;
     }
@@ -62,23 +62,23 @@ public sealed class LeastAllocationTests
     /// the compiler's (the next test).
     /// </summary>
     [Theory]
-    [InlineData("win-xp-x86", 1048576L)]
-    [InlineData("win-10-x86", 1048576L)]
-    [InlineData("win-11-x64", 1048576L)]
-    [InlineData("win-11-arm64", 1048576L)]
-    [InlineData("linux-standard-x64", 1048576L)]
-    [InlineData("linux-standard-arm64", 1048576L)]
-    [InlineData("linux-standard-riscv64", 1048576L)]
-    [InlineData("linux-embedded-x64", 1048576L)]
-    [InlineData("linux-embedded-arm64", 1048576L)]
-    [InlineData("linux-embedded-riscv64", 1048576L)]
+    [InlineData("win-xp x86", 1048576L)]
+    [InlineData("win-10 x86", 1048576L)]
+    [InlineData("win-11 x64", 1048576L)]
+    [InlineData("win-11 arm64", 1048576L)]
+    [InlineData("linux-standard x64", 1048576L)]
+    [InlineData("linux-standard arm64", 1048576L)]
+    [InlineData("linux-standard riscv64", 1048576L)]
+    [InlineData("linux-embedded x64", 1048576L)]
+    [InlineData("linux-embedded arm64", 1048576L)]
+    [InlineData("linux-embedded riscv64", 1048576L)]
     [InlineData("wasm-2.0", null)]
     [InlineData("asmjs", null)]
-    [InlineData("nacl-37-x64", null)]
+    [InlineData("nacl-37 x64", null)]
     [InlineData("pnacl-37", null)]
     public void The_program_is_the_same_for_every_platform_and_the_option_writes_one_macro_into_it(string name, long? ofThePlatform)
     {
-        Platform platform = PlatformCatalog.Find(name)!;
+        Platform platform = TestEnvironment.FindPlatform(name)!;
         Assert.Equal(ofThePlatform, CPlatformSettings.For(platform).PortableMinimumAllocation);
 
         CCompileResult plain = Compile("plain-" + name, platform, null);
@@ -139,28 +139,28 @@ public sealed class LeastAllocationTests
     /// hosted platform: nothing without the option, so its programs have the collector's 64 KB.
     /// </summary>
     [Theory]
-    [InlineData("msvc", "win-xp-x86", "/D")]
-    [InlineData("msvc", "win-11-x64", "/D")]
-    [InlineData("msvc", "win-11-arm64", "/D")]
-    [InlineData("clang", "win-10-x86", "-D")]
-    [InlineData("clang", "win-11-x64", "-D")]
-    [InlineData("gcc", "linux-standard-x64", "-D")]
-    [InlineData("clang", "linux-standard-x64", "-D")]
-    [InlineData("clang", "linux-standard-arm64", "-D")]
-    [InlineData("gcc", "linux-standard-riscv64", "-D")]
-    [InlineData("gcc", "linux-embedded-x64", "-D")]
-    [InlineData("clang", "linux-embedded-x64", "-D")]
-    [InlineData("gcc", "linux-embedded-arm64", "-D")]
-    [InlineData("clang", "linux-embedded-riscv64", "-D")]
-    [InlineData("clang", "macos-11-x64", "-D")]
-    [InlineData("clang", "macos-11-arm64", "-D")]
+    [InlineData("msvc", "win-xp x86", "/D")]
+    [InlineData("msvc", "win-11 x64", "/D")]
+    [InlineData("msvc", "win-11 arm64", "/D")]
+    [InlineData("clang", "win-10 x86", "-D")]
+    [InlineData("clang", "win-11 x64", "-D")]
+    [InlineData("gcc", "linux-standard x64", "-D")]
+    [InlineData("clang", "linux-standard x64", "-D")]
+    [InlineData("clang", "linux-standard arm64", "-D")]
+    [InlineData("gcc", "linux-standard riscv64", "-D")]
+    [InlineData("gcc", "linux-embedded x64", "-D")]
+    [InlineData("clang", "linux-embedded x64", "-D")]
+    [InlineData("gcc", "linux-embedded arm64", "-D")]
+    [InlineData("clang", "linux-embedded riscv64", "-D")]
+    [InlineData("clang", "macos-11 x64", "-D")]
+    [InlineData("clang", "macos-11 arm64", "-D")]
     [InlineData("clang", "wasm-2.0", null)]
     [InlineData("clang", "asmjs", null)]
-    [InlineData("gcc", "nacl-37-x64", null)]
+    [InlineData("gcc", "nacl-37 x64", null)]
     [InlineData("clang", "pnacl-37", null)]
     public void The_compiler_is_given_the_megabyte_of_Windows_Linux_and_macOS_and_nothing_for_a_hosted_platform(string compiler, string name, string? option)
     {
-        Platform platform = PlatformCatalog.Find(name)!;
+        Platform platform = TestEnvironment.FindPlatform(name)!;
         CToolchain absent = Absent(compiler, platform);
         Assert.Null(absent.CannotBuildFor(platform));
 
@@ -195,7 +195,7 @@ public sealed class LeastAllocationTests
     [Fact]
     public void The_option_is_refused_with_BoehmGC_and_outside_its_range()
     {
-        NativePlatform windows = Assert.IsType<NativePlatform>(PlatformCatalog.Find("win-11-x64"));
+        NativePlatform windows = Assert.IsType<NativePlatform>(TestEnvironment.FindPlatform("win-11 x64"));
 
         CCompileResult boehm = Compile("boehm", windows, 1024 * 1024, CEmitter.BoehmCollector);
         Assert.False(boehm.Success);
@@ -228,7 +228,7 @@ public sealed class LeastAllocationTests
         foreach (string[] collector in new[] { Array.Empty<string>(), new[] { "--gc", "portable" } })
         {
             string directory = Fresh("cli-" + kilobytes + (collector.Length == 0 ? "" : "-portable"));
-            var arguments = new List<string> { project, "-o", directory, "--quiet", "--platform", "win-10-x64", "--gc-min-allocation", kilobytes };
+            var arguments = new List<string> { project, "-o", directory, "--quiet", "--platform", "win-10 x64", "--gc-min-allocation", kilobytes };
             arguments.AddRange(collector);
             TestEnvironment.CommandLineResult taken = TestEnvironment.CommandLine(arguments.ToArray());
             Assert.True(taken.ExitCode == 0, taken.Output + taken.Error);
@@ -276,7 +276,7 @@ public sealed class LeastAllocationTests
             new[] { "--gc-min-allocation", "4096", "--gc", "boehm" }
         })
         {
-            TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(new[] { project, "-o", directory, "--platform", "win-10-x64" }.Concat(order).ToArray());
+            TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(new[] { project, "-o", directory, "--platform", "win-10 x64" }.Concat(order).ToArray());
             Assert.Equal(2, refused.ExitCode);
             Assert.Equal(
                 "cs2x: option '--gc-min-allocation' is not for BoehmGC (--gc boehm): it sets the least a program allocates between two collections of PortableGC. " +

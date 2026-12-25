@@ -38,7 +38,7 @@ internal static class PythonTestEnvironment
     /// <summary>The platforms of the target, by name: the default one first.</summary>
     public static IReadOnlyList<string> PlatformNames { get; } = new[] { "python-3.4", "python-2.7" };
 
-    public static PythonPlatform Platform(string name) => Assert.IsAssignableFrom<PythonPlatform>(PlatformCatalog.Find(name));
+    public static PythonPlatform Platform(string name) => Assert.IsAssignableFrom<PythonPlatform>(TestEnvironment.FindPlatform(name));
 
     public static PythonEmitterOptions Options(BuildOptions options, Platform? platform = null, bool debug = false)
     {
@@ -184,7 +184,7 @@ internal static class PythonTestEnvironment
     {
         PythonCompileResult compiled = Transpile(program, options, platform);
         Assert.True(compiled.Success, "Transpiling failed:\n" + string.Join("\n", compiled.Diagnostics));
-        Assert.Equal(platform, compiled.Emit!.Platform.Name);
+        Assert.Equal(platform, compiled.Emit!.Platform.FullName);
         AssertFiles(compiled.Emit);
 
         SkipWithoutPython(platform);

@@ -148,13 +148,13 @@ public sealed class CoreLibraryTests
     [MemberData(nameof(HostedBuilds))]
     public void Builds_for_a_hosted_platform_and_where_this_machine_runs_it_prints_the_same(string name, string program)
     {
-        HostedPlatform platform = Assert.IsType<HostedPlatform>(PlatformCatalog.Find(name));
+        HostedPlatform platform = Assert.IsType<HostedPlatform>(TestEnvironment.FindPlatform(name));
         CToolchain toolchain = TestEnvironment.HostedToolchain(platform);
 
         CCompileResult compiled = TestEnvironment.Transpile("C/" + program, COutputMode.SingleFile, BuildOptions.Default, platform: platform);
         Assert.True(compiled.Success, "Transpiling failed:\n" + string.Join("\n", compiled.Diagnostics));
         CBuildResult built = CBuilder.Build(compiled.Emit!, toolchain);
-        Assert.True(built.Success, $"Building for {platform.Name} failed:\n{built.Log}");
+        Assert.True(built.Success, $"Building for {platform.FullName} failed:\n{built.Log}");
         Assert.Contains(" -fno-math-errno ", built.Log);
         if (built.RunCommand.Count == 0) return;
 

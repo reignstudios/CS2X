@@ -13,9 +13,9 @@ namespace CS2X.Tests;
 ///
 ///   wasm-2.0                real threads (POSIX threads of Emscripten, each a worker of the
 ///                           host), a shadow stack
-///   nacl-37-x64, pnacl-37       real threads (POSIX threads of Native Client), the stack and the
+///   nacl-37 x64, pnacl-37       real threads (POSIX threads of Native Client), the stack and the
 ///                           registers of each thread read
-///   nacl-37-x86             as nacl-37-x64; built and not run on a 64-bit machine
+///   nacl-37 x86             as nacl-37 x64; built and not run on a 64-bit machine
 ///   asmjs                   no threads: every thread of the program on one, without stack
 ///                           switching (nested). Programs that kind cannot run say so and end
 ///                           (expected.nested.txt). It is the one platform whose own threads
@@ -62,7 +62,7 @@ public abstract class HostedThreadTests
     [MemberData(nameof(Builds))]
     public void Builds_and_where_this_machine_runs_it_prints_what_dotnet_prints(string program, string threads, string optionsName)
     {
-        HostedPlatform platform = Assert.IsType<HostedPlatform>(PlatformCatalog.Find(PlatformName));
+        HostedPlatform platform = Assert.IsType<HostedPlatform>(TestEnvironment.FindPlatform(PlatformName));
         CToolchain toolchain = TestEnvironment.HostedToolchain(platform);
 
         ThreadSetup own = Own(platform);
@@ -122,12 +122,12 @@ public sealed class AsmJsThreadTests : HostedThreadTests
 
 public sealed class NaClThreadTests : HostedThreadTests
 {
-    protected override string PlatformName => "nacl-37-x64";
+    protected override string PlatformName => "nacl-37 x64";
 }
 
 public sealed class NaClX86ThreadTests : HostedThreadTests
 {
-    protected override string PlatformName => "nacl-37-x86";
+    protected override string PlatformName => "nacl-37 x86";
 }
 
 public sealed class PNaClThreadTests : HostedThreadTests

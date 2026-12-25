@@ -110,8 +110,8 @@ internal sealed class ThreadSetup
     /// The platform a test builds a program with emulated threads for when it names none: null,
     /// which is the machine of the test run, where that platform allows thread emulation, and
     /// the embedded platform of the same system and processor where it does not: a Linux machine
-    /// is a standard Linux, so that is linux-embedded-x64, linux-embedded-arm64 or
-    /// linux-embedded-riscv64, by its processor.
+    /// is a standard Linux, so that is linux-embedded x64, linux-embedded arm64 or
+    /// linux-embedded riscv64, by its processor.
     /// </summary>
     public static NativePlatform? MachineForEmulation
     {
@@ -148,13 +148,13 @@ internal sealed class ThreadSetup
     }
 
     public static string NoPlatformForEmulation(NativePlatform machine) =>
-        $"Thread emulation is not available for this machine ({machine.Name}), and CS2X has no embedded platform for its system and processor to generate the program for.";
+        $"Thread emulation is not available for this machine ({machine.FullName}), and CS2X has no embedded platform for its system and processor to generate the program for.";
 
     /// <summary>
     /// The tests that build a program with emulated threads for a PC are skipped until the user
     /// says otherwise (AGENTS.md, "Threads"): real threads are what a program for a PC has, and
     /// the time of a test run goes to them. A PC is Windows, macOS and Linux, with any processor
-    /// (<see cref="IsPC"/>), linux-embedded-x64, linux-embedded-arm64 and linux-embedded-riscv64
+    /// (<see cref="IsPC"/>), linux-embedded x64, linux-embedded arm64 and linux-embedded riscv64
     /// included. This is the one switch: with false they run again, and a program for a Linux
     /// machine is then built for the embedded platform of its processor
     /// (<see cref="MachineForEmulation"/>). The hosted platforms that need thread emulation run
@@ -201,9 +201,9 @@ internal sealed class ThreadSetup
         SkipEmulationForPC(threads);
         CPlatformSettings machine = CPlatformSettings.For(PlatformCatalog.Host());
         Assert.SkipWhen(threads.IsNative && !machine.HasNativeThreads,
-            $"The C runtime has no real threads for this machine ({machine.Platform.Name}).");
+            $"The C runtime has no real threads for this machine ({machine.Platform.FullName}).");
         Assert.SkipWhen(threads.Emulation == CThreadEmulation.Stackful && !machine.HasStackSwitch,
-            $"The C runtime has no stack switch for this machine ({machine.Platform.Name}), which thread emulation with a stack per thread needs.");
+            $"The C runtime has no stack switch for this machine ({machine.Platform.FullName}), which thread emulation with a stack per thread needs.");
     }
 
     /// <summary>

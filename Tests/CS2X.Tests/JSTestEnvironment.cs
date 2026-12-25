@@ -31,7 +31,7 @@ internal static class JSTestEnvironment
     /// <summary>The programs only the JavaScript target has tests for: one folder each under Tests/JS.</summary>
     public static string ProgramsDirectory => Path.Combine(TestEnvironment.RepositoryRoot, "Tests", "JS");
 
-    public static JavaScriptPlatform Platform(string name) => Assert.IsAssignableFrom<JavaScriptPlatform>(PlatformCatalog.Find(name));
+    public static JavaScriptPlatform Platform(string name) => Assert.IsAssignableFrom<JavaScriptPlatform>(TestEnvironment.FindPlatform(name));
 
     public static JSEmitterOptions Options(BuildOptions options, Platform? platform = null, bool debug = false)
     {

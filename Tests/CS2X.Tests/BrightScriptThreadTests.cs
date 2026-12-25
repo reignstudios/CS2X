@@ -26,7 +26,7 @@ public sealed class BrightScriptThreadTests
 
     private static string FreshDirectory(string name)
     {
-        string directory = Path.Combine(BrightScriptTestEnvironment.ArtifactsDirectory, "cli", name);
+        string directory = Path.Combine(BrightScriptTestEnvironment.ArtifactsDirectory, "cli", TestEnvironment.PathName(name));
         if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
         return directory;
     }

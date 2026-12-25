@@ -44,7 +44,7 @@ public static partial class CBuilder
         }
         if (platform is not NativePlatform { OperatingSystem: OperatingSystemFamily.Windows, Architecture: CpuArchitecture.X64 } || !IsWindows)
         {
-            return $"Option '{LlvmJitOption}' is not for platform '{platform.Name}': it is for Windows x64 platforms so far, built on Windows.";
+            return $"Option '{LlvmJitOption}' is not for platform '{platform.FullName}': it is for Windows x64 platforms so far, built on Windows.";
         }
         if (string.Equals(emit.GarbageCollector, CEmitter.BoehmCollector, StringComparison.OrdinalIgnoreCase))
         {

@@ -29,7 +29,7 @@ public sealed class TryStructsDebugTests
 
     public static IEnumerable<TheoryDataRow<string>> HostedPlatforms()
     {
-        foreach (HostedPlatform platform in PlatformCatalog.All.OfType<HostedPlatform>()) yield return new TheoryDataRow<string>(platform.Name);
+        foreach (HostedPlatform platform in PlatformCatalog.All.OfType<HostedPlatform>()) yield return new TheoryDataRow<string>(platform.FullName);
     }
 
     [Theory]
@@ -58,7 +58,7 @@ public sealed class TryStructsDebugTests
     [MemberData(nameof(HostedPlatforms))]
     public void Builds_for_a_hosted_platform_without_optimization_and_prints_the_expected_output(string name)
     {
-        HostedPlatform platform = Assert.IsType<HostedPlatform>(PlatformCatalog.Find(name));
+        HostedPlatform platform = Assert.IsType<HostedPlatform>(TestEnvironment.FindPlatform(name));
         string? firefox = platform.Code == HostedCode.AsmJs ? BrowserProgram.FirefoxForAsmJs() : null;
         CToolchain toolchain = TestEnvironment.HostedToolchain(platform);
 
@@ -74,7 +74,7 @@ public sealed class TryStructsDebugTests
         }
 
         CBuildResult built = CBuilder.Build(compiled.Emit!, toolchain, new CBuildOptions { Optimize = false });
-        Assert.True(built.Success, $"Building for {platform.Name} failed:\n{built.Log}");
+        Assert.True(built.Success, $"Building for {platform.FullName} failed:\n{built.Log}");
 
         if (built.RunCommand.Count == 0)
         {

@@ -96,7 +96,7 @@ public sealed class MsvcOptimizerFault
 /// the same call passes 3 as well).
 ///
 /// /O2 is /Og /Oi /Ot /Oy /Ob2 /GF /Gy. The others are passed by name, which is /O2 /Og-
-/// without the compiler's warning that /Og- is deprecated. Measured for win-xp-x64: 1.5 to 3.3
+/// without the compiler's warning that /Og- is deprecated. Measured for win-xp on x64: 1.5 to 3.3
 /// times the time of /O2, and about 70 times in a program that does little but copy structs.
 ///
 /// Seen with 14.16.27023 (cl 19.16.27054), x64 and x86, which is the one 14.1x there was to

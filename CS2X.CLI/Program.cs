@@ -17,7 +17,8 @@ namespace CS2X.CLI;
 /// The cs2x command line: transpiles a C# project to a target (C, JavaScript, Java, Python or BrightScript)
 /// for a platform and optionally builds and runs it. The target is the output ("--target c",
 /// "--target js", "--target java", "--target python"), the platform is what the program runs on
-/// ("--platform win-11-x64", "--platform chrome-41", "--platform java-25", "--platform python-2.7").
+/// ("--platform win-11", "--platform chrome-41", "--platform java-25", "--platform python-2.7"),
+/// and where a program is machine code "--arch" names its processor ("--arch arm64").
 /// Exit codes: 0 success, 1 errors in the C# program, 2 bad command line, 3 native build failed
 /// or nothing was found that runs the program.
 /// With --run the exit code of the program is returned.
@@ -76,6 +77,10 @@ public static class Program
         bool quiet = false;
         bool noTryCatch = false;
         Target target = Targets[0];
+        // The platform as it was named, or null for the one of this machine ("--platform auto", and no "--platform").
+        string? platformName = null;
+        // The processor "--arch" names, or null for the one of this machine.
+        CpuArchitecture? architecture = null;
         var emitterOptions = new CEmitterOptions();
         var programArguments = new List<string>();
 
@@ -182,9 +187,9 @@ public static class Program
                         if (named == null)
                         {
                             // The platform was given with this option once; say where it goes now.
-                            Console.Error.WriteLine(PlatformCatalog.Find(value) != null
+                            Console.Error.WriteLine(PlatformCatalog.IsName(value)
                                 ? $"cs2x: '{value}' is a platform, not a target. Give it with --platform: --platform {value}. --target names the output; the targets are: {TargetNames}."
-                                : $"cs2x: unknown target '{value}'. The targets are: {TargetNames}. Run 'cs2x targets' for what each one is. A platform, such as win-11-x64, is given with --platform.");
+                                : $"cs2x: unknown target '{value}'. The targets are: {TargetNames}. Run 'cs2x targets' for what each one is. A platform, such as win-11, is given with --platform.");
                             return ExitUsage;
                         }
                         target = named;
@@ -194,12 +199,30 @@ public static class Program
                     {
                         string? value = Next();
                         if (value == null) return ExitUsage;
-                        emitterOptions.Platform = PlatformCatalog.Find(value);
-                        if (emitterOptions.Platform == null)
+                        // "auto" is the platform of this machine, which is also what a command line without the option means.
+                        if (string.Equals(value, PlatformCatalog.AutoName, StringComparison.OrdinalIgnoreCase))
+                        {
+                            platformName = null;
+                            break;
+                        }
+                        if (!PlatformCatalog.IsName(value))
                         {
                             Console.Error.WriteLine(Target.Find(Targets, value) != null
-                                ? $"cs2x: '{value}' is a target, not a platform. Give it with --target: --target {value}. --platform names what the program runs on; the platforms are: {string.Join(", ", PlatformCatalog.Names)}."
-                                : $"cs2x: unknown platform '{value}'.{WithProcessor(value)} The platforms are: {string.Join(", ", PlatformCatalog.Names)}. Run 'cs2x platforms' for what each one is.");
+                                ? $"cs2x: '{value}' is a target, not a platform. Give it with --target: --target {value}. --platform names what the program runs on; the platforms are: {PlatformNames}."
+                                : $"cs2x: unknown platform '{value}'. The platforms are: {PlatformNames}. Run 'cs2x platforms' for what each one is.");
+                            return ExitUsage;
+                        }
+                        platformName = value;
+                        break;
+                    }
+                case "--arch":
+                    {
+                        string? value = Next();
+                        if (value == null) return ExitUsage;
+                        architecture = PlatformCatalog.FindArchitecture(value);
+                        if (architecture == null)
+                        {
+                            Console.Error.WriteLine($"cs2x: unknown processor '{value}' (--arch). The processors are: {ProcessorNames(PlatformCatalog.Architectures)}.");
                             return ExitUsage;
                         }
                         break;
@@ -417,6 +440,47 @@ public static class Program
             return ExitUsage;
         }
 
+        // The platform: the one that is named, for the processor that is named or for the one of this machine. Without a
+        // name ("--platform auto" too) it is the platform of the target where the target has one, and this machine otherwise.
+        // The target then says whether it has anything for the platform.
+        if (platformName != null)
+        {
+            IReadOnlyList<CpuArchitecture> processors = PlatformCatalog.ArchitecturesOf(platformName);
+            if (processors.Count == 0 && architecture != null)
+            {
+                Console.Error.WriteLine($"cs2x: option '--arch' is not for platform '{platformName}': its programs are for no processor, and are the same on every machine. Leave the option out.");
+                return ExitUsage;
+            }
+            emitterOptions.Platform = PlatformCatalog.Find(platformName, architecture);
+            if (emitterOptions.Platform == null)
+            {
+                Console.Error.WriteLine(architecture != null
+                    ? $"cs2x: platform '{platformName}' is not for {PlatformCatalog.ArchitectureName(architecture.Value)} (--arch). It is for {ProcessorNames(processors)}."
+                    : $"cs2x: platform '{platformName}' is not for {PlatformCatalog.ArchitectureName(PlatformCatalog.HostArchitecture)}, the processor of this machine. It is for {ProcessorNames(processors)}: name one with --arch.");
+                return ExitUsage;
+            }
+        }
+        else if (target.DefaultPlatform != null)
+        {
+            if (architecture != null)
+            {
+                Console.Error.WriteLine($"cs2x: option '--arch' is not for the target '{target.Name}': its programs are for no processor. Leave the option out.");
+                return ExitUsage;
+            }
+            emitterOptions.Platform = target.DefaultPlatform;
+        }
+        else
+        {
+            emitterOptions.Platform = PlatformCatalog.Auto(architecture, out NativePlatform machine);
+            if (emitterOptions.Platform == null)
+            {
+                Console.Error.WriteLine(
+                    $"cs2x: the platform cannot be told from this machine (--platform {PlatformCatalog.AutoName}): no platform is {PlatformCatalog.MachineWords(machine)}. " +
+                    $"Name the platform with --platform{(architecture == null ? " and its processor with --arch" : "")}. The platforms are: {PlatformNames}. Run 'cs2x platforms' for what each one is.");
+                return ExitUsage;
+            }
+        }
+
         if (ReferenceEquals(target, JSCompiler.Target))
         {
             return BuildJavaScript(project, projectName, output, emitterOptions, onlyC, run, debug: !optimize, quiet, programArguments);
@@ -465,8 +529,6 @@ public static class Program
             return ExitUsage;
         }
 
-        // Without --platform the program is for this machine. The target says whether it has anything for the platform.
-        emitterOptions.Platform ??= target.DefaultPlatform ?? PlatformCatalog.Host();
         if (target.CannotBuildFor(emitterOptions.Platform) is string unsupported)
         {
             Console.Error.WriteLine("cs2x: " + unsupported);
@@ -528,7 +590,7 @@ public static class Program
         if (optimizationLevel == 3 && compiled.Emit.PlatformSettings.Platform is HostedPlatform)
         {
             Console.Error.WriteLine(
-                $"cs2x: option '--optimization-level 3' is not for platform '{compiled.Emit.PlatformSettings.Platform.Name}': the compiler of a hosted platform is given -O2. " +
+                $"cs2x: option '--optimization-level 3' is not for platform '{compiled.Emit.PlatformSettings.Platform.FullName}': the compiler of a hosted platform is given -O2. " +
                 "The option is for GCC and Clang on Windows, Linux and macOS platforms.");
             return ExitBuildError;
         }
@@ -562,7 +624,7 @@ public static class Program
         if (toolchain == null)
         {
             Console.Error.WriteLine(compiler == "auto"
-                ? (platform is HostedPlatform ? $"cs2x: the C compiler for platform '{platform.Name}' was not found." : "cs2x: no C compiler was found.")
+                ? (platform is HostedPlatform ? $"cs2x: the C compiler for platform '{platform.FullName}' was not found." : "cs2x: no C compiler was found.")
                 : $"cs2x: C compiler '{compiler}' was not found.");
             foreach (string note in SearchNotes()) Console.Error.WriteLine("  " + note);
             return ExitBuildError;
@@ -996,7 +1058,7 @@ public static class Program
     {
         string? reason = option switch
         {
-            "-o" or "--output" or "--project" or "--target" or "--platform" or "-c" or "--compiler" or "--debug" or "-q" or "--quiet" or "--single-file" => null,
+            "-o" or "--output" or "--project" or "--target" or "--platform" or "--arch" or "-c" or "--compiler" or "--debug" or "-q" or "--quiet" or "--single-file" => null,
             "--run" => "a shader is not a program that runs by itself: graphics hardware runs it when a program draws with it",
             "--gc" or "--bdwgc" or "--gc-min-allocation" => "a shader allocates nothing, so it has no garbage collector",
             "--multi-file" => "a shader is always one file of HLSL, with both of its stages",
@@ -1177,7 +1239,7 @@ public static class Program
             if (note.Length > 0 && !hostedNotes.Contains(note)) hostedNotes.Add(note);
             if (toolchain != null && toolchain.CannotBuildFor(hosted) is string refusal && !hostedNotes.Contains(refusal)) hostedNotes.Add(refusal);
             bool builds = toolchain != null && toolchain.CannotBuildFor(hosted) == null;
-            hostedLines.Add("  " + PlatformColumn(hosted.Name) + (builds
+            hostedLines.Add("  " + PlatformColumn(hosted.FullName) + (builds
                 ? toolchain!.Name + (toolchain.Tools is { RunCommand.Count: > 0 } tools ? "; run by " + Path.GetFileName(tools.RunCommand[0]) : hosted.Code == HostedCode.AsmJs ? "; built only, a browser runs it" : "; built only, nothing here runs it")
                 : "none"));
             if (builds && !toolchains.Contains(toolchain!) && !hostedShown.Contains(toolchain!.Name))
@@ -1189,7 +1251,7 @@ public static class Program
         }
 
         Console.WriteLine();
-        Console.WriteLine("Platforms and the compilers that can build for them:");
+        Console.WriteLine("Platforms, each with its processor (--platform <name> --arch <processor>), and the compilers that can build for them:");
 
         foreach (NativePlatform platform in PlatformCatalog.All.OfType<NativePlatform>())
         {
@@ -1212,17 +1274,10 @@ public static class Program
                     able.Add(used.IsNewerThan(platform) ? $"{name} ({NewerLibraries})" : name);
                 }
             }
-            Console.WriteLine("  " + PlatformColumn(platform.Name) + (able.Count > 0 ? string.Join(", ", able) : "none"));
+            Console.WriteLine("  " + PlatformColumn(platform.FullName) + (able.Count > 0 ? string.Join(", ", able) : "none"));
         }
 
-        // A machine without a profile (Linux on a processor that has none, a macOS older than the profiles) is a platform too: the one a build without --platform is for.
         // (A compiler listed with NewerLibraries builds the platform and says so in a note: CToolchain.OlderPlatformNote.)
-        NativePlatform machine = PlatformCatalog.Host();
-        if (!PlatformCatalog.All.Contains(machine))
-        {
-            var able = toolchains.Where(toolchain => toolchain.CannotBuildFor(machine) == null).Select(toolchain => toolchain.Name).ToList();
-            Console.WriteLine("  " + PlatformColumn("this machine") + (able.Count > 0 ? string.Join(", ", able) : "none"));
-        }
         foreach (string line in hostedLines) Console.WriteLine(line);
 
         Console.WriteLine();
@@ -1279,25 +1334,18 @@ public static class Program
         return ExitSuccess;
     }
 
-    /// <summary>
-    /// What an unknown platform name is told when it is the name of platforms without their
-    /// processor ("win-11"): a platform name ends with its processor, and these are the ones that begin so.
-    /// </summary>
-    private static string WithProcessor(string name)
-    {
-        string[] architectures = { "x86", "x64", "arm64", "riscv64" };
-        string[] named = PlatformCatalog.Names
-            .Where(known => known.StartsWith(name + "-", StringComparison.OrdinalIgnoreCase) && architectures.Contains(known.Substring(name.Length + 1), StringComparer.OrdinalIgnoreCase))
-            .ToArray();
-        return named.Length == 0 ? "" : $" A platform name ends with its processor: {string.Join(", ", named)}.";
-    }
+    /// <summary>The names "--platform" takes, for a message.</summary>
+    private static string PlatformNames => string.Join(", ", PlatformCatalog.Names);
+
+    /// <summary>Processors as "--arch" names them, for a message: "x64, arm64".</summary>
+    private static string ProcessorNames(IEnumerable<CpuArchitecture> processors) => string.Join(", ", processors.Select(PlatformCatalog.ArchitectureName));
 
     /// <summary>
-    /// The width of the first column of a list of platforms: the longest name of the catalog
-    /// (linux-standard-riscv64 and linux-embedded-riscv64, 22 characters) and two spaces, so
-    /// that what follows a name starts in the same place on every line.
+    /// The width of the first column of a list of platforms: the longest name with its processor
+    /// (linux-standard riscv64 and linux-embedded riscv64, 22 characters) and two spaces, so
+    /// that what follows starts in the same place on every line.
     /// </summary>
-    public static int PlatformColumnWidth { get; } = PlatformCatalog.Names.Max(name => name.Length) + 2;
+    public static int PlatformColumnWidth { get; } = PlatformCatalog.All.Max(platform => platform.FullName.Length) + 2;
 
     /// <summary>What "cs2x toolchains" says of a compiler that builds a platform with a note (CToolchain.OlderPlatformNote).</summary>
     private const string NewerLibraries = "with a note: its libraries are made for a newer system";
@@ -1310,7 +1358,7 @@ public static class Program
         NativePlatform host = PlatformCatalog.Host();
         foreach (Platform platform in PlatformCatalog.All)
         {
-            string line = PlatformColumn(platform.Name) + platform.Description;
+            string line = PlatformColumn(platform.FullName) + platform.Description;
             if (platform is NativePlatform native)
             {
                 line += native.CpuFeatures.Count > 0 ? "; CPU: " + string.Join(", ", native.CpuFeatures) : "; CPU: the base of the architecture";
@@ -1342,9 +1390,10 @@ public static class Program
             Console.WriteLine(line);
         }
         Console.WriteLine();
-        Console.WriteLine(PlatformCatalog.Find(host.Name) != null
-            ? $"Without --platform: {host.Name} (this machine)."
-            : $"Without --platform: {host.Description}.");
+        Console.WriteLine("A platform is named with --platform, and its processor, where it has one, with --arch: --platform win-11 --arch arm64.");
+        Console.WriteLine(PlatformCatalog.All.Contains(host)
+            ? $"Without --platform, and with --platform {PlatformCatalog.AutoName}: {host.Name} (this machine). Without --arch: {PlatformCatalog.ArchitectureName(host.Architecture)} (this machine)."
+            : $"Without --platform, and with --platform {PlatformCatalog.AutoName}: no platform is {PlatformCatalog.MachineWords(host)}, so the platform has to be named.");
         foreach (Target target in Targets)
         {
             // A target whose programs do not run on a machine has a platform of its own for a command line that names none.
@@ -1406,27 +1455,20 @@ public static class Program
                                          what the shader reads and writes; fxc or dxc compiles
                                          each stage: <Class>.vs.cso, <Class>.ps.cso).
                                          Default: c.
-                  --platform <name>      the platform the program is for. The name of a platform
-                                         for a processor always ends with that processor (-x86,
-                                         -x64, -arm64 or -riscv64); a name without it is not
-                                         accepted.
-                                         Windows: win-xp-x86, win-xp-x64, win-7-x64, win-7-x86,
-                                         win-10-x64, win-10-x86, win-10-arm64, win-11-x64,
-                                         win-11-arm64. Linux: linux-standard-x64,
-                                         linux-standard-arm64 and linux-standard-riscv64 (Linux
-                                         as a PC has it, for each processor; what a Linux
-                                         machine with that processor is), linux-embedded-x64,
-                                         linux-embedded-arm64 and linux-embedded-riscv64 (Linux
-                                         on a device, for each processor; the same, and
-                                         --thread-emulation is allowed). macOS: macos-11-x64
-                                         (macOS 11 and later on a Mac with an Intel processor),
-                                         macos-11-arm64 (the same on a Mac with Apple silicon;
-                                         a Mac builds for both).
+                  --platform <name>      the platform the program is for: a system or a host,
+                                         without its processor (--arch).
+                                         Windows: win-xp, win-7, win-10, win-11. Linux:
+                                         linux-standard (Linux as a PC has it; what a Linux
+                                         machine is), linux-embedded (Linux on a device; the
+                                         same, and --thread-emulation is allowed). macOS:
+                                         macos-11 (macOS 11 and later).
                                          Or a hosted platform, whose programs run inside
                                          a host: wasm-2.0 (WebAssembly), asmjs (asm.js),
-                                         nacl-37-x64, nacl-37-x86 (Native Client) and pnacl-37
-                                         (Portable Native Client), of which only Native Client
-                                         is for a processor. Default: the system of this machine.
+                                         nacl-37 (Native Client) and pnacl-37 (Portable Native
+                                         Client), of which only Native Client is for a
+                                         processor. Or auto, which is the default: the system
+                                         of this machine, and an error on a machine that is
+                                         none of the platforms.
                                          The platform decides what the target may use: for C, the
                                          C standard (C89 always compiles; newer C only where the
                                          platform has it), the CPU features and the oldest system
@@ -1470,6 +1512,17 @@ public static class Program
                                          on, long and ulong from hlsl-6.0 on, and a handful of
                                          functions in a pixel function before hlsl-2.0. What a
                                          version lacks is an error that names the version.
+                  --arch <processor>     the processor the program is for, where its platform
+                                         has one: x64, x86, arm64 or riscv64 (also amd64,
+                                         x86-64, x86_64; i386, i686, win32; aarch64; rv64).
+                                         Default: the processor of this machine. A platform has
+                                         the processors its system has (win-11: x64 and arm64;
+                                         win-10: also x86; linux-standard and linux-embedded:
+                                         x64, arm64, riscv64; macos-11: x64 and arm64; nacl-37:
+                                         x64 and x86), and any other is an error. Not for a
+                                         platform whose programs are for no processor (wasm-2.0,
+                                         asmjs, pnacl-37, and the platforms of the other
+                                         targets).
                   --project <name>       for a solution with several programs: the project
                                          to build, by the name of its project file (with or
                                          without .csproj) or by its path. A solution with one
@@ -1507,7 +1560,7 @@ public static class Program
                                          there. A hosted platform has
                                          one compiler of its own, from its SDK, and auto is that
                                          one: emcc (wasm-2.0), emcc-fastcomp (asmjs), nacl-gcc
-                                         (nacl-37-x64, nacl-37-x86), pnacl-clang (pnacl-37). 'cs2x toolchains'
+                                         (nacl-37), pnacl-clang (pnacl-37). 'cs2x toolchains'
                                          says what was found and what was looked for.
                                          Not for the target js: JavaScript is not compiled.
                                          For the target java: javac (or auto), the Java compiler
@@ -1671,7 +1724,7 @@ public static class Program
                                          ARM64 with GCC and Clang, on 64-bit RISC-V with Clang
                                          and with GCC from version 14 on. Every other
                                          processor, the hosted platforms and a platform whose
-                                         C is C89 (win-xp-x86, win-xp-x64) get the plain C in
+                                         C is C89 (win-xp) get the plain C in
                                          every build. A program that does not depend on how
                                          wide a Vector<T> is prints the same either way. For
                                          the target c only: the targets js, java, python and
@@ -1801,10 +1854,9 @@ public static class Program
                                          run every thread of the program on one thread of the
                                          system, taking turns. It is what a platform without threads
                                          gets; on other platforms it is for testing that path,
-                                         and for a device (linux-embedded-x64, linux-embedded-arm64,
-                                         linux-embedded-riscv64). Refused for a standard Linux
-                                         (linux-standard-x64, linux-standard-arm64,
-                                         linux-standard-riscv64), which every Linux machine is,
+                                         and for a device (linux-embedded). Refused for a
+                                         standard Linux (linux-standard), which every Linux
+                                         machine is,
                                          and for the macOS platforms: they always have real
                                          threads.
                                          Emulated threads behave like real ones before they are

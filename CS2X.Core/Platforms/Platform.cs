@@ -19,26 +19,23 @@ namespace CS2X.Core.Platforms;
 /// of HLSL, the shader model of the graphics hardware that runs a program written as shaders.
 /// Another kind of platform is another subclass, and a target says which platforms it supports.
 ///
-/// Names have the form family-version, or family-version-variant. A platform whose programs
-/// are machine code always has the variant, which is its processor architecture: no name
-/// stands for an architecture it does not say.
-///   win-11-x64, win-10-x86 Windows 11 on x64; Windows 10 on 32-bit x86
-///   linux-standard-x64, linux-embedded-arm64
-///                          Linux as a PC has it on x64; Linux on a device on ARM64. The version
-///                          part names the kind of system, because a Linux program is not built
-///                          for one version of the kernel
-///   macos-11-x64, macos-11-arm64
-///                          macOS 11 and later on an Intel Mac; on a Mac with Apple silicon
-///   wasm-2.0, nacl-37-x64  WebAssembly 2.0; Native Client with Pepper 37 on x64
+/// Names have the form family-version. A name says what system or host the program is for and
+/// never for which processor: where programs are machine code, the processor is named beside the
+/// platform ("cs2x --arch", <see cref="CpuArchitecture"/>), as in IL2X, and one name stands
+/// for the platform on every processor it has (<see cref="FullName"/> is the two together).
+///   win-11, win-10         Windows 11 (x64, arm64); Windows 10 (x64, x86, arm64)
+///   linux-standard, linux-embedded
+///                          Linux as a PC has it; Linux on a device (x64, arm64, riscv64)
+///   macos-11               macOS 11 and later (x64: an Intel Mac; arm64: Apple silicon)
+///   wasm-2.0, nacl-37      WebAssembly 2.0; Native Client with Pepper 37 (x64, x86)
 ///   es-2015, chrome-41     JavaScript ES2015 in any engine; Chrome 41 and later only
 ///   java-25                Java SE 25 and later
 ///   python-3.4, python-2.7 Python 3 from 3.4 on; Python 2.7
 ///   roku-11.5              Roku OS 11.5 and later
 ///   hlsl-5.0               HLSL 5.0: shader model 5.0
 ///   classic_mac-os9        (future example) Mac OS 9
-/// The family may contain "_" but no "-". The variant is the CPU architecture where the platform
-/// has one, left out for the one most machines of that platform have. A platform that never
-/// came in versions has none, and its name is the family alone: asmjs.
+/// The family may contain "_" but no "-". A platform that never came in versions has none, and
+/// its name is the family alone: asmjs.
 ///
 /// A language is not a platform: C, JavaScript and HLSL are targets. A version of a language
 /// that says what the program runs on is one: es-2015 for the target js, hlsl-5.0 for the
@@ -64,19 +61,30 @@ public abstract class Platform
     /// <summary>The version as it is written in the name: "11", "os9". Empty for a platform that never came in versions.</summary>
     public string Version { get; }
 
-    /// <summary>The part after the version, or null: "x86" in "win-10-x86". The processor architecture, for every platform whose programs are machine code.</summary>
+    /// <summary>
+    /// The processor the programs of this platform are machine code for, as "cs2x --arch" names
+    /// it ("x64", "arm64"), or null for a platform whose programs are the same on every machine.
+    /// It is not part of the name: one name has a profile for each of its processors.
+    /// </summary>
     public string? Variant { get; }
 
     /// <summary>One line for people: "Windows 11, x64".</summary>
     public string Description { get; }
 
-    /// <summary>The name the user gives to "cs2x --platform".</summary>
-    public string Name => Family + (Version.Length == 0 ? "" : "-" + Version) + (Variant == null ? "" : "-" + Variant);
+    /// <summary>The name the user gives to "cs2x --platform": "win-11". The processor is no part of it.</summary>
+    public string Name => Family + (Version.Length == 0 ? "" : "-" + Version);
+
+    /// <summary>
+    /// The name and the processor, which together are one profile: "win-11 arm64". The name
+    /// alone for a platform without a processor ("wasm-2.0"). For lists and for messages where
+    /// the processor is the point; a command line gives the two apart ("--platform win-11 --arch arm64").
+    /// </summary>
+    public string FullName => Variant == null ? Name : Name + " " + Variant;
 
     /// <summary>The kind in words, for messages: "native platform".</summary>
     public abstract string KindName { get; }
 
-    public override string ToString() => Name;
+    public override string ToString() => FullName;
 }
 
 public enum OperatingSystemFamily

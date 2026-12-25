@@ -15,13 +15,15 @@ namespace CS2X.Core.Platforms;
 ///   win-11    10.0.22000   x64, arm64                              x64: SSE4.1, CMPXCHG16b, LAHF/SAHF, PrefetchW.
 ///                                                                  arm64: ARMv8.1 atomics
 ///
-/// Every name ends with its architecture, on every system: "win-10-x64", "win-10-x86",
-/// "win-10-arm64". No name stands for an architecture it does not say: "win-10" is no platform.
-/// A command line so means the same on every host, and a system that gets another architecture
-/// later gets another name, with no name changing its meaning. Windows XP for x64
-/// (Windows XP Professional x64 Edition) is a different system version, 5.2, the one of Windows
-/// Server 2003, and so a profile of its own, "win-xp-x64". Windows 11 has no 32-bit x86 edition.
-/// Windows 10 was also made for 32-bit ARM devices; that edition is not a profile.
+/// A name is a system and says nothing of the processor, on every system: "win-10" is Windows
+/// 10 on x64, on 32-bit x86 and on ARM64, each a profile of its own here, and the processor is
+/// named beside the platform ("cs2x --arch", <see cref="FindArchitecture"/>), as in IL2X.
+/// Without it a program is for the processor of the machine that builds it. A name and a
+/// processor that no profile has are an error (<see cref="Find(string, CpuArchitecture?)"/>):
+/// Windows 11 has no 32-bit x86 edition. Windows XP for x64 (Windows XP Professional x64
+/// Edition) is a different system version, 5.2, the one of Windows Server 2003; it is the
+/// profile of "win-xp" for x64. Windows 10 was also made for 32-bit ARM devices; that edition
+/// is not a profile.
 ///
 /// Windows XP names no instruction set: its requirement is a Pentium at 233 MHz, so a program for
 /// Windows XP may not even use SSE. Microsoft's own C libraries for Windows XP (Visual Studio 2017)
@@ -37,19 +39,16 @@ namespace CS2X.Core.Platforms;
 /// rely on differs by the kind of system (<see cref="SystemKind"/>), and that is the name:
 ///
 ///   name                     kind       what a program may rely on
-///   linux-standard-x64       standard   a kernel with its common features and a full C library:
-///   linux-standard-arm64                threads, signals, mapped memory
-///   linux-standard-riscv64
-///   linux-embedded-x64       embedded   the same today; a program may be built with what stands
-///   linux-embedded-arm64                in for a feature (emulated threads)
-///   linux-embedded-riscv64
+///   linux-standard           standard   a kernel with its common features and a full C library:
+///                                       threads, signals, mapped memory
+///   linux-embedded           embedded   the same today; a program may be built with what stands
+///                                       in for a feature (emulated threads)
 ///
 /// The kinds are about what the system has and have nothing to do with processors: each kind
 /// is a profile for every processor a Linux program is built and tested for (x64, ARM64 and
 /// 64-bit RISC-V), and a processor that is added gets both. A Linux machine is the standard
-/// profile of its processor (linux-standard-x64, linux-standard-arm64, linux-standard-riscv64),
-/// and one with a processor that has no profile describes itself (linux-6.6-x86), as a
-/// standard system. Nothing tells a device from a PC, so no machine is ever taken for an
+/// profile of its processor, and one with a processor that has no profile describes itself
+/// (linux-6.6 for x86), as a standard system. Nothing tells a device from a PC, so no machine is ever taken for an
 /// embedded one: a program for a device is built by naming the embedded platform of its
 /// processor. None names an instruction set beyond the architecture.
 ///
@@ -60,7 +59,7 @@ namespace CS2X.Core.Platforms;
 ///   macos-11   11.0      x64, arm64      none
 ///
 /// macOS 11 (Big Sur) is the first macOS for both processors a Mac has had since: Intel (x64)
-/// and Apple silicon (ARM64): "macos-11-x64" and "macos-11-arm64". A Mac is the
+/// and Apple silicon (ARM64), the two profiles of "macos-11". A Mac is the
 /// profile for its own processor, whatever its macOS is from 11 on. Apple names no instruction
 /// set for either processor, so none is claimed: the Clang of Apple's build tools, the only
 /// compiler for macOS, builds for what every Mac of that processor has (x64: a Core 2, the
@@ -74,8 +73,8 @@ namespace CS2X.Core.Platforms;
 ///   wasm-2.0      a WebAssembly 2.0 module with JavaScript   32 bits    yes (the threads feature:
 ///                                                                       shared memory and atomics)
 ///   asmjs         JavaScript in the asm.js subset            32 bits    no
-///   nacl-37-x64   Native Client machine code, Pepper 37,     32 bits    yes
-///   nacl-37-x86   for x64 and for 32-bit x86
+///   nacl-37       Native Client machine code, Pepper 37,     32 bits    yes
+///                 for x64 and for 32-bit x86
 ///   pnacl-37      Portable Native Client bitcode, Pepper 37  32 bits    yes
 ///
 /// WebAssembly is named by the version of its specification, because that is what tells what a
@@ -85,9 +84,9 @@ namespace CS2X.Core.Platforms;
 /// asm.js never came in versions. Native Client is named by its Pepper version, which is also
 /// the oldest Chrome that runs the program, the way a Windows version is the oldest Windows.
 /// Native Client on x64 has 32-bit pointers: the sandbox is 4 GB of addresses. A hosted
-/// platform whose program is machine code has the architecture in its name, as every native
+/// platform whose program is machine code has a profile for each processor, as every native
 /// platform has; one whose program is for no processor (WebAssembly, asm.js, the bitcode of
-/// Portable Native Client) has none to name.
+/// Portable Native Client) has one profile and takes no "--arch".
 ///
 /// JavaScript platforms (<see cref="JavaScriptPlatform"/>): a program for one of them is
 /// JavaScript source, which a JavaScript engine runs.
@@ -293,14 +292,68 @@ public static class PlatformCatalog
         new HlslPlatform(1, 1, "HLSL 1.1: vertex shaders 1.1 and pixel shaders 1.1, Direct3D 8, the oldest HLSL", new[] { HlslDocumentation })
     };
 
-    /// <summary>The names "cs2x --platform" accepts, in catalog order.</summary>
-    public static IReadOnlyList<string> Names { get; } = All.Select(platform => platform.Name).ToArray();
+    /// <summary>The names "cs2x --platform" accepts, in catalog order, each once: a name with several processors has several profiles.</summary>
+    public static IReadOnlyList<string> Names { get; } = All.Select(platform => platform.Name).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+
+    /// <summary>What "cs2x --platform" takes for the platform of the machine that builds, which is also what a command line without the option means.</summary>
+    public const string AutoName = "auto";
+
+    /// <summary>The processors "cs2x --arch" names, in the order a message lists them.</summary>
+    public static IReadOnlyList<CpuArchitecture> Architectures { get; } = new[] { CpuArchitecture.X64, CpuArchitecture.X86, CpuArchitecture.Arm64, CpuArchitecture.RiscV64 };
+
+    /// <summary>
+    /// The processor a value of "cs2x --arch" names, or null. The names and the other spellings
+    /// are those IL2X takes: x64 (amd64, x86-64, x86_64), x86 (i386, i686, win32),
+    /// arm64 (aarch64), riscv64 (rv64). Case does not matter. IL2X also has "arm" for 32-bit
+    /// ARM, which no platform here has.
+    /// </summary>
+    public static CpuArchitecture? FindArchitecture(string name) => name.ToLowerInvariant() switch
+    {
+        "x64" or "amd64" or "x86-64" or "x86_64" => CpuArchitecture.X64,
+        "x86" or "i386" or "i686" or "win32" => CpuArchitecture.X86,
+        "arm64" or "aarch64" => CpuArchitecture.Arm64,
+        "riscv64" or "rv64" => CpuArchitecture.RiscV64,
+        _ => null
+    };
+
+    /// <summary>The processor of the machine CS2X runs on (of its system, not of the .NET process), which a program is built for when no "--arch" is given.</summary>
+    public static CpuArchitecture HostArchitecture { get; } = RuntimeInformation.OSArchitecture switch
+    {
+        Architecture.X64 => CpuArchitecture.X64,
+        Architecture.X86 => CpuArchitecture.X86,
+        Architecture.Arm64 => CpuArchitecture.Arm64,
+        Architecture.RiscV64 => CpuArchitecture.RiscV64,
+        _ => CpuArchitecture.Other
+    };
+
+    /// <summary>True for a name "cs2x --platform" accepts (<see cref="Names"/>, or a JavaScript engine without its version). Case does not matter.</summary>
+    public static bool IsName(string name) => Profiles(name).Count > 0;
+
+    /// <summary>Every profile of a name: one for each processor it has, or the one of a platform without a processor. Empty for no name.</summary>
+    public static IReadOnlyList<Platform> Profiles(string name)
+    {
+        var profiles = All.Where(platform => string.Equals(platform.Name, name, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (profiles.Count == 0) profiles = All.Where(platform => platform is JavaScriptEnginePlatform && string.Equals(platform.Family, name, StringComparison.OrdinalIgnoreCase)).ToList();
+        return profiles;
+    }
+
+    /// <summary>The processor of a profile, or null for a platform whose programs are for no processor.</summary>
+    public static CpuArchitecture? ArchitectureOf(Platform platform) => platform switch
+    {
+        NativePlatform native => native.Architecture,
+        HostedPlatform hosted => hosted.Architecture,
+        _ => null
+    };
+
+    /// <summary>The processors a name has profiles for, in catalog order. Empty for no name and for a platform without a processor.</summary>
+    public static IReadOnlyList<CpuArchitecture> ArchitecturesOf(string name) =>
+        Profiles(name).Select(ArchitectureOf).Where(architecture => architecture != null).Select(architecture => architecture!.Value).ToArray();
 
     /// <summary>
     /// The platforms a program may be built with BoehmGC for ("--gc boehm"): the PC, which is
     /// Windows, Linux and macOS, every version and architecture. This is the one list of them,
     /// and it is a list of what is allowed: a platform that is not on it has PortableGC only.
-    /// No hosted platform is on it (wasm-2.0, asmjs, nacl-37-x64, nacl-37-x86, pnacl-37), nor a
+    /// No hosted platform is on it (wasm-2.0, asmjs, nacl-37, pnacl-37), nor a
     /// machine with any other system, nor any platform that is added, until a rule puts it here
     /// (AGENTS.md, "PortableGC", BoehmGC platforms). BoehmGC is built and tested for these and
     /// for nothing else.
@@ -312,32 +365,54 @@ public static class PlatformCatalog
     public const string BoehmPlatforms = "Windows, Linux and macOS";
 
     /// <summary>
-    /// The platform with this name, or null. Case does not matter. The name is the whole name,
-    /// architecture included: "win-11" is no platform, "win-11-x64" is. A JavaScript engine may be
-    /// named without its version: "chrome" is "chrome-41".
+    /// The profile of this name for this processor, or null. Case does not matter. A JavaScript
+    /// engine may be named without its version: "chrome" is "chrome-41".
+    ///
+    /// Without a processor it is the profile for the processor of the machine CS2X runs on
+    /// (<see cref="HostArchitecture"/>), as "cs2x --platform win-11" without "--arch" is; null
+    /// when the name has no profile for that processor. A platform without a processor is
+    /// found by its name alone, and never with a processor.
     /// </summary>
-    public static Platform? Find(string name)
+    public static Platform? Find(string name, CpuArchitecture? architecture = null)
     {
-        foreach (Platform platform in All)
-        {
-            if (string.Equals(platform.Name, name, StringComparison.OrdinalIgnoreCase)) return platform;
-            if (platform is JavaScriptEnginePlatform && string.Equals(platform.Family, name, StringComparison.OrdinalIgnoreCase)) return platform;
-        }
-        return null;
+        IReadOnlyList<Platform> profiles = Profiles(name);
+        if (profiles.Count == 0) return null;
+        if (ArchitectureOf(profiles[0]) == null) return architecture == null ? profiles[0] : null;
+        CpuArchitecture wanted = architecture ?? HostArchitecture;
+        return profiles.FirstOrDefault(profile => ArchitectureOf(profile) == wanted);
     }
+
+    /// <summary>
+    /// The platform of "cs2x --platform auto", which is also the one of a command line without
+    /// "--platform": the profile of the machine CS2X runs on, for the processor that is named
+    /// or for its own. Null when the machine has no profile for that processor (a system that
+    /// is none of the catalog, a version older than every profile of it, a processor the system
+    /// has no profile for): the platform then has to be named.
+    /// </summary>
+    public static NativePlatform? Auto(CpuArchitecture? architecture, out NativePlatform machine)
+    {
+        NativePlatform host = Host();
+        machine = architecture == null || architecture == host.Architecture
+            ? host
+            : ForHost(host.OperatingSystem, Environment.OSVersion.Version, architecture.Value, architecture == CpuArchitecture.X86 ? 32 : 64, host.Endianness);
+        return All.Contains(machine) ? machine : null;
+    }
+
+    /// <summary>A system at its version and a processor in words, for a message about a machine without a profile: "Windows 6.1 for x64".</summary>
+    public static string MachineWords(NativePlatform machine) =>
+        $"{SystemName(machine.OperatingSystem)} {machine.OperatingSystemVersion.Major}.{Math.Max(0, machine.OperatingSystemVersion.Minor)} for {ArchitectureName(machine.Architecture)}";
 
     /// <summary>
     /// The platform used when none is named: the machine CS2X runs on.
     ///
     /// The host maps to the newest profile that is not newer than its operating system, for its own
-    /// CPU architecture: on x64, Windows 11 (build 22000 or later) is win-11-x64, any other Windows 10 is win-10-x64,
-    /// Windows 7, 8 and 8.1 are win-7-x64, Windows XP and Vista are win-xp-x86 (32-bit) or win-xp-x64. Only
+    /// CPU architecture: Windows 11 (build 22000 or later) is win-11, any other Windows 10 is win-10,
+    /// Windows 7, 8 and 8.1 are win-7, Windows XP and Vista are win-xp. Only
     /// the operating system version is looked at, never the CPU model: the program runs on every
     /// machine that can run that system, not just this one.
-    /// A Linux machine is the standard Linux of its processor (linux-standard-x64, linux-standard-arm64,
-    /// linux-standard-riscv64), whatever its kernel version: a machine is never taken for an embedded
-    /// device, with any processor.
-    /// A Mac with macOS 11 or later is macos-11-x64 (Intel) or macos-11-arm64 (Apple silicon).
+    /// A Linux machine is the standard Linux of its processor (linux-standard), whatever its
+    /// kernel version: a machine is never taken for an embedded device, with any processor.
+    /// A Mac with macOS 11 or later is macos-11, for an Intel processor (x64) or Apple silicon (arm64).
     /// A host without a profile (Linux on a processor that has none, a Mac with an older
     /// macOS) gets a description of itself with no CPU features.
     /// </summary>
@@ -349,16 +424,7 @@ public static class PlatformCatalog
             RuntimeInformation.IsOSPlatform(OSPlatform.OSX) ? OperatingSystemFamily.MacOS :
             OperatingSystemFamily.Other;
 
-        CpuArchitecture architecture = RuntimeInformation.OSArchitecture switch
-        {
-            Architecture.X64 => CpuArchitecture.X64,
-            Architecture.X86 => CpuArchitecture.X86,
-            Architecture.Arm64 => CpuArchitecture.Arm64,
-            Architecture.RiscV64 => CpuArchitecture.RiscV64,
-            _ => CpuArchitecture.Other
-        };
-
-        return ForHost(family, Environment.OSVersion.Version, architecture, IntPtr.Size * 8, BitConverter.IsLittleEndian ? Endianness.Little : Endianness.Big);
+        return ForHost(family, Environment.OSVersion.Version, HostArchitecture, IntPtr.Size * 8, BitConverter.IsLittleEndian ? Endianness.Little : Endianness.Big);
     }
 
     /// <summary>The mapping of <see cref="Host"/>, for a host described by the caller.</summary>

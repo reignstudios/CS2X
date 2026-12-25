@@ -19,7 +19,7 @@ public sealed class JSTargetTests
 
     private static string FreshDirectory(string name)
     {
-        string directory = Path.Combine(JSTestEnvironment.ArtifactsDirectory, "cli", name);
+        string directory = Path.Combine(JSTestEnvironment.ArtifactsDirectory, "cli", TestEnvironment.PathName(name));
         if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
         return directory;
     }
@@ -41,7 +41,7 @@ public sealed class JSTargetTests
         }
 
         // JavaScript does not run on a machine, so a program that names no platform is not for this machine.
-        Assert.Same(PlatformCatalog.Find("es-2015"), JSCompiler.Target.DefaultPlatform);
+        Assert.Same(TestEnvironment.FindPlatform("es-2015"), JSCompiler.Target.DefaultPlatform);
         Assert.Null(CCompiler.Target.DefaultPlatform);
     }
 
@@ -50,9 +50,9 @@ public sealed class JSTargetTests
     {
         Assert.Equal(
             new[] { "es-2015", "chrome-41", "firefox-40", "safari-9", "node-4" },
-            PlatformCatalog.All.OfType<JavaScriptPlatform>().Select(platform => platform.Name));
+            PlatformCatalog.All.OfType<JavaScriptPlatform>().Select(platform => platform.FullName));
 
-        JavaScriptLanguagePlatform general = Assert.IsType<JavaScriptLanguagePlatform>(PlatformCatalog.Find("es-2015"));
+        JavaScriptLanguagePlatform general = Assert.IsType<JavaScriptLanguagePlatform>(TestEnvironment.FindPlatform("es-2015"));
         Assert.Equal("general JavaScript platform", general.KindName);
 
         (string Name, JavaScriptEngine Engine, int Version, string Family)[] engines =
@@ -64,14 +64,14 @@ public sealed class JSTargetTests
         };
         foreach ((string name, JavaScriptEngine engine, int version, string family) in engines)
         {
-            JavaScriptEnginePlatform platform = Assert.IsType<JavaScriptEnginePlatform>(PlatformCatalog.Find(name));
+            JavaScriptEnginePlatform platform = Assert.IsType<JavaScriptEnginePlatform>(TestEnvironment.FindPlatform(name));
             Assert.Equal("JavaScript engine platform", platform.KindName);
             Assert.Equal(engine, platform.Engine);
             Assert.Equal(version, platform.MinimumVersion);
 
             // The engine alone names the oldest version there is a platform for.
-            Assert.Same(platform, PlatformCatalog.Find(family));
-            Assert.Same(platform, PlatformCatalog.Find(name.ToUpperInvariant()));
+            Assert.Same(platform, TestEnvironment.FindPlatform(family));
+            Assert.Same(platform, TestEnvironment.FindPlatform(name.ToUpperInvariant()));
         }
     }
 
@@ -138,11 +138,11 @@ public sealed class JSTargetTests
         string directory = FreshDirectory("platform-" + given);
         Assert.Equal(0, TestEnvironment.CommandLine(Project, "-o", directory, "--platform", given, "--target", "js", "--quiet").ExitCode);
         string text = TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(directory, "HelloWorld.js")));
-        Assert.Contains($"\n * Platform: {name} ({PlatformCatalog.Find(name)!.Description}).\n", text);
+        Assert.Contains($"\n * Platform: {name} ({TestEnvironment.FindPlatform(name)!.Description}).\n", text);
     }
 
     [Theory]
-    [InlineData("js", "win-11-x64", "cs2x: Target 'js' does not support platform 'win-11-x64', which is a native platform. It supports JavaScript platforms (a language level such as es-2015, or one engine such as chrome-41) only.")]
+    [InlineData("js", "win-11 x64", "cs2x: Target 'js' does not support platform 'win-11 x64', which is a native platform. It supports JavaScript platforms (a language level such as es-2015, or one engine such as chrome-41) only.")]
     [InlineData("js", "asmjs", "cs2x: Target 'js' does not support platform 'asmjs', which is a hosted platform. It supports JavaScript platforms (a language level such as es-2015, or one engine such as chrome-41) only.")]
     [InlineData("js", "wasm-2.0", "cs2x: Target 'js' does not support platform 'wasm-2.0', which is a hosted platform.")]
     [InlineData("c", "es-2015", "cs2x: Target 'c' does not support platform 'es-2015', which is a general JavaScript platform. It supports native platforms (an operating system on a CPU) and hosted platforms (WebAssembly, asm.js, Native Client) only.")]

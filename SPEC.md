@@ -306,9 +306,9 @@ On the BrightScript target a `double` or `float` converted to `int` or `long` th
 
 ### A 64-bit integer to `double` or `float` with an older Visual C++ (C target)
 
-The C target writes a conversion between a 64-bit integer and a `double` or `float` as a plain C cast, which is the fastest form, and the C compiler decides what it does. Two older Visual C++ compilers give other results than .NET. `-c msvc` uses them for the older Windows platforms, because it takes the newest Visual C++ on the machine whose libraries are made for the platform (`cs2x toolchains` shows which). GCC, Clang, Visual C++ 14.52 (Visual Studio 2026), the compilers of `wasm-2.0`, `asmjs`, `nacl-37-x64` and `pnacl-37`, the JavaScript target and the Java target give the results of .NET. So does the Python target for a `double`; its `float` is another matter (see "Floating point (Python target)").
+The C target writes a conversion between a 64-bit integer and a `double` or `float` as a plain C cast, which is the fastest form, and the C compiler decides what it does. Two older Visual C++ compilers give other results than .NET. `-c msvc` uses them for the older Windows platforms, because it takes the newest Visual C++ on the machine whose libraries are made for the platform (`cs2x toolchains` shows which). GCC, Clang, Visual C++ 14.52 (Visual Studio 2026), the compilers of `wasm-2.0`, `asmjs`, `nacl-37` and `pnacl-37`, the JavaScript target and the Java target give the results of .NET. So does the Python target for a `double`; its `float` is another matter (see "Floating point (Python target)").
 
-**Visual C++ 14.16 (Visual Studio 2017), the compiler for `win-xp-x64`: a `ulong` of 2^63 or more is rounded twice on its way to a `double` or a `float`.** With and without `--debug`. A `ulong` below 2^63 and every `long` are converted as in .NET.
+**Visual C++ 14.16 (Visual Studio 2017), the compiler for `win-xp` on x64: a `ulong` of 2^63 or more is rounded twice on its way to a `double` or a `float`.** With and without `--debug`. A `ulong` below 2^63 and every `long` are converted as in .NET.
 
 ```csharp
 ulong value = 0x8000000000000401;   // 2^63 + 1025
@@ -317,7 +317,7 @@ double result = value;
 // Visual C++ 14.16:  9223372036854775808   (2^63)
 ```
 
-**Visual C++ 14.44 (Visual Studio 2022), the compiler for `win-7-x64`: in some loops a `long` or `ulong` that is converted to `double` and straight back keeps its value**, where .NET gives the value rounded to the 53 bits a `double` holds. Only in an optimized build: with `--debug` the results are those of .NET. A conversion outside a loop was never seen to differ.
+**Visual C++ 14.44 (Visual Studio 2022), the compiler for `win-7` on x64: in some loops a `long` or `ulong` that is converted to `double` and straight back keeps its value**, where .NET gives the value rounded to the 53 bits a `double` holds. Only in an optimized build: with `--debug` the results are those of .NET. A conversion outside a loop was never seen to differ.
 
 ```csharp
 int same = 0;
@@ -330,7 +330,7 @@ for (int k = 0; k < 1000; k++)
 // Visual C++ 14.44:  same is 1000
 ```
 
-`win-xp-x86` and `win-7-x86` are built with the same two compilers for x86 processors. They were not checked: the machine these results come from runs no x86 program. The conversions are in the test program `Tests/JS/LongRounding`, which runs on the JavaScript target, and in its copy `Tests/Java/LongRounding`, which runs on the Java target.
+`win-xp` and `win-7` for x86 are built with the same two compilers for x86 processors. They were not checked: the machine these results come from runs no x86 program. The conversions are in the test program `Tests/JS/LongRounding`, which runs on the JavaScript target, and in its copy `Tests/Java/LongRounding`, which runs on the Java target.
 
 ### Floating point (Python target)
 

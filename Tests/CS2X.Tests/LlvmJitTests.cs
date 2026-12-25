@@ -201,17 +201,17 @@ public sealed class LlvmJitTests
     [Fact]
     public void It_is_refused_for_another_compiler_another_platform_and_BoehmGC()
     {
-        CCompileResult windows = TestEnvironment.Transpile("Apps/HelloWorld", COutputMode.SingleFile, BuildOptions.Default, platform: PlatformCatalog.Find("win-11-x64"));
-        CCompileResult linux = TestEnvironment.Transpile("Apps/HelloWorld", COutputMode.SingleFile, BuildOptions.Default, platform: PlatformCatalog.Find("linux-standard-x64"));
-        CCompileResult arm = TestEnvironment.Transpile("Apps/HelloWorld", COutputMode.SingleFile, BuildOptions.Default, platform: PlatformCatalog.Find("win-11-arm64"));
+        CCompileResult windows = TestEnvironment.Transpile("Apps/HelloWorld", COutputMode.SingleFile, BuildOptions.Default, platform: TestEnvironment.FindPlatform("win-11 x64"));
+        CCompileResult linux = TestEnvironment.Transpile("Apps/HelloWorld", COutputMode.SingleFile, BuildOptions.Default, platform: TestEnvironment.FindPlatform("linux-standard x64"));
+        CCompileResult arm = TestEnvironment.Transpile("Apps/HelloWorld", COutputMode.SingleFile, BuildOptions.Default, platform: TestEnvironment.FindPlatform("win-11 arm64"));
         var clang = new CToolchain(CCompilerKind.Clang, Path.Combine(Directory, "none", "clang.exe"), "clang version 22.1.3", null);
         var msvc = new CToolchain(CCompilerKind.Msvc, "cl", "19.52.0", null);
         var gcc = new CToolchain(CCompilerKind.Gcc, "gcc", "gcc (GCC) 14.2.0", null);
 
         Assert.Contains("is for Clang", CBuilder.LlvmJitRefusal(windows.Emit!, msvc));
         Assert.Contains("is for Clang", CBuilder.LlvmJitRefusal(linux.Emit!, gcc));
-        Assert.Contains("is not for platform 'linux-standard-x64'", CBuilder.LlvmJitRefusal(linux.Emit!, clang));
-        Assert.Contains("is not for platform 'win-11-arm64'", CBuilder.LlvmJitRefusal(arm.Emit!, clang));
+        Assert.Contains("is not for platform 'linux-standard x64'", CBuilder.LlvmJitRefusal(linux.Emit!, clang));
+        Assert.Contains("is not for platform 'win-11 arm64'", CBuilder.LlvmJitRefusal(arm.Emit!, clang));
         if (OperatingSystem.IsWindows() && TestEnvironment.Portable)
         {
             // A Clang without the LLVM library next to it.

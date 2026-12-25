@@ -109,7 +109,7 @@ internal static class BrowserProgram
 ///   wasm-2.0    Firefox
 ///   asmjs       Firefox, which must also say that it compiled the program as asm.js. This is
 ///               where an asm.js program runs at all: nothing else runs one (BrowserProgram)
-///   nacl-37-x64     Chrome, where the program is a Pepper plugin
+///   nacl-37 x64     Chrome, where the program is a Pepper plugin
 ///   pnacl-37    Chrome, when it has the component that translates the bitcode. A Chrome
 ///               without it says so, and the tests are skipped with what it said
 ///
@@ -158,7 +158,7 @@ public abstract class BrowserAppTests
         string? browser = BrowserHost.Find(Browser, out string note);
         Assert.SkipWhen(browser == null, note);
 
-        HostedPlatform platform = Assert.IsType<HostedPlatform>(PlatformCatalog.Find(PlatformName));
+        HostedPlatform platform = Assert.IsType<HostedPlatform>(TestEnvironment.FindPlatform(PlatformName));
         CToolchain toolchain = TestEnvironment.HostedToolchain(platform);
 
         // A thread program is built with the threads the platform has.
@@ -168,18 +168,18 @@ public abstract class BrowserAppTests
         // A browser that has nothing to run the platform's programs with (a Chrome without the translator of Portable Native Client) says so once.
         if (platform.Code == HostedCode.PortableNativeClient && program != "Apps/HelloWorld")
         {
-            string? refusal = Refusals.GetOrAdd(platform.Name, name => new Lazy<string?>(() =>
+            string? refusal = Refusals.GetOrAdd(platform.FullName, name => new Lazy<string?>(() =>
             {
                 BrowserRun probe = BuildAndRun("Apps/HelloWorld", null, platform, toolchain, browser!, out _);
                 return !probe.Ended && probe.Failure.Contains("is not installed", StringComparison.Ordinal) ? probe.Failure : null;
             })).Value;
-            Assert.SkipWhen(refusal != null, $"The browser does not run programs for platform '{platform.Name}': {refusal}");
+            Assert.SkipWhen(refusal != null, $"The browser does not run programs for platform '{platform.FullName}': {refusal}");
         }
 
         BrowserRun run = BuildAndRun(program, threads, platform, toolchain, browser!, out BuildOptions options);
         Assert.SkipWhen(
             platform.Code == HostedCode.PortableNativeClient && !run.Ended && run.Failure.Contains("is not installed", StringComparison.Ordinal),
-            $"The browser does not run programs for platform '{platform.Name}': {run.Failure}");
+            $"The browser does not run programs for platform '{platform.FullName}': {run.Failure}");
         Assert.True(run.Ended, "The program did not end in the browser.\n" + run.Describe());
 
         string expected;
@@ -241,7 +241,7 @@ public sealed class FirefoxAsmJsTests : BrowserAppTests
 
 public sealed class ChromeNaClTests : BrowserThreadedAppTests
 {
-    protected override string PlatformName => "nacl-37-x64";
+    protected override string PlatformName => "nacl-37 x64";
     protected override BrowserKind Browser => BrowserKind.Chrome;
 }
 

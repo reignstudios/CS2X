@@ -50,7 +50,7 @@ public abstract class JSBrowserTests
 
     public static IEnumerable<TheoryDataRow<string>> EnginePlatforms()
     {
-        foreach (JavaScriptEnginePlatform platform in PlatformCatalog.All.OfType<JavaScriptEnginePlatform>()) yield return new TheoryDataRow<string>(platform.Name);
+        foreach (JavaScriptEnginePlatform platform in PlatformCatalog.All.OfType<JavaScriptEnginePlatform>()) yield return new TheoryDataRow<string>(platform.FullName);
     }
 
     private BrowserRun Run(string program, string? platform, out BuildOptions options)
@@ -102,8 +102,8 @@ public abstract class JSBrowserTests
         // Its own platform is not another engine: the theory above runs that.
         if (platform == OwnPlatform) return;
 
-        JavaScriptEnginePlatform built = Assert.IsType<JavaScriptEnginePlatform>(PlatformCatalog.Find(platform));
-        JavaScriptEnginePlatform own = Assert.IsType<JavaScriptEnginePlatform>(PlatformCatalog.Find(OwnPlatform));
+        JavaScriptEnginePlatform built = Assert.IsType<JavaScriptEnginePlatform>(TestEnvironment.FindPlatform(platform));
+        JavaScriptEnginePlatform own = Assert.IsType<JavaScriptEnginePlatform>(TestEnvironment.FindPlatform(OwnPlatform));
 
         BrowserRun run = Run("Apps/HelloWorld", platform, out _);
         Assert.True(run.Ended, "The page did not report the refusal.\n" + run.Describe());
@@ -112,7 +112,7 @@ public abstract class JSBrowserTests
         // Nothing of the program ran: the page shows the refusal and nothing else.
         Assert.Matches(
             "^" + Regex.Escape($"CS2X: this program was built for {built.EngineName} {built.MinimumVersion} or later and cannot run in {own.EngineName} ") + "\\d+"
-            + Regex.Escape($". Build it for this browser (cs2x --platform {own.Name}) or for any browser (cs2x without --platform).") + "\n$",
+            + Regex.Escape($". Build it for this browser (cs2x --platform {own.FullName}) or for any browser (cs2x without --platform).") + "\n$",
             TestEnvironment.NormalizeNewlines(run.Output));
     }
 }

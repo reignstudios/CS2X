@@ -195,7 +195,7 @@ internal static class TestEnvironment
             + (threads == null ? "" : "-" + threads.Name)
             + (simd ? "" : "-no-simd")
             + (variant == null ? "" : "-" + variant)
-            + (platform == null ? "" : "-" + platform.Name)
+            + (platform == null ? "" : "-" + PathName(platform))
             + (stress ? "" : CollectorSuffixFor(platform));
         return Transpiled.GetOrAdd(folder, _ => new Lazy<CCompileResult>(() =>
         {
@@ -380,7 +380,7 @@ internal static class TestEnvironment
     {
         if (OlderMsvcInThisRun || platform == null || !string.Equals(compiler, "msvc", StringComparison.OrdinalIgnoreCase)) return;
         MsvcSetup? setup = CToolchainLocator.MsvcSetupFor(platform);
-        Assert.SkipWhen(IsOlderMsvc(setup), OlderMsvcReason($"platform '{platform.Name}' is built by {setup?.Name}"));
+        Assert.SkipWhen(IsOlderMsvc(setup), OlderMsvcReason($"platform '{platform.FullName}' is built by {setup?.Name}"));
     }
 
     /// <summary>Skips a test that uses a Visual C++ other than the latest one whatever the machine has: <paramref name="what"/> says which.</summary>
@@ -440,13 +440,61 @@ internal static class TestEnvironment
     public sealed record CommandLineResult(int ExitCode, string Output, string Error);
 
     /// <summary>
+    /// The profile a test names: a platform and its processor as <see cref="Platform.FullName"/>
+    /// has them ("win-10 x64", "nacl-37 x86"), or the name alone of a platform without a
+    /// processor ("wasm-2.0", "chrome-41"). Null for no profile. The rows of the theories name
+    /// profiles this way, in one word of data; the command line takes the two apart
+    /// (<see cref="PlatformArguments"/>). A name with processors and without one is the profile
+    /// for the processor of this machine, as on the command line.
+    /// </summary>
+    public static Platform? FindPlatform(string profile)
+    {
+        int space = profile.IndexOf(' ');
+        if (space < 0) return PlatformCatalog.Find(profile);
+        CpuArchitecture? architecture = PlatformCatalog.FindArchitecture(profile.Substring(space + 1));
+        return architecture == null ? null : PlatformCatalog.Find(profile.Substring(0, space), architecture);
+    }
+
+    /// <summary>What the command line takes for a profile named as <see cref="FindPlatform"/> names it: "--platform win-10 --arch x64", or "--platform wasm-2.0".</summary>
+    public static string[] PlatformArguments(string profile)
+    {
+        int space = profile.IndexOf(' ');
+        return space < 0
+            ? new[] { "--platform", profile }
+            : new[] { "--platform", profile.Substring(0, space), "--arch", profile.Substring(space + 1) };
+    }
+
+    /// <summary>A profile as part of the name of a folder: "win-10-x64".</summary>
+    public static string PathName(Platform platform) => PathName(platform.FullName);
+
+    /// <summary>A profile, named as <see cref="FindPlatform"/> names it, as part of the name of a folder: "win-10-x64".</summary>
+    public static string PathName(string profile) => profile.Replace(' ', '-');
+
+    /// <summary>
     /// Runs the cs2x command line in this process and returns its exit code and what it wrote to
     /// standard output and standard error. One run at a time: the console belongs to the whole
     /// process, and tests run side by side. Every test that runs the command line does it here,
     /// so that none reads what another one wrote.
+    ///
+    /// A value of "--platform" that names a profile with its processor ("win-10 x64", as
+    /// <see cref="FindPlatform"/> takes it) is given to the command line as it takes it:
+    /// "--platform win-10 --arch x64" (<see cref="PlatformArguments"/>).
     /// </summary>
     public static CommandLineResult CommandLine(params string[] arguments)
     {
+        var given = new List<string>();
+        for (int index = 0; index < arguments.Length; index++)
+        {
+            if (arguments[index] == "--platform" && index + 1 < arguments.Length && arguments[index + 1] != null && arguments[index + 1].Contains(' '))
+            {
+                given.AddRange(PlatformArguments(arguments[++index]));
+            }
+            else
+            {
+                given.Add(arguments[index]);
+            }
+        }
+        arguments = given.ToArray();
         lock (CommandLineGate)
         {
             var output = new StringWriter();
@@ -767,7 +815,7 @@ internal static class TestEnvironment
             }
         }
         CToolchain? toolchain = CToolchainLocator.FindHosted(platform);
-        Assert.SkipWhen(toolchain == null, $"The compiler for platform '{platform.Name}' ({CToolchainLocator.HostedName(platform)}) was not found on this machine. {CToolchainLocator.HostedNote(platform)}");
+        Assert.SkipWhen(toolchain == null, $"The compiler for platform '{platform.FullName}' ({CToolchainLocator.HostedName(platform)}) was not found on this machine. {CToolchainLocator.HostedNote(platform)}");
         return toolchain!;
     }
 
@@ -792,7 +840,7 @@ internal static class TestEnvironment
         string article = machine == CpuArchitecture.RiscV64 ? "a" : "an";
         return $"CS2X: this program was built for {Name(built)} processors and this machine has {article} {Name(machine)} processor. " +
             "A CS2X program runs only on the kind of processor it was built for. " +
-            $"Build it for this machine (cs2x --platform), or run it on a machine with {Name(built)} processors.\n";
+            $"Build it for this machine (cs2x --arch), or run it on a machine with {Name(built)} processors.\n";
     }
 
     /// <summary>

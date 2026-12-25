@@ -33,7 +33,7 @@ CToolchain toolchain = CToolchainLocator.Find(compilerName)
 if (toolchain.OperatingSystem != OperatingSystemFamily.Linux || toolchain.Architecture != CpuArchitecture.RiscV64)
     throw new InvalidOperationException($"{toolchain} builds for {toolchain.Triple}, not for Linux on 64-bit RISC-V. CS2X_GCC or CS2X_CLANG names the cross compiler.");
 // What a RISC-V machine is without --platform, and what --platform names on a PC.
-NativePlatform platform = (NativePlatform)PlatformCatalog.Find("linux-standard-riscv64")!;
+NativePlatform platform = (NativePlatform)PlatformCatalog.Find("linux-standard", CpuArchitecture.RiscV64)!;
 if (!ReferenceEquals(platform, PlatformCatalog.ForHost(OperatingSystemFamily.Linux, new Version(6, 6, 36, 0), CpuArchitecture.RiscV64, 64, Endianness.Little)))
     throw new InvalidOperationException("A Linux machine with a 64-bit RISC-V processor is not " + platform.Name + ".");
 if (toolchain.CannotBuildFor(platform) is string refusal) throw new InvalidOperationException(refusal);

@@ -18,7 +18,7 @@ namespace CS2X.Tests;
 ///   the stack and the registers are read
 ///     Windows, PortableGC         AppTests; here in stress mode, with every C compiler
 ///     Windows, BoehmGC            AppTests in a test run with CS2X_TEST_GC=boehm
-///     nacl-37-x64, pnacl-37           HostedAppTests; here in stress mode
+///     nacl-37 x64, pnacl-37           HostedAppTests; here in stress mode
 ///   a shadow stack
 ///     wasm-2.0                    HostedAppTests; ShadowStackTests in stress mode
 ///     asmjs                       FirefoxAsmJsTests (an asm.js program runs in Firefox only)
@@ -30,7 +30,7 @@ public sealed class TryCollectTests
     private const string Program = "Apps/TryCollect";
 
     /// <summary>The hosted platforms whose stack and registers the collector reads, and that this machine runs.</summary>
-    public static readonly string[] StackScanPlatforms = { "nacl-37-x64", "pnacl-37" };
+    public static readonly string[] StackScanPlatforms = { "nacl-37 x64", "pnacl-37" };
 
     /// <summary>True when the programs of the hosted platforms are built and run in this test run (TheoryWhen).</summary>
     public static bool HostedInThisRun => TestEnvironment.HostedInThisRun;
@@ -67,7 +67,7 @@ public sealed class TryCollectTests
     [MemberData(nameof(Hosted))]
     public void On_a_hosted_platform_whose_stack_is_read_they_survive_a_collection_at_every_allocation(string name)
     {
-        HostedPlatform platform = Assert.IsType<HostedPlatform>(PlatformCatalog.Find(name));
+        HostedPlatform platform = Assert.IsType<HostedPlatform>(TestEnvironment.FindPlatform(name));
         CToolchain toolchain = TestEnvironment.HostedToolchain(platform);
 
         BuildOptions options = TestEnvironment.RequiredOptions(Program);
@@ -76,7 +76,7 @@ public sealed class TryCollectTests
         Assert.DoesNotContain(CEmitter.ShadowStackDefine, compiled.Emit!.Defines);
 
         CBuildResult built = CBuilder.Build(compiled.Emit, toolchain);
-        Assert.True(built.Success, $"Building for {platform.Name} failed:\n{built.Log}");
+        Assert.True(built.Success, $"Building for {platform.FullName} failed:\n{built.Log}");
         Assert.True(built.RunCommand.Count > 0, "Nothing on this machine runs the program: " + built.CannotRun);
 
         ProcessResult run = built.Run(Array.Empty<string>(), TimeSpan.FromMinutes(10));

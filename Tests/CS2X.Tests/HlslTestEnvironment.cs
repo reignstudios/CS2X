@@ -38,7 +38,7 @@ internal static class HlslTestEnvironment
     /// <summary>Every version of HLSL the target has, oldest first.</summary>
     public static IEnumerable<string> Platforms()
     {
-        return PlatformCatalog.All.OfType<HlslPlatform>().OrderBy(platform => platform.Major).ThenBy(platform => platform.Minor).Select(platform => platform.Name);
+        return PlatformCatalog.All.OfType<HlslPlatform>().OrderBy(platform => platform.Major).ThenBy(platform => platform.Minor).Select(platform => platform.FullName);
     }
 
     /// <summary>The versions from <paramref name="major"/>.<paramref name="minor"/> on.</summary>
@@ -47,7 +47,7 @@ internal static class HlslTestEnvironment
         return Platforms().Where(name => Find(name).IsAtLeast(major, minor));
     }
 
-    public static HlslPlatform Find(string platform) => Assert.IsType<HlslPlatform>(PlatformCatalog.Find(platform));
+    public static HlslPlatform Find(string platform) => Assert.IsType<HlslPlatform>(TestEnvironment.FindPlatform(platform));
 
     public static string ProjectDirectory(string project) => Path.Combine(ShadersDirectory, project.Replace('/', Path.DirectorySeparatorChar));
 

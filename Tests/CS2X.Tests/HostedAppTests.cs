@@ -17,7 +17,7 @@ namespace CS2X.Tests;
 ///
 /// Each platform has one compiler, from an SDK that CS2X finds and does not install
 /// (CToolchainLocator.FindHosted). A platform whose SDK is not on the machine is reported as
-/// skipped, with what was looked for. A program nothing here can run (nacl-37-x86 on a 64-bit
+/// skipped, with what was looked for. A program nothing here can run (nacl-37 x86 on a 64-bit
 /// machine: the SDK's loader for it is a 32-bit Linux or Windows program of its own kind) is
 /// built and not run.
 ///
@@ -39,7 +39,7 @@ public sealed class HostedAppTests
         {
             // An asm.js program is run in a browser only (FirefoxAsmJsTests).
             if (platform.Code == HostedCode.AsmJs) continue;
-            foreach (string app in TestEnvironment.AppNames()) yield return new TheoryDataRow<string, string>(platform.Name, app);
+            foreach (string app in TestEnvironment.AppNames()) yield return new TheoryDataRow<string, string>(platform.FullName, app);
         }
     }
 
@@ -47,7 +47,7 @@ public sealed class HostedAppTests
     [MemberData(nameof(Builds))]
     public void Builds_and_where_this_machine_runs_it_prints_the_expected_output(string name, string app)
     {
-        HostedPlatform platform = Assert.IsType<HostedPlatform>(PlatformCatalog.Find(name));
+        HostedPlatform platform = Assert.IsType<HostedPlatform>(TestEnvironment.FindPlatform(name));
         CToolchain toolchain = TestEnvironment.HostedToolchain(platform);
 
         string program = "Apps/" + app;
@@ -56,7 +56,7 @@ public sealed class HostedAppTests
         Assert.True(compiled.Success, "Transpiling failed:\n" + string.Join("\n", compiled.Diagnostics));
 
         CBuildResult built = CBuilder.Build(compiled.Emit!, toolchain);
-        Assert.True(built.Success, $"Building for {platform.Name} failed:\n{built.Log}");
+        Assert.True(built.Success, $"Building for {platform.FullName} failed:\n{built.Log}");
         TestEnvironment.AssertNoUninitializedRead(built);
 
         if (built.RunCommand.Count == 0)
@@ -83,7 +83,7 @@ public sealed class HostedAppTests
     [InlineData("asmjs")]
     public void An_asm_js_program_is_built_with_its_page_and_run_by_nothing_but_a_browser(string name)
     {
-        HostedPlatform platform = Assert.IsType<HostedPlatform>(PlatformCatalog.Find(name));
+        HostedPlatform platform = Assert.IsType<HostedPlatform>(TestEnvironment.FindPlatform(name));
         CToolchain toolchain = TestEnvironment.HostedToolchain(platform);
         Assert.NotNull(toolchain.Tools);
         Assert.Empty(toolchain.Tools!.RunCommand);

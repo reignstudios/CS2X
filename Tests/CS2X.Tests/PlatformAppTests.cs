@@ -7,26 +7,26 @@ namespace CS2X.Tests;
 
 /// <summary>
 /// The test applications built for the platforms this machine's own Windows 11 x64 build does not
-/// cover: an older Windows (win-xp-x86, win-xp-x64, win-7-x64) and 32-bit x86 (win-xp-x86, win-7-x86,
-/// win-10-x86). Visual C++ only: it is the one compiler with a setup for each of them, and the
+/// cover: an older Windows (win-xp x86, win-xp x64, win-7 x64) and 32-bit x86 (win-xp x86, win-7 x86,
+/// win-10 x86). Visual C++ only: it is the one compiler with a setup for each of them, and the
 /// platform picks which Visual C++ (CToolchainLocator.Find("msvc", platform)).
 ///
 /// What this shows: the generated C, the runtime and the garbage collector compile with that compiler for that
 /// platform (Visual Studio 2017 with Windows SDK 7.1A in C89 mode for Windows XP, x87 arithmetic
-/// without SSE2 for win-xp-x86 and win-7-x86, 32-bit pointers), and the program prints what .NET
+/// without SSE2 for win-xp x86 and win-7 x86, 32-bit pointers), and the program prints what .NET
 /// prints. The 64-bit programs run on this machine, which runs programs made for any older
 /// Windows; that they run on the old system itself is not shown here. The 32-bit programs are
 /// built and not run on a 64-bit machine: a CS2X program runs only on the kind of processor
 /// it was built for, and the test verifies that the program says so and ends
 /// (TestEnvironment.RunsHere). What they print is verified on an x86 machine only.
 ///
-/// Each application is built with what it requires and with every check on. win-xp-x86 also gets
+/// Each application is built with what it requires and with every check on. win-xp x86 also gets
 /// multi-file output, because it is the platform furthest from the machine of the test run.
 /// A platform no Visual C++ on the machine can build for is reported as skipped.
 /// </summary>
 public sealed class PlatformAppTests
 {
-    private static readonly string[] Platforms = { "win-xp-x86", "win-xp-x64", "win-7-x64", "win-7-x86", "win-10-x86" };
+    private static readonly string[] Platforms = { "win-xp x86", "win-xp x64", "win-7 x64", "win-7 x86", "win-10 x86" };
 
     public static IEnumerable<TheoryDataRow<string, string, string, bool>> Builds()
     {
@@ -41,7 +41,7 @@ public sealed class PlatformAppTests
                 foreach (BuildOptions options in combinations)
                 {
                     yield return new TheoryDataRow<string, string, string, bool>(platform, app, options.Name, false);
-                    if (platform == "win-xp-x86") yield return new TheoryDataRow<string, string, string, bool>(platform, app, options.Name, true);
+                    if (platform == "win-xp x86") yield return new TheoryDataRow<string, string, string, bool>(platform, app, options.Name, true);
                 }
             }
         }
@@ -52,7 +52,7 @@ public sealed class PlatformAppTests
     public void Builds_and_where_this_machine_runs_it_prints_the_expected_output(string name, string app, string optionsName, bool multiFile)
     {
         Assert.SkipUnless(OperatingSystem.IsWindows(), "Needs Windows.");
-        NativePlatform platform = Assert.IsType<NativePlatform>(PlatformCatalog.Find(name));
+        NativePlatform platform = Assert.IsType<NativePlatform>(TestEnvironment.FindPlatform(name));
         TestEnvironment.SkipOlderMsvc("msvc", platform);
         CToolchain? toolchain = CToolchainLocator.Find("msvc", platform);
         Assert.SkipWhen(toolchain == null, "Visual C++ was not found on this machine.");

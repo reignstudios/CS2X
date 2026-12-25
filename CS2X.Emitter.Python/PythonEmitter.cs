@@ -75,7 +75,7 @@ public sealed partial class PythonEmitter
         _options = options;
         Platform platform = options.Platform ?? PythonCompiler.DefaultPlatform;
         _platform = platform as PythonPlatform
-            ?? throw new PythonEmitException($"Platform '{platform.Name}' is a {platform.KindName}; the Python target builds for Python platforms only.");
+            ?? throw new PythonEmitException($"Platform '{platform.FullName}' is a {platform.KindName}; the Python target builds for Python platforms only.");
         _types = OrderTypes(program);
 
         foreach (IRType type in _types)

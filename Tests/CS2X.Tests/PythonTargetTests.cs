@@ -27,7 +27,7 @@ public sealed class PythonTargetTests
 
     private static string FreshDirectory(string name)
     {
-        string directory = Path.Combine(PythonTestEnvironment.ArtifactsDirectory, "cli", name);
+        string directory = Path.Combine(PythonTestEnvironment.ArtifactsDirectory, "cli", TestEnvironment.PathName(name));
         if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
         return directory;
     }
@@ -47,12 +47,12 @@ public sealed class PythonTargetTests
         Assert.Same(PythonCompiler.Target, Target.Find(CS2X.CLI.Program.Targets, "PYTHON"));
         Assert.Equal("Python platforms (Python 3 as python-3.4, Python 2.7 as python-2.7)", PythonCompiler.Target.SupportedPlatforms);
 
-        PythonPlatform python3 = Assert.IsType<PythonPlatform>(PlatformCatalog.Find(Python3));
-        PythonPlatform python2 = Assert.IsType<PythonPlatform>(PlatformCatalog.Find(Python2));
+        PythonPlatform python3 = Assert.IsType<PythonPlatform>(TestEnvironment.FindPlatform(Python3));
+        PythonPlatform python2 = Assert.IsType<PythonPlatform>(TestEnvironment.FindPlatform(Python2));
         Assert.Equal(new[] { python3, python2 }, PlatformCatalog.All.OfType<PythonPlatform>());
-        Assert.Equal(PythonTestEnvironment.PlatformNames, PlatformCatalog.All.OfType<PythonPlatform>().Select(platform => platform.Name));
+        Assert.Equal(PythonTestEnvironment.PlatformNames, PlatformCatalog.All.OfType<PythonPlatform>().Select(platform => platform.FullName));
         Assert.Equal("Python platform", python3.KindName);
-        Assert.Same(python2, PlatformCatalog.Find("PYTHON-2.7"));
+        Assert.Same(python2, TestEnvironment.FindPlatform("PYTHON-2.7"));
         Assert.Equal((3, 4, "Python 3.4"), (python3.Major, python3.Minor, python3.VersionName));
         Assert.Equal((2, 7, "Python 2.7"), (python2.Major, python2.Minor, python2.VersionName));
 
@@ -167,7 +167,7 @@ public sealed class PythonTargetTests
     }
 
     [Theory]
-    [InlineData("python", "win-11-x64", "cs2x: Target 'python' does not support platform 'win-11-x64', which is a native platform. It supports Python platforms (Python 3 as python-3.4, Python 2.7 as python-2.7) only.")]
+    [InlineData("python", "win-11 x64", "cs2x: Target 'python' does not support platform 'win-11 x64', which is a native platform. It supports Python platforms (Python 3 as python-3.4, Python 2.7 as python-2.7) only.")]
     [InlineData("python", "wasm-2.0", "cs2x: Target 'python' does not support platform 'wasm-2.0', which is a hosted platform.")]
     [InlineData("python", "es-2015", "cs2x: Target 'python' does not support platform 'es-2015', which is a general JavaScript platform.")]
     [InlineData("python", "java-25", "cs2x: Target 'python' does not support platform 'java-25', which is a Java platform.")]
@@ -279,8 +279,8 @@ public sealed class PythonTargetTests
         foreach (PythonPlatform platform in PlatformCatalog.All.OfType<PythonPlatform>())
         {
             PythonInterpreter? python = PythonRunner.Find(platform);
-            if (python != null) Assert.Contains($"\npython ({platform.Name}): {python.Path} (Python {python.Version}); runs the target python\n", toolchains.Output);
-            else Assert.Contains($"\npython ({platform.Name}): not found. ", toolchains.Output);
+            if (python != null) Assert.Contains($"\npython ({platform.FullName}): {python.Path} (Python {python.Version}); runs the target python\n", toolchains.Output);
+            else Assert.Contains($"\npython ({platform.FullName}): not found. ", toolchains.Output);
         }
     }
 

@@ -96,7 +96,7 @@ public sealed partial class BrightScriptEmitter
         _options = options;
         Platform platform = options.Platform ?? BrightScriptCompiler.DefaultPlatform;
         _platform = platform as RokuPlatform
-            ?? throw new BrightScriptEmitException($"Platform '{platform.Name}' is a {platform.KindName}; the BrightScript target builds for Roku platforms only.");
+            ?? throw new BrightScriptEmitException($"Platform '{platform.FullName}' is a {platform.KindName}; the BrightScript target builds for Roku platforms only.");
         _tryCatch = WritesTryCatch(options);
         _continue = HasContinue(_platform);
         _types = OrderTypes(program);

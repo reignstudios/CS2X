@@ -27,7 +27,7 @@ public sealed class BrightScriptTargetTests
 
     private static string FreshDirectory(string name)
     {
-        string directory = Path.Combine(BrightScriptTestEnvironment.ArtifactsDirectory, "cli", name);
+        string directory = Path.Combine(BrightScriptTestEnvironment.ArtifactsDirectory, "cli", TestEnvironment.PathName(name));
         if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
         return directory;
     }
@@ -52,10 +52,10 @@ public sealed class BrightScriptTargetTests
         Assert.Same(BrightScriptCompiler.Target, Target.Find(CS2X.CLI.Program.Targets, "BrightScript"));
         Assert.Equal("Roku platforms (Roku OS from a version on: roku-11.5, roku-9.4, roku-7.1)", BrightScriptCompiler.Target.SupportedPlatforms);
 
-        RokuPlatform roku = Assert.IsType<RokuPlatform>(PlatformCatalog.Find(Roku));
+        RokuPlatform roku = Assert.IsType<RokuPlatform>(TestEnvironment.FindPlatform(Roku));
         Assert.Same(roku, PlatformCatalog.All.OfType<RokuPlatform>().First());
         Assert.Equal("Roku platform", roku.KindName);
-        Assert.Same(roku, PlatformCatalog.Find("ROKU-11.5"));
+        Assert.Same(roku, TestEnvironment.FindPlatform("ROKU-11.5"));
         Assert.Equal((11, 5), (roku.Major, roku.Minor));
         Assert.Equal(Roku, BrightScriptTestEnvironment.PlatformName);
 
@@ -165,7 +165,7 @@ public sealed class BrightScriptTargetTests
     }
 
     [Theory]
-    [InlineData("brightscript", "win-11-x64", "cs2x: Target 'brightscript' does not support platform 'win-11-x64', which is a native platform. It supports Roku platforms (Roku OS from a version on: roku-11.5, roku-9.4, roku-7.1) only.")]
+    [InlineData("brightscript", "win-11 x64", "cs2x: Target 'brightscript' does not support platform 'win-11 x64', which is a native platform. It supports Roku platforms (Roku OS from a version on: roku-11.5, roku-9.4, roku-7.1) only.")]
     [InlineData("brightscript", "wasm-2.0", "cs2x: Target 'brightscript' does not support platform 'wasm-2.0', which is a hosted platform.")]
     [InlineData("brightscript", "es-2015", "cs2x: Target 'brightscript' does not support platform 'es-2015', which is a general JavaScript platform.")]
     [InlineData("brightscript", "java-25", "cs2x: Target 'brightscript' does not support platform 'java-25', which is a Java platform.")]

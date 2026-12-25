@@ -104,7 +104,7 @@ public sealed class LinuxStartTests
             Ends("Linux", unnamed,
                 $"CS2X: this program was built for {built64} processors and this machine has another kind of processor. " +
                 "A CS2X program runs only on the kind of processor it was built for. " +
-                $"Build it for this machine (cs2x --platform), or run it on a machine with {built64} processors.\n");
+                $"Build it for this machine (cs2x --arch), or run it on a machine with {built64} processors.\n");
         }
 
         // Another system, whatever its processor.

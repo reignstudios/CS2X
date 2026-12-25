@@ -8,8 +8,8 @@ using Xunit;
 namespace CS2X.Tests;
 
 /// <summary>
-/// On a Mac, the test programs built for the Mac with the other processor: macos-11-arm64 on a
-/// Mac with an Intel processor, macos-11-x64 on one with Apple silicon. The one Clang of Apple's
+/// On a Mac, the test programs built for the Mac with the other processor: macos-11 arm64 on a
+/// Mac with an Intel processor, macos-11 x64 on one with Apple silicon. The one Clang of Apple's
 /// build tools builds for both (DOCS.md, "Compilers"), so every Mac tests the build for the
 /// other. The classes are <see cref="MacAppTests"/>, <see cref="MacOptionAppTests"/>,
 /// <see cref="MacThreadAppTests"/> and <see cref="MacSimdTests"/>, which build what the Clang
@@ -46,7 +46,7 @@ internal static class MacOtherProcessor
 
     /// <summary>The platform of the Mac with the other processor than this one's, or null where this is not a Mac.</summary>
     public static NativePlatform? Platform => !OperatingSystem.IsMacOS() ? null
-        : PlatformCatalog.Find(TestEnvironment.MachineProcessor == CpuArchitecture.Arm64 ? "macos-11-x64" : "macos-11-arm64") as NativePlatform;
+        : TestEnvironment.FindPlatform(TestEnvironment.MachineProcessor == CpuArchitecture.Arm64 ? "macos-11 x64" : "macos-11 arm64") as NativePlatform;
 
     public static string? PackageDirectory
     {
@@ -188,12 +188,12 @@ public sealed class MacAppTests
 
         // Both processors of a Mac, whatever oldest macOS the SDK of the tools names for itself: a newer Xcode names a
         // newer one than the platforms have, and they are built all the same (CToolchain.OlderPlatformNote).
-        Assert.Null(clang.CannotBuildFor(PlatformCatalog.Find("macos-11-x64")!));
-        Assert.Null(clang.CannotBuildFor(PlatformCatalog.Find("macos-11-arm64")!));
+        Assert.Null(clang.CannotBuildFor(TestEnvironment.FindPlatform("macos-11 x64")!));
+        Assert.Null(clang.CannotBuildFor(TestEnvironment.FindPlatform("macos-11 arm64")!));
         Assert.Null(clang.CannotBuildFor(PlatformCatalog.Host()));
-        Assert.NotNull(clang.CannotBuildFor(PlatformCatalog.Find("linux-standard-x64")!));
+        Assert.NotNull(clang.CannotBuildFor(TestEnvironment.FindPlatform("linux-standard x64")!));
         Assert.Equal(clang.MinimumOperatingSystemVersion != null && clang.MinimumOperatingSystemVersion > new Version(11, 0),
-            clang.OlderPlatformNote(PlatformCatalog.Find("macos-11-arm64")!) != null);
+            clang.OlderPlatformNote(TestEnvironment.FindPlatform("macos-11 arm64")!) != null);
     }
 
     public static IEnumerable<TheoryDataRow<string, bool>> Builds()
