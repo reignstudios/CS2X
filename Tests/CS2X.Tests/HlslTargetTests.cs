@@ -736,7 +736,8 @@ public sealed class HlslTargetTests
     [InlineData("--optimization-level", "the compiler of HLSL optimizes a shader as it always does")]
     [InlineData("--no-simd", "the vectors of a shader are the ones of HLSL, which the graphics hardware computes")]
     [InlineData("--simd-level", "a shader is not built for a processor: the graphics hardware computes it, and its vectors are the ones of HLSL")]
-    [InlineData("--simd-vector256", "a shader is not built for a processor: the graphics hardware computes it, and its vectors are the ones of HLSL")]
+    [InlineData("--simd-vector", "a shader is not built for a processor: the graphics hardware computes it, and its vectors are the ones of HLSL")]
+    [InlineData("--simd-extension", "a shader is not built for a processor: the graphics hardware computes it, and its vectors are the ones of HLSL")]
     [InlineData("--null-checks", "a shader has no exceptions and no references")]
     [InlineData("--no-try-catch", "a shader has no exceptions")]
     [InlineData("--checks", "a shader has no exceptions and no references")]
@@ -751,7 +752,8 @@ public sealed class HlslTargetTests
         if (option == "--collections") arguments.Add("speed");
         if (option == "--optimization-level") arguments.Add("3");
         if (option == "--simd-level") arguments.Add("x86-64-v2");
-        if (option == "--simd-vector256") arguments.Add("avx2");
+        if (option == "--simd-vector") arguments.Add("vector256=avx2");
+        if (option == "--simd-extension") arguments.Add("aes");
         string output = Path.Combine(HlslTestEnvironment.ArtifactsDirectory, "cli-refused" + option);
         arguments.Add("-o");
         arguments.Add(output);

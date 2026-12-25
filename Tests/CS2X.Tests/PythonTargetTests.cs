@@ -204,8 +204,9 @@ public sealed class PythonTargetTests
     [InlineData("--no-simd", null, "a Python program computes the vector types in Python: it has no SIMD to turn off")]
     [InlineData("--simd-level", "x86-64-v3", "a Python program is not built for a processor: the Python that runs it decides which instructions compute it")]
     [InlineData("--simd-level", "none", "a Python program is not built for a processor: the Python that runs it decides which instructions compute it")]
-    [InlineData("--simd-vector", "avx2", "a Python program is not built for a processor: the Python that runs it decides which instructions compute it")]
-    [InlineData("--simd-vector256", "none", "a Python program is not built for a processor: the Python that runs it decides which instructions compute it")]
+    [InlineData("--simd-vector", "vector=avx2", "a Python program is not built for a processor: the Python that runs it decides which instructions compute it")]
+    [InlineData("--simd-vector", "vector256=software", "a Python program is not built for a processor: the Python that runs it decides which instructions compute it")]
+    [InlineData("--simd-extension", "aes", "a Python program is not built for a processor: the Python that runs it decides which instructions compute it")]
 
     [InlineData("--thread-emulation", null, "a Python program has the threads of Python and does not emulate threads")]
     [InlineData("--thread-emulation=stackful", null, "a Python program has the threads of Python and does not emulate threads")]

@@ -219,12 +219,96 @@ static void cs2x_require_own_processor(void)
 }
 #endif
 
+/*
+ * The width of vector registers (AGENTS.md, "Vectors and SIMD").
+ *
+ * A program runs on the processors it was built for, and nothing asks a processor whether
+ * it has the instructions of the level and the extensions of the build: the one who builds
+ * names them. Two extensions are about how wide the vector registers are, which is not a
+ * matter of having an instruction: a program that is wrong about the width runs, and
+ * computes other numbers without a fault. So the program asks for the width before it does
+ * anything else, as the programs of IL2X do.
+ *
+ * SVE (cs2x --simd-extension sve, and the extensions that bring it): the program is built
+ * for registers of 128 bits (-msve-vector-bits=128), which is how wide a Vector<T> of ARM64
+ * is. A processor can have wider ones. Linux gives a thread the width it is asked for
+ * (The Linux kernel: "Scalable Vector Extension support for AArch64 Linux", PR_SVE_SET_VL):
+ * every processor with SVE runs at 128 bits, a thread started later has the width of the
+ * thread that starts it, and the registers of NEON keep their content. So the width is set
+ * here, on the first thread. Windows has no call that sets it: there the program reads the
+ * width from the processor (the instruction RDVL; the compiler, which was told the width,
+ * would answer for itself) and ends where it is not 128 bits, or where Windows keeps no SVE
+ * registers for a program (IsProcessorFeaturePresent, PF_ARM_SVE_INSTRUCTIONS_AVAILABLE).
+ *
+ * zvl256b of RISC-V (cs2x --simd-extension zvl256b): the compiler sets the length of a
+ * vector of 256 bits without asking, and a processor with registers of 128 bits then
+ * computes with the first half of each vector. The program reads the width of the
+ * registers (the register vlenb, in bytes) and ends where it is below 256 bits.
+ */
+#if defined(__aarch64__) && defined(__ARM_FEATURE_SVE) && defined(CS2X_LINUX)
+#include <sys/prctl.h>
+#if !defined(PR_SVE_SET_VL)
+#define PR_SVE_SET_VL 50
+#define PR_SVE_GET_VL 51
+#endif
+static void cs2x_require_sve_width(void)
+{
+    /* The lower 16 bits are the width in bytes; an error where the processor or the system has no SVE. */
+    int width = prctl(PR_SVE_GET_VL);
+    if (width >= 0 && (width & 0xffff) != 16) width = prctl(PR_SVE_SET_VL, 16);
+    if (width >= 0 && (width & 0xffff) == 16) return;
+    fputs(width < 0
+        ? "CS2X: this program was built with a SIMD extension that has SVE (cs2x --simd-extension), and this processor or system has no SVE. Build it without the extension, or run it on a machine with SVE.\n"
+        : "CS2X: this program was built for SVE registers of 128 bits, and the system did not set that width.\n", stderr);
+    fflush(stderr);
+    exit(70);
+}
+#define CS2X_REQUIRE_SVE_WIDTH 1
+#elif defined(__aarch64__) && defined(__ARM_FEATURE_SVE) && defined(_WIN32)
+extern int __stdcall IsProcessorFeaturePresent(unsigned long feature);
+static void cs2x_require_sve_width(void)
+{
+    size_t width = 0;
+    /* PF_ARM_SVE_INSTRUCTIONS_AVAILABLE */
+    if (IsProcessorFeaturePresent(46))
+    {
+        __asm__ volatile("rdvl %0, #1" : "=r"(width));
+        if (width == 16) return;
+    }
+    fputs(width == 0
+        ? "CS2X: this program was built with a SIMD extension that has SVE (cs2x --simd-extension), and this processor or system has no SVE. Build it without the extension, or run it on a machine with SVE.\n"
+        : "CS2X: this program was built for SVE registers of 128 bits, and this processor has wider ones, which Windows cannot set to that width.\n", stderr);
+    fflush(stderr);
+    exit(70);
+}
+#define CS2X_REQUIRE_SVE_WIDTH 1
+#endif
+
+#if defined(__riscv) && defined(__riscv_zvl256b) && (defined(__GNUC__) || defined(__clang__))
+static void cs2x_require_rvv_width(void)
+{
+    unsigned long width = 0;
+    __asm__ volatile("csrr %0, vlenb" : "=r"(width));
+    if (width >= 32) return;
+    fprintf(stderr, "CS2X: this program was built with the SIMD extension zvl256b (cs2x --simd-extension), for vector registers of at least 256 bits, and this processor has registers of %lu bits. Build it without the extension, or run it on a machine with such registers.\n", width * 8);
+    fflush(stderr);
+    exit(70);
+}
+#define CS2X_REQUIRE_RVV_WIDTH 1
+#endif
+
 void cs2x_runtime_init(const cs2x_type* string_type)
 {
     /* volatile keeps compilers from folding (and rejecting) the divisions by zero */
     volatile double zero = 0.0;
 #if defined(CS2X_PROCESSOR)
     cs2x_require_own_processor();
+#endif
+#if defined(CS2X_REQUIRE_SVE_WIDTH)
+    cs2x_require_sve_width();
+#endif
+#if defined(CS2X_REQUIRE_RVV_WIDTH)
+    cs2x_require_rvv_width();
 #endif
     cs2x_gc_init();
 #if defined(CS2X_GC_PORTABLE) /* cs2x-feature: gc-portable */

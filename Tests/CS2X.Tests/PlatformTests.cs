@@ -678,70 +678,160 @@ public sealed class PlatformTests
     private const string LevelV3 = LevelV2 + " -mavx -mavx2 -mbmi -mbmi2 -mf16c -mfma -mlzcnt -mmovbe -mxsave";
     private const string LevelV4 = LevelV3 + " -mavx512f -mavx512bw -mavx512cd -mavx512dq -mavx512vl";
 
-    // A set stands for the level of x64 processors of its number, and each has the options of the sets below it.
-    // win-10-x64 already has -mcx16 and -msahf (above), which are of x86-64-v2, so the set adds the rest: an option is given once.
+    private static readonly string[] NoExtensions = Array.Empty<string>();
+
+    // A level has the options of the levels below it. win-10-x64 already has -mcx16 and -msahf (above), which are of
+    // x86-64-v2, so the level adds the rest: an option is given once.
     [Theory]
-    [InlineData(CSimdSet.None, "")]
-    [InlineData(CSimdSet.Sse2, "")]
-    [InlineData(CSimdSet.Sse42, LevelV2)]
-    [InlineData(CSimdSet.Avx2, LevelV3 + " -ffp-contract=off")]
-    [InlineData(CSimdSet.Avx512, LevelV4 + " -ffp-contract=off")]
-    public void GCC_and_Clang_get_the_features_of_the_highest_set_of_a_vector_type(CSimdSet set, string options)
+    [InlineData(CSimdLevel.None, "")]
+    [InlineData(CSimdLevel.V1, "")]
+    [InlineData(CSimdLevel.V2, LevelV2)]
+    [InlineData(CSimdLevel.V3, LevelV3 + " -ffp-contract=off")]
+    [InlineData(CSimdLevel.V4, LevelV4 + " -ffp-contract=off")]
+    public void GCC_and_Clang_get_the_features_of_the_level_the_program_is_built_for(CSimdLevel level, string options)
     {
         NativePlatform platform = Platform("win-10-x64");
-        Assert.Equal(options, string.Join(" ", CBuilder.SimdSetOptions(LinuxGcc, platform, set)));
-        Assert.Equal(options, string.Join(" ", CBuilder.SimdSetOptions(LinuxClang, platform, set)));
-        Assert.Equal(options, string.Join(" ", CBuilder.SimdSetOptions(ClangForMsvc, platform, set)));
+        Assert.Equal(options, string.Join(" ", CBuilder.SimdOptions(LinuxGcc, platform, level, NoExtensions)));
+        Assert.Equal(options, string.Join(" ", CBuilder.SimdOptions(LinuxClang, platform, level, NoExtensions)));
+        Assert.Equal(options, string.Join(" ", CBuilder.SimdOptions(ClangForMsvc, platform, level, NoExtensions)));
 
         // A platform that guarantees less gets what it lacks as well (win-7-x64: no CMPXCHG16B and no LAHF-SAHF).
-        string seven = string.Join(" ", CBuilder.SimdSetOptions(LinuxGcc, Platform("win-7-x64"), set));
-        Assert.Equal(set >= CSimdSet.Sse42 ? "-mcx16 -msahf " + options : options, seven);
+        string seven = string.Join(" ", CBuilder.SimdOptions(LinuxGcc, Platform("win-7-x64"), level, NoExtensions));
+        Assert.Equal(level >= CSimdLevel.V2 ? "-mcx16 -msahf " + options : options, seven);
+    }
+
+    // An extension is one option of GCC and Clang, after those of the level; the option that forbids fusing stays the last.
+    [Theory]
+    [InlineData(CSimdLevel.V1, "aes,pclmulqdq,sha,serialize", "-maes -mpclmul -msha -mserialize")]
+    [InlineData(CSimdLevel.V2, "gfni", LevelV2 + " -mgfni")]
+    [InlineData(CSimdLevel.V3, "aes,pclmulqdq,vpclmulqdq,vaes,avxvnni,avxvnniint8,avxvnniint16,avxifma,avxneconvert,sha512,sm3,sm4",
+        LevelV3 + " -maes -mpclmul -mvpclmulqdq -mvaes -mavxvnni -mavxvnniint8 -mavxvnniint16 -mavxifma -mavxneconvert -msha512 -msm3 -msm4 -ffp-contract=off")]
+    [InlineData(CSimdLevel.V4, "avx512vbmi,avx512vbmi2,avx512vnni,avx512ifma,avx512bitalg,avx512vpopcntdq,avx512vp2intersect,avx512bf16",
+        LevelV4 + " -mavx512vbmi -mavx512vbmi2 -mavx512vnni -mavx512ifma -mavx512bitalg -mavx512vpopcntdq -mavx512vp2intersect -mavx512bf16 -ffp-contract=off")]
+    public void GCC_and_Clang_get_one_option_for_each_extension_of_x64(CSimdLevel level, string extensions, string options)
+    {
+        NativePlatform platform = Platform("win-10-x64");
+        string[] names = extensions.Split(',');
+        Assert.Equal(options, string.Join(" ", CBuilder.SimdOptions(LinuxGcc, platform, level, names)));
+        Assert.Equal(options, string.Join(" ", CBuilder.SimdOptions(LinuxClang, platform, level, names)));
+        Assert.Equal(options, string.Join(" ", CBuilder.SimdOptions(ClangForMsvc, platform, level, names)));
+
+        // Visual C++ has no option for an extension: it is given the one of the level.
+        Assert.Equal(CBuilder.SimdOptions(Msvc, platform, level, NoExtensions), CBuilder.SimdOptions(Msvc, platform, level, names));
+
+        // Every extension of x64 has its option.
+        Assert.All(CEmitter.SimdExtensions.Where(extension => extension.Processor == CpuArchitecture.X64), extension => Assert.True(CBuilder.X64ExtensionOptions.ContainsKey(extension.Name), extension.Name));
     }
 
     [Theory]
-    [InlineData(CSimdSet.None, 1944, "")]
-    [InlineData(CSimdSet.Sse2, 1944, "")]
-    [InlineData(CSimdSet.Sse42, 1944, "/arch:SSE4.2")]
-    [InlineData(CSimdSet.Sse42, 1939, "")] // before Visual Studio 2022 17.10 there is no /arch:SSE4.2
-    [InlineData(CSimdSet.Avx2, 1928, "/arch:AVX2")]
-    [InlineData(CSimdSet.Avx512, 1928, "/arch:AVX512")]
-    public void MSVC_gets_the_arch_option_of_the_highest_set_of_a_vector_type(CSimdSet set, int version, string options)
+    [InlineData(CSimdLevel.None, 1944, "")]
+    [InlineData(CSimdLevel.V1, 1944, "")]
+    [InlineData(CSimdLevel.V2, 1944, "/arch:SSE4.2")]
+    [InlineData(CSimdLevel.V2, 1939, "")] // before Visual Studio 2022 17.10 there is no /arch:SSE4.2
+    [InlineData(CSimdLevel.V3, 1928, "/arch:AVX2")]
+    [InlineData(CSimdLevel.V4, 1928, "/arch:AVX512")]
+    public void MSVC_gets_the_arch_option_of_the_level_the_program_is_built_for(CSimdLevel level, int version, string options)
     {
         var toolchain = new CToolchain(CCompilerKind.Msvc, "msvc", "test", null) { MsvcVersion = version };
-        Assert.Equal(options, string.Join(" ", CBuilder.SimdSetOptions(toolchain, Platform("win-10-x64"), set)));
+        Assert.Equal(options, string.Join(" ", CBuilder.SimdOptions(toolchain, Platform("win-10-x64"), level, NoExtensions)));
     }
 
-    // NEON is part of every ARM64 processor, so it needs no option. SVE2 is not: its set is the architecture
-    // that has it, ARMv9. The vector extension of RISC-V is not part of
-    // every one: its two sets are the two architectures GCC and Clang are told to build for.
+    // ARM64: NEON is part of every such processor, so the level armv8-a needs no option. The level armv9-a is the
+    // architecture, built without SVE and SVE2, which the compilers switch on with its name although they are options
+    // of a processor. An extension is a part of the architecture option, and some make it a later architecture.
     [Theory]
-    [InlineData(CSimdSet.None, CpuArchitecture.Arm64, "")]
-    [InlineData(CSimdSet.Neon, CpuArchitecture.Arm64, "")]
-    [InlineData(CSimdSet.Sve2, CpuArchitecture.Arm64, "-march=armv9-a")]
-    [InlineData(CSimdSet.None, CpuArchitecture.RiscV64, "")]
-    [InlineData(CSimdSet.Rvv, CpuArchitecture.RiscV64, "-march=rv64gcv")]
-    [InlineData(CSimdSet.Rvv256, CpuArchitecture.RiscV64, "-march=rv64gcv_zvl256b")]
-    public void The_sets_of_ARM64_need_no_option_and_those_of_RISC_V_are_an_architecture(CSimdSet set, CpuArchitecture processor, string options)
+    [InlineData(CSimdLevel.ArmV8A, "", "", "")]
+    [InlineData(CSimdLevel.ArmV9A, "", "-march=armv9-a+nosve", "-march=armv9-a+nosve")]
+    [InlineData(CSimdLevel.ArmV9A, "sve", "-march=armv9-a+sve+nosve2 -msve-vector-bits=128", "-march=armv9-a+sve+nosve2 -msve-vector-bits=128")]
+    [InlineData(CSimdLevel.ArmV9A, "sve,sve2", "-march=armv9-a+sve+sve2 -msve-vector-bits=128", "-march=armv9-a+sve+sve2 -msve-vector-bits=128")]
+    [InlineData(CSimdLevel.ArmV9A, "aes,sve,sve2,svebitperm", "-march=armv9-a+crypto+sve+sve2+sve2-bitperm -msve-vector-bits=128", "-march=armv9-a+aes+sve+sve2+sve2-bitperm -msve-vector-bits=128")]
+    [InlineData(CSimdLevel.ArmV8A, "aes,sha", "-march=armv8-a+crypto", "-march=armv8-a+aes+sha2")]
+    [InlineData(CSimdLevel.ArmV8A, "crc32", "-march=armv8-a+crc", "-march=armv8-a+crc")]
+    [InlineData(CSimdLevel.ArmV8A, "dp", "-march=armv8.2-a+dotprod", "-march=armv8-a+dotprod")]
+    [InlineData(CSimdLevel.ArmV8A, "rdm", "-march=armv8-a+rdma", "-march=armv8.1-a")]
+    [InlineData(CSimdLevel.ArmV8A, "sha3,sm4", "-march=armv8.2-a+sha3+sm4", "-march=armv8-a+sha3+sm4")]
+    [InlineData(CSimdLevel.ArmV8A, "sve", "-march=armv8-a+sve -msve-vector-bits=128", "-march=armv8-a+sve -msve-vector-bits=128")]
+    [InlineData(CSimdLevel.ArmV8A, "sve,sve2,sveaes,svepmull128", "-march=armv8-a+sve+sve2+sve2-aes -msve-vector-bits=128", "-march=armv8-a+sve+sve2+sve2-aes -msve-vector-bits=128")]
+    [InlineData(CSimdLevel.ArmV8A, "sve,sve2,svesha3,svesm4", "-march=armv8.2-a+sve+sve2+sve2-sha3+sve2-sm4 -msve-vector-bits=128", "-march=armv8-a+sve+sve2+sve2-sha3+sve2-sm4 -msve-vector-bits=128")]
+    [InlineData(CSimdLevel.ArmV8A, "fcma,jscvt", "-march=armv8.3-a", "-march=armv8.3-a")]
+    [InlineData(CSimdLevel.ArmV8A, "frintts,fcma", "-march=armv8.5-a", "-march=armv8.5-a")]
+    [InlineData(CSimdLevel.ArmV8A, "i8mm,bf16", "-march=armv8.2-a+i8mm+bf16", "-march=armv8-a+i8mm+bf16")]
+    [InlineData(CSimdLevel.ArmV8A, "fp16,fp16fml", "-march=armv8.2-a+fp16+fp16fml", "-march=armv8-a+fp16+fp16fml")]
+    [InlineData(CSimdLevel.ArmV8A, "lut,faminmax", "-march=armv8-a+lut+faminmax", "-march=armv8-a+lut+faminmax")]
+    [InlineData(CSimdLevel.ArmV8A, "sme2,smef64f64", "-march=armv8-a+sme2+sme-f64f64", "-march=armv8-a+sme2+sme-f64f64")]
+    public void The_levels_and_the_extensions_of_ARM64_are_the_architecture_GCC_and_Clang_are_told(CSimdLevel level, string extensions, string gcc, string clang)
     {
-        NativePlatform platform = PlatformCatalog.ForHost(OperatingSystemFamily.Linux, new Version(6, 6), processor, 64, Endianness.Little);
-        Assert.Equal(processor, platform.Architecture);
-        Assert.Equal(options, string.Join(" ", CBuilder.SimdSetOptions(LinuxGcc, platform, set)));
-        Assert.Equal(options, string.Join(" ", CBuilder.SimdSetOptions(Clang("clang version 23.1.6 (Fedora 23.1.6-1.fc45)"), platform, set)));
-        Assert.Empty(CBuilder.SimdSetOptions(Msvc, platform, set));
+        NativePlatform platform = PlatformCatalog.ForHost(OperatingSystemFamily.Linux, new Version(6, 6), CpuArchitecture.Arm64, 64, Endianness.Little);
+        string[] names = extensions.Length == 0 ? NoExtensions : extensions.Split(',');
+        Assert.Equal(gcc, string.Join(" ", CBuilder.SimdOptions(LinuxGcc, platform, level, names)));
+        Assert.Equal(clang, string.Join(" ", CBuilder.SimdOptions(LinuxClang, platform, level, names)));
+
+        // A platform whose processors are of ARMv8.1 is not told less than that, and is not told that architecture a
+        // second time: it has the option already (CBuilder.CpuOptions).
+        NativePlatform eleven = Platform("win-11-arm64");
+        Assert.True(eleven.Has(CpuFeature.ArmV81Atomics));
+        Assert.Contains("-march=armv8.1-a", CBuilder.CpuOptions(ClangForMsvc, eleven));
+        string windows = string.Join(" ", CBuilder.SimdOptions(ClangForMsvc, eleven, level, names));
+        Assert.Equal(clang == "-march=armv8.1-a" ? "" : clang.Replace("-march=armv8-a", "-march=armv8.1-a"), windows);
+
+        // Visual C++ has the level armv9-a from Visual Studio 2022 17.10 on, and no option for an extension.
+        var old = new CToolchain(CCompilerKind.Msvc, "msvc", "test", null) { MsvcVersion = 1939 };
+        var current = new CToolchain(CCompilerKind.Msvc, "msvc", "test", null) { MsvcVersion = 1944 };
+        Assert.Empty(CBuilder.SimdOptions(old, eleven, level, names));
+        Assert.Equal(level == CSimdLevel.ArmV9A ? "/arch:armv9.0" : "", string.Join(" ", CBuilder.SimdOptions(current, eleven, level, names)));
+
+        // A Mac: the processor Clang builds for there has what the first processor of Apple has, so nothing of it is
+        // named; what came later is added to that processor. A build for armv9-a names the architecture there too.
+        NativePlatform mac = PlatformCatalog.ForHost(OperatingSystemFamily.MacOS, new Version(15, 0), CpuArchitecture.Arm64, 64, Endianness.Little);
+        string apple = string.Join(" ", CBuilder.SimdOptions(LinuxClang, mac, level, names));
+        if (level == CSimdLevel.ArmV9A) Assert.Equal(clang, apple);
+        else
+        {
+            string later = string.Concat(new[] { "i8mm", "bf16", "lut", "faminmax", "sme2" }.Where(names.Contains).Select(name => "+" + name)) + (names.Contains("smef64f64") ? "+sme-f64f64" : "");
+            Assert.Equal(later.Length == 0 ? "" : "-mcpu=apple-m1" + later, apple);
+        }
+    }
+
+    [Fact]
+    public void Visual_Cpp_refuses_a_program_with_SVE()
+    {
+        const string refusal = "Visual C++ cannot build a program with SVE (the SIMD extensions sve, sve2, svesha3, svesm4, sveaes, svepmull128 and svebitperm): it has no SVE vectors. Build the program with Clang (--compiler clang), or without the extension.";
+        Assert.Equal(refusal, CBuilder.SimdRefusal(Msvc, new[] { "sve" }));
+        Assert.Equal(refusal, CBuilder.SimdRefusal(Msvc, CEmitter.SimdExtensionsOf(new[] { "svebitperm" }, CpuArchitecture.Arm64)));
+        Assert.Null(CBuilder.SimdRefusal(Msvc, new[] { "aes", "crc32", "dp" }));
+        Assert.Null(CBuilder.SimdRefusal(Msvc, NoExtensions));
+        foreach (CToolchain toolchain in new[] { LinuxGcc, LinuxClang, ClangForMsvc }) Assert.Null(CBuilder.SimdRefusal(toolchain, new[] { "sve", "sve2" }));
+    }
+
+    // The vector extension of RISC-V is not part of every such processor: the level is the architecture GCC and Clang are
+    // told to build for, and an extension is a part of its name, in the order the compilers take them.
+    [Theory]
+    [InlineData(CSimdLevel.None, "", "")]
+    [InlineData(CSimdLevel.Rv64Gcv, "", "-march=rv64gcv")]
+    [InlineData(CSimdLevel.Rv64Gcv, "zvl256b", "-march=rv64gcv_zvl256b")]
+    [InlineData(CSimdLevel.Rv64Gcv, "zbs,zba", "-march=rv64gcv_zba_zbs")]
+    [InlineData(CSimdLevel.Rv64Gcv, "zvl256b,zbc,zbb,zba,zbs", "-march=rv64gcv_zba_zbb_zbc_zbs_zvl256b")]
+    public void The_level_and_the_extensions_of_RISC_V_are_an_architecture(CSimdLevel level, string extensions, string options)
+    {
+        NativePlatform platform = PlatformCatalog.ForHost(OperatingSystemFamily.Linux, new Version(6, 6), CpuArchitecture.RiscV64, 64, Endianness.Little);
+        string[] names = extensions.Length == 0 ? NoExtensions : extensions.Split(',');
+        Assert.Equal(options, string.Join(" ", CBuilder.SimdOptions(LinuxGcc, platform, level, names)));
+        Assert.Equal(options, string.Join(" ", CBuilder.SimdOptions(Clang("clang version 23.1.6 (Fedora 23.1.6-1.fc45)"), platform, level, names)));
+        Assert.Empty(CBuilder.SimdOptions(Msvc, platform, level, names));
 
         // A Clang before version 23 compiles correct C wrongly for the vector extension with its SLP vectorizer
         // (CBuilder.ClangRiscVVectorFault), so it is used without it there, and only there. A Clang whose version
         // is not known is taken to be one of them.
         // The option is one of the optimized build and comes after -O2: Clang takes the last of the two.
-        string faulty = options.Length > 0 && processor == CpuArchitecture.RiscV64 ? "-O2 -fno-slp-vectorize" : "-O2";
+        string faulty = level == CSimdLevel.Rv64Gcv ? "-O2 -fno-slp-vectorize" : "-O2";
         foreach (string banner in new[] { "Bianbu clang version 18.1.8 (11bb1)", "Debian clang version 14.0.6", "clang version 22.1.0", "test" })
         {
             Assert.True(CBuilder.ClangRiscVVectorFault(Clang(banner)), banner);
-            Assert.Equal(options, string.Join(" ", CBuilder.SimdSetOptions(Clang(banner), platform, set)));
-            Assert.Equal(faulty, string.Join(" ", CBuilder.OptimizeOptions(Clang(banner), platform, set)));
+            Assert.Equal(options, string.Join(" ", CBuilder.SimdOptions(Clang(banner), platform, level, names)));
+            Assert.Equal(faulty, string.Join(" ", CBuilder.OptimizeOptions(Clang(banner), platform, level)));
         }
-        Assert.Equal("-O2", string.Join(" ", CBuilder.OptimizeOptions(Clang("clang version 23.1.6 (Fedora 23.1.6-1.fc45)"), platform, set)));
-        Assert.Equal("-O2", string.Join(" ", CBuilder.OptimizeOptions(Clang("Bianbu clang version 18.1.8 (11bb1)"), Platform("linux-standard-x64"), CSimdSet.Avx2)));
+        Assert.Equal("-O2", string.Join(" ", CBuilder.OptimizeOptions(Clang("clang version 23.1.6 (Fedora 23.1.6-1.fc45)"), platform, level)));
+        Assert.Equal("-O2", string.Join(" ", CBuilder.OptimizeOptions(Clang("Bianbu clang version 18.1.8 (11bb1)"), Platform("linux-standard-x64"), CSimdLevel.V3)));
         Assert.Equal(18, CBuilder.ClangVersion(Clang("Bianbu clang version 18.1.8 (11bb1)")));
         Assert.False(CBuilder.ClangRiscVVectorFault(Clang("clang version 23.1.6 (Fedora 23.1.6-1.fc45)")));
         Assert.False(CBuilder.ClangRiscVVectorFault(Clang("clang version 24.0.0")));
@@ -753,8 +843,7 @@ public sealed class PlatformTests
         // known is not given it. GCC 14 to 16 multiply and add float vectors in one instruction for the vector
         // extension, whatever they are told (CBuilder.GccRiscVVectorFuses): no option is for that.
         CToolchain Gcc(string banner) => new(CCompilerKind.Gcc, "gcc", banner, null);
-        bool vectorExtension = options.Length > 0 && processor == CpuArchitecture.RiscV64;
-        string grouped = !vectorExtension ? options : options + (set == CSimdSet.Rvv256 ? " -mrvv-max-lmul=m2" : " -mrvv-max-lmul=m4");
+        string grouped = level != CSimdLevel.Rv64Gcv ? options : options + (names.Contains("zvl256b") ? " -mrvv-max-lmul=m2" : " -mrvv-max-lmul=m4");
         var compilers = new (string Banner, bool Groups, bool Fuses)[]
         {
             ("gcc (Debian 12.2.0-14+deb12u1) 12.2.0", false, false),
@@ -774,10 +863,10 @@ public sealed class PlatformTests
             Assert.Equal(groups, CBuilder.GccRiscVVectorGroups(Gcc(banner)));
             Assert.Equal(banner.Contains(" 14.1.") || banner.Contains(" 14.2."), CBuilder.GccRiscVVectorGroupsFault(Gcc(banner)));
             Assert.Equal(fuses, CBuilder.GccRiscVVectorFuses(Gcc(banner)));
-            Assert.Equal(groups ? grouped : options, string.Join(" ", CBuilder.SimdSetOptions(Gcc(banner), platform, set)));
-            Assert.Equal("-O2", string.Join(" ", CBuilder.OptimizeOptions(Gcc(banner), platform, set)));
+            Assert.Equal(groups ? grouped : options, string.Join(" ", CBuilder.SimdOptions(Gcc(banner), platform, level, names)));
+            Assert.Equal("-O2", string.Join(" ", CBuilder.OptimizeOptions(Gcc(banner), platform, level)));
         }
-        Assert.Equal("-O2", string.Join(" ", CBuilder.OptimizeOptions(LinuxGcc, platform, set)));
+        Assert.Equal("-O2", string.Join(" ", CBuilder.OptimizeOptions(LinuxGcc, platform, level)));
         Assert.Equal(new Version(14, 2), CBuilder.GccFullVersion(Gcc("riscv64-linux-gnu-gcc-14 (Bianbu 14.2.0-4ubuntu2~24.04bb1) 14.2.0")));
         Assert.Equal(new Version(16, 2), CBuilder.GccFullVersion(Gcc("gcc (GCC) 16.2.1 20261105 (Red Hat 16.2.1-3)")));
         Assert.Equal(new Version(15, 2), CBuilder.GccFullVersion(Gcc("riscv64-linux-gnu-gcc-15 (Ubuntu 15.2.0-14ubuntu1~24~ppa1) 15.2.0")));
@@ -787,14 +876,6 @@ public sealed class PlatformTests
         Assert.False(CBuilder.GccRiscVVectorFuses(Clang("Bianbu clang version 18.1.8 (11bb1)")));
         Assert.False(CBuilder.GccRiscVVectorGroups(Clang("Bianbu clang version 18.1.8 (11bb1)")));
         Assert.False(CBuilder.GccRiscVVectorGroupsFault(Clang("Bianbu clang version 18.1.8 (11bb1)")));
-        if (processor == CpuArchitecture.Arm64)
-        {
-            foreach (string windows in new[] { "win-10-arm64", "win-11-arm64" })
-            {
-                Assert.Equal(options, string.Join(" ", CBuilder.SimdSetOptions(ClangForMsvc, Platform(windows), set)));
-                Assert.Empty(CBuilder.SimdSetOptions(Msvc, Platform(windows), set));
-            }
-        }
     }
 
     [Fact]
@@ -811,15 +892,15 @@ public sealed class PlatformTests
 
         foreach (CS2X.Core.Platforms.Platform platform in PlatformCatalog.All.Append(linuxArm64).Append(linuxRiscV))
         {
-            // The sets of the processor of a platform that is a machine, and of no other: a hosted platform has none.
-            bool Has(CSimdSet set) => platform is NativePlatform native && native.Architecture == CEmitter.SimdSetProcessor(set);
+            // The levels and the sets of the processor of a platform that is a machine, and of no other: a hosted platform has none.
+            bool Has(CpuArchitecture? processor) => platform is NativePlatform native && native.Architecture == processor;
             bool x64 = platform is NativePlatform { Architecture: CpuArchitecture.X64 };
             foreach (CToolchain toolchain in new[] { LinuxGcc, LinuxClang, ClangForMsvc, Msvc })
             {
                 // The builder gives nothing for another processor, whatever it is asked.
-                foreach (CSimdSet set in Enum.GetValues<CSimdSet>())
+                foreach (CSimdLevel level in Enum.GetValues<CSimdLevel>())
                 {
-                    if (!Has(set)) Assert.Empty(CBuilder.SimdSetOptions(toolchain, platform, set));
+                    if (!Has(CEmitter.SimdLevelProcessor(level))) Assert.Empty(CBuilder.SimdOptions(toolchain, platform, level, NoExtensions));
                 }
             }
 
@@ -831,13 +912,12 @@ public sealed class PlatformTests
             foreach (CSimdLevel level in Enum.GetValues<CSimdLevel>())
             {
                 if (level == CSimdLevel.None) continue;
-                CSimdSet set = CEmitter.SimdLevelSet(level);
-                Assert.Equal((int)level, (int)set);
+                CpuArchitecture? of = CEmitter.SimdLevelProcessor(level);
                 string? problem = CEmitter.SimdProblem(new CEmitterOptions { SimdLevel = level }, platform);
-                Assert.Equal(Has(set), problem == null);
-                if (!Has(set)) Assert.StartsWith($"Option '--simd-level' sets the level of {Kind(CEmitter.SimdSetProcessor(set))} processors a program is built for, and platform '{platform.Name}' ", problem);
+                Assert.Equal(Has(of), problem == null);
+                if (!Has(of)) Assert.StartsWith($"Option '--simd-level' sets the level of {Kind(of)} processors a program is built for, and platform '{platform.Name}' ", problem);
 
-                // The level is refused as the level after it has become the sets of the vector types as well.
+                // The level is refused as the level after it has given the vector types their sets as well.
                 var applied = new CEmitterOptions { SimdLevel = level };
                 applied.ApplySimdLevel();
                 Assert.Equal(problem, CEmitter.SimdProblem(applied, platform));
@@ -849,21 +929,23 @@ public sealed class PlatformTests
             }
             foreach (CEmitter.SimdVectorType type in CEmitter.SimdVectorTypes)
             {
-                // The set "none" asks for nothing, as the level "none" does, also once the level has given every type that set.
+                // The set "software" asks for nothing, as the level "none" does, also once the level has given every type that set.
                 var plain = new CEmitterOptions();
-                type.Give(plain, CSimdSet.None);
+                type.Give(plain, CSimdSet.Software);
                 Assert.Null(CEmitter.SimdProblem(plain, platform));
                 plain.ApplySimdLevel();
                 Assert.Null(CEmitter.SimdProblem(plain, platform));
 
-                foreach (CSimdSet set in Enum.GetValues<CSimdSet>())
+                foreach (CSimdSet set in CEmitter.SimdSetsOf(type))
                 {
-                    if (set == CSimdSet.None) continue;
+                    if (set == CSimdSet.Software) continue;
                     var options = new CEmitterOptions();
                     type.Give(options, set);
+                    if (set == CSimdSet.Rvv256) options.SimdExtensions.Add("zvl256b");
+                    CpuArchitecture? of = CEmitter.SimdSetProcessor(set);
                     string? problem = CEmitter.SimdProblem(options, platform);
-                    Assert.Equal(Has(set), problem == null);
-                    if (!Has(set)) Assert.StartsWith($"Option '{type.Option}' gives a vector type the SIMD instructions of {Kind(CEmitter.SimdSetProcessor(set))} processors, and platform '{platform.Name}' ", problem);
+                    Assert.Equal(Has(of), problem == null);
+                    if (!Has(of)) Assert.StartsWith($"Option '--simd-vector' gives a vector type the SIMD instructions of {Kind(of)} processors, and platform '{platform.Name}' ", problem);
 
                     // And the sets of the types, in the same way.
                     options.Simd = false;
@@ -871,27 +953,35 @@ public sealed class PlatformTests
                     Assert.Null(CEmitter.SimdProblem(options, platform));
                 }
 
+                // A set whose registers are wider than the type is no set for it, on any platform of its processor.
+                foreach (CSimdSet set in Enum.GetValues<CSimdSet>().Except(CEmitter.SimdSetsOf(type)))
+                {
+                    var options = new CEmitterOptions();
+                    type.Give(options, set);
+                    if (Has(CEmitter.SimdSetProcessor(set))) Assert.StartsWith($"'{type.Key}={CEmitter.SimdSetName(set)}': the registers of ", CEmitter.SimdProblem(options, platform));
+                }
+
                 // A level of one processor with a set of another is refused for the one the platform is not for.
                 if (x64)
                 {
                     var two = new CEmitterOptions { SimdLevel = CSimdLevel.V3 };
                     type.Give(two, CSimdSet.Neon);
-                    Assert.StartsWith($"Option '{type.Option}' gives a vector type the SIMD instructions of ARM64 processors, and platform '{platform.Name}' ", CEmitter.SimdProblem(two, platform));
+                    Assert.StartsWith($"Option '--simd-vector' gives a vector type the SIMD instructions of ARM64 processors, and platform '{platform.Name}' ", CEmitter.SimdProblem(two, platform));
                 }
             }
         }
         Assert.Equal("Option '--simd-level' sets the level of x64 processors a program is built for, and platform 'win-10-arm64' is for another kind of processor. Leave the option out, or build for an x64 platform (--platform).",
             CEmitter.SimdProblem(new CEmitterOptions { SimdLevel = CSimdLevel.V3 }, Platform("win-10-arm64")));
-        Assert.Equal("Option '--simd-vector256' gives a vector type the SIMD instructions of x64 processors, and platform 'wasm-2.0' is a hosted platform, whose host decides what a program may contain. Leave the option out, or build for an x64 platform (--platform).",
+        Assert.Equal("Option '--simd-vector' gives a vector type the SIMD instructions of x64 processors, and platform 'wasm-2.0' is a hosted platform, whose host decides what a program may contain. Leave the option out, or build for an x64 platform (--platform).",
             CEmitter.SimdProblem(new CEmitterOptions { SimdVector256 = CSimdSet.Avx2 }, PlatformCatalog.Find("wasm-2.0")!));
         Assert.Equal("Option '--simd-level' sets the level of ARM64 processors a program is built for, and platform 'win-11-x64' is for another kind of processor. Leave the option out, or build for an ARM64 platform (--platform).",
             CEmitter.SimdProblem(new CEmitterOptions { SimdLevel = CSimdLevel.ArmV8A }, Platform("win-11-x64")));
         Assert.Equal("Option '--simd-vector' gives a vector type the SIMD instructions of 64-bit RISC-V processors, and platform 'win-11-arm64' is for another kind of processor. Leave the option out, or build for a 64-bit RISC-V platform, which so far is a Linux machine with such a processor.",
             CEmitter.SimdProblem(new CEmitterOptions { SimdVector = CSimdSet.Rvv256 }, Platform("win-11-arm64")));
-        Assert.Equal("Option '--simd-vector128' gives a vector type the SIMD instructions of ARM64 processors, and platform 'asmjs' is a hosted platform, whose host decides what a program may contain. Leave the option out, or build for an ARM64 platform (--platform).",
+        Assert.Equal("Option '--simd-vector' gives a vector type the SIMD instructions of ARM64 processors, and platform 'asmjs' is a hosted platform, whose host decides what a program may contain. Leave the option out, or build for an ARM64 platform (--platform).",
             CEmitter.SimdProblem(new CEmitterOptions { SimdVector128 = CSimdSet.Neon }, PlatformCatalog.Find("asmjs")!));
-        Assert.Null(CEmitter.SimdProblem(new CEmitterOptions { SimdLevel = CSimdLevel.ArmV8A, SimdVector512 = CSimdSet.None }, Platform("win-11-arm64")));
-        Assert.Null(CEmitter.SimdProblem(new CEmitterOptions { SimdLevel = CSimdLevel.Rv64Gcv, SimdVector = CSimdSet.Rvv256 }, linuxRiscV));
+        Assert.Null(CEmitter.SimdProblem(new CEmitterOptions { SimdLevel = CSimdLevel.ArmV8A, SimdVector512 = CSimdSet.Software }, Platform("win-11-arm64")));
+        Assert.Null(CEmitter.SimdProblem(new CEmitterOptions { SimdLevel = CSimdLevel.Rv64Gcv, SimdVector = CSimdSet.Rvv }, linuxRiscV));
         Assert.Null(CEmitter.SimdProblem(new CEmitterOptions { SimdVector64 = CSimdSet.Neon }, linuxArm64));
     }
 
@@ -1172,7 +1262,7 @@ public sealed class PlatformTests
             // A platform with a system or a processor the runtime cannot ask about yet needs its part of cs2x_runtime.c.
             Assert.True(CPlatformSettings.For(platform).ChecksProcessorAtStart, platform.Name);
             string text = Generate(platform.Name, COutputMode.SingleFile, out _);
-            Assert.Contains("    volatile double zero = 0.0;\n#if defined(CS2X_PROCESSOR)\n    cs2x_require_own_processor();\n#endif\n    cs2x_gc_init();\n", text);
+            Assert.Contains("    volatile double zero = 0.0;\n#if defined(CS2X_PROCESSOR)\n    cs2x_require_own_processor();\n#endif\n#if defined(CS2X_REQUIRE_SVE_WIDTH)\n    cs2x_require_sve_width();\n#endif\n#if defined(CS2X_REQUIRE_RVV_WIDTH)\n    cs2x_require_rvv_width();\n#endif\n    cs2x_gc_init();\n", text);
             Assert.Contains("GetProcAddress(kernel, \"IsWow64Process2\")", text);
             Assert.Contains("GetProcAddress(kernel, \"GetNativeSystemInfo\")", text);
             Assert.Contains("    exit(" + CPlatformSettings.WrongSystemExitCode + ");\n", text);

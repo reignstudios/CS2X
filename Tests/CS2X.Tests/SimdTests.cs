@@ -7,8 +7,8 @@ namespace CS2X.Tests;
 
 /// <summary>
 /// One way of building a program of Tests/Simd (<see cref="SimdTests"/>): what cs2x is asked for
-/// (no SIMD, a SIMD level, instruction sets for vector types), and what the test does to the C
-/// that no option of cs2x does.
+/// (no SIMD, a SIMD level, instruction sets for vector types, extensions), and what the test does
+/// to the C that no option of cs2x does.
 /// </summary>
 public sealed class SimdBuild
 {
@@ -22,8 +22,11 @@ public sealed class SimdBuild
     /// <summary>"cs2x --simd-level": "none" without it, as in cs2x, so a build that tests SIMD names its level.</summary>
     public CSimdLevel Level { get; init; } = CSimdLevel.None;
 
-    /// <summary>"cs2x --simd-vector" and the four options after it, in the order of CEmitter.SimdVectorTypes; null where the type has the set of the level.</summary>
+    /// <summary>"cs2x --simd-vector type=set", in the order of CEmitter.SimdVectorTypes; null where the type has what the level gives it.</summary>
     public CSimdSet?[] Sets { get; init; } = new CSimdSet?[5];
+
+    /// <summary>"cs2x --simd-extension": the names as they are written, without the ones they bring.</summary>
+    public string[] Extensions { get; init; } = Array.Empty<string>();
 
     /// <summary>The default C compiled as strict C89 (CBuildOptions.Standard).</summary>
     public bool C89 { get; init; }
@@ -48,19 +51,36 @@ public sealed class SimdBuild
     /// </summary>
     public bool Lowered512 { get; init; }
 
-    /// <summary>The set of each vector type as the native header sees it: none with "cs2x --no-simd", whatever the build asks for.</summary>
-    public int SetOf(int type) => Lowered512 && type is 0 or 3 or 4 ? 4 : !Simd ? 0 : (int)(Sets[type] ?? (CSimdSet)(int)Level);
+    /// <summary>
+    /// The options of the build as cs2x has them when it has read its command line: nothing of
+    /// the level, the sets and the extensions with "cs2x --no-simd", and every type on the set
+    /// the level gives it where it has none of its own (CEmitterOptions.ApplySimdLevel, which
+    /// SimdEmitTests has the tests of).
+    /// </summary>
+    public CEmitterOptions Options()
+    {
+        var options = new CEmitterOptions { Simd = Simd };
+        Apply(options);
+        options.ApplyNoSimd();
+        options.ApplySimdLevel();
+        return options;
+    }
+
+    /// <summary>The set of each vector type as the native header sees it: software with "cs2x --no-simd", whatever the build asks for.</summary>
+    public int SetOf(int type) => Lowered512 && type is 0 or 3 or 4 ? 4 : (int)(CEmitter.SimdVectorTypes[type].Given(Options()) ?? CSimdSet.Software);
 
     /// <summary>
-    /// The highest set cs2x gives a vector type in this build: the set of the level for a type
-    /// without one of its own. The C compiler is given the instructions of no higher set than
-    /// this (of a lower one where the program does not use the type), and a processor must have
-    /// them to run the program. None with "cs2x --no-simd", whatever the level and the sets are.
+    /// The level the program is built for: the one the build names, or the level of the highest
+    /// set a vector type was put on. The C compiler is given its instructions for the whole
+    /// program, and a processor must have them to run it. None with "cs2x --no-simd".
     /// </summary>
-    public int Requires => Simd ? Sets.Max(set => (int)(set ?? (CSimdSet)(int)Level)) : 0;
+    public CSimdLevel BuildLevel => Options().SimdBuildLevel;
 
-    /// <summary>True for a build every platform has: one without a level and without a set. The others are for one kind of processor only.</summary>
-    public bool Everywhere => Level == CSimdLevel.None && Sets.All(set => set == null) && !Lowered512;
+    /// <summary>True for a build every platform has: one without a level, a set or an extension. The others are for one kind of processor only.</summary>
+    public bool Everywhere => Level == CSimdLevel.None && Sets.All(set => set == null) && Extensions.Length == 0 && !Lowered512;
+
+    /// <summary>True for a build with SVE, which is for Linux and Windows and not for Visual C++.</summary>
+    public bool HasSve => Extensions.Any(name => name.StartsWith("sve", StringComparison.Ordinal));
 
     /// <summary>
     /// The kind of processor the level and the sets of the build are of, or null where it names
@@ -72,7 +92,8 @@ public sealed class SimdBuild
         get
         {
             if (Lowered512) return CpuArchitecture.X64;
-            foreach (CSimdSet? set in Sets.Append((CSimdSet)(int)Level))
+            if (CEmitter.SimdLevelProcessor(Level) is CpuArchitecture ofLevel) return ofLevel;
+            foreach (CSimdSet? set in Sets)
             {
                 if (set is CSimdSet given && CEmitter.SimdSetProcessor(given) is CpuArchitecture processor) return processor;
             }
@@ -137,6 +158,7 @@ public sealed class SimdBuild
         {
             if (Sets[type] is CSimdSet set) CEmitter.SimdVectorTypes[type].Give(options, set);
         }
+        options.SimdExtensions.AddRange(Extensions);
     }
 
     /// <summary>True for a build that gives the C compiler macros no option of cs2x does (<see cref="Prepare"/>).</summary>
@@ -173,10 +195,10 @@ public sealed class SimdBuild
 /// expected.txt.
 ///
 /// What a vector is in C is decided by the native header (cs2x_vectors.h), which has three
-/// sides and, for each vector type, the instruction sets of the processor: five on x64 (none,
-/// SSE2, SSE4.2, AVX2, AVX-512), NEON on ARM64, and the vector extension on 64-bit RISC-V
-/// (RVV, and RVV of 256 bits). Every program is built in each way that takes a different part
-/// of it, and must print the same in all of them:
+/// sides and, for each vector type, the instruction sets of the processor: five on x64
+/// (software, SSE2, SSE4.2, AVX2, AVX-512), NEON on ARM64, and the vector extension on 64-bit
+/// RISC-V (RVV, and RVV of 256 bits). Every program is built in each way that takes a different
+/// part of it, and must print the same in all of them:
 ///   none         the default build, which is "cs2x --simd-level none": every vector type in
 ///                plain C, on every processor. SIMD is something a build asks for, so every
 ///                build below that tests it names a level or a set.
@@ -193,45 +215,52 @@ public sealed class SimdBuild
 ///                frees: a vector the collector moved, freed or put where a SIMD register
 ///                cannot be loaded from fails the test.
 ///   v2, v3, v4   "cs2x --simd-level x86-64-v2" and so on, alone and together with the ways above
-///                (v3-no-simd, v3-c89, v3-intrinsics, v3-stress).
-///   forced-...   a level with "cs2x --simd-vector256 avx2" and the like: types on a set above
-///                the level (forced-up), below it (forced-down), on AVX-512 (forced-avx512), on
-///                a set at the level "none" (none-forced).
+///                (v3-no-simd, v3-c89, v3-intrinsics, v3-stress). At x86-64-v4 a Vector&lt;T&gt;
+///                stays at 256 bits; v4-vector-512 puts it on AVX-512.
+///   forced-...   a level with "cs2x --simd-vector vector256=avx2" and the like: types on a set
+///                above the level (forced-up), below it (forced-down), on AVX-512
+///                (forced-avx512), on a set at the level "none" (none-forced).
 ///   ...-no-simd  a level or sets with "cs2x --no-simd", the master switch that leaves nothing
 ///                of them (v3-no-simd, v4-no-simd, forced-up-no-simd): the build "none" again,
 ///                which starts on every x64 processor and has a Vector&lt;T&gt; of 128 bits.
 ///   ...-512      the test gives the types the set of AVX-512 without its instructions
-///                (SimdBuild.Lowered512), so that two things a build for x86-64-v4 has are run
+///                (SimdBuild.Lowered512), so that two things a build with AVX-512 has are run
 ///                on a machine without AVX-512: a Vector&lt;T&gt; of 512 bits in plain C, which
-///                a build for x86-64-v4 has where the C is C89 (c89-512), and the halves of AVX2 that Visual C++ computes 512 bits with
+///                such a build has where the C is C89 (c89-512), and the halves of AVX2 that Visual C++ computes 512 bits with
 ///                (v3-512-intrinsics). What GCC and Clang compute 512 bits with needs the
 ///                instructions, so it only runs where the processor has them (v4).
+///   ...-extensions  a level with "cs2x --simd-extension": the C compiler may use more
+///                instructions in the whole program, and the vector types are what they are
+///                without them (v2-extensions, v3-extensions, v4-extensions, neon-extensions,
+///                rvv-zb).
 ///   neon...      ARM64: "cs2x --simd-level armv8-a", which is NEON for every type, alone and
 ///                with the ways above (neon-no-simd, neon-c89, neon-stress), with types taken
 ///                off it (neon-forced-down), and NEON for two types at the level "none"
 ///                (none-forced-neon). A Vector64&lt;T&gt; and a Vector128&lt;T&gt; are one register; a
 ///                Vector256&lt;T&gt; is two and a Vector512&lt;T&gt; four.
-///   sve2...      ARM64 of ARMv9: "cs2x --simd-level armv9-a", which is SVE2 for every type (the
-///                registers of NEON, in a program the C compiler may use SVE for), alone, with
-///                "--no-simd" and the stress mode, with types on NEON or on none
-///                (sve2-forced-down), and SVE2 for two types at the level "none"
-///                (none-forced-sve2). Run where the processor has SVE2
-///                (TestEnvironment.MachineHasSve2); built and skipped on every other ARM64
-///                machine.
-///   rvv...       64-bit RISC-V: "cs2x --simd-level rv64gcv" (rvv) and "rv64gcv_zvl256b"
-///                (rvv256), alone, with "--no-simd" and the stress mode, with types on the
-///                other set or on none (rvv-forced-up, rvv256-forced-down), and sets at the
-///                level "none" (none-forced-rvv). A GCC older than 14 gets plain C from all of
-///                them; rvv-gnu and rvv256-gnu make it take the side of the vector types
-///                (SimdBuild.Gnu), which it computes without the instructions.
-/// A build with a level or a set is for one kind of processor (SimdBuild.Processor): on another
-/// it is not part of the test run, which has "none", "no-simd" and "c89" everywhere. Nothing
-/// checks the processor when a program starts, so a build for more than the processor of this
-/// machine has (TestEnvironment.MachineHas) is built and not run: on x64 it would crash at an
-/// instruction the processor does not have, and a build for RVV of 256 bits would compute
-/// wrong values in registers of 128. Its test reports as skipped once the build has
-/// succeeded, never as passed; on a processor that has the instructions, the program must
-/// print the same as every other build.
+///   armv9...     ARM64 of ARMv9: "cs2x --simd-level armv9-a", which is NEON for every type in
+///                a program built for what ARMv9.0-A requires, without SVE (armv9,
+///                armv9-no-simd, armv9-stress, armv9-forced-down).
+///   sve, sve2... "cs2x --simd-extension sve" at armv8-a and "sve2" at armv9-a: the registers of
+///                NEON in a program the C compiler may use SVE for (Clang divides integers in
+///                a register with it), which asks for registers of 128 bits when it starts.
+///                For Linux and Windows, and not for Visual C++, which refuses the build.
+///   rvv...       64-bit RISC-V: "cs2x --simd-level rv64gcv" (rvv), and the same with
+///                "--simd-extension zvl256b" (rvv256), alone, with "--no-simd" and the stress
+///                mode, with types on the other set or on software (rvv256-mixed,
+///                rvv256-forced-down), and sets at the level "none" (none-forced-rvv). A GCC
+///                older than 14 gets plain C from all of them; rvv-gnu and rvv256-gnu make it
+///                take the side of the vector types (SimdBuild.Gnu), which it computes without
+///                the instructions.
+/// A build with a level, a set or an extension is for one kind of processor
+/// (SimdBuild.Processor): on another it is not part of the test run, which has "none",
+/// "no-simd" and "c89" everywhere. Nothing checks that the processor has the instructions of a
+/// level or an extension when a program starts (a program with SVE or zvl256b only asks for the
+/// width of the registers), so a build for more than the processor of this machine has
+/// (TestEnvironment.MachineHas) is built and not run: it would crash at an instruction the
+/// processor does not have. Its test reports as skipped once the build has succeeded, never as
+/// passed; on a processor that has the instructions, the program must print the same as every
+/// other build.
 ///
 /// A Vector&lt;T&gt; is 128 bits wide, and 256 or 512 in a build that gives it AVX2 or RVV of 256
 /// bits, or AVX-512 (also where the C is C89 and the type is plain C; not with "--no-simd"). A program that prints whole vectors of that type prints more of them
@@ -282,44 +311,57 @@ public abstract class SimdTests
         new("v4") { Level = CSimdLevel.V4 },
         new("v4-no-simd") { Level = CSimdLevel.V4, Simd = false },
         new("v4-intrinsics") { Level = CSimdLevel.V4, Intrinsics = true },
-        new("forced-up") { Level = CSimdLevel.V1, Sets = Sets(CSimdSet.Avx2, CSimdSet.None, CSimdSet.Sse42, CSimdSet.Avx2, CSimdSet.Avx2) },
-        new("forced-up-intrinsics") { Level = CSimdLevel.V1, Sets = Sets(CSimdSet.Avx2, CSimdSet.None, CSimdSet.Sse42, CSimdSet.Avx2, CSimdSet.Avx2), Intrinsics = true },
-        new("forced-down") { Level = CSimdLevel.V3, Sets = Sets(CSimdSet.Sse2, CSimdSet.Sse2, CSimdSet.None, CSimdSet.Sse42, CSimdSet.Sse2) },
-        new("forced-down-intrinsics") { Level = CSimdLevel.V3, Sets = Sets(CSimdSet.Sse2, CSimdSet.Sse2, CSimdSet.None, CSimdSet.Sse42, CSimdSet.Sse2), Intrinsics = true },
-        new("forced-up-no-simd") { Level = CSimdLevel.V1, Sets = Sets(CSimdSet.Avx2, CSimdSet.None, CSimdSet.Sse42, CSimdSet.Avx2, CSimdSet.Avx2), Simd = false },
+        new("v4-vector-512") { Level = CSimdLevel.V4, Sets = Sets(CSimdSet.Avx512) },
+        new("forced-up") { Level = CSimdLevel.V1, Sets = Sets(CSimdSet.Avx2, CSimdSet.Software, CSimdSet.Sse42, CSimdSet.Avx2, CSimdSet.Avx2) },
+        new("forced-up-intrinsics") { Level = CSimdLevel.V1, Sets = Sets(CSimdSet.Avx2, CSimdSet.Software, CSimdSet.Sse42, CSimdSet.Avx2, CSimdSet.Avx2), Intrinsics = true },
+        new("forced-down") { Level = CSimdLevel.V3, Sets = Sets(CSimdSet.Sse2, CSimdSet.Sse2, CSimdSet.Software, CSimdSet.Sse42, CSimdSet.Sse2) },
+        new("forced-down-intrinsics") { Level = CSimdLevel.V3, Sets = Sets(CSimdSet.Sse2, CSimdSet.Sse2, CSimdSet.Software, CSimdSet.Sse42, CSimdSet.Sse2), Intrinsics = true },
+        new("forced-up-no-simd") { Level = CSimdLevel.V1, Sets = Sets(CSimdSet.Avx2, CSimdSet.Software, CSimdSet.Sse42, CSimdSet.Avx2, CSimdSet.Avx2), Simd = false },
         new("none-forced") { Sets = Sets(null, null, CSimdSet.Sse2, CSimdSet.Avx2, null) },
-        new("forced-avx512") { Level = CSimdLevel.V2, Sets = Sets(CSimdSet.Avx512, null, null, CSimdSet.Avx512, CSimdSet.Avx512) },
+        new("forced-avx512") { Level = CSimdLevel.V2, Sets = Sets(CSimdSet.Avx512, null, null, CSimdSet.Avx2, CSimdSet.Avx512) },
         new("c89-512") { Level = CSimdLevel.V1, Lowered512 = true, C89 = true },
         new("v3-512-intrinsics") { Level = CSimdLevel.V3, Lowered512 = true, Intrinsics = true },
+        new("v2-extensions") { Level = CSimdLevel.V2, Extensions = new[] { "aes", "pclmulqdq", "sha", "gfni" } },
+        new("v3-extensions") { Level = CSimdLevel.V3, Extensions = new[] { "aes", "sha", "gfni", "avxvnni", "vaes", "vpclmulqdq" } },
+        new("v4-extensions") { Level = CSimdLevel.V4, Extensions = new[] { "gfni", "vaes", "vpclmulqdq", "avx512vbmi2", "avx512vnni", "avx512ifma", "avx512bitalg", "avx512vpopcntdq", "avx512bf16" } },
 
         // ARM64.
         new("neon") { Level = CSimdLevel.ArmV8A },
         new("neon-no-simd") { Level = CSimdLevel.ArmV8A, Simd = false },
         new("neon-c89") { Level = CSimdLevel.ArmV8A, C89 = true },
         new("neon-stress") { Level = CSimdLevel.ArmV8A, Stress = true },
-        new("neon-forced-down") { Level = CSimdLevel.ArmV8A, Sets = Sets(CSimdSet.None, CSimdSet.None, null, CSimdSet.None, null) },
+        new("neon-forced-down") { Level = CSimdLevel.ArmV8A, Sets = Sets(CSimdSet.Software, CSimdSet.Software, null, CSimdSet.Software, null) },
         new("none-forced-neon") { Sets = Sets(CSimdSet.Neon, null, null, CSimdSet.Neon, null) },
-        new("sve2") { Level = CSimdLevel.ArmV9A },
-        new("sve2-no-simd") { Level = CSimdLevel.ArmV9A, Simd = false },
-        new("sve2-stress") { Level = CSimdLevel.ArmV9A, Stress = true },
-        new("sve2-forced-down") { Level = CSimdLevel.ArmV9A, Sets = Sets(CSimdSet.Neon, CSimdSet.None, null, CSimdSet.Neon, null) },
-        new("none-forced-sve2") { Sets = Sets(CSimdSet.Sve2, null, null, CSimdSet.Sve2, null) },
+        new("neon-extensions") { Level = CSimdLevel.ArmV8A, Extensions = new[] { "aes", "crc32", "sha", "dp", "rdm" } },
+        new("armv9") { Level = CSimdLevel.ArmV9A },
+        new("armv9-no-simd") { Level = CSimdLevel.ArmV9A, Simd = false },
+        new("armv9-stress") { Level = CSimdLevel.ArmV9A, Stress = true },
+        new("armv9-forced-down") { Level = CSimdLevel.ArmV9A, Sets = Sets(CSimdSet.Software, CSimdSet.Software, null, CSimdSet.Neon, null) },
+        new("sve") { Level = CSimdLevel.ArmV8A, Extensions = new[] { "sve" } },
+        new("sve2") { Level = CSimdLevel.ArmV9A, Extensions = new[] { "sve2" } },
+        new("sve2-no-simd") { Level = CSimdLevel.ArmV9A, Extensions = new[] { "sve2" }, Simd = false },
+        new("sve2-stress") { Level = CSimdLevel.ArmV9A, Extensions = new[] { "sve2" }, Stress = true },
 
         // 64-bit RISC-V.
         new("rvv") { Level = CSimdLevel.Rv64Gcv },
         new("rvv-no-simd") { Level = CSimdLevel.Rv64Gcv, Simd = false },
         new("rvv-gnu") { Level = CSimdLevel.Rv64Gcv, Gnu = true },
         new("rvv-stress") { Level = CSimdLevel.Rv64Gcv, Stress = true },
-        new("rvv256") { Level = CSimdLevel.Rv64GcvZvl256b },
-        new("rvv256-no-simd") { Level = CSimdLevel.Rv64GcvZvl256b, Simd = false },
-        new("rvv256-gnu") { Level = CSimdLevel.Rv64GcvZvl256b, Gnu = true },
-        new("rvv-forced-up") { Level = CSimdLevel.Rv64Gcv, Sets = Sets(CSimdSet.Rvv256, CSimdSet.None, null, CSimdSet.Rvv256, null) },
-        new("rvv256-forced-down") { Level = CSimdLevel.Rv64GcvZvl256b, Sets = Sets(CSimdSet.Rvv, CSimdSet.Rvv, CSimdSet.None, null, CSimdSet.Rvv) },
-        new("none-forced-rvv") { Sets = Sets(null, null, CSimdSet.Rvv, CSimdSet.Rvv256, null) }
+        new("rvv-zb") { Level = CSimdLevel.Rv64Gcv, Extensions = new[] { "zba", "zbb", "zbc", "zbs" } },
+        new("rvv256") { Level = CSimdLevel.Rv64Gcv, Extensions = new[] { "zvl256b" } },
+        new("rvv256-no-simd") { Level = CSimdLevel.Rv64Gcv, Extensions = new[] { "zvl256b" }, Simd = false },
+        new("rvv256-gnu") { Level = CSimdLevel.Rv64Gcv, Extensions = new[] { "zvl256b" }, Gnu = true },
+        new("rvv256-mixed") { Level = CSimdLevel.Rv64Gcv, Extensions = new[] { "zvl256b" }, Sets = Sets(null, CSimdSet.Software, null, null, CSimdSet.Rvv) },
+        new("rvv256-forced-down") { Level = CSimdLevel.Rv64Gcv, Extensions = new[] { "zvl256b" }, Sets = Sets(CSimdSet.Rvv, CSimdSet.Rvv, CSimdSet.Software, null, CSimdSet.Rvv) },
+        new("none-forced-rvv") { Extensions = new[] { "zvl256b" }, Sets = Sets(null, null, CSimdSet.Rvv, CSimdSet.Rvv256, null) }
     };
 
-    /// <summary>True for a build that is part of a test run on a machine with that kind of processor: one for every platform, or one whose level and sets are of the processor.</summary>
-    public static bool IsFor(SimdBuild build, CpuArchitecture? processor) => build.Everywhere || build.Processor == processor;
+    /// <summary>
+    /// True for a build that is part of a test run on a machine with that kind of processor: one
+    /// for every platform, or one whose level and sets are of the processor. A build with SVE
+    /// is not part of a test run on a Mac, where cs2x refuses it.
+    /// </summary>
+    public static bool IsFor(SimdBuild build, CpuArchitecture? processor) => build.Everywhere || (build.Processor == processor && !(build.HasSve && OperatingSystem.IsMacOS()));
 
     /// <summary>The builds of this test run, by name: those of a level or a set only on a processor of its kind.</summary>
     public static IEnumerable<string> Builds => AllBuilds
@@ -335,7 +377,7 @@ public abstract class SimdTests
     public static IEnumerable<string> MultiFileBuilds => Builds.Where(IsMultiFile);
 
     public static bool IsMultiFile(string name) => name is "none" or "simd" or "no-simd" or "c89" or "intrinsics" or "stress" or "v3" or "v3-c89" or "forced-up" or "none-forced"
-        or "neon" or "neon-c89" or "neon-stress" or "none-forced-neon" or "sve2"
+        or "v3-extensions" or "neon" or "neon-c89" or "neon-stress" or "none-forced-neon" or "armv9" or "sve2"
         or "rvv" or "rvv-gnu" or "rvv-stress" or "rvv256" or "none-forced-rvv";
 
     public static SimdBuild Build(string name) => AllBuilds.Single(build => build.Name == name);
@@ -394,8 +436,8 @@ public abstract class SimdTests
         ("d * d - d = ", "-0.09000000000000001", "-0.09"),
     };
 
-    /// <summary>True when the lines of <see cref="FusedDigits"/> may have the fused digits: the compiler is one that fuses, and the program was built for the vector extension of RISC-V ("set" is its highest set).</summary>
-    public static bool Fuses(CToolchain toolchain, CSimdSet set) => CBuilder.GccRiscVVectorFuses(toolchain) && CEmitter.SimdSetProcessor(set) == CpuArchitecture.RiscV64;
+    /// <summary>True when the lines of <see cref="FusedDigits"/> may have the fused digits: the compiler is one that fuses, and the program was built for the vector extension of RISC-V ("level" is the level it was built for).</summary>
+    public static bool Fuses(CToolchain toolchain, CSimdLevel level) => CBuilder.GccRiscVVectorFuses(toolchain) && level == CSimdLevel.Rv64Gcv;
 
     /// <summary>
     /// What a program printed, for the comparison with what C# prints: as it is, and for a
@@ -403,10 +445,10 @@ public abstract class SimdTests
     /// <see cref="FusedDigits"/>. Nothing else of the output is touched, and nothing for any
     /// other compiler, processor or build.
     /// </summary>
-    public static string Printed(string output, CToolchain toolchain, CSimdSet set)
+    public static string Printed(string output, CToolchain toolchain, CSimdLevel level)
     {
         output = TestEnvironment.NormalizeNewlines(output);
-        if (!Fuses(toolchain, set)) return output;
+        if (!Fuses(toolchain, level)) return output;
         string[] lines = output.Split('\n');
         for (int i = 0; i < lines.Length; i++)
         {
@@ -424,15 +466,15 @@ public abstract class SimdTests
     /// Transpiles, builds and runs a program in one of the ways of <see cref="AllBuilds"/>; each
     /// has a copy of the C of its own. A program that was built for more than the processor of
     /// this machine has is built, and the test is then reported as skipped: it is not run.
-    /// "set" is the highest set a vector type of the program has, which is what the C compiler
-    /// was given the instructions of.
+    /// "level" is the level the program was built for, which is what the C compiler was given
+    /// the instructions of.
     /// </summary>
-    private ProcessResult BuildAndRun(string program, string name, CToolchain toolchain, out CSimdSet set)
+    private ProcessResult BuildAndRun(string program, string name, CToolchain toolchain, out CSimdLevel level)
     {
-        set = CSimdSet.None;
+        level = CSimdLevel.None;
         SimdBuild build = Build(name);
         Assert.SkipWhen(!IsFor(build, TestEnvironment.MachineProcessor),
-            $"The build '{name}' asks for the SIMD instructions of another kind of processor than the one of this machine.");
+            $"The build '{name}' is not for this machine: it asks for the SIMD instructions of another kind of processor, or for SVE on a system that has none.");
 
         // The default build and the one with "--no-simd" are the copies every test has; the others are copies of their own.
         string? variant = name is "none" or "no-simd" ? null : name;
@@ -440,24 +482,36 @@ public abstract class SimdTests
             simd: build.Simd, configure: build.Everywhere ? null : build.Apply, stress: build.Stress, prepare: build.ChangesDefines ? build.Prepare : null);
         Assert.True(compiled.Success, "Transpiling failed:\n" + string.Join("\n", compiled.Diagnostics));
 
-        // The C compiler is given the instructions of the highest set a vector type of the program has: no more than the build asked for,
-        // and nothing with "--no-simd", which leaves nothing of the level and the sets.
-        set = compiled.Emit!.SimdSet;
-        int requires = (int)set;
-        Assert.True(requires <= build.Requires, $"The program is built for the set {requires} and the build asked for {build.Requires}.");
+        // The C compiler is given the instructions of the level the build is for and of its extensions,
+        // and nothing with "--no-simd", which leaves nothing of the level, the sets and the extensions.
+        level = compiled.Emit!.SimdLevel;
+        Assert.Equal(build.BuildLevel, level);
+        if (build.Simd) Assert.All(build.Extensions, extension => Assert.Contains(extension, compiled.Emit.SimdExtensions));
+        else Assert.Empty(compiled.Emit.SimdExtensions);
         Assert.DoesNotContain(compiled.Emit.Defines, define => define.StartsWith("CS2X_CPU_", StringComparison.Ordinal));
         if (!build.Simd) Assert.DoesNotContain(compiled.Emit.Defines, define => define.StartsWith("CS2X_SIMD_", StringComparison.Ordinal));
         Assert.Equal(build.Intrinsics, compiled.Emit.Defines.Contains(TestIntrinsicsDefine));
         Assert.Equal(build.Gnu, compiled.Emit.Defines.Contains(TestGnuDefine));
+
+        // Visual C++ has no SVE vectors: it refuses the build, and says so.
+        if (CBuilder.SimdRefusal(toolchain, compiled.Emit.SimdExtensions) is string refusal)
+        {
+            CBuildResult refused = CBuilder.Build(compiled.Emit, toolchain);
+            Assert.False(refused.Success);
+            Assert.Equal(refusal + "\n", refused.Log);
+            Assert.Skip($"The build '{name}' is not one for {Compiler}: {refusal}");
+        }
 
         CBuildResult built = CBuilder.Build(compiled.Emit, toolchain, build.C89 ? new CBuildOptions { Standard = CStandard.C89 } : null);
         Assert.True(built.Success, $"Building with {Compiler} ({name}) failed:\n{built.Log}");
         if (build.C89) Assert.Contains(toolchain.Kind == CCompilerKind.Msvc ? " /Za " : " -std=c89 -pedantic-errors ", built.Log);
         TestEnvironment.AssertNoUninitializedRead(built);
 
-        // Nothing checks the processor at the start of a program, so one for more than this machine has is not run.
-        Assert.SkipWhen(!TestEnvironment.MachineHas(compiled.Emit.SimdSet),
-            $"The build '{name}' was built with {Compiler} for the instructions of {CEmitter.SimdSetName(compiled.Emit.SimdSet)}, which the processor of this machine does not have: the program was not run.");
+        // Nothing checks that the processor has the instructions at the start of a program, so one for more than this machine has is not run.
+        Assert.SkipWhen(!TestEnvironment.MachineHas(compiled.Emit.SimdLevel, compiled.Emit.SimdExtensions),
+            $"The build '{name}' was built with {Compiler} for the level {CEmitter.SimdLevelName(compiled.Emit.SimdLevel)}" +
+            (compiled.Emit.SimdExtensions.Count == 0 ? "" : " with " + string.Join(", ", compiled.Emit.SimdExtensions)) +
+            ", which the processor of this machine does not have all of: the program was not run.");
 
         ProcessResult run = ProcessRunner.Run(built.ExecutablePath!, Array.Empty<string>(), timeout: TimeSpan.FromMinutes(2));
         Assert.False(run.TimedOut, "The program did not finish in time.\n" + run.Output);
@@ -472,20 +526,22 @@ public abstract class SimdTests
         CToolchain? toolchain = CToolchainLocator.Find(Compiler);
         Assert.SkipWhen(toolchain == null, $"C compiler '{Compiler}' was not found on this machine.");
 
-        ProcessResult run = BuildAndRun(program, build, toolchain!, out CSimdSet set);
-        Assert.Equal(Expected(program, Build(build)), Printed(run.StandardOutput, toolchain!, set));
+        ProcessResult run = BuildAndRun(program, build, toolchain!, out CSimdLevel level);
+        Assert.Equal(Expected(program, Build(build)), Printed(run.StandardOutput, toolchain!, level));
     }
 
     [TheoryWhen(nameof(InThisRun))]
     [InlineData("Simd/FloatBits", "none")]
     [InlineData("Simd/FloatBits", "simd")]
     [InlineData("Simd/FloatBits", "neon")]
+    [InlineData("Simd/FloatBits", "armv9")]
     [InlineData("Simd/FloatBits", "sve2")]
     [InlineData("Simd/FloatBits", "rvv")]
     [InlineData("Simd/FloatBits", "no-simd")]
     [InlineData("Simd/Portable", "none")]
     [InlineData("Simd/Portable", "simd")]
     [InlineData("Simd/Portable", "neon")]
+    [InlineData("Simd/Portable", "armv9")]
     [InlineData("Simd/Portable", "sve2")]
     [InlineData("Simd/Portable", "rvv")]
     [InlineData("Simd/Portable", "no-simd")]
@@ -494,8 +550,8 @@ public abstract class SimdTests
         CToolchain? toolchain = CToolchainLocator.Find(Compiler);
         Assert.SkipWhen(toolchain == null, $"C compiler '{Compiler}' was not found on this machine.");
 
-        ProcessResult run = BuildAndRun(program, build, toolchain!, out CSimdSet set);
-        Assert.Equal(Expected(program, Build(build)), Printed(run.StandardOutput, toolchain!, set));
+        ProcessResult run = BuildAndRun(program, build, toolchain!, out CSimdLevel level);
+        Assert.Equal(Expected(program, Build(build)), Printed(run.StandardOutput, toolchain!, level));
     }
 
     /// <summary>
@@ -517,9 +573,16 @@ public abstract class SimdTests
     [InlineData("neon-no-simd", false)]
     [InlineData("neon-c89", false)]
     [InlineData("neon-stress", true)]
+    [InlineData("v3-extensions", true)]
+    [InlineData("neon-extensions", true)]
+    [InlineData("armv9", true)]
+    [InlineData("armv9-no-simd", false)]
+    [InlineData("armv9-stress", true)]
+    [InlineData("sve", true)]
     [InlineData("sve2", true)]
     [InlineData("sve2-no-simd", false)]
     [InlineData("sve2-stress", true)]
+    [InlineData("rvv-zb", true)]
     [InlineData("rvv", true)]
     [InlineData("rvv-no-simd", false)]
     [InlineData("rvv-gnu", true)]
@@ -653,19 +716,16 @@ public sealed class SimdEmitTests
         const string fused = "d * d = <4, 0.010000000000000002>\nd * d - d = <2, -0.09000000000000001, 2, -0.09000000000000001>\nsum = -0.09000000000000001\n";
 
         // The line of the fused digits is read as C# prints it, and only that line: the same digits anywhere else stay.
-        foreach (CSimdSet set in new[] { CSimdSet.Rvv, CSimdSet.Rvv256 })
-        {
-            Assert.True(SimdTests.Fuses(fusing, set));
-            Assert.Equal(exact, SimdTests.Printed(fused, fusing, set));
-            Assert.Equal(exact, SimdTests.Printed(exact, fusing, set));
-            Assert.Equal(exact, SimdTests.Printed(fused.Replace("\n", "\r\n"), fusing, set));
-        }
+        Assert.True(SimdTests.Fuses(fusing, CSimdLevel.Rv64Gcv));
+        Assert.Equal(exact, SimdTests.Printed(fused, fusing, CSimdLevel.Rv64Gcv));
+        Assert.Equal(exact, SimdTests.Printed(exact, fusing, CSimdLevel.Rv64Gcv));
+        Assert.Equal(exact, SimdTests.Printed(fused.Replace("\n", "\r\n"), fusing, CSimdLevel.Rv64Gcv));
 
         // A program of that compiler without the vector extension, and every other compiler, must print what C# prints.
-        Assert.Equal(fused, SimdTests.Printed(fused, fusing, CSimdSet.None));
-        foreach (CSimdSet set in Enum.GetValues<CSimdSet>())
+        Assert.Equal(fused, SimdTests.Printed(fused, fusing, CSimdLevel.None));
+        foreach (CSimdLevel set in Enum.GetValues<CSimdLevel>())
         {
-            if (CEmitter.SimdSetProcessor(set) != CpuArchitecture.RiscV64) Assert.Equal(fused, SimdTests.Printed(fused, fusing, set));
+            if (CEmitter.SimdLevelProcessor(set) != CpuArchitecture.RiscV64) Assert.Equal(fused, SimdTests.Printed(fused, fusing, set));
             Assert.Equal(fused, SimdTests.Printed(fused, Compiler(CCompilerKind.Gcc, "gcc (Ubuntu 13.2.0-23ubuntu4bb2) 13.2.0"), set));
             Assert.Equal(fused, SimdTests.Printed(fused, Compiler(CCompilerKind.Gcc, "gcc (GCC) 17.1.0"), set));
             Assert.Equal(fused, SimdTests.Printed(fused, Compiler(CCompilerKind.Gcc, "test"), set));
@@ -680,12 +740,15 @@ public sealed class SimdEmitTests
         Assert.True(new CEmitterOptions().Simd);
         Assert.Equal(CSimdLevel.None, new CEmitterOptions().SimdLevel);
 
-        // "--no-simd" is the master switch: it takes the level and every set away, in one place, and that is all it is.
+        // "--no-simd" is the master switch: it takes the level, every set and every extension away, in one place, and that is all it is.
         var off = new CEmitterOptions { Simd = false, SimdLevel = CSimdLevel.V4 };
-        foreach (CEmitter.SimdVectorType type in CEmitter.SimdVectorTypes) type.Give(off, CSimdSet.Avx512);
+        foreach (CEmitter.SimdVectorType type in CEmitter.SimdVectorTypes) type.Give(off, CSimdSet.Sse2);
+        off.SimdExtensions.Add("avx512vnni");
         off.ApplyNoSimd();
         Assert.Equal(CSimdLevel.None, off.SimdLevel);
+        Assert.Equal(CSimdLevel.None, off.SimdBuildLevel);
         Assert.All(CEmitter.SimdVectorTypes, type => Assert.Null(type.Given(off)));
+        Assert.Empty(off.SimdExtensions);
         Assert.DoesNotContain("CS2X_NO_SIMD", CEmitter.BuildSymbols(off).Keys);
 
         // Without it the options are what they were given.
@@ -760,19 +823,25 @@ public sealed class SimdEmitTests
         Assert.Equal(plain, Written("cli-no-simd", "--no-simd"));
 
         // It is the master switch: a level and sets next to it are ignored, before it and after it, and are no error.
-        Assert.Equal(plain, Written("cli-no-simd-level", "--simd-level", "x86-64-v3", "--no-simd", "--simd-vector", "avx512", "--simd-vector128", "avx2"));
+        Assert.Equal(plain, Written("cli-no-simd-level", "--simd-level", "x86-64-v3", "--no-simd", "--simd-vector", "vector=avx512,vector128=sse2", "--simd-extension", "aes"));
     }
 
     [Fact]
-    public void The_help_names_the_option()
+    public void The_help_names_the_options()
     {
         TestEnvironment.CommandLineResult help = TestEnvironment.CommandLine("--help");
         Assert.Equal(0, help.ExitCode);
         Assert.Contains("--no-simd", help.Output);
         Assert.DoesNotContain("CS2X_NO_SIMD", help.Output);
         Assert.Contains("--simd-level <" + string.Join("|", CEmitter.SimdLevelNames) + ">", help.Output);
-        Assert.Contains("--simd-vector <" + string.Join("|", CEmitter.SimdSetNames) + ">", help.Output);
-        foreach (CEmitter.SimdVectorType type in CEmitter.SimdVectorTypes) Assert.Contains(type.Option + " <", help.Output);
+        Assert.Contains("--simd-vector <type>=<set>[,<type>=<set>...]", help.Output);
+        Assert.Contains(string.Join("|", CEmitter.SimdSetNames), help.Output);
+        Assert.Contains("--simd-extension <name>[,<name>...]", help.Output);
+
+        // Every type and every extension is named there.
+        string[] words = help.Output.Split(new[] { ' ', '\n', '\r', ',', '.', ';', ':', '(', ')' }, StringSplitOptions.RemoveEmptyEntries);
+        foreach (string type in CEmitter.SimdVectorTypeNames) Assert.Contains(type, words);
+        foreach (string extension in CEmitter.SimdExtensionNames) Assert.Contains(extension, words);
     }
 
     // ---- The SIMD level and the instruction sets of the vector types ------------------------------
@@ -815,32 +884,46 @@ public sealed class SimdEmitTests
     }
 
     [Fact]
-    public void The_names_of_the_levels_and_the_sets()
+    public void The_names_of_the_levels_the_sets_and_the_types()
     {
-        Assert.Equal(new[] { "none", "x86-64-v1", "x86-64-v2", "x86-64-v3", "x86-64-v4", "armv8-a", "rv64gcv", "rv64gcv_zvl256b", "armv9-a" }, CEmitter.SimdLevelNames);
-        Assert.Equal(new[] { "none", "sse2", "sse4.2", "avx2", "avx512", "neon", "rvv", "rvv256", "sve2" }, CEmitter.SimdSetNames);
+        Assert.Equal(new[] { "none", "x86-64-v1", "x86-64-v2", "x86-64-v3", "x86-64-v4", "armv8-a", "armv9-a", "rv64gcv" }, CEmitter.SimdLevelNames);
+        Assert.Equal(new[] { "software", "sse2", "sse4.2", "avx2", "avx512", "neon", "rvv", "rvv256" }, CEmitter.SimdSetNames);
+        Assert.Equal(new[] { "vector64", "vector128", "vector256", "vector512", "vector" }, CEmitter.SimdVectorTypeNames);
         Assert.Equal(CSimdLevel.ArmV9A, CEmitter.ParseSimdLevel("ARMv9-A"));
-        Assert.Equal(CSimdSet.Sve2, CEmitter.ParseSimdSet("sve2"));
-        Assert.Null(CEmitter.ParseSimdSet("sve"));
         Assert.Equal(CSimdLevel.ArmV8A, CEmitter.ParseSimdLevel("armv8-a"));
         Assert.Equal(CSimdLevel.Rv64Gcv, CEmitter.ParseSimdLevel("RV64GCV"));
-        Assert.Equal(CSimdLevel.Rv64GcvZvl256b, CEmitter.ParseSimdLevel("rv64gcv_zvl256b"));
+        Assert.Null(CEmitter.ParseSimdLevel("rv64gcv_zvl256b")); // registers of 256 bits are an extension
+        Assert.Null(CEmitter.ParseSimdLevel("armv7-a")); // no platform is for a 32-bit ARM processor
         Assert.Null(CEmitter.ParseSimdLevel("neon"));
         Assert.Null(CEmitter.ParseSimdLevel("rv64gc"));
+        Assert.Equal(CSimdSet.Software, CEmitter.ParseSimdSet("software"));
+        Assert.Null(CEmitter.ParseSimdSet("none"));
         Assert.Equal(CSimdSet.Neon, CEmitter.ParseSimdSet("neon"));
         Assert.Equal(CSimdSet.Rvv, CEmitter.ParseSimdSet("rvv"));
         Assert.Equal(CSimdSet.Rvv256, CEmitter.ParseSimdSet("RVV256"));
         Assert.Null(CEmitter.ParseSimdSet("sve"));
+        Assert.Null(CEmitter.ParseSimdSet("sve2")); // SVE is an extension: it gives no vector type other registers
         Assert.Null(CEmitter.ParseSimdSet("armv8-a"));
 
-        // A set is one of a kind of processor, and a level is the set of its number.
-        Assert.Null(CEmitter.SimdSetProcessor(CSimdSet.None));
+        // A level and a set are each of one kind of processor, and a set needs a level.
+        Assert.Null(CEmitter.SimdSetProcessor(CSimdSet.Software));
         foreach (CSimdSet set in new[] { CSimdSet.Sse2, CSimdSet.Sse42, CSimdSet.Avx2, CSimdSet.Avx512 }) Assert.Equal(CpuArchitecture.X64, CEmitter.SimdSetProcessor(set));
         Assert.Equal(CpuArchitecture.Arm64, CEmitter.SimdSetProcessor(CSimdSet.Neon));
-        Assert.Equal(CpuArchitecture.Arm64, CEmitter.SimdSetProcessor(CSimdSet.Sve2));
         Assert.Equal(CpuArchitecture.RiscV64, CEmitter.SimdSetProcessor(CSimdSet.Rvv));
         Assert.Equal(CpuArchitecture.RiscV64, CEmitter.SimdSetProcessor(CSimdSet.Rvv256));
-        foreach (CSimdLevel level in Enum.GetValues<CSimdLevel>()) Assert.Equal((int)level, (int)CEmitter.SimdLevelSet(level));
+        Assert.Null(CEmitter.SimdLevelProcessor(CSimdLevel.None));
+        foreach (CSimdLevel level in new[] { CSimdLevel.V1, CSimdLevel.V2, CSimdLevel.V3, CSimdLevel.V4 }) Assert.Equal(CpuArchitecture.X64, CEmitter.SimdLevelProcessor(level));
+        foreach (CSimdLevel level in new[] { CSimdLevel.ArmV8A, CSimdLevel.ArmV9A }) Assert.Equal(CpuArchitecture.Arm64, CEmitter.SimdLevelProcessor(level));
+        Assert.Equal(CpuArchitecture.RiscV64, CEmitter.SimdLevelProcessor(CSimdLevel.Rv64Gcv));
+        foreach ((CSimdSet set, CSimdLevel level) in new[]
+        {
+            (CSimdSet.Software, CSimdLevel.None), (CSimdSet.Sse2, CSimdLevel.V1), (CSimdSet.Sse42, CSimdLevel.V2), (CSimdSet.Avx2, CSimdLevel.V3), (CSimdSet.Avx512, CSimdLevel.V4),
+            (CSimdSet.Neon, CSimdLevel.ArmV8A), (CSimdSet.Rvv, CSimdLevel.Rv64Gcv), (CSimdSet.Rvv256, CSimdLevel.Rv64Gcv)
+        })
+        {
+            Assert.Equal(level, CEmitter.SimdSetLevel(set));
+            Assert.Equal(CEmitter.SimdSetProcessor(set), CEmitter.SimdLevelProcessor(level));
+        }
         Assert.Equal(CSimdLevel.None, new CEmitterOptions().SimdLevel);
         Assert.Equal(CSimdLevel.V1, CEmitter.ParseSimdLevel("x86-64-v1"));
         Assert.Equal(CSimdLevel.V3, CEmitter.ParseSimdLevel("X86-64-V3"));
@@ -849,47 +932,218 @@ public sealed class SimdEmitTests
         Assert.Null(CEmitter.ParseSimdLevel("avx2"));
         Assert.Equal(CSimdSet.Sse42, CEmitter.ParseSimdSet("sse4.2"));
         Assert.Null(CEmitter.ParseSimdSet("sse4"));
-        Assert.Equal(new[] { "--simd-vector", "--simd-vector64", "--simd-vector128", "--simd-vector256", "--simd-vector512" }, CEmitter.SimdVectorTypes.Select(type => type.Option));
+        Assert.Equal(new[] { "vector", "vector64", "vector128", "vector256", "vector512" }, CEmitter.SimdVectorTypes.Select(type => type.Key));
         foreach (CEmitter.SimdVectorType type in CEmitter.SimdVectorTypes) Assert.Null(type.Given(new CEmitterOptions()));
     }
 
     [Fact]
-    public void A_level_is_a_preset_for_the_sets_of_the_vector_types()
+    public void A_vector_type_is_put_on_a_set_with_its_name_and_the_name_of_the_set()
+    {
+        IReadOnlyList<(CEmitter.SimdVectorType Type, CSimdSet Set)>? choices = CEmitter.ParseSimdVectorChoices("vector256=avx2, Vector128 = SSE4.2,vector=software", out string? problem);
+        Assert.Null(problem);
+        Assert.Equal(new[] { ("vector256", CSimdSet.Avx2), ("vector128", CSimdSet.Sse42), ("vector", CSimdSet.Software) }, choices!.Select(choice => (choice.Type.Key, choice.Set)));
+
+        // A type is as wide as it is: a set with wider registers is no set for it. A Vector64<T> is half a register of 128 bits, and a Vector<T> takes any.
+        foreach (string wide in new[] { "vector128=avx2", "vector128=avx512", "vector256=avx512", "vector64=avx2", "vector128=rvv256", "vector64=rvv256" })
+        {
+            Assert.Null(CEmitter.ParseSimdVectorChoices(wide, out problem));
+            Assert.StartsWith($"'{wide}': the registers of ", problem);
+        }
+        Assert.Null(CEmitter.ParseSimdVectorChoices("vector128=avx2", out problem));
+        Assert.Equal("'vector128=avx2': the registers of avx2 are wider than Vector128<T> is computed with, which takes software, sse2 or sse4.2.", problem);
+        foreach (string fits in new[] { "vector64=sse2", "vector64=neon", "vector128=sse4.2", "vector256=avx2", "vector256=sse2", "vector512=avx512", "vector512=neon", "vector=avx512", "vector=rvv256", "vector256=rvv256", "vector512=rvv256" })
+        {
+            Assert.NotNull(CEmitter.ParseSimdVectorChoices(fits, out problem));
+            Assert.Null(problem);
+        }
+
+        foreach (string wrong in new[] { "avx2", "vector256", "vector256=", "=avx2", "vector256=avx2,", "" })
+        {
+            Assert.Null(CEmitter.ParseSimdVectorChoices(wrong, out problem));
+            Assert.Contains(" does not put a vector type on an instruction set. It is --simd-vector <type>=<set>[,<type>=<set>...], with the types vector64, vector128, vector256, vector512, vector and the sets software, sse2, sse4.2, avx2, avx512, neon, rvv, rvv256.", problem);
+        }
+        Assert.Null(CEmitter.ParseSimdVectorChoices("vector1024=avx2", out problem));
+        Assert.Equal("Unknown vector type 'vector1024'. It is --simd-vector <type>=<set> with the type vector64, vector128, vector256, vector512, vector.", problem);
+        Assert.Null(CEmitter.ParseSimdVectorChoices("vector256=none", out problem));
+        Assert.Equal("Unknown instruction set 'none'. It is --simd-vector <type>=<set> with the set software, sse2, sse4.2, avx2, avx512, neon, rvv, rvv256.", problem);
+    }
+
+    [Fact]
+    public void A_level_gives_each_vector_type_the_set_it_has_for_it()
     {
         static CSimdSet?[] SetsOf(CEmitterOptions options) => CEmitter.SimdVectorTypes.Select(type => type.Given(options)).ToArray();
+        static CSimdSet?[] Five(CSimdSet vector, CSimdSet vector64, CSimdSet vector128, CSimdSet vector256, CSimdSet vector512) => new CSimdSet?[] { vector, vector64, vector128, vector256, vector512 };
+        static CSimdSet?[] All(CSimdSet set) => Five(set, set, set, set, set);
 
-        // The level is the set of every type that was not given one, and a set that was given stays.
-        var options = new CEmitterOptions { SimdLevel = CSimdLevel.V3, SimdVector128 = CSimdSet.None, SimdVector512 = CSimdSet.Sse2 };
+        // A type that was put on a set stays on it, and the others get what the level gives them. Doing it twice changes nothing.
+        var options = new CEmitterOptions { SimdLevel = CSimdLevel.V3, SimdVector128 = CSimdSet.Software, SimdVector512 = CSimdSet.Sse2 };
         options.ApplySimdLevel();
-        Assert.Equal(new CSimdSet?[] { CSimdSet.Avx2, CSimdSet.Avx2, CSimdSet.None, CSimdSet.Avx2, CSimdSet.Sse2 }, SetsOf(options));
+        Assert.Equal(Five(CSimdSet.Avx2, CSimdSet.Sse42, CSimdSet.Software, CSimdSet.Avx2, CSimdSet.Sse2), SetsOf(options));
         options.ApplySimdLevel();
-        Assert.Equal(new CSimdSet?[] { CSimdSet.Avx2, CSimdSet.Avx2, CSimdSet.None, CSimdSet.Avx2, CSimdSet.Sse2 }, SetsOf(options));
+        Assert.Equal(Five(CSimdSet.Avx2, CSimdSet.Sse42, CSimdSet.Software, CSimdSet.Avx2, CSimdSet.Sse2), SetsOf(options));
+        Assert.Equal(CSimdLevel.V3, options.SimdBuildLevel);
 
-        // Without a level that is plain C for every type, and each level is the set of its number.
-        var plain = new CEmitterOptions();
-        plain.ApplySimdLevel();
-        Assert.All(SetsOf(plain), set => Assert.Equal(CSimdSet.None, set));
-        foreach ((CSimdLevel level, CSimdSet set) in new[]
+        // Without a level every type is plain C. A level gives a type the widest registers it has that are not wider than the type,
+        // and a Vector<T> registers of 256 bits where it has them: at x86-64-v4 it stays at 256 bits.
+        foreach ((CSimdLevel level, string? extension, CSimdSet?[] sets) in new[]
         {
-            (CSimdLevel.V1, CSimdSet.Sse2), (CSimdLevel.V2, CSimdSet.Sse42), (CSimdLevel.V3, CSimdSet.Avx2), (CSimdLevel.V4, CSimdSet.Avx512),
-            (CSimdLevel.ArmV8A, CSimdSet.Neon), (CSimdLevel.Rv64Gcv, CSimdSet.Rvv), (CSimdLevel.Rv64GcvZvl256b, CSimdSet.Rvv256),
-            (CSimdLevel.ArmV9A, CSimdSet.Sve2)
+            (CSimdLevel.None, null, All(CSimdSet.Software)),
+            (CSimdLevel.V1, null, All(CSimdSet.Sse2)),
+            (CSimdLevel.V2, null, All(CSimdSet.Sse42)),
+            (CSimdLevel.V3, null, Five(CSimdSet.Avx2, CSimdSet.Sse42, CSimdSet.Sse42, CSimdSet.Avx2, CSimdSet.Avx2)),
+            (CSimdLevel.V4, null, Five(CSimdSet.Avx2, CSimdSet.Sse42, CSimdSet.Sse42, CSimdSet.Avx2, CSimdSet.Avx512)),
+            (CSimdLevel.ArmV8A, null, All(CSimdSet.Neon)),
+            (CSimdLevel.ArmV9A, null, All(CSimdSet.Neon)),
+            (CSimdLevel.ArmV9A, "sve2", All(CSimdSet.Neon)),
+            (CSimdLevel.Rv64Gcv, null, All(CSimdSet.Rvv)),
+            (CSimdLevel.Rv64Gcv, "zba", All(CSimdSet.Rvv)),
+            (CSimdLevel.Rv64Gcv, "zvl256b", Five(CSimdSet.Rvv256, CSimdSet.Rvv, CSimdSet.Rvv, CSimdSet.Rvv256, CSimdSet.Rvv256))
         })
         {
             var leveled = new CEmitterOptions { SimdLevel = level };
+            if (extension != null) leveled.SimdExtensions.Add(extension);
             leveled.ApplySimdLevel();
-            Assert.All(SetsOf(leveled), given => Assert.Equal(set, given));
+            Assert.Equal(sets, SetsOf(leveled));
+            Assert.Equal(level, leveled.SimdBuildLevel);
         }
 
-        // So a level is the same build as the five options with its set: the same C, macros and instructions for the C compiler.
+        // A set above the level raises the level the program is built for, and the level that was asked for is what the other
+        // types go by: without one they are plain C, but a type without instructions of its own width goes with the next narrower type.
+        var raised = new CEmitterOptions { SimdVector256 = CSimdSet.Avx2 };
+        Assert.Equal(CSimdLevel.V3, raised.SimdBuildLevel);
+        raised.ApplySimdLevel();
+        Assert.Equal(Five(CSimdSet.Software, CSimdSet.Software, CSimdSet.Software, CSimdSet.Avx2, CSimdSet.Avx2), SetsOf(raised));
+        Assert.Equal(CSimdLevel.V3, raised.SimdBuildLevel);
+
+        var narrow = new CEmitterOptions { SimdVector128 = CSimdSet.Sse2 };
+        narrow.ApplySimdLevel();
+        Assert.Equal(Five(CSimdSet.Sse2, CSimdSet.Software, CSimdSet.Sse2, CSimdSet.Sse2, CSimdSet.Sse2), SetsOf(narrow));
+        Assert.Equal(CSimdLevel.V1, narrow.SimdBuildLevel);
+
+        // Which of the two sets of 128 bits a level of x64 gives goes by the level the program is built for.
+        var wider = new CEmitterOptions { SimdLevel = CSimdLevel.V1, SimdVector512 = CSimdSet.Avx512 };
+        wider.ApplySimdLevel();
+        Assert.Equal(Five(CSimdSet.Sse42, CSimdSet.Sse42, CSimdSet.Sse42, CSimdSet.Sse42, CSimdSet.Avx512), SetsOf(wider));
+        Assert.Equal(CSimdLevel.V4, wider.SimdBuildLevel);
+
+        // So a level is the same build as its sets written out: the same C, macros and instructions for the C compiler.
         CCompileResult v3 = With(Fixed, "v3", leveled => leveled.SimdLevel = CSimdLevel.V3);
-        CCompileResult five = With(Fixed, "five-avx2", given =>
+        CCompileResult five = With(Fixed, "five-v3", given =>
         {
-            foreach (CEmitter.SimdVectorType type in CEmitter.SimdVectorTypes) type.Give(given, CSimdSet.Avx2);
+            given.SimdVector = CSimdSet.Avx2;
+            given.SimdVector64 = CSimdSet.Sse42;
+            given.SimdVector128 = CSimdSet.Sse42;
+            given.SimdVector256 = CSimdSet.Avx2;
+            given.SimdVector512 = CSimdSet.Avx2;
         });
         Assert.Equal(v3.Emit!.Defines, five.Emit!.Defines);
-        Assert.Equal(v3.Emit.SimdSet, five.Emit.SimdSet);
+        Assert.Equal(v3.Emit.SimdLevel, five.Emit.SimdLevel);
         Assert.Equal(Source(v3), Source(five));
+    }
+
+    [Fact]
+    public void An_extension_is_named_and_needs_its_level()
+    {
+        // The names are those of IL2X: one table, each with the kind of processor, the level it needs and what it brings.
+        Assert.Equal(new[] { "aes", "pclmulqdq", "gfni", "avxvnni", "vpclmulqdq", "avx512vbmi", "avx512vbmi2", "avx512vnni", "avxvnniint8", "avxvnniint16", "serialize",
+            "sha", "vaes", "avx512ifma", "avx512bitalg", "avx512vpopcntdq", "avx512vp2intersect", "avx512bf16", "avxifma", "avxneconvert", "sha512", "sm3", "sm4" },
+            CEmitter.SimdExtensions.Where(extension => extension.Processor == CpuArchitecture.X64).Select(extension => extension.Name));
+        Assert.Equal(new[] { "aes", "crc32", "dp", "sha", "rdm", "sha3", "sm4", "sve", "sve2", "svesha3", "svesm4", "i8mm", "bf16", "fcma", "jscvt", "frintts", "lut", "faminmax",
+            "sveaes", "svepmull128", "svebitperm", "sme2", "smef64f64", "fp16", "fp16fml" },
+            CEmitter.SimdExtensions.Where(extension => extension.Processor == CpuArchitecture.Arm64).Select(extension => extension.Name));
+        Assert.Equal(new[] { "zba", "zbb", "zbc", "zbs", "zvl256b" },
+            CEmitter.SimdExtensions.Where(extension => extension.Processor == CpuArchitecture.RiscV64).Select(extension => extension.Name));
+        Assert.All(CEmitter.SimdExtensions, extension => Assert.Equal(extension.Processor, CEmitter.SimdLevelProcessor(extension.Level)));
+        Assert.All(CEmitter.SimdExtensions, extension => Assert.All(extension.Brings, brought => Assert.NotNull(CEmitter.FindSimdExtension(brought, extension.Processor))));
+        Assert.Equal(CSimdLevel.V1, CEmitter.FindSimdExtension("aes", CpuArchitecture.X64)!.Level);
+        Assert.Equal(CSimdLevel.V2, CEmitter.FindSimdExtension("gfni", CpuArchitecture.X64)!.Level);
+        Assert.Equal(CSimdLevel.V3, CEmitter.FindSimdExtension("avxvnni", CpuArchitecture.X64)!.Level);
+        Assert.Equal(CSimdLevel.V4, CEmitter.FindSimdExtension("avx512vnni", CpuArchitecture.X64)!.Level);
+        Assert.All(CEmitter.SimdExtensions.Where(extension => extension.Processor == CpuArchitecture.Arm64), extension => Assert.Equal(CSimdLevel.ArmV8A, extension.Level));
+        Assert.Null(CEmitter.FindSimdExtension("neon", CpuArchitecture.Arm64)); // part of the level armv8-a: every such processor has it
+        Assert.Null(CEmitter.FindSimdExtension("sve", CpuArchitecture.X64));
+
+        // The option takes a list, and the names as they are written.
+        Assert.Equal(new[] { "aes", "sha" }, CEmitter.ParseSimdExtensions("AES, sha", out string? problem));
+        Assert.Null(problem);
+        Assert.Null(CEmitter.ParseSimdExtensions("aes,avx", out problem));
+        Assert.Equal("Unknown SIMD extension 'avx'. It is --simd-extension <name>[,<name>...] with the names " + string.Join(", ", CEmitter.SimdExtensionNames) + ".", problem);
+        Assert.Null(CEmitter.ParseSimdExtensions("armv9-a", out problem));
+        Assert.StartsWith("Unknown SIMD extension 'armv9-a'. 'armv9-a' is a SIMD level, which --simd-level takes. It is --simd-extension ", problem);
+
+        // What a build has is what was named and what that brings, in the order of the table.
+        Assert.Equal(new[] { "aes", "pclmulqdq", "vpclmulqdq", "vaes" }, CEmitter.SimdExtensionsOf(new[] { "vaes", "vpclmulqdq" }, CpuArchitecture.X64));
+        Assert.Equal(new[] { "avx512vbmi", "avx512vbmi2" }, CEmitter.SimdExtensionsOf(new[] { "avx512vbmi2" }, CpuArchitecture.X64));
+        Assert.Equal(new[] { "sve", "sve2", "sveaes", "svepmull128" }, CEmitter.SimdExtensionsOf(new[] { "svepmull128" }, CpuArchitecture.Arm64));
+        Assert.Equal(new[] { "sme2", "smef64f64" }, CEmitter.SimdExtensionsOf(new[] { "smef64f64" }, CpuArchitecture.Arm64));
+        Assert.Equal(new[] { "fp16", "fp16fml" }, CEmitter.SimdExtensionsOf(new[] { "fp16fml" }, CpuArchitecture.Arm64));
+        Assert.Equal(new[] { "aes" }, CEmitter.SimdExtensionsOf(new[] { "aes" }, CpuArchitecture.Arm64));
+        Assert.Empty(CEmitter.SimdExtensionsOf(Array.Empty<string>(), CpuArchitecture.X64));
+
+        NativePlatform linuxArm64 = PlatformCatalog.ForHost(OperatingSystemFamily.Linux, new Version(6, 6), CpuArchitecture.Arm64, 64, Endianness.Little);
+        NativePlatform macArm64 = PlatformCatalog.ForHost(OperatingSystemFamily.MacOS, new Version(15, 0), CpuArchitecture.Arm64, 64, Endianness.Little);
+        static CEmitterOptions Asked(CSimdLevel level, params string[] extensions)
+        {
+            var options = new CEmitterOptions { SimdLevel = level };
+            options.SimdExtensions.AddRange(extensions);
+            return options;
+        }
+
+        // An extension needs its level in the level the program is built for, and never raises it.
+        Assert.Null(CEmitter.SimdProblem(Asked(CSimdLevel.V1, "aes", "pclmulqdq", "sha", "serialize"), X64));
+        Assert.Null(CEmitter.SimdProblem(Asked(CSimdLevel.V4, "aes", "gfni", "avxvnni", "avx512vnni"), X64));
+        Assert.Equal("The SIMD extension 'aes' needs the level x86-64-v1, and the program is built for the level none. Name the level (--simd-level x86-64-v1): an extension never raises it.",
+            CEmitter.SimdProblem(Asked(CSimdLevel.None, "aes"), X64));
+        Assert.Equal("The SIMD extension 'avxvnni' needs the level x86-64-v3, and the program is built for the level x86-64-v2. Name the level (--simd-level x86-64-v3): an extension never raises it.",
+            CEmitter.SimdProblem(Asked(CSimdLevel.V2, "gfni", "avxvnni"), X64));
+        Assert.Equal("The SIMD extension 'avx512vbmi2' needs the level x86-64-v4, and the program is built for the level x86-64-v3. Name the level (--simd-level x86-64-v4): an extension never raises it.",
+            CEmitter.SimdProblem(Asked(CSimdLevel.V3, "avx512vbmi2"), X64));
+        // A set that raised the level counts: the level the program is built for is what an extension needs.
+        var raised = Asked(CSimdLevel.V1, "avxvnni");
+        raised.SimdVector256 = CSimdSet.Avx2;
+        Assert.Null(CEmitter.SimdProblem(raised, X64));
+
+        // An extension is one of a kind of processor, and a name is given once.
+        Assert.Equal("The SIMD extension 'sve' (--simd-extension) is one of ARM64 processors, and platform 'linux-standard-x64' is for another kind of processor. Leave it out, or build for an ARM64 platform (--platform).",
+            CEmitter.SimdProblem(Asked(CSimdLevel.V3, "sve"), X64));
+        Assert.Equal("The SIMD extension 'gfni' (--simd-extension) is one of x64 processors, and platform 'win-11-arm64' is for another kind of processor. Leave it out, or build for an x64 platform (--platform).",
+            CEmitter.SimdProblem(Asked(CSimdLevel.ArmV8A, "gfni"), Arm64));
+        Assert.Equal("The SIMD extension 'aes' is named more than once (--simd-extension).", CEmitter.SimdProblem(Asked(CSimdLevel.V3, "aes", "sha", "aes"), X64));
+        Assert.Null(CEmitter.SimdProblem(Asked(CSimdLevel.V3, "aes", "vaes"), X64)); // "vaes" brings "aes", which is not naming it twice
+        Assert.StartsWith("Unknown SIMD extension 'avx'. It is --simd-extension ", CEmitter.SimdProblem(Asked(CSimdLevel.V3, "avx"), X64));
+
+        // The same name is an extension of two kinds of processor, each with its own level.
+        Assert.Null(CEmitter.SimdProblem(Asked(CSimdLevel.ArmV8A, "aes", "sha", "sm4"), Arm64));
+        Assert.Null(CEmitter.SimdProblem(Asked(CSimdLevel.V3, "aes", "sha", "sm4"), X64));
+        Assert.Equal("The SIMD extension 'aes' needs the level armv8-a, and the program is built for the level none. Name the level (--simd-level armv8-a): an extension never raises it.",
+            CEmitter.SimdProblem(Asked(CSimdLevel.None, "aes"), Arm64));
+
+        // SVE is for Linux and Windows, SM4 is not for macOS, and SME is not for Windows and not for a build with SVE.
+        Assert.Null(CEmitter.SimdProblem(Asked(CSimdLevel.ArmV8A, "sve"), linuxArm64));
+        Assert.Null(CEmitter.SimdProblem(Asked(CSimdLevel.ArmV9A, "sve2", "svebitperm"), Arm64));
+        Assert.Equal("SVE (the SIMD extensions sve, sve2, svesha3, svesm4, sveaes, svepmull128 and svebitperm) is for Linux and Windows, and platform '" + macArm64.Name + "' is neither: no processor of Apple has SVE.",
+            CEmitter.SimdProblem(Asked(CSimdLevel.ArmV8A, "svesha3"), macArm64));
+        Assert.Equal("The SIMD extension 'sm4' is not for platform '" + macArm64.Name + "': no processor of Apple has the SM4 instructions.", CEmitter.SimdProblem(Asked(CSimdLevel.ArmV8A, "sm4"), macArm64));
+        Assert.Null(CEmitter.SimdProblem(Asked(CSimdLevel.ArmV8A, "sme2", "i8mm", "bf16", "fp16"), macArm64));
+        Assert.Null(CEmitter.SimdProblem(Asked(CSimdLevel.ArmV8A, "smef64f64"), linuxArm64));
+        Assert.Equal("SME (the SIMD extensions sme2 and smef64f64) is for macOS and Linux, and platform 'win-11-arm64' is neither.", CEmitter.SimdProblem(Asked(CSimdLevel.ArmV8A, "sme2"), Arm64));
+        Assert.Equal("SME (the SIMD extensions sme2 and smef64f64) is not for a build with SVE: a build with SVE is one for registers of 128 bits, and the registers of the streaming mode of SME have a width of their own.",
+            CEmitter.SimdProblem(Asked(CSimdLevel.ArmV8A, "sme2", "sve"), linuxArm64));
+
+        // The registers of 256 bits of RISC-V are an extension: the set of them needs it, and with it the level gives it to the wide types.
+        Assert.Null(CEmitter.SimdProblem(Asked(CSimdLevel.Rv64Gcv, "zba", "zbb", "zbc", "zbs", "zvl256b"), RiscV));
+        var wide = Asked(CSimdLevel.Rv64Gcv);
+        wide.SimdVector256 = CSimdSet.Rvv256;
+        Assert.Equal("'vector256=rvv256' needs --simd-extension zvl256b: registers of 256 bits are an option of the vector extension of RISC-V, and a program is built for them only when the extension is named.",
+            CEmitter.SimdProblem(wide, RiscV));
+        wide.SimdExtensions.Add("zvl256b");
+        Assert.Null(CEmitter.SimdProblem(wide, RiscV));
+
+        // "--no-simd" leaves nothing of them to refuse.
+        var off = Asked(CSimdLevel.None, "aes", "aes", "sve");
+        off.Simd = false;
+        off.ApplyNoSimd();
+        Assert.Null(CEmitter.SimdProblem(off, X64));
     }
 
     [Fact]
@@ -898,63 +1152,81 @@ public sealed class SimdEmitTests
         // ARM64: NEON for every type the program has, which is part of every such processor.
         CCompileResult neon = With(Fixed, "neon", options => options.SimdLevel = CSimdLevel.ArmV8A, platform: Arm64);
         Assert.Equal(new[] { "CS2X_SIMD_VECTOR64=5", "CS2X_SIMD_VECTOR128=5", "CS2X_SIMD_VECTOR256=5", "CS2X_SIMD_VECTOR512=5" }, SetDefines(neon));
-        Assert.Equal(CSimdSet.Neon, neon.Emit!.SimdSet);
-        Assert.Contains(" * Built with: Vector64<T> computed with NEON, Vector128<T> computed with NEON, Vector256<T> computed with NEON, Vector512<T> computed with NEON.\n", Source(neon));
+        Assert.Equal(CSimdLevel.ArmV8A, neon.Emit!.SimdLevel);
+        Assert.Empty(neon.Emit.SimdExtensions);
+        Assert.Contains(" * Built with: the SIMD level armv8-a, Vector64<T> computed with NEON, Vector128<T> computed with NEON, Vector256<T> computed with NEON, Vector512<T> computed with NEON.\n", Source(neon));
         Assert.Equal(Code(Default(Fixed, Arm64)), Code(neon));
 
+        // A type that is put on NEON without a level: the wider type without a set of its own goes with it.
         CCompileResult some = With(Fixed, "none-64-neon-256-neon", options =>
         {
             options.SimdVector64 = CSimdSet.Neon;
             options.SimdVector256 = CSimdSet.Neon;
         }, platform: Arm64);
-        Assert.Equal(new[] { "CS2X_SIMD_VECTOR64=5", "CS2X_SIMD_VECTOR256=5" }, SetDefines(some));
-        Assert.Equal(CSimdSet.Neon, some.Emit!.SimdSet);
+        Assert.Equal(new[] { "CS2X_SIMD_VECTOR64=5", "CS2X_SIMD_VECTOR256=5", "CS2X_SIMD_VECTOR512=5" }, SetDefines(some));
+        Assert.Equal(CSimdLevel.ArmV8A, some.Emit!.SimdLevel);
 
-        // ARM64 of ARMv9: SVE2 for every type, which is the registers of NEON in a program the C compiler may use SVE for.
-        CCompileResult sve2 = With(Fixed, "sve2", options => options.SimdLevel = CSimdLevel.ArmV9A, platform: Arm64);
-        Assert.Equal(new[] { "CS2X_SIMD_VECTOR64=8", "CS2X_SIMD_VECTOR128=8", "CS2X_SIMD_VECTOR256=8", "CS2X_SIMD_VECTOR512=8" }, SetDefines(sve2));
-        Assert.Equal(CSimdSet.Sve2, sve2.Emit!.SimdSet);
-        Assert.Contains(" * Built with: Vector64<T> computed with SVE2, Vector128<T> computed with SVE2, Vector256<T> computed with SVE2, Vector512<T> computed with SVE2.\n", Source(sve2));
+        // ARM64 of ARMv9: the types are on NEON, in a program that is built for what ARMv9.0-A requires. SVE is not part of that.
+        CCompileResult armv9 = With(Fixed, "armv9", options => options.SimdLevel = CSimdLevel.ArmV9A, platform: Arm64);
+        Assert.Equal(SetDefines(neon), SetDefines(armv9));
+        Assert.Equal(CSimdLevel.ArmV9A, armv9.Emit!.SimdLevel);
+        Assert.Empty(armv9.Emit.SimdExtensions);
+        Assert.Contains(" * Built with: the SIMD level armv9-a, Vector64<T> computed with NEON, Vector128<T> computed with NEON, Vector256<T> computed with NEON, Vector512<T> computed with NEON.\n", Source(armv9));
+        Assert.Equal(Code(neon), Code(armv9));
+
+        // SVE2 is an extension: the types stay on NEON, and the build has what the extension brings.
+        CCompileResult sve2 = With(Fixed, "sve2", options =>
+        {
+            options.SimdLevel = CSimdLevel.ArmV9A;
+            options.SimdExtensions.Add("sve2");
+        }, platform: Arm64);
+        Assert.Equal(SetDefines(neon), SetDefines(sve2));
+        Assert.Equal(CSimdLevel.ArmV9A, sve2.Emit!.SimdLevel);
+        Assert.Equal(new[] { "sve", "sve2" }, sve2.Emit.SimdExtensions);
+        Assert.Contains(" * Built with: the SIMD level armv9-a with sve and sve2, Vector64<T> computed with NEON, ", Source(sve2));
         Assert.Equal(Code(neon), Code(sve2));
 
-        // One type on SVE2 next to the level of NEON: the program is one for ARMv9.
-        CCompileResult one128 = With(Fixed, "neon-128-sve2", options =>
-        {
-            options.SimdLevel = CSimdLevel.ArmV8A;
-            options.SimdVector128 = CSimdSet.Sve2;
-        }, platform: Arm64);
-        Assert.Equal(new[] { "CS2X_SIMD_VECTOR64=5", "CS2X_SIMD_VECTOR128=8", "CS2X_SIMD_VECTOR256=5", "CS2X_SIMD_VECTOR512=5" }, SetDefines(one128));
-        Assert.Equal(CSimdSet.Sve2, one128.Emit!.SimdSet);
-
-        // RISC-V: the vector extension, and the one with registers of 256 bits, which is how wide a Vector<T> is then.
+        // RISC-V: the vector extension, and with the extension for registers of 256 bits that is how wide a Vector<T> is.
         CCompileResult rvv = With(Vectors, "rvv", options => options.SimdLevel = CSimdLevel.Rv64Gcv, platform: RiscV);
-        CCompileResult rvv256 = With(Vectors, "rvv256", options => options.SimdLevel = CSimdLevel.Rv64GcvZvl256b, platform: RiscV);
+        CCompileResult rvv256 = With(Vectors, "rvv256", options =>
+        {
+            options.SimdLevel = CSimdLevel.Rv64Gcv;
+            options.SimdExtensions.Add("zvl256b");
+        }, platform: RiscV);
         Assert.Equal(new[] { "CS2X_SIMD_VECTOR=6" }, SetDefines(rvv));
         Assert.Equal(new[] { "CS2X_SIMD_VECTOR=7" }, SetDefines(rvv256));
-        Assert.Equal(CSimdSet.Rvv, rvv.Emit!.SimdSet);
-        Assert.Equal(CSimdSet.Rvv256, rvv256.Emit!.SimdSet);
-        Assert.Contains(" * Built with: Vector<T> computed with RVV.\n", Source(rvv));
-        Assert.Contains(" * Built with: Vector<T> computed with RVV of 256 bits.\n", Source(rvv256));
+        Assert.Equal(CSimdLevel.Rv64Gcv, rvv.Emit!.SimdLevel);
+        Assert.Equal(CSimdLevel.Rv64Gcv, rvv256.Emit!.SimdLevel);
+        Assert.Empty(rvv.Emit.SimdExtensions);
+        Assert.Equal(new[] { "zvl256b" }, rvv256.Emit.SimdExtensions);
+        Assert.Contains(" * Built with: the SIMD level rv64gcv, Vector<T> computed with RVV.\n", Source(rvv));
+        Assert.Contains(" * Built with: the SIMD level rv64gcv with zvl256b, Vector<T> computed with RVV of 256 bits.\n", Source(rvv256));
         string code = Code(Default(Vectors, RiscV));
         Assert.Equal(code, Code(rvv));
         Assert.Equal(code, Code(rvv256));
 
-        // A set for a type replaces the one of the level, and the highest of them is the one for the C compiler.
-        CCompileResult mixed = With(Fixed, "rvv-64-none-256-rvv256", options =>
+        // A set for a type replaces the one of the level.
+        CCompileResult mixed = With(Fixed, "rvv256-64-software-512-rvv", options =>
         {
             options.SimdLevel = CSimdLevel.Rv64Gcv;
-            options.SimdVector64 = CSimdSet.None;
-            options.SimdVector256 = CSimdSet.Rvv256;
+            options.SimdExtensions.Add("zvl256b");
+            options.SimdVector64 = CSimdSet.Software;
+            options.SimdVector512 = CSimdSet.Rvv;
         }, platform: RiscV);
         Assert.Equal(new[] { "CS2X_SIMD_VECTOR128=6", "CS2X_SIMD_VECTOR256=7", "CS2X_SIMD_VECTOR512=6" }, SetDefines(mixed));
-        Assert.Equal(CSimdSet.Rvv256, mixed.Emit!.SimdSet);
+        Assert.Equal(CSimdLevel.Rv64Gcv, mixed.Emit!.SimdLevel);
 
         // "--no-simd" leaves nothing of them, as on x64.
-        foreach ((Platform platform, CSimdLevel level, string name) in new[] { (Arm64, CSimdLevel.ArmV8A, "neon"), (RiscV, CSimdLevel.Rv64GcvZvl256b, "rvv256") })
+        foreach ((Platform platform, CSimdLevel level, string extension, string name) in new[] { (Arm64, CSimdLevel.ArmV9A, "sve2", "sve2"), (RiscV, CSimdLevel.Rv64Gcv, "zvl256b", "rvv256") })
         {
-            CCompileResult off = With(Fixed, "no-simd-" + name, options => options.SimdLevel = level, simd: false, platform: platform);
+            CCompileResult off = With(Fixed, "no-simd-" + name, options =>
+            {
+                options.SimdLevel = level;
+                options.SimdExtensions.Add(extension);
+            }, simd: false, platform: platform);
             Assert.Empty(SetDefines(off));
-            Assert.Equal(CSimdSet.None, off.Emit!.SimdSet);
+            Assert.Equal(CSimdLevel.None, off.Emit!.SimdLevel);
+            Assert.Empty(off.Emit.SimdExtensions);
             Assert.Equal(Source(Default(Fixed, platform)), Source(off));
         }
     }
@@ -966,37 +1238,49 @@ public sealed class SimdEmitTests
         {
             CCompileResult compiled = TestEnvironment.Transpile(program, COutputMode.SingleFile, BuildOptions.Default);
             Assert.Empty(SetDefines(compiled));
-            Assert.Equal(CSimdSet.None, compiled.Emit!.SimdSet);
+            Assert.Equal(CSimdLevel.None, compiled.Emit!.SimdLevel);
+            Assert.Empty(compiled.Emit.SimdExtensions);
             string source = Source(compiled);
             Assert.DoesNotContain("cs2x_require_cpu_level", source);
             Assert.DoesNotContain("CS2X_CPU_", source);
             Assert.DoesNotContain("<T> computed with ", source);
+            Assert.DoesNotContain("the SIMD level", source);
         }
     }
 
     [Fact]
-    public void A_level_is_the_macros_of_the_vector_types_and_nothing_else()
+    public void A_level_is_the_macros_of_the_vector_types_and_the_instructions_for_the_C_compiler()
     {
         CCompileResult plain = Default(Vectors);
         CCompileResult v2 = With(Vectors, "v2", options => options.SimdLevel = CSimdLevel.V2);
         CCompileResult v3 = With(Vectors, "v3", options => options.SimdLevel = CSimdLevel.V3);
         CCompileResult v4 = With(Vectors, "v4", options => options.SimdLevel = CSimdLevel.V4);
+        CCompileResult wide = With(Vectors, "v4-vector-512", options =>
+        {
+            options.SimdLevel = CSimdLevel.V4;
+            options.SimdVector = CSimdSet.Avx512;
+        });
 
-        // Vector<T> is the one vector type of the program, so it is the one that gets its set.
+        // Vector<T> is the one vector type of the program, so it is the one that gets its set. At x86-64-v4 it stays at
+        // 256 bits unless it is put on AVX-512.
         Assert.Equal(new[] { "CS2X_SIMD_VECTOR=2" }, SetDefines(v2));
         Assert.Equal(new[] { "CS2X_SIMD_VECTOR=3" }, SetDefines(v3));
-        Assert.Equal(new[] { "CS2X_SIMD_VECTOR=4" }, SetDefines(v4));
-        Assert.Equal(CSimdSet.Sse42, v2.Emit!.SimdSet);
-        Assert.Equal(CSimdSet.Avx2, v3.Emit!.SimdSet);
-        Assert.Equal(CSimdSet.Avx512, v4.Emit!.SimdSet);
+        Assert.Equal(new[] { "CS2X_SIMD_VECTOR=3" }, SetDefines(v4));
+        Assert.Equal(new[] { "CS2X_SIMD_VECTOR=4" }, SetDefines(wide));
+        Assert.Equal(CSimdLevel.V2, v2.Emit!.SimdLevel);
+        Assert.Equal(CSimdLevel.V3, v3.Emit!.SimdLevel);
+        Assert.Equal(CSimdLevel.V4, v4.Emit!.SimdLevel);
+        Assert.Equal(CSimdLevel.V4, wide.Emit!.SimdLevel);
 
         string source = Source(v3);
-        Assert.Contains(" * Built with: Vector<T> computed with AVX2.\n", source);
+        Assert.Contains(" * Built with: the SIMD level x86-64-v3, Vector<T> computed with AVX2.\n", source);
         Assert.Contains("#ifndef CS2X_SIMD_VECTOR\n#define CS2X_SIMD_VECTOR 3\n#endif\n", source);
+        Assert.Contains(" * Built with: the SIMD level x86-64-v4, Vector<T> computed with AVX2.\n", Source(v4));
+        Assert.Contains(" * Built with: the SIMD level x86-64-v4, Vector<T> computed with AVX-512.\n", Source(wide));
 
-        // Nothing else: the C of the program is the same at every level, and no program checks the processor it runs on.
+        // Nothing else: the C of the program is the same at every level, and no program checks that the processor has the instructions.
         string code = Code(plain);
-        foreach (CCompileResult level in new[] { v2, v3, v4 })
+        foreach (CCompileResult level in new[] { v2, v3, v4, wide })
         {
             Assert.Equal(code, Code(level));
             Assert.DoesNotContain("cs2x_require_cpu_level", Source(level));
@@ -1004,80 +1288,118 @@ public sealed class SimdEmitTests
             Assert.DoesNotContain("cpuid", Source(level));
         }
 
-        // A program without vector types has nothing of a level: it is the build without one.
+        // A level is about the whole program: one without vector types is built for it too, with the same C and no macro.
         CCompileResult hello = With(Plain, "v3", options => options.SimdLevel = CSimdLevel.V3);
         Assert.Empty(SetDefines(hello));
-        Assert.Equal(CSimdSet.None, hello.Emit!.SimdSet);
-        Assert.Equal(Source(Default(Plain)), Source(hello));
+        Assert.Equal(CSimdLevel.V3, hello.Emit!.SimdLevel);
+        Assert.Contains(" * Built with: the SIMD level x86-64-v3.\n", Source(hello));
+        Assert.Equal(Code(Default(Plain)), Code(hello));
+
+        // An extension is one more thing the C compiler may use: the build has it and what it brings, and the C is the same.
+        CCompileResult extended = With(Vectors, "v3-vaes-sha", options =>
+        {
+            options.SimdLevel = CSimdLevel.V3;
+            options.SimdExtensions.AddRange(new[] { "vaes", "sha" });
+        });
+        Assert.Equal(SetDefines(v3), SetDefines(extended));
+        Assert.Equal(CSimdLevel.V3, extended.Emit!.SimdLevel);
+        Assert.Equal(new[] { "aes", "sha", "vaes" }, extended.Emit.SimdExtensions);
+        Assert.Contains(" * Built with: the SIMD level x86-64-v3 with aes and sha and vaes, Vector<T> computed with AVX2.\n", Source(extended));
+        Assert.Equal(code, Code(extended));
+        Assert.Empty(v3.Emit.SimdExtensions);
+    }
+
+    [Fact]
+    public void A_program_asks_for_the_width_of_the_registers_where_the_C_compiler_cannot_know_it()
+    {
+        // The two things a build trusts the processor with that an instruction would not fail on: the width of the registers
+        // of SVE and of the vector extension of RISC-V. They are asked for when the program starts, in the native runtime,
+        // behind the macros the C compiler has for a build with them, so the C is the same in every build.
+        string source = Source(Default(Plain));
+        Assert.Contains("static void cs2x_require_sve_width(void)", source);
+        Assert.Contains("static void cs2x_require_rvv_width(void)", source);
+        Assert.Contains("defined(__ARM_FEATURE_SVE)", source);
+        Assert.Contains("defined(__riscv_zvl256b)", source);
+        int start = source.IndexOf("void cs2x_runtime_init(const cs2x_type* string_type)\n{", StringComparison.Ordinal);
+        Assert.True(start >= 0);
+        string init = source.Substring(start, source.IndexOf("\n}\n", start, StringComparison.Ordinal) - start);
+        int own = init.IndexOf("cs2x_require_own_processor();", StringComparison.Ordinal);
+        int sve = init.IndexOf("cs2x_require_sve_width();", StringComparison.Ordinal);
+        int rvv = init.IndexOf("cs2x_require_rvv_width();", StringComparison.Ordinal);
+        Assert.True(own >= 0 && sve > own && rvv > sve, init);
     }
 
     [Fact]
     public void A_set_for_a_vector_type_replaces_the_one_of_the_level()
     {
-        // Without a level: the type with a set is the one that has SIMD, and its set is what the C compiler is given.
+        // Without a level: the type with a set has SIMD, a wider type without instructions of its own width goes with it,
+        // and the program is built for the level of the set.
         CCompileResult up = With(Fixed, "256-avx2", options => options.SimdVector256 = CSimdSet.Avx2);
-        Assert.Equal(new[] { "CS2X_SIMD_VECTOR256=3" }, SetDefines(up));
-        Assert.Equal(CSimdSet.Avx2, up.Emit!.SimdSet);
-        Assert.Contains(" * Built with: Vector256<T> computed with AVX2.\n", Source(up));
+        Assert.Equal(new[] { "CS2X_SIMD_VECTOR256=3", "CS2X_SIMD_VECTOR512=3" }, SetDefines(up));
+        Assert.Equal(CSimdLevel.V3, up.Emit!.SimdLevel);
+        Assert.Contains(" * Built with: the SIMD level x86-64-v3, Vector256<T> computed with AVX2, Vector512<T> computed with AVX2.\n", Source(up));
 
-        // With a level: the types with a set of their own have it, the others the one of the level.
-        CCompileResult down = With(Fixed, "v3-128-none-512-sse2", options =>
+        // With a level: the types with a set of their own have it, the others what the level gives them.
+        CCompileResult down = With(Fixed, "v3-128-software-512-sse2", options =>
         {
             options.SimdLevel = CSimdLevel.V3;
-            options.SimdVector128 = CSimdSet.None;
+            options.SimdVector128 = CSimdSet.Software;
             options.SimdVector512 = CSimdSet.Sse2;
         });
-        Assert.Equal(new[] { "CS2X_SIMD_VECTOR64=3", "CS2X_SIMD_VECTOR256=3", "CS2X_SIMD_VECTOR512=1" }, SetDefines(down));
-        Assert.Equal(CSimdSet.Avx2, down.Emit!.SimdSet);
-        Assert.Contains(" * Built with: Vector64<T> computed with AVX2, Vector256<T> computed with AVX2, Vector512<T> computed with SSE2.\n", Source(down));
+        Assert.Equal(new[] { "CS2X_SIMD_VECTOR64=2", "CS2X_SIMD_VECTOR256=3", "CS2X_SIMD_VECTOR512=1" }, SetDefines(down));
+        Assert.Equal(CSimdLevel.V3, down.Emit!.SimdLevel);
+        Assert.Contains(" * Built with: the SIMD level x86-64-v3, Vector64<T> computed with SSE4.2, Vector256<T> computed with AVX2, Vector512<T> computed with SSE2.\n", Source(down));
 
-        // The level x86-64-v1: every type has SSE2, which is part of every x64 processor, so the C compiler is given nothing.
+        // The level x86-64-v1: every type has SSE2, which is part of every x64 processor.
         CCompileResult v1 = With(Fixed, "v1", options => options.SimdLevel = CSimdLevel.V1);
         Assert.Equal(new[] { "CS2X_SIMD_VECTOR64=1", "CS2X_SIMD_VECTOR128=1", "CS2X_SIMD_VECTOR256=1", "CS2X_SIMD_VECTOR512=1" }, SetDefines(v1));
-        Assert.Equal(CSimdSet.Sse2, v1.Emit!.SimdSet);
-        Assert.Contains(" * Built with: Vector64<T> computed with SSE2, Vector128<T> computed with SSE2, Vector256<T> computed with SSE2, Vector512<T> computed with SSE2.\n", Source(v1));
+        Assert.Equal(CSimdLevel.V1, v1.Emit!.SimdLevel);
+        Assert.Contains(" * Built with: the SIMD level x86-64-v1, Vector64<T> computed with SSE2, Vector128<T> computed with SSE2, Vector256<T> computed with SSE2, Vector512<T> computed with SSE2.\n", Source(v1));
 
         // The level "none" written out is the build without a level: every type is plain C, and a type without a macro is that.
         CCompileResult none = With(Fixed, "none", options => options.SimdLevel = CSimdLevel.None);
         Assert.Empty(SetDefines(none));
-        Assert.Equal(CSimdSet.None, none.Emit!.SimdSet);
+        Assert.Equal(CSimdLevel.None, none.Emit!.SimdLevel);
         Assert.Equal(Source(Default(Fixed)), Source(none));
 
-        // Without a level every type is plain C but the ones with a set, and the highest of those is the one for the C compiler.
+        // Without a level the types that are narrower than every type with a set are plain C.
         CCompileResult one = With(Fixed, "none-128-sse2-256-avx2", options =>
         {
             options.SimdVector128 = CSimdSet.Sse2;
             options.SimdVector256 = CSimdSet.Avx2;
         });
-        Assert.Equal(new[] { "CS2X_SIMD_VECTOR128=1", "CS2X_SIMD_VECTOR256=3" }, SetDefines(one));
-        Assert.Equal(CSimdSet.Avx2, one.Emit!.SimdSet);
+        Assert.Equal(new[] { "CS2X_SIMD_VECTOR128=1", "CS2X_SIMD_VECTOR256=3", "CS2X_SIMD_VECTOR512=3" }, SetDefines(one));
+        Assert.Equal(CSimdLevel.V3, one.Emit!.SimdLevel);
 
         CCompileResult sse2 = With(Fixed, "none-128-sse2", options => options.SimdVector128 = CSimdSet.Sse2);
-        Assert.Equal(new[] { "CS2X_SIMD_VECTOR128=1" }, SetDefines(sse2));
-        Assert.Equal(CSimdSet.Sse2, sse2.Emit!.SimdSet);
-        Assert.Contains(" * Built with: Vector128<T> computed with SSE2.\n", Source(sse2));
+        Assert.Equal(new[] { "CS2X_SIMD_VECTOR128=1", "CS2X_SIMD_VECTOR256=1", "CS2X_SIMD_VECTOR512=1" }, SetDefines(sse2));
+        Assert.Equal(CSimdLevel.V1, sse2.Emit!.SimdLevel);
+        Assert.Contains(" * Built with: the SIMD level x86-64-v1, Vector128<T> computed with SSE2, Vector256<T> computed with SSE2, Vector512<T> computed with SSE2.\n", Source(sse2));
 
-        // A set for a type the program does not use changes nothing: this program has Vector4, and Vector for its IsHardwareAccelerated.
+        // A set for a type the program does not use gives it no macro, and still raises the level the whole program is built for:
+        // this program has Vector4, and Vector for its IsHardwareAccelerated.
         CCompileResult unused = With(Accelerated, "512-avx512", options =>
         {
             options.SimdVector512 = CSimdSet.Avx512;
             options.SimdVector256 = CSimdSet.Avx2;
-            options.SimdVector64 = CSimdSet.None;
+            options.SimdVector64 = CSimdSet.Software;
         });
         Assert.Empty(SetDefines(unused));
-        Assert.Equal(CSimdSet.None, unused.Emit!.SimdSet);
-        Assert.Equal(Source(Default(Accelerated)), Source(unused));
+        Assert.Equal(CSimdLevel.V4, unused.Emit!.SimdLevel);
+        Assert.Contains(" * Built with: the SIMD level x86-64-v4.\n", Source(unused));
+        Assert.Equal(Code(Default(Accelerated)), Code(unused));
     }
 
     [Fact]
-    public void No_SIMD_turns_the_level_and_the_sets_of_the_types_off()
+    public void No_SIMD_turns_the_level_the_sets_of_the_types_and_the_extensions_off()
     {
-        // The build is the one without a level and without a set, whatever they are: the same C, and nothing for the C compiler.
+        // The build is the one without a level, a set and an extension, whatever they are: the same C, and nothing for the C compiler.
         static void IsTheBuildWithoutOptions(string program, CCompileResult off)
         {
             CCompileResult plain = Default(program);
             Assert.Empty(SetDefines(off));
-            Assert.Equal(CSimdSet.None, off.Emit!.SimdSet);
+            Assert.Equal(CSimdLevel.None, off.Emit!.SimdLevel);
+            Assert.Empty(off.Emit.SimdExtensions);
             Assert.Equal(plain.Emit!.Defines, off.Emit.Defines);
             Assert.Equal(Source(plain), Source(off));
         }
@@ -1090,12 +1412,14 @@ public sealed class SimdEmitTests
 
         // The level, which is about the whole program.
         IsTheBuildWithoutOptions(Vectors, With(Vectors, "no-simd-v3", options => options.SimdLevel = CSimdLevel.V3, simd: false));
+        IsTheBuildWithoutOptions(Plain, With(Plain, "no-simd-v3", options => options.SimdLevel = CSimdLevel.V3, simd: false));
 
         // All of it at once.
         IsTheBuildWithoutOptions(Fixed, With(Fixed, "no-simd-v4-all", options =>
         {
             options.SimdLevel = CSimdLevel.V4;
-            foreach (CEmitter.SimdVectorType type in CEmitter.SimdVectorTypes) type.Give(options, CSimdSet.Avx512);
+            foreach (CEmitter.SimdVectorType type in CEmitter.SimdVectorTypes) type.Give(options, CSimdSet.Sse2);
+            options.SimdExtensions.AddRange(new[] { "aes", "avx512vnni" });
         }, simd: false));
     }
 
@@ -1127,25 +1451,26 @@ public sealed class SimdEmitTests
     }
 
     [Fact]
-    public void The_command_line_takes_the_level_and_the_sets_for_the_C_target()
+    public void The_command_line_takes_the_level_the_sets_and_the_extensions_for_the_C_target()
     {
         string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "simd", "cli-level");
         if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
         TestEnvironment.CommandLineResult written = TestEnvironment.CommandLine(
-            TestEnvironment.ProgramDirectory(Fixed), "-o", directory, "-q", "--platform", "linux-standard-x64", "--simd-level", "x86-64-v2", "--simd-vector256", "avx2", "--simd-vector64", "none", "--simd-vector", "avx512");
+            TestEnvironment.ProgramDirectory(Fixed), "-o", directory, "-q", "--platform", "linux-standard-x64", "--simd-level", "x86-64-v2",
+            "--simd-vector", "vector256=avx2,vector64=software", "--simd-extension", "aes,sha", "--simd-vector", "vector512=sse4.2", "--simd-extension", "gfni");
         Assert.True(written.ExitCode == 0, written.Error);
         string source = TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(directory, "Fixed.c")));
-        Assert.Contains(" * Built with: Vector128<T> computed with SSE4.2, Vector256<T> computed with AVX2, Vector512<T> computed with SSE4.2.\n", source);
+        Assert.Contains(" * Built with: the SIMD level x86-64-v3 with aes and gfni and sha, Vector128<T> computed with SSE4.2, Vector256<T> computed with AVX2, Vector512<T> computed with SSE4.2.\n", source);
         Assert.DoesNotContain("#define CS2X_CPU_", source);
         foreach (string define in new[] { "CS2X_SIMD_VECTOR128 2", "CS2X_SIMD_VECTOR256 3", "CS2X_SIMD_VECTOR512 2" })
         {
             Assert.Contains("#define " + define + "\n", source);
         }
-        Assert.DoesNotContain("#define CS2X_SIMD_VECTOR64 2\n", source); // "none" for the type: it has no macro, and a type without one is plain C
-        Assert.DoesNotContain("#define CS2X_SIMD_VECTOR 4\n", source); // the program has no Vector<T>
+        Assert.DoesNotContain("#define CS2X_SIMD_VECTOR64 2\n", source); // "software" for the type: it has no macro, and a type without one is plain C
+        Assert.DoesNotContain("#define CS2X_SIMD_VECTOR 2\n", source); // the program has no Vector<T>
 
-        // "--no-simd" with a level and a set for a type is no error: it turns them off, and the C is the one without them.
-        // That is so for a platform that has no level and no sets as well, where they are refused without it.
+        // "--no-simd" with a level, a set for a type and an extension is no error: it turns them off, and the C is the one without them.
+        // That is so for a platform that has no such level, sets and extensions as well, where they are refused without it.
         foreach (string platform in new[] { "linux-standard-x64", "win-10-arm64" })
         {
             string plain = Path.Combine(TestEnvironment.ArtifactsDirectory, "simd", "cli-level-plain-" + platform);
@@ -1156,51 +1481,96 @@ public sealed class SimdEmitTests
             }
             written = TestEnvironment.CommandLine(TestEnvironment.ProgramDirectory(Fixed), "-o", plain, "-q", "--platform", platform);
             Assert.True(written.ExitCode == 0, written.Error);
-            written = TestEnvironment.CommandLine(TestEnvironment.ProgramDirectory(Fixed), "-o", off, "-q", "--platform", platform, "--simd-level", "x86-64-v3", "--no-simd", "--simd-vector256", "avx2");
+            written = TestEnvironment.CommandLine(TestEnvironment.ProgramDirectory(Fixed), "-o", off, "-q", "--platform", platform,
+                "--simd-level", "x86-64-v3", "--no-simd", "--simd-vector", "vector256=avx2", "--simd-extension", "avxvnni,gfni");
             Assert.True(written.ExitCode == 0, written.Error);
             source = TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(off, "Fixed.c")));
             Assert.DoesNotContain("CS2X_SIMD_VECTOR256 3", source);
             Assert.DoesNotContain("#define CS2X_CPU_", source);
             Assert.Equal(TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(plain, "Fixed.c"))), source);
 
-            // The level "none" and the set "none" ask for nothing: they are the build without options, on every platform.
+            // The level "none" and the set "software" ask for nothing: they are the build without options, on every platform.
             if (Directory.Exists(off)) Directory.Delete(off, recursive: true);
-            written = TestEnvironment.CommandLine(TestEnvironment.ProgramDirectory(Fixed), "-o", off, "-q", "--platform", platform, "--simd-level", "none", "--simd-vector512", "none");
+            written = TestEnvironment.CommandLine(TestEnvironment.ProgramDirectory(Fixed), "-o", off, "-q", "--platform", platform, "--simd-level", "none", "--simd-vector", "vector512=software");
             Assert.True(written.ExitCode == 0, written.Error);
             Assert.Equal(TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(plain, "Fixed.c"))), TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(off, "Fixed.c"))));
         }
     }
 
+    private const string LevelNames = "none, x86-64-v1, x86-64-v2, x86-64-v3, x86-64-v4, armv8-a, armv9-a, rv64gcv";
+    private const string SetNames = "software, sse2, sse4.2, avx2, avx512, neon, rvv, rvv256";
+
     [Theory]
-    [InlineData("--simd-level", "x86-64-v5", null, "cs2x: unknown SIMD level 'x86-64-v5'. It is --simd-level none, x86-64-v1, x86-64-v2, x86-64-v3, x86-64-v4, armv8-a, rv64gcv, rv64gcv_zvl256b, armv9-a.\n")]
-    [InlineData("--simd-level", "avx2", null, "cs2x: unknown SIMD level 'avx2'. It is --simd-level none, x86-64-v1, x86-64-v2, x86-64-v3, x86-64-v4, armv8-a, rv64gcv, rv64gcv_zvl256b, armv9-a.\n")]
-    [InlineData("--simd-vector256", "avx", null, "cs2x: unknown instruction set 'avx'. It is --simd-vector256 none, sse2, sse4.2, avx2, avx512, neon, rvv, rvv256, sve2.\n")]
-    [InlineData("--simd-vector", "x86-64-v3", null, "cs2x: unknown instruction set 'x86-64-v3'. It is --simd-vector none, sse2, sse4.2, avx2, avx512, neon, rvv, rvv256, sve2.\n")]
+    [InlineData("--simd-level", "x86-64-v5", null, "cs2x: unknown SIMD level 'x86-64-v5'. It is --simd-level " + LevelNames + ".\n")]
+    [InlineData("--simd-level", "avx2", null, "cs2x: unknown SIMD level 'avx2'. It is --simd-level " + LevelNames + ".\n")]
+    [InlineData("--simd-level", "rv64gcv_zvl256b", null, "cs2x: unknown SIMD level 'rv64gcv_zvl256b'. It is --simd-level " + LevelNames + ".\n")]
+    [InlineData("--simd-vector", "avx2", null, "cs2x: 'avx2' does not put a vector type on an instruction set. It is --simd-vector <type>=<set>[,<type>=<set>...], with the types vector64, vector128, vector256, vector512, vector and the sets " + SetNames + ".\n")]
+    [InlineData("--simd-vector", "vector256=avx", null, "cs2x: unknown instruction set 'avx'. It is --simd-vector <type>=<set> with the set " + SetNames + ".\n")]
+    [InlineData("--simd-vector", "vector256=none", null, "cs2x: unknown instruction set 'none'. It is --simd-vector <type>=<set> with the set " + SetNames + ".\n")]
+    [InlineData("--simd-vector", "vector=x86-64-v3", null, "cs2x: unknown instruction set 'x86-64-v3'. It is --simd-vector <type>=<set> with the set " + SetNames + ".\n")]
+    [InlineData("--simd-vector", "vector1024=avx2", null, "cs2x: unknown vector type 'vector1024'. It is --simd-vector <type>=<set> with the type vector64, vector128, vector256, vector512, vector.\n")]
+    [InlineData("--simd-vector", "vector128=avx2", null, "cs2x: 'vector128=avx2': the registers of avx2 are wider than Vector128<T> is computed with, which takes software, sse2 or sse4.2.\n")]
+    [InlineData("--simd-vector", "vector256=avx2,vector256=sse2", null, "cs2x: vector256 is put on an instruction set more than once (--simd-vector).\n")]
     [InlineData("--simd-level", "armv8-a", "win-11-x64",
         "cs2x: option '--simd-level' sets the level of ARM64 processors a program is built for, and platform 'win-11-x64' is for another kind of processor. Leave the option out, or build for an ARM64 platform (--platform).\n")]
-    [InlineData("--simd-vector128", "neon", "linux-standard-x64",
-        "cs2x: option '--simd-vector128' gives a vector type the SIMD instructions of ARM64 processors, and platform 'linux-standard-x64' is for another kind of processor. Leave the option out, or build for an ARM64 platform (--platform).\n")]
+    [InlineData("--simd-vector", "vector128=neon", "linux-standard-x64",
+        "cs2x: option '--simd-vector' gives a vector type the SIMD instructions of ARM64 processors, and platform 'linux-standard-x64' is for another kind of processor. Leave the option out, or build for an ARM64 platform (--platform).\n")]
     [InlineData("--simd-level", "rv64gcv", "win-11-arm64",
         "cs2x: option '--simd-level' sets the level of 64-bit RISC-V processors a program is built for, and platform 'win-11-arm64' is for another kind of processor. Leave the option out, or build for a 64-bit RISC-V platform, which so far is a Linux machine with such a processor.\n")]
-    [InlineData("--simd-vector", "rvv256", "wasm-2.0",
+    [InlineData("--simd-vector", "vector=rvv256", "wasm-2.0",
         "cs2x: option '--simd-vector' gives a vector type the SIMD instructions of 64-bit RISC-V processors, and platform 'wasm-2.0' is a hosted platform, whose host decides what a program may contain. Leave the option out, or build for a 64-bit RISC-V platform, which so far is a Linux machine with such a processor.\n")]
     [InlineData("--simd-level", "x86-64-v3", "win-10-arm64",
         "cs2x: option '--simd-level' sets the level of x64 processors a program is built for, and platform 'win-10-arm64' is for another kind of processor. Leave the option out, or build for an x64 platform (--platform).\n")]
     [InlineData("--simd-level", "x86-64-v1", "win-10-x86",
         "cs2x: option '--simd-level' sets the level of x64 processors a program is built for, and platform 'win-10-x86' is for another kind of processor. Leave the option out, or build for an x64 platform (--platform).\n")]
-    [InlineData("--simd-vector128", "sse4.2", "wasm-2.0",
-        "cs2x: option '--simd-vector128' gives a vector type the SIMD instructions of x64 processors, and platform 'wasm-2.0' is a hosted platform, whose host decides what a program may contain. Leave the option out, or build for an x64 platform (--platform).\n")]
-    [InlineData("--simd-vector512", "sse2", "asmjs",
-        "cs2x: option '--simd-vector512' gives a vector type the SIMD instructions of x64 processors, and platform 'asmjs' is a hosted platform, whose host decides what a program may contain. Leave the option out, or build for an x64 platform (--platform).\n")]
-    public void The_command_line_refuses_a_level_or_a_set_it_cannot_build(string option, string value, string? platform, string message)
+    [InlineData("--simd-vector", "vector128=sse4.2", "wasm-2.0",
+        "cs2x: option '--simd-vector' gives a vector type the SIMD instructions of x64 processors, and platform 'wasm-2.0' is a hosted platform, whose host decides what a program may contain. Leave the option out, or build for an x64 platform (--platform).\n")]
+    [InlineData("--simd-vector", "vector512=sse2", "asmjs",
+        "cs2x: option '--simd-vector' gives a vector type the SIMD instructions of x64 processors, and platform 'asmjs' is a hosted platform, whose host decides what a program may contain. Leave the option out, or build for an x64 platform (--platform).\n")]
+    [InlineData("--simd-extension", "aes", "linux-standard-x64",
+        "cs2x: the SIMD extension 'aes' needs the level x86-64-v1, and the program is built for the level none. Name the level (--simd-level x86-64-v1): an extension never raises it.\n")]
+    [InlineData("--simd-extension", "sve2", "win-11-x64",
+        "cs2x: the SIMD extension 'sve2' (--simd-extension) is one of ARM64 processors, and platform 'win-11-x64' is for another kind of processor. Leave it out, or build for an ARM64 platform (--platform).\n")]
+    [InlineData("--simd-extension", "aes", "wasm-2.0",
+        "cs2x: the SIMD extension 'aes' (--simd-extension) is one of x64 and ARM64 processors, and platform 'wasm-2.0' is a hosted platform, whose host decides what a program may contain. Leave it out, or build for an x64 platform (--platform).\n")]
+    public void The_command_line_refuses_a_level_a_set_or_an_extension_it_cannot_build(string option, string value, string? platform, string message)
     {
-        string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "simd", "cli-refused-" + option.TrimStart('-') + "-" + value + (platform == null ? "" : "-" + platform));
+        string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "simd", "cli-refused-" + option.TrimStart('-') + "-" + value.Replace('=', '-').Replace(',', '-') + (platform == null ? "" : "-" + platform));
         if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
         var arguments = new List<string> { TestEnvironment.ProgramDirectory(Accelerated), "-o", directory, "-q", option, value };
         if (platform != null) arguments.AddRange(new[] { "--platform", platform });
         TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(arguments.ToArray());
         Assert.Equal(2, refused.ExitCode);
         Assert.Equal(message, refused.Error);
+        Assert.False(Directory.Exists(directory), "A rejected command line must not write anything.");
+    }
+
+    [Fact]
+    public void The_command_line_says_which_names_an_extension_has()
+    {
+        string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "simd", "cli-refused-extension-names");
+        if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(TestEnvironment.ProgramDirectory(Accelerated), "-o", directory, "-q", "--simd-extension", "avx");
+        Assert.Equal(2, refused.ExitCode);
+        Assert.Equal("cs2x: unknown SIMD extension 'avx'. It is --simd-extension <name>[,<name>...] with the names " + string.Join(", ", CEmitter.SimdExtensionNames) + ".\n", refused.Error);
+        Assert.False(Directory.Exists(directory), "A rejected command line must not write anything.");
+
+        // A name is given once, whether in one option or in two.
+        foreach (string[] twice in new[] { new[] { "--simd-extension", "aes,sha,aes" }, new[] { "--simd-extension", "aes", "--simd-extension", "aes" } })
+        {
+            var arguments = new List<string> { TestEnvironment.ProgramDirectory(Accelerated), "-o", directory, "-q", "--platform", "linux-standard-x64", "--simd-level", "x86-64-v3" };
+            arguments.AddRange(twice);
+            refused = TestEnvironment.CommandLine(arguments.ToArray());
+            Assert.Equal(2, refused.ExitCode);
+            Assert.Equal("cs2x: the SIMD extension 'aes' is named more than once (--simd-extension).\n", refused.Error);
+            Assert.False(Directory.Exists(directory), "A rejected command line must not write anything.");
+        }
+
+        // A type is put on a set once, also across two options.
+        refused = TestEnvironment.CommandLine(TestEnvironment.ProgramDirectory(Accelerated), "-o", directory, "-q", "--platform", "linux-standard-x64",
+            "--simd-vector", "vector256=avx2", "--simd-vector", "vector128=sse2,vector256=avx2");
+        Assert.Equal(2, refused.ExitCode);
+        Assert.Equal("cs2x: vector256 is put on an instruction set more than once (--simd-vector).\n", refused.Error);
         Assert.False(Directory.Exists(directory), "A rejected command line must not write anything.");
     }
 }

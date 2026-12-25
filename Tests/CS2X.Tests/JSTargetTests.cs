@@ -177,8 +177,9 @@ public sealed class JSTargetTests
     [InlineData("--no-simd", null, "a JavaScript program computes the vector types in JavaScript: it has no SIMD to turn off")]
     [InlineData("--simd-level", "x86-64-v3", "a JavaScript program is not built for a processor: the JavaScript engine that runs it decides which instructions compute it")]
     [InlineData("--simd-level", "none", "a JavaScript program is not built for a processor: the JavaScript engine that runs it decides which instructions compute it")]
-    [InlineData("--simd-vector", "avx2", "a JavaScript program is not built for a processor: the JavaScript engine that runs it decides which instructions compute it")]
-    [InlineData("--simd-vector256", "none", "a JavaScript program is not built for a processor: the JavaScript engine that runs it decides which instructions compute it")]
+    [InlineData("--simd-vector", "vector=avx2", "a JavaScript program is not built for a processor: the JavaScript engine that runs it decides which instructions compute it")]
+    [InlineData("--simd-vector", "vector256=software", "a JavaScript program is not built for a processor: the JavaScript engine that runs it decides which instructions compute it")]
+    [InlineData("--simd-extension", "aes", "a JavaScript program is not built for a processor: the JavaScript engine that runs it decides which instructions compute it")]
 
     [InlineData("--thread-emulation", null, "a JavaScript program has one thread")]
     [InlineData("--thread-emulation=stackful", null, "a JavaScript program has one thread")]

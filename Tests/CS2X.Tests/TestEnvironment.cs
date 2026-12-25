@@ -564,32 +564,42 @@ internal static class TestEnvironment
         }
     }
 
-    /// <summary>
-    /// True when the ARM64 processor of the machine has SVE2, and its system keeps the registers
-    /// of SVE: what a program built for the set "sve2" needs ("cs2x --simd-level armv9-a").
-    /// Linux names it in /proc/cpuinfo ("Features: ... sve2"), Windows answers
-    /// IsProcessorFeaturePresent, and no Mac has it.
-    /// </summary>
-    public static readonly Lazy<bool> MachineHasSve2 = new(() =>
+    /// <summary>The line of /proc/cpuinfo of a Linux machine that starts with a name ("Features", "isa", "flags"), as its words in lower case; empty elsewhere.</summary>
+    private static string[] ProcessorWords(string name, params char[] separators)
     {
-        if (MachineProcessor != CpuArchitecture.Arm64) return false;
-        if (OperatingSystem.IsWindows()) return IsProcessorFeaturePresent(ArmSve2InstructionsAvailable);
-        if (!OperatingSystem.IsLinux()) return false;
+        if (!OperatingSystem.IsLinux()) return Array.Empty<string>();
         try
         {
             foreach (string line in File.ReadLines("/proc/cpuinfo"))
             {
-                if (!line.StartsWith("Features", StringComparison.Ordinal) || line.IndexOf(':') < 0) continue;
-                return line.Substring(line.IndexOf(':') + 1).Split(' ', StringSplitOptions.RemoveEmptyEntries).Contains("sve2");
+                if (!line.StartsWith(name, StringComparison.OrdinalIgnoreCase) || line.IndexOf(':') < 0) continue;
+                return line.Substring(line.IndexOf(':') + 1).Trim().ToLowerInvariant().Split(separators, StringSplitOptions.RemoveEmptyEntries);
             }
         }
         catch (IOException)
         {
         }
-        return false;
-    });
+        return Array.Empty<string>();
+    }
 
-    /// <summary>PF_ARM_SVE2_INSTRUCTIONS_AVAILABLE of the Windows SDK.</summary>
+    /// <summary>What macOS says of a list of names ("sysctl -n"): true when it answers 1 for each of them.</summary>
+    private static bool MacSays(params string[] names)
+    {
+        if (!OperatingSystem.IsMacOS()) return false;
+        try
+        {
+            ProcessResult said = ProcessRunner.Run("/usr/sbin/sysctl", new[] { "-n" }.Concat(names).ToArray(), timeout: TimeSpan.FromSeconds(30));
+            string[] lines = NormalizeNewlines(said.StandardOutput).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+            return said.ExitCode == 0 && lines.Length == names.Length && lines.All(line => line.Trim() == "1");
+        }
+        catch (Exception exception) when (exception is IOException or System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>PF_ARM_SVE_INSTRUCTIONS_AVAILABLE and PF_ARM_SVE2_INSTRUCTIONS_AVAILABLE of the Windows SDK.</summary>
+    private const uint ArmSveInstructionsAvailable = 46;
     private const uint ArmSve2InstructionsAvailable = 47;
 
     [DllImport("kernel32.dll")]
@@ -597,22 +607,137 @@ internal static class TestEnvironment
     private static extern bool IsProcessorFeaturePresent(uint feature);
 
     /// <summary>
-    /// True when the processor of the machine of the test run has the instructions of a set of a
-    /// vector type ("cs2x --simd-vector"), so that a program built for it can be run here: the
-    /// sets of x64 up to <see cref="MachineSimdLevel"/>, NEON on every ARM64 processor, SVE2 on
-    /// an ARM64 processor that has it (<see cref="MachineHasSve2"/>), and the
-    /// vector extension of RISC-V with registers of at least the bits the set is for
-    /// (<see cref="MachineVectorBits"/>). A program for a set the machine does not have is
-    /// built and not run (SimdTests).
+    /// True when the ARM64 processor of the machine is one of ARMv9, as far as the test run can
+    /// tell: what a program built for the level armv9-a needs, which is what ARMv8.5-A requires
+    /// of a processor (the program is built without SVE). Linux names the parts in
+    /// /proc/cpuinfo; the rounding instructions and the flag instructions of ARMv8.5 stand for
+    /// the rest. macOS answers for the same two. Windows has no question for them: a processor
+    /// it has SVE2 on is one of ARMv9, and any other is taken not to be.
     /// </summary>
-    public static bool MachineHas(CSimdSet set) => CEmitter.SimdSetProcessor(set) switch
+    public static readonly Lazy<bool> MachineIsArmV9 = new(() =>
     {
-        null => true,
-        CpuArchitecture.X64 => (int)set <= MachineSimdLevel,
-        CpuArchitecture.Arm64 => MachineProcessor == CpuArchitecture.Arm64 && (set != CSimdSet.Sve2 || MachineHasSve2.Value),
-        CpuArchitecture.RiscV64 => MachineVectorBits >= (set == CSimdSet.Rvv256 ? 256 : 128),
-        _ => false
+        if (MachineProcessor != CpuArchitecture.Arm64) return false;
+        if (OperatingSystem.IsWindows()) return IsProcessorFeaturePresent(ArmSve2InstructionsAvailable);
+        if (OperatingSystem.IsMacOS()) return MacSays("hw.optional.arm.FEAT_FRINTTS", "hw.optional.arm.FEAT_FlagM2");
+        string[] features = ProcessorWords("Features", ' ');
+        return features.Contains("frint") && features.Contains("flagm2");
+    });
+
+    /// <summary>What Linux (/proc/cpuinfo, "Features") and macOS (sysctl hw.optional.arm) call each extension of ARM64 a test build names.</summary>
+    private static readonly Dictionary<string, (string[] Linux, string[] Mac)> ArmExtensionNames = new(StringComparer.Ordinal)
+    {
+        ["aes"] = (new[] { "aes", "pmull" }, new[] { "hw.optional.arm.FEAT_AES", "hw.optional.arm.FEAT_PMULL" }),
+        ["crc32"] = (new[] { "crc32" }, new[] { "hw.optional.armv8_crc32" }),
+        ["dp"] = (new[] { "asimddp" }, new[] { "hw.optional.arm.FEAT_DotProd" }),
+        ["sha"] = (new[] { "sha1", "sha2" }, new[] { "hw.optional.arm.FEAT_SHA1", "hw.optional.arm.FEAT_SHA256" }),
+        ["rdm"] = (new[] { "asimdrdm" }, new[] { "hw.optional.arm.FEAT_RDM" }),
+        ["sha3"] = (new[] { "sha3" }, new[] { "hw.optional.arm.FEAT_SHA3" }),
+        ["sve"] = (new[] { "sve" }, Array.Empty<string>()),
+        ["sve2"] = (new[] { "sve2" }, Array.Empty<string>()),
+        ["i8mm"] = (new[] { "i8mm" }, new[] { "hw.optional.arm.FEAT_I8MM" }),
+        ["bf16"] = (new[] { "bf16" }, new[] { "hw.optional.arm.FEAT_BF16" }),
+        ["fcma"] = (new[] { "fcma" }, new[] { "hw.optional.arm.FEAT_FCMA" }),
+        ["jscvt"] = (new[] { "jscvt" }, new[] { "hw.optional.arm.FEAT_JSCVT" }),
+        ["frintts"] = (new[] { "frint" }, new[] { "hw.optional.arm.FEAT_FRINTTS" }),
+        ["fp16"] = (new[] { "fphp", "asimdhp" }, new[] { "hw.optional.arm.FEAT_FP16" }),
+        ["fp16fml"] = (new[] { "asimdfhm" }, new[] { "hw.optional.arm.FEAT_FHM" })
     };
+
+    /// <summary>
+    /// True when the processor of the machine has an extension ("cs2x --simd-extension"), as
+    /// far as the test run can tell; false for one it has no question for, so that a program
+    /// built with it is built and not run.
+    ///   x64      the processor is asked (CPUID), for every extension.
+    ///   ARM64    Linux names them in /proc/cpuinfo and macOS in sysctl; on Windows .NET says
+    ///            it for the ones it has classes for, and the system for SVE and SVE2.
+    ///   RISC-V   Linux names them in /proc/cpuinfo ("isa"), and the registers of 256 bits
+    ///            are <see cref="MachineVectorBits"/>.
+    /// </summary>
+    public static bool MachineHasExtension(string name)
+    {
+        switch (MachineProcessor)
+        {
+            case CpuArchitecture.X64:
+                if (RuntimeInformation.ProcessArchitecture != Architecture.X64 || !System.Runtime.Intrinsics.X86.X86Base.IsSupported) return false;
+                (int _, int _, int ecx1, int _) = System.Runtime.Intrinsics.X86.X86Base.CpuId(1, 0);
+                (int _, int ebx7, int ecx7, int edx7) = System.Runtime.Intrinsics.X86.X86Base.CpuId(7, 0);
+                (int eax71, int _, int _, int edx71) = System.Runtime.Intrinsics.X86.X86Base.CpuId(7, 1);
+                static bool Bit(int register, int bit) => ((register >> bit) & 1) != 0;
+                return name switch
+                {
+                    "pclmulqdq" => Bit(ecx1, 1),
+                    "aes" => Bit(ecx1, 25),
+                    "sha" => Bit(ebx7, 29),
+                    "avx512ifma" => Bit(ebx7, 21),
+                    "avx512vbmi" => Bit(ecx7, 1),
+                    "avx512vbmi2" => Bit(ecx7, 6),
+                    "gfni" => Bit(ecx7, 8),
+                    "vaes" => Bit(ecx7, 9),
+                    "vpclmulqdq" => Bit(ecx7, 10),
+                    "avx512vnni" => Bit(ecx7, 11),
+                    "avx512bitalg" => Bit(ecx7, 12),
+                    "avx512vpopcntdq" => Bit(ecx7, 14),
+                    "avx512vp2intersect" => Bit(edx7, 8),
+                    "serialize" => Bit(edx7, 14),
+                    "sha512" => Bit(eax71, 0),
+                    "sm3" => Bit(eax71, 1),
+                    "sm4" => Bit(eax71, 2),
+                    "avxvnni" => Bit(eax71, 4),
+                    "avx512bf16" => Bit(eax71, 5),
+                    "avxifma" => Bit(eax71, 23),
+                    "avxvnniint8" => Bit(edx71, 4),
+                    "avxneconvert" => Bit(edx71, 5),
+                    "avxvnniint16" => Bit(edx71, 10),
+                    _ => false
+                };
+            case CpuArchitecture.Arm64:
+                if (OperatingSystem.IsWindows())
+                {
+                    return name switch
+                    {
+                        "aes" => System.Runtime.Intrinsics.Arm.Aes.IsSupported,
+                        "crc32" => System.Runtime.Intrinsics.Arm.Crc32.IsSupported,
+                        "dp" => System.Runtime.Intrinsics.Arm.Dp.IsSupported,
+                        "sha" => System.Runtime.Intrinsics.Arm.Sha1.IsSupported && System.Runtime.Intrinsics.Arm.Sha256.IsSupported,
+                        "rdm" => System.Runtime.Intrinsics.Arm.Rdm.IsSupported,
+                        "sve" => IsProcessorFeaturePresent(ArmSveInstructionsAvailable),
+                        "sve2" => IsProcessorFeaturePresent(ArmSve2InstructionsAvailable),
+                        _ => false
+                    };
+                }
+                if (!ArmExtensionNames.TryGetValue(name, out (string[] Linux, string[] Mac) names)) return false;
+                if (OperatingSystem.IsMacOS()) return names.Mac.Length > 0 && MacSays(names.Mac);
+                string[] features = ProcessorWords("Features", ' ');
+                return names.Linux.All(features.Contains);
+            case CpuArchitecture.RiscV64:
+                if (name == "zvl256b") return MachineVectorBits >= 256;
+                return ProcessorWords("isa", '_').Contains(name);
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>
+    /// True when the processor of the machine of the test run has the instructions of a level
+    /// and of extensions ("cs2x --simd-level", "cs2x --simd-extension"), so that a program
+    /// built for them can be run here: the levels of x64 up to <see cref="MachineSimdLevel"/>,
+    /// armv8-a on every ARM64 processor and armv9-a on one of ARMv9
+    /// (<see cref="MachineIsArmV9"/>), rv64gcv on a RISC-V processor with the vector extension
+    /// (<see cref="MachineVectorBits"/>), and each extension (<see cref="MachineHasExtension"/>).
+    /// A program for more than the machine has is built and not run (SimdTests).
+    /// </summary>
+    public static bool MachineHas(CSimdLevel level, IEnumerable<string> extensions)
+    {
+        bool has = level switch
+        {
+            CSimdLevel.None => true,
+            CSimdLevel.ArmV8A => MachineProcessor == CpuArchitecture.Arm64,
+            CSimdLevel.ArmV9A => MachineIsArmV9.Value,
+            CSimdLevel.Rv64Gcv => MachineVectorBits >= 128,
+            _ => (int)level <= MachineSimdLevel
+        };
+        return has && extensions.All(MachineHasExtension);
+    }
 
     /// <summary>
     /// True when a program built for the platform runs on the machine of the test run (null: the

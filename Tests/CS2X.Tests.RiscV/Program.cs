@@ -158,7 +158,7 @@ else if (set == "simd")
 {
     // SimdTests: the builds a RISC-V machine has, without the ones in C89 (no C89 tests on RISC-V).
     SimdBuild[] builds = SimdTests.AllBuilds.Where(build => SimdTests.IsFor(build, CpuArchitecture.RiscV64) && !build.C89).ToArray();
-    var accelerated = new (string Name, bool Asks)[] { ("none", false), ("no-simd", false), ("rvv", true), ("rvv-no-simd", false), ("rvv-gnu", true), ("rvv-stress", true), ("rvv256", true) };
+    var accelerated = new (string Name, bool Asks)[] { ("none", false), ("no-simd", false), ("rvv", true), ("rvv-no-simd", false), ("rvv-gnu", true), ("rvv-stress", true), ("rvv-zb", true), ("rvv256", true) };
     void Add(string program, SimdBuild build, COutputMode mode, string expected)
     {
         string name = Path.GetFileName(program) + "-" + build.Name;
@@ -168,7 +168,7 @@ else if (set == "simd")
             CCompileResult compiled = TestEnvironment.Transpile(program, mode, TestEnvironment.RequiredOptions(program), variant, platform,
                 simd: build.Simd, configure: build.Everywhere ? null : build.Apply, stress: build.Stress, prepare: build.ChangesDefines ? build.Prepare : null);
             if (!compiled.Success) return compiled;
-            if ((int)compiled.Emit!.SimdSet > build.Requires) throw new InvalidOperationException(name + ": built for more than asked");
+            if (compiled.Emit!.SimdLevel != build.BuildLevel) throw new InvalidOperationException(name + ": not built for the level that was asked for");
             if (!build.Simd && compiled.Emit.Defines.Any(define => define.StartsWith("CS2X_SIMD_", StringComparison.Ordinal))) throw new InvalidOperationException(name + ": --no-simd left a set");
             if (build.Gnu != compiled.Emit.Defines.Contains(SimdTests.TestGnuDefine)) throw new InvalidOperationException(name + ": the macro of the tests");
             return compiled;
@@ -242,8 +242,8 @@ Parallel.For(0, works.Count, new ParallelOptions { MaxDegreeOfParallelism = jobs
         warnings = log.Split("warning:").Length - 1, compilerOutput = ok && Said(log).Length > 0 ? Tail(Said(log), 1500) : null,
         exe = ok ? Path.GetRelativePath(top, exe) : null, expected = work.Expected, exitCode = work.ExitCode, stderr = work.Stderr, runs = work.Runs, extra = work.Extra,
         checksAtStart = emit?.PlatformSettings.ChecksProcessorAtStart,
-        fused = work.Simd && emit != null && SimdTests.Fuses(toolchain, emit.SimdSet) ? SimdTests.FusedDigits.Select(rule => new { line = rule.Line, fused = rule.Fused, exact = rule.Exact }).ToArray() : null,
-        set = work.Simd && emit != null ? CEmitter.SimdSetName(emit.SimdSet) : null
+        fused = work.Simd && emit != null && SimdTests.Fuses(toolchain, emit.SimdLevel) ? SimdTests.FusedDigits.Select(rule => new { line = rule.Line, fused = rule.Fused, exact = rule.Exact }).ToArray() : null,
+        simd = work.Simd && emit != null ? string.Join("+", new[] { CEmitter.SimdLevelName(emit.SimdLevel) }.Concat(emit.SimdExtensions)) : null
     };
     int now = Interlocked.Increment(ref done);
     if (!ok)

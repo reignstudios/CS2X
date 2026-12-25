@@ -71,17 +71,19 @@ public enum CCollectionLayout
 /// <summary>
 /// A level of processors ("cs2x --simd-level"), as the processor makers, the Linux systems
 /// and the C compilers name them: four of x64, each with the instructions of the one below,
-/// two of ARM64 and two of 64-bit RISC-V. A level is a preset and nothing more: it is the
-/// instruction set of every vector type that was not given one of its own
-/// (CEmitterOptions.ApplySimdLevel), and after that only the sets of the types count. The
-/// number of a level is the number of its set (<see cref="CSimdSet"/>).
+/// two of ARM64 and one of 64-bit RISC-V. A level is the instructions the whole program is
+/// built for: the C compiler may use them everywhere (CBuilder.SimdOptions), and the vector
+/// types that were not put on a set of their own are computed with them
+/// (CEmitterOptions.ApplySimdLevel). A level has only what its specification requires of every
+/// processor of the level; what a processor of the level may lack is an extension
+/// ("cs2x --simd-extension", CEmitter.SimdExtensions). The levels of one kind of processor
+/// are in the order of what they have.
 /// </summary>
 public enum CSimdLevel
 {
     /// <summary>
-    /// "none": no vector type is computed with SIMD instructions unless it was given a set of
-    /// its own. The default: a build uses SIMD only where it asks for it, with a level or a
-    /// set for a type.
+    /// "none": the program is built for what the platform guarantees, and no vector type is
+    /// computed with SIMD instructions unless it was put on a set of its own. The default.
     /// </summary>
     None = 0,
 
@@ -100,28 +102,28 @@ public enum CSimdLevel
     /// <summary>armv8-a: what every ARM64 processor has, NEON among it.</summary>
     ArmV8A = 5,
 
-    /// <summary>rv64gcv: a 64-bit RISC-V processor with the vector extension (V).</summary>
-    Rv64Gcv = 6,
+    /// <summary>
+    /// armv9-a: ARMv9.0-A, which is what ARMv8.5-A requires of a processor. SVE and SVE2 are
+    /// options of it and so extensions ("sve", "sve2"): the program is built without them.
+    /// </summary>
+    ArmV9A = 6,
 
-    /// <summary>rv64gcv_zvl256b: the same with vector registers of 256 bits or more (Zvl256b).</summary>
-    Rv64GcvZvl256b = 7,
-
-    /// <summary>armv9-a: an ARM64 processor of ARMv9, which has SVE2 (and so SVE) besides NEON.</summary>
-    ArmV9A = 8
+    /// <summary>rv64gcv: a 64-bit RISC-V processor with the vector extension (V). Registers of 256 bits are the extension "zvl256b".</summary>
+    Rv64Gcv = 7
 }
 
 /// <summary>
-/// The instructions a vector type of the core library is computed with ("cs2x --simd-vector"
-/// and the options named after it). The numbers are the ones of the levels: a level gives
-/// every vector type the set of its number (CEmitter.Simd.cs, cs2x_vectors.h), and the C
-/// compiler may use the instructions of the level of that number for a program that has a
-/// vector type on the set (CBuilder.SimdSetOptions). A set is one of a kind of processor
-/// (CEmitter.SimdSetProcessor), and a build has sets of the processor of its platform only.
+/// The instructions a vector type of the core library is computed with
+/// ("cs2x --simd-vector vector256=avx2"). The number is what the native runtime reads from the
+/// macro of the type (cs2x_vectors.h). A set is one of a kind of processor
+/// (CEmitter.SimdSetProcessor), a build has sets of the processor of its platform only, and a
+/// set needs a level (CEmitter.SimdSetLevel): one that is named for a type raises the level
+/// the program is built for to it (CEmitterOptions.SimdBuildLevel).
 /// </summary>
 public enum CSimdSet
 {
-    /// <summary>Plain C, as with "cs2x --no-simd".</summary>
-    None = 0,
+    /// <summary>"software": plain C, as with "cs2x --no-simd".</summary>
+    Software = 0,
 
     /// <summary>SSE2: registers of 128 bits.</summary>
     Sse2 = 1,
@@ -141,14 +143,8 @@ public enum CSimdSet
     /// <summary>The vector extension of RISC-V (V): registers of 128 bits or more, which an instruction takes in groups for a wider vector.</summary>
     Rvv = 6,
 
-    /// <summary>The vector extension of RISC-V with registers of 256 bits or more (Zvl256b).</summary>
-    Rvv256 = 7,
-
-    /// <summary>
-    /// SVE2 of ARM64, for a processor of ARMv9: the registers of NEON (128 bits, and 64 for a
-    /// vector of 64), and the instructions of SVE where NEON has none (the division of integers).
-    /// </summary>
-    Sve2 = 8
+    /// <summary>The vector extension of RISC-V with registers of 256 bits or more, which is a build with the extension "zvl256b".</summary>
+    Rvv256 = 7
 }
 
 public sealed class CEmitterOptions
@@ -163,9 +159,9 @@ public sealed class CEmitterOptions
 
     /// <summary>
     /// False is "cs2x --no-simd", the master switch that turns every SIMD option off: the build
-    /// is the one without a level and without a set for a vector type, whatever
-    /// <see cref="SimdLevel"/> and the five sets say (<see cref="ApplyNoSimd"/>). Nothing else
-    /// reads this.
+    /// is the one without a level, without a set for a vector type and without an extension,
+    /// whatever <see cref="SimdLevel"/>, the five sets and <see cref="SimdExtensions"/> say
+    /// (<see cref="ApplyNoSimd"/>). Nothing else reads this.
     ///
     /// True, the default, only allows SIMD, and a build has to ask for it: with a level ("none"
     /// by default) or with a set for a vector type. The native runtime (cs2x_vectors.h) then
@@ -177,10 +173,10 @@ public sealed class CEmitterOptions
 
     /// <summary>
     /// What "cs2x --no-simd" does, in the one place where it is done: with <see cref="Simd"/>
-    /// off the level becomes "none" and no vector type has a set, so that everything after this
-    /// sees an ordinary build without SIMD options. It is called when the options are complete,
-    /// before <see cref="ApplySimdLevel"/>: by cs2x once it has read the command line, and by
-    /// the emitter when it is given its options.
+    /// off the level becomes "none", no vector type has a set and no extension is left, so that
+    /// everything after this sees an ordinary build without SIMD options. It is called when the
+    /// options are complete, before <see cref="ApplySimdLevel"/>: by cs2x once it has read the
+    /// command line, and by the emitter when it is given its options.
     /// </summary>
     public void ApplyNoSimd()
     {
@@ -191,52 +187,108 @@ public sealed class CEmitterOptions
         SimdVector128 = null;
         SimdVector256 = null;
         SimdVector512 = null;
+        SimdExtensions.Clear();
     }
 
     /// <summary>
-    /// What "cs2x --simd-level" does, in the one place where it is done: the level is the set of
-    /// every vector type that was not given one of its own, and a set that was given stays.
-    /// Everything after this sees the five sets and nothing else: no later code asks what the
-    /// level was. It is called after <see cref="ApplyNoSimd"/>, where that is called.
+    /// Gives every vector type that was not put on a set the one the level gives it, and a set
+    /// that was named stays. Everything after this sees five sets. It is called after
+    /// <see cref="ApplyNoSimd"/>, where that is called, and calling it again changes nothing.
+    ///
+    /// What the level gives a type:
+    ///   Vector64, Vector128   the instructions of 128 bits of the level: SSE2 or, in a build
+    ///                         for x86-64-v2 or more, SSE4.2; NEON; the vector extension of
+    ///                         RISC-V. Without a level they are plain C. (Which of the two sets
+    ///                         of x64 goes by the build level, which a set named for a wider
+    ///                         type may have raised: nothing is held back from them.)
+    ///   Vector256             AVX2 from x86-64-v3 on, the 256 bits of RISC-V in a build with
+    ///                         the extension "zvl256b", and what Vector128 is on everywhere else.
+    ///   Vector512             AVX-512 at x86-64-v4, and what Vector256 is on everywhere else.
+    ///   Vector&lt;T&gt;             as Vector256 where the level has registers of 256 bits, which
+    ///                         makes it 256 bits wide, and what Vector128 is on everywhere else.
+    ///                         At x86-64-v4 it stays at 256 bits; "vector=avx512" makes it 512.
     /// </summary>
     public void ApplySimdLevel()
     {
-        CSimdSet preset = (CSimdSet)(int)SimdLevel;
-        SimdVector ??= preset;
-        SimdVector64 ??= preset;
-        SimdVector128 ??= preset;
-        SimdVector256 ??= preset;
-        SimdVector512 ??= preset;
+        CSimdLevel level = SimdLevel;
+        CSimdSet narrow = level switch
+        {
+            CSimdLevel.None => CSimdSet.Software,
+            CSimdLevel.ArmV8A or CSimdLevel.ArmV9A => CSimdSet.Neon,
+            CSimdLevel.Rv64Gcv => CSimdSet.Rvv,
+            _ => SimdBuildLevel >= CSimdLevel.V2 ? CSimdSet.Sse42 : CSimdSet.Sse2
+        };
+        CSimdSet? wide = HasSimdExtension("zvl256b") ? CSimdSet.Rvv256 : level is CSimdLevel.V3 or CSimdLevel.V4 ? CSimdSet.Avx2 : null;
+        SimdVector64 ??= narrow;
+        SimdVector128 ??= narrow;
+        SimdVector256 ??= wide ?? SimdVector128;
+        SimdVector512 ??= level == CSimdLevel.V4 ? CSimdSet.Avx512 : SimdVector256;
+        SimdVector ??= wide ?? SimdVector128;
     }
 
     /// <summary>
-    /// A level of processors ("cs2x --simd-level"): a preset for the sets of the five vector
-    /// types below, and nothing else (<see cref="ApplySimdLevel"/>). The default is "none": no
-    /// vector type is computed with SIMD unless the build asks for it. A level is for the
-    /// platforms of its kind of processor only; it is an error elsewhere (CEmitter.SimdProblem).
+    /// A level of processors ("cs2x --simd-level"): the instructions the whole program is built
+    /// for, and what the vector types without a set of their own are computed with
+    /// (<see cref="ApplySimdLevel"/>). The default is "none". A level is for the platforms of
+    /// its kind of processor only; it is an error elsewhere (CEmitter.SimdProblem).
     /// </summary>
     public CSimdLevel SimdLevel { get; set; } = CSimdLevel.None;
 
     /// <summary>
-    /// The instruction set of System.Numerics.Vector&lt;T&gt; ("cs2x --simd-vector"); null is the
-    /// one of the level, which <see cref="ApplySimdLevel"/> puts here. It also decides how wide
-    /// a Vector&lt;T&gt; is: 128 bits, 256 with AVX2 and with RVV 256, and 512 with AVX-512. Like
-    /// the four below it counts only in a program that uses the type, and it is for the platforms
-    /// of the processor of the set only. With <see cref="Simd"/> off all five are ignored, and
-    /// so is the level.
+    /// The level the program is built for: <see cref="SimdLevel"/>, or the lowest level above
+    /// it that has every set a vector type was put on ("cs2x --simd-vector vector256=avx2"
+    /// without a level is a build for x86-64-v3). The C compiler is given the instructions of
+    /// this level for the whole program, and an extension needs its level in it. It is the
+    /// same before and after <see cref="ApplySimdLevel"/>, which gives no type a set above it.
+    /// </summary>
+    public CSimdLevel SimdBuildLevel
+    {
+        get
+        {
+            CSimdLevel build = SimdLevel;
+            foreach (CSimdSet? set in new[] { SimdVector, SimdVector64, SimdVector128, SimdVector256, SimdVector512 })
+            {
+                CSimdLevel needed = CEmitter.SimdSetLevel(set ?? CSimdSet.Software);
+                if (needed > build) build = needed;
+            }
+            return build;
+        }
+    }
+
+    /// <summary>
+    /// The extensions of the build ("cs2x --simd-extension"), by their names in lower case
+    /// (CEmitter.SimdExtensions is the table). An extension is a part of a processor that not
+    /// every processor of a level has: it is on only when it is named, it needs its level in
+    /// the build level and never raises it, and it is one of a kind of processor
+    /// (CEmitter.SimdProblem says what cannot be built). The C compiler may use its instructions
+    /// in the whole program (CBuilder.SimdOptions). One changes the vector types: "zvl256b"
+    /// of RISC-V, with which Vector256 and Vector&lt;T&gt; are on registers of 256 bits.
+    /// </summary>
+    public List<string> SimdExtensions { get; } = new();
+
+    /// <summary>True for a build with the extension of this name.</summary>
+    public bool HasSimdExtension(string name) => SimdExtensions.Contains(name, StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The instruction set of System.Numerics.Vector&lt;T&gt; ("cs2x --simd-vector vector=avx2");
+    /// null is the one the level gives it, which <see cref="ApplySimdLevel"/> puts here. It
+    /// also decides how wide a Vector&lt;T&gt; is: 128 bits, 256 with AVX2 and with RVV 256, and
+    /// 512 with AVX-512. Like the four below it is the macro of a type the program uses, and it
+    /// is for the platforms of the processor of the set only. With <see cref="Simd"/> off all
+    /// five are ignored, and so are the level and the extensions.
     /// </summary>
     public CSimdSet? SimdVector { get; set; }
 
-    /// <summary>The instruction set of Vector64&lt;T&gt; ("cs2x --simd-vector64"); null is the one of the level.</summary>
+    /// <summary>The instruction set of Vector64&lt;T&gt; ("cs2x --simd-vector vector64=neon"); null is the one the level gives it.</summary>
     public CSimdSet? SimdVector64 { get; set; }
 
-    /// <summary>The instruction set of Vector128&lt;T&gt;, Vector4 and Quaternion ("cs2x --simd-vector128"); null is the one of the level.</summary>
+    /// <summary>The instruction set of Vector128&lt;T&gt;, Vector4 and Quaternion ("cs2x --simd-vector vector128=sse2"); null is the one the level gives it.</summary>
     public CSimdSet? SimdVector128 { get; set; }
 
-    /// <summary>The instruction set of Vector256&lt;T&gt; ("cs2x --simd-vector256"); null is the one of the level.</summary>
+    /// <summary>The instruction set of Vector256&lt;T&gt; ("cs2x --simd-vector vector256=avx2"); null is the one the level gives it.</summary>
     public CSimdSet? SimdVector256 { get; set; }
 
-    /// <summary>The instruction set of Vector512&lt;T&gt; ("cs2x --simd-vector512"); null is the one of the level.</summary>
+    /// <summary>The instruction set of Vector512&lt;T&gt; ("cs2x --simd-vector vector512=avx512"); null is the one the level gives it.</summary>
     public CSimdSet? SimdVector512 { get; set; }
 
     /// <summary>
@@ -403,12 +455,15 @@ public sealed class CEmitResult
     public CThreadModel ThreadModel { get; set; }
 
     /// <summary>
-    /// The highest instruction set a vector type of the program has (CEmitterOptions.SimdVector
-    /// and the others): the C compiler is given the instructions for it
-    /// (CBuilder.SimdSetOptions). "None" in a program without vector types and in one whose
-    /// vector types are all plain C.
+    /// The level the program is built for (CEmitterOptions.SimdBuildLevel): the C compiler is
+    /// given its instructions for the whole program, whether the program has vector types or
+    /// not (CBuilder.SimdOptions). "None" in a build without a level and without a set for a
+    /// vector type, and with "cs2x --no-simd".
     /// </summary>
-    public CSimdSet SimdSet { get; set; } = CSimdSet.None;
+    public CSimdLevel SimdLevel { get; set; } = CSimdLevel.None;
+
+    /// <summary>The extensions of the build, by their names, in the order of the table (CEmitter.SimdExtensions): the C compiler is given their instructions too.</summary>
+    public List<string> SimdExtensions { get; } = new();
 
     /// <summary>
     /// Macros the garbage collector itself must be built with for this program, beyond the ones

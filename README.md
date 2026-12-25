@@ -86,7 +86,10 @@ cs2x App -c auto --simd-level x86-64-v1  #the same, with SSE2 (every x64 process
 cs2x App -c auto --simd-level x86-64-v3  #the same, with AVX2
 cs2x App -c auto --simd-level x86-64-v4  #the same, with AVX-512
 cs2x App -c auto --simd-level armv8-a    #the same, with NEON (every ARM64 processor)
-cs2x App -c auto --simd-level armv9-a    #the same, with SVE2
+cs2x App -c auto --simd-level armv9-a    #the same, for a processor of ARMv9 (still NEON; SVE is an extension)
+cs2x App -c auto --simd-level armv8-a --simd-extension sve2            #the same, with SVE2, which a processor may lack
+cs2x App -c auto --simd-level x86-64-v3 --simd-extension aes,sha       #a level with instructions a processor of it may lack
+cs2x App -c auto --simd-level x86-64-v3 --simd-vector vector128=sse2   #one vector type on another instruction set than the level gives it
 cs2x App -c auto --simd-level rv64gcv    #the same, with the RISC-V vector extension
 cs2x App -c clang                        #build it with Clang
 cs2x App -c msvc                         #build it with Visual C++

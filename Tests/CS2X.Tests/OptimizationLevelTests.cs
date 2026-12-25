@@ -30,12 +30,12 @@ public sealed class OptimizationLevelTests
         var gcc = new CToolchain(CCompilerKind.Gcc, "gcc", "gcc (GCC) 14.2.0", null);
         var msvc = new CToolchain(CCompilerKind.Msvc, "cl", "19.52.0", null);
 
-        Assert.Equal(new[] { "-O2" }, CBuilder.OptimizeOptions(clang, platform, CSimdSet.None));
-        Assert.Equal(new[] { "-O2" }, CBuilder.OptimizeOptions(clang, platform, CSimdSet.None, 2));
-        Assert.Equal(new[] { "-O3" }, CBuilder.OptimizeOptions(clang, platform, CSimdSet.None, 3));
-        Assert.Equal(new[] { "-O2" }, CBuilder.OptimizeOptions(gcc, linux, CSimdSet.None));
-        Assert.Equal(new[] { "-O3" }, CBuilder.OptimizeOptions(gcc, linux, CSimdSet.None, 3));
-        Assert.Equal(CBuilder.OptimizeOptions(msvc, platform, CSimdSet.None), CBuilder.OptimizeOptions(msvc, platform, CSimdSet.None, 3));
+        Assert.Equal(new[] { "-O2" }, CBuilder.OptimizeOptions(clang, platform, CSimdLevel.None));
+        Assert.Equal(new[] { "-O2" }, CBuilder.OptimizeOptions(clang, platform, CSimdLevel.None, 2));
+        Assert.Equal(new[] { "-O3" }, CBuilder.OptimizeOptions(clang, platform, CSimdLevel.None, 3));
+        Assert.Equal(new[] { "-O2" }, CBuilder.OptimizeOptions(gcc, linux, CSimdLevel.None));
+        Assert.Equal(new[] { "-O3" }, CBuilder.OptimizeOptions(gcc, linux, CSimdLevel.None, 3));
+        Assert.Equal(CBuilder.OptimizeOptions(msvc, platform, CSimdLevel.None), CBuilder.OptimizeOptions(msvc, platform, CSimdLevel.None, 3));
         Assert.Equal(2, new CBuildOptions().OptimizationLevel);
     }
 

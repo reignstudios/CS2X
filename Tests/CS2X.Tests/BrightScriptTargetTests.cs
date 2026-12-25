@@ -204,8 +204,9 @@ public sealed class BrightScriptTargetTests
     [InlineData("--no-simd", null, "a BrightScript program computes the vector types in BrightScript: it has no SIMD to turn off")]
     [InlineData("--simd-level", "x86-64-v3", "a BrightScript program is not built for a processor: the Roku device that runs it decides which instructions compute it")]
     [InlineData("--simd-level", "none", "a BrightScript program is not built for a processor: the Roku device that runs it decides which instructions compute it")]
-    [InlineData("--simd-vector", "avx2", "a BrightScript program is not built for a processor: the Roku device that runs it decides which instructions compute it")]
-    [InlineData("--simd-vector256", "none", "a BrightScript program is not built for a processor: the Roku device that runs it decides which instructions compute it")]
+    [InlineData("--simd-vector", "vector=avx2", "a BrightScript program is not built for a processor: the Roku device that runs it decides which instructions compute it")]
+    [InlineData("--simd-vector", "vector256=software", "a BrightScript program is not built for a processor: the Roku device that runs it decides which instructions compute it")]
+    [InlineData("--simd-extension", "aes", "a BrightScript program is not built for a processor: the Roku device that runs it decides which instructions compute it")]
     [InlineData("--thread-emulation=stackful", null, "BrightScript has no stack switch, so the threads of a BrightScript program are emulated without a stack per thread (--thread-emulation=nested, which the target uses by itself)")]
     public void An_option_of_another_target_is_refused_for_BrightScript(string option, string? value, string reason)
     {

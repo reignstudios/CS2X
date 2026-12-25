@@ -202,8 +202,9 @@ public sealed class JavaTargetTests
     [InlineData("--no-simd", null, "a Java program computes the vector types in Java: it has no SIMD to turn off")]
     [InlineData("--simd-level", "x86-64-v3", "a Java program is not built for a processor: the Java virtual machine that runs it decides which instructions compute it")]
     [InlineData("--simd-level", "none", "a Java program is not built for a processor: the Java virtual machine that runs it decides which instructions compute it")]
-    [InlineData("--simd-vector", "avx2", "a Java program is not built for a processor: the Java virtual machine that runs it decides which instructions compute it")]
-    [InlineData("--simd-vector256", "none", "a Java program is not built for a processor: the Java virtual machine that runs it decides which instructions compute it")]
+    [InlineData("--simd-vector", "vector=avx2", "a Java program is not built for a processor: the Java virtual machine that runs it decides which instructions compute it")]
+    [InlineData("--simd-vector", "vector256=software", "a Java program is not built for a processor: the Java virtual machine that runs it decides which instructions compute it")]
+    [InlineData("--simd-extension", "aes", "a Java program is not built for a processor: the Java virtual machine that runs it decides which instructions compute it")]
 
     [InlineData("--thread-emulation", null, "a Java program does not emulate threads")]
     [InlineData("--thread-emulation=stackful", null, "a Java program does not emulate threads")]

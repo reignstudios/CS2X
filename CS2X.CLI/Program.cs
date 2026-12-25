@@ -308,19 +308,42 @@ public static class Program
                     }
 
                 case "--simd-vector":
-                case "--simd-vector64":
-                case "--simd-vector128":
-                case "--simd-vector256":
-                case "--simd-vector512":
                     {
+                        // One or more "type=set". The option can be given again for other types; a type is put on a set once.
                         string? value = Next();
                         if (value == null) return ExitUsage;
-                        if (CEmitter.ParseSimdSet(value) is not CSimdSet set)
+                        if (CEmitter.ParseSimdVectorChoices(value, out string? choiceProblem) is not { } choices)
                         {
-                            Console.Error.WriteLine($"cs2x: unknown instruction set '{value}'. It is {argument} {string.Join(", ", CEmitter.SimdSetNames)}.");
+                            Console.Error.WriteLine("cs2x: " + char.ToLowerInvariant(choiceProblem![0]) + choiceProblem.Substring(1));
                             return ExitUsage;
                         }
-                        CEmitter.SimdVectorTypes.First(type => type.Option == argument).Give(emitterOptions, set);
+                        foreach ((CEmitter.SimdVectorType type, CSimdSet set) in choices)
+                        {
+                            if (type.Given(emitterOptions) != null)
+                            {
+                                Console.Error.WriteLine($"cs2x: {type.Key} is put on an instruction set more than once ({argument}).");
+                                return ExitUsage;
+                            }
+                            type.Give(emitterOptions, set);
+                        }
+                        onlyC.Add(argument);
+                        notForJava.Add(argument);
+                        notForPython.Add(argument);
+                        notForBrightScript.Add(argument);
+                        break;
+                    }
+
+                case "--simd-extension":
+                    {
+                        // One or more names. Whether the build can have them is said when the platform is known (CEmitter.SimdProblem).
+                        string? value = Next();
+                        if (value == null) return ExitUsage;
+                        if (CEmitter.ParseSimdExtensions(value, out string? extensionProblem) is not { } extensions)
+                        {
+                            Console.Error.WriteLine("cs2x: " + char.ToLowerInvariant(extensionProblem![0]) + extensionProblem.Substring(1));
+                            return ExitUsage;
+                        }
+                        emitterOptions.SimdExtensions.AddRange(extensions);
                         onlyC.Add(argument);
                         notForJava.Add(argument);
                         notForPython.Add(argument);
@@ -450,14 +473,14 @@ public static class Program
             return ExitUsage;
         }
 
-        // The options for SIMD become what the build has here, and nothing after this knows of the first two.
-        // "--no-simd" is the master switch: wherever it is on the command line, the level and the instruction
-        // sets of the vector types are taken away, as if they had not been written. The level is a preset: it
-        // is the set of every vector type that was not given one.
+        // The options for SIMD become what the build has here. "--no-simd" is the master switch: wherever it is
+        // on the command line, the level, the instruction sets of the vector types and the extensions are taken
+        // away, as if they had not been written. The level then gives every vector type that was not put on a
+        // set the one it has for it.
         emitterOptions.ApplyNoSimd();
         emitterOptions.ApplySimdLevel();
 
-        // The instruction sets of the vector types are a matter of x64 processors.
+        // A level, a set and an extension are each a matter of one kind of processor.
         if (CEmitter.SimdProblem(emitterOptions, emitterOptions.Platform) is string simdProblem)
         {
             Console.Error.WriteLine("cs2x: " + char.ToLowerInvariant(simdProblem[0]) + simdProblem.Substring(1));
@@ -601,7 +624,7 @@ public static class Program
             "--optimization-level" => "JavaScript is not compiled: the JavaScript engine that runs the program optimizes it",
             "--llvm-jit" => "JavaScript is not compiled: the JavaScript engine that runs the program compiles it",
             "--no-simd" => "a JavaScript program computes the vector types in JavaScript: it has no SIMD to turn off",
-            "--simd-level" or "--simd-vector" or "--simd-vector64" or "--simd-vector128" or "--simd-vector256" or "--simd-vector512" =>
+            "--simd-level" or "--simd-vector" or "--simd-extension" =>
                 "a JavaScript program is not built for a processor: the JavaScript engine that runs it decides which instructions compute it",
             _ => "a JavaScript program has one thread"
         };
@@ -690,7 +713,7 @@ public static class Program
             "--optimization-level" => "the Java virtual machine that runs a Java program optimizes it",
             "--llvm-jit" => "the Java virtual machine that runs a Java program compiles it",
             "--no-simd" => "a Java program computes the vector types in Java: it has no SIMD to turn off",
-            "--simd-level" or "--simd-vector" or "--simd-vector64" or "--simd-vector128" or "--simd-vector256" or "--simd-vector512" =>
+            "--simd-level" or "--simd-vector" or "--simd-extension" =>
                 "a Java program is not built for a processor: the Java virtual machine that runs it decides which instructions compute it",
 
             _ => "a Java program does not emulate threads"
@@ -796,7 +819,7 @@ public static class Program
             "--optimization-level" => "Python is not compiled",
             "--llvm-jit" => "Python is not compiled",
             "--no-simd" => "a Python program computes the vector types in Python: it has no SIMD to turn off",
-            "--simd-level" or "--simd-vector" or "--simd-vector64" or "--simd-vector128" or "--simd-vector256" or "--simd-vector512" =>
+            "--simd-level" or "--simd-vector" or "--simd-extension" =>
                 "a Python program is not built for a processor: the Python that runs it decides which instructions compute it",
 
             _ => "a Python program has the threads of Python and does not emulate threads"
@@ -884,7 +907,7 @@ public static class Program
             "--optimization-level" => "BrightScript is not compiled",
             "--llvm-jit" => "BrightScript is not compiled",
             "--no-simd" => "a BrightScript program computes the vector types in BrightScript: it has no SIMD to turn off",
-            "--simd-level" or "--simd-vector" or "--simd-vector64" or "--simd-vector128" or "--simd-vector256" or "--simd-vector512" =>
+            "--simd-level" or "--simd-vector" or "--simd-extension" =>
                 "a BrightScript program is not built for a processor: the Roku device that runs it decides which instructions compute it",
 
             // --thread-emulation=stackful: the only thread option that reaches this.
@@ -978,7 +1001,7 @@ public static class Program
             "--optimization-level" => "the compiler of HLSL optimizes a shader as it always does",
             "--llvm-jit" => "a shader is compiled by the compiler of HLSL",
             "--no-simd" => "the vectors of a shader are the ones of HLSL, which the graphics hardware computes",
-            "--simd-level" or "--simd-vector" or "--simd-vector64" or "--simd-vector128" or "--simd-vector256" or "--simd-vector512" =>
+            "--simd-level" or "--simd-vector" or "--simd-extension" =>
                 "a shader is not built for a processor: the graphics hardware computes it, and its vectors are the ones of HLSL",
             "--no-try-catch" => "a shader has no exceptions, so there is no try and catch to leave out",
             "--null-checks" or "--bounds-checks" or "--cast-checks" or "--arithmetic-checks" or "--argument-checks" or "--checks" or "--stack-nulling" =>
@@ -1104,15 +1127,15 @@ public static class Program
             }
             if (toolchain.Architecture == CpuArchitecture.RiscV64 && CBuilder.ClangRiscVVectorFault(toolchain))
             {
-                Console.WriteLine($"  with the SIMD sets rvv and rvv256 given {CBuilder.ClangRiscVVectorFaultOption}: without it Clang before {CBuilder.ClangRiscVVectorFaultEnd} compiles correct C wrongly for the vector extension");
+                Console.WriteLine($"  with the SIMD level rv64gcv given {CBuilder.ClangRiscVVectorFaultOption}: without it Clang before {CBuilder.ClangRiscVVectorFaultEnd} compiles correct C wrongly for the vector extension");
             }
             if (toolchain.Architecture == CpuArchitecture.RiscV64 && CBuilder.GccRiscVVectorGroupsFault(toolchain))
             {
-                Console.WriteLine($"  with the SIMD sets rvv and rvv256 not given -mrvv-max-lmul: with it GCC before {CBuilder.GccRiscVVectorGroupsStart} compiles correct C wrongly for the vector extension, so a vector type wider than a register is computed in halves");
+                Console.WriteLine($"  with the SIMD level rv64gcv not given -mrvv-max-lmul: with it GCC before {CBuilder.GccRiscVVectorGroupsStart} compiles correct C wrongly for the vector extension, so a vector type wider than a register is computed in halves");
             }
             if (toolchain.Architecture == CpuArchitecture.RiscV64 && CBuilder.GccRiscVVectorFuses(toolchain))
             {
-                Console.WriteLine($"  with the SIMD sets rvv and rvv256 GCC {CBuilder.GccRiscVVectorStart} to {CBuilder.GccRiscVVectorFusesEnd - 1} multiplies and adds float vectors in one instruction that rounds once: the last digit of a float can differ from C#, and Clang keeps the two operations");
+                Console.WriteLine($"  with the SIMD level rv64gcv GCC {CBuilder.GccRiscVVectorStart} to {CBuilder.GccRiscVVectorFusesEnd - 1} multiplies and adds float vectors in one instruction that rounds once: the last digit of a float can differ from C#, and Clang keeps the two operations");
             }
         }
 
@@ -1620,79 +1643,118 @@ public static class Program
                                          System.Runtime.Intrinsics (Vector<T>, Vector64<T> to
                                          Vector512<T>, Vector4, Quaternion, Matrix4x4) with
                                          plain C that is the same for every processor. It is
-                                         the master switch for SIMD: --simd-level and the
-                                         options for the vector types are ignored next to it,
-                                         wherever they are on the command line, and are no
-                                         error. The program is the one a build without any of
-                                         them is: no instructions for the C compiler, a
-                                         Vector<T> of 128 bits. SIMD is off
-                                         until a level or a set for a type asks for it, so the
-                                         option changes something only next to one of them.
-                                         Without it and with a level the types are computed
-                                         with SIMD instructions where the platform and the C
-                                         compiler have them: on x64 with GCC, Clang and Visual
-                                         C++, on ARM64 with GCC and Clang, on 64-bit RISC-V
-                                         with Clang and with GCC from version 14 on. Every
-                                         other processor, the hosted platforms and a platform
-                                         whose C is C89 (win-xp-x86, win-xp-x64) get the plain C in every
-                                         build. A program that does not depend on how
-                                         wide a Vector<T> is prints the same either way, and
-                                         one that uses none of the types is the same C either
-                                         way. For the target c
-                                         only: the targets js, java, python and brightscript
-                                         compute these types in their own language and have no
-                                         SIMD, and the target hlsl does not have the types.
-                  --simd-level <none|x86-64-v1|x86-64-v2|x86-64-v3|x86-64-v4|armv8-a|rv64gcv|rv64gcv_zvl256b|armv9-a>
-                                         a preset for the instruction sets of the five vector
-                                         types (default: none): the level is the set of every
-                                         vector type that has no option of its own, and
-                                         nothing else. none is plain C for each of them: SIMD
-                                         is something a build asks for. For x64: x86-64-v1 is
-                                         sse2, v2 sse4.2, v3 avx2, v4 avx512. For ARM64:
-                                         armv8-a is neon and armv9-a is sve2 (for a
-                                         processor with SVE2; no Apple processor has
-                                         it). For 64-bit RISC-V: rv64gcv is rvv
-                                         and rv64gcv_zvl256b is rvv256. --simd-level x86-64-v3
-                                         is the same build as the five options below with
-                                         avx2. A level is refused for a platform with another
-                                         kind of processor than its own. For the target c only.
-                  --simd-vector <none|sse2|sse4.2|avx2|avx512|neon|rvv|rvv256|sve2>
-                  --simd-vector64 <set>, --simd-vector128 <set>,
-                  --simd-vector256 <set>, --simd-vector512 <set>
-                                         the instruction set of one vector type, in place of
-                                         the one of the level: --simd-vector for Vector<T>,
-                                         the others for Vector64<T>, Vector128<T> (and Vector4,
-                                         Quaternion and Matrix4x4, which are computed with
-                                         it), Vector256<T> and Vector512<T>. --simd-vector256
-                                         avx2 without a level computes Vector256<T> with AVX2
-                                         and every other vector type with plain C; none makes
-                                         a type plain C. sse2, sse4.2, avx2 and avx512 are
-                                         for x64, neon (NEON) and sve2 (the registers of NEON
-                                         with the instructions of SVE and SVE2 where NEON has
-                                         none: integers are divided in a register, by Clang)
-                                         are for ARM64, and rvv and rvv256
-                                         (the vector extension, and the same with registers
-                                         of 256 bits or more) are for 64-bit RISC-V. A vector
-                                         type wider than the registers of its set is computed
-                                         in halves, and in a group of registers on RISC-V. A
-                                         Vector<T> is as wide as the registers of its set: 128
-                                         bits, 256 with AVX2 and rvv256, 512 with AVX-512 (a
-                                         program that prints whole vectors of that type prints
-                                         more then). The C compiler may use the instructions
-                                         of the highest set a vector type of the program has,
-                                         for the whole program: those of x86-64-v2 for sse4.2
-                                         (SSE4.2, POPCNT), of v3 for avx2 (AVX2, FMA, BMI), of
-                                         v4 for avx512, -march=rv64gcv for rvv and
-                                         -march=rv64gcv_zvl256b for rvv256, -march=armv9-a for
-                                         sve2; neon needs none.
-                                         Nothing checks the processor: a program runs on the
-                                         processors it was built for. On one without the
-                                         instructions it crashes, and a program for rvv256
-                                         computes wrong values on a processor whose vector
-                                         registers are shorter. An option for a type the
-                                         program does not use changes nothing. A set is
-                                         refused for a platform with another kind of
+                                         the master switch for SIMD: --simd-level,
+                                         --simd-vector and --simd-extension are ignored next
+                                         to it, wherever they are on the command line, and are
+                                         no error. The program is the one a build without any
+                                         of them is: no instructions for the C compiler, a
+                                         Vector<T> of 128 bits. SIMD is off until a level or a
+                                         set for a type asks for it, so the option changes
+                                         something only next to one of them. Without it and
+                                         with a level the types are computed with SIMD
+                                         instructions where the platform and the C compiler
+                                         have them: on x64 with GCC, Clang and Visual C++, on
+                                         ARM64 with GCC and Clang, on 64-bit RISC-V with Clang
+                                         and with GCC from version 14 on. Every other
+                                         processor, the hosted platforms and a platform whose
+                                         C is C89 (win-xp-x86, win-xp-x64) get the plain C in
+                                         every build. A program that does not depend on how
+                                         wide a Vector<T> is prints the same either way. For
+                                         the target c only: the targets js, java, python and
+                                         brightscript compute these types in their own
+                                         language and have no SIMD, and the target hlsl does
+                                         not have the types.
+                  --simd-level <none|x86-64-v1|x86-64-v2|x86-64-v3|x86-64-v4|armv8-a|armv9-a|rv64gcv>
+                                         the level of processors the whole program is built
+                                         for (default: none): the C compiler may use its
+                                         instructions everywhere, and the vector types are
+                                         computed with them. A level has only what its
+                                         specification requires of every processor of the
+                                         level; anything a processor of the level may lack is
+                                         an extension (--simd-extension). x86-64-v1 to
+                                         x86-64-v4 are for x64 (SSE2; SSE4.2 and POPCNT; AVX2,
+                                         FMA and BMI; AVX-512), armv8-a (NEON) and armv9-a
+                                         (ARMv9.0-A, built without SVE and SVE2, which are
+                                         extensions) for ARM64, and rv64gcv (the vector
+                                         extension) for 64-bit RISC-V. What a level gives the
+                                         vector types: Vector64<T> and Vector128<T> its
+                                         instructions of 128 bits (sse2, from x86-64-v2 on
+                                         sse4.2, neon, rvv), Vector256<T> avx2 from x86-64-v3
+                                         on and rvv256 with the extension zvl256b, Vector512<T>
+                                         avx512 at x86-64-v4, and a type without instructions
+                                         of its own width what the next narrower type is on.
+                                         Vector<T> is as Vector256<T> where the level has
+                                         registers of 256 bits and as Vector128<T> elsewhere;
+                                         at x86-64-v4 it stays at 256 bits
+                                         (--simd-vector vector=avx512 makes it 512). none
+                                         asks for nothing: SIMD is something a build asks for.
+                                         Nothing checks that the processor has the
+                                         instructions: a program runs on the processors it was
+                                         built for, and on one without them it crashes. A
+                                         level is refused for a platform with another kind of
                                          processor than its own. For the target c only.
+                  --simd-vector <type>=<set>[,<type>=<set>...]
+                                         puts one vector type on an instruction set, in place
+                                         of the one the level gives it. The types are
+                                         vector64, vector128 (Vector128<T>, and Vector4,
+                                         Quaternion and Matrix4x4, which are computed with
+                                         it), vector256, vector512 and vector (Vector<T>); the
+                                         sets are software|sse2|sse4.2|avx2|avx512|neon|rvv|rvv256.
+                                         The option can be given more than once; a type is
+                                         named once. software makes a type plain C. sse2,
+                                         sse4.2, avx2 and avx512 are for x64, neon is for
+                                         ARM64, and rvv and rvv256 (the vector extension, and
+                                         the same with registers of 256 bits or more, which
+                                         needs --simd-extension zvl256b) are for 64-bit
+                                         RISC-V. A set above the level raises the level the
+                                         whole program is built for: --simd-vector
+                                         vector256=avx2 without a level is a build for
+                                         x86-64-v3 in which Vector256<T> is computed with
+                                         AVX2, Vector512<T> with two halves of it and every
+                                         other vector type with plain C. A set below
+                                         the level takes instructions from that type alone. A
+                                         set whose registers are wider than the type is an
+                                         error (vector128=avx2); a type wider than the
+                                         registers of its set is computed in halves, and in a
+                                         group of registers on RISC-V. A Vector<T> is as wide
+                                         as the registers of its set: 128 bits, 256 with avx2
+                                         and rvv256, 512 with avx512 (a program that prints
+                                         whole vectors of that type prints more then). A set
+                                         is refused for a platform with another kind of
+                                         processor than its own. For the target c only.
+                  --simd-extension <name>[,<name>...]
+                                         instructions a processor of the level may lack: the C
+                                         compiler may use them in the whole program. An
+                                         extension is on only when it is named, it needs its
+                                         level in the level the program is built for (an
+                                         error below it) and never raises it, and it is
+                                         refused for a platform with another kind of processor
+                                         than its own. The option can be given more than once;
+                                         an extension is named once. For x64, at x86-64-v1:
+                                         aes, pclmulqdq, serialize, sha; at v2: gfni; at v3:
+                                         avxvnni, vpclmulqdq, avxvnniint8, avxvnniint16, vaes,
+                                         avxifma, avxneconvert, sha512, sm3, sm4; at v4:
+                                         avx512vbmi, avx512vbmi2, avx512vnni, avx512ifma,
+                                         avx512bitalg, avx512vpopcntdq, avx512vp2intersect,
+                                         avx512bf16. For ARM64, at armv8-a: aes, crc32, dp,
+                                         sha, rdm, sha3, sm4, sve, sve2, svesha3, svesm4,
+                                         i8mm, bf16, fcma, jscvt, frintts, lut, faminmax,
+                                         sveaes, svepmull128, svebitperm, sme2, smef64f64,
+                                         fp16, fp16fml. For 64-bit RISC-V, at rv64gcv: zba,
+                                         zbb, zbc, zbs, zvl256b. Two change what the vector
+                                         types do: zvl256b puts Vector256<T> and Vector<T> on
+                                         registers of 256 bits, and an extension with SVE
+                                         lets Clang divide integers in a register. A program
+                                         with zvl256b or with SVE asks the processor for the
+                                         width of its registers when it starts, and ends with
+                                         a message where it is not the one the program was
+                                         built for (SVE: 128 bits, which Linux sets). SVE is
+                                         for Linux and Windows, sm4 of ARM64 is not for
+                                         macOS, and sme2 and smef64f64 are not for Windows and
+                                         not for a build with SVE. Visual C++ has no option
+                                         for an extension and is given the one of the level,
+                                         and it refuses a program with SVE, for which it has
+                                         no vectors (Clang builds it). For the target c only.
             C# code can test an option with #if: CS2X_NULL_CHECKS, CS2X_BOUNDS_CHECKS,
             CS2X_CAST_CHECKS, CS2X_ARITHMETIC_CHECKS, CS2X_ARGUMENT_CHECKS and CS2X_STACK_NULLING
             are defined in every project exactly when the option is on,

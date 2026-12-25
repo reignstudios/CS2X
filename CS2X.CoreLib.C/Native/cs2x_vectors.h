@@ -48,35 +48,39 @@
  *
  * Sets. Each of the five vector types has an instruction set, a number the build gives
  * (CS2X_SIMD_VECTOR, CS2X_SIMD_VECTOR64, CS2X_SIMD_VECTOR128, CS2X_SIMD_VECTOR256,
- * CS2X_SIMD_VECTOR512): the one the type was given ("cs2x --simd-vector256 avx2"), or the
- * one a level of processors gives every type that was given none ("cs2x --simd-level").
+ * CS2X_SIMD_VECTOR512): the one the type was put on ("cs2x --simd-vector vector256=avx2"), or
+ * the one a level of processors gives a type that was put on none ("cs2x --simd-level").
  * A type without a number is on the set 0, which is what a build has without options: SIMD
  * is something a build asks for. A set is one of a kind of processor, and a type on a set of
  * another processor than the one the C is compiled for is plain C.
  *
- *   0   none      the type is plain C, as without SIMD; the default
+ *   0   software  the type is plain C, as without SIMD; the default
  *   1   SSE2      x64: registers of 128 bits; the set of x86-64-v1
  *   2   SSE4.2    x64: registers of 128 bits with SSE3, SSSE3, SSE4.1 and SSE4.2; of x86-64-v2
  *   3   AVX2      x64: registers of 256 bits; of x86-64-v3
  *   4   AVX-512   x64: registers of 512 bits (F, BW, CD, DQ, VL); of x86-64-v4
  *   5   NEON      ARM64: registers of 128 bits, and of 64 bits for a Vector64<T>; of armv8-a
+ *                 and armv9-a. In a program built with an extension that has SVE
+ *                 ("cs2x --simd-extension sve") the C compiler divides integers with SVE,
+ *                 which NEON cannot.
  *   6   RVV       64-bit RISC-V: the vector extension (V), whose registers are 128 bits or
  *                 more; of rv64gcv
- *   7   RVV 256   64-bit RISC-V: the vector extension with registers of 256 bits or more
- *                 (Zvl256b); of rv64gcv_zvl256b
- *   8   SVE2      ARM64: the registers of NEON, in a program the C compiler may use SVE and
- *                 SVE2 for (it divides integers with SVE, which NEON cannot); of armv9-a
+ *   7   RVV 256   64-bit RISC-V: the vector extension with registers of 256 bits or more, in
+ *                 a program built with the extension Zvl256b ("cs2x --simd-extension zvl256b")
  *
  * A type that is no wider than the registers of its set is one register. A type that is
  * wider is two halves, each a vector of half the width on the same set, so a Vector512<T> on
- * SSE2, NEON or SVE2 is four registers of 128 bits. The vector extension of RISC-V computes a
+ * SSE2 or NEON is four registers of 128 bits. The vector extension of RISC-V computes a
  * wider type in a group of two, four or eight registers that an instruction takes as one,
  * so there every type is one vector of the compiler, whatever its width. Vector<T> is as
  * wide as the registers of its set: 128 bits, 256 with AVX2 and RVV 256, 512 with AVX-512.
  *
- * The C compiler is given the options for the sets by cs2x. Nothing asks the processor
- * whether it has them, here or anywhere else: a program runs on the processors it was built
- * for, and on another one it ends at the first instruction that processor does not have.
+ * The C compiler is given the options of the level the program is built for and of its
+ * extensions by cs2x. Nothing asks the processor whether it has their instructions, here or
+ * anywhere else: a program runs on the processors it was built for, and on another one it
+ * ends at the first instruction that processor does not have. What the program does ask when
+ * it starts is how wide the registers are, where a build is for one width (SVE, and the 256
+ * bits of RISC-V: cs2x_runtime.c).
  *
  * Every way computes the same values: an element is computed with the same C arithmetic or
  * with the instruction a C compiler uses for it, and a sum adds the elements in order. A
@@ -147,7 +151,7 @@
 #define CS2X_SIMD_X64 1
 #endif
 #elif defined(__aarch64__)
-#if CS2X_SIMD_ANY_SET_IN(5, 5) || CS2X_SIMD_ANY_SET_IN(8, 8)
+#if CS2X_SIMD_ANY_SET_IN(5, 5)
 #define CS2X_SIMD_ARM64 1
 #endif
 #elif defined(__riscv) && defined(__riscv_xlen)
@@ -213,7 +217,7 @@
 #if defined(CS2X_SIMD_X64)
 #define CS2X_SIMD_REGISTER(set) ((set) > 4 ? 0 : ((set) == 4 ? 512 : ((set) == 3 ? 256 : ((set) >= 1 ? 128 : 0))))
 #elif defined(CS2X_SIMD_ARM64)
-#define CS2X_SIMD_REGISTER(set) ((set) == 5 || (set) == 8 ? 128 : 0)
+#define CS2X_SIMD_REGISTER(set) ((set) == 5 ? 128 : 0)
 #elif defined(CS2X_SIMD_RISCV)
 #define CS2X_SIMD_REGISTER(set) (CS2X_SIMD_SET_IN(set, 6, 7) ? 512 : 0)
 #else
@@ -1410,8 +1414,8 @@ typedef cs2x_uint64 cs2x_vector_bits512 __attribute__((vector_size(64), aligned(
  * Integers are added, subtracted and multiplied as unsigned integers: the bits are the same,
  * and a result that does not fit wraps around. x64 and NEON of ARM64 do not divide integers in
  * a SIMD register, so they are divided element by element. The vector extension of RISC-V
- * divides them, and so does SVE of ARM64, which the C compiler has in a program with a type on
- * SVE2 (__ARM_FEATURE_SVE): the C operator is that instruction there (Clang; a GCC that does
+ * divides them, and so does SVE of ARM64, which the C compiler has in a program built with an
+ * extension that has it (__ARM_FEATURE_SVE): the C operator is that instruction there (Clang; a GCC that does
  * not use SVE for a vector of NEON divides element by element itself). With
  * "cs2x --arithmetic-checks" the checked division of the runtime divides them element by
  * element there too.

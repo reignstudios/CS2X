@@ -345,15 +345,15 @@ public sealed class MacSimdTests
             program, multiFile ? COutputMode.MultipleFiles : COutputMode.SingleFile, options, variant, platform,
             simd: build.Simd, configure: build.Everywhere ? null : build.Apply, stress: build.Stress, prepare: build.ChangesDefines ? build.Prepare : null);
         Assert.True(compiled.Success, "Transpiling failed:\n" + string.Join("\n", compiled.Diagnostics));
-        Assert.True((int)compiled.Emit!.SimdSet <= build.Requires, $"The program is built for the set {(int)compiled.Emit.SimdSet} and the build asked for {build.Requires}.");
+        Assert.Equal(build.BuildLevel, compiled.Emit!.SimdLevel);
 
         CBuildResult built = CBuilder.Build(compiled.Emit, toolchain, build.C89 ? new CBuildOptions { Standard = CStandard.C89 } : null);
         if (built.Success && build.C89) Assert.Contains(" -std=c89 -pedantic-errors ", built.Log);
 
-        // Every Mac with an Intel processor that macOS 11 runs on has SSE4.2; not every one has AVX2, and few have AVX-512.
-        // No Mac with Apple silicon has SVE2.
-        CSimdSet set = compiled.Emit.SimdSet;
-        bool everyMacHasIt = set != CSimdSet.Sve2 && (CEmitter.SimdSetProcessor(set) != CpuArchitecture.X64 || set <= CSimdSet.Sse42);
+        // Every Mac with an Intel processor that macOS 11 runs on has what x86-64-v2 names; not every one has AVX2, and few
+        // have AVX-512. No Mac with Apple silicon is one of ARMv9 for sure, and an extension is something a processor may lack.
+        CSimdLevel level = compiled.Emit.SimdLevel;
+        bool everyMacHasIt = compiled.Emit.SimdExtensions.Count == 0 && level != CSimdLevel.ArmV9A && (CEmitter.SimdLevelProcessor(level) != CpuArchitecture.X64 || level <= CSimdLevel.V2);
         MacOtherProcessor.Built(built, platform, SimdTests.Expected(program, build), everyMacRunsIt: everyMacHasIt);
     }
 }

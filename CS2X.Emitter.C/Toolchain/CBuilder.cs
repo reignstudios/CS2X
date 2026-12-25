@@ -227,7 +227,7 @@ public static partial class CBuilder
 
         if (options.LlvmJit && LlvmJitRefusal(emit, toolchain) is string noJit) return new CBuildResult(false, null, noJit + "\n");
         CPlatformSettings settings = emit.PlatformSettings;
-        string? refusal = toolchain.CannotBuildFor(settings.Platform);
+        string? refusal = toolchain.CannotBuildFor(settings.Platform) ?? SimdRefusal(toolchain, emit.SimdExtensions);
         if (refusal != null) return new CBuildResult(false, null, refusal + "\n");
         CStandard standard = options.Standard ?? settings.Standard;
 
@@ -271,7 +271,7 @@ public static partial class CBuilder
             if (options.Optimize) arguments.AddRange(SizeCompileOptions(toolchain));
             arguments.AddRange(StandardOptions(toolchain, standard));
             arguments.AddRange(CpuOptions(toolchain, settings.Platform));
-            arguments.AddRange(SimdSetOptions(toolchain, settings.Platform, emit.SimdSet));
+            arguments.AddRange(SimdOptions(toolchain, settings.Platform, emit.SimdLevel, emit.SimdExtensions));
             arguments.AddRange(ThreadOptions(toolchain, settings.Platform, emit.ThreadModel));
             foreach (string define in collectorDefines.Concat(toolchain.Defines).Concat(settings.Defines).Concat(emit.Defines)) arguments.Add("/D" + define);
             foreach (string include in includes) arguments.Add("/I" + include);
@@ -294,7 +294,7 @@ public static partial class CBuilder
             arguments.AddRange(StandardOptions(toolchain, standard));
             arguments.AddRange(SystemOptions(toolchain, settings.Platform));
             arguments.AddRange(CpuOptions(toolchain, settings.Platform));
-            arguments.AddRange(SimdSetOptions(toolchain, settings.Platform, emit.SimdSet));
+            arguments.AddRange(SimdOptions(toolchain, settings.Platform, emit.SimdLevel, emit.SimdExtensions));
             if (!options.LlvmJit) arguments.AddRange(SubsystemOptions(toolchain, settings));
             arguments.Add("-Wall");
             arguments.Add("-Wextra");
@@ -306,7 +306,7 @@ public static partial class CBuilder
             arguments.Add("-Wno-unused-function");
             arguments.Add("-fno-strict-aliasing");
             arguments.AddRange(MathOptions(toolchain));
-            if (options.Optimize) arguments.AddRange(OptimizeOptions(toolchain, settings.Platform, emit.SimdSet, options.OptimizationLevel)); else arguments.Add("-O0");
+            if (options.Optimize) arguments.AddRange(OptimizeOptions(toolchain, settings.Platform, emit.SimdLevel, options.OptimizationLevel)); else arguments.Add("-O0");
             if (!options.Optimize) arguments.Add("-g");
             if (options.Optimize) arguments.AddRange(SizeCompileOptions(toolchain));
             arguments.AddRange(ThreadOptions(toolchain, settings.Platform, emit.ThreadModel));
@@ -417,7 +417,7 @@ public static partial class CBuilder
     ///                uses it for "a * b + c" unless it is told not to. C# multiplies and then
     ///                adds, so a program would print other numbers there than on x64 and on
     ///                .NET. (x64 gets the option with the instruction sets that have such an
-    ///                instruction: <see cref="SimdSetOptions"/>.)
+    ///                instruction: <see cref="SimdOptions"/>.)
     ///   MSVC         x64: nothing. Its /arch levels are SSE2 (the default), SSE4.2, AVX and up; SSE4.1 of
     ///                Windows 11 is below the first step, and the other features have no option.
     ///                x86: /arch:SSE2 is the default; a platform without SSE2 (Windows 7) gets /arch:IA32.
@@ -452,36 +452,37 @@ public static partial class CBuilder
     }
 
     /// <summary>
-    /// The options that let the compiler use the instructions of the highest instruction set a
-    /// vector type of the program has ("cs2x --simd-vector256 avx2", or the set a level gave
-    /// the type with "cs2x --simd-level"). A set stands for the level of processors of its
-    /// number, so the options are those of that level: its SIMD instructions and the others
-    /// the level has. They hold for the whole program, because GCC and Clang do not inline a
-    /// function into one that is compiled for other instructions. They add to
-    /// <see cref="CpuOptions"/>, the features the platform guarantees, and take nothing from
-    /// them. Nothing for plain C, for SSE2, which every x64 processor has, and for NEON, which
-    /// every ARM64 processor has, and nothing for a set of another processor than the
-    /// platform's. They are for the program alone: BoehmGC is built for the platform.
-    ///   GCC, Clang   x64: one option per feature, each set with those of the sets below it:
-    ///                  sse4.2  -mcx16 -msahf -mpopcnt -msse3 -mssse3 -msse4.1 -msse4.2
-    ///                  avx2    -mavx -mavx2 -mbmi -mbmi2 -mf16c -mfma -mlzcnt -mmovbe -mxsave
-    ///                  avx512  -mavx512f -mavx512bw -mavx512cd -mavx512dq -mavx512vl
-    ///                With AVX2 or more also -ffp-contract=off: those sets can multiply and add
-    ///                floats in one instruction that rounds once (FMA), and a compiler that
+    /// The options that let the compiler use the instructions of the level a program is built
+    /// for ("cs2x --simd-level", raised by a set named for a vector type:
+    /// CEmitterOptions.SimdBuildLevel) and of its extensions ("cs2x --simd-extension", with the
+    /// ones they bring: CEmitter.SimdExtensionsOf). They hold for the whole program, whether it
+    /// has vector types or not: the level says what processors the program is for, and GCC and
+    /// Clang do not inline a function into one that is compiled for other instructions. They
+    /// add to <see cref="CpuOptions"/>, the features the platform guarantees, and take nothing
+    /// from them. Nothing for "none", for x86-64-v1, which every x64 processor is, and for
+    /// armv8-a, which every ARM64 processor is, and nothing for a level of another processor
+    /// than the platform's. They are for the program alone: BoehmGC is built for the platform.
+    ///   GCC, Clang   x64: one option per feature, each level with those of the levels below it:
+    ///                  x86-64-v2  -mcx16 -msahf -mpopcnt -msse3 -mssse3 -msse4.1 -msse4.2
+    ///                  x86-64-v3  -mavx -mavx2 -mbmi -mbmi2 -mf16c -mfma -mlzcnt -mmovbe -mxsave
+    ///                  x86-64-v4  -mavx512f -mavx512bw -mavx512cd -mavx512dq -mavx512vl
+    ///                From x86-64-v3 on also -ffp-contract=off: those levels can multiply and
+    ///                add floats in one instruction that rounds once (FMA), and a compiler that
     ///                used it where the C# multiplies and then adds would make the program
-    ///                print other numbers than on a lower set. Clang does that by default.
-    ///                64-bit RISC-V: the processor a program is for, as the compilers name it:
-    ///                  rvv     -march=rv64gcv
-    ///                  rvv256  -march=rv64gcv_zvl256b
+    ///                print other numbers than at a lower level. Clang does that by default.
+    ///                An extension is the option of its name (<see cref="X64ExtensionOptions"/>).
+    ///                64-bit RISC-V: the processor a program is for, as the compilers name it,
+    ///                with the extensions behind it in the order the compilers ask for:
+    ///                  rv64gcv    -march=rv64gcv, -march=rv64gcv_zba_zbb_zbc_zbs_zvl256b
     ///                (-ffp-contract=off is one of the options of the platform there.)
-    ///                ARM64: nothing for neon, and for sve2 the processors of ARMv9:
-    ///                  sve2    -march=armv9-a
-    ///                It comes after the -march of the platform (<see cref="CpuOptions"/>), which
-    ///                it replaces: ARMv9 has everything a platform of ARM64 guarantees.
-    ///                (-ffp-contract=off is one of the options of the platform there too.)
-    ///                GCC from version 14.3 on also gets -mrvv-max-lmul=m4 with rvv and
-    ///                -mrvv-max-lmul=m2 with rvv256. By itself GCC keeps a vector in one
-    ///                register and computes a wider vector type in halves that it moves
+    ///                ARM64: nothing for armv8-a alone. An extension is a part of -march
+    ///                (<see cref="ArmSimdOptions"/>), and armv9-a is -march=armv9-a without SVE
+    ///                and SVE2, which are options of ARMv9.0-A and extensions here. The -march
+    ///                comes after the one of the platform (<see cref="CpuOptions"/>), which it
+    ///                replaces, and is never for less than that one.
+    ///                GCC from version 14.3 on also gets -mrvv-max-lmul=m4 for rv64gcv and
+    ///                -mrvv-max-lmul=m2 with the extension zvl256b. By itself GCC keeps a vector
+    ///                in one register and computes a wider vector type in halves that it moves
     ///                through memory; the option lets a vector be a group of that many
     ///                registers, which is what a Vector512 takes. GCC 14.1 and 14.2 compile
     ///                correct C wrongly with it and are not given it
@@ -490,39 +491,45 @@ public static partial class CBuilder
     ///                A Clang before version 23 is then optimized without its SLP vectorizer,
     ///                with which it compiles correct C wrongly for the vector extension
     ///                (<see cref="ClangRiscVVectorFault"/>; the option is one of
-    ///                <see cref="OptimizeOptions(CToolchain, Platform, CSimdSet)"/>).
+    ///                <see cref="OptimizeOptions(CToolchain, Platform, CSimdLevel, int)"/>).
     ///                A GCC from version 14 to 16 multiplies and adds float vectors in one
     ///                instruction there in spite of -ffp-contract=off, and is left to
     ///                (<see cref="GccRiscVVectorFuses"/>).
-    ///   MSVC         /arch:AVX2 for avx2 and /arch:AVX512 for avx512. For sse4.2
-    ///                /arch:SSE4.2, which Visual C++ has from version 19.40 (Visual Studio 2022
-    ///                17.10); an older one compiles the intrinsics of the set without an option.
-    ///                It does not contract floats unless it is asked to (/fp:contract).
+    ///   MSVC         /arch:AVX2 for x86-64-v3 and /arch:AVX512 for x86-64-v4. For x86-64-v2
+    ///                /arch:SSE4.2, and for armv9-a /arch:armv9.0, which Visual C++ has from
+    ///                version 19.40 (Visual Studio 2022 17.10); an older one is given nothing
+    ///                for those two. It has no option for an extension: it compiles every
+    ///                intrinsic whatever it is told, and makes no instruction of an extension
+    ///                by itself. It does not contract floats unless it is asked to (/fp:contract).
     /// </summary>
-    public static IReadOnlyList<string> SimdSetOptions(CToolchain toolchain, Platform of, CSimdSet set)
+    public static IReadOnlyList<string> SimdOptions(CToolchain toolchain, Platform of, CSimdLevel level, IReadOnlyList<string> extensions)
     {
         var options = new List<string>();
-        if (of is not NativePlatform platform || CEmitter.SimdSetProcessor(set) != platform.Architecture) return options;
+        if (of is not NativePlatform platform || CEmitter.SimdLevelProcessor(level) != platform.Architecture) return options;
         if (platform.Architecture == CpuArchitecture.RiscV64)
         {
             // Visual C++ does not build for RISC-V.
             if (toolchain.Kind == CCompilerKind.Msvc) return options;
-            options.Add(set == CSimdSet.Rvv256 ? "-march=rv64gcv_zvl256b" : "-march=rv64gcv");
-            if (GccRiscVVectorGroups(toolchain)) options.Add(set == CSimdSet.Rvv256 ? "-mrvv-max-lmul=m2" : "-mrvv-max-lmul=m4");
+            options.Add("-march=rv64gcv" + string.Concat(RiscVExtensionOrder.Where(extensions.Contains).Select(name => "_" + name)));
+            if (GccRiscVVectorGroups(toolchain)) options.Add(extensions.Contains("zvl256b") ? "-mrvv-max-lmul=m2" : "-mrvv-max-lmul=m4");
             return options;
         }
         if (platform.Architecture == CpuArchitecture.Arm64)
         {
-            // Visual C++ computes the vector types with plain C on ARM64 and has no option for a set.
-            if (set == CSimdSet.Sve2 && toolchain.Kind != CCompilerKind.Msvc) options.Add("-march=armv9-a");
+            if (toolchain.Kind == CCompilerKind.Msvc)
+            {
+                if (level == CSimdLevel.ArmV9A && toolchain.MsvcVersion >= 1940) options.Add("/arch:armv9.0");
+                return options;
+            }
+            options.AddRange(ArmSimdOptions(toolchain, platform, level, extensions));
             return options;
         }
-        if (platform.Architecture != CpuArchitecture.X64 || set <= CSimdSet.Sse2) return options;
+        if (platform.Architecture != CpuArchitecture.X64) return options;
         if (toolchain.Kind == CCompilerKind.Msvc)
         {
-            if (set == CSimdSet.Avx512) options.Add("/arch:AVX512");
-            else if (set == CSimdSet.Avx2) options.Add("/arch:AVX2");
-            else if (toolchain.MsvcVersion >= 1940) options.Add("/arch:SSE4.2");
+            if (level == CSimdLevel.V4) options.Add("/arch:AVX512");
+            else if (level == CSimdLevel.V3) options.Add("/arch:AVX2");
+            else if (level == CSimdLevel.V2 && toolchain.MsvcVersion >= 1940) options.Add("/arch:SSE4.2");
             return options;
         }
 
@@ -531,13 +538,160 @@ public static partial class CBuilder
         {
             foreach (string feature in features)
             {
-                if (!given.Contains(feature)) options.Add(feature);
+                if (!given.Contains(feature) && !options.Contains(feature)) options.Add(feature);
             }
         }
-        Add("-mcx16", "-msahf", "-mpopcnt", "-msse3", "-mssse3", "-msse4.1", "-msse4.2");
-        if (set >= CSimdSet.Avx2) Add("-mavx", "-mavx2", "-mbmi", "-mbmi2", "-mf16c", "-mfma", "-mlzcnt", "-mmovbe", "-mxsave");
-        if (set >= CSimdSet.Avx512) Add("-mavx512f", "-mavx512bw", "-mavx512cd", "-mavx512dq", "-mavx512vl");
-        if (set >= CSimdSet.Avx2) Add("-ffp-contract=off");
+        if (level >= CSimdLevel.V2) Add("-mcx16", "-msahf", "-mpopcnt", "-msse3", "-mssse3", "-msse4.1", "-msse4.2");
+        if (level >= CSimdLevel.V3) Add("-mavx", "-mavx2", "-mbmi", "-mbmi2", "-mf16c", "-mfma", "-mlzcnt", "-mmovbe", "-mxsave");
+        if (level >= CSimdLevel.V4) Add("-mavx512f", "-mavx512bw", "-mavx512cd", "-mavx512dq", "-mavx512vl");
+        foreach (string extension in extensions)
+        {
+            if (X64ExtensionOptions.TryGetValue(extension, out string? option)) Add(option);
+        }
+        if (level >= CSimdLevel.V3) Add("-ffp-contract=off");
+        return options;
+    }
+
+    /// <summary>
+    /// Why a compiler cannot build a program with the extensions of its build
+    /// ("cs2x --simd-extension"), or null when it can. Visual C++ has no SVE vectors of a
+    /// fixed width (and no option for SVE at all), so a program with an extension that has SVE
+    /// is one for GCC or Clang: built by Visual C++ it would have nothing of what was asked for.
+    /// </summary>
+    public static string? SimdRefusal(CToolchain toolchain, IReadOnlyList<string> extensions)
+    {
+        if (toolchain.Kind == CCompilerKind.Msvc && extensions.Contains("sve"))
+        {
+            return "Visual C++ cannot build a program with SVE (the SIMD extensions sve, sve2, svesha3, svesm4, sveaes, svepmull128 and svebitperm): it has no SVE vectors. Build the program with Clang (--compiler clang), or without the extension.";
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// The option of GCC and Clang for each extension of x64 ("cs2x --simd-extension"). An
+    /// extension that brings another (vpclmulqdq: pclmulqdq) is in the list of the build with
+    /// it, so each has its own option here and no more. Clang has -mavxvnniint8, -mavxifma
+    /// and -mavxneconvert from version 16 on and -mavxvnniint16, -msha512, -msm3 and -msm4
+    /// from 17 on, GCC from 13 and from 14 on; an older compiler refuses the option.
+    /// </summary>
+    public static IReadOnlyDictionary<string, string> X64ExtensionOptions { get; } = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["aes"] = "-maes",
+        ["pclmulqdq"] = "-mpclmul",
+        ["gfni"] = "-mgfni",
+        ["avxvnni"] = "-mavxvnni",
+        ["vpclmulqdq"] = "-mvpclmulqdq",
+        ["avx512vbmi"] = "-mavx512vbmi",
+        ["avx512vbmi2"] = "-mavx512vbmi2",
+        ["avx512vnni"] = "-mavx512vnni",
+        ["avxvnniint8"] = "-mavxvnniint8",
+        ["avxvnniint16"] = "-mavxvnniint16",
+        ["serialize"] = "-mserialize",
+        ["sha"] = "-msha",
+        ["vaes"] = "-mvaes",
+        ["avx512ifma"] = "-mavx512ifma",
+        ["avx512bitalg"] = "-mavx512bitalg",
+        ["avx512vpopcntdq"] = "-mavx512vpopcntdq",
+        ["avx512vp2intersect"] = "-mavx512vp2intersect",
+        ["avx512bf16"] = "-mavx512bf16",
+        ["avxifma"] = "-mavxifma",
+        ["avxneconvert"] = "-mavxneconvert",
+        ["sha512"] = "-msha512",
+        ["sm3"] = "-msm3",
+        ["sm4"] = "-msm4"
+    };
+
+    /// <summary>The extensions of RISC-V in the order -march of Clang and GCC asks for them (the 'z' names by their second letter, then by name).</summary>
+    private static readonly string[] RiscVExtensionOrder = { "zba", "zbb", "zbc", "zbs", "zvl256b" };
+
+    /// <summary>The width of the registers of SVE a program with an SVE extension is built for, as GCC and Clang are told it.</summary>
+    public const string SveWidthOption = "-msve-vector-bits=128";
+
+    /// <summary>
+    /// What GCC and Clang are given for a level and the extensions of ARM64. The extensions are
+    /// parts of -march, which names the version of the architecture and what the processor has
+    /// on top of it; the parts and what each compiler takes are those IL2X found (Clang 15 and
+    /// 22, GCC 12, Apple Clang 21):
+    ///  - Clang has a name for each of +aes (with PMULL), +sha2 (SHA-1 and SHA-256), +crc and
+    ///    +dotprod. GCC has the first two only as +crypto, which is both, and the dot product,
+    ///    SHA-3, SM4, the sums of bytes with mixed signs, BFloat16 and half precision numbers
+    ///    only for ARMv8.2, so such a GCC build is one for that architecture.
+    ///  - "rdm": GCC has a name for it alone (+rdma); Clang has it only when it compiles for
+    ///    ARMv8.1 (-march=armv8.1-a).
+    ///  - "fcma" and "jscvt" have no name: they are there when the compiler compiles for
+    ///    ARMv8.3, and "frintts" for ARMv8.5.
+    ///  - An extension with SVE is +sve, +sve2 and the option of SVE2 it is, and the width of
+    ///    the registers the program is built for (<see cref="SveWidthOption"/>): the program
+    ///    asks the system for that width when it starts (cs2x_runtime.c).
+    ///  - The level armv9-a is -march=armv9-a, with which both compilers switch SVE and SVE2
+    ///    on although they are options of ARMv9.0-A: the option ends in "+nosve", or in
+    ///    "+nosve2" in a build with SVE and without SVE2. What is taken away stands behind what
+    ///    is added: the assembler of GCC refuses the other order.
+    ///  - The version of the architecture is never below the one of the platform
+    ///    (<see cref="CpuOptions"/>: ARMv8.1 for a platform whose processors have its atomic
+    ///    instructions), because this -march replaces that one.
+    ///  - macOS: nothing is named for what the first processor of Apple has, which is what
+    ///    Clang compiles for there: everything but the extensions i8mm, bf16, lut, faminmax,
+    ///    sme2 and smef64f64, which are added to that processor by name (-mcpu=apple-m1+i8mm).
+    ///    With armv9-a it is -march=armv9-a there too, with every extension by name.
+    /// </summary>
+    public static IReadOnlyList<string> ArmSimdOptions(CToolchain toolchain, NativePlatform platform, CSimdLevel level, IReadOnlyList<string> extensions)
+    {
+        bool Has(string name) => extensions.Contains(name);
+        bool v9 = level == CSimdLevel.ArmV9A;
+
+        // What came after the first processor of Apple, under the names both compilers have.
+        var later = new List<string>();
+        if (Has("i8mm")) later.Add("+i8mm");
+        if (Has("bf16")) later.Add("+bf16");
+        if (Has("lut")) later.Add("+lut");
+        if (Has("faminmax")) later.Add("+faminmax");
+        if (Has("sme2")) later.Add("+sme2");
+        if (Has("smef64f64")) later.Add("+sme-f64f64");
+        if (platform.OperatingSystem == OperatingSystemFamily.MacOS && !v9)
+        {
+            return later.Count == 0 ? Array.Empty<string>() : new[] { "-mcpu=apple-m1" + string.Concat(later) };
+        }
+
+        bool gcc = toolchain.Kind == CCompilerKind.Gcc;
+        var parts = new List<string>();
+        if (Has("aes")) parts.Add(gcc ? "+crypto" : "+aes");
+        if (Has("sha")) parts.Add(gcc ? "+crypto" : "+sha2");
+        if (Has("crc32")) parts.Add("+crc");
+        if (Has("dp")) parts.Add("+dotprod");
+        if (Has("rdm") && gcc) parts.Add("+rdma");
+        if (Has("sha3")) parts.Add("+sha3");
+        if (Has("sm4")) parts.Add("+sm4");
+        bool sve = Has("sve");
+        if (sve) parts.Add("+sve");
+        if (Has("sve2")) parts.Add("+sve2");
+        if (Has("svesha3")) parts.Add("+sve2-sha3");
+        if (Has("svesm4")) parts.Add("+sve2-sm4");
+        if (Has("sveaes")) parts.Add("+sve2-aes");
+        if (Has("svebitperm")) parts.Add("+sve2-bitperm");
+        if (Has("fp16")) parts.Add("+fp16");
+        if (Has("fp16fml")) parts.Add("+fp16fml");
+        parts.AddRange(later);
+        string named = string.Concat(parts.Distinct());
+
+        var options = new List<string>();
+        if (v9)
+        {
+            options.Add("-march=armv9-a" + named + (!sve ? "+nosve" : Has("sve2") ? "" : "+nosve2"));
+        }
+        else
+        {
+            // The architecture: the one the newest part of the build belongs to, and not less than the one of the platform.
+            int platformVersion = platform.Has(CpuFeature.ArmV81Atomics) ? 1 : 0;
+            int version = Has("frintts") ? 5
+                : Has("fcma") || Has("jscvt") ? 3
+                : gcc ? (Has("dp") || Has("sha3") || Has("sm4") || Has("svesha3") || Has("i8mm") || Has("bf16") || Has("fp16") ? 2 : 0)
+                : Has("rdm") ? 1 : 0;
+            if (parts.Count == 0 && version <= platformVersion) return options;
+            version = Math.Max(version, platformVersion);
+            options.Add("-march=armv8" + (version == 0 ? "" : "." + version.ToString(CultureInfo.InvariantCulture)) + "-a" + named);
+        }
+        if (sve) options.Add(SveWidthOption);
         return options;
     }
 
@@ -614,8 +768,8 @@ public static partial class CBuilder
     /// its SLP vectorizer is on (the part of -O2 that makes vector instructions out of
     /// neighbouring scalar ones). It is the rule of <see cref="MsvcOptimizerFaults"/> for
     /// another compiler: such a compiler is not given that optimization, its programs run
-    /// slower, and the generated C stays as it is. Only a program with a vector type on one of
-    /// the two sets of RISC-V is built that way (<see cref="OptimizeOptions(CToolchain, Platform, CSimdSet)"/>),
+    /// slower, and the generated C stays as it is. Only a program built for the level rv64gcv
+    /// is built that way (<see cref="OptimizeOptions(CToolchain, Platform, CSimdLevel, int)"/>),
     /// because without the vector extension the vectorizer has nothing to make and the fault
     /// cannot show. The option comes after -O2 on the command line: Clang takes the last of
     /// the two, and -O2 after it would turn the vectorizer on again.
@@ -665,7 +819,7 @@ public static partial class CBuilder
 
     /// <summary>
     /// True for a GCC that is given -mrvv-max-lmul in a program for the vector extension of
-    /// RISC-V (<see cref="SimdSetOptions"/>): one from version 14.3 on. Without the option GCC
+    /// RISC-V (<see cref="SimdOptions"/>): one from version 14.3 on. Without the option GCC
     /// keeps a vector in one register, and computes a vector type that is wider than a
     /// register in halves it moves through memory; with it such a type is a group of
     /// registers. A program with Vector256 and Vector512 took 22.8 s without the option and
@@ -762,18 +916,18 @@ public static partial class CBuilder
     }
 
     /// <summary>
-    /// What a compiler is given for an optimized build of a program for a platform whose highest
-    /// set of a vector type is "set": <see cref="OptimizeOptions(CToolchain)"/>, and for a Clang
+    /// What a compiler is given for an optimized build of a program for a platform that is built
+    /// for the SIMD level "simd": <see cref="OptimizeOptions(CToolchain)"/>, and for a Clang
     /// with the fault of <see cref="ClangRiscVVectorFault"/> in a program for the vector
     /// extension of RISC-V, the option that turns its SLP vectorizer off, after -O2. With
     /// "level" 3 GCC and Clang get -O3 in the place of -O2 (<see cref="CBuildOptions.OptimizationLevel"/>);
     /// Visual C++ gets what it gets without it.
     /// </summary>
-    public static IReadOnlyList<string> OptimizeOptions(CToolchain toolchain, Platform of, CSimdSet set, int level = 2)
+    public static IReadOnlyList<string> OptimizeOptions(CToolchain toolchain, Platform of, CSimdLevel simd, int level = 2)
     {
         IReadOnlyList<string> options = OptimizeOptions(toolchain);
         if (level == 3 && toolchain.Kind != CCompilerKind.Msvc) options = new[] { "-O3" };
-        bool vectorExtension = of is NativePlatform { Architecture: CpuArchitecture.RiscV64 } && CEmitter.SimdSetProcessor(set) == CpuArchitecture.RiscV64;
+        bool vectorExtension = of is NativePlatform { Architecture: CpuArchitecture.RiscV64 } && simd == CSimdLevel.Rv64Gcv;
         if (!vectorExtension || !ClangRiscVVectorFault(toolchain)) return options;
         return options.Append(ClangRiscVVectorFaultOption).ToList();
     }
