@@ -1,0 +1,14 @@
+ArmBase 5 - 5 5
+ArmBase.Arm64 5 - 8 8
+AdvSimd 5 - 1536 1536
+AdvSimd.Arm64 5 - 552 552
+Aes 5 aes 8 8
+Crc32 5 crc32 6 6 6
+Crc32.Arm64 5 crc32 2 2 6
+Dp 5 dp 12 12 6
+Rdm 5 rdm 24 24 6
+Rdm.Arm64 5 rdm 12 12 6
+Sha1 5 sha 6 6
+Sha256 5 sha 4 4
+Sha3 5 sha3 18 18
+Sm4 5 sm4 2 2

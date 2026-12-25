@@ -1314,6 +1314,27 @@ public sealed partial class RoslynLoader
         return new IRCall(method, method.IsStatic ? null : instance, arguments, isVirtual && method.IsVirtual);
     }
 
+    /// <summary>
+    /// An argument for a parameter with [ConstantExpected] has to be a constant where the method
+    /// has no body: such a parameter is the immediate operand of an instruction (the intrinsics
+    /// classes), which is written into the instruction itself. .NET takes a value that is only
+    /// known while the program runs and picks the instruction then; CS2X refuses it.
+    /// </summary>
+    private void CheckConstantArguments(IInvocationOperation invocation)
+    {
+        if (!invocation.TargetMethod.IsExtern) return;
+        foreach (IArgumentOperation argument in invocation.Arguments)
+        {
+            if (argument.Parameter is not IParameterSymbol parameter || argument.Value.ConstantValue.HasValue) continue;
+            foreach (AttributeData attribute in parameter.GetAttributes())
+            {
+                if (attribute.AttributeClass is not { Name: "ConstantExpectedAttribute" } type || type.ContainingNamespace.ToDisplayString() != "System.Diagnostics.CodeAnalysis") continue;
+                Report("CS2X2001", "The argument for '" + parameter.Name + "' of '" + invocation.TargetMethod.ContainingType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat) + "." + invocation.TargetMethod.Name +
+                    "' has to be a constant: it is the immediate operand of an instruction, which is part of the instruction itself", argument.Syntax.GetLocation());
+            }
+        }
+    }
+
     private IRExpression LowerInvocation(IInvocationOperation invocation)
     {
         IMethodSymbol original = invocation.TargetMethod;
@@ -1331,6 +1352,8 @@ public sealed partial class RoslynLoader
                 new IRCall(localFunction, localFunction.IsStatic ? null : EnvironmentReference(localFunction.DeclaringType), localArguments, false),
                 localWritten);
         }
+
+        CheckConstantArguments(invocation);
 
         if (NullableUnderlying(target.ContainingType) != null && LowerNullableCall(invocation, target) is { } nullableCall) return nullableCall;
 

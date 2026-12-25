@@ -61,6 +61,7 @@ Each row is refused on every target.
 | Primary constructors of a class or struct | `CS2X1027` |
 | The operator `>>>` | `CS2X2001` |
 | Array covariance (`object[] a = new string[1];`) | `CS2X2001` |
+| An argument that is no constant for a parameter with `[ConstantExpected]` of an `extern` method (the immediate operand of an intrinsic: `Sse2.Shuffle(value, control)`) | `CS2X2001` |
 
 ## Interfaces
 

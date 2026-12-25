@@ -1,0 +1,8 @@
+<Project>
+
+  <!--
+    Stops the settings of the test programs (..\Directory.Build.props): this project is the one
+    of Tests\Simd that is built for .NET itself, with .NET's own core library.
+  -->
+
+</Project>

@@ -43,6 +43,9 @@ public sealed class SimdBuild
     /// <summary>PortableGC collecting at every allocation and overwriting what it frees.</summary>
     public bool Stress { get; init; }
 
+    /// <summary>A build only the tests of the intrinsics classes make: it differs from another one in nothing a vector type shows.</summary>
+    public bool OfIntrinsics { get; init; }
+
     /// <summary>
     /// Not something cs2x does: the test gives Vector&lt;T&gt;, Vector256&lt;T&gt; and Vector512&lt;T&gt; the
     /// set of AVX-512 by their macros, without the options of the C compiler for it. The source
@@ -81,6 +84,9 @@ public sealed class SimdBuild
 
     /// <summary>True for a build with SVE, which is for Linux and Windows and not for Visual C++.</summary>
     public bool HasSve => Extensions.Any(name => name.StartsWith("sve", StringComparison.Ordinal));
+
+    /// <summary>True for a build with an extension that is refused for macOS: SVE, and SM4, which no processor of Apple has.</summary>
+    public bool NotForMacOS => HasSve || Extensions.Contains("sm4");
 
     /// <summary>
     /// The kind of processor the level and the sets of the build are of, or null where it names
@@ -324,6 +330,8 @@ public abstract class SimdTests
         new("v2-extensions") { Level = CSimdLevel.V2, Extensions = new[] { "aes", "pclmulqdq", "sha", "gfni" } },
         new("v3-extensions") { Level = CSimdLevel.V3, Extensions = new[] { "aes", "sha", "gfni", "avxvnni", "vaes", "vpclmulqdq" } },
         new("v4-extensions") { Level = CSimdLevel.V4, Extensions = new[] { "gfni", "vaes", "vpclmulqdq", "avx512vbmi2", "avx512vnni", "avx512ifma", "avx512bitalg", "avx512vpopcntdq", "avx512bf16" } },
+        new("v1-extensions") { Level = CSimdLevel.V1, Extensions = new[] { "aes", "pclmulqdq" }, OfIntrinsics = true },
+        new("v3-newer") { Level = CSimdLevel.V3, Extensions = new[] { "pclmulqdq", "avxvnni", "avxvnniint8", "avxvnniint16", "serialize" }, OfIntrinsics = true },
 
         // ARM64.
         new("neon") { Level = CSimdLevel.ArmV8A },
@@ -333,6 +341,8 @@ public abstract class SimdTests
         new("neon-forced-down") { Level = CSimdLevel.ArmV8A, Sets = Sets(CSimdSet.Software, CSimdSet.Software, null, CSimdSet.Software, null) },
         new("none-forced-neon") { Sets = Sets(CSimdSet.Neon, null, null, CSimdSet.Neon, null) },
         new("neon-extensions") { Level = CSimdLevel.ArmV8A, Extensions = new[] { "aes", "crc32", "sha", "dp", "rdm" } },
+        new("neon-newer") { Level = CSimdLevel.ArmV8A, Extensions = new[] { "aes", "sha3" }, OfIntrinsics = true },
+        new("neon-sm4") { Level = CSimdLevel.ArmV8A, Extensions = new[] { "sm4" }, OfIntrinsics = true }, // not for macOS: no processor of Apple has SM4
         new("armv9") { Level = CSimdLevel.ArmV9A },
         new("armv9-no-simd") { Level = CSimdLevel.ArmV9A, Simd = false },
         new("armv9-stress") { Level = CSimdLevel.ArmV9A, Stress = true },
@@ -361,11 +371,11 @@ public abstract class SimdTests
     /// for every platform, or one whose level and sets are of the processor. A build with SVE
     /// is not part of a test run on a Mac, where cs2x refuses it.
     /// </summary>
-    public static bool IsFor(SimdBuild build, CpuArchitecture? processor) => build.Everywhere || (build.Processor == processor && !(build.HasSve && OperatingSystem.IsMacOS()));
+    public static bool IsFor(SimdBuild build, CpuArchitecture? processor) => build.Everywhere || (build.Processor == processor && !(build.NotForMacOS && OperatingSystem.IsMacOS()));
 
     /// <summary>The builds of this test run, by name: those of a level or a set only on a processor of its kind.</summary>
     public static IEnumerable<string> Builds => AllBuilds
-        .Where(build => IsFor(build, TestEnvironment.MachineProcessor))
+        .Where(build => IsFor(build, TestEnvironment.MachineProcessor) && !build.OfIntrinsics)
         .Select(build => build.Name);
 
     /// <summary>
@@ -474,7 +484,7 @@ public abstract class SimdTests
         level = CSimdLevel.None;
         SimdBuild build = Build(name);
         Assert.SkipWhen(!IsFor(build, TestEnvironment.MachineProcessor),
-            $"The build '{name}' is not for this machine: it asks for the SIMD instructions of another kind of processor, or for SVE on a system that has none.");
+            $"The build '{name}' is not for this machine: it asks for the SIMD instructions of another kind of processor, or for an extension its system has none of (SVE or SM4 on macOS).");
 
         // The default build and the one with "--no-simd" are the copies every test has; the others are copies of their own.
         string? variant = name is "none" or "no-simd" ? null : name;
@@ -517,6 +527,95 @@ public abstract class SimdTests
         Assert.False(run.TimedOut, "The program did not finish in time.\n" + run.Output);
         Assert.True(run.ExitCode == 0, $"Exit code {run.ExitCode}.\nStandard error:\n{run.StandardError}");
         return run;
+    }
+
+    // ---- The intrinsics classes ----------------------------------------------------------------
+
+    internal const string IntrinsicsX86 = "Simd/IntrinsicsX86";
+    internal const string IntrinsicsArm = "Simd/IntrinsicsArm";
+
+    /// <summary>
+    /// The builds of the test of the intrinsics classes: every level of x64 with and without
+    /// extensions, the builds that have no class (no level, "--no-simd", C89), and one of each
+    /// other kind of processor, where every method is the call that ends the program.
+    /// </summary>
+    protected static IEnumerable<TheoryDataRow<string>> IntrinsicsBuildsOf(params string[] names)
+    {
+        return names.Where(name => IsFor(Build(name), TestEnvironment.MachineProcessor)).Select(name => new TheoryDataRow<string>(name));
+    }
+
+    public static IEnumerable<TheoryDataRow<string>> IntrinsicsBuilds() => IntrinsicsBuildsOf("none", "no-simd", "c89", "simd", "v1-extensions", "v2", "v2-extensions",
+        "v3", "v3-no-simd", "v3-c89", "v3-extensions", "v3-newer", "v4", "v4-extensions", "neon", "armv9", "rvv");
+
+    /// <summary>The same for the classes of ARM64: both levels, with and without extensions.</summary>
+    public static IEnumerable<TheoryDataRow<string>> ArmIntrinsicsBuilds() => IntrinsicsBuildsOf("none", "no-simd", "c89", "neon", "neon-no-simd", "neon-c89", "neon-extensions",
+        "neon-newer", "neon-sm4", "armv9", "armv9-no-simd", "simd", "v3", "rvv");
+
+    /// <summary>
+    /// What Tests/Simd/IntrinsicsX86 and Tests/Simd/IntrinsicsArm print in a build: a line for
+    /// each class of System.Runtime.Intrinsics.X86 or System.Runtime.Intrinsics.Arm, in the
+    /// order of classes.txt of the program, which has for each class the level (the number of
+    /// its CSimdLevel) and the extension it needs, how many methods the program calls, for how
+    /// many of them Expected.cs has the number of .NET (all but the forms of AVX10.2, which no
+    /// processor has) and, for some, the level that has the class without its extension
+    /// (armv9-a has the CRC32 instructions). A class is supported in a build for a level of its
+    /// kind of processor that is at least the one of the class and has its extension, and in no
+    /// other: not without a level, not with "--no-simd", not in C89 and not on another kind of
+    /// processor.
+    /// </summary>
+    internal static string ExpectedOfIntrinsics(string program, SimdBuild build)
+    {
+        CpuArchitecture processor = program == IntrinsicsArm ? CpuArchitecture.Arm64 : CpuArchitecture.X64;
+        CEmitterOptions options = build.Options();
+        int level = !build.C89 && CEmitter.SimdLevelProcessor(options.SimdBuildLevel) == processor ? (int)options.SimdBuildLevel : 0;
+        IReadOnlyList<string> extensions = level == 0 ? Array.Empty<string>() : CEmitter.SimdExtensionsOf(options.SimdExtensions, processor);
+        var lines = new List<string>();
+        foreach (string line in File.ReadAllLines(Path.Combine(TestEnvironment.ProgramDirectory(program), "classes.txt")))
+        {
+            string[] parts = line.Split(' ');
+            int methods = int.Parse(parts[3], System.Globalization.CultureInfo.InvariantCulture);
+            int known = int.Parse(parts[4], System.Globalization.CultureInfo.InvariantCulture);
+            bool supported = level >= int.Parse(parts[1], System.Globalization.CultureInfo.InvariantCulture)
+                && (parts[2] == "-" || extensions.Contains(parts[2]) || (parts.Length > 5 && level >= int.Parse(parts[5], System.Globalization.CultureInfo.InvariantCulture)));
+            if (!supported) lines.Add(parts[0] + ": not supported");
+            else lines.Add($"{parts[0]}: {methods} methods, {known} as .NET" + (known == methods ? "" : $", {methods - known} without a result of .NET"));
+        }
+        lines.Add("done");
+        return string.Join("\n", lines) + "\n";
+    }
+
+    /// <summary>
+    /// Every method of the x64 intrinsics classes computes what .NET computes: the program calls
+    /// each one and compares a number made of the results with the one .NET 11 printed for the
+    /// same calls (Tests/Simd/IntrinsicsX86.Record). A class is called in the builds that have
+    /// it, so a method is held to .NET on a machine whose processor has its instruction set, and
+    /// every build compiles every method: one of a class the build does not have is the call
+    /// that ends the program. Which classes a build has is part of what the program prints.
+    /// </summary>
+    [TheoryWhen(nameof(InThisRun))]
+    [MemberData(nameof(IntrinsicsBuilds))]
+    public void The_x64_intrinsics_classes_compute_what_NET_computes(string build)
+    {
+        CToolchain? toolchain = CToolchainLocator.Find(Compiler);
+        Assert.SkipWhen(toolchain == null, $"C compiler '{Compiler}' was not found on this machine.");
+
+        ProcessResult run = BuildAndRun(IntrinsicsX86, build, toolchain!);
+        Assert.Equal(ExpectedOfIntrinsics(IntrinsicsX86, Build(build)), TestEnvironment.NormalizeNewlines(run.StandardOutput));
+    }
+
+    /// <summary>
+    /// The same for the ARM64 classes without SVE (Tests/Simd/IntrinsicsArm, recorded with
+    /// Tests/Simd/IntrinsicsArm.Record on a processor that has every one of them).
+    /// </summary>
+    [TheoryWhen(nameof(InThisRun))]
+    [MemberData(nameof(ArmIntrinsicsBuilds))]
+    public void The_ARM64_intrinsics_classes_compute_what_NET_computes(string build)
+    {
+        CToolchain? toolchain = CToolchainLocator.Find(Compiler);
+        Assert.SkipWhen(toolchain == null, $"C compiler '{Compiler}' was not found on this machine.");
+
+        ProcessResult run = BuildAndRun(IntrinsicsArm, build, toolchain!);
+        Assert.Equal(ExpectedOfIntrinsics(IntrinsicsArm, Build(build)), TestEnvironment.NormalizeNewlines(run.StandardOutput));
     }
 
     [TheoryWhen(nameof(InThisRun))]
@@ -673,6 +772,10 @@ public abstract class MultiFileSimdTests : SimdTests
     public static new IEnumerable<TheoryDataRow<string, string>> Programs() => ProgramsOf(MultiFileBuilds);
 
     public static new IEnumerable<TheoryDataRow<string>> BuildNames() => MultiFileBuilds.Select(build => new TheoryDataRow<string>(build));
+
+    public static new IEnumerable<TheoryDataRow<string>> IntrinsicsBuilds() => IntrinsicsBuildsOf("none", "c89", "v3", "neon", "rvv");
+
+    public static new IEnumerable<TheoryDataRow<string>> ArmIntrinsicsBuilds() => IntrinsicsBuildsOf("none", "c89", "neon", "v3", "rvv");
 }
 
 public sealed class ClangMultiFileSimdTests : MultiFileSimdTests
@@ -881,6 +984,127 @@ public sealed class SimdEmitTests
     {
         string source = Source(compiled);
         return source.Substring(source.IndexOf("#include", StringComparison.Ordinal));
+    }
+
+    // ---- The intrinsics classes ----------------------------------------------------------------
+
+    /// <summary>What a class of a build is, written out by hand for some: the table of the program is the generator's.</summary>
+    [Theory]
+    [InlineData("none", "Sse2: not supported")]
+    [InlineData("no-simd", "Sse2: not supported")]
+    [InlineData("c89", "X86Base: not supported")]
+    [InlineData("v3-c89", "Avx2: not supported")]
+    [InlineData("v3-no-simd", "Sse: not supported")]
+    [InlineData("neon", "Sse2: not supported")]
+    [InlineData("rvv", "Sse2: not supported")]
+    [InlineData("simd", "Sse2: 236 methods, 236 as .NET")]
+    [InlineData("simd", "Sse2.X64: 7 methods, 7 as .NET")]
+    [InlineData("simd", "Sse3: not supported")]
+    [InlineData("simd", "Aes: not supported")]
+    [InlineData("v1-extensions", "Aes: 6 methods, 6 as .NET")]
+    [InlineData("v1-extensions", "Pclmulqdq: 2 methods, 2 as .NET")]
+    [InlineData("v1-extensions", "Pclmulqdq.V256: not supported")]
+    [InlineData("v2", "Sse42: 4 methods, 4 as .NET")]
+    [InlineData("v2", "Popcnt.X64: 1 methods, 1 as .NET")]
+    [InlineData("v2", "Avx: not supported")]
+    [InlineData("v2", "Gfni: not supported")]
+    [InlineData("v2-extensions", "Gfni: 3 methods, 3 as .NET")]
+    [InlineData("v2-extensions", "Gfni.V256: not supported")]
+    [InlineData("v3", "Avx2: 285 methods, 285 as .NET")]
+    [InlineData("v3", "Bmi2.X64: 4 methods, 4 as .NET")]
+    [InlineData("v3", "Fma: 32 methods, 32 as .NET")]
+    [InlineData("v3", "AvxVnni: not supported")]
+    [InlineData("v3", "Avx512F: not supported")]
+    [InlineData("v3-extensions", "AvxVnni: 8 methods, 8 as .NET")]
+    [InlineData("v3-extensions", "Gfni.V256: 3 methods, 3 as .NET")]
+    [InlineData("v3-extensions", "Gfni.V512: not supported")]
+    [InlineData("v3-extensions", "Pclmulqdq: 2 methods, 2 as .NET")] // vpclmulqdq brings pclmulqdq
+    [InlineData("v3-extensions", "Pclmulqdq.V256: 2 methods, 2 as .NET")]
+    [InlineData("v3-extensions", "Aes: 6 methods, 6 as .NET")]
+    [InlineData("v3-extensions", "AvxVnniInt8: not supported")]
+    [InlineData("v3-newer", "AvxVnniInt8: 12 methods, 12 as .NET")]
+    [InlineData("v3-newer", "AvxVnniInt16: 12 methods, 12 as .NET")]
+    [InlineData("v3-newer", "AvxVnniInt8.V512: not supported")]
+    [InlineData("v3-newer", "X86Serialize: 1 methods, 1 as .NET")]
+    [InlineData("v3-newer", "Pclmulqdq.V256: not supported")]
+    [InlineData("v4", "Avx512F: 471 methods, 471 as .NET")]
+    [InlineData("v4", "Avx512F.VL: 333 methods, 333 as .NET")]
+    [InlineData("v4", "Avx512BW.VL: 88 methods, 88 as .NET")]
+    [InlineData("v4", "Avx512Vbmi: not supported")]
+    [InlineData("v4", "AvxVnni.V512: not supported")]
+    [InlineData("v4-extensions", "Avx512Vbmi: 6 methods, 6 as .NET")] // avx512vbmi2 brings avx512vbmi
+    [InlineData("v4-extensions", "Avx512Vbmi2.VL: 16 methods, 16 as .NET")]
+    [InlineData("v4-extensions", "AvxVnni.V512: 4 methods, 4 as .NET")] // the class of AVX-512 VNNI
+    [InlineData("v4-extensions", "AvxVnni: not supported")]
+    [InlineData("v4-extensions", "Gfni.V512: 3 methods, 3 as .NET")]
+    [InlineData("v4-extensions", "Pclmulqdq.V512: 2 methods, 2 as .NET")]
+    [InlineData("v4-extensions", "AvxVnniInt8.V512: not supported")] // AVX10.2: no build has it
+    public void A_build_has_the_intrinsics_classes_of_its_level_and_its_extensions(string build, string line)
+    {
+        Assert.Contains(line + "\n", SimdTests.ExpectedOfIntrinsics(SimdTests.IntrinsicsX86, SimdTests.Build(build)));
+    }
+
+    [Theory]
+    [InlineData("none", "AdvSimd: not supported")]
+    [InlineData("no-simd", "ArmBase: not supported")]
+    [InlineData("c89", "AdvSimd: not supported")]
+    [InlineData("neon-c89", "AdvSimd: not supported")]
+    [InlineData("neon-no-simd", "AdvSimd.Arm64: not supported")]
+    [InlineData("simd", "AdvSimd: not supported")]
+    [InlineData("v3", "ArmBase: not supported")]
+    [InlineData("rvv", "AdvSimd: not supported")]
+    [InlineData("neon", "ArmBase: 5 methods, 5 as .NET")]
+    [InlineData("neon", "ArmBase.Arm64: 8 methods, 8 as .NET")]
+    [InlineData("neon", "AdvSimd: 1536 methods, 1536 as .NET")]
+    [InlineData("neon", "AdvSimd.Arm64: 552 methods, 552 as .NET")]
+    [InlineData("neon", "Aes: not supported")]
+    [InlineData("neon", "Crc32: not supported")]
+    [InlineData("neon", "Rdm.Arm64: not supported")]
+    [InlineData("neon-extensions", "Aes: 8 methods, 8 as .NET")]
+    [InlineData("neon-extensions", "Crc32: 6 methods, 6 as .NET")]
+    [InlineData("neon-extensions", "Crc32.Arm64: 2 methods, 2 as .NET")]
+    [InlineData("neon-extensions", "Dp: 12 methods, 12 as .NET")]
+    [InlineData("neon-extensions", "Rdm: 24 methods, 24 as .NET")]
+    [InlineData("neon-extensions", "Sha1: 6 methods, 6 as .NET")] // "sha" is SHA-1 and SHA-256
+    [InlineData("neon-extensions", "Sha256: 4 methods, 4 as .NET")]
+    [InlineData("neon-extensions", "Sha3: not supported")]
+    [InlineData("neon-newer", "Sha3: 18 methods, 18 as .NET")]
+    [InlineData("neon-sm4", "Sm4: 2 methods, 2 as .NET")]
+    [InlineData("neon-sm4", "Sha3: not supported")]
+    [InlineData("neon-newer", "Sm4: not supported")]
+    [InlineData("neon-newer", "Sha1: not supported")]
+    [InlineData("neon-newer", "Crc32: not supported")]
+    [InlineData("armv9", "Crc32: 6 methods, 6 as .NET")] // ARMv9.0-A requires what ARMv8.5-A has
+    [InlineData("armv9", "Dp: 12 methods, 12 as .NET")]
+    [InlineData("armv9", "Rdm.Arm64: 12 methods, 12 as .NET")]
+    [InlineData("armv9", "Aes: not supported")] // an option of every architecture
+    [InlineData("armv9", "Sha256: not supported")]
+    [InlineData("armv9-no-simd", "Crc32: not supported")]
+    public void A_build_has_the_ARM64_intrinsics_classes_of_its_level_and_its_extensions(string build, string line)
+    {
+        Assert.Contains(line + "\n", SimdTests.ExpectedOfIntrinsics(SimdTests.IntrinsicsArm, SimdTests.Build(build)));
+    }
+
+    /// <summary>
+    /// The macros the native header of the classes reads the build from are there only in a
+    /// program that uses a class: the level, and each extension with the ones it brings.
+    /// </summary>
+    [Fact]
+    public void The_level_and_the_extensions_are_macros_of_a_program_with_an_intrinsics_class()
+    {
+        static string[] Of(CCompileResult compiled) => compiled.Emit!.Defines.Where(define => define.StartsWith("CS2X_SIMD_LEVEL", StringComparison.Ordinal) || define.StartsWith("CS2X_SIMD_EXTENSION_", StringComparison.Ordinal)).ToArray();
+
+        Assert.Equal(new[] { "CS2X_SIMD_LEVEL=3", "CS2X_SIMD_EXTENSION_AES", "CS2X_SIMD_EXTENSION_PCLMULQDQ", "CS2X_SIMD_EXTENSION_VPCLMULQDQ" },
+            Of(With(SimdTests.IntrinsicsX86, "v3-two", options => { options.SimdLevel = CSimdLevel.V3; options.SimdExtensions.Add("aes"); options.SimdExtensions.Add("vpclmulqdq"); options.ApplySimdLevel(); })));
+        Assert.Equal(new[] { "CS2X_SIMD_LEVEL=1" }, Of(With(SimdTests.IntrinsicsX86, "v1", options => { options.SimdLevel = CSimdLevel.V1; options.ApplySimdLevel(); })));
+        Assert.Empty(Of(Default(SimdTests.IntrinsicsX86)));
+        Assert.Empty(Of(With(SimdTests.IntrinsicsX86, "v3-off", options => { options.SimdLevel = CSimdLevel.V3; options.ApplyNoSimd(); options.ApplySimdLevel(); }, simd: false)));
+
+        Assert.Equal(new[] { "CS2X_SIMD_LEVEL=6", "CS2X_SIMD_EXTENSION_AES" },
+            Of(With(SimdTests.IntrinsicsArm, "armv9-aes", options => { options.SimdLevel = CSimdLevel.ArmV9A; options.SimdExtensions.Add("aes"); options.ApplySimdLevel(); }, platform: Arm64)));
+
+        // A program without a class has none of them.
+        Assert.Empty(Of(With(Fixed, "v3-two", options => { options.SimdLevel = CSimdLevel.V3; options.SimdExtensions.Add("aes"); options.ApplySimdLevel(); })));
     }
 
     [Fact]

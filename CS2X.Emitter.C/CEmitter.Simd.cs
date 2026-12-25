@@ -448,6 +448,15 @@ public sealed partial class CEmitter
         return $"Option '{option}' {what}, and platform '{platform.Name}' {where}. Leave the option out, or build for {other}.";
     }
 
+    /// <summary>The native features of the intrinsics classes begin with this (CS2X.CoreLib.C.csproj).</summary>
+    private const string IntrinsicsFeaturePrefix = "intrinsics-";
+
+    /// <summary>The macro the headers of the intrinsics classes read the level of the build from: the number of its CSimdLevel.</summary>
+    private const string SimdLevelDefine = "CS2X_SIMD_LEVEL";
+
+    /// <summary>The macro of an extension of the build, for the headers of the intrinsics classes: this and the name in capitals.</summary>
+    private const string SimdExtensionDefinePrefix = "CS2X_SIMD_EXTENSION_";
+
     /// <summary>
     /// Gives the build its SIMD settings: the level the program is built for and its
     /// extensions, which is what CBuilder gives the C compiler the options for, and the macros
@@ -459,6 +468,11 @@ public sealed partial class CEmitter
     {
         result.SimdLevel = _options.SimdBuildLevel;
         if (_settings.Platform is NativePlatform native) result.SimdExtensions.AddRange(SimdExtensionsOf(_options.SimdExtensions, native.Architecture));
+        if (_nativeFeatures.Any(feature => feature.StartsWith(IntrinsicsFeaturePrefix, StringComparison.OrdinalIgnoreCase)))
+        {
+            if (result.SimdLevel != CSimdLevel.None) result.Defines.Add(SimdLevelDefine + "=" + ((int)result.SimdLevel).ToString(System.Globalization.CultureInfo.InvariantCulture));
+            foreach (string extension in result.SimdExtensions) result.Defines.Add(SimdExtensionDefinePrefix + extension.ToUpperInvariant());
+        }
         foreach (SimdVectorType type in SimdVectorTypes)
         {
             if (!_nativeFeatures.Contains(type.Feature)) continue;

@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The test program of the ARM64 intrinsics classes (..\IntrinsicsArm) as a program for .NET: it
+    prints the number .NET computes for each method, which is what ..\IntrinsicsArm\Expected.cs
+    is made of (AGENTS.md, "Vectors and SIMD"). Run it on a processor that has the instruction
+    sets to record: a class the processor does not have prints nothing.
+
+      dotnet run -c Release
+
+    It needs a .NET with the classes (.NET 11 for all of them). It is not part of CS2X.slnx and
+    no test builds it.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <EnablePreviewFeatures>true</EnablePreviewFeatures>
+    <DefineConstants>$(DefineConstants);RECORD</DefineConstants>
+    <NoWarn>$(NoWarn);CS1718;CA1857;CA1416;SYSLIB5003</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\IntrinsicsArm\*.cs" />
+  </ItemGroup>
+
+</Project>
