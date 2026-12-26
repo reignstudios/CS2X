@@ -37,7 +37,7 @@ public sealed class JSTargetTests
         foreach (Platform platform in PlatformCatalog.All)
         {
             Assert.Equal(platform is JavaScriptPlatform, JSCompiler.Target.Supports(platform));
-            Assert.Equal(platform is not (JavaScriptPlatform or RokuPlatform or AnySystemPlatform), CCompiler.Target.Supports(platform));
+            Assert.Equal(platform is not (JavaScriptPlatform or RokuPlatform), CCompiler.Target.Supports(platform));
         }
 
         // JavaScript does not run on a machine, so a program that names no platform is not for this machine.
@@ -213,7 +213,7 @@ public sealed class JSTargetTests
     [InlineData("js", "win-11 x64", "cs2x: Target 'js' does not support platform 'win-11 x64', which is a native platform. It supports JavaScript platforms (a level of the language: es6) only.")]
     [InlineData("js", "asmjs", "cs2x: Target 'js' does not support platform 'asmjs', which is a hosted platform. It supports JavaScript platforms (a level of the language: es6) only.")]
     [InlineData("js", "wasm-2.0", "cs2x: Target 'js' does not support platform 'wasm-2.0', which is a hosted platform.")]
-    [InlineData("js", "hosted", "cs2x: Target 'js' does not support platform 'hosted', which is a platform for any system.")]
+    [InlineData("js", "hosted", "cs2x: unknown platform 'hosted'. The platforms are: ")]
     [InlineData("js-node-4", "roku-9.4", "cs2x: Target 'js' does not support platform 'roku-9.4', which is a Roku platform.")]
     [InlineData("gcc", "es6", "cs2x: Target 'c' does not support platform 'es6', which is a JavaScript platform. It supports native platforms (an operating system on a CPU) and hosted platforms (WebAssembly, asm.js, Native Client) only.")]
     [InlineData(null, "es6", "cs2x: Target 'c' does not support platform 'es6', which is a JavaScript platform.")]

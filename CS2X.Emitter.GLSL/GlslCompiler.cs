@@ -64,7 +64,7 @@ public static class GlslCompiler
 
     /// <summary>
     /// The target of this pipeline: GLSL, and GLSL ES. Its platforms are the systems, as for C,
-    /// and "hosted" for any system; without "--platform" the shaders are for the machine that
+    /// and no other; without "--platform" the shaders are for the machine that
     /// builds. Its architecture is "glsl" on every platform, or one version of GLSL or of GLSL
     /// ES ("cs2x --arch glsl-3.30", "glsl-es-3.00"): the version is not in the name of the
     /// compiler, because each compiler takes several.
@@ -72,8 +72,8 @@ public static class GlslCompiler
     public static Target Target { get; } = new(
         TargetName,
         "GLSL source: the shaders of a project, each as one file for its vertex and one for its pixel function, built into one binary file with the metadata of the shader and, for each stage, its GLSL for OpenGL, which the driver compiles, or the SPIR-V glslc compiled it to for Vulkan",
-        Target.SystemsAndHosted,
-        Target.IsSystemOrHosted)
+        Target.Systems,
+        Target.IsSystem)
     {
         CoreLibrary = CoreLibrary,
         StartsAtMain = false,

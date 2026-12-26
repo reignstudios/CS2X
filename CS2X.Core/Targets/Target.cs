@@ -17,13 +17,13 @@ namespace CS2X.Core.Targets;
 /// decision of the owner):
 ///
 ///   --platform   what the program runs on: a system (win-11, macos-26) or a host that stands
-///                in for one (wasm-2.0, nacl-37, es6, roku-9.4), "hosted" for any system, and
-///                "auto", which is also what no option means: the machine that builds, where
-///                the target is for systems (<see cref="DefaultPlatform"/> otherwise).
-///   --arch       what the output is made for: a processor (x64), "none" where there is none
-///                (a platform without one, and every platform of a target whose output no
-///                processor runs: java, python), or the architecture of a target whose output
-///                is for something else (<see cref="Architecture"/>: "hlsl").
+///                in for one (wasm-2.0, nacl-37, es6, roku-9.4), and "auto", which is also
+///                what no option means: the machine that builds, where the target is for
+///                systems (<see cref="DefaultPlatform"/> otherwise).
+///   --arch       what the output is made for: a processor (x64; for the targets c and java),
+///                "none" where there is none (a platform without one, and every platform of a
+///                target whose output no processor runs: python), or the architecture of a
+///                target whose output is for something else (<see cref="Architecture"/>: "hlsl").
 ///   --compiler   the tool that takes the output (<see cref="Compilers"/>), which is also what
 ///                says which output it is: clang, msvc, gcc, javac, cpython, fxc, dxc, and the
 ///                name of the language where no tool of another name takes it: js,
@@ -57,13 +57,13 @@ public sealed class Target
     }
 
     /// <summary>
-    /// What every target has that is written as source for something a system runs (Java, JavaScript,
-    /// Python, HLSL): the systems, as the C target has them, and "hosted" for any system.
+    /// What every target has that is written as source for something a system runs (Java,
+    /// Python, HLSL): the systems, as the C target has them, and nothing else.
     /// </summary>
-    public const string SystemsAndHosted = "native platforms (an operating system on a CPU) and the platform hosted (any system)";
+    public const string Systems = "native platforms (an operating system on a CPU)";
 
-    /// <summary>True for the platforms of <see cref="SystemsAndHosted"/>.</summary>
-    public static bool IsSystemOrHosted(Platform platform) => platform is NativePlatform or AnySystemPlatform;
+    /// <summary>True for the platforms of <see cref="Systems"/>.</summary>
+    public static bool IsSystem(Platform platform) => platform is NativePlatform;
 
     /// <summary>
     /// The platform of a program that names none ("cs2x" without "--platform", and "--platform
@@ -170,11 +170,11 @@ public sealed class Target
 
     /// <summary>
     /// What "cs2x --arch" is for this target on every platform, where that is not the processor
-    /// of the platform: "none" for a target whose output no processor runs (java, python: a
-    /// Java virtual machine and a Python do), and a word of its own where the output is made
-    /// for something else: "hlsl" for the target hlsl, whose shaders graphics hardware runs.
-    /// Null for every target whose "--arch" is the processor of its platform, or none where the
-    /// platform has no processor.
+    /// of the platform: "none" for a target whose output no processor runs (python: a Python
+    /// does), and a word of its own where the output is made for something else: "hlsl" for the
+    /// target hlsl, whose shaders graphics hardware runs. Null for every target whose "--arch"
+    /// is the processor of its platform, or none where the platform has no processor: c, and
+    /// java, which takes the processors of a system as C does (a decision of the owner).
     /// </summary>
     public string? Architecture { get; init; }
 
@@ -444,7 +444,8 @@ public sealed class BuildSelection
         }
         if (none)
         {
-            error = $"option '--arch {NoArchitectureName}' is not for the platform of this machine (--platform {PlatformCatalog.AutoName}), whose programs are for a processor. Name a platform without one with --platform, or leave the option out.";
+            bool hasOneWithout = PlatformCatalog.All.Any(each => target.Supports(each) && PlatformCatalog.ArchitectureOf(each) == null);
+            error = $"option '--arch {NoArchitectureName}' is not for the platform of this machine (--platform {PlatformCatalog.AutoName}), whose programs are for a processor. {(hasOneWithout ? "Name a platform without one with --platform, or leave the option out." : "Leave the option out.")}";
             return null;
         }
         Platform? auto = PlatformCatalog.Auto(processor, out NativePlatform machine);

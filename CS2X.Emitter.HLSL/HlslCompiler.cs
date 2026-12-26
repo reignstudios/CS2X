@@ -66,7 +66,7 @@ public static class HlslCompiler
 
     /// <summary>
     /// The target of this pipeline: HLSL. Its platforms are the
-    /// systems, as for C, and "hosted" for any system; without "--platform" the shaders are for
+    /// systems, as for C, and no other; without "--platform" the shaders are for
     /// the machine that builds. Its architecture is "hlsl" on every platform ("cs2x --arch
     /// hlsl"): no processor runs a shader. The version of HLSL, which is the shader model, is
     /// part of that name ("cs2x --arch hlsl-3.0"), never a platform: it is not in the name of
@@ -75,8 +75,8 @@ public static class HlslCompiler
     public static Target Target { get; } = new(
         "hlsl",
         "HLSL source: the shaders of a project, each as one file with its vertex and its pixel function, which fxc or dxc compiles into one binary file with the metadata of the shader and the compiled program of each stage",
-        Target.SystemsAndHosted,
-        Target.IsSystemOrHosted)
+        Target.Systems,
+        Target.IsSystem)
     {
         CoreLibrary = "CS2X.CoreLib.HLSL",
         StartsAtMain = false,

@@ -138,18 +138,10 @@ namespace CS2X.Core.Platforms;
 /// ("cs2x --compiler js-chrome-41", in CS2X.Emitter.JS), not by a platform: the platform is
 /// still the level, es6.
 ///
-/// The platform for any system (<see cref="AnySystemPlatform"/>): a program for it asks for no
-/// operating system and no processor.
-///
-///   name          runs on
-///   hosted        any system that has what runs the program (a Java virtual machine, a Python,
-///                 a Direct3D)
-///
-/// It is for a target whose programs are run by something that is the same on every system: the
-/// targets java, python and hlsl, whose other platforms are the native ones, as for C (a
-/// decision of the owner: a platform is a system, never a runtime or a version of a language;
-/// that is part of the name of the compiler or of the architecture). It is never what a command line without
-/// "--platform" means: that is the machine that builds (<see cref="Auto"/>).
+/// The targets java, python and hlsl have no platforms of their own: theirs are the native
+/// ones, as for C (a decision of the owner: a platform is a system, never a runtime or a
+/// version of a language; that is part of the name of the compiler or of the architecture).
+/// Without "--platform" a program of theirs is for the machine that builds (<see cref="Auto"/>).
 ///
 /// Roku platforms (<see cref="RokuPlatform"/>): a program for one of them is BrightScript
 /// source in a channel, which a Roku device compiles and runs.
@@ -271,8 +263,6 @@ public static class PlatformCatalog
             HostedCode.NativeClient, CpuArchitecture.X86, 32, ThreadSupport.Preemptive, new[] { NativeClientDocumentation }),
         new HostedPlatform("pnacl", "37", null, "Portable Native Client with Pepper 37 (Chrome 37 and later)",
             HostedCode.PortableNativeClient, null, 32, ThreadSupport.Preemptive, new[] { NativeClientDocumentation }),
-
-        new AnySystemPlatform("Any system: no operating system and no processor, wherever what runs the program is"),
 
         new JavaScriptLanguagePlatform(6, 2015, "JavaScript ES6 (ECMAScript 2015), in any browser or node.js that has it", JavaScript2015, new[] { JavaScriptCompatibility }),
 

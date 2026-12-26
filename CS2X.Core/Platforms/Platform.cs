@@ -18,10 +18,7 @@ namespace CS2X.Core.Platforms;
 /// code. A JavaScript platform (<see cref="JavaScriptLanguagePlatform"/>) is a level of
 /// ECMAScript, which every engine of that level runs. A Roku
 /// platform (<see cref="RokuPlatform"/>) is a version of Roku OS, whose devices run a program
-/// written as BrightScript. The platform "hosted" (<see cref="AnySystemPlatform"/>) is no system
-/// at all: a program for it asks for no operating system and no processor, and runs wherever
-/// what runs its target does (a Java virtual machine, a JavaScript engine, a Python). It is the
-/// one platform that says nothing of the system. Another kind of platform is another subclass,
+/// written as BrightScript. Another kind of platform is another subclass,
 /// and a target says which platforms it supports.
 ///
 /// Names have the form family-version. A name says what system or host the program is for and
@@ -36,7 +33,6 @@ namespace CS2X.Core.Platforms;
 ///   wasm-2.0, nacl-37      WebAssembly 2.0; Native Client with Pepper 37 (x64, x86)
 ///   es6                    ECMAScript 6 (ES2015), in any engine that has it
 ///   roku-11.5              Roku OS 11.5 and later
-///   hosted                 any system: no operating system and no processor
 ///   classic_mac-os9        (future example) Mac OS 9
 /// The family may contain "_" but no "-". A platform that never came in versions has none, and
 /// its name is the family alone: asmjs, hosted. A level of ECMAScript is named as people write
@@ -83,7 +79,7 @@ public abstract class Platform
     /// <summary>One line for people: "Windows 11, x64".</summary>
     public string Description { get; }
 
-    /// <summary>The description without the processor: "Windows 11" for "Windows 11, x64". For a target whose programs no processor runs, on any platform (Java, Python).</summary>
+    /// <summary>The description without the processor: "Windows 11" for "Windows 11, x64". For a target whose programs no processor runs, on any platform (Python).</summary>
     public string SystemDescription => Variant != null && Description.EndsWith(", " + Variant, StringComparison.Ordinal) ? Description[..^(Variant.Length + 2)] : Description;
 
     /// <summary>The name the user gives to "cs2x --platform": "win-11", "linux-standard-6". The processor is no part of it.</summary>
@@ -410,30 +406,6 @@ public sealed class JavaScriptLanguagePlatform : JavaScriptPlatform
 
     /// <summary>The level by its year, as a program says it: "ES2015".</summary>
     public string LevelName => "ES" + Year.ToString(System.Globalization.CultureInfo.InvariantCulture);
-}
-
-/// <summary>
-/// The platform "hosted": any system. A program for it asks for no operating system and no
-/// processor: it is the same on every machine, and runs wherever what runs its target does (a
-/// Java virtual machine, a Python). It is the one platform that says
-/// nothing of the system, and it is always named: a command line without "--platform" is for
-/// the system of the machine that builds (<see cref="PlatformCatalog.Auto"/>), never for this.
-///
-/// It has no version and no processor, so its name is the family alone and its "--arch" is
-/// none. It is not a <see cref="HostedPlatform"/>: those are the hosts a C program can
-/// be built for (WebAssembly, asm.js, Native Client), each with facts of its own.
-/// </summary>
-public sealed class AnySystemPlatform : Platform
-{
-    /// <summary>The name "cs2x --platform" takes for it.</summary>
-    public const string PlatformName = "hosted";
-
-    public AnySystemPlatform(string description)
-        : base(PlatformName, "", description)
-    {
-    }
-
-    public override string KindName => "platform for any system";
 }
 
 /// <summary>

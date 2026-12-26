@@ -81,7 +81,7 @@ public sealed class PlatformTests
     public void The_catalog_has_the_Windows_profiles_the_hosted_platforms_the_platform_for_any_system_and_the_JavaScript_platforms_and_nothing_else()
     {
         Assert.Equal(
-            new[] { "win-xp", "win-vista", "win-7", "win-8", "win-10", "win-11", "linux-standard-6", "linux-standard-7", "linux-embedded-6", "linux-embedded-7", "macos-11", "macos-12", "macos-13", "macos-14", "macos-15", "macos-26", "macos-27", "wasm-2.0", "asmjs", "nacl-37", "pnacl-37", "hosted", "es6", "roku-11.5", "roku-9.4", "roku-7.1" },
+            new[] { "win-xp", "win-vista", "win-7", "win-8", "win-10", "win-11", "linux-standard-6", "linux-standard-7", "linux-embedded-6", "linux-embedded-7", "macos-11", "macos-12", "macos-13", "macos-14", "macos-15", "macos-26", "macos-27", "wasm-2.0", "asmjs", "nacl-37", "pnacl-37", "es6", "roku-11.5", "roku-9.4", "roku-7.1" },
             PlatformCatalog.Names);
 
         // A name is a system, and has a profile for each processor it is for. The two together are the full name of a profile.
@@ -120,13 +120,10 @@ public sealed class PlatformTests
         // is part of the name of a compiler or of an architecture.
         Assert.DoesNotContain(PlatformCatalog.All, platform => platform.Family is "java" or "python" or "hlsl" or "chrome" or "firefox" or "safari" or "node");
 
-        // "hosted", the platform for any system, is another: it is no host of a C program (JavaTargetTests).
-        AnySystemPlatform anySystem = Assert.Single(PlatformCatalog.All.OfType<AnySystemPlatform>());
-        Assert.Equal(AnySystemPlatform.PlatformName, anySystem.FullName);
-        Assert.Equal("", anySystem.Version);
-        Assert.Null(anySystem.Variant);
+        // No platform is for any system: "hosted" is no name of one (JavaTargetTests).
+        Assert.False(PlatformCatalog.IsName("hosted"));
 
-        foreach (Platform each in PlatformCatalog.All.Where(platform => platform is not HostedPlatform and not JavaScriptPlatform and not AnySystemPlatform and not RokuPlatform))
+        foreach (Platform each in PlatformCatalog.All.Where(platform => platform is not HostedPlatform and not JavaScriptPlatform and not RokuPlatform))
         {
             NativePlatform platform = Assert.IsType<NativePlatform>(each);
             Assert.Equal("native platform", platform.KindName);
@@ -288,8 +285,8 @@ public sealed class PlatformTests
         Assert.False(Directory.Exists(directory), "A rejected command line must not write anything.");
     }
 
-    // "--arch" is the processor of a platform whose programs are machine code. Any other platform, and a target
-    // whose programs run on every machine, has "none", which is also what it has without the option.
+    // "--arch" is the processor of a platform whose programs are machine code, and of every system for the target
+    // java, as for c. Any other platform, and the target python, has "none", which is also what it has without the option.
     [Theory]
     [InlineData(new[] { "--arch", "arm" }, "cs2x: unknown processor 'arm' (--arch). " + TestEnvironment.ArchitectureWords)]
     [InlineData(new[] { "--arch", "x64-v3" }, "cs2x: unknown processor 'x64-v3' (--arch). " + TestEnvironment.ArchitectureWords)]
@@ -300,8 +297,10 @@ public sealed class PlatformTests
     [InlineData(new[] { "--compiler", "js", "--arch", "x64" }, "cs2x: option '--arch x64' is not for platform 'es6', which a program of the target js is for without --platform: its programs are for no processor, and are the same on every machine. Leave the option out, or give --arch none.")]
     [InlineData(new[] { "--compiler", "brightscript", "--arch", "arm64" }, "cs2x: option '--arch arm64' is not for platform 'roku-11.5', which a program of the target brightscript is for without --platform: its programs are for no processor, and are the same on every machine. Leave the option out, or give --arch none.")]
     [InlineData(new[] { "--compiler", "brightscript", "--platform", "roku-7.1", "--arch", "arm64" }, "cs2x: option '--arch arm64' is not for platform 'roku-7.1': its programs are for no processor, and are the same on every machine. Leave the option out, or give --arch none.")]
-    [InlineData(new[] { "--compiler", "javac", "--platform", "hosted", "--arch", "arm64" }, "cs2x: option '--arch arm64' is not for the target 'java': a .jar is not made for a processor: a Java virtual machine runs it, on any. Its architecture is --arch none, which is also what it has without the option.")]
-    [InlineData(new[] { "--compiler", "javac", "--arch", "x86", "--platform", "win-11" }, "cs2x: option '--arch x86' is not for the target 'java': a .jar is not made for a processor: a Java virtual machine runs it, on any. Its architecture is --arch none, which is also what it has without the option.")]
+    [InlineData(new[] { "--compiler", "javac", "--platform", "win-11", "--arch", "none" }, "cs2x: option '--arch none' is not for platform 'win-11': its programs are for a processor. It is for x64, arm64; without the option it is the processor of this machine.")]
+    [InlineData(new[] { "--compiler", "javac", "--arch", "x86", "--platform", "win-11" }, "cs2x: platform 'win-11' is not for x86 (--arch). It is for x64, arm64.")]
+    [InlineData(new[] { "--compiler", "javac", "--arch", "none" }, "cs2x: option '--arch none' is not for the platform of this machine (--platform auto), whose programs are for a processor. Leave the option out.")]
+    [InlineData(new[] { "--compiler", "cpython", "--arch", "arm64", "--platform", "win-11" }, "cs2x: option '--arch arm64' is not for the target 'python': a Python program is not made for a processor: Python runs the source, on any. Its architecture is --arch none, which is also what it has without the option.")]
     [InlineData(new[] { "--compiler", "javac", "--arch", "arm" }, "cs2x: unknown processor 'arm' (--arch). " + TestEnvironment.ArchitectureWords)]
     [InlineData(new[] { "--platform", "win-11", "--arch", "x86" }, "cs2x: platform 'win-11' is not for x86 (--arch). It is for x64, arm64.")]
     [InlineData(new[] { "--arch", "riscv64", "--platform", "macos-11" }, "cs2x: platform 'macos-11' is not for riscv64 (--arch). It is for x64, arm64.")]
@@ -329,15 +328,13 @@ public sealed class PlatformTests
     [InlineData("roku-11.5", "brightscript")]
     [InlineData("roku-9.4", "brightscript")]
     [InlineData("roku-7.1", "brightscript")]
-    [InlineData("hosted", "javac")]
-    [InlineData("hosted", "cpython")]
-    [InlineData("win-11", "javac")]
+    [InlineData("win-11", "cpython")]
     [InlineData("linux-standard-6", "cpython-2.7")]
-    [InlineData("macos-26", "javac-25")]
+    [InlineData("macos-27", "cpython-3.4")]
     public void A_platform_without_a_processor_takes_none_and_writes_what_it_writes_without_the_option(string platform, string? compiler)
     {
         // "--arch none" is the architecture of a platform no processor runs the programs of, for every target: the hosts of
-        // C that are not machine code, the level of JavaScript, a Roku OS, hosted, and every platform of java and python.
+        // C that are not machine code, the level of JavaScript, a Roku OS, and every platform of python.
         string[] Files(string name, params string[] architecture)
         {
             string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "platforms", "none-" + platform + "-" + (compiler ?? "c") + "-" + name);
@@ -418,8 +415,8 @@ public sealed class PlatformTests
             refused.Error.Replace("\r\n", "\n"));
         Assert.False(Directory.Exists(refusedDirectory), "A rejected command line must not write anything.");
 
-        // The Java target has it the same way: "auto" is the system of this machine. A .jar is for no processor, so
-        // its line names the system alone, and a processor is refused (JavaTargetTests).
+        // The Java target has it the same way: "auto" is the system of this machine and its processor, and "--arch"
+        // names another processor of the system, as for C (JavaTargetTests).
         string JavaWritten(string name, params string[] arguments)
         {
             string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "platforms", "auto-java-" + name);
@@ -432,13 +429,14 @@ public sealed class PlatformTests
         if (auto != null)
         {
             string none = JavaWritten("none");
-            Assert.Equal($" * Platform: {auto.Name} ({auto.SystemDescription}).", none);
-            // The C program of this machine is for the same system: one platform, found one way.
-            Assert.StartsWith($" * Platform: {auto.Name} {PlatformCatalog.ArchitectureName(host.Architecture)} ({auto.SystemDescription}, ", Written("c-again"));
+            string processor = PlatformCatalog.ArchitectureName(host.Architecture);
+            Assert.Equal($" * Platform: {auto.Name} {processor} ({auto.Description}).", none);
+            // The C program of this machine is for the same system and processor: one platform, found one way.
+            Assert.StartsWith($" * Platform: {auto.Name} {processor} ({auto.SystemDescription}, ", Written("c-again"));
             Assert.Equal(none, JavaWritten("named", "--platform", "auto"));
             Assert.Equal(none, JavaWritten("upper", "--platform", "AUTO"));
-            Assert.Equal(none, JavaWritten("no-arch", "--platform", "auto", "--arch", "none"));
-            Assert.Equal(none, JavaWritten("last", "--platform", "hosted", "--platform", "auto"));
+            Assert.Equal(none, JavaWritten("with-arch", "--platform", "auto", "--arch", processor));
+            Assert.Equal(none, JavaWritten("last", "--platform", "win-xp", "--platform", "auto"));
         }
     }
 
@@ -752,7 +750,7 @@ public sealed class PlatformTests
     [Fact]
     public void The_C_target_supports_native_platforms_and_nothing_else()
     {
-        foreach (Platform platform in PlatformCatalog.All) Assert.Equal(platform is not (JavaScriptPlatform or AnySystemPlatform or RokuPlatform), CCompiler.Target.Supports(platform));
+        foreach (Platform platform in PlatformCatalog.All) Assert.Equal(platform is not (JavaScriptPlatform or RokuPlatform), CCompiler.Target.Supports(platform));
         Assert.True(CCompiler.Target.Supports(ClassicMacOS9()));
         Assert.False(CCompiler.Target.Supports(OtherKind()));
     }
@@ -1688,7 +1686,7 @@ public sealed class PlatformTests
     // ---- The command line -------------------------------------------------------------------------
 
     [Theory]
-    [InlineData("--platform", "win-9", "cs2x: unknown platform 'win-9'. The platforms are: win-xp, win-vista, win-7, win-8, win-10, win-11, linux-standard-6, linux-standard-7, linux-embedded-6, linux-embedded-7, macos-11, macos-12, macos-13, macos-14, macos-15, macos-26, macos-27, wasm-2.0, asmjs, nacl-37, pnacl-37, hosted, es6, roku-11.5, roku-9.4, roku-7.1. Run 'cs2x platforms' for what each one is.")]
+    [InlineData("--platform", "win-9", "cs2x: unknown platform 'win-9'. The platforms are: win-xp, win-vista, win-7, win-8, win-10, win-11, linux-standard-6, linux-standard-7, linux-embedded-6, linux-embedded-7, macos-11, macos-12, macos-13, macos-14, macos-15, macos-26, macos-27, wasm-2.0, asmjs, nacl-37, pnacl-37, es6, roku-11.5, roku-9.4, roku-7.1. Run 'cs2x platforms' for what each one is.")]
     [InlineData("--platform", "classic_mac-os9", "cs2x: unknown platform 'classic_mac-os9'.")]
     [InlineData("--platform", "win-11-x64", "cs2x: unknown platform 'win-11-x64'.")]
     [InlineData("--platform", "win-8.1", "cs2x: unknown platform 'win-8.1'.")]

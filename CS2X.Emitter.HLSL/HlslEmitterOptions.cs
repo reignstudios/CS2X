@@ -20,9 +20,9 @@ public enum HlslCompilerChoice
 public sealed class HlslEmitterOptions
 {
     /// <summary>
-    /// The platform the shaders are built for ("cs2x --platform"): a system, or "hosted" for any
-    /// system. Null means the machine that builds (<see cref="PlatformCatalog.Host"/>), as for
-    /// the C target. Nothing of a shader depends on it so far.
+    /// The platform the shaders are built for ("cs2x --platform"): a system. Null means the
+    /// machine that builds (<see cref="PlatformCatalog.Host"/>), as for the C target. Nothing
+    /// of a shader depends on it so far.
     /// </summary>
     public Platform? Platform { get; set; }
 

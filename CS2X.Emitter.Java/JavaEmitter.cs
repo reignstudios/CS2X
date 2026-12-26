@@ -392,7 +392,7 @@ public sealed partial class JavaEmitter
     private string StartHeader(ProjectInfo project)
     {
         return FileHeader(JavaNames.RuntimeRoot, project.Name + ": the class that starts the program")
-            + "/*\n * Platform: " + JavaWriter.SafeComment($"{_platform.Name} ({_platform.SystemDescription})") + ".\n"
+            + "/*\n * Platform: " + JavaWriter.SafeComment($"{_platform.FullName} ({_platform.Description})") + ".\n"
             + " * Compiler: " + JavaWriter.SafeComment($"{JavaCompiler.Target.WordOf(_standard)} ({_standard.Description})") + ".\n */\n";
     }
 

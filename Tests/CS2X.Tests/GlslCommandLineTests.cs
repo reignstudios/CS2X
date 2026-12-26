@@ -162,7 +162,7 @@ public sealed class GlslCommandLineTests
     public void Without_the_options_a_shader_has_the_API_and_the_version_of_its_compiler()
     {
         // The driver: OpenGL, GLSL 3.30. "--arch glsl" says the same, and so does "--target opengl" alone.
-        foreach (string[] more in new[] { Array.Empty<string>(), new[] { "--arch", "glsl" }, new[] { "--target", "opengl" }, new[] { "--platform", "hosted" } })
+        foreach (string[] more in new[] { Array.Empty<string>(), new[] { "--arch", "glsl" }, new[] { "--target", "opengl" }, new[] { "--platform", "linux-embedded-7" } })
         {
             string output = Fresh("driver-default-" + string.Join("", more).Replace("-", ""));
             TestEnvironment.CommandLineResult built = TestEnvironment.CommandLine(new[] { Project("Simple"), "-o", output, "--compiler", "driver", "-q" }.Concat(more).ToArray());

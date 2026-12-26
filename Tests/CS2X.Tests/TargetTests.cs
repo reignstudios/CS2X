@@ -131,7 +131,7 @@ public sealed class TargetTests
         // compiler, platform, a file of the output
         { "", "", "HelloWorld.c" },
         { "javac", "", "src/program/Program.java" },
-        { "javac-25", "hosted", "src/program/Program.java" },
+        { "javac-25", "linux-standard-6 arm64", "src/program/Program.java" },
         { "js", "", "HelloWorld.js" },
         { "js", "es6", "HelloWorld.js" },
         { "js-chrome-41", "", "HelloWorld.js" },
@@ -457,7 +457,7 @@ public sealed class TargetTests
         foreach (string platform in TestEnvironment.SystemNames) Assert.DoesNotContain(platform, targets.Output);
         // The versions of a language are listed with its target, as the words that name them, and so is what a program gets that names none.
         string[] targetLines = targets.Output.Split('\n');
-        Assert.EndsWith("; architecture (--arch): none; named by: --compiler javac; versions (--compiler): javac-25", targetLines.Single(line => line.StartsWith("java ", StringComparison.Ordinal)));
+        Assert.EndsWith("; for native platforms (an operating system on a CPU); named by: --compiler javac; versions (--compiler): javac-25", targetLines.Single(line => line.StartsWith("java ", StringComparison.Ordinal)));
         Assert.EndsWith("; architecture (--arch): none; named by: --compiler cpython; versions (--compiler): cpython-3.4, cpython-2.7", targetLines.Single(line => line.StartsWith("python ", StringComparison.Ordinal)));
         Assert.EndsWith("; architecture (--arch): hlsl; named by: --compiler fxc or dxc; graphics APIs (--target): d3d, vulkan; versions (--arch): hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1", targetLines.Single(line => line.StartsWith("hlsl ", StringComparison.Ordinal)));
         Assert.Contains("\nFor the target java, --compiler javac is javac-25 (Java SE 25 and later).\n", targets.Output);
@@ -483,7 +483,7 @@ public sealed class TargetTests
             Assert.Equal(' ', line[CS2X.CLI.Program.PlatformColumnWidth - 1]);
             Assert.NotEqual(' ', line[CS2X.CLI.Program.PlatformColumnWidth]);
         }
-        Assert.Equal("hosted                    rest", TestEnvironment.PlatformLine("hosted", "rest"));
+        Assert.Equal("asmjs                     rest", TestEnvironment.PlatformLine("asmjs", "rest"));
 
         // "cs2x toolchains" has the same column, two spaces in, for the platforms a C compiler builds for.
         TestEnvironment.CommandLineResult toolchains = TestEnvironment.CommandLine("toolchains");

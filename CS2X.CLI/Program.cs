@@ -19,8 +19,8 @@ namespace CS2X.CLI;
 /// for a platform and optionally builds and runs it. The target is the output, which the
 /// compiler names ("--compiler javac" is Java, "--compiler js" JavaScript, "--compiler fxc" HLSL;
 /// no compiler, or a C compiler, is C; "--target" names the graphics API of a shader build, "--target d3d", and nothing else), the platform is what the program runs on
-/// ("--platform win-11", "--platform es6", "--platform roku-9.4"; "--platform hosted"
-/// for any system), "--arch" names what the output is made for (a processor, "--arch arm64";
+/// ("--platform win-11", "--platform es6", "--platform roku-9.4"), "--arch" names what the
+/// output is made for (a processor, "--arch arm64";
 /// "none" where no processor runs it; "hlsl" for shaders) and "--compiler" the tool that takes
 /// the output. The version of a language has no option: it is part of the name of the
 /// compiler ("--compiler javac-25") or of the architecture ("--arch hlsl-5.0"). Each of the
@@ -781,7 +781,7 @@ public static class Program
             "--llvm-jit" => "the Java virtual machine that runs a Java program compiles it",
             "--no-simd" => "a Java program computes the vector types in Java: it has no SIMD to turn off",
             "--simd-level" or "--simd-vector" or "--simd-extension" =>
-                "a Java program is not built for a processor: the Java virtual machine that runs it decides which instructions compute it",
+                "the Java virtual machine that runs a Java program decides which instructions compute it",
 
             _ => "a Java program does not emulate threads"
         };
@@ -802,8 +802,8 @@ public static class Program
         if (!AcceptsCompiler(JavaCompiler.Target, ref compiler)) return ExitUsage;
 
         // The platform was found as the one of a C program is: the system that is named and its processor, or this
-        // machine without --platform. "hosted" is the one platform that is for any system. The release of Java is
-        // no platform: it is part of the name of the compiler (javac-25).
+        // machine without --platform. The release of Java is no platform: it is part of the name of the compiler
+        // (javac-25).
         Target target = JavaCompiler.Target;
         Platform platform = given.Platform!;
         if (target.CannotBuildFor(platform) is string unsupported)
@@ -901,7 +901,7 @@ public static class Program
             return ExitUsage;
         }
 
-        // The platform was found as the one of a C program is: a system, hosted, or this machine without --platform.
+        // The platform was found as the one of a C program is: a system, or this machine without --platform.
         // The version of Python is part of the name of the compiler (cpython-2.7), which names the Python that runs the program.
         Target target = PythonCompiler.Target;
         if (!AcceptsCompiler(target, ref compiler)) return ExitUsage;
@@ -1092,7 +1092,7 @@ public static class Program
             }
         }
 
-        // The platform was found as the one of a C program is: a system, hosted, or this machine without --platform; the
+        // The platform was found as the one of a C program is: a system, or this machine without --platform; the
         // architecture is hlsl on each, or one version of it (hlsl-3.0): HLSL 5.0 without one.
         Target target = HlslCompiler.Target;
         if (!AcceptsCompiler(target, ref compiler)) return ExitUsage;
@@ -1197,7 +1197,7 @@ public static class Program
             }
         }
 
-        // The platform was found as the one of a C program is: a system, hosted, or this machine without --platform; the
+        // The platform was found as the one of a C program is: a system, or this machine without --platform; the
         // architecture is glsl on each, or one version of GLSL (glsl-4.10) or of GLSL ES (glsl-es-3.00). Without one it
         // is the version of the compiler: GLSL 3.30 for the driver, GLSL 4.50 for glslc.
         Target target = GlslCompiler.Target;
@@ -1526,10 +1526,6 @@ public static class Program
             {
                 line += "; for the target " + JSCompiler.Target.Name;
             }
-            else if (platform is AnySystemPlatform)
-            {
-                line += "; for the targets " + string.Join(", ", Targets.Where(each => each.Supports(platform)).Select(each => each.Name)) + $", with --arch {BuildSelection.NoArchitectureName} or the architecture of the target";
-            }
             else if (platform is RokuPlatform)
             {
                 line += "; for the target " + BrightScriptCompiler.Target.Name;
@@ -1548,8 +1544,7 @@ public static class Program
         }
         string[] withoutProcessor = Targets.Where(each => each.Supports(host) && string.Equals(each.Architecture, BuildSelection.NoArchitectureName, StringComparison.Ordinal)).Select(each => each.Name).ToArray();
         Console.WriteLine(
-            $"The targets {string.Join(", ", Targets.Where(each => each.Supports(host)).Select(each => each.Name))} are for the systems (Windows, Linux and macOS; this machine without --platform); " +
-            $"all of them but {Targets[0].Name} are also for {AnySystemPlatform.PlatformName}, which is any system and is always named. " +
+            $"The targets {string.Join(", ", Targets.Where(each => each.Supports(host)).Select(each => each.Name))} are for the systems (Windows, Linux and macOS; this machine without --platform). " +
             $"A program of the target{(withoutProcessor.Length == 1 ? "" : "s")} {string.Join(", ", withoutProcessor)} is for no processor on any of them (--arch {BuildSelection.NoArchitectureName}). " +
             "The version of a language (java-25, python-3.4, hlsl-5.0) is no platform: it is part of the name of the compiler (--compiler javac-25, cpython-3.4) or of the architecture (--arch hlsl-5.0); run 'cs2x targets'.");
         return ExitSuccess;
@@ -1721,10 +1716,6 @@ public static class Program
                                          roku-11.5, roku-9.4 and roku-7.1 (a Roku device with
                                          that Roku OS or a later one) for the target
                                          brightscript.
-                                         Or hosted: any system. A program for no system and no
-                                         processor, for the targets java, python, hlsl and glsl. It is
-                                         the one platform that says nothing of the system, and
-                                         it is always named.
                                          Or auto, which is the default: the system of this
                                          machine, for the targets c, java, python, hlsl and glsl
                                          alike, and an error on a machine that is none of the
@@ -1755,8 +1746,8 @@ public static class Program
                                          none, where no processor runs the output; or hlsl or
                                          glsl, for the targets hlsl and glsl, whose shaders
                                          graphics hardware runs.
-                                         For the target c, default: the processor of this
-                                         machine, and none for a platform without one. A
+                                         For the targets c and java, default: the processor of
+                                         this machine, and none for a platform without one. A
                                          platform has the processors its system has (win-11: x64
                                          and arm64; win-10: also x86; an older Windows: x64 and
                                          x86; Linux: x64, arm64, riscv64; macOS: x64 and arm64,
@@ -1765,10 +1756,11 @@ public static class Program
                                          are wasm-2.0, asmjs, pnacl-37, es6 and the roku ones: a
                                          processor is an error with them, and none is an error
                                          with a platform that has processors.
-                                         For the targets java and python it is none on every
-                                         platform, which is also the default: a Java virtual
-                                         machine runs a .jar and Python runs the source, on any
-                                         processor. A processor is an error with them.
+                                         For the target java it is the processor of the system,
+                                         as for the target c, and none is an error.
+                                         For the target python it is none on every platform,
+                                         which is also the default: Python runs the source, on
+                                         any processor. A processor is an error with it.
                                          For the target hlsl it is hlsl on every platform, which
                                          is also the default, or one version of HLSL, which is
                                          the shader model: hlsl-1.1, hlsl-1.2, hlsl-1.3,

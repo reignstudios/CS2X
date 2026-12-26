@@ -42,7 +42,7 @@ public static class PythonCompiler
 
     /// <summary>
     /// The target of this pipeline: Python. Its platforms are the
-    /// systems, as for C, and "hosted" for any system; without "--platform" a program is for the
+    /// systems, as for C, and no other; without "--platform" a program is for the
     /// system of the machine that builds. The version of the language is part of the name of
     /// its compiler ("cs2x --compiler cpython-2.7"), never a platform. Its architecture is none
     /// on every platform: Python runs the source, and no processor does.
@@ -50,8 +50,8 @@ public static class PythonCompiler
     public static Target Target { get; } = new(
         "python",
         "Python source: one file that Python 3 or Python 2.7 runs",
-        Target.SystemsAndHosted,
-        Target.IsSystemOrHosted)
+        Target.Systems,
+        Target.IsSystem)
     {
         CoreLibrary = "CS2X.CoreLib.Python",
         Standards = LanguageStandards.All.OfType<PythonStandard>().ToArray(),

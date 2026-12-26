@@ -6,9 +6,9 @@ namespace CS2X.Emitter.Java;
 public sealed class JavaEmitterOptions
 {
     /// <summary>
-    /// The platform the program is built for ("cs2x --platform"): a system on a processor, or
-    /// "hosted" for any system. Null means the machine CS2X runs on
-    /// (<see cref="PlatformCatalog.Host"/>), as for C.
+    /// The platform the program is built for ("cs2x --platform" and "--arch"): a system on a
+    /// processor. Null means the machine CS2X runs on (<see cref="PlatformCatalog.Host"/>), as
+    /// for C.
     /// </summary>
     public Platform? Platform { get; set; }
 
@@ -77,7 +77,7 @@ public sealed class JavaEmitResult
     public string OutputDirectory { get; }
     public string ProgramName { get; }
 
-    /// <summary>The platform the program was emitted for: a system on a processor, or "hosted".</summary>
+    /// <summary>The platform the program was emitted for: a system on a processor.</summary>
     public Platform Platform { get; }
 
     /// <summary>The release of Java SE the sources are written for, which the Java compiler is told ("javac --release").</summary>

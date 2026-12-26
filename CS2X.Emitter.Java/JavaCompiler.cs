@@ -41,24 +41,21 @@ public static class JavaCompiler
     /// The target of this pipeline: Java. Its platforms are those of
     /// C that are a system (Windows, Linux, macOS; <see cref="NativePlatform"/>), named the
     /// same way ("--platform win-11"; without "--platform" the system of the machine CS2X runs
-    /// on), and "hosted", the platform for any system (<see cref="AnySystemPlatform"/>). The
-    /// release of Java is part of the name of its compiler ("cs2x --compiler javac-25"), never
-    /// a platform. Its architecture is none on every platform: a Java virtual machine runs a
-    /// .jar, and no processor does.
+    /// on), and no other. The release of Java is part of the name of its compiler ("cs2x
+    /// --compiler javac-25"), never a platform. Its architecture is the processor of the
+    /// platform, as for C ("--arch x64"; the processor of the machine without the option): a
+    /// decision of the owner, so the target names no architecture of its own.
     /// </summary>
     public static Target Target { get; } = new(
         "java",
         "Java source: one .java file for each type, built into one .jar that a Java virtual machine runs",
-        Target.SystemsAndHosted,
-        Target.IsSystemOrHosted)
+        Target.Systems,
+        Target.IsSystem)
     {
         CoreLibrary = "CS2X.CoreLib.Java",
         Standards = LanguageStandards.All.OfType<JavaStandard>().ToArray(),
         DefaultStandard = DefaultStandard,
         StandardIn = StandardPlace.Compiler,
-        // The one line that says a Java program is for no processor. Without it "--arch" is the processor of the platform, as for C.
-        Architecture = BuildSelection.NoArchitectureName,
-        ArchitectureWords = "a .jar is not made for a processor: a Java virtual machine runs it, on any",
         Compilers = new[] { JavaToolchain.CompilerName },
         CompilerWords = "a Java program is compiled by the Java compiler of a JDK, and the release of Java it is written for is part of the name"
     };

@@ -142,7 +142,7 @@ public sealed class DocsTests
             if (!docs.Contains("`" + name + "`", StringComparison.Ordinal)) missing.Add(name);
         }
 
-        // The platforms are five tables (native, hosted, the one for any system, JavaScript and Roku): a row for each, and no row for a platform that does not exist.
+        // The platforms are four tables (native, hosted, JavaScript and Roku): a row for each, and no row for a platform that does not exist.
         // The version of a language is no platform, so the versions of Java, Python and HLSL have no row there.
         // A name whose processors differ in what the table says has a row for each of them, one after the other.
         int start = docs.IndexOf("\n## Platforms\n", StringComparison.Ordinal);

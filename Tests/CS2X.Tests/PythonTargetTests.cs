@@ -45,8 +45,8 @@ public sealed class PythonTargetTests
         Assert.Equal(new[] { "c", "js", "java", "python", "brightscript", "hlsl", "glsl" }, CS2X.CLI.Program.Targets.Select(target => target.Name));
         Assert.Same(PythonCompiler.Target, Target.Find(CS2X.CLI.Program.Targets, "python"));
         Assert.Same(PythonCompiler.Target, Target.Find(CS2X.CLI.Program.Targets, "PYTHON"));
-        Assert.Equal(Target.SystemsAndHosted, PythonCompiler.Target.SupportedPlatforms);
-        Assert.Equal("native platforms (an operating system on a CPU) and the platform hosted (any system)", PythonCompiler.Target.SupportedPlatforms);
+        Assert.Equal(Target.Systems, PythonCompiler.Target.SupportedPlatforms);
+        Assert.Equal("native platforms (an operating system on a CPU)", PythonCompiler.Target.SupportedPlatforms);
 
         // The versions of Python are the standards of the target, not platforms: each is part of the name of the compiler.
         PythonStandard python3 = Assert.IsType<PythonStandard>(LanguageStandards.Find(Python3));
@@ -63,8 +63,8 @@ public sealed class PythonTargetTests
 
         foreach (Platform each in PlatformCatalog.All)
         {
-            Assert.Equal(each is NativePlatform or AnySystemPlatform, PythonCompiler.Target.Supports(each));
-            Assert.Equal(each is NativePlatform or AnySystemPlatform, JavaCompiler.Target.Supports(each));
+            Assert.Equal(each is NativePlatform, PythonCompiler.Target.Supports(each));
+            Assert.Equal(each is NativePlatform, JavaCompiler.Target.Supports(each));
             Assert.Equal(each is JavaScriptPlatform, JSCompiler.Target.Supports(each));
             Assert.Equal(each is NativePlatform or HostedPlatform, CCompiler.Target.Supports(each));
         }
@@ -176,7 +176,7 @@ public sealed class PythonTargetTests
         {
             if (PythonRunner.Find(PythonTestEnvironment.Standard(platform)) == null) continue;
             string output = FreshDirectory("hello-run-" + platform);
-            TestEnvironment.CommandLineResult run = TestEnvironment.CommandLine(Project, "--compiler", PythonTestEnvironment.Compiler(platform), "--platform", "hosted", "--arch", "none", "-o", output, "--run", "--quiet");
+            TestEnvironment.CommandLineResult run = TestEnvironment.CommandLine(Project, "--compiler", PythonTestEnvironment.Compiler(platform), "--platform", "linux-standard-6", "--arch", "none", "-o", output, "--run", "--quiet");
             Assert.Equal(0, run.ExitCode);
             Assert.Equal(TestEnvironment.ExpectedOutput("Apps/HelloWorld", BuildOptions.Default), run.Output);
             Assert.Equal("", run.Error);
@@ -208,8 +208,10 @@ public sealed class PythonTargetTests
     }
 
     [Theory]
-    [InlineData("wasm-2.0", "cs2x: Target 'python' does not support platform 'wasm-2.0', which is a hosted platform. It supports native platforms (an operating system on a CPU) and the platform hosted (any system) only.")]
+    [InlineData("wasm-2.0", "cs2x: Target 'python' does not support platform 'wasm-2.0', which is a hosted platform. It supports native platforms (an operating system on a CPU) only.")]
     [InlineData("nacl-37", "cs2x: Target 'python' does not support platform 'nacl-37', which is a hosted platform.")]
+    [InlineData("hosted", "cs2x: unknown platform 'hosted'. The platforms are: win-xp, win-vista, win-7, win-8, win-10, win-11, linux-standard-6, linux-standard-7, linux-embedded-6, linux-embedded-7, macos-11, macos-12, macos-13, macos-14, macos-15, macos-26, macos-27, wasm-2.0, asmjs, nacl-37, pnacl-37, es6, roku-11.5, roku-9.4, roku-7.1. Run 'cs2x platforms' for what each one is.\n")]
+    [InlineData("Hosted", "cs2x: unknown platform 'Hosted'. The platforms are: ")]
     [InlineData("es6", "cs2x: Target 'python' does not support platform 'es6', which is a JavaScript platform.")]
     [InlineData("roku-11.5", "cs2x: Target 'python' does not support platform 'roku-11.5', which is a Roku platform.")]
     public void A_platform_the_target_has_nothing_for_is_refused(string platform, string message)
@@ -226,16 +228,15 @@ public sealed class PythonTargetTests
     {
         var data = new TheoryData<string>();
         foreach (string name in TestEnvironment.SystemNames) data.Add(name);
-        data.Add("hosted");
         return data;
     }
 
     [Theory]
     [MemberData(nameof(Systems))]
-    public void A_Python_program_is_for_a_system_or_for_any_system_and_for_no_processor(string name)
+    public void A_Python_program_is_for_a_system_and_for_no_processor(string name)
     {
-        // --platform is what the program runs on, under the names of the C target; hosted is any system. Python runs
-        // the source on any processor, so "--arch none" and no "--arch" are the same on every platform.
+        // --platform is what the program runs on, under the names of the C target. Python runs the source on any
+        // processor, so "--arch none" and no "--arch" are the same on every platform.
         Platform platform = TestEnvironment.ProfileWithoutProcessor(name);
         Assert.Null(PythonCompiler.Target.CannotBuildFor(platform));
         foreach (string standard in PythonTestEnvironment.StandardNames)
@@ -266,10 +267,10 @@ public sealed class PythonTargetTests
     [InlineData(new[] { "--compiler", "cpython-3.3" }, "cs2x: compiler 'cpython-3.3' is not for target 'python': a Python program is not compiled: the compiler names the Python that runs it (also for --run), and the version of Python it is written in is part of the name. It is --compiler cpython (which is cpython-3.4), cpython-3.4, cpython-2.7.\n")]
     [InlineData(new[] { "--compiler", "CPython-3" }, "cs2x: compiler 'CPython-3' is not for target 'python': a Python program is not compiled: the compiler names the Python that runs it (also for --run), and the version of Python it is written in is part of the name. It is --compiler cpython (which is cpython-3.4), cpython-3.4, cpython-2.7.\n")]
     [InlineData(new[] { "--compiler", "cpython", "--std", "python-2.7" }, "cs2x: unknown option '--std'. Run 'cs2x --help' for the options.\n")]
-    [InlineData(new[] { "--compiler", "cpython", "--platform", "hosted", "--arch", "x64" }, "cs2x: option '--arch x64' is not for the target 'python': a Python program is not made for a processor: Python runs the source, on any. Its architecture is --arch none, which is also what it has without the option.\n")]
+    [InlineData(new[] { "--compiler", "cpython", "--platform", "win-11", "--arch", "x64" }, "cs2x: option '--arch x64' is not for the target 'python': a Python program is not made for a processor: Python runs the source, on any. Its architecture is --arch none, which is also what it has without the option.\n")]
     [InlineData(new[] { "--compiler", "cpython-2.7", "--platform", "linux-standard-7", "--arch", "riscv64" }, "cs2x: option '--arch riscv64' is not for the target 'python': a Python program is not made for a processor: Python runs the source, on any. Its architecture is --arch none, which is also what it has without the option.\n")]
     [InlineData(new[] { "--arch", "ARM64", "--compiler", "cpython" }, "cs2x: option '--arch ARM64' is not for the target 'python': a Python program is not made for a processor: Python runs the source, on any. Its architecture is --arch none, which is also what it has without the option.\n")]
-    [InlineData(new[] { "--compiler", "cpython", "--arch", "hlsl" }, "cs2x: option '--arch hlsl' is for the target hlsl (--compiler fxc or dxc), not for the target 'python'. The processors are: x64, x86, arm64, riscv64. A platform without a processor has none, and so has every platform of the targets java, python. The target hlsl has hlsl, or one version of it (hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1). The target glsl has glsl, or one version of it (glsl-4.60, glsl-4.50, glsl-4.40, glsl-4.30, glsl-4.20, glsl-4.10, glsl-4.00, glsl-3.30, glsl-es-3.20, glsl-es-3.10, glsl-es-3.00).\n")]
+    [InlineData(new[] { "--compiler", "cpython", "--arch", "hlsl" }, "cs2x: option '--arch hlsl' is for the target hlsl (--compiler fxc or dxc), not for the target 'python'. The processors are: x64, x86, arm64, riscv64. A platform without a processor has none, and so has every platform of the target python. The target hlsl has hlsl, or one version of it (hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1). The target glsl has glsl, or one version of it (glsl-4.60, glsl-4.50, glsl-4.40, glsl-4.30, glsl-4.20, glsl-4.10, glsl-4.00, glsl-3.30, glsl-es-3.20, glsl-es-3.10, glsl-es-3.00).\n")]
     public void What_does_not_fit_the_target_is_refused(string[] arguments, string message)
     {
         string directory = FreshDirectory("refused-" + string.Join("-", arguments).Replace("--", ""));
@@ -348,7 +349,7 @@ public sealed class PythonTargetTests
     {
         TestEnvironment.CommandLineResult targets = TestEnvironment.CommandLine("targets");
         Assert.Equal(0, targets.ExitCode);
-        Assert.Contains("\npython        Python source: one file that Python 3 or Python 2.7 runs; for native platforms (an operating system on a CPU) and the platform hosted (any system); architecture (--arch): none; named by: --compiler cpython; versions (--compiler): cpython-3.4, cpython-2.7\n", targets.Output);
+        Assert.Contains("\npython        Python source: one file that Python 3 or Python 2.7 runs; for native platforms (an operating system on a CPU); architecture (--arch): none; named by: --compiler cpython; versions (--compiler): cpython-3.4, cpython-2.7\n", targets.Output);
         Assert.Contains("\nThe compiler names the target. Without --compiler: c.\n", targets.Output);
         Assert.Contains("\nFor the target python, --compiler cpython is cpython-3.4 (Python 3, version 3.4 and later).\n", targets.Output);
 
@@ -356,7 +357,8 @@ public sealed class PythonTargetTests
         Assert.Equal(0, platforms.ExitCode);
         Assert.DoesNotContain("\npython-", platforms.Output);
         Assert.DoesNotContain("for the target python:", platforms.Output);
-        Assert.Contains("A program of the targets java, python is for no processor on any of them (--arch none).", platforms.Output);
+        Assert.Contains("A program of the target python is for no processor on any of them (--arch none).", platforms.Output);
+        Assert.DoesNotContain("\nhosted ", platforms.Output);
 
         TestEnvironment.CommandLineResult help = TestEnvironment.CommandLine("--help");
         Assert.Contains("cpython, cpython-3.4 or cpython-2.7: Python source, one", help.Output);

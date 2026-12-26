@@ -6,9 +6,8 @@ namespace CS2X.Emitter.Python;
 public sealed class PythonEmitterOptions
 {
     /// <summary>
-    /// The platform the program is built for ("cs2x --platform"): a system, or "hosted" for any
-    /// system. Null means the machine that builds (<see cref="PlatformCatalog.Host"/>), as for
-    /// the C target.
+    /// The platform the program is built for ("cs2x --platform"): a system. Null means the
+    /// machine that builds (<see cref="PlatformCatalog.Host"/>), as for the C target.
     /// </summary>
     public Platform? Platform { get; set; }
 

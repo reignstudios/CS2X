@@ -62,10 +62,10 @@ public sealed class BrightScriptTargetTests
         foreach (Platform each in PlatformCatalog.All)
         {
             Assert.Equal(each is RokuPlatform, BrightScriptCompiler.Target.Supports(each));
-            Assert.Equal(each is NativePlatform or AnySystemPlatform, PythonCompiler.Target.Supports(each));
-            Assert.Equal(each is NativePlatform or AnySystemPlatform, JavaCompiler.Target.Supports(each));
+            Assert.Equal(each is NativePlatform, PythonCompiler.Target.Supports(each));
+            Assert.Equal(each is NativePlatform, JavaCompiler.Target.Supports(each));
             Assert.Equal(each is JavaScriptPlatform, JSCompiler.Target.Supports(each));
-            Assert.Equal(each is not (RokuPlatform or AnySystemPlatform or JavaScriptPlatform), CCompiler.Target.Supports(each));
+            Assert.Equal(each is not (RokuPlatform or JavaScriptPlatform), CCompiler.Target.Supports(each));
         }
 
         // A BrightScript program runs on a Roku device, so a program that names no platform is not for this machine.
@@ -168,7 +168,7 @@ public sealed class BrightScriptTargetTests
     [InlineData("brightscript", "win-11 x64", "cs2x: Target 'brightscript' does not support platform 'win-11 x64', which is a native platform. It supports Roku platforms (Roku OS from a version on: roku-11.5, roku-9.4, roku-7.1) only.")]
     [InlineData("brightscript", "wasm-2.0", "cs2x: Target 'brightscript' does not support platform 'wasm-2.0', which is a hosted platform.")]
     [InlineData("brightscript", "es6", "cs2x: Target 'brightscript' does not support platform 'es6', which is a JavaScript platform.")]
-    [InlineData("brightscript", "hosted", "cs2x: Target 'brightscript' does not support platform 'hosted', which is a platform for any system.")]
+    [InlineData("brightscript", "hosted", "cs2x: unknown platform 'hosted'. The platforms are: ")]
     [InlineData("brightscript", "python-3.4", "cs2x: 'python-3.4' is not a platform: for the target python it is given as --compiler cpython-3.4.")]
     [InlineData("js", "roku-11.5", "cs2x: Target 'js' does not support platform 'roku-11.5', which is a Roku platform.")]
     [InlineData("java", "roku-11.5", "cs2x: Target 'java' does not support platform 'roku-11.5', which is a Roku platform.")]

@@ -6,8 +6,8 @@ namespace CS2X.Emitter.GLSL;
 public sealed class GlslEmitterOptions
 {
     /// <summary>
-    /// The platform the shaders are built for ("cs2x --platform"): a system, or "hosted" for any
-    /// system. Null means the machine that builds. Nothing of a shader depends on it so far.
+    /// The platform the shaders are built for ("cs2x --platform"): a system. Null means
+    /// the machine that builds. Nothing of a shader depends on it so far.
     /// </summary>
     public Platform? Platform { get; set; }
 

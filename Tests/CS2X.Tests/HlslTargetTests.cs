@@ -825,12 +825,12 @@ public sealed class HlslTargetTests
         // A version of HLSL without a compiler of HLSL is an architecture of another target: without --compiler the output is C.
         TestEnvironment.CommandLineResult withoutCompiler = TestEnvironment.CommandLine(project, "--arch", "hlsl-5.0", "-o", output);
         Assert.Equal(2, withoutCompiler.ExitCode);
-        Assert.Equal("cs2x: option '--arch hlsl-5.0' is for the target hlsl (--compiler fxc or dxc), not for the target 'c'. The processors are: x64, x86, arm64, riscv64. A platform without a processor has none, and so has every platform of the targets java, python. The target hlsl has hlsl, or one version of it (hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1). The target glsl has glsl, or one version of it (glsl-4.60, glsl-4.50, glsl-4.40, glsl-4.30, glsl-4.20, glsl-4.10, glsl-4.00, glsl-3.30, glsl-es-3.20, glsl-es-3.10, glsl-es-3.00).\n", withoutCompiler.Error);
+        Assert.Equal("cs2x: option '--arch hlsl-5.0' is for the target hlsl (--compiler fxc or dxc), not for the target 'c'. The processors are: x64, x86, arm64, riscv64. A platform without a processor has none, and so has every platform of the target python. The target hlsl has hlsl, or one version of it (hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1). The target glsl has glsl, or one version of it (glsl-4.60, glsl-4.50, glsl-4.40, glsl-4.30, glsl-4.20, glsl-4.10, glsl-4.00, glsl-3.30, glsl-es-3.20, glsl-es-3.10, glsl-es-3.00).\n", withoutCompiler.Error);
 
         // A platform no shader is for.
         TestEnvironment.CommandLineResult otherPlatform = TestEnvironment.CommandLine(project, "--compiler", "fxc", "--platform", "roku-9.4", "-o", output);
         Assert.Equal(2, otherPlatform.ExitCode);
-        Assert.Equal("cs2x: Target 'hlsl' does not support platform 'roku-9.4', which is a Roku platform. It supports native platforms (an operating system on a CPU) and the platform hosted (any system) only.\n", otherPlatform.Error);
+        Assert.Equal("cs2x: Target 'hlsl' does not support platform 'roku-9.4', which is a Roku platform. It supports native platforms (an operating system on a CPU) only.\n", otherPlatform.Error);
         Assert.False(Directory.Exists(output));
 
         Assert.Null(HlslCompiler.Target.DefaultPlatform);
@@ -858,7 +858,7 @@ public sealed class HlslTargetTests
         Assert.False(hlsl.TakesArchitecture("x64", out _));
         Assert.False(hlsl.TakesArchitecture("none", out _));
         Assert.DoesNotContain(PlatformCatalog.All, platform => platform.Family == "hlsl");
-        Assert.All(PlatformCatalog.All, platform => Assert.Equal(platform is NativePlatform or AnySystemPlatform, HlslCompiler.Target.CannotBuildFor(platform) == null));
+        Assert.All(PlatformCatalog.All, platform => Assert.Equal(platform is NativePlatform, HlslCompiler.Target.CannotBuildFor(platform) == null));
     }
 
     [Theory]
@@ -870,8 +870,7 @@ public sealed class HlslTargetTests
     [InlineData("win-xp", "hlsl")]
     [InlineData("linux-standard-6", "hlsl")]
     [InlineData("macos-26", null)]
-    [InlineData("hosted", "hlsl")]
-    [InlineData("hosted", null)]
+    [InlineData("linux-embedded-7", "hlsl")]
     [InlineData("auto", "hlsl")]
     [InlineData(null, "hlsl")]
     [InlineData(null, null)]
@@ -907,9 +906,11 @@ public sealed class HlslTargetTests
     [Theory]
     [InlineData(new[] { "--compiler", "fxc", "--arch", "x64" }, "cs2x: option '--arch x64' is not for the target 'hlsl': a shader is made for graphics hardware that runs HLSL, not for a processor. Its architecture is --arch hlsl, which is also what it has without the option and is hlsl-5.0, or one version of it: hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1.")]
     [InlineData(new[] { "--compiler", "dxc", "--platform", "win-11", "--arch", "arm64" }, "cs2x: option '--arch arm64' is not for the target 'hlsl': a shader is made for graphics hardware that runs HLSL, not for a processor. Its architecture is --arch hlsl, which is also what it has without the option and is hlsl-5.0, or one version of it: hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1.")]
-    [InlineData(new[] { "--compiler", "fxc", "--platform", "hosted", "--arch", "none" }, "cs2x: option '--arch none' is not for the target 'hlsl': a shader is made for graphics hardware that runs HLSL, not for a processor. Its architecture is --arch hlsl, which is also what it has without the option and is hlsl-5.0, or one version of it: hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1.")]
-    [InlineData(new[] { "--arch", "hlsl" }, "cs2x: option '--arch hlsl' is for the target hlsl (--compiler fxc or dxc), not for the target 'c'. The processors are: x64, x86, arm64, riscv64. A platform without a processor has none, and so has every platform of the targets java, python. The target hlsl has hlsl, or one version of it (hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1). The target glsl has glsl, or one version of it (glsl-4.60, glsl-4.50, glsl-4.40, glsl-4.30, glsl-4.20, glsl-4.10, glsl-4.00, glsl-3.30, glsl-es-3.20, glsl-es-3.10, glsl-es-3.00).")]
-    [InlineData(new[] { "--compiler", "javac", "--arch", "hlsl-3.0" }, "cs2x: option '--arch hlsl-3.0' is for the target hlsl (--compiler fxc or dxc), not for the target 'java'. The processors are: x64, x86, arm64, riscv64. A platform without a processor has none, and so has every platform of the targets java, python. The target hlsl has hlsl, or one version of it (hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1). The target glsl has glsl, or one version of it (glsl-4.60, glsl-4.50, glsl-4.40, glsl-4.30, glsl-4.20, glsl-4.10, glsl-4.00, glsl-3.30, glsl-es-3.20, glsl-es-3.10, glsl-es-3.00).")]
+    [InlineData(new[] { "--compiler", "fxc", "--platform", "hosted" }, "cs2x: unknown platform 'hosted'. The platforms are: win-xp, win-vista, win-7, win-8, win-10, win-11, linux-standard-6, linux-standard-7, linux-embedded-6, linux-embedded-7, macos-11, macos-12, macos-13, macos-14, macos-15, macos-26, macos-27, wasm-2.0, asmjs, nacl-37, pnacl-37, es6, roku-11.5, roku-9.4, roku-7.1. Run 'cs2x platforms' for what each one is.")]
+    [InlineData(new[] { "--compiler", "dxc", "--platform", "HOSTED", "--arch", "hlsl-6.0", "--source-only" }, "cs2x: unknown platform 'HOSTED'. The platforms are: win-xp, win-vista, win-7, win-8, win-10, win-11, linux-standard-6, linux-standard-7, linux-embedded-6, linux-embedded-7, macos-11, macos-12, macos-13, macos-14, macos-15, macos-26, macos-27, wasm-2.0, asmjs, nacl-37, pnacl-37, es6, roku-11.5, roku-9.4, roku-7.1. Run 'cs2x platforms' for what each one is.")]
+    [InlineData(new[] { "--compiler", "fxc", "--platform", "macos-26", "--arch", "none" }, "cs2x: option '--arch none' is not for the target 'hlsl': a shader is made for graphics hardware that runs HLSL, not for a processor. Its architecture is --arch hlsl, which is also what it has without the option and is hlsl-5.0, or one version of it: hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1.")]
+    [InlineData(new[] { "--arch", "hlsl" }, "cs2x: option '--arch hlsl' is for the target hlsl (--compiler fxc or dxc), not for the target 'c'. The processors are: x64, x86, arm64, riscv64. A platform without a processor has none, and so has every platform of the target python. The target hlsl has hlsl, or one version of it (hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1). The target glsl has glsl, or one version of it (glsl-4.60, glsl-4.50, glsl-4.40, glsl-4.30, glsl-4.20, glsl-4.10, glsl-4.00, glsl-3.30, glsl-es-3.20, glsl-es-3.10, glsl-es-3.00).")]
+    [InlineData(new[] { "--compiler", "javac", "--arch", "hlsl-3.0" }, "cs2x: option '--arch hlsl-3.0' is for the target hlsl (--compiler fxc or dxc), not for the target 'java'. The processors are: x64, x86, arm64, riscv64. A platform without a processor has none, and so has every platform of the target python. The target hlsl has hlsl, or one version of it (hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1). The target glsl has glsl, or one version of it (glsl-4.60, glsl-4.50, glsl-4.40, glsl-4.30, glsl-4.20, glsl-4.10, glsl-4.00, glsl-3.30, glsl-es-3.20, glsl-es-3.10, glsl-es-3.00).")]
     [InlineData(new[] { "--compiler", "fxc", "--arch", "hlsl-6.0" }, "cs2x: fxc does not compile HLSL 6.0: it compiles HLSL 1.1 to 5.1, and dxc compiles HLSL 6.0. Give --compiler dxc, or a version up to --arch hlsl-5.1.")]
     [InlineData(new[] { "--compiler", "dxc" }, "cs2x: dxc does not compile HLSL 5.0: it compiles HLSL 6.0, and fxc compiles every version before it. Give --compiler fxc, or --arch hlsl-6.0.")]
     [InlineData(new[] { "--compiler", "dxc", "--arch", "hlsl" }, "cs2x: dxc does not compile HLSL 5.0: it compiles HLSL 6.0, and fxc compiles every version before it. Give --compiler fxc, or --arch hlsl-6.0.")]
@@ -937,8 +938,8 @@ public sealed class HlslTargetTests
         Assert.Equal("--compiler fxc or dxc", HlslCompiler.Target.NamedBy);
         Assert.Equal("hlsl", HlslCompiler.Target.Architecture);
         Assert.Equal(HlslCompiler.ArchitectureName, HlslCompiler.Target.Architecture);
-        // The other targets have a processor (c), none on every platform (java, python), or what their platforms have (js, brightscript: none).
-        Assert.Equal(new string?[] { null, null, "none", "none", null, "hlsl", "glsl" }, CS2X.CLI.Program.Targets.Select(target => target.Architecture));
+        // The other targets have a processor (c, java), none on every platform (python), or what their platforms have (js, brightscript: none).
+        Assert.Equal(new string?[] { null, null, null, "none", null, "hlsl", "glsl" }, CS2X.CLI.Program.Targets.Select(target => target.Architecture));
         foreach (HlslStandard standard in LanguageStandards.All.OfType<HlslStandard>())
         {
             var version = new HlslVersion(standard);
@@ -996,7 +997,7 @@ public sealed class HlslTargetTests
         Assert.Equal(without, TargetOutput(name + "-named", "--compiler", compiler, "--arch", architecture, "--target", "d3d", "--source-only"));
         Assert.Equal(without, TargetOutput(name + "-upper", "--target", "D3D", "--compiler", compiler, "--arch", architecture, "--source-only"));
         Assert.Equal(without, TargetOutput(name + "-platform", "--platform", "win-11", "--compiler", compiler, "--arch", architecture, "--target", "d3d", "--source-only"));
-        Assert.Equal(without, TargetOutput(name + "-hosted", "--platform", "hosted", "--target", "d3d", "--compiler", compiler, "--arch", architecture, "--source-only"));
+        Assert.Equal(without, TargetOutput(name + "-linux", "--platform", "linux-standard-6", "--target", "d3d", "--compiler", compiler, "--arch", architecture, "--source-only"));
 
         // And the same compiled shaders, where this machine has the compiler.
         HlslTestEnvironment.SkipWithoutCompiler(architecture == "hlsl" ? HlslCompiler.DefaultStandardName : architecture);
