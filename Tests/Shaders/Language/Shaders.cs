@@ -1,3 +1,7 @@
+// Unsigned integers and the operators on the bits of an integer: HLSL from 4.0 on, GLSL from 1.30 on, GLSL ES from 3.00 on.
+#if !CS2X_GLSL || CS2X_GLSL_1_30_OR_GREATER || CS2X_GLSL_ES_3_00_OR_GREATER
+#define BITS
+#endif
 using CS2X;
 
 namespace Language
@@ -73,7 +77,11 @@ namespace Language
         public Kernel Blur;
         public Float4x4 Matrix;
         public Mode Switch = Mode.On;
+#if BITS
         public uint Flags = 0x10u;
+#else
+        public int Flags = 0x10;
+#endif
 
         private float Search(float limit)
         {
@@ -94,6 +102,11 @@ namespace Language
                 n += 2;
                 if (n > 6) break;
             }
+#if CS2X_GLSL
+            // What the oldest versions of GLSL write without the words of the newer ones: a remainder of floats, and the "and" and "or" that compute both sides.
+            bool both = found > 0f & limit > 0f | n > 2;
+            found += limit % 3f + Fmod(limit, 2f) + (both ? 1f : 0f);
+#endif
             return found + (float)(n / 4) + (float)(n % 3) + 7.5f % 2f;
         }
 
@@ -125,10 +138,18 @@ namespace Language
             color.XY *= 2f;
             color[2] = Matrix.M12 + Matrix[1].Z;
             color.W = Tools.Pick(Switch == Mode.On, 1f, 0.5f) + (float)(int)Switch;
+#if BITS
             Mode other = (Mode)(Flags > 3u ? 5 : 0);
+#else
+            Mode other = (Mode)(Flags > 3 ? 5 : 0);
+#endif
             Float3 picked = Tools.Pick(other != Switch, color.XYZ, new Float3((float)wide));
             color.XYZ = picked + Search(area);
+#if BITS
             color.X += (float)(Flags & 0xFFu);
+#else
+            color.X += (float)(Flags % 256);
+#endif
             return color;
         }
     }

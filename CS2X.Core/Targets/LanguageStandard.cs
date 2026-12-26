@@ -238,15 +238,23 @@ public sealed class GlslStandard : LanguageStandard
 ///   glsl-4.10       #version 410 core          OpenGL 4.1
 ///   glsl-4.00       #version 400 core          OpenGL 4.0
 ///   glsl-3.30       #version 330 core          OpenGL 3.3
+///   glsl-1.50       #version 150 core          OpenGL 3.2
+///   glsl-1.40       #version 140               OpenGL 3.1
+///   glsl-1.30       #version 130               OpenGL 3.0
+///   glsl-1.20       #version 120               OpenGL 2.1
+///   glsl-1.10       #version 110               OpenGL 2.0
 ///   glsl-es-3.20    #version 320 es            OpenGL ES 3.2
 ///   glsl-es-3.10    #version 310 es            OpenGL ES 3.1
 ///   glsl-es-3.00    #version 300 es            OpenGL ES 3.0 and WebGL 2
+///   glsl-es-1.00    #version 100               OpenGL ES 2.0 and WebGL 1
 ///
-/// The name is that version exactly, as for HLSL. GLSL 3.30 and GLSL ES 3.00 are the first of
-/// each language whose specification has what a shader of CS2X is written with (uniform
-/// blocks, numbered inputs and outputs, integers with bits, switch) without an extension. What
-/// a version has beyond that, and which versions are compiled for Vulkan, the GLSL emitter
-/// knows (GlslVersion).
+/// The name is that version exactly, as for HLSL, and every version of both languages is
+/// there (a decision of the owner: GLSL from 1.10 on and GLSL ES from 1.00 on, each by its
+/// specification, without extensions). GLSL 3.30 and GLSL ES 3.00 are the first of each
+/// language whose specification has all a shader of CS2X can be written with (uniform blocks,
+/// numbered inputs and outputs, integers with bits, switch). An older version is written with
+/// what it has, and the analyzer refuses what it has nothing for. What a version has, and
+/// which versions are compiled for Vulkan, the GLSL emitter knows (GlslVersion).
 /// </summary>
 public static class LanguageStandards
 {
@@ -257,7 +265,7 @@ public static class LanguageStandards
 
     private const string HlslDocumentation = "Direct3D shader models and HLSL reference (Microsoft, learn.microsoft.com/windows/win32/direct3dhlsl): shader model 1 is of Direct3D 8 and 8.1 (vertex shaders 1.1, pixel shaders 1.1 to 1.4), 2 and 3 of Direct3D 9, 4.0 of Direct3D 10, 4.1 of Direct3D 10.1, 5.0 of Direct3D 11, 5.1 of Direct3D 12 and 11.3, 6.0 of Direct3D 12. Shaders are compiled with fxc of the Windows SDK (shader models 2 to 5.1, and vertex shaders 1.1), with dxc of the Windows SDK (6.0), and pixel shaders 1.1 to 1.4 with fxc of the DirectX SDK of June 2010 (fxc /LD), the last compiler that has them";
 
-    private const string GlslSpecification = "The OpenGL Shading Language, versions 3.30 to 4.60, and The OpenGL ES Shading Language, versions 3.00 to 3.20 (Khronos, registry.khronos.org/OpenGL): the specification of each version, core profile, without extensions. Shaders are checked with glslang, the reference compiler of Khronos, compiled for Vulkan with glslc, both of the Vulkan SDK, and compiled for OpenGL and OpenGL ES by the driver of an NVIDIA GeForce RTX 3060";
+    private const string GlslSpecification = "The OpenGL Shading Language, versions 1.10 to 4.60, and The OpenGL ES Shading Language, versions 1.00 to 3.20 (Khronos, registry.khronos.org/OpenGL): the specification of each version, core profile where the version has profiles, without extensions. Shaders are checked with glslang, the reference compiler of Khronos, compiled for Vulkan with glslc, both of the Vulkan SDK, and compiled for OpenGL and OpenGL ES by the driver of an NVIDIA GeForce RTX 3060";
 
     /// <summary>Every standard that has a name, the ones of a language together and its newest first.</summary>
     public static IReadOnlyList<LanguageStandard> All { get; } = new LanguageStandard[]
@@ -286,10 +294,16 @@ public static class LanguageStandards
         new GlslStandard(false, 4, 20, "GLSL 4.20: OpenGL 4.2, the first GLSL that is compiled for Vulkan", new[] { GlslSpecification }),
         new GlslStandard(false, 4, 10, "GLSL 4.10: OpenGL 4.1", new[] { GlslSpecification }),
         new GlslStandard(false, 4, 0, "GLSL 4.00: OpenGL 4.0", new[] { GlslSpecification }),
-        new GlslStandard(false, 3, 30, "GLSL 3.30: OpenGL 3.3, the oldest GLSL of CS2X", new[] { GlslSpecification }),
+        new GlslStandard(false, 3, 30, "GLSL 3.30: OpenGL 3.3, and what a shader for OpenGL is written in that names no version", new[] { GlslSpecification }),
+        new GlslStandard(false, 1, 50, "GLSL 1.50: OpenGL 3.2: no numbers for inputs and outputs in the source", new[] { GlslSpecification }),
+        new GlslStandard(false, 1, 40, "GLSL 1.40: OpenGL 3.1: the first GLSL with uniform blocks", new[] { GlslSpecification }),
+        new GlslStandard(false, 1, 30, "GLSL 1.30: OpenGL 3.0: the first GLSL with unsigned integers, bitwise operators and a switch; no uniform blocks", new[] { GlslSpecification }),
+        new GlslStandard(false, 1, 20, "GLSL 1.20: OpenGL 2.1: no unsigned integers, no bitwise operators, no uniform blocks", new[] { GlslSpecification }),
+        new GlslStandard(false, 1, 10, "GLSL 1.10: OpenGL 2.0, the oldest GLSL: as GLSL 1.20, and no arrays as values, only square matrices", new[] { GlslSpecification }),
         new GlslStandard(true, 3, 20, "GLSL ES 3.20: OpenGL ES 3.2", new[] { GlslSpecification }),
         new GlslStandard(true, 3, 10, "GLSL ES 3.10: OpenGL ES 3.1, the first GLSL ES that is compiled for Vulkan", new[] { GlslSpecification }),
-        new GlslStandard(true, 3, 0, "GLSL ES 3.00: OpenGL ES 3.0 and WebGL 2, the oldest GLSL ES of CS2X", new[] { GlslSpecification })
+        new GlslStandard(true, 3, 0, "GLSL ES 3.00: OpenGL ES 3.0 and WebGL 2", new[] { GlslSpecification }),
+        new GlslStandard(true, 1, 0, "GLSL ES 1.00: OpenGL ES 2.0 and WebGL 1, the oldest GLSL ES: no unsigned integers, no bitwise operators, no uniform blocks, one color a pixel function writes", new[] { GlslSpecification })
     };
 
     /// <summary>The names of the standards, in the order of <see cref="All"/>.</summary>

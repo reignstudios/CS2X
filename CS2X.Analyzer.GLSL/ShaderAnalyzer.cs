@@ -182,6 +182,7 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
                 case SpecialType.System_Single:
                     return;
                 case SpecialType.System_UInt32:
+                    if (!_version.IsAtLeast(130, 300)) report(Diagnostic.Create(Rules.ShaderVersion, location, "'uint'", ShaderVersion.Needed(130, 300), _version.ToString(), " (before them GLSL has no unsigned integer)"));
                     return;
                 case SpecialType.System_Double:
                     if (!_version.IsAtLeast(400, 0)) report(Diagnostic.Create(Rules.ShaderVersion, location, "'double'", ShaderVersion.Needed(400, 0), _version.ToString(), ""));
@@ -252,6 +253,53 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
                 return;
             }
             Requires(report, type, location, $"'{name}'");
+
+            // GLSL has an array as a value from 1.20 on and GLSL ES from 3.00 on. Before them a struct with an array in it
+            // is not returned, and not copied (CheckCopy): it is a local or a parameter that is set field by field.
+            if (role == "return value" && IsArrayStructOfOldVersion(type))
+            {
+                report(Diagnostic.Create(Rules.ShaderVersion, location, $"Returning the struct '{name}', which has an array in it,", ShaderVersion.Needed(120, 300), _version.ToString(),
+                    " (before them an array is no value: such a struct is a local or a parameter whose fields are set one by one)"));
+            }
+        }
+
+        private static bool IsNoFiniteNumber(IOperation operation)
+        {
+            if (!operation.ConstantValue.HasValue) return false;
+            return operation.ConstantValue.Value switch
+            {
+                float single => float.IsNaN(single) || float.IsInfinity(single),
+                double wide => double.IsNaN(wide) || double.IsInfinity(wide),
+                _ => false
+            };
+        }
+
+        private bool IsArrayStructOfOldVersion(ITypeSymbol? type)
+        {
+            return type != null && !_version.IsAtLeast(120, 300) && type.TypeKind == TypeKind.Struct && !InCS2X(type) && HoldsArray(type, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default));
+        }
+
+        /// <summary>A struct with an array in it that is stored whole, in a version of GLSL that has no array as a value. Setting it to zero ("default", "new S()") is written field by field.</summary>
+        private void CheckCopy(OperationAnalysisContext context, ITypeSymbol? type, IOperation? value)
+        {
+            if (value == null || !IsArrayStructOfOldVersion(type)) return;
+            IOperation made = Unwrapped(value);
+            if (made is IDefaultValueOperation or IObjectCreationOperation { Arguments.Length: 0, Initializer: null }) return;
+            context.ReportDiagnostic(Diagnostic.Create(Rules.ShaderVersion, value.Syntax.GetLocation(),
+                $"Copying the struct '{type!.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)}', which has an array in it,", ShaderVersion.Needed(120, 300), _version.ToString(),
+                " (before them an array is no value: set the fields one by one)"));
+        }
+
+        /// <summary>True where a struct has an array among its fields, or in a struct that is one of them.</summary>
+        private static bool HoldsArray(ITypeSymbol type, HashSet<ITypeSymbol> seen)
+        {
+            if (type is IArrayTypeSymbol) return true;
+            if (type.TypeKind != TypeKind.Struct || InCS2X(type) || type.SpecialType != SpecialType.None || !seen.Add(type)) return false;
+            foreach (IFieldSymbol field in type.GetMembers().OfType<IFieldSymbol>())
+            {
+                if (!field.IsStatic && !field.IsConst && HoldsArray(field.Type, seen)) return true;
+            }
+            return false;
         }
 
         public void Type(SymbolAnalysisContext context)
@@ -561,6 +609,15 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
         {
             IOperation operation = context.Operation;
             Location location = operation.Syntax.GetLocation();
+
+            // A constant that is no number, or one without an end ("0f / 0f", "1f / 0f"): GLSL writes it from its bits, which
+            // it reads from 3.30 on and GLSL ES from 3.00 on.
+            if (!_version.IsAtLeast(330, 300) && IsNoFiniteNumber(operation) && (operation.Parent == null || !IsNoFiniteNumber(operation.Parent)))
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Rules.ShaderVersion, location, "A constant that is not a number, or is one without an end,", ShaderVersion.Needed(330, 300), _version.ToString(),
+                    " (before them GLSL has no way to write such a value)"));
+            }
+
             switch (operation)
             {
                 case IVariableDeclaratorOperation declarator:
@@ -568,6 +625,7 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
                         Location declared = declarator.Symbol.Locations.Length > 0 ? declarator.Symbol.Locations[0] : location;
                         if (declarator.Symbol.Type is IArrayTypeSymbol array) CheckLocalArray(context, declarator, array, declared);
                         else CheckType(context.ReportDiagnostic, declarator.Symbol.Type, declared, "local");
+                        CheckCopy(context, declarator.Symbol.Type, declarator.GetVariableInitializer()?.Value);
                         break;
                     }
                 case IObjectCreationOperation creation:
@@ -632,6 +690,7 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
                     break;
                 case ISimpleAssignmentOperation assignment:
                     CheckWrite(context, assignment.Target);
+                    CheckCopy(context, assignment.Target.Type, assignment.Value);
                     if (assignment.Target.Type is IArrayTypeSymbol && Unwrapped(assignment.Value) is not IArrayCreationOperation)
                     {
                         Feature(context, "Storing an array in a variable", "an array of C# is a reference and an array of GLSL is a value, so the two would not do the same; copy the elements");
@@ -640,6 +699,7 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
                 case ICompoundAssignmentOperation compound:
                     CheckWrite(context, compound.Target);
                     if (compound.OperatorMethod != null) Uses(context, compound.OperatorMethod, location);
+                    else CheckBitwise(context, compound.OperatorKind, compound.Target.Type);
                     break;
                 case IIncrementOrDecrementOperation step:
                     CheckWrite(context, step.Target);
@@ -681,12 +741,20 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
                     {
                         Feature(context, "Comparing arrays", "an array of C# is a reference and an array of GLSL is a value; compare the elements");
                     }
+                    else
+                    {
+                        CheckBitwise(context, binary.OperatorKind, binary.LeftOperand.Type);
+                    }
                     break;
                 case IUnaryOperation unary:
                     if (unary.OperatorMethod != null)
                     {
                         Uses(context, unary.OperatorMethod, location);
                         Calls(context, unary.OperatorMethod, false);
+                    }
+                    else if (unary.OperatorKind == UnaryOperatorKind.BitwiseNegation)
+                    {
+                        CheckBitwise(context, BinaryOperatorKind.And, unary.Operand.Type);
                     }
                     break;
                 case IConversionOperation conversion:
@@ -911,6 +979,16 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
         // -----------------------------------------------------------------------------------------
         // Versions, and what a method calls
         // -----------------------------------------------------------------------------------------
+
+        /// <summary>The operators on the bits of an integer, which GLSL has from 1.30 on and GLSL ES from 3.00 on. Those of two bools are written with what every version has.</summary>
+        private void CheckBitwise(OperationAnalysisContext context, BinaryOperatorKind kind, ITypeSymbol? type)
+        {
+            if (_version.IsAtLeast(130, 300)) return;
+            if (kind is not (BinaryOperatorKind.And or BinaryOperatorKind.Or or BinaryOperatorKind.ExclusiveOr or BinaryOperatorKind.LeftShift or BinaryOperatorKind.RightShift or BinaryOperatorKind.UnsignedRightShift)) return;
+            if (type == null || type.SpecialType == SpecialType.System_Boolean) return;
+            context.ReportDiagnostic(Diagnostic.Create(Rules.ShaderVersion, context.Operation.Syntax.GetLocation(), "An operator on the bits of an integer (&, |, ^, ~, <<, >>)", ShaderVersion.Needed(130, 300), _version.ToString(),
+                " (before them an integer of GLSL is a number without bits)"));
+        }
 
         private static bool Versions(ISymbol symbol, out int desktop, out int es)
         {

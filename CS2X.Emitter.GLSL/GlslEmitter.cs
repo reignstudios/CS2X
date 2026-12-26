@@ -144,8 +144,8 @@ public static class GlslEmitter
         // A ref local: GLSL has no reference to storage, so every use is the storage itself, found again (IRRefLocal).
         IRRefLocal.UseLowered(program, refLocal => true);
 
-        // GLSL has a switch over an integer. Every other switch is the chain of tests.
-        IRSwitchChain.UseLowered(program, chain => !GlslShaderWriter.IsSwitchValue(chain.Switch.Value.Type));
+        // GLSL has a switch over an integer, from 1.30 on, and GLSL ES from 3.00 on. Every other switch is the chain of tests.
+        IRSwitchChain.UseLowered(program, chain => !version.HasSwitch || !GlslShaderWriter.IsSwitchValue(chain.Switch.Value.Type));
 
         var written = new List<GlslShaderOutput>();
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

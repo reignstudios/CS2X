@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- What the oldest versions of GLSL and of GLSL ES lack: every line marked is refused in a build for the version the first line names. -->
+
+</Project>

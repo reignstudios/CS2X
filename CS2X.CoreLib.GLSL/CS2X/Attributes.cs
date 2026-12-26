@@ -46,6 +46,22 @@ namespace CS2X
         }
     }
 
+    /// <summary>
+    /// On an extern member of this library, beside its [Native] attribute: what the member is in
+    /// the versions of GLSL before <paramref name="desktop"/> and of GLSL ES before
+    /// <paramref name="es"/>, each as the number of its "#version" line, where the old versions
+    /// have another name or another way for it ("texture2D($s, $2)" where "texture" came with
+    /// GLSL 1.30). The text has the forms of [Native]. 0 is a language all of whose versions
+    /// have the member this way.
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Method | AttributeTargets.Constructor | AttributeTargets.Property)]
+    public sealed class NativeBeforeAttribute : Attribute
+    {
+        public NativeBeforeAttribute(int desktop, int es, string name)
+        {
+        }
+    }
+
     // ---- Shaders -----------------------------------------------------------------------------------
 
     /// <summary>

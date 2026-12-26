@@ -29,21 +29,21 @@ namespace CS2X
         [Native("mat2(vec2($1), vec2($1))")] public extern Float2x2(float value);
 
         /// <summary>The first 2 rows and 2 columns of the matrix.</summary>
-        [Native("mat2")] public static extern explicit operator Float2x2(Float2x3 value);
+        [Native("mat2"), GlslVersion(120, 100)] public static extern explicit operator Float2x2(Float2x3 value);
         /// <summary>The first 2 rows and 2 columns of the matrix.</summary>
-        [Native("mat2")] public static extern explicit operator Float2x2(Float2x4 value);
+        [Native("mat2"), GlslVersion(120, 100)] public static extern explicit operator Float2x2(Float2x4 value);
         /// <summary>The first 2 rows and 2 columns of the matrix.</summary>
-        [Native("mat2")] public static extern explicit operator Float2x2(Float3x2 value);
+        [Native("mat2"), GlslVersion(120, 100)] public static extern explicit operator Float2x2(Float3x2 value);
         /// <summary>The first 2 rows and 2 columns of the matrix.</summary>
-        [Native("mat2")] public static extern explicit operator Float2x2(Float3x3 value);
+        [Native("mat2"), GlslVersion(120, 100)] public static extern explicit operator Float2x2(Float3x3 value);
         /// <summary>The first 2 rows and 2 columns of the matrix.</summary>
-        [Native("mat2")] public static extern explicit operator Float2x2(Float3x4 value);
+        [Native("mat2"), GlslVersion(120, 100)] public static extern explicit operator Float2x2(Float3x4 value);
         /// <summary>The first 2 rows and 2 columns of the matrix.</summary>
-        [Native("mat2")] public static extern explicit operator Float2x2(Float4x2 value);
+        [Native("mat2"), GlslVersion(120, 100)] public static extern explicit operator Float2x2(Float4x2 value);
         /// <summary>The first 2 rows and 2 columns of the matrix.</summary>
-        [Native("mat2")] public static extern explicit operator Float2x2(Float4x3 value);
+        [Native("mat2"), GlslVersion(120, 100)] public static extern explicit operator Float2x2(Float4x3 value);
         /// <summary>The first 2 rows and 2 columns of the matrix.</summary>
-        [Native("mat2")] public static extern explicit operator Float2x2(Float4x4 value);
+        [Native("mat2"), GlslVersion(120, 100)] public static extern explicit operator Float2x2(Float4x4 value);
         /// <summary>A row of the matrix.</summary>
         [Native("[]")] public extern Float2 this[int row] { get; set; }
 
@@ -113,7 +113,7 @@ namespace CS2X
     /// GLSL counts a matrix by columns, and written that way a row, a cell and a list of all
     /// numbers are in GLSL what they are here (m[1], the second row, is m[1] there).
     /// </summary>
-    [Native("mat2x3")]
+    [Native("mat2x3"), GlslVersion(120, 300)]
     public struct Float2x3
     {
         [Native("[0][0]")] public float M11; [Native("[0][1]")] public float M12; [Native("[0][2]")] public float M13;
@@ -127,15 +127,15 @@ namespace CS2X
         [Native("mat2x3(vec3($1), vec3($1))")] public extern Float2x3(float value);
 
         /// <summary>The first 2 rows and 3 columns of the matrix.</summary>
-        [Native("mat2x3")] public static extern explicit operator Float2x3(Float2x4 value);
+        [Native("mat2x3"), GlslVersion(120, 100)] public static extern explicit operator Float2x3(Float2x4 value);
         /// <summary>The first 2 rows and 3 columns of the matrix.</summary>
-        [Native("mat2x3")] public static extern explicit operator Float2x3(Float3x3 value);
+        [Native("mat2x3"), GlslVersion(120, 100)] public static extern explicit operator Float2x3(Float3x3 value);
         /// <summary>The first 2 rows and 3 columns of the matrix.</summary>
-        [Native("mat2x3")] public static extern explicit operator Float2x3(Float3x4 value);
+        [Native("mat2x3"), GlslVersion(120, 100)] public static extern explicit operator Float2x3(Float3x4 value);
         /// <summary>The first 2 rows and 3 columns of the matrix.</summary>
-        [Native("mat2x3")] public static extern explicit operator Float2x3(Float4x3 value);
+        [Native("mat2x3"), GlslVersion(120, 100)] public static extern explicit operator Float2x3(Float4x3 value);
         /// <summary>The first 2 rows and 3 columns of the matrix.</summary>
-        [Native("mat2x3")] public static extern explicit operator Float2x3(Float4x4 value);
+        [Native("mat2x3"), GlslVersion(120, 100)] public static extern explicit operator Float2x3(Float4x4 value);
         /// <summary>A row of the matrix.</summary>
         [Native("[]")] public extern Float3 this[int row] { get; set; }
 
@@ -199,7 +199,7 @@ namespace CS2X
     /// GLSL counts a matrix by columns, and written that way a row, a cell and a list of all
     /// numbers are in GLSL what they are here (m[1], the second row, is m[1] there).
     /// </summary>
-    [Native("mat2x4")]
+    [Native("mat2x4"), GlslVersion(120, 300)]
     public struct Float2x4
     {
         [Native("[0][0]")] public float M11; [Native("[0][1]")] public float M12; [Native("[0][2]")] public float M13; [Native("[0][3]")] public float M14;
@@ -213,9 +213,9 @@ namespace CS2X
         [Native("mat2x4(vec4($1), vec4($1))")] public extern Float2x4(float value);
 
         /// <summary>The first 2 rows and 4 columns of the matrix.</summary>
-        [Native("mat2x4")] public static extern explicit operator Float2x4(Float3x4 value);
+        [Native("mat2x4"), GlslVersion(120, 100)] public static extern explicit operator Float2x4(Float3x4 value);
         /// <summary>The first 2 rows and 4 columns of the matrix.</summary>
-        [Native("mat2x4")] public static extern explicit operator Float2x4(Float4x4 value);
+        [Native("mat2x4"), GlslVersion(120, 100)] public static extern explicit operator Float2x4(Float4x4 value);
         /// <summary>A row of the matrix.</summary>
         [Native("[]")] public extern Float4 this[int row] { get; set; }
 
@@ -273,7 +273,7 @@ namespace CS2X
     /// GLSL counts a matrix by columns, and written that way a row, a cell and a list of all
     /// numbers are in GLSL what they are here (m[1], the second row, is m[1] there).
     /// </summary>
-    [Native("mat3x2")]
+    [Native("mat3x2"), GlslVersion(120, 300)]
     public struct Float3x2
     {
         [Native("[0][0]")] public float M11; [Native("[0][1]")] public float M12;
@@ -288,15 +288,15 @@ namespace CS2X
         [Native("mat3x2(vec2($1), vec2($1), vec2($1))")] public extern Float3x2(float value);
 
         /// <summary>The first 3 rows and 2 columns of the matrix.</summary>
-        [Native("mat3x2")] public static extern explicit operator Float3x2(Float3x3 value);
+        [Native("mat3x2"), GlslVersion(120, 100)] public static extern explicit operator Float3x2(Float3x3 value);
         /// <summary>The first 3 rows and 2 columns of the matrix.</summary>
-        [Native("mat3x2")] public static extern explicit operator Float3x2(Float3x4 value);
+        [Native("mat3x2"), GlslVersion(120, 100)] public static extern explicit operator Float3x2(Float3x4 value);
         /// <summary>The first 3 rows and 2 columns of the matrix.</summary>
-        [Native("mat3x2")] public static extern explicit operator Float3x2(Float4x2 value);
+        [Native("mat3x2"), GlslVersion(120, 100)] public static extern explicit operator Float3x2(Float4x2 value);
         /// <summary>The first 3 rows and 2 columns of the matrix.</summary>
-        [Native("mat3x2")] public static extern explicit operator Float3x2(Float4x3 value);
+        [Native("mat3x2"), GlslVersion(120, 100)] public static extern explicit operator Float3x2(Float4x3 value);
         /// <summary>The first 3 rows and 2 columns of the matrix.</summary>
-        [Native("mat3x2")] public static extern explicit operator Float3x2(Float4x4 value);
+        [Native("mat3x2"), GlslVersion(120, 100)] public static extern explicit operator Float3x2(Float4x4 value);
         /// <summary>A row of the matrix.</summary>
         [Native("[]")] public extern Float2 this[int row] { get; set; }
 
@@ -375,11 +375,11 @@ namespace CS2X
         [Native("mat3(vec3($1), vec3($1), vec3($1))")] public extern Float3x3(float value);
 
         /// <summary>The first 3 rows and 3 columns of the matrix.</summary>
-        [Native("mat3")] public static extern explicit operator Float3x3(Float3x4 value);
+        [Native("mat3"), GlslVersion(120, 100)] public static extern explicit operator Float3x3(Float3x4 value);
         /// <summary>The first 3 rows and 3 columns of the matrix.</summary>
-        [Native("mat3")] public static extern explicit operator Float3x3(Float4x3 value);
+        [Native("mat3"), GlslVersion(120, 100)] public static extern explicit operator Float3x3(Float4x3 value);
         /// <summary>The first 3 rows and 3 columns of the matrix.</summary>
-        [Native("mat3")] public static extern explicit operator Float3x3(Float4x4 value);
+        [Native("mat3"), GlslVersion(120, 100)] public static extern explicit operator Float3x3(Float4x4 value);
         /// <summary>A row of the matrix.</summary>
         [Native("[]")] public extern Float3 this[int row] { get; set; }
 
@@ -439,7 +439,7 @@ namespace CS2X
     /// GLSL counts a matrix by columns, and written that way a row, a cell and a list of all
     /// numbers are in GLSL what they are here (m[1], the second row, is m[1] there).
     /// </summary>
-    [Native("mat3x4")]
+    [Native("mat3x4"), GlslVersion(120, 300)]
     public struct Float3x4
     {
         [Native("[0][0]")] public float M11; [Native("[0][1]")] public float M12; [Native("[0][2]")] public float M13; [Native("[0][3]")] public float M14;
@@ -454,7 +454,7 @@ namespace CS2X
         [Native("mat3x4(vec4($1), vec4($1), vec4($1))")] public extern Float3x4(float value);
 
         /// <summary>The first 3 rows and 4 columns of the matrix.</summary>
-        [Native("mat3x4")] public static extern explicit operator Float3x4(Float4x4 value);
+        [Native("mat3x4"), GlslVersion(120, 100)] public static extern explicit operator Float3x4(Float4x4 value);
         /// <summary>A row of the matrix.</summary>
         [Native("[]")] public extern Float4 this[int row] { get; set; }
 
@@ -510,7 +510,7 @@ namespace CS2X
     /// GLSL counts a matrix by columns, and written that way a row, a cell and a list of all
     /// numbers are in GLSL what they are here (m[1], the second row, is m[1] there).
     /// </summary>
-    [Native("mat4x2")]
+    [Native("mat4x2"), GlslVersion(120, 300)]
     public struct Float4x2
     {
         [Native("[0][0]")] public float M11; [Native("[0][1]")] public float M12;
@@ -526,9 +526,9 @@ namespace CS2X
         [Native("mat4x2(vec2($1), vec2($1), vec2($1), vec2($1))")] public extern Float4x2(float value);
 
         /// <summary>The first 4 rows and 2 columns of the matrix.</summary>
-        [Native("mat4x2")] public static extern explicit operator Float4x2(Float4x3 value);
+        [Native("mat4x2"), GlslVersion(120, 100)] public static extern explicit operator Float4x2(Float4x3 value);
         /// <summary>The first 4 rows and 2 columns of the matrix.</summary>
-        [Native("mat4x2")] public static extern explicit operator Float4x2(Float4x4 value);
+        [Native("mat4x2"), GlslVersion(120, 100)] public static extern explicit operator Float4x2(Float4x4 value);
         /// <summary>A row of the matrix.</summary>
         [Native("[]")] public extern Float2 this[int row] { get; set; }
 
@@ -586,7 +586,7 @@ namespace CS2X
     /// GLSL counts a matrix by columns, and written that way a row, a cell and a list of all
     /// numbers are in GLSL what they are here (m[1], the second row, is m[1] there).
     /// </summary>
-    [Native("mat4x3")]
+    [Native("mat4x3"), GlslVersion(120, 300)]
     public struct Float4x3
     {
         [Native("[0][0]")] public float M11; [Native("[0][1]")] public float M12; [Native("[0][2]")] public float M13;
@@ -602,7 +602,7 @@ namespace CS2X
         [Native("mat4x3(vec3($1), vec3($1), vec3($1), vec3($1))")] public extern Float4x3(float value);
 
         /// <summary>The first 4 rows and 3 columns of the matrix.</summary>
-        [Native("mat4x3")] public static extern explicit operator Float4x3(Float4x4 value);
+        [Native("mat4x3"), GlslVersion(120, 100)] public static extern explicit operator Float4x3(Float4x4 value);
         /// <summary>A row of the matrix.</summary>
         [Native("[]")] public extern Float3 this[int row] { get; set; }
 

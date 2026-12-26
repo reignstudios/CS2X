@@ -18,7 +18,7 @@ namespace CS2X.Tests;
 /// </summary>
 public sealed class GlslCommandLineTests
 {
-    private const string VersionList = "glsl-4.60, glsl-4.50, glsl-4.40, glsl-4.30, glsl-4.20, glsl-4.10, glsl-4.00, glsl-3.30, glsl-es-3.20, glsl-es-3.10, glsl-es-3.00";
+    private const string VersionList = "glsl-4.60, glsl-4.50, glsl-4.40, glsl-4.30, glsl-4.20, glsl-4.10, glsl-4.00, glsl-3.30, glsl-1.50, glsl-1.40, glsl-1.30, glsl-1.20, glsl-1.10, glsl-es-3.20, glsl-es-3.10, glsl-es-3.00, glsl-es-1.00";
     private const string OwnArchitecture = "Its architecture is --arch glsl, which is also what it has without the option and is glsl-3.30 (glsl-4.50 with --compiler glslc), or one version of it: " + VersionList + ".";
     private const string ApiList = "The graphics APIs of the target glsl are: opengl (OpenGL, with --compiler driver), vulkan (Vulkan, with --compiler glslc); without the option it is the one of the compiler.";
 
@@ -194,8 +194,8 @@ public sealed class GlslCommandLineTests
     [InlineData("driver", "glsl-3.00", null, "cs2x: unknown architecture 'glsl-3.00' (--arch) of the target glsl. 3.00 is a version of GLSL ES and none of GLSL, whose versions are counted apart: GLSL ES 3.00, the language of OpenGL ES 3.0 and WebGL 2, is --arch glsl-es-3.00. " + OwnArchitecture)]
     [InlineData("driver", "GLSL-3.10", "opengl", "cs2x: unknown architecture 'GLSL-3.10' (--arch) of the target glsl. 3.10 is a version of GLSL ES and none of GLSL, whose versions are counted apart: GLSL ES 3.10, the language of OpenGL ES 3.1, is --arch glsl-es-3.10. " + OwnArchitecture)]
     [InlineData("glslc", "glsl-es-4.50", null, "cs2x: unknown architecture 'glsl-es-4.50' (--arch) of the target glsl. 4.50 is a version of GLSL and none of GLSL ES, whose versions are counted apart: GLSL 4.50, the language of OpenGL 4.5, is --arch glsl-4.50. " + OwnArchitecture)]
-    [InlineData("driver", "glsl-1.20", null, "cs2x: unknown architecture 'glsl-1.20' (--arch) of the target glsl. " + OwnArchitecture)]
-    [InlineData("driver", "glsl-es-1.00", null, "cs2x: unknown architecture 'glsl-es-1.00' (--arch) of the target glsl. " + OwnArchitecture)]
+    [InlineData("driver", "glsl-2.00", null, "cs2x: unknown architecture 'glsl-2.00' (--arch) of the target glsl. " + OwnArchitecture)]
+    [InlineData("driver", "glsl-es-2.00", null, "cs2x: unknown architecture 'glsl-es-2.00' (--arch) of the target glsl. " + OwnArchitecture)]
     [InlineData("driver", "glsl-330", null, "cs2x: unknown architecture 'glsl-330' (--arch) of the target glsl. " + OwnArchitecture)]
     // A version without the words a shader for Vulkan needs.
     [InlineData("glslc", "glsl-3.30", null, "cs2x: GLSL 3.30 is not compiled for Vulkan: a shader for Vulkan says in its source where everything is bound, which GLSL has from 4.20 on and GLSL ES from 3.10 on. The versions for Vulkan are: glsl-4.20, glsl-4.30, glsl-4.40, glsl-4.50, glsl-4.60, glsl-es-3.10, glsl-es-3.20.")]
@@ -297,7 +297,7 @@ public sealed class GlslCommandLineTests
         Assert.Equal(0, targets.ExitCode);
         string line = targets.Output.Split('\n').Single(each => each.StartsWith("glsl ", StringComparison.Ordinal));
         Assert.EndsWith("; architecture (--arch): glsl; named by: --compiler driver or glslc; graphics APIs (--target): opengl, vulkan; versions (--arch): " + VersionList, line);
-        Assert.Contains("\nFor the target glsl, --arch glsl, and no --arch, is glsl-3.30 (GLSL 3.30: OpenGL 3.3, the oldest GLSL of CS2X).\n", targets.Output);
+        Assert.Contains("\nFor the target glsl, --arch glsl, and no --arch, is glsl-3.30 (GLSL 3.30: OpenGL 3.3, and what a shader for OpenGL is written in that names no version).\n", targets.Output);
         Assert.Contains("\nFor the target glsl with --compiler glslc, --arch glsl, and no --arch, is glsl-4.50 (GLSL 4.50: OpenGL 4.5, and what a shader for Vulkan is written in that names no version).\n", targets.Output);
         Assert.Contains("\nFor the target glsl, no --target is the graphics API of the compiler: --compiler driver is --target opengl (OpenGL), --compiler glslc is --target vulkan (Vulkan).\n", targets.Output);
 

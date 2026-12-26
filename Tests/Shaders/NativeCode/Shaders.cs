@@ -4,7 +4,12 @@ namespace Demo
 {
     public static class Hlsl
     {
+#if CS2X_GLSL_ES_1_00
+        // GLSL ES 1.00 has the slopes of a value as an extension only.
+        [Native("abs")]
+#else
         [Native("fwidth")]
+#endif
         public static extern float Width(float value);
 
         [Native("smoothstep")]
@@ -30,7 +35,9 @@ namespace Demo
     {
         public Float4x4 WorldViewProjection;
 
-#if CS2X_GLSL
+#if CS2X_GLSL_ES_1_00
+        [Native("fract")]
+#elif CS2X_GLSL
         [Native("dFdx")]
 #else
         [Native("ddx")]

@@ -43,12 +43,16 @@ internal static class GlslTestEnvironment
     /// <summary>
     /// The shader projects of the tests that are shaders of GLSL, in every version: where one
     /// uses what a version does not have (a double, which GLSL has from 4.00 on and GLSL ES
-    /// never), its source asks for the version. Long is none of them: GLSL has no integer of
-    /// 64 bits.
+    /// never; an unsigned integer, which the versions before GLSL 1.30 and GLSL ES 3.00 lack),
+    /// its source asks for the version. Long is none of them: GLSL has no integer of 64 bits.
+    /// Layers is all about a texture of layers, which GLSL has from 1.30 on and GLSL ES from
+    /// 3.00 on, so it is a project of those versions.
     /// </summary>
     public static IEnumerable<string> Projects(GlslVersion version)
     {
-        return new[] { "Arrays", "Features", "Interstage", "Language", "Layers", "Locals", "NativeCode", "NativeMembers", "Simple", "Textured" };
+        var projects = new List<string> { "Arrays", "Features", "Interstage", "Language", "Locals", "NativeCode", "NativeMembers", "Simple", "Textured" };
+        if (version.IsAtLeast(130, 300)) projects.Insert(4, "Layers");
+        return projects;
     }
 
     private static string Folder(string project, string version, ShaderApi api)
@@ -137,8 +141,8 @@ internal static class GlslTestEnvironment
         return ProcessRunner.Run(Glslang(), options.Concat(files).ToList(), Path.GetDirectoryName(files[0]), null, TimeSpan.FromMinutes(2));
     }
 
-    /// <summary>The version of OpenGL or of OpenGL ES a version of the language is the one of: GLSL 3.30 is OpenGL 3.3, GLSL ES 3.00 is OpenGL ES 3.0.</summary>
-    public static (int Major, int Minor) ApiVersion(GlslVersion version) => (version.Major, version.Minor / 10);
+    /// <summary>The version of OpenGL or of OpenGL ES a version of the language is the one of: GLSL 3.30 is OpenGL 3.3, GLSL 1.10 is OpenGL 2.0, GLSL ES 1.00 is OpenGL ES 2.0.</summary>
+    public static (int Major, int Minor) ApiVersion(GlslVersion version) => (version.ApiMajor, version.ApiMinor);
 
     /// <summary>
     /// Runs <paramref name="work"/> with the OpenGL driver of this machine, in a context of the

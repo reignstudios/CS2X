@@ -54,6 +54,11 @@ internal sealed partial class GlslShaderWriter
     private string RemainderHelper(IRType type)
     {
         string name = TypeName(type);
+        if (name != "int" && !_version.HasIntegersWithBits)
+        {
+            // Before GLSL 1.30 and GLSL ES 3.00 there is no trunc: what is cut off is what is rounded down of the size, with the sign.
+            return Helper("remainder " + name, "remainder", function => $"{name} {function}({name} x, {name} y)\n{{\n    {name} q = x / y;\n    return x - y * (sign(q) * floor(abs(q)));\n}}\n");
+        }
         string quotient = name == "int" ? "(x / y)" : "trunc(x / y)";
         return Helper("remainder " + name, "remainder", function => $"{name} {function}({name} x, {name} y)\n{{\n    return x - y * {quotient};\n}}\n");
     }
@@ -260,7 +265,15 @@ internal sealed partial class GlslShaderWriter
             foreach (IRLocal local in method.Locals)
             {
                 if (_scopes.ContainsKey(local)) continue;
-                if (local.Type.Kind == IRTypeKind.Array) Line($"{ArrayDeclarator(local)} = {_w.ZeroArray(local.Type.ElementType!, ArrayLength(local))};");
+                if (local.Type.Kind == IRTypeKind.Array)
+                {
+                    ZeroArrayLocal(local, true);
+                }
+                else if (InPlace(local.Type))
+                {
+                    Line($"{_w.TypeName(local.Type)} {_locals[local]};");
+                    ZeroInPlace(_locals[local], local.Type);
+                }
                 else Line($"{_w.TypeName(local.Type)} {_locals[local]} = {Bare(_w.Zero(local.Type))};");
             }
 
@@ -372,6 +385,13 @@ internal sealed partial class GlslShaderWriter
             {
                 DeclareArray(declaration.Local, initializer);
             }
+            else if (InPlace(declaration.Local.Type))
+            {
+                // A struct with an array in it, where an array is no value: it is declared, and set to zero field by field.
+                if (_scopes.ContainsKey(declaration.Local)) Line($"{_w.TypeName(declaration.Local.Type)} {name};");
+                if (initializer is IRDefault or IRNewObject { Constructor: null }) ZeroInPlace(name, declaration.Local.Type);
+                else if (initializer != null) throw CopiesArray(declaration.Local.Type);
+            }
             else if (_scopes.ContainsKey(declaration.Local))
             {
                 Line(initializer != null
@@ -461,18 +481,70 @@ internal sealed partial class GlslShaderWriter
             bool declares = _scopes.ContainsKey(local);
             if (creation.Elements == null)
             {
-                string zero = _w.ZeroArray(local.Type.ElementType!, ArrayLength(local));
-                Line(declares ? $"{ArrayDeclarator(local)} = {zero};" : $"{name} = {zero};");
+                ZeroArrayLocal(local, declares);
             }
-            else if (declares)
+            else if (declares && _w._version.HasArrayValues)
             {
                 Line($"{ArrayDeclarator(local)} = {ArrayOf(local, creation.Elements)};");
             }
             else
             {
+                // Without arrays as values the local is declared and then filled.
+                if (declares) Line($"{ArrayDeclarator(local)};");
+
                 // The local was declared at the start of the function: the list of values is a list of stores.
                 for (int i = 0; i < creation.Elements.Count; i++) Line($"{name}[{i.ToString(CultureInfo.InvariantCulture)}] = {Bare(Expression(creation.Elements[i]))};");
             }
+        }
+
+        /// <summary>True for a struct with an array in it in a version that has no array as a value: it is never written as a value, only field by field.</summary>
+        private bool InPlace(IRType type) => !_w._version.HasArrayValues && HoldsArray(type);
+
+        private GlslEmitException CopiesArray(IRType type)
+        {
+            return Error($"a value of the struct '{type.Name}', which has an array in it, is copied. {_w._version.DisplayName} has an array only as its elements: set the fields one by one. GLSL has arrays as values from 1.20 on and GLSL ES from 3.00 on.");
+        }
+
+        /// <summary>Sets a variable that is a struct with an array in it to zero: field by field, and an array element by element.</summary>
+        private void ZeroInPlace(string target, IRType type)
+        {
+            foreach (IRField field in type.Fields)
+            {
+                string member = target + "." + FieldName(field);
+                if (field.Type.Kind == IRTypeKind.Array) ZeroElements(member, field.Type.ElementType!, _w.FieldLength(type, field));
+                else if (HoldsArray(field.Type)) ZeroInPlace(member, field.Type);
+                else Line($"{member} = {Bare(_w.Zero(field.Type))};");
+            }
+        }
+
+        private void ZeroElements(string array, IRType elementType, int length)
+        {
+            string? zero = HoldsArray(elementType) ? null : Bare(_w.Zero(elementType));
+            for (int i = 0; i < length; i++)
+            {
+                string element = $"{array}[{i.ToString(CultureInfo.InvariantCulture)}]";
+                if (zero == null) ZeroInPlace(element, elementType);
+                else Line($"{element} = {zero};");
+            }
+        }
+
+        /// <summary>
+        /// A local that is an array of zeros. Where GLSL has no array as a value (before 1.20,
+        /// and GLSL ES before 3.00) there is no constructor for one: the local is declared and
+        /// its elements are set one by one.
+        /// </summary>
+        private void ZeroArrayLocal(IRLocal local, bool declares)
+        {
+            string name = _locals[local];
+            int length = ArrayLength(local);
+            if (_w._version.HasArrayValues)
+            {
+                string zeros = _w.ZeroArray(local.Type.ElementType!, length);
+                Line(declares ? $"{ArrayDeclarator(local)} = {zeros};" : $"{name} = {zeros};");
+                return;
+            }
+            if (declares) Line($"{ArrayDeclarator(local)};");
+            ZeroElements(name, local.Type.ElementType!, length);
         }
 
         /// <summary>The length of an array, which is a constant in GLSL: of a local the length it is made with, of a field its [ArrayLength].</summary>
@@ -596,6 +668,18 @@ internal sealed partial class GlslShaderWriter
                 throw Error("a 'continue' stands in a switch over something that is no integer, which leaves a section before its end. GLSL has a switch over integers only, and the loop that stands for this one would take the 'continue'. Write the switch as if and else, or end each section with its break only.");
             }
             _blocks[block] = true;
+            if (_w._version.IsEs100)
+            {
+                // Of the loops of GLSL ES 1.00 every OpenGL ES 2.0 has to run only a "for" that counts to a constant.
+                string once = Local("once");
+                Line($"for (int {once} = 0; {once} < 1; {once}++)");
+                Line("{");
+                _indent++;
+                foreach (IRStatement each in block.Statements) Statement(each);
+                _indent--;
+                Line("}");
+                return;
+            }
             Line("do");
             Line("{");
             _indent++;
@@ -702,6 +786,14 @@ internal sealed partial class GlslShaderWriter
                     foreach (IRExpression effect in sequence.Effects) ExpressionStatement(effect);
                     if (sequence.Value is not (IRLocalReference or IRParameterReference or IRLiteral or IRDefault)) ExpressionStatement(sequence.Value);
                     break;
+                case IRAssignment { Value: IRNewArray { Elements: null } made } assignment when !_w._version.HasArrayValues && ConstantLength(made) is int count:
+                    // "kernel.Weights = new float[3];" where an array is no value: the elements are set to zero one by one.
+                    ZeroElements(Expression(assignment.Target), made.Type.ElementType!, count);
+                    break;
+                case IRAssignment assignment when InPlace(assignment.Target.Type):
+                    if (assignment.Value is not (IRDefault or IRNewObject { Constructor: null })) throw CopiesArray(assignment.Target.Type);
+                    ZeroInPlace(Expression(assignment.Target), assignment.Target.Type);
+                    break;
                 case IRConditional { Type.Kind: IRTypeKind.Void } conditional:
                     Line($"if ({Bare(Expression(conditional.Condition))})");
                     Line("{");
@@ -763,6 +855,7 @@ internal sealed partial class GlslShaderWriter
                 case IRNewObject creation:
                     return New(creation);
                 case IRUnary unary:
+                    if (unary.Operator == IRUnaryOperator.BitwiseNot) RequireBits();
                     return $"({UnarySymbol(unary.Operator)}{Expression(unary.Operand)})";
                 case IRBinary binary:
                     return Binary(binary.Operator, binary.Left.Type, Expression(binary.Left), Expression(binary.Right));
@@ -775,6 +868,7 @@ internal sealed partial class GlslShaderWriter
                         {
                             return $"({target} = {Bare(Binary(compound.Operator, compound.Target.Type, target, Expression(compound.Value)))})";
                         }
+                        if (IsOfBits(compound.Operator)) RequireBits();
                         return $"({target} {BinarySymbol(compound.Operator)}= {Bare(Expression(compound.Value))})";
                     }
                 case IRIncrement increment:
@@ -853,9 +947,13 @@ internal sealed partial class GlslShaderWriter
         /// A real number. One that is no number, or has no end, is made of its bits: GLSL has
         /// no word for it, and a division by zero is not everywhere what it is in C#.
         /// </summary>
-        private static string Real(double value, string text, bool isDouble)
+        private string Real(double value, string text, bool isDouble)
         {
             string? bits = double.IsNaN(value) ? "2143289344u" : double.IsPositiveInfinity(value) ? "2139095040u" : double.IsNegativeInfinity(value) ? "4286578688u" : null;
+            if (bits != null && !_w._version.HasBitsOfFloats)
+            {
+                throw Error($"a number that is none, or one without an end, is written (NaN, infinity). {_w._version.DisplayName} has no way to write one: a number is made of its bits from GLSL 3.30 and GLSL ES 3.00 on.");
+            }
             if (bits != null) return isDouble ? $"double(uintBitsToFloat({bits}))" : $"uintBitsToFloat({bits})";
             if (text.IndexOf('.') < 0 && text.IndexOf('E') < 0 && text.IndexOf('e') < 0) text += ".0";
             if (isDouble) text += "lf";
@@ -912,12 +1010,31 @@ internal sealed partial class GlslShaderWriter
         /// <summary>An operation of two values of the type <paramref name="type"/>, which are written already.</summary>
         private string Binary(IRBinaryOperator op, IRType type, string left, string right)
         {
-            if (!IsWrittenOut(op, type)) return $"({left} {BinarySymbol(op)} {right})";
+            if (!IsWrittenOut(op, type))
+            {
+                if (IsOfBits(op)) RequireBits();
+                return $"({left} {BinarySymbol(op)} {right})";
+            }
             if (op == IRBinaryOperator.Remainder) return $"{_w.RemainderHelper(type)}({Bare(left)}, {Bare(right)})";
 
             // "a & b" of two bools computes both, where "a && b" may leave b out: the bits of GLSL are those of integers.
             if (op == IRBinaryOperator.ExclusiveOr) return $"({left} ^^ {right})";
+
+            // Where the integers have no bits, 0 and 1 are multiplied for "and" and added for "or".
+            if (!_w._version.HasIntegersWithBits) return $"((int({Bare(left)}) {(op == IRBinaryOperator.BitwiseAnd ? "*" : "+")} int({Bare(right)})) != 0)";
             return $"((int({Bare(left)}) {BinarySymbol(op)} int({Bare(right)})) != 0)";
+        }
+
+        private static bool IsOfBits(IRBinaryOperator op)
+        {
+            return op is IRBinaryOperator.ShiftLeft or IRBinaryOperator.ShiftRight or IRBinaryOperator.BitwiseAnd or IRBinaryOperator.BitwiseOr or IRBinaryOperator.ExclusiveOr;
+        }
+
+        /// <summary>The operators on the bits of an integer, which GLSL has from 1.30 on and GLSL ES from 3.00 on.</summary>
+        private void RequireBits()
+        {
+            if (_w._version.HasIntegersWithBits) return;
+            throw Error($"an operator on the bits of an integer is used (&, |, ^, ~, <<, >>). {_w._version.DisplayName} has none: an integer is a number without bits before GLSL 1.30 and GLSL ES 3.00.");
         }
 
         /// <summary>
@@ -983,7 +1100,7 @@ internal sealed partial class GlslShaderWriter
         /// <summary>A constructor of the core library: the constructor of GLSL ("vec4(a, b)"), or what its [Native] attribute writes.</summary>
         private string Construct(IRMethod constructor, IReadOnlyList<IRExpression> arguments)
         {
-            string native = constructor.NativeName ?? throw Error($"the constructor of '{constructor.DeclaringType.Name}' has no GLSL name.");
+            string native = _w.NativeOf(constructor) ?? throw Error($"the constructor of '{constructor.DeclaringType.Name}' has no GLSL name.");
             return IsTemplate(native) ? Template(constructor, native, arguments, null) : $"{native}({Arguments(arguments)})";
         }
 
@@ -1040,7 +1157,7 @@ internal sealed partial class GlslShaderWriter
         private string Native(IRCall call)
         {
             IRMethod method = call.Method;
-            string native = method.NativeName ?? throw Error($"'{method.DeclaringType.Name}.{method.Name}' is extern and has no GLSL name.");
+            string native = _w.NativeOf(method) ?? throw Error($"'{method.DeclaringType.Name}.{method.Name}' is extern and has no GLSL name.");
             IReadOnlyList<IRExpression> arguments = call.Arguments;
 
             if (method.Kind == IRMethodKind.Constructor) return Construct(method, arguments);

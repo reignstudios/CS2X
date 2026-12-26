@@ -121,7 +121,13 @@ public sealed class GlslTargetTests
             {
                 string? vertex = shader.Sources.FirstOrDefault(source => source.Stage == ShaderStage.Vertex)?.Text;
                 string? pixel = shader.Sources.FirstOrDefault(source => source.Stage == ShaderStage.Pixel)?.Text;
-                built.Add((shader, driver.Build(vertex, pixel), $"{driver.Renderer}, {driver.Version}"));
+
+                // Where the source of a version cannot give an input or a color its number, the program does, by the
+                // name and the number the metadata has, before it links: what a program that draws with the shader does.
+                (string Name, int Location)[] inputs = (shader.Metadata.VertexInputs ?? Array.Empty<ShaderElement>()).Select(input => ("in_" + input.Name, input.Location)).ToArray();
+                (string Name, int Location)[] colors = Colors(shader.Metadata);
+                built.Add((shader, driver.Build(vertex, pixel, language.HasLocations ? null : inputs, language.HasLocations || !language.HasInAndOut ? null : colors, colors.Select(color => color.Name).ToArray()),
+                    $"{driver.Renderer}, {driver.Version}"));
             }
             return built;
         });
@@ -130,9 +136,37 @@ public sealed class GlslTargetTests
         {
             Assert.True(result.Error == null, $"{shader.Name}, {version}, {driver}: {result.Error}");
             if (shader.Sources.Count < 2) continue;
+            ShaderMetadataDesc metadata = shader.Metadata;
+
+            // Every input the program reads is at the number the metadata has for it, and every color at its target.
+            foreach ((string name, int location) in result.Attributes)
+            {
+                ShaderElement input = Assert.Single(metadata.VertexInputs, each => "in_" + each.Name == name);
+                Assert.True(input.Location == location, $"{shader.Name}, {version}: the input '{name}' is at {location} in the driver and at {input.Location} in the metadata");
+            }
+            if (language.HasInAndOut)
+            {
+                Assert.Equal(Colors(metadata).OrderBy(color => color.Location).Select(color => $"{color.Name} at {color.Location}"), result.Outputs.OrderBy(color => color.Value).Select(color => $"{color.Key} at {color.Value}"));
+            }
+
+            if (!language.HasUniformBlocks)
+            {
+                // A version without uniform blocks: every constant is a uniform the program sets by its name, and a
+                // constant of a buffer has the name of the buffer in front. The driver lists those the stages read.
+                var names = new HashSet<string>((metadata.Constants ?? Array.Empty<ShaderConstant>()).Select(constant => constant.Name), StringComparer.Ordinal);
+                foreach (ShaderConstantBuffer buffer in metadata.ConstantBuffers ?? Array.Empty<ShaderConstantBuffer>())
+                {
+                    names.UnionWith(buffer.Constants.Select(constant => buffer.Name + "." + constant.Name));
+                }
+                names.UnionWith((metadata.Textures ?? Array.Empty<ShaderTextureInfo>()).Select(texture => texture.Name));
+                Assert.Empty(result.Blocks);
+                Assert.NotEmpty(result.Uniforms);
+                Assert.All(result.Uniforms, uniform => Assert.True(names.Contains(ConstantName(uniform)), $"{shader.Name}, {version}: the driver ({driver}) has the uniform '{uniform}', and the metadata has\n{string.Join("\n", names.OrderBy(each => each, StringComparer.Ordinal))}"));
+                Assert.Equal(-1, metadata.ConstantsSlot);
+                continue;
+            }
 
             // The blocks the linked program has are those the metadata says a stage reads, each as large as it says.
-            ShaderMetadataDesc metadata = shader.Metadata;
             var described = new Dictionary<string, (int Size, ShaderConstant[] Constants)>(StringComparer.Ordinal);
             ShaderConstant[] loose = metadata.Constants ?? Array.Empty<ShaderConstant>();
             if (loose.Any(constant => constant.Stages != ShaderStages.None)) described.Add(GlslShaderWriterNames.GlobalsBlock, (metadata.ConstantsSize, loose));
@@ -160,10 +194,16 @@ public sealed class GlslTargetTests
         }
     }
 
+    /// <summary>The colors a pixel function writes, as the names its stage has for them and the numbers of their targets.</summary>
+    private static (string Name, int Location)[] Colors(ShaderMetadataDesc metadata)
+    {
+        return (metadata.PixelOutputs ?? Array.Empty<ShaderElement>()).Where(output => output.Location >= 0).Select(output => ("out_" + output.Name, output.Location)).ToArray();
+    }
+
     [Fact]
     public void A_context_of_the_driver_is_of_the_API_the_version_is_the_language_of()
     {
-        foreach (string version in new[] { "glsl-3.30", "glsl-4.60", "glsl-es-3.00" })
+        foreach (string version in new[] { "glsl-1.10", "glsl-1.50", "glsl-3.30", "glsl-4.60", "glsl-es-1.00", "glsl-es-3.00" })
         {
             GlslVersion language = GlslTestEnvironment.Find(version);
             string said = GlslTestEnvironment.WithDriver(language, driver => driver.Version + "|" + driver.LanguageVersion);
@@ -324,7 +364,11 @@ public sealed class GlslTargetTests
     [Fact]
     public void The_versions_are_those_of_GLSL_and_of_GLSL_ES_each_under_its_own_name()
     {
-        Assert.Equal(new[] { "glsl-3.30", "glsl-4.00", "glsl-4.10", "glsl-4.20", "glsl-4.30", "glsl-4.40", "glsl-4.50", "glsl-4.60", "glsl-es-3.00", "glsl-es-3.10", "glsl-es-3.20" }, GlslTestEnvironment.Versions());
+        Assert.Equal(new[]
+        {
+            "glsl-1.10", "glsl-1.20", "glsl-1.30", "glsl-1.40", "glsl-1.50", "glsl-3.30", "glsl-4.00", "glsl-4.10", "glsl-4.20", "glsl-4.30", "glsl-4.40", "glsl-4.50", "glsl-4.60",
+            "glsl-es-1.00", "glsl-es-3.00", "glsl-es-3.10", "glsl-es-3.20"
+        }, GlslTestEnvironment.Versions());
 
         GlslVersion desktop = GlslTestEnvironment.Find("glsl-3.30");
         Assert.False(desktop.Es);
@@ -338,8 +382,152 @@ public sealed class GlslTargetTests
         string unknown = GlslVersion.Unknown("glsl-3.00");
         Assert.Contains("'glsl-3.00' is no version of GLSL: 3.00 is a version of GLSL ES", unknown);
         Assert.Contains("which is named 'glsl-es-3.00'", unknown);
-        Assert.Null(GlslVersion.Find("glsl-1.20"));
-        Assert.StartsWith("'glsl-1.20' is no version of GLSL that CS2X writes. The versions are: glsl-3.30, ", GlslVersion.Unknown("glsl-1.20"));
+        Assert.Null(GlslVersion.Find("glsl-2.00"));
+        Assert.StartsWith("'glsl-2.00' is no version of GLSL that CS2X writes. The versions are: glsl-1.10, ", GlslVersion.Unknown("glsl-2.00"));
+
+        // The oldest of each language, and the first line each has: a version before 1.50 has no profile to name, and GLSL ES 1.00 no "es".
+        Assert.Equal(new[] { "110", "120", "130", "140", "150 core", "330 core" }, GlslVersion.All.Where(version => !version.Es).Take(6).Select(version => version.Directive));
+        Assert.Equal(new[] { "100", "300 es" }, GlslVersion.All.Where(version => version.Es).Take(2).Select(version => version.Directive));
+
+        // Each is the language of one version of its API.
+        Assert.Equal(new[] { "2.0", "2.1", "3.0", "3.1", "3.2", "3.3", "4.0", "4.1", "4.2", "4.3", "4.4", "4.5", "4.6" }, GlslVersion.All.Where(version => !version.Es).Select(version => $"{version.ApiMajor}.{version.ApiMinor}"));
+        Assert.Equal(new[] { "2.0", "3.0", "3.1", "3.2" }, GlslVersion.All.Where(version => version.Es).Select(version => $"{version.ApiMajor}.{version.ApiMinor}"));
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // The versions before GLSL 3.30 and GLSL ES 3.00
+    // ---------------------------------------------------------------------------------------------
+
+    [Fact]
+    public void The_oldest_versions_name_inputs_and_outputs_with_the_words_they_have()
+    {
+        // GLSL 1.10 and 1.20 and GLSL ES 1.00: attribute and varying, one color written to gl_FragColor, constants as uniforms by name.
+        foreach (string version in new[] { "glsl-1.10", "glsl-1.20", "glsl-es-1.00" })
+        {
+            string vertex = GlslTestEnvironment.Source("Simple", "Simple", ShaderStage.Vertex, version);
+            string pixel = GlslTestEnvironment.Source("Simple", "Simple", ShaderStage.Pixel, version);
+            Assert.Contains("\nattribute vec3 in_Position;\nattribute vec2 in_UV;\nattribute vec4 in_Color;\nvarying vec2 io_TEXCOORD0;\nvarying vec4 io_COLOR0;\n", vertex);
+            Assert.Contains("\nuniform mat4 WorldViewProjection;\n", vertex);
+            Assert.Contains("\nuniform vec4 Tint;\nuniform float Fade;\n", pixel);
+            Assert.Contains("\nvarying vec2 io_TEXCOORD0;\nvarying vec4 io_COLOR0;\n", pixel);
+            Assert.Contains("    gl_FragColor = Pixel(stage_input);\n", pixel);
+            Assert.Contains("texture2D(Diffuse, input_.UV)", pixel);
+            Assert.All(new[] { vertex, pixel }, source => Assert.DoesNotContain("layout", source));
+            Assert.All(new[] { vertex, pixel }, source => Assert.DoesNotContain("Globals", source));
+
+            // Without a block the constants have no slot; where each lies in the bytes a program keeps them in, the metadata still says.
+            ShaderMetadata metadata = GlslTestEnvironment.Metadata("Simple", "Simple", version);
+            Assert.Equal(-1, metadata.ConstantsSlot);
+            Assert.Equal(96, metadata.ConstantsSize);
+            Assert.Equal(new[] { 0, 1, 2 }, metadata.VertexInputs.Select(input => input.Location));
+        }
+
+        // GLSL 1.30: in and out, a color under its own name, the functions of textures without the kind in their names; still no block and no numbers.
+        string vertex130 = GlslTestEnvironment.Source("Simple", "Simple", ShaderStage.Vertex, "glsl-1.30");
+        string pixel130 = GlslTestEnvironment.Source("Simple", "Simple", ShaderStage.Pixel, "glsl-1.30");
+        Assert.StartsWith("#version 130\n", vertex130);
+        Assert.Contains("\nin vec3 in_Position;\nin vec2 in_UV;\nin vec4 in_Color;\nout vec2 io_TEXCOORD0;\nout vec4 io_COLOR0;\n", vertex130);
+        Assert.Contains("\nuniform vec4 Tint;\nuniform float Fade;\n", pixel130);
+        Assert.Contains("\nout vec4 out_Target;\n", pixel130);
+        Assert.Contains("texture(Diffuse, input_.UV)", pixel130);
+        Assert.DoesNotContain("layout", vertex130 + pixel130);
+        Assert.Equal(-1, GlslTestEnvironment.Metadata("Simple", "Simple", "glsl-1.30").ConstantsSlot);
+
+        // GLSL 1.40 and 1.50: the blocks of every later version, and still no numbers in the source.
+        foreach (string version in new[] { "glsl-1.40", "glsl-1.50" })
+        {
+            string vertex = GlslTestEnvironment.Source("Simple", "Simple", ShaderStage.Vertex, version);
+            string pixel = GlslTestEnvironment.Source("Simple", "Simple", ShaderStage.Pixel, version);
+            Assert.StartsWith(version == "glsl-1.40" ? "#version 140\n" : "#version 150 core\n", vertex);
+            Assert.Contains("\nlayout(std140, row_major) uniform Globals\n", vertex);
+            Assert.Contains("\nin vec3 in_Position;\n", vertex);
+            Assert.Contains("\nout vec4 out_Target;\n", pixel);
+            Assert.DoesNotContain("layout(location", vertex + pixel);
+            Assert.Equal(0, GlslTestEnvironment.Metadata("Simple", "Simple", version).ConstantsSlot);
+        }
+    }
+
+    [Fact]
+    public void The_oldest_versions_write_what_they_have_no_word_for()
+    {
+        // Several colors: gl_FragData, which GLSL ES 1.00 has one element of.
+        string colors = GlslTestEnvironment.Source("Features", "Features", ShaderStage.Pixel, "glsl-1.10");
+        Assert.Contains("    gl_FragData[0] = stage_output.Color;\n    gl_FragData[1] = stage_output.Bright;\n", colors);
+
+        // A buffer of constants is a uniform of its struct, under the name of the buffer.
+        Assert.Contains("\nuniform Scene_2 Scene;\nuniform Light Lamp;\n", colors);
+        ShaderMetadata metadata = GlslTestEnvironment.Metadata("Features", "Features", "glsl-1.10");
+        Assert.Contains(metadata.ConstantBuffers, buffer => buffer.Name == "Scene");
+
+        // An array is no value before GLSL 1.20 and GLSL ES 3.00: a local is declared and then set element by element, and so is a struct that holds one.
+        foreach (string version in new[] { "glsl-1.10", "glsl-es-1.00" })
+        {
+            string locals = GlslTestEnvironment.Source("Locals", "Locals", ShaderStage.Pixel, version);
+            Assert.Contains("    float weights[3];\n    weights[0] = 0.25;\n    weights[1] = 0.5;\n    weights[2] = 0.25;\n", locals);
+            Assert.Contains("    Kernel kernel;\n    kernel.Weights[0] = 0.0;\n    kernel.Weights[1] = 0.0;\n    kernel.Weights[2] = 0.0;\n    kernel.Scale = Gain;\n", locals);
+            Assert.DoesNotContain("float[3](", locals);
+        }
+        Assert.Contains("float[3](0.25, 0.5, 0.25)", GlslTestEnvironment.Source("Locals", "Locals", ShaderStage.Pixel, "glsl-1.20"));
+
+        // The remainder of two floats as C# has it, without the function that cuts a number off, which is of GLSL 1.30.
+        string language = GlslTestEnvironment.Source("Language", "Probe", ShaderStage.Pixel, "glsl-1.20");
+        Assert.Contains("    float q = x / y;\n    return x - y * (sign(q) * floor(abs(q)));\n", language);
+        Assert.DoesNotContain("trunc(", language);
+        string newer = GlslTestEnvironment.Source("Language", "Probe", ShaderStage.Pixel, "glsl-1.30");
+        Assert.Contains("    return x - y * trunc(x / y);\n", newer);
+
+        // "a & b" and "a | b" of two bools compute both sides: with the bits of integers where the version has them, with a product and a sum where not.
+        Assert.Contains("(int((int(found > 0.0) * int(limit > 0.0)) != 0) + int(n > 2)) != 0;", language);
+        Assert.Contains("(int((int(found > 0.0) & int(limit > 0.0)) != 0) | int(n > 2)) != 0;", newer);
+
+        // GLSL ES 1.00 names the precision in both stages alike, the highest the pixel stage of the hardware has.
+        foreach (ShaderStage stage in new[] { ShaderStage.Vertex, ShaderStage.Pixel })
+        {
+            string source = GlslTestEnvironment.Source("Simple", "Simple", stage, "glsl-es-1.00");
+            Assert.StartsWith("#version 100\n", source);
+            Assert.Contains("#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\nprecision highp int;\n", source);
+            Assert.Contains("#else\nprecision mediump float;\nprecision mediump int;\n", source);
+        }
+        Assert.DoesNotContain("precision", GlslTestEnvironment.Source("Simple", "Simple", ShaderStage.Pixel, "glsl-1.10"));
+
+        // A loop that runs once, which a function with several returns is written as, is a "for" with constants in GLSL ES
+        // 1.00: the one loop its specification makes every hardware compile (appendix A). The other versions have a "do".
+        Assert.Contains("for (int once = 0; once < 1; once++)", GlslTestEnvironment.Source("Features", "Features", ShaderStage.Pixel, "glsl-es-1.00"));
+        Assert.DoesNotContain("int once", GlslTestEnvironment.Source("Features", "Features", ShaderStage.Pixel, "glsl-1.10"));
+    }
+
+    [Fact]
+    public void The_oldest_versions_refuse_what_they_lack()
+    {
+        const string project = "GlslDiagnostics/OldVersions";
+        Match version = VersionLine.Match(File.ReadLines(Path.Combine(HlslTestEnvironment.ProjectDirectory(project), "Shaders.cs")).First());
+        Assert.True(version.Success);
+        Assert.Equal("glsl-1.10", version.Groups["name"].Value);
+        AssertReportsExactly(project, "glsl-1.10");
+
+        AssertReports(project, "glsl-1.10", "CS2X1054", "'uint' needs GLSL 1.30 or GLSL ES 3.00 (before them GLSL has no unsigned integer), and the shaders are built for GLSL 1.10");
+        AssertReports(project, "glsl-1.10", "CS2X1054", "An operator on the bits of an integer (&, |, ^, ~, <<, >>) needs GLSL 1.30 or GLSL ES 3.00");
+        AssertReports(project, "glsl-1.10", "CS2X1054", "'Float3x4' needs GLSL 1.20 or GLSL ES 3.00");
+        AssertReports(project, "glsl-1.10", "CS2X1054", "'Float3x3.explicit operator Float3x3(Float4x4)' needs GLSL 1.20 or GLSL ES 1.00");
+        AssertReports(project, "glsl-1.10", "CS2X1054", "Returning the struct 'Kernel', which has an array in it, needs GLSL 1.20 or GLSL ES 3.00");
+        AssertReports(project, "glsl-1.10", "CS2X1054", "Copying the struct 'Kernel', which has an array in it, needs GLSL 1.20 or GLSL ES 3.00");
+        AssertReports(project, "glsl-1.10", "CS2X1054", "A constant that is not a number, or is one without an end, needs GLSL 3.30 or GLSL ES 3.00");
+        AssertReports(project, "glsl-1.10", "CS2X1054", "'Texture2D.SampleLevel(SamplerState, Float2, float)' needs GLSL 1.30 or GLSL ES 3.00");
+        AssertReports(project, "glsl-1.10", "CS2X1054", "'Shader.Determinant(Float4x4)' needs GLSL 1.50 or GLSL ES 3.00");
+
+        // GLSL ES 1.00 makes a matrix of a matrix, and has the slope of a value only as an extension.
+        GlslCompileResult es = GlslTestEnvironment.Transpile(project, "glsl-es-1.00");
+        Assert.DoesNotContain(es.Diagnostics, diagnostic => diagnostic.Message.Contains("explicit operator", StringComparison.Ordinal));
+        AssertReports(project, "glsl-es-1.00", "CS2X1054", "'Shader.Ddx(float)' needs GLSL 1.10 or GLSL ES 3.00, and the shaders are built for GLSL ES 1.00");
+
+        // GLSL 1.20 has arrays as values and every shape of matrix; 1.30 the integers with bits and the newer functions.
+        GlslCompileResult second = GlslTestEnvironment.Transpile(project, "glsl-1.20");
+        Assert.DoesNotContain(second.Diagnostics, diagnostic => diagnostic.Message.Contains("Kernel", StringComparison.Ordinal) || diagnostic.Message.Contains("Float3x4", StringComparison.Ordinal) || diagnostic.Message.Contains("Transpose", StringComparison.Ordinal));
+        AssertReports(project, "glsl-1.20", "CS2X1054", "'uint' needs GLSL 1.30 or GLSL ES 3.00");
+        Assert.Equal(new[] { 57, 73 }, GlslTestEnvironment.Transpile(project, "glsl-1.30").Diagnostics.Where(diagnostic => diagnostic.IsError).Select(diagnostic => diagnostic.Line).OrderBy(line => line));
+        Assert.Equal(new[] { 73 }, GlslTestEnvironment.Transpile(project, "glsl-1.50").Diagnostics.Where(diagnostic => diagnostic.IsError).Select(diagnostic => diagnostic.Line));
+        Assert.True(GlslTestEnvironment.Transpile(project, "glsl-3.30").Success);
+        Assert.True(GlslTestEnvironment.Transpile(project, "glsl-es-3.00").Success);
     }
 
     [Fact]

@@ -40,9 +40,9 @@ namespace CS2X
         [Native("/")] public static extern Float2 operator /(Float2 left, Float2 right);
         [Native("/")] public static extern Float2 operator /(Float2 left, float right);
         [Native("/")] public static extern Float2 operator /(float left, Float2 right);
-        [Native("($1 - $2 * trunc($1 / $2))")] public static extern Float2 operator %(Float2 left, Float2 right);
-        [Native("($1 - $2 * trunc($1 / $2))")] public static extern Float2 operator %(Float2 left, float right);
-        [Native("($1 - $2 * trunc($1 / $2))")] public static extern Float2 operator %(float left, Float2 right);
+        [Native("($1 - $2 * trunc($1 / $2))"), NativeBefore(130, 300, "($1 - $2 * (sign($1 / $2) * floor(abs($1 / $2))))")] public static extern Float2 operator %(Float2 left, Float2 right);
+        [Native("($1 - $2 * trunc($1 / $2))"), NativeBefore(130, 300, "($1 - $2 * (sign($1 / $2) * floor(abs($1 / $2))))")] public static extern Float2 operator %(Float2 left, float right);
+        [Native("($1 - $2 * trunc($1 / $2))"), NativeBefore(130, 300, "($1 - $2 * (sign($1 / $2) * floor(abs($1 / $2))))")] public static extern Float2 operator %(float left, Float2 right);
         [Native("-")] public static extern Float2 operator -(Float2 value);
         [Native("lessThan")] public static extern Bool2 operator <(Float2 left, Float2 right);
         [Native("lessThan($1, vec2($2))")] public static extern Bool2 operator <(Float2 left, float right);
@@ -205,9 +205,9 @@ namespace CS2X
         [Native("/")] public static extern Float3 operator /(Float3 left, Float3 right);
         [Native("/")] public static extern Float3 operator /(Float3 left, float right);
         [Native("/")] public static extern Float3 operator /(float left, Float3 right);
-        [Native("($1 - $2 * trunc($1 / $2))")] public static extern Float3 operator %(Float3 left, Float3 right);
-        [Native("($1 - $2 * trunc($1 / $2))")] public static extern Float3 operator %(Float3 left, float right);
-        [Native("($1 - $2 * trunc($1 / $2))")] public static extern Float3 operator %(float left, Float3 right);
+        [Native("($1 - $2 * trunc($1 / $2))"), NativeBefore(130, 300, "($1 - $2 * (sign($1 / $2) * floor(abs($1 / $2))))")] public static extern Float3 operator %(Float3 left, Float3 right);
+        [Native("($1 - $2 * trunc($1 / $2))"), NativeBefore(130, 300, "($1 - $2 * (sign($1 / $2) * floor(abs($1 / $2))))")] public static extern Float3 operator %(Float3 left, float right);
+        [Native("($1 - $2 * trunc($1 / $2))"), NativeBefore(130, 300, "($1 - $2 * (sign($1 / $2) * floor(abs($1 / $2))))")] public static extern Float3 operator %(float left, Float3 right);
         [Native("-")] public static extern Float3 operator -(Float3 value);
         [Native("lessThan")] public static extern Bool3 operator <(Float3 left, Float3 right);
         [Native("lessThan($1, vec3($2))")] public static extern Bool3 operator <(Float3 left, float right);
@@ -555,9 +555,9 @@ namespace CS2X
         [Native("/")] public static extern Float4 operator /(Float4 left, Float4 right);
         [Native("/")] public static extern Float4 operator /(Float4 left, float right);
         [Native("/")] public static extern Float4 operator /(float left, Float4 right);
-        [Native("($1 - $2 * trunc($1 / $2))")] public static extern Float4 operator %(Float4 left, Float4 right);
-        [Native("($1 - $2 * trunc($1 / $2))")] public static extern Float4 operator %(Float4 left, float right);
-        [Native("($1 - $2 * trunc($1 / $2))")] public static extern Float4 operator %(float left, Float4 right);
+        [Native("($1 - $2 * trunc($1 / $2))"), NativeBefore(130, 300, "($1 - $2 * (sign($1 / $2) * floor(abs($1 / $2))))")] public static extern Float4 operator %(Float4 left, Float4 right);
+        [Native("($1 - $2 * trunc($1 / $2))"), NativeBefore(130, 300, "($1 - $2 * (sign($1 / $2) * floor(abs($1 / $2))))")] public static extern Float4 operator %(Float4 left, float right);
+        [Native("($1 - $2 * trunc($1 / $2))"), NativeBefore(130, 300, "($1 - $2 * (sign($1 / $2) * floor(abs($1 / $2))))")] public static extern Float4 operator %(float left, Float4 right);
         [Native("-")] public static extern Float4 operator -(Float4 value);
         [Native("lessThan")] public static extern Bool4 operator <(Float4 left, Float4 right);
         [Native("lessThan($1, vec4($2))")] public static extern Bool4 operator <(Float4 left, float right);
@@ -1343,20 +1343,20 @@ namespace CS2X
         [Native("($1 - $2 * ($1 / $2))")] public static extern Int2 operator %(Int2 left, int right);
         [Native("($1 - $2 * ($1 / $2))")] public static extern Int2 operator %(int left, Int2 right);
         [Native("-")] public static extern Int2 operator -(Int2 value);
-        [Native("&")] public static extern Int2 operator &(Int2 left, Int2 right);
-        [Native("&")] public static extern Int2 operator &(Int2 left, int right);
-        [Native("&")] public static extern Int2 operator &(int left, Int2 right);
-        [Native("|")] public static extern Int2 operator |(Int2 left, Int2 right);
-        [Native("|")] public static extern Int2 operator |(Int2 left, int right);
-        [Native("|")] public static extern Int2 operator |(int left, Int2 right);
-        [Native("^")] public static extern Int2 operator ^(Int2 left, Int2 right);
-        [Native("^")] public static extern Int2 operator ^(Int2 left, int right);
-        [Native("^")] public static extern Int2 operator ^(int left, Int2 right);
-        [Native("~")] public static extern Int2 operator ~(Int2 value);
-        [Native("<<")] public static extern Int2 operator <<(Int2 left, Int2 right);
-        [Native("<<")] public static extern Int2 operator <<(Int2 left, int right);
-        [Native(">>")] public static extern Int2 operator >>(Int2 left, Int2 right);
-        [Native(">>")] public static extern Int2 operator >>(Int2 left, int right);
+        [Native("&"), GlslVersion(130, 300)] public static extern Int2 operator &(Int2 left, Int2 right);
+        [Native("&"), GlslVersion(130, 300)] public static extern Int2 operator &(Int2 left, int right);
+        [Native("&"), GlslVersion(130, 300)] public static extern Int2 operator &(int left, Int2 right);
+        [Native("|"), GlslVersion(130, 300)] public static extern Int2 operator |(Int2 left, Int2 right);
+        [Native("|"), GlslVersion(130, 300)] public static extern Int2 operator |(Int2 left, int right);
+        [Native("|"), GlslVersion(130, 300)] public static extern Int2 operator |(int left, Int2 right);
+        [Native("^"), GlslVersion(130, 300)] public static extern Int2 operator ^(Int2 left, Int2 right);
+        [Native("^"), GlslVersion(130, 300)] public static extern Int2 operator ^(Int2 left, int right);
+        [Native("^"), GlslVersion(130, 300)] public static extern Int2 operator ^(int left, Int2 right);
+        [Native("~"), GlslVersion(130, 300)] public static extern Int2 operator ~(Int2 value);
+        [Native("<<"), GlslVersion(130, 300)] public static extern Int2 operator <<(Int2 left, Int2 right);
+        [Native("<<"), GlslVersion(130, 300)] public static extern Int2 operator <<(Int2 left, int right);
+        [Native(">>"), GlslVersion(130, 300)] public static extern Int2 operator >>(Int2 left, Int2 right);
+        [Native(">>"), GlslVersion(130, 300)] public static extern Int2 operator >>(Int2 left, int right);
         [Native("lessThan")] public static extern Bool2 operator <(Int2 left, Int2 right);
         [Native("lessThan($1, ivec2($2))")] public static extern Bool2 operator <(Int2 left, int right);
         [Native("lessThan(ivec2($1), $2)")] public static extern Bool2 operator <(int left, Int2 right);
@@ -1536,20 +1536,20 @@ namespace CS2X
         [Native("($1 - $2 * ($1 / $2))")] public static extern Int3 operator %(Int3 left, int right);
         [Native("($1 - $2 * ($1 / $2))")] public static extern Int3 operator %(int left, Int3 right);
         [Native("-")] public static extern Int3 operator -(Int3 value);
-        [Native("&")] public static extern Int3 operator &(Int3 left, Int3 right);
-        [Native("&")] public static extern Int3 operator &(Int3 left, int right);
-        [Native("&")] public static extern Int3 operator &(int left, Int3 right);
-        [Native("|")] public static extern Int3 operator |(Int3 left, Int3 right);
-        [Native("|")] public static extern Int3 operator |(Int3 left, int right);
-        [Native("|")] public static extern Int3 operator |(int left, Int3 right);
-        [Native("^")] public static extern Int3 operator ^(Int3 left, Int3 right);
-        [Native("^")] public static extern Int3 operator ^(Int3 left, int right);
-        [Native("^")] public static extern Int3 operator ^(int left, Int3 right);
-        [Native("~")] public static extern Int3 operator ~(Int3 value);
-        [Native("<<")] public static extern Int3 operator <<(Int3 left, Int3 right);
-        [Native("<<")] public static extern Int3 operator <<(Int3 left, int right);
-        [Native(">>")] public static extern Int3 operator >>(Int3 left, Int3 right);
-        [Native(">>")] public static extern Int3 operator >>(Int3 left, int right);
+        [Native("&"), GlslVersion(130, 300)] public static extern Int3 operator &(Int3 left, Int3 right);
+        [Native("&"), GlslVersion(130, 300)] public static extern Int3 operator &(Int3 left, int right);
+        [Native("&"), GlslVersion(130, 300)] public static extern Int3 operator &(int left, Int3 right);
+        [Native("|"), GlslVersion(130, 300)] public static extern Int3 operator |(Int3 left, Int3 right);
+        [Native("|"), GlslVersion(130, 300)] public static extern Int3 operator |(Int3 left, int right);
+        [Native("|"), GlslVersion(130, 300)] public static extern Int3 operator |(int left, Int3 right);
+        [Native("^"), GlslVersion(130, 300)] public static extern Int3 operator ^(Int3 left, Int3 right);
+        [Native("^"), GlslVersion(130, 300)] public static extern Int3 operator ^(Int3 left, int right);
+        [Native("^"), GlslVersion(130, 300)] public static extern Int3 operator ^(int left, Int3 right);
+        [Native("~"), GlslVersion(130, 300)] public static extern Int3 operator ~(Int3 value);
+        [Native("<<"), GlslVersion(130, 300)] public static extern Int3 operator <<(Int3 left, Int3 right);
+        [Native("<<"), GlslVersion(130, 300)] public static extern Int3 operator <<(Int3 left, int right);
+        [Native(">>"), GlslVersion(130, 300)] public static extern Int3 operator >>(Int3 left, Int3 right);
+        [Native(">>"), GlslVersion(130, 300)] public static extern Int3 operator >>(Int3 left, int right);
         [Native("lessThan")] public static extern Bool3 operator <(Int3 left, Int3 right);
         [Native("lessThan($1, ivec3($2))")] public static extern Bool3 operator <(Int3 left, int right);
         [Native("lessThan(ivec3($1), $2)")] public static extern Bool3 operator <(int left, Int3 right);
@@ -1914,20 +1914,20 @@ namespace CS2X
         [Native("($1 - $2 * ($1 / $2))")] public static extern Int4 operator %(Int4 left, int right);
         [Native("($1 - $2 * ($1 / $2))")] public static extern Int4 operator %(int left, Int4 right);
         [Native("-")] public static extern Int4 operator -(Int4 value);
-        [Native("&")] public static extern Int4 operator &(Int4 left, Int4 right);
-        [Native("&")] public static extern Int4 operator &(Int4 left, int right);
-        [Native("&")] public static extern Int4 operator &(int left, Int4 right);
-        [Native("|")] public static extern Int4 operator |(Int4 left, Int4 right);
-        [Native("|")] public static extern Int4 operator |(Int4 left, int right);
-        [Native("|")] public static extern Int4 operator |(int left, Int4 right);
-        [Native("^")] public static extern Int4 operator ^(Int4 left, Int4 right);
-        [Native("^")] public static extern Int4 operator ^(Int4 left, int right);
-        [Native("^")] public static extern Int4 operator ^(int left, Int4 right);
-        [Native("~")] public static extern Int4 operator ~(Int4 value);
-        [Native("<<")] public static extern Int4 operator <<(Int4 left, Int4 right);
-        [Native("<<")] public static extern Int4 operator <<(Int4 left, int right);
-        [Native(">>")] public static extern Int4 operator >>(Int4 left, Int4 right);
-        [Native(">>")] public static extern Int4 operator >>(Int4 left, int right);
+        [Native("&"), GlslVersion(130, 300)] public static extern Int4 operator &(Int4 left, Int4 right);
+        [Native("&"), GlslVersion(130, 300)] public static extern Int4 operator &(Int4 left, int right);
+        [Native("&"), GlslVersion(130, 300)] public static extern Int4 operator &(int left, Int4 right);
+        [Native("|"), GlslVersion(130, 300)] public static extern Int4 operator |(Int4 left, Int4 right);
+        [Native("|"), GlslVersion(130, 300)] public static extern Int4 operator |(Int4 left, int right);
+        [Native("|"), GlslVersion(130, 300)] public static extern Int4 operator |(int left, Int4 right);
+        [Native("^"), GlslVersion(130, 300)] public static extern Int4 operator ^(Int4 left, Int4 right);
+        [Native("^"), GlslVersion(130, 300)] public static extern Int4 operator ^(Int4 left, int right);
+        [Native("^"), GlslVersion(130, 300)] public static extern Int4 operator ^(int left, Int4 right);
+        [Native("~"), GlslVersion(130, 300)] public static extern Int4 operator ~(Int4 value);
+        [Native("<<"), GlslVersion(130, 300)] public static extern Int4 operator <<(Int4 left, Int4 right);
+        [Native("<<"), GlslVersion(130, 300)] public static extern Int4 operator <<(Int4 left, int right);
+        [Native(">>"), GlslVersion(130, 300)] public static extern Int4 operator >>(Int4 left, Int4 right);
+        [Native(">>"), GlslVersion(130, 300)] public static extern Int4 operator >>(Int4 left, int right);
         [Native("lessThan")] public static extern Bool4 operator <(Int4 left, Int4 right);
         [Native("lessThan($1, ivec4($2))")] public static extern Bool4 operator <(Int4 left, int right);
         [Native("lessThan(ivec4($1), $2)")] public static extern Bool4 operator <(int left, Int4 right);
@@ -2693,7 +2693,7 @@ namespace CS2X
     }
 
     /// <summary>The GLSL type uvec2.</summary>
-    [Native("uvec2")]
+    [Native("uvec2"), GlslVersion(130, 300)]
     public struct UInt2
     {
         [Native("x")] public uint X;
@@ -2725,20 +2725,20 @@ namespace CS2X
         [Native("%")] public static extern UInt2 operator %(UInt2 left, UInt2 right);
         [Native("%")] public static extern UInt2 operator %(UInt2 left, uint right);
         [Native("%")] public static extern UInt2 operator %(uint left, UInt2 right);
-        [Native("&")] public static extern UInt2 operator &(UInt2 left, UInt2 right);
-        [Native("&")] public static extern UInt2 operator &(UInt2 left, uint right);
-        [Native("&")] public static extern UInt2 operator &(uint left, UInt2 right);
-        [Native("|")] public static extern UInt2 operator |(UInt2 left, UInt2 right);
-        [Native("|")] public static extern UInt2 operator |(UInt2 left, uint right);
-        [Native("|")] public static extern UInt2 operator |(uint left, UInt2 right);
-        [Native("^")] public static extern UInt2 operator ^(UInt2 left, UInt2 right);
-        [Native("^")] public static extern UInt2 operator ^(UInt2 left, uint right);
-        [Native("^")] public static extern UInt2 operator ^(uint left, UInt2 right);
-        [Native("~")] public static extern UInt2 operator ~(UInt2 value);
-        [Native("<<")] public static extern UInt2 operator <<(UInt2 left, UInt2 right);
-        [Native("<<")] public static extern UInt2 operator <<(UInt2 left, int right);
-        [Native(">>")] public static extern UInt2 operator >>(UInt2 left, UInt2 right);
-        [Native(">>")] public static extern UInt2 operator >>(UInt2 left, int right);
+        [Native("&"), GlslVersion(130, 300)] public static extern UInt2 operator &(UInt2 left, UInt2 right);
+        [Native("&"), GlslVersion(130, 300)] public static extern UInt2 operator &(UInt2 left, uint right);
+        [Native("&"), GlslVersion(130, 300)] public static extern UInt2 operator &(uint left, UInt2 right);
+        [Native("|"), GlslVersion(130, 300)] public static extern UInt2 operator |(UInt2 left, UInt2 right);
+        [Native("|"), GlslVersion(130, 300)] public static extern UInt2 operator |(UInt2 left, uint right);
+        [Native("|"), GlslVersion(130, 300)] public static extern UInt2 operator |(uint left, UInt2 right);
+        [Native("^"), GlslVersion(130, 300)] public static extern UInt2 operator ^(UInt2 left, UInt2 right);
+        [Native("^"), GlslVersion(130, 300)] public static extern UInt2 operator ^(UInt2 left, uint right);
+        [Native("^"), GlslVersion(130, 300)] public static extern UInt2 operator ^(uint left, UInt2 right);
+        [Native("~"), GlslVersion(130, 300)] public static extern UInt2 operator ~(UInt2 value);
+        [Native("<<"), GlslVersion(130, 300)] public static extern UInt2 operator <<(UInt2 left, UInt2 right);
+        [Native("<<"), GlslVersion(130, 300)] public static extern UInt2 operator <<(UInt2 left, int right);
+        [Native(">>"), GlslVersion(130, 300)] public static extern UInt2 operator >>(UInt2 left, UInt2 right);
+        [Native(">>"), GlslVersion(130, 300)] public static extern UInt2 operator >>(UInt2 left, int right);
         [Native("lessThan")] public static extern Bool2 operator <(UInt2 left, UInt2 right);
         [Native("lessThan($1, uvec2($2))")] public static extern Bool2 operator <(UInt2 left, uint right);
         [Native("lessThan(uvec2($1), $2)")] public static extern Bool2 operator <(uint left, UInt2 right);
@@ -2881,7 +2881,7 @@ namespace CS2X
     }
 
     /// <summary>The GLSL type uvec3.</summary>
-    [Native("uvec3")]
+    [Native("uvec3"), GlslVersion(130, 300)]
     public struct UInt3
     {
         [Native("x")] public uint X;
@@ -2916,20 +2916,20 @@ namespace CS2X
         [Native("%")] public static extern UInt3 operator %(UInt3 left, UInt3 right);
         [Native("%")] public static extern UInt3 operator %(UInt3 left, uint right);
         [Native("%")] public static extern UInt3 operator %(uint left, UInt3 right);
-        [Native("&")] public static extern UInt3 operator &(UInt3 left, UInt3 right);
-        [Native("&")] public static extern UInt3 operator &(UInt3 left, uint right);
-        [Native("&")] public static extern UInt3 operator &(uint left, UInt3 right);
-        [Native("|")] public static extern UInt3 operator |(UInt3 left, UInt3 right);
-        [Native("|")] public static extern UInt3 operator |(UInt3 left, uint right);
-        [Native("|")] public static extern UInt3 operator |(uint left, UInt3 right);
-        [Native("^")] public static extern UInt3 operator ^(UInt3 left, UInt3 right);
-        [Native("^")] public static extern UInt3 operator ^(UInt3 left, uint right);
-        [Native("^")] public static extern UInt3 operator ^(uint left, UInt3 right);
-        [Native("~")] public static extern UInt3 operator ~(UInt3 value);
-        [Native("<<")] public static extern UInt3 operator <<(UInt3 left, UInt3 right);
-        [Native("<<")] public static extern UInt3 operator <<(UInt3 left, int right);
-        [Native(">>")] public static extern UInt3 operator >>(UInt3 left, UInt3 right);
-        [Native(">>")] public static extern UInt3 operator >>(UInt3 left, int right);
+        [Native("&"), GlslVersion(130, 300)] public static extern UInt3 operator &(UInt3 left, UInt3 right);
+        [Native("&"), GlslVersion(130, 300)] public static extern UInt3 operator &(UInt3 left, uint right);
+        [Native("&"), GlslVersion(130, 300)] public static extern UInt3 operator &(uint left, UInt3 right);
+        [Native("|"), GlslVersion(130, 300)] public static extern UInt3 operator |(UInt3 left, UInt3 right);
+        [Native("|"), GlslVersion(130, 300)] public static extern UInt3 operator |(UInt3 left, uint right);
+        [Native("|"), GlslVersion(130, 300)] public static extern UInt3 operator |(uint left, UInt3 right);
+        [Native("^"), GlslVersion(130, 300)] public static extern UInt3 operator ^(UInt3 left, UInt3 right);
+        [Native("^"), GlslVersion(130, 300)] public static extern UInt3 operator ^(UInt3 left, uint right);
+        [Native("^"), GlslVersion(130, 300)] public static extern UInt3 operator ^(uint left, UInt3 right);
+        [Native("~"), GlslVersion(130, 300)] public static extern UInt3 operator ~(UInt3 value);
+        [Native("<<"), GlslVersion(130, 300)] public static extern UInt3 operator <<(UInt3 left, UInt3 right);
+        [Native("<<"), GlslVersion(130, 300)] public static extern UInt3 operator <<(UInt3 left, int right);
+        [Native(">>"), GlslVersion(130, 300)] public static extern UInt3 operator >>(UInt3 left, UInt3 right);
+        [Native(">>"), GlslVersion(130, 300)] public static extern UInt3 operator >>(UInt3 left, int right);
         [Native("lessThan")] public static extern Bool3 operator <(UInt3 left, UInt3 right);
         [Native("lessThan($1, uvec3($2))")] public static extern Bool3 operator <(UInt3 left, uint right);
         [Native("lessThan(uvec3($1), $2)")] public static extern Bool3 operator <(uint left, UInt3 right);
@@ -3252,7 +3252,7 @@ namespace CS2X
     }
 
     /// <summary>The GLSL type uvec4.</summary>
-    [Native("uvec4")]
+    [Native("uvec4"), GlslVersion(130, 300)]
     public struct UInt4
     {
         [Native("x")] public uint X;
@@ -3292,20 +3292,20 @@ namespace CS2X
         [Native("%")] public static extern UInt4 operator %(UInt4 left, UInt4 right);
         [Native("%")] public static extern UInt4 operator %(UInt4 left, uint right);
         [Native("%")] public static extern UInt4 operator %(uint left, UInt4 right);
-        [Native("&")] public static extern UInt4 operator &(UInt4 left, UInt4 right);
-        [Native("&")] public static extern UInt4 operator &(UInt4 left, uint right);
-        [Native("&")] public static extern UInt4 operator &(uint left, UInt4 right);
-        [Native("|")] public static extern UInt4 operator |(UInt4 left, UInt4 right);
-        [Native("|")] public static extern UInt4 operator |(UInt4 left, uint right);
-        [Native("|")] public static extern UInt4 operator |(uint left, UInt4 right);
-        [Native("^")] public static extern UInt4 operator ^(UInt4 left, UInt4 right);
-        [Native("^")] public static extern UInt4 operator ^(UInt4 left, uint right);
-        [Native("^")] public static extern UInt4 operator ^(uint left, UInt4 right);
-        [Native("~")] public static extern UInt4 operator ~(UInt4 value);
-        [Native("<<")] public static extern UInt4 operator <<(UInt4 left, UInt4 right);
-        [Native("<<")] public static extern UInt4 operator <<(UInt4 left, int right);
-        [Native(">>")] public static extern UInt4 operator >>(UInt4 left, UInt4 right);
-        [Native(">>")] public static extern UInt4 operator >>(UInt4 left, int right);
+        [Native("&"), GlslVersion(130, 300)] public static extern UInt4 operator &(UInt4 left, UInt4 right);
+        [Native("&"), GlslVersion(130, 300)] public static extern UInt4 operator &(UInt4 left, uint right);
+        [Native("&"), GlslVersion(130, 300)] public static extern UInt4 operator &(uint left, UInt4 right);
+        [Native("|"), GlslVersion(130, 300)] public static extern UInt4 operator |(UInt4 left, UInt4 right);
+        [Native("|"), GlslVersion(130, 300)] public static extern UInt4 operator |(UInt4 left, uint right);
+        [Native("|"), GlslVersion(130, 300)] public static extern UInt4 operator |(uint left, UInt4 right);
+        [Native("^"), GlslVersion(130, 300)] public static extern UInt4 operator ^(UInt4 left, UInt4 right);
+        [Native("^"), GlslVersion(130, 300)] public static extern UInt4 operator ^(UInt4 left, uint right);
+        [Native("^"), GlslVersion(130, 300)] public static extern UInt4 operator ^(uint left, UInt4 right);
+        [Native("~"), GlslVersion(130, 300)] public static extern UInt4 operator ~(UInt4 value);
+        [Native("<<"), GlslVersion(130, 300)] public static extern UInt4 operator <<(UInt4 left, UInt4 right);
+        [Native("<<"), GlslVersion(130, 300)] public static extern UInt4 operator <<(UInt4 left, int right);
+        [Native(">>"), GlslVersion(130, 300)] public static extern UInt4 operator >>(UInt4 left, UInt4 right);
+        [Native(">>"), GlslVersion(130, 300)] public static extern UInt4 operator >>(UInt4 left, int right);
         [Native("lessThan")] public static extern Bool4 operator <(UInt4 left, UInt4 right);
         [Native("lessThan($1, uvec4($2))")] public static extern Bool4 operator <(UInt4 left, uint right);
         [Native("lessThan(uvec4($1), $2)")] public static extern Bool4 operator <(uint left, UInt4 right);

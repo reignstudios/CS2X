@@ -67,7 +67,12 @@ namespace Demo
             Float4 world = Mul(new Float4(input.Position, 1f), World);
             output.Position = Mul(world, Frame.ViewProjection);
             output.UV = input.UV;
+#if CS2X_GLSL_1_10
+            // GLSL 1.10 makes no matrix of a matrix.
+            output.Normal = Mul(input.Normal, new Float3x3(World[0].XYZ, World[1].XYZ, World[2].XYZ));
+#else
             output.Normal = Mul(input.Normal, (Float3x3)World);
+#endif
             output.Color = input.Color * Tint;
             return output;
         }

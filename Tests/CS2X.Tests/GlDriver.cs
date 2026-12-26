@@ -13,8 +13,14 @@ internal sealed class GlProgramResult
     /// <summary>The uniform blocks of the linked program, by name: the size of each, and where each of its members lies.</summary>
     public Dictionary<string, GlBlock> Blocks { get; } = new(StringComparer.Ordinal);
 
-    /// <summary>The uniforms of the linked program that are in no block (the textures), by name.</summary>
+    /// <summary>The uniforms of the linked program that are in no block, by name: the textures, and in a version of the language without blocks every constant the program reads.</summary>
     public List<string> Uniforms { get; } = new();
+
+    /// <summary>The inputs of the vertex stage the linked program reads, by name: the number the program has each at.</summary>
+    public Dictionary<string, int> Attributes { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>The colors the pixel stage writes that were asked about, by name: the number of the target of each, -1 for one the program does not have. Empty where the API cannot say.</summary>
+    public Dictionary<string, int> Outputs { get; } = new(StringComparer.Ordinal);
 }
 
 internal sealed class GlBlock
@@ -40,11 +46,21 @@ internal sealed class GlDriver : IDisposable
     private readonly IntPtr _deviceContext;
     private readonly IntPtr _context;
 
-    private GlDriver(IntPtr window, IntPtr deviceContext, IntPtr context)
+    private readonly bool _hasBlocks;
+    private readonly bool _hasNamedOutputs;
+    private readonly bool _bindsOutputs;
+
+    private GlDriver(IntPtr window, IntPtr deviceContext, IntPtr context, bool es, int major, int minor)
     {
         _window = window;
         _deviceContext = deviceContext;
         _context = context;
+
+        // Uniform blocks are of OpenGL 3.1 and OpenGL ES 3.0, outputs with names of OpenGL 3.0 and OpenGL ES 3.0,
+        // and only OpenGL lets a program give such an output its number.
+        _hasBlocks = es ? major >= 3 : major > 3 || (major == 3 && minor >= 1);
+        _hasNamedOutputs = major >= 3;
+        _bindsOutputs = !es && major >= 3;
     }
 
     /// <summary>"4.6.0 NVIDIA 566.36": the version of the context, as the driver names it.</summary>
@@ -58,8 +74,10 @@ internal sealed class GlDriver : IDisposable
 
     /// <summary>
     /// Makes a context and runs <paramref name="work"/> in it, on a thread of its own. A
-    /// context of OpenGL is of the core profile, a context of OpenGL ES is one of that API,
-    /// which a driver for a desktop offers through WGL_EXT_create_context_es2_profile.
+    /// context of OpenGL is of the core profile from OpenGL 3.2 on, which is the first that has
+    /// profiles; before it a driver gives the version asked for or a later one that still has
+    /// all of it. A context of OpenGL ES is one of that API, which a driver for a desktop
+    /// offers through WGL_EXT_create_context_es2_profile.
     /// Returns null with <paramref name="unavailable"/> set when this machine has no such
     /// context: no graphics hardware with a driver, a session without a desktop, or a driver
     /// without that version.
@@ -147,11 +165,13 @@ internal sealed class GlDriver : IDisposable
                 return null;
             }
 
+            // OpenGL has profiles from 3.2 on: a context of an older version is asked for without one.
+            bool hasProfiles = es || major > 3 || (major == 3 && minor >= 2);
             int[] attributes =
             {
                 0x2091, major, // WGL_CONTEXT_MAJOR_VERSION_ARB
                 0x2092, minor, // WGL_CONTEXT_MINOR_VERSION_ARB
-                0x9126, es ? 0x4 : 0x1, // WGL_CONTEXT_PROFILE_MASK_ARB: ES2_PROFILE_BIT_EXT or CORE_PROFILE_BIT_ARB
+                hasProfiles ? 0x9126 : 0, es ? 0x4 : 0x1, // WGL_CONTEXT_PROFILE_MASK_ARB: ES2_PROFILE_BIT_EXT or CORE_PROFILE_BIT_ARB
                 0
             };
             context = Marshal.GetDelegateForFunctionPointer<CreateContextAttribs>(create)(deviceContext, IntPtr.Zero, attributes);
@@ -164,7 +184,7 @@ internal sealed class GlDriver : IDisposable
                 return null;
             }
 
-            var driver = new GlDriver(window, deviceContext, context)
+            var driver = new GlDriver(window, deviceContext, context, es, major, minor)
             {
                 Version = Text(glGetString(0x1F02)),
                 Renderer = Text(glGetString(0x1F01)),
@@ -225,8 +245,14 @@ internal sealed class GlDriver : IDisposable
     /// <summary>
     /// Compiles the two stages and links them, as a program that draws with the shader does.
     /// Either source may be null: a shader with one stage is compiled and not linked.
+    /// <paramref name="inputs"/> are the inputs of the vertex stage a program gives their
+    /// numbers before it links (glBindAttribLocation), <paramref name="outputs"/> the colors
+    /// of the pixel stage it does the same for (glBindFragDataLocation), as a program does
+    /// for a version of the language whose source cannot say them.
+    /// <paramref name="asked"/> are the colors whose targets the result says.
     /// </summary>
-    public GlProgramResult Build(string? vertexSource, string? fragmentSource)
+    public GlProgramResult Build(string? vertexSource, string? fragmentSource, IReadOnlyList<(string Name, int Location)>? inputs = null, IReadOnlyList<(string Name, int Location)>? outputs = null,
+        IReadOnlyList<string>? asked = null)
     {
         var shaders = new List<uint>();
         uint program = 0;
@@ -261,12 +287,22 @@ internal sealed class GlDriver : IDisposable
 
             program = _createProgram();
             foreach (uint shader in shaders) _attachShader(program, shader);
+            foreach ((string name, int location) in inputs ?? Array.Empty<(string, int)>()) _bindAttribLocation(program, (uint)location, name);
+            if (outputs is { Count: > 0 })
+            {
+                if (!_bindsOutputs) return new GlProgramResult { Error = "this API gives no output of a pixel stage a number by its name" };
+                foreach ((string name, int location) in outputs) _bindFragDataLocation!(program, (uint)location, name);
+            }
             _linkProgram(program);
             _getProgramiv(program, LinkStatus, out int linked);
             if (linked == 0) return new GlProgramResult { Error = "the program was not linked:\n" + Log(program, _getProgramiv, _getProgramInfoLog) };
 
             var result = new GlProgramResult();
             Describe(program, result);
+            if (_hasNamedOutputs)
+            {
+                foreach (string name in asked ?? Array.Empty<string>()) result.Outputs[name] = _getFragDataLocation!(program, name);
+            }
             return result;
         }
         finally
@@ -288,13 +324,33 @@ internal sealed class GlDriver : IDisposable
     /// <summary>Reads what the linked program has: its uniform blocks, with the offset of every member, and its other uniforms.</summary>
     private void Describe(uint program, GlProgramResult result)
     {
+        var name = new byte[512];
+        _getProgramiv(program, 0x8B89, out int attributeCount); // GL_ACTIVE_ATTRIBUTES
+        for (uint i = 0; i < attributeCount; i++)
+        {
+            _getActiveAttrib(program, i, name.Length, out int length, out _, out _, name);
+            string attribute = Encoding.ASCII.GetString(name, 0, length);
+            if (!attribute.StartsWith("gl_", StringComparison.Ordinal)) result.Attributes[attribute] = _getAttribLocation(program, attribute);
+        }
+
+        if (!_hasBlocks)
+        {
+            // OpenGL 2.0, 2.1 and 3.0 and OpenGL ES 2.0: every uniform is one of the program by its name.
+            _getProgramiv(program, 0x8B86, out int count); // GL_ACTIVE_UNIFORMS
+            for (uint i = 0; i < count; i++)
+            {
+                _getActiveUniform(program, i, name.Length, out int length, out _, out _, name);
+                result.Uniforms.Add(Encoding.ASCII.GetString(name, 0, length));
+            }
+            return;
+        }
+
         _getProgramiv(program, 0x8A36, out int blockCount); // GL_ACTIVE_UNIFORM_BLOCKS
         var blocks = new List<GlBlock>();
-        var name = new byte[512];
         for (uint i = 0; i < blockCount; i++)
         {
-            _getActiveUniformBlockName(program, i, name.Length, out int length, name);
-            _getActiveUniformBlockiv(program, i, 0x8A40, out int size); // GL_UNIFORM_BLOCK_DATA_SIZE
+            _getActiveUniformBlockName!(program, i, name.Length, out int length, name);
+            _getActiveUniformBlockiv!(program, i, 0x8A40, out int size); // GL_UNIFORM_BLOCK_DATA_SIZE
             var block = new GlBlock { Size = size };
             blocks.Add(block);
             result.Blocks[Encoding.ASCII.GetString(name, 0, length)] = block;
@@ -303,24 +359,24 @@ internal sealed class GlDriver : IDisposable
         _getProgramiv(program, 0x8B86, out int uniformCount); // GL_ACTIVE_UNIFORMS
         for (uint i = 0; i < uniformCount; i++)
         {
-            _getActiveUniformName(program, i, name.Length, out int length, name);
+            _getActiveUniformName!(program, i, name.Length, out int length, name);
             string uniform = Encoding.ASCII.GetString(name, 0, length);
             uint[] index = { i };
             var value = new int[1];
-            _getActiveUniformsiv(program, 1, index, 0x8A3A, value); // GL_UNIFORM_BLOCK_INDEX
+            _getActiveUniformsiv!(program, 1, index, 0x8A3A, value); // GL_UNIFORM_BLOCK_INDEX
             if (value[0] < 0)
             {
                 result.Uniforms.Add(uniform);
                 continue;
             }
             GlBlock block = blocks[value[0]];
-            _getActiveUniformsiv(program, 1, index, 0x8A3B, value); // GL_UNIFORM_OFFSET
+            _getActiveUniformsiv!(program, 1, index, 0x8A3B, value); // GL_UNIFORM_OFFSET
             block.Offsets[uniform] = value[0];
         }
     }
 
     // ---------------------------------------------------------------------------------------------
-    // The functions of OpenGL 2.0 and 3.1, which a context gives by name
+    // The functions of OpenGL 2.0, 3.0 and 3.1, which a context gives by name
     // ---------------------------------------------------------------------------------------------
 
     [UnmanagedFunctionPointer(CallingConvention.Winapi)] private delegate IntPtr CreateContextAttribs(IntPtr deviceContext, IntPtr share, int[] attributes);
@@ -335,6 +391,9 @@ internal sealed class GlDriver : IDisposable
     [UnmanagedFunctionPointer(CallingConvention.Winapi)] private delegate void GetName(uint program, uint index, int size, out int length, byte[] name);
     [UnmanagedFunctionPointer(CallingConvention.Winapi)] private delegate void GetBlockIv(uint program, uint index, int name, out int value);
     [UnmanagedFunctionPointer(CallingConvention.Winapi)] private delegate void GetUniformsIv(uint program, int count, uint[] indices, int name, int[] values);
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)] private delegate void GetActive(uint program, uint index, int size, out int length, out int count, out int type, byte[] name);
+    [UnmanagedFunctionPointer(CallingConvention.Winapi, CharSet = CharSet.Ansi, BestFitMapping = false)] private delegate void BindLocation(uint program, uint location, string name);
+    [UnmanagedFunctionPointer(CallingConvention.Winapi, CharSet = CharSet.Ansi, BestFitMapping = false)] private delegate int GetLocation(uint program, string name);
 
     private CreateShader _createShader = null!;
     private ShaderSource _shaderSource = null!;
@@ -348,10 +407,16 @@ internal sealed class GlDriver : IDisposable
     private GetInfoLog _getProgramInfoLog = null!;
     private CreateProgram _createProgram = null!;
     private AttachShader _attachShader = null!;
-    private GetName _getActiveUniformBlockName = null!;
-    private GetName _getActiveUniformName = null!;
-    private GetBlockIv _getActiveUniformBlockiv = null!;
-    private GetUniformsIv _getActiveUniformsiv = null!;
+    private GetActive _getActiveUniform = null!;
+    private GetActive _getActiveAttrib = null!;
+    private BindLocation _bindAttribLocation = null!;
+    private GetLocation _getAttribLocation = null!;
+    private BindLocation? _bindFragDataLocation;
+    private GetLocation? _getFragDataLocation;
+    private GetName? _getActiveUniformBlockName;
+    private GetName? _getActiveUniformName;
+    private GetBlockIv? _getActiveUniformBlockiv;
+    private GetUniformsIv? _getActiveUniformsiv;
 
     private void Load()
     {
@@ -367,6 +432,13 @@ internal sealed class GlDriver : IDisposable
         _getProgramInfoLog = Function<GetInfoLog>("glGetProgramInfoLog");
         _createProgram = Function<CreateProgram>("glCreateProgram");
         _attachShader = Function<AttachShader>("glAttachShader");
+        _getActiveUniform = Function<GetActive>("glGetActiveUniform");
+        _getActiveAttrib = Function<GetActive>("glGetActiveAttrib");
+        _bindAttribLocation = Function<BindLocation>("glBindAttribLocation");
+        _getAttribLocation = Function<GetLocation>("glGetAttribLocation");
+        if (_bindsOutputs) _bindFragDataLocation = Function<BindLocation>("glBindFragDataLocation");
+        if (_hasNamedOutputs) _getFragDataLocation = Function<GetLocation>("glGetFragDataLocation");
+        if (!_hasBlocks) return;
         _getActiveUniformBlockName = Function<GetName>("glGetActiveUniformBlockName");
         _getActiveUniformName = Function<GetName>("glGetActiveUniformName");
         _getActiveUniformBlockiv = Function<GetBlockIv>("glGetActiveUniformBlockiv");

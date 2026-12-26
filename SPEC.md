@@ -603,21 +603,42 @@ A shader project that is written as GLSL is the same C#, and every rule of "HLSL
 - **No version has `long` and `ulong`.** `CS2X1055`.
 - **`double` is a type of GLSL from 4.00 on, and no type of GLSL ES.** `CS2X1054`.
 - **`CountBits`, `FirstBitHigh`, `FirstBitLow` and `ReverseBits` are functions of GLSL from 4.00 on and of GLSL ES from 3.10 on.** `CS2X1054`.
-- Everything else a shader may use is in every version: `uint` and its vectors, the operators of bits, `switch`, `Texture2DArray`, `Load` of a texture, constant buffers, and writing an element of an array at an index that is computed when the shader runs.
+- Everything else a shader may use is in every version from GLSL 3.30 and GLSL ES 3.00 on: `uint` and its vectors, the operators of bits, `switch`, `Texture2DArray`, `Load` of a texture, constant buffers, and writing an element of an array at an index that is computed when the shader runs.
+
+The versions before them lack more, each by its specification, and CS2X writes no extension. All of it is `CS2X1054`, or `CS2X9001` where only the emitter sees it:
+
+| What | GLSL from | GLSL ES from |
+|---|---|---|
+| `uint` and its vectors; `&`, `\|`, `^`, `~`, `<<`, `>>` of integers; an integer a vertex function hands to a pixel function | 1.30 | 3.00 |
+| `Texture2DArray`; `SampleLevel`, `SampleGrad` and `Load` of every texture | 1.30 | 3.00 |
+| `Round`, `Trunc`, `Sinh`, `Cosh`, `Tanh`, `Modf`, `IsNaN`, `IsInf`; `Abs`, `Sign`, `Min`, `Max`, `Clamp` of integers | 1.30 | 3.00 |
+| `SV_VertexID` | 1.30 | 3.00 |
+| `SV_InstanceID` | 1.40 | 3.00 |
+| Copying or returning a struct that has an array in it. Such a struct is a local or a parameter whose fields are set one by one, `default` and `new S()` included. | 1.20 | 3.00 |
+| Matrices that are not square (`Float3x4`); `Transpose` | 1.20 | 3.00 |
+| A matrix made of another matrix (`(Float3x3)world`) | 1.20 | 1.00 |
+| `Determinant` | 1.50 | 3.00 |
+| `AsFloat`, `AsInt` and `AsUInt` of a float; a constant that is not a number, or is one without an end (`0f / 0f`) | 3.30 | 3.00 |
+| `Texture3D`; `Ddx`, `Ddy`, `Fwidth`; `SV_Depth`; a second color of a pixel function | 1.10 | 3.00 |
+
+- **`switch` is a chain of tests before GLSL 1.30 and GLSL ES 3.00**, which have none, as it is for HLSL before 4.0.
+- **`a & b` and `a | b` of two bools still compute both sides** where the integers have no bits: as a product and a sum of 0 and 1.
+- **GLSL ES 1.00 may refuse more than CS2X does.** Appendix A of its specification lets hardware refuse a `for` whose number of rounds the compiler cannot count, `while` and `do`, and in a pixel function an index of an array or a matrix that is not a constant or the counter of a loop. WebGL 1 refuses all of it; glslang and the driver of a desktop do not. CS2X writes the shader as it is and does not check these limits, so a shader for such hardware keeps to them itself: `for (int i = 0; i < 4; i++)` with constants, and no computed index in a pixel function.
 
 ### What a shader does differently (GLSL target)
 
 A shader is GLSL, and it computes what GLSL computes. Nothing is added to make it compute what .NET would, and where the HLSL target and the GLSL target differ, that is here.
 
 - **`a && b`, `a || b` and `c ? a : b` evaluate what C# evaluates**: GLSL leaves out the right-hand side where the left one decides, and the branch that is not taken. The compilers of HLSL evaluate both.
-- **`a % b` has the sign of `a`, as in C#.** GLSL says nothing about `%` of a negative integer, and its `mod` of floats has the sign of `b`, so both are written out: `a - b * (a / b)` for `int` and its vectors, `a - b * trunc(a / b)` for floats. `%` of `uint` is the operator of GLSL.
-- Numbers are those of GLSL and of the graphics hardware: a `float` may be computed less precisely than IEEE 754 asks, a division of integers by zero gives what the hardware gives, and a `float` to `int` conversion out of range is not defined. In GLSL ES every number is `highp`.
+- **`a % b` has the sign of `a`, as in C#.** GLSL says nothing about `%` of a negative integer, and its `mod` of floats has the sign of `b`, so both are written out: `a - b * (a / b)` for `int` and its vectors, `a - b * trunc(a / b)` for floats (before GLSL 1.30 and GLSL ES 3.00, which have no `trunc`, with `sign` and `floor`). `%` of `uint` is the operator of GLSL.
+- Numbers are those of GLSL and of the graphics hardware: a `float` may be computed less precisely than IEEE 754 asks, a division of integers by zero gives what the hardware gives, and a `float` to `int` conversion out of range is not defined. In GLSL ES every number is `highp`; in GLSL ES 1.00 it is `mediump` on hardware whose pixel stage has no `highp`, in both stages.
 - **A matrix is kept by rows, as a program fills it for HLSL.** A matrix of C# is written as the matrix of GLSL with rows and columns exchanged, and every product the other way round, so a shader computes the same numbers, and a constant buffer has the same bytes as the HLSL target has for Vulkan.
 - **The constants of a block lie by the layout `std140`**, as "Shaders for Vulkan (HLSL target)" says it: the offsets of the metadata are those of the HLSL target for Vulkan, not those of Direct3D.
 - **A field has the value it was declared with only when the program sets it.** GLSL has no words for the value a member of a uniform block starts with, so it is in the metadata alone.
 - A static field of a static class is a global of the stage that is set again for every vertex and every pixel, as in HLSL.
 - **Nothing is turned around.** The position a vertex function returns is handed on as it is. OpenGL has y pointing up, as Direct3D has, and its depth from -1 to 1 where Direct3D and Vulkan have 0 to 1 (a program can ask OpenGL 4.5 for 0 to 1 with `glClipControl`); Vulkan has y pointing down. A program that draws with more than one of them turns its projection or its viewport around.
 - **`[Position]` in what a pixel function reads is `gl_FragCoord`**: the fourth number is one divided by w, and for OpenGL y counts from the lower edge of the window, where Direct3D and Vulkan count from the upper edge.
+- **Before GLSL 1.40 and GLSL ES 3.00 a constant is a uniform by its name, and the offsets of the metadata are no layout the hardware has.** They are where each constant lies in a block of bytes a program may keep them in, the same as in the other versions; the program sets each uniform from there (`DOCS.md`, "GLSL versions").
 - **The derivatives are those of GLSL.** `Ddx`, `Ddy` and `Fwidth` are `dFdx`, `dFdy` and `fwidth`; for OpenGL, y of a derivative points the way y of the window points.
 
 ### Shaders for OpenGL and for Vulkan (GLSL target)

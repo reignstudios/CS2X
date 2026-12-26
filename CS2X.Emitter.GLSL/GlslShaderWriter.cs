@@ -321,7 +321,8 @@ internal sealed partial class GlslShaderWriter
     {
         foreach (ShaderField field in _fieldOrder)
         {
-            if (field.Kind == FieldKind.Buffer) field.Member = _names.Take(field.Name + "_");
+            // Without uniform blocks a constant buffer is a uniform that is a struct, and its own name is the name of that uniform.
+            if (field.Kind == FieldKind.Buffer) field.Member = _version.HasUniformBlocks ? _names.Take(field.Name + "_") : field.Name;
         }
         _inputName = _names.Take("stage_input");
         _outputName = _names.Take("stage_output");
@@ -772,7 +773,7 @@ internal sealed partial class GlslShaderWriter
             VertexInputs = _vertexMethod != null ? Inputs(_vertexMethod, StageStruct.VertexInput) : Array.Empty<ShaderElement>(),
             VertexOutputs = _vertexMethod != null ? Outputs(_vertexMethod, StageStruct.Interstage) : _pixelMethod != null ? Inputs(_pixelMethod, StageStruct.Interstage) : Array.Empty<ShaderElement>(),
             PixelOutputs = _pixelMethod != null ? Outputs(_pixelMethod, StageStruct.PixelOutput) : Array.Empty<ShaderElement>(),
-            ConstantsSlot = _hasLooseConstants ? 0 : -1,
+            ConstantsSlot = _hasLooseConstants && _version.HasUniformBlocks ? 0 : -1,
             ConstantsSize = _constantsSize,
             ConstantsSet = SetOf(_constantsBinding),
             ConstantsBinding = _constantsBinding
@@ -990,8 +991,16 @@ internal sealed partial class GlslShaderWriter
         switch (role)
         {
             case StageStruct.VertexInput:
-                if (name == "SV_VERTEXID") return new BuiltinVariable(IsVulkan ? "gl_VertexIndex" : "gl_VertexID", integer);
-                if (name == "SV_INSTANCEID") return new BuiltinVariable(IsVulkan ? "gl_InstanceIndex" : "gl_InstanceID", integer);
+                if (name == "SV_VERTEXID")
+                {
+                    if (!_version.HasVertexId) throw Error($"the semantic '{known.Name}' is used. {_version.DisplayName} has no number of the vertex: GLSL has gl_VertexID from 1.30 on and GLSL ES from 3.00 on.");
+                    return new BuiltinVariable(IsVulkan ? "gl_VertexIndex" : "gl_VertexID", integer);
+                }
+                if (name == "SV_INSTANCEID")
+                {
+                    if (!_version.HasInstanceId) throw Error($"the semantic '{known.Name}' is used. {_version.DisplayName} has no number of the instance: GLSL has gl_InstanceID from 1.40 on and GLSL ES from 3.00 on.");
+                    return new BuiltinVariable(IsVulkan ? "gl_InstanceIndex" : "gl_InstanceID", integer);
+                }
                 break;
             case StageStruct.Interstage when written:
                 if (name == "SV_POSITION") return new BuiltinVariable("gl_Position", float4);
@@ -1002,7 +1011,11 @@ internal sealed partial class GlslShaderWriter
                 if (name == "SV_ISFRONTFACE") return new BuiltinVariable("gl_FrontFacing", ShaderValueType.ScalarOf(ShaderScalarType.Bool));
                 break;
             case StageStruct.PixelOutput:
-                if (name == "SV_DEPTH") return new BuiltinVariable("gl_FragDepth", real);
+                if (name == "SV_DEPTH")
+                {
+                    if (!_version.HasDepthAndSeveralTargets) throw Error($"the pixel function writes the depth ('{known.Name}'). {_version.DisplayName} has gl_FragDepth as an extension only, which CS2X does not write: GLSL ES has it from 3.00 on.");
+                    return new BuiltinVariable("gl_FragDepth", real);
+                }
                 if (name == "SV_TARGET") return null;
                 break;
         }
@@ -1035,13 +1048,13 @@ internal sealed partial class GlslShaderWriter
             case IRTypeKind.Void:
                 return "void";
             case IRTypeKind.Enum:
-                return type.EnumUnderlyingType?.Primitive == IRPrimitive.UInt32 ? "uint" : "int";
+                return type.EnumUnderlyingType?.Primitive == IRPrimitive.UInt32 ? Unsigned("uint") : "int";
             case IRTypeKind.Primitive:
                 switch (type.Primitive)
                 {
                     case IRPrimitive.Boolean: return "bool";
                     case IRPrimitive.Int32: return "int";
-                    case IRPrimitive.UInt32: return "uint";
+                    case IRPrimitive.UInt32: return Unsigned("uint");
                     case IRPrimitive.Single: return "float";
                     case IRPrimitive.Double:
                         if (!_version.HasDouble) throw Error($"a double is used. {_version.DisplayName} has none: GLSL 4.00 is the first version that has, and no version of GLSL ES does.");
@@ -1055,6 +1068,14 @@ internal sealed partial class GlslShaderWriter
                 if (type.NativeName == null) return StructName(type);
                 if (IsTexture(type))
                 {
+                    if (type.NativeName == "sampler2DArray" && !_version.IsAtLeast(130, 300))
+                    {
+                        throw Error($"a texture that is an array of layers is used. {_version.DisplayName} has none: GLSL has sampler2DArray from 1.30 on and GLSL ES from 3.00 on.");
+                    }
+                    if (type.NativeName == "sampler3D" && !_version.IsAtLeast(110, 300))
+                    {
+                        throw Error($"a texture of three dimensions is used. {_version.DisplayName} has sampler3D as an extension only, which CS2X does not write: GLSL ES has it from 3.00 on.");
+                    }
                     // GLSL for Vulkan has the texture apart from its sampler: "texture2D" where OpenGL has "sampler2D".
                     string texture = IsVulkan ? "texture" + type.NativeName.Substring("sampler".Length) : type.NativeName;
                     _stage.TextureTypes.Add(texture);
@@ -1069,9 +1090,36 @@ internal sealed partial class GlslShaderWriter
                     }
                     throw Error("a sampler is used as a value. GLSL for OpenGL has no sampler apart from its texture: a sampler can only be named where a texture is read.");
                 }
+                if (type.NativeName.StartsWith("uvec", StringComparison.Ordinal)) return Unsigned(type.NativeName);
+                if (type.NativeName.StartsWith("mat", StringComparison.Ordinal) && type.NativeName.Contains('x') && !_version.IsAtLeast(120, 300))
+                {
+                    throw Error($"a matrix that is not square is used ({type.Name}). {_version.DisplayName} has the square ones only: GLSL has {type.NativeName} from 1.20 on and GLSL ES from 3.00 on.");
+                }
                 return type.NativeName;
         }
         throw Error($"the type '{type.FullName}' is used, which GLSL has nothing for. A shader has bool, int, uint, float, the vectors and matrices of CS2X, enums and structs of those.");
+    }
+
+    /// <summary>A type of unsigned integers, which GLSL has from 1.30 on and GLSL ES from 3.00 on.</summary>
+    private string Unsigned(string name)
+    {
+        if (_version.HasIntegersWithBits) return name;
+        throw Error($"an unsigned integer is used. {_version.DisplayName} has none: GLSL has uint from 1.30 on and GLSL ES from 3.00 on.");
+    }
+
+    /// <summary>
+    /// What an extern declaration of the core library is in the version that is written: the
+    /// text of its [Native] attribute, or the one of a [NativeBefore] attribute that names a
+    /// version the shader is older than ("texture2D($s, $2)" where "texture" does not exist yet).
+    /// </summary>
+    private string? NativeOf(IRMethod method)
+    {
+        foreach (IRAttribute attribute in method.Attributes)
+        {
+            if (!attribute.Is("CS2X.NativeBefore")) continue;
+            if (!_version.IsAtLeast(attribute.Int32(0), attribute.Int32(1)) && attribute.Text(2) is { Length: > 0 } text) return text;
+        }
+        return method.NativeName;
     }
 
     /// <summary>The length of an array that is a field of a struct.</summary>
@@ -1177,9 +1225,25 @@ internal sealed partial class GlslShaderWriter
         }
     }
 
+    /// <summary>True for a struct of the program that has an array among its fields, or in a struct that is one of them.</summary>
+    private static bool HoldsArray(IRType type)
+    {
+        if (type.Kind != IRTypeKind.Struct || type.NativeName != null) return false;
+        foreach (IRField field in type.Fields)
+        {
+            if (field.Type.Kind == IRTypeKind.Array || HoldsArray(field.Type)) return true;
+        }
+        return false;
+    }
+
     /// <summary>An array of zeros: "float[3](0.0, 0.0, 0.0)".</summary>
     private string ZeroArray(IRType elementType, int length)
     {
+        if (!_version.HasArrayValues)
+        {
+            throw Error($"an array is made as a value, by itself or in a struct that is made whole. {_version.DisplayName} has an array only as its elements: GLSL has arrays as values from 1.20 on and GLSL ES from 3.00 on. " +
+                "A local that is an array ('float[] w = new float[3];') and a local that is such a struct and is set to zero are written for every version.");
+        }
         string zero = Zero(elementType);
         return $"{TypeName(elementType)}[{length.ToString(CultureInfo.InvariantCulture)}]({string.Join(", ", Enumerable.Repeat(zero, length))})";
     }
@@ -1280,6 +1344,10 @@ internal sealed partial class GlslShaderWriter
                 return "";
             case ShaderScalarType.Int:
             case ShaderScalarType.UInt:
+                if (!_version.HasIntegersWithBits)
+                {
+                    throw Error($"'{field.Name}' goes from the vertex function to the pixel function as {type}. {_version.DisplayName} hands over floats only: GLSL hands over integers from 1.30 on and GLSL ES from 3.00 on.");
+                }
                 return "flat ";
             default:
                 throw Error($"'{field.Name}' goes from the vertex function to the pixel function as {type}. GLSL hands over floats and integers, and vectors and matrices of floats.");
@@ -1329,13 +1397,26 @@ internal sealed partial class GlslShaderWriter
                         throw Error($"field '{field.Name}' of what the vertex function reads is {type}. A vertex is made of floats and integers.");
                     }
                     name = _names.Take("in_" + field.Name);
-                    declarations.Append("layout(location = ").Append(location).Append(") in ");
+                    if (_version.HasLocations)
+                    {
+                        declarations.Append("layout(location = ").Append(location).Append(") in ");
+                    }
+                    else
+                    {
+                        // The source cannot say the number of what a vertex is made of: a program does, by this name.
+                        NamedByProgram(name, "in_" + field.Name, "glBindAttribLocation");
+                        if (!_version.HasInAndOut && type.Scalar != ShaderScalarType.Float)
+                        {
+                            throw Error($"field '{field.Name}' of what the vertex function reads is {type}. A vertex of {_version.DisplayName} is made of floats: GLSL has integers in a vertex from 1.30 on and GLSL ES from 3.00 on.");
+                        }
+                        declarations.Append(_version.HasInAndOut ? "in " : "attribute ");
+                    }
                 }
                 else
                 {
                     name = InterstageName(field, semantic);
                     if (location >= 0) declarations.Append("layout(location = ").Append(location).Append(") ");
-                    declarations.Append(Interpolation(field, type)).Append("in ");
+                    declarations.Append(Interpolation(field, type)).Append(_version.HasInAndOut ? "in " : "varying ");
                 }
                 declarations.Append(TypeName(field.Type)).Append(' ').Append(name).Append(";\n");
                 values.Add(name);
@@ -1348,8 +1429,8 @@ internal sealed partial class GlslShaderWriter
         if (!vertex && GlslLayout.TryValueType(method.ReturnType, out _))
         {
             // A pixel function that returns the color itself and not a struct of what it writes.
-            string name = _names.Take("out_Target");
-            declarations.Append("layout(location = 0) out ").Append(TypeName(method.ReturnType)).Append(' ').Append(name).Append(";\n");
+            GlslLayout.TryValueType(method.ReturnType, out ShaderValueType color);
+            string name = PixelTarget("Target", method.ReturnType, color, 0, true, declarations);
             main.Append("    ").Append(name).Append(" = ").Append(call).Append(";\n}\n");
             return;
         }
@@ -1363,7 +1444,11 @@ internal sealed partial class GlslShaderWriter
         IRType output = method.ReturnType;
         main.Append("    ").Append(TypeName(output)).Append(' ').Append(_outputName).Append(" = ").Append(call).Append(";\n");
         int place = 0;
-        foreach (IRField field in StageFields(output, vertex ? "What the vertex function returns" : "What the pixel function returns"))
+        IRField[] outputs = StageFields(output, vertex ? "What the vertex function returns" : "What the pixel function returns");
+
+        // Before GLSL 1.30 one color is gl_FragColor, and more than one are gl_FragData[n], all of them.
+        bool oneColor = !vertex && outputs.Count(field => Builtin(SemanticOf(field, false), returns, true) == null) == 1;
+        foreach (IRField field in outputs)
         {
             GlslLayout.TryValueType(field.Type, out ShaderValueType type);
             Semantic? semantic = SemanticOf(field, false);
@@ -1380,7 +1465,8 @@ internal sealed partial class GlslShaderWriter
             {
                 name = InterstageName(field, semantic);
                 if (location >= 0) declarations.Append("layout(location = ").Append(location).Append(") ");
-                declarations.Append(Interpolation(field, type)).Append("out ");
+                declarations.Append(Interpolation(field, type)).Append(_version.HasInAndOut ? "out " : "varying ");
+                declarations.Append(TypeName(field.Type)).Append(' ').Append(name).Append(";\n");
             }
             else
             {
@@ -1388,13 +1474,51 @@ internal sealed partial class GlslShaderWriter
                 {
                     throw Error($"field '{field.Name}' of what the pixel function returns is {type}. A pixel function writes floats and integers, and vectors of those.");
                 }
-                name = _names.Take("out_" + field.Name);
-                declarations.Append("layout(location = ").Append(location).Append(") out ");
+                name = PixelTarget(field.Name, field.Type, type, location, oneColor && location == 0, declarations);
             }
-            declarations.Append(TypeName(field.Type)).Append(' ').Append(name).Append(";\n");
             main.Append("    ").Append(name).Append(" = ").Append(value).Append(";\n");
         }
         main.Append("}\n");
+    }
+
+    /// <summary>
+    /// The variable a pixel function writes a color to, declared where the version has one to
+    /// declare. From GLSL 3.30 and GLSL ES 3.00 on it is "out_Name" with its number in the
+    /// source. GLSL 1.30 to 1.50 have the variable and no number for it: a program says the
+    /// number by the name, as it does for what a vertex is made of. Before that a color is
+    /// gl_FragColor, or gl_FragData[n] where the function writes more than one.
+    /// </summary>
+    private string PixelTarget(string fieldName, IRType fieldType, ShaderValueType type, int location, bool only, StringBuilder declarations)
+    {
+        if (_version.HasInAndOut)
+        {
+            string name = _names.Take("out_" + fieldName);
+            if (_version.HasLocations) declarations.Append("layout(location = ").Append(location).Append(") ");
+            else NamedByProgram(name, "out_" + fieldName, "glBindFragDataLocation");
+            declarations.Append("out ").Append(TypeName(fieldType)).Append(' ').Append(name).Append(";\n");
+            return name;
+        }
+
+        if (type != ShaderValueType.Vector(ShaderScalarType.Float, 4))
+        {
+            throw Error($"the pixel function writes '{fieldName}' as {type}. In {_version.DisplayName} a color is four floats (gl_FragColor): write a Float4. A color of another type is of GLSL 1.30 and GLSL ES 3.00.");
+        }
+        if (location > 0 && !_version.HasDepthAndSeveralTargets)
+        {
+            throw Error($"the pixel function writes the color '{fieldName}' to target {location}. {_version.DisplayName} has one color a pixel function writes: more are an extension there, which CS2X does not write, and are of GLSL ES from 3.00 on.");
+        }
+        return only ? "gl_FragColor" : "gl_FragData[" + location.ToString(CultureInfo.InvariantCulture) + "]";
+    }
+
+    /// <summary>
+    /// A variable whose number the source cannot say, so a program says it by the name of the
+    /// variable before it links the shader. The name is the one the metadata lets a program
+    /// work out ("in_" and the name of the field), so no other name will do.
+    /// </summary>
+    private void NamedByProgram(string name, string wanted, string function)
+    {
+        if (name == wanted) return;
+        throw Error($"the shader has something named '{wanted}'. In {_version.DisplayName} that is the name of a variable whose number a program says by this name ({function}): the source can say the number from GLSL 3.30 and GLSL ES 3.00 on. Give the other one another name.");
     }
 
     private string Assemble(StageText stage)
@@ -1416,7 +1540,20 @@ internal sealed partial class GlslShaderWriter
             // A texture read without a sampler ("Load"), which SPIR-V has and GLSL for Vulkan has by this extension only.
             text.Append("#extension GL_EXT_samplerless_texture_functions : require\n");
         }
-        if (_version.Es)
+        if (_version.IsEs100)
+        {
+            // GLSL ES 1.00 has the highest precision in a pixel function only where the graphics hardware has it. Both
+            // stages say the same: a constant that both read has to have one precision, or the two do not link.
+            text.Append("\n#ifdef GL_FRAGMENT_PRECISION_HIGH\n");
+            foreach (string precision in new[] { "highp", "mediump" })
+            {
+                text.Append("precision ").Append(precision).Append(" float;\nprecision ").Append(precision).Append(" int;\n");
+                foreach (string type in stage.TextureTypes) text.Append("precision ").Append(precision).Append(' ').Append(type).Append(";\n");
+                if (precision == "highp") text.Append("#else\n");
+            }
+            text.Append("#endif\n");
+        }
+        else if (_version.Es)
         {
             // GLSL ES has no precision of its own for a float in a pixel function, nor for some textures. A shader of C# computes with 32 bits.
             text.Append("\nprecision highp float;\nprecision highp int;\n");
@@ -1465,7 +1602,18 @@ internal sealed partial class GlslShaderWriter
     {
         ShaderStages flag = FlagOf(stage.Stage);
         var text = new StringBuilder();
-        if (_fieldOrder.Any(field => field.Kind == FieldKind.Constant && (field.Stages & flag) != 0))
+        if (!_version.HasUniformBlocks)
+        {
+            // No uniform blocks: every constant is a uniform by itself, and a constant buffer is one that is a struct.
+            // A stage declares those it reads; a program sets each by its name.
+            foreach (ShaderField field in _fieldOrder)
+            {
+                if ((field.Stages & flag) == 0 || field.Kind is not (FieldKind.Constant or FieldKind.Buffer)) continue;
+                string length = field.ArrayLength > 0 ? "[" + field.ArrayLength.ToString(CultureInfo.InvariantCulture) + "]" : "";
+                text.Append("uniform ").Append(TypeName(field.ValueType)).Append(' ').Append(field.Kind == FieldKind.Buffer ? field.Member : field.Name).Append(length).Append(";\n");
+            }
+        }
+        else if (_fieldOrder.Any(field => field.Kind == FieldKind.Constant && (field.Stages & flag) != 0))
         {
             text.Append(BlockLayout(0, _constantsBinding)).Append("uniform ").Append(GlobalsBlock).Append("\n{\n");
             foreach (ShaderField field in _fieldOrder)
@@ -1479,7 +1627,7 @@ internal sealed partial class GlslShaderWriter
 
         foreach (ShaderField field in _fieldOrder)
         {
-            if (field.Kind != FieldKind.Buffer || (field.Stages & flag) == 0) continue;
+            if (field.Kind != FieldKind.Buffer || (field.Stages & flag) == 0 || !_version.HasUniformBlocks) continue;
             if (text.Length > 0) text.Append('\n');
             text.Append(BlockLayout(field.Slot, field.Binding)).Append("uniform ").Append(field.Name).Append("\n{\n    ");
             text.Append(TypeName(field.ValueType)).Append(' ').Append(field.Member).Append(";\n};\n");

@@ -55,6 +55,18 @@ function Version([string]$version) {
     return ''
 }
 
+# What something is in the versions before the ones named, where it is written another way there
+# (CS2X.NativeBeforeAttribute): "130, 300" and a text are what GLSL before 1.30 and GLSL ES before
+# 3.00 have for it.
+function Before([string]$version, [string]$native) {
+    if ($version) { return ", NativeBefore($version, `"$native`")" }
+    return ''
+}
+
+# The first versions with unsigned integers, operators on the bits of an integer, and the
+# functions that came with them (trunc, round, isnan, the functions of integers).
+$bitsVersion = '130, 300'
+
 # The GLSL type of a type of this library: "vec3" for Float3, "float" for float.
 function G([string]$type) {
     if ($type -match '^Float([234])x([234])$') {
@@ -166,7 +178,7 @@ foreach ($kind in $kinds) {
         if (-not $first) { $vectors.Add('') }
         $first = $false
         $vectors.Add("    /// <summary>The GLSL type $glsl.</summary>")
-        $vectors.Add("    [Native(`"$glsl`")]")
+        $vectors.Add("    [Native(`"$glsl`")$(if ($name -eq 'UInt') { Version $bitsVersion })]")
         $vectors.Add("    public struct $type")
         $vectors.Add('    {')
         foreach ($component in $components[0..($size - 1)]) {
@@ -219,24 +231,28 @@ foreach ($kind in $kinds) {
                 # integers says nothing of a negative number, and has the sign of the divisor where it is
                 # compiled for Vulkan, so the rest is written out for them as well.
                 $both = if ($operator -ne '%') { $operator } elseif ($name -eq 'Float') { '($1 - $2 * trunc($1 / $2))' } elseif ($name -eq 'Int') { '($1 - $2 * ($1 / $2))' } else { $operator }
-                Both "        [Native(`"$both`")] public static extern $type operator $operator($type left, $type right);" "        public static $type operator $operator($type left, $type right) { return new $type($(Each $size { param($c) "left.$c $operator right.$c" })); }"
-                Both "        [Native(`"$both`")] public static extern $type operator $operator($type left, $scalar right);" "        public static $type operator $operator($type left, $scalar right) { return new $type($(Each $size { param($c) "left.$c $operator right" })); }"
-                Both "        [Native(`"$both`")] public static extern $type operator $operator($scalar left, $type right);" "        public static $type operator $operator($scalar left, $type right) { return new $type($(Each $size { param($c) "left $operator right.$c" })); }"
+                # GLSL has trunc from 1.30 on and GLSL ES from 3.00 on: before them what is cut off is what is rounded down of the size, with the sign.
+                $old = if ($operator -eq '%' -and $name -eq 'Float') { Before $bitsVersion '($1 - $2 * (sign($1 / $2) * floor(abs($1 / $2))))' } else { '' }
+                Both "        [Native(`"$both`")$old] public static extern $type operator $operator($type left, $type right);" "        public static $type operator $operator($type left, $type right) { return new $type($(Each $size { param($c) "left.$c $operator right.$c" })); }"
+                Both "        [Native(`"$both`")$old] public static extern $type operator $operator($type left, $scalar right);" "        public static $type operator $operator($type left, $scalar right) { return new $type($(Each $size { param($c) "left.$c $operator right" })); }"
+                Both "        [Native(`"$both`")$old] public static extern $type operator $operator($scalar left, $type right);" "        public static $type operator $operator($scalar left, $type right) { return new $type($(Each $size { param($c) "left $operator right.$c" })); }"
             }
             if ($name -ne 'UInt') {
                 Both "        [Native(`"-`")] public static extern $type operator -($type value);" "        public static $type operator -($type value) { return new $type($(Each $size { param($c) "-value.$c" })); }"
             }
             if ($name -ne 'Float') {
+                # The operators on the bits of an integer are of GLSL 1.30 and GLSL ES 3.00.
+                $bitwise = Version $bitsVersion
                 foreach ($operator in '&', '|', '^') {
-                    Both "        [Native(`"$operator`")] public static extern $type operator $operator($type left, $type right);" "        public static $type operator $operator($type left, $type right) { return new $type($(Each $size { param($c) "left.$c $operator right.$c" })); }"
-                    Both "        [Native(`"$operator`")] public static extern $type operator $operator($type left, $scalar right);" "        public static $type operator $operator($type left, $scalar right) { return new $type($(Each $size { param($c) "left.$c $operator right" })); }"
-                    Both "        [Native(`"$operator`")] public static extern $type operator $operator($scalar left, $type right);" "        public static $type operator $operator($scalar left, $type right) { return new $type($(Each $size { param($c) "left $operator right.$c" })); }"
+                    Both "        [Native(`"$operator`")$bitwise] public static extern $type operator $operator($type left, $type right);" "        public static $type operator $operator($type left, $type right) { return new $type($(Each $size { param($c) "left.$c $operator right.$c" })); }"
+                    Both "        [Native(`"$operator`")$bitwise] public static extern $type operator $operator($type left, $scalar right);" "        public static $type operator $operator($type left, $scalar right) { return new $type($(Each $size { param($c) "left.$c $operator right" })); }"
+                    Both "        [Native(`"$operator`")$bitwise] public static extern $type operator $operator($scalar left, $type right);" "        public static $type operator $operator($scalar left, $type right) { return new $type($(Each $size { param($c) "left $operator right.$c" })); }"
                 }
-                Both "        [Native(`"~`")] public static extern $type operator ~($type value);" "        public static $type operator ~($type value) { return new $type($(Each $size { param($c) "~value.$c" })); }"
+                Both "        [Native(`"~`")$bitwise] public static extern $type operator ~($type value);" "        public static $type operator ~($type value) { return new $type($(Each $size { param($c) "~value.$c" })); }"
                 $count = if ($name -eq 'UInt') { '(int)right' } else { 'right' }
                 foreach ($operator in '<<', '>>') {
-                    Both "        [Native(`"$operator`")] public static extern $type operator $operator($type left, $type right);" "        public static $type operator $operator($type left, $type right) { return new $type($(Each $size { param($c) "left.$c $operator $count.$c" })); }"
-                    Both "        [Native(`"$operator`")] public static extern $type operator $operator($type left, int right);" "        public static $type operator $operator($type left, int right) { return new $type($(Each $size { param($c) "left.$c $operator right" })); }"
+                    Both "        [Native(`"$operator`")$bitwise] public static extern $type operator $operator($type left, $type right);" "        public static $type operator $operator($type left, $type right) { return new $type($(Each $size { param($c) "left.$c $operator $count.$c" })); }"
+                    Both "        [Native(`"$operator`")$bitwise] public static extern $type operator $operator($type left, int right);" "        public static $type operator $operator($type left, int right) { return new $type($(Each $size { param($c) "left.$c $operator right" })); }"
                 }
             }
             # A comparison of two vectors is a function in GLSL, and it takes two vectors.
@@ -291,7 +307,8 @@ foreach ($rows in 2..4) {
         $matrices.Add("    /// GLSL counts a matrix by columns, and written that way a row, a cell and a list of all")
         $matrices.Add("    /// numbers are in GLSL what they are here (m[1], the second row, is m[1] there).")
         $matrices.Add("    /// </summary>")
-        $matrices.Add("    [Native(`"$glsl`")]")
+        # A matrix that is not square is of GLSL 1.20 and GLSL ES 3.00.
+        $matrices.Add("    [Native(`"$glsl`")$(if ($rows -ne $columns) { Version '120, 300' })]")
         $matrices.Add("    public struct $type")
         $matrices.Add('    {')
         foreach ($row in 1..$rows) {
@@ -321,7 +338,8 @@ foreach ($rows in 2..4) {
                 $summary = "        /// <summary>The first $rows rows and $columns columns of the matrix.</summary>"
                 Both $summary $summary
                 $from = "Float${otherRows}x${otherColumns}"
-                Both "        [Native(`"$glsl`")] public static extern explicit operator $type($from value);" "        public static explicit operator $type($from value) { return new $type($(Cells $rows $columns { param($cell) "value.$cell" })); }"
+                # A matrix made of a matrix is of GLSL 1.20; every GLSL ES has it.
+                Both "        [Native(`"$glsl`")$(Version '120, 100')] public static extern explicit operator $type($from value);" "        public static explicit operator $type($from value) { return new $type($(Cells $rows $columns { param($cell) "value.$cell" })); }"
             }
         }
         $summary = '        /// <summary>A row of the matrix.</summary>'
@@ -382,8 +400,9 @@ function SizeOf([string]$type) {
 #   anything else    the value of one component, where {name} is the parameter of that name, or
 #                    its component when the parameter is a vector. With -Whole it is the value
 #                    of the whole function and names its parameters as they are.
-function Add([string]$return, [string]$name, [string]$native, [string]$parameters, [string]$version, [string]$body, [switch]$Whole) {
-    $attributes = "Native(`"$native`")$(Version $version)"
+function Add([string]$return, [string]$name, [string]$native, [string]$parameters, [string]$version, [string]$body, [switch]$Whole, [string]$Old) {
+    # -Old is what the function is before the versions of $bitsVersion, where it is written another way there.
+    $attributes = if ($Old) { "Native(`"$native`")$(Before $bitsVersion $Old)" } else { "Native(`"$native`")$(Version $version)" }
     $script:ext.Add("        [$attributes] public static extern $return $name($parameters);")
     $head = "        public static $return $name($parameters)"
     if (-not $body) {
@@ -435,27 +454,31 @@ $unary = [ordered]@{
     Sign = 'sign', '{x} > 0f ? 1f : ({x} < 0f ? -1f : 0f)'; Sin = 'sin', 'MathF.Sin({x})'; Sinh = 'sinh', 'MathF.Sinh({x})'; Sqrt = 'sqrt', 'MathF.Sqrt({x})'
     Tan = 'tan', 'MathF.Tan({x})'; Tanh = 'tanh', 'MathF.Tanh({x})'; Trunc = 'trunc', 'MathF.Truncate({x})'
 }
+# The functions not every version has: the hyperbolic ones, round and trunc are of GLSL 1.30 and
+# GLSL ES 3.00, and GLSL ES has the slopes (dFdx, dFdy, fwidth) from 3.00 on.
+$unarySince = @{ Cosh = $bitsVersion; Sinh = $bitsVersion; Tanh = $bitsVersion; Round = $bitsVersion; Trunc = $bitsVersion; Ddx = '110, 300'; Ddy = '110, 300'; Fwidth = '110, 300' }
 foreach ($name in $unary.Keys) {
     foreach ($type in $F) {
         if ($name -eq 'Normalize' -and $type -eq 'float') { continue }
-        Add $type $name $unary[$name][0] "$type x" $null $unary[$name][1] -Whole:($name -eq 'Normalize')
+        Add $type $name $unary[$name][0] "$type x" $unarySince[$name] $unary[$name][1] -Whole:($name -eq 'Normalize')
     }
 }
 foreach ($type in $F) { Add $type 'Rcp' '(1.0 / $1)' "$type x" $null '1f / {x}' }
-foreach ($type in $I) { Add $type 'Abs' 'abs' "$type x" $null 'Math.Abs({x})' }
-foreach ($type in $I) { Add $type 'Sign' 'sign' "$type x" $null 'Math.Sign({x})' }
+foreach ($type in $I) { Add $type 'Abs' 'abs' "$type x" $bitsVersion 'Math.Abs({x})' }
+foreach ($type in $I) { Add $type 'Sign' 'sign' "$type x" $bitsVersion 'Math.Sign({x})' }
 
 Group 'Two values. Atan2 is atan of two values; Fmod is the rest of a division that is cut off, where mod of GLSL rounds down; GLSL has no ldexp of a float'
 $fmod = '($1 - $2 * trunc($1 / $2))'
+$fmodOld = '($1 - $2 * (sign($1 / $2) * floor(abs($1 / $2))))'
 foreach ($type in $F) { Add $type 'Atan2' 'atan($1, $2)' "$type y, $type x" $null 'MathF.Atan2({y}, {x})' }
-foreach ($type in $F) { Add $type 'Fmod' $fmod "$type x, $type y" $null '{x} % {y}' }
+foreach ($type in $F) { Add $type 'Fmod' $fmod "$type x, $type y" $null '{x} % {y}' -Old $fmodOld }
 foreach ($type in $F) { Add $type 'Ldexp' '($1 * exp2($2))' "$type x, $type exponent" $null '{x} * MathF.Pow(2f, {exponent})' }
 foreach ($type in $F) { Add $type 'Max' 'max' "$type x, $type y" $null 'MathF.Max({x}, {y})' }
 foreach ($type in $F) { Add $type 'Min' 'min' "$type x, $type y" $null 'MathF.Min({x}, {y})' }
 foreach ($type in $F) { Add $type 'Pow' 'pow' "$type x, $type y" $null 'MathF.Pow({x}, {y})' }
 foreach ($type in $F) { Add $type 'Step' 'step' "$type y, $type x" $null '{x} >= {y} ? 1f : 0f' }
 foreach ($type in $F[1..3]) {
-    Add $type 'Fmod' $fmod "$type x, float y" $null '{x} % {y}'
+    Add $type 'Fmod' $fmod "$type x, float y" $null '{x} % {y}' -Old $fmodOld
     Add $type 'Max' 'max' "$type x, float y" $null 'MathF.Max({x}, {y})'
     Add $type 'Min' 'min' "$type x, float y" $null 'MathF.Min({x}, {y})'
     Add $type 'Pow' "pow(`$1, $(G $type)(`$2))" "$type x, float y" $null 'MathF.Pow({x}, {y})'
@@ -463,8 +486,8 @@ foreach ($type in $F[1..3]) {
 }
 foreach ($types in $I, $U) {
     foreach ($type in $types) {
-        Add $type 'Max' 'max' "$type x, $type y" $null 'Math.Max({x}, {y})'
-        Add $type 'Min' 'min' "$type x, $type y" $null 'Math.Min({x}, {y})'
+        Add $type 'Max' 'max' "$type x, $type y" $bitsVersion 'Math.Max({x}, {y})'
+        Add $type 'Min' 'min' "$type x, $type y" $bitsVersion 'Math.Min({x}, {y})'
     }
 }
 foreach ($type in $F[1..3]) { Add $type 'Reflect' 'reflect' "$type incident, $type normal" $null 'incident - normal * (2f * Dot(incident, normal))' -Whole }
@@ -477,7 +500,7 @@ Group 'Three values. Lerp is mix; GLSL has no mad and no lit'
 foreach ($type in $F) { Add $type 'Clamp' 'clamp' "$type x, $type min, $type max" $null 'MathF.Min(MathF.Max({x}, {min}), {max})' }
 foreach ($type in $F[1..3]) { Add $type 'Clamp' 'clamp' "$type x, float min, float max" $null 'MathF.Min(MathF.Max({x}, {min}), {max})' }
 foreach ($types in $I, $U) {
-    foreach ($type in $types) { Add $type 'Clamp' 'clamp' "$type x, $type min, $type max" $null 'Math.Min(Math.Max({x}, {min}), {max})' }
+    foreach ($type in $types) { Add $type 'Clamp' 'clamp' "$type x, $type min, $type max" $bitsVersion 'Math.Min(Math.Max({x}, {min}), {max})' }
 }
 
 foreach ($type in $F) { Add $type 'Lerp' 'mix' "$type x, $type y, $type s" $null '{x} + ({y} - {x}) * {s}' }
@@ -525,8 +548,8 @@ foreach ($types in $F, $I, $B) {
     }
 }
 foreach ($index in 0..3) {
-    Add $B[$index] 'IsNan' 'isnan' "$($F[$index]) x" $null 'float.IsNaN({x})'
-    Add $B[$index] 'IsInf' 'isinf' "$($F[$index]) x" $null 'float.IsInfinity({x})'
+    Add $B[$index] 'IsNan' 'isnan' "$($F[$index]) x" $bitsVersion 'float.IsNaN({x})'
+    Add $B[$index] 'IsInf' 'isinf' "$($F[$index]) x" $bitsVersion 'float.IsInfinity({x})'
 }
 foreach ($type in $F) {
     $below = if ($type -eq 'float') { '$1 < 0.0' } else { "any(lessThan(`$1, $(G $type)(0.0)))" }
@@ -536,7 +559,7 @@ foreach ($type in $F) {
 
 Group 'More than one result. GLSL has no sincos'
 foreach ($type in $F) { Add 'void' 'SinCos' '$2 = sin($1); $3 = cos($1);' "$type x, out $type s, out $type c" $null '{ s = Sin(x); c = Cos(x); }' }
-foreach ($type in $F) { Add $type 'Modf' 'modf' "$type x, out $type integer" $null '{ integer = Trunc(x); return x - integer; }' }
+foreach ($type in $F) { Add $type 'Modf' 'modf' "$type x, out $type integer" $bitsVersion '{ integer = Trunc(x); return x - integer; }' }
 
 Group 'Matrices. Mul is the matrix product; * multiplies number by number'
 function Det3([string[]]$m) {
@@ -560,7 +583,7 @@ foreach ($rows in 2..4) {
         }
         $transposed = @()
         foreach ($column in 1..$columns) { foreach ($row in 1..$rows) { $transposed += "x.M$row$column" } }
-        Add "Float${columns}x${rows}" 'Transpose' 'transpose' "$matrix x" $null "new Float${columns}x${rows}($($transposed -join ', '))" -Whole
+        Add "Float${columns}x${rows}" 'Transpose' 'transpose' "$matrix x" '120, 300' "new Float${columns}x${rows}($($transposed -join ', '))" -Whole
         if ($rows -eq $columns) {
             $body = switch ($rows) {
                 2 { 'x.M11 * x.M22 - x.M12 * x.M21' }
@@ -576,19 +599,20 @@ foreach ($rows in 2..4) {
                     ($terms -join ' ').TrimStart('+', ' ')
                 }
             }
-            Add 'float' 'Determinant' 'determinant' "$matrix x" $null $body -Whole
+            Add 'float' 'Determinant' 'determinant' "$matrix x" '150, 300' $body -Whole
         }
     }
 }
 
-Group 'The bits of a number. The functions that count and find bits are of GLSL 4.00 and GLSL ES 3.10'
+Group 'The bits of a number. The bits of a float are of GLSL 3.30 and GLSL ES 3.00; the functions that count and find bits are of GLSL 4.00 and GLSL ES 3.10'
+$floatBits = '330, 300'
 foreach ($index in 0..3) {
-    Add $F[$index] 'AsFloat' 'intBitsToFloat' "$($I[$index]) x" $null 'BitConverter.Int32BitsToSingle({x})'
-    Add $F[$index] 'AsFloat' 'uintBitsToFloat' "$($U[$index]) x" $null 'BitConverter.UInt32BitsToSingle({x})'
-    Add $I[$index] 'AsInt' 'floatBitsToInt' "$($F[$index]) x" $null 'BitConverter.SingleToInt32Bits({x})'
-    Add $I[$index] 'AsInt' (G $I[$index]) "$($U[$index]) x" $null 'unchecked((int){x})'
-    Add $U[$index] 'AsUInt' 'floatBitsToUint' "$($F[$index]) x" $null 'BitConverter.SingleToUInt32Bits({x})'
-    Add $U[$index] 'AsUInt' (G $U[$index]) "$($I[$index]) x" $null 'unchecked((uint){x})'
+    Add $F[$index] 'AsFloat' 'intBitsToFloat' "$($I[$index]) x" $floatBits 'BitConverter.Int32BitsToSingle({x})'
+    Add $F[$index] 'AsFloat' 'uintBitsToFloat' "$($U[$index]) x" $floatBits 'BitConverter.UInt32BitsToSingle({x})'
+    Add $I[$index] 'AsInt' 'floatBitsToInt' "$($F[$index]) x" $floatBits 'BitConverter.SingleToInt32Bits({x})'
+    Add $I[$index] 'AsInt' (G $I[$index]) "$($U[$index]) x" $bitsVersion 'unchecked((int){x})'
+    Add $U[$index] 'AsUInt' 'floatBitsToUint' "$($F[$index]) x" $floatBits 'BitConverter.SingleToUInt32Bits({x})'
+    Add $U[$index] 'AsUInt' (G $U[$index]) "$($I[$index]) x" $bitsVersion 'unchecked((uint){x})'
 }
 $bits = '400, 310'
 foreach ($type in $U) {

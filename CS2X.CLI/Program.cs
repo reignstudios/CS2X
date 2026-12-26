@@ -1791,12 +1791,20 @@ public static class Program
                                          For the target glsl it is glsl on every platform, which
                                          is also the default, or one version of GLSL or of GLSL
                                          ES, two languages that count their versions apart:
-                                         glsl-3.30 (OpenGL 3.3; what glsl alone means with
-                                         --compiler driver), glsl-4.00, glsl-4.10, glsl-4.20,
+                                         glsl-1.10 (OpenGL 2.0), glsl-1.20, glsl-1.30, glsl-1.40,
+                                         glsl-1.50, glsl-3.30 (OpenGL 3.3; what glsl alone means
+                                         with --compiler driver), glsl-4.00, glsl-4.10, glsl-4.20,
                                          glsl-4.30, glsl-4.40, glsl-4.50 (what glsl alone means
-                                         with --compiler glslc) and glsl-4.60, and glsl-es-3.00
-                                         (OpenGL ES 3.0 and WebGL 2), glsl-es-3.10 and
-                                         glsl-es-3.20. There is no glsl-3.00: that number is one
+                                         with --compiler glslc) and glsl-4.60, and glsl-es-1.00
+                                         (OpenGL ES 2.0 and WebGL 1), glsl-es-3.00 (OpenGL ES
+                                         3.0 and WebGL 2), glsl-es-3.10 and glsl-es-3.20. A
+                                         version before glsl-3.30 or glsl-es-3.00 is written
+                                         with the words it has, and what it has none for is an
+                                         error that names the version: uint, the bitwise
+                                         operators and Texture2DArray before glsl-1.30,
+                                         constant buffers with a slot before glsl-1.40 (the
+                                         constants are uniforms by name there).
+                                         There is no glsl-3.00: that number is one
                                          of GLSL ES, glsl-es-3.00. A version of GLSL ES is for
                                          every platform (--platform win-11 --arch glsl-es-3.00):
                                          the drivers of desktop systems have OpenGL ES too. For
