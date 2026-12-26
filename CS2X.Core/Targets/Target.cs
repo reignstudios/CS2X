@@ -231,6 +231,13 @@ public sealed class Target
     public IReadOnlyList<string> PlatformCompilers { get; init; } = Array.Empty<string>();
 
     /// <summary>
+    /// What to say about a word of "--compiler" that is no compiler of any target, where this
+    /// target knows what was meant ("gcc-14": a GCC of another name, which a variable names);
+    /// null where it does not. Without the function nothing is added to the message.
+    /// </summary>
+    public Func<string, string?>? CompilerHint { get; init; }
+
+    /// <summary>
     /// The graphics API of each compiler, for a target each of whose compilers compiles for
     /// one API alone (glsl: the driver for opengl, glslc for vulkan). A command line without
     /// "--target" then has the API of its compiler, and one that names another is refused.
@@ -514,7 +521,8 @@ public sealed class BuildSelection
         if (Target.Find(targets, word) is Target named) return $"'{word}' is a target, not a compiler. The compiler names the target: {named.NamedBy}.";
         string known = string.Join("; ", targets.Select(target =>
             $"{CompilerNames(target)}{(target.PlatformCompilers.Count > 0 ? $", and for one platform each {string.Join(", ", target.PlatformCompilers)}" : "")} (the target {target.Name})"));
-        return $"unknown compiler '{word}' (--compiler). The compilers are: {known}; and auto, the compiler found for the platform. Run 'cs2x targets' for what each target is.";
+        string hint = targets.Select(target => target.CompilerHint?.Invoke(word)).FirstOrDefault(said => said != null) is string said ? said + " " : "";
+        return $"unknown compiler '{word}' (--compiler). {hint}The compilers are: {known}; and auto, the compiler found for the platform. Run 'cs2x targets' for what each target is.";
     }
 
     /// <summary>The name of the option that names the graphics API of a shader build.</summary>

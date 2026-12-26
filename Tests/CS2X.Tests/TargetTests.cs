@@ -447,8 +447,7 @@ public sealed class TargetTests
     [InlineData("all")] // "--compiler all" built with every compiler found, once: a name no compiler has
     [InlineData("bsc")]
     [InlineData("tcc")]
-    [InlineData("gcc-14")] // a C compiler has no version in its name
-    [InlineData("MSVC-2022")]
+    [InlineData("MSVC-2022")] // a C compiler has no version in its name
     [InlineData("hlsl-5.0")] // the version of a language, which is an architecture
     [InlineData("win-11")] // a platform
     [InlineData("vulkan")] // a graphics API
@@ -468,6 +467,30 @@ public sealed class TargetTests
         Assert.Equal(refusedBy(word), BuildSelection.UnknownCompiler(CS2X.CLI.Program.Targets, word.ToUpperInvariant()));
 
         static string refusedBy(string word) => $"unknown compiler '{word.ToUpperInvariant()}' (--compiler). The compilers are: {EveryCompiler}. Run 'cs2x targets' for what each target is.";
+    }
+
+    [Theory]
+    [InlineData("gcc-14", "A GCC of another name or at another place is named by the full path of its executable in the variable CS2X_GCC, with --compiler gcc.")]
+    [InlineData("GCC-15", "A GCC of another name or at another place is named by the full path of its executable in the variable CS2X_GCC, with --compiler gcc.")]
+    [InlineData("riscv64-linux-gnu-gcc", "A GCC of another name or at another place is named by the full path of its executable in the variable CS2X_GCC, with --compiler gcc.")]
+    [InlineData("/usr/bin/gcc-14", "A GCC of another name or at another place is named by the full path of its executable in the variable CS2X_GCC, with --compiler gcc.")]
+    [InlineData("clang-18", "A Clang of another name or at another place is named by the full path of its executable in the variable CS2X_CLANG, with --compiler clang.")]
+    [InlineData("C:\\LLVM\\bin\\clang.exe", "A Clang of another name or at another place is named by the full path of its executable in the variable CS2X_CLANG, with --compiler clang.")]
+    [InlineData("/opt/tools/cc", "A GCC or Clang of another name or at another place is named by the full path of its executable in the variable CS2X_GCC or CS2X_CLANG, with --compiler gcc or clang.")]
+    public void A_C_compiler_of_another_name_or_place_is_refused_with_the_variable_that_names_it(string word, string hint)
+    {
+        // "--compiler" takes the names gcc and clang alone, as it always did. Which GCC or Clang that is, a variable says.
+        string directory = FreshDirectory("compiler-other-name");
+        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(Project, "-o", directory, "--compiler", word);
+
+        Assert.Equal(2, refused.ExitCode);
+        Assert.Equal($"cs2x: unknown compiler '{word}' (--compiler). {hint} The compilers are: {EveryCompiler}. Run 'cs2x targets' for what each target is.\n", refused.Error);
+        Assert.Equal("", refused.Output);
+        Assert.False(Directory.Exists(directory), "A rejected command line must not write anything.");
+        Assert.Equal(hint, CCompiler.NotAName(word));
+        Assert.Equal(hint, CCompiler.Target.CompilerHint!(word));
+        Assert.All(CS2X.CLI.Program.Targets.Skip(1), target => Assert.Null(target.CompilerHint));
+        foreach (string none in new[] { "all", "bsc", "tcc", "python", "hlsl-5.0" }) Assert.Null(CCompiler.NotAName(none));
     }
 
     [Theory]

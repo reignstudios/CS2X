@@ -40,9 +40,29 @@ public static class CCompiler
         CoreLibrary = "CS2X.CoreLib.C",
         Compilers = new[] { "gcc", "clang", "msvc" },
         PlatformCompilers = Toolchain.CToolchainLocator.HostedNames,
+        CompilerHint = NotAName,
         NamedBy = "no --compiler, or --compiler gcc, clang, msvc or auto",
         CompilerWords = "a C program is built by a C compiler; a hosted platform has one of its own, which is auto"
     };
+
+    /// <summary>
+    /// What to say about a word of "--compiler" that is a C compiler under another name or at
+    /// another place (gcc-14, clang-18, riscv64-linux-gnu-gcc, /usr/bin/gcc-14), or null for a
+    /// word that is none: the option takes the names gcc and clang alone, and which GCC or
+    /// Clang that is, is said by a variable with its full path (CToolchainLocator).
+    /// </summary>
+    public static string? NotAName(string word)
+    {
+        bool gcc = word.Contains("gcc", StringComparison.OrdinalIgnoreCase);
+        bool clang = word.Contains("clang", StringComparison.OrdinalIgnoreCase);
+        if (gcc && !clang) return "A GCC of another name or at another place is named by the full path of its executable in the variable CS2X_GCC, with --compiler gcc.";
+        if (clang && !gcc) return "A Clang of another name or at another place is named by the full path of its executable in the variable CS2X_CLANG, with --compiler clang.";
+        if (gcc || word.Contains('/') || word.Contains('\\'))
+        {
+            return "A GCC or Clang of another name or at another place is named by the full path of its executable in the variable CS2X_GCC or CS2X_CLANG, with --compiler gcc or clang.";
+        }
+        return null;
+    }
 
     public const string EmitErrorId = "CS2X3001";
 
