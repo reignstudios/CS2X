@@ -79,39 +79,62 @@ This applies to the Shader runtime features (everything here is a special featur
 
 ### How to use
 * All C# source must be avaliable (App.csproj or App.sln/slnx)
-* Look at DOCS.md for more commands
+* The examples below are a quick tour: [DOCS.md](DOCS.md) and `cs2x --help` have every command and option
 ```sh
-cs2x App -c auto                         #build an executable for this machine with the first compiler found (SIMD stays off by default)
-cs2x App -c auto --simd-level x86-64-v1  #the same, with SSE2 (every x64 processor)
-cs2x App -c auto --simd-level x86-64-v3  #the same, with AVX2
-cs2x App -c auto --simd-level x86-64-v4  #the same, with AVX-512
-cs2x App -c auto --simd-level armv8-a    #the same, with NEON (every ARM64 processor)
-cs2x App -c auto --simd-level armv9-a    #the same, for a processor of ARMv9 (still NEON; SVE is an extension)
+#C, the default output: write it, build it, run it
+cs2x App                                 #write C for this machine to App/obj/cs2x (nothing is built)
+cs2x App -c auto                         #build an executable for this machine with the first C compiler found
+cs2x App --run                           #the same, and run it
+cs2x App -c clang --run -- one two       #build it with Clang (or gcc, msvc), and run it with two arguments
+cs2x App --checks --debug --run          #every check on (null, bounds, casts, ...) and not optimized, for debugging
+cs2x App -c clang --optimization-level 3 #-O3 in place of -O2 (GCC and Clang)
+cs2x App -c auto --gc boehm              #BoehmGC in place of PortableGC (fetch its source first: ThirdParty/fetch-bdwgc.ps1 or .sh)
+cs2x App --multi-file -o out             #one .c file and header per C# type in place of one .c file, written to out
+cs2x App.slnx --project Game -c auto     #one program of a solution that has several
+
+#C as LLVM IR, compiled by the LLVM JIT where the program is started (Clang, Windows x64)
+cs2x App --llvm-jit --run                #build the bitcode, a launcher that compiles it for the processor it runs on and caches the result, and run it
+cs2x App --llvm-jit --optimization-level 3 -o out   #the same at -O3, written to out
+
+#What it runs on, what it is made for, and the compiler: the same three options for every output
+cs2x App --platform win-11 --arch arm64 -c msvc      #Windows 11 on ARM64, built with Visual C++
+cs2x App --platform win-xp --arch x86 -c msvc        #Windows XP on 32-bit x86 (C89)
+cs2x App --platform linux-standard-6 --arch riscv64  #C for another system and processor; add -c where a compiler for it is installed
+cs2x App --platform wasm-2.0 --run                   #WebAssembly, built with emcc and run by node.js
+
+#SIMD (off by default; nothing checks that the processor has what is named)
+cs2x App -c auto --simd-level x86-64-v3  #AVX2 (x86-64-v1 is SSE2, x86-64-v4 is AVX-512)
+cs2x App -c auto --simd-level armv8-a    #NEON, on ARM64 (armv9-a is ARMv9; rv64gcv is the RISC-V vector extension)
 cs2x App -c auto --simd-level armv8-a --simd-extension sve2            #the same, with SVE2, which a processor may lack
 cs2x App -c auto --simd-level x86-64-v3 --simd-extension aes,sha       #a level with instructions a processor of it may lack
 cs2x App -c auto --simd-level x86-64-v3 --simd-vector vector128=sse2   #one vector type on another instruction set than the level gives it
-cs2x App -c auto --simd-level rv64gcv    #the same, with the RISC-V vector extension
-cs2x App -c clang                        #build it with Clang
-cs2x App -c msvc                         #build it with Visual C++
-cs2x App --run                           #build it with the first compiler found, and run it
-cs2x App -c clang --run             	   #build it with specific compiler
-cs2x App --platform win-11 --arch arm64 -c msvc   #what it runs on, what it is made for, and the compiler: the same three options for every output
-cs2x App -c javac                        #write Java and build MyApp.jar (the compiler names the output)
-cs2x App -c javac --run                  #build MyApp.jar and run it
+
+#Java, JavaScript, Python and BrightScript: the compiler names the output
+cs2x App -c javac                        #write Java and build App.jar (needs a JDK 25 or later)
+cs2x App -c javac --run                  #build App.jar and run it
 cs2x App -c javac --source-only          #write the Java source and build nothing
-cs2x App -c js                           #write JavaScript (one .js file and a page that loads it)
+cs2x App -c js                           #write JavaScript (App.js and a page that loads it)
 cs2x App -c js --run                     #write JavaScript and run it with node.js
 cs2x App -c js-chrome-41                 #write JavaScript for Chrome 41 and later only
-cs2x App -c cpython                      #write Python 3 (one .py file)
+cs2x App -c cpython --run                #write Python 3 (App.py) and run it
 cs2x App -c cpython-2.7 --run            #write Python 2.7 and run it
-cs2x App -c brightscript                 #write a Roku channel (manifest, source/MyApp.brs and MyApp.zip)
+cs2x App -c brightscript                 #write a Roku channel (manifest, source/App.brs and App.zip)
 cs2x App -c brightscript --run           #write the channel and run it in brs-node
-cs2x Shaders -c fxc --arch hlsl-3.0      #write the shaders of a project as HLSL 3.0 and compile them with fxc
-cs2x Shaders -c dxc --arch hlsl-6.0 --target d3d   #HLSL 6.0, compiled with dxc for Direct3D
-cs2x Shaders -c dxc --arch hlsl-6.0 --target vulkan   #the same HLSL, compiled with dxc to SPIR-V for Vulkan
-cs2x Shaders -c driver --arch glsl-3.30 --target opengl   #write the shaders as GLSL 3.30, which the OpenGL driver compiles
+
+#Shaders: a project of shader classes; --arch is the version of the language, --target the graphics API
+cs2x Shaders -c fxc --arch hlsl-3.0                          #write the shaders as HLSL 3.0 and compile them with fxc
+cs2x Shaders -c dxc --arch hlsl-6.0 --target d3d             #HLSL 6.0, compiled with dxc for Direct3D
+cs2x Shaders -c dxc --arch hlsl-6.0 --target vulkan          #the same HLSL, compiled with dxc to SPIR-V for Vulkan
+cs2x Shaders -c driver --arch glsl-3.30 --target opengl      #write the shaders as GLSL 3.30, which the OpenGL driver compiles
 cs2x Shaders -c driver --arch glsl-es-3.00 --target opengl   #GLSL ES 3.00, for OpenGL ES and WebGL 2
-cs2x Shaders -c glslc --arch glsl-4.50 --target vulkan   #GLSL 4.50, compiled with glslc to SPIR-V for Vulkan
+cs2x Shaders -c glslc --arch glsl-4.50 --target vulkan       #GLSL 4.50, compiled with glslc to SPIR-V for Vulkan
+cs2x Shaders -c fxc --source-only                            #write the HLSL and compile nothing
+
+#What cs2x has, and what it found on this machine
+cs2x targets                             #the outputs, and the compiler that names each
+cs2x platforms                           #the platforms and their processors
+cs2x toolchains                          #the C compilers, JDK, Pythons, brs-node and shader compilers that were found
+cs2x --help                              #every option
 ```
 * Configure .csproj to be CS2X compatible targeting the language emitter of choice
 * For existing code bases, simply create a new project and link files
@@ -132,3 +155,4 @@ cs2x Shaders -c glslc --arch glsl-4.50 --target vulkan   #GLSL 4.50, compiled wi
   </ItemGroup>
 </Project>
 ```
+* For the Micro runtime (no GC, objects are freed with GC.Free), reference CS2X.CoreLib.C.Micro and CS2X.Analyzer.C.Micro in place of the two above: `cs2x` needs no option for it
