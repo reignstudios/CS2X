@@ -466,16 +466,34 @@ public sealed class HlslVulkanTests
         HlslTestEnvironment.SkipWithoutCompiler(Platform, Vulkan);
         string output = Path.Combine(HlslTestEnvironment.ArtifactsDirectory, "cli-vulkan");
         if (Directory.Exists(output)) Directory.Delete(output, recursive: true);
-        TestEnvironment.CommandLineResult built = TestEnvironment.CommandLine(HlslTestEnvironment.ProjectDirectory("Textured"), "-o", output, "--compiler", "dxc", "--arch", "hlsl-6.0", "--target", "vulkan");
+        TestEnvironment.CommandLineResult built = TestEnvironment.CommandLine(HlslTestEnvironment.ProjectDirectory("Textured"), "-o", output, "--compiler", "dxc", "--arch", "hlsl-6.0", "--target", "vulkan-1.0");
         Assert.True(built.ExitCode == 0, built.Output + built.Error);
 
         ShaderBinary shader = ShaderBinaryReader.Read(Path.Combine(output, "Textured.shader"));
-        Assert.Equal(ShaderApi.Vulkan, shader.Metadata.Api);
+        Assert.Equal((ShaderApi.Vulkan, 1, 0), (shader.Metadata.Api, shader.Metadata.ApiMajor, shader.Metadata.ApiMinor));
         Assert.All(shader.Metadata.Textures, texture => Assert.Equal(0, texture.Set));
         foreach (ShaderStage stage in new[] { ShaderStage.Vertex, ShaderStage.Pixel })
         {
             Assert.True(shader.TryGetProgram(stage, out byte[] code));
             Assert.Equal(0x07230203u, BitConverter.ToUInt32(code, 0)); // a SPIR-V module
+            Assert.Equal(0x00010000u, BitConverter.ToUInt32(code, 4)); // of SPIR-V 1.0, the one of Vulkan 1.0
+        }
+
+        // The version of Vulkan is what dxc writes the SPIR-V for: its version is the word behind the first of a module.
+        // dxc knows Vulkan up to 1.3 by name, and a shader for Vulkan 1.4 is written as one for 1.3.
+        foreach ((string api, int minor, uint spirv) in new[] { ("vulkan-1.1", 1, 0x00010300u), ("vulkan-1.2", 2, 0x00010500u), ("vulkan-1.3", 3, 0x00010600u), ("vulkan-1.4", 4, 0x00010600u) })
+        {
+            string versioned = Path.Combine(HlslTestEnvironment.ArtifactsDirectory, "cli-" + api);
+            if (Directory.Exists(versioned)) Directory.Delete(versioned, recursive: true);
+            built = TestEnvironment.CommandLine(HlslTestEnvironment.ProjectDirectory("Textured"), "-o", versioned, "--compiler", "dxc", "--target", api, "-q");
+            Assert.True(built.ExitCode == 0, built.Output + built.Error);
+            shader = ShaderBinaryReader.Read(Path.Combine(versioned, "Textured.shader"));
+            Assert.Equal((ShaderApi.Vulkan, 1, minor, "6.0"), (shader.Metadata.Api, shader.Metadata.ApiMajor, shader.Metadata.ApiMinor, shader.Metadata.LanguageVersion));
+            foreach (ShaderStage stage in new[] { ShaderStage.Vertex, ShaderStage.Pixel })
+            {
+                Assert.True(shader.TryGetProgram(stage, out byte[] code));
+                Assert.Equal(spirv, BitConverter.ToUInt32(code, 4));
+            }
         }
 
         // Without the option the same command line is a shader for Direct3D.
@@ -483,18 +501,20 @@ public sealed class HlslVulkanTests
         if (Directory.Exists(direct)) Directory.Delete(direct, recursive: true);
         TestEnvironment.CommandLineResult plain = TestEnvironment.CommandLine(HlslTestEnvironment.ProjectDirectory("Textured"), "-o", direct, "--compiler", "dxc", "--arch", "hlsl-6.0");
         Assert.True(plain.ExitCode == 0, plain.Output + plain.Error);
-        Assert.Equal(ShaderApi.Direct3D, ShaderBinaryReader.Read(Path.Combine(direct, "Textured.shader")).Metadata.Api);
+        ShaderMetadata direct3D = ShaderBinaryReader.Read(Path.Combine(direct, "Textured.shader")).Metadata;
+        Assert.Equal((ShaderApi.Direct3D, 12, 0), (direct3D.Api, direct3D.ApiMajor, direct3D.ApiMinor));
     }
 
     [Theory]
-    [InlineData("dxc", "hlsl-5.1", "cs2x: HLSL 5.1 is not compiled for Vulkan: dxc compiles for it, which writes a shader as SPIR-V, and dxc compiles HLSL 6.0. Give --compiler dxc and --arch hlsl-6.0.")]
-    [InlineData("fxc", "hlsl-3.0", "cs2x: fxc does not compile for Vulkan: dxc does, which writes a shader of HLSL 6.0 as SPIR-V. Give --compiler dxc and --arch hlsl-6.0.")]
-    [InlineData("fxc", "hlsl-6.0", "cs2x: fxc does not compile for Vulkan: dxc does, which writes a shader of HLSL 6.0 as SPIR-V. Give --compiler dxc and --arch hlsl-6.0.")]
+    [InlineData("dxc", "hlsl-5.1", "cs2x: option '--arch hlsl-5.1' does not go with '--target vulkan-1.0': Vulkan 1.0 takes hlsl-6.0, hlsl-6.1, hlsl-6.2, hlsl-6.3, hlsl-6.4, hlsl-6.5, hlsl-6.6, hlsl-6.7, hlsl-6.8 and hlsl-6.9. hlsl-5.1 is for d3d-12.")]
+    [InlineData("fxc", "hlsl-3.0", "cs2x: option '--arch hlsl-3.0' does not go with '--target vulkan-1.0': Vulkan 1.0 takes hlsl-6.0, hlsl-6.1, hlsl-6.2, hlsl-6.3, hlsl-6.4, hlsl-6.5, hlsl-6.6, hlsl-6.7, hlsl-6.8 and hlsl-6.9. hlsl-3.0 is for d3d-9.")]
+    [InlineData("fxc", "hlsl", "cs2x: fxc does not compile for Vulkan: dxc does, which writes a shader of HLSL 6.0 or later as SPIR-V. Give --compiler dxc and --arch hlsl-6.0.")]
+    [InlineData("fxc", "hlsl-6.0", "cs2x: fxc does not compile for Vulkan: dxc does, which writes a shader of HLSL 6.0 or later as SPIR-V. Give --compiler dxc and --arch hlsl-6.0.")]
     public void The_command_line_refuses_for_Vulkan_what_dxc_does_not_compile(string compiler, string architecture, string message)
     {
         string output = Path.Combine(HlslTestEnvironment.ArtifactsDirectory, "cli-vulkan-refused-" + compiler + "-" + architecture);
         if (Directory.Exists(output)) Directory.Delete(output, recursive: true);
-        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(HlslTestEnvironment.ProjectDirectory("Simple"), "-o", output, "--compiler", compiler, "--arch", architecture, "--target", "vulkan");
+        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(HlslTestEnvironment.ProjectDirectory("Simple"), "-o", output, "--compiler", compiler, "--arch", architecture, "--target", "vulkan-1.0");
         Assert.Equal(2, refused.ExitCode);
         Assert.Equal("", refused.Output);
         Assert.Equal(message + "\n", refused.Error);

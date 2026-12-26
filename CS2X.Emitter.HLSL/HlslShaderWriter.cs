@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using CS2X.IntermediateSyntax;
+using CS2X.Core.Targets;
 using CS2X.Shaders;
 
 namespace CS2X.Emitter.HLSL;
@@ -148,13 +149,19 @@ internal sealed partial class HlslShaderWriter
     /// <summary>The descriptor set of everything a shader for Vulkan binds: there is one.</summary>
     private const int DescriptorSet = 0;
 
-    public HlslShaderWriter(IRProgram program, IRRoot root, HlslVersion version, ShaderApi api = ShaderApi.Direct3D)
+    /// <param name="apiVersion">The version of <paramref name="api"/> the shader is for, which its metadata says. Null is the oldest that takes the version of HLSL.</param>
+    public HlslShaderWriter(IRProgram program, IRRoot root, HlslVersion version, ShaderApi api = ShaderApi.Direct3D, GraphicsApi? apiVersion = null)
     {
         _program = program;
         _root = root;
         _version = version;
         _api = api;
+        _apiVersion = apiVersion ?? HlslCompiler.GraphicsApiOf(new HlslEmitterOptions { Standard = version.Standard, Api = api });
+        // The API as the file of the shader names it follows its version.
+
     }
+
+    private readonly GraphicsApi _apiVersion;
 
     private string ShaderName => _root.Type.Name;
 
@@ -738,11 +745,11 @@ internal sealed partial class HlslShaderWriter
         var stages = new List<ShaderStageInfo>();
         if (_vertex != null)
         {
-            stages.Add(new ShaderStageInfo { Stage = ShaderStage.Vertex, EntryPoint = _vertex.Name, Profile = _version.VertexProfile });
+            stages.Add(new ShaderStageInfo { Stage = ShaderStage.Vertex, EntryPoint = _vertex.Name, Profile = _version.VertexProfile, LanguageVersion = _version.VertexStandard.Version });
         }
         if (_pixel != null)
         {
-            stages.Add(new ShaderStageInfo { Stage = ShaderStage.Pixel, EntryPoint = _pixel.Name, Profile = _version.PixelProfile });
+            stages.Add(new ShaderStageInfo { Stage = ShaderStage.Pixel, EntryPoint = _pixel.Name, Profile = _version.PixelProfile, LanguageVersion = _version.PixelStandard.Version });
         }
 
         var desc = new ShaderMetadataDesc
@@ -751,6 +758,8 @@ internal sealed partial class HlslShaderWriter
             Language = "hlsl",
             LanguageVersion = _version.Name,
             Api = _api,
+            ApiMajor = _apiVersion.Major,
+            ApiMinor = _apiVersion.Minor,
             Stages = stages.ToArray(),
             VertexInputs = _vertexMethod != null ? Inputs(_vertexMethod, StageStruct.VertexInput) : Array.Empty<ShaderElement>(),
             VertexOutputs = _vertexMethod != null ? Outputs(_vertexMethod, StageStruct.Interstage) : _pixelMethod != null ? Inputs(_pixelMethod, StageStruct.Interstage) : Array.Empty<ShaderElement>(),
@@ -1088,7 +1097,7 @@ internal sealed partial class HlslShaderWriter
         string declarations = Declarations();
 
         var text = new StringBuilder();
-        text.Append("// ").Append(ShaderName).Append(": HLSL ").Append(_version.Name).Append(", written by CS2X from the class ").Append(_root.Type.FullName).Append(".\n");
+        text.Append("// ").Append(ShaderName).Append(": HLSL ").Append(_version.Words).Append(", written by CS2X from the class ").Append(_root.Type.FullName).Append(".\n");
         if (_vertex != null) text.Append("// Vertex function: ").Append(_vertex.Name).Append(" (").Append(_version.VertexProfile).Append(").\n");
         if (_pixel != null) text.Append("// Pixel function: ").Append(_pixel.Name).Append(" (").Append(_version.PixelProfile).Append(").\n");
 

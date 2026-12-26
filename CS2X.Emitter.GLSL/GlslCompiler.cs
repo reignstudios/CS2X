@@ -50,17 +50,68 @@ public static class GlslCompiler
     public const string GlslcCompiler = "glslc";
 
     /// <summary>
-    /// The graphics APIs of "cs2x --target", a table: OpenGL, whose driver is the compiler, and
-    /// Vulkan, for which glslc compiles. Direct3D is known by name and refused: its shaders are
-    /// HLSL, the target of the compilers fxc and dxc. Each compiler is of one API
-    /// (<see cref="Target.CompilerGraphicsApis"/>).
+    /// The graphics APIs of "cs2x --target", a table: each version of OpenGL and of OpenGL ES,
+    /// whose driver is the compiler, with the versions of GLSL its specification makes a
+    /// driver compile, and each version of Vulkan, for which glslc compiles. Each compiler is
+    /// of its APIs alone (<see cref="Target.CompilerGraphicsApis"/>). The rows of one API are in
+    /// the order of its versions: a command line without "--target" has the oldest API of its
+    /// compiler that takes its version of GLSL, which is the OpenGL the version came with.
+    ///
+    /// What a version of OpenGL takes is what its specification guarantees, and nothing a
+    /// driver compiles beyond that: OpenGL 2.0 GLSL 1.10, OpenGL 2.1 also 1.20, OpenGL 3.0 also
+    /// 1.30; OpenGL 3.1, which has none of what 3.0 deprecated, 1.30 and 1.40; OpenGL 3.2 and
+    /// later, in the core profile, every version from 1.40 up to its own. OpenGL ES takes every
+    /// version of GLSL ES up to its own. Vulkan takes the versions with the words for a
+    /// binding (<see cref="GlslVersion.IsForVulkan"/>), whatever its own version is.
+    ///
+    /// A command line that names an API and no version of GLSL has the version the API came
+    /// with ("--target opengl-2.1" is GLSL 1.20, "--target gles-3.0" GLSL ES 3.00), and GLSL
+    /// 4.50 for Vulkan.
     /// </summary>
-    public static IReadOnlyList<GraphicsApi> GraphicsApis { get; } = new[]
+    public static IReadOnlyList<GraphicsApi> GraphicsApis { get; } = BuildGraphicsApis();
+
+    /// <summary>The name of OpenGL in "cs2x --target", in front of its version: "opengl-3.3".</summary>
+    public const string OpenGLFamily = "opengl";
+
+    /// <summary>The name of OpenGL ES in "cs2x --target", in front of its version: "gles-3.0".</summary>
+    public const string OpenGLESFamily = "gles";
+
+    /// <summary>The name of Vulkan in "cs2x --target", in front of its version: "vulkan-1.2".</summary>
+    public const string VulkanFamily = "vulkan";
+
+    /// <summary>The versions of Vulkan there are rows for: 1.0 to 1.4.</summary>
+    public const int NewestVulkanMinor = 4;
+
+    private static IReadOnlyList<GraphicsApi> BuildGraphicsApis()
     {
-        new GraphicsApi("opengl", "OpenGL", Supported: true),
-        new GraphicsApi("vulkan", "Vulkan", Supported: true),
-        new GraphicsApi("d3d", "Direct3D", Supported: false)
-    };
+        var apis = new List<GraphicsApi>();
+        GlslVersion[] desktop = GlslVersion.All.Where(version => !version.Es).OrderBy(version => version.Number).ToArray();
+        GlslVersion[] es = GlslVersion.All.Where(version => version.Es).OrderBy(version => version.Number).ToArray();
+        foreach (GlslVersion own in desktop)
+        {
+            // The oldest version the OpenGL of this one still has to compile.
+            int oldest = own.Number <= 130 ? 110 : own.Number == 140 ? 130 : 140;
+            apis.Add(new GraphicsApi($"{OpenGLFamily}-{own.ApiMajor}.{own.ApiMinor}", OpenGLFamily, own.ApiMajor, own.ApiMinor, $"OpenGL {own.ApiMajor}.{own.ApiMinor}", Supported: true)
+            {
+                FamilyDescription = "OpenGL",
+                Standards = desktop.Where(version => version.Number >= oldest && version.Number <= own.Number).Select(version => version.Name).ToArray()
+            });
+        }
+        foreach (GlslVersion own in es)
+        {
+            apis.Add(new GraphicsApi($"{OpenGLESFamily}-{own.ApiMajor}.{own.ApiMinor}", OpenGLESFamily, own.ApiMajor, own.ApiMinor, $"OpenGL ES {own.ApiMajor}.{own.ApiMinor}", Supported: true)
+            {
+                FamilyDescription = "OpenGL ES",
+                Standards = es.Where(version => version.Number <= own.Number).Select(version => version.Name).ToArray()
+            });
+        }
+        string[] forVulkan = desktop.Concat(es).Where(version => version.IsForVulkan).Select(version => version.Name).ToArray();
+        for (int minor = 0; minor <= NewestVulkanMinor; minor++)
+        {
+            apis.Add(new GraphicsApi($"{VulkanFamily}-1.{minor}", VulkanFamily, 1, minor, $"Vulkan 1.{minor}", Supported: true) { FamilyDescription = "Vulkan", Standards = forVulkan, DefaultStandard = GlslVersion.DefaultForVulkan.Name });
+        }
+        return apis;
+    }
 
     /// <summary>
     /// The target of this pipeline: GLSL, and GLSL ES. Its platforms are the systems, as for C,
@@ -85,7 +136,7 @@ public static class GlslCompiler
         ArchitectureHint = NotAVersion,
         Compilers = new[] { DriverCompiler, GlslcCompiler },
         GraphicsApis = GraphicsApis,
-        CompilerGraphicsApis = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { [DriverCompiler] = "opengl", [GlslcCompiler] = "vulkan" },
+        CompilerGraphicsApis = new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase) { [DriverCompiler] = new[] { OpenGLFamily, OpenGLESFamily }, [GlslcCompiler] = new[] { VulkanFamily } },
         CompilerDefaultStandards = new Dictionary<string, LanguageStandard>(StringComparer.OrdinalIgnoreCase) { [GlslcCompiler] = LanguageStandards.Find(GlslVersion.DefaultForVulkan.Name)! },
         CompilerWords = "a shader of GLSL is compiled by the OpenGL driver when a program loads it (driver), or by glslc for Vulkan"
     };
@@ -120,18 +171,48 @@ public static class GlslCompiler
     public static GlslVersion? VersionOf(GlslStandard? standard) => standard == null ? null : GlslVersion.Find(standard.Name);
 
     /// <summary>
-    /// The graphics API of a command line as the emitter has it: the one "--target" named, or
-    /// the one of the compiler (BuildSelection.ResolveGraphicsApi has refused a command line
-    /// whose compiler and API do not fit: the driver compiles for OpenGL alone, glslc for Vulkan alone).
+    /// The graphics API of a command line as the emitter has it, without its version: Vulkan,
+    /// or OpenGL, which to the emitter is OpenGL ES too (the GLSL is written the same way for
+    /// both; the version of GLSL says which language it is). Null is the one of the compiler.
     /// </summary>
     public static ShaderApi ApiOf(GraphicsApi? api, string? compiler = null)
     {
-        return (api ?? Target.DefaultGraphicsApiOf(compiler))?.Name switch
-        {
-            "vulkan" => ShaderApi.Vulkan,
-            "d3d" => ShaderApi.Direct3D,
-            _ => ShaderApi.OpenGL
-        };
+        return (api ?? Target.DefaultGraphicsApiOf(compiler))?.Family == VulkanFamily ? ShaderApi.Vulkan : ShaderApi.OpenGL;
+    }
+
+    /// <summary>
+    /// The graphics API of a build with these options, in its version: the one they name
+    /// (<see cref="GlslEmitterOptions.ApiVersion"/>), or the oldest version of their API that
+    /// takes their version of GLSL, which is what a command line without "--target" has:
+    /// OpenGL for a version of GLSL, OpenGL ES for one of GLSL ES, and Vulkan 1.0.
+    /// </summary>
+    public static GraphicsApi GraphicsApiOf(GlslEmitterOptions? options)
+    {
+        options ??= new GlslEmitterOptions();
+        if (options.ApiVersion is GraphicsApi named) return named;
+        GlslVersion version = options.VersionOrDefault;
+        string family = options.Api == ShaderApi.Vulkan ? VulkanFamily : version.Es ? OpenGLESFamily : OpenGLFamily;
+        GraphicsApi[] versions = GraphicsApis.Where(api => api.Supported && api.Family == family).ToArray();
+        return versions.FirstOrDefault(api => api.Standards.Contains(version.Name)) ?? versions[0];
+    }
+
+    /// <summary>
+    /// Why a build with these options cannot be: a version of GLSL that is not written for the
+    /// graphics API (<see cref="GlslEmitter.CannotWrite"/>), or one the version of the API
+    /// does not take ("--target gles-2.0" with GLSL ES 3.00). Null when it can.
+    /// </summary>
+    public static string? CannotBuild(GlslEmitterOptions? options)
+    {
+        options ??= new GlslEmitterOptions();
+        GlslVersion version = options.VersionOrDefault;
+        if (GlslEmitter.CannotWrite(version, options.Api) is string refusal) return refusal;
+        return Target.Standards.FirstOrDefault(each => each.Name == version.Name) is LanguageStandard standard ? BuildSelection.WrongVersion(Target, GraphicsApiOf(options), standard, "--arch") : null;
+    }
+
+    /// <summary>The graphics API as the file of a shader names it: OpenGL ES apart from OpenGL.</summary>
+    public static ShaderApi FileApiOf(GraphicsApi api)
+    {
+        return api.Family == VulkanFamily ? ShaderApi.Vulkan : api.Family == OpenGLESFamily ? ShaderApi.OpenGLES : ShaderApi.OpenGL;
     }
 
     public const string EmitErrorId = "CS2X9001";
@@ -173,7 +254,7 @@ public static class GlslCompiler
         {
             return new GlslCompileResult(new[] { CompilerDiagnostic.Error(PlatformErrorId, unsupported) }, null);
         }
-        if (GlslEmitter.CannotWrite(options.VersionOrDefault, options.Api) is string refusal)
+        if (CannotBuild(options) is string refusal)
         {
             return new GlslCompileResult(new[] { CompilerDiagnostic.Error(PlatformErrorId, refusal) }, null);
         }

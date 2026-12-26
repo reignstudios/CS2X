@@ -14,7 +14,11 @@ namespace CS2X.Shaders
         /// <summary>The language the shader was written to, in lower case: "hlsl".</summary>
         public string Language;
 
-        /// <summary>The version of that language: "5.0".</summary>
+        /// <summary>
+        /// The version of that language: "5.0". Where the stages were built for different
+        /// versions it is the lower of them, what every stage has, and each stage says its own
+        /// (<see cref="ShaderStageInfo.LanguageVersion"/>).
+        /// </summary>
         public string LanguageVersion;
 
         /// <summary>
@@ -22,9 +26,15 @@ namespace CS2X.Shaders
         /// (<see cref="ShaderProgram.Code"/>) and which of the numbers here the API goes by:
         /// slots and semantics for Direct3D, sets, bindings and locations for Vulkan, slots
         /// (the binding points of uniform blocks and the texture units), locations and names
-        /// for OpenGL.
+        /// for OpenGL and OpenGL ES.
         /// </summary>
         public ShaderApi Api;
+
+        /// <summary>The major version of that API the shader was built for: 9 for Direct3D 9, 3 for OpenGL 3.3.</summary>
+        public int ApiMajor;
+
+        /// <summary>The minor version of that API: 0 for Direct3D 9, 1 for Direct3D 10.1, 3 for OpenGL 3.3.</summary>
+        public int ApiMinor;
 
         public ShaderStageInfo[] Stages;
 

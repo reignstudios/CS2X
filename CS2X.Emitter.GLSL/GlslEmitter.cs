@@ -120,6 +120,7 @@ public static class GlslEmitter
         switch (api)
         {
             case ShaderApi.OpenGL:
+            case ShaderApi.OpenGLES:
                 return null;
             case ShaderApi.Vulkan:
                 if (version.IsForVulkan) return null;
@@ -135,7 +136,7 @@ public static class GlslEmitter
     {
         options ??= new GlslEmitterOptions();
         GlslVersion version = options.VersionOrDefault;
-        if (CannotWrite(version, options.Api) is string refusal) throw new GlslEmitException(refusal);
+        if (GlslCompiler.CannotBuild(options) is string refusal) throw new GlslEmitException(refusal);
         if (program.Roots.Count == 0)
         {
             throw new GlslEmitException($"Project '{project.Name}' has no shader to write: no class that derives from CS2X.Shader is marked [ShaderEmit].");
@@ -151,7 +152,7 @@ public static class GlslEmitter
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (IRRoot root in program.Roots)
         {
-            var writer = new GlslShaderWriter(program, root, version, options.Api);
+            var writer = new GlslShaderWriter(program, root, version, options.Api, GlslCompiler.GraphicsApiOf(options));
             IReadOnlyList<(ShaderStage Stage, string Source)> stages = writer.Write();
             string name = GlslNames.Identifier(root.Type.Name);
             if (!names.Add(name))

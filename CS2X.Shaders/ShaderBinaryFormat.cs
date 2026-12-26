@@ -23,7 +23,9 @@ namespace CS2X.Shaders
     ///
     ///   text      name, language, language version
     ///   u8        the graphics API the shader was built for (<see cref="ShaderApi"/>)
-    ///   list      stages:           u8 stage, text entry point, text profile
+    ///   u8        the major version of that API
+    ///   u8        the minor version of that API
+    ///   list      stages:           u8 stage, text entry point, text profile, text language version
     ///   list      vertex inputs:    element
     ///   list      vertex outputs:   element
     ///   list      pixel outputs:    element
@@ -38,8 +40,8 @@ namespace CS2X.Shaders
     ///
     /// A program is what the graphics API of the shader takes to create one stage, as the
     /// compiler of the shader language wrote it: for Direct3D the bytes fxc or dxc wrote, for
-    /// Vulkan a SPIR-V module, for OpenGL the GLSL source as UTF-8 text, which the driver
-    /// compiles. A stage that was not compiled has no program, so a file can have none at all.
+    /// Vulkan a SPIR-V module, for OpenGL and OpenGL ES the GLSL source as UTF-8 text, which
+    /// the driver compiles. A stage that was not compiled has no program, so a file can have none at all.
     ///
     /// The graphics API also says which numbers of the metadata it goes by. A slot is what the
     /// shader was written with, for every API, and Direct3D binds by it (the register). Vulkan
@@ -64,7 +66,7 @@ namespace CS2X.Shaders
     public static class ShaderBinaryFormat
     {
         /// <summary>The version this library writes.</summary>
-        public const int Version = 2;
+        public const int Version = 3;
 
         /// <summary>The extension of the file of a shader, with its dot.</summary>
         public const string FileExtension = ".shader";

@@ -14,8 +14,11 @@ namespace CS2X.Shaders
         /// <summary>Vulkan. A program is the SPIR-V module of the stage.</summary>
         Vulkan = 1,
 
-        /// <summary>OpenGL, OpenGL ES and WebGL. A program is the GLSL source of the stage as UTF-8 text, which the driver compiles.</summary>
-        OpenGL = 2
+        /// <summary>OpenGL. A program is the GLSL source of the stage as UTF-8 text, which the driver compiles.</summary>
+        OpenGL = 2,
+
+        /// <summary>OpenGL ES, and WebGL, which is OpenGL ES in a browser. A program is the GLSL ES source of the stage as UTF-8 text, which the driver compiles.</summary>
+        OpenGLES = 3
     }
 
     /// <summary>A stage of a shader program.</summary>
@@ -180,6 +183,14 @@ namespace CS2X.Shaders
 
         /// <summary>What the stage was compiled for, in the words of its language: "vs_5_0". Empty when the language has none.</summary>
         public string Profile;
+
+        /// <summary>
+        /// The version of the language the stage was written in: "3.0". It is the one of the
+        /// shader (<see cref="ShaderMetadata.LanguageVersion"/>) but in a shader for Direct3D 9
+        /// whose stages were built for different versions (a vertex stage of 3.0 with a pixel
+        /// stage of 2.0).
+        /// </summary>
+        public string LanguageVersion;
     }
 
     /// <summary>

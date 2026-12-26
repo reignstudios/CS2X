@@ -11,7 +11,8 @@ namespace CS2X.Tests;
 /// The command line of the GLSL target: the compiler names the target and its graphics API
 /// ("--compiler driver" is GLSL for OpenGL, "--compiler glslc" GLSL for Vulkan), the
 /// architecture is the version ("--arch glsl-3.30", "--arch glsl-es-3.00"), and "--target"
-/// may name the API the compiler has ("--target opengl", "--target vulkan").
+/// names the API the compiler has in one of its versions ("--target opengl-3.3",
+/// "--target gles-3.0", "--target vulkan-1.2"), which says what versions of GLSL it takes.
 ///
 /// A build for OpenGL needs nothing on the machine, since the driver compiles when a program
 /// runs; a build for Vulkan needs glslc and reports as skipped without it.
@@ -20,7 +21,9 @@ public sealed class GlslCommandLineTests
 {
     private const string VersionList = "glsl-4.60, glsl-4.50, glsl-4.40, glsl-4.30, glsl-4.20, glsl-4.10, glsl-4.00, glsl-3.30, glsl-1.50, glsl-1.40, glsl-1.30, glsl-1.20, glsl-1.10, glsl-es-3.20, glsl-es-3.10, glsl-es-3.00, glsl-es-1.00";
     private const string OwnArchitecture = "Its architecture is --arch glsl, which is also what it has without the option and is glsl-3.30 (glsl-4.50 with --compiler glslc), or one version of it: " + VersionList + ".";
-    private const string ApiList = "The graphics APIs of the target glsl are: opengl (OpenGL, with --compiler driver), vulkan (Vulkan, with --compiler glslc); without the option it is the one of the compiler.";
+    private const string ApiList = "The graphics APIs of the target glsl are: opengl-2.0, opengl-2.1, opengl-3.0, opengl-3.1, opengl-3.2, opengl-3.3, opengl-4.0, opengl-4.1, opengl-4.2, opengl-4.3, opengl-4.4, opengl-4.5, opengl-4.6 (OpenGL, with --compiler driver); " +
+        "gles-2.0, gles-3.0, gles-3.1, gles-3.2 (OpenGL ES, with --compiler driver); vulkan-1.0, vulkan-1.1, vulkan-1.2, vulkan-1.3, vulkan-1.4 (Vulkan, with --compiler glslc); without the option it is the oldest one of the compiler that takes the version of the language.";
+    private const string HlslApiList = "The graphics APIs of the target hlsl are: d3d-9, d3d-10, d3d-10.1, d3d-11, d3d-12 (Direct3D); vulkan-1.0, vulkan-1.1, vulkan-1.2, vulkan-1.3, vulkan-1.4 (Vulkan); without the option it is the oldest one that takes the version of the language.";
 
     private static string Fresh(string name)
     {
@@ -74,42 +77,99 @@ public sealed class GlslCommandLineTests
     }
 
     [Fact]
-    public void Each_compiler_is_of_one_graphics_API()
+    public void Each_compiler_is_of_its_graphics_APIs()
     {
         Target glsl = GlslCompiler.Target;
-        Assert.Equal(new[] { ("opengl", "OpenGL", true), ("vulkan", "Vulkan", true), ("d3d", "Direct3D", false) }, glsl.GraphicsApis.Select(api => (api.Name, api.Description, api.Supported)));
-        Assert.Equal("opengl", glsl.DefaultGraphicsApiOf("driver")!.Name);
-        Assert.Equal("vulkan", glsl.DefaultGraphicsApiOf("glslc")!.Name);
+        Assert.Equal(new[] { "opengl", "gles" }, glsl.CompilerGraphicsApis["driver"]);
+        Assert.Equal(new[] { "vulkan" }, glsl.CompilerGraphicsApis["glslc"]);
+        Assert.Equal("opengl-3.3", glsl.DefaultGraphicsApiOf("driver")!.Name);
+        Assert.Equal("vulkan-1.0", glsl.DefaultGraphicsApiOf("glslc")!.Name);
         Assert.Equal(ShaderApi.OpenGL, GlslCompiler.ApiOf(null, "driver"));
         Assert.Equal(ShaderApi.Vulkan, GlslCompiler.ApiOf(null, "glslc"));
         Assert.Equal(ShaderApi.OpenGL, GlslCompiler.ApiOf(null));
 
         GraphicsApi? api = BuildSelection.ResolveGraphicsApi(glsl, CS2X.CLI.Program.Targets, null, "glslc", out string? error);
         Assert.Null(error);
-        Assert.Equal("vulkan", api!.Name);
-        api = BuildSelection.ResolveGraphicsApi(glsl, CS2X.CLI.Program.Targets, "OpenGL", "driver", out error);
+        Assert.Equal("vulkan-1.0", api!.Name);
+        api = BuildSelection.ResolveGraphicsApi(glsl, CS2X.CLI.Program.Targets, "OpenGL-4.1", "driver", out error);
         Assert.Null(error);
-        Assert.Equal("opengl", api!.Name);
+        Assert.Equal("opengl-4.1", api!.Name);
         Assert.Equal(ShaderApi.OpenGL, GlslCompiler.ApiOf(api, "driver"));
-        Assert.Null(BuildSelection.ResolveGraphicsApi(glsl, CS2X.CLI.Program.Targets, "opengl", "glslc", out error));
-        Assert.Equal("--compiler glslc compiles the target glsl for Vulkan (--target vulkan), not for OpenGL: for OpenGL it is --compiler driver --target opengl. " + ApiList, error);
+        Assert.Equal(ShaderApi.OpenGL, GlslCompiler.FileApiOf(api));
 
-        // The HLSL target has no compiler that is tied to an API: its compilers and the option are apart.
+        // OpenGL ES is an API of its own on the command line and in the file of a shader; the GLSL is written as for OpenGL.
+        api = BuildSelection.ResolveGraphicsApi(glsl, CS2X.CLI.Program.Targets, "gles-3.0", "driver", out error);
+        Assert.Null(error);
+        Assert.Equal(ShaderApi.OpenGL, GlslCompiler.ApiOf(api, "driver"));
+        Assert.Equal(ShaderApi.OpenGLES, GlslCompiler.FileApiOf(api!));
+        Assert.Equal(ShaderApi.Vulkan, GlslCompiler.FileApiOf(glsl.GraphicsApis.Single(each => each.Name == "vulkan-1.3")));
+
+        Assert.Null(BuildSelection.ResolveGraphicsApi(glsl, CS2X.CLI.Program.Targets, "opengl-4.5", "glslc", out error));
+        Assert.Equal("--compiler glslc compiles the target glsl for Vulkan (--target vulkan-...), not for OpenGL: for OpenGL it is --compiler driver --target opengl-4.5. " + ApiList, error);
+
+        // The HLSL target has no compiler that is tied to an API here: its toolchain says which compiler compiles what.
         Assert.Empty(HlslCompiler.Target.CompilerGraphicsApis);
-        Assert.Equal("d3d", HlslCompiler.Target.DefaultGraphicsApiOf("dxc")!.Name);
+        Assert.Equal("d3d-12", HlslCompiler.Target.DefaultGraphicsApiOf("dxc")!.Name);
+        Assert.Equal("d3d-11", HlslCompiler.Target.DefaultGraphicsApiOf("fxc")!.Name);
     }
 
     [Theory]
-    [InlineData("glsl-3.30", "330 core", "glsl", "3.30")]
-    [InlineData("glsl-4.10", "410 core", "glsl", "4.10")]
-    [InlineData("glsl-4.60", "460 core", "glsl", "4.60")]
-    [InlineData("glsl-es-3.00", "300 es", "glsl-es", "3.00")]
-    [InlineData("glsl-es-3.20", "320 es", "glsl-es", "3.20")]
-    public void The_driver_is_the_compiler_of_a_shader_for_OpenGL(string architecture, string profile, string language, string languageVersion)
+    // What each OpenGL and OpenGL ES takes, and the version of a command line that names the API alone.
+    [InlineData("opengl-2.0", "glsl-1.10", "glsl-1.10")]
+    [InlineData("opengl-2.1", "glsl-1.10 glsl-1.20", "glsl-1.20")]
+    [InlineData("opengl-3.0", "glsl-1.10 glsl-1.20 glsl-1.30", "glsl-1.30")]
+    [InlineData("opengl-3.1", "glsl-1.30 glsl-1.40", "glsl-1.40")]
+    [InlineData("opengl-3.2", "glsl-1.40 glsl-1.50", "glsl-1.50")]
+    [InlineData("opengl-3.3", "glsl-1.40 glsl-1.50 glsl-3.30", "glsl-3.30")]
+    [InlineData("opengl-4.1", "glsl-1.40 glsl-1.50 glsl-3.30 glsl-4.00 glsl-4.10", "glsl-4.10")]
+    [InlineData("opengl-4.6", "glsl-1.40 glsl-1.50 glsl-3.30 glsl-4.00 glsl-4.10 glsl-4.20 glsl-4.30 glsl-4.40 glsl-4.50 glsl-4.60", "glsl-4.60")]
+    [InlineData("gles-2.0", "glsl-es-1.00", "glsl-es-1.00")]
+    [InlineData("gles-3.0", "glsl-es-1.00 glsl-es-3.00", "glsl-es-3.00")]
+    [InlineData("gles-3.1", "glsl-es-1.00 glsl-es-3.00 glsl-es-3.10", "glsl-es-3.10")]
+    [InlineData("gles-3.2", "glsl-es-1.00 glsl-es-3.00 glsl-es-3.10 glsl-es-3.20", "glsl-es-3.20")]
+    [InlineData("vulkan-1.0", "glsl-4.20 glsl-4.30 glsl-4.40 glsl-4.50 glsl-4.60 glsl-es-3.10 glsl-es-3.20", "glsl-4.50")]
+    [InlineData("vulkan-1.4", "glsl-4.20 glsl-4.30 glsl-4.40 glsl-4.50 glsl-4.60 glsl-es-3.10 glsl-es-3.20", "glsl-4.50")]
+    public void A_version_of_an_API_takes_its_versions_of_GLSL(string name, string standards, string own)
     {
-        // The command line the owner asked for: a system as the platform, also for GLSL ES, which the drivers of desktop systems compile too.
-        string output = Fresh("opengl-" + architecture);
-        TestEnvironment.CommandLineResult built = TestEnvironment.CommandLine(Project("Textured"), "-o", output, "--platform", "win-11", "--compiler", "driver", "--arch", architecture, "--target", "opengl");
+        Target glsl = GlslCompiler.Target;
+        GraphicsApi api = glsl.GraphicsApis.Single(each => each.Name == name);
+        Assert.Equal(standards, string.Join(" ", api.Standards));
+        Assert.Equal(own, glsl.StandardOf(api, null)!.Name);
+        Assert.Equal(own, glsl.StandardOf(api, name.StartsWith("vulkan") ? "glslc" : "driver")!.Name);
+
+        // The options of the emitter alone: the version of the API is the version of GLSL, and a pair that does not fit is refused.
+        var options = new GlslEmitterOptions { ApiVersion = api };
+        Assert.Equal(own, options.VersionOrDefault.Name);
+        Assert.Same(api, GlslCompiler.GraphicsApiOf(options));
+        Assert.Null(GlslCompiler.CannotBuild(options));
+        foreach (LanguageStandard standard in glsl.Standards)
+        {
+            options = new GlslEmitterOptions { ApiVersion = api, Version = GlslVersion.Find(standard.Name) };
+            Assert.Equal(api.Takes(standard), GlslCompiler.CannotBuild(options) == null);
+        }
+    }
+
+    [Theory]
+    [InlineData("glsl-1.10", "opengl-2.0", "110", "glsl", "1.10")]
+    [InlineData("glsl-1.20", "opengl-3.0", "120", "glsl", "1.20")]
+    [InlineData("glsl-3.30", "opengl-3.3", "330 core", "glsl", "3.30")]
+    [InlineData("glsl-3.30", "opengl-4.6", "330 core", "glsl", "3.30")]
+    [InlineData("glsl-4.10", "opengl-4.1", "410 core", "glsl", "4.10")]
+    [InlineData("glsl-4.60", "opengl-4.6", "460 core", "glsl", "4.60")]
+    [InlineData(null, "opengl-4.3", "430 core", "glsl", "4.30")]
+    [InlineData("glsl-es-1.00", "gles-2.0", "100", "glsl-es", "1.00")]
+    [InlineData("glsl-es-3.00", "gles-3.0", "300 es", "glsl-es", "3.00")]
+    [InlineData("glsl-es-3.00", "gles-3.2", "300 es", "glsl-es", "3.00")]
+    [InlineData("glsl-es-3.20", "gles-3.2", "320 es", "glsl-es", "3.20")]
+    [InlineData(null, "gles-3.1", "310 es", "glsl-es", "3.10")]
+    public void The_driver_is_the_compiler_of_a_shader_for_OpenGL(string? architecture, string api, string profile, string language, string languageVersion)
+    {
+        // The command line the owner asked for: a system as the platform, also for GLSL ES, which the drivers of desktop
+        // systems compile too. The API is named with its version, and without "--arch" the version of GLSL is the one of the API.
+        string output = Fresh("opengl-" + architecture + "-" + api);
+        var arguments = new List<string> { Project("Textured"), "-o", output, "--platform", "win-11", "--compiler", "driver", "--target", api };
+        if (architecture != null) arguments.AddRange(new[] { "--arch", architecture });
+        TestEnvironment.CommandLineResult built = TestEnvironment.CommandLine(arguments.ToArray());
         Assert.True(built.ExitCode == 0, built.Output + built.Error);
         Assert.Equal("", built.Error);
         string vertex = Path.Combine(output, "Textured.vert");
@@ -120,9 +180,10 @@ public sealed class GlslCommandLineTests
         Assert.StartsWith("#version " + profile + "\n", File.ReadAllText(vertex).Replace("\r\n", "\n"));
         Assert.StartsWith("#version " + profile + "\n", File.ReadAllText(pixel).Replace("\r\n", "\n"));
 
-        // The file of the shader names OpenGL, and the program of a stage is its GLSL: the driver compiles it when a program runs.
+        // The file of the shader names OpenGL or OpenGL ES with its version, and the program of a stage is its GLSL: the driver compiles it when a program runs.
         ShaderBinary shader = ShaderBinaryReader.Read(file);
-        Assert.Equal(ShaderApi.OpenGL, shader.Metadata.Api);
+        Assert.Equal(api.StartsWith("gles") ? ShaderApi.OpenGLES : ShaderApi.OpenGL, shader.Metadata.Api);
+        Assert.Equal(api.Substring(api.IndexOf('-') + 1), shader.Metadata.ApiMajor + "." + shader.Metadata.ApiMinor);
         Assert.Equal(language, shader.Metadata.Language);
         Assert.Equal(languageVersion, shader.Metadata.LanguageVersion);
         Assert.True(shader.TryGetProgram(ShaderStage.Vertex, out byte[] vertexCode));
@@ -131,17 +192,21 @@ public sealed class GlslCommandLineTests
         Assert.Equal(File.ReadAllText(pixel), new UTF8Encoding(false).GetString(pixelCode));
         Assert.True(shader.Metadata.TryGetStage(ShaderStage.Vertex, out ShaderStageInfo stage));
         Assert.Equal(profile, stage.Profile);
+        Assert.Equal(languageVersion, stage.LanguageVersion);
     }
 
     [Theory]
-    [InlineData("glsl-4.50", "450 core")]
-    [InlineData("glsl-4.20", "420 core")]
-    [InlineData("glsl-es-3.10", "310 es")]
-    public void Glslc_is_the_compiler_of_a_shader_for_Vulkan(string architecture, string profile)
+    // The version of Vulkan is the version of SPIR-V glslc writes: the word at offset 4 of a module.
+    [InlineData("glsl-4.50", "450 core", "vulkan-1.0", 0x00010000u)]
+    [InlineData("glsl-4.20", "420 core", "vulkan-1.1", 0x00010300u)]
+    [InlineData("glsl-es-3.10", "310 es", "vulkan-1.2", 0x00010500u)]
+    [InlineData("glsl-4.60", "460 core", "vulkan-1.3", 0x00010600u)]
+    [InlineData("glsl-4.50", "450 core", "vulkan-1.4", 0x00010600u)]
+    public void Glslc_is_the_compiler_of_a_shader_for_Vulkan(string architecture, string profile, string api, uint spirv)
     {
         GlslTestEnvironment.SkipWithoutGlslc();
-        string output = Fresh("vulkan-" + architecture);
-        TestEnvironment.CommandLineResult built = TestEnvironment.CommandLine(Project("Textured"), "-o", output, "--platform", "win-11", "--compiler", "glslc", "--arch", architecture, "--target", "vulkan");
+        string output = Fresh("vulkan-" + architecture + "-" + api);
+        TestEnvironment.CommandLineResult built = TestEnvironment.CommandLine(Project("Textured"), "-o", output, "--platform", "win-11", "--compiler", "glslc", "--arch", architecture, "--target", api);
         Assert.True(built.ExitCode == 0, built.Output + built.Error);
         Assert.Equal("", built.Error);
         string file = Path.Combine(output, "Textured.shader");
@@ -150,19 +215,21 @@ public sealed class GlslCommandLineTests
 
         ShaderBinary shader = ShaderBinaryReader.Read(file);
         Assert.Equal(ShaderApi.Vulkan, shader.Metadata.Api);
+        Assert.Equal(api, "vulkan-" + shader.Metadata.ApiMajor + "." + shader.Metadata.ApiMinor);
         Assert.All(shader.Metadata.Textures, texture => Assert.Equal(0, texture.Set));
         foreach (ShaderStage stage in new[] { ShaderStage.Vertex, ShaderStage.Pixel })
         {
             Assert.True(shader.TryGetProgram(stage, out byte[] code));
             Assert.Equal(0x07230203u, BitConverter.ToUInt32(code, 0)); // a SPIR-V module
+            Assert.Equal(spirv, BitConverter.ToUInt32(code, 4));
         }
     }
 
     [Fact]
     public void Without_the_options_a_shader_has_the_API_and_the_version_of_its_compiler()
     {
-        // The driver: OpenGL, GLSL 3.30. "--arch glsl" says the same, and so does "--target opengl" alone.
-        foreach (string[] more in new[] { Array.Empty<string>(), new[] { "--arch", "glsl" }, new[] { "--target", "opengl" }, new[] { "--platform", "linux-embedded-7" } })
+        // The driver: OpenGL 3.3, GLSL 3.30. "--arch glsl" says the same, and so does "--target opengl-3.3" alone.
+        foreach (string[] more in new[] { Array.Empty<string>(), new[] { "--arch", "glsl" }, new[] { "--target", "opengl-3.3" }, new[] { "--platform", "linux-embedded-7" } })
         {
             string output = Fresh("driver-default-" + string.Join("", more).Replace("-", ""));
             TestEnvironment.CommandLineResult built = TestEnvironment.CommandLine(new[] { Project("Simple"), "-o", output, "--compiler", "driver", "-q" }.Concat(more).ToArray());
@@ -170,11 +237,22 @@ public sealed class GlslCommandLineTests
             Assert.Equal("", built.Output);
             ShaderBinary shader = ShaderBinaryReader.Read(Path.Combine(output, "Simple.shader"));
             Assert.Equal(ShaderApi.OpenGL, shader.Metadata.Api);
+            Assert.Equal((3, 3), (shader.Metadata.ApiMajor, shader.Metadata.ApiMinor));
             Assert.Equal("3.30", shader.Metadata.LanguageVersion);
         }
 
-        // glslc: Vulkan, GLSL 4.50. The GLSL is written without the compiler, so this half needs no glslc.
-        foreach (string[] more in new[] { Array.Empty<string>(), new[] { "--arch", "glsl" }, new[] { "--target", "vulkan" } })
+        // A version of GLSL alone: the OpenGL or the OpenGL ES it came with.
+        foreach ((string architecture, ShaderApi api, int major, int minor) in new[] { ("glsl-1.20", ShaderApi.OpenGL, 2, 1), ("glsl-4.40", ShaderApi.OpenGL, 4, 4), ("glsl-es-1.00", ShaderApi.OpenGLES, 2, 0), ("glsl-es-3.10", ShaderApi.OpenGLES, 3, 1) })
+        {
+            string output = Fresh("driver-version-" + architecture);
+            TestEnvironment.CommandLineResult built = TestEnvironment.CommandLine(Project("Simple"), "-o", output, "--compiler", "driver", "-q", "--arch", architecture);
+            Assert.True(built.ExitCode == 0, built.Output + built.Error);
+            ShaderMetadata metadata = ShaderBinaryReader.Read(Path.Combine(output, "Simple.shader")).Metadata;
+            Assert.Equal((api, major, minor), (metadata.Api, metadata.ApiMajor, metadata.ApiMinor));
+        }
+
+        // glslc: Vulkan 1.0, GLSL 4.50. The GLSL is written without the compiler, so this half needs no glslc.
+        foreach (string[] more in new[] { Array.Empty<string>(), new[] { "--arch", "glsl" }, new[] { "--target", "vulkan-1.0" }, new[] { "--target", "vulkan-1.3" } })
         {
             string output = Fresh("glslc-default-" + string.Join("", more).Replace("-", ""));
             TestEnvironment.CommandLineResult written = TestEnvironment.CommandLine(new[] { Project("Textured"), "-o", output, "--compiler", "glslc", "--source-only" }.Concat(more).ToArray());
@@ -192,19 +270,30 @@ public sealed class GlslCommandLineTests
     [Theory]
     // GLSL and GLSL ES count apart: the number of one is no version of the other, and the message names the one that was meant.
     [InlineData("driver", "glsl-3.00", null, "cs2x: unknown architecture 'glsl-3.00' (--arch) of the target glsl. 3.00 is a version of GLSL ES and none of GLSL, whose versions are counted apart: GLSL ES 3.00, the language of OpenGL ES 3.0 and WebGL 2, is --arch glsl-es-3.00. " + OwnArchitecture)]
-    [InlineData("driver", "GLSL-3.10", "opengl", "cs2x: unknown architecture 'GLSL-3.10' (--arch) of the target glsl. 3.10 is a version of GLSL ES and none of GLSL, whose versions are counted apart: GLSL ES 3.10, the language of OpenGL ES 3.1, is --arch glsl-es-3.10. " + OwnArchitecture)]
+    [InlineData("driver", "GLSL-3.10", "opengl-3.3", "cs2x: unknown architecture 'GLSL-3.10' (--arch) of the target glsl. 3.10 is a version of GLSL ES and none of GLSL, whose versions are counted apart: GLSL ES 3.10, the language of OpenGL ES 3.1, is --arch glsl-es-3.10. " + OwnArchitecture)]
     [InlineData("glslc", "glsl-es-4.50", null, "cs2x: unknown architecture 'glsl-es-4.50' (--arch) of the target glsl. 4.50 is a version of GLSL and none of GLSL ES, whose versions are counted apart: GLSL 4.50, the language of OpenGL 4.5, is --arch glsl-4.50. " + OwnArchitecture)]
     [InlineData("driver", "glsl-2.00", null, "cs2x: unknown architecture 'glsl-2.00' (--arch) of the target glsl. " + OwnArchitecture)]
     [InlineData("driver", "glsl-es-2.00", null, "cs2x: unknown architecture 'glsl-es-2.00' (--arch) of the target glsl. " + OwnArchitecture)]
     [InlineData("driver", "glsl-330", null, "cs2x: unknown architecture 'glsl-330' (--arch) of the target glsl. " + OwnArchitecture)]
     // A version without the words a shader for Vulkan needs.
     [InlineData("glslc", "glsl-3.30", null, "cs2x: GLSL 3.30 is not compiled for Vulkan: a shader for Vulkan says in its source where everything is bound, which GLSL has from 4.20 on and GLSL ES from 3.10 on. The versions for Vulkan are: glsl-4.20, glsl-4.30, glsl-4.40, glsl-4.50, glsl-4.60, glsl-es-3.10, glsl-es-3.20.")]
-    [InlineData("glslc", "glsl-es-3.00", "vulkan", "cs2x: GLSL ES 3.00 is not compiled for Vulkan: a shader for Vulkan says in its source where everything is bound, which GLSL has from 4.20 on and GLSL ES from 3.10 on. The versions for Vulkan are: glsl-4.20, glsl-4.30, glsl-4.40, glsl-4.50, glsl-4.60, glsl-es-3.10, glsl-es-3.20.")]
-    // Each compiler is of one API.
-    [InlineData("driver", "glsl-4.50", "vulkan", "cs2x: --compiler driver compiles the target glsl for OpenGL (--target opengl), not for Vulkan: for Vulkan it is --compiler glslc --target vulkan. " + ApiList)]
-    [InlineData("glslc", "glsl-4.50", "opengl", "cs2x: --compiler glslc compiles the target glsl for Vulkan (--target vulkan), not for OpenGL: for OpenGL it is --compiler driver --target opengl. " + ApiList)]
-    [InlineData("glslc", null, "OpenGL", "cs2x: --compiler glslc compiles the target glsl for Vulkan (--target vulkan), not for OpenGL: for OpenGL it is --compiler driver --target opengl. " + ApiList)]
+    [InlineData("glslc", "glsl-es-3.00", "vulkan-1.0", "cs2x: option '--arch glsl-es-3.00' does not go with '--target vulkan-1.0': Vulkan 1.0 takes glsl-4.20, glsl-4.30, glsl-4.40, glsl-4.50, glsl-4.60, glsl-es-3.10 and glsl-es-3.20. glsl-es-3.00 is for gles-3.0, gles-3.1 and gles-3.2.")]
+    // Each compiler is of its APIs.
+    [InlineData("driver", "glsl-4.50", "vulkan-1.0", "cs2x: --compiler driver compiles the target glsl for OpenGL (--target opengl-...) and OpenGL ES (--target gles-...), not for Vulkan: for Vulkan it is --compiler glslc --target vulkan-1.0. " + ApiList)]
+    [InlineData("glslc", "glsl-4.50", "opengl-4.5", "cs2x: --compiler glslc compiles the target glsl for Vulkan (--target vulkan-...), not for OpenGL: for OpenGL it is --compiler driver --target opengl-4.5. " + ApiList)]
+    [InlineData("glslc", null, "GLES-3.1", "cs2x: --compiler glslc compiles the target glsl for Vulkan (--target vulkan-...), not for OpenGL ES: for OpenGL ES it is --compiler driver --target gles-3.1. " + ApiList)]
+    // An API is named with its version.
+    [InlineData("driver", null, "opengl", "cs2x: graphics API 'opengl' (--target) has no version: --target names OpenGL in one of its versions, which says what the shaders may be written in. The versions are: opengl-2.0, opengl-2.1, opengl-3.0, opengl-3.1, opengl-3.2, opengl-3.3, opengl-4.0, opengl-4.1, opengl-4.2, opengl-4.3, opengl-4.4, opengl-4.5, opengl-4.6.")]
+    [InlineData("driver", "glsl-es-3.00", "GLES", "cs2x: graphics API 'gles' (--target) has no version: --target names OpenGL ES in one of its versions, which says what the shaders may be written in. The versions are: gles-2.0, gles-3.0, gles-3.1, gles-3.2.")]
+    [InlineData("glslc", null, "vulkan", "cs2x: graphics API 'vulkan' (--target) has no version: --target names Vulkan in one of its versions, which says what the shaders may be written in. The versions are: vulkan-1.0, vulkan-1.1, vulkan-1.2, vulkan-1.3, vulkan-1.4.")]
+    // The version of the API says which versions of GLSL it takes.
+    [InlineData("driver", "glsl-3.30", "opengl-2.1", "cs2x: option '--arch glsl-3.30' does not go with '--target opengl-2.1': OpenGL 2.1 takes glsl-1.10 and glsl-1.20. glsl-3.30 is for opengl-3.3, opengl-4.0, opengl-4.1, opengl-4.2, opengl-4.3, opengl-4.4, opengl-4.5 and opengl-4.6.")]
+    [InlineData("driver", "glsl-1.20", "opengl-3.3", "cs2x: option '--arch glsl-1.20' does not go with '--target opengl-3.3': OpenGL 3.3 takes glsl-1.40, glsl-1.50 and glsl-3.30. glsl-1.20 is for opengl-2.1 and opengl-3.0.")]
+    [InlineData("driver", "glsl-es-3.00", "opengl-3.3", "cs2x: option '--arch glsl-es-3.00' does not go with '--target opengl-3.3': OpenGL 3.3 takes glsl-1.40, glsl-1.50 and glsl-3.30. glsl-es-3.00 is for gles-3.0, gles-3.1 and gles-3.2.")]
+    [InlineData("driver", "glsl-es-3.00", "gles-2.0", "cs2x: option '--arch glsl-es-3.00' does not go with '--target gles-2.0': OpenGL ES 2.0 takes glsl-es-1.00. glsl-es-3.00 is for gles-3.0, gles-3.1 and gles-3.2.")]
+    [InlineData("driver", "glsl-3.30", "gles-3.0", "cs2x: option '--arch glsl-3.30' does not go with '--target gles-3.0': OpenGL ES 3.0 takes glsl-es-1.00 and glsl-es-3.00. glsl-3.30 is for opengl-3.3, opengl-4.0, opengl-4.1, opengl-4.2, opengl-4.3, opengl-4.4, opengl-4.5 and opengl-4.6.")]
     // Direct3D is the API of the other shader target.
+    [InlineData("driver", null, "d3d-11", "cs2x: graphics API 'd3d-11' (--target), which is Direct3D 11, is not one the target glsl is compiled for: the target hlsl is (--compiler fxc or dxc). " + ApiList)]
     [InlineData("driver", null, "d3d", "cs2x: graphics API 'd3d' (--target), which is Direct3D, is not one the target glsl is compiled for: the target hlsl is (--compiler fxc or dxc). " + ApiList)]
     [InlineData("glslc", "glsl-4.50", "metal", "cs2x: unknown graphics API 'metal' (--target). " + ApiList)]
     // The architecture of the other shader target, a processor and none.
@@ -231,10 +320,13 @@ public sealed class GlslCommandLineTests
     public void OpenGL_with_a_compiler_of_HLSL_names_the_compilers_of_GLSL(string compiler, string architecture)
     {
         string output = Fresh("hlsl-opengl");
-        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(Project("Simple"), "-o", output, "--compiler", compiler, "--arch", architecture, "--target", "opengl");
+        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(Project("Simple"), "-o", output, "--compiler", compiler, "--arch", architecture, "--target", "opengl-3.3");
         Assert.Equal(2, refused.ExitCode);
-        Assert.Equal("cs2x: graphics API 'opengl' (--target), which is OpenGL, is not one the target hlsl is compiled for: the target glsl is (--compiler driver or glslc). The graphics APIs of the target hlsl are: d3d (Direct3D), vulkan (Vulkan); without the option it is d3d.\n", refused.Error);
+        Assert.Equal("cs2x: graphics API 'opengl-3.3' (--target), which is OpenGL 3.3, is not one the target hlsl is compiled for: the target glsl is (--compiler driver or glslc). " + HlslApiList + "\n", refused.Error);
         Assert.False(Directory.Exists(output));
+        refused = TestEnvironment.CommandLine(Project("Simple"), "-o", output, "--compiler", compiler, "--arch", architecture, "--target", "gles");
+        Assert.Equal(2, refused.ExitCode);
+        Assert.Equal("cs2x: graphics API 'gles' (--target), which is OpenGL ES, is not one the target hlsl is compiled for: the target glsl is (--compiler driver or glslc). " + HlslApiList + "\n", refused.Error);
 
         // The architecture of GLSL is not one of HLSL either.
         refused = TestEnvironment.CommandLine(Project("Simple"), "-o", output, "--compiler", compiler, "--arch", "glsl-3.30");
@@ -296,10 +388,17 @@ public sealed class GlslCommandLineTests
         TestEnvironment.CommandLineResult targets = TestEnvironment.CommandLine("targets");
         Assert.Equal(0, targets.ExitCode);
         string line = targets.Output.Split('\n').Single(each => each.StartsWith("glsl ", StringComparison.Ordinal));
-        Assert.EndsWith("; architecture (--arch): glsl; named by: --compiler driver or glslc; graphics APIs (--target): opengl, vulkan; versions (--arch): " + VersionList, line);
+        Assert.EndsWith("; architecture (--arch): glsl; named by: --compiler driver or glslc; graphics APIs (--target): " + string.Join(", ", GlslCompiler.GraphicsApis.Select(api => api.Name)) + "; versions (--arch): " + VersionList, line);
         Assert.Contains("\nFor the target glsl, --arch glsl, and no --arch, is glsl-3.30 (GLSL 3.30: OpenGL 3.3, and what a shader for OpenGL is written in that names no version).\n", targets.Output);
         Assert.Contains("\nFor the target glsl with --compiler glslc, --arch glsl, and no --arch, is glsl-4.50 (GLSL 4.50: OpenGL 4.5, and what a shader for Vulkan is written in that names no version).\n", targets.Output);
-        Assert.Contains("\nFor the target glsl, no --target is the graphics API of the compiler: --compiler driver is --target opengl (OpenGL), --compiler glslc is --target vulkan (Vulkan).\n", targets.Output);
+        // The table of what goes with what, and what a command line has without the option.
+        Assert.Contains("\nFor the target glsl, --target names the graphics API the shaders are compiled for, always with its version, which says what --arch it takes:\n  --target opengl-2.0   OpenGL 2.0: glsl-1.10; without --arch: glsl-1.10\n  --target opengl-2.1   OpenGL 2.1: glsl-1.10, glsl-1.20; without --arch: glsl-1.20\n", targets.Output);
+        Assert.Contains("\n  --target gles-3.0     OpenGL ES 3.0: glsl-es-1.00, glsl-es-3.00; without --arch: glsl-es-3.00\n", targets.Output);
+        Assert.Contains("\n  --target vulkan-1.4   Vulkan 1.4: glsl-4.20, glsl-4.30, glsl-4.40, glsl-4.50, glsl-4.60, glsl-es-3.10, glsl-es-3.20; without --arch: glsl-4.50\n", targets.Output);
+        Assert.Contains("\nFor the target glsl, each compiler compiles for its graphics APIs alone: --compiler driver for OpenGL and OpenGL ES, --compiler glslc for Vulkan.\n", targets.Output);
+        Assert.Contains("\nFor the target glsl, no --target is the oldest graphics API of the compiler that takes the version of the language: --target opengl-3.3 (OpenGL 3.3) for glsl-3.30.\n", targets.Output);
+        Assert.Contains("\n  --target d3d-9        Direct3D 9: hlsl-1.1, hlsl-1.2, hlsl-1.3, hlsl-1.4, hlsl-2.0, hlsl-2.b, hlsl-2.a, hlsl-3.0; without --arch: hlsl-3.0\n", targets.Output);
+        Assert.Contains("\nFor the target hlsl, no --target is the oldest graphics API that takes the version of the language: --target d3d-11 (Direct3D 11) for hlsl-5.0.\n", targets.Output);
 
         TestEnvironment.CommandLineResult toolchains = TestEnvironment.CommandLine("toolchains");
         Assert.Equal(0, toolchains.ExitCode);
@@ -321,7 +420,8 @@ public sealed class GlslCommandLineTests
 
         TestEnvironment.CommandLineResult help = TestEnvironment.CommandLine("--help");
         Assert.Contains("driver or glslc: GLSL source", help.Output);
-        Assert.Contains("--compiler driver\n                             --arch glsl-3.30 --target opengl; --compiler glslc\n                             --arch glsl-4.50 --target vulkan)", help.Output);
+        Assert.Contains("Each compiles for its\n                             graphics APIs alone: driver for OpenGL and OpenGL ES,\n                             glslc for Vulkan (--target opengl-3.3, gles-3.0,\n                             vulkan-1.0).", help.Output);
+        Assert.Contains("opengl-3.3 for glsl-3.30, gles-3.0 for\n                             glsl-es-3.00, vulkan-1.0 with glslc.", help.Output);
         Assert.Contains("There is no glsl-3.00: that number is one\n                             of GLSL ES, glsl-es-3.00.", help.Output);
     }
 }

@@ -40,6 +40,7 @@ public sealed class ShaderBinaryTests
             Name = "Textured",
             Language = "hlsl",
             LanguageVersion = "5.0",
+            ApiMajor = 11,
             Stages = new[]
             {
                 new ShaderStageInfo { Stage = ShaderStage.Vertex, EntryPoint = "VS", Profile = "vs_5_0" },
@@ -251,7 +252,7 @@ public sealed class ShaderBinaryTests
     {
         ShaderBinary binary = ShaderBinaryReader.Read(ShaderBinaryWriter.Write(Sample()));
         string text = ShaderText.Describe(binary);
-        Assert.StartsWith("shader file, format 2\nshader Textured (hlsl 5.0, Direct3D)\nstage vertex: VS, vs_5_0\nstage pixel: PS, ps_5_0\n", text);
+        Assert.StartsWith("shader file, format 3\nshader Textured (hlsl 5.0, Direct3D 11)\nstage vertex: VS, vs_5_0\nstage pixel: PS, ps_5_0\n", text);
         Assert.EndsWith("program vertex: 301 bytes\nprogram pixel: 96 bytes\n", text);
         Assert.Contains(ShaderText.Describe(binary.Metadata), text);
     }
@@ -307,7 +308,7 @@ public sealed class ShaderBinaryTests
         byte[] second = ShaderBinaryWriter.Write(Sample());
 
         Assert.Equal(first, second);
-        Assert.Equal(new byte[] { (byte)'C', (byte)'S', (byte)'X', (byte)'S', 2, 0 }, first.Take(6).ToArray());
+        Assert.Equal(new byte[] { (byte)'C', (byte)'S', (byte)'X', (byte)'S', 3, 0 }, first.Take(6).ToArray());
         Assert.Equal(".shader", ShaderBinaryFormat.FileExtension);
     }
 
@@ -395,16 +396,19 @@ public sealed class ShaderBinaryTests
     public void A_file_of_a_format_version_the_library_does_not_know_is_refused()
     {
         byte[] bytes = ShaderBinaryWriter.Write(Sample());
-        bytes[4] = 3;
+        bytes[4] = 4;
 
         var exception = Assert.Throws<ShaderBinaryException>(() => ShaderBinaryReader.Read(bytes));
-        Assert.Contains("format version 3", exception.Message);
-        Assert.Contains("reads version 2 only", exception.Message);
+        Assert.Contains("format version 4", exception.Message);
+        Assert.Contains("reads version 3 only", exception.Message);
 
-        // A file of the format before this one, which had no graphics API, is refused as well.
-        bytes[4] = 1;
-        exception = Assert.Throws<ShaderBinaryException>(() => ShaderBinaryReader.Read(bytes));
-        Assert.Contains("format version 1", exception.Message);
+        // A file of a format before this one, which had no graphics API (1) or no version of it (2), is refused as well.
+        foreach (byte older in new byte[] { 1, 2 })
+        {
+            bytes[4] = older;
+            exception = Assert.Throws<ShaderBinaryException>(() => ShaderBinaryReader.Read(bytes));
+            Assert.Contains("format version " + older, exception.Message);
+        }
     }
 
     /// <summary>The sample as a shader for Vulkan: every buffer, texture and sampler has a set and a binding, every element that is no value of the system a location.</summary>
@@ -414,6 +418,8 @@ public sealed class ShaderBinaryTests
         desc.Language = "hlsl";
         desc.LanguageVersion = "6.0";
         desc.Api = ShaderApi.Vulkan;
+        desc.ApiMajor = 1;
+        desc.ApiMinor = 2;
         for (int i = 0; i < desc.VertexInputs.Length; i++) desc.VertexInputs[i].Location = i;
         desc.VertexOutputs[0].Location = -1;
         desc.VertexOutputs[1].Location = 0;
@@ -439,10 +445,12 @@ public sealed class ShaderBinaryTests
     public void The_graphics_API_and_its_sets_bindings_and_locations_are_read_back()
     {
         ShaderMetadata direct3D = ShaderBinaryReader.ReadMetadata(ShaderBinaryWriter.Write(Sample()));
-        Assert.Equal(ShaderApi.Direct3D, direct3D.Api);
+        Assert.Equal((ShaderApi.Direct3D, 11, 0), (direct3D.Api, direct3D.ApiMajor, direct3D.ApiMinor));
+        // A stage that names no version of its own has the one of the shader.
+        Assert.All(direct3D.Stages, stage => Assert.Equal("5.0", stage.LanguageVersion));
 
         ShaderMetadata metadata = ShaderBinaryReader.ReadMetadata(ShaderBinaryWriter.Write(new ShaderBinaryDesc { Metadata = VulkanMetadata() }));
-        Assert.Equal(ShaderApi.Vulkan, metadata.Api);
+        Assert.Equal((ShaderApi.Vulkan, 1, 2), (metadata.Api, metadata.ApiMajor, metadata.ApiMinor));
         Assert.Equal(new[] { 0, 1, 2 }, metadata.VertexInputs.Select(each => each.Location));
         Assert.Equal(new[] { -1, 0 }, metadata.VertexOutputs.Select(each => each.Location));
         Assert.Equal(1, metadata.PixelOutputs[0].Location);
@@ -458,13 +466,37 @@ public sealed class ShaderBinaryTests
         ShaderMetadataDesc openGL = SampleMetadata();
         openGL.Api = ShaderApi.OpenGL;
         Assert.Equal(ShaderApi.OpenGL, ShaderBinaryReader.ReadMetadata(ShaderBinaryWriter.Write(new ShaderBinaryDesc { Metadata = openGL })).Api);
+
+        // OpenGL ES is an API of its own, and the version of an API is a byte each.
+        ShaderMetadataDesc es = SampleMetadata();
+        es.Api = ShaderApi.OpenGLES;
+        es.ApiMajor = 3;
+        es.ApiMinor = 2;
+        ShaderMetadata read = ShaderBinaryReader.ReadMetadata(ShaderBinaryWriter.Write(new ShaderBinaryDesc { Metadata = es }));
+        Assert.Equal((ShaderApi.OpenGLES, 3, 2), (read.Api, read.ApiMajor, read.ApiMinor));
+        Assert.StartsWith("shader Textured (hlsl 5.0, OpenGL ES 3.2)\n", ShaderText.Describe(read));
+        es.ApiMinor = 256;
+        Assert.Contains("minor version of the graphics API of the shader is 256", Assert.Throws<ShaderBinaryException>(() => ShaderBinaryWriter.Write(new ShaderBinaryDesc { Metadata = es })).Message);
+
+        // A shader of Direct3D 9 whose stages were built for different versions: each stage says its own.
+        ShaderMetadataDesc mixed = SampleMetadata();
+        mixed.ApiMajor = 9;
+        mixed.LanguageVersion = "2.0";
+        mixed.Stages = new[]
+        {
+            new ShaderStageInfo { Stage = ShaderStage.Vertex, EntryPoint = "VS", Profile = "vs_3_0", LanguageVersion = "3.0" },
+            new ShaderStageInfo { Stage = ShaderStage.Pixel, EntryPoint = "PS", Profile = "ps_2_0", LanguageVersion = "2.0" }
+        };
+        read = ShaderBinaryReader.ReadMetadata(ShaderBinaryWriter.Write(new ShaderBinaryDesc { Metadata = mixed }));
+        Assert.Equal(new[] { "3.0", "2.0" }, read.Stages.Select(stage => stage.LanguageVersion));
+        Assert.StartsWith("shader Textured (hlsl 2.0, Direct3D 9)\nstage vertex: VS, vs_3_0, hlsl 3.0\nstage pixel: PS, ps_2_0\n", ShaderText.Describe(read));
     }
 
     [Fact]
     public void The_text_of_a_shader_names_its_graphics_API_and_what_that_API_binds_by()
     {
         string text = ShaderText.Describe(ShaderBinaryReader.ReadMetadata(ShaderBinaryWriter.Write(new ShaderBinaryDesc { Metadata = VulkanMetadata() })));
-        Assert.StartsWith("shader Textured (hlsl 6.0, Vulkan)\n", text);
+        Assert.StartsWith("shader Textured (hlsl 6.0, Vulkan 1.2)\n", text);
         Assert.Contains("vertex input UV: float2 TEXCOORD0, stream 0, offset 12, location 1\n", text);
         Assert.Contains("vertex output Position: float4 SV_Position0, offset 0\n", text);
         Assert.Contains("vertex output UV: float2 TEXCOORD3, offset 16, location 0\n", text);

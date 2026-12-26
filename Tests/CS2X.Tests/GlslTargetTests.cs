@@ -79,7 +79,8 @@ public sealed class GlslTargetTests
         {
             Assert.Contains(shader.BinaryFile, built.Files);
             ShaderBinary binary = ShaderBinaryReader.Read(shader.BinaryFile);
-            Assert.Equal(ShaderApi.OpenGL, binary.Metadata.Api);
+            // The file names OpenGL ES apart from OpenGL, each in the version the GLSL came with.
+            Assert.Equal((language.Es ? ShaderApi.OpenGLES : ShaderApi.OpenGL, language.ApiMajor, language.ApiMinor), (binary.Metadata.Api, binary.Metadata.ApiMajor, binary.Metadata.ApiMinor));
             Assert.Equal(language.Language, binary.Metadata.Language);
             Assert.Equal(language.Text, binary.Metadata.LanguageVersion);
             Assert.Equal(shader.Sources.Select(source => source.Stage), binary.Metadata.Stages.Select(stage => stage.Stage));
@@ -220,6 +221,12 @@ public sealed class GlslTargetTests
     [InlineData("Simple", "Simple", "glsl-es-3.00")]
     [InlineData("Simple", "Simple", "glsl-4.20")]
     [InlineData("Textured", "Textured", "glsl-3.30")]
+    // The versions before uniform blocks, "in" and "out", and numbers in the source.
+    [InlineData("Simple", "Simple", "glsl-1.10")]
+    [InlineData("Simple", "Simple", "glsl-1.30")]
+    [InlineData("Simple", "Simple", "glsl-es-1.00")]
+    [InlineData("Textured", "Textured", "glsl-1.10")]
+    [InlineData("Textured", "Textured", "glsl-es-1.00")]
     public void A_shader_is_written_as_expected(string project, string shader, string version)
     {
         Assert.Equal(Expected(project, $"{shader}.{version}.vert"), GlslTestEnvironment.Source(project, shader, ShaderStage.Vertex, version));

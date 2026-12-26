@@ -1,4 +1,4 @@
-shader Textured (hlsl 6.0, Vulkan)
+shader Textured (hlsl 6.0, Vulkan 1.0)
 stage vertex: Vertex, vs_6_0
 stage pixel: Pixel, ps_6_0
 vertex input Position: float3 POSITION0, stream 0, offset 0, location 0

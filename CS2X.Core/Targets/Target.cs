@@ -205,10 +205,13 @@ public sealed class Target
     private readonly string? _namedBy;
 
     /// <summary>
-    /// The graphics APIs a shader of this target is compiled for, which "cs2x --target" names
-    /// ("--target d3d"): a table, the ones that are built today and the ones that are only
-    /// known by name (<see cref="GraphicsApi.Supported"/>). Empty for a target whose output is
-    /// no shader: "--target" is an error with it. Another API is another row.
+    /// The graphics APIs a shader of this target is compiled for, which "cs2x --target" names,
+    /// each in one of its versions ("--target d3d-9", "--target opengl-3.3"): a table, oldest
+    /// first within an API, the ones that are built today and the ones that are only known by
+    /// name (<see cref="GraphicsApi.Supported"/>). Each row says which versions of the language
+    /// that version of the API takes (<see cref="GraphicsApi.Standards"/>). Empty for a target
+    /// whose output is no shader: "--target" is an error with it. Another API or another
+    /// version is another row.
     /// </summary>
     public IReadOnlyList<GraphicsApi> GraphicsApis { get; init; } = Array.Empty<GraphicsApi>();
 
@@ -220,8 +223,12 @@ public sealed class Target
     /// </summary>
     public Func<string, string?>? ArchitectureHint { get; init; }
 
-    /// <summary>The graphics API of a command line without "--target": the first one of the table that is built. Null for a target without any.</summary>
-    public GraphicsApi? DefaultGraphicsApi => GraphicsApis.FirstOrDefault(api => api.Supported);
+    /// <summary>
+    /// The graphics API of a command line without "--target", with the default compiler and the
+    /// default version of the language: the oldest one that takes that version
+    /// (<see cref="DefaultGraphicsApiOf(string?, LanguageStandard?)"/>). Null for a target without any.
+    /// </summary>
+    public GraphicsApi? DefaultGraphicsApi => DefaultGraphicsApiOf(null, null);
 
     /// <summary>
     /// The compilers this target takes besides <see cref="Compilers"/>, each for one of its
@@ -238,12 +245,14 @@ public sealed class Target
     public Func<string, string?>? CompilerHint { get; init; }
 
     /// <summary>
-    /// The graphics API of each compiler, for a target each of whose compilers compiles for
-    /// one API alone (glsl: the driver for opengl, glslc for vulkan). A command line without
-    /// "--target" then has the API of its compiler, and one that names another is refused.
-    /// Empty for a target whose compilers are not tied to an API (hlsl).
+    /// The graphics APIs of each compiler, by their names without a version
+    /// (<see cref="GraphicsApi.Family"/>), for a target each of whose compilers compiles for
+    /// some APIs alone (glsl: the driver for opengl and gles, glslc for vulkan). A command line
+    /// without "--target" then has an API of its compiler, and one that names another is
+    /// refused. Empty for a target whose compilers are not tied to an API here (hlsl, whose
+    /// toolchain says which compiler compiles what).
     /// </summary>
-    public IReadOnlyDictionary<string, string> CompilerGraphicsApis { get; init; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+    public IReadOnlyDictionary<string, IReadOnlyList<string>> CompilerGraphicsApis { get; init; } = new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// The standard of a command line that names none, for a compiler that has another one
@@ -257,11 +266,39 @@ public sealed class Target
         return compiler != null && CompilerDefaultStandards.TryGetValue(compiler, out LanguageStandard? own) ? own : DefaultStandard;
     }
 
-    /// <summary>The graphics API a command line with this compiler has without "--target".</summary>
-    public GraphicsApi? DefaultGraphicsApiOf(string? compiler)
+    /// <summary>The graphics APIs a compiler compiles for, in the order of the table: all that are built, or those of its APIs where the compiler is tied to some.</summary>
+    public IEnumerable<GraphicsApi> GraphicsApisOf(string? compiler)
     {
-        if (compiler != null && CompilerGraphicsApis.TryGetValue(compiler, out string? name)) return GraphicsApis.FirstOrDefault(api => api.Name == name) ?? DefaultGraphicsApi;
-        return DefaultGraphicsApi;
+        IReadOnlyList<string>? families = compiler != null && CompilerGraphicsApis.TryGetValue(compiler, out IReadOnlyList<string>? own) ? own : null;
+        return GraphicsApis.Where(api => api.Supported && (families == null || families.Contains(api.Family)));
+    }
+
+    /// <summary>
+    /// The graphics API a command line with this compiler and this version of the language has
+    /// without "--target": the first one of the table, among those of the compiler, that takes
+    /// the version, which is the oldest version of the API that runs the shader. Without a
+    /// version it is the one of the compiler. Where no API of the compiler takes the version,
+    /// the first API of the compiler: what the version lacks for it is for the target to say.
+    /// </summary>
+    public GraphicsApi? DefaultGraphicsApiOf(string? compiler, LanguageStandard? standard = null)
+    {
+        standard ??= DefaultStandardOf(compiler);
+        return GraphicsApisOf(compiler).FirstOrDefault(api => standard != null && api.Takes(standard)) ?? GraphicsApisOf(compiler).FirstOrDefault();
+    }
+
+    /// <summary>
+    /// The version of the language a command line has that names a graphics API and no
+    /// version: the one its compiler has of its own where the API takes it (glslc: GLSL 4.50),
+    /// and otherwise the one of the API (<see cref="GraphicsApi.DefaultStandard"/>:
+    /// "--target d3d-9" is HLSL 3.0, "--target opengl-2.1" is GLSL 1.20), which may be another
+    /// for a compiler that does not compile that one (Direct3D 12 with fxc: HLSL 5.0).
+    /// </summary>
+    public LanguageStandard? StandardOf(GraphicsApi api, string? compiler)
+    {
+        if (compiler != null && CompilerDefaultStandards.TryGetValue(compiler, out LanguageStandard? own) && api.Takes(own)) return own;
+        string? name = compiler != null && api.CompilerDefaultStandards.TryGetValue(compiler, out string? ofCompiler) ? ofCompiler
+            : api.DefaultStandard ?? (api.Standards.Count > 0 ? api.Standards[api.Standards.Count - 1] : null);
+        return Standards.FirstOrDefault(standard => standard.Name == name) ?? DefaultStandardOf(compiler);
     }
 
     /// <summary>The name of the target, as messages and "cs2x targets" have it and a project file tests it (CS2XTarget): "c".</summary>
@@ -529,40 +566,57 @@ public sealed class BuildSelection
     public const string GraphicsApiOption = "--target";
 
     /// <summary>
-    /// The graphics API of a command line: what "--target" names for a target whose output is
-    /// shaders ("--target d3d"), and the one of the target without the option. Null with an
-    /// <paramref name="error"/> for a word that is none, for an API that is not built yet, and
-    /// for the option with any other target: it named the output once, which the compiler does
-    /// now, so the name of a target there is refused with the compiler that stands in its
-    /// place. Null without an error for a target without graphics APIs and no option.
+    /// The graphics API of a command line and the version of the language that goes with it:
+    /// what "--target" names for a target whose output is shaders ("--target d3d-9"), always
+    /// with its version, and without the option the oldest API of the compiler that takes the
+    /// version of the language. The version of the language is the one "--arch" names
+    /// (<paramref name="given"/>), and without it the one that follows from the API
+    /// (<see cref="Target.StandardOf"/>). Null with an <paramref name="error"/> for a word that
+    /// is none, for an API without its version, for an API that is not built yet, for a
+    /// version of the language the API does not take, and for the option with any other
+    /// target: it named the output once, which the compiler does now, so the name of a target
+    /// there is refused with the compiler that stands in its place. Null without an error for a
+    /// target without graphics APIs and no option.
     /// </summary>
-    public static GraphicsApi? ResolveGraphicsApi(Target target, IReadOnlyList<Target> targets, string? word, out string? error)
+    public static GraphicsApi? ResolveGraphicsApi(Target target, IReadOnlyList<Target> targets, string? word, string? compiler, LanguageStandard? given, out LanguageStandard? standard, out string? error)
     {
-        return ResolveGraphicsApi(target, targets, word, null, out error);
+        return Resolve(target, targets, word, compiler, given, out standard, out error);
     }
 
-    /// <summary>
-    /// The same for a command line whose compiler is known (<paramref name="compiler"/>, as the
-    /// command line has it; null for none): where each compiler of the target is of one
-    /// graphics API, the command line has that one without "--target", and another one is
-    /// refused with the compiler that compiles for it.
-    /// </summary>
+    /// <summary>The same for a command line that names no version of the language.</summary>
     public static GraphicsApi? ResolveGraphicsApi(Target target, IReadOnlyList<Target> targets, string? word, string? compiler, out string? error)
     {
+        return Resolve(target, targets, word, compiler, null, out _, out error);
+    }
+
+    /// <summary>The same for a command line that names no compiler and no version of the language.</summary>
+    public static GraphicsApi? ResolveGraphicsApi(Target target, IReadOnlyList<Target> targets, string? word, out string? error)
+    {
+        return Resolve(target, targets, word, null, null, out _, out error);
+    }
+
+    private static GraphicsApi? Resolve(Target target, IReadOnlyList<Target> targets, string? word, string? compiler, LanguageStandard? given, out LanguageStandard? standard, out string? error)
+    {
         error = null;
-        if (word == null) return target.DefaultGraphicsApiOf(compiler);
+        standard = given;
+        if (word == null)
+        {
+            if (target.GraphicsApis.Count == 0) return null;
+            standard ??= target.DefaultStandardOf(compiler);
+            return target.DefaultGraphicsApiOf(compiler, standard);
+        }
 
         string shaders = string.Join("; ", targets.Where(each => each.GraphicsApis.Count > 0).Select(each => $"{each.NamedBy}: {GraphicsApiNames(each)}"));
         // The name of a target: what the option took once, whatever the target of this command line is.
         if (Target.Find(targets, word) is Target named)
         {
             error = $"option '{GraphicsApiOption} {named.Name}' does not name the output: the compiler does. In place of {GraphicsApiOption} {named.Name}: {named.NamedBy}. " +
-                $"{GraphicsApiOption} is for a shader build alone, where it names the graphics API the shaders are compiled for ({shaders}).";
+                $"{GraphicsApiOption} is for a shader build alone, where it names the graphics API the shaders are compiled for, with its version ({shaders}).";
             return null;
         }
         if (target.GraphicsApis.Count == 0)
         {
-            error = $"option '{GraphicsApiOption} {word}' is not for the target '{target.Name}': it is for a shader build alone, where it names the graphics API the shaders are compiled for ({shaders}). " +
+            error = $"option '{GraphicsApiOption} {word}' is not for the target '{target.Name}': it is for a shader build alone, where it names the graphics API the shaders are compiled for, with its version ({shaders}). " +
                 "The output is named by the compiler; run 'cs2x targets'.";
             return null;
         }
@@ -570,42 +624,93 @@ public sealed class BuildSelection
         string known = $"The graphics APIs of the target {target.Name} are: {GraphicsApiNames(target)}.";
         if (api == null)
         {
+            // An API without its version: the versions it has are what the command line needs.
+            GraphicsApi[] versions = target.GraphicsApis.Where(each => each.Supported && string.Equals(each.Family, word, StringComparison.OrdinalIgnoreCase)).ToArray();
+            if (versions.Length > 0)
+            {
+                error = $"graphics API '{versions[0].Family}' ({GraphicsApiOption}) has no version: {GraphicsApiOption} names {versions[0].FamilyDescription} in one of its versions, which says what the shaders may be written in. " +
+                    $"The versions are: {string.Join(", ", versions.Select(each => each.Name))}.";
+                return null;
+            }
+            // An API of another shader target, with or without its version: the compilers of that target are what the command line needs.
+            Target? other = targets.FirstOrDefault(each => !ReferenceEquals(each, target)
+                && each.GraphicsApis.Any(its => its.Supported && (string.Equals(its.Name, word, StringComparison.OrdinalIgnoreCase) || string.Equals(its.Family, word, StringComparison.OrdinalIgnoreCase))));
+            if (other != null)
+            {
+                GraphicsApi its = other.GraphicsApis.First(each => each.Supported && (string.Equals(each.Name, word, StringComparison.OrdinalIgnoreCase) || string.Equals(each.Family, word, StringComparison.OrdinalIgnoreCase)));
+                bool whole = string.Equals(its.Name, word, StringComparison.OrdinalIgnoreCase);
+                error = $"graphics API '{(whole ? its.Name : its.Family)}' ({GraphicsApiOption}), which is {(whole ? its.Description : its.FamilyDescription)}, is not one the target {target.Name} is compiled for: the target {other.Name} is ({other.NamedBy}). {known}";
+                return null;
+            }
             error = $"unknown graphics API '{word}' ({GraphicsApiOption}). {known}";
             return null;
         }
         if (!api.Supported)
         {
-            // Another shader target is compiled for it: its compilers are what the command line needs.
-            Target? other = targets.FirstOrDefault(each => !ReferenceEquals(each, target) && each.GraphicsApis.Any(its => its.Supported && its.Name == api.Name));
-            error = other != null
-                ? $"graphics API '{api.Name}' ({GraphicsApiOption}), which is {api.Description}, is not one the target {target.Name} is compiled for: the target {other.Name} is ({other.NamedBy}). {known}"
-                : $"graphics API '{api.Name}' ({GraphicsApiOption}), which is {api.Description}, is not supported by the target {target.Name} yet. {known}";
+            error = $"graphics API '{api.Name}' ({GraphicsApiOption}), which is {api.Description}, is not supported by the target {target.Name} yet. {known}";
             return null;
         }
-        if (compiler != null && target.CompilerGraphicsApis.TryGetValue(compiler, out string? ofCompiler) && ofCompiler != api.Name)
+        if (compiler != null && target.CompilerGraphicsApis.TryGetValue(compiler, out IReadOnlyList<string>? ofCompiler) && !ofCompiler.Contains(api.Family))
         {
-            GraphicsApi own = target.GraphicsApis.First(each => each.Name == ofCompiler);
-            string fitting = string.Join(" or ", target.CompilerGraphicsApis.Where(each => each.Value == api.Name).Select(each => each.Key));
-            error = $"--compiler {target.Compilers.First(each => string.Equals(each, compiler, StringComparison.OrdinalIgnoreCase))} compiles the target {target.Name} for {own.Description} ({GraphicsApiOption} {own.Name}), not for {api.Description}" +
-                (fitting.Length > 0 ? $": for {api.Description} it is --compiler {fitting} {GraphicsApiOption} {api.Name}." : ".") + $" {known}";
+            string own = string.Join(" and ", ofCompiler.Select(family => $"{target.GraphicsApis.First(each => each.Family == family).FamilyDescription} ({GraphicsApiOption} {family}-...)"));
+            string fitting = string.Join(" or ", target.CompilerGraphicsApis.Where(each => each.Value.Contains(api.Family)).Select(each => each.Key));
+            error = $"--compiler {target.Compilers.First(each => string.Equals(each, compiler, StringComparison.OrdinalIgnoreCase))} compiles the target {target.Name} for {own}, not for {api.FamilyDescription}" +
+                (fitting.Length > 0 ? $": for {api.FamilyDescription} it is --compiler {fitting} {GraphicsApiOption} {api.Name}." : ".") + $" {known}";
+            return null;
+        }
+        if (given == null)
+        {
+            standard = target.StandardOf(api, compiler);
+            return api;
+        }
+        if (WrongVersion(target, api, given, "--arch") is string wrong)
+        {
+            error = wrong;
             return null;
         }
         return api;
     }
 
-    /// <summary>The graphics APIs a target is built for, for a message: "d3d (Direct3D), which is also what a shader is for without the option".</summary>
+    /// <summary>
+    /// Why a version of the language does not go with a graphics API, or null when it does:
+    /// the versions the API takes, and the APIs the version is for. <paramref name="option"/>
+    /// is the option that named the version ("--arch").
+    /// </summary>
+    public static string? WrongVersion(Target target, GraphicsApi api, LanguageStandard standard, string option)
+    {
+        if (api.Takes(standard)) return null;
+        string taken = Words(api.Standards.Select(name => target.Standards.FirstOrDefault(each => each.Name == name) is LanguageStandard each ? target.WordOf(each) : name).ToArray());
+        GraphicsApi[] takers = target.GraphicsApis.Where(each => each.Supported && each.Takes(standard)).ToArray();
+        string home = takers.Length == 0 ? "" : $" {target.WordOf(standard)} is for {Words(takers.Select(each => each.Name).ToArray())}.";
+        return $"option '{option} {target.WordOf(standard)}' does not go with '{GraphicsApiOption} {api.Name}': {api.Description} takes {taken}.{home}";
+    }
+
+    /// <summary>"a", "a and b", "a, b and c".</summary>
+    private static string Words(IReadOnlyList<string> words)
+    {
+        if (words.Count <= 1) return string.Join("", words);
+        return string.Join(", ", words.Take(words.Count - 1)) + " and " + words[words.Count - 1];
+    }
+
+    /// <summary>
+    /// The graphics APIs a target is built for, for a message: each API with its versions,
+    /// "d3d-9, d3d-10, d3d-10.1, d3d-11, d3d-12 (Direct3D)", and what a command line has without the option.
+    /// </summary>
     public static string GraphicsApiNames(Target target)
     {
-        GraphicsApi? first = target.DefaultGraphicsApi;
-        if (target.CompilerGraphicsApis.Count > 0)
+        var families = new List<string>();
+        foreach (GraphicsApi api in target.GraphicsApis.Where(api => api.Supported))
         {
-            // Each compiler is of one API: "opengl (OpenGL, with --compiler driver), vulkan (Vulkan, with --compiler glslc)".
-            return string.Join(", ", target.GraphicsApis.Where(api => api.Supported).Select(api =>
-                    $"{api.Name} ({api.Description}, with --compiler {string.Join(" or ", target.CompilerGraphicsApis.Where(each => each.Value == api.Name).Select(each => each.Key))})"))
-                + "; without the option it is the one of the compiler";
+            if (!families.Contains(api.Family)) families.Add(api.Family);
         }
-        return string.Join(", ", target.GraphicsApis.Where(api => api.Supported).Select(api => $"{api.Name} ({api.Description})"))
-            + (first != null ? $"; without the option it is {first.Name}" : "");
+        bool tied = target.CompilerGraphicsApis.Count > 0;
+        return string.Join("; ", families.Select(family =>
+            {
+                GraphicsApi[] versions = target.GraphicsApis.Where(api => api.Supported && api.Family == family).ToArray();
+                string compilers = tied ? $", with --compiler {string.Join(" or ", target.CompilerGraphicsApis.Where(each => each.Value.Contains(family)).Select(each => each.Key))}" : "";
+                return $"{string.Join(", ", versions.Select(api => api.Name))} ({versions[0].FamilyDescription}{compilers})";
+            }))
+            + (tied ? "; without the option it is the oldest one of the compiler that takes the version of the language" : "; without the option it is the oldest one that takes the version of the language");
     }
 
     /// <summary>The words "cs2x --compiler" takes for a target, for a message: "javac (which is javac-25), javac-25".</summary>
@@ -651,8 +756,41 @@ public sealed class BuildSelection
 /// program runs on (the platform) and not the version of the shading language (the
 /// architecture, "--arch hlsl-5.0"): one compiler can compile the same shader for several
 /// APIs (dxc: Direct3D, and Vulkan as SPIR-V), so the compiler has to be told.
+///
+/// An API is always named in one of its versions ("d3d-9", "vulkan-1.2", "opengl-3.3",
+/// "gles-2.0": a decision of the owner), because the version of the API decides which versions
+/// of the shading language it takes (<see cref="Standards"/>): the table of what goes with what.
 /// </summary>
-/// <param name="Name">The word of the command line, lower case: "d3d".</param>
-/// <param name="Description">What it is, for people: "Direct3D".</param>
+/// <param name="Name">The word of the command line, lower case: "d3d-9".</param>
+/// <param name="Family">The API without its version, which is how the name begins: "d3d".</param>
+/// <param name="Major">The major version of the API: 9.</param>
+/// <param name="Minor">The minor version of the API: 0.</param>
+/// <param name="Description">What it is, for people: "Direct3D 9".</param>
 /// <param name="Supported">Whether the target builds for it today. An API that is only known by name is refused as not supported yet.</param>
-public sealed record GraphicsApi(string Name, string Description, bool Supported);
+public sealed record GraphicsApi(string Name, string Family, int Major, int Minor, string Description, bool Supported)
+{
+    /// <summary>The API without its version, for people: "Direct3D".</summary>
+    public string FamilyDescription { get; init; } = "";
+
+    /// <summary>
+    /// The versions of the language this version of the API takes, by the names of the
+    /// standards ("hlsl-3.0"), oldest first.
+    /// </summary>
+    public IReadOnlyList<string> Standards { get; init; } = Array.Empty<string>();
+
+    /// <summary>
+    /// The version of the language a command line has that names this API and no version
+    /// ("--target d3d-9" without "--arch": "hlsl-3.0"), one of <see cref="Standards"/>. Null
+    /// is the last of them.
+    /// </summary>
+    public string? DefaultStandard { get; init; }
+
+    /// <summary>
+    /// The same for a compiler that does not compile <see cref="DefaultStandard"/>: Direct3D 12
+    /// is HLSL 6.0 without a version, which dxc compiles, and HLSL 5.0 with fxc.
+    /// </summary>
+    public IReadOnlyDictionary<string, string> CompilerDefaultStandards { get; init; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Whether this version of the API takes a version of the language.</summary>
+    public bool Takes(LanguageStandard standard) => Standards.Contains(standard.Name);
+}

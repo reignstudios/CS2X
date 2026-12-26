@@ -70,7 +70,7 @@ public sealed class HlslTargetTests
     /// <summary>
     /// The bytes are a compiled program of the stage: they start as the container of the
     /// version starts. From HLSL 4.0 on that is "DXBC", for fxc and for dxc. Before it a program
-    /// is the tokens of Direct3D 9, and the first is the version: 0xFFFE0300 for vs_3_0,
+    /// is the tokens of Direct3D 9, and the first is the version: 0xFFFE0300 for vs_3_0, 0xFFFF0201 for ps_2_a and ps_2_b ("2.x"),
     /// 0xFFFF0300 for ps_3_0.
     /// </summary>
     private static void AssertCompiled(HlslVersion version, ShaderStageInfo stage, byte[] code)
@@ -83,7 +83,7 @@ public sealed class HlslTargetTests
             return;
         }
         string[] parts = stage.Profile.Split('_');
-        uint token = (stage.Stage == ShaderStage.Vertex ? 0xFFFE0000u : 0xFFFF0000u) | (uint.Parse(parts[1]) << 8) | uint.Parse(parts[2]);
+        uint token = (stage.Stage == ShaderStage.Vertex ? 0xFFFE0000u : 0xFFFF0000u) | (uint.Parse(parts[1]) << 8) | (parts[2] is "a" or "b" ? 1u : uint.Parse(parts[2]));
         Assert.Equal(token, BitConverter.ToUInt32(code, 0));
     }
 
@@ -517,6 +517,40 @@ public sealed class HlslTargetTests
     }
 
     [Fact]
+    public void The_versions_with_a_letter_have_the_profiles_of_their_name()
+    {
+        // HLSL 2.a is vs_2_a and ps_2_a. HLSL 2.b is ps_2_b with vs_2_0: no compiler has a vs_2_b.
+        ShaderMetadata a = HlslTestEnvironment.Metadata("Simple", "Simple", "hlsl-2.a");
+        Assert.Equal(new[] { "vs_2_a", "ps_2_a" }, a.Stages.Select(stage => stage.Profile));
+        Assert.Equal("2.a", a.LanguageVersion);
+        ShaderMetadata b = HlslTestEnvironment.Metadata("Simple", "Simple", "hlsl-2.b");
+        Assert.Equal(new[] { "vs_2_0", "ps_2_b" }, b.Stages.Select(stage => stage.Profile));
+        Assert.Equal("2.b", b.LanguageVersion);
+        Assert.Equal(new[] { "vs_6_5", "ps_6_5" }, HlslTestEnvironment.Metadata("Simple", "Simple", "hlsl-6.5").Stages.Select(stage => stage.Profile));
+        Assert.StartsWith("// Simple: HLSL 2.a, written by CS2X", HlslTestEnvironment.Source("Simple", "Simple", "hlsl-2.a"));
+
+        // To a shader they count in the order 2.0, 2.b, 2.a, 3.0.
+        IReadOnlyDictionary<string, bool> Symbols(string standard) => HlslEmitter.BuildSymbols(new HlslEmitterOptions { Standard = HlslTestEnvironment.Find(standard) });
+        string[] Defined(string standard) => Symbols(standard).Where(symbol => symbol.Value && symbol.Key.StartsWith("CS2X_HLSL_2", StringComparison.Ordinal)).Select(symbol => symbol.Key).Order(StringComparer.Ordinal).ToArray();
+        Assert.Equal(new[] { "CS2X_HLSL_2_0", "CS2X_HLSL_2_0_OR_GREATER" }, Defined("hlsl-2.0"));
+        Assert.Equal(new[] { "CS2X_HLSL_2_0_OR_GREATER", "CS2X_HLSL_2_B", "CS2X_HLSL_2_B_OR_GREATER" }, Defined("hlsl-2.b"));
+        Assert.Equal(new[] { "CS2X_HLSL_2_0_OR_GREATER", "CS2X_HLSL_2_A", "CS2X_HLSL_2_A_OR_GREATER", "CS2X_HLSL_2_B_OR_GREATER" }, Defined("hlsl-2.a"));
+        Assert.Equal(new[] { "CS2X_HLSL_2_0_OR_GREATER", "CS2X_HLSL_2_A_OR_GREATER", "CS2X_HLSL_2_B_OR_GREATER" }, Defined("hlsl-3.0"));
+        Assert.Empty(Defined("hlsl-1.4"));
+        Assert.True(Symbols("hlsl-6.9")["CS2X_HLSL_6_1_OR_GREATER"]);
+        Assert.False(Symbols("hlsl-6.0")["CS2X_HLSL_6_1_OR_GREATER"]);
+
+        // The pixel shaders of 2.a have the derivatives, and fxc compiles them for it.
+        string slopes = HlslTestEnvironment.ChangedProject("Diagnostics/Version2b", "Slopes2a", line => line.Replace(" + Read(input.Uv).XY", "").Replace("// expect: CS2X1054 CS2X1054", "").Replace("// expect: CS2X1054", ""));
+        Assert.True(Directory.Exists(slopes));
+        HlslCompileResult written = HlslTestEnvironment.Transpile("Slopes2a", "hlsl-2.a");
+        Assert.True(written.Success, string.Join("\n", written.Diagnostics));
+        HlslTestEnvironment.SkipWithoutCompiler("hlsl-2.a");
+        HlslBuildResult built = HlslTestEnvironment.Build("Slopes2a", "hlsl-2.a");
+        Assert.True(built.Success, string.Join("\n", built.Diagnostics));
+    }
+
+    [Fact]
     public void A_version_symbol_chooses_what_is_compiled()
     {
         // The shader has bitwise operators under #if CS2X_HLSL_4_0_OR_GREATER.
@@ -682,6 +716,24 @@ public sealed class HlslTargetTests
         HlslCompileResult later = HlslTestEnvironment.Transpile("Diagnostics/Version14", "hlsl-2.0");
         Assert.True(later.Success, string.Join("\n", later.Diagnostics));
 
+        // The derivatives of a pixel function are those of 2.a, and of 3.0 and later: 2.0 and 2.b have none. A vertex
+        // function reads a texture with slopes from 4.0 on, so one error is left in every version before that.
+        foreach (string without in new[] { "hlsl-2.0", "hlsl-2.b" })
+        {
+            string built = without.Substring("hlsl-".Length);
+            AssertReports("Diagnostics/Version2b", without, "CS2X1054", $"'Shader.Fwidth(Float2)' needs HLSL 2.a in a pixel function, and the shaders are built for HLSL {built}");
+            AssertReports("Diagnostics/Version2b", without, "CS2X1054", $"'Shader.Ddx(Float2)' needs HLSL 2.a in a pixel function, and the shaders are built for HLSL {built}");
+            AssertReports("Diagnostics/Version2b", without, "CS2X1054", $"'Texture2D.SampleGrad(SamplerState, Float2, Float2, Float2)' needs HLSL 2.a in a pixel function, and the shaders are built for HLSL {built}");
+            AssertReports("Diagnostics/Version2b", without, "CS2X1054", $"'Texture2D.SampleGrad(SamplerState, Float2, Float2, Float2)' needs HLSL 4.0 in a vertex function, and the shaders are built for HLSL {built}");
+            Assert.Equal(5, HlslTestEnvironment.Transpile("Diagnostics/Version2b", without).Diagnostics.Count(diagnostic => diagnostic.IsError));
+        }
+        foreach (string with in new[] { "hlsl-2.a", "hlsl-3.0" })
+        {
+            Assert.Equal(new[] { $"'Texture2D.SampleGrad(SamplerState, Float2, Float2, Float2)' needs HLSL 4.0 in a vertex function, and the shaders are built for HLSL {with.Substring("hlsl-".Length)}" },
+                HlslTestEnvironment.Transpile("Diagnostics/Version2b", with).Diagnostics.Where(diagnostic => diagnostic.IsError).Select(diagnostic => diagnostic.Message).ToArray());
+        }
+        Assert.True(HlslTestEnvironment.Transpile("Diagnostics/Version2b", "hlsl-4.0").Success);
+
         // The 64-bit integers are those of 6.0, where the same project has no error.
         AssertReports("Diagnostics/Version51", "hlsl-5.1", "CS2X1054", "'long' needs HLSL 6.0 (before it the integers of HLSL are int and uint, of 32 bits), and the shaders are built for HLSL 5.1");
         AssertReports("Diagnostics/Version51", "hlsl-5.1", "CS2X1054", "'ulong' needs HLSL 6.0");
@@ -825,7 +877,7 @@ public sealed class HlslTargetTests
         // A version of HLSL without a compiler of HLSL is an architecture of another target: without --compiler the output is C.
         TestEnvironment.CommandLineResult withoutCompiler = TestEnvironment.CommandLine(project, "--arch", "hlsl-5.0", "-o", output);
         Assert.Equal(2, withoutCompiler.ExitCode);
-        Assert.Equal("cs2x: option '--arch hlsl-5.0' is for the target hlsl (--compiler fxc or dxc), not for the target 'c'. The processors are: x64, x86, arm64, riscv64. A platform without a processor has none, and so has every platform of the target python. The target hlsl has hlsl, or one version of it (hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1). The target glsl has glsl, or one version of it (glsl-4.60, glsl-4.50, glsl-4.40, glsl-4.30, glsl-4.20, glsl-4.10, glsl-4.00, glsl-3.30, glsl-1.50, glsl-1.40, glsl-1.30, glsl-1.20, glsl-1.10, glsl-es-3.20, glsl-es-3.10, glsl-es-3.00, glsl-es-1.00).\n", withoutCompiler.Error);
+        Assert.Equal("cs2x: option '--arch hlsl-5.0' is for the target hlsl (--compiler fxc or dxc), not for the target 'c'. The processors are: x64, x86, arm64, riscv64. A platform without a processor has none, and so has every platform of the target python. The target hlsl has hlsl, or one version of it (hlsl-6.9, hlsl-6.8, hlsl-6.7, hlsl-6.6, hlsl-6.5, hlsl-6.4, hlsl-6.3, hlsl-6.2, hlsl-6.1, hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.a, hlsl-2.b, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1). The target glsl has glsl, or one version of it (glsl-4.60, glsl-4.50, glsl-4.40, glsl-4.30, glsl-4.20, glsl-4.10, glsl-4.00, glsl-3.30, glsl-1.50, glsl-1.40, glsl-1.30, glsl-1.20, glsl-1.10, glsl-es-3.20, glsl-es-3.10, glsl-es-3.00, glsl-es-1.00).\n", withoutCompiler.Error);
 
         // A platform no shader is for.
         TestEnvironment.CommandLineResult otherPlatform = TestEnvironment.CommandLine(project, "--compiler", "fxc", "--platform", "roku-9.4", "-o", output);
@@ -836,7 +888,7 @@ public sealed class HlslTargetTests
         Assert.Null(HlslCompiler.Target.DefaultPlatform);
         Assert.Same(HlslCompiler.DefaultStandard, HlslCompiler.Target.DefaultStandard);
         Assert.Equal("hlsl-5.0", HlslCompiler.DefaultStandard.Name);
-        Assert.Equal(11, HlslCompiler.Target.Standards.Count);
+        Assert.Equal(22, HlslCompiler.Target.Standards.Count);
         Assert.Equal(HlslCompiler.Target.Standards, LanguageStandards.All.OfType<HlslStandard>());
 
         // One compiler builds several versions, so the version is behind the architecture and not behind the compiler.
@@ -904,19 +956,19 @@ public sealed class HlslTargetTests
     }
 
     [Theory]
-    [InlineData(new[] { "--compiler", "fxc", "--arch", "x64" }, "cs2x: option '--arch x64' is not for the target 'hlsl': a shader is made for graphics hardware that runs HLSL, not for a processor. Its architecture is --arch hlsl, which is also what it has without the option and is hlsl-5.0 (hlsl-6.0 with --compiler dxc), or one version of it: hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1.")]
-    [InlineData(new[] { "--compiler", "dxc", "--platform", "win-11", "--arch", "arm64" }, "cs2x: option '--arch arm64' is not for the target 'hlsl': a shader is made for graphics hardware that runs HLSL, not for a processor. Its architecture is --arch hlsl, which is also what it has without the option and is hlsl-5.0 (hlsl-6.0 with --compiler dxc), or one version of it: hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1.")]
+    [InlineData(new[] { "--compiler", "fxc", "--arch", "x64" }, "cs2x: option '--arch x64' is not for the target 'hlsl': a shader is made for graphics hardware that runs HLSL, not for a processor. Its architecture is --arch hlsl, which is also what it has without the option and is hlsl-5.0 (hlsl-6.0 with --compiler dxc), or one version of it: hlsl-6.9, hlsl-6.8, hlsl-6.7, hlsl-6.6, hlsl-6.5, hlsl-6.4, hlsl-6.3, hlsl-6.2, hlsl-6.1, hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.a, hlsl-2.b, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1.")]
+    [InlineData(new[] { "--compiler", "dxc", "--platform", "win-11", "--arch", "arm64" }, "cs2x: option '--arch arm64' is not for the target 'hlsl': a shader is made for graphics hardware that runs HLSL, not for a processor. Its architecture is --arch hlsl, which is also what it has without the option and is hlsl-5.0 (hlsl-6.0 with --compiler dxc), or one version of it: hlsl-6.9, hlsl-6.8, hlsl-6.7, hlsl-6.6, hlsl-6.5, hlsl-6.4, hlsl-6.3, hlsl-6.2, hlsl-6.1, hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.a, hlsl-2.b, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1.")]
     [InlineData(new[] { "--compiler", "fxc", "--platform", "hosted" }, "cs2x: unknown platform 'hosted'. The platforms are: win-xp, win-vista, win-7, win-8, win-10, win-11, linux-standard-6, linux-standard-7, linux-embedded-6, linux-embedded-7, macos-11, macos-12, macos-13, macos-14, macos-15, macos-26, macos-27, wasm-2.0, asmjs, nacl-37, pnacl-37, es6, roku-11.5, roku-9.4, roku-7.1. Run 'cs2x platforms' for what each one is.")]
     [InlineData(new[] { "--compiler", "dxc", "--platform", "HOSTED", "--arch", "hlsl-6.0", "--source-only" }, "cs2x: unknown platform 'HOSTED'. The platforms are: win-xp, win-vista, win-7, win-8, win-10, win-11, linux-standard-6, linux-standard-7, linux-embedded-6, linux-embedded-7, macos-11, macos-12, macos-13, macos-14, macos-15, macos-26, macos-27, wasm-2.0, asmjs, nacl-37, pnacl-37, es6, roku-11.5, roku-9.4, roku-7.1. Run 'cs2x platforms' for what each one is.")]
-    [InlineData(new[] { "--compiler", "fxc", "--platform", "macos-26", "--arch", "none" }, "cs2x: option '--arch none' is not for the target 'hlsl': a shader is made for graphics hardware that runs HLSL, not for a processor. Its architecture is --arch hlsl, which is also what it has without the option and is hlsl-5.0 (hlsl-6.0 with --compiler dxc), or one version of it: hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1.")]
-    [InlineData(new[] { "--arch", "hlsl" }, "cs2x: option '--arch hlsl' is for the target hlsl (--compiler fxc or dxc), not for the target 'c'. The processors are: x64, x86, arm64, riscv64. A platform without a processor has none, and so has every platform of the target python. The target hlsl has hlsl, or one version of it (hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1). The target glsl has glsl, or one version of it (glsl-4.60, glsl-4.50, glsl-4.40, glsl-4.30, glsl-4.20, glsl-4.10, glsl-4.00, glsl-3.30, glsl-1.50, glsl-1.40, glsl-1.30, glsl-1.20, glsl-1.10, glsl-es-3.20, glsl-es-3.10, glsl-es-3.00, glsl-es-1.00).")]
-    [InlineData(new[] { "--compiler", "javac", "--arch", "hlsl-3.0" }, "cs2x: option '--arch hlsl-3.0' is for the target hlsl (--compiler fxc or dxc), not for the target 'java'. The processors are: x64, x86, arm64, riscv64. A platform without a processor has none, and so has every platform of the target python. The target hlsl has hlsl, or one version of it (hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1). The target glsl has glsl, or one version of it (glsl-4.60, glsl-4.50, glsl-4.40, glsl-4.30, glsl-4.20, glsl-4.10, glsl-4.00, glsl-3.30, glsl-1.50, glsl-1.40, glsl-1.30, glsl-1.20, glsl-1.10, glsl-es-3.20, glsl-es-3.10, glsl-es-3.00, glsl-es-1.00).")]
-    [InlineData(new[] { "--compiler", "fxc", "--arch", "hlsl-6.0" }, "cs2x: fxc does not compile HLSL 6.0: it compiles HLSL 1.1 to 5.1, and dxc compiles HLSL 6.0. Give --compiler dxc, or a version up to --arch hlsl-5.1.")]
-    [InlineData(new[] { "--compiler", "dxc", "--arch", "hlsl-5.0" }, "cs2x: dxc does not compile HLSL 5.0: it compiles HLSL 6.0, and fxc compiles every version before it. Give --compiler fxc, or --arch hlsl-6.0.")]
-    [InlineData(new[] { "--compiler", "dxc", "--arch", "hlsl-3.0" }, "cs2x: dxc does not compile HLSL 3.0: it compiles HLSL 6.0, and fxc compiles every version before it. Give --compiler fxc, or --arch hlsl-6.0.")]
-    [InlineData(new[] { "--compiler", "dxc", "--arch", "HLSL-5.1", "--source-only" }, "cs2x: dxc does not compile HLSL 5.1: it compiles HLSL 6.0, and fxc compiles every version before it. Give --compiler fxc, or --arch hlsl-6.0.")]
-    [InlineData(new[] { "--compiler", "fxc", "--arch", "hlsl-7.0" }, "cs2x: unknown architecture 'hlsl-7.0' (--arch) of the target hlsl. Its architecture is --arch hlsl, which is also what it has without the option and is hlsl-5.0 (hlsl-6.0 with --compiler dxc), or one version of it: hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1.")]
-    [InlineData(new[] { "--compiler", "fxc", "--arch", "hlsl-5" }, "cs2x: unknown architecture 'hlsl-5' (--arch) of the target hlsl. Its architecture is --arch hlsl, which is also what it has without the option and is hlsl-5.0 (hlsl-6.0 with --compiler dxc), or one version of it: hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1.")]
+    [InlineData(new[] { "--compiler", "fxc", "--platform", "macos-26", "--arch", "none" }, "cs2x: option '--arch none' is not for the target 'hlsl': a shader is made for graphics hardware that runs HLSL, not for a processor. Its architecture is --arch hlsl, which is also what it has without the option and is hlsl-5.0 (hlsl-6.0 with --compiler dxc), or one version of it: hlsl-6.9, hlsl-6.8, hlsl-6.7, hlsl-6.6, hlsl-6.5, hlsl-6.4, hlsl-6.3, hlsl-6.2, hlsl-6.1, hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.a, hlsl-2.b, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1.")]
+    [InlineData(new[] { "--arch", "hlsl" }, "cs2x: option '--arch hlsl' is for the target hlsl (--compiler fxc or dxc), not for the target 'c'. The processors are: x64, x86, arm64, riscv64. A platform without a processor has none, and so has every platform of the target python. The target hlsl has hlsl, or one version of it (hlsl-6.9, hlsl-6.8, hlsl-6.7, hlsl-6.6, hlsl-6.5, hlsl-6.4, hlsl-6.3, hlsl-6.2, hlsl-6.1, hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.a, hlsl-2.b, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1). The target glsl has glsl, or one version of it (glsl-4.60, glsl-4.50, glsl-4.40, glsl-4.30, glsl-4.20, glsl-4.10, glsl-4.00, glsl-3.30, glsl-1.50, glsl-1.40, glsl-1.30, glsl-1.20, glsl-1.10, glsl-es-3.20, glsl-es-3.10, glsl-es-3.00, glsl-es-1.00).")]
+    [InlineData(new[] { "--compiler", "javac", "--arch", "hlsl-3.0" }, "cs2x: option '--arch hlsl-3.0' is for the target hlsl (--compiler fxc or dxc), not for the target 'java'. The processors are: x64, x86, arm64, riscv64. A platform without a processor has none, and so has every platform of the target python. The target hlsl has hlsl, or one version of it (hlsl-6.9, hlsl-6.8, hlsl-6.7, hlsl-6.6, hlsl-6.5, hlsl-6.4, hlsl-6.3, hlsl-6.2, hlsl-6.1, hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.a, hlsl-2.b, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1). The target glsl has glsl, or one version of it (glsl-4.60, glsl-4.50, glsl-4.40, glsl-4.30, glsl-4.20, glsl-4.10, glsl-4.00, glsl-3.30, glsl-1.50, glsl-1.40, glsl-1.30, glsl-1.20, glsl-1.10, glsl-es-3.20, glsl-es-3.10, glsl-es-3.00, glsl-es-1.00).")]
+    [InlineData(new[] { "--compiler", "fxc", "--arch", "hlsl-6.0" }, "cs2x: fxc does not compile HLSL 6.0: it compiles HLSL 1.1 to 5.1, and dxc compiles HLSL 6.0 and later. Give --compiler dxc, or a version up to --arch hlsl-5.1.")]
+    [InlineData(new[] { "--compiler", "dxc", "--arch", "hlsl-5.0" }, "cs2x: dxc does not compile HLSL 5.0: it compiles HLSL 6.0 and later, and fxc compiles every version before it. Give --compiler fxc, or --arch hlsl-6.0.")]
+    [InlineData(new[] { "--compiler", "dxc", "--arch", "hlsl-3.0" }, "cs2x: dxc does not compile HLSL 3.0: it compiles HLSL 6.0 and later, and fxc compiles every version before it. Give --compiler fxc, or --arch hlsl-6.0.")]
+    [InlineData(new[] { "--compiler", "dxc", "--arch", "HLSL-5.1", "--source-only" }, "cs2x: dxc does not compile HLSL 5.1: it compiles HLSL 6.0 and later, and fxc compiles every version before it. Give --compiler fxc, or --arch hlsl-6.0.")]
+    [InlineData(new[] { "--compiler", "fxc", "--arch", "hlsl-7.0" }, "cs2x: unknown architecture 'hlsl-7.0' (--arch) of the target hlsl. Its architecture is --arch hlsl, which is also what it has without the option and is hlsl-5.0 (hlsl-6.0 with --compiler dxc), or one version of it: hlsl-6.9, hlsl-6.8, hlsl-6.7, hlsl-6.6, hlsl-6.5, hlsl-6.4, hlsl-6.3, hlsl-6.2, hlsl-6.1, hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.a, hlsl-2.b, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1.")]
+    [InlineData(new[] { "--compiler", "fxc", "--arch", "hlsl-5" }, "cs2x: unknown architecture 'hlsl-5' (--arch) of the target hlsl. Its architecture is --arch hlsl, which is also what it has without the option and is hlsl-5.0 (hlsl-6.0 with --compiler dxc), or one version of it: hlsl-6.9, hlsl-6.8, hlsl-6.7, hlsl-6.6, hlsl-6.5, hlsl-6.4, hlsl-6.3, hlsl-6.2, hlsl-6.1, hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.a, hlsl-2.b, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1.")]
     [InlineData(new[] { "--compiler", "fxc-5.0" }, "cs2x: compiler 'fxc-5.0' is not for target 'hlsl': a shader is compiled by a compiler of HLSL: fxc up to HLSL 5.1, dxc for HLSL 6.0. It is --compiler fxc, dxc.")]
     [InlineData(new[] { "--compiler", "fxc", "--std", "hlsl-5.0" }, "cs2x: unknown option '--std'. Run 'cs2x --help' for the options.")]
     public void An_architecture_a_compiler_or_a_version_that_does_not_fit_a_shader_is_refused(string[] arguments, string message)
@@ -986,9 +1038,17 @@ public sealed class HlslTargetTests
             ("dxc", Array.Empty<string>(), "ps_6_0"),
             ("dxc", new[] { "--arch", "hlsl" }, "ps_6_0"),
             ("DXC", new[] { "--platform", "win-11", "--arch", "HLSL" }, "ps_6_0"),
-            ("dxc", new[] { "--target", "vulkan" }, "ps_6_0"),
+            ("dxc", new[] { "--target", "vulkan-1.0" }, "ps_6_0"),
+            ("dxc", new[] { "--target", "d3d-12" }, "ps_6_0"),
             ("fxc", Array.Empty<string>(), "ps_5_0"),
-            ("fxc", new[] { "--arch", "hlsl" }, "ps_5_0")
+            ("fxc", new[] { "--arch", "hlsl" }, "ps_5_0"),
+            // A graphics API alone: the version of HLSL is the one of the API.
+            ("fxc", new[] { "--target", "d3d-11" }, "ps_5_0"),
+            // Direct3D 12 takes HLSL 5.0 and later, and without a version it has the one its compiler compiles.
+            ("fxc", new[] { "--target", "d3d-12" }, "ps_5_0"),
+            ("fxc", new[] { "--target", "d3d-10.1" }, "ps_4_1"),
+            ("fxc", new[] { "--target", "d3d-10", "--arch", "hlsl" }, "ps_4_0"),
+            ("fxc", new[] { "--target", "D3D-9" }, "ps_3_0")
         })
         {
             string output = Path.Combine(HlslTestEnvironment.ArtifactsDirectory, "cli-default-version");
@@ -1032,52 +1092,117 @@ public sealed class HlslTargetTests
     }
 
     [Theory]
-    [InlineData("fxc", "hlsl")]
-    [InlineData("fxc", "hlsl-5.0")]
-    [InlineData("fxc", "hlsl-3.0")]
-    [InlineData("fxc", "hlsl-1.1")]
-    [InlineData("dxc", "hlsl-6.0")]
-    public void A_shader_is_for_Direct3D_with_the_target_named_and_without_it(string compiler, string architecture)
+    [InlineData("fxc", "hlsl", "d3d-11")]
+    [InlineData("fxc", "hlsl-5.0", "d3d-11")]
+    [InlineData("fxc", "hlsl-4.1", "d3d-10.1")]
+    [InlineData("fxc", "hlsl-4.0", "d3d-10")]
+    [InlineData("fxc", "hlsl-3.0", "d3d-9")]
+    [InlineData("fxc", "hlsl-2.a", "d3d-9")]
+    [InlineData("fxc", "hlsl-1.1", "d3d-9")]
+    [InlineData("fxc", "hlsl-5.1", "d3d-12")]
+    [InlineData("dxc", "hlsl-6.0", "d3d-12")]
+    public void A_shader_is_for_the_oldest_Direct3D_that_takes_its_version_with_the_target_named_and_without_it(string compiler, string architecture, string api)
     {
-        // "--target d3d" is the graphics API of a shader build, and what a shader is for without the option: the same HLSL.
+        // "--target d3d-11" is the graphics API of a shader build in its version, and without the option a shader is for the oldest Direct3D that takes its HLSL: the same files.
         string name = compiler + "-" + architecture;
         string[] without = TargetOutput(name + "-without", "--compiler", compiler, "--arch", architecture, "--source-only");
         Assert.Equal("Simple.hlsl", Assert.Single(without).Split(' ')[0]);
-        Assert.Equal(without, TargetOutput(name + "-named", "--compiler", compiler, "--arch", architecture, "--target", "d3d", "--source-only"));
-        Assert.Equal(without, TargetOutput(name + "-upper", "--target", "D3D", "--compiler", compiler, "--arch", architecture, "--source-only"));
-        Assert.Equal(without, TargetOutput(name + "-platform", "--platform", "win-11", "--compiler", compiler, "--arch", architecture, "--target", "d3d", "--source-only"));
-        Assert.Equal(without, TargetOutput(name + "-linux", "--platform", "linux-standard-6", "--target", "d3d", "--compiler", compiler, "--arch", architecture, "--source-only"));
+        Assert.Equal(without, TargetOutput(name + "-named", "--compiler", compiler, "--arch", architecture, "--target", api, "--source-only"));
+        Assert.Equal(without, TargetOutput(name + "-upper", "--target", api.ToUpperInvariant(), "--compiler", compiler, "--arch", architecture, "--source-only"));
+        Assert.Equal(without, TargetOutput(name + "-platform", "--platform", "win-11", "--compiler", compiler, "--arch", architecture, "--target", api, "--source-only"));
+        Assert.Equal(without, TargetOutput(name + "-linux", "--platform", "linux-standard-6", "--target", api, "--compiler", compiler, "--arch", architecture, "--source-only"));
 
         // And the same compiled shaders, where this machine has the compiler.
         HlslTestEnvironment.SkipWithoutCompiler(architecture == "hlsl" ? HlslCompiler.DefaultStandardName : architecture);
         string[] built = TargetOutput(name + "-built", "--compiler", compiler, "--arch", architecture);
         Assert.Equal(new[] { "Simple.hlsl", "Simple.shader" }, built.Select(file => file.Split(' ')[0]));
-        Assert.Equal(built, TargetOutput(name + "-built-named", "--compiler", compiler, "--arch", architecture, "--target", "d3d"));
+        Assert.Equal(built, TargetOutput(name + "-built-named", "--compiler", compiler, "--arch", architecture, "--target", api));
         Assert.Equal(without[0], built[0]);
+
+        // The file of the shader names the API with its version.
+        ShaderMetadata metadata = ShaderBinaryReader.ReadMetadata(File.ReadAllBytes(Path.Combine(HlslTestEnvironment.ArtifactsDirectory, "cli-target-" + name + "-built", "Simple.shader")));
+        Assert.Equal(api, "d3d-" + metadata.ApiMajor + (metadata.ApiMinor == 0 ? "" : "." + metadata.ApiMinor));
+        Assert.Equal(ShaderApi.Direct3D, metadata.Api);
+    }
+
+    [Fact]
+    public void A_newer_Direct3D_takes_the_same_HLSL_and_its_file_names_it()
+    {
+        // HLSL 4.0 for Direct3D 10, 10.1 and 11: the HLSL is the same, and the file of each says which Direct3D it was built for.
+        HlslTestEnvironment.SkipWithoutCompiler("hlsl-4.0");
+        string[] ten = TargetOutput("four-10", "--compiler", "fxc", "--arch", "hlsl-4.0", "--target", "d3d-10");
+        foreach ((string api, int major, int minor) in new[] { ("d3d-10", 10, 0), ("d3d-10.1", 10, 1), ("d3d-11", 11, 0) })
+        {
+            string[] files = TargetOutput("four-" + api, "--compiler", "fxc", "--arch", "hlsl-4.0", "--target", api);
+            Assert.Equal(ten[0], files[0]);
+            ShaderMetadata metadata = ShaderBinaryReader.ReadMetadata(File.ReadAllBytes(Path.Combine(HlslTestEnvironment.ArtifactsDirectory, "cli-target-four-" + api, "Simple.shader")));
+            Assert.Equal((ShaderApi.Direct3D, major, minor, "4.0"), (metadata.Api, metadata.ApiMajor, metadata.ApiMinor, metadata.LanguageVersion));
+        }
     }
 
     [Fact]
     public void The_options_of_a_shader_build_carry_its_graphics_API()
     {
-        // The emitter and the file of a shader name the API as CS2X.Shaders does; the command line has it as a row of the target.
+        // The emitter and the file of a shader name the API as CS2X.Shaders does; the command line has it as a row of the target, with its version.
         var options = new HlslEmitterOptions();
         Assert.Equal(ShaderApi.Direct3D, options.Api); // the one of the target
+        Assert.Null(options.ApiVersion);
         Assert.Equal(ShaderApi.Direct3D, HlslCompiler.ApiOf(null));
+        Assert.Equal("d3d-11", HlslCompiler.DefaultGraphicsApi.Name);
         Assert.Equal(ShaderApi.Direct3D, HlslCompiler.ApiOf(HlslCompiler.DefaultGraphicsApi));
-        Assert.Equal(ShaderApi.Vulkan, HlslCompiler.ApiOf(HlslCompiler.GraphicsApis.Single(api => api.Name == "vulkan")));
-        Assert.Equal(ShaderApi.OpenGL, HlslCompiler.ApiOf(HlslCompiler.GraphicsApis.Single(api => api.Name == "opengl")));
+        Assert.All(HlslCompiler.GraphicsApis, api => Assert.Equal(api.Family == "vulkan" ? ShaderApi.Vulkan : ShaderApi.Direct3D, HlslCompiler.ApiOf(api)));
+
+        // Without a version of the API: the oldest that takes the HLSL.
+        Assert.Equal("d3d-11", HlslCompiler.GraphicsApiOf(options).Name);
+        Assert.Equal("d3d-9", HlslCompiler.GraphicsApiOf(new HlslEmitterOptions { Standard = HlslTestEnvironment.Find("hlsl-2.0") }).Name);
+        Assert.Equal("d3d-12", HlslCompiler.GraphicsApiOf(new HlslEmitterOptions { Compiler = HlslCompilerChoice.Dxc }).Name);
+        Assert.Equal("vulkan-1.0", HlslCompiler.GraphicsApiOf(new HlslEmitterOptions { Standard = HlslTestEnvironment.Find("hlsl-6.0"), Api = ShaderApi.Vulkan }).Name);
+
+        // With one: the API follows it, and without a version of HLSL that follows too.
+        GraphicsApi vulkan = HlslCompiler.GraphicsApis.Single(api => api.Name == "vulkan-1.2");
+        options = new HlslEmitterOptions { ApiVersion = vulkan };
+        Assert.Equal(ShaderApi.Vulkan, options.Api);
+        Assert.Same(vulkan, HlslCompiler.GraphicsApiOf(options));
+        Assert.Equal("hlsl-6.0", HlslCompiler.StandardOf(options).Name);
+        Assert.Equal("hlsl-3.0", HlslCompiler.StandardOf(new HlslEmitterOptions { ApiVersion = HlslCompiler.GraphicsApis.Single(api => api.Name == "d3d-9") }).Name);
+        Assert.Null(HlslCompiler.CannotBuild(options));
+
+        // A version the API does not take is refused by the emitter as by the command line.
+        var wrong = new HlslEmitterOptions { ApiVersion = HlslCompiler.GraphicsApis.Single(api => api.Name == "d3d-9"), Standard = HlslTestEnvironment.Find("hlsl-4.0") };
+        Assert.Equal("option '--arch hlsl-4.0' does not go with '--target d3d-9': Direct3D 9 takes hlsl-1.1, hlsl-1.2, hlsl-1.3, hlsl-1.4, hlsl-2.0, hlsl-2.b, hlsl-2.a and hlsl-3.0. hlsl-4.0 is for d3d-10, d3d-10.1 and d3d-11.", HlslCompiler.CannotBuild(wrong));
+        HlslCompileResult refused = HlslCompiler.Compile(HlslTestEnvironment.ProjectDirectory("Simple"), Path.Combine(HlslTestEnvironment.ArtifactsDirectory, "api-wrong"), wrong);
+        Assert.False(refused.Success);
+        Assert.Equal(HlslCompiler.PlatformErrorId, Assert.Single(refused.Diagnostics).Id);
     }
 
+    private const string ApiList = "The graphics APIs of the target hlsl are: d3d-9, d3d-10, d3d-10.1, d3d-11, d3d-12 (Direct3D); vulkan-1.0, vulkan-1.1, vulkan-1.2, vulkan-1.3, vulkan-1.4 (Vulkan); without the option it is the oldest one that takes the version of the language.";
+
     [Theory]
-    [InlineData("fxc", "hlsl-5.0", "vulkan", "cs2x: fxc does not compile for Vulkan: dxc does, which writes a shader of HLSL 6.0 as SPIR-V. Give --compiler dxc and --arch hlsl-6.0.")]
-    [InlineData("fxc", "hlsl", "Vulkan", "cs2x: fxc does not compile for Vulkan: dxc does, which writes a shader of HLSL 6.0 as SPIR-V. Give --compiler dxc and --arch hlsl-6.0.")]
-    [InlineData("fxc", "hlsl", "opengl", "cs2x: graphics API 'opengl' (--target), which is OpenGL, is not one the target hlsl is compiled for: the target glsl is (--compiler driver or glslc). The graphics APIs of the target hlsl are: d3d (Direct3D), vulkan (Vulkan); without the option it is d3d.")]
-    [InlineData("dxc", "hlsl-6.0", "OPENGL", "cs2x: graphics API 'opengl' (--target), which is OpenGL, is not one the target hlsl is compiled for: the target glsl is (--compiler driver or glslc). The graphics APIs of the target hlsl are: d3d (Direct3D), vulkan (Vulkan); without the option it is d3d.")]
-    [InlineData("fxc", "hlsl", "metal", "cs2x: unknown graphics API 'metal' (--target). The graphics APIs of the target hlsl are: d3d (Direct3D), vulkan (Vulkan); without the option it is d3d.")]
-    [InlineData("fxc", "hlsl", "d3d11", "cs2x: unknown graphics API 'd3d11' (--target). The graphics APIs of the target hlsl are: d3d (Direct3D), vulkan (Vulkan); without the option it is d3d.")]
-    [InlineData("dxc", "hlsl-6.0", "spirv", "cs2x: unknown graphics API 'spirv' (--target). The graphics APIs of the target hlsl are: d3d (Direct3D), vulkan (Vulkan); without the option it is d3d.")]
-    [InlineData("fxc", "hlsl", "win-11", "cs2x: unknown graphics API 'win-11' (--target). The graphics APIs of the target hlsl are: d3d (Direct3D), vulkan (Vulkan); without the option it is d3d.")]
-    public void A_graphics_API_that_is_not_built_yet_or_not_known_is_refused(string compiler, string architecture, string api, string message)
+    [InlineData("fxc", "hlsl-6.0", "vulkan-1.0", "cs2x: fxc does not compile for Vulkan: dxc does, which writes a shader of HLSL 6.0 or later as SPIR-V. Give --compiler dxc and --arch hlsl-6.0.")]
+    [InlineData("fxc", "hlsl", "Vulkan-1.3", "cs2x: fxc does not compile for Vulkan: dxc does, which writes a shader of HLSL 6.0 or later as SPIR-V. Give --compiler dxc and --arch hlsl-6.0.")]
+    // An API is named with its version.
+    [InlineData("fxc", "hlsl", "d3d", "cs2x: graphics API 'd3d' (--target) has no version: --target names Direct3D in one of its versions, which says what the shaders may be written in. The versions are: d3d-9, d3d-10, d3d-10.1, d3d-11, d3d-12.")]
+    [InlineData("dxc", "hlsl-6.0", "VULKAN", "cs2x: graphics API 'vulkan' (--target) has no version: --target names Vulkan in one of its versions, which says what the shaders may be written in. The versions are: vulkan-1.0, vulkan-1.1, vulkan-1.2, vulkan-1.3, vulkan-1.4.")]
+    // The version of the API says which versions of HLSL it takes.
+    [InlineData("fxc", "hlsl-4.0", "d3d-9", "cs2x: option '--arch hlsl-4.0' does not go with '--target d3d-9': Direct3D 9 takes hlsl-1.1, hlsl-1.2, hlsl-1.3, hlsl-1.4, hlsl-2.0, hlsl-2.b, hlsl-2.a and hlsl-3.0. hlsl-4.0 is for d3d-10, d3d-10.1 and d3d-11.")]
+    [InlineData("fxc", "hlsl-3.0", "d3d-11", "cs2x: option '--arch hlsl-3.0' does not go with '--target d3d-11': Direct3D 11 takes hlsl-4.0, hlsl-4.1 and hlsl-5.0. hlsl-3.0 is for d3d-9.")]
+    [InlineData("fxc", "hlsl-5.1", "d3d-11", "cs2x: option '--arch hlsl-5.1' does not go with '--target d3d-11': Direct3D 11 takes hlsl-4.0, hlsl-4.1 and hlsl-5.0. hlsl-5.1 is for d3d-12.")]
+    [InlineData("fxc", "hlsl-5.0", "d3d-10", "cs2x: option '--arch hlsl-5.0' does not go with '--target d3d-10': Direct3D 10 takes hlsl-4.0. hlsl-5.0 is for d3d-11 and d3d-12.")]
+    [InlineData("fxc", "hlsl-4.1", "d3d-12", "cs2x: option '--arch hlsl-4.1' does not go with '--target d3d-12': Direct3D 12 takes hlsl-5.0, hlsl-5.1, hlsl-6.0, hlsl-6.1, hlsl-6.2, hlsl-6.3, hlsl-6.4, hlsl-6.5, hlsl-6.6, hlsl-6.7, hlsl-6.8 and hlsl-6.9. hlsl-4.1 is for d3d-10.1 and d3d-11.")]
+    [InlineData("fxc", "hlsl-5.0", "vulkan-1.0", "cs2x: option '--arch hlsl-5.0' does not go with '--target vulkan-1.0': Vulkan 1.0 takes hlsl-6.0, hlsl-6.1, hlsl-6.2, hlsl-6.3, hlsl-6.4, hlsl-6.5, hlsl-6.6, hlsl-6.7, hlsl-6.8 and hlsl-6.9. hlsl-5.0 is for d3d-11 and d3d-12.")]
+    // Direct3D 8 is known by name and not built yet.
+    [InlineData("fxc", "hlsl-1.1", "d3d-8", "cs2x: graphics API 'd3d-8' (--target), which is Direct3D 8, is not supported by the target hlsl yet. " + ApiList)]
+    // OpenGL is an API of the other shader target.
+    [InlineData("fxc", "hlsl", "opengl-3.3", "cs2x: graphics API 'opengl-3.3' (--target), which is OpenGL 3.3, is not one the target hlsl is compiled for: the target glsl is (--compiler driver or glslc). " + ApiList)]
+    [InlineData("dxc", "hlsl-6.0", "OPENGL", "cs2x: graphics API 'opengl' (--target), which is OpenGL, is not one the target hlsl is compiled for: the target glsl is (--compiler driver or glslc). " + ApiList)]
+    [InlineData("dxc", "hlsl-6.0", "gles-3.0", "cs2x: graphics API 'gles-3.0' (--target), which is OpenGL ES 3.0, is not one the target hlsl is compiled for: the target glsl is (--compiler driver or glslc). " + ApiList)]
+    [InlineData("fxc", "hlsl", "metal", "cs2x: unknown graphics API 'metal' (--target). " + ApiList)]
+    [InlineData("fxc", "hlsl", "d3d11", "cs2x: unknown graphics API 'd3d11' (--target). " + ApiList)]
+    [InlineData("fxc", "hlsl", "d3d-9.0", "cs2x: unknown graphics API 'd3d-9.0' (--target). " + ApiList)]
+    [InlineData("dxc", "hlsl-6.0", "vulkan-1.5", "cs2x: unknown graphics API 'vulkan-1.5' (--target). " + ApiList)]
+    [InlineData("dxc", "hlsl-6.0", "spirv", "cs2x: unknown graphics API 'spirv' (--target). " + ApiList)]
+    [InlineData("fxc", "hlsl", "win-11", "cs2x: unknown graphics API 'win-11' (--target). " + ApiList)]
+    public void A_graphics_API_that_is_not_built_yet_or_not_known_or_does_not_fit_is_refused(string compiler, string architecture, string api, string message)
     {
         foreach (bool sourceOnly in new[] { false, true })
         {
@@ -1091,6 +1216,173 @@ public sealed class HlslTargetTests
             Assert.Equal(message + "\n", refused.Error);
             Assert.False(Directory.Exists(output), "A rejected command line must not write anything.");
         }
+    }
+
+    // ---- The version of each stage: --arch-vs and --arch-ps ----------------------------------------
+
+    private static TestEnvironment.CommandLineResult Stages(string name, string project, out string output, params string[] arguments)
+    {
+        output = Path.Combine(HlslTestEnvironment.ArtifactsDirectory, "cli-stages-" + name);
+        if (Directory.Exists(output)) Directory.Delete(output, recursive: true);
+        return TestEnvironment.CommandLine(new[] { HlslTestEnvironment.ProjectDirectory(project), "-o", output, "--compiler", "fxc" }.Concat(arguments).ToArray());
+    }
+
+    [Theory]
+    // The pair the owner has hardware for, with Direct3D 9 named and without it, and other pairs Direct3D 9 runs.
+    [InlineData("hlsl-3.0", "hlsl-2.0", null, true, "vs_3_0", "ps_2_0", "2.0")]
+    [InlineData("hlsl-3.0", "hlsl-2.0", null, false, "vs_3_0", "ps_2_0", "2.0")]
+    [InlineData("hlsl-3.0", "hlsl-2.b", null, true, "vs_3_0", "ps_2_b", "2.b")]
+    [InlineData("hlsl-3.0", "hlsl-2.a", null, false, "vs_3_0", "ps_2_a", "2.a")]
+    [InlineData("hlsl-2.a", "hlsl-2.b", null, true, "vs_2_a", "ps_2_b", "2.b")]
+    [InlineData("hlsl-2.0", "hlsl-2.a", null, true, "vs_2_0", "ps_2_a", "2.0")]
+    [InlineData("hlsl-1.1", "hlsl-2.0", null, true, "vs_1_1", "ps_2_0", "1.1")]
+    // One of the two alone: the other has the version of --arch, and without --arch the same version.
+    [InlineData("hlsl-3.0", null, "hlsl-2.0", true, "vs_3_0", "ps_2_0", "2.0")]
+    [InlineData(null, "hlsl-2.0", "hlsl-3.0", false, "vs_3_0", "ps_2_0", "2.0")]
+    [InlineData("hlsl-3.0", null, null, true, "vs_3_0", "ps_3_0", "3.0")]
+    [InlineData(null, "hlsl-2.a", null, false, "vs_2_a", "ps_2_a", "2.a")]
+    // The same version for both is no mix, for any graphics API.
+    [InlineData("HLSL-3.0", "hlsl-3.0", "hlsl-2.0", true, "vs_3_0", "ps_3_0", "3.0")]
+    public void A_vertex_and_a_pixel_shader_of_different_versions_are_built_for_Direct3D_9(string? vertex, string? pixel, string? both, bool named, string vertexProfile, string pixelProfile, string version)
+    {
+        var arguments = new List<string>();
+        if (both != null) arguments.AddRange(new[] { "--arch", both });
+        if (vertex != null) arguments.AddRange(new[] { "--arch-vs", vertex });
+        if (pixel != null) arguments.AddRange(new[] { "--arch-ps", pixel });
+        if (named) arguments.AddRange(new[] { "--target", "d3d-9" });
+        string name = $"{vertex}-{pixel}-{both}-{named}";
+
+        // The source alone, on any machine: no warning, and the profile of each stage is in the HLSL.
+        TestEnvironment.CommandLineResult written = Stages(name, "Textured", out string output, arguments.Append("--source-only").ToArray());
+        Assert.True(written.ExitCode == 0, written.Output + written.Error);
+        Assert.Equal("", written.Error);
+        string source = File.ReadAllText(Path.Combine(output, "Textured.hlsl")).Replace("\r\n", "\n");
+        Assert.Contains($"\n// Vertex function: Vertex ({vertexProfile}).\n// Pixel function: Pixel ({pixelProfile}).\n", source);
+        bool mixed = vertexProfile.Substring(3) != pixelProfile.Substring(3);
+        if (mixed) Assert.Matches("^// Textured: HLSL [0-9.ab]+ in the vertex function and [0-9.ab]+ in the pixel function, written by CS2X", source);
+        else Assert.StartsWith($"// Textured: HLSL {version}, written by CS2X", source);
+
+        // Built: each stage is compiled for its own profile, and the file says the version of each.
+        if (HlslToolchain.CompilerFor("ps_2_0") == null) return;
+        TestEnvironment.CommandLineResult built = Stages(name + "-built", "Textured", out output, arguments.ToArray());
+        Assert.True(built.ExitCode == 0, built.Output + built.Error);
+        Assert.Equal("", built.Error);
+        ShaderBinary shader = ShaderBinaryReader.Read(Path.Combine(output, "Textured.shader"));
+        Assert.Equal((ShaderApi.Direct3D, 9, 0), (shader.Metadata.Api, shader.Metadata.ApiMajor, shader.Metadata.ApiMinor));
+        Assert.Equal(version, shader.Metadata.LanguageVersion);
+        Assert.True(shader.Metadata.TryGetStage(ShaderStage.Vertex, out ShaderStageInfo vertexStage));
+        Assert.True(shader.Metadata.TryGetStage(ShaderStage.Pixel, out ShaderStageInfo pixelStage));
+        Assert.Equal((vertexProfile, pixelProfile), (vertexStage.Profile, pixelStage.Profile));
+        Assert.Equal(((vertex ?? both ?? pixel)!.Substring(5).ToLowerInvariant(), (pixel ?? both ?? vertex)!.Substring(5)), (vertexStage.LanguageVersion, pixelStage.LanguageVersion));
+        // The compiled programs are of those versions: the version token of Direct3D 9 bytecode.
+        Assert.True(shader.TryGetProgram(ShaderStage.Vertex, out byte[] vertexCode));
+        Assert.True(shader.TryGetProgram(ShaderStage.Pixel, out byte[] pixelCode));
+        Assert.Equal(0xFFFE0000u | (uint)(vertexProfile[3] - '0') << 8 | (char.IsDigit(vertexProfile[5]) ? (uint)(vertexProfile[5] - '0') : 1u), BitConverter.ToUInt32(vertexCode, 0));
+        Assert.Equal(0xFFFF0000u | (uint)(pixelProfile[3] - '0') << 8 | (char.IsDigit(pixelProfile[5]) ? (uint)(pixelProfile[5] - '0') : 1u), BitConverter.ToUInt32(pixelCode, 0));
+    }
+
+    [Theory]
+    // Any other graphics API takes one version for both stages: an error, never a warning.
+    [InlineData("hlsl-3.0", "hlsl-2.0", null, "d3d-11", "cs2x: '--arch-vs hlsl-3.0' with '--arch-ps hlsl-2.0' is a vertex shader of one version of HLSL with a pixel shader of another, which Direct3D 9 alone runs (--target d3d-9): Direct3D 11 takes one version for both. Give one version with --arch, or --target d3d-9 with versions up to hlsl-3.0.")]
+    [InlineData("hlsl-3.0", "hlsl-2.0", null, "d3d-10", "cs2x: '--arch-vs hlsl-3.0' with '--arch-ps hlsl-2.0' is a vertex shader of one version of HLSL with a pixel shader of another, which Direct3D 9 alone runs (--target d3d-9): Direct3D 10 takes one version for both. Give one version with --arch, or --target d3d-9 with versions up to hlsl-3.0.")]
+    [InlineData("hlsl-5.0", "hlsl-4.0", null, "d3d-11", "cs2x: '--arch-vs hlsl-5.0' with '--arch-ps hlsl-4.0' is a vertex shader of one version of HLSL with a pixel shader of another, which Direct3D 9 alone runs (--target d3d-9): Direct3D 11 takes one version for both. Give one version with --arch, or --target d3d-9 with versions up to hlsl-3.0.")]
+    [InlineData("hlsl-5.0", "hlsl-4.0", null, null, "cs2x: '--arch-vs hlsl-5.0' with '--arch-ps hlsl-4.0' is a vertex shader of one version of HLSL with a pixel shader of another, which Direct3D 9 alone runs (--target d3d-9): Direct3D 10 takes one version for both. Give one version with --arch, or --target d3d-9 with versions up to hlsl-3.0.")]
+    [InlineData(null, "hlsl-4.0", "hlsl-5.0", "d3d-11", "cs2x: '--arch-vs hlsl-5.0' with '--arch-ps hlsl-4.0' is a vertex shader of one version of HLSL with a pixel shader of another, which Direct3D 9 alone runs (--target d3d-9): Direct3D 11 takes one version for both. Give one version with --arch, or --target d3d-9 with versions up to hlsl-3.0.")]
+    // Direct3D 9 takes its own versions alone, and a pixel shader of 3.0 with a vertex shader of 3.0 alone.
+    [InlineData("hlsl-3.0", "hlsl-4.0", null, "d3d-9", "cs2x: option '--arch-ps hlsl-4.0' does not go with '--target d3d-9': Direct3D 9 takes hlsl-1.1, hlsl-1.2, hlsl-1.3, hlsl-1.4, hlsl-2.0, hlsl-2.b, hlsl-2.a and hlsl-3.0. hlsl-4.0 is for d3d-10, d3d-10.1 and d3d-11.")]
+    [InlineData("hlsl-4.0", "hlsl-3.0", null, "d3d-9", "cs2x: option '--arch-vs hlsl-4.0' does not go with '--target d3d-9': Direct3D 9 takes hlsl-1.1, hlsl-1.2, hlsl-1.3, hlsl-1.4, hlsl-2.0, hlsl-2.b, hlsl-2.a and hlsl-3.0. hlsl-4.0 is for d3d-10, d3d-10.1 and d3d-11.")]
+    [InlineData("hlsl-2.0", "hlsl-3.0", null, "d3d-9", "cs2x: '--arch-vs hlsl-2.0' with '--arch-ps hlsl-3.0' is not a pair Direct3D 9 runs: a pixel shader of HLSL 3.0 runs with a vertex shader of HLSL 3.0 alone. The other way round runs: a vertex shader of HLSL 3.0 with a pixel shader of any version before it.")]
+    [InlineData("hlsl-2.a", "hlsl-3.0", null, null, "cs2x: '--arch-vs hlsl-2.a' with '--arch-ps hlsl-3.0' is not a pair Direct3D 9 runs: a pixel shader of HLSL 3.0 runs with a vertex shader of HLSL 3.0 alone. The other way round runs: a vertex shader of HLSL 3.0 with a pixel shader of any version before it.")]
+    // A word that is no version of HLSL.
+    [InlineData("3.0", "hlsl-2.0", null, null, "cs2x: '3.0' (--arch-vs) is no version of HLSL. The versions are: hlsl-6.9, hlsl-6.8, hlsl-6.7, hlsl-6.6, hlsl-6.5, hlsl-6.4, hlsl-6.3, hlsl-6.2, hlsl-6.1, hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.a, hlsl-2.b, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1.")]
+    [InlineData("hlsl-3.0", "hlsl", null, null, "cs2x: 'hlsl' (--arch-ps) is no version of HLSL. The versions are: hlsl-6.9, hlsl-6.8, hlsl-6.7, hlsl-6.6, hlsl-6.5, hlsl-6.4, hlsl-6.3, hlsl-6.2, hlsl-6.1, hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.a, hlsl-2.b, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1.")]
+    public void Different_versions_for_the_stages_are_an_error_with_any_other_graphics_API(string? vertex, string? pixel, string? both, string? api, string message)
+    {
+        var arguments = new List<string>();
+        if (both != null) arguments.AddRange(new[] { "--arch", both });
+        if (vertex != null) arguments.AddRange(new[] { "--arch-vs", vertex });
+        if (pixel != null) arguments.AddRange(new[] { "--arch-ps", pixel });
+        if (api != null) arguments.AddRange(new[] { "--target", api });
+        foreach (bool sourceOnly in new[] { false, true })
+        {
+            TestEnvironment.CommandLineResult refused = Stages("refused", "Simple", out string output, (sourceOnly ? arguments.Append("--source-only") : arguments).ToArray());
+            Assert.Equal(2, refused.ExitCode);
+            Assert.Equal("", refused.Output);
+            Assert.Equal(message + "\n", refused.Error);
+            Assert.False(Directory.Exists(output), "A rejected command line must not write anything.");
+        }
+    }
+
+    [Theory]
+    [InlineData("driver", "glsl")]
+    [InlineData("glslc", "glsl")]
+    [InlineData(null, "c")]
+    [InlineData("javac", "java")]
+    public void The_stage_options_are_for_HLSL_alone(string? compiler, string target)
+    {
+        foreach (string option in new[] { "--arch-vs", "--arch-ps" })
+        {
+            string output = Path.Combine(HlslTestEnvironment.ArtifactsDirectory, "cli-stages-not-hlsl");
+            if (Directory.Exists(output)) Directory.Delete(output, recursive: true);
+            var arguments = new List<string> { HlslTestEnvironment.ProjectDirectory("Simple"), "-o", output, option, "hlsl-3.0" };
+            if (compiler != null) arguments.AddRange(new[] { "--compiler", compiler });
+            TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(arguments.ToArray());
+            Assert.Equal(2, refused.ExitCode);
+            Assert.Equal($"cs2x: option '{option}' is not for the target '{target}': it names the version of HLSL of the vertex functions (--arch-vs) or of the pixel functions (--arch-ps) alone, for a shader of Direct3D 9 whose two stages are built for different versions (--compiler fxc or dxc).\n", refused.Error);
+            Assert.False(Directory.Exists(output));
+        }
+    }
+
+    [Fact]
+    public void Each_stage_of_a_mixed_build_has_what_its_own_version_has()
+    {
+        // The symbols: the version of the build is the lower of the two, and each stage has its own.
+        var options = new HlslEmitterOptions { VertexStandard = HlslTestEnvironment.Find("hlsl-3.0"), PixelStandard = HlslTestEnvironment.Find("hlsl-2.0") };
+        IReadOnlyDictionary<string, bool> symbols = HlslEmitter.BuildSymbols(options);
+        Assert.Equal(new[] { "CS2X_HLSL", "CS2X_HLSL_1_1_OR_GREATER", "CS2X_HLSL_1_2_OR_GREATER", "CS2X_HLSL_1_3_OR_GREATER", "CS2X_HLSL_1_4_OR_GREATER", "CS2X_HLSL_2_0", "CS2X_HLSL_2_0_OR_GREATER", "CS2X_HLSL_PS_2_0", "CS2X_HLSL_VS_3_0" },
+            symbols.Where(symbol => symbol.Value).Select(symbol => symbol.Key).OrderBy(symbol => symbol, StringComparer.Ordinal));
+        HlslVersion version = HlslCompiler.VersionOf(options);
+        Assert.True(version.IsMixed);
+        Assert.Equal(("hlsl-2.0", "hlsl-3.0", "hlsl-2.0"), (version.Standard.Name, version.VertexStandard.Name, version.PixelStandard.Name));
+        Assert.Equal("d3d-9", HlslCompiler.GraphicsApiOf(options).Name);
+        Assert.Null(HlslCompiler.CannotBuild(options));
+
+        // A build with one version has the same symbol for both stages.
+        symbols = HlslEmitter.BuildSymbols(new HlslEmitterOptions { Standard = HlslTestEnvironment.Find("hlsl-2.a") });
+        Assert.True(symbols["CS2X_HLSL_2_A"] && symbols["CS2X_HLSL_VS_2_A"] && symbols["CS2X_HLSL_PS_2_A"]);
+        Assert.False(symbols["CS2X_HLSL_VS_3_0"] || symbols["CS2X_HLSL_PS_2_0"]);
+
+        // The project StageVersions reads a texture at a level in its vertex function, which HLSL 3.0 has, and takes a
+        // derivative in its pixel function, which HLSL 2.a has: each is refused where the version of its stage lacks it.
+        const string level = "'Texture2D.SampleLevel(SamplerState, Float2, float)' needs HLSL 3.0";
+        const string slope = "'Shader.Ddx(Float2)' needs HLSL 2.a in a pixel function";
+        (string Vertex, string Pixel, string[] Errors)[] cases =
+        {
+            ("hlsl-3.0", "hlsl-2.a", Array.Empty<string>()),
+            ("hlsl-3.0", "hlsl-3.0", Array.Empty<string>()),
+            ("hlsl-3.0", "hlsl-2.0", new[] { slope + ", and the shaders are built for HLSL 2.0 in pixel functions (--arch-ps)" }),
+            ("hlsl-3.0", "hlsl-2.b", new[] { slope + ", and the shaders are built for HLSL 2.b in pixel functions (--arch-ps)" }),
+            ("hlsl-2.a", "hlsl-2.a", new[] { level + ", and the shaders are built for HLSL 2.a" }),
+            ("hlsl-2.0", "hlsl-2.a", new[] { level + ", and the shaders are built for HLSL 2.0 in vertex functions and 2.a in pixel functions" }),
+            ("hlsl-1.1", "hlsl-2.0", new[] { level + ", and the shaders are built for HLSL 1.1 in vertex functions and 2.0 in pixel functions", slope + ", and the shaders are built for HLSL 2.0 in pixel functions (--arch-ps)" })
+        };
+        foreach ((string vertex, string pixel, string[] errors) in cases)
+        {
+            HlslCompileResult compiled = HlslCompiler.Compile(HlslTestEnvironment.ProjectDirectory("StageVersions"), Path.Combine(HlslTestEnvironment.ArtifactsDirectory, $"stages-{vertex}-{pixel}"),
+                new HlslEmitterOptions { VertexStandard = HlslTestEnvironment.Find(vertex), PixelStandard = HlslTestEnvironment.Find(pixel) });
+            string[] reported = compiled.Diagnostics.Where(diagnostic => diagnostic.IsError).Select(diagnostic => diagnostic.ToString()).OrderBy(text => text.Contains("Ddx") ? 1 : 0).ToArray();
+            Assert.True(errors.Length == reported.Length, $"{vertex} {pixel}:\n" + string.Join("\n", reported));
+            for (int i = 0; i < errors.Length; i++) Assert.Contains(errors[i], reported[i]);
+            Assert.Equal(errors.Length == 0, compiled.Success);
+        }
+
+        // And fxc compiles the pair: the vertex function for vs_3_0, the pixel function for ps_2_a.
+        HlslTestEnvironment.SkipWithoutCompiler("hlsl-3.0");
+        TestEnvironment.CommandLineResult built = Stages("displaced", "StageVersions", out string output, "--arch-vs", "hlsl-3.0", "--arch-ps", "hlsl-2.a");
+        Assert.True(built.ExitCode == 0, built.Output + built.Error);
+        Assert.Equal("", built.Error);
+        ShaderMetadata metadata = ShaderBinaryReader.Read(Path.Combine(output, "Displaced.shader")).Metadata;
+        Assert.StartsWith("shader Displaced (hlsl 2.a, Direct3D 9)\nstage vertex: Vertex, vs_3_0, hlsl 3.0\nstage pixel: Pixel, ps_2_a\n", ShaderText.Describe(metadata));
     }
 
     // ---- The core library on the CPU -------------------------------------------------------------

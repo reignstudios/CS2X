@@ -69,7 +69,7 @@ public static class GlslBuilder
             {
                 foreach (GlslStageSource source in shader.Sources)
                 {
-                    if (Compile(compiler!, shader, source, options.Debug, diagnostics) is byte[] code) programs.Add(new ShaderProgram { Stage = source.Stage, Code = code });
+                    if (Compile(compiler!, shader, source, options.Debug, shader.Metadata.ApiMinor, diagnostics) is byte[] code) programs.Add(new ShaderProgram { Stage = source.Stage, Code = code });
                 }
             }
             else
@@ -93,13 +93,13 @@ public static class GlslBuilder
     private static string StageWords(ShaderStage stage) => stage == ShaderStage.Vertex ? "vertex" : "pixel";
 
     /// <summary>Vulkan: the SPIR-V of one stage, or null with an error.</summary>
-    private static byte[]? Compile(string glslc, GlslShaderOutput shader, GlslStageSource source, bool debug, List<CompilerDiagnostic> diagnostics)
+    private static byte[]? Compile(string glslc, GlslShaderOutput shader, GlslStageSource source, bool debug, int vulkanMinor, List<CompilerDiagnostic> diagnostics)
     {
         // What the compiler writes for the stage: read into the file of the shader, and not kept.
         string compiled = source.File + ".compiled";
         try
         {
-            ProcessResult result = GlslToolchain.Compile(glslc, source.Stage, source.File, compiled, debug);
+            ProcessResult result = GlslToolchain.Compile(glslc, source.Stage, source.File, compiled, debug, vulkanMinor);
             if (!result.Success || !File.Exists(compiled))
             {
                 string said = result.TimedOut ? "the compiler did not finish within the time limit" : result.Output.Trim();

@@ -163,6 +163,8 @@ namespace CS2X.Shaders
             metadata.Language = input.Text();
             metadata.LanguageVersion = input.Text();
             metadata.Api = (ShaderApi)input.Byte();
+            metadata.ApiMajor = input.Byte();
+            metadata.ApiMinor = input.Byte();
 
             metadata.Stages = new ShaderStageInfo[input.UInt16()];
             for (int i = 0; i < metadata.Stages.Length; i++)
@@ -171,6 +173,7 @@ namespace CS2X.Shaders
                 stage.Stage = (ShaderStage)input.Byte();
                 stage.EntryPoint = input.Text();
                 stage.Profile = input.Text();
+                stage.LanguageVersion = input.Text();
                 metadata.Stages[i] = stage;
             }
 

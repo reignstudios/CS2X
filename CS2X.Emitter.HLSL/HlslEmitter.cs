@@ -81,34 +81,48 @@ public sealed class HlslEmitResult
 /// </summary>
 public static class HlslEmitter
 {
-    /// <summary>The conditional compilation symbol of the version a build is for: CS2X_HLSL_5_0.</summary>
-    public static string VersionSymbol(HlslStandard platform) => $"{HlslCompiler.TargetSymbol}_{platform.Major}_{platform.Minor}";
+    /// <summary>The conditional compilation symbol of the version a build is for: CS2X_HLSL_5_0, and CS2X_HLSL_2_A for hlsl-2.a.</summary>
+    public static string VersionSymbol(HlslStandard platform) => $"{HlslCompiler.TargetSymbol}_{platform.Major}_{(platform.Letter.Length > 0 ? platform.Letter.ToUpperInvariant() : platform.Minor.ToString(System.Globalization.CultureInfo.InvariantCulture))}";
 
     /// <summary>
     /// The symbols of a build: CS2X_HLSL, which every HLSL build has (the core library is its
     /// extern declarations with it and plain C# without it), the symbol of the version, which
     /// the analyzer reads and a shader can test (#if CS2X_HLSL_5_0), and one symbol for that
     /// version and for each one before it (#if CS2X_HLSL_4_0_OR_GREATER), so that a shader can
-    /// use what a version added wherever it exists.
+    /// use what a version added wherever it exists. And the version of each stage
+    /// (CS2X_HLSL_VS_3_0, CS2X_HLSL_PS_2_0), which is the one of the build but where the two
+    /// stages are built for different versions ("cs2x --arch-vs", "--arch-ps"): the version of
+    /// the build is then the lower of the two, what both have.
     /// </summary>
     public static IReadOnlyDictionary<string, bool> BuildSymbols(HlslEmitterOptions? options)
     {
-        HlslStandard chosen = HlslCompiler.StandardOf(options);
+        HlslVersion version = HlslCompiler.VersionOf(options);
+        HlslStandard chosen = version.Standard;
         var symbols = new Dictionary<string, bool> { [HlslCompiler.TargetSymbol] = true };
         foreach (HlslStandard platform in LanguageStandards.All.OfType<HlslStandard>())
         {
             symbols[VersionSymbol(platform)] = platform.Name == chosen.Name;
-            symbols[VersionSymbol(platform) + "_OR_GREATER"] = chosen.IsAtLeast(platform.Major, platform.Minor);
+            symbols[VersionSymbol(platform) + "_OR_GREATER"] = chosen.IsAtLeast(platform);
+            symbols[StageSymbol(platform, vertex: true)] = platform.Name == version.VertexStandard.Name;
+            symbols[StageSymbol(platform, vertex: false)] = platform.Name == version.PixelStandard.Name;
         }
         return symbols;
+    }
+
+    /// <summary>The conditional compilation symbol of the version one stage of a build is for: CS2X_HLSL_VS_3_0, CS2X_HLSL_PS_2_0.</summary>
+    public static string StageSymbol(HlslStandard platform, bool vertex)
+    {
+        return HlslCompiler.TargetSymbol + (vertex ? "_VS" : "_PS") + VersionSymbol(platform).Substring(HlslCompiler.TargetSymbol.Length);
     }
 
     /// <summary>Writes the shaders of <paramref name="program"/> into <paramref name="outputDirectory"/>.</summary>
     public static HlslEmitResult Emit(IRProgram program, ProjectInfo project, string outputDirectory, HlslEmitterOptions? options = null)
     {
         options ??= new HlslEmitterOptions();
-        var version = new HlslVersion(HlslCompiler.StandardOf(options));
-        if (HlslToolchain.CannotCompile(version, options.Compiler, options.Api) is string refusal) throw new HlslEmitException(refusal);
+        HlslVersion version = HlslCompiler.VersionOf(options);
+        GraphicsApi api = HlslCompiler.GraphicsApiOf(options);
+        // Which compiler compiles what, and what the version of the API takes: a version it does not is refused, and so are different versions for the two stages but for Direct3D 9.
+        if (HlslCompiler.CannotBuild(options) is string refusal) throw new HlslEmitException(refusal);
         if (program.Roots.Count == 0)
         {
             throw new HlslEmitException($"Project '{project.Name}' has no shader to write: no class that derives from CS2X.Shader is marked [ShaderEmit].");
@@ -124,7 +138,7 @@ public static class HlslEmitter
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (IRRoot root in program.Roots)
         {
-            var writer = new HlslShaderWriter(program, root, version, options.Api);
+            var writer = new HlslShaderWriter(program, root, version, options.Api, api);
             string source = writer.Write();
             string name = HlslNames.Identifier(root.Type.Name);
             if (!names.Add(name))

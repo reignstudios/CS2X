@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- A shader whose vertex function needs HLSL 3.0 and whose pixel function needs HLSL 2.a: what the options "arch-vs" and "arch-ps" are for. -->
+
+</Project>

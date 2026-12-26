@@ -46,38 +46,147 @@ public static class HlslCompiler
         return compiler == HlslCompilerChoice.Dxc ? (HlslStandard)LanguageStandards.Find(DefaultStandardNameOfDxc)! : DefaultStandard;
     }
 
-    /// <summary>The standard of a build with these options: the one they name, or the one of their compiler.</summary>
-    public static HlslStandard StandardOf(HlslEmitterOptions? options)
+    /// <summary>
+    /// The standard of a build with these options: the one they name, or the one of their
+    /// compiler. Where the vertex and the pixel functions have different ones, the lower of
+    /// the two, which is what both have (<see cref="VersionOf"/>).
+    /// </summary>
+    public static HlslStandard StandardOf(HlslEmitterOptions? options) => VersionOf(options).Standard;
+
+    /// <summary>
+    /// The version of a build with these options, with the one of each stage: a stage that
+    /// names none has the one of the build ("--arch"), and without that the one the other
+    /// stage names.
+    /// </summary>
+    public static HlslVersion VersionOf(HlslEmitterOptions? options)
     {
-        return options?.Standard ?? DefaultStandardOf(options?.Compiler ?? HlslCompilerChoice.Auto);
+        HlslStandard? vertex = options?.VertexStandard, pixel = options?.PixelStandard;
+        HlslCompilerChoice compiler = options?.Compiler ?? HlslCompilerChoice.Auto;
+        // A build that names a graphics API and no version has the version of the API ("--target d3d-9": HLSL 3.0).
+        HlslStandard? ofApi = options?.ApiVersion is GraphicsApi api ? Target.StandardOf(api, compiler switch { HlslCompilerChoice.Dxc => "dxc", HlslCompilerChoice.Fxc => "fxc", _ => null }) as HlslStandard : null;
+        HlslStandard both = options?.Standard ?? vertex ?? pixel ?? ofApi ?? DefaultStandardOf(compiler);
+        if (vertex == null && pixel == null) return new HlslVersion(both);
+        return new HlslVersion(both, vertex ?? both, pixel ?? both);
     }
 
     /// <summary>
-    /// The graphics APIs of "cs2x --target", a table: Direct3D is the default, and Vulkan is
-    /// what dxc compiles a shader of HLSL 6.0 for as SPIR-V (<see cref="HlslToolchain.CannotCompile"/>
-    /// says which version and which compiler). OpenGL is known by name and refused: its shaders
-    /// are GLSL, which is the target of the compilers "driver" and "glslc".
+    /// Why a vertex function of one version cannot be built with a pixel function of another
+    /// for a graphics API, or null when it can, and when the two are the same. Direct3D 9
+    /// alone runs such a pair (a decision of the owner, who has the hardware: a vertex shader
+    /// of 3.0 with a pixel shader of 2.0), with every version it takes, but a pixel shader of
+    /// 3.0, which runs with a vertex shader of 3.0 alone. For any other API it is an error.
+    /// </summary>
+    public static string? CannotMix(HlslStandard vertex, HlslStandard pixel, GraphicsApi api)
+    {
+        if (vertex.Name == pixel.Name) return null;
+        string pair = $"'{VertexOption} {Target.WordOf(vertex)}' with '{PixelOption} {Target.WordOf(pixel)}'";
+        GraphicsApi nine = GraphicsApis.First(each => each.Family == Direct3DFamily && each.Major == 9);
+        if (!ReferenceEquals(api, nine) && api.Name != nine.Name)
+        {
+            return $"{pair} is a vertex shader of one version of HLSL with a pixel shader of another, which {nine.Description} alone runs ({BuildSelection.GraphicsApiOption} {nine.Name}): " +
+                $"{api.Description} takes one version for both. Give one version with --arch, or {BuildSelection.GraphicsApiOption} {nine.Name} with versions up to {Target.WordOf(Target.Standards.First(each => each.Name == nine.Standards[nine.Standards.Count - 1]))}.";
+        }
+        if (BuildSelection.WrongVersion(Target, api, vertex, VertexOption) is string wrongVertex) return wrongVertex;
+        if (BuildSelection.WrongVersion(Target, api, pixel, PixelOption) is string wrongPixel) return wrongPixel;
+        if (pixel.Major >= 3 && vertex.Major < 3)
+        {
+            return $"{pair} is not a pair {nine.Description} runs: a pixel shader of HLSL {pixel.Version} runs with a vertex shader of HLSL {pixel.Version} alone. " +
+                $"The other way round runs: a vertex shader of HLSL {pixel.Version} with a pixel shader of any version before it.";
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Why a build with these options cannot be: a compiler that does not compile the version
+    /// or for the graphics API (<see cref="HlslToolchain.CannotCompile"/>), a version the
+    /// version of the API does not take, or different versions for the two stages where the
+    /// API is not Direct3D 9 (<see cref="CannotMix"/>). Null when it can.
+    /// </summary>
+    public static string? CannotBuild(HlslEmitterOptions? options)
+    {
+        HlslVersion version = VersionOf(options);
+        if (HlslToolchain.CannotCompile(version, options?.Compiler ?? HlslCompilerChoice.Auto, options?.Api ?? ShaderApi.Direct3D) is string refusal) return refusal;
+        GraphicsApi api = GraphicsApiOf(options);
+        return version.IsMixed ? CannotMix(version.VertexStandard, version.PixelStandard, api) : BuildSelection.WrongVersion(Target, api, version.Standard, "--arch");
+    }
+
+    /// <summary>The option that names the version of the vertex functions alone.</summary>
+    public const string VertexOption = "--arch-vs";
+
+    /// <summary>The option that names the version of the pixel functions alone.</summary>
+    public const string PixelOption = "--arch-ps";
+
+    /// <summary>
+    /// The graphics APIs of "cs2x --target", a table: each version of Direct3D with the
+    /// versions of HLSL its runtime takes, and each version of Vulkan, for which dxc compiles a
+    /// shader of HLSL 6.0 or later as SPIR-V (<see cref="HlslToolchain.CannotCompile"/> says
+    /// which compiler compiles what). The rows of one API are in the order of its versions, and
+    /// Direct3D is first: a command line without "--target" has the oldest Direct3D that
+    /// takes its version of HLSL.
+    ///
+    /// Direct3D 9 takes the shader models 1.1 to 3.0. Direct3D 10 takes 4.0, Direct3D 10.1
+    /// also 4.1, Direct3D 11 also 5.0 (its runtime refuses 5.1). Direct3D 12 takes 5.0, 5.1 and
+    /// every 6.x. Direct3D 8 is known by name and not built yet.
+    ///
+    /// A command line that names an API and no version of HLSL has the newest one the API
+    /// takes, but for Direct3D 12 and Vulkan, where it is HLSL 6.0, the version every dxc has.
     /// </summary>
     public static IReadOnlyList<GraphicsApi> GraphicsApis { get; } = new[]
     {
-        new GraphicsApi("d3d", "Direct3D", Supported: true),
-        new GraphicsApi("vulkan", "Vulkan", Supported: true),
-        new GraphicsApi("opengl", "OpenGL", Supported: false)
+        Direct3D("d3d-8", 8, 0, false, "hlsl-1.1", "hlsl-1.2", "hlsl-1.3", "hlsl-1.4"),
+        Direct3D("d3d-9", 9, 0, true, "hlsl-1.1", "hlsl-1.2", "hlsl-1.3", "hlsl-1.4", "hlsl-2.0", "hlsl-2.b", "hlsl-2.a", "hlsl-3.0"),
+        Direct3D("d3d-10", 10, 0, true, "hlsl-4.0"),
+        Direct3D("d3d-10.1", 10, 1, true, "hlsl-4.0", "hlsl-4.1"),
+        Direct3D("d3d-11", 11, 0, true, "hlsl-4.0", "hlsl-4.1", "hlsl-5.0"),
+        Direct3D("d3d-12", 12, 0, true, new[] { "hlsl-5.0", "hlsl-5.1" }.Concat(ShaderModel6).ToArray()) with
+        {
+            DefaultStandard = DefaultStandardNameOfDxc,
+            CompilerDefaultStandards = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["fxc"] = DefaultStandardName }
+        },
+        Vulkan(0), Vulkan(1), Vulkan(2), Vulkan(3), Vulkan(4)
     };
 
-    /// <summary>The graphics API of the command line as the emitter and the file of a shader name it. Null is the one of a command line without "--target".</summary>
-    public static ShaderApi ApiOf(GraphicsApi? api)
+    /// <summary>hlsl-6.0 to the newest 6.x, oldest first: what dxc compiles.</summary>
+    private static IEnumerable<string> ShaderModel6 => LanguageStandards.All.OfType<HlslStandard>().Where(standard => standard.Major >= 6).OrderBy(standard => standard.Major).ThenBy(standard => standard.Minor).Select(standard => standard.Name);
+
+    private static GraphicsApi Direct3D(string name, int major, int minor, bool supported, params string[] standards)
     {
-        return (api ?? DefaultGraphicsApi).Name switch
-        {
-            "vulkan" => ShaderApi.Vulkan,
-            "opengl" => ShaderApi.OpenGL,
-            _ => ShaderApi.Direct3D
-        };
+        return new GraphicsApi(name, Direct3DFamily, major, minor, "Direct3D " + name.Substring(Direct3DFamily.Length + 1), supported) { FamilyDescription = "Direct3D", Standards = standards };
     }
 
-    /// <summary>The graphics API of a command line without "--target": Direct3D.</summary>
-    public static GraphicsApi DefaultGraphicsApi { get; } = GraphicsApis[0];
+    private static GraphicsApi Vulkan(int minor)
+    {
+        return new GraphicsApi($"{VulkanFamily}-1.{minor}", VulkanFamily, 1, minor, $"Vulkan 1.{minor}", Supported: true) { FamilyDescription = "Vulkan", Standards = ShaderModel6.ToArray(), DefaultStandard = DefaultStandardNameOfDxc };
+    }
+
+    /// <summary>The name of Direct3D in "cs2x --target", in front of its version: "d3d-11".</summary>
+    public const string Direct3DFamily = "d3d";
+
+    /// <summary>The name of Vulkan in "cs2x --target", in front of its version: "vulkan-1.2".</summary>
+    public const string VulkanFamily = "vulkan";
+
+    /// <summary>The graphics API of the command line as the emitter and the file of a shader name it, without its version. Null is Direct3D.</summary>
+    public static ShaderApi ApiOf(GraphicsApi? api)
+    {
+        return api?.Family == VulkanFamily ? ShaderApi.Vulkan : ShaderApi.Direct3D;
+    }
+
+    /// <summary>
+    /// The graphics API of a build with these options, in its version: the one they name
+    /// (<see cref="HlslEmitterOptions.ApiVersion"/>), or the oldest version of their API that
+    /// takes their version of HLSL, which is what a command line without "--target" has.
+    /// </summary>
+    public static GraphicsApi GraphicsApiOf(HlslEmitterOptions? options)
+    {
+        if (options?.ApiVersion is GraphicsApi named) return named;
+        string family = (options?.Api ?? ShaderApi.Direct3D) == ShaderApi.Vulkan ? VulkanFamily : Direct3DFamily;
+        HlslStandard standard = StandardOf(options);
+        GraphicsApi[] versions = GraphicsApis.Where(api => api.Supported && api.Family == family).ToArray();
+        return versions.FirstOrDefault(api => api.Takes(standard)) ?? versions[0];
+    }
+
+    /// <summary>The graphics API of a command line without "--target" and without "--arch": Direct3D 11, the oldest that takes HLSL 5.0.</summary>
+    public static GraphicsApi DefaultGraphicsApi => Target.DefaultGraphicsApi!;
 
     /// <summary>What "cs2x --arch" is for this target: a shader is made for graphics hardware that runs HLSL, not for a processor. With a version behind it (hlsl-3.0) the version of HLSL, since one compiler takes several.</summary>
     public const string ArchitectureName = "hlsl";
@@ -153,7 +262,7 @@ public static class HlslCompiler
         string? refusal = platform == null ? null : Target.CannotBuildFor(platform);
         if (refusal == null && options != null)
         {
-            refusal = HlslToolchain.CannotCompile(new HlslVersion(StandardOf(options)), options.Compiler, options.Api);
+            refusal = CannotBuild(options);
         }
         return refusal == null ? null : new HlslCompileResult(new[] { CompilerDiagnostic.Error(PlatformErrorId, refusal) }, null);
     }

@@ -18,7 +18,7 @@ namespace CS2X.CLI;
 /// The cs2x command line: transpiles a C# project to a target (C, JavaScript, Java, Python or BrightScript)
 /// for a platform and optionally builds and runs it. The target is the output, which the
 /// compiler names ("--compiler javac" is Java, "--compiler js" JavaScript, "--compiler fxc" HLSL;
-/// no compiler, or a C compiler, is C; "--target" names the graphics API of a shader build, "--target d3d", and nothing else), the platform is what the program runs on
+/// no compiler, or a C compiler, is C; "--target" names the graphics API of a shader build with its version, "--target d3d-11", and nothing else), the platform is what the program runs on
 /// ("--platform win-11", "--platform es6", "--platform roku-9.4"), "--arch" names what the
 /// output is made for (a processor, "--arch arm64";
 /// "none" where no processor runs it; "hlsl" for shaders) and "--compiler" the tool that takes
@@ -89,6 +89,8 @@ public static class Program
         // What "--arch" names, as it was written: a processor, none, or the architecture of a target (hlsl). Null without the option.
         string? architectureWord = null;
         string? graphicsApiWord = null;
+        // What "--arch-vs" and "--arch-ps" name, as they were written: the version of HLSL of the vertex and of the pixel functions alone.
+        string? vertexWord = null, pixelWord = null;
         var emitterOptions = new CEmitterOptions();
         var programArguments = new List<string>();
 
@@ -192,6 +194,17 @@ public static class Program
                         string? value = Next();
                         if (value == null) return ExitUsage;
                         graphicsApiWord = value;
+                        break;
+                    }
+                case "--arch-vs":
+                case "--arch-ps":
+                    {
+                        // The version of HLSL of one stage alone ("--arch-vs hlsl-3.0 --arch-ps hlsl-2.0"), which Direct3D 9
+                        // takes. What it is, is said when the target is known.
+                        string? value = Next();
+                        if (value == null) return ExitUsage;
+                        if (argument == HlslCompiler.VertexOption) vertexWord = value;
+                        else pixelWord = value;
                         break;
                     }
                 case "--source-only":
@@ -471,12 +484,32 @@ public static class Program
         LanguageStandard? standard = null;
         string? selectionError = null;
         LanguageStandard? byArchitecture = null;
-        // "--target" is the graphics API of a shader build, and an error with any other target. Where each compiler of
-        // the target compiles for one API (GLSL: the driver for OpenGL, glslc for Vulkan), it is the one of the compiler.
-        GraphicsApi? graphicsApi = BuildSelection.ResolveGraphicsApi(target, Targets, graphicsApiWord, compiler, out selectionError);
+        // "--target" is the graphics API of a shader build in one of its versions (d3d-9, opengl-3.3), and an error with
+        // any other target. What the word is, is said first; whether the API takes the version of the language is said
+        // when that version is known, below. Without the option the API is the oldest one of the compiler that takes the
+        // version; with the option and without a version, the version is the one of the API.
+        GraphicsApi? graphicsApi = BuildSelection.ResolveGraphicsApi(target, Targets, graphicsApiWord, compiler, null, out _, out selectionError);
         if (selectionError == null && !ReferenceEquals(target, CCompiler.Target)) compiler = BuildSelection.ResolveCompiler(target, compiler, namesAreOpen: false, out standard, out selectionError);
         if (selectionError == null) emitterOptions.Platform = BuildSelection.ResolvePlatform(target, Targets, platformName, architectureWord, out byArchitecture, out selectionError);
-        standard ??= byArchitecture ?? target.DefaultStandardOf(compiler);
+        standard ??= byArchitecture;
+        // The version of each stage, for HLSL alone: a stage that names none has the one of "--arch", and without that
+        // the one the other stage names. The graphics API is then found for the lower of the two, which both have.
+        HlslStandard? vertexStandard = null, pixelStandard = null;
+        if (selectionError == null && (vertexWord != null || pixelWord != null))
+        {
+            selectionError = StageVersions(target, vertexWord, pixelWord, (standard ?? byArchitecture) as HlslStandard, out vertexStandard, out pixelStandard);
+            if (selectionError == null) standard = vertexStandard!.IsAtLeast(pixelStandard!) ? pixelStandard : vertexStandard;
+        }
+        // Different versions for the two stages with a graphics API that is named: what that API makes of the pair is said first.
+        if (selectionError == null && vertexStandard != null && graphicsApi != null && graphicsApiWord != null) selectionError = HlslCompiler.CannotMix(vertexStandard, pixelStandard!, graphicsApi);
+        if (selectionError == null && target.GraphicsApis.Count > 0)
+        {
+            graphicsApi = BuildSelection.ResolveGraphicsApi(target, Targets, graphicsApiWord, compiler, standard, out LanguageStandard? withApi, out selectionError);
+            standard = withApi;
+            // Different versions for the two stages are for Direct3D 9 alone.
+            if (selectionError == null && graphicsApi != null && vertexStandard != null) selectionError = HlslCompiler.CannotMix(vertexStandard, pixelStandard!, graphicsApi);
+        }
+        standard ??= target.DefaultStandardOf(compiler);
         if (selectionError != null)
         {
             Console.Error.WriteLine("cs2x: " + selectionError);
@@ -505,7 +538,7 @@ public static class Program
 
         if (ReferenceEquals(target, HlslCompiler.Target))
         {
-            return BuildHlsl(project, projectName, output, emitterOptions.Platform, (HlslStandard?)standard, graphicsApi, options, compiler, sourceOnly, debug: !optimize, quiet);
+            return BuildHlsl(project, projectName, output, emitterOptions.Platform, (HlslStandard?)standard, vertexStandard, pixelStandard, graphicsApi, options, compiler, sourceOnly, debug: !optimize, quiet);
         }
 
         if (ReferenceEquals(target, GlslCompiler.Target))
@@ -1070,7 +1103,7 @@ public static class Program
     {
         string? reason = option switch
         {
-            "-o" or "--output" or "--project" or "--source-only" or "--platform" or "--arch" or "--target" or "-c" or "--compiler" or "--debug" or "-q" or "--quiet" or "--single-file" => null,
+            "-o" or "--output" or "--project" or "--source-only" or "--platform" or "--arch" or HlslCompiler.VertexOption or HlslCompiler.PixelOption or "--target" or "-c" or "--compiler" or "--debug" or "-q" or "--quiet" or "--single-file" => null,
             "--run" => "a shader is not a program that runs by itself: graphics hardware runs it when a program draws with it",
             "--gc" or "--bdwgc" or "--gc-min-allocation" => "a shader allocates nothing, so it has no garbage collector",
             "--multi-file" => "a shader is always one file of HLSL, with both of its stages",
@@ -1089,7 +1122,40 @@ public static class Program
     }
 
     /// <summary>"cs2x --compiler fxc" or "dxc": writes the shaders of the project as HLSL, compiles their stages, and writes each shader as one file with its metadata and its compiled programs.</summary>
-    private static int BuildHlsl(string project, string? projectName, string? output, Platform? given, HlslStandard? standard, GraphicsApi? api, List<string> written, string? compiler, bool sourceOnly, bool debug, bool quiet)
+    /// <summary>
+    /// The versions "--arch-vs" and "--arch-ps" name, or why they name none: the options are
+    /// for the HLSL target alone, and each takes a version of it as "--arch" does (hlsl-3.0).
+    /// A stage that is not named has the version of "--arch" (<paramref name="both"/>), and
+    /// without that the one of the other stage.
+    /// </summary>
+    private static string? StageVersions(Target target, string? vertexWord, string? pixelWord, HlslStandard? both, out HlslStandard? vertex, out HlslStandard? pixel)
+    {
+        vertex = pixel = null;
+        string option = vertexWord != null ? HlslCompiler.VertexOption : HlslCompiler.PixelOption;
+        Target hlsl = HlslCompiler.Target;
+        if (!ReferenceEquals(target, hlsl))
+        {
+            return $"option '{option}' is not for the target '{target.Name}': it names the version of HLSL of the vertex functions ({HlslCompiler.VertexOption}) or of the pixel functions ({HlslCompiler.PixelOption}) alone, " +
+                $"for a shader of Direct3D 9 whose two stages are built for different versions ({hlsl.NamedBy}).";
+        }
+        HlslStandard? Find(string? word, string name, out string? error)
+        {
+            error = null;
+            if (word == null) return null;
+            HlslStandard? found = hlsl.Standards.OfType<HlslStandard>().FirstOrDefault(each => string.Equals(hlsl.WordOf(each), word, StringComparison.OrdinalIgnoreCase));
+            if (found == null) error = $"'{word}' ({name}) is no version of HLSL. The versions are: {string.Join(", ", hlsl.Standards.Select(each => hlsl.WordOf(each)))}.";
+            return found;
+        }
+        vertex = Find(vertexWord, HlslCompiler.VertexOption, out string? wrong);
+        if (wrong != null) return wrong;
+        pixel = Find(pixelWord, HlslCompiler.PixelOption, out wrong);
+        if (wrong != null) return wrong;
+        vertex ??= both ?? pixel;
+        pixel ??= both ?? vertex;
+        return null;
+    }
+
+    private static int BuildHlsl(string project, string? projectName, string? output, Platform? given, HlslStandard? standard, HlslStandard? vertexStandard, HlslStandard? pixelStandard, GraphicsApi? api, List<string> written, string? compiler, bool sourceOnly, bool debug, bool quiet)
     {
         foreach (string option in written)
         {
@@ -1115,12 +1181,14 @@ public static class Program
         {
             Platform = platform,
             Standard = standard,
-            Api = HlslCompiler.ApiOf(api),
+            VertexStandard = vertexStandard,
+            PixelStandard = pixelStandard,
+            ApiVersion = api,
             Debug = debug,
             Compiler = compiler switch { "fxc" => HlslCompilerChoice.Fxc, "dxc" => HlslCompilerChoice.Dxc, _ => HlslCompilerChoice.Auto }
         };
         // Which compiler compiles which version, and for which graphics API: fxc up to HLSL 5.1, dxc for HLSL 6.0, and dxc alone for Vulkan.
-        if (HlslToolchain.CannotCompile(new HlslVersion(standard ?? HlslCompiler.DefaultStandardOf(options.Compiler)), options.Compiler, options.Api) is string cannot)
+        if (HlslCompiler.CannotBuild(options) is string cannot)
         {
             Console.Error.WriteLine("cs2x: " + cannot);
             return ExitUsage;
@@ -1222,10 +1290,11 @@ public static class Program
             Platform = platform,
             Version = GlslCompiler.VersionOf(standard),
             Api = GlslCompiler.ApiOf(api, compiler),
+            ApiVersion = api,
             Debug = debug
         };
         // Which version is written for which graphics API: every one for OpenGL, and for Vulkan those whose specification has bindings.
-        if (GlslEmitter.CannotWrite(options.VersionOrDefault, options.Api) is string cannot)
+        if (GlslCompiler.CannotBuild(options) is string cannot)
         {
             Console.Error.WriteLine("cs2x: " + cannot);
             return ExitUsage;
@@ -1486,13 +1555,26 @@ public static class Program
         }
         foreach (Target target in Targets)
         {
+            if (target.GraphicsApis.Count == 0) continue;
+            // What goes with what: each graphics API in each of its versions, and the versions of the language it takes.
+            Console.WriteLine();
+            Console.WriteLine($"For the target {target.Name}, {BuildSelection.GraphicsApiOption} names the graphics API the shaders are compiled for, always with its version, which says what {(target.StandardIn == StandardPlace.Architecture ? "--arch" : "--compiler")} it takes:");
+            foreach (GraphicsApi api in target.GraphicsApis.Where(api => api.Supported))
+            {
+                LanguageStandard? own = target.StandardOf(api, null);
+                Console.WriteLine($"  {(BuildSelection.GraphicsApiOption + " " + api.Name).PadRight(22)}{api.Description}: {string.Join(", ", api.Standards.Select(name => target.Standards.FirstOrDefault(standard => standard.Name == name) is LanguageStandard standard ? target.WordOf(standard) : name))}"
+                    + (own != null ? $"; without --arch: {target.WordOf(own)}" : "")
+                    + string.Join("", api.CompilerDefaultStandards.Select(each => $" ({each.Value} with --compiler {each.Key})")));
+            }
             if (target.CompilerGraphicsApis.Count > 0)
             {
-                Console.WriteLine($"For the target {target.Name}, no {BuildSelection.GraphicsApiOption} is the graphics API of the compiler: " +
-                    string.Join(", ", target.Compilers.Where(target.CompilerGraphicsApis.ContainsKey).Select(each => $"--compiler {each} is {BuildSelection.GraphicsApiOption} {target.CompilerGraphicsApis[each]} ({target.GraphicsApis.First(api => api.Name == target.CompilerGraphicsApis[each]).Description})")) + ".");
+                Console.WriteLine($"For the target {target.Name}, each compiler compiles for its graphics APIs alone: " +
+                    string.Join(", ", target.Compilers.Where(target.CompilerGraphicsApis.ContainsKey).Select(each => $"--compiler {each} for {string.Join(" and ", target.CompilerGraphicsApis[each].Select(family => target.GraphicsApis.First(api => api.Family == family).FamilyDescription))}")) + ".");
             }
-            else if (target.DefaultGraphicsApi is GraphicsApi api) Console.WriteLine($"For the target {target.Name}, no {BuildSelection.GraphicsApiOption} is {BuildSelection.GraphicsApiOption} {api.Name} ({api.Description}), the graphics API the shaders are compiled for.");
+            Console.WriteLine($"For the target {target.Name}, no {BuildSelection.GraphicsApiOption} is the oldest graphics API{(target.CompilerGraphicsApis.Count > 0 ? " of the compiler" : "")} that takes the version of the language" +
+                (target.DefaultGraphicsApi is GraphicsApi first ? $": {BuildSelection.GraphicsApiOption} {first.Name} ({first.Description}) for {target.WordOf(target.DefaultStandard!)}." : "."));
         }
+        Console.WriteLine();
         Console.WriteLine("A target is the output. What the program runs on is the platform: run 'cs2x platforms'. The version of the language the output is written in is part of the name of the compiler (javac-25, cpython-3.4) or of the architecture (hlsl-5.0), never a platform; the level of JavaScript is the one that is (es6).");
         return ExitSuccess;
     }
@@ -1638,16 +1720,16 @@ public static class Program
                                          binary file, <Class>.shader: a header, the metadata,
                                          which says what the shader reads and writes, and the
                                          compiled program of each stage. fxc compiles up to
-                                         hlsl-5.1 and dxc compiles hlsl-6.0 (--arch); the other
-                                         pairing is an error, and without --arch it is hlsl-5.0
-                                         with fxc and hlsl-6.0 with dxc (CS2X_FXC or CS2X_DXC, the
-                                         executable or its folder; else PATH; else the newest
-                                         Windows SDK), and the pixel shaders of hlsl-1.1 to
-                                         hlsl-1.4 are compiled by the fxc of the DirectX SDK of
-                                         June 2010 (CS2X_DXSDK, else DXSDK_DIR, else its folder
-                                         under Program Files). For Vulkan (--target vulkan) dxc
-                                         writes SPIR-V, which the dxc of the Vulkan SDK does
-                                         (VULKAN_SDK).
+                                         hlsl-5.1 and dxc compiles hlsl-6.0 and later (--arch);
+                                         the other pairing is an error, and without --arch and
+                                         --target it is hlsl-5.0 with fxc and hlsl-6.0 with dxc
+                                         (CS2X_FXC or CS2X_DXC, the executable or its folder;
+                                         else PATH; else the newest Windows SDK), and the pixel
+                                         shaders of hlsl-1.1 to hlsl-1.4 are compiled by the fxc
+                                         of the DirectX SDK of June 2010 (CS2X_DXSDK, else
+                                         DXSDK_DIR, else its folder under Program Files). For
+                                         Vulkan (--target vulkan-1.0) dxc writes SPIR-V, which
+                                         the dxc of the Vulkan SDK does (VULKAN_SDK).
                                          driver or glslc: GLSL source, the shaders of the same
                                          kind of project. Each shader is one file for each
                                          stage, <Class>.vert and <Class>.frag, and one binary
@@ -1658,9 +1740,10 @@ public static class Program
                                          GLSL, and glslang checks it where it is found
                                          (CS2X_GLSLANG, else the Vulkan SDK, else PATH). glslc
                                          compiles each stage to SPIR-V for Vulkan (CS2X_GLSLC,
-                                         else the Vulkan SDK, else PATH). Each is of one
-                                         graphics API: driver of opengl, glslc of vulkan
-                                         (--target). Only what the specification of the version
+                                         else the Vulkan SDK, else PATH). Each compiles for its
+                                         graphics APIs alone: driver for OpenGL and OpenGL ES,
+                                         glslc for Vulkan (--target opengl-3.3, gles-3.0,
+                                         vulkan-1.0). Only what the specification of the version
                                          has is written: the core profile, no extension of a
                                          vendor.
                                          A run builds with one compiler: a list of names, or the
@@ -1690,19 +1773,42 @@ public static class Program
                                          --source-only). For js, cpython and brightscript nothing
                                          is compiled with or without it. Not with --run.
                   --target <api>         the graphics API the shaders of a shader build are
-                                         compiled for: d3d (Direct3D), vulkan or opengl.
-                                         With --compiler fxc or dxc: d3d, which is also the
-                                         default, or vulkan, for which dxc writes a shader of
-                                         HLSL 6.0 as SPIR-V (--compiler dxc --arch hlsl-6.0
-                                         --target vulkan). With --compiler driver: opengl, and
-                                         with --compiler glslc: vulkan, each also what the
-                                         compiler means without the option (--compiler driver
-                                         --arch glsl-3.30 --target opengl; --compiler glslc
-                                         --arch glsl-4.50 --target vulkan). An API the compiler
-                                         does not compile for is an error that names the one
-                                         that does. With any other compiler the option is an
-                                         error: it does not name the output, which the compiler
-                                         does (--compiler javac, not --target java).
+                                         compiled for, always with its version, which says what
+                                         the shaders may be written in (--arch):
+                                         d3d-9 (hlsl-1.1 to hlsl-3.0, with hlsl-2.b and
+                                         hlsl-2.a), d3d-10 (hlsl-4.0), d3d-10.1 (hlsl-4.0,
+                                         hlsl-4.1), d3d-11 (hlsl-4.0 to hlsl-5.0), d3d-12
+                                         (hlsl-5.0 and later), with --compiler fxc or dxc;
+                                         vulkan-1.0, vulkan-1.1, vulkan-1.2, vulkan-1.3,
+                                         vulkan-1.4, with --compiler dxc (hlsl-6.0 and later,
+                                         written as SPIR-V) and with --compiler glslc (glsl-4.20
+                                         and later, glsl-es-3.10 and later);
+                                         opengl-2.0 (glsl-1.10), opengl-2.1 (to glsl-1.20),
+                                         opengl-3.0 (to glsl-1.30), opengl-3.1 (glsl-1.30,
+                                         glsl-1.40), opengl-3.2 (glsl-1.40, glsl-1.50),
+                                         opengl-3.3 (glsl-1.40 to glsl-3.30), opengl-4.0,
+                                         opengl-4.1, opengl-4.2, opengl-4.3, opengl-4.4,
+                                         opengl-4.5, opengl-4.6 (each glsl-1.40 to its own
+                                         GLSL), and gles-2.0 (glsl-es-1.00), gles-3.0, gles-3.1,
+                                         gles-3.2 (each glsl-es-1.00 to its own GLSL ES), with
+                                         --compiler driver. 'cs2x targets' prints the table.
+                                         A version of the language the API does not take is an
+                                         error that names what it takes (--target d3d-9 --arch
+                                         hlsl-4.0), and so is an API without its version
+                                         (--target d3d) and one the compiler does not compile
+                                         for, which names the compiler that does. Without
+                                         --arch the version is the one of the API (--target
+                                         d3d-9: hlsl-3.0; --target opengl-2.1: glsl-1.20; for
+                                         d3d-12 and Vulkan the one of the compiler). Without
+                                         --target the API is the oldest one of the compiler
+                                         that takes the version: d3d-11 for hlsl-5.0, d3d-9
+                                         for hlsl-3.0, opengl-3.3 for glsl-3.30, gles-3.0 for
+                                         glsl-es-3.00, vulkan-1.0 with glslc. The version of
+                                         Vulkan is what dxc and glslc write the SPIR-V for.
+                                         d3d-8 is known by name and not built yet. With any
+                                         other compiler the option is an error: it does not
+                                         name the output, which the compiler does (--compiler
+                                         javac, not --target java).
                   --platform <name>      what the program runs on: a system or a host, without
                                          its processor (--arch). It means the same for every
                                          target, and is never a version of a language: that is
@@ -1776,18 +1882,39 @@ public static class Program
                                          For the target hlsl it is hlsl on every platform, which
                                          is also the default, or one version of HLSL, which is
                                          the shader model: hlsl-1.1, hlsl-1.2, hlsl-1.3,
-                                         hlsl-1.4, hlsl-2.0, hlsl-3.0, hlsl-4.0, hlsl-4.1,
-                                         hlsl-5.0 (what hlsl alone means with fxc), hlsl-5.1 and
-                                         hlsl-6.0 (what it means with dxc). The version is here and not in the name of
-                                         the compiler because fxc and dxc each compile several.
+                                         hlsl-1.4, hlsl-2.0, hlsl-2.b, hlsl-2.a, hlsl-3.0,
+                                         hlsl-4.0, hlsl-4.1, hlsl-5.0 (what hlsl alone means
+                                         with fxc), hlsl-5.1, hlsl-6.0 (what it means with dxc),
+                                         hlsl-6.1, hlsl-6.2, hlsl-6.3, hlsl-6.4, hlsl-6.5,
+                                         hlsl-6.6, hlsl-6.7, hlsl-6.8 and hlsl-6.9. The version
+                                         is here and not in the name of the compiler because
+                                         fxc and dxc each compile several.
                                          It decides what a shader may use and how it is written:
                                          constant buffers, a switch, bitwise operators, uint and
                                          Texture2DArray from hlsl-4.0 on, double from hlsl-5.0
-                                         on, long and ulong from hlsl-6.0 on, and a handful of
-                                         functions in a pixel function before hlsl-2.0. What a
-                                         version lacks is an error that names the version. A
-                                         processor and none are errors with the target hlsl, and
-                                         hlsl is an error with every other target.
+                                         on, long and ulong from hlsl-6.0 on, SampleLevel from
+                                         hlsl-3.0 on, the derivatives of a pixel function (Ddx,
+                                         Ddy, Fwidth, SampleGrad) from hlsl-2.a on, and a
+                                         handful of functions in a pixel function before
+                                         hlsl-2.0. What a version lacks is an error that names
+                                         the version. A processor and none are errors with the
+                                         target hlsl, and hlsl is an error with every other
+                                         target.
+                  --arch-vs <version>    for the target hlsl: the version of HLSL of the vertex
+                  --arch-ps <version>    functions (--arch-vs) and of the pixel functions
+                                         (--arch-ps) alone, where the two differ: --arch-vs
+                                         hlsl-3.0 --arch-ps hlsl-2.0. Direct3D 9 runs a vertex
+                                         shader of one version with a pixel shader of another,
+                                         and some of its hardware has only such a pair, so the
+                                         build is for --target d3d-9, with that option or
+                                         without it. With any other graphics API different
+                                         versions are an error, and so is a pixel shader of
+                                         hlsl-3.0 with a vertex shader of an older version,
+                                         which Direct3D 9 does not run. A stage that is not
+                                         named has the version of --arch, and without --arch
+                                         the one of the other stage. Each function may use what
+                                         the version of its stage has. An error with every
+                                         other target.
                                          For the target glsl it is glsl on every platform, which
                                          is also the default, or one version of GLSL or of GLSL
                                          ES, two languages that count their versions apart:

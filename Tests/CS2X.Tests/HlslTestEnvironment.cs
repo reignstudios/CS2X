@@ -40,7 +40,7 @@ internal static class HlslTestEnvironment
     /// <summary>Every version of HLSL the target has, oldest first.</summary>
     public static IEnumerable<string> Standards()
     {
-        return LanguageStandards.All.OfType<HlslStandard>().OrderBy(standard => standard.Major).ThenBy(standard => standard.Minor).Select(standard => standard.Name);
+        return LanguageStandards.All.OfType<HlslStandard>().OrderBy(standard => standard.Major).ThenBy(standard => standard.Minor).ThenBy(standard => standard.Step).Select(standard => standard.Name);
     }
 
     /// <summary>The versions from <paramref name="major"/>.<paramref name="minor"/> on.</summary>

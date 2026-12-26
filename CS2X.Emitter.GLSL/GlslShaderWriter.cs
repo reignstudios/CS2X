@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using CS2X.IntermediateSyntax;
+using CS2X.Core.Targets;
 using CS2X.Shaders;
 
 namespace CS2X.Emitter.GLSL;
@@ -191,13 +192,17 @@ internal sealed partial class GlslShaderWriter
     /// <summary>The name of the uniform block of the constants that are in no constant buffer.</summary>
     public const string GlobalsBlock = "Globals";
 
-    public GlslShaderWriter(IRProgram program, IRRoot root, GlslVersion version, ShaderApi api)
+    /// <param name="apiVersion">The version of <paramref name="api"/> the shader is for, which its metadata says. Null is the oldest that takes the version of GLSL.</param>
+    public GlslShaderWriter(IRProgram program, IRRoot root, GlslVersion version, ShaderApi api, GraphicsApi? apiVersion = null)
     {
         _program = program;
         _root = root;
         _version = version;
         _api = api;
+        _apiVersion = apiVersion ?? GlslCompiler.GraphicsApiOf(new GlslEmitterOptions { Version = version, Api = api });
     }
+
+    private readonly GraphicsApi _apiVersion;
 
     private string ShaderName => _root.Type.Name;
 
@@ -768,7 +773,9 @@ internal sealed partial class GlslShaderWriter
             Name = ShaderName,
             Language = _version.Language,
             LanguageVersion = _version.Text,
-            Api = _api,
+            Api = GlslCompiler.FileApiOf(_apiVersion),
+            ApiMajor = _apiVersion.Major,
+            ApiMinor = _apiVersion.Minor,
             Stages = stages.ToArray(),
             VertexInputs = _vertexMethod != null ? Inputs(_vertexMethod, StageStruct.VertexInput) : Array.Empty<ShaderElement>(),
             VertexOutputs = _vertexMethod != null ? Outputs(_vertexMethod, StageStruct.Interstage) : _pixelMethod != null ? Inputs(_pixelMethod, StageStruct.Interstage) : Array.Empty<ShaderElement>(),

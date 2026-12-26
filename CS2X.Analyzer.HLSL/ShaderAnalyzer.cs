@@ -72,8 +72,8 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
         /// <summary>The calls each method of the project makes: the method called, and whether the call is virtual.</summary>
         private readonly ConcurrentDictionary<IMethodSymbol, ConcurrentBag<(IMethodSymbol Target, bool IsVirtual)>> _calls = new(SymbolEqualityComparer.Default);
 
-        /// <summary>What each method uses that only a later version has in a pixel function.</summary>
-        private readonly ConcurrentDictionary<IMethodSymbol, ConcurrentBag<(Location Location, string What, int Major, int Minor)>> _pixelUses = new(SymbolEqualityComparer.Default);
+        /// <summary>What each method uses that the version of one stage does not have: reported where a function of that stage reaches the method.</summary>
+        private readonly ConcurrentDictionary<IMethodSymbol, ConcurrentBag<(Location Location, string What, string Needs, bool InPixel)>> _stageUses = new(SymbolEqualityComparer.Default);
 
         private readonly ConcurrentBag<IMethodSymbol> _methods = new();
 
@@ -591,9 +591,9 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
                     break;
                 case IArrayElementReferenceOperation element:
                     // A pixel shader before 1.4 has no way to choose between values: it reads an array only where the compiler knows the index.
-                    if (!_version.IsAtLeast(1, 4) && Containing(context) is { } reader && element.Indices.Any(index => !IsKnownIndex(index)))
+                    if (!_version.Pixel.IsAtLeast(1, 4) && Containing(context) is { } reader && element.Indices.Any(index => !IsKnownIndex(index)))
                     {
-                        _pixelUses.GetOrAdd(reader, _ => new ConcurrentBag<(Location, string, int, int)>()).Add((location, "An array element at an index that is computed when the shader runs", 1, 4));
+                        StageUse(reader, location, "An array element at an index that is computed when the shader runs", "1.4", inPixel: true);
                     }
                     break;
                 case ITryOperation:
@@ -1112,24 +1112,29 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
         // Versions, and what a method calls
         // -----------------------------------------------------------------------------------------
 
-        private static bool Model(ISymbol symbol, string attributeName, out int major, out int minor)
+        /// <summary>The version an attribute of the core library names: [ShaderModel(3, 0)], and [PixelShaderModel(2, 0, "a")] for 2.a.</summary>
+        private static bool Model(ISymbol symbol, string attributeName, out ShaderLevel level)
         {
-            major = 0;
-            minor = 0;
+            level = default;
             AttributeData? attribute = Attribute(symbol, attributeName);
             if (attribute == null && symbol is IMethodSymbol { AssociatedSymbol: { } associated }) attribute = Attribute(associated, attributeName);
-            if (attribute == null || attribute.ConstructorArguments.Length != 2) return false;
-            if (attribute.ConstructorArguments[0].Value is not int first || attribute.ConstructorArguments[1].Value is not int second) return false;
-            major = first;
-            minor = second;
+            if (attribute == null || attribute.ConstructorArguments.Length is not (2 or 3)) return false;
+            if (attribute.ConstructorArguments[0].Value is not int major || attribute.ConstructorArguments[1].Value is not int minor) return false;
+            int step = attribute.ConstructorArguments.Length == 3 ? attribute.ConstructorArguments[2].Value switch { "a" => 2, "b" => 1, _ => 0 } : 0;
+            level = new ShaderLevel(major, minor, step);
             return true;
         }
 
-        /// <summary>Reports something of the core library that only a later version of HLSL has ([ShaderModel]).</summary>
+        /// <summary>Reports something of the core library that only a later version of HLSL has ([ShaderModel]), where no stage of the build has it.</summary>
         private void Requires(Action<Diagnostic> report, ISymbol symbol, Location location, string what)
         {
-            if (!Model(symbol, "ShaderModel", out int major, out int minor) || _version.IsAtLeast(major, minor)) return;
-            report(Diagnostic.Create(Rules.ShaderVersion, location, what, $"{major}.{minor}", _version.ToString(), ""));
+            if (!Model(symbol, "ShaderModel", out ShaderLevel level) || _version.Higher.IsAtLeast(level)) return;
+            report(Diagnostic.Create(Rules.ShaderVersion, location, what, level.ToString(), _version.ToString(), ""));
+        }
+
+        private void StageUse(IMethodSymbol method, Location location, string what, string needs, bool inPixel)
+        {
+            _stageUses.GetOrAdd(method, _ => new ConcurrentBag<(Location, string, string, bool)>()).Add((location, what, needs, inPixel));
         }
 
         private void Uses(OperationAnalysisContext context, ISymbol symbol, Location location)
@@ -1137,12 +1142,18 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
             ISymbol definition = symbol.OriginalDefinition;
             string what = "'" + definition.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat) + "'";
             Requires(context.ReportDiagnostic, definition, location, what);
+            if (Containing(context) is not { } method) return;
 
-            // What only the pixel functions of a later version have is reported once the calls of the [Pixel] methods are known.
-            if (Model(definition, "PixelShaderModel", out int major, out int minor) && !_version.IsAtLeast(major, minor) && Containing(context) is { } method)
+            // What the version of one stage lacks is reported once the calls of the [Vertex] and the [Pixel] methods are known:
+            // what only the functions of one stage have in a later version ([PixelShaderModel], [VertexShaderModel]), and, in
+            // a build with a version for each stage, what the stage with the lower version lacks ([ShaderModel]).
+            if (Model(definition, "ShaderModel", out ShaderLevel both) && _version.Higher.IsAtLeast(both))
             {
-                _pixelUses.GetOrAdd(method, _ => new ConcurrentBag<(Location, string, int, int)>()).Add((location, what, major, minor));
+                if (!_version.Vertex.IsAtLeast(both)) StageUse(method, location, what, both.ToString(), inPixel: false);
+                if (!_version.Pixel.IsAtLeast(both)) StageUse(method, location, what, both.ToString(), inPixel: true);
             }
+            if (Model(definition, "PixelShaderModel", out ShaderLevel pixel) && !_version.Pixel.IsAtLeast(pixel)) StageUse(method, location, what, pixel.ToString(), inPixel: true);
+            if (Model(definition, "VertexShaderModel", out ShaderLevel vertex) && !_version.Vertex.IsAtLeast(vertex)) StageUse(method, location, what, vertex.ToString(), inPixel: false);
         }
 
         private void Calls(OperationAnalysisContext context, IMethodSymbol target, bool isVirtual)
@@ -1185,7 +1196,8 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
             }
 
             ReportRecursion(context, edges);
-            ReportPixelUses(context, edges, overrides);
+            ReportStageUses(context, edges, overrides, inPixel: false);
+            ReportStageUses(context, edges, overrides, inPixel: true);
 
             static void Add(List<IMethodSymbol> list, IMethodSymbol method)
             {
@@ -1227,14 +1239,17 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
             }
         }
 
-        private void ReportPixelUses(CompilationAnalysisContext context, Dictionary<IMethodSymbol, List<IMethodSymbol>> edges, Dictionary<IMethodSymbol, List<IMethodSymbol>> overrides)
+        /// <summary>Reports what the functions of one stage reach that the version of that stage does not have.</summary>
+        private void ReportStageUses(CompilationAnalysisContext context, Dictionary<IMethodSymbol, List<IMethodSymbol>> edges, Dictionary<IMethodSymbol, List<IMethodSymbol>> overrides, bool inPixel)
         {
-            if (_pixelUses.IsEmpty) return;
+            if (_stageUses.IsEmpty) return;
+            // In a build with a version for each stage the message says which of the two it is about.
+            string built = (inPixel ? _version.Pixel : _version.Vertex) + (_version.IsMixed ? (inPixel ? " in pixel functions (--arch-ps)" : " in vertex functions (--arch-vs)") : "");
             var reached = new HashSet<IMethodSymbol>(SymbolEqualityComparer.Default);
             var pending = new Stack<IMethodSymbol>();
             foreach (IMethodSymbol method in _methods)
             {
-                if (!Has(method, "Pixel")) continue;
+                if (!Has(method, inPixel ? "Pixel" : "Vertex")) continue;
                 IMethodSymbol definition = method.OriginalDefinition;
                 if (reached.Add(definition)) pending.Push(definition);
                 if (!overrides.TryGetValue(definition, out List<IMethodSymbol>? overriding)) continue;
@@ -1246,11 +1261,11 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
             while (pending.Count > 0)
             {
                 IMethodSymbol method = pending.Pop();
-                if (_pixelUses.TryGetValue(method, out ConcurrentBag<(Location Location, string What, int Major, int Minor)>? uses))
+                if (_stageUses.TryGetValue(method, out ConcurrentBag<(Location Location, string What, string Needs, bool InPixel)>? uses))
                 {
-                    foreach ((Location location, string what, int major, int minor) in uses.OrderBy(use => use.Location.SourceSpan.Start))
+                    foreach ((Location location, string what, string needs, bool _) in uses.Where(use => use.InPixel == inPixel).OrderBy(use => use.Location.SourceSpan.Start))
                     {
-                        context.ReportDiagnostic(Diagnostic.Create(Rules.PixelVersion, location, what, $"{major}.{minor}", _version.ToString(), " in a pixel function"));
+                        context.ReportDiagnostic(Diagnostic.Create(Rules.PixelVersion, location, what, needs, built, inPixel ? " in a pixel function" : " in a vertex function"));
                     }
                 }
                 if (!edges.TryGetValue(method, out List<IMethodSymbol>? targets)) continue;

@@ -31,12 +31,14 @@ namespace CS2X.Tests
         public static string Describe(in ShaderMetadata metadata)
         {
             var text = new StringBuilder();
-            text.Append("shader ").Append(metadata.Name).Append(" (").Append(metadata.Language).Append(' ').Append(metadata.LanguageVersion).Append(", ").Append(ApiName(metadata.Api)).Append(")\n");
+            text.Append("shader ").Append(metadata.Name).Append(" (").Append(metadata.Language).Append(' ').Append(metadata.LanguageVersion).Append(", ").Append(ApiName(metadata.Api, metadata.ApiMajor, metadata.ApiMinor)).Append(")\n");
 
             foreach (ShaderStageInfo stage in metadata.Stages)
             {
                 text.Append("stage ").Append(StageName(stage.Stage)).Append(": ").Append(stage.EntryPoint);
                 if (stage.Profile.Length > 0) text.Append(", ").Append(stage.Profile);
+                // The version of a stage is written where it is another than the one of the shader (Direct3D 9: --arch-vs, --arch-ps).
+                if (stage.LanguageVersion != metadata.LanguageVersion) text.Append(", ").Append(metadata.Language).Append(' ').Append(stage.LanguageVersion);
                 text.Append('\n');
             }
 
@@ -108,14 +110,17 @@ namespace CS2X.Tests
             if (binding >= 0) text.Append(", set ").Append(Number(set)).Append(" binding ").Append(Number(binding));
         }
 
-        private static string ApiName(ShaderApi api)
+        /// <summary>"Direct3D 11", "Direct3D 10.1", "Vulkan 1.2", "OpenGL 3.3", "OpenGL ES 3.0".</summary>
+        private static string ApiName(ShaderApi api, int major, int minor)
         {
+            string version = Number(major) + "." + Number(minor);
             switch (api)
             {
-                case ShaderApi.Direct3D: return "Direct3D";
-                case ShaderApi.Vulkan: return "Vulkan";
-                case ShaderApi.OpenGL: return "OpenGL";
-                default: return "graphics API " + Number((int)api);
+                case ShaderApi.Direct3D: return "Direct3D " + (minor == 0 ? Number(major) : version);
+                case ShaderApi.Vulkan: return "Vulkan " + version;
+                case ShaderApi.OpenGL: return "OpenGL " + version;
+                case ShaderApi.OpenGLES: return "OpenGL ES " + version;
+                default: return "graphics API " + Number((int)api) + " " + version;
             }
         }
 

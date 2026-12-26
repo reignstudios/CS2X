@@ -32,7 +32,7 @@ namespace CS2X
         public Float4 SampleBias(SamplerState sampler, Float2 location, float bias) { throw new System.NotSupportedException("A texture cannot be read on the CPU."); }
 #endif
 #if CS2X_HLSL
-        [Native("SampleGrad"), ShaderModel(3, 0)] public extern Float4 SampleGrad(SamplerState sampler, Float2 location, Float2 ddx, Float2 ddy);
+        [Native("SampleGrad"), PixelShaderModel(2, 0, "a"), VertexShaderModel(4, 0)] public extern Float4 SampleGrad(SamplerState sampler, Float2 location, Float2 ddx, Float2 ddy);
 #else
         public Float4 SampleGrad(SamplerState sampler, Float2 location, Float2 ddx, Float2 ddy) { throw new System.NotSupportedException("A texture cannot be read on the CPU."); }
 #endif
@@ -65,7 +65,7 @@ namespace CS2X
         public Float4 SampleBias(SamplerState sampler, Float3 location, float bias) { throw new System.NotSupportedException("A texture cannot be read on the CPU."); }
 #endif
 #if CS2X_HLSL
-        [Native("SampleGrad"), ShaderModel(3, 0)] public extern Float4 SampleGrad(SamplerState sampler, Float3 location, Float3 ddx, Float3 ddy);
+        [Native("SampleGrad"), PixelShaderModel(2, 0, "a"), VertexShaderModel(4, 0)] public extern Float4 SampleGrad(SamplerState sampler, Float3 location, Float3 ddx, Float3 ddy);
 #else
         public Float4 SampleGrad(SamplerState sampler, Float3 location, Float3 ddx, Float3 ddy) { throw new System.NotSupportedException("A texture cannot be read on the CPU."); }
 #endif
@@ -136,7 +136,7 @@ namespace CS2X
         public Float4 SampleBias(SamplerState sampler, Float3 location, float bias) { throw new System.NotSupportedException("A texture cannot be read on the CPU."); }
 #endif
 #if CS2X_HLSL
-        [Native("SampleGrad"), ShaderModel(3, 0)] public extern Float4 SampleGrad(SamplerState sampler, Float3 location, Float3 ddx, Float3 ddy);
+        [Native("SampleGrad"), PixelShaderModel(2, 0, "a"), VertexShaderModel(4, 0)] public extern Float4 SampleGrad(SamplerState sampler, Float3 location, Float3 ddx, Float3 ddy);
 #else
         public Float4 SampleGrad(SamplerState sampler, Float3 location, Float3 ddx, Float3 ddy) { throw new System.NotSupportedException("A texture cannot be read on the CPU."); }
 #endif

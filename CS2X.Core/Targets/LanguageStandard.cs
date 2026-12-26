@@ -119,15 +119,32 @@ public sealed class PythonStandard : LanguageStandard
 /// A version of HLSL: the shader model the shaders of the target hlsl are written and compiled
 /// for. HLSL 5.0 is what a vs_5_0 and a ps_5_0 shader are written in; graphics hardware with
 /// that shader model or a later one runs them.
+///
+/// Shader model 2 has two more versions, which are named by a letter as their profiles are:
+/// hlsl-2.a (vs_2_a and ps_2_a, the hardware of NVIDIA of that time) and hlsl-2.b (vs_2_0 and
+/// ps_2_b, the hardware of ATI: there is no vs_2_b). Both are HLSL 2.0 with longer programs,
+/// and 2.a also has the derivatives in a pixel function. To a shader they count in the order
+/// 2.0, 2.b, 2.a, 3.0 (<see cref="Step"/>): what the language of one has, the next has too.
 /// </summary>
 public sealed class HlslStandard : LanguageStandard
 {
-    public HlslStandard(int major, int minor, string description, IReadOnlyList<string>? sources = null)
-        : base("hlsl", major.ToString(System.Globalization.CultureInfo.InvariantCulture) + "." + minor.ToString(System.Globalization.CultureInfo.InvariantCulture), description, sources)
+    public HlslStandard(int major, int minor, string description, IReadOnlyList<string>? sources = null, string letter = "")
+        : base("hlsl", major.ToString(System.Globalization.CultureInfo.InvariantCulture) + "." + (letter.Length > 0 ? letter : minor.ToString(System.Globalization.CultureInfo.InvariantCulture)), description, sources)
     {
+        if (letter.Length > 0 && (minor != 0 || StepOf(letter) == 0)) throw new ArgumentException("The letter of a version of HLSL is a or b, and its minor version is 0.", nameof(letter));
         Major = major;
         Minor = minor;
+        Letter = letter;
     }
+
+    /// <summary>The letter of hlsl-2.a and hlsl-2.b: "a", "b". Empty for every other version.</summary>
+    public string Letter { get; }
+
+    /// <summary>Where a version with a letter stands among those of its number: 0 without a letter, 1 for b, 2 for a.</summary>
+    public int Step => StepOf(Letter);
+
+    /// <summary>The step of a letter: 1 for "b", 2 for "a", 0 for anything else.</summary>
+    public static int StepOf(string letter) => letter switch { "b" or "B" => 1, "a" or "A" => 2, _ => 0 };
 
     public override string KindName => "version of HLSL";
 
@@ -142,6 +159,9 @@ public sealed class HlslStandard : LanguageStandard
 
     /// <summary>True when the version is this one or a later one.</summary>
     public bool IsAtLeast(int major, int minor) => Major > major || (Major == major && Minor >= minor);
+
+    /// <summary>The same for a version that may have a letter: 2.a is at least 2.b, and 3.0 is at least both.</summary>
+    public bool IsAtLeast(HlslStandard other) => Major > other.Major || (Major == other.Major && (Minor > other.Minor || (Minor == other.Minor && Step >= other.Step)));
 
     /// <summary>A shader has no threads.</summary>
     public ThreadSupport Threads => ThreadSupport.None;
@@ -275,12 +295,23 @@ public static class LanguageStandards
         new PythonStandard(3, 4, "Python 3, version 3.4 and later", new[] { Python3Documentation }),
         new PythonStandard(2, 7, "Python 2.7", new[] { Python2Documentation }),
 
+        new HlslStandard(6, 9, "HLSL 6.9: shader model 6.9, Direct3D 12, the newest HLSL", new[] { HlslDocumentation }),
+        new HlslStandard(6, 8, "HLSL 6.8: shader model 6.8, Direct3D 12", new[] { HlslDocumentation }),
+        new HlslStandard(6, 7, "HLSL 6.7: shader model 6.7, Direct3D 12", new[] { HlslDocumentation }),
+        new HlslStandard(6, 6, "HLSL 6.6: shader model 6.6, Direct3D 12", new[] { HlslDocumentation }),
+        new HlslStandard(6, 5, "HLSL 6.5: shader model 6.5, Direct3D 12", new[] { HlslDocumentation }),
+        new HlslStandard(6, 4, "HLSL 6.4: shader model 6.4, Direct3D 12", new[] { HlslDocumentation }),
+        new HlslStandard(6, 3, "HLSL 6.3: shader model 6.3, Direct3D 12", new[] { HlslDocumentation }),
+        new HlslStandard(6, 2, "HLSL 6.2: shader model 6.2, Direct3D 12", new[] { HlslDocumentation }),
+        new HlslStandard(6, 1, "HLSL 6.1: shader model 6.1, Direct3D 12", new[] { HlslDocumentation }),
         new HlslStandard(6, 0, "HLSL 6.0: shader model 6.0, Direct3D 12", new[] { HlslDocumentation }),
         new HlslStandard(5, 1, "HLSL 5.1: shader model 5.1, Direct3D 12 and 11.3", new[] { HlslDocumentation }),
         new HlslStandard(5, 0, "HLSL 5.0: shader model 5.0, Direct3D 11", new[] { HlslDocumentation }),
         new HlslStandard(4, 1, "HLSL 4.1: shader model 4.1, Direct3D 10.1", new[] { HlslDocumentation }),
         new HlslStandard(4, 0, "HLSL 4.0: shader model 4.0, Direct3D 10", new[] { HlslDocumentation }),
         new HlslStandard(3, 0, "HLSL 3.0: shader model 3.0, Direct3D 9.0c: no bitwise operators, no unsigned integers, no constant buffers", new[] { HlslDocumentation }),
+        new HlslStandard(2, 0, "HLSL 2.a: shader model 2.0 with the longer programs and the derivatives of vs_2_a and ps_2_a, Direct3D 9.0b", new[] { HlslDocumentation }, "a"),
+        new HlslStandard(2, 0, "HLSL 2.b: shader model 2.0 with the longer pixel programs of ps_2_b (the vertex shaders are vs_2_0), Direct3D 9.0b", new[] { HlslDocumentation }, "b"),
         new HlslStandard(2, 0, "HLSL 2.0: shader model 2.0, Direct3D 9", new[] { HlslDocumentation }),
         new HlslStandard(1, 4, "HLSL 1.4: vertex shaders 1.1 and pixel shaders 1.4, Direct3D 8.1", new[] { HlslDocumentation }),
         new HlslStandard(1, 3, "HLSL 1.3: vertex shaders 1.1 and pixel shaders 1.3, Direct3D 8.1", new[] { HlslDocumentation }),

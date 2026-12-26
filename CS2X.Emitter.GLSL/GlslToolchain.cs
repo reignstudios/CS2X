@@ -104,10 +104,14 @@ public static class GlslToolchain
 
     private static string StageName(ShaderStage stage) => stage == ShaderStage.Vertex ? "vertex" : "fragment";
 
-    /// <summary>The command line with which glslc compiles the source of a stage to SPIR-V for Vulkan.</summary>
-    public static IReadOnlyList<string> GlslcArguments(ShaderStage stage, string sourceFile, string outputFile, bool debug)
+    /// <summary>
+    /// The command line with which glslc compiles the source of a stage to SPIR-V for Vulkan
+    /// 1.<paramref name="vulkanMinor"/> ("cs2x --target vulkan-1.2"). The version of Vulkan
+    /// decides the version of SPIR-V: 1.0 for Vulkan 1.0, 1.3 for 1.1, 1.5 for 1.2, 1.6 for 1.3 and later.
+    /// </summary>
+    public static IReadOnlyList<string> GlslcArguments(ShaderStage stage, string sourceFile, string outputFile, bool debug, int vulkanMinor = 0)
     {
-        var arguments = new List<string> { "-fshader-stage=" + StageName(stage), "--target-env=vulkan1.0" };
+        var arguments = new List<string> { "-fshader-stage=" + StageName(stage), "--target-env=vulkan1." + vulkanMinor.ToString(System.Globalization.CultureInfo.InvariantCulture) };
 
         // Without optimization and with debug information, or optimized for speed.
         if (debug) arguments.AddRange(new[] { "-O0", "-g" });
@@ -117,9 +121,9 @@ public static class GlslToolchain
     }
 
     /// <summary>Compiles one stage to SPIR-V. The compiler is run in the folder of the source.</summary>
-    public static ProcessResult Compile(string glslc, ShaderStage stage, string sourceFile, string outputFile, bool debug)
+    public static ProcessResult Compile(string glslc, ShaderStage stage, string sourceFile, string outputFile, bool debug, int vulkanMinor = 0)
     {
-        return ProcessRunner.Run(glslc, GlslcArguments(stage, sourceFile, outputFile, debug), Path.GetDirectoryName(Path.GetFullPath(sourceFile)), null, TimeSpan.FromMinutes(5));
+        return ProcessRunner.Run(glslc, GlslcArguments(stage, sourceFile, outputFile, debug, vulkanMinor), Path.GetDirectoryName(Path.GetFullPath(sourceFile)), null, TimeSpan.FromMinutes(5));
     }
 
     /// <summary>

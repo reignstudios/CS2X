@@ -34,13 +34,43 @@ public sealed class HlslEmitterOptions
     public HlslStandard? Standard { get; set; }
 
     /// <summary>
-    /// The graphics API the shaders are compiled for ("cs2x --target d3d" or "vulkan";
+    /// The version of HLSL of the vertex functions where it is another than the one of the
+    /// pixel functions ("cs2x --arch-vs hlsl-3.0"). Null means <see cref="Standard"/>. Direct3D
+    /// 9 alone runs a vertex shader of one version with a pixel shader of another
+    /// (<see cref="HlslCompiler.CannotMix"/>).
+    /// </summary>
+    public HlslStandard? VertexStandard { get; set; }
+
+    /// <summary>The version of HLSL of the pixel functions where it is another than the one of the vertex functions ("cs2x --arch-ps hlsl-2.0"). Null means <see cref="Standard"/>.</summary>
+    public HlslStandard? PixelStandard { get; set; }
+
+    /// <summary>
+    /// The graphics API the shaders are compiled for ("cs2x --target d3d-11" or "vulkan-1.0";
     /// <see cref="HlslCompiler.ApiOf"/>): Direct3D, or Vulkan, for which dxc writes each stage
     /// as SPIR-V. The HLSL that is written is the same for both; what differs is how the
     /// stages are compiled, and the numbers of the metadata the API goes by (sets, bindings
     /// and locations for Vulkan).
     /// </summary>
     public ShaderApi Api { get; set; } = ShaderApi.Direct3D;
+
+    /// <summary>
+    /// That API in the version the shaders are built for ("cs2x --target d3d-9", "vulkan-1.2"),
+    /// one of <see cref="HlslCompiler.GraphicsApis"/>. Null means the oldest version of
+    /// <see cref="Api"/> that takes the version of HLSL (<see cref="HlslCompiler.GraphicsApiOf"/>).
+    /// The version is in the file of each shader, and for Vulkan it is what dxc is told to
+    /// write SPIR-V for.
+    /// </summary>
+    public GraphicsApi? ApiVersion
+    {
+        get => _apiVersion;
+        set
+        {
+            _apiVersion = value;
+            if (value != null) Api = HlslCompiler.ApiOf(value);
+        }
+    }
+
+    private GraphicsApi? _apiVersion;
 
     /// <summary>The compiler that compiles the stages ("cs2x --compiler fxc" or "dxc").</summary>
     public HlslCompilerChoice Compiler { get; set; } = HlslCompilerChoice.Auto;

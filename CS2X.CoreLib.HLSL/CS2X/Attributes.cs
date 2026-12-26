@@ -47,6 +47,25 @@ namespace CS2X
         public PixelShaderModelAttribute(int major, int minor)
         {
         }
+
+        /// <summary>The same for a version with a letter: (2, 0, "a") is HLSL 2.a, whose pixel functions have the derivatives.</summary>
+        public PixelShaderModelAttribute(int major, int minor, string letter)
+        {
+        }
+    }
+
+    /// <summary>
+    /// On a member of this library that the pixel functions have before the vertex functions do:
+    /// the first HLSL version whose vertex functions have it (reading a texture with its
+    /// derivatives, which a vertex function has from 4.0 on). A function a [Vertex] method
+    /// reaches that uses the member is refused by the analyzer for an older version.
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Method | AttributeTargets.Constructor | AttributeTargets.Property)]
+    public sealed class VertexShaderModelAttribute : Attribute
+    {
+        public VertexShaderModelAttribute(int major, int minor)
+        {
+        }
     }
 
     // ---- Shaders -----------------------------------------------------------------------------------

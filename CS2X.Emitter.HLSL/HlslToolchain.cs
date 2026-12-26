@@ -42,11 +42,25 @@ public sealed class HlslStageBuild
 /// </summary>
 public sealed class HlslVulkanBindings
 {
-    private HlslVulkanBindings(IReadOnlyList<(string Register, int Set, int Binding)> registers, (int Set, int Binding)? globals)
+    private HlslVulkanBindings(IReadOnlyList<(string Register, int Set, int Binding)> registers, (int Set, int Binding)? globals, int minor)
     {
         Registers = registers;
         Globals = globals;
+        Minor = minor;
     }
+
+    /// <summary>The minor version of the Vulkan the shader is for ("cs2x --target vulkan-1.2": 2).</summary>
+    public int Minor { get; }
+
+    /// <summary>The newest Vulkan dxc knows by name ("-fspv-target-env=vulkan1.3"). A shader for a later one is written for this one: its SPIR-V is what the later one takes too.</summary>
+    public const int NewestEnvironmentOfDxc = 3;
+
+    /// <summary>
+    /// What dxc is told the SPIR-V is for: "vulkan1.2". Null for Vulkan 1.0, which is what dxc
+    /// writes for without the option. The version of Vulkan decides the version of SPIR-V:
+    /// 1.0 for Vulkan 1.0, 1.3 for 1.1, 1.5 for 1.2, 1.6 for 1.3 and later.
+    /// </summary>
+    public string? Environment => Minor <= 0 ? null : "vulkan1." + Number(Math.Min(Minor, NewestEnvironmentOfDxc));
 
     /// <summary>Each register of the shader ("b1", "t0", "s0") with its descriptor set and its binding.</summary>
     public IReadOnlyList<(string Register, int Set, int Binding)> Registers { get; }
@@ -61,7 +75,7 @@ public sealed class HlslVulkanBindings
         foreach (ShaderConstantBuffer buffer in metadata.ConstantBuffers ?? Array.Empty<ShaderConstantBuffer>()) registers.Add((Register('b', buffer.Slot), buffer.Set, buffer.Binding));
         foreach (ShaderTextureInfo texture in metadata.Textures ?? Array.Empty<ShaderTextureInfo>()) registers.Add((Register('t', texture.Slot), texture.Set, texture.Binding));
         foreach (ShaderSamplerInfo sampler in metadata.Samplers ?? Array.Empty<ShaderSamplerInfo>()) registers.Add((Register('s', sampler.Slot), sampler.Set, sampler.Binding));
-        return new HlslVulkanBindings(registers, metadata.ConstantsBinding >= 0 ? (metadata.ConstantsSet, metadata.ConstantsBinding) : null);
+        return new HlslVulkanBindings(registers, metadata.ConstantsBinding >= 0 ? (metadata.ConstantsSet, metadata.ConstantsBinding) : null, metadata.ApiMinor);
     }
 
     private static string Register(char kind, int slot) => kind + slot.ToString(CultureInfo.InvariantCulture);
@@ -75,6 +89,7 @@ public sealed class HlslVulkanBindings
     public IEnumerable<string> Arguments()
     {
         yield return "-spirv";
+        if (Environment is string environment) yield return "-fspv-target-env=" + environment;
         yield return "-fvk-use-gl-layout";
         if (Globals is (int set, int binding))
         {
@@ -314,17 +329,17 @@ public static class HlslToolchain
         }
         if (api == ShaderApi.Vulkan)
         {
-            // Only dxc writes SPIR-V, and it compiles HLSL 6.0.
-            if (choice == HlslCompilerChoice.Fxc) return "fxc does not compile for Vulkan: dxc does, which writes a shader of HLSL 6.0 as SPIR-V. Give --compiler dxc and --arch hlsl-6.0.";
-            if (!version.UsesDxc) return $"HLSL {version.Name} is not compiled for Vulkan: dxc compiles for it, which writes a shader as SPIR-V, and dxc compiles HLSL 6.0. Give --compiler dxc and --arch hlsl-6.0.";
+            // Only dxc writes SPIR-V, and it compiles HLSL 6.0 and later.
+            if (choice == HlslCompilerChoice.Fxc) return "fxc does not compile for Vulkan: dxc does, which writes a shader of HLSL 6.0 or later as SPIR-V. Give --compiler dxc and --arch hlsl-6.0.";
+            if (!version.UsesDxc) return $"HLSL {version.Name} is not compiled for Vulkan: dxc compiles for it, which writes a shader as SPIR-V, and dxc compiles HLSL 6.0 and later. Give --compiler dxc and --arch hlsl-6.0.";
         }
         if (choice == HlslCompilerChoice.Dxc && !version.UsesDxc)
         {
-            return $"dxc does not compile HLSL {version.Name}: it compiles HLSL 6.0, and fxc compiles every version before it. Give --compiler fxc, or --arch hlsl-6.0.";
+            return $"dxc does not compile HLSL {version.Name}: it compiles HLSL 6.0 and later, and fxc compiles every version before it. Give --compiler fxc, or --arch hlsl-6.0.";
         }
         if (choice == HlslCompilerChoice.Fxc && version.UsesDxc)
         {
-            return $"fxc does not compile HLSL {version.Name}: it compiles HLSL 1.1 to 5.1, and dxc compiles HLSL 6.0. Give --compiler dxc, or a version up to --arch hlsl-5.1.";
+            return $"fxc does not compile HLSL {version.Name}: it compiles HLSL 1.1 to 5.1, and dxc compiles HLSL 6.0 and later. Give --compiler dxc, or a version up to --arch hlsl-5.1.";
         }
         return null;
     }
@@ -344,7 +359,7 @@ public static class HlslToolchain
         }
         bool dxc = choice == HlslCompilerChoice.Dxc || (choice == HlslCompilerChoice.Auto && IsDxcProfile(profile));
         return dxc
-            ? $"dxc was not found: it compiles HLSL 6.0 and is part of the Windows SDK. Install the Windows SDK, put dxc on PATH, or set {DxcVariable} to dxc.exe or its folder."
+            ? $"dxc was not found: it compiles HLSL 6.0 and later and is part of the Windows SDK. Install the Windows SDK, put dxc on PATH, or set {DxcVariable} to dxc.exe or its folder."
             : $"fxc was not found: it compiles HLSL up to 5.1 and is part of the Windows SDK. Install the Windows SDK, put fxc on PATH, or set {FxcVariable} to fxc.exe or its folder.";
     }
 

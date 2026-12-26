@@ -393,7 +393,10 @@ $pixel2 = 'Acos', 'Asin', 'Atan', 'Ceil', 'Cos', 'Cosh', 'Ddx', 'Ddy', 'Degrees'
     'Normalize', 'Radians', 'Round', 'Rsqrt', 'Sin', 'Sinh', 'Sqrt', 'Tan', 'Tanh', 'Trunc', 'Atan2', 'Fmod', 'Ldexp', 'Pow', 'Refract',
     'Length', 'Distance', 'IsNan', 'IsInf', 'SinCos', 'Modf', 'Determinant', 'Lit'
 $pixel14 = 'Min', 'Max', 'Clamp', 'Step', 'Sign'
+# The derivatives are instructions of the pixel shaders 2.a and of 3.0 and later: ps_2_0 and ps_2_b have none (fxc, measured).
+$pixel2a = 'Ddx', 'Ddy', 'Fwidth'
 function Pixel([string]$name) {
+    if ($pixel2a -contains $name) { return '2, 0, "a"' }
     if ($pixel2 -contains $name) { return '2, 0' }
     if ($pixel14 -contains $name) { return '1, 4' }
     return $null

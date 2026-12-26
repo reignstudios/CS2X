@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- What HLSL 2.b does not have and HLSL 2.a has, the derivatives of a pixel function: built for hlsl-2.b, each line marked "expect" is refused by the analyzer. -->
+
+</Project>

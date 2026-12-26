@@ -106,12 +106,23 @@ namespace CS2X.Shaders
             while (output.Count < until) output.Add(0);
         }
 
+        private static byte ApiVersion(int value, string which)
+        {
+            if (value < 0 || value > byte.MaxValue)
+            {
+                throw new ShaderBinaryException("The " + which + " version of the graphics API of the shader is " + value.ToString(System.Globalization.CultureInfo.InvariantCulture) + ", and the file of a shader holds a version from 0 to 255.");
+            }
+            return (byte)value;
+        }
+
         private static void WriteMetadata(List<byte> output, ShaderMetadataDesc desc)
         {
             WriteText(output, desc.Name);
             WriteText(output, desc.Language);
             WriteText(output, desc.LanguageVersion);
             output.Add((byte)desc.Api);
+            output.Add(ApiVersion(desc.ApiMajor, "major"));
+            output.Add(ApiVersion(desc.ApiMinor, "minor"));
 
             ShaderStageInfo[] stages = desc.Stages ?? new ShaderStageInfo[0];
             WriteCount(output, stages.Length, "stages");
@@ -120,6 +131,8 @@ namespace CS2X.Shaders
                 output.Add((byte)stage.Stage);
                 WriteText(output, stage.EntryPoint);
                 WriteText(output, stage.Profile);
+                // A stage that names no version of its own has the one of the shader.
+                WriteText(output, stage.LanguageVersion == null || stage.LanguageVersion.Length == 0 ? desc.LanguageVersion : stage.LanguageVersion);
             }
 
             WriteElements(output, desc.VertexInputs, "vertex inputs");
