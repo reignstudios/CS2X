@@ -566,8 +566,9 @@ public abstract class SimdTests
     {
         foreach (string line in log.Split('\n'))
         {
+            // GCC puts the option into typographic quotes where the system has UTF-8, so no quote is looked for.
             string text = line.Trim();
-            if (!text.Contains("'-m", StringComparison.Ordinal)) continue;
+            if (!text.Contains("-m", StringComparison.Ordinal) || text.StartsWith(">", StringComparison.Ordinal)) continue;
             if (text.Contains("the clang compiler does not support", StringComparison.Ordinal)
                 || text.Contains("unknown argument", StringComparison.Ordinal)
                 || text.Contains("unsupported argument", StringComparison.Ordinal)
@@ -1362,6 +1363,8 @@ public sealed class SimdEmitTests
     [InlineData("clang: error: unsupported argument 'armv8-a+sme2' to option '-march='\n", true)]
     [InlineData("gcc: error: unrecognized command-line option '-msm3'\n", true)]
     [InlineData("cc1: error: invalid feature modifier 'lut' in '-march=armv8-a+lut'\n", true)]
+    [InlineData("cc1: error: invalid feature modifier \u2018sme2\u2019 in \u2018-march=armv8-a+sme2+sme-f64f64\u2019\n", true)]
+    [InlineData("> gcc -march=armv8-a+lut a.c\na.c:1:1: error: unknown argument to a macro\n", false)]
     [InlineData("> gcc -march=armv8-a+sha3 a.c\na.c:12:5: error: unknown type name 'float16x8_t'\n", false)]
     [InlineData("a.c:3:1: error: call to undeclared function 'vdotq_s32'\n", false)]
     [InlineData("", false)]
