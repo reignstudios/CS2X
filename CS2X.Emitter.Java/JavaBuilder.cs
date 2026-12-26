@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.IO.Compression;
 using System.Text;
@@ -12,6 +13,12 @@ namespace CS2X.Emitter.Java;
 ///   CS2X_JDK       the folder of a JDK (the one that has "bin"). When it is set, nothing else is looked at.
 ///   JAVA_HOME      the same, as other tools set it.
 ///   PATH           "javac", and "java" next to it.
+///
+/// The JDK says which Java it is in the file "release" of its folder. A "javac" on PATH is often
+/// a link into the folder of the JDK ("/usr/bin/javac" on Linux), so the folder is the one the
+/// link leads to. Where there is no such file, the compiler itself is asked ("javac -version").
+/// A JDK that is older than the release the sources are written for is found all the same and
+/// says so (<see cref="Problem"/>): nothing is built with it.
 /// </summary>
 public sealed class JavaToolchain
 {
@@ -27,7 +34,7 @@ public sealed class JavaToolchain
         Launcher = launcher;
         Home = home;
         Source = source;
-        Version = ReadVersion(home);
+        Version = ReadVersion(home) ?? AskVersion(compiler);
     }
 
     /// <summary>javac, as a full path.</summary>
@@ -36,13 +43,13 @@ public sealed class JavaToolchain
     /// <summary>java, as a full path.</summary>
     public string Launcher { get; }
 
-    /// <summary>The folder of the JDK, when its "bin" folder is where the tools are.</summary>
+    /// <summary>The folder of the JDK: the one whose "bin" folder has the tools, behind any link.</summary>
     public string? Home { get; }
 
     /// <summary>What named this JDK: CS2X_JDK, JAVA_HOME or PATH.</summary>
     public string Source { get; }
 
-    /// <summary>The version the JDK says it is in its "release" file ("25.0.5"), or null.</summary>
+    /// <summary>The version the JDK says it is ("25.0.5"), in its "release" file or else as "javac -version" prints it, or null.</summary>
     public string? Version { get; }
 
     /// <summary>The feature release of the JDK (25), or 0 when it does not say.</summary>
@@ -56,6 +63,15 @@ public sealed class JavaToolchain
         }
     }
 
+    /// <summary>
+    /// Why this JDK builds no program, or null when it does: it is older than the release the
+    /// sources are written for. A JDK that does not say which Java it is has no problem here;
+    /// its compiler then says what it refuses.
+    /// </summary>
+    public string? Problem => Release != 0 && Release < JavaBuilder.Release
+        ? $"The JDK at '{Home ?? Compiler}' ({Source}) is Java {Version}; a program needs a JDK {JavaBuilder.Release} or later (set {JdkVariable} to the folder of one)."
+        : null;
+
     private static string? Setting(string name)
     {
         string? value = Environment.GetEnvironmentVariable(name);
@@ -63,6 +79,9 @@ public sealed class JavaToolchain
     }
 
     private static string Executable(string name) => OperatingSystem.IsWindows() ? name + ".exe" : name;
+
+    /// <summary>The JDK in a folder (the one that has "bin"), or null when the folder is none.</summary>
+    public static JavaToolchain? InFolder(string home) => InHome(home, JdkVariable);
 
     private static JavaToolchain? InHome(string home, string source)
     {
@@ -76,8 +95,13 @@ public sealed class JavaToolchain
     {
         if (Setting(JdkVariable) is string pinned) return InHome(pinned, JdkVariable);
         if (Setting("JAVA_HOME") is string javaHome && InHome(javaHome, "JAVA_HOME") is JavaToolchain fromHome) return fromHome;
+        return OnPath(Environment.GetEnvironmentVariable("PATH") ?? "");
+    }
 
-        foreach (string directory in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+    /// <summary>The first JDK the folders of a PATH have ("javac", and "java" next to it), or null.</summary>
+    public static JavaToolchain? OnPath(string path)
+    {
+        foreach (string directory in path.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
         {
             try
             {
@@ -85,8 +109,7 @@ public sealed class JavaToolchain
                 string compiler = Path.Combine(folder, Executable("javac"));
                 string launcher = Path.Combine(folder, Executable("java"));
                 if (!File.Exists(compiler) || !File.Exists(launcher)) continue;
-                string? home = Path.GetDirectoryName(Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-                return new JavaToolchain(Path.GetFullPath(compiler), Path.GetFullPath(launcher), home, "PATH");
+                return new JavaToolchain(Path.GetFullPath(compiler), Path.GetFullPath(launcher), HomeOf(Path.GetFullPath(compiler)), "PATH");
             }
             catch (ArgumentException)
             {
@@ -96,12 +119,54 @@ public sealed class JavaToolchain
         return null;
     }
 
+    /// <summary>
+    /// The folder of the JDK a compiler belongs to: the folder above the "bin" folder of the
+    /// file the compiler is, which is not the folder it was found in when that one has a link
+    /// to it ("/usr/bin/javac" leads to "/usr/lib/jvm/<jdk>/bin/javac").
+    /// </summary>
+    private static string? HomeOf(string compiler)
+    {
+        string file = compiler;
+        try
+        {
+            file = new FileInfo(compiler).ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? compiler;
+        }
+        catch (IOException)
+        {
+            // A link that leads nowhere, or one that cannot be read: the folder it was found in.
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
+        return Path.GetDirectoryName(Path.GetDirectoryName(file));
+    }
+
     /// <summary>Why there is no JDK, for a message.</summary>
     public static string MissingMessage()
     {
         return Setting(JdkVariable) is string pinned
             ? $"{JdkVariable} is '{pinned}', which is not the folder of a JDK (it has no bin/javac and bin/java)."
             : $"No JDK was found: JAVA_HOME names none and javac is not on PATH (set {JdkVariable} to the folder of a JDK {JavaBuilder.Release} or later). It compiles and runs the program.";
+    }
+
+    private static readonly ConcurrentDictionary<string, string?> Asked = new(StringComparer.Ordinal);
+
+    /// <summary>What "javac -version" says ("javac 17.0.19"), asked once for each compiler, or null.</summary>
+    private static string? AskVersion(string compiler)
+    {
+        return Asked.GetOrAdd(compiler, static file =>
+        {
+            try
+            {
+                ProcessResult asked = ProcessRunner.Run(file, new[] { "-version" }, null, null, TimeSpan.FromSeconds(30));
+                Match match = Regex.Match(asked.Output, @"^javac\s+""?([0-9][^\s""]*)", RegexOptions.Multiline | RegexOptions.CultureInvariant);
+                return asked.Success && match.Success ? match.Groups[1].Value : null;
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException)
+            {
+                return null;
+            }
+        });
     }
 
     private static string? ReadVersion(string? home)
@@ -164,11 +229,7 @@ public static class JavaBuilder
     {
         JavaToolchain? toolchain = JavaToolchain.Find();
         if (toolchain == null) return new JavaBuildResult(false, JavaToolchain.MissingMessage() + "\n", null, null, null);
-        if (toolchain.Release != 0 && toolchain.Release < Release)
-        {
-            return new JavaBuildResult(false,
-                $"The JDK at '{toolchain.Home}' ({toolchain.Source}) is Java {toolchain.Version}; the program needs a JDK {Release} or later.\n", null, toolchain, null);
-        }
+        if (toolchain.Problem is string problem) return new JavaBuildResult(false, problem + "\n", null, toolchain, null);
 
         string classes = Path.Combine(emit.OutputDirectory, "classes");
         string jar = Path.Combine(emit.OutputDirectory, emit.ProgramName + ".jar");

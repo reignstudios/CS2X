@@ -101,7 +101,10 @@ namespace CS2X.Shaders
         }
     }
 
-    /// <summary>One stage of a shader: the function it starts in and the files it was written to.</summary>
+    /// <summary>
+    /// One stage of a shader: the function it starts in and what it was compiled for. Its
+    /// compiled program is in the same file, apart from the metadata (<see cref="ShaderBinary.Programs"/>).
+    /// </summary>
     public struct ShaderStageInfo
     {
         public ShaderStage Stage;
@@ -111,12 +114,6 @@ namespace CS2X.Shaders
 
         /// <summary>What the stage was compiled for, in the words of its language: "vs_5_0". Empty when the language has none.</summary>
         public string Profile;
-
-        /// <summary>The file with the source of the stage, relative to the metadata file. Empty when there is none.</summary>
-        public string SourceFile;
-
-        /// <summary>The file with the compiled stage, relative to the metadata file. Empty when the stage was not compiled.</summary>
-        public string CompiledFile;
     }
 
     /// <summary>

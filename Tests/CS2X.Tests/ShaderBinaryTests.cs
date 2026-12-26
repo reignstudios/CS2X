@@ -4,14 +4,36 @@ using Xunit;
 namespace CS2X.Tests;
 
 /// <summary>
-/// Tests of CS2X.Shaders, the library that reads and writes what a shader exposes (AGENTS.md,
-/// "Shader targets"). It knows no emitter and no shader language: a program fills in a
-/// ShaderMetadataDesc with the library's own structures, the writer saves it, and the reader
-/// returns a ShaderMetadata.
+/// Tests of CS2X.Shaders, the library that reads and writes the file of a shader (AGENTS.md,
+/// "HLSL target"): one binary with a header, the metadata and the compiled program of each
+/// stage. It knows no emitter and no shader language: a program fills in a ShaderBinaryDesc
+/// with the library's own structures, the writer saves it, and the reader returns a
+/// ShaderBinary.
 /// </summary>
-public sealed class ShaderMetadataTests
+public sealed class ShaderBinaryTests
 {
-    private static ShaderMetadataDesc Sample()
+    /// <summary>Bytes that stand for a compiled program: no test here needs a compiler.</summary>
+    private static byte[] Code(int length, int seed)
+    {
+        var code = new byte[length];
+        for (int i = 0; i < length; i++) code[i] = (byte)(seed + i * 7);
+        return code;
+    }
+
+    private static ShaderBinaryDesc Sample()
+    {
+        return new ShaderBinaryDesc
+        {
+            Metadata = SampleMetadata(),
+            Programs = new[]
+            {
+                new ShaderProgram { Stage = ShaderStage.Vertex, Code = Code(301, 1) },
+                new ShaderProgram { Stage = ShaderStage.Pixel, Code = Code(96, 2) }
+            }
+        };
+    }
+
+    private static ShaderMetadataDesc SampleMetadata()
     {
         return new ShaderMetadataDesc
         {
@@ -20,8 +42,8 @@ public sealed class ShaderMetadataTests
             LanguageVersion = "5.0",
             Stages = new[]
             {
-                new ShaderStageInfo { Stage = ShaderStage.Vertex, EntryPoint = "VS", Profile = "vs_5_0", SourceFile = "Textured.hlsl", CompiledFile = "Textured.vs.cso" },
-                new ShaderStageInfo { Stage = ShaderStage.Pixel, EntryPoint = "PS", Profile = "ps_5_0", SourceFile = "Textured.hlsl" }
+                new ShaderStageInfo { Stage = ShaderStage.Vertex, EntryPoint = "VS", Profile = "vs_5_0" },
+                new ShaderStageInfo { Stage = ShaderStage.Pixel, EntryPoint = "PS", Profile = "ps_5_0" }
             },
             VertexInputs = new[]
             {
@@ -83,10 +105,11 @@ public sealed class ShaderMetadataTests
     [Fact]
     public void What_a_Desc_says_is_what_the_reader_returns()
     {
-        ShaderMetadataDesc desc = Sample();
-        ShaderMetadata metadata = ShaderMetadataReader.Read(ShaderMetadataWriter.Write(desc));
+        ShaderMetadataDesc desc = SampleMetadata();
+        ShaderBinary binary = ShaderBinaryReader.Read(ShaderBinaryWriter.Write(Sample()));
+        ShaderMetadata metadata = binary.Metadata;
 
-        Assert.Equal(ShaderMetadataFormat.Version, metadata.FormatVersion);
+        Assert.Equal(ShaderBinaryFormat.Version, binary.FormatVersion);
         Assert.Equal("Textured", metadata.Name);
         Assert.Equal("hlsl", metadata.Language);
         Assert.Equal("5.0", metadata.LanguageVersion);
@@ -95,10 +118,8 @@ public sealed class ShaderMetadataTests
         Assert.Equal(ShaderStage.Vertex, metadata.Stages[0].Stage);
         Assert.Equal("VS", metadata.Stages[0].EntryPoint);
         Assert.Equal("vs_5_0", metadata.Stages[0].Profile);
-        Assert.Equal("Textured.hlsl", metadata.Stages[0].SourceFile);
-        Assert.Equal("Textured.vs.cso", metadata.Stages[0].CompiledFile);
         Assert.Equal(ShaderStage.Pixel, metadata.Stages[1].Stage);
-        Assert.Equal("", metadata.Stages[1].CompiledFile);
+        Assert.Equal("PS", metadata.Stages[1].EntryPoint);
 
         Assert.Equal(3, metadata.VertexInputs.Length);
         Assert.Equal("UV", metadata.VertexInputs[1].Name);
@@ -152,9 +173,93 @@ public sealed class ShaderMetadataTests
     }
 
     [Fact]
+    public void The_programs_are_the_bytes_that_were_given_for_each_stage()
+    {
+        ShaderBinaryDesc desc = Sample();
+        byte[] bytes = ShaderBinaryWriter.Write(desc);
+        ShaderBinary binary = ShaderBinaryReader.Read(bytes);
+
+        Assert.Equal(2, binary.Programs.Length);
+        Assert.Equal(ShaderStage.Vertex, binary.Programs[0].Stage);
+        Assert.Equal(desc.Programs[0].Code, binary.Programs[0].Code);
+        Assert.Equal(ShaderStage.Pixel, binary.Programs[1].Stage);
+        Assert.Equal(desc.Programs[1].Code, binary.Programs[1].Code);
+        Assert.True(binary.TryGetProgram(ShaderStage.Pixel, out byte[] pixel));
+        Assert.Equal(desc.Programs[1].Code, pixel);
+
+        // The header says where each part is: a program is found without reading the metadata.
+        Assert.Equal(2, BitConverter.ToUInt16(bytes, 6));
+        Assert.Equal(bytes.Length, BitConverter.ToInt32(bytes, 8));
+        int metadataStart = BitConverter.ToInt32(bytes, 12);
+        int metadataSize = BitConverter.ToInt32(bytes, 16);
+        Assert.Equal(48, metadataStart); // 20 bytes, and 12 for each program, up to a multiple of 8
+        int end = metadataStart + metadataSize;
+        for (int i = 0; i < 2; i++)
+        {
+            int entry = 20 + i * 12;
+            Assert.Equal((byte)desc.Programs[i].Stage, bytes[entry]);
+            int start = BitConverter.ToInt32(bytes, entry + 4);
+            int size = BitConverter.ToInt32(bytes, entry + 8);
+            Assert.Equal(0, start % 8);
+            Assert.True(start >= end && start < end + 8, $"program {i} starts at {start}, and what is before it ends at {end}");
+            Assert.All(bytes.Skip(end).Take(start - end), each => Assert.Equal(0, each));
+            Assert.Equal(desc.Programs[i].Code, bytes.Skip(start).Take(size).ToArray());
+            end = start + size;
+        }
+        Assert.Equal(bytes.Length, end);
+    }
+
+    [Fact]
+    public void A_shader_whose_stages_were_not_compiled_is_its_metadata_alone()
+    {
+        byte[] bytes = ShaderBinaryWriter.Write(new ShaderBinaryDesc { Metadata = SampleMetadata() });
+        ShaderBinary binary = ShaderBinaryReader.Read(bytes);
+
+        Assert.Empty(binary.Programs);
+        Assert.False(binary.TryGetProgram(ShaderStage.Vertex, out byte[] code));
+        Assert.Null(code);
+        Assert.Equal(2, binary.Metadata.Stages.Length);
+        Assert.Equal(bytes.Length, BitConverter.ToInt32(bytes, 8));
+
+        // A program without bytes is one all the same.
+        binary = ShaderBinaryReader.Read(ShaderBinaryWriter.Write(new ShaderBinaryDesc { Programs = new[] { new ShaderProgram { Stage = ShaderStage.Pixel } } }));
+        Assert.True(binary.TryGetProgram(ShaderStage.Pixel, out code));
+        Assert.Empty(code);
+    }
+
+    [Fact]
+    public void Two_programs_for_one_stage_are_refused()
+    {
+        var desc = new ShaderBinaryDesc
+        {
+            Programs = new[] { new ShaderProgram { Stage = ShaderStage.Pixel, Code = Code(8, 1) }, new ShaderProgram { Stage = ShaderStage.Pixel, Code = Code(8, 2) } }
+        };
+        var exception = Assert.Throws<ArgumentException>(() => ShaderBinaryWriter.Write(desc));
+        Assert.Contains("two are for the stage Pixel", exception.Message);
+    }
+
+    [Fact]
+    public void The_metadata_is_read_alone_and_is_the_same()
+    {
+        byte[] bytes = ShaderBinaryWriter.Write(Sample());
+        Assert.Equal(ShaderText.Describe(ShaderBinaryReader.Read(bytes).Metadata), ShaderText.Describe(ShaderBinaryReader.ReadMetadata(bytes)));
+        Assert.Throws<ShaderBinaryException>(() => ShaderBinaryReader.ReadMetadata(new byte[] { 1, 2, 3, 4 }));
+    }
+
+    [Fact]
+    public void The_text_of_a_file_names_its_format_and_its_programs()
+    {
+        ShaderBinary binary = ShaderBinaryReader.Read(ShaderBinaryWriter.Write(Sample()));
+        string text = ShaderText.Describe(binary);
+        Assert.StartsWith("shader file, format 1\nshader Textured (hlsl 5.0)\nstage vertex: VS, vs_5_0\nstage pixel: PS, ps_5_0\n", text);
+        Assert.EndsWith("program vertex: 301 bytes\nprogram pixel: 96 bytes\n", text);
+        Assert.Contains(ShaderText.Describe(binary.Metadata), text);
+    }
+
+    [Fact]
     public void The_metadata_answers_by_name()
     {
-        ShaderMetadata metadata = ShaderMetadataReader.Read(ShaderMetadataWriter.Write(Sample()));
+        ShaderMetadata metadata = ShaderBinaryReader.Read(ShaderBinaryWriter.Write(Sample())).Metadata;
 
         Assert.True(metadata.TryGetStage(ShaderStage.Pixel, out ShaderStageInfo pixel));
         Assert.Equal("PS", pixel.EntryPoint);
@@ -176,8 +281,10 @@ public sealed class ShaderMetadataTests
     [Fact]
     public void An_empty_Desc_is_a_shader_with_nothing_and_nothing_of_it_is_null()
     {
-        ShaderMetadata metadata = ShaderMetadataReader.Read(ShaderMetadataWriter.Write(default));
+        ShaderBinary binary = ShaderBinaryReader.Read(ShaderBinaryWriter.Write(default));
+        ShaderMetadata metadata = binary.Metadata;
 
+        Assert.Empty(binary.Programs);
         Assert.Equal("", metadata.Name);
         Assert.Equal("", metadata.Language);
         Assert.Equal("", metadata.LanguageVersion);
@@ -196,69 +303,96 @@ public sealed class ShaderMetadataTests
     [Fact]
     public void The_same_Desc_is_the_same_bytes_and_they_start_with_the_name_of_the_format()
     {
-        byte[] first = ShaderMetadataWriter.Write(Sample());
-        byte[] second = ShaderMetadataWriter.Write(Sample());
+        byte[] first = ShaderBinaryWriter.Write(Sample());
+        byte[] second = ShaderBinaryWriter.Write(Sample());
 
         Assert.Equal(first, second);
-        Assert.Equal(new byte[] { (byte)'C', (byte)'S', (byte)'X', (byte)'M', 1, 0 }, first.Take(6).ToArray());
-        Assert.Equal(".shadermeta", ShaderMetadataFormat.FileExtension);
+        Assert.Equal(new byte[] { (byte)'C', (byte)'S', (byte)'X', (byte)'S', 1, 0 }, first.Take(6).ToArray());
+        Assert.Equal(".shader", ShaderBinaryFormat.FileExtension);
     }
 
     [Fact]
     public void A_file_and_a_stream_hold_the_same_bytes()
     {
-        ShaderMetadataDesc desc = Sample();
-        byte[] bytes = ShaderMetadataWriter.Write(desc);
+        ShaderBinaryDesc desc = Sample();
+        byte[] bytes = ShaderBinaryWriter.Write(desc);
 
-        string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "shader-metadata");
+        string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "shader-binary");
         Directory.CreateDirectory(directory);
-        string path = Path.Combine(directory, "Textured" + ShaderMetadataFormat.FileExtension);
-        ShaderMetadataWriter.Write(desc, path);
+        string path = Path.Combine(directory, "Textured" + ShaderBinaryFormat.FileExtension);
+        ShaderBinaryWriter.Write(desc, path);
         Assert.Equal(bytes, File.ReadAllBytes(path));
-        Assert.Equal("Textured", ShaderMetadataReader.Read(path).Name);
+        Assert.Equal("Textured", ShaderBinaryReader.Read(path).Metadata.Name);
 
         using var stream = new MemoryStream();
-        ShaderMetadataWriter.Write(desc, stream);
+        ShaderBinaryWriter.Write(desc, stream);
         Assert.Equal(bytes, stream.ToArray());
         stream.Position = 0;
-        Assert.Equal(2, ShaderMetadataReader.Read(stream).ConstantBuffers.Length);
+        ShaderBinary read = ShaderBinaryReader.Read(stream);
+        Assert.Equal(2, read.Metadata.ConstantBuffers.Length);
+        Assert.Equal(desc.Programs[0].Code, read.Programs[0].Code);
     }
 
     [Fact]
-    public void Data_that_is_no_metadata_file_is_refused_with_the_reason()
+    public void Data_that_is_no_file_of_a_shader_is_refused_with_the_reason()
     {
-        var exception = Assert.Throws<ShaderMetadataException>(() => ShaderMetadataReader.Read(new byte[] { 1, 2, 3, 4, 5, 6, 7, 8 }));
-        Assert.Contains("is not a shader metadata file", exception.Message);
+        var exception = Assert.Throws<ShaderBinaryException>(() => ShaderBinaryReader.Read(new byte[] { 1, 2, 3, 4, 5, 6, 7, 8 }));
+        Assert.Contains("is not the file of a shader", exception.Message);
 
-        Assert.Throws<ShaderMetadataException>(() => ShaderMetadataReader.Read(Array.Empty<byte>()));
+        Assert.Throws<ShaderBinaryException>(() => ShaderBinaryReader.Read(Array.Empty<byte>()));
 
-        Assert.False(ShaderMetadataReader.TryRead(new byte[] { 0 }, out ShaderMetadata metadata, out string error));
-        Assert.Contains("is not a shader metadata file", error);
-        Assert.Null(metadata.Name);
+        Assert.False(ShaderBinaryReader.TryRead(new byte[] { 0 }, out ShaderBinary binary, out string error));
+        Assert.Contains("is not the file of a shader", error);
+        Assert.Null(binary.Programs);
 
-        Assert.True(ShaderMetadataReader.TryRead(ShaderMetadataWriter.Write(Sample()), out metadata, out error));
+        Assert.True(ShaderBinaryReader.TryRead(ShaderBinaryWriter.Write(Sample()), out binary, out error));
         Assert.Null(error);
-        Assert.Equal("Textured", metadata.Name);
+        Assert.Equal("Textured", binary.Metadata.Name);
     }
 
     [Fact]
     public void A_file_that_ends_too_early_is_refused_wherever_it_is_cut()
     {
-        byte[] bytes = ShaderMetadataWriter.Write(Sample());
-        for (int length = 6; length < bytes.Length; length++)
+        byte[] bytes = ShaderBinaryWriter.Write(Sample());
+        for (int length = 4; length < bytes.Length; length++)
         {
-            var exception = Assert.Throws<ShaderMetadataException>(() => ShaderMetadataReader.Read(bytes.Take(length).ToArray()));
+            var exception = Assert.Throws<ShaderBinaryException>(() => ShaderBinaryReader.Read(bytes.Take(length).ToArray()));
             Assert.Contains("ends too early", exception.Message);
         }
+
+        // What follows the file in the same data is not read.
+        Assert.Equal("Textured", ShaderBinaryReader.Read(bytes.Concat(new byte[] { 9, 9, 9 }).ToArray()).Metadata.Name);
+    }
+
+    [Fact]
+    public void A_file_whose_header_names_a_part_outside_of_it_is_refused()
+    {
+        byte[] bytes = ShaderBinaryWriter.Write(Sample());
+
+        // The pixel program, the second entry of the header: its size, then where it starts.
+        byte[] longer = (byte[])bytes.Clone();
+        BitConverter.GetBytes(BitConverter.ToInt32(bytes, 20 + 12 + 8) + 1).CopyTo(longer, 20 + 12 + 8);
+        var exception = Assert.Throws<ShaderBinaryException>(() => ShaderBinaryReader.Read(longer));
+        Assert.Contains("is damaged", exception.Message);
+        Assert.Contains("program of the stage Pixel", exception.Message);
+
+        byte[] inHeader = (byte[])bytes.Clone();
+        BitConverter.GetBytes(8).CopyTo(inHeader, 20 + 12 + 4);
+        Assert.Contains("is damaged", Assert.Throws<ShaderBinaryException>(() => ShaderBinaryReader.Read(inHeader)).Message);
+
+        // Metadata that is shorter than what it says it holds.
+        byte[] shorter = (byte[])bytes.Clone();
+        BitConverter.GetBytes(BitConverter.ToInt32(bytes, 16) - 1).CopyTo(shorter, 16);
+        Assert.Contains("ends too early", Assert.Throws<ShaderBinaryException>(() => ShaderBinaryReader.Read(shorter)).Message);
     }
 
     [Fact]
     public void A_file_of_a_format_version_the_library_does_not_know_is_refused()
     {
-        byte[] bytes = ShaderMetadataWriter.Write(Sample());
+        byte[] bytes = ShaderBinaryWriter.Write(Sample());
         bytes[4] = 2;
 
-        var exception = Assert.Throws<ShaderMetadataException>(() => ShaderMetadataReader.Read(bytes));
+        var exception = Assert.Throws<ShaderBinaryException>(() => ShaderBinaryReader.Read(bytes));
         Assert.Contains("format version 2", exception.Message);
         Assert.Contains("reads version 1 only", exception.Message);
     }
@@ -279,7 +413,7 @@ public sealed class ShaderMetadataTests
     [Fact]
     public void The_library_depends_on_nothing_of_CS2X()
     {
-        var references = typeof(ShaderMetadata).Assembly.GetReferencedAssemblies().Select(name => name.Name).ToList();
+        var references = typeof(ShaderBinary).Assembly.GetReferencedAssemblies().Select(name => name.Name).ToList();
         Assert.DoesNotContain(references, name => name != null && name.StartsWith("CS2X", StringComparison.Ordinal));
         Assert.DoesNotContain(references, name => name != null && name.StartsWith("Microsoft.CodeAnalysis", StringComparison.Ordinal));
     }

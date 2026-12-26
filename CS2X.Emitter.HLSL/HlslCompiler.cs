@@ -42,7 +42,7 @@ public static class HlslCompiler
     /// </summary>
     public static Target Target { get; } = new(
         "hlsl",
-        "HLSL source: the shaders of a project, each as one file with its vertex and its pixel function and a file of metadata next to it, which fxc or dxc compiles",
+        "HLSL source: the shaders of a project, each as one file with its vertex and its pixel function, which fxc or dxc compiles into one binary file with the metadata of the shader and the compiled program of each stage",
         "HLSL platforms (a version of HLSL: hlsl-1.1, hlsl-1.2, hlsl-1.3, hlsl-1.4, hlsl-2.0, hlsl-3.0, hlsl-4.0, hlsl-4.1, hlsl-5.0, hlsl-5.1, hlsl-6.0)",
         platform => platform is HlslPlatform,
         DefaultPlatform) { CoreLibrary = "CS2X.CoreLib.HLSL", StartsAtMain = false };

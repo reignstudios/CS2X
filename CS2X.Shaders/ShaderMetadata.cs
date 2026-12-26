@@ -3,14 +3,11 @@ using System;
 namespace CS2X.Shaders
 {
     /// <summary>
-    /// What a shader exposes, as <see cref="ShaderMetadataReader"/> read it from a metadata file.
-    /// No array and no text of it is null.
+    /// What a shader exposes, as <see cref="ShaderBinaryReader"/> read it from the file of the
+    /// shader (<see cref="ShaderBinary.Metadata"/>). No array and no text of it is null.
     /// </summary>
     public struct ShaderMetadata
     {
-        /// <summary>The version of the file format the metadata was read from.</summary>
-        public int FormatVersion;
-
         /// <summary>The name of the shader.</summary>
         public string Name;
 
@@ -128,14 +125,6 @@ namespace CS2X.Shaders
                 if (string.Equals(Samplers[i].Name, name, StringComparison.Ordinal)) return i;
             }
             return -1;
-        }
-    }
-
-    /// <summary>What <see cref="ShaderMetadataReader"/> throws for data that is no shader metadata, or that it cannot read.</summary>
-    public sealed class ShaderMetadataException : Exception
-    {
-        public ShaderMetadataException(string message) : base(message)
-        {
         }
     }
 }

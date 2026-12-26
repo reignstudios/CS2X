@@ -1,13 +1,13 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    CS2X.Shaders describes what a compiled shader exposes (its stages, the vertex stream it reads,
-    its constant buffers and constants, its textures and samplers) and reads and writes that
-    description as a small file that is saved next to the shader.
+    CS2X.Shaders reads and writes the file of a built shader: one binary file with a header, the
+    metadata of the shader (its stages, the vertex stream it reads, its constant buffers and
+    constants, its textures and samplers) and the compiled program of each stage.
 
     It belongs to no target and knows no shader language: an emitter, or any other program,
-    fills in a ShaderMetadataDesc with the structures of this library and has it written, and a
-    game or a tool reads the file back as a ShaderMetadata, on any platform, without the
+    fills in a ShaderBinaryDesc with the structures of this library and has it written, and a
+    game or a tool reads the file back as a ShaderBinary, on any platform, without the
     reflection API of the platform the shader was compiled for.
 
     It is an ordinary .NET library with no dependency, for the .NET version every project of

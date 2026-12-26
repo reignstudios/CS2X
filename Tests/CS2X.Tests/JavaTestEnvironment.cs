@@ -11,8 +11,9 @@ namespace CS2X.Tests;
 /// running it with the Java virtual machine of the same JDK.
 ///
 /// The JDK is found as "cs2x --target java --run" finds it (JavaToolchain.Find: the environment
-/// variable CS2X_JDK, else JAVA_HOME, else javac on PATH). Without it the tests that build a
-/// program report as skipped, never as passed; the tests that only look at the generated Java
+/// variable CS2X_JDK, else JAVA_HOME, else javac on PATH). Without it, or with one that is older
+/// than the release the sources are written for, the tests that build a program report as
+/// skipped, with the reason, never as passed; the tests that only look at the generated Java
 /// need none.
 ///
 /// A Java program has the collector of its virtual machine, so a test run with BoehmGC
@@ -90,7 +91,9 @@ internal static class JavaTestEnvironment
 
     public static void SkipWithoutJdk()
     {
-        Assert.SkipWhen(JavaToolchain.Find() == null, JavaToolchain.MissingMessage());
+        JavaToolchain? jdk = JavaToolchain.Find();
+        Assert.SkipWhen(jdk == null, JavaToolchain.MissingMessage());
+        Assert.SkipWhen(jdk!.Problem != null, jdk.Problem ?? "");
     }
 
     /// <summary>Builds a transpiled program into its .jar, once.</summary>

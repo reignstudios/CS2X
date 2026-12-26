@@ -4,25 +4,36 @@ using System.Text;
 namespace CS2X.Shaders
 {
     /// <summary>
-    /// The metadata of a shader as text a person reads: one line for each stage, element,
-    /// constant buffer, constant, texture and sampler. It is for tools, logs and tests. The
-    /// metadata file itself is binary (<see cref="ShaderMetadataFormat"/>), and nothing reads
-    /// this text back.
+    /// A shader as text a person reads: one line for each stage, element, constant buffer,
+    /// constant, texture and sampler, and for the file of a shader one more for each compiled
+    /// program. It is for tools, logs and tests. The file of a shader itself is binary
+    /// (<see cref="ShaderBinaryFormat"/>), and nothing reads this text back.
     /// </summary>
-    public static class ShaderMetadataText
+    public static class ShaderText
     {
+        /// <summary>The file of a shader: its format version, its metadata, and the stage and the size of each compiled program.</summary>
+        public static string Describe(in ShaderBinary binary)
+        {
+            var text = new StringBuilder();
+            text.Append("shader file, format ").Append(Number(binary.FormatVersion)).Append('\n');
+            text.Append(Describe(binary.Metadata));
+            foreach (ShaderProgram program in binary.Programs)
+            {
+                text.Append("program ").Append(StageName(program.Stage)).Append(": ").Append(Number(program.Code.Length)).Append(" bytes\n");
+            }
+            return text.ToString();
+        }
+
+        /// <summary>What a shader exposes.</summary>
         public static string Describe(in ShaderMetadata metadata)
         {
             var text = new StringBuilder();
-            text.Append("shader ").Append(metadata.Name).Append(" (").Append(metadata.Language).Append(' ').Append(metadata.LanguageVersion);
-            text.Append(", format ").Append(Number(metadata.FormatVersion)).Append(")\n");
+            text.Append("shader ").Append(metadata.Name).Append(" (").Append(metadata.Language).Append(' ').Append(metadata.LanguageVersion).Append(")\n");
 
             foreach (ShaderStageInfo stage in metadata.Stages)
             {
-                text.Append("stage ").Append(stage.Stage == ShaderStage.Vertex ? "vertex" : "pixel").Append(": ").Append(stage.EntryPoint);
+                text.Append("stage ").Append(StageName(stage.Stage)).Append(": ").Append(stage.EntryPoint);
                 if (stage.Profile.Length > 0) text.Append(", ").Append(stage.Profile);
-                if (stage.SourceFile.Length > 0) text.Append(", source ").Append(stage.SourceFile);
-                if (stage.CompiledFile.Length > 0) text.Append(", compiled ").Append(stage.CompiledFile);
                 text.Append('\n');
             }
 
@@ -92,6 +103,8 @@ namespace CS2X.Shaders
             }
             text.Append('\n');
         }
+
+        private static string StageName(ShaderStage stage) => stage == ShaderStage.Vertex ? "vertex" : "pixel";
 
         private static string Stages(ShaderStages stages)
         {

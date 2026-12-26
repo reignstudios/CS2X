@@ -670,17 +670,17 @@ internal sealed partial class HlslShaderWriter
     // Metadata
     // ---------------------------------------------------------------------------------------------
 
-    /// <summary>What is saved about the shader (CS2X.Shaders). <paramref name="fileName"/> is the name of its files without extension.</summary>
-    public ShaderMetadataDesc Metadata(string fileName)
+    /// <summary>What is saved about the shader (CS2X.Shaders).</summary>
+    public ShaderMetadataDesc Metadata()
     {
         var stages = new List<ShaderStageInfo>();
         if (_vertex != null)
         {
-            stages.Add(new ShaderStageInfo { Stage = ShaderStage.Vertex, EntryPoint = _vertex.Name, Profile = _version.VertexProfile, SourceFile = fileName + ".hlsl", CompiledFile = "" });
+            stages.Add(new ShaderStageInfo { Stage = ShaderStage.Vertex, EntryPoint = _vertex.Name, Profile = _version.VertexProfile });
         }
         if (_pixel != null)
         {
-            stages.Add(new ShaderStageInfo { Stage = ShaderStage.Pixel, EntryPoint = _pixel.Name, Profile = _version.PixelProfile, SourceFile = fileName + ".hlsl", CompiledFile = "" });
+            stages.Add(new ShaderStageInfo { Stage = ShaderStage.Pixel, EntryPoint = _pixel.Name, Profile = _version.PixelProfile });
         }
 
         var desc = new ShaderMetadataDesc

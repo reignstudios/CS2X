@@ -6,8 +6,8 @@ using Xunit;
 namespace CS2X.Tests;
 
 /// <summary>
-/// The metadata the HLSL target saves next to a shader (AGENTS.md, "HLSL target"): what the
-/// file says is what the HLSL declares, and where the compiler itself places it. The layout is
+/// The metadata the HLSL target saves in the file of a shader (AGENTS.md, "HLSL target"): what
+/// it says is what the HLSL declares, and where the compiler itself places it. The layout is
 /// compared with the listing of fxc, which is the reflection of the compiled stage, so the
 /// metadata is not checked against the rules it was computed with.
 /// </summary>
@@ -23,24 +23,41 @@ public sealed class HlslMetadataTests
     [InlineData("Simple", "Simple", "hlsl-3.0")]
     [InlineData("Textured", "Textured", "hlsl-5.0")]
     [InlineData("Textured", "Textured", "hlsl-3.0")]
-    public void The_metadata_file_says_what_the_shader_exposes(string project, string shader, string platform)
+    public void The_metadata_says_what_the_shader_exposes(string project, string shader, string platform)
     {
         ShaderMetadata metadata = HlslTestEnvironment.Metadata(project, shader, platform);
-        Assert.Equal(Expected(project, $"{shader}.{platform}.metadata.txt"), ShaderMetadataText.Describe(metadata));
+        Assert.Equal(Expected(project, $"{shader}.{platform}.metadata.txt"), ShaderText.Describe(metadata));
+    }
+
+    [Theory]
+    [InlineData("Simple", "Simple", "hlsl-5.0")]
+    [InlineData("Simple", "Simple", "hlsl-3.0")]
+    [InlineData("Textured", "Textured", "hlsl-5.0")]
+    [InlineData("Textured", "Textured", "hlsl-3.0")]
+    public void The_file_of_a_built_shader_says_the_same(string project, string shader, string platform)
+    {
+        // The metadata of the file a build writes is the one a test reads without building: no other test changes it.
+        ShaderBinary binary = HlslTestEnvironment.Binary(project, shader, platform);
+        Assert.Equal(Expected(project, $"{shader}.{platform}.metadata.txt"), ShaderText.Describe(binary.Metadata));
     }
 
     [Fact]
     public void The_file_holds_what_the_emitter_described()
     {
         HlslShaderOutput shader = HlslTestEnvironment.Shader("Features", "Features");
-        Assert.Equal(ShaderMetadataFormat.FileExtension, Path.GetExtension(shader.MetadataFile));
-        Assert.Equal(Path.ChangeExtension(shader.SourceFile, ShaderMetadataFormat.FileExtension), shader.MetadataFile);
+        Assert.Equal(ShaderBinaryFormat.FileExtension, Path.GetExtension(shader.BinaryFile));
+        Assert.Equal(Path.ChangeExtension(shader.SourceFile, ShaderBinaryFormat.FileExtension), shader.BinaryFile);
 
-        ShaderMetadata read = ShaderMetadataReader.Read(shader.MetadataFile);
-        ShaderMetadata described = ShaderMetadataReader.Read(ShaderMetadataWriter.Write(shader.Metadata));
-        Assert.Equal(ShaderMetadataText.Describe(described), ShaderMetadataText.Describe(read));
-        Assert.Equal("hlsl", read.Language);
-        Assert.Equal("5.0", read.LanguageVersion);
+        ShaderMetadata described = HlslTestEnvironment.Metadata("Features", "Features");
+        Assert.Equal("hlsl", described.Language);
+        Assert.Equal("5.0", described.LanguageVersion);
+
+        // The file is one binary: the same metadata, and the compiled program of each stage.
+        ShaderBinary binary = HlslTestEnvironment.Binary("Features", "Features");
+        Assert.Equal(ShaderBinaryFormat.Version, binary.FormatVersion);
+        Assert.Equal(ShaderText.Describe(described), ShaderText.Describe(binary.Metadata));
+        Assert.Equal(binary.Metadata.Stages.Select(stage => stage.Stage), binary.Programs.Select(program => program.Stage));
+        Assert.Equal(File.ReadAllBytes(shader.BinaryFile), ShaderBinaryWriter.Write(shader.Binary!.Value));
     }
 
     [Fact]
@@ -406,7 +423,7 @@ public sealed class HlslMetadataTests
         Assert.Equal(BitConverter.GetBytes(3), Assert.Single(metadata.Constants, constant => constant.Name == "Small").DefaultValue);
 
         // The file says the same after it is read back, and its text names the types.
-        string text = ShaderMetadataText.Describe(metadata);
+        string text = ShaderText.Describe(metadata);
         Assert.Contains("int64_t", text);
         Assert.Contains("uint64_t", text);
     }

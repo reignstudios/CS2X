@@ -44,19 +44,46 @@ public sealed class HlslTargetTests
         Assert.Empty(built.Diagnostics);
         Assert.Equal(shaders, emit.Shaders.Select(shader => shader.Name).ToArray());
 
+        Assert.Equal(emit.Shaders.Select(shader => shader.BinaryFile), built.Files);
+        var version = new HlslVersion(HlslTestEnvironment.Find(platform));
         foreach (HlslShaderOutput shader in emit.Shaders)
         {
-            ShaderMetadata metadata = ShaderMetadataReader.Read(shader.MetadataFile);
-            Assert.NotEmpty(metadata.Stages);
-            foreach (ShaderStageInfo stage in metadata.Stages)
+            // A shader is one file: its metadata, and for each stage the program the compiler wrote.
+            ShaderBinary binary = ShaderBinaryReader.Read(shader.BinaryFile);
+            Assert.Equal(shader.Name, binary.Metadata.Name);
+            Assert.NotEmpty(binary.Metadata.Stages);
+            Assert.Equal(binary.Metadata.Stages.Length, binary.Programs.Length);
+            foreach (ShaderStageInfo stage in binary.Metadata.Stages)
             {
-                // The metadata names the compiled stage, next to itself.
-                Assert.Equal(shader.Name + (stage.Stage == ShaderStage.Vertex ? ".vs.cso" : ".ps.cso"), stage.CompiledFile);
-                var file = new FileInfo(Path.Combine(emit.OutputDirectory, stage.CompiledFile));
-                Assert.True(file.Exists && file.Length > 0, file.FullName);
-                Assert.Equal(Path.GetFileName(shader.SourceFile), stage.SourceFile);
+                Assert.True(binary.TryGetProgram(stage.Stage, out byte[]? code), stage.Profile);
+                AssertCompiled(version, stage, code!);
             }
         }
+
+        // Nothing else is left of the build: the source of each shader and its file.
+        string[] expected = shaders.SelectMany(shader => new[] { shader + ".hlsl", shader + ".shader" }).Order(StringComparer.Ordinal).ToArray();
+        string[] files = Directory.GetFiles(emit.OutputDirectory).Select(Path.GetFileName).Where(name => !name!.Contains(".listing.", StringComparison.Ordinal)).Order(StringComparer.Ordinal).ToArray()!;
+        Assert.Equal(expected, files);
+    }
+
+    /// <summary>
+    /// The bytes are a compiled program of the stage: they start as the container of the
+    /// version starts. From HLSL 4.0 on that is "DXBC", for fxc and for dxc. Before it a program
+    /// is the tokens of Direct3D 9, and the first is the version: 0xFFFE0300 for vs_3_0,
+    /// 0xFFFF0300 for ps_3_0.
+    /// </summary>
+    private static void AssertCompiled(HlslVersion version, ShaderStageInfo stage, byte[] code)
+    {
+        Assert.True(code.Length > 16, $"{stage.Profile}: {code.Length} bytes");
+        if (version.HasConstantBuffers)
+        {
+            Assert.Equal("DXBC", System.Text.Encoding.ASCII.GetString(code, 0, 4));
+            Assert.Equal(code.Length, BitConverter.ToInt32(code, 24));
+            return;
+        }
+        string[] parts = stage.Profile.Split('_');
+        uint token = (stage.Stage == ShaderStage.Vertex ? 0xFFFE0000u : 0xFFFF0000u) | (uint.Parse(parts[1]) << 8) | uint.Parse(parts[2]);
+        Assert.Equal(token, BitConverter.ToUInt32(code, 0));
     }
 
     [Theory]
@@ -168,8 +195,10 @@ public sealed class HlslTargetTests
         HlslEmitResult emit = HlslTestEnvironment.Emit("Textured");
         HlslShaderOutput shader = Assert.Single(emit.Shaders);
         Assert.Equal("Textured", shader.Name);
-        string[] files = Directory.GetFiles(emit.OutputDirectory).Select(Path.GetFileName).Where(name => !name!.EndsWith(".cso", StringComparison.Ordinal)).Order(StringComparer.Ordinal).ToArray()!;
-        Assert.Equal(new[] { "Textured.hlsl", "Textured.shadermeta" }, files);
+        Assert.Equal("Textured.hlsl", Path.GetFileName(shader.SourceFile));
+        Assert.Equal("Textured.shader", Path.GetFileName(shader.BinaryFile));
+        string[] files = Directory.GetFiles(emit.OutputDirectory).Select(Path.GetFileName).Where(name => name!.EndsWith(".hlsl", StringComparison.Ordinal)).ToArray()!;
+        Assert.Equal(new[] { "Textured.hlsl" }, files);
     }
 
     [Fact]
@@ -509,6 +538,7 @@ public sealed class HlslTargetTests
     public void The_same_project_is_written_the_same_way_twice()
     {
         var written = new List<string>();
+        var described = new List<byte[][]>();
         foreach (string name in new[] { "Features-first", "Features-again" })
         {
             string output = Path.Combine(HlslTestEnvironment.ArtifactsDirectory, name);
@@ -516,11 +546,16 @@ public sealed class HlslTargetTests
             HlslCompileResult compiled = HlslCompiler.Compile(HlslTestEnvironment.ProjectDirectory("Features"), output, new HlslEmitterOptions { Platform = HlslTestEnvironment.Find(HlslTestEnvironment.PlatformName) });
             Assert.True(compiled.Success, string.Join("\n", compiled.Diagnostics));
             written.Add(output);
+
+            // What is saved about each shader, as the bytes of its file before any stage is compiled.
+            described.Add(compiled.Emit!.Shaders.Select(shader => ShaderBinaryWriter.Write(new ShaderBinaryDesc { Metadata = shader.Metadata })).ToArray());
         }
-        foreach (string file in new[] { "Features.hlsl", "Features.shadermeta", "Flat.hlsl", "Flat.shadermeta" })
+        foreach (string file in new[] { "Features.hlsl", "Flat.hlsl" })
         {
             Assert.Equal(File.ReadAllBytes(Path.Combine(written[0], file)), File.ReadAllBytes(Path.Combine(written[1], file)));
         }
+        Assert.Equal(2, described[0].Length);
+        Assert.Equal(described[0], described[1]);
         Assert.Equal(HlslTestEnvironment.Source("Features", "Features"), File.ReadAllText(Path.Combine(written[1], "Features.hlsl")));
     }
 
@@ -691,23 +726,30 @@ public sealed class HlslTargetTests
 
         TestEnvironment.CommandLineResult result = TestEnvironment.CommandLine(HlslTestEnvironment.ProjectDirectory("Simple"), "--target", "hlsl", "-o", output);
         Assert.True(result.ExitCode == 0, result.Output + result.Error);
-        foreach (string file in new[] { "Simple.hlsl", "Simple.shadermeta", "Simple.vs.cso", "Simple.ps.cso" })
+        foreach (string file in new[] { "Simple.hlsl", "Simple.shader" })
         {
             Assert.True(File.Exists(Path.Combine(output, file)), file);
             Assert.Contains(file, result.Output);
         }
 
+        // The source of the shader and its one file, and nothing else.
+        Assert.Equal(new[] { "Simple.hlsl", "Simple.shader" }, Directory.GetFiles(output).Select(Path.GetFileName).Order(StringComparer.Ordinal).ToArray());
+
         // Without --platform the version is HLSL 5.0.
         Assert.Contains("// Simple: HLSL 5.0,", File.ReadAllText(Path.Combine(output, "Simple.hlsl")));
-        ShaderMetadata metadata = ShaderMetadataReader.Read(Path.Combine(output, "Simple.shadermeta"));
+        ShaderBinary binary = ShaderBinaryReader.Read(Path.Combine(output, "Simple.shader"));
+        ShaderMetadata metadata = binary.Metadata;
         Assert.Equal("5.0", metadata.LanguageVersion);
         Assert.True(metadata.TryGetStage(ShaderStage.Pixel, out ShaderStageInfo pixel));
         Assert.Equal("ps_5_0", pixel.Profile);
-        Assert.Equal("Simple.ps.cso", pixel.CompiledFile);
+        Assert.True(binary.TryGetProgram(ShaderStage.Vertex, out byte[]? vertexCode));
+        Assert.True(binary.TryGetProgram(ShaderStage.Pixel, out byte[]? pixelCode));
+        Assert.Equal("DXBC", System.Text.Encoding.ASCII.GetString(vertexCode!, 0, 4));
+        Assert.Equal("DXBC", System.Text.Encoding.ASCII.GetString(pixelCode!, 0, 4));
     }
 
     [Fact]
-    public void A_stage_the_compiler_refuses_is_a_failed_build_with_the_files_written()
+    public void A_stage_the_compiler_refuses_is_a_failed_build_with_the_HLSL_written_and_no_file_of_the_shader()
     {
         // The pixel function of this shader is longer than a pixel shader of HLSL 2.0 can be.
         HlslTestEnvironment.SkipWithoutCompiler("hlsl-2.0");
@@ -719,12 +761,13 @@ public sealed class HlslTargetTests
         Assert.Contains("CS2X8003", result.Error);
         Assert.Contains("ps_2_0", result.Error);
         Assert.True(File.Exists(Path.Combine(output, "Features.hlsl")));
-        Assert.True(File.Exists(Path.Combine(output, "Features.shadermeta")));
-        Assert.False(File.Exists(Path.Combine(output, "Features.ps.cso")));
 
-        // The metadata does not name a stage that was not compiled.
-        ShaderMetadata metadata = ShaderMetadataReader.Read(Path.Combine(output, "Features.shadermeta"));
-        Assert.All(metadata.Stages, stage => Assert.Equal("", stage.CompiledFile));
+        // A shader with a stage that was not compiled has no file, and nothing of the stage that was compiled is left.
+        Assert.False(File.Exists(Path.Combine(output, "Features.shader")));
+        Assert.DoesNotContain(Directory.GetFiles(output), file => file.EndsWith(".compiled", StringComparison.Ordinal));
+
+        // The other shader of the project is short enough: it is built all the same.
+        Assert.Equal(new[] { "Features.hlsl", "Flat.hlsl", "Flat.shader" }, Directory.GetFiles(output).Select(Path.GetFileName).Order(StringComparer.Ordinal).ToArray());
     }
 
     [Theory]

@@ -853,8 +853,8 @@ public static class Program
         JavaBuildResult built = JavaBuilder.Build(compiled.Emit);
         if (!built.Success || built.JarFile == null)
         {
-            // Without a JDK nothing was compiled: the message says what was looked for.
-            if (built.Toolchain == null) Console.Error.WriteLine("cs2x: the program was written and cannot be built here.");
+            // Without a JDK, or with one that is too old, nothing was compiled: the message says what was looked for or found.
+            if (built.Toolchain == null || built.CommandLine == null) Console.Error.WriteLine("cs2x: the program was written and cannot be built here.");
             else Console.Error.WriteLine("cs2x: building with javac failed.");
             Console.Error.Write(built.Output);
             return ExitBuildError;
@@ -1077,7 +1077,7 @@ public static class Program
         return reason == null ? null : $"cs2x: option '{option}' is not for target 'hlsl': {reason}.";
     }
 
-    /// <summary>"cs2x --target hlsl": writes the shaders of the project as HLSL with their metadata, and compiles their stages.</summary>
+    /// <summary>"cs2x --target hlsl": writes the shaders of the project as HLSL, compiles their stages, and writes each shader as one file with its metadata and its compiled programs.</summary>
     private static int BuildHlsl(string project, string? projectName, string? output, Platform? given, List<string> written, string? compiler, bool debug, bool quiet)
     {
         foreach (string option in written)
@@ -1141,7 +1141,6 @@ public static class Program
             foreach (HlslShaderOutput shader in compiled.Emit.Shaders)
             {
                 Console.WriteLine("cs2x: wrote " + shader.SourceFile);
-                Console.WriteLine("cs2x: wrote " + shader.MetadataFile);
             }
         }
 
@@ -1154,8 +1153,8 @@ public static class Program
         if (built.Success) return ExitSuccess;
 
         Console.Error.WriteLine(built.CompilerMissing
-            ? "cs2x: the shaders were written and not all of their stages could be compiled here."
-            : $"cs2x: {built.Diagnostics.Count(d => d.IsError)} error(s). The shaders were written and not all of their stages were compiled.");
+            ? "cs2x: the HLSL of the shaders was written and not all of their stages could be compiled here. A shader without all of its stages has no file."
+            : $"cs2x: {built.Diagnostics.Count(d => d.IsError)} error(s). The HLSL of the shaders was written and not all of their stages were compiled. A shader without all of its stages has no file.");
         return ExitBuildError;
     }
 
@@ -1292,9 +1291,11 @@ public static class Program
 
         // The JDK, which compiles and runs a program of the target java.
         JavaToolchain? jdk = JavaToolchain.Find();
-        Console.WriteLine(jdk != null
-            ? $"javac: {jdk.Compiler} (Java {jdk.Version ?? "of an unknown version"}, found through {jdk.Source}); builds and runs the target {JavaCompiler.Target.Name}"
-            : "javac: not found. " + JavaToolchain.MissingMessage());
+        Console.WriteLine(jdk == null
+            ? "javac: not found. " + JavaToolchain.MissingMessage()
+            : jdk.Problem != null
+                ? $"javac: {jdk.Compiler} (Java {jdk.Version}, found through {jdk.Source}); not used: the target {JavaCompiler.Target.Name} needs a JDK {JavaBuilder.Release} or later"
+                : $"javac: {jdk.Compiler} (Java {jdk.Version ?? "of an unknown version"}, found through {jdk.Source}); builds and runs the target {JavaCompiler.Target.Name}");
 
         // The Pythons, which run a program of the target python: one for each of its platforms.
         foreach (PythonPlatform each in PlatformCatalog.All.OfType<PythonPlatform>())
@@ -1453,10 +1454,11 @@ public static class Program
                                          hlsl (HLSL source: the shaders of a project, which has
                                          no Main. Each class that derives from CS2X.Shader and
                                          is marked [ShaderEmit] is one file, <Class>.hlsl, with
-                                         its vertex and its pixel function, and a file of
-                                         metadata next to it, <Class>.shadermeta, which says
-                                         what the shader reads and writes; fxc or dxc compiles
-                                         each stage: <Class>.vs.cso, <Class>.ps.cso).
+                                         its vertex and its pixel function; fxc or dxc compiles
+                                         each stage, and the shader is one binary file,
+                                         <Class>.shader: a header, the metadata, which says
+                                         what the shader reads and writes, and the compiled
+                                         program of each stage).
                                          Default: c.
                   --platform <name>      the platform the program is for: a system or a host,
                                          without its processor (--arch).
@@ -1895,8 +1897,9 @@ public static class Program
             javac refused the program, for the target python, no Python of the platform to
             run the program with, for the target brightscript, no node.js or no brs-node to
             run the program in or, for the target hlsl, a stage that fxc or dxc did not compile
-            or a compiler that was not found (the HLSL and the metadata are written all the
-            same). With --run, the exit code of the program when that is not 0.
+            or a compiler that was not found (the HLSL is written all the same, and a shader
+            without all of its stages has no .shader file). With --run, the exit code of the
+            program when that is not 0.
             """);
     }
 }

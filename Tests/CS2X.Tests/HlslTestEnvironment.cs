@@ -11,7 +11,8 @@ namespace CS2X.Tests;
 
 /// <summary>
 /// What the tests of the HLSL target share: writing a test shader project (Tests/Shaders) as
-/// HLSL once per version, and compiling its stages.
+/// HLSL once per version, and building its shaders: compiling the stages and writing each
+/// shader as one file.
 ///
 /// The stages are compiled by the compilers "cs2x --target hlsl" uses, found the way it finds
 /// them (HlslToolchain): fxc and dxc of the Windows SDK, and for the pixel shaders of HLSL 1.1
@@ -84,10 +85,23 @@ internal static class HlslTestEnvironment
         return File.ReadAllText(Shader(project, shader, platform).SourceFile);
     }
 
-    /// <summary>The metadata of one shader of a project, read back from its file.</summary>
+    /// <summary>
+    /// The metadata of one shader of a project, as a program reads it: what the emitter described,
+    /// written as the file of a shader without programs and read back. It needs no compiler,
+    /// and it is the same whether or not another test has built the shader.
+    /// </summary>
     public static ShaderMetadata Metadata(string project, string shader, string platform = PlatformName)
     {
-        return ShaderMetadataReader.Read(Shader(project, shader, platform).MetadataFile);
+        return ShaderBinaryReader.ReadMetadata(ShaderBinaryWriter.Write(new ShaderBinaryDesc { Metadata = Shader(project, shader, platform).Metadata }));
+    }
+
+    /// <summary>The file of one shader of a project, built as "cs2x --target hlsl" builds it and read back. Skips the test without the compiler of the version.</summary>
+    public static ShaderBinary Binary(string project, string shader, string platform = PlatformName)
+    {
+        SkipWithoutCompiler(platform);
+        HlslBuildResult built = Build(project, platform);
+        Assert.True(built.Success, string.Join("\n", built.Diagnostics));
+        return ShaderBinaryReader.Read(Shader(project, shader, platform).BinaryFile);
     }
 
     /// <summary>Skips the test when a stage of the version has no compiler on this machine.</summary>
@@ -100,7 +114,7 @@ internal static class HlslTestEnvironment
         }
     }
 
-    /// <summary>Compiles the stages of the shaders of a project, once, as "cs2x --target hlsl" does.</summary>
+    /// <summary>Compiles the stages of the shaders of a project and writes the file of each shader, once, as "cs2x --target hlsl" does.</summary>
     public static HlslBuildResult Build(string project, string platform = PlatformName)
     {
         HlslEmitResult emit = Emit(project, platform);
@@ -121,7 +135,7 @@ internal static class HlslTestEnvironment
 
         ShaderStageInfo info = Assert.Single(output.Metadata.Stages, each => each.Stage == stage);
         string name = Path.Combine(Path.GetDirectoryName(output.SourceFile)!, shader + (stage == ShaderStage.Vertex ? ".vs" : ".ps") + ".listing");
-        var build = new HlslStageBuild(output.SourceFile, profile, info.EntryPoint, name + ".cso") { ListingFile = name + ".txt" };
+        var build = new HlslStageBuild(output.SourceFile, profile, info.EntryPoint, name + ".compiled") { ListingFile = name + ".txt" };
         ProcessResult result = HlslToolchain.Compile(compiler!, build);
         Assert.True(result.Success, result.CommandLine + "\n" + result.Output);
         return TestEnvironment.NormalizeNewlines(File.ReadAllText(build.ListingFile));

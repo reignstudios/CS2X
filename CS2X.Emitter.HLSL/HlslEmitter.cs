@@ -16,11 +16,11 @@ public sealed class HlslEmitException : Exception
 /// <summary>One shader that was written: a class marked [ShaderEmit].</summary>
 public sealed class HlslShaderOutput
 {
-    public HlslShaderOutput(string name, string sourceFile, string metadataFile, ShaderMetadataDesc metadata)
+    public HlslShaderOutput(string name, string sourceFile, string binaryFile, ShaderMetadataDesc metadata)
     {
         Name = name;
         SourceFile = sourceFile;
-        MetadataFile = metadataFile;
+        BinaryFile = binaryFile;
         Metadata = metadata;
     }
 
@@ -30,17 +30,23 @@ public sealed class HlslShaderOutput
     /// <summary>The HLSL source: both stages in one file.</summary>
     public string SourceFile { get; }
 
-    /// <summary>The metadata of the shader (CS2X.Shaders), next to the source.</summary>
-    public string MetadataFile { get; }
+    /// <summary>
+    /// The file of the shader (CS2X.Shaders, <see cref="ShaderBinaryFormat"/>), next to the
+    /// source: one binary with a header, the metadata and the compiled program of each stage.
+    /// <see cref="HlslBuilder"/> writes it once every stage is compiled; before that, and for a
+    /// shader with a stage that was not compiled, there is no such file.
+    /// </summary>
+    public string BinaryFile { get; }
 
-    /// <summary>What the metadata file holds. <see cref="HlslBuilder"/> adds the compiled files to it.</summary>
-    public ShaderMetadataDesc Metadata { get; internal set; }
+    /// <summary>What the shader exposes: the metadata its file holds.</summary>
+    public ShaderMetadataDesc Metadata { get; }
 
-    /// <summary>The compiled vertex stage, once <see cref="HlslBuilder"/> has built it; null before, and for a shader without one.</summary>
-    public string? VertexFile { get; internal set; }
-
-    /// <summary>The compiled pixel stage, once <see cref="HlslBuilder"/> has built it; null before, and for a shader without one.</summary>
-    public string? PixelFile { get; internal set; }
+    /// <summary>
+    /// What <see cref="HlslBuilder"/> wrote as <see cref="BinaryFile"/>: the metadata with the
+    /// compiled program of each stage. Null before the shader is built, and for a shader with
+    /// a stage that was not compiled.
+    /// </summary>
+    public ShaderBinaryDesc? Binary { get; internal set; }
 }
 
 public sealed class HlslEmitResult
@@ -63,7 +69,9 @@ public sealed class HlslEmitResult
 /// A program of this target has no Main: it is the classes that derive from CS2X.Shader and
 /// are marked [ShaderEmit] (<see cref="IRProgram.Roots"/>). Each is written as one file of
 /// HLSL, "&lt;Class&gt;.hlsl", with everything of the classes it derives from as if it were one
-/// class, and its metadata next to it, "&lt;Class&gt;.shadermeta" (<see cref="HlslShaderWriter"/>).
+/// class (<see cref="HlslShaderWriter"/>), and what it exposes is described
+/// (<see cref="HlslShaderOutput.Metadata"/>). The file a program loads, "&lt;Class&gt;.shader",
+/// is written by <see cref="HlslBuilder"/>, which compiles the stages.
 /// </summary>
 public static class HlslEmitter
 {
@@ -117,8 +125,8 @@ public static class HlslEmitter
                 throw new HlslEmitException($"Two shaders are named '{name}' ('{root.Type.FullName}' is one of them): the files of a shader are named after its class, so every class marked [ShaderEmit] needs a name of its own.");
             }
             string sourceFile = Path.Combine(outputDirectory, name + ".hlsl");
-            string metadataFile = Path.Combine(outputDirectory, name + ShaderMetadataFormat.FileExtension);
-            written.Add((new HlslShaderOutput(name, sourceFile, metadataFile, writer.Metadata(name)), source));
+            string binaryFile = Path.Combine(outputDirectory, name + ShaderBinaryFormat.FileExtension);
+            written.Add((new HlslShaderOutput(name, sourceFile, binaryFile, writer.Metadata()), source));
         }
 
         // Nothing is written until every shader of the program could be.
@@ -127,7 +135,9 @@ public static class HlslEmitter
         foreach ((HlslShaderOutput output, string source) in written)
         {
             File.WriteAllText(output.SourceFile, source, encoding);
-            ShaderMetadataWriter.Write(output.Metadata, output.MetadataFile);
+
+            // The file of the shader from an earlier build is not of this source.
+            File.Delete(output.BinaryFile);
         }
         return new HlslEmitResult(outputDirectory, version, written.Select(each => each.Output).ToList());
     }

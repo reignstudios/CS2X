@@ -15,7 +15,7 @@ public sealed class HlslBuildResult
     /// <summary>What the compilers said: an error for a stage that was not compiled, a warning for what a compiler only remarked.</summary>
     public IReadOnlyList<CompilerDiagnostic> Diagnostics { get; }
 
-    /// <summary>The compiled stages that were written.</summary>
+    /// <summary>The files of the shaders that were written: one for each shader whose stages were all compiled.</summary>
     public IReadOnlyList<string> Files { get; }
 
     /// <summary>True when a stage was not compiled because this machine has no compiler for it.</summary>
@@ -25,10 +25,13 @@ public sealed class HlslBuildResult
 }
 
 /// <summary>
-/// Compiles the stages of the shaders that were written: "&lt;Class&gt;.vs.cso" and
-/// "&lt;Class&gt;.ps.cso" next to the source, with the compiler of the version
-/// (<see cref="HlslToolchain"/>). The metadata of a shader is written again once its stages
-/// are compiled: it then names the compiled files.
+/// Builds the shaders that were written: compiles the stages of each with the compiler of the
+/// version (<see cref="HlslToolchain"/>) and writes the shader as one file next to its
+/// source, "&lt;Class&gt;.shader" (CS2X.Shaders, <see cref="ShaderBinaryFormat"/>): a header,
+/// the metadata, and the compiled program of each stage. That file is all a program loads.
+///
+/// A compiler writes a stage to a file of its own, which is read and deleted again. A shader
+/// with a stage that was not compiled gets no file: half a shader is none.
 /// </summary>
 public static class HlslBuilder
 {
@@ -48,54 +51,56 @@ public static class HlslBuilder
         var reported = new HashSet<string>(StringComparer.Ordinal);
         foreach (HlslShaderOutput shader in emit.Shaders)
         {
-            ShaderMetadataDesc metadata = shader.Metadata;
-            ShaderStageInfo[] stages = metadata.Stages ?? Array.Empty<ShaderStageInfo>();
-            bool complete = true;
-            for (int i = 0; i < stages.Length; i++)
+            ShaderStageInfo[] stages = shader.Metadata.Stages ?? Array.Empty<ShaderStageInfo>();
+            var programs = new List<ShaderProgram>();
+            foreach (ShaderStageInfo stage in stages)
             {
-                ShaderStageInfo stage = stages[i];
                 string? compiler = HlslToolchain.CompilerFor(stage.Profile, options.Compiler);
                 if (compiler == null)
                 {
                     missing = true;
-                    complete = false;
                     string message = HlslToolchain.MissingMessage(stage.Profile, options.Compiler);
                     if (reported.Add(message)) diagnostics.Add(CompilerDiagnostic.Error(HlslCompiler.BuildErrorId, message));
                     continue;
                 }
 
-                string compiled = Path.Combine(emit.OutputDirectory, shader.Name + (stage.Stage == ShaderStage.Vertex ? ".vs.cso" : ".ps.cso"));
-                var build = new HlslStageBuild(shader.SourceFile, stage.Profile, stage.EntryPoint, compiled) { Debug = options.Debug };
-                ProcessResult result = HlslToolchain.Compile(compiler, build);
-                if (!result.Success || !File.Exists(compiled))
+                // What the compiler writes for the stage: read into the file of the shader, and not kept.
+                string compiled = Path.Combine(emit.OutputDirectory, shader.Name + (stage.Stage == ShaderStage.Vertex ? ".vs" : ".ps") + ".compiled");
+                try
                 {
-                    complete = false;
-                    string said = result.TimedOut ? "the compiler did not finish within the time limit" : result.Output.Trim();
-                    diagnostics.Add(CompilerDiagnostic.Error(HlslCompiler.BuildErrorId,
-                        $"{Path.GetFileName(compiler)} did not compile the {(stage.Stage == ShaderStage.Vertex ? "vertex" : "pixel")} function '{stage.EntryPoint}' of shader '{shader.Name}' for {stage.Profile}:{Environment.NewLine}{said}"));
-                    continue;
-                }
-
-                foreach (string line in result.Output.Split('\n'))
-                {
-                    // What a compiler remarks about HLSL that it compiled: "file(3,5): warning X3206: ...".
-                    string text = line.Trim();
-                    if (text.Contains("warning X", StringComparison.Ordinal) || text.Contains(": warning:", StringComparison.Ordinal))
+                    var build = new HlslStageBuild(shader.SourceFile, stage.Profile, stage.EntryPoint, compiled) { Debug = options.Debug };
+                    ProcessResult result = HlslToolchain.Compile(compiler, build);
+                    if (!result.Success || !File.Exists(compiled))
                     {
-                        diagnostics.Add(new CompilerDiagnostic(HlslCompiler.BuildErrorId, CompilerDiagnosticSeverity.Warning, $"{stage.Profile} of shader '{shader.Name}': {text}"));
+                        string said = result.TimedOut ? "the compiler did not finish within the time limit" : result.Output.Trim();
+                        diagnostics.Add(CompilerDiagnostic.Error(HlslCompiler.BuildErrorId,
+                            $"{Path.GetFileName(compiler)} did not compile the {(stage.Stage == ShaderStage.Vertex ? "vertex" : "pixel")} function '{stage.EntryPoint}' of shader '{shader.Name}' for {stage.Profile}:{Environment.NewLine}{said}"));
+                        continue;
                     }
-                }
 
-                files.Add(compiled);
-                stage.CompiledFile = Path.GetFileName(compiled);
-                stages[i] = stage;
-                if (stage.Stage == ShaderStage.Vertex) shader.VertexFile = compiled;
-                else shader.PixelFile = compiled;
+                    foreach (string line in result.Output.Split('\n'))
+                    {
+                        // What a compiler remarks about HLSL that it compiled: "file(3,5): warning X3206: ...".
+                        string text = line.Trim();
+                        if (text.Contains("warning X", StringComparison.Ordinal) || text.Contains(": warning:", StringComparison.Ordinal))
+                        {
+                            diagnostics.Add(new CompilerDiagnostic(HlslCompiler.BuildErrorId, CompilerDiagnosticSeverity.Warning, $"{stage.Profile} of shader '{shader.Name}': {text}"));
+                        }
+                    }
+
+                    programs.Add(new ShaderProgram { Stage = stage.Stage, Code = File.ReadAllBytes(compiled) });
+                }
+                finally
+                {
+                    File.Delete(compiled);
+                }
             }
 
-            metadata.Stages = stages;
-            shader.Metadata = metadata;
-            if (complete) ShaderMetadataWriter.Write(metadata, shader.MetadataFile);
+            if (programs.Count != stages.Length) continue;
+            var binary = new ShaderBinaryDesc { Metadata = shader.Metadata, Programs = programs.ToArray() };
+            ShaderBinaryWriter.Write(binary, shader.BinaryFile);
+            shader.Binary = binary;
+            files.Add(shader.BinaryFile);
         }
         return new HlslBuildResult(diagnostics, files, missing);
     }

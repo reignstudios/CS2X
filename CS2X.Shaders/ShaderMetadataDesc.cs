@@ -2,8 +2,9 @@ namespace CS2X.Shaders
 {
     /// <summary>
     /// What is saved about a shader: everything a program needs to know to use it, and where each
-    /// part lies (slots, offsets, sizes). Whoever compiles a shader fills one in and gives it to
-    /// <see cref="ShaderMetadataWriter"/>. Nothing here belongs to one shader language.
+    /// part lies (slots, offsets, sizes). Whoever compiles a shader fills one in and gives it,
+    /// with the compiled programs, to <see cref="ShaderBinaryWriter"/> (<see cref="ShaderBinaryDesc"/>).
+    /// Nothing here belongs to one shader language.
     ///
     /// An array that is left null is saved as an empty one, and so is a text.
     /// </summary>
