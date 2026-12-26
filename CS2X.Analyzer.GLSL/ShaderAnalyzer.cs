@@ -1,0 +1,1022 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Collections.Immutable;
+using System.Linq;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Diagnostics;
+using Microsoft.CodeAnalysis.Operations;
+
+namespace CS2X.Analyzer.GLSL;
+
+/// <summary>
+/// The rules only a shader has (CS2X1050 to CS2X1058). GLSL has functions, structs and numbers
+/// and nothing else, so beyond what every target leaves out a shader project has:
+///
+///   Classes only as shaders (a class that derives from CS2X.Shader) and as static classes.
+///   No objects: no class is the type of a value, nothing is made with "new" but a struct.
+///   No exceptions, no delegates, no strings, no arrays made in a function, no jumps.
+///   No recursion: GLSL writes every call into the function that makes it.
+///   Only the types GLSL has: bool, int, uint, float, the vectors and matrices of CS2X,
+///   enums, and structs of those.
+///   A stage function ([Vertex], [Pixel]) that reads and returns the structs of its stage, and
+///   structs of a stage whose fields say what they are ([Position], [TexCoord(0)]).
+///   Fields of a shader that are constants, constant buffers, textures and samplers, which a
+///   shader reads and never writes.
+///   What the version of GLSL the project is built for has (<see cref="ShaderVersion"/>).
+///
+/// The core library is not checked: it is the declarations of GLSL itself. It is the project
+/// that declares System.Object.
+/// </summary>
+[DiagnosticAnalyzer(LanguageNames.CSharp)]
+public sealed class ShaderAnalyzer : DiagnosticAnalyzer
+{
+    private static readonly string[] Semantics =
+    {
+        "Position", "Normal", "Tangent", "Binormal", "TexCoord", "Color", "BlendWeight", "BlendIndices", "Target", "Depth", "Semantic"
+    };
+
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } = ImmutableArray.Create(
+        Rules.ShaderClass, Rules.ClassValue, Rules.ShaderFeature, Rules.Recursion, Rules.ShaderVersion,
+        Rules.ShaderType, Rules.StageMethod, Rules.StageStruct, Rules.ShaderMember);
+
+    public override void Initialize(AnalysisContext context)
+    {
+        context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.Analyze | GeneratedCodeAnalysisFlags.ReportDiagnostics);
+        context.EnableConcurrentExecution();
+        context.RegisterCompilationStartAction(start =>
+        {
+            INamedTypeSymbol objectType = start.Compilation.GetSpecialType(SpecialType.System_Object);
+            if (SymbolEqualityComparer.Default.Equals(objectType.ContainingAssembly, start.Compilation.Assembly)) return;
+
+            var state = new State(start.Compilation);
+            start.RegisterSymbolAction(state.Type, SymbolKind.NamedType);
+            start.RegisterSymbolAction(state.Field, SymbolKind.Field);
+            start.RegisterSymbolAction(state.Method, SymbolKind.Method);
+            start.RegisterSymbolAction(state.Property, SymbolKind.Property);
+            start.RegisterOperationAction(state.Operation,
+                OperationKind.VariableDeclarator, OperationKind.ObjectCreation, OperationKind.ArrayCreation, OperationKind.Try, OperationKind.Throw,
+                OperationKind.Lock, OperationKind.Using, OperationKind.UsingDeclaration, OperationKind.Branch, OperationKind.Labeled, OperationKind.Loop,
+                OperationKind.DelegateCreation, OperationKind.LocalFunction, OperationKind.IsType, OperationKind.InterpolatedString, OperationKind.Literal,
+                OperationKind.InstanceReference, OperationKind.SimpleAssignment, OperationKind.CompoundAssignment, OperationKind.Increment,
+                OperationKind.Decrement, OperationKind.Argument, OperationKind.FieldInitializer, OperationKind.Invocation, OperationKind.PropertyReference,
+                OperationKind.FieldReference, OperationKind.Binary, OperationKind.Unary, OperationKind.Conversion, OperationKind.ArrayElementReference);
+            start.RegisterCompilationEndAction(state.End);
+        });
+    }
+
+    private sealed class State
+    {
+        private readonly ShaderVersion _version;
+
+        /// <summary>The calls each method of the project makes: the method called, and whether the call is virtual.</summary>
+        private readonly ConcurrentDictionary<IMethodSymbol, ConcurrentBag<(IMethodSymbol Target, bool IsVirtual)>> _calls = new(SymbolEqualityComparer.Default);
+
+        private readonly ConcurrentBag<IMethodSymbol> _methods = new();
+
+        public State(Compilation compilation)
+        {
+            _version = ShaderVersion.Of(compilation);
+        }
+
+        // -----------------------------------------------------------------------------------------
+        // What the types of CS2X.CoreLib.GLSL are
+        // -----------------------------------------------------------------------------------------
+
+        private static bool InCS2X(ISymbol symbol) => symbol.ContainingNamespace is { Name: "CS2X", ContainingNamespace.IsGlobalNamespace: true };
+
+        private static AttributeData? Attribute(ISymbol symbol, string name)
+        {
+            foreach (AttributeData attribute in symbol.GetAttributes())
+            {
+                if (attribute.AttributeClass is { } type && type.Name == name + "Attribute" && InCS2X(type)) return attribute;
+            }
+            return null;
+        }
+
+        private static bool Has(ISymbol symbol, string name) => Attribute(symbol, name) != null;
+
+        private static bool IsShader(ITypeSymbol? type)
+        {
+            for (ITypeSymbol? each = type; each != null; each = each.BaseType)
+            {
+                if (each.Name == "Shader" && InCS2X(each)) return true;
+            }
+            return false;
+        }
+
+        private static bool IsAttribute(ITypeSymbol? type)
+        {
+            for (ITypeSymbol? each = type?.BaseType; each != null; each = each.BaseType)
+            {
+                if (each.Name == "Attribute" && each.ContainingNamespace is { Name: "System" }) return true;
+            }
+            return false;
+        }
+
+        private static bool IsTexture(ITypeSymbol type) => InCS2X(type) && type.Name is "Texture2D" or "Texture3D" or "TextureCube" or "Texture2DArray";
+
+        private static bool IsSampler(ITypeSymbol type) => InCS2X(type) && type.Name == "SamplerState";
+
+        /// <summary>A number, or a vector of the core library (Float3, Int2, Bool4).</summary>
+        private static bool IsScalarOrVector(ITypeSymbol type)
+        {
+            if (type.SpecialType is SpecialType.System_Boolean or SpecialType.System_Int32 or SpecialType.System_UInt32 or SpecialType.System_Single) return true;
+            if (!InCS2X(type) || type.TypeKind != TypeKind.Struct) return false;
+            string name = type.Name;
+            foreach (string scalar in new[] { "Float", "UInt", "Int", "Bool" })
+            {
+                if (name.Length == scalar.Length + 1 && name.StartsWith(scalar, StringComparison.Ordinal) && name[name.Length - 1] is >= '2' and <= '4') return true;
+            }
+            return false;
+        }
+
+        /// <summary>A number, a vector or a matrix: what one constant is.</summary>
+        private static bool IsValue(ITypeSymbol type)
+        {
+            if (IsScalarOrVector(type) || type.TypeKind == TypeKind.Enum) return true;
+            if (type.SpecialType is SpecialType.System_Double or SpecialType.System_Int64 or SpecialType.System_UInt64) return true;
+            return InCS2X(type) && type.TypeKind == TypeKind.Struct && type.Name.StartsWith("Float", StringComparison.Ordinal) && type.Name.Contains("x");
+        }
+
+        /// <summary>What an array can be made of: a value, or a struct of the program (not a texture, a sampler or another type of the core library).</summary>
+        private static bool IsElement(ITypeSymbol type)
+        {
+            if (IsValue(type)) return true;
+            return type.TypeKind == TypeKind.Struct && !InCS2X(type) && type.SpecialType == SpecialType.None
+                && type is not INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T };
+        }
+
+        /// <summary>
+        /// True where a struct holds <paramref name="target"/> through its fields. C# refuses a
+        /// struct that has itself as a field and takes one that has an array of itself, since an
+        /// array of C# is a reference. An array of GLSL is the elements themselves.
+        /// </summary>
+        private static bool Holds(ITypeSymbol type, ITypeSymbol target, HashSet<ITypeSymbol> seen)
+        {
+            while (type is IArrayTypeSymbol array) type = array.ElementType;
+            if (SymbolEqualityComparer.Default.Equals(type, target)) return true;
+            if (type.TypeKind != TypeKind.Struct || InCS2X(type) || type.SpecialType != SpecialType.None || !seen.Add(type)) return false;
+            foreach (IFieldSymbol field in type.GetMembers().OfType<IFieldSymbol>())
+            {
+                if (!field.IsStatic && !field.IsConst && Holds(field.Type, target, seen)) return true;
+            }
+            return false;
+        }
+
+        // -----------------------------------------------------------------------------------------
+        // Types
+        // -----------------------------------------------------------------------------------------
+
+        /// <summary>Reports a type that nothing in a shader can have. <paramref name="role"/> is what it is the type of.</summary>
+        private void CheckType(Action<Diagnostic> report, ITypeSymbol? type, Location location, string role, bool arrayAllowed = false, bool resourceAllowed = false)
+        {
+            if (type == null || type.TypeKind is TypeKind.TypeParameter or TypeKind.Error) return;
+            string name = type.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat);
+
+            switch (type.SpecialType)
+            {
+                case SpecialType.System_Void:
+                case SpecialType.System_Boolean:
+                case SpecialType.System_Int32:
+                case SpecialType.System_Single:
+                    return;
+                case SpecialType.System_UInt32:
+                    return;
+                case SpecialType.System_Double:
+                    if (!_version.IsAtLeast(400, 0)) report(Diagnostic.Create(Rules.ShaderVersion, location, "'double'", ShaderVersion.Needed(400, 0), _version.ToString(), ""));
+                    return;
+                case SpecialType.System_Int64:
+                case SpecialType.System_UInt64:
+                    report(Diagnostic.Create(Rules.ShaderType, location, name, "GLSL has no integer of 64 bits; use int or uint"));
+                    return;
+                case SpecialType.System_Byte:
+                case SpecialType.System_SByte:
+                case SpecialType.System_Int16:
+                case SpecialType.System_UInt16:
+                    report(Diagnostic.Create(Rules.ShaderType, location, name, "GLSL has no integer smaller than 32 bits; use int or uint"));
+                    return;
+                case SpecialType.System_Char:
+                case SpecialType.System_String:
+                    report(Diagnostic.Create(Rules.ShaderType, location, name, "GLSL has no text"));
+                    return;
+                case SpecialType.System_Object:
+                    report(Diagnostic.Create(Rules.ClassValue, location, name, role));
+                    return;
+                case SpecialType.System_Decimal:
+                case SpecialType.System_IntPtr:
+                case SpecialType.System_UIntPtr:
+                    report(Diagnostic.Create(Rules.ShaderType, location, name, "a shader has bool, int, uint, float, the vectors and matrices of CS2X, enums and structs of those"));
+                    return;
+            }
+
+            switch (type.TypeKind)
+            {
+                case TypeKind.Array:
+                    if (!arrayAllowed)
+                    {
+                        report(Diagnostic.Create(Rules.ShaderType, location, name, $"an array cannot be the type of a {role}: GLSL has no array without a length, so an array is a local made where it is declared ('float[] w = new float[3];'), or a field of a shader or of a struct with [ArrayLength(n)]"));
+                    }
+                    else if (!IsElement(((IArrayTypeSymbol)type).ElementType) || ((IArrayTypeSymbol)type).Rank != 1)
+                    {
+                        report(Diagnostic.Create(Rules.ShaderType, location, name, "an array of a shader has one dimension and is an array of numbers, vectors, matrices or structs of those"));
+                    }
+                    else
+                    {
+                        CheckType(report, ((IArrayTypeSymbol)type).ElementType, location, role);
+                    }
+                    return;
+                case TypeKind.Class:
+                    report(Diagnostic.Create(Rules.ClassValue, location, name, role));
+                    return;
+                case TypeKind.Delegate:
+                    report(Diagnostic.Create(Rules.ShaderFeature, location, "A delegate", "GLSL has no value that is a function"));
+                    return;
+                case TypeKind.Pointer:
+                case TypeKind.Dynamic:
+                case TypeKind.Interface:
+                    // The rules every target has report these.
+                    return;
+                case TypeKind.Enum:
+                    return;
+            }
+
+            if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T })
+            {
+                report(Diagnostic.Create(Rules.ShaderType, location, name, "GLSL has no value that may be missing"));
+                return;
+            }
+            if ((IsTexture(type) || IsSampler(type)) && !resourceAllowed)
+            {
+                report(Diagnostic.Create(Rules.ShaderMember, location, name, $"a texture or a sampler cannot be the type of a {role}: it is what a program gives the shader, so it is a field of the shader and nothing else"));
+                return;
+            }
+            Requires(report, type, location, $"'{name}'");
+        }
+
+        public void Type(SymbolAnalysisContext context)
+        {
+            var type = (INamedTypeSymbol)context.Symbol;
+            if (type.IsImplicitlyDeclared || type.Locations.Length == 0) return;
+            Location location = type.Locations[0];
+
+            if (Has(type, "ShaderEmit") && (!IsShader(type) || type.IsAbstract))
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Rules.ShaderMember, location, type.Name,
+                    type.IsAbstract ? "an abstract class cannot be marked [ShaderEmit]: a shader that is written out has every function it calls" : "only a class that derives from CS2X.Shader can be marked [ShaderEmit]"));
+            }
+
+            switch (type.TypeKind)
+            {
+                case TypeKind.Class:
+                    if (type.IsStatic || IsAttribute(type)) return;
+                    if (!IsShader(type))
+                    {
+                        context.ReportDiagnostic(Diagnostic.Create(Rules.ShaderClass, location, type.Name));
+                        return;
+                    }
+                    if (type.IsGenericType)
+                    {
+                        context.ReportDiagnostic(Diagnostic.Create(Rules.ShaderMember, location, type.Name, "a shader cannot be generic: it is written out as one program"));
+                    }
+                    if (Has(type, "ShaderEmit") && !type.IsAbstract) CheckStages(context, type, location);
+                    break;
+                case TypeKind.Struct:
+                    CheckStageStruct(context, type);
+                    break;
+                case TypeKind.Delegate:
+                    context.ReportDiagnostic(Diagnostic.Create(Rules.ShaderFeature, location, "A delegate", "GLSL has no value that is a function"));
+                    break;
+                case TypeKind.Enum:
+                    if (type.EnumUnderlyingType is { SpecialType: not (SpecialType.System_Int32 or SpecialType.System_UInt32) } underlying)
+                    {
+                        context.ReportDiagnostic(Diagnostic.Create(Rules.ShaderType, location, underlying.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat),
+                            $"an enum is an int or a uint in GLSL, so '{type.Name}' cannot have another type under it"));
+                    }
+                    else if (type.EnumUnderlyingType?.SpecialType == SpecialType.System_UInt32)
+                    {
+                        CheckType(context.ReportDiagnostic, type.EnumUnderlyingType, location, "enum");
+                    }
+                    break;
+            }
+        }
+
+        /// <summary>A shader that is written out has a vertex function or a pixel function, and one of each at most.</summary>
+        private static void CheckStages(SymbolAnalysisContext context, INamedTypeSymbol type, Location location)
+        {
+            foreach (string stage in new[] { "Vertex", "Pixel" })
+            {
+                var found = new List<IMethodSymbol>();
+                for (INamedTypeSymbol? each = type; each != null; each = each.BaseType)
+                {
+                    foreach (IMethodSymbol method in each.GetMembers().OfType<IMethodSymbol>())
+                    {
+                        if (!Has(method, stage)) continue;
+
+                        // A method and what it overrides are one function.
+                        IMethodSymbol first = method;
+                        while (first.OverriddenMethod != null) first = first.OverriddenMethod;
+                        if (!found.Any(other => SymbolEqualityComparer.Default.Equals(other, first))) found.Add(first);
+                    }
+                }
+                if (found.Count > 1)
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, location, type.Name,
+                        $"the shader has more than one method marked [{stage}] ({string.Join(", ", found.Select(method => method.Name))}); a shader has one {stage.ToLowerInvariant()} function"));
+                }
+            }
+
+            bool any = false;
+            for (INamedTypeSymbol? each = type; each != null && !any; each = each.BaseType)
+            {
+                any = each.GetMembers().OfType<IMethodSymbol>().Any(method => Has(method, "Vertex") || Has(method, "Pixel"));
+            }
+            if (!any)
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, location, type.Name,
+                    "the shader is marked [ShaderEmit] and has no method marked [Vertex] and none marked [Pixel], so there is nothing to write"));
+            }
+        }
+
+        private void CheckStageStruct(SymbolAnalysisContext context, INamedTypeSymbol type)
+        {
+            bool vertexIn = Has(type, "VertexIn");
+            bool interstage = Has(type, "VertexOutPixelIn");
+            bool pixelOut = Has(type, "PixelOut");
+            if (!vertexIn && !interstage && !pixelOut) return;
+
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (IFieldSymbol field in type.GetMembers().OfType<IFieldSymbol>())
+            {
+                if (field.IsStatic || field.IsConst) continue;
+                ISymbol declared = field.AssociatedSymbol ?? field;
+                if (declared.Locations.Length == 0) continue;
+                Location location = declared.Locations[0];
+
+                if (!IsScalarOrVector(field.Type))
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(Rules.StageStruct, location, declared.Name,
+                        "a field of a struct a stage reads or writes is a number or a vector (float, Float4, Int2), not '" + field.Type.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat) + "'"));
+                }
+
+                var semantics = new List<AttributeData>();
+                foreach (string name in Semantics)
+                {
+                    if (Attribute(declared, name) is { } attribute) semantics.Add(attribute);
+                }
+                if (semantics.Count == 0)
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(Rules.StageStruct, location, declared.Name,
+                        "the field does not say what it is: a field of a struct a stage reads or writes has a semantic, such as [Position], [Normal], [TexCoord(0)], [Color], [Target] or [Semantic(\"NAME\")]"));
+                    continue;
+                }
+                if (semantics.Count > 1)
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(Rules.StageStruct, location, declared.Name, "the field has more than one semantic; it is one thing"));
+                    continue;
+                }
+
+                AttributeData semantic = semantics[0];
+                string kind = semantic.AttributeClass!.Name.Substring(0, semantic.AttributeClass.Name.Length - "Attribute".Length);
+                bool output = kind is "Target" or "Depth";
+                if (output && !pixelOut)
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(Rules.StageStruct, location, declared.Name, $"[{kind}] is what a pixel function writes: it is for a field of a struct marked [PixelOut]"));
+                }
+                else if (!output && pixelOut && !vertexIn && !interstage)
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(Rules.StageStruct, location, declared.Name, $"a struct marked [PixelOut] is what a pixel function writes: its fields are [Target] and [Depth], not [{kind}]"));
+                }
+
+                string key = kind + "/" + string.Join("/", semantic.ConstructorArguments.Select(argument => argument.Value?.ToString() ?? ""));
+                if (kind != "Semantic" && semantic.ConstructorArguments.Length == 0) key = kind + "/0";
+                if (!seen.Add(key))
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(Rules.StageStruct, location, declared.Name, $"another field of '{type.Name}' has the same semantic; give one of them another index, such as [{kind}(1)]"));
+                }
+
+                if (Has(declared, "Stream") && !vertexIn)
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(Rules.StageStruct, location, declared.Name, "[Stream] names the vertex buffer a field is read from: it is for a field of a struct marked [VertexIn]"));
+                }
+            }
+        }
+
+        // -----------------------------------------------------------------------------------------
+        // Members
+        // -----------------------------------------------------------------------------------------
+
+        public void Field(SymbolAnalysisContext context)
+        {
+            var field = (IFieldSymbol)context.Symbol;
+            if (field.ContainingType.TypeKind == TypeKind.Enum) return;
+            ISymbol declared = field.AssociatedSymbol ?? field;
+            if (declared.Locations.Length == 0 || (field.IsImplicitlyDeclared && field.AssociatedSymbol == null)) return;
+            Location location = declared.Locations[0];
+
+            bool ofShader = IsShader(field.ContainingType) && !field.IsStatic && !field.IsConst;
+            bool ofStruct = field.ContainingType.TypeKind == TypeKind.Struct && !field.IsStatic && !field.IsConst;
+            bool isArray = field.Type.TypeKind == TypeKind.Array;
+            AttributeData? length = Attribute(declared, "ArrayLength");
+
+            if (isArray && (ofShader || ofStruct))
+            {
+                if (length == null || length.ConstructorArguments.Length != 1 || length.ConstructorArguments[0].Value is not int count || count <= 0)
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(Rules.ShaderMember, location, declared.Name,
+                        "an array needs its length: GLSL has no array without one. Write [ArrayLength(n)] on the field, with n greater than 0"));
+                }
+            }
+            else if (length != null)
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Rules.ShaderMember, location, declared.Name, "[ArrayLength] is for a field that is an array"));
+            }
+
+            if (isArray && (ofShader || ofStruct) && ((IArrayTypeSymbol)field.Type).ElementType is { TypeKind: TypeKind.Struct } element)
+            {
+                if (ofShader && Has(element, "ConstantBuffer"))
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(Rules.ShaderMember, location, declared.Name,
+                        $"'{element.Name}' is marked [ConstantBuffer], and a constant buffer is one buffer: a shader has no array of them. An array of a struct that is not marked is an array of constants"));
+                }
+                if (ofStruct && Holds(element, field.ContainingType, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default)))
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(Rules.ShaderMember, location, declared.Name,
+                        $"struct '{field.ContainingType.Name}' holds itself through this array: an array of GLSL is its elements themselves, not a reference to them, so such a struct would have no end"));
+                }
+            }
+
+            CheckType(context.ReportDiagnostic, field.Type, location, "field", arrayAllowed: ofShader || ofStruct, resourceAllowed: ofShader);
+
+            if (Has(declared, "Slot") && !(ofShader && (IsTexture(field.Type) || IsSampler(field.Type))))
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Rules.ShaderMember, location, declared.Name,
+                    "[Slot] is for a texture or a sampler of a shader. The slot of a constant buffer is on its struct: [ConstantBuffer(n)]"));
+            }
+        }
+
+        public void Property(SymbolAnalysisContext context)
+        {
+            var property = (IPropertySymbol)context.Symbol;
+            if (property.Locations.Length == 0) return;
+
+            // A property that is a field ("{ get; set; }") is checked as its field.
+            bool isField = property.ContainingType.GetMembers().OfType<IFieldSymbol>().Any(field => SymbolEqualityComparer.Default.Equals(field.AssociatedSymbol, property));
+            if (!isField) CheckType(context.ReportDiagnostic, property.Type, property.Locations[0], "property");
+        }
+
+        public void Method(SymbolAnalysisContext context)
+        {
+            var method = (IMethodSymbol)context.Symbol;
+            _methods.Add(method);
+            if (method.Locations.Length == 0) return;
+            Location location = method.Locations[0];
+
+            if (method.MethodKind == MethodKind.StaticConstructor && !method.IsImplicitlyDeclared)
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Rules.ShaderMember, location, method.ContainingType.Name,
+                    "a static constructor cannot be written: nothing of a shader runs before its stage function. Give a static field its value where it is declared"));
+            }
+            if (method.MethodKind == MethodKind.Constructor && !method.IsImplicitlyDeclared && IsShader(method.ContainingType))
+            {
+                // A constructor that only passes on to the base class does nothing and is let through.
+                bool empty = method.Parameters.Length == 0 && method.DeclaringSyntaxReferences.All(reference =>
+                    reference.GetSyntax(context.CancellationToken) is Microsoft.CodeAnalysis.CSharp.Syntax.ConstructorDeclarationSyntax { Body.Statements.Count: 0, ExpressionBody: null });
+                if (!empty)
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(Rules.ShaderMember, location, method.ContainingType.Name,
+                        "a shader has no constructor: nothing makes a shader, a program sets its fields. Give a constant its value where it is declared"));
+                }
+            }
+
+            if (method.MethodKind is MethodKind.PropertyGet or MethodKind.PropertySet) return;
+            if (!method.IsImplicitlyDeclared)
+            {
+                if (!method.ReturnsVoid) CheckType(context.ReportDiagnostic, method.ReturnType, location, "return value");
+                foreach (IParameterSymbol parameter in method.Parameters)
+                {
+                    if (parameter.Locations.Length > 0) CheckType(context.ReportDiagnostic, parameter.Type, parameter.Locations[0], "parameter");
+                }
+            }
+
+            bool vertex = Has(method, "Vertex");
+            bool pixel = Has(method, "Pixel");
+            if (!vertex && !pixel) return;
+            string name = method.Name;
+            void Report(string problem) => context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, location, name, problem));
+
+            if (vertex && pixel)
+            {
+                Report("a method is the vertex function or the pixel function of a shader, not both");
+                return;
+            }
+            if (!IsShader(method.ContainingType) || method.IsStatic)
+            {
+                Report($"[{(vertex ? "Vertex" : "Pixel")}] is for a method of a shader (a class that derives from CS2X.Shader) that is not static");
+                return;
+            }
+            if (method.IsGenericMethod)
+            {
+                Report("a stage function cannot be generic");
+                return;
+            }
+
+            string reads = vertex ? "VertexIn" : "VertexOutPixelIn";
+            if (method.Parameters.Length != 1 || method.Parameters[0].RefKind != RefKind.None || method.Parameters[0].Type.TypeKind != TypeKind.Struct || !Has(method.Parameters[0].Type, reads))
+            {
+                Report(vertex
+                    ? "a vertex function takes one parameter, the vertex it reads: a struct marked [VertexIn]"
+                    : "a pixel function takes one parameter, what the vertex function returned: a struct marked [VertexOutPixelIn]");
+            }
+            if (vertex)
+            {
+                if (method.ReturnType.TypeKind != TypeKind.Struct || !Has(method.ReturnType, "VertexOutPixelIn"))
+                {
+                    Report("a vertex function returns what the pixel function reads: a struct marked [VertexOutPixelIn]");
+                }
+            }
+            else if (!(method.ReturnType.TypeKind == TypeKind.Struct && Has(method.ReturnType, "PixelOut")) && !(InCS2X(method.ReturnType) && method.ReturnType.Name == "Float4"))
+            {
+                Report("a pixel function returns what it writes: a struct marked [PixelOut], or the color itself as a Float4");
+            }
+        }
+
+        // -----------------------------------------------------------------------------------------
+        // Code
+        // -----------------------------------------------------------------------------------------
+
+        private static IMethodSymbol? Containing(OperationAnalysisContext context)
+        {
+            ISymbol? symbol = context.ContainingSymbol;
+            while (symbol is IMethodSymbol { MethodKind: MethodKind.LocalFunction or MethodKind.AnonymousFunction }) symbol = symbol.ContainingSymbol;
+            return (symbol as IMethodSymbol)?.OriginalDefinition;
+        }
+
+        private static void Feature(OperationAnalysisContext context, string feature, string reason)
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Rules.ShaderFeature, context.Operation.Syntax.GetLocation(), feature, reason));
+        }
+
+        public void Operation(OperationAnalysisContext context)
+        {
+            IOperation operation = context.Operation;
+            Location location = operation.Syntax.GetLocation();
+            switch (operation)
+            {
+                case IVariableDeclaratorOperation declarator:
+                    {
+                        Location declared = declarator.Symbol.Locations.Length > 0 ? declarator.Symbol.Locations[0] : location;
+                        if (declarator.Symbol.Type is IArrayTypeSymbol array) CheckLocalArray(context, declarator, array, declared);
+                        else CheckType(context.ReportDiagnostic, declarator.Symbol.Type, declared, "local");
+                        break;
+                    }
+                case IObjectCreationOperation creation:
+                    if (IsAttribute(creation.Type)) break;
+                    if (creation.Type is { TypeKind: TypeKind.Class } made)
+                    {
+                        context.ReportDiagnostic(Diagnostic.Create(Rules.ClassValue, location, made.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat), "new object"));
+                    }
+                    else if (creation.Constructor != null)
+                    {
+                        Uses(context, creation.Constructor, location);
+                    }
+                    break;
+                case IArrayCreationOperation creation:
+                    CheckArrayCreation(context, creation);
+                    break;
+                case ITryOperation:
+                    Feature(context, "'try'", "a shader has no exceptions");
+                    break;
+                case IThrowOperation:
+                    Feature(context, "'throw'", "a shader has no exceptions");
+                    break;
+                case ILockOperation:
+                    Feature(context, "'lock'", "a shader has no threads");
+                    break;
+                case IUsingOperation:
+                case IUsingDeclarationOperation:
+                    Feature(context, "'using' of a value", "a shader has nothing to dispose");
+                    break;
+                case IBranchOperation { BranchKind: BranchKind.GoTo }:
+                case ILabeledOperation { IsImplicit: false }:
+                    Feature(context, "'goto'", "GLSL has no jump");
+                    break;
+                case IForEachLoopOperation:
+                    Feature(context, "'foreach'", "a shader has no collections; count through an array with 'for'");
+                    break;
+                case IDelegateCreationOperation:
+                    Feature(context, "A delegate", "GLSL has no value that is a function");
+                    break;
+                case ILocalFunctionOperation:
+                    Feature(context, "A local function", "GLSL has no function inside a function; write a method");
+                    break;
+                case IIsTypeOperation:
+                    Feature(context, "'is'", "a shader has no objects whose type could be asked");
+                    break;
+                case IInterpolatedStringOperation:
+                    Feature(context, "A string", "GLSL has no text");
+                    break;
+                case ILiteralOperation literal:
+                    if (literal.Type?.SpecialType is SpecialType.System_String or SpecialType.System_Char && !InAttribute(literal))
+                    {
+                        Feature(context, literal.Type.SpecialType == SpecialType.System_String ? "A string" : "A char", "GLSL has no text");
+                    }
+                    else if (literal.Type?.SpecialType is SpecialType.System_Int64 or SpecialType.System_UInt64 && !InAttribute(literal))
+                    {
+                        // "5L" where nothing is declared a long: the number itself is one.
+                        CheckType(context.ReportDiagnostic, literal.Type, location, "number");
+                    }
+                    break;
+                case IInstanceReferenceOperation instance:
+                    CheckThis(context, instance);
+                    break;
+                case ISimpleAssignmentOperation assignment:
+                    CheckWrite(context, assignment.Target);
+                    if (assignment.Target.Type is IArrayTypeSymbol && Unwrapped(assignment.Value) is not IArrayCreationOperation)
+                    {
+                        Feature(context, "Storing an array in a variable", "an array of C# is a reference and an array of GLSL is a value, so the two would not do the same; copy the elements");
+                    }
+                    break;
+                case ICompoundAssignmentOperation compound:
+                    CheckWrite(context, compound.Target);
+                    if (compound.OperatorMethod != null) Uses(context, compound.OperatorMethod, location);
+                    break;
+                case IIncrementOrDecrementOperation step:
+                    CheckWrite(context, step.Target);
+                    break;
+                case IArgumentOperation argument:
+                    if (argument.Parameter is { RefKind: RefKind.Ref or RefKind.Out })
+                    {
+                        CheckWrite(context, argument.Value);
+                    }
+                    break;
+                case IFieldInitializerOperation initializer:
+                    foreach (IFieldSymbol field in initializer.InitializedFields)
+                    {
+                        if (field.IsConst || IsConstant(initializer.Value)) continue;
+                        if (!field.IsStatic && !IsShader(field.ContainingType)) continue;
+                        context.ReportDiagnostic(Diagnostic.Create(Rules.ShaderMember, initializer.Value.Syntax.GetLocation(), field.Name,
+                            "the value a " + (field.IsStatic ? "static field" : "constant") + " starts with is a constant: numbers, and vectors and matrices made of numbers. Nothing is computed before a shader runs"));
+                    }
+                    break;
+                case IInvocationOperation invocation:
+                    Uses(context, invocation.TargetMethod, location);
+                    Calls(context, invocation.TargetMethod, invocation.IsVirtual);
+                    break;
+                case IPropertyReferenceOperation property:
+                    Uses(context, property.Property, location);
+                    if (property.Property.GetMethod != null) Calls(context, property.Property.GetMethod, false);
+                    if (property.Property.SetMethod != null) Calls(context, property.Property.SetMethod, false);
+                    break;
+                case IFieldReferenceOperation field:
+                    Uses(context, field.Field, location);
+                    break;
+                case IBinaryOperation binary:
+                    if (binary.OperatorMethod != null)
+                    {
+                        Uses(context, binary.OperatorMethod, location);
+                        Calls(context, binary.OperatorMethod, false);
+                    }
+                    else if (Unwrapped(binary.LeftOperand).Type is IArrayTypeSymbol || Unwrapped(binary.RightOperand).Type is IArrayTypeSymbol)
+                    {
+                        Feature(context, "Comparing arrays", "an array of C# is a reference and an array of GLSL is a value; compare the elements");
+                    }
+                    break;
+                case IUnaryOperation unary:
+                    if (unary.OperatorMethod != null)
+                    {
+                        Uses(context, unary.OperatorMethod, location);
+                        Calls(context, unary.OperatorMethod, false);
+                    }
+                    break;
+                case IConversionOperation conversion:
+                    if (conversion.OperatorMethod != null)
+                    {
+                        Uses(context, conversion.OperatorMethod, location);
+                        Calls(context, conversion.OperatorMethod, false);
+                    }
+                    else if (!conversion.IsImplicit && conversion.Type != null)
+                    {
+                        CheckType(context.ReportDiagnostic, conversion.Type, location, "cast");
+                    }
+                    break;
+            }
+        }
+
+        // -----------------------------------------------------------------------------------------
+        // Arrays that are locals
+        // -----------------------------------------------------------------------------------------
+
+        private static IOperation Unwrapped(IOperation operation)
+        {
+            while (true)
+            {
+                switch (operation)
+                {
+                    case IParenthesizedOperation parenthesized:
+                        operation = parenthesized.Operand;
+                        break;
+                    case IConversionOperation { OperatorMethod: null } conversion:
+                        operation = conversion.Operand;
+                        break;
+                    default:
+                        return operation;
+                }
+            }
+        }
+
+        /// <summary>
+        /// The length a new array is made with where it is one constant greater than 0, or 0.
+        /// The length of another array is such a constant: "new float[Table.Length]".
+        /// </summary>
+        private static int MadeLength(IArrayCreationOperation creation, int depth = 0)
+        {
+            if (creation.DimensionSizes.Length != 1) return 0;
+            IOperation size = Unwrapped(creation.DimensionSizes[0]);
+            if (size.ConstantValue is { HasValue: true, Value: int length }) return length > 0 ? length : 0;
+            if (!IsArrayLength(size) || depth > 8) return 0;
+
+            switch (Unwrapped(((IPropertyReferenceOperation)size).Instance!))
+            {
+                case IFieldReferenceOperation { Field: var field }:
+                    return Attribute(field, "ArrayLength") is { ConstructorArguments.Length: 1 } attribute && attribute.ConstructorArguments[0].Value is int count && count > 0 ? count : 0;
+                case ILocalReferenceOperation { Local: var local }:
+                    {
+                        IOperation root = size;
+                        while (root.Parent != null) root = root.Parent;
+                        foreach (IOperation each in root.DescendantsAndSelf())
+                        {
+                            if (each is IVariableDeclaratorOperation declarator && SymbolEqualityComparer.Default.Equals(declarator.Symbol, local))
+                            {
+                                return declarator.GetVariableInitializer()?.Value is { } value && Unwrapped(value) is IArrayCreationOperation made ? MadeLength(made, depth + 1) : 0;
+                            }
+                        }
+                        return 0;
+                    }
+                default:
+                    return 0;
+            }
+        }
+
+        /// <summary>True for "array.Length", which is a constant in GLSL.</summary>
+        private static bool IsArrayLength(IOperation operation)
+        {
+            return operation is IPropertyReferenceOperation { Property: { Name: "Length", ContainingType.SpecialType: SpecialType.System_Array }, Instance: not null };
+        }
+
+        /// <summary>
+        /// An array that is a local: "float[] w = new float[3];" or "float[] w = { 1f, 2f, 3f };",
+        /// which is "float w[3]" in GLSL. The length is in the type there, so it is a constant
+        /// and the array is made where it is declared.
+        /// </summary>
+        private void CheckLocalArray(OperationAnalysisContext context, IVariableDeclaratorOperation declarator, IArrayTypeSymbol array, Location location)
+        {
+            string name = array.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat);
+            if (!IsElement(array.ElementType) || array.Rank != 1)
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Rules.ShaderType, location, name, "an array of a shader has one dimension and is an array of numbers, vectors, matrices or structs of those"));
+                return;
+            }
+            CheckType(context.ReportDiagnostic, array.ElementType, location, "local");
+
+            IOperation? value = declarator.GetVariableInitializer()?.Value;
+            if (value == null || Unwrapped(value) is not IArrayCreationOperation creation || MadeLength(creation) == 0)
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Rules.ShaderType, location, name,
+                    $"an array that is a local is made where it is declared, with a length that is a constant: '{array.ElementType.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)}[] {declarator.Symbol.Name} = new {array.ElementType.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)}[3];'. GLSL has the length of an array in its type, and its array is a value, not a reference"));
+            }
+        }
+
+        /// <summary>
+        /// "new float[3]" stands where a local is declared, or sets the array of a struct that
+        /// is a local to zeros ("kernel.Weights = new float[3];", with the length of the field).
+        /// Nowhere else: GLSL makes no array when the shader runs.
+        /// </summary>
+        private static void CheckArrayCreation(OperationAnalysisContext context, IArrayCreationOperation creation)
+        {
+            if (InAttribute(creation)) return;
+            IOperation value = creation;
+            while (value.Parent is IParenthesizedOperation or IConversionOperation { OperatorMethod: null }) value = value.Parent;
+
+            // The declaration reports what is wrong with the array it makes.
+            if (value.Parent is IVariableInitializerOperation { Parent: IVariableDeclaratorOperation or IVariableDeclarationOperation }) return;
+
+            if (value.Parent is ISimpleAssignmentOperation assignment && ReferenceEquals(assignment.Value, value) && Unwrapped(assignment.Target) is IFieldReferenceOperation { Field: { IsStatic: false } field }
+                && Attribute(field, "ArrayLength") is { ConstructorArguments.Length: 1 } length && length.ConstructorArguments[0].Value is int count)
+            {
+                if (creation.Initializer != null || MadeLength(creation) != count)
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(Rules.ShaderMember, creation.Syntax.GetLocation(), field.Name,
+                        $"the array of the field has {count} elements and is part of the struct. 'new' can only set it to zeros, with that length and no values: '= new {((IArrayTypeSymbol)field.Type).ElementType.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)}[{count}]'"));
+                }
+                return;
+            }
+            Feature(context, "An array made here", "GLSL has no array that is made when the shader runs; an array is a local that is made where it is declared ('float[] w = new float[3];'), or a field of a shader or of a struct with [ArrayLength(n)]");
+        }
+
+        private static bool InAttribute(IOperation operation)
+        {
+            for (SyntaxNode? node = operation.Syntax; node != null; node = node.Parent)
+            {
+                if (node is Microsoft.CodeAnalysis.CSharp.Syntax.AttributeSyntax) return true;
+            }
+            return false;
+        }
+
+        /// <summary>"this" names the shader for its fields and methods. It is no value: a shader is not an object in GLSL.</summary>
+        private static void CheckThis(OperationAnalysisContext context, IInstanceReferenceOperation instance)
+        {
+            if (instance.ReferenceKind != InstanceReferenceKind.ContainingTypeInstance || !IsShader(instance.Type)) return;
+            IOperation value = instance;
+            while (value.Parent is IConversionOperation { IsImplicit: true } or IParenthesizedOperation) value = value.Parent;
+            bool names = value.Parent switch
+            {
+                IMemberReferenceOperation member => ReferenceEquals(member.Instance, value),
+                IInvocationOperation invocation => ReferenceEquals(invocation.Instance, value),
+                _ => false
+            };
+            if (names) return;
+            context.ReportDiagnostic(Diagnostic.Create(Rules.ShaderMember, instance.Syntax.GetLocation(), "this",
+                "the shader itself is not a value: its fields and methods can be named, the shader cannot be passed, stored or compared"));
+        }
+
+        /// <summary>A field of a shader is what a program sets. A shader reads it and never writes it.</summary>
+        private static void CheckWrite(OperationAnalysisContext context, IOperation target)
+        {
+            IOperation? each = target;
+            while (each != null)
+            {
+                switch (each)
+                {
+                    case IFieldReferenceOperation field:
+                        if (field.Instance != null && !field.Field.IsStatic && IsShader(field.Field.ContainingType))
+                        {
+                            Report(field.Field.Name);
+                            return;
+                        }
+                        each = field.Instance;
+                        break;
+                    case IPropertyReferenceOperation property:
+                        if (property.Instance != null && !property.Property.IsStatic && IsShader(property.Property.ContainingType))
+                        {
+                            Report(property.Property.Name);
+                            return;
+                        }
+                        each = property.Instance;
+                        break;
+                    case IArrayElementReferenceOperation element:
+                        each = element.ArrayReference;
+                        break;
+                    case IConversionOperation conversion:
+                        each = conversion.Operand;
+                        break;
+                    case IParenthesizedOperation parenthesized:
+                        each = parenthesized.Operand;
+                        break;
+                    default:
+                        return;
+                }
+            }
+
+            void Report(string name)
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Rules.ShaderMember, target.Syntax.GetLocation(), name,
+                    "a field of a shader cannot be written by the shader: it is a constant, which the program that draws with the shader sets. Use a local, or a static field"));
+            }
+        }
+
+        private static bool IsConstant(IOperation? value)
+        {
+            switch (value)
+            {
+                case null:
+                    return false;
+                case { ConstantValue.HasValue: true }:
+                    return true;
+                case IDefaultValueOperation:
+                    return true;
+                case IParenthesizedOperation parenthesized:
+                    return IsConstant(parenthesized.Operand);
+                case IConversionOperation conversion:
+                    return IsConstant(conversion.Operand);
+                case IUnaryOperation { OperatorKind: UnaryOperatorKind.Minus or UnaryOperatorKind.Plus } unary:
+                    return IsConstant(unary.Operand);
+                case IObjectCreationOperation creation:
+                    return creation.Type != null && InCS2X(creation.Type) && creation.Initializer == null && creation.Arguments.All(argument => IsConstant(argument.Value));
+                default:
+                    return false;
+            }
+        }
+
+        // -----------------------------------------------------------------------------------------
+        // Versions, and what a method calls
+        // -----------------------------------------------------------------------------------------
+
+        private static bool Versions(ISymbol symbol, out int desktop, out int es)
+        {
+            desktop = 0;
+            es = 0;
+            AttributeData? attribute = Attribute(symbol, "GlslVersion");
+            if (attribute == null && symbol is IMethodSymbol { AssociatedSymbol: { } associated }) attribute = Attribute(associated, "GlslVersion");
+            if (attribute == null || attribute.ConstructorArguments.Length != 2) return false;
+            if (attribute.ConstructorArguments[0].Value is not int first || attribute.ConstructorArguments[1].Value is not int second) return false;
+            desktop = first;
+            es = second;
+            return true;
+        }
+
+        /// <summary>Reports something of the core library that only a later version of GLSL has ([GlslVersion]).</summary>
+        private void Requires(Action<Diagnostic> report, ISymbol symbol, Location location, string what)
+        {
+            if (!Versions(symbol, out int desktop, out int es) || _version.IsAtLeast(desktop, es)) return;
+            report(Diagnostic.Create(Rules.ShaderVersion, location, what, ShaderVersion.Needed(desktop, es), _version.ToString(), ""));
+        }
+
+        private void Uses(OperationAnalysisContext context, ISymbol symbol, Location location)
+        {
+            ISymbol definition = symbol.OriginalDefinition;
+            Requires(context.ReportDiagnostic, definition, location, "'" + definition.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat) + "'");
+        }
+
+        private void Calls(OperationAnalysisContext context, IMethodSymbol target, bool isVirtual)
+        {
+            if (Containing(context) is not { } method) return;
+            IMethodSymbol called = target.OriginalDefinition;
+            if (called.IsExtern || called.IsAbstract && !isVirtual) return;
+            if (!SymbolEqualityComparer.Default.Equals(called.ContainingAssembly, method.ContainingAssembly)) return;
+            _calls.GetOrAdd(method, _ => new ConcurrentBag<(IMethodSymbol, bool)>()).Add((called, isVirtual && (called.IsVirtual || called.IsAbstract || called.IsOverride)));
+        }
+
+        /// <summary>Once every method of the project is read: the methods that call themselves.</summary>
+        public void End(CompilationAnalysisContext context)
+        {
+            // What a virtual call can run: the method, and every method of the project that overrides it.
+            var overrides = new Dictionary<IMethodSymbol, List<IMethodSymbol>>(SymbolEqualityComparer.Default);
+            foreach (IMethodSymbol method in _methods)
+            {
+                for (IMethodSymbol? overridden = method.OverriddenMethod; overridden != null; overridden = overridden.OverriddenMethod)
+                {
+                    IMethodSymbol key = overridden.OriginalDefinition;
+                    if (!overrides.TryGetValue(key, out List<IMethodSymbol>? list)) overrides.Add(key, list = new List<IMethodSymbol>());
+                    list.Add(method.OriginalDefinition);
+                }
+            }
+
+            var edges = new Dictionary<IMethodSymbol, List<IMethodSymbol>>(SymbolEqualityComparer.Default);
+            foreach (KeyValuePair<IMethodSymbol, ConcurrentBag<(IMethodSymbol Target, bool IsVirtual)>> pair in _calls)
+            {
+                var targets = new List<IMethodSymbol>();
+                foreach ((IMethodSymbol target, bool isVirtual) in pair.Value)
+                {
+                    if (!target.IsAbstract) Add(targets, target);
+                    if (isVirtual && overrides.TryGetValue(target, out List<IMethodSymbol>? overriding))
+                    {
+                        foreach (IMethodSymbol each in overriding) Add(targets, each);
+                    }
+                }
+                edges[pair.Key] = targets;
+            }
+
+            ReportRecursion(context, edges);
+
+            static void Add(List<IMethodSymbol> list, IMethodSymbol method)
+            {
+                if (!list.Any(other => SymbolEqualityComparer.Default.Equals(other, method))) list.Add(method);
+            }
+        }
+
+        private static void ReportRecursion(CompilationAnalysisContext context, Dictionary<IMethodSymbol, List<IMethodSymbol>> edges)
+        {
+            foreach (IMethodSymbol start in edges.Keys.OrderBy(method => method.Locations.FirstOrDefault()?.SourceSpan.Start ?? 0))
+            {
+                // The shortest way from the method back to itself.
+                var from = new Dictionary<IMethodSymbol, IMethodSymbol>(SymbolEqualityComparer.Default);
+                var pending = new Queue<IMethodSymbol>();
+                pending.Enqueue(start);
+                IMethodSymbol? last = null;
+                while (pending.Count > 0 && last == null)
+                {
+                    IMethodSymbol method = pending.Dequeue();
+                    if (!edges.TryGetValue(method, out List<IMethodSymbol>? targets)) continue;
+                    foreach (IMethodSymbol target in targets)
+                    {
+                        if (SymbolEqualityComparer.Default.Equals(target, start))
+                        {
+                            last = method;
+                            break;
+                        }
+                        if (from.ContainsKey(target)) continue;
+                        from.Add(target, method);
+                        pending.Enqueue(target);
+                    }
+                }
+                if (last == null || start.Locations.Length == 0) continue;
+
+                var way = new List<string>();
+                for (IMethodSymbol each = last; !SymbolEqualityComparer.Default.Equals(each, start); each = from[each]) way.Insert(0, each.Name);
+                string through = way.Count == 0 ? "directly" : "through " + string.Join(", ", way);
+                context.ReportDiagnostic(Diagnostic.Create(Rules.Recursion, start.Locations[0], start.Name, through));
+            }
+        }
+    }
+}

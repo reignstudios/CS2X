@@ -86,11 +86,11 @@ namespace Demo
             int last = 1;
             last += 1;
             weights[last] *= steps[0];
-#if CS2X_HLSL_4_0_OR_GREATER
+#if CS2X_HLSL_4_0_OR_GREATER || CS2X_GLSL
             weights[Pick] = Table[Pick];
             taps[Pick].Weight += 1f;
 #endif
-#if CS2X_HLSL_6_0_OR_GREATER
+#if CS2X_HLSL_6_0_OR_GREATER || CS2X_GLSL
             kernel.Weights[Pick] = 1f;
             Float4 mask = new Float4(0f, 0f, 0f, 0f);
             mask[Pick] = 1f;

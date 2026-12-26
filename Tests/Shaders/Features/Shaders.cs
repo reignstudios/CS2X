@@ -223,7 +223,7 @@ namespace Features
             {
                 color = Pow(Abs(color), new Float3(1f / 2.2f));
             }
-#if CS2X_HLSL_4_0_OR_GREATER
+#if CS2X_HLSL_4_0_OR_GREATER || CS2X_GLSL
             int bits = (Mode & 6) | (Mode << 2) ^ ~Mode;
             uint mask = (uint)bits >> 1;
             color.X += (float)(mask % 2u);

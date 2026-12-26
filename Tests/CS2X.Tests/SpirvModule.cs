@@ -40,6 +40,7 @@ internal sealed class SpirvModule
     private readonly Dictionary<uint, (uint Element, uint Length)> _arrays = new();
     private readonly Dictionary<uint, uint> _pointers = new();
     private readonly Dictionary<uint, uint> _constants = new();
+    private readonly HashSet<uint> _builtInBlocks = new();
     private readonly List<(uint Id, uint Type, int Storage)> _variables = new();
 
     /// <summary>The entry points: what kind of stage each is (<see cref="ExecutionModelVertex"/>) and its name.</summary>
@@ -94,6 +95,7 @@ internal sealed class SpirvModule
                     break;
                 case 72: // OpMemberDecorate
                     if ((int)operands[2] == DecorationOffset) _memberOffsets[(operands[0], (int)operands[1])] = (int)operands[3];
+                    if ((int)operands[2] == DecorationBuiltIn) _builtInBlocks.Add(operands[0]);
                     break;
             }
             at += count;
@@ -119,15 +121,26 @@ internal sealed class SpirvModule
 
     private int? Decoration(uint id, int decoration) => _decorations.TryGetValue((id, decoration), out int value) ? value : null;
 
+    /// <summary>
+    /// The name of a variable. A uniform block of GLSL that has no instance name is a variable
+    /// without a name in the module of glslang, so it goes by the name of its block, which is
+    /// the name of the struct it points to.
+    /// </summary>
+    private string NameOf(uint id, uint pointer)
+    {
+        if (_names.TryGetValue(id, out string? name) && name.Length > 0) return name;
+        return _pointers.TryGetValue(pointer, out uint type) && _names.TryGetValue(type, out string? block) ? block : "";
+    }
+
     /// <summary>Everything the module binds: the name of each variable with a binding, its descriptor set and its binding.</summary>
     public Dictionary<string, (int Set, int Binding)> Bindings()
     {
         var bindings = new Dictionary<string, (int, int)>(StringComparer.Ordinal);
-        foreach ((uint id, uint _, int _) in _variables)
+        foreach ((uint id, uint pointer, int _) in _variables)
         {
             if (Decoration(id, DecorationBinding) is not int binding) continue;
-            Assert.True(Decoration(id, DecorationDescriptorSet) is int, $"'{_names.GetValueOrDefault(id)}' has a binding and no descriptor set");
-            bindings.Add(_names[id], (Decoration(id, DecorationDescriptorSet)!.Value, binding));
+            Assert.True(Decoration(id, DecorationDescriptorSet) is int, $"'{NameOf(id, pointer)}' has a binding and no descriptor set");
+            bindings.Add(NameOf(id, pointer), (Decoration(id, DecorationDescriptorSet)!.Value, binding));
         }
         return bindings;
     }
@@ -141,7 +154,7 @@ internal sealed class SpirvModule
     private Dictionary<string, int> Located(int storage)
     {
         var located = new Dictionary<string, int>(StringComparer.Ordinal);
-        foreach ((uint id, uint _, int variableStorage) in _variables)
+        foreach ((uint id, uint pointer, int variableStorage) in _variables)
         {
             if (variableStorage != storage) continue;
             if (Decoration(id, DecorationLocation) is int location)
@@ -150,8 +163,10 @@ internal sealed class SpirvModule
             }
             else
             {
-                // A variable a stage reads or writes has a location, or it is a value of the API itself.
-                Assert.True(Decoration(id, DecorationBuiltIn) is int, $"'{_names.GetValueOrDefault(id)}' has neither a location nor is it a value of Vulkan");
+                // A variable a stage reads or writes has a location, or it is a value of the API itself:
+                // by itself, or as a member of the block GLSL has for them ("gl_PerVertex" with "gl_Position").
+                bool builtIn = Decoration(id, DecorationBuiltIn) is int || (_pointers.TryGetValue(pointer, out uint block) && _builtInBlocks.Contains(block));
+                Assert.True(builtIn, $"'{_names.GetValueOrDefault(id)}' has neither a location nor is it a value of Vulkan");
             }
         }
         return located;
@@ -165,7 +180,7 @@ internal sealed class SpirvModule
     /// </summary>
     public Dictionary<string, int> Members(string variable)
     {
-        (uint id, uint pointer, int _) = Assert.Single(_variables, each => _names.GetValueOrDefault(each.Id) == variable);
+        (uint id, uint pointer, int _) = Assert.Single(_variables, each => NameOf(each.Id, each.Type) == variable);
         var members = new Dictionary<string, int>(StringComparer.Ordinal);
         AddMembers(_pointers[pointer], "", 0, members);
         return members;

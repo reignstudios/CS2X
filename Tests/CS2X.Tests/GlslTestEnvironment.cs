@@ -1,0 +1,157 @@
+using System.Collections.Concurrent;
+using CS2X.Core.Tools;
+using CS2X.Emitter.GLSL;
+using CS2X.Shaders;
+using Xunit;
+
+namespace CS2X.Tests;
+
+/// <summary>
+/// What the tests of the GLSL target share: writing a test shader project (Tests/Shaders, the
+/// projects the HLSL tests have: the two core libraries have the same types) as GLSL once for
+/// each version and graphics API, and building its shaders.
+///
+/// Three compilers read what is written. glslang, the reference compiler of GLSL, and glslc,
+/// which compiles for Vulkan, are those of the Vulkan SDK, found the way a build finds them
+/// (GlslToolchain). The third is the OpenGL driver of this machine (<see cref="GlDriver"/>),
+/// which is what compiles a shader for OpenGL when a program runs. A test that needs one this
+/// machine does not have reports as skipped, with what is missing, never as passed. The tests
+/// that only look at the GLSL and the metadata need nothing.
+/// </summary>
+internal static class GlslTestEnvironment
+{
+    private static readonly ConcurrentDictionary<string, Lazy<GlslCompileResult>> Transpiled = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<string, Lazy<GlslBuildResult>> Built = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The version a build for OpenGL has that names none.</summary>
+    public const string VersionName = "glsl-3.30";
+
+    /// <summary>The version a build for Vulkan has that names none.</summary>
+    public const string VulkanVersionName = "glsl-4.50";
+
+    /// <summary>Where the GLSL of the test shaders is written: artifacts/tests/glsl.</summary>
+    public static string ArtifactsDirectory => Path.Combine(TestEnvironment.ArtifactsDirectory, "glsl");
+
+    /// <summary>Every version of GLSL and of GLSL ES the target has.</summary>
+    public static IEnumerable<string> Versions() => GlslVersion.All.Select(version => version.Name);
+
+    /// <summary>The versions that are compiled for Vulkan.</summary>
+    public static IEnumerable<string> VulkanVersions() => GlslVersion.All.Where(version => version.IsForVulkan).Select(version => version.Name);
+
+    public static GlslVersion Find(string version) => GlslVersion.Find(version) ?? throw new ArgumentException(GlslVersion.Unknown(version));
+
+    /// <summary>
+    /// The shader projects of the tests that are shaders of GLSL, in every version: where one
+    /// uses what a version does not have (a double, which GLSL has from 4.00 on and GLSL ES
+    /// never), its source asks for the version. Long is none of them: GLSL has no integer of
+    /// 64 bits.
+    /// </summary>
+    public static IEnumerable<string> Projects(GlslVersion version)
+    {
+        return new[] { "Arrays", "Features", "Interstage", "Language", "Layers", "Locals", "NativeCode", "NativeMembers", "Simple", "Textured" };
+    }
+
+    private static string Folder(string project, string version, ShaderApi api)
+    {
+        return project.Replace('/', '-') + "-" + version + (api == ShaderApi.OpenGL ? "" : "-" + api.ToString().ToLowerInvariant());
+    }
+
+    private static GlslEmitterOptions Options(string version, ShaderApi api) => new() { Version = Find(version), Api = api };
+
+    /// <summary>Writes the shaders of a project for a version and a graphics API, once: artifacts/tests/glsl/Simple-glsl-3.30.</summary>
+    public static GlslCompileResult Transpile(string project, string version = VersionName, ShaderApi api = ShaderApi.OpenGL)
+    {
+        string folder = Folder(project, version, api);
+        return Transpiled.GetOrAdd(folder, _ => new Lazy<GlslCompileResult>(() =>
+        {
+            string output = Path.Combine(ArtifactsDirectory, folder);
+            if (Directory.Exists(output)) Directory.Delete(output, recursive: true);
+            return GlslCompiler.Compile(HlslTestEnvironment.ProjectDirectory(project), output, Options(version, api));
+        })).Value;
+    }
+
+    /// <summary>The same, for a project that must be written without an error.</summary>
+    public static GlslEmitResult Emit(string project, string version = VersionName, ShaderApi api = ShaderApi.OpenGL)
+    {
+        GlslCompileResult compiled = Transpile(project, version, api);
+        Assert.True(compiled.Success, string.Join("\n", compiled.Diagnostics));
+        return compiled.Emit!;
+    }
+
+    public static GlslShaderOutput Shader(string project, string shader, string version = VersionName, ShaderApi api = ShaderApi.OpenGL)
+    {
+        return Assert.Single(Emit(project, version, api).Shaders, each => each.Name == shader);
+    }
+
+    /// <summary>The GLSL of one stage of a shader of a project.</summary>
+    public static string Source(string project, string shader, ShaderStage stage, string version = VersionName, ShaderApi api = ShaderApi.OpenGL)
+    {
+        return Assert.Single(Shader(project, shader, version, api).Sources, each => each.Stage == stage).Text;
+    }
+
+    /// <summary>The metadata of one shader of a project, as a program reads it. It needs no compiler.</summary>
+    public static ShaderMetadata Metadata(string project, string shader, string version = VersionName, ShaderApi api = ShaderApi.OpenGL)
+    {
+        return ShaderBinaryReader.ReadMetadata(ShaderBinaryWriter.Write(new ShaderBinaryDesc { Metadata = Shader(project, shader, version, api).Metadata }));
+    }
+
+    /// <summary>Builds the shaders of a project, once, as a build of CS2X does: the file of each shader, checked by glslang for OpenGL and compiled by glslc for Vulkan.</summary>
+    public static GlslBuildResult Build(string project, string version = VersionName, ShaderApi api = ShaderApi.OpenGL)
+    {
+        GlslEmitResult emit = Emit(project, version, api);
+        return Built.GetOrAdd(Folder(project, version, api), _ => new Lazy<GlslBuildResult>(() => GlslBuilder.Build(emit, Options(version, api)))).Value;
+    }
+
+    /// <summary>The file of one shader of a project, built and read back. For Vulkan the test is skipped without glslc.</summary>
+    public static ShaderBinary Binary(string project, string shader, string version = VersionName, ShaderApi api = ShaderApi.OpenGL)
+    {
+        if (api == ShaderApi.Vulkan) SkipWithoutGlslc();
+        GlslBuildResult built = Build(project, version, api);
+        Assert.True(built.Success, string.Join("\n", built.Diagnostics));
+        return ShaderBinaryReader.Read(Shader(project, shader, version, api).BinaryFile);
+    }
+
+    public static void SkipWithoutGlslc() => Assert.SkipWhen(GlslToolchain.FindGlslc() == null, GlslToolchain.MissingGlslc);
+
+    /// <summary>The reference compiler of GLSL; the test is skipped on a machine without it.</summary>
+    public static string Glslang()
+    {
+        string? glslang = GlslToolchain.FindGlslang();
+        Assert.SkipWhen(glslang == null,
+            $"glslang, the reference compiler of GLSL, was not found: it is part of the Vulkan SDK. Install the Vulkan SDK (its installer sets {GlslToolchain.VulkanSdkVariable}), put glslang on PATH, or set {GlslToolchain.GlslangVariable} to it or its folder.");
+        return glslang!;
+    }
+
+    /// <summary>A program of the Vulkan SDK that lies next to glslc ("spirv-val"), or null.</summary>
+    public static string? SdkTool(string name)
+    {
+        string? glslc = GlslToolchain.FindGlslc();
+        if (glslc == null) return null;
+        string file = Path.Combine(Path.GetDirectoryName(glslc)!, OperatingSystem.IsWindows() ? name + ".exe" : name);
+        return File.Exists(file) ? file : null;
+    }
+
+    /// <summary>Runs glslang on files, with options, in the folder of the first file.</summary>
+    public static ProcessResult RunGlslang(IEnumerable<string> options, params string[] files)
+    {
+        return ProcessRunner.Run(Glslang(), options.Concat(files).ToList(), Path.GetDirectoryName(files[0]), null, TimeSpan.FromMinutes(2));
+    }
+
+    /// <summary>The version of OpenGL or of OpenGL ES a version of the language is the one of: GLSL 3.30 is OpenGL 3.3, GLSL ES 3.00 is OpenGL ES 3.0.</summary>
+    public static (int Major, int Minor) ApiVersion(GlslVersion version) => (version.Major, version.Minor / 10);
+
+    /// <summary>
+    /// Runs <paramref name="work"/> with the OpenGL driver of this machine, in a context of the
+    /// API the version is the language of. The test is skipped, with the reason, on a machine
+    /// that has no such context: a system that is not Windows (the context is made through
+    /// WGL), a session without a desktop or without graphics hardware, or a driver without
+    /// that version.
+    /// </summary>
+    public static T WithDriver<T>(GlslVersion version, Func<GlDriver, T> work) where T : class
+    {
+        (int major, int minor) = ApiVersion(version);
+        T? result = GlDriver.Run(version.Es, major, minor, work, out string? unavailable);
+        Assert.SkipWhen(result == null, "The OpenGL driver of this machine compiles no " + version.DisplayName + ": " + unavailable);
+        return result!;
+    }
+}

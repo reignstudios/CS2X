@@ -1,0 +1,1519 @@
+using System.Globalization;
+using System.Text;
+using CS2X.IntermediateSyntax;
+using CS2X.Shaders;
+
+namespace CS2X.Emitter.GLSL;
+
+/// <summary>
+/// Writes one shader: a class marked [ShaderEmit], as one source of GLSL for each of its stages,
+/// and its metadata.
+///
+/// The class and the classes it derives from are one program. GLSL has no classes, so:
+///
+///   Fields of the classes are what a program that draws with the shader gives it. A field
+///   whose type is a struct marked [ConstantBuffer] is a uniform block of its own; a texture
+///   and a sampler are what they are; every other field is a constant that stands for itself,
+///   and all of those together are one more uniform block, "Globals". GLSL for Vulkan has no
+///   constant outside a block, and inside one a constant has a place that no driver decides,
+///   so the same holds for OpenGL.
+///
+///   Methods are functions. "this" is not passed: the fields are global. A call of a virtual
+///   method is a call of the override the class has, which is known here; "base.Method()" is a
+///   call of the method of the base class, which is written as a function of its own, under
+///   the name "Base_Method" where the override took the name.
+///
+///   A struct of the program is a struct. Its methods are functions that take the struct as
+///   "self" ("inout" where the method changes it), its constructors functions that return it.
+///   Static classes are functions and global variables named "Class_Member".
+///
+///   An enum is its integer: each member is a constant "Enum_Member".
+///
+/// A stage is a program of its own in GLSL, with "main" as its function. So each stage has a
+/// source of its own, with only what its function reaches, each function after what it calls
+/// (GLSL has no recursion), and a "main" the emitter writes: it makes the struct the stage
+/// function reads out of the inputs of the stage, calls the function, and hands on what it returns.
+///
+/// The source follows the program: the statements as they are written, every operation in
+/// parentheses. GLSL converts no number by itself in every version (GLSL ES converts none), so
+/// every conversion of C# is written out, as the constructor it is in GLSL.
+/// </summary>
+internal sealed partial class GlslShaderWriter
+{
+    private enum FieldKind
+    {
+        Constant,
+        Buffer,
+        Texture,
+        Sampler
+    }
+
+    /// <summary>A field of the shader class or of a class it derives from.</summary>
+    private sealed class ShaderField
+    {
+        public ShaderField(IRField field, string name, FieldKind kind)
+        {
+            Field = field;
+            Name = name;
+            Kind = kind;
+        }
+
+        public IRField Field { get; }
+
+        /// <summary>The name of the constant, the texture or the sampler; of a constant buffer the name of its uniform block.</summary>
+        public string Name { get; }
+
+        public FieldKind Kind { get; }
+
+        /// <summary>Of a constant buffer: the name of the one member of its block, which is the struct. A block and a variable cannot share a name.</summary>
+        public string Member { get; set; } = "";
+
+        /// <summary>The type of the value, or of one element when the field is an array.</summary>
+        public IRType ValueType { get; set; } = null!;
+
+        public int ArrayLength { get; set; }
+
+        /// <summary>The slot the program asked for ([Slot], [ConstantBuffer(n)]), or -1.</summary>
+        public int WantedSlot { get; set; } = -1;
+
+        /// <summary>For OpenGL the binding point of a uniform block and the unit of a texture; for Vulkan what orders the bindings.</summary>
+        public int Slot { get; set; } = -1;
+
+        /// <summary>The binding of a buffer, a texture or a sampler where the graphics API binds by one (Vulkan), or -1.</summary>
+        public int Binding { get; set; } = -1;
+
+        public ShaderStages Stages { get; set; }
+
+        /// <summary>The components of the value the class gives the field, in the order they are written, or null.</summary>
+        public List<GlslNumber>? InitialValue { get; set; }
+
+        /// <summary>The constants of the field as the metadata lists them.</summary>
+        public List<ShaderConstant> Constants { get; } = new();
+
+        public int Size { get; set; }
+    }
+
+    private sealed class Function
+    {
+        public Function(IRMethod method, string name)
+        {
+            Method = method;
+            Name = name;
+        }
+
+        public IRMethod Method { get; }
+        public string Name { get; }
+
+        /// <summary>The functions this one calls.</summary>
+        public HashSet<Function> Calls { get; } = new();
+
+        /// <summary>The fields of the shader this one names.</summary>
+        public HashSet<ShaderField> Fields { get; } = new();
+    }
+
+    /// <summary>What the source of one stage is made of, in the order it is written.</summary>
+    private sealed class StageText
+    {
+        public StageText(ShaderStage stage)
+        {
+            Stage = stage;
+        }
+
+        public ShaderStage Stage { get; }
+        public Function? Entry { get; set; }
+        public List<IRType> UsedEnums { get; } = new();
+        public List<string> Structs { get; } = new();
+        public HashSet<IRType> WrittenStructs { get; } = new();
+
+        /// <summary>The global variables and the functions, each after what it names.</summary>
+        public List<string> Items { get; } = new();
+
+        public HashSet<IRField> WrittenStatics { get; } = new();
+        public HashSet<Function> Started { get; } = new();
+        public HashSet<Function> Written { get; } = new();
+        public HashSet<string> WrittenHelpers { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>The types of textures and samplers the stage names: GLSL ES has no precision for most of them unless the source says one.</summary>
+        public SortedSet<string> TextureTypes { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>True when a texture is read without a sampler (Load), which GLSL for Vulkan has as an extension.</summary>
+        public bool ReadsWithoutSampler { get; set; }
+
+        public string Source { get; set; } = "";
+    }
+
+    private readonly IRProgram _program;
+    private readonly IRRoot _root;
+    private readonly GlslVersion _version;
+    private readonly ShaderApi _api;
+    private readonly GlslNames _names = new();
+
+    /// <summary>The class of the shader and the classes it derives from, the first base first.</summary>
+    private readonly List<IRType> _chain = new();
+
+    private readonly Dictionary<IRField, ShaderField> _fields = new();
+    private readonly List<ShaderField> _fieldOrder = new();
+    private readonly Dictionary<IRMethod, Function> _functions = new();
+    private readonly Dictionary<IRType, string> _structNames = new();
+    private readonly Dictionary<IRField, string> _staticNames = new();
+    private readonly Dictionary<IRType, Dictionary<string, string>> _enumNames = new();
+    private readonly Dictionary<IRMethod, bool> _changesSelf = new();
+
+    /// <summary>The names of the functions the emitter writes of its own, by what each is for.</summary>
+    private readonly Dictionary<object, string> _helperNames = new();
+
+    /// <summary>The names of the variables a value goes from the vertex function to the pixel function in, by its semantic.</summary>
+    private readonly Dictionary<string, string> _interstageNames = new(StringComparer.Ordinal);
+
+    /// <summary>OpenGL: the sampler each texture is read with.</summary>
+    private readonly Dictionary<ShaderField, ShaderField> _samplerOf = new();
+
+    private readonly List<StageText> _stages = new();
+
+    /// <summary>The stage that is being written.</summary>
+    private StageText _stage = null!;
+
+    private Function? _vertex;
+    private Function? _pixel;
+    private IRMethod? _vertexMethod;
+    private IRMethod? _pixelMethod;
+    private int _constantsSize;
+    private bool _hasLooseConstants;
+    private string _inputName = "";
+    private string _outputName = "";
+
+    /// <summary>The binding of the block of the loose constants where the graphics API binds by one (Vulkan), or -1.</summary>
+    private int _constantsBinding = -1;
+
+    /// <summary>The descriptor set of everything a shader for Vulkan binds: there is one.</summary>
+    private const int DescriptorSet = 0;
+
+    /// <summary>The name of the uniform block of the constants that are in no constant buffer.</summary>
+    public const string GlobalsBlock = "Globals";
+
+    public GlslShaderWriter(IRProgram program, IRRoot root, GlslVersion version, ShaderApi api)
+    {
+        _program = program;
+        _root = root;
+        _version = version;
+        _api = api;
+    }
+
+    private string ShaderName => _root.Type.Name;
+
+    private bool IsVulkan => _api == ShaderApi.Vulkan;
+
+    private GlslEmitException Error(string message) => new($"Shader '{_root.Type.FullName}': {message}");
+
+    /// <summary>True for a value GLSL can switch over: an integer.</summary>
+    public static bool IsSwitchValue(IRType type)
+    {
+        return type.Kind == IRTypeKind.Enum || (type.Kind == IRTypeKind.Primitive && type.Primitive is IRPrimitive.Int32 or IRPrimitive.UInt32);
+    }
+
+    /// <summary>The source of each stage the shader has, the vertex function first.</summary>
+    public IReadOnlyList<(ShaderStage Stage, string Source)> Write()
+    {
+        for (IRType? type = _root.Type; type != null && type.FullName != "CS2X.Shader" && type.BaseType != null; type = type.BaseType) _chain.Insert(0, type);
+
+        ClassifyFields();
+        TakeNames();
+        FindStages();
+        ReadInitializers();
+
+        if (_vertexMethod != null)
+        {
+            _stage = new StageText(ShaderStage.Vertex);
+            _stages.Add(_stage);
+            _stage.Entry = _vertex = Require(_vertexMethod);
+        }
+        if (_pixelMethod != null)
+        {
+            _stage = new StageText(ShaderStage.Pixel);
+            _stages.Add(_stage);
+            _stage.Entry = _pixel = Require(_pixelMethod);
+        }
+
+        MarkStages();
+        Place();
+        CheckInterstage();
+        foreach (StageText stage in _stages)
+        {
+            _stage = stage;
+            stage.Source = Assemble(stage);
+        }
+        return _stages.Select(stage => (stage.Stage, stage.Source)).ToList();
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // The fields of the shader
+    // ---------------------------------------------------------------------------------------------
+
+    private static bool Has(IReadOnlyList<IRAttribute> attributes, string name) => IRAttribute.Find(attributes, "CS2X." + name) != null;
+
+    private static IRAttribute? Attribute(IReadOnlyList<IRAttribute> attributes, string name) => IRAttribute.Find(attributes, "CS2X." + name);
+
+    private static bool IsTexture(IRType type) => type.Kind == IRTypeKind.Struct && type.NativeName is "sampler2D" or "sampler3D" or "samplerCube" or "sampler2DArray";
+
+    private static bool IsSampler(IRType type) => type.Kind == IRTypeKind.Struct && type.NativeName == "sampler";
+
+    private void ClassifyFields()
+    {
+        foreach (IRType type in _chain)
+        {
+            foreach (IRField field in type.Fields)
+            {
+                IRType valueType = field.Type;
+                int arrayLength = 0;
+                if (valueType.Kind == IRTypeKind.Array)
+                {
+                    arrayLength = Attribute(field.Attributes, "ArrayLength")?.Int32(0) ?? 0;
+                    if (arrayLength <= 0)
+                    {
+                        throw Error($"field '{field.Name}' is an array without a length. An array of a shader has one: write [ArrayLength(n)] on the field.");
+                    }
+                    valueType = valueType.ElementType!;
+                }
+
+                FieldKind kind;
+                if (IsTexture(valueType)) kind = FieldKind.Texture;
+                else if (IsSampler(valueType)) kind = FieldKind.Sampler;
+                else if (valueType.Kind == IRTypeKind.Struct && valueType.NativeName == null && Has(valueType.Attributes, "ConstantBuffer")) kind = FieldKind.Buffer;
+                else if (GlslLayout.TryValueType(valueType, out _) || (valueType.Kind == IRTypeKind.Struct && valueType.NativeName == null)) kind = FieldKind.Constant;
+                else throw Error($"field '{field.Name}' has the type '{field.Type.FullName}', which nothing of a shader can be: a field of a shader is a constant (a number, a vector, a matrix, a struct of those), a constant buffer, a texture or a sampler.");
+
+                if (arrayLength > 0 && kind != FieldKind.Constant)
+                {
+                    throw Error($"field '{field.Name}' is an array of '{valueType.FullName}'. An array of a shader is an array of numbers, vectors, matrices or structs of those.");
+                }
+
+                var shaderField = new ShaderField(field, _names.Take(field.Name, GlslNames.Join(type.Name, field.Name)), kind) { ValueType = valueType, ArrayLength = arrayLength };
+                if (kind == FieldKind.Buffer)
+                {
+                    IRAttribute buffer = Attribute(valueType.Attributes, "ConstantBuffer")!;
+                    if (buffer.Arguments.Count > 0) shaderField.WantedSlot = buffer.Int32(0);
+                }
+                else if (Attribute(field.Attributes, "Slot") is { } slot)
+                {
+                    shaderField.WantedSlot = slot.Int32(0);
+                }
+                _fields.Add(field, shaderField);
+                _fieldOrder.Add(shaderField);
+            }
+        }
+        _hasLooseConstants = _fieldOrder.Any(field => field.Kind == FieldKind.Constant);
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Names
+    // ---------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Every name outside the functions is given out before anything is written, so that the
+    /// names inside a function can keep clear of all of them. The fields of the shader came
+    /// first (ClassifyFields); then its methods, those of the class itself before those of the
+    /// classes it derives from, so that an override has the name and the method it overrides
+    /// is "Base_Method"; then everything else of the program under "Type_Member". The functions
+    /// the emitter writes of its own are named later: their names begin with what no name of a
+    /// program begins with (<see cref="GlslNames.HelperPrefix"/>).
+    /// </summary>
+    private void TakeNames()
+    {
+        foreach (ShaderField field in _fieldOrder)
+        {
+            if (field.Kind == FieldKind.Buffer) field.Member = _names.Take(field.Name + "_");
+        }
+        _inputName = _names.Take("stage_input");
+        _outputName = _names.Take("stage_output");
+
+        for (int i = _chain.Count - 1; i >= 0; i--)
+        {
+            IRType type = _chain[i];
+            var own = new HashSet<string>(StringComparer.Ordinal);
+            foreach (IRMethod method in type.Methods)
+            {
+                if (!IsFunction(method) || method.Kind != IRMethodKind.Ordinary) continue;
+                string name = GlslNames.Identifier(method.Name);
+
+                // A second method of the same class with the name is an overload: "Name_2". One of a base class is "Base_Name".
+                string otherwise = own.Contains(name) ? name : GlslNames.Join(type.Name, name);
+                own.Add(name);
+                _functions.Add(method, new Function(method, _names.Take(name, otherwise)));
+            }
+        }
+
+        foreach (IRType type in _program.Types)
+        {
+            if (type.Kind == IRTypeKind.Enum)
+            {
+                var members = new Dictionary<string, string>(StringComparer.Ordinal);
+                foreach (IREnumMember member in type.EnumMembers) members[member.Name] = _names.Take(GlslNames.Join(type.Name, member.Name));
+                _enumNames.Add(type, members);
+            }
+            else if (type.Kind == IRTypeKind.Struct && type.NativeName == null)
+            {
+                _structNames.Add(type, _names.Take(type.Name));
+            }
+        }
+
+        foreach (IRType type in _program.Types)
+        {
+            if (type.Kind is not (IRTypeKind.Struct or IRTypeKind.Class) || type.NativeName != null) continue;
+            string prefix = type.Kind == IRTypeKind.Struct ? _structNames[type] : GlslNames.Identifier(type.Name);
+            bool inChain = _chain.Contains(type);
+            foreach (IRField field in type.StaticFields)
+            {
+                _staticNames.Add(field, inChain ? _names.Take(field.Name, GlslNames.Join(prefix, field.Name)) : _names.Take(GlslNames.Join(prefix, field.Name)));
+            }
+            if (inChain) continue;
+            if (type.Kind == IRTypeKind.Class && !type.IsStatic) continue;
+            foreach (IRMethod method in type.Methods)
+            {
+                if (!IsFunction(method)) continue;
+                string name = method.Kind == IRMethodKind.Constructor ? "new" : GlslNames.Identifier(method.Name);
+                _functions.Add(method, new Function(method, _names.Take(GlslNames.Join(prefix, name))));
+            }
+        }
+    }
+
+    /// <summary>True for a method that is written as a function: it has a body of its own.</summary>
+    private static bool IsFunction(IRMethod method)
+    {
+        return !method.IsExtern && !method.IsAbstract && method.Body != null && method.Kind is IRMethodKind.Ordinary or IRMethodKind.Constructor;
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Stages
+    // ---------------------------------------------------------------------------------------------
+
+    private void FindStages()
+    {
+        foreach (IRMethod marked in _root.Methods)
+        {
+            IRMethod method = _root.Implementation(marked);
+            if (Has(marked.Attributes, "Vertex"))
+            {
+                if (_vertexMethod != null && !ReferenceEquals(_vertexMethod, method))
+                {
+                    throw Error($"'{_vertexMethod.Name}' and '{method.Name}' are both marked [Vertex]. A shader has one vertex function.");
+                }
+                _vertexMethod = method;
+            }
+            if (Has(marked.Attributes, "Pixel"))
+            {
+                if (_pixelMethod != null && !ReferenceEquals(_pixelMethod, method))
+                {
+                    throw Error($"'{_pixelMethod.Name}' and '{method.Name}' are both marked [Pixel]. A shader has one pixel function.");
+                }
+                _pixelMethod = method;
+            }
+        }
+        if (_vertexMethod == null && _pixelMethod == null)
+        {
+            throw Error("it has no method marked [Vertex] and none marked [Pixel], so there is nothing to write.");
+        }
+        foreach (IRMethod? method in new[] { _vertexMethod, _pixelMethod })
+        {
+            if (method == null) continue;
+            if (method.IsAbstract || method.Body == null) throw Error($"the stage function '{method.Name}' has no body in this class.");
+            if (method.IsStatic || method.DeclaringType.Kind != IRTypeKind.Class) throw Error($"the stage function '{method.Name}' must be a method of the shader, not a static one.");
+            if (method.Parameters.Count > 1 || method.Parameters.Any(parameter => parameter.RefKind != IRRefKind.None))
+            {
+                throw Error($"the stage function '{method.Name}' takes more than the one struct its stage reads.");
+            }
+        }
+    }
+
+    /// <summary>Which stages read each field of the shader: what the function of the stage reaches names it.</summary>
+    private void MarkStages()
+    {
+        Mark(_vertex, ShaderStages.Vertex);
+        Mark(_pixel, ShaderStages.Pixel);
+    }
+
+    private static void Mark(Function? entry, ShaderStages stage)
+    {
+        if (entry == null) return;
+        var seen = new HashSet<Function> { entry };
+        var pending = new Stack<Function>();
+        pending.Push(entry);
+        while (pending.Count > 0)
+        {
+            Function function = pending.Pop();
+            foreach (ShaderField field in function.Fields) field.Stages |= stage;
+            foreach (Function called in function.Calls)
+            {
+                if (seen.Add(called)) pending.Push(called);
+            }
+        }
+    }
+
+    private static ShaderStages FlagOf(ShaderStage stage) => stage == ShaderStage.Vertex ? ShaderStages.Vertex : ShaderStages.Pixel;
+
+    // ---------------------------------------------------------------------------------------------
+    // The values the class gives its fields
+    // ---------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// A uniform block has no value a constant starts with, so none is written. The value is
+    /// in the metadata, and a program sets the constant from there.
+    /// </summary>
+    private void ReadInitializers()
+    {
+        var values = new Dictionary<IRField, IRExpression>();
+        var seen = new HashSet<IRMethod>();
+        for (IRMethod? constructor = _root.Constructor; constructor?.Body != null && seen.Add(constructor);)
+        {
+            IRMethod? next = null;
+            foreach (IRStatement statement in constructor.Body.Statements)
+            {
+                if (statement is not IRExpressionStatement { Expression: var expression }) continue;
+                if (expression is IRAssignment { Target: IRFieldAccess { Instance: { } instance, Field: var field }, Value: var value } && IsThis(instance))
+                {
+                    values.TryAdd(field, value);
+                }
+                else if (expression is IRCall { Method: { Kind: IRMethodKind.Constructor } called, Instance: { } receiver } && IsThis(receiver))
+                {
+                    next = called;
+                }
+            }
+            constructor = next;
+        }
+
+        foreach (ShaderField field in _fieldOrder)
+        {
+            if (!values.TryGetValue(field.Field, out IRExpression? value)) continue;
+            if (value is IRDefault || value is IRLiteral { Value: null }) continue;
+            if (field.Kind != FieldKind.Constant || field.ArrayLength > 0 || !GlslLayout.TryValueType(field.ValueType, out ShaderValueType type))
+            {
+                throw Error($"field '{field.Field.Name}' is given a value in the class. Only a constant that is a number, a vector or a matrix can have one; a program that draws with the shader sets everything else.");
+            }
+            var components = new List<GlslNumber>();
+            if (!TryConstant(value, components) || components.Count != type.ComponentCount)
+            {
+                throw Error($"the value of the constant '{field.Field.Name}' is not constant. It can be made of numbers, of vectors and matrices of numbers, and of nothing that is computed when the shader runs.");
+            }
+            field.InitialValue = components;
+        }
+    }
+
+    /// <summary>The numbers a constant expression is made of, in the order they are written.</summary>
+    private static bool TryConstant(IRExpression expression, List<GlslNumber> components)
+    {
+        switch (expression)
+        {
+            case IRLiteral literal:
+                switch (literal.Value)
+                {
+                    case bool flag: components.Add(GlslNumber.Integer(flag ? 1 : 0)); return true;
+                    case null: return false;
+                    case string: return false;
+                    case char: return false;
+                    case float or double or decimal:
+                        components.Add(GlslNumber.Real(Convert.ToDouble(literal.Value, CultureInfo.InvariantCulture)));
+                        return true;
+                    case ulong unsigned:
+                        components.Add(GlslNumber.Real(unsigned));
+                        return true;
+                    default:
+                        components.Add(GlslNumber.Integer(Convert.ToInt64(literal.Value, CultureInfo.InvariantCulture)));
+                        return true;
+                }
+            case IRDefault zero:
+                if (!GlslLayout.TryValueType(zero.Type, out ShaderValueType zeroType)) return false;
+                for (int i = 0; i < zeroType.ComponentCount; i++) components.Add(GlslNumber.Integer(0));
+                return true;
+            case IRUnary { Operator: IRUnaryOperator.Negate or IRUnaryOperator.Plus } unary:
+                {
+                    int from = components.Count;
+                    if (!TryConstant(unary.Operand, components)) return false;
+                    if (unary.Operator == IRUnaryOperator.Negate)
+                    {
+                        for (int i = from; i < components.Count; i++) components[i] = components[i].Negated();
+                    }
+                    return true;
+                }
+            case IRCast { Kind: IRCastKind.Numeric } cast:
+                {
+                    int from = components.Count;
+                    if (!TryConstant(cast.Operand, components)) return false;
+                    if (!GlslLayout.TryValueType(cast.Type, out ShaderValueType to)) return true;
+                    for (int i = from; i < components.Count; i++)
+                    {
+                        GlslNumber number = components[i];
+                        switch (to.Scalar)
+                        {
+                            case ShaderScalarType.Int or ShaderScalarType.UInt:
+                                if (!number.IsInteger) components[i] = GlslNumber.Real(Math.Truncate(number.Value));
+                                break;
+                            case ShaderScalarType.Float or ShaderScalarType.Double:
+                                components[i] = GlslNumber.Real(number.Value);
+                                break;
+                        }
+                    }
+                    return true;
+                }
+            case IRCall { Method: { IsExtern: true, Kind: IRMethodKind.Constructor } constructor } call:
+                return TryConstruct(constructor, call.Arguments, components);
+            case IRNewObject { Constructor: { IsExtern: true } constructor } creation:
+                return TryConstruct(constructor, creation.Arguments, components);
+            default:
+                return false;
+        }
+    }
+
+    private static bool TryConstruct(IRMethod constructor, IReadOnlyList<IRExpression> arguments, List<GlslNumber> components)
+    {
+        if (!GlslLayout.TryValueType(constructor.DeclaringType, out ShaderValueType type)) return false;
+        int from = components.Count;
+        foreach (IRExpression argument in arguments)
+        {
+            if (!TryConstant(argument, components)) return false;
+        }
+        int count = components.Count - from;
+        if (count == type.ComponentCount) return true;
+
+        // "new Float3(x)": one number for every component.
+        if (count != 1 || arguments.Count != 1) return false;
+        for (int i = 1; i < type.ComponentCount; i++) components.Add(components[from]);
+        return true;
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Where everything lies
+    // ---------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Gives every field its place: the slot of a buffer and of a texture, and for a constant
+    /// where it lies in its block (<see cref="GlslLayout"/>).
+    ///
+    /// The block of the constants that are in no buffer has slot 0 in a shader that has such
+    /// constants, and the constant buffers are numbered from 1; a shader without them numbers
+    /// from 0. These are the numbers a shader of HLSL has.
+    ///
+    /// For OpenGL the slot of a block is its binding point and the slot of a texture its
+    /// unit. A sampler has no slot there: a texture of GLSL is read through one sampler, and the
+    /// metadata lists the sampler at the unit of each texture it reads.
+    /// </summary>
+    private void Place()
+    {
+        Number(FieldKind.Texture, 0, "texture");
+        if (IsVulkan) Number(FieldKind.Sampler, 0, "sampler");
+        foreach (ShaderField buffer in _fieldOrder.Where(field => field.Kind == FieldKind.Buffer && field.WantedSlot == 0))
+        {
+            if (_hasLooseConstants)
+            {
+                throw Error($"constant buffer '{buffer.Name}' asks for slot 0, which the constants that are in no constant buffer have in this shader. Give the buffer another slot, or none.");
+            }
+        }
+        Number(FieldKind.Buffer, _hasLooseConstants ? 1 : 0, "constant buffer");
+
+        int offset = 0;
+        foreach (ShaderField field in _fieldOrder)
+        {
+            if (field.Kind == FieldKind.Constant)
+            {
+                Flatten(field, field.Name, field.ValueType, field.ArrayLength, ref offset, field.Constants, 0);
+            }
+            else if (field.Kind == FieldKind.Buffer)
+            {
+                int inside = 0;
+                FlattenMembers(field, "", field.ValueType, ref inside, field.Constants, 0);
+                field.Size = GlslLayout.RoundUp(inside, GlslLayout.VectorSize);
+            }
+        }
+        _constantsSize = GlslLayout.RoundUp(offset, GlslLayout.VectorSize);
+        if (IsVulkan) Bind();
+
+        foreach (ShaderField field in _fieldOrder)
+        {
+            if (field.InitialValue == null || field.Constants.Count != 1) continue;
+            ShaderConstant constant = field.Constants[0];
+            constant.DefaultValue = GlslLayout.Bytes(constant.Type, field.InitialValue, constant.Size);
+            field.Constants[0] = constant;
+        }
+    }
+
+    /// <summary>
+    /// Vulkan. A buffer, a texture and a sampler are bound by a descriptor set and a binding in
+    /// it. Each gets a binding of its own, all in one set (<see cref="DescriptorSet"/>),
+    /// counted from 0 without a gap: the buffers in the order of their slots, the one of the
+    /// loose constants first, which is slot 0; then the textures in the order of theirs, then
+    /// the samplers. These are the bindings a shader of HLSL has that is built for Vulkan.
+    /// </summary>
+    private void Bind()
+    {
+        int next = 0;
+        if (_hasLooseConstants) _constantsBinding = next++;
+        foreach (FieldKind kind in new[] { FieldKind.Buffer, FieldKind.Texture, FieldKind.Sampler })
+        {
+            foreach (ShaderField field in _fieldOrder.Where(field => field.Kind == kind).OrderBy(field => field.Slot)) field.Binding = next++;
+        }
+    }
+
+    /// <summary>Numbers the fields of one kind: the slots the program asked for stay, the others take the free ones in the order of declaration.</summary>
+    private void Number(FieldKind kind, int first, string what)
+    {
+        var taken = new Dictionary<int, ShaderField>();
+        foreach (ShaderField field in _fieldOrder)
+        {
+            if (field.Kind != kind || field.WantedSlot < 0) continue;
+            if (taken.TryGetValue(field.WantedSlot, out ShaderField? other))
+            {
+                throw Error($"'{other.Name}' and '{field.Name}' both ask for {what} slot {field.WantedSlot}.");
+            }
+            taken.Add(field.WantedSlot, field);
+            field.Slot = field.WantedSlot;
+        }
+        int next = first;
+        foreach (ShaderField field in _fieldOrder)
+        {
+            if (field.Kind != kind || field.WantedSlot >= 0) continue;
+            while (taken.ContainsKey(next)) next++;
+            field.Slot = next;
+            taken.Add(next, field);
+        }
+    }
+
+    /// <summary>Adds the constants a field is made of. <paramref name="offset"/> is in bytes.</summary>
+    private void Flatten(ShaderField field, string name, IRType type, int arrayLength, ref int offset, List<ShaderConstant> constants, int origin)
+    {
+        if (GlslLayout.TryValueType(type, out ShaderValueType value))
+        {
+            int start = GlslLayout.Place(value, arrayLength, ref offset, out int size);
+            constants.Add(new ShaderConstant
+            {
+                Name = name,
+                Type = value,
+                ArrayLength = arrayLength,
+                Register = -1,
+                Offset = start - origin,
+                Size = size,
+                Stages = field.Stages,
+                DefaultValue = Array.Empty<byte>()
+            });
+            return;
+        }
+
+        if (type.Kind != IRTypeKind.Struct || type.NativeName != null)
+        {
+            throw Error($"'{name}' has the type '{type.FullName}', which a constant cannot be made of: a constant is a number, a vector, a matrix, or a struct of those.");
+        }
+        if (arrayLength == 0)
+        {
+            FlattenMembers(field, name + ".", type, ref offset, constants, origin);
+            return;
+        }
+
+        // An array of structs is its elements one after the other, each named with its index ("Lights[1].Color").
+        for (int i = 0; i < arrayLength; i++)
+        {
+            FlattenMembers(field, name + "[" + i.ToString(CultureInfo.InvariantCulture) + "].", type, ref offset, constants, origin);
+        }
+    }
+
+    private void FlattenMembers(ShaderField field, string prefix, IRType type, ref int offset, List<ShaderConstant> constants, int origin)
+    {
+        int alignment = StructAlignment(type);
+        offset = GlslLayout.RoundUp(offset, alignment);
+        foreach (IRField member in type.Fields)
+        {
+            IRType memberType = MemberType(type, member, out int length);
+            Flatten(field, prefix + FieldName(member), memberType, length, ref offset, constants, origin);
+        }
+
+        // A struct is filled up to where the next one could start: nothing is packed into what is left of it.
+        offset = GlslLayout.RoundUp(offset, alignment);
+    }
+
+    /// <summary>The type of a member of a struct, and for an array the type of its elements and how many it has.</summary>
+    private IRType MemberType(IRType type, IRField member, out int length)
+    {
+        length = 0;
+        if (member.Type.Kind != IRTypeKind.Array) return member.Type;
+        length = Attribute(member.Attributes, "ArrayLength")?.Int32(0) ?? 0;
+        if (length <= 0) throw Error($"field '{member.Name}' of struct '{type.Name}' is an array without a length. An array of a shader has one: write [ArrayLength(n)] on the field.");
+        return member.Type.ElementType!;
+    }
+
+    /// <summary>What the start of a struct is a multiple of in a block: of what its members need, and of 16 bytes at least.</summary>
+    private int StructAlignment(IRType type)
+    {
+        int alignment = GlslLayout.VectorSize;
+        foreach (IRField member in type.Fields)
+        {
+            IRType memberType = MemberType(type, member, out int length);
+            if (GlslLayout.TryValueType(memberType, out ShaderValueType value)) alignment = Math.Max(alignment, GlslLayout.Alignment(value, length > 0));
+            else if (memberType.Kind == IRTypeKind.Struct && memberType.NativeName == null) alignment = Math.Max(alignment, StructAlignment(memberType));
+        }
+        return alignment;
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Metadata
+    // ---------------------------------------------------------------------------------------------
+
+    /// <summary>What is saved about the shader (CS2X.Shaders).</summary>
+    public ShaderMetadataDesc Metadata()
+    {
+        var stages = new List<ShaderStageInfo>();
+        foreach (StageText stage in _stages)
+        {
+            stages.Add(new ShaderStageInfo { Stage = stage.Stage, EntryPoint = "main", Profile = _version.Directive });
+        }
+
+        var desc = new ShaderMetadataDesc
+        {
+            Name = ShaderName,
+            Language = _version.Language,
+            LanguageVersion = _version.Text,
+            Api = _api,
+            Stages = stages.ToArray(),
+            VertexInputs = _vertexMethod != null ? Inputs(_vertexMethod, StageStruct.VertexInput) : Array.Empty<ShaderElement>(),
+            VertexOutputs = _vertexMethod != null ? Outputs(_vertexMethod, StageStruct.Interstage) : _pixelMethod != null ? Inputs(_pixelMethod, StageStruct.Interstage) : Array.Empty<ShaderElement>(),
+            PixelOutputs = _pixelMethod != null ? Outputs(_pixelMethod, StageStruct.PixelOutput) : Array.Empty<ShaderElement>(),
+            ConstantsSlot = _hasLooseConstants ? 0 : -1,
+            ConstantsSize = _constantsSize,
+            ConstantsSet = SetOf(_constantsBinding),
+            ConstantsBinding = _constantsBinding
+        };
+
+        var loose = new List<ShaderConstant>();
+        var buffers = new List<ShaderConstantBuffer>();
+        var textures = new List<ShaderTextureInfo>();
+        var samplers = new List<ShaderSamplerInfo>();
+        foreach (ShaderField field in _fieldOrder)
+        {
+            switch (field.Kind)
+            {
+                case FieldKind.Constant:
+                    foreach (ShaderConstant constant in field.Constants) loose.Add(WithStages(constant, field.Stages));
+                    break;
+                case FieldKind.Buffer:
+                    buffers.Add(new ShaderConstantBuffer
+                    {
+                        Name = field.Name,
+                        Slot = field.Slot,
+                        Register = -1,
+                        Size = field.Size,
+                        Stages = field.Stages,
+                        Set = SetOf(field.Binding),
+                        Binding = field.Binding,
+                        Constants = field.Constants.Select(constant => WithStages(constant, field.Stages)).ToArray()
+                    });
+                    break;
+                case FieldKind.Texture:
+                    textures.Add(new ShaderTextureInfo
+                    {
+                        Name = field.Name,
+                        Kind = field.ValueType.NativeName switch
+                        {
+                            "sampler3D" => ShaderTextureKind.Texture3D,
+                            "samplerCube" => ShaderTextureKind.TextureCube,
+                            "sampler2DArray" => ShaderTextureKind.Texture2DArray,
+                            _ => ShaderTextureKind.Texture2D
+                        },
+                        Slot = field.Slot,
+                        Stages = field.Stages,
+                        Set = SetOf(field.Binding),
+                        Binding = field.Binding
+                    });
+                    break;
+                case FieldKind.Sampler:
+                    if (IsVulkan)
+                    {
+                        samplers.Add(new ShaderSamplerInfo { Name = field.Name, Slot = field.Slot, Stages = field.Stages, Texture = "", Set = SetOf(field.Binding), Binding = field.Binding });
+                    }
+                    break;
+            }
+        }
+
+        // OpenGL: a sampler is the sampler of a texture: one entry for each texture it reads, at the unit of that texture.
+        foreach (ShaderField texture in _fieldOrder)
+        {
+            if (IsVulkan || texture.Kind != FieldKind.Texture || !_samplerOf.TryGetValue(texture, out ShaderField? sampler)) continue;
+            samplers.Add(new ShaderSamplerInfo { Name = sampler.Name, Slot = texture.Slot, Stages = texture.Stages, Texture = texture.Name, Set = -1, Binding = -1 });
+        }
+
+        desc.Constants = loose.ToArray();
+        desc.ConstantBuffers = buffers.ToArray();
+        desc.Textures = textures.ToArray();
+        desc.Samplers = samplers.ToArray();
+        return desc;
+    }
+
+    /// <summary>The descriptor set of what has a binding, and -1 for what has none.</summary>
+    private static int SetOf(int binding) => binding >= 0 ? DescriptorSet : -1;
+
+    private static ShaderConstant WithStages(ShaderConstant constant, ShaderStages stages)
+    {
+        constant.Stages = stages;
+        return constant;
+    }
+
+    private enum StageStruct
+    {
+        /// <summary>What the vertex function reads: one vertex.</summary>
+        VertexInput,
+
+        /// <summary>What the vertex function returns and the pixel function reads.</summary>
+        Interstage,
+
+        /// <summary>What the pixel function returns.</summary>
+        PixelOutput
+    }
+
+    private ShaderElement[] Inputs(IRMethod method, StageStruct role)
+    {
+        var elements = new List<ShaderElement>();
+        int location = 0;
+        foreach (IRParameter parameter in method.Parameters) AddElements(parameter.Type, role, false, elements, ref location);
+        return elements.ToArray();
+    }
+
+    private ShaderElement[] Outputs(IRMethod method, StageStruct role)
+    {
+        var elements = new List<ShaderElement>();
+        if (role == StageStruct.PixelOutput && GlslLayout.TryValueType(method.ReturnType, out ShaderValueType color))
+        {
+            // A pixel function that returns the color itself.
+            elements.Add(new ShaderElement { Name = "Target", Semantic = "SV_Target", SemanticIndex = 0, Type = color, Location = 0 });
+        }
+        else
+        {
+            int location = 0;
+            AddElements(method.ReturnType, role, true, elements, ref location);
+        }
+        return elements.ToArray();
+    }
+
+    private void AddElements(IRType type, StageStruct role, bool written, List<ShaderElement> elements, ref int location)
+    {
+        if (type.Kind != IRTypeKind.Struct || type.NativeName != null) return;
+        var offsets = new Dictionary<int, int>();
+        foreach (IRField field in type.Fields)
+        {
+            if (!GlslLayout.TryValueType(field.Type, out ShaderValueType value)) continue;
+            Semantic? semantic = SemanticOf(field, role == StageStruct.VertexInput);
+            int stream = role == StageStruct.VertexInput ? Attribute(field.Attributes, "Stream")?.Int32(0) ?? 0 : 0;
+            int offset = offsets.GetValueOrDefault(stream);
+            elements.Add(new ShaderElement
+            {
+                Name = FieldName(field),
+                Semantic = semantic?.Name ?? "",
+                SemanticIndex = semantic?.Index ?? 0,
+                Type = value,
+                Stream = stream,
+                Offset = offset,
+                Location = LocationOf(semantic, value, role, written, ref location)
+            });
+            offsets[stream] = offset + (value.ComponentCount * 4);
+        }
+    }
+
+    /// <summary>
+    /// The location of a value of a struct a stage reads or writes, and -1 for one that has
+    /// none. What a vertex is made of takes the next free ones in the order of the struct, one
+    /// for each row of a matrix. A color the pixel function writes is at the location of its
+    /// number ([Target(1)]: 1). What goes from the vertex function to the pixel function has a
+    /// location for Vulkan, counted like those of a vertex; for OpenGL the two stages are
+    /// linked by the names of the variables, which the emitter makes of the semantic, as
+    /// Direct3D links by the semantic. A value the graphics API keeps itself (the position, the
+    /// depth) has no location.
+    /// </summary>
+    private int LocationOf(Semantic? semantic, ShaderValueType value, StageStruct role, bool written, ref int next)
+    {
+        if (Builtin(semantic, role, written) != null) return -1;
+        if (role == StageStruct.PixelOutput) return semantic?.Index ?? 0;
+        if (role == StageStruct.Interstage && !IsVulkan) return -1;
+        int location = next;
+        next += value.Rows;
+        return location;
+    }
+
+    private readonly record struct Semantic(string Name, int Index, bool WritesIndex)
+    {
+        /// <summary>"TEXCOORD1": what tells one value of a stage from another.</summary>
+        public string Key => Name.ToUpperInvariant() + (WritesIndex ? Index.ToString(CultureInfo.InvariantCulture) : "");
+    }
+
+    /// <summary>
+    /// The semantic of a field of a struct a stage reads or writes. GLSL has no semantics; they
+    /// are the names Direct3D 10 and later has, so that the metadata of a shader reads the
+    /// same whatever it was written as.
+    /// </summary>
+    private static Semantic? SemanticOf(IRField field, bool isVertexInput)
+    {
+        foreach (IRAttribute attribute in field.Attributes)
+        {
+            if (!attribute.Name.StartsWith("CS2X.", StringComparison.Ordinal)) continue;
+            string name = attribute.Name.Substring(5);
+            if (name.EndsWith("Attribute", StringComparison.Ordinal)) name = name.Substring(0, name.Length - 9);
+            int index = attribute.Int32(0);
+            switch (name)
+            {
+                case "Position":
+                    return !isVertexInput ? new Semantic("SV_Position", 0, false) : new Semantic("POSITION", index, true);
+                case "Target":
+                    return new Semantic("SV_Target", index, true);
+                case "Depth":
+                    return new Semantic("SV_Depth", 0, false);
+                case "Normal": return new Semantic("NORMAL", index, true);
+                case "Tangent": return new Semantic("TANGENT", index, true);
+                case "Binormal": return new Semantic("BINORMAL", index, true);
+                case "TexCoord": return new Semantic("TEXCOORD", index, true);
+                case "Color": return new Semantic("COLOR", index, true);
+                case "BlendWeight": return new Semantic("BLENDWEIGHT", index, true);
+                case "BlendIndices": return new Semantic("BLENDINDICES", index, true);
+                case "Semantic":
+                    if (attribute.Text(0) is not { Length: > 0 } text) return null;
+                    return new Semantic(text, attribute.Int32(1), attribute.Arguments.Count > 1);
+            }
+        }
+        return null;
+    }
+
+    /// <summary>A variable of GLSL that is a value the graphics API keeps itself, and the type it has.</summary>
+    private readonly record struct BuiltinVariable(string Name, ShaderValueType Type);
+
+    /// <summary>
+    /// The variable of GLSL for a semantic the graphics API keeps itself, or null for a value
+    /// that is the program's own. <paramref name="written"/> is true for what a stage returns.
+    /// </summary>
+    private BuiltinVariable? Builtin(Semantic? semantic, StageStruct role, bool written)
+    {
+        if (semantic is not { } known) return null;
+        string name = known.Name.ToUpperInvariant();
+        ShaderValueType float4 = ShaderValueType.Vector(ShaderScalarType.Float, 4);
+        ShaderValueType integer = ShaderValueType.ScalarOf(ShaderScalarType.Int);
+        ShaderValueType real = ShaderValueType.ScalarOf(ShaderScalarType.Float);
+        switch (role)
+        {
+            case StageStruct.VertexInput:
+                if (name == "SV_VERTEXID") return new BuiltinVariable(IsVulkan ? "gl_VertexIndex" : "gl_VertexID", integer);
+                if (name == "SV_INSTANCEID") return new BuiltinVariable(IsVulkan ? "gl_InstanceIndex" : "gl_InstanceID", integer);
+                break;
+            case StageStruct.Interstage when written:
+                if (name == "SV_POSITION") return new BuiltinVariable("gl_Position", float4);
+                if (name == "PSIZE") return new BuiltinVariable("gl_PointSize", real);
+                break;
+            case StageStruct.Interstage:
+                if (name == "SV_POSITION") return new BuiltinVariable("gl_FragCoord", float4);
+                if (name == "SV_ISFRONTFACE") return new BuiltinVariable("gl_FrontFacing", ShaderValueType.ScalarOf(ShaderScalarType.Bool));
+                break;
+            case StageStruct.PixelOutput:
+                if (name == "SV_DEPTH") return new BuiltinVariable("gl_FragDepth", real);
+                if (name == "SV_TARGET") return null;
+                break;
+        }
+        if (name.StartsWith("SV_", StringComparison.Ordinal) || (name == "PSIZE" && role == StageStruct.Interstage))
+        {
+            string where = role switch
+            {
+                StageStruct.VertexInput => "what the vertex function reads",
+                StageStruct.PixelOutput => "what the pixel function returns",
+                _ => written ? "what the vertex function returns" : "what the pixel function reads"
+            };
+            throw Error($"the semantic '{known.Name}' is used in {where}. It names a value the graphics API keeps itself, and the GLSL target has no variable of GLSL for it there.");
+        }
+        return null;
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Types
+    // ---------------------------------------------------------------------------------------------
+
+    private static string FieldName(IRField field)
+    {
+        return field.NativeName ?? GlslNames.Unreserved(field.Name);
+    }
+
+    private string TypeName(IRType type)
+    {
+        switch (type.Kind)
+        {
+            case IRTypeKind.Void:
+                return "void";
+            case IRTypeKind.Enum:
+                return type.EnumUnderlyingType?.Primitive == IRPrimitive.UInt32 ? "uint" : "int";
+            case IRTypeKind.Primitive:
+                switch (type.Primitive)
+                {
+                    case IRPrimitive.Boolean: return "bool";
+                    case IRPrimitive.Int32: return "int";
+                    case IRPrimitive.UInt32: return "uint";
+                    case IRPrimitive.Single: return "float";
+                    case IRPrimitive.Double:
+                        if (!_version.HasDouble) throw Error($"a double is used. {_version.DisplayName} has none: GLSL 4.00 is the first version that has, and no version of GLSL ES does.");
+                        return "double";
+                    case IRPrimitive.Int64:
+                    case IRPrimitive.UInt64:
+                        throw Error("an integer of 64 bits is used. GLSL has none: its integers are int and uint, of 32 bits.");
+                }
+                break;
+            case IRTypeKind.Struct:
+                if (type.NativeName == null) return StructName(type);
+                if (IsTexture(type))
+                {
+                    // GLSL for Vulkan has the texture apart from its sampler: "texture2D" where OpenGL has "sampler2D".
+                    string texture = IsVulkan ? "texture" + type.NativeName.Substring("sampler".Length) : type.NativeName;
+                    _stage.TextureTypes.Add(texture);
+                    return texture;
+                }
+                if (IsSampler(type))
+                {
+                    if (IsVulkan)
+                    {
+                        _stage.TextureTypes.Add("sampler");
+                        return "sampler";
+                    }
+                    throw Error("a sampler is used as a value. GLSL for OpenGL has no sampler apart from its texture: a sampler can only be named where a texture is read.");
+                }
+                return type.NativeName;
+        }
+        throw Error($"the type '{type.FullName}' is used, which GLSL has nothing for. A shader has bool, int, uint, float, the vectors and matrices of CS2X, enums and structs of those.");
+    }
+
+    /// <summary>The length of an array that is a field of a struct.</summary>
+    private int FieldLength(IRType type, IRField field)
+    {
+        int count = Attribute(field.Attributes, "ArrayLength")?.Int32(0) ?? 0;
+        if (count <= 0) throw Error($"field '{field.Name}' of struct '{type.Name}' is an array without a length. An array of a shader has one: write [ArrayLength(n)] on the field.");
+        return count;
+    }
+
+    /// <summary>The name of a struct of the program, which is written the first time a stage names it, after the structs its fields are.</summary>
+    private string StructName(IRType type)
+    {
+        if (!_structNames.TryGetValue(type, out string? name)) throw Error($"the struct '{type.FullName}' is not part of the program.");
+        if (!_stage.WrittenStructs.Add(type)) return name;
+
+        var text = new StringBuilder();
+        text.Append("struct ").Append(name).Append("\n{\n");
+        foreach (IRField field in type.Fields)
+        {
+            IRType fieldType = field.Type;
+            string length = "";
+            if (fieldType.Kind == IRTypeKind.Array)
+            {
+                length = "[" + FieldLength(type, field).ToString(CultureInfo.InvariantCulture) + "]";
+                fieldType = fieldType.ElementType!;
+            }
+            text.Append("    ").Append(TypeName(fieldType)).Append(' ').Append(FieldName(field)).Append(length).Append(";\n");
+        }
+        if (type.Fields.Count == 0) throw Error($"struct '{type.Name}' has no fields. GLSL has no struct without one.");
+        text.Append("};\n");
+        _stage.Structs.Add(text.ToString());
+        return name;
+    }
+
+    private string EnumMember(IRType type, object value)
+    {
+        long number = Convert.ToInt64(value, CultureInfo.InvariantCulture);
+        bool unsigned = type.EnumUnderlyingType?.Primitive == IRPrimitive.UInt32;
+        foreach (IREnumMember member in type.EnumMembers)
+        {
+            if (Convert.ToInt64(member.Value, CultureInfo.InvariantCulture) != number) continue;
+            if (!_stage.UsedEnums.Contains(type)) _stage.UsedEnums.Add(type);
+            return _enumNames[type][member.Name];
+        }
+
+        // A value no member has (flags that are combined): the number.
+        return Integer(number, unsigned);
+    }
+
+    private static string Integer(long number, bool unsigned)
+    {
+        if (unsigned) return unchecked((uint)number).ToString(CultureInfo.InvariantCulture) + "u";
+        if (number == int.MinValue) return "(-2147483647 - 1)";
+        return number < 0 ? "(" + number.ToString(CultureInfo.InvariantCulture) + ")" : number.ToString(CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>
+    /// The value a variable of C# has before anything is stored in it: zero. GLSL has no cast
+    /// that makes one of any type, so it is written out: of a vector and a matrix with the
+    /// constructor that takes one number, of a struct member by member.
+    /// </summary>
+    private string Zero(IRType type)
+    {
+        switch (type.Kind)
+        {
+            case IRTypeKind.Enum:
+                return type.EnumUnderlyingType?.Primitive == IRPrimitive.UInt32 ? "0u" : "0";
+            case IRTypeKind.Primitive:
+                return type.Primitive switch
+                {
+                    IRPrimitive.Boolean => "false",
+                    IRPrimitive.Single => "0.0",
+                    IRPrimitive.Double => "0.0lf",
+                    IRPrimitive.UInt32 => "0u",
+                    _ => "0"
+                };
+            case IRTypeKind.Struct when type.NativeName != null:
+                {
+                    if (!GlslLayout.TryValueType(type, out ShaderValueType value)) throw Error($"a value of the type '{type.Name}' is made, which is no value: it is what a program gives the shader.");
+                    string scalar = value.Scalar switch
+                    {
+                        ShaderScalarType.Bool => "false",
+                        ShaderScalarType.Int => "0",
+                        ShaderScalarType.UInt => "0u",
+                        ShaderScalarType.Double => "0.0lf",
+                        _ => "0.0"
+                    };
+                    return $"{type.NativeName}({scalar})";
+                }
+            case IRTypeKind.Struct:
+                {
+                    string name = StructName(type);
+                    var members = new List<string>();
+                    foreach (IRField field in type.Fields)
+                    {
+                        members.Add(field.Type.Kind == IRTypeKind.Array ? ZeroArray(field.Type.ElementType!, FieldLength(type, field)) : Zero(field.Type));
+                    }
+                    return $"{name}({string.Join(", ", members)})";
+                }
+            default:
+                throw Error($"a value of the type '{type.FullName}' is made, which GLSL has nothing for.");
+        }
+    }
+
+    /// <summary>An array of zeros: "float[3](0.0, 0.0, 0.0)".</summary>
+    private string ZeroArray(IRType elementType, int length)
+    {
+        string zero = Zero(elementType);
+        return $"{TypeName(elementType)}[{length.ToString(CultureInfo.InvariantCulture)}]({string.Join(", ", Enumerable.Repeat(zero, length))})";
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // The source of a stage
+    // ---------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// The name of the variable a value goes from the vertex function to the pixel function in.
+    /// It is made of the semantic ("io_TEXCOORD0"), so that the two stages agree on it whatever
+    /// the field is called in the struct of each: OpenGL links the stages by these names.
+    /// </summary>
+    private string InterstageName(IRField field, Semantic? semantic)
+    {
+        string key = semantic?.Key ?? "FIELD " + field.Name;
+        if (!_interstageNames.TryGetValue(key, out string? name))
+        {
+            name = _names.Take("io_" + (semantic?.Key ?? field.Name));
+            _interstageNames.Add(key, name);
+        }
+        return name;
+    }
+
+    private IRField[] StageFields(IRType type, string what)
+    {
+        if (type.Kind != IRTypeKind.Struct || type.NativeName != null) throw Error($"{what} is '{type.FullName}', which is no struct of the program.");
+        foreach (IRField field in type.Fields)
+        {
+            if (!GlslLayout.TryValueType(field.Type, out _))
+            {
+                throw Error($"field '{field.Name}' of struct '{type.Name}' has the type '{field.Type.FullName}'. {what} is made of numbers, vectors and matrices.");
+            }
+        }
+        return type.Fields.ToArray();
+    }
+
+    /// <summary>
+    /// OpenGL hands a value from the vertex function to the pixel function by the name of its
+    /// variable, which is made of its semantic, and Vulkan by its location, which is its place
+    /// in the struct. Either way every value the pixel function reads has to be one the vertex
+    /// function writes, of the same type: a driver says so only when the program runs, and
+    /// for Vulkan nothing says so at all.
+    /// </summary>
+    private void CheckInterstage()
+    {
+        if (_vertexMethod == null || _pixelMethod == null || _pixelMethod.Parameters.Count == 0) return;
+        IRType written = _vertexMethod.ReturnType;
+        IRType read = _pixelMethod.Parameters[0].Type;
+        if (written.Kind != IRTypeKind.Struct || written.NativeName != null) throw Error($"the vertex function '{_vertexMethod.Name}' does not return a struct of the program.");
+
+        var sources = new Dictionary<string, (IRField Field, ShaderValueType Type, int Location)>(StringComparer.Ordinal);
+        int next = 0;
+        foreach (IRField field in StageFields(written, "What the vertex function returns"))
+        {
+            Semantic? semantic = SemanticOf(field, false);
+            GlslLayout.TryValueType(field.Type, out ShaderValueType type);
+            if (Builtin(semantic, StageStruct.Interstage, true) != null) continue;
+            int location = LocationOf(semantic, type, StageStruct.Interstage, true, ref next);
+            string key = semantic?.Key ?? "FIELD " + field.Name;
+            if (!sources.TryAdd(key, (field, type, location)))
+            {
+                throw Error($"the vertex function returns '{sources[key].Field.Name}' and '{field.Name}' under one semantic ({semantic?.Key ?? field.Name}).");
+            }
+        }
+
+        next = 0;
+        foreach (IRField field in StageFields(read, "What the pixel function reads"))
+        {
+            Semantic? semantic = SemanticOf(field, false);
+            GlslLayout.TryValueType(field.Type, out ShaderValueType type);
+            if (Builtin(semantic, StageStruct.Interstage, false) != null) continue;
+            int location = LocationOf(semantic, type, StageStruct.Interstage, false, ref next);
+            string key = semantic?.Key ?? "FIELD " + field.Name;
+            string shown = semantic?.Key ?? "no semantic";
+            if (!sources.TryGetValue(key, out (IRField Field, ShaderValueType Type, int Location) source))
+            {
+                throw Error($"the pixel function reads '{field.Name}' ({shown}), which the vertex function does not return.");
+            }
+            if (source.Type != type)
+            {
+                throw Error($"the pixel function reads '{field.Name}' ({shown}) as {type}, and the vertex function returns it as {source.Type}.");
+            }
+            if (source.Location != location)
+            {
+                throw Error($"for Vulkan the pixel function reads '{field.Name}' ({shown}) at location {location}, and the vertex function returns it at location {source.Location}: " +
+                    "Vulkan hands a value over by its location, which is its place in the struct. Use one struct for both functions, or two with the same fields in the same order.");
+            }
+        }
+    }
+
+    /// <summary>"flat" for a value that is not interpolated: GLSL interpolates floats only.</summary>
+    private string Interpolation(IRField field, ShaderValueType type)
+    {
+        switch (type.Scalar)
+        {
+            case ShaderScalarType.Float:
+                return "";
+            case ShaderScalarType.Int:
+            case ShaderScalarType.UInt:
+                return "flat ";
+            default:
+                throw Error($"'{field.Name}' goes from the vertex function to the pixel function as {type}. GLSL hands over floats and integers, and vectors and matrices of floats.");
+        }
+    }
+
+    /// <summary>A value of the graphics API as the type a field has: itself, or a number converted.</summary>
+    private string ReadBuiltin(BuiltinVariable builtin, IRField field, ShaderValueType type)
+    {
+        if (builtin.Type == type) return builtin.Name;
+        if (builtin.Type.ComponentCount == 1 && type.ComponentCount == 1) return $"{TypeName(field.Type)}({builtin.Name})";
+        throw Error($"field '{field.Name}' is {type}, and the value it names ({builtin.Name}) is {builtin.Type}.");
+    }
+
+    /// <summary>
+    /// What a stage reads and writes, and its "main": it makes the struct the stage function
+    /// reads, calls the function, and hands on what it returns.
+    /// </summary>
+    private void WriteMain(StageText stage, StringBuilder declarations, StringBuilder main)
+    {
+        bool vertex = stage.Stage == ShaderStage.Vertex;
+        IRMethod method = vertex ? _vertexMethod! : _pixelMethod!;
+        main.Append("void main()\n{\n");
+
+        string arguments = "";
+        if (method.Parameters.Count == 1)
+        {
+            StageStruct role = vertex ? StageStruct.VertexInput : StageStruct.Interstage;
+            IRType input = method.Parameters[0].Type;
+            var values = new List<string>();
+            int next = 0;
+            foreach (IRField field in StageFields(input, vertex ? "What the vertex function reads" : "What the pixel function reads"))
+            {
+                GlslLayout.TryValueType(field.Type, out ShaderValueType type);
+                Semantic? semantic = SemanticOf(field, vertex);
+                if (Builtin(semantic, role, false) is { } builtin)
+                {
+                    values.Add(ReadBuiltin(builtin, field, type));
+                    continue;
+                }
+                int location = LocationOf(semantic, type, role, false, ref next);
+                string name;
+                if (vertex)
+                {
+                    if (type.Scalar is ShaderScalarType.Bool or ShaderScalarType.Double)
+                    {
+                        throw Error($"field '{field.Name}' of what the vertex function reads is {type}. A vertex is made of floats and integers.");
+                    }
+                    name = _names.Take("in_" + field.Name);
+                    declarations.Append("layout(location = ").Append(location).Append(") in ");
+                }
+                else
+                {
+                    name = InterstageName(field, semantic);
+                    if (location >= 0) declarations.Append("layout(location = ").Append(location).Append(") ");
+                    declarations.Append(Interpolation(field, type)).Append("in ");
+                }
+                declarations.Append(TypeName(field.Type)).Append(' ').Append(name).Append(";\n");
+                values.Add(name);
+            }
+            main.Append("    ").Append(TypeName(input)).Append(' ').Append(_inputName).Append(" = ").Append(TypeName(input)).Append('(').Append(string.Join(", ", values)).Append(");\n");
+            arguments = _inputName;
+        }
+
+        string call = $"{stage.Entry!.Name}({arguments})";
+        if (!vertex && GlslLayout.TryValueType(method.ReturnType, out _))
+        {
+            // A pixel function that returns the color itself and not a struct of what it writes.
+            string name = _names.Take("out_Target");
+            declarations.Append("layout(location = 0) out ").Append(TypeName(method.ReturnType)).Append(' ').Append(name).Append(";\n");
+            main.Append("    ").Append(name).Append(" = ").Append(call).Append(";\n}\n");
+            return;
+        }
+        if (method.ReturnType.Kind == IRTypeKind.Void)
+        {
+            main.Append("    ").Append(call).Append(";\n}\n");
+            return;
+        }
+
+        StageStruct returns = vertex ? StageStruct.Interstage : StageStruct.PixelOutput;
+        IRType output = method.ReturnType;
+        main.Append("    ").Append(TypeName(output)).Append(' ').Append(_outputName).Append(" = ").Append(call).Append(";\n");
+        int place = 0;
+        foreach (IRField field in StageFields(output, vertex ? "What the vertex function returns" : "What the pixel function returns"))
+        {
+            GlslLayout.TryValueType(field.Type, out ShaderValueType type);
+            Semantic? semantic = SemanticOf(field, false);
+            string value = _outputName + "." + FieldName(field);
+            if (Builtin(semantic, returns, true) is { } builtin)
+            {
+                if (builtin.Type != type) throw Error($"field '{field.Name}' is {type}, and the value it names ({builtin.Name}) is {builtin.Type}.");
+                main.Append("    ").Append(builtin.Name).Append(" = ").Append(value).Append(";\n");
+                continue;
+            }
+            int location = LocationOf(semantic, type, returns, true, ref place);
+            string name;
+            if (vertex)
+            {
+                name = InterstageName(field, semantic);
+                if (location >= 0) declarations.Append("layout(location = ").Append(location).Append(") ");
+                declarations.Append(Interpolation(field, type)).Append("out ");
+            }
+            else
+            {
+                if (type.Scalar is ShaderScalarType.Bool or ShaderScalarType.Double || type.IsMatrix)
+                {
+                    throw Error($"field '{field.Name}' of what the pixel function returns is {type}. A pixel function writes floats and integers, and vectors of those.");
+                }
+                name = _names.Take("out_" + field.Name);
+                declarations.Append("layout(location = ").Append(location).Append(") out ");
+            }
+            declarations.Append(TypeName(field.Type)).Append(' ').Append(name).Append(";\n");
+            main.Append("    ").Append(name).Append(" = ").Append(value).Append(";\n");
+        }
+        main.Append("}\n");
+    }
+
+    private string Assemble(StageText stage)
+    {
+        // These name the structs of the constants and of the stage, so they are made before the structs are written out.
+        string uniforms = Uniforms(stage);
+        var declarations = new StringBuilder();
+        var main = new StringBuilder();
+        WriteMain(stage, declarations, main);
+
+        string what = stage.Stage == ShaderStage.Vertex ? "vertex" : "pixel";
+        var text = new StringBuilder();
+        text.Append("#version ").Append(_version.Directive).Append('\n');
+        text.Append("// ").Append(ShaderName).Append(": the ").Append(what).Append(" function '").Append(stage.Entry!.Name).Append("' as ").Append(_version.DisplayName);
+        text.Append(" for ").Append(IsVulkan ? "Vulkan" : "OpenGL").Append(", written by CS2X from the class ").Append(_root.Type.FullName).Append(".\n");
+
+        if (stage.ReadsWithoutSampler && IsVulkan)
+        {
+            // A texture read without a sampler ("Load"), which SPIR-V has and GLSL for Vulkan has by this extension only.
+            text.Append("#extension GL_EXT_samplerless_texture_functions : require\n");
+        }
+        if (_version.Es)
+        {
+            // GLSL ES has no precision of its own for a float in a pixel function, nor for some textures. A shader of C# computes with 32 bits.
+            text.Append("\nprecision highp float;\nprecision highp int;\n");
+            foreach (string type in stage.TextureTypes) text.Append("precision highp ").Append(type).Append(";\n");
+        }
+
+        foreach (IRType type in stage.UsedEnums)
+        {
+            text.Append('\n');
+            bool unsigned = type.EnumUnderlyingType?.Primitive == IRPrimitive.UInt32;
+            foreach (IREnumMember member in type.EnumMembers)
+            {
+                long value = Convert.ToInt64(member.Value, CultureInfo.InvariantCulture);
+                text.Append("const ").Append(unsigned ? "uint " : "int ").Append(_enumNames[type][member.Name]).Append(" = ").Append(Bare(Integer(value, unsigned))).Append(";\n");
+            }
+        }
+        foreach (string each in stage.Structs) text.Append('\n').Append(each);
+        if (uniforms.Length > 0) text.Append('\n').Append(uniforms);
+        if (declarations.Length > 0) text.Append('\n').Append(declarations);
+        foreach (string item in stage.Items) text.Append('\n').Append(item);
+        text.Append('\n').Append(main);
+        return text.ToString();
+    }
+
+    /// <summary>"layout(std140, row_major, binding = 1) ": how a block lies, and where it is bound where the source can say so.</summary>
+    private string BlockLayout(int slot, int binding)
+    {
+        var text = new StringBuilder("layout(std140, row_major");
+        if (IsVulkan) text.Append(", set = ").Append(DescriptorSet).Append(", binding = ").Append(binding);
+        else if (_version.HasBindingQualifiers) text.Append(", binding = ").Append(slot);
+        return text.Append(") ").ToString();
+    }
+
+    private string TextureLayout(ShaderField field)
+    {
+        if (IsVulkan) return $"layout(set = {DescriptorSet}, binding = {field.Binding}) ";
+        return _version.HasBindingQualifiers ? $"layout(binding = {field.Slot}) " : "";
+    }
+
+    /// <summary>
+    /// What a program gives the shader, of that what the stage reads, in the order of the
+    /// fields. The block of the loose constants is written whole in every stage that reads one
+    /// of them: the stages of a program have to agree on a block.
+    /// </summary>
+    private string Uniforms(StageText stage)
+    {
+        ShaderStages flag = FlagOf(stage.Stage);
+        var text = new StringBuilder();
+        if (_fieldOrder.Any(field => field.Kind == FieldKind.Constant && (field.Stages & flag) != 0))
+        {
+            text.Append(BlockLayout(0, _constantsBinding)).Append("uniform ").Append(GlobalsBlock).Append("\n{\n");
+            foreach (ShaderField field in _fieldOrder)
+            {
+                if (field.Kind != FieldKind.Constant) continue;
+                string length = field.ArrayLength > 0 ? "[" + field.ArrayLength.ToString(CultureInfo.InvariantCulture) + "]" : "";
+                text.Append("    ").Append(TypeName(field.ValueType)).Append(' ').Append(field.Name).Append(length).Append(";\n");
+            }
+            text.Append("};\n");
+        }
+
+        foreach (ShaderField field in _fieldOrder)
+        {
+            if (field.Kind != FieldKind.Buffer || (field.Stages & flag) == 0) continue;
+            if (text.Length > 0) text.Append('\n');
+            text.Append(BlockLayout(field.Slot, field.Binding)).Append("uniform ").Append(field.Name).Append("\n{\n    ");
+            text.Append(TypeName(field.ValueType)).Append(' ').Append(field.Member).Append(";\n};\n");
+        }
+
+        bool first = true;
+        foreach (ShaderField field in _fieldOrder)
+        {
+            if ((field.Stages & flag) == 0) continue;
+            if (field.Kind != FieldKind.Texture && !(field.Kind == FieldKind.Sampler && IsVulkan)) continue;
+            if (first && text.Length > 0) text.Append('\n');
+            first = false;
+            text.Append(TextureLayout(field)).Append("uniform ").Append(TypeName(field.ValueType)).Append(' ').Append(field.Name).Append(";\n");
+        }
+        return text.ToString();
+    }
+
+    /// <summary>Takes the parentheses off an expression that stands by itself: "(a + b)" as a statement, an argument or a condition is "a + b".</summary>
+    private static string Bare(string text)
+    {
+        if (text.Length < 2 || text[0] != '(' || text[text.Length - 1] != ')') return text;
+        int depth = 0;
+        for (int i = 0; i < text.Length - 1; i++)
+        {
+            if (text[i] == '(') depth++;
+            else if (text[i] == ')') depth--;
+            if (depth == 0) return text;
+        }
+        return text.Substring(1, text.Length - 2);
+    }
+
+    private static bool IsThis(IRExpression expression)
+    {
+        while (expression is IRCast { Kind: IRCastKind.Upcast } cast) expression = cast.Operand;
+        return expression is IRThis;
+    }
+}

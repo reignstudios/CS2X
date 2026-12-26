@@ -1,0 +1,16 @@
+shader Simple (glsl 3.30, OpenGL)
+stage vertex: main, 330 core
+stage pixel: main, 330 core
+vertex input Position: float3 POSITION0, stream 0, offset 0, location 0
+vertex input UV: float2 TEXCOORD0, stream 0, offset 12, location 1
+vertex input Color: float4 COLOR0, stream 0, offset 20, location 2
+vertex output Position: float4 SV_Position0, offset 0
+vertex output UV: float2 TEXCOORD0, offset 16
+vertex output Color: float4 COLOR0, offset 24
+pixel output Target: float4 SV_Target0, offset 0, location 0
+constants: slot 0, 96 bytes
+  WorldViewProjection: float4x4, offset 0, 64 bytes, vertex
+  Tint: float4, offset 64, 16 bytes, pixel, default 00 00 80 3F 00 00 00 3F 00 00 80 3E 00 00 80 3F
+  Fade: float, offset 80, 4 bytes, pixel, default 00 00 80 3E
+texture Diffuse: Texture2D, slot 0, pixel
+sampler Linear: slot 0, pixel, of texture Diffuse

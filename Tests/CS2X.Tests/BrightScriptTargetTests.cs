@@ -47,7 +47,7 @@ public sealed class BrightScriptTargetTests
     [Fact]
     public void The_BrightScript_target_is_for_the_Roku_platform_and_no_other_target_is()
     {
-        Assert.Equal(new[] { "c", "js", "java", "python", "brightscript", "hlsl" }, CS2X.CLI.Program.Targets.Select(target => target.Name));
+        Assert.Equal(new[] { "c", "js", "java", "python", "brightscript", "hlsl", "glsl" }, CS2X.CLI.Program.Targets.Select(target => target.Name));
         Assert.Same(BrightScriptCompiler.Target, Target.Find(CS2X.CLI.Program.Targets, "brightscript"));
         Assert.Same(BrightScriptCompiler.Target, Target.Find(CS2X.CLI.Program.Targets, "BrightScript"));
         Assert.Equal("Roku platforms (Roku OS from a version on: roku-11.5, roku-9.4, roku-7.1)", BrightScriptCompiler.Target.SupportedPlatforms);

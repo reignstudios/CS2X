@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    CS2X.Emitter.GLSL writes the shaders of a project as GLSL: one file of source for each
+    stage of a shader, and the metadata of the shader (CS2X.Shaders). For OpenGL the driver of
+    the graphics hardware compiles GLSL when a program runs, so the file of a shader holds
+    the source of each stage; for Vulkan glslc of the Vulkan SDK compiles each stage to SPIR-V.
+    It shares no source with another emitter.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\CS2X.Core\CS2X.Core.csproj" />
+    <ProjectReference Include="..\CS2X.Analyzer.GLSL\CS2X.Analyzer.GLSL.csproj" />
+    <ProjectReference Include="..\CS2X.Shaders\CS2X.Shaders.csproj" />
+  </ItemGroup>
+
+</Project>

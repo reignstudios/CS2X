@@ -7,7 +7,7 @@ CS2X compiles a subset of C#. This file lists the places where a CS2X program di
 
 The command line, the targets, the platforms and the core library (collections, vectors, threads) are in `DOCS.md`. This file is changed together with the language: a rule that is added, changed or removed is added, changed or removed here, and `DocsTests` fails when an error of an analyzer or of the compiler is not named in this file.
 
-The targets are C, JavaScript (JS), Java, Python, BrightScript and HLSL. An entry holds for every target unless it names one. An HLSL shader is a much smaller language; "HLSL shaders" lists what holds for it alone.
+The targets are C, JavaScript (JS), Java, Python, BrightScript, HLSL and GLSL. An entry holds for every target unless it names one. A shader, of HLSL or of GLSL, is a much smaller language; "HLSL shaders" lists what holds for it alone, and "GLSL shaders" what differs for GLSL.
 
 Error numbers:
 
@@ -16,7 +16,7 @@ Error numbers:
 | `CSxxxx` | The C# compiler. |
 | `CS2X1xxx` | An analyzer of CS2X. It is reported for all code of the project, and also shown in the IDE. |
 | `CS2X2xxx` | The CS2X compiler, when it reads the program: `CS2X2001` for what is not supported, `CS2X2002` for an interface that is used in a way a type class cannot be. It is reported only for code that `Main` can reach. |
-| `CS2X3xxx` to `CS2X8xxx` | One target, when it writes the program: `CS2X4001` is the JavaScript target. |
+| `CS2X3xxx` to `CS2X9xxx` | One target, when it writes the program: `CS2X4001` is the JavaScript target, `CS2X8xxx` the HLSL target and `CS2X9xxx` the GLSL target. |
 
 ## The program
 
@@ -593,4 +593,39 @@ A shader of HLSL 6.0 is built for Vulkan as it is for Direct3D, from the same HL
 - **Nothing is turned around.** The position a vertex function returns is handed to Vulkan as it is, and Vulkan has y pointing down where Direct3D has it pointing up (depth is 0 to 1 in both). A program that draws with both turns its viewport around for Vulkan (a negative height) or its projection.
 - **A `double`, and a `long` or `ulong`, need a device that has them.** The module of a stage that uses one says so (the capabilities `Float64` and `Int64`), and a device takes it only with the features `shaderFloat64` and `shaderInt64`.
 - **`Sign` of a `long` does not compile.** dxc 1.10, the one of the Vulkan SDK 1.4.370, writes SPIR-V for it that it then refuses itself (`GLSL.std.450 SSign`), and the build ends with what dxc said. Direct3D has it.
+- **The position a pixel function reads has 1/w as its fourth number.** `[Position]` in what a pixel function reads is the place of the pixel (x, y, depth). Direct3D gives w as the fourth number, Vulkan one divided by w.
 - As for Direct3D, a field has the value it was declared with only when the program sets it: the metadata has the value.
+
+## GLSL shaders
+
+A shader project that is written as GLSL is the same C#, and every rule of "HLSL shaders" holds for it under the same number. How a shader is written as GLSL is in `DOCS.md` ("The GLSL target", "GLSL versions"). What a version of GLSL has is different:
+
+- **No version has `long` and `ulong`.** `CS2X1055`.
+- **`double` is a type of GLSL from 4.00 on, and no type of GLSL ES.** `CS2X1054`.
+- **`CountBits`, `FirstBitHigh`, `FirstBitLow` and `ReverseBits` are functions of GLSL from 4.00 on and of GLSL ES from 3.10 on.** `CS2X1054`.
+- Everything else a shader may use is in every version: `uint` and its vectors, the operators of bits, `switch`, `Texture2DArray`, `Load` of a texture, constant buffers, and writing an element of an array at an index that is computed when the shader runs.
+
+### What a shader does differently (GLSL target)
+
+A shader is GLSL, and it computes what GLSL computes. Nothing is added to make it compute what .NET would, and where the HLSL target and the GLSL target differ, that is here.
+
+- **`a && b`, `a || b` and `c ? a : b` evaluate what C# evaluates**: GLSL leaves out the right-hand side where the left one decides, and the branch that is not taken. The compilers of HLSL evaluate both.
+- **`a % b` has the sign of `a`, as in C#.** GLSL says nothing about `%` of a negative integer, and its `mod` of floats has the sign of `b`, so both are written out: `a - b * (a / b)` for `int` and its vectors, `a - b * trunc(a / b)` for floats. `%` of `uint` is the operator of GLSL.
+- Numbers are those of GLSL and of the graphics hardware: a `float` may be computed less precisely than IEEE 754 asks, a division of integers by zero gives what the hardware gives, and a `float` to `int` conversion out of range is not defined. In GLSL ES every number is `highp`.
+- **A matrix is kept by rows, as a program fills it for HLSL.** A matrix of C# is written as the matrix of GLSL with rows and columns exchanged, and every product the other way round, so a shader computes the same numbers, and a constant buffer has the same bytes as the HLSL target has for Vulkan.
+- **The constants of a block lie by the layout `std140`**, as "Shaders for Vulkan (HLSL target)" says it: the offsets of the metadata are those of the HLSL target for Vulkan, not those of Direct3D.
+- **A field has the value it was declared with only when the program sets it.** GLSL has no words for the value a member of a uniform block starts with, so it is in the metadata alone.
+- A static field of a static class is a global of the stage that is set again for every vertex and every pixel, as in HLSL.
+- **Nothing is turned around.** The position a vertex function returns is handed on as it is. OpenGL has y pointing up, as Direct3D has, and its depth from -1 to 1 where Direct3D and Vulkan have 0 to 1 (a program can ask OpenGL 4.5 for 0 to 1 with `glClipControl`); Vulkan has y pointing down. A program that draws with more than one of them turns its projection or its viewport around.
+- **`[Position]` in what a pixel function reads is `gl_FragCoord`**: the fourth number is one divided by w, and for OpenGL y counts from the lower edge of the window, where Direct3D and Vulkan count from the upper edge.
+- **The derivatives are those of GLSL.** `Ddx`, `Ddy` and `Fwidth` are `dFdx`, `dFdy` and `fwidth`; for OpenGL, y of a derivative points the way y of the window points.
+
+### Shaders for OpenGL and for Vulkan (GLSL target)
+
+- **For OpenGL a texture has one sampler.** GLSL for OpenGL has no sampler apart from a texture (`sampler2D` is both), so a texture that a shader reads with two samplers is refused (`CS2X9001`), and a program binds the sampler of the metadata to the unit of the texture. A sampler that two textures are read with is listed for each. For Vulkan a texture and a sampler are apart, as in HLSL.
+- **For OpenGL a buffer and a texture are bound by a slot**: the binding point of a uniform block, and the texture unit. Before GLSL 4.20 and GLSL ES 3.10 the source cannot say the slot, and a shader has every block at binding point 0 and every texture at unit 0 until the program sets them from the metadata.
+- **For OpenGL a value goes from the vertex function to the pixel function by its name**, which is made of its semantic, so the pixel function may read another struct than the vertex function returns. For Vulkan it goes by its location, with the rule of "Shaders for Vulkan (HLSL target)".
+- **For Vulkan the sets, bindings and locations are those the HLSL target gives the same shader**, so a program draws with a shader of either target the same way. `Load` of a texture needs no sampler there, which GLSL for Vulkan has as the extension `GL_EXT_samplerless_texture_functions` of glslang; it is the one extension a shader names, and only in a stage that calls `Load`.
+- **Only the versions with the words for a binding are built for Vulkan**: GLSL from 4.20 on and GLSL ES from 3.10 on (`CS2X9002`).
+- **A `double` needs a device that has it** (`shaderFloat64` of Vulkan; OpenGL has it from 4.0 on).
+- **An OpenGL driver compiles the shader when a program loads it**, so an error of a driver is not seen in the build. A shader is therefore written by the specification of its version alone, and the build checks it with glslang, the reference compiler, where the machine has it.

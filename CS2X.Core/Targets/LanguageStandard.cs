@@ -4,7 +4,7 @@ namespace CS2X.Core.Targets;
 
 /// <summary>
 /// The version of the language a target writes a program in: a release of Java, a version of
-/// Python, a shader model of HLSL.
+/// Python, a shader model of HLSL, a version of GLSL or of GLSL ES.
 ///
 /// A standard is not a platform. The platform ("cs2x --platform", <see cref="Platform"/>) is the
 /// system or the host a program runs on, such as win-11 or roku-9.4, and it is the same kind of
@@ -16,8 +16,9 @@ namespace CS2X.Core.Targets;
 ///   --compiler javac-25                      Java SE 25 and later
 ///   --compiler cpython-3.4, cpython-2.7      Python 3 from 3.4 on; Python 2.7
 ///   --arch hlsl-5.0                          HLSL 5.0: shader model 5.0
-/// The name without a version (javac, cpython, hlsl) is the standard of a program that names
-/// none (<see cref="Target.DefaultStandard"/>).
+///   --arch glsl-3.30, glsl-es-3.00           GLSL 3.30; GLSL ES 3.00
+/// The name without a version (javac, cpython, hlsl, glsl) is the standard of a program that
+/// names none (<see cref="Target.DefaultStandard"/>).
 ///
 /// <see cref="Name"/> is the language and the version (java-25, python-3.4, hlsl-5.0): what
 /// generated files and messages call the standard by, whatever the option that names it. A
@@ -30,7 +31,8 @@ public abstract class LanguageStandard
     protected LanguageStandard(string family, string version, string description, IReadOnlyList<string>? sources)
     {
         if (family.Length == 0 || family.Contains('-')) throw new ArgumentException("The family of a standard is not empty and has no '-'.", nameof(family));
-        if (version.Length == 0 || version.Contains('-')) throw new ArgumentException("The version of a standard is not empty and has no '-'.", nameof(version));
+        // A version may have a '-': "es-3.00" of GLSL ES, whose name is glsl-es-3.00. No word of a command line is cut at one.
+        if (version.Length == 0) throw new ArgumentException("The version of a standard is not empty.", nameof(version));
 
         Family = family;
         Version = version;
@@ -41,7 +43,7 @@ public abstract class LanguageStandard
     /// <summary>The standard without its version: "java", "python", "hlsl".</summary>
     public string Family { get; }
 
-    /// <summary>The version as it is written in the name: "25", "3.4", "5.0".</summary>
+    /// <summary>The version as it is written in the name: "25", "3.4", "5.0", "es-3.00".</summary>
     public string Version { get; }
 
     /// <summary>The language and the version: "java-25". Not what a command line names it by: that is <see cref="Target.WordOf"/>.</summary>
@@ -146,6 +148,40 @@ public sealed class HlslStandard : LanguageStandard
 }
 
 /// <summary>
+/// A version of GLSL or of GLSL ES: what the shaders of the target glsl are written in. The two
+/// are different languages, each with version numbers of its own (GLSL 3.30 is the language of
+/// OpenGL 3.3, GLSL ES 3.00 the one of OpenGL ES 3.0), so the name of a version says which it
+/// is: glsl-3.30, glsl-es-3.00 (a decision of the owner). There is no glsl-3.00.
+/// </summary>
+public sealed class GlslStandard : LanguageStandard
+{
+    public GlslStandard(bool es, int major, int minor, string description, IReadOnlyList<string>? sources = null)
+        : base("glsl", (es ? "es-" : "") + major.ToString(System.Globalization.CultureInfo.InvariantCulture) + "." + minor.ToString("00", System.Globalization.CultureInfo.InvariantCulture), description, sources)
+    {
+        Es = es;
+        Major = major;
+        Minor = minor;
+    }
+
+    public override string KindName => Es ? "version of GLSL ES" : "version of GLSL";
+
+    /// <summary>True for GLSL ES, the language of OpenGL ES.</summary>
+    public bool Es { get; }
+
+    /// <summary>The major version: 3.</summary>
+    public int Major { get; }
+
+    /// <summary>The minor version, as the two digits a version of GLSL has: 30.</summary>
+    public int Minor { get; }
+
+    /// <summary>The version as people write it: "GLSL 3.30", "GLSL ES 3.00".</summary>
+    public string VersionName => (Es ? "GLSL ES " : "GLSL ") + Major.ToString(System.Globalization.CultureInfo.InvariantCulture) + "." + Minor.ToString("00", System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>A shader has no threads.</summary>
+    public ThreadSupport Threads => ThreadSupport.None;
+}
+
+/// <summary>
 /// Every standard that has a name, for all targets: the one place that knows them, as
 /// <see cref="PlatformCatalog"/> is for platforms. A target takes the ones of its language
 /// (<see cref="Target.Standards"/>).
@@ -190,6 +226,27 @@ public sealed class HlslStandard : LanguageStandard
 /// operators and unsigned integers from 4.0, constant buffers from 4.0, a 64-bit integer from
 /// 6.0, hardly anything in a pixel shader before 2.0) is not a field here: the HLSL analyzer
 /// and the HLSL emitter know what follows from the version.
+///
+/// GLSL (<see cref="GlslStandard"/>):
+///
+///   name            first line of a shader     the language of
+///   glsl-4.60       #version 460 core          OpenGL 4.6
+///   glsl-4.50       #version 450 core          OpenGL 4.5
+///   glsl-4.40       #version 440 core          OpenGL 4.4
+///   glsl-4.30       #version 430 core          OpenGL 4.3
+///   glsl-4.20       #version 420 core          OpenGL 4.2
+///   glsl-4.10       #version 410 core          OpenGL 4.1
+///   glsl-4.00       #version 400 core          OpenGL 4.0
+///   glsl-3.30       #version 330 core          OpenGL 3.3
+///   glsl-es-3.20    #version 320 es            OpenGL ES 3.2
+///   glsl-es-3.10    #version 310 es            OpenGL ES 3.1
+///   glsl-es-3.00    #version 300 es            OpenGL ES 3.0 and WebGL 2
+///
+/// The name is that version exactly, as for HLSL. GLSL 3.30 and GLSL ES 3.00 are the first of
+/// each language whose specification has what a shader of CS2X is written with (uniform
+/// blocks, numbered inputs and outputs, integers with bits, switch) without an extension. What
+/// a version has beyond that, and which versions are compiled for Vulkan, the GLSL emitter
+/// knows (GlslVersion).
 /// </summary>
 public static class LanguageStandards
 {
@@ -199,6 +256,8 @@ public static class LanguageStandards
     private const string Python2Documentation = "The Python Language Reference and The Python Standard Library, version 2.7 (python.org): the last release of Python 2, with the syntax Python 3 shares (except ... as, class decorators, the b and u prefixes of literals). Programs are tested on CPython 2.7.18";
 
     private const string HlslDocumentation = "Direct3D shader models and HLSL reference (Microsoft, learn.microsoft.com/windows/win32/direct3dhlsl): shader model 1 is of Direct3D 8 and 8.1 (vertex shaders 1.1, pixel shaders 1.1 to 1.4), 2 and 3 of Direct3D 9, 4.0 of Direct3D 10, 4.1 of Direct3D 10.1, 5.0 of Direct3D 11, 5.1 of Direct3D 12 and 11.3, 6.0 of Direct3D 12. Shaders are compiled with fxc of the Windows SDK (shader models 2 to 5.1, and vertex shaders 1.1), with dxc of the Windows SDK (6.0), and pixel shaders 1.1 to 1.4 with fxc of the DirectX SDK of June 2010 (fxc /LD), the last compiler that has them";
+
+    private const string GlslSpecification = "The OpenGL Shading Language, versions 3.30 to 4.60, and The OpenGL ES Shading Language, versions 3.00 to 3.20 (Khronos, registry.khronos.org/OpenGL): the specification of each version, core profile, without extensions. Shaders are checked with glslang, the reference compiler of Khronos, compiled for Vulkan with glslc, both of the Vulkan SDK, and compiled for OpenGL and OpenGL ES by the driver of an NVIDIA GeForce RTX 3060";
 
     /// <summary>Every standard that has a name, the ones of a language together and its newest first.</summary>
     public static IReadOnlyList<LanguageStandard> All { get; } = new LanguageStandard[]
@@ -218,7 +277,19 @@ public static class LanguageStandards
         new HlslStandard(1, 4, "HLSL 1.4: vertex shaders 1.1 and pixel shaders 1.4, Direct3D 8.1", new[] { HlslDocumentation }),
         new HlslStandard(1, 3, "HLSL 1.3: vertex shaders 1.1 and pixel shaders 1.3, Direct3D 8.1", new[] { HlslDocumentation }),
         new HlslStandard(1, 2, "HLSL 1.2: vertex shaders 1.1 and pixel shaders 1.2, Direct3D 8.1", new[] { HlslDocumentation }),
-        new HlslStandard(1, 1, "HLSL 1.1: vertex shaders 1.1 and pixel shaders 1.1, Direct3D 8, the oldest HLSL", new[] { HlslDocumentation })
+        new HlslStandard(1, 1, "HLSL 1.1: vertex shaders 1.1 and pixel shaders 1.1, Direct3D 8, the oldest HLSL", new[] { HlslDocumentation }),
+
+        new GlslStandard(false, 4, 60, "GLSL 4.60: OpenGL 4.6", new[] { GlslSpecification }),
+        new GlslStandard(false, 4, 50, "GLSL 4.50: OpenGL 4.5, and what a shader for Vulkan is written in that names no version", new[] { GlslSpecification }),
+        new GlslStandard(false, 4, 40, "GLSL 4.40: OpenGL 4.4", new[] { GlslSpecification }),
+        new GlslStandard(false, 4, 30, "GLSL 4.30: OpenGL 4.3", new[] { GlslSpecification }),
+        new GlslStandard(false, 4, 20, "GLSL 4.20: OpenGL 4.2, the first GLSL that is compiled for Vulkan", new[] { GlslSpecification }),
+        new GlslStandard(false, 4, 10, "GLSL 4.10: OpenGL 4.1", new[] { GlslSpecification }),
+        new GlslStandard(false, 4, 0, "GLSL 4.00: OpenGL 4.0", new[] { GlslSpecification }),
+        new GlslStandard(false, 3, 30, "GLSL 3.30: OpenGL 3.3, the oldest GLSL of CS2X", new[] { GlslSpecification }),
+        new GlslStandard(true, 3, 20, "GLSL ES 3.20: OpenGL ES 3.2", new[] { GlslSpecification }),
+        new GlslStandard(true, 3, 10, "GLSL ES 3.10: OpenGL ES 3.1, the first GLSL ES that is compiled for Vulkan", new[] { GlslSpecification }),
+        new GlslStandard(true, 3, 0, "GLSL ES 3.00: OpenGL ES 3.0 and WebGL 2, the oldest GLSL ES of CS2X", new[] { GlslSpecification })
     };
 
     /// <summary>The names of the standards, in the order of <see cref="All"/>.</summary>

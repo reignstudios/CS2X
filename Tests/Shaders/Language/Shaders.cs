@@ -45,7 +45,12 @@ namespace Language
 
     public static class Tools
     {
+#if CS2X_GLSL && !CS2X_GLSL_4_00_OR_GREATER
+        // GLSL has "double" from 4.00 on, and GLSL ES has none.
+        public const float Tau = 6.2831855f;
+#else
         public const double Tau = 6.283185307179586;
+#endif
         public static readonly Float2 Unit = new Float2(1f, 1f);
 
         public static float Measure(IShape shape) { return shape.Area() * 2f; }
@@ -60,7 +65,11 @@ namespace Language
     [ShaderEmit]
     public class Probe : Shader
     {
+#if CS2X_GLSL && !CS2X_GLSL_4_00_OR_GREATER
+        public float Precise = 0.1f;
+#else
         public double Precise = 0.1;
+#endif
         public Kernel Blur;
         public Float4x4 Matrix;
         public Mode Switch = Mode.On;
@@ -107,7 +116,11 @@ namespace Language
             {
                 area = -area;
             }
+#if CS2X_GLSL && !CS2X_GLSL_4_00_OR_GREATER
+            float wide = Precise * Tools.Tau + 0.25f;
+#else
             double wide = Precise * Tools.Tau + 0.25;
+#endif
             Float4 color = new Float4(0f);
             color.XY *= 2f;
             color[2] = Matrix.M12 + Matrix[1].Z;

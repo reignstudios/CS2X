@@ -442,7 +442,7 @@ internal static class TestEnvironment
     /// <summary>What a message says the words of "--arch" are, behind what it refuses (BuildSelection.ArchitectureWords).</summary>
     public const string ArchitectureWords =
         "The processors are: x64, x86, arm64, riscv64. A platform without a processor has none, and so has every platform of the targets java, python. "
-        + "The target hlsl has hlsl, or one version of it (hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1).";
+        + "The target hlsl has hlsl, or one version of it (hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1). The target glsl has glsl, or one version of it (glsl-4.60, glsl-4.50, glsl-4.40, glsl-4.30, glsl-4.20, glsl-4.10, glsl-4.00, glsl-3.30, glsl-es-3.20, glsl-es-3.10, glsl-es-3.00).";
 
     /// <summary>
     /// The profile of a platform a target without a processor (java, python, hlsl) builds for when the

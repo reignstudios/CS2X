@@ -2,6 +2,7 @@ using CS2X.Core.Platforms;
 using CS2X.Core.Targets;
 using CS2X.Emitter.BrightScript;
 using CS2X.Emitter.C;
+using CS2X.Emitter.GLSL;
 using CS2X.Emitter.HLSL;
 using CS2X.Emitter.Java;
 using CS2X.Emitter.JS;
@@ -37,7 +38,7 @@ public sealed class TargetTests
     {
         Target target = CS2X.CLI.Program.Targets[0];
         Assert.Same(CCompiler.Target, target);
-        Assert.Equal(new[] { "c", "js", "java", "python", "brightscript", "hlsl" }, CS2X.CLI.Program.Targets.Select(each => each.Name));
+        Assert.Equal(new[] { "c", "js", "java", "python", "brightscript", "hlsl", "glsl" }, CS2X.CLI.Program.Targets.Select(each => each.Name));
         Assert.Equal("c", target.Name);
         Assert.Equal("native platforms (an operating system on a CPU) and hosted platforms (WebAssembly, asm.js, Native Client)", target.SupportedPlatforms);
 
@@ -116,11 +117,12 @@ public sealed class TargetTests
         Assert.Equal(new[] { PythonCompiler.CompilerName }, PythonCompiler.Target.Compilers);
         Assert.Equal(new[] { BrightScriptCompiler.CompilerName }, BrightScriptCompiler.Target.Compilers);
         Assert.Equal(new[] { "fxc", "dxc" }, HlslCompiler.Target.Compilers);
+        Assert.Equal(new[] { "driver", "glslc" }, GlslCompiler.Target.Compilers);
         Assert.Equal(("javac", "cpython", "brightscript", "js"), (JavaToolchain.CompilerName, PythonCompiler.CompilerName, BrightScriptCompiler.CompilerName, JSCompiler.CompilerName));
 
-        // The version of a language is behind the name of the compiler (java, python) or of the architecture (hlsl).
+        // The version of a language is behind the name of the compiler (java, python) or of the architecture (hlsl, glsl).
         Assert.Equal(
-            new[] { StandardPlace.None, StandardPlace.None, StandardPlace.Compiler, StandardPlace.Compiler, StandardPlace.None, StandardPlace.Architecture },
+            new[] { StandardPlace.None, StandardPlace.None, StandardPlace.Compiler, StandardPlace.Compiler, StandardPlace.None, StandardPlace.Architecture, StandardPlace.Architecture },
             CS2X.CLI.Program.Targets.Select(target => target.StandardIn));
     }
 
@@ -252,14 +254,14 @@ public sealed class TargetTests
     // ---- --target is the graphics API of a shader build, and nothing else -----------------------------
 
     /// <summary>What a message says "--target" is for, behind what it refuses.</summary>
-    private const string ForShaders = "--target is for a shader build alone, where it names the graphics API the shaders are compiled for (--compiler fxc or dxc: d3d (Direct3D), vulkan (Vulkan); without the option it is d3d).";
+    private const string ForShaders = "--target is for a shader build alone, where it names the graphics API the shaders are compiled for (--compiler fxc or dxc: d3d (Direct3D), vulkan (Vulkan); without the option it is d3d; --compiler driver or glslc: opengl (OpenGL, with --compiler driver), vulkan (Vulkan, with --compiler glslc); without the option it is the one of the compiler).";
 
-    private const string ForShadersOnly = "it is for a shader build alone, where it names the graphics API the shaders are compiled for (--compiler fxc or dxc: d3d (Direct3D), vulkan (Vulkan); without the option it is d3d). The output is named by the compiler; run 'cs2x targets'.";
+    private const string ForShadersOnly = "it is for a shader build alone, where it names the graphics API the shaders are compiled for (--compiler fxc or dxc: d3d (Direct3D), vulkan (Vulkan); without the option it is d3d; --compiler driver or glslc: opengl (OpenGL, with --compiler driver), vulkan (Vulkan, with --compiler glslc); without the option it is the one of the compiler). The output is named by the compiler; run 'cs2x targets'.";
 
     [Fact]
     public void The_graphics_APIs_are_a_table_of_the_target_hlsl_and_of_no_other()
     {
-        foreach (Target target in CS2X.CLI.Program.Targets.Where(target => !ReferenceEquals(target, HlslCompiler.Target)))
+        foreach (Target target in CS2X.CLI.Program.Targets.Where(target => !ReferenceEquals(target, HlslCompiler.Target) && !ReferenceEquals(target, GlslCompiler.Target)))
         {
             Assert.Empty(target.GraphicsApis);
             Assert.Null(target.DefaultGraphicsApi);
@@ -279,8 +281,12 @@ public sealed class TargetTests
         }
         Assert.Same(HlslCompiler.DefaultGraphicsApi, BuildSelection.ResolveGraphicsApi(HlslCompiler.Target, CS2X.CLI.Program.Targets, null, out _));
 
+        // The target glsl has the same three names, and the two it is compiled for are those of its compilers (GlslCommandLineTests).
+        Assert.Equal(HlslCompiler.GraphicsApis.Select(api => (api.Name, api.Description)).OrderBy(api => api.Name), GlslCompiler.GraphicsApis.Select(api => (api.Name, api.Description)).OrderBy(api => api.Name));
+        Assert.Same(GlslCompiler.GraphicsApis, GlslCompiler.Target.GraphicsApis);
+
         // No graphics API has the name of a target, of a platform or of a compiler: a word is one thing.
-        foreach (GraphicsApi api in HlslCompiler.GraphicsApis)
+        foreach (GraphicsApi api in HlslCompiler.GraphicsApis.Concat(GlslCompiler.GraphicsApis))
         {
             Assert.Null(Target.Find(CS2X.CLI.Program.Targets, api.Name));
             Assert.Null(TestEnvironment.FindPlatform(api.Name));
@@ -298,6 +304,7 @@ public sealed class TargetTests
     [InlineData("python", "--compiler cpython")]
     [InlineData("brightscript", "--compiler brightscript")]
     [InlineData("hlsl", "--compiler fxc or dxc")]
+    [InlineData("glsl", "--compiler driver or glslc")]
     public void The_name_of_a_target_given_as_the_target_is_refused_with_the_compiler_that_names_it(string value, string namedBy)
     {
         // "--target" named the output once. With no compiler, with other options on either side, with the compiler that
@@ -324,7 +331,7 @@ public sealed class TargetTests
     [Theory]
     [InlineData(null, "c", "d3d")] // the graphics API that is built, but no shader build
     [InlineData(null, "c", "vulkan")]
-    [InlineData(null, "c", "glsl")] // never a target
+    [InlineData(null, "c", "cg")] // no graphics API of any target
     [InlineData(null, "c", "win-11")] // a platform
     [InlineData(null, "c", "javac")] // a compiler
     [InlineData("clang", "c", "d3d")]
@@ -369,6 +376,7 @@ public sealed class TargetTests
     [InlineData("python", "--compiler cpython")]
     [InlineData("brightscript", "--compiler brightscript")]
     [InlineData("hlsl", "--compiler fxc or dxc")]
+    [InlineData("glsl", "--compiler driver or glslc")]
     public void A_target_given_as_the_platform_is_an_error_that_says_how_the_target_is_named(string target, string namedBy)
     {
         string directory = FreshDirectory("target-as-platform-" + target);
@@ -441,8 +449,9 @@ public sealed class TargetTests
         Assert.StartsWith("c             C source (C89 as the baseline) and, with a C compiler, a program built from it; for native platforms (an operating system on a CPU) and hosted platforms (WebAssembly, asm.js, Native Client); named by: no --compiler, or --compiler gcc, clang, msvc or auto\n", targets.Output);
         Assert.Contains("\nThe compiler names the target. Without --compiler: c.\n", targets.Output);
         Assert.DoesNotContain("--std", targets.Output);
-        // "--target" is there for the one target that has graphics APIs, and for what it means there.
-        Assert.Equal(3, targets.Output.Split("--target").Length - 1);
+        // "--target" is there for the two targets that have graphics APIs, and for what it means there: in the line of
+        // each, and in what a command line without it means (hlsl: twice in one sentence; glsl: for each compiler).
+        Assert.Equal(7, targets.Output.Split("--target").Length - 1);
         Assert.Contains("\nFor the target hlsl, no --target is --target d3d (Direct3D), the graphics API the shaders are compiled for.\n", targets.Output);
         // No system is listed with the targets: only the platforms a target has of its own are named with it (es6, the Roku ones).
         foreach (string platform in TestEnvironment.SystemNames) Assert.DoesNotContain(platform, targets.Output);
@@ -502,7 +511,8 @@ public sealed class TargetTests
         // "--target" is the graphics API of a shader build, and is said not to name the output.
         Assert.Contains("\n      --target <api>         the graphics API the shaders of a shader build are\n", help.Output);
         Assert.Contains(" (--compiler javac, not --target java).\n", help.Output);
-        Assert.Equal(3, help.Output.Split("--target").Length - 1); // the option, the command line for Vulkan, and what it is not
+        // The option, the three command lines that name an API, what it is not, and twice with the compilers (dxc for Vulkan, the API of each GLSL compiler).
+        Assert.Equal(7, help.Output.Split("--target").Length - 1);
         Assert.DoesNotContain("--std", help.Output);
         Assert.Contains("\n  -c, --compiler <name>      the tool that takes the output, which is also what says\n", help.Output);
         Assert.Contains("\n      --source-only          write the output and do not run the compiler: the C\n", help.Output);

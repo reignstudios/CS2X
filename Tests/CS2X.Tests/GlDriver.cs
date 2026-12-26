@@ -1,0 +1,419 @@
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Text;
+
+namespace CS2X.Tests;
+
+/// <summary>What a driver said about the stages of one shader.</summary>
+internal sealed class GlProgramResult
+{
+    /// <summary>Null when every stage was compiled and the program was linked; else what the driver said.</summary>
+    public string? Error { get; init; }
+
+    /// <summary>The uniform blocks of the linked program, by name: the size of each, and where each of its members lies.</summary>
+    public Dictionary<string, GlBlock> Blocks { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>The uniforms of the linked program that are in no block (the textures), by name.</summary>
+    public List<string> Uniforms { get; } = new();
+}
+
+internal sealed class GlBlock
+{
+    public int Size { get; init; }
+
+    /// <summary>The members the driver lists, by the name it gives each ("World", "Scene_.Sun.Color", "Points[0]"): offset in bytes.</summary>
+    public Dictionary<string, int> Offsets { get; } = new(StringComparer.Ordinal);
+}
+
+/// <summary>
+/// The OpenGL driver of this machine as a compiler of GLSL: a context of OpenGL or of OpenGL ES
+/// on a window that is never shown, in which the stages of a shader are compiled and linked
+/// as a program draws with them would. Nothing is drawn. The context is made through WGL, so on
+/// a system that is not Windows <see cref="Run"/> says that there is none.
+///
+/// A context belongs to the thread that made it, so one is made, used and given up within one
+/// call of <see cref="Run"/>.
+/// </summary>
+internal sealed class GlDriver : IDisposable
+{
+    private readonly IntPtr _window;
+    private readonly IntPtr _deviceContext;
+    private readonly IntPtr _context;
+
+    private GlDriver(IntPtr window, IntPtr deviceContext, IntPtr context)
+    {
+        _window = window;
+        _deviceContext = deviceContext;
+        _context = context;
+    }
+
+    /// <summary>"4.6.0 NVIDIA 566.36": the version of the context, as the driver names it.</summary>
+    public string Version { get; private set; } = "";
+
+    /// <summary>"NVIDIA GeForce RTX 3060/PCIe/SSE2": the graphics hardware the driver is for.</summary>
+    public string Renderer { get; private set; } = "";
+
+    /// <summary>"4.60 NVIDIA": the newest version of the language the context compiles.</summary>
+    public string LanguageVersion { get; private set; } = "";
+
+    /// <summary>
+    /// Makes a context and runs <paramref name="work"/> in it, on a thread of its own. A
+    /// context of OpenGL is of the core profile, a context of OpenGL ES is one of that API,
+    /// which a driver for a desktop offers through WGL_EXT_create_context_es2_profile.
+    /// Returns null with <paramref name="unavailable"/> set when this machine has no such
+    /// context: no graphics hardware with a driver, a session without a desktop, or a driver
+    /// without that version.
+    /// </summary>
+    public static T? Run<T>(bool es, int major, int minor, Func<GlDriver, T> work, out string? unavailable) where T : class
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            unavailable = "the test makes its context through WGL, which is Windows";
+            return null;
+        }
+
+        T? result = null;
+        string? reason = null;
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                using GlDriver? driver = Create(es, major, minor, out reason);
+                if (driver != null) result = work(driver);
+            }
+            catch (Exception exception)
+            {
+                failure = exception;
+            }
+        });
+        thread.Start();
+        thread.Join();
+        if (failure != null) throw new InvalidOperationException("The OpenGL driver test failed: " + failure.Message, failure);
+        unavailable = reason;
+        return result;
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // The context
+    // ---------------------------------------------------------------------------------------------
+
+    private static GlDriver? Create(bool es, int major, int minor, out string? unavailable)
+    {
+        string api = (es ? "OpenGL ES " : "OpenGL ") + major + "." + minor;
+        IntPtr window = CreateWindowExW(0, "STATIC", "CS2X", 0, 0, 0, 16, 16, IntPtr.Zero, IntPtr.Zero, GetModuleHandleW(null), IntPtr.Zero);
+        if (window == IntPtr.Zero)
+        {
+            unavailable = $"no window could be made for a context of {api}: {new Win32Exception(Marshal.GetLastWin32Error()).Message}";
+            return null;
+        }
+        IntPtr deviceContext = GetDC(window);
+        IntPtr first = IntPtr.Zero;
+        IntPtr context = IntPtr.Zero;
+        try
+        {
+            var format = new PixelFormatDescriptor
+            {
+                Size = (ushort)Marshal.SizeOf<PixelFormatDescriptor>(),
+                Version = 1,
+                Flags = 0x4 | 0x20 | 0x1, // PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER
+                ColorBits = 32,
+                DepthBits = 24
+            };
+            int chosen = ChoosePixelFormat(deviceContext, ref format);
+            if (chosen == 0 || !SetPixelFormat(deviceContext, chosen, ref format))
+            {
+                unavailable = $"this session has no pixel format for OpenGL, so no context of {api}";
+                return null;
+            }
+
+            // The first context is the one every driver has; only it can ask for a context of a version and a profile.
+            first = wglCreateContext(deviceContext);
+            if (first == IntPtr.Zero || !wglMakeCurrent(deviceContext, first))
+            {
+                unavailable = $"this session has no OpenGL context, so none of {api}";
+                return null;
+            }
+            IntPtr create = wglGetProcAddress("wglCreateContextAttribsARB");
+            string extensions = WglExtensions(deviceContext);
+            if (create == IntPtr.Zero)
+            {
+                unavailable = $"the OpenGL of this session ({Text(glGetString(0x1F01))}) cannot make a context of a version (WGL_ARB_create_context), so none of {api}";
+                return null;
+            }
+            if (es && !extensions.Contains("WGL_EXT_create_context_es2_profile", StringComparison.Ordinal))
+            {
+                unavailable = $"the OpenGL driver of this machine ({Text(glGetString(0x1F01))}) makes no context of OpenGL ES (WGL_EXT_create_context_es2_profile)";
+                return null;
+            }
+
+            int[] attributes =
+            {
+                0x2091, major, // WGL_CONTEXT_MAJOR_VERSION_ARB
+                0x2092, minor, // WGL_CONTEXT_MINOR_VERSION_ARB
+                0x9126, es ? 0x4 : 0x1, // WGL_CONTEXT_PROFILE_MASK_ARB: ES2_PROFILE_BIT_EXT or CORE_PROFILE_BIT_ARB
+                0
+            };
+            context = Marshal.GetDelegateForFunctionPointer<CreateContextAttribs>(create)(deviceContext, IntPtr.Zero, attributes);
+            wglMakeCurrent(IntPtr.Zero, IntPtr.Zero);
+            wglDeleteContext(first);
+            first = IntPtr.Zero;
+            if (context == IntPtr.Zero || !wglMakeCurrent(deviceContext, context))
+            {
+                unavailable = $"the OpenGL driver of this machine makes no context of {api}";
+                return null;
+            }
+
+            var driver = new GlDriver(window, deviceContext, context)
+            {
+                Version = Text(glGetString(0x1F02)),
+                Renderer = Text(glGetString(0x1F01)),
+                LanguageVersion = Text(glGetString(0x8B8C))
+            };
+            driver.Load();
+            window = IntPtr.Zero;
+            context = IntPtr.Zero;
+            unavailable = null;
+            return driver;
+        }
+        finally
+        {
+            if (first != IntPtr.Zero)
+            {
+                wglMakeCurrent(IntPtr.Zero, IntPtr.Zero);
+                wglDeleteContext(first);
+            }
+            if (context != IntPtr.Zero)
+            {
+                wglMakeCurrent(IntPtr.Zero, IntPtr.Zero);
+                wglDeleteContext(context);
+            }
+            if (window != IntPtr.Zero)
+            {
+                ReleaseDC(window, deviceContext);
+                DestroyWindow(window);
+            }
+        }
+    }
+
+    private static string WglExtensions(IntPtr deviceContext)
+    {
+        IntPtr get = wglGetProcAddress("wglGetExtensionsStringARB");
+        return get == IntPtr.Zero ? "" : Text(Marshal.GetDelegateForFunctionPointer<GetExtensionsString>(get)(deviceContext));
+    }
+
+    public void Dispose()
+    {
+        wglMakeCurrent(IntPtr.Zero, IntPtr.Zero);
+        wglDeleteContext(_context);
+        ReleaseDC(_window, _deviceContext);
+        DestroyWindow(_window);
+    }
+
+    private static string Text(IntPtr text) => text == IntPtr.Zero ? "" : Marshal.PtrToStringAnsi(text) ?? "";
+
+    // ---------------------------------------------------------------------------------------------
+    // Compiling
+    // ---------------------------------------------------------------------------------------------
+
+    private const int VertexShader = 0x8B31;
+    private const int FragmentShader = 0x8B30;
+    private const int CompileStatus = 0x8B81;
+    private const int LinkStatus = 0x8B82;
+    private const int InfoLogLength = 0x8B84;
+
+    /// <summary>
+    /// Compiles the two stages and links them, as a program that draws with the shader does.
+    /// Either source may be null: a shader with one stage is compiled and not linked.
+    /// </summary>
+    public GlProgramResult Build(string? vertexSource, string? fragmentSource)
+    {
+        var shaders = new List<uint>();
+        uint program = 0;
+        try
+        {
+            foreach ((string? source, int kind, string name) in new[] { (vertexSource, VertexShader, "vertex"), (fragmentSource, FragmentShader, "fragment") })
+            {
+                if (source == null) continue;
+                uint shader = _createShader(kind);
+                shaders.Add(shader);
+                byte[] bytes = Encoding.UTF8.GetBytes(source);
+                GCHandle pinned = GCHandle.Alloc(bytes, GCHandleType.Pinned);
+                try
+                {
+                    IntPtr[] strings = { pinned.AddrOfPinnedObject() };
+                    int[] lengths = { bytes.Length };
+                    _shaderSource(shader, 1, strings, lengths);
+                }
+                finally
+                {
+                    pinned.Free();
+                }
+                _compileShader(shader);
+                _getShaderiv(shader, CompileStatus, out int compiled);
+                string log = Log(shader, _getShaderiv, _getShaderInfoLog);
+                if (compiled == 0) return new GlProgramResult { Error = $"the {name} stage was not compiled:\n{log}" };
+
+                // What a driver only remarks: a strict source has nothing to remark.
+                if (log.Contains("warning", StringComparison.OrdinalIgnoreCase)) return new GlProgramResult { Error = $"the driver remarks on the {name} stage:\n{log}" };
+            }
+            if (shaders.Count < 2) return new GlProgramResult();
+
+            program = _createProgram();
+            foreach (uint shader in shaders) _attachShader(program, shader);
+            _linkProgram(program);
+            _getProgramiv(program, LinkStatus, out int linked);
+            if (linked == 0) return new GlProgramResult { Error = "the program was not linked:\n" + Log(program, _getProgramiv, _getProgramInfoLog) };
+
+            var result = new GlProgramResult();
+            Describe(program, result);
+            return result;
+        }
+        finally
+        {
+            if (program != 0) _deleteProgram(program);
+            foreach (uint shader in shaders) _deleteShader(shader);
+        }
+    }
+
+    private static string Log(uint item, GetIv getIv, GetInfoLog getLog)
+    {
+        getIv(item, InfoLogLength, out int length);
+        if (length <= 1) return "";
+        var buffer = new byte[length];
+        getLog(item, length, out int written, buffer);
+        return Encoding.UTF8.GetString(buffer, 0, Math.Max(0, Math.Min(written, length))).Trim();
+    }
+
+    /// <summary>Reads what the linked program has: its uniform blocks, with the offset of every member, and its other uniforms.</summary>
+    private void Describe(uint program, GlProgramResult result)
+    {
+        _getProgramiv(program, 0x8A36, out int blockCount); // GL_ACTIVE_UNIFORM_BLOCKS
+        var blocks = new List<GlBlock>();
+        var name = new byte[512];
+        for (uint i = 0; i < blockCount; i++)
+        {
+            _getActiveUniformBlockName(program, i, name.Length, out int length, name);
+            _getActiveUniformBlockiv(program, i, 0x8A40, out int size); // GL_UNIFORM_BLOCK_DATA_SIZE
+            var block = new GlBlock { Size = size };
+            blocks.Add(block);
+            result.Blocks[Encoding.ASCII.GetString(name, 0, length)] = block;
+        }
+
+        _getProgramiv(program, 0x8B86, out int uniformCount); // GL_ACTIVE_UNIFORMS
+        for (uint i = 0; i < uniformCount; i++)
+        {
+            _getActiveUniformName(program, i, name.Length, out int length, name);
+            string uniform = Encoding.ASCII.GetString(name, 0, length);
+            uint[] index = { i };
+            var value = new int[1];
+            _getActiveUniformsiv(program, 1, index, 0x8A3A, value); // GL_UNIFORM_BLOCK_INDEX
+            if (value[0] < 0)
+            {
+                result.Uniforms.Add(uniform);
+                continue;
+            }
+            GlBlock block = blocks[value[0]];
+            _getActiveUniformsiv(program, 1, index, 0x8A3B, value); // GL_UNIFORM_OFFSET
+            block.Offsets[uniform] = value[0];
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // The functions of OpenGL 2.0 and 3.1, which a context gives by name
+    // ---------------------------------------------------------------------------------------------
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)] private delegate IntPtr CreateContextAttribs(IntPtr deviceContext, IntPtr share, int[] attributes);
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)] private delegate IntPtr GetExtensionsString(IntPtr deviceContext);
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)] private delegate uint CreateShader(int kind);
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)] private delegate void ShaderSource(uint shader, int count, IntPtr[] strings, int[] lengths);
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)] private delegate void Item(uint item);
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)] private delegate void GetIv(uint item, int name, out int value);
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)] private delegate void GetInfoLog(uint item, int size, out int length, byte[] log);
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)] private delegate uint CreateProgram();
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)] private delegate void AttachShader(uint program, uint shader);
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)] private delegate void GetName(uint program, uint index, int size, out int length, byte[] name);
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)] private delegate void GetBlockIv(uint program, uint index, int name, out int value);
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)] private delegate void GetUniformsIv(uint program, int count, uint[] indices, int name, int[] values);
+
+    private CreateShader _createShader = null!;
+    private ShaderSource _shaderSource = null!;
+    private Item _compileShader = null!;
+    private Item _deleteShader = null!;
+    private Item _linkProgram = null!;
+    private Item _deleteProgram = null!;
+    private GetIv _getShaderiv = null!;
+    private GetIv _getProgramiv = null!;
+    private GetInfoLog _getShaderInfoLog = null!;
+    private GetInfoLog _getProgramInfoLog = null!;
+    private CreateProgram _createProgram = null!;
+    private AttachShader _attachShader = null!;
+    private GetName _getActiveUniformBlockName = null!;
+    private GetName _getActiveUniformName = null!;
+    private GetBlockIv _getActiveUniformBlockiv = null!;
+    private GetUniformsIv _getActiveUniformsiv = null!;
+
+    private void Load()
+    {
+        _createShader = Function<CreateShader>("glCreateShader");
+        _shaderSource = Function<ShaderSource>("glShaderSource");
+        _compileShader = Function<Item>("glCompileShader");
+        _deleteShader = Function<Item>("glDeleteShader");
+        _linkProgram = Function<Item>("glLinkProgram");
+        _deleteProgram = Function<Item>("glDeleteProgram");
+        _getShaderiv = Function<GetIv>("glGetShaderiv");
+        _getProgramiv = Function<GetIv>("glGetProgramiv");
+        _getShaderInfoLog = Function<GetInfoLog>("glGetShaderInfoLog");
+        _getProgramInfoLog = Function<GetInfoLog>("glGetProgramInfoLog");
+        _createProgram = Function<CreateProgram>("glCreateProgram");
+        _attachShader = Function<AttachShader>("glAttachShader");
+        _getActiveUniformBlockName = Function<GetName>("glGetActiveUniformBlockName");
+        _getActiveUniformName = Function<GetName>("glGetActiveUniformName");
+        _getActiveUniformBlockiv = Function<GetBlockIv>("glGetActiveUniformBlockiv");
+        _getActiveUniformsiv = Function<GetUniformsIv>("glGetActiveUniformsiv");
+    }
+
+    private static T Function<T>(string name) where T : Delegate
+    {
+        IntPtr address = wglGetProcAddress(name);
+        if (address == IntPtr.Zero) throw new InvalidOperationException($"the OpenGL driver has no function '{name}'");
+        return Marshal.GetDelegateForFunctionPointer<T>(address);
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Windows
+    // ---------------------------------------------------------------------------------------------
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PixelFormatDescriptor
+    {
+        public ushort Size;
+        public ushort Version;
+        public uint Flags;
+        public byte PixelType;
+        public byte ColorBits;
+        public byte RedBits, RedShift, GreenBits, GreenShift, BlueBits, BlueShift, AlphaBits, AlphaShift;
+        public byte AccumBits, AccumRedBits, AccumGreenBits, AccumBlueBits, AccumAlphaBits;
+        public byte DepthBits;
+        public byte StencilBits;
+        public byte AuxBuffers;
+        public byte LayerType;
+        public byte Reserved;
+        public uint LayerMask, VisibleMask, DamageMask;
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr CreateWindowExW(uint extendedStyle, string className, string windowName, uint style, int x, int y, int width, int height, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr parameter);
+
+    [DllImport("user32.dll")] private static extern bool DestroyWindow(IntPtr window);
+    [DllImport("user32.dll")] private static extern IntPtr GetDC(IntPtr window);
+    [DllImport("user32.dll")] private static extern int ReleaseDC(IntPtr window, IntPtr deviceContext);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr GetModuleHandleW(string? name);
+    [DllImport("gdi32.dll")] private static extern int ChoosePixelFormat(IntPtr deviceContext, ref PixelFormatDescriptor format);
+    [DllImport("gdi32.dll")] private static extern bool SetPixelFormat(IntPtr deviceContext, int format, ref PixelFormatDescriptor descriptor);
+    [DllImport("opengl32.dll")] private static extern IntPtr wglCreateContext(IntPtr deviceContext);
+    [DllImport("opengl32.dll")] private static extern bool wglMakeCurrent(IntPtr deviceContext, IntPtr context);
+    [DllImport("opengl32.dll")] private static extern bool wglDeleteContext(IntPtr context);
+    [DllImport("opengl32.dll", CharSet = CharSet.Ansi, BestFitMapping = false)] private static extern IntPtr wglGetProcAddress(string name);
+    [DllImport("opengl32.dll")] private static extern IntPtr glGetString(int name);
+}

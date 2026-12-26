@@ -1,0 +1,559 @@
+using System.Text;
+using System.Text.RegularExpressions;
+using CS2X.Core;
+using CS2X.Core.Tools;
+using CS2X.Emitter.GLSL;
+using CS2X.Shaders;
+using Xunit;
+
+namespace CS2X.Tests;
+
+/// <summary>
+/// The GLSL target (AGENTS.md, "GLSL target"): the shaders of a project written as GLSL, one
+/// source for each stage, for OpenGL.
+///
+/// GLSL is written by its specification and nothing else, so what is written is read by the
+/// reference compiler of GLSL (glslang), for every version of GLSL and of GLSL ES the target
+/// has, and by the OpenGL driver of this machine, which is the compiler of a shader for OpenGL:
+/// in a context of OpenGL for GLSL and in a context of OpenGL ES for GLSL ES. The driver also
+/// says where it has each constant, which is compared with the metadata.
+/// </summary>
+public sealed class GlslTargetTests
+{
+    private static string Expected(string project, string name)
+    {
+        return TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(HlslTestEnvironment.ProjectDirectory(project), name)));
+    }
+
+    /// <summary>Every shader project of the tests with every version it is a shader of.</summary>
+    public static IEnumerable<TheoryDataRow<string, string>> EveryProjectAndVersion()
+    {
+        foreach (GlslVersion version in GlslVersion.All)
+        {
+            foreach (string project in GlslTestEnvironment.Projects(version)) yield return new TheoryDataRow<string, string>(project, version.Name);
+        }
+    }
+
+    public static IEnumerable<TheoryDataRow<string>> EveryVersion() => GlslTestEnvironment.Versions().Select(version => new TheoryDataRow<string>(version));
+
+    // ---------------------------------------------------------------------------------------------
+    // The compilers
+    // ---------------------------------------------------------------------------------------------
+
+    [Theory]
+    [MemberData(nameof(EveryProjectAndVersion))]
+    public void The_reference_compiler_takes_every_shader(string project, string version)
+    {
+        string glslang = GlslTestEnvironment.Glslang();
+        GlslEmitResult emit = GlslTestEnvironment.Emit(project, version);
+        Assert.Equal(ShaderApi.OpenGL, emit.Api);
+        Assert.NotEmpty(emit.Shaders);
+        foreach (GlslShaderOutput shader in emit.Shaders)
+        {
+            // Each stage by itself, and the stages together as the program they are linked to. What it only remarks counts as well.
+            foreach (GlslStageSource source in shader.Sources)
+            {
+                ProcessResult one = GlslTestEnvironment.RunGlslang(Array.Empty<string>(), source.File);
+                Assert.True(one.Success, $"{shader.Name}, {source.Stage}, {version}: glslang says\n{one.Output}");
+                Assert.DoesNotContain("WARNING", one.Output, StringComparison.OrdinalIgnoreCase);
+            }
+            ProcessResult linked = GlslTestEnvironment.RunGlslang(new[] { "-l" }, shader.Sources.Select(source => source.File).ToArray());
+            Assert.True(linked.Success, $"{shader.Name}, {version}: glslang says\n{linked.Output}");
+            Assert.DoesNotContain("WARNING", linked.Output, StringComparison.OrdinalIgnoreCase);
+        }
+        Assert.NotNull(glslang);
+    }
+
+    [Theory]
+    [MemberData(nameof(EveryProjectAndVersion))]
+    public void The_file_of_a_shader_for_OpenGL_holds_the_source_of_each_stage(string project, string version)
+    {
+        // A build has glslang read the shaders where the machine has it, and writes the same files where it has not.
+        GlslBuildResult built = GlslTestEnvironment.Build(project, version);
+        Assert.True(built.Success, string.Join("\n", built.Diagnostics));
+        Assert.Empty(built.Diagnostics);
+        Assert.False(built.CompilerMissing);
+
+        GlslVersion language = GlslTestEnvironment.Find(version);
+        foreach (GlslShaderOutput shader in GlslTestEnvironment.Emit(project, version).Shaders)
+        {
+            Assert.Contains(shader.BinaryFile, built.Files);
+            ShaderBinary binary = ShaderBinaryReader.Read(shader.BinaryFile);
+            Assert.Equal(ShaderApi.OpenGL, binary.Metadata.Api);
+            Assert.Equal(language.Language, binary.Metadata.Language);
+            Assert.Equal(language.Text, binary.Metadata.LanguageVersion);
+            Assert.Equal(shader.Sources.Select(source => source.Stage), binary.Metadata.Stages.Select(stage => stage.Stage));
+            foreach (GlslStageSource source in shader.Sources)
+            {
+                // The driver compiles a stage when a program runs, so the program of the stage is its source, as UTF-8.
+                Assert.True(binary.TryGetProgram(source.Stage, out byte[] code));
+                Assert.Equal(source.Text, Encoding.UTF8.GetString(code));
+                Assert.Equal(source.Text, File.ReadAllText(source.File));
+                Assert.StartsWith("#version " + language.Directive + "\n", source.Text);
+                Assert.DoesNotContain('\r', source.Text);
+
+                ShaderStageInfo stage = Assert.Single(binary.Metadata.Stages, each => each.Stage == source.Stage);
+                Assert.Equal("main", stage.EntryPoint);
+                Assert.Equal(language.Directive, stage.Profile);
+                Assert.EndsWith(source.Stage == ShaderStage.Vertex ? ".vert" : ".frag", source.File);
+            }
+        }
+    }
+
+    /// <summary>A name of a uniform as the driver lists it, as the metadata names the constant: an array is listed by its first element.</summary>
+    private static string ConstantName(string listed) => listed.EndsWith("[0]", StringComparison.Ordinal) ? listed.Substring(0, listed.Length - 3) : listed;
+
+    private static string Places(IEnumerable<(string Name, int Offset)> places)
+    {
+        return string.Join("\n", places.OrderBy(place => place.Offset).ThenBy(place => place.Name, StringComparer.Ordinal).Select(place => $"{place.Name} at {place.Offset}"));
+    }
+
+    [Theory]
+    [MemberData(nameof(EveryProjectAndVersion))]
+    public void The_driver_of_this_machine_compiles_every_shader_and_has_the_constants_where_the_metadata_says(string project, string version)
+    {
+        GlslVersion language = GlslTestEnvironment.Find(version);
+        GlslEmitResult emit = GlslTestEnvironment.Emit(project, version);
+        var results = GlslTestEnvironment.WithDriver(language, driver =>
+        {
+            var built = new List<(GlslShaderOutput Shader, GlProgramResult Result, string Driver)>();
+            foreach (GlslShaderOutput shader in emit.Shaders)
+            {
+                string? vertex = shader.Sources.FirstOrDefault(source => source.Stage == ShaderStage.Vertex)?.Text;
+                string? pixel = shader.Sources.FirstOrDefault(source => source.Stage == ShaderStage.Pixel)?.Text;
+                built.Add((shader, driver.Build(vertex, pixel), $"{driver.Renderer}, {driver.Version}"));
+            }
+            return built;
+        });
+
+        foreach ((GlslShaderOutput shader, GlProgramResult result, string driver) in results)
+        {
+            Assert.True(result.Error == null, $"{shader.Name}, {version}, {driver}: {result.Error}");
+            if (shader.Sources.Count < 2) continue;
+
+            // The blocks the linked program has are those the metadata says a stage reads, each as large as it says.
+            ShaderMetadataDesc metadata = shader.Metadata;
+            var described = new Dictionary<string, (int Size, ShaderConstant[] Constants)>(StringComparer.Ordinal);
+            ShaderConstant[] loose = metadata.Constants ?? Array.Empty<ShaderConstant>();
+            if (loose.Any(constant => constant.Stages != ShaderStages.None)) described.Add(GlslShaderWriterNames.GlobalsBlock, (metadata.ConstantsSize, loose));
+            foreach (ShaderConstantBuffer buffer in metadata.ConstantBuffers ?? Array.Empty<ShaderConstantBuffer>())
+            {
+                if (buffer.Stages != ShaderStages.None) described.Add(buffer.Name, (buffer.Size, buffer.Constants));
+            }
+            Assert.Equal(described.Keys.OrderBy(name => name, StringComparer.Ordinal), result.Blocks.Keys.OrderBy(name => name, StringComparer.Ordinal));
+
+            foreach ((string name, (int size, ShaderConstant[] constants)) in described)
+            {
+                GlBlock block = result.Blocks[name];
+                Assert.True(block.Size == size, $"{shader.Name}, {version}: the block '{name}' has {block.Size} bytes in the driver and {size} in the metadata");
+
+                // A constant buffer holds its struct as its one member: the driver lists "Scene_.Sun.Power" for "Sun.Power".
+                bool isBuffer = name != GlslShaderWriterNames.GlobalsBlock;
+                string expected = Places(constants.Select(constant => (constant.Name, constant.Offset)));
+                string actual = Places(block.Offsets.Select(member => (ConstantName(isBuffer ? member.Key.Substring(member.Key.IndexOf('.') + 1) : member.Key), member.Value)));
+                Assert.True(expected == actual, $"{shader.Name}, {version}, {name}: the metadata has\n{expected}\nand the driver ({driver}) has\n{actual}");
+            }
+
+            // What is left is the textures, under the names the metadata has.
+            string[] textures = (metadata.Textures ?? Array.Empty<ShaderTextureInfo>()).Select(texture => texture.Name).ToArray();
+            Assert.All(result.Uniforms, uniform => Assert.Contains(uniform, textures));
+        }
+    }
+
+    [Fact]
+    public void A_context_of_the_driver_is_of_the_API_the_version_is_the_language_of()
+    {
+        foreach (string version in new[] { "glsl-3.30", "glsl-4.60", "glsl-es-3.00" })
+        {
+            GlslVersion language = GlslTestEnvironment.Find(version);
+            string said = GlslTestEnvironment.WithDriver(language, driver => driver.Version + "|" + driver.LanguageVersion);
+            Assert.Equal(language.Es, said.Contains("OpenGL ES", StringComparison.Ordinal));
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // What is written
+    // ---------------------------------------------------------------------------------------------
+
+    [Theory]
+    [InlineData("Simple", "Simple", "glsl-3.30")]
+    [InlineData("Simple", "Simple", "glsl-es-3.00")]
+    [InlineData("Simple", "Simple", "glsl-4.20")]
+    [InlineData("Textured", "Textured", "glsl-3.30")]
+    public void A_shader_is_written_as_expected(string project, string shader, string version)
+    {
+        Assert.Equal(Expected(project, $"{shader}.{version}.vert"), GlslTestEnvironment.Source(project, shader, ShaderStage.Vertex, version));
+        Assert.Equal(Expected(project, $"{shader}.{version}.frag"), GlslTestEnvironment.Source(project, shader, ShaderStage.Pixel, version));
+    }
+
+    [Theory]
+    [InlineData("Simple", "Simple", "glsl-4.50")]
+    [InlineData("Simple", "Simple", "glsl-es-3.10")]
+    public void A_shader_for_Vulkan_is_written_as_expected(string project, string shader, string version)
+    {
+        Assert.Equal(Expected(project, $"{shader}.{version}.vulkan.vert"), GlslTestEnvironment.Source(project, shader, ShaderStage.Vertex, version, ShaderApi.Vulkan));
+        Assert.Equal(Expected(project, $"{shader}.{version}.vulkan.frag"), GlslTestEnvironment.Source(project, shader, ShaderStage.Pixel, version, ShaderApi.Vulkan));
+    }
+
+    [Theory]
+    [InlineData("Simple", "Simple", "glsl-3.30", ShaderApi.OpenGL)]
+    [InlineData("Textured", "Textured", "glsl-3.30", ShaderApi.OpenGL)]
+    [InlineData("Features", "Features", "glsl-3.30", ShaderApi.OpenGL)]
+    [InlineData("Features", "Features", "glsl-es-3.10", ShaderApi.OpenGL)]
+    [InlineData("Features", "Features", "glsl-4.50", ShaderApi.Vulkan)]
+    [InlineData("Textured", "Textured", "glsl-4.50", ShaderApi.Vulkan)]
+    public void The_metadata_says_what_the_shader_exposes(string project, string shader, string version, ShaderApi api)
+    {
+        string name = $"{shader}.{version}{(api == ShaderApi.Vulkan ? ".vulkan" : "")}.metadata.txt";
+        Assert.Equal(Expected(project, name), ShaderText.Describe(GlslTestEnvironment.Metadata(project, shader, version, api)));
+    }
+
+    [Fact]
+    public void For_OpenGL_a_buffer_and_a_texture_have_a_slot_and_nothing_of_Vulkan()
+    {
+        foreach (string version in new[] { "glsl-3.30", "glsl-4.20" })
+        {
+            ShaderMetadata metadata = GlslTestEnvironment.Metadata("Features", "Features", version);
+            Assert.Equal(ShaderApi.OpenGL, metadata.Api);
+
+            // The slot of a buffer is the binding point of its uniform block, the slot of a texture is its texture unit.
+            Assert.Equal(0, metadata.ConstantsSlot);
+            Assert.Equal((-1, -1), (metadata.ConstantsSet, metadata.ConstantsBinding));
+            Assert.All(metadata.ConstantBuffers, buffer => Assert.True(buffer.Slot > 0 && buffer.Set == -1 && buffer.Binding == -1, buffer.Name));
+            Assert.Equal(metadata.ConstantBuffers.Length, metadata.ConstantBuffers.Select(buffer => buffer.Slot).Distinct().Count());
+            Assert.All(metadata.Textures, texture => Assert.True(texture.Slot >= 0 && texture.Set == -1 && texture.Binding == -1, texture.Name));
+            Assert.Equal(metadata.Textures.Length, metadata.Textures.Select(texture => texture.Slot).Distinct().Count());
+
+            // A sampler of the shader is the sampler of the textures it reads: it has the unit of each.
+            Assert.NotEmpty(metadata.Samplers);
+            Assert.All(metadata.Samplers, sampler => Assert.Equal(metadata.Textures[metadata.FindTexture(sampler.Texture)].Slot, sampler.Slot));
+
+            // OpenGL hands a value from stage to stage by its name, and a vertex and a color have a location.
+            Assert.All(metadata.VertexInputs, element => Assert.True(element.Location >= 0, element.Name));
+            Assert.All(metadata.PixelOutputs.Where(element => element.Semantic == "SV_Target"), element => Assert.True(element.Location >= 0, element.Name));
+            Assert.All(metadata.VertexOutputs, element => Assert.Equal(-1, element.Location));
+        }
+    }
+
+    [Fact]
+    public void A_version_with_the_words_for_it_says_the_slots_in_the_source()
+    {
+        // GLSL has "binding" from 4.20 on and GLSL ES from 3.10 on: before that a program sets the slots the metadata names when it has linked the shader.
+        foreach ((string version, bool said) in new[] { ("glsl-3.30", false), ("glsl-4.10", false), ("glsl-4.20", true), ("glsl-4.60", true), ("glsl-es-3.00", false), ("glsl-es-3.10", true) })
+        {
+            string pixel = GlslTestEnvironment.Source("Simple", "Simple", ShaderStage.Pixel, version);
+            ShaderMetadata metadata = GlslTestEnvironment.Metadata("Simple", "Simple", version);
+            int unit = Assert.Single(metadata.Textures).Slot;
+            if (said)
+            {
+                Assert.Contains("layout(std140, row_major, binding = 0) uniform Globals", pixel);
+                Assert.Contains($"layout(binding = {unit}) uniform sampler2D Diffuse;", pixel);
+            }
+            else
+            {
+                Assert.Contains("layout(std140, row_major) uniform Globals", pixel);
+                Assert.Contains("\nuniform sampler2D Diffuse;", pixel);
+                Assert.DoesNotContain("binding", pixel);
+            }
+        }
+    }
+
+    [Fact]
+    public void A_matrix_is_the_matrix_of_GLSL_with_its_rows_as_columns()
+    {
+        // Float3x4 has three rows of four numbers, and "mat3x4" of GLSL three columns of four: a row of C# is a column of
+        // GLSL. The block is laid out by rows, so the numbers are in memory where the HLSL target has them.
+        string vertex = GlslTestEnvironment.Source("Features", "Features", ShaderStage.Vertex);
+        Assert.Contains("    mat4 World;\n", vertex);
+        Assert.Contains("    mat3x4 Wide;\n", vertex);
+        Assert.Contains("    mat4x3 Tall;\n", vertex);
+        Assert.Contains("layout(std140, row_major) uniform Globals", vertex);
+        ShaderMetadata metadata = GlslTestEnvironment.Metadata("Features", "Features");
+        ShaderConstant wide = Assert.Single(metadata.Constants, constant => constant.Name == "Wide");
+        ShaderConstant tall = Assert.Single(metadata.Constants, constant => constant.Name == "Tall");
+        Assert.Equal((ShaderValueType.Matrix(ShaderScalarType.Float, 3, 4), 64), (wide.Type, wide.Size));
+        Assert.Equal((ShaderValueType.Matrix(ShaderScalarType.Float, 4, 3), 48), (tall.Type, tall.Size));
+
+        // So a product is written the other way round: Mul(vector, matrix) of C#, a row times a matrix, is the matrix of GLSL
+        // times the vector, and Mul(matrix, vector) the vector times the matrix.
+        Assert.Contains("WorldViewProjection * vec4(input_.Position, 1.0)", GlslTestEnvironment.Source("Simple", "Simple", ShaderStage.Vertex));
+        Assert.Contains("(input_.Normal * Tall)", vertex);
+
+        // And a cell is found by its row first: M12 of C# is the second number of the first column of GLSL.
+        Assert.Contains("Small[0][0] * Small[1][1]", GlslTestEnvironment.Source("Features", "Features", ShaderStage.Pixel));
+    }
+
+    [Fact]
+    public void GLSL_ES_says_the_precision_of_what_it_names()
+    {
+        string pixel = GlslTestEnvironment.Source("Layers", "Layers", ShaderStage.Pixel, "glsl-es-3.00");
+        Assert.StartsWith("#version 300 es\n", pixel);
+        Assert.Contains("precision highp float;\nprecision highp int;\n", pixel);
+        Assert.Contains("precision highp sampler2DArray;\n", pixel);
+        Assert.DoesNotContain("precision", GlslTestEnvironment.Source("Layers", "Layers", ShaderStage.Pixel));
+
+        // For Vulkan a texture and a sampler are types of their own, and each has a precision to say.
+        string vulkan = GlslTestEnvironment.Source("Layers", "Layers", ShaderStage.Pixel, "glsl-es-3.10", ShaderApi.Vulkan);
+        Assert.Contains("precision highp texture2DArray;\n", vulkan);
+        Assert.Contains("precision highp sampler;\n", vulkan);
+    }
+
+    [Fact]
+    public void The_same_project_is_written_the_same_way_twice()
+    {
+        var written = new List<string>();
+        foreach (string name in new[] { "Features-first", "Features-again" })
+        {
+            string output = Path.Combine(GlslTestEnvironment.ArtifactsDirectory, name);
+            if (Directory.Exists(output)) Directory.Delete(output, recursive: true);
+            GlslCompileResult compiled = GlslCompiler.Compile(HlslTestEnvironment.ProjectDirectory("Features"), output, new GlslEmitterOptions { Version = GlslTestEnvironment.Find(GlslTestEnvironment.VersionName) });
+            Assert.True(compiled.Success, string.Join("\n", compiled.Diagnostics));
+            written.Add(output);
+        }
+        foreach (string file in new[] { "Features.vert", "Features.frag", "Flat.frag" })
+        {
+            Assert.Equal(File.ReadAllBytes(Path.Combine(written[0], file)), File.ReadAllBytes(Path.Combine(written[1], file)));
+        }
+        Assert.Equal(GlslTestEnvironment.Source("Features", "Features", ShaderStage.Pixel), File.ReadAllText(Path.Combine(written[1], "Features.frag")));
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // The versions
+    // ---------------------------------------------------------------------------------------------
+
+    [Fact]
+    public void The_versions_are_those_of_GLSL_and_of_GLSL_ES_each_under_its_own_name()
+    {
+        Assert.Equal(new[] { "glsl-3.30", "glsl-4.00", "glsl-4.10", "glsl-4.20", "glsl-4.30", "glsl-4.40", "glsl-4.50", "glsl-4.60", "glsl-es-3.00", "glsl-es-3.10", "glsl-es-3.20" }, GlslTestEnvironment.Versions());
+
+        GlslVersion desktop = GlslTestEnvironment.Find("glsl-3.30");
+        Assert.False(desktop.Es);
+        Assert.Equal(("330 core", "glsl", "3.30", "GLSL 3.30"), (desktop.Directive, desktop.Language, desktop.Text, desktop.DisplayName));
+        GlslVersion es = GlslTestEnvironment.Find("glsl-es-3.00");
+        Assert.True(es.Es);
+        Assert.Equal(("300 es", "glsl-es", "3.00", "GLSL ES 3.00"), (es.Directive, es.Language, es.Text, es.DisplayName));
+
+        // 3.00 is a version of GLSL ES only, and the name without "es" is not taken for it.
+        Assert.Null(GlslVersion.Find("glsl-3.00"));
+        string unknown = GlslVersion.Unknown("glsl-3.00");
+        Assert.Contains("'glsl-3.00' is no version of GLSL: 3.00 is a version of GLSL ES", unknown);
+        Assert.Contains("which is named 'glsl-es-3.00'", unknown);
+        Assert.Null(GlslVersion.Find("glsl-1.20"));
+        Assert.StartsWith("'glsl-1.20' is no version of GLSL that CS2X writes. The versions are: glsl-3.30, ", GlslVersion.Unknown("glsl-1.20"));
+    }
+
+    [Fact]
+    public void The_symbols_of_a_build_name_the_language_and_the_version()
+    {
+        IReadOnlyDictionary<string, bool> desktop = GlslEmitter.BuildSymbols(new GlslEmitterOptions { Version = GlslTestEnvironment.Find("glsl-4.10") });
+        Assert.True(desktop["CS2X_GLSL"]);
+        Assert.False(desktop["CS2X_GLSL_ES"]);
+        Assert.True(desktop["CS2X_GLSL_4_10"]);
+        Assert.False(desktop["CS2X_GLSL_4_00"]);
+        Assert.True(desktop["CS2X_GLSL_3_30_OR_GREATER"]);
+        Assert.True(desktop["CS2X_GLSL_4_10_OR_GREATER"]);
+        Assert.False(desktop["CS2X_GLSL_4_20_OR_GREATER"]);
+        Assert.False(desktop["CS2X_GLSL_ES_3_00_OR_GREATER"]);
+
+        // GLSL ES is a language of its own: a build for it is no build for a version of GLSL.
+        IReadOnlyDictionary<string, bool> es = GlslEmitter.BuildSymbols(new GlslEmitterOptions { Version = GlslTestEnvironment.Find("glsl-es-3.10") });
+        Assert.True(es["CS2X_GLSL"]);
+        Assert.True(es["CS2X_GLSL_ES"]);
+        Assert.True(es["CS2X_GLSL_ES_3_10"]);
+        Assert.True(es["CS2X_GLSL_ES_3_00_OR_GREATER"]);
+        Assert.False(es["CS2X_GLSL_ES_3_20_OR_GREATER"]);
+        Assert.False(es["CS2X_GLSL_3_30_OR_GREATER"]);
+    }
+
+    [Fact]
+    public void A_version_symbol_chooses_what_is_compiled()
+    {
+        // The test shader Language has a double where the version has one, and a float where it has none.
+        Assert.Contains("double", GlslTestEnvironment.Source("Language", "Probe", ShaderStage.Pixel, "glsl-4.00"));
+        Assert.DoesNotContain("double", GlslTestEnvironment.Source("Language", "Probe", ShaderStage.Pixel, "glsl-3.30"));
+        Assert.DoesNotContain("double", GlslTestEnvironment.Source("Language", "Probe", ShaderStage.Pixel, "glsl-es-3.20"));
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // What is refused
+    // ---------------------------------------------------------------------------------------------
+
+    private static readonly Regex Expectation = new(@"//\s*expect:\s*(?<ids>[A-Z0-9 ,]+)\s*$", RegexOptions.Compiled);
+    private static readonly Regex VersionLine = new(@"^//\s*version:\s*(?<name>\S+)\s*$", RegexOptions.Compiled);
+
+    /// <summary>
+    /// A project CS2X must refuse: a line that must be reported ends with "// expect: ID [ID...]".
+    /// The test fails when an expected error is missing and when an error is reported anywhere
+    /// else.
+    /// </summary>
+    private static void AssertReportsExactly(string project, string version)
+    {
+        string file = Path.Combine(HlslTestEnvironment.ProjectDirectory(project), "Shaders.cs");
+        string[] lines = File.ReadAllLines(file);
+        var expected = new SortedSet<string>(StringComparer.Ordinal);
+        for (int i = 0; i < lines.Length; i++)
+        {
+            Match match = Expectation.Match(lines[i]);
+            if (!match.Success) continue;
+            foreach (string id in match.Groups["ids"].Value.Split(new[] { ' ', ',' }, StringSplitOptions.RemoveEmptyEntries)) expected.Add($"line {i + 1}: {id}");
+        }
+        Assert.True(expected.Count > 0, $"{project} has no '// expect:' comments.");
+
+        GlslCompileResult result = GlslTestEnvironment.Transpile(project, version);
+        var actual = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (CompilerDiagnostic diagnostic in result.Diagnostics.Where(diagnostic => diagnostic.IsError))
+        {
+            bool inFile = diagnostic.File != null && string.Equals(Path.GetFullPath(diagnostic.File), file, StringComparison.OrdinalIgnoreCase);
+            actual.Add(inFile ? $"line {diagnostic.Line}: {diagnostic.Id}" : $"{diagnostic.File}({diagnostic.Line}): {diagnostic.Id}");
+        }
+        Assert.True(expected.SetEquals(actual), $"Missing: {string.Join(", ", expected.Except(actual))}\nUnexpected: {string.Join(", ", actual.Except(expected))}\nAll diagnostics:\n{string.Join("\n", result.Diagnostics)}");
+        Assert.Null(result.Emit);
+    }
+
+    private static void AssertReports(string project, string version, string id, string message)
+    {
+        GlslCompileResult result = GlslTestEnvironment.Transpile(project, version);
+        Assert.True(result.Diagnostics.Any(diagnostic => diagnostic.IsError && diagnostic.Id == id && diagnostic.Message.Contains(message, StringComparison.Ordinal)),
+            $"No error {id} with '{message}' among:\n{string.Join("\n", result.Diagnostics)}");
+    }
+
+    [Fact]
+    public void The_version_decides_what_is_refused()
+    {
+        const string project = "GlslDiagnostics/Versions";
+        Match version = VersionLine.Match(File.ReadLines(Path.Combine(HlslTestEnvironment.ProjectDirectory(project), "Shaders.cs")).First());
+        Assert.True(version.Success);
+        AssertReportsExactly(project, version.Groups["name"].Value);
+
+        AssertReports(project, "glsl-3.30", "CS2X1054", "'double' needs GLSL 4.00 (no version of GLSL ES has it), and the shaders are built for GLSL 3.30");
+        AssertReports(project, "glsl-3.30", "CS2X1054", "'Shader.CountBits(uint)' needs GLSL 4.00 or GLSL ES 3.10, and the shaders are built for GLSL 3.30");
+        AssertReports(project, "glsl-3.30", "CS2X1055", "Type 'long' is not supported by the CS2X GLSL target: GLSL has no integer of 64 bits; use int or uint");
+        AssertReports(project, "glsl-3.30", "CS2X1055", "Type 'ulong' is not supported by the CS2X GLSL target: GLSL has no integer of 64 bits; use int or uint");
+
+        // GLSL 4.00 has the double and the functions of bits; the integers of 64 bits no version has.
+        foreach (string newer in new[] { "glsl-4.00", "glsl-4.60" })
+        {
+            GlslCompileResult result = GlslTestEnvironment.Transpile(project, newer);
+            Assert.Equal(new[] { "CS2X1055" }, result.Diagnostics.Where(diagnostic => diagnostic.IsError).Select(diagnostic => diagnostic.Id).Distinct());
+        }
+
+        // GLSL ES has the functions of bits from 3.10 on, and no double in any version.
+        AssertReports(project, "glsl-es-3.00", "CS2X1054", "'Shader.CountBits(uint)' needs GLSL 4.00 or GLSL ES 3.10, and the shaders are built for GLSL ES 3.00");
+        GlslCompileResult es = GlslTestEnvironment.Transpile(project, "glsl-es-3.20");
+        Assert.DoesNotContain(es.Diagnostics, diagnostic => diagnostic.Message.Contains("CountBits", StringComparison.Ordinal) || diagnostic.Message.Contains("FirstBit", StringComparison.Ordinal));
+        AssertReports(project, "glsl-es-3.20", "CS2X1054", "'double' needs GLSL 4.00 (no version of GLSL ES has it), and the shaders are built for GLSL ES 3.20");
+    }
+
+    /// <summary>The projects the HLSL target refuses for what a shader is, which is the same for GLSL: the same lines, with the same errors.</summary>
+    [Theory]
+    [InlineData("Arrays")]
+    [InlineData("Signatures")]
+    [InlineData("Stages")]
+    [InlineData("Statements")]
+    public void What_no_shader_can_be_is_refused_as_the_HLSL_target_refuses_it(string name)
+    {
+        foreach (string version in new[] { "glsl-3.30", "glsl-es-3.00", "glsl-4.60" }) AssertReportsExactly("Diagnostics/" + name, version);
+    }
+
+    [Fact]
+    public void The_errors_name_GLSL()
+    {
+        AssertReports("Diagnostics/Classes", "glsl-3.30", "CS2X1050", "the CS2X GLSL target has a class only as a shader");
+        AssertReports("Diagnostics/Statements", "glsl-3.30", "CS2X1052", "'try' is not supported by the CS2X GLSL target: a shader has no exceptions");
+        AssertReports("Diagnostics/Statements", "glsl-3.30", "CS2X1053", "'Ping' calls itself (through Pong): GLSL has no recursion");
+        AssertReports("Diagnostics/Signatures", "glsl-3.30", "CS2X1055", "Type 'float[]' is not supported by the CS2X GLSL target: an array cannot be the type of a parameter");
+    }
+
+    [Fact]
+    public void A_project_without_a_marked_shader_has_nothing_to_write()
+    {
+        GlslCompileResult result = GlslTestEnvironment.Transpile("Unmarked");
+        CompilerDiagnostic error = Assert.Single(result.Diagnostics, diagnostic => diagnostic.IsError);
+        Assert.Equal(GlslCompiler.EmitErrorId, error.Id);
+        Assert.Contains("has no shader to write: no class that derives from CS2X.Shader is marked [ShaderEmit]", error.Message);
+        Assert.Null(result.Emit);
+    }
+
+    [Fact]
+    public void A_texture_read_with_two_samplers_is_one_for_Vulkan_and_refused_for_OpenGL()
+    {
+        const string project = "Simple-two-samplers";
+        HlslTestEnvironment.ChangedProject("Simple", project, line => line
+            .Replace("public SamplerState Linear;", "public SamplerState Linear; public SamplerState Point;")
+            .Replace("return Lerp(color, Tint, Fade);", "return Lerp(color, Diffuse.Sample(Point, input.UV), Fade);"));
+
+        // OpenGL has the sampler in the texture ("sampler2D"), so a texture is read with one.
+        GlslCompileResult openGl = GlslTestEnvironment.Transpile(project);
+        CompilerDiagnostic error = Assert.Single(openGl.Diagnostics, diagnostic => diagnostic.IsError);
+        Assert.Equal(GlslCompiler.EmitErrorId, error.Id);
+        Assert.Contains("the texture 'Diffuse' is read with the sampler 'Point' and with 'Linear'. GLSL for OpenGL has one sampler for each texture.", error.Message);
+
+        // Vulkan has the two apart, as HLSL does.
+        string vulkan = GlslTestEnvironment.Source(project, "Simple", ShaderStage.Pixel, GlslTestEnvironment.VulkanVersionName, ShaderApi.Vulkan);
+        Assert.Contains("texture(sampler2D(Diffuse, Linear), input_.UV)", vulkan);
+        Assert.Contains("texture(sampler2D(Diffuse, Point), input_.UV)", vulkan);
+    }
+
+    [Fact]
+    public void Only_a_pixel_function_discards()
+    {
+        // Clip and Discard are the statement "discard" of GLSL, which the compilers take in a pixel function.
+        const string discards = "Simple-discards";
+        HlslTestEnvironment.ChangedProject("Simple", discards, line => line.Replace("return Lerp(color, Tint, Fade);",
+            "Clip(color.W - 0.5f); Clip(color.XY); if (Fade > 2f) Discard(); float s; float c; SinCos(color.X + Fade, out s, out c); return Lerp(color, Tint, Fade * s * c);"));
+        foreach (string version in new[] { "glsl-3.30", "glsl-es-3.00" })
+        {
+            string pixel = GlslTestEnvironment.Source(discards, "Simple", ShaderStage.Pixel, version);
+            Assert.Contains("    if ((color.w - 0.5) < 0.0) discard;\n", pixel);
+            Assert.Contains("    if (any(lessThan(color.xy, vec2(0.0)))) discard;\n", pixel);
+            Assert.Contains("        discard;\n", pixel);
+
+            // What GLSL has no function for is a function of the shader: an argument is computed once, and "out" is "out".
+            Assert.Contains("void cs2x_SinCos(float x1, out float x2, out float x3)\n{\n    x2 = sin(x1); x3 = cos(x1);\n}\n", pixel);
+            Assert.Contains("    cs2x_SinCos(color.x + Fade, s, c);\n", pixel);
+            GlslBuildResult built = GlslTestEnvironment.Build(discards, version);
+            Assert.True(built.Success, string.Join("\n", built.Diagnostics));
+        }
+        GlProgramResult linked = GlslTestEnvironment.WithDriver(GlslTestEnvironment.Find("glsl-3.30"), driver =>
+        {
+            GlslShaderOutput shader = GlslTestEnvironment.Shader(discards, "Simple");
+            return driver.Build(shader.Sources[0].Text, shader.Sources[1].Text);
+        });
+        Assert.Null(linked.Error);
+
+        const string project = "Simple-clip-in-vertex";
+        HlslTestEnvironment.ChangedProject("Simple", project, line => line.Replace("output.UV = input.UV;", "output.UV = input.UV; Clip(input.UV.X);"));
+        GlslCompileResult result = GlslTestEnvironment.Transpile(project);
+        CompilerDiagnostic error = Assert.Single(result.Diagnostics, diagnostic => diagnostic.IsError);
+        Assert.Equal(GlslCompiler.EmitErrorId, error.Id);
+        Assert.Contains("a pixel is discarded (Discard, Clip) in what the vertex function calls. Only a pixel function can discard.", error.Message);
+    }
+
+    [Fact]
+    public void A_pixel_function_reads_what_the_vertex_function_returns()
+    {
+        // The two structs of InterstageMixed have the same values in another order: OpenGL hands each over by its name.
+        string vertex = GlslTestEnvironment.Source("InterstageMixed", "Mixed", ShaderStage.Vertex);
+        string pixel = GlslTestEnvironment.Source("InterstageMixed", "Mixed", ShaderStage.Pixel);
+        foreach (Match written in Regex.Matches(vertex, @"^out (?<type>\w+) (?<name>io_\w+);$", RegexOptions.Multiline))
+        {
+            Assert.Contains($"in {written.Groups["type"].Value} {written.Groups["name"].Value};", pixel);
+        }
+        Assert.NotEmpty(Regex.Matches(pixel, @"^in \w+ io_\w+;$", RegexOptions.Multiline));
+
+        const string project = "Interstage-missing";
+        HlslTestEnvironment.ChangedProject("Simple", project, line => line.Replace("public SimplePixel Vertex(SimpleVertex input)", "public SimpleOther Vertex(SimpleVertex input)").Replace("SimplePixel output;", "SimpleOther output;")
+            .Replace("namespace Demo", "namespace Demo { [CS2X.VertexOutPixelIn] public struct SimpleOther { [CS2X.Position] public CS2X.Float4 Position; [CS2X.TexCoord(3)] public CS2X.Float2 UV; [CS2X.Color] public CS2X.Float4 Color; } } namespace Demo"));
+        GlslCompileResult result = GlslTestEnvironment.Transpile(project);
+        CompilerDiagnostic error = Assert.Single(result.Diagnostics, diagnostic => diagnostic.IsError);
+        Assert.Equal(GlslCompiler.EmitErrorId, error.Id);
+        Assert.Contains("the pixel function reads 'UV' (TEXCOORD0), which the vertex function does not return.", error.Message);
+    }
+}
+
+/// <summary>The names the GLSL emitter writes of its own that a test names.</summary>
+internal static class GlslShaderWriterNames
+{
+    /// <summary>The uniform block of the constants that are in no constant buffer.</summary>
+    public const string GlobalsBlock = "Globals";
+}

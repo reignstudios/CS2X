@@ -8,6 +8,7 @@ using CS2X.Emitter.C.Toolchain;
 using CS2X.Emitter.JS;
 using CS2X.Emitter.Java;
 using CS2X.Emitter.BrightScript;
+using CS2X.Emitter.GLSL;
 using CS2X.Emitter.HLSL;
 using CS2X.Emitter.Python;
 
@@ -34,7 +35,7 @@ public static class Program
     /// The targets of this cs2x, one per emitter: what "--compiler" chooses among. The first is
     /// the one a command line without a compiler gets: C.
     /// </summary>
-    public static IReadOnlyList<Target> Targets { get; } = new[] { CCompiler.Target, JSCompiler.Target, JavaCompiler.Target, PythonCompiler.Target, BrightScriptCompiler.Target, HlslCompiler.Target };
+    public static IReadOnlyList<Target> Targets { get; } = new[] { CCompiler.Target, JSCompiler.Target, JavaCompiler.Target, PythonCompiler.Target, BrightScriptCompiler.Target, HlslCompiler.Target, GlslCompiler.Target };
 
     private const int ExitSuccess = 0;
     private const int ExitCompileError = 1;
@@ -445,8 +446,8 @@ public static class Program
         }
 
         // A program without try and catch: the BrightScript target can build one, and no other target yet.
-        // The HLSL target says itself why it has no such option: a shader has no exceptions at all.
-        if (noTryCatch && !ReferenceEquals(target, BrightScriptCompiler.Target) && !ReferenceEquals(target, HlslCompiler.Target))
+        // The shader targets say themselves why they have no such option: a shader has no exceptions at all.
+        if (noTryCatch && !ReferenceEquals(target, BrightScriptCompiler.Target) && !ReferenceEquals(target, HlslCompiler.Target) && !ReferenceEquals(target, GlslCompiler.Target))
         {
             Console.Error.WriteLine($"cs2x: option '--no-try-catch' is not for target '{target.Name}': a program without try and catch can only be built for the target brightscript.");
             return ExitUsage;
@@ -462,11 +463,12 @@ public static class Program
         LanguageStandard? standard = null;
         string? selectionError = null;
         LanguageStandard? byArchitecture = null;
-        // "--target" is the graphics API of a shader build, and an error with any other target.
-        GraphicsApi? graphicsApi = BuildSelection.ResolveGraphicsApi(target, Targets, graphicsApiWord, out selectionError);
+        // "--target" is the graphics API of a shader build, and an error with any other target. Where each compiler of
+        // the target compiles for one API (GLSL: the driver for OpenGL, glslc for Vulkan), it is the one of the compiler.
+        GraphicsApi? graphicsApi = BuildSelection.ResolveGraphicsApi(target, Targets, graphicsApiWord, compiler, out selectionError);
         if (selectionError == null && !ReferenceEquals(target, CCompiler.Target)) compiler = BuildSelection.ResolveCompiler(target, compiler, namesAreOpen: false, out standard, out selectionError);
         if (selectionError == null) emitterOptions.Platform = BuildSelection.ResolvePlatform(target, Targets, platformName, architectureWord, out byArchitecture, out selectionError);
-        standard ??= byArchitecture ?? target.DefaultStandard;
+        standard ??= byArchitecture ?? target.DefaultStandardOf(compiler);
         if (selectionError != null)
         {
             Console.Error.WriteLine("cs2x: " + selectionError);
@@ -496,6 +498,11 @@ public static class Program
         if (ReferenceEquals(target, HlslCompiler.Target))
         {
             return BuildHlsl(project, projectName, output, emitterOptions.Platform, (HlslStandard?)standard, graphicsApi, options, compiler, sourceOnly, debug: !optimize, quiet);
+        }
+
+        if (ReferenceEquals(target, GlslCompiler.Target))
+        {
+            return BuildGlsl(project, projectName, output, emitterOptions.Platform, (GlslStandard?)standard, graphicsApi, options, compiler, sourceOnly, debug: !optimize, quiet);
         }
 
         if (!string.Equals(emitterOptions.GarbageCollector, CEmitter.PortableCollector, StringComparison.OrdinalIgnoreCase)
@@ -1150,6 +1157,111 @@ public static class Program
         return ExitBuildError;
     }
 
+    /// <summary>Why an option is not one of the GLSL target, or null for an option it takes.</summary>
+    private static string? NotForGlsl(string option)
+    {
+        string? reason = option switch
+        {
+            "-o" or "--output" or "--project" or "--source-only" or "--platform" or "--arch" or "--target" or "-c" or "--compiler" or "--debug" or "-q" or "--quiet" or "--single-file" => null,
+            "--run" => "a shader is not a program that runs by itself: graphics hardware runs it when a program draws with it",
+            "--gc" or "--bdwgc" or "--gc-min-allocation" => "a shader allocates nothing, so it has no garbage collector",
+            "--multi-file" => "a shader is always one file of GLSL for each of its stages",
+            "--collections" => "a shader has no collections",
+            "--optimization-level" => "the compiler of GLSL optimizes a shader as it always does",
+            "--llvm-jit" => "a shader is compiled by the OpenGL driver, or by glslc for Vulkan",
+            "--no-simd" => "the vectors of a shader are the ones of GLSL, which the graphics hardware computes",
+            "--simd-level" or "--simd-vector" or "--simd-extension" =>
+                "a shader is not built for a processor: the graphics hardware computes it, and its vectors are the ones of GLSL",
+            "--no-try-catch" => "a shader has no exceptions, so there is no try and catch to leave out",
+            "--null-checks" or "--bounds-checks" or "--cast-checks" or "--arithmetic-checks" or "--argument-checks" or "--checks" or "--stack-nulling" =>
+                "a shader has no exceptions and no references, so there is nothing such a check could report",
+            _ => "a shader has no threads"
+        };
+        return reason == null ? null : $"cs2x: option '{option}' is not for target 'glsl': {reason}.";
+    }
+
+    /// <summary>
+    /// "cs2x --compiler driver" or "glslc": writes the shaders of the project as GLSL, one file
+    /// for each stage, and writes each shader as one file with its metadata and the program of
+    /// each stage: its GLSL for OpenGL, which the driver compiles when a program loads it, or
+    /// the SPIR-V glslc compiled it to for Vulkan.
+    /// </summary>
+    private static int BuildGlsl(string project, string? projectName, string? output, Platform? given, GlslStandard? standard, GraphicsApi? api, List<string> written, string? compiler, bool sourceOnly, bool debug, bool quiet)
+    {
+        foreach (string option in written)
+        {
+            if (NotForGlsl(option) is string refusal)
+            {
+                Console.Error.WriteLine(refusal);
+                return ExitUsage;
+            }
+        }
+
+        // The platform was found as the one of a C program is: a system, hosted, or this machine without --platform; the
+        // architecture is glsl on each, or one version of GLSL (glsl-4.10) or of GLSL ES (glsl-es-3.00). Without one it
+        // is the version of the compiler: GLSL 3.30 for the driver, GLSL 4.50 for glslc.
+        Target target = GlslCompiler.Target;
+        if (!AcceptsCompiler(target, ref compiler)) return ExitUsage;
+        Platform platform = given!;
+        if (target.CannotBuildFor(platform) is string unsupported)
+        {
+            Console.Error.WriteLine("cs2x: " + unsupported);
+            return ExitUsage;
+        }
+
+        var options = new GlslEmitterOptions
+        {
+            Platform = platform,
+            Version = GlslCompiler.VersionOf(standard),
+            Api = GlslCompiler.ApiOf(api, compiler),
+            Debug = debug
+        };
+        // Which version is written for which graphics API: every one for OpenGL, and for Vulkan those whose specification has bindings.
+        if (GlslEmitter.CannotWrite(options.VersionOrDefault, options.Api) is string cannot)
+        {
+            Console.Error.WriteLine("cs2x: " + cannot);
+            return ExitUsage;
+        }
+
+        ProgramSource? source = ResolveProgram(project, projectName, GlslCompiler.Target, GlslCompiler.BuildProperties);
+        if (source == null) return ExitCompileError;
+        string projectFile = source.ProjectFile;
+
+        output ??= Path.Combine(Path.GetDirectoryName(projectFile)!, "obj", "cs2x");
+
+        GlslCompileResult compiled = GlslCompiler.Compile(projectFile, output, options, source.Properties);
+        foreach (CompilerDiagnostic diagnostic in compiled.Diagnostics) Console.Error.WriteLine(diagnostic);
+        if (!compiled.Success || compiled.Emit == null)
+        {
+            Console.Error.WriteLine($"cs2x: {compiled.Diagnostics.Count(d => d.IsError)} error(s). No GLSL was generated.");
+            return ExitCompileError;
+        }
+
+        if (!quiet)
+        {
+            foreach (GlslShaderOutput shader in compiled.Emit.Shaders)
+            {
+                foreach (GlslStageSource stage in shader.Sources) Console.WriteLine("cs2x: wrote " + stage.File);
+            }
+        }
+
+        // The GLSL alone: nothing checks or compiles the stages, and no shader file is written.
+        if (sourceOnly) return ExitSuccess;
+
+        GlslBuildResult built = GlslBuilder.Build(compiled.Emit, options);
+        foreach (CompilerDiagnostic diagnostic in built.Diagnostics) Console.Error.WriteLine(diagnostic);
+        if (!quiet)
+        {
+            foreach (string file in built.Files) Console.WriteLine("cs2x: built " + file);
+        }
+        if (built.Success) return ExitSuccess;
+
+        Console.Error.WriteLine(built.CompilerMissing
+            ? "cs2x: the GLSL of the shaders was written and their stages could not be compiled here. A shader without all of its stages has no file."
+            : $"cs2x: {built.Diagnostics.Count(d => d.IsError)} error(s). The GLSL of the shaders was written and not every shader was built. A shader without all of its stages has no file.");
+        return ExitBuildError;
+    }
+
     private static int ListToolchains()
     {
         IReadOnlyList<CToolchain> toolchains = CToolchainLocator.FindAll();
@@ -1315,6 +1427,14 @@ public static class Program
         Console.WriteLine(HlslToolchain.FindDxc(CS2X.Shaders.ShaderApi.Vulkan) is string spirv
             ? $"dxc (Vulkan): {spirv} ({HlslToolchain.VersionOf(spirv) ?? "of an unknown version"}); compiles the target {HlslCompiler.Target.Name} for hlsl-6.0 as SPIR-V"
             : "dxc (Vulkan): not found. " + HlslToolchain.MissingMessage("ps_6_0", api: CS2X.Shaders.ShaderApi.Vulkan));
+        // The compilers of GLSL. The driver is no tool of a build: it compiles when a program loads a shader.
+        Console.WriteLine($"driver: the OpenGL driver of the machine a program runs on; compiles the target {GlslCompiler.Target.Name} for OpenGL and OpenGL ES when the program loads a shader, so a build compiles nothing and needs no tool");
+        Console.WriteLine(GlslToolchain.FindGlslang() is string glslang
+            ? $"glslang: {glslang} ({GlslToolchain.VersionOf(glslang) ?? "of an unknown version"}); checks the shaders of the target {GlslCompiler.Target.Name} for OpenGL (--compiler driver) against the specification of their version"
+            : $"glslang: not found. A shader for OpenGL (--compiler driver) is built unchecked without it: it is the reference compiler of GLSL and part of the Vulkan SDK. Install the Vulkan SDK, put glslang on PATH, or set {GlslToolchain.GlslangVariable} to glslang or its folder.");
+        Console.WriteLine(GlslToolchain.FindGlslc() is string glslc
+            ? $"glslc: {glslc} ({GlslToolchain.VersionOf(glslc) ?? "of an unknown version"}); compiles the target {GlslCompiler.Target.Name} for Vulkan as SPIR-V, for {string.Join(", ", GlslVersion.All.Where(version => version.IsForVulkan).Select(version => version.Name))}"
+            : "glslc: not found. " + GlslToolchain.MissingGlslc);
         Console.WriteLine(HlslToolchain.FindLegacyFxc() is string legacy
             ? $"fxc /LD: {legacy} ({HlslToolchain.VersionOf(legacy) ?? "of an unknown version"}, DirectX SDK of June 2010); compiles the pixel shaders of hlsl-1.1 to hlsl-1.4"
             : "fxc /LD: not found. " + HlslToolchain.MissingMessage("ps_1_1"));
@@ -1350,10 +1470,20 @@ public static class Program
         foreach (Target target in Targets)
         {
             if (target.DefaultStandard != null) Console.WriteLine($"For the target {target.Name}, {(target.StandardIn == StandardPlace.Architecture ? $"--arch {target.Architecture}, and no --arch," : $"--compiler {target.Compilers[0]}")} is {target.WordOf(target.DefaultStandard)} ({target.DefaultStandard.Description}).");
+            // A compiler with a version of its own: glslc, which compiles for Vulkan.
+            foreach (KeyValuePair<string, LanguageStandard> own in target.CompilerDefaultStandards)
+            {
+                Console.WriteLine($"For the target {target.Name} with --compiler {own.Key}, --arch {target.Architecture}, and no --arch, is {target.WordOf(own.Value)} ({own.Value.Description}).");
+            }
         }
         foreach (Target target in Targets)
         {
-            if (target.DefaultGraphicsApi is GraphicsApi api) Console.WriteLine($"For the target {target.Name}, no {BuildSelection.GraphicsApiOption} is {BuildSelection.GraphicsApiOption} {api.Name} ({api.Description}), the graphics API the shaders are compiled for.");
+            if (target.CompilerGraphicsApis.Count > 0)
+            {
+                Console.WriteLine($"For the target {target.Name}, no {BuildSelection.GraphicsApiOption} is the graphics API of the compiler: " +
+                    string.Join(", ", target.Compilers.Where(target.CompilerGraphicsApis.ContainsKey).Select(each => $"--compiler {each} is {BuildSelection.GraphicsApiOption} {target.CompilerGraphicsApis[each]} ({target.GraphicsApis.First(api => api.Name == target.CompilerGraphicsApis[each]).Description})")) + ".");
+            }
+            else if (target.DefaultGraphicsApi is GraphicsApi api) Console.WriteLine($"For the target {target.Name}, no {BuildSelection.GraphicsApiOption} is {BuildSelection.GraphicsApiOption} {api.Name} ({api.Description}), the graphics API the shaders are compiled for.");
         }
         Console.WriteLine("A target is the output. What the program runs on is the platform: run 'cs2x platforms'. The version of the language the output is written in is part of the name of the compiler (javac-25, cpython-3.4) or of the architecture (hlsl-5.0), never a platform; the level of JavaScript is the one that is (es6).");
         return ExitSuccess;
@@ -1446,13 +1576,13 @@ public static class Program
     {
         Console.WriteLine(
             """
-            cs2x - C# subset transpiler: an output (C, JavaScript, Java, Python, BrightScript
-            or HLSL), which the compiler names, for a platform
+            cs2x - C# subset transpiler: an output (C, JavaScript, Java, Python, BrightScript,
+            HLSL or GLSL), which the compiler names, for a platform
 
             Usage:
               cs2x <project.csproj | solution.sln | solution.slnx | directory> [options] [-- program arguments]
               cs2x toolchains            list the C compilers, the BoehmGC source, the JDK, the Pythons,
-                                         brs-node and the HLSL compilers that were found
+                                         brs-node and the HLSL and GLSL compilers that were found
               cs2x targets               list the targets (the outputs) and the compiler of each
               cs2x platforms             list the platforms
               cs2x --version             print the version
@@ -1511,7 +1641,24 @@ public static class Program
                                          Windows SDK), and the pixel shaders of hlsl-1.1 to
                                          hlsl-1.4 are compiled by the fxc of the DirectX SDK of
                                          June 2010 (CS2X_DXSDK, else DXSDK_DIR, else its folder
-                                         under Program Files).
+                                         under Program Files). For Vulkan (--target vulkan) dxc
+                                         writes SPIR-V, which the dxc of the Vulkan SDK does
+                                         (VULKAN_SDK).
+                                         driver or glslc: GLSL source, the shaders of the same
+                                         kind of project. Each shader is one file for each
+                                         stage, <Class>.vert and <Class>.frag, and one binary
+                                         file, <Class>.shader, with the metadata and the program
+                                         of each stage. driver is the OpenGL driver, which
+                                         compiles GLSL when a program loads the shader: the
+                                         build compiles nothing, the program of a stage is its
+                                         GLSL, and glslang checks it where it is found
+                                         (CS2X_GLSLANG, else the Vulkan SDK, else PATH). glslc
+                                         compiles each stage to SPIR-V for Vulkan (CS2X_GLSLC,
+                                         else the Vulkan SDK, else PATH). Each is of one
+                                         graphics API: driver of opengl, glslc of vulkan
+                                         (--target). Only what the specification of the version
+                                         has is written: the core profile, no extension of a
+                                         vendor.
                                          A run builds with one compiler: a list of names, or the
                                          option given twice, is refused.
                                          Of the C compilers: for a Windows platform
@@ -1530,18 +1677,25 @@ public static class Program
                                          says what was found and what was looked for.
                   --source-only          write the output and do not run the compiler: the C
                                          source without the executable, the .java files without
-                                         the .jar, the .hlsl files without the compiled shaders.
+                                         the .jar, the .hlsl files without the compiled shaders,
+                                         the .vert and .frag files without the .shader file.
                                          The compiler still names the output (--compiler javac
                                          --source-only). For js, cpython and brightscript nothing
                                          is compiled with or without it. Not with --run.
                   --target <api>         the graphics API the shaders of a shader build are
-                                         compiled for (--compiler fxc or dxc): d3d, which is
-                                         Direct3D and also the default, or vulkan, for which
-                                         dxc writes a shader of HLSL 6.0 as SPIR-V (--compiler
-                                         dxc --arch hlsl-6.0 --target vulkan). opengl is refused
-                                         as not supported yet. With any other compiler the
-                                         option is an error: it does not name the output, which
-                                         the compiler does (--compiler javac, not --target java).
+                                         compiled for: d3d (Direct3D), vulkan or opengl.
+                                         With --compiler fxc or dxc: d3d, which is also the
+                                         default, or vulkan, for which dxc writes a shader of
+                                         HLSL 6.0 as SPIR-V (--compiler dxc --arch hlsl-6.0
+                                         --target vulkan). With --compiler driver: opengl, and
+                                         with --compiler glslc: vulkan, each also what the
+                                         compiler means without the option (--compiler driver
+                                         --arch glsl-3.30 --target opengl; --compiler glslc
+                                         --arch glsl-4.50 --target vulkan). An API the compiler
+                                         does not compile for is an error that names the one
+                                         that does. With any other compiler the option is an
+                                         error: it does not name the output, which the compiler
+                                         does (--compiler javac, not --target java).
                   --platform <name>      what the program runs on: a system or a host, without
                                          its processor (--arch). It means the same for every
                                          target, and is never a version of a language: that is
@@ -1568,11 +1722,11 @@ public static class Program
                                          that Roku OS or a later one) for the target
                                          brightscript.
                                          Or hosted: any system. A program for no system and no
-                                         processor, for the targets java, python and hlsl. It is
+                                         processor, for the targets java, python, hlsl and glsl. It is
                                          the one platform that says nothing of the system, and
                                          it is always named.
                                          Or auto, which is the default: the system of this
-                                         machine, for the targets c, java, python and hlsl
+                                         machine, for the targets c, java, python, hlsl and glsl
                                          alike, and an error on a machine that is none of the
                                          platforms. For the target js it is es6, and for the
                                          target brightscript roku-11.5: no machine that builds
@@ -1598,8 +1752,9 @@ public static class Program
                   --arch <architecture>  what the output is made for: the processor of the
                                          platform, x64, x86, arm64 or riscv64 (also amd64,
                                          x86-64, x86_64; i386, i686, win32; aarch64; rv64);
-                                         none, where no processor runs the output; or hlsl, for
-                                         the target hlsl, whose shaders graphics hardware runs.
+                                         none, where no processor runs the output; or hlsl or
+                                         glsl, for the targets hlsl and glsl, whose shaders
+                                         graphics hardware runs.
                                          For the target c, default: the processor of this
                                          machine, and none for a platform without one. A
                                          platform has the processors its system has (win-11: x64
@@ -1629,29 +1784,50 @@ public static class Program
                                          version lacks is an error that names the version. A
                                          processor and none are errors with the target hlsl, and
                                          hlsl is an error with every other target.
+                                         For the target glsl it is glsl on every platform, which
+                                         is also the default, or one version of GLSL or of GLSL
+                                         ES, two languages that count their versions apart:
+                                         glsl-3.30 (OpenGL 3.3; what glsl alone means with
+                                         --compiler driver), glsl-4.00, glsl-4.10, glsl-4.20,
+                                         glsl-4.30, glsl-4.40, glsl-4.50 (what glsl alone means
+                                         with --compiler glslc) and glsl-4.60, and glsl-es-3.00
+                                         (OpenGL ES 3.0 and WebGL 2), glsl-es-3.10 and
+                                         glsl-es-3.20. There is no glsl-3.00: that number is one
+                                         of GLSL ES, glsl-es-3.00. A version of GLSL ES is for
+                                         every platform (--platform win-11 --arch glsl-es-3.00):
+                                         the drivers of desktop systems have OpenGL ES too. For
+                                         Vulkan it is glsl-4.20 or later, or glsl-es-3.10 or
+                                         later: the first versions that say in the source where
+                                         everything is bound. An older one is an error with
+                                         --compiler glslc. double, and the functions that count
+                                         and reverse bits, are from glsl-4.00 on, and GLSL ES
+                                         has no double. A processor and none are errors with the
+                                         target glsl, and glsl is an error with every other
+                                         target.
                   --project <name>       for a solution with several programs: the project
                                          to build, by the name of its project file (with or
                                          without .csproj) or by its path. A solution with one
                                          program needs no name: a program is an executable
                                          project that references the core library of the
-                                         target (for the target hlsl: any such project)
+                                         target (for the targets hlsl and glsl: any such project)
               -o, --output <dir>         where to write the C, JavaScript, Java, Python,
-                                         BrightScript or HLSL code, and the executable, the .jar
+                                         BrightScript, HLSL or GLSL code, and the executable, the .jar
                                          or the compiled shaders when they are built
                                          (default: <project>/obj/cs2x)
                   --single-file          write the whole program as one .c file (the default).
                                          Not for the target java: a Java program is one .java
                                          file for each type. The targets js, python and
                                          brightscript always write one file, with or without it,
-                                         and the target hlsl one file for each shader.
+                                         and the target hlsl one file for each shader, the
+                                         target glsl one for each stage of a shader.
                   --multi-file           write one header and one .c file per C# type, plus the
                                          native runtime as separate files. Not for the targets
                                          js, python and brightscript: a JavaScript program, a
                                          Python program and a BrightScript program are always
                                          one file. The target java always
                                          writes one .java file for each type, with or without
-                                         it. Not for the target hlsl: a shader is always one
-                                         file.
+                                         it. Not for the targets hlsl and glsl: a shader is
+                                         always one file, or one for each stage.
                   --run                  run the executable after building it (without --compiler:
                                          --compiler auto, a C program). An asmjs program is built and not run: it is for
                                          the asm.js compiler of a browser (Firefox), which loads
@@ -1670,15 +1846,15 @@ public static class Program
                                          into, else brs-cli on PATH; node.js as for js). Roku
                                          has no emulator that runs on a PC. A Roku device runs
                                          the .zip file, which is sideloaded onto it.
-                                         Not for the target hlsl: a shader does not run by
-                                         itself.
+                                         Not for the targets hlsl and glsl: a shader does not
+                                         run by itself.
                   --optimization-level <2|3>
                                          the level GCC and Clang optimize a program at: 2 (-O2,
                                          the default) or 3 (-O3). For Windows, Linux and macOS
                                          platforms. Refused with Visual C++, which has no level
                                          above /O2, for a hosted platform, with --debug, and
-                                         for the targets js, java, python, brightscript and
-                                         hlsl.
+                                         for the targets js, java, python, brightscript, hlsl
+                                         and glsl.
                   --llvm-jit             build the program as LLVM IR (bitcode) with a launcher
                                          that compiles it with the LLVM JIT where it is started,
                                          for the processor of that machine, and caches the
@@ -1699,9 +1875,10 @@ public static class Program
                                          method of GC it calls, on standard error, what Python
                                          cannot answer. For the target brightscript: the same,
                                          on the debug console, for what BrightScript cannot
-                                         answer. For the target hlsl: the stages are compiled
-                                         without optimization and with debug information; the
-                                         HLSL is the same.
+                                         answer. For the target hlsl, and for the target glsl
+                                         with --compiler glslc: the stages are compiled without
+                                         optimization and with debug information; the HLSL or
+                                         GLSL is the same.
                   --gc <name>            garbage collector: portable (the default, part of the
                                          generated program) or boehm (BoehmGC, built from its source).
                                          boehm is only for Windows, Linux and macOS; every other
@@ -1726,7 +1903,8 @@ public static class Program
                                          one of the Roku device. No method of GC throws:
                                          GC.Collect asks BrightScript for a collection, and
                                          GC.CollectionCount and GC.GetTotalMemory return 0.
-                                         Not for the target hlsl: a shader allocates nothing.
+                                         Not for the targets hlsl and glsl: a shader allocates
+                                         nothing.
                   --bdwgc <dir>          BoehmGC source tree, for --gc boehm with a compiler
                                          (default: the one CS2X_BDWGC names, else ThirdParty/bdwgc)
                   --gc-min-allocation <KB>
@@ -1752,8 +1930,8 @@ public static class Program
             program it is mostly the answer of BrightScript and no error: an element outside an
             array reads as null, and storing one makes the array longer; a member of a null
             reference is an error of BrightScript, which no catch of the program sees.)
-            None of these options is for the target hlsl: a shader has no exceptions and no
-            references, so there is nothing a check could report.
+            None of these options is for the targets hlsl and glsl: a shader has no exceptions
+            and no references, so there is nothing a check could report.
                   --null-checks          using a null reference raises NullReferenceException
                   --bounds-checks        an array or string index out of range raises
                                          IndexOutOfRangeException, a negative length of a new
@@ -1780,8 +1958,8 @@ public static class Program
                                          the option overrides it: speed on every platform so
                                          far. Not for the targets js, java, python and
                                          brightscript: their collections have one layout, the
-                                         one of the target. Not for the target hlsl, which has
-                                         no collections.
+                                         one of the target. Not for the targets hlsl and glsl,
+                                         which have no collections.
                   --no-simd              compute the vector types of System.Numerics and
                                          System.Runtime.Intrinsics (Vector<T>, Vector64<T> to
                                          Vector512<T>, Vector4, Quaternion, Matrix4x4) with
@@ -1805,8 +1983,8 @@ public static class Program
                                          wide a Vector<T> is prints the same either way. For
                                          the target c only: the targets js, java, python and
                                          brightscript compute these types in their own
-                                         language and have no SIMD, and the target hlsl does
-                                         not have the types.
+                                         language and have no SIMD, and the targets hlsl and
+                                         glsl do not have the types.
                   --simd-level <none|x86-64-v1|x86-64-v2|x86-64-v3|x86-64-v4|armv8-a|armv9-a|rv64gcv>
                                          the level of processors the whole program is built
                                          for (default: none): the C compiler may use its
@@ -1905,6 +2083,10 @@ public static class Program
             CS2X_NO_TRY_CATCH in a build without try and catch. A shader can test its version:
             CS2X_HLSL_5_0 is defined when the shaders are built for hlsl-5.0, and
             CS2X_HLSL_4_0_OR_GREATER for hlsl-4.0 and every later version (so for each version).
+            The same for GLSL: CS2X_GLSL_4_00 and CS2X_GLSL_4_00_OR_GREATER for glsl-4.00,
+            CS2X_GLSL_ES_3_00 and CS2X_GLSL_ES_3_00_OR_GREATER for glsl-es-3.00, each counted
+            within its own language, and CS2X_GLSL_ES in every build for GLSL ES. CS2X_HLSL and
+            CS2X_GLSL say which of the two languages a shader is written as.
 
             Exceptions (throw, try, catch, finally, using).
 
@@ -1919,7 +2101,7 @@ public static class Program
                                          platform whose BrightScript has no try and catch is
                                          always built this way (roku-7.1); the option does the
                                          same on a newer one. Not for the targets c, js, java,
-                                         python and hlsl.
+                                         python, hlsl and glsl.
 
             Threads (System.Threading: Thread, lock, Lock, Monitor, Interlocked, [ThreadStatic]).
             A program that starts threads gets threads of the system where the platform has them
@@ -1953,7 +2135,8 @@ public static class Program
             BrightScript.
             The target java has the threads of Java, and the target python has the threads of
             Python, which run one at a time. The option is refused for both: they do not
-            emulate threads. The target hlsl has no threads, and the option is refused.
+            emulate threads. The targets hlsl and glsl have no threads, and the option is
+            refused.
 
             Other:
               -q, --quiet                print only diagnostics and program output
@@ -1965,8 +2148,9 @@ public static class Program
             run the program with, for the target brightscript, no node.js or no brs-node to
             run the program in or, for the target hlsl, a stage that fxc or dxc did not compile
             or a compiler that was not found (the HLSL is written all the same, and a shader
-            without all of its stages has no .shader file). With --run, the exit code of the
-            program when that is not 0.
+            without all of its stages has no .shader file), and the same for the target glsl:
+            a shader glslang refused, a stage glslc did not compile, or no glslc. With --run,
+            the exit code of the program when that is not 0.
             """);
     }
 }

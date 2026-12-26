@@ -30,7 +30,11 @@ namespace Demo
     {
         public Float4x4 WorldViewProjection;
 
+#if CS2X_GLSL
+        [Native("dFdx")]
+#else
         [Native("ddx")]
+#endif
         private static extern float Slope(float value);
 
         [Vertex]

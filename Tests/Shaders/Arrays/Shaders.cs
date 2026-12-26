@@ -52,7 +52,7 @@ namespace Demo
         public float After;
         [ArrayLength(2)] public Rig[] Rigs;
         public float Tail;
-#if CS2X_HLSL_5_0_OR_GREATER
+#if CS2X_HLSL_5_0_OR_GREATER || CS2X_GLSL_4_00_OR_GREATER
         public double Wide;
         public float Last;
         public double Deep;
@@ -89,7 +89,7 @@ namespace Demo
             }
             Light first = Rigs[0].Lights[0];
             color += Lit(normal, first) * Rigs[1].Gain + Rigs[1].Lights[1].Color * (After + Tail);
-#if CS2X_HLSL_5_0_OR_GREATER
+#if CS2X_HLSL_5_0_OR_GREATER || CS2X_GLSL_4_00_OR_GREATER
             color *= (float)(Wide + Deep) + Last;
 #endif
             return new Float4(color, input.UV.X);

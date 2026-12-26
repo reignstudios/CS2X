@@ -20,7 +20,9 @@ namespace CS2X.Shaders
         /// <summary>
         /// The graphics API the shader was built for. It says what a program of the file is
         /// (<see cref="ShaderProgram.Code"/>) and which of the numbers here the API goes by:
-        /// slots and semantics for Direct3D, sets, bindings and locations for Vulkan.
+        /// slots and semantics for Direct3D, sets, bindings and locations for Vulkan, slots
+        /// (the binding points of uniform blocks and the texture units), locations and names
+        /// for OpenGL.
         /// </summary>
         public ShaderApi Api;
 
@@ -43,8 +45,8 @@ namespace CS2X.Shaders
 
         /// <summary>
         /// Where the platform keeps the constants of <see cref="Constants"/> in a buffer of its
-        /// own all the same (Direct3D 10 and later: "$Globals"), the slot of that buffer; -1
-        /// where there is none.
+        /// own all the same (Direct3D 10 and later: "$Globals"; GLSL: the uniform block
+        /// "Globals"), the slot of that buffer; -1 where there is none.
         /// </summary>
         public int ConstantsSlot;
 

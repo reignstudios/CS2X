@@ -42,7 +42,7 @@ public sealed class PythonTargetTests
     [Fact]
     public void The_Python_target_is_for_the_systems_and_its_versions_are_in_the_name_of_its_compiler()
     {
-        Assert.Equal(new[] { "c", "js", "java", "python", "brightscript", "hlsl" }, CS2X.CLI.Program.Targets.Select(target => target.Name));
+        Assert.Equal(new[] { "c", "js", "java", "python", "brightscript", "hlsl", "glsl" }, CS2X.CLI.Program.Targets.Select(target => target.Name));
         Assert.Same(PythonCompiler.Target, Target.Find(CS2X.CLI.Program.Targets, "python"));
         Assert.Same(PythonCompiler.Target, Target.Find(CS2X.CLI.Program.Targets, "PYTHON"));
         Assert.Equal(Target.SystemsAndHosted, PythonCompiler.Target.SupportedPlatforms);
@@ -269,7 +269,7 @@ public sealed class PythonTargetTests
     [InlineData(new[] { "--compiler", "cpython", "--platform", "hosted", "--arch", "x64" }, "cs2x: option '--arch x64' is not for the target 'python': a Python program is not made for a processor: Python runs the source, on any. Its architecture is --arch none, which is also what it has without the option.\n")]
     [InlineData(new[] { "--compiler", "cpython-2.7", "--platform", "linux-standard-7", "--arch", "riscv64" }, "cs2x: option '--arch riscv64' is not for the target 'python': a Python program is not made for a processor: Python runs the source, on any. Its architecture is --arch none, which is also what it has without the option.\n")]
     [InlineData(new[] { "--arch", "ARM64", "--compiler", "cpython" }, "cs2x: option '--arch ARM64' is not for the target 'python': a Python program is not made for a processor: Python runs the source, on any. Its architecture is --arch none, which is also what it has without the option.\n")]
-    [InlineData(new[] { "--compiler", "cpython", "--arch", "hlsl" }, "cs2x: option '--arch hlsl' is for the target hlsl (--compiler fxc or dxc), not for the target 'python'. The processors are: x64, x86, arm64, riscv64. A platform without a processor has none, and so has every platform of the targets java, python. The target hlsl has hlsl, or one version of it (hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1).\n")]
+    [InlineData(new[] { "--compiler", "cpython", "--arch", "hlsl" }, "cs2x: option '--arch hlsl' is for the target hlsl (--compiler fxc or dxc), not for the target 'python'. The processors are: x64, x86, arm64, riscv64. A platform without a processor has none, and so has every platform of the targets java, python. The target hlsl has hlsl, or one version of it (hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1). The target glsl has glsl, or one version of it (glsl-4.60, glsl-4.50, glsl-4.40, glsl-4.30, glsl-4.20, glsl-4.10, glsl-4.00, glsl-3.30, glsl-es-3.20, glsl-es-3.10, glsl-es-3.00).\n")]
     public void What_does_not_fit_the_target_is_refused(string[] arguments, string message)
     {
         string directory = FreshDirectory("refused-" + string.Join("-", arguments).Replace("--", ""));

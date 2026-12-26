@@ -5,10 +5,18 @@ namespace Demo
     // A type of the project that is a type of HLSL: [Native] on the struct names the type, on
     // the extern constructor what makes one, and on an extern property the members it reads
     // and writes. CS2X writes each as it is named and does not check that HLSL has it.
+#if CS2X_GLSL
+    [Native("vec4")]
+#else
     [Native("float4")]
+#endif
     public struct Tint
     {
+#if CS2X_GLSL
+        [Native("vec4")]
+#else
         [Native("float4")]
+#endif
         public extern Tint(float red, float green, float blue, float alpha);
 
         [Native("rgb")]

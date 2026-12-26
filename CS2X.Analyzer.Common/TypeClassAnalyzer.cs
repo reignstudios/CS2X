@@ -17,6 +17,8 @@ namespace CS2X.Analyzer.Python;
 namespace CS2X.Analyzer.BrightScript;
 #elif CS2X_ANALYZER_HLSL
 namespace CS2X.Analyzer.HLSL;
+#elif CS2X_ANALYZER_GLSL
+namespace CS2X.Analyzer.GLSL;
 #elif CS2X_ANALYZER_C_MICRO
 namespace CS2X.Analyzer.C.Micro;
 #else

@@ -5,6 +5,7 @@ using CS2X.Core.Targets;
 using CS2X.Emitter.BrightScript;
 using CS2X.Emitter.C;
 using CS2X.Emitter.C.Toolchain;
+using CS2X.Emitter.GLSL;
 using CS2X.Emitter.HLSL;
 using CS2X.Emitter.Java;
 using CS2X.Emitter.Python;
@@ -159,7 +160,7 @@ public sealed class DocsTests
         var missing = new List<string>();
 
         // What C# code can test with #if.
-        foreach (string symbol in CEmitter.BuildSymbols(null).Keys.Concat(JSEmitter.BuildSymbols(null).Keys).Concat(JavaEmitter.BuildSymbols(null).Keys).Concat(PythonEmitter.BuildSymbols(null).Keys).Concat(BrightScriptEmitter.BuildSymbols(null).Keys).Concat(HlslEmitter.BuildSymbols(null).Keys).Distinct())
+        foreach (string symbol in CEmitter.BuildSymbols(null).Keys.Concat(JSEmitter.BuildSymbols(null).Keys).Concat(JavaEmitter.BuildSymbols(null).Keys).Concat(PythonEmitter.BuildSymbols(null).Keys).Concat(BrightScriptEmitter.BuildSymbols(null).Keys).Concat(HlslEmitter.BuildSymbols(null).Keys).Concat(GlslSymbols()).Distinct())
         {
             if (!docs.Contains("`" + symbol + "`", StringComparison.Ordinal)) missing.Add(symbol);
         }
@@ -171,8 +172,8 @@ public sealed class DocsTests
         Assert.Contains("CS2X_HLSL_4_0_OR_GREATER", HlslEmitter.BuildSymbols(null).Keys);
 
         // The environment variables of CS2X that the compiler reads (those of the system, such as PATH, are not its own).
-        var variables = new SortedSet<string>(StringComparer.Ordinal) { JSRunner.NodeVariable, JavaToolchain.JdkVariable, PythonRunner.Python3Variable, PythonRunner.Python2Variable, BrightScriptRunner.NodeVariable, BrightScriptRunner.SimulatorVariable, HlslToolchain.FxcVariable, HlslToolchain.DxcVariable, HlslToolchain.LegacySdkVariable };
-        IEnumerable<string> sources = new[] { "CS2X.Emitter.C", "CS2X.Emitter.JS", "CS2X.Emitter.Java", "CS2X.Emitter.Python", "CS2X.Emitter.BrightScript", "CS2X.Emitter.HLSL" }
+        var variables = new SortedSet<string>(StringComparer.Ordinal) { JSRunner.NodeVariable, JavaToolchain.JdkVariable, PythonRunner.Python3Variable, PythonRunner.Python2Variable, BrightScriptRunner.NodeVariable, BrightScriptRunner.SimulatorVariable, HlslToolchain.FxcVariable, HlslToolchain.DxcVariable, HlslToolchain.LegacySdkVariable, GlslToolchain.GlslcVariable, GlslToolchain.GlslangVariable };
+        IEnumerable<string> sources = new[] { "CS2X.Emitter.C", "CS2X.Emitter.JS", "CS2X.Emitter.Java", "CS2X.Emitter.Python", "CS2X.Emitter.BrightScript", "CS2X.Emitter.HLSL", "CS2X.Emitter.GLSL" }
             .SelectMany(emitter => Directory.GetFiles(Path.Combine(TestEnvironment.RepositoryRoot, emitter), "*.cs", SearchOption.AllDirectories));
         foreach (string file in sources)
         {
@@ -196,6 +197,15 @@ public sealed class DocsTests
         Assert.Equal(CPlatformSettings.WrongSystemExitCode, PythonEmitter.WrongPythonExitCode);
     }
 
+    /// <summary>The symbols of a GLSL build: those of every version, of both languages.</summary>
+    private static IEnumerable<string> GlslSymbols()
+    {
+        foreach (GlslVersion version in GlslVersion.All)
+        {
+            foreach (string symbol in GlslEmitter.BuildSymbols(new GlslEmitterOptions { Version = version }).Keys) yield return symbol;
+        }
+    }
+
     // ---- SPEC.md ---------------------------------------------------------------------------------
 
     private static string Spec => TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(TestEnvironment.RepositoryRoot, "SPEC.md")));
@@ -210,7 +220,7 @@ public sealed class DocsTests
     private static SortedSet<string> LanguageErrors()
     {
         var errors = new SortedSet<string>(StringComparer.Ordinal) { RoslynLoader.UnsupportedId, RoslynLoader.TypeClassId, FrontEnd.NullableReferenceId };
-        var targets = new[] { CCompiler.Analyzers, CCompiler.MicroAnalyzers, JSCompiler.Analyzers, JavaCompiler.Analyzers, PythonCompiler.Analyzers, BrightScriptCompiler.Analyzers, HlslCompiler.Analyzers };
+        var targets = new[] { CCompiler.Analyzers, CCompiler.MicroAnalyzers, JSCompiler.Analyzers, JavaCompiler.Analyzers, PythonCompiler.Analyzers, BrightScriptCompiler.Analyzers, HlslCompiler.Analyzers, GlslCompiler.Analyzers };
         foreach (Func<IEnumerable<DiagnosticAnalyzer>>? analyzers in targets)
         {
             Assert.NotNull(analyzers);
@@ -282,7 +292,7 @@ public sealed class DocsTests
         foreach (string section in new[]
         {
             "C# features that are refused", "Interfaces", "A value type is not an object", "A nullable value type", "Properties and indexers",
-            "When a static constructor runs", "Numbers on each target", "Without the checks", "What a target cannot tell apart", "HLSL shaders"
+            "When a static constructor runs", "Numbers on each target", "Without the checks", "What a target cannot tell apart", "HLSL shaders", "GLSL shaders"
         })
         {
             Assert.Contains(section, spec);

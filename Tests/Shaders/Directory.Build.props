@@ -2,12 +2,17 @@
 
   <!--
     Shared settings of the CS2X test shaders. Each is an ordinary C# library project that uses
-    CS2X.CoreLib.HLSL instead of the .NET base class library, so it also opens and compiles in
-    Visual Studio. A shader project has no Main: every class that derives from CS2X.Shader and
-    is marked [ShaderEmit] is written as one shader (cs2x with the target hlsl).
+    the core library of a shader language instead of the .NET base class library, so it also
+    opens and compiles in Visual Studio. A shader project has no Main: every class that derives
+    from CS2X.Shader and is marked [ShaderEmit] is written as one shader.
 
-    CS2X_HLSL is the symbol every HLSL build of CS2X has. It is defined here as well, so that
-    the IDE and "dotnet build" check the project as CS2X compiles it.
+    The same source is built as HLSL and as GLSL: the two core libraries have the same types
+    under the same names. CS2X names the language of a build in the property CS2XTarget; the
+    IDE and "dotnet build" set none, and check the project as HLSL.
+
+    CS2X_HLSL and CS2X_GLSL are the symbols every build of CS2X for that language has. The one
+    of the language is defined here as well, so that the IDE and "dotnet build" check the
+    project as CS2X compiles it.
   -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
@@ -21,15 +26,28 @@
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
     <GenerateTargetFrameworkAttribute>false</GenerateTargetFrameworkAttribute>
     <RuntimeMetadataVersion>v4.0.30319</RuntimeMetadataVersion>
-    <DefineConstants>$(DefineConstants);CS2X_HLSL</DefineConstants>
     <NoWarn>$(NoWarn);CS0649;CS0169;CS0414</NoWarn>
   </PropertyGroup>
 
-  <ItemGroup>
+  <PropertyGroup Condition="'$(CS2XTarget)' != 'glsl'">
+    <DefineConstants>$(DefineConstants);CS2X_HLSL</DefineConstants>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(CS2XTarget)' == 'glsl'">
+    <DefineConstants>$(DefineConstants);CS2X_GLSL</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(CS2XTarget)' != 'glsl'">
     <ProjectReference Include="$(MSBuildThisFileDirectory)..\..\CS2X.CoreLib.HLSL\CS2X.CoreLib.HLSL.csproj" />
 
     <!-- Shows the CS2X1xxx errors of the HLSL target in the IDE and in "dotnet build". -->
     <ProjectReference Include="$(MSBuildThisFileDirectory)..\..\CS2X.Analyzer.HLSL\CS2X.Analyzer.HLSL.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(CS2XTarget)' == 'glsl'">
+    <ProjectReference Include="$(MSBuildThisFileDirectory)..\..\CS2X.CoreLib.GLSL\CS2X.CoreLib.GLSL.csproj" />
+    <ProjectReference Include="$(MSBuildThisFileDirectory)..\..\CS2X.Analyzer.GLSL\CS2X.Analyzer.GLSL.csproj"
                       OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
 

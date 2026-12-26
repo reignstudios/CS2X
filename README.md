@@ -108,6 +108,10 @@ cs2x App -c brightscript                 #write a Roku channel (manifest, source
 cs2x App -c brightscript --run           #write the channel and run it in brs-node
 cs2x Shaders -c fxc --arch hlsl-3.0      #write the shaders of a project as HLSL 3.0 and compile them with fxc
 cs2x Shaders -c dxc --arch hlsl-6.0 --target d3d   #HLSL 6.0, compiled with dxc for Direct3D
+cs2x Shaders -c dxc --arch hlsl-6.0 --target vulkan   #the same HLSL, compiled with dxc to SPIR-V for Vulkan
+cs2x Shaders -c driver --arch glsl-3.30 --target opengl   #write the shaders as GLSL 3.30, which the OpenGL driver compiles
+cs2x Shaders -c driver --arch glsl-es-3.00 --target opengl   #GLSL ES 3.00, for OpenGL ES and WebGL 2
+cs2x Shaders -c glslc --arch glsl-4.50 --target vulkan   #GLSL 4.50, compiled with glslc to SPIR-V for Vulkan
 ```
 * Configure .csproj to be CS2X compatible targeting the language emitter of choice
 * For existing code bases, simply create a new project and link files

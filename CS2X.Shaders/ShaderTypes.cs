@@ -214,7 +214,13 @@ namespace CS2X.Shaders
     {
         public string Name;
 
-        /// <summary>The slot the buffer is bound to, or -1 where the platform has no buffers (<see cref="Register"/>).</summary>
+        /// <summary>
+        /// The slot the buffer is bound to, or -1 where the platform has no buffers
+        /// (<see cref="Register"/>). For OpenGL it is the binding point of the uniform block
+        /// of this name (glBindBufferBase). A shader of GLSL before 4.20, or of GLSL ES before
+        /// 3.10, cannot say it in its source: a program sets it once the shader is linked
+        /// (glUniformBlockBinding).
+        /// </summary>
         public int Slot;
 
         /// <summary>
@@ -243,7 +249,12 @@ namespace CS2X.Shaders
         public string Name;
         public ShaderTextureKind Kind;
 
-        /// <summary>The slot (the register) the texture is bound to.</summary>
+        /// <summary>
+        /// The slot (the register) the texture is bound to. For OpenGL it is the texture unit
+        /// (glActiveTexture), which a program gives the uniform of this name once the shader
+        /// is linked (glUniform1i) where the source cannot say it: GLSL before 4.20 and GLSL
+        /// ES before 3.10.
+        /// </summary>
         public int Slot;
 
         public ShaderStages Stages;
@@ -259,14 +270,19 @@ namespace CS2X.Shaders
     {
         public string Name;
 
-        /// <summary>The slot (the register) the sampler is bound to.</summary>
+        /// <summary>
+        /// The slot (the register) the sampler is bound to. For OpenGL it is the texture unit
+        /// of <see cref="Texture"/>, which the sampler object is bound to (glBindSampler).
+        /// </summary>
         public int Slot;
 
         public ShaderStages Stages;
 
         /// <summary>
         /// The texture the sampler belongs to, where the language of the shader has one sampler
-        /// for each texture and both are bound together. Empty where a sampler stands for itself.
+        /// for each texture and both are bound together (HLSL before 4.0, GLSL for OpenGL). A
+        /// sampler that several textures are read with is then listed once for each. Empty
+        /// where a sampler stands for itself.
         /// </summary>
         public string Texture;
 
