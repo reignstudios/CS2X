@@ -74,8 +74,6 @@ static void* cs2x_intrinsics_unsupported(void)
 #endif
 #endif
 
-#include <riscv_bitmanip.h>
-
 /* Zba */
 CS2X_RISCV_INLINE cs2x_uint64 cs2x_riscv_sh1add(cs2x_uint64 value, cs2x_uint64 addend) { return addend + (value << 1); }
 CS2X_RISCV_INLINE cs2x_uint64 cs2x_riscv_sh2add(cs2x_uint64 value, cs2x_uint64 addend) { return addend + (value << 2); }
