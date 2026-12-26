@@ -158,6 +158,18 @@
     <CS2XNativeHeader Include="Native\cs2x_intrinsics_arm.h" Feature="intrinsics-arm-sha3" />
     <CS2XNativeHeader Include="Native\cs2x_vectors.h" Feature="intrinsics-arm-sm4" />
     <CS2XNativeHeader Include="Native\cs2x_intrinsics_arm.h" Feature="intrinsics-arm-sm4" />
+    <CS2XNativeHeader Include="Native\cs2x_vectors.h" Feature="intrinsics-arm-sve" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_arm.h" Feature="intrinsics-arm-sve" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_arm_sve.h" Feature="intrinsics-arm-sve" />
+    <CS2XNativeHeader Include="Native\cs2x_vectors.h" Feature="intrinsics-arm-sve2" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_arm.h" Feature="intrinsics-arm-sve2" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_arm_sve.h" Feature="intrinsics-arm-sve2" />
+    <CS2XNativeHeader Include="Native\cs2x_vectors.h" Feature="intrinsics-arm-svesha3" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_arm.h" Feature="intrinsics-arm-svesha3" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_arm_sve.h" Feature="intrinsics-arm-svesha3" />
+    <CS2XNativeHeader Include="Native\cs2x_vectors.h" Feature="intrinsics-arm-svesm4" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_arm.h" Feature="intrinsics-arm-svesm4" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_arm_sve.h" Feature="intrinsics-arm-svesm4" />
   </ItemGroup>
   <!-- END intrinsics-arm -->
 

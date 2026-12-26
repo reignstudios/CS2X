@@ -351,6 +351,7 @@ public abstract class SimdTests
         new("sve2") { Level = CSimdLevel.ArmV9A, Extensions = new[] { "sve2" } },
         new("sve2-no-simd") { Level = CSimdLevel.ArmV9A, Extensions = new[] { "sve2" }, Simd = false },
         new("sve2-stress") { Level = CSimdLevel.ArmV9A, Extensions = new[] { "sve2" }, Stress = true },
+        new("sve-newer") { Level = CSimdLevel.ArmV8A, Extensions = new[] { "svesha3", "svesm4" }, OfIntrinsics = true },
 
         // 64-bit RISC-V.
         new("rvv") { Level = CSimdLevel.Rv64Gcv },
@@ -533,6 +534,7 @@ public abstract class SimdTests
 
     internal const string IntrinsicsX86 = "Simd/IntrinsicsX86";
     internal const string IntrinsicsArm = "Simd/IntrinsicsArm";
+    internal const string IntrinsicsSve = "Simd/IntrinsicsSve";
 
     /// <summary>
     /// The builds of the test of the intrinsics classes: every level of x64 with and without
@@ -552,7 +554,12 @@ public abstract class SimdTests
         "neon-newer", "neon-sm4", "armv9", "armv9-no-simd", "simd", "v3", "rvv");
 
     /// <summary>
-    /// What Tests/Simd/IntrinsicsX86 and Tests/Simd/IntrinsicsArm print in a build: a line for
+    /// <summary>The same for the SVE classes: the builds with SVE, and those that have none of the classes.</summary>
+    public static IEnumerable<TheoryDataRow<string>> SveIntrinsicsBuilds() => IntrinsicsBuildsOf("none", "c89", "neon", "neon-extensions", "armv9", "sve", "sve2", "sve2-no-simd",
+        "sve-newer", "simd", "v3", "rvv");
+
+    /// <summary>
+    /// What Tests/Simd/IntrinsicsX86, Tests/Simd/IntrinsicsArm and Tests/Simd/IntrinsicsSve print in a build: a line for
     /// each class of System.Runtime.Intrinsics.X86 or System.Runtime.Intrinsics.Arm, in the
     /// order of classes.txt of the program, which has for each class the level (the number of
     /// its CSimdLevel) and the extension it needs, how many methods the program calls, for how
@@ -565,7 +572,7 @@ public abstract class SimdTests
     /// </summary>
     internal static string ExpectedOfIntrinsics(string program, SimdBuild build)
     {
-        CpuArchitecture processor = program == IntrinsicsArm ? CpuArchitecture.Arm64 : CpuArchitecture.X64;
+        CpuArchitecture processor = program == IntrinsicsX86 ? CpuArchitecture.X64 : CpuArchitecture.Arm64;
         CEmitterOptions options = build.Options();
         int level = !build.C89 && CEmitter.SimdLevelProcessor(options.SimdBuildLevel) == processor ? (int)options.SimdBuildLevel : 0;
         IReadOnlyList<string> extensions = level == 0 ? Array.Empty<string>() : CEmitter.SimdExtensionsOf(options.SimdExtensions, processor);
@@ -616,6 +623,23 @@ public abstract class SimdTests
 
         ProcessResult run = BuildAndRun(IntrinsicsArm, build, toolchain!);
         Assert.Equal(ExpectedOfIntrinsics(IntrinsicsArm, Build(build)), TestEnvironment.NormalizeNewlines(run.StandardOutput));
+    }
+
+    /// <summary>
+    /// The same for the SVE classes (Sve, Sve2, SveSha3 and SveSm4; Tests/Simd/IntrinsicsSve,
+    /// recorded with Tests/Simd/IntrinsicsSve.Record on a processor that has every one of
+    /// them). A build with SVE is for Linux and Windows and not for Visual C++, so those builds
+    /// are not there on macOS, and Visual C++ is told that it cannot build them.
+    /// </summary>
+    [TheoryWhen(nameof(InThisRun))]
+    [MemberData(nameof(SveIntrinsicsBuilds))]
+    public void The_SVE_intrinsics_classes_compute_what_NET_computes(string build)
+    {
+        CToolchain? toolchain = CToolchainLocator.Find(Compiler);
+        Assert.SkipWhen(toolchain == null, $"C compiler '{Compiler}' was not found on this machine.");
+
+        ProcessResult run = BuildAndRun(IntrinsicsSve, build, toolchain!);
+        Assert.Equal(ExpectedOfIntrinsics(IntrinsicsSve, Build(build)), TestEnvironment.NormalizeNewlines(run.StandardOutput));
     }
 
     [TheoryWhen(nameof(InThisRun))]
@@ -1083,6 +1107,36 @@ public sealed class SimdEmitTests
     public void A_build_has_the_ARM64_intrinsics_classes_of_its_level_and_its_extensions(string build, string line)
     {
         Assert.Contains(line + "\n", SimdTests.ExpectedOfIntrinsics(SimdTests.IntrinsicsArm, SimdTests.Build(build)));
+    }
+
+    /// <summary>
+    /// The SVE classes: each in a build with its extension, which brings the ones it builds on,
+    /// and none without one. The methods without a result of .NET are the ones that do what the
+    /// instruction does where .NET 11 does not (DOCS.md, "The intrinsics classes").
+    /// </summary>
+    [Theory]
+    [InlineData("none", "Sve: not supported")]
+    [InlineData("c89", "Sve2: not supported")]
+    [InlineData("neon", "Sve: not supported")]
+    [InlineData("neon-extensions", "SveSha3: not supported")]
+    [InlineData("armv9", "Sve: not supported")] // ARMv9.0-A does not require SVE
+    [InlineData("armv9", "Sve2: not supported")]
+    [InlineData("v3", "Sve: not supported")]
+    [InlineData("rvv", "SveSm4: not supported")]
+    [InlineData("sve", "Sve: 1063 methods, 1029 as .NET, 34 without a result of .NET")]
+    [InlineData("sve", "Sve2: not supported")]
+    [InlineData("sve2", "Sve: 1063 methods, 1029 as .NET, 34 without a result of .NET")]
+    [InlineData("sve2", "Sve2: 767 methods, 763 as .NET, 4 without a result of .NET")]
+    [InlineData("sve2", "SveSha3: not supported")]
+    [InlineData("sve2", "SveSm4: not supported")]
+    [InlineData("sve2-no-simd", "Sve: not supported")]
+    [InlineData("sve-newer", "Sve: 1063 methods, 1029 as .NET, 34 without a result of .NET")]
+    [InlineData("sve-newer", "Sve2: 767 methods, 763 as .NET, 4 without a result of .NET")]
+    [InlineData("sve-newer", "SveSha3: 2 methods, 2 as .NET")]
+    [InlineData("sve-newer", "SveSm4: 2 methods, 2 as .NET")]
+    public void A_build_has_the_SVE_intrinsics_classes_of_its_extensions(string build, string line)
+    {
+        Assert.Contains(line + "\n", SimdTests.ExpectedOfIntrinsics(SimdTests.IntrinsicsSve, SimdTests.Build(build)));
     }
 
     /// <summary>

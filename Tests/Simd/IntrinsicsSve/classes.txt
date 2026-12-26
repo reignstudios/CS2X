@@ -1,0 +1,4 @@
+Sve 5 sve 1063 1029
+Sve2 5 sve2 767 763
+SveSha3 5 svesha3 2 2
+SveSm4 5 svesm4 2 2

@@ -633,6 +633,8 @@ internal static class TestEnvironment
     /// <summary>PF_ARM_SVE_INSTRUCTIONS_AVAILABLE and PF_ARM_SVE2_INSTRUCTIONS_AVAILABLE of the Windows SDK.</summary>
     private const uint ArmSveInstructionsAvailable = 46;
     private const uint ArmSve2InstructionsAvailable = 47;
+    private const uint ArmSveSha3InstructionsAvailable = 55;
+    private const uint ArmSveSm4InstructionsAvailable = 56;
 
     [DllImport("kernel32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -666,6 +668,8 @@ internal static class TestEnvironment
         ["sha3"] = (new[] { "sha3" }, new[] { "hw.optional.arm.FEAT_SHA3" }),
         ["sve"] = (new[] { "sve" }, Array.Empty<string>()),
         ["sve2"] = (new[] { "sve2" }, Array.Empty<string>()),
+        ["svesha3"] = (new[] { "svesha3" }, Array.Empty<string>()),
+        ["svesm4"] = (new[] { "svesm4" }, Array.Empty<string>()),
         ["i8mm"] = (new[] { "i8mm" }, new[] { "hw.optional.arm.FEAT_I8MM" }),
         ["bf16"] = (new[] { "bf16" }, new[] { "hw.optional.arm.FEAT_BF16" }),
         ["fcma"] = (new[] { "fcma" }, new[] { "hw.optional.arm.FEAT_FCMA" }),
@@ -734,6 +738,8 @@ internal static class TestEnvironment
                         "rdm" => System.Runtime.Intrinsics.Arm.Rdm.IsSupported,
                         "sve" => IsProcessorFeaturePresent(ArmSveInstructionsAvailable),
                         "sve2" => IsProcessorFeaturePresent(ArmSve2InstructionsAvailable),
+                        "svesha3" => IsProcessorFeaturePresent(ArmSveSha3InstructionsAvailable),
+                        "svesm4" => IsProcessorFeaturePresent(ArmSveSm4InstructionsAvailable),
                         _ => false
                     };
                 }
