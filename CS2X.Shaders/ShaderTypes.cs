@@ -191,6 +191,34 @@ namespace CS2X.Shaders
         /// stage of 2.0).
         /// </summary>
         public string LanguageVersion;
+
+        /// <summary>
+        /// The numbers the code of the stage reads from constant registers and does not set
+        /// itself, so the program has to put them there. Only the vertex stage of a shader
+        /// for Direct3D 8 has any (<see cref="ShaderLiteral"/>); empty for every other stage.
+        /// </summary>
+        public ShaderLiteral[] Literals;
+    }
+
+    /// <summary>
+    /// A number the code of a stage needs in a constant register, which is no constant of the
+    /// shader: the compiler made it of a number in the source ("1.0"). Where the graphics API
+    /// lets the code of a shader set such a register itself, the code does, and the metadata
+    /// has no literals. A vertex shader of Direct3D 8 cannot: there the program gives the
+    /// four numbers, once, in the vertex declaration the shader is created with
+    /// (D3DVSD_CONST) or with SetVertexShaderConstant. The register is one no constant of the
+    /// shader has in that stage. A constant that only the other stage reads can have the
+    /// same number, since each stage has registers of its own.
+    /// </summary>
+    public struct ShaderLiteral
+    {
+        /// <summary>The float constant register of the stage the numbers go to.</summary>
+        public int Register;
+
+        public float X;
+        public float Y;
+        public float Z;
+        public float W;
     }
 
     /// <summary>
@@ -219,9 +247,14 @@ namespace CS2X.Shaders
         /// writes (Vulkan, and OpenGL where its shader language can say so): the number a
         /// vertex attribute is described with, and the number of the color attachment a pixel
         /// output is written to. A matrix takes one location for each of its rows from this one
-        /// on. -1 where the API has no such number (Direct3D, which goes by
+        /// on. -1 where the API has no such number (Direct3D from 9 on, which goes by
         /// <see cref="Semantic"/>) and for a value the API keeps itself (the position the
         /// vertex stage writes, the depth).
+        ///
+        /// In a shader for Direct3D 8 the location of an element of the vertex stream is the
+        /// input register (0 to 15) the code of the vertex stage reads it from, which is what
+        /// the vertex declaration of the program names for it (D3DVSD_REG), and -1 for an
+        /// element the code does not read. Every other element of such a shader has -1.
         /// </summary>
         public int Location;
     }

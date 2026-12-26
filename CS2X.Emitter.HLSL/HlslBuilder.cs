@@ -96,7 +96,22 @@ public static class HlslBuilder
                         }
                     }
 
-                    programs.Add(new ShaderProgram { Stage = stage.Stage, Code = File.ReadAllBytes(compiled) });
+                    byte[] code = File.ReadAllBytes(compiled);
+                    if (stage.Stage == ShaderStage.Vertex && HlslDirect3D8.IsFor(shader.Metadata))
+                    {
+                        // Direct3D 8 has the registers of the vertex inputs and the numbers of the source in the vertex declaration, not in the code.
+                        byte[]? ofDirect3D8 = HlslDirect3D8.VertexProgram(code, shader.Metadata.VertexInputs ?? Array.Empty<ShaderElement>(), out ShaderLiteral[] literals, out string? problem);
+                        if (ofDirect3D8 == null)
+                        {
+                            diagnostics.Add(CompilerDiagnostic.Error(HlslCompiler.BuildErrorId,
+                                $"the vertex function '{stage.EntryPoint}' of shader '{shader.Name}' was compiled for {stage.Profile}, and CS2X cannot make the vertex program of Direct3D 8 of it: {problem}."));
+                            continue;
+                        }
+                        code = ofDirect3D8;
+                        int index = Array.FindIndex(stages, each => each.Stage == ShaderStage.Vertex);
+                        stages[index].Literals = literals;
+                    }
+                    programs.Add(new ShaderProgram { Stage = stage.Stage, Code = code });
                 }
                 finally
                 {

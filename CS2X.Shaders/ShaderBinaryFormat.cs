@@ -25,7 +25,7 @@ namespace CS2X.Shaders
     ///   u8        the graphics API the shader was built for (<see cref="ShaderApi"/>)
     ///   u8        the major version of that API
     ///   u8        the minor version of that API
-    ///   list      stages:           u8 stage, text entry point, text profile, text language version
+    ///   list      stages:           u8 stage, text entry point, text profile, text language version, list of literals
     ///   list      vertex inputs:    element
     ///   list      vertex outputs:   element
     ///   list      pixel outputs:    element
@@ -39,7 +39,9 @@ namespace CS2X.Shaders
     ///   list      samplers:         text name, i32 slot, u8 stages, text texture, i32 set, i32 binding
     ///
     /// A program is what the graphics API of the shader takes to create one stage, as the
-    /// compiler of the shader language wrote it: for Direct3D the bytes fxc or dxc wrote, for
+    /// compiler of the shader language wrote it: for Direct3D the bytes fxc or dxc wrote (for
+    /// Direct3D 8 the vertex program without the instructions that API does not have, see
+    /// <see cref="ShaderLiteral"/>), for
     /// Vulkan a SPIR-V module, for OpenGL and OpenGL ES the GLSL source as UTF-8 text, which
     /// the driver compiles. A stage that was not compiled has no program, so a file can have none at all.
     ///
@@ -52,12 +54,12 @@ namespace CS2X.Shaders
     /// each program start at a multiple of 8, and the bytes that fill up to there are 0, so a
     /// file that is loaded into aligned memory has every program aligned in it.
     ///
-    /// A number is little-endian. A text is a u16 with its length in bytes and then its UTF-8
+    /// A number is little-endian, and an f32 is the four bytes of an IEEE 754 number. A text is a u16 with its length in bytes and then its UTF-8
     /// bytes. A list is a u16 with its count and then its entries. Bytes are an i32 with their
     /// count and then the bytes. A type is u8 scalar, u8 rows, u8 columns. An element is text
     /// name, text semantic, i32 semantic index, type, i32 stream, i32 offset, i32 location. A constant is text
     /// name, type, i32 offset, i32 size, i32 array length, i32 register, i32 register count,
-    /// u8 stages, bytes default value.
+    /// u8 stages, bytes default value. A literal is i32 register and four f32.
     ///
     /// A change of the format gets a new version, and a reader refuses a version it does not know.
     /// A new stage, a new kind of scalar or of texture, a new graphics API is a new number in a
@@ -66,7 +68,7 @@ namespace CS2X.Shaders
     public static class ShaderBinaryFormat
     {
         /// <summary>The version this library writes.</summary>
-        public const int Version = 3;
+        public const int Version = 4;
 
         /// <summary>The extension of the file of a shader, with its dot.</summary>
         public const string FileExtension = ".shader";

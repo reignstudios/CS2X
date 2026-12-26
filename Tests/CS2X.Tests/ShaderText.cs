@@ -40,11 +40,18 @@ namespace CS2X.Tests
                 // The version of a stage is written where it is another than the one of the shader (Direct3D 9: --arch-vs, --arch-ps).
                 if (stage.LanguageVersion != metadata.LanguageVersion) text.Append(", ").Append(metadata.Language).Append(' ').Append(stage.LanguageVersion);
                 text.Append('\n');
+                // The numbers the program has to put into constant registers for the stage (Direct3D 8: a vertex shader).
+                foreach (ShaderLiteral literal in stage.Literals)
+                {
+                    text.Append("  literal: register ").Append(Number(literal.Register));
+                    foreach (float each in new[] { literal.X, literal.Y, literal.Z, literal.W }) text.Append(' ').Append(each.ToString("R", CultureInfo.InvariantCulture));
+                    text.Append('\n');
+                }
             }
 
             // Direct3D has no sets, bindings or locations: what the fields hold there is not written.
             bool bound = metadata.Api != ShaderApi.Direct3D;
-            Elements(text, "vertex input", metadata.VertexInputs, streams: true, bound);
+            Elements(text, "vertex input", metadata.VertexInputs, streams: true, bound, registers: metadata.Api == ShaderApi.Direct3D && metadata.ApiMajor == 8);
             Elements(text, "vertex output", metadata.VertexOutputs, streams: false, bound);
             Elements(text, "pixel output", metadata.PixelOutputs, streams: false, bound);
 
@@ -91,7 +98,7 @@ namespace CS2X.Tests
             return text.ToString();
         }
 
-        private static void Elements(StringBuilder text, string kind, ShaderElement[] elements, bool streams, bool bound)
+        private static void Elements(StringBuilder text, string kind, ShaderElement[] elements, bool streams, bool bound, bool registers = false)
         {
             foreach (ShaderElement element in elements)
             {
@@ -100,6 +107,8 @@ namespace CS2X.Tests
                 if (streams) text.Append(", stream ").Append(Number(element.Stream));
                 text.Append(", offset ").Append(Number(element.Offset));
                 if (bound && element.Location >= 0) text.Append(", location ").Append(Number(element.Location));
+                // Direct3D 8: the input register the vertex program reads the element from.
+                if (registers && element.Location >= 0) text.Append(", register ").Append(Number(element.Location));
                 text.Append('\n');
             }
         }

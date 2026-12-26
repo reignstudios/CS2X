@@ -1564,7 +1564,8 @@ public static class Program
                 LanguageStandard? own = target.StandardOf(api, null);
                 Console.WriteLine($"  {(BuildSelection.GraphicsApiOption + " " + api.Name).PadRight(22)}{api.Description}: {string.Join(", ", api.Standards.Select(name => target.Standards.FirstOrDefault(standard => standard.Name == name) is LanguageStandard standard ? target.WordOf(standard) : name))}"
                     + (own != null ? $"; without --arch: {target.WordOf(own)}" : "")
-                    + string.Join("", api.CompilerDefaultStandards.Select(each => $" ({each.Value} with --compiler {each.Key})")));
+                    + string.Join("", api.CompilerDefaultStandards.Select(each => $" ({each.Value} with --compiler {each.Key})"))
+                    + (api.OnlyWhenNamed ? "; only when it is named" : ""));
             }
             if (target.CompilerGraphicsApis.Count > 0)
             {
@@ -1775,6 +1776,7 @@ public static class Program
                   --target <api>         the graphics API the shaders of a shader build are
                                          compiled for, always with its version, which says what
                                          the shaders may be written in (--arch):
+                                         d3d-8 (hlsl-1.1), d3d-8.1 (hlsl-1.1 to hlsl-1.4),
                                          d3d-9 (hlsl-1.1 to hlsl-3.0, with hlsl-2.b and
                                          hlsl-2.a), d3d-10 (hlsl-4.0), d3d-10.1 (hlsl-4.0,
                                          hlsl-4.1), d3d-11 (hlsl-4.0 to hlsl-5.0), d3d-12
@@ -1805,10 +1807,13 @@ public static class Program
                                          for hlsl-3.0, opengl-3.3 for glsl-3.30, gles-3.0 for
                                          glsl-es-3.00, vulkan-1.0 with glslc. The version of
                                          Vulkan is what dxc and glslc write the SPIR-V for.
-                                         d3d-8 is known by name and not built yet. With any
-                                         other compiler the option is an error: it does not
-                                         name the output, which the compiler does (--compiler
-                                         javac, not --target java).
+                                         d3d-8 and d3d-8.1 are built only when they are named:
+                                         their vertex program is not the one of Direct3D 9
+                                         (it has no dcl and no def instructions; the file of
+                                         the shader has the input registers and the numbers).
+                                         With any other compiler the option is an error: it
+                                         does not name the output, which the compiler does
+                                         (--compiler javac, not --target java).
                   --platform <name>      what the program runs on: a system or a host, without
                                          its processor (--arch). It means the same for every
                                          target, and is never a version of a language: that is

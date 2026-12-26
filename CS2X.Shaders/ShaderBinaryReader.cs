@@ -174,6 +174,17 @@ namespace CS2X.Shaders
                 stage.EntryPoint = input.Text();
                 stage.Profile = input.Text();
                 stage.LanguageVersion = input.Text();
+                stage.Literals = new ShaderLiteral[input.UInt16()];
+                for (int j = 0; j < stage.Literals.Length; j++)
+                {
+                    ShaderLiteral literal = new ShaderLiteral();
+                    literal.Register = input.Int32();
+                    literal.X = input.Single();
+                    literal.Y = input.Single();
+                    literal.Z = input.Single();
+                    literal.W = input.Single();
+                    stage.Literals[j] = literal;
+                }
                 metadata.Stages[i] = stage;
             }
 
@@ -320,6 +331,11 @@ namespace CS2X.Shaders
                 int value = _data[Position] | (_data[Position + 1] << 8) | (_data[Position + 2] << 16) | (_data[Position + 3] << 24);
                 Position += 4;
                 return value;
+            }
+
+            public float Single()
+            {
+                return BitConverter.ToSingle(BitConverter.GetBytes(Int32()), 0);
             }
 
             public byte[] Bytes(int count)

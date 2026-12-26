@@ -276,14 +276,16 @@ public sealed class Target
     /// <summary>
     /// The graphics API a command line with this compiler and this version of the language has
     /// without "--target": the first one of the table, among those of the compiler, that takes
-    /// the version, which is the oldest version of the API that runs the shader. Without a
+    /// the version, which is the oldest version of the API that runs the shader, but for an
+    /// API a command line has to name (<see cref="GraphicsApi.OnlyWhenNamed"/>). Without a
     /// version it is the one of the compiler. Where no API of the compiler takes the version,
     /// the first API of the compiler: what the version lacks for it is for the target to say.
     /// </summary>
     public GraphicsApi? DefaultGraphicsApiOf(string? compiler, LanguageStandard? standard = null)
     {
         standard ??= DefaultStandardOf(compiler);
-        return GraphicsApisOf(compiler).FirstOrDefault(api => standard != null && api.Takes(standard)) ?? GraphicsApisOf(compiler).FirstOrDefault();
+        GraphicsApi[] unnamed = GraphicsApisOf(compiler).Where(api => !api.OnlyWhenNamed).ToArray();
+        return unnamed.FirstOrDefault(api => standard != null && api.Takes(standard)) ?? unnamed.FirstOrDefault();
     }
 
     /// <summary>
@@ -710,7 +712,8 @@ public sealed class BuildSelection
                 string compilers = tied ? $", with --compiler {string.Join(" or ", target.CompilerGraphicsApis.Where(each => each.Value.Contains(family)).Select(each => each.Key))}" : "";
                 return $"{string.Join(", ", versions.Select(api => api.Name))} ({versions[0].FamilyDescription}{compilers})";
             }))
-            + (tied ? "; without the option it is the oldest one of the compiler that takes the version of the language" : "; without the option it is the oldest one that takes the version of the language");
+            + (tied ? "; without the option it is the oldest one of the compiler that takes the version of the language" : "; without the option it is the oldest one that takes the version of the language")
+            + (target.GraphicsApis.Where(api => api.Supported && api.OnlyWhenNamed).Select(api => api.Name).ToArray() is { Length: > 0 } named ? $", and never {string.Join(" or ", named)}" : "");
     }
 
     /// <summary>The words "cs2x --compiler" takes for a target, for a message: "javac (which is javac-25), javac-25".</summary>
@@ -790,6 +793,14 @@ public sealed record GraphicsApi(string Name, string Family, int Major, int Mino
     /// is HLSL 6.0 without a version, which dxc compiles, and HLSL 5.0 with fxc.
     /// </summary>
     public IReadOnlyDictionary<string, string> CompilerDefaultStandards { get; init; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Whether a command line has this API only when it names it: no command line without
+    /// "--target" is for it, whatever its version of the language (Direct3D 8: a shader of
+    /// HLSL 1.1 without "--target" is one for Direct3D 9, whose program is what the compiler
+    /// wrote, where the one for Direct3D 8 is changed).
+    /// </summary>
+    public bool OnlyWhenNamed { get; init; }
 
     /// <summary>Whether this version of the API takes a version of the language.</summary>
     public bool Takes(LanguageStandard standard) => Standards.Contains(standard.Name);

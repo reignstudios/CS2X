@@ -252,7 +252,7 @@ public sealed class ShaderBinaryTests
     {
         ShaderBinary binary = ShaderBinaryReader.Read(ShaderBinaryWriter.Write(Sample()));
         string text = ShaderText.Describe(binary);
-        Assert.StartsWith("shader file, format 3\nshader Textured (hlsl 5.0, Direct3D 11)\nstage vertex: VS, vs_5_0\nstage pixel: PS, ps_5_0\n", text);
+        Assert.StartsWith("shader file, format 4\nshader Textured (hlsl 5.0, Direct3D 11)\nstage vertex: VS, vs_5_0\nstage pixel: PS, ps_5_0\n", text);
         Assert.EndsWith("program vertex: 301 bytes\nprogram pixel: 96 bytes\n", text);
         Assert.Contains(ShaderText.Describe(binary.Metadata), text);
     }
@@ -308,7 +308,7 @@ public sealed class ShaderBinaryTests
         byte[] second = ShaderBinaryWriter.Write(Sample());
 
         Assert.Equal(first, second);
-        Assert.Equal(new byte[] { (byte)'C', (byte)'S', (byte)'X', (byte)'S', 3, 0 }, first.Take(6).ToArray());
+        Assert.Equal(new byte[] { (byte)'C', (byte)'S', (byte)'X', (byte)'S', 4, 0 }, first.Take(6).ToArray());
         Assert.Equal(".shader", ShaderBinaryFormat.FileExtension);
     }
 
@@ -396,14 +396,14 @@ public sealed class ShaderBinaryTests
     public void A_file_of_a_format_version_the_library_does_not_know_is_refused()
     {
         byte[] bytes = ShaderBinaryWriter.Write(Sample());
-        bytes[4] = 4;
+        bytes[4] = 5;
 
         var exception = Assert.Throws<ShaderBinaryException>(() => ShaderBinaryReader.Read(bytes));
-        Assert.Contains("format version 4", exception.Message);
-        Assert.Contains("reads version 3 only", exception.Message);
+        Assert.Contains("format version 5", exception.Message);
+        Assert.Contains("reads version 4 only", exception.Message);
 
-        // A file of a format before this one, which had no graphics API (1) or no version of it (2), is refused as well.
-        foreach (byte older in new byte[] { 1, 2 })
+        // A file of a format before this one, which had no graphics API (1), no version of it (2) or no literals (3), is refused as well.
+        foreach (byte older in new byte[] { 1, 2, 3 })
         {
             bytes[4] = older;
             exception = Assert.Throws<ShaderBinaryException>(() => ShaderBinaryReader.Read(bytes));
@@ -490,6 +490,41 @@ public sealed class ShaderBinaryTests
         read = ShaderBinaryReader.ReadMetadata(ShaderBinaryWriter.Write(new ShaderBinaryDesc { Metadata = mixed }));
         Assert.Equal(new[] { "3.0", "2.0" }, read.Stages.Select(stage => stage.LanguageVersion));
         Assert.StartsWith("shader Textured (hlsl 2.0, Direct3D 9)\nstage vertex: VS, vs_3_0, hlsl 3.0\nstage pixel: PS, ps_2_0\n", ShaderText.Describe(read));
+        Assert.All(read.Stages, stage => Assert.Empty(stage.Literals));
+
+        // A shader of Direct3D 8: the vertex stage has the numbers the program puts into constant registers, bit for bit,
+        // and each element of the vertex stream the input register the code reads it from.
+        ShaderMetadataDesc old = SampleMetadata();
+        old.ApiMajor = 8;
+        old.ApiMinor = 1;
+        old.LanguageVersion = "1.4";
+        old.Stages = new[]
+        {
+            new ShaderStageInfo
+            {
+                Stage = ShaderStage.Vertex, EntryPoint = "VS", Profile = "vs_1_1",
+                Literals = new[]
+                {
+                    new ShaderLiteral { Register = 0, X = 1, Y = 0, Z = -0.5f, W = 0.1f },
+                    new ShaderLiteral { Register = 95, X = float.NaN, Y = float.PositiveInfinity, Z = float.Epsilon, W = -0f }
+                }
+            },
+            new ShaderStageInfo { Stage = ShaderStage.Pixel, EntryPoint = "PS", Profile = "ps_1_4" }
+        };
+        for (int i = 0; i < old.VertexInputs.Length; i++) old.VertexInputs[i].Location = i == 1 ? -1 : i;
+        read = ShaderBinaryReader.ReadMetadata(ShaderBinaryWriter.Write(new ShaderBinaryDesc { Metadata = old }));
+        Assert.Equal((ShaderApi.Direct3D, 8, 1), (read.Api, read.ApiMajor, read.ApiMinor));
+        ShaderLiteral[] literals = read.Stages[0].Literals;
+        Assert.Equal(new[] { 0, 95 }, literals.Select(literal => literal.Register));
+        Assert.Equal(new[] { 1f, 0f, -0.5f, 0.1f }, new[] { literals[0].X, literals[0].Y, literals[0].Z, literals[0].W });
+        Assert.Equal(
+            new[] { float.NaN, float.PositiveInfinity, float.Epsilon, -0f }.Select(BitConverter.SingleToInt32Bits),
+            new[] { literals[1].X, literals[1].Y, literals[1].Z, literals[1].W }.Select(BitConverter.SingleToInt32Bits));
+        Assert.Empty(read.Stages[1].Literals);
+        Assert.Equal(new[] { 0, -1, 2 }, read.VertexInputs.Select(input => input.Location));
+        string text = ShaderText.Describe(read);
+        Assert.StartsWith("shader Textured (hlsl 1.4, Direct3D 8.1)\nstage vertex: VS, vs_1_1\n  literal: register 0 1 0 -0.5 0.1\n  literal: register 95 NaN Infinity 1E-45 -0\nstage pixel: PS, ps_1_4\n", text);
+        Assert.Contains(", stream 0, offset 0, register 0\n", text);
     }
 
     [Fact]

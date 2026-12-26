@@ -745,11 +745,11 @@ internal sealed partial class HlslShaderWriter
         var stages = new List<ShaderStageInfo>();
         if (_vertex != null)
         {
-            stages.Add(new ShaderStageInfo { Stage = ShaderStage.Vertex, EntryPoint = _vertex.Name, Profile = _version.VertexProfile, LanguageVersion = _version.VertexStandard.Version });
+            stages.Add(new ShaderStageInfo { Stage = ShaderStage.Vertex, EntryPoint = _vertex.Name, Profile = _version.VertexProfile, LanguageVersion = _version.VertexStandard.Version, Literals = Array.Empty<ShaderLiteral>() });
         }
         if (_pixel != null)
         {
-            stages.Add(new ShaderStageInfo { Stage = ShaderStage.Pixel, EntryPoint = _pixel.Name, Profile = _version.PixelProfile, LanguageVersion = _version.PixelStandard.Version });
+            stages.Add(new ShaderStageInfo { Stage = ShaderStage.Pixel, EntryPoint = _pixel.Name, Profile = _version.PixelProfile, LanguageVersion = _version.PixelStandard.Version, Literals = Array.Empty<ShaderLiteral>() });
         }
 
         var desc = new ShaderMetadataDesc

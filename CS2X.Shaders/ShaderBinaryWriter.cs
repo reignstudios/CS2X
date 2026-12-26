@@ -133,6 +133,16 @@ namespace CS2X.Shaders
                 WriteText(output, stage.Profile);
                 // A stage that names no version of its own has the one of the shader.
                 WriteText(output, stage.LanguageVersion == null || stage.LanguageVersion.Length == 0 ? desc.LanguageVersion : stage.LanguageVersion);
+                ShaderLiteral[] literals = stage.Literals ?? new ShaderLiteral[0];
+                WriteCount(output, literals.Length, "literals of a stage");
+                foreach (ShaderLiteral literal in literals)
+                {
+                    WriteInt32(output, literal.Register);
+                    WriteSingle(output, literal.X);
+                    WriteSingle(output, literal.Y);
+                    WriteSingle(output, literal.Z);
+                    WriteSingle(output, literal.W);
+                }
             }
 
             WriteElements(output, desc.VertexInputs, "vertex inputs");
@@ -259,6 +269,12 @@ namespace CS2X.Shaders
             output.Add((byte)(value >> 8));
             output.Add((byte)(value >> 16));
             output.Add((byte)(value >> 24));
+        }
+
+        private static void WriteSingle(List<byte> output, float value)
+        {
+            // The bits of the number as the machine has them, written like every other number.
+            WriteInt32(output, BitConverter.ToInt32(BitConverter.GetBytes(value), 0));
         }
     }
 }

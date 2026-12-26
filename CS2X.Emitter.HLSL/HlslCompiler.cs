@@ -126,14 +126,17 @@ public static class HlslCompiler
     ///
     /// Direct3D 9 takes the shader models 1.1 to 3.0. Direct3D 10 takes 4.0, Direct3D 10.1
     /// also 4.1, Direct3D 11 also 5.0 (its runtime refuses 5.1). Direct3D 12 takes 5.0, 5.1 and
-    /// every 6.x. Direct3D 8 is known by name and not built yet.
+    /// every 6.x. Direct3D 8 takes 1.1 and Direct3D 8.1 also 1.2 to 1.4 (its pixel shaders
+    /// 1.2, 1.3 and 1.4); both are built only for a command line that names them, since their
+    /// vertex program is not the one of Direct3D 9 (<see cref="HlslDirect3D8"/>).
     ///
     /// A command line that names an API and no version of HLSL has the newest one the API
     /// takes, but for Direct3D 12 and Vulkan, where it is HLSL 6.0, the version every dxc has.
     /// </summary>
     public static IReadOnlyList<GraphicsApi> GraphicsApis { get; } = new[]
     {
-        Direct3D("d3d-8", 8, 0, false, "hlsl-1.1", "hlsl-1.2", "hlsl-1.3", "hlsl-1.4"),
+        Direct3D("d3d-8", 8, 0, true, "hlsl-1.1") with { OnlyWhenNamed = true },
+        Direct3D("d3d-8.1", 8, 1, true, "hlsl-1.1", "hlsl-1.2", "hlsl-1.3", "hlsl-1.4") with { OnlyWhenNamed = true },
         Direct3D("d3d-9", 9, 0, true, "hlsl-1.1", "hlsl-1.2", "hlsl-1.3", "hlsl-1.4", "hlsl-2.0", "hlsl-2.b", "hlsl-2.a", "hlsl-3.0"),
         Direct3D("d3d-10", 10, 0, true, "hlsl-4.0"),
         Direct3D("d3d-10.1", 10, 1, true, "hlsl-4.0", "hlsl-4.1"),
@@ -181,7 +184,7 @@ public static class HlslCompiler
         if (options?.ApiVersion is GraphicsApi named) return named;
         string family = (options?.Api ?? ShaderApi.Direct3D) == ShaderApi.Vulkan ? VulkanFamily : Direct3DFamily;
         HlslStandard standard = StandardOf(options);
-        GraphicsApi[] versions = GraphicsApis.Where(api => api.Supported && api.Family == family).ToArray();
+        GraphicsApi[] versions = GraphicsApis.Where(api => api.Supported && !api.OnlyWhenNamed && api.Family == family).ToArray();
         return versions.FirstOrDefault(api => api.Takes(standard)) ?? versions[0];
     }
 

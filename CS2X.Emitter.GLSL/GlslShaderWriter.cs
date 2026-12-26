@@ -765,7 +765,7 @@ internal sealed partial class GlslShaderWriter
         var stages = new List<ShaderStageInfo>();
         foreach (StageText stage in _stages)
         {
-            stages.Add(new ShaderStageInfo { Stage = stage.Stage, EntryPoint = "main", Profile = _version.Directive });
+            stages.Add(new ShaderStageInfo { Stage = stage.Stage, EntryPoint = "main", Profile = _version.Directive, Literals = Array.Empty<ShaderLiteral>() });
         }
 
         var desc = new ShaderMetadataDesc
