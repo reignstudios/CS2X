@@ -150,7 +150,8 @@ namespace CS2X.Shaders
             {
                 Name = input.Text(),
                 Language = input.Text(),
-                LanguageVersion = input.Text()
+                LanguageVersion = input.Text(),
+                Api = (ShaderApi)input.Byte()
             };
 
             metadata.Stages = new ShaderStageInfo[input.UInt16()];
@@ -177,7 +178,9 @@ namespace CS2X.Shaders
                     Slot = input.Int32(),
                     Register = input.Int32(),
                     Size = input.Int32(),
-                    Stages = (ShaderStages)input.Byte()
+                    Stages = (ShaderStages)input.Byte(),
+                    Set = input.Int32(),
+                    Binding = input.Int32()
                 };
                 buffer.Constants = ReadConstants(input);
                 metadata.ConstantBuffers[i] = buffer;
@@ -186,6 +189,8 @@ namespace CS2X.Shaders
             metadata.Constants = ReadConstants(input);
             metadata.ConstantsSlot = input.Int32();
             metadata.ConstantsSize = input.Int32();
+            metadata.ConstantsSet = input.Int32();
+            metadata.ConstantsBinding = input.Int32();
 
             metadata.Textures = new ShaderTextureInfo[input.UInt16()];
             for (int i = 0; i < metadata.Textures.Length; i++)
@@ -195,7 +200,9 @@ namespace CS2X.Shaders
                     Name = input.Text(),
                     Kind = (ShaderTextureKind)input.Byte(),
                     Slot = input.Int32(),
-                    Stages = (ShaderStages)input.Byte()
+                    Stages = (ShaderStages)input.Byte(),
+                    Set = input.Int32(),
+                    Binding = input.Int32()
                 };
             }
 
@@ -207,7 +214,9 @@ namespace CS2X.Shaders
                     Name = input.Text(),
                     Slot = input.Int32(),
                     Stages = (ShaderStages)input.Byte(),
-                    Texture = input.Text()
+                    Texture = input.Text(),
+                    Set = input.Int32(),
+                    Binding = input.Int32()
                 };
             }
 
@@ -226,7 +235,8 @@ namespace CS2X.Shaders
                     SemanticIndex = input.Int32(),
                     Type = ReadType(input),
                     Stream = input.Int32(),
-                    Offset = input.Int32()
+                    Offset = input.Int32(),
+                    Location = input.Int32()
                 };
             }
             return elements;

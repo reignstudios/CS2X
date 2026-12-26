@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    A shader whose pixel function reads the values of the vertex function in another order.
+    Direct3D hands a value over by its semantic and takes it. Vulkan hands it over by its
+    location, where the pixel function would read one value in the place of another: for
+    Vulkan the shader is refused.
+  -->
+
+</Project>

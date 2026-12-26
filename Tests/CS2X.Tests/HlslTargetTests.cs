@@ -1009,23 +1009,24 @@ public sealed class HlslTargetTests
     [Fact]
     public void The_options_of_a_shader_build_carry_its_graphics_API()
     {
+        // The emitter and the file of a shader name the API as CS2X.Shaders does; the command line has it as a row of the target.
         var options = new HlslEmitterOptions();
-        Assert.Null(options.Api); // the one of the target: Direct3D
-        options.Api = HlslCompiler.DefaultGraphicsApi;
-        Assert.Equal("d3d", options.Api.Name);
-        Assert.True(options.Api.Supported);
+        Assert.Equal(ShaderApi.Direct3D, options.Api); // the one of the target
+        Assert.Equal(ShaderApi.Direct3D, HlslCompiler.ApiOf(null));
+        Assert.Equal(ShaderApi.Direct3D, HlslCompiler.ApiOf(HlslCompiler.DefaultGraphicsApi));
+        Assert.Equal(ShaderApi.Vulkan, HlslCompiler.ApiOf(HlslCompiler.GraphicsApis.Single(api => api.Name == "vulkan")));
+        Assert.Equal(ShaderApi.OpenGL, HlslCompiler.ApiOf(HlslCompiler.GraphicsApis.Single(api => api.Name == "opengl")));
     }
 
     [Theory]
-    [InlineData("fxc", "hlsl-5.0", "vulkan", "cs2x: graphics API 'vulkan' (--target), which is Vulkan, is not supported by the target hlsl yet. The graphics APIs of the target hlsl are: d3d (Direct3D); without the option it is d3d.")]
-    [InlineData("dxc", "hlsl-6.0", "vulkan", "cs2x: graphics API 'vulkan' (--target), which is Vulkan, is not supported by the target hlsl yet. The graphics APIs of the target hlsl are: d3d (Direct3D); without the option it is d3d.")]
-    [InlineData("dxc", "hlsl-6.0", "Vulkan", "cs2x: graphics API 'vulkan' (--target), which is Vulkan, is not supported by the target hlsl yet. The graphics APIs of the target hlsl are: d3d (Direct3D); without the option it is d3d.")]
-    [InlineData("fxc", "hlsl", "opengl", "cs2x: graphics API 'opengl' (--target), which is OpenGL, is not supported by the target hlsl yet. The graphics APIs of the target hlsl are: d3d (Direct3D); without the option it is d3d.")]
-    [InlineData("dxc", "hlsl-6.0", "OPENGL", "cs2x: graphics API 'opengl' (--target), which is OpenGL, is not supported by the target hlsl yet. The graphics APIs of the target hlsl are: d3d (Direct3D); without the option it is d3d.")]
-    [InlineData("fxc", "hlsl", "metal", "cs2x: unknown graphics API 'metal' (--target). The graphics APIs of the target hlsl are: d3d (Direct3D); without the option it is d3d.")]
-    [InlineData("fxc", "hlsl", "d3d11", "cs2x: unknown graphics API 'd3d11' (--target). The graphics APIs of the target hlsl are: d3d (Direct3D); without the option it is d3d.")]
-    [InlineData("dxc", "hlsl-6.0", "spirv", "cs2x: unknown graphics API 'spirv' (--target). The graphics APIs of the target hlsl are: d3d (Direct3D); without the option it is d3d.")]
-    [InlineData("fxc", "hlsl", "win-11", "cs2x: unknown graphics API 'win-11' (--target). The graphics APIs of the target hlsl are: d3d (Direct3D); without the option it is d3d.")]
+    [InlineData("fxc", "hlsl-5.0", "vulkan", "cs2x: fxc does not compile for Vulkan: dxc does, which writes a shader of HLSL 6.0 as SPIR-V. Give --compiler dxc and --arch hlsl-6.0.")]
+    [InlineData("fxc", "hlsl", "Vulkan", "cs2x: fxc does not compile for Vulkan: dxc does, which writes a shader of HLSL 6.0 as SPIR-V. Give --compiler dxc and --arch hlsl-6.0.")]
+    [InlineData("fxc", "hlsl", "opengl", "cs2x: graphics API 'opengl' (--target), which is OpenGL, is not supported by the target hlsl yet. The graphics APIs of the target hlsl are: d3d (Direct3D), vulkan (Vulkan); without the option it is d3d.")]
+    [InlineData("dxc", "hlsl-6.0", "OPENGL", "cs2x: graphics API 'opengl' (--target), which is OpenGL, is not supported by the target hlsl yet. The graphics APIs of the target hlsl are: d3d (Direct3D), vulkan (Vulkan); without the option it is d3d.")]
+    [InlineData("fxc", "hlsl", "metal", "cs2x: unknown graphics API 'metal' (--target). The graphics APIs of the target hlsl are: d3d (Direct3D), vulkan (Vulkan); without the option it is d3d.")]
+    [InlineData("fxc", "hlsl", "d3d11", "cs2x: unknown graphics API 'd3d11' (--target). The graphics APIs of the target hlsl are: d3d (Direct3D), vulkan (Vulkan); without the option it is d3d.")]
+    [InlineData("dxc", "hlsl-6.0", "spirv", "cs2x: unknown graphics API 'spirv' (--target). The graphics APIs of the target hlsl are: d3d (Direct3D), vulkan (Vulkan); without the option it is d3d.")]
+    [InlineData("fxc", "hlsl", "win-11", "cs2x: unknown graphics API 'win-11' (--target). The graphics APIs of the target hlsl are: d3d (Direct3D), vulkan (Vulkan); without the option it is d3d.")]
     public void A_graphics_API_that_is_not_built_yet_or_not_known_is_refused(string compiler, string architecture, string api, string message)
     {
         foreach (bool sourceOnly in new[] { false, true })

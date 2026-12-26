@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Runtime.Versioning;
+using CS2X.Shaders;
 using Microsoft.Win32;
 
 namespace CS2X.Emitter.HLSL;
@@ -23,6 +25,75 @@ public sealed class HlslStageBuild
     public string? ListingFile { get; set; }
 
     public bool Debug { get; set; }
+
+    /// <summary>
+    /// For Vulkan: the binding of everything the shader binds, which makes dxc write the stage
+    /// as SPIR-V. Null for Direct3D.
+    /// </summary>
+    public HlslVulkanBindings? Vulkan { get; set; }
+}
+
+/// <summary>
+/// What dxc is told when it compiles a stage for Vulkan: the descriptor set and the binding of
+/// each register of the shader, and of the buffer of its loose constants ("$Globals"). The
+/// HLSL names registers, as for Direct3D, where b2, t2 and s2 are three things; Vulkan has one
+/// number for one thing, so nothing is left to dxc, which would give all three the binding 2.
+/// The numbers are those of the metadata (<see cref="ShaderConstantBuffer.Binding"/>).
+/// </summary>
+public sealed class HlslVulkanBindings
+{
+    private HlslVulkanBindings(IReadOnlyList<(string Register, int Set, int Binding)> registers, (int Set, int Binding)? globals)
+    {
+        Registers = registers;
+        Globals = globals;
+    }
+
+    /// <summary>Each register of the shader ("b1", "t0", "s0") with its descriptor set and its binding.</summary>
+    public IReadOnlyList<(string Register, int Set, int Binding)> Registers { get; }
+
+    /// <summary>The descriptor set and the binding of the buffer of the loose constants, or null for a shader without any.</summary>
+    public (int Set, int Binding)? Globals { get; }
+
+    /// <summary>The bindings the metadata of a shader for Vulkan has.</summary>
+    public static HlslVulkanBindings Of(in ShaderMetadataDesc metadata)
+    {
+        var registers = new List<(string, int, int)>();
+        foreach (ShaderConstantBuffer buffer in metadata.ConstantBuffers ?? Array.Empty<ShaderConstantBuffer>()) registers.Add((Register('b', buffer.Slot), buffer.Set, buffer.Binding));
+        foreach (ShaderTextureInfo texture in metadata.Textures ?? Array.Empty<ShaderTextureInfo>()) registers.Add((Register('t', texture.Slot), texture.Set, texture.Binding));
+        foreach (ShaderSamplerInfo sampler in metadata.Samplers ?? Array.Empty<ShaderSamplerInfo>()) registers.Add((Register('s', sampler.Slot), sampler.Set, sampler.Binding));
+        return new HlslVulkanBindings(registers, metadata.ConstantsBinding >= 0 ? (metadata.ConstantsSet, metadata.ConstantsBinding) : null);
+    }
+
+    private static string Register(char kind, int slot) => kind + slot.ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// The options of dxc: SPIR-V, the buffers in the layout every device of Vulkan takes
+    /// (std140, which <see cref="HlslLayout"/> computes the metadata with; the layout dxc has
+    /// by itself and the one of Direct3D each need a device that says it has it), and every
+    /// binding.
+    /// </summary>
+    public IEnumerable<string> Arguments()
+    {
+        yield return "-spirv";
+        yield return "-fvk-use-gl-layout";
+        if (Globals is (int set, int binding))
+        {
+            yield return "-fvk-bind-globals";
+            yield return Number(binding);
+            yield return Number(set);
+        }
+        foreach ((string register, int registerSet, int registerBinding) in Registers)
+        {
+            // The register, its space (the HLSL names none, which is 0), the binding and the set.
+            yield return "-fvk-bind-register";
+            yield return register;
+            yield return "0";
+            yield return Number(registerBinding);
+            yield return Number(registerSet);
+        }
+    }
+
+    private static string Number(int value) => value.ToString(CultureInfo.InvariantCulture);
 }
 
 /// <summary>
@@ -33,6 +104,9 @@ public sealed class HlslStageBuild
 ///            CS2X_FXC (the file or its folder), else PATH, else the newest
 ///            "Windows Kits\10\bin\&lt;version&gt;\x64".
 ///   dxc      HLSL 6.0. The Windows SDK has it as well: CS2X_DXC, else PATH, else next to fxc.
+///            For Vulkan it has to be a dxc that writes SPIR-V, which the one of the Windows SDK
+///            does not and the one of the Vulkan SDK does: CS2X_DXC, else the Vulkan SDK
+///            (VULKAN_SDK, which its installer sets), else PATH.
 ///   fxc /LD  The pixel shaders of HLSL 1.1 to 1.4. Only the fxc of the DirectX SDK of June
 ///            2010 still compiles them, with its option /LD: CS2X_DXSDK (the folder of that
 ///            SDK), else DXSDK_DIR, which its installer sets, else
@@ -47,8 +121,50 @@ public static class HlslToolchain
     /// <summary>The fxc of the Windows SDK, or null.</summary>
     public static string? FindFxc() => Find(FxcVariable, "fxc.exe");
 
+    /// <summary>The variable the installer of the Vulkan SDK sets to the folder of that SDK.</summary>
+    public const string VulkanSdkVariable = "VULKAN_SDK";
+
     /// <summary>The dxc of the Windows SDK, or null.</summary>
     public static string? FindDxc() => Find(DxcVariable, "dxc.exe");
+
+    /// <summary>
+    /// The dxc that compiles for a graphics API, or null. For Direct3D the one of
+    /// <see cref="FindDxc()"/>. For Vulkan a dxc that writes SPIR-V is needed, which the one of
+    /// the Windows SDK does not: the one <see cref="DxcVariable"/> names, else the one of the
+    /// Vulkan SDK, else the first one on PATH. The Windows SDK is not looked in.
+    /// </summary>
+    public static string? FindDxc(ShaderApi api)
+    {
+        if (api != ShaderApi.Vulkan) return FindDxc();
+        string fileName = OperatingSystem.IsWindows() ? "dxc.exe" : "dxc";
+        if (Setting(DxcVariable) != null) return Named(DxcVariable, fileName);
+        foreach (string sdk in VulkanSdkFolders())
+        {
+            // The SDK has its programs in "Bin" on Windows and in "bin" everywhere else.
+            foreach (string bin in new[] { "Bin", "bin" })
+            {
+                string file = Path.Combine(sdk, bin, fileName);
+                if (File.Exists(file)) return file;
+            }
+        }
+        return OnPath(fileName);
+    }
+
+    private static IEnumerable<string> VulkanSdkFolders()
+    {
+        if (Setting(VulkanSdkVariable) is string installed) yield return installed;
+
+        // The installer sets VULKAN_SDK for the machine; a process started before it ran does not have it yet.
+        string? machine = null;
+        try
+        {
+            if (OperatingSystem.IsWindows()) machine = Environment.GetEnvironmentVariable(VulkanSdkVariable, EnvironmentVariableTarget.Machine);
+        }
+        catch (System.Security.SecurityException)
+        {
+        }
+        if (!string.IsNullOrWhiteSpace(machine)) yield return machine!;
+    }
 
     /// <summary>The fxc of the DirectX SDK of June 2010, or null.</summary>
     public static string? FindLegacyFxc()
@@ -95,15 +211,17 @@ public static class HlslToolchain
         return string.IsNullOrWhiteSpace(value) ? null : value.Trim().Trim('"');
     }
 
-    private static string? Find(string variable, string fileName)
+    /// <summary>What a variable names: the file, or the file of that name in the folder. Null when it is neither: a wrong name does not fall back to another compiler.</summary>
+    private static string? Named(string variable, string fileName)
     {
-        if (Setting(variable) is string named)
-        {
-            if (File.Exists(named)) return Path.GetFullPath(named);
-            string inFolder = Path.Combine(named, fileName);
-            return File.Exists(inFolder) ? Path.GetFullPath(inFolder) : null;
-        }
+        string named = Setting(variable)!;
+        if (File.Exists(named)) return Path.GetFullPath(named);
+        string inFolder = Path.Combine(named, fileName);
+        return File.Exists(inFolder) ? Path.GetFullPath(inFolder) : null;
+    }
 
+    private static string? OnPath(string fileName)
+    {
         foreach (string folder in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
         {
             try
@@ -115,6 +233,13 @@ public static class HlslToolchain
             {
             }
         }
+        return null;
+    }
+
+    private static string? Find(string variable, string fileName)
+    {
+        if (Setting(variable) != null) return Named(variable, fileName);
+        if (OnPath(fileName) is string onPath) return onPath;
 
         foreach (string kit in WindowsKits())
         {
@@ -164,9 +289,10 @@ public static class HlslToolchain
     /// <summary>True when the profile is a pixel shader of HLSL 1.x, which only "fxc /LD" of the DirectX SDK of June 2010 compiles.</summary>
     public static bool IsLegacyPixelProfile(string profile) => profile.StartsWith("ps_1_", StringComparison.Ordinal);
 
-    /// <summary>The compiler that compiles a profile for this choice, or null when the machine has none.</summary>
-    public static string? CompilerFor(string profile, HlslCompilerChoice choice = HlslCompilerChoice.Auto)
+    /// <summary>The compiler that compiles a profile for this choice and this graphics API, or null when the machine has none.</summary>
+    public static string? CompilerFor(string profile, HlslCompilerChoice choice = HlslCompilerChoice.Auto, ShaderApi api = ShaderApi.Direct3D)
     {
+        if (api == ShaderApi.Vulkan) return FindDxc(api);
         if (IsLegacyPixelProfile(profile)) return FindLegacyFxc();
         bool dxc = choice == HlslCompilerChoice.Dxc || (choice == HlslCompilerChoice.Auto && IsDxcProfile(profile));
         return dxc ? FindDxc() : FindFxc();
@@ -179,9 +305,19 @@ public static class HlslToolchain
         return at >= 0 && at + 1 < profile.Length && profile[at + 1] >= '6';
     }
 
-    /// <summary>Why a choice of compiler cannot compile a version of HLSL, or null when it can.</summary>
-    public static string? CannotCompile(HlslVersion version, HlslCompilerChoice choice)
+    /// <summary>Why a choice of compiler cannot compile a version of HLSL for a graphics API, or null when it can.</summary>
+    public static string? CannotCompile(HlslVersion version, HlslCompilerChoice choice, ShaderApi api = ShaderApi.Direct3D)
     {
+        if (api == ShaderApi.OpenGL)
+        {
+            return "HLSL is not compiled for OpenGL: its shaders are for Direct3D, and for Vulkan as SPIR-V.";
+        }
+        if (api == ShaderApi.Vulkan)
+        {
+            // Only dxc writes SPIR-V, and it compiles HLSL 6.0.
+            if (choice == HlslCompilerChoice.Fxc) return "fxc does not compile for Vulkan: dxc does, which writes a shader of HLSL 6.0 as SPIR-V. Give --compiler dxc and --arch hlsl-6.0.";
+            if (!version.UsesDxc) return $"HLSL {version.Name} is not compiled for Vulkan: dxc compiles for it, which writes a shader as SPIR-V, and dxc compiles HLSL 6.0. Give --compiler dxc and --arch hlsl-6.0.";
+        }
         if (choice == HlslCompilerChoice.Dxc && !version.UsesDxc)
         {
             return $"dxc does not compile HLSL {version.Name}: it compiles HLSL 6.0, and fxc compiles every version before it. Give --compiler fxc, or --arch hlsl-6.0.";
@@ -193,9 +329,14 @@ public static class HlslToolchain
         return null;
     }
 
-    /// <summary>What to do about a compiler that was not found, for the profile it was wanted for.</summary>
-    public static string MissingMessage(string profile, HlslCompilerChoice choice = HlslCompilerChoice.Auto)
+    /// <summary>What to do about a compiler that was not found, for the profile and the graphics API it was wanted for.</summary>
+    public static string MissingMessage(string profile, HlslCompilerChoice choice = HlslCompilerChoice.Auto, ShaderApi api = ShaderApi.Direct3D)
     {
+        if (api == ShaderApi.Vulkan)
+        {
+            return $"A dxc that compiles for Vulkan was not found: it has to write SPIR-V, which the dxc of the Vulkan SDK does and the one of the Windows SDK does not. " +
+                $"Install the Vulkan SDK (its installer sets {VulkanSdkVariable}), put its dxc on PATH, or set {DxcVariable} to that dxc or its folder.";
+        }
         if (IsLegacyPixelProfile(profile))
         {
             return $"No compiler for {profile} was found: the pixel shaders of HLSL 1.1 to 1.4 are compiled by the fxc of the DirectX SDK of June 2010 (fxc /LD), " +
@@ -207,15 +348,39 @@ public static class HlslToolchain
             : $"fxc was not found: it compiles HLSL up to 5.1 and is part of the Windows SDK. Install the Windows SDK, put fxc on PATH, or set {FxcVariable} to fxc.exe or its folder.";
     }
 
+    /// <summary>What a dxc that was built without SPIR-V says when it is asked for it.</summary>
+    private const string NoSpirvWords = "SPIR-V CodeGen not available";
+
+    /// <summary>
+    /// What to do when the compiler that was found cannot write SPIR-V, or null when what it
+    /// said is about something else: the dxc of the Windows SDK is such a compiler.
+    /// </summary>
+    public static string? CannotWriteSpirv(string compiler, string said)
+    {
+        if (!said.Contains(NoSpirvWords, StringComparison.OrdinalIgnoreCase)) return null;
+        return $"The dxc that was found, {compiler}, does not compile for Vulkan: it was built without SPIR-V, as the dxc of the Windows SDK is. " +
+            $"The dxc of the Vulkan SDK writes SPIR-V: install that SDK (its installer sets {VulkanSdkVariable}), or set {DxcVariable} to its dxc or its folder.";
+    }
+
     /// <summary>The command line that compiles a stage with a compiler.</summary>
     public static IReadOnlyList<string> Arguments(string compiler, HlslStageBuild stage)
     {
-        bool dxc = Path.GetFileNameWithoutExtension(compiler).Equals("dxc", StringComparison.OrdinalIgnoreCase);
+        bool dxc = stage.Vulkan != null || Path.GetFileNameWithoutExtension(compiler).Equals("dxc", StringComparison.OrdinalIgnoreCase);
         var arguments = new List<string>();
         if (dxc)
         {
             arguments.AddRange(new[] { "-nologo", "-T", stage.Profile, "-E", stage.EntryPoint });
-            if (stage.Debug) arguments.AddRange(new[] { "-Od", "-Zi", "-Qembed_debug" });
+            if (stage.Vulkan != null)
+            {
+                arguments.AddRange(stage.Vulkan.Arguments());
+
+                // The debug information of SPIR-V is part of the module: there is nothing to embed.
+                if (stage.Debug) arguments.AddRange(new[] { "-Od", "-Zi" });
+            }
+            else if (stage.Debug)
+            {
+                arguments.AddRange(new[] { "-Od", "-Zi", "-Qembed_debug" });
+            }
             arguments.AddRange(new[] { "-Fo", Path.GetFullPath(stage.OutputFile) });
             if (stage.ListingFile != null) arguments.AddRange(new[] { "-Fc", Path.GetFullPath(stage.ListingFile) });
         }

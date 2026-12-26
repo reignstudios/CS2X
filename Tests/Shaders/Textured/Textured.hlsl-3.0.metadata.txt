@@ -1,4 +1,4 @@
-shader Textured (hlsl 3.0)
+shader Textured (hlsl 3.0, Direct3D)
 stage vertex: Vertex, vs_3_0
 stage pixel: Pixel, ps_3_0
 vertex input Position: float3 POSITION0, stream 0, offset 0

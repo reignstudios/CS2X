@@ -252,9 +252,9 @@ public sealed class TargetTests
     // ---- --target is the graphics API of a shader build, and nothing else -----------------------------
 
     /// <summary>What a message says "--target" is for, behind what it refuses.</summary>
-    private const string ForShaders = "--target is for a shader build alone, where it names the graphics API the shaders are compiled for (--compiler fxc or dxc: d3d (Direct3D); without the option it is d3d).";
+    private const string ForShaders = "--target is for a shader build alone, where it names the graphics API the shaders are compiled for (--compiler fxc or dxc: d3d (Direct3D), vulkan (Vulkan); without the option it is d3d).";
 
-    private const string ForShadersOnly = "it is for a shader build alone, where it names the graphics API the shaders are compiled for (--compiler fxc or dxc: d3d (Direct3D); without the option it is d3d). The output is named by the compiler; run 'cs2x targets'.";
+    private const string ForShadersOnly = "it is for a shader build alone, where it names the graphics API the shaders are compiled for (--compiler fxc or dxc: d3d (Direct3D), vulkan (Vulkan); without the option it is d3d). The output is named by the compiler; run 'cs2x targets'.";
 
     [Fact]
     public void The_graphics_APIs_are_a_table_of_the_target_hlsl_and_of_no_other()
@@ -267,8 +267,8 @@ public sealed class TargetTests
             Assert.Null(none);
         }
 
-        // Direct3D is what is built, and what a shader is for without the option. Vulkan and OpenGL are known by name only.
-        Assert.Equal(new[] { ("d3d", "Direct3D", true), ("vulkan", "Vulkan", false), ("opengl", "OpenGL", false) }, HlslCompiler.Target.GraphicsApis.Select(api => (api.Name, api.Description, api.Supported)));
+        // Direct3D is what a shader is for without the option, and Vulkan what dxc compiles one for as SPIR-V. OpenGL is known by name only.
+        Assert.Equal(new[] { ("d3d", "Direct3D", true), ("vulkan", "Vulkan", true), ("opengl", "OpenGL", false) }, HlslCompiler.Target.GraphicsApis.Select(api => (api.Name, api.Description, api.Supported)));
         Assert.Same(HlslCompiler.GraphicsApis[0], HlslCompiler.Target.DefaultGraphicsApi);
         Assert.Same(HlslCompiler.GraphicsApis[0], HlslCompiler.DefaultGraphicsApi);
         Assert.Equal("--target", BuildSelection.GraphicsApiOption);
@@ -450,7 +450,7 @@ public sealed class TargetTests
         string[] targetLines = targets.Output.Split('\n');
         Assert.EndsWith("; architecture (--arch): none; named by: --compiler javac; versions (--compiler): javac-25", targetLines.Single(line => line.StartsWith("java ", StringComparison.Ordinal)));
         Assert.EndsWith("; architecture (--arch): none; named by: --compiler cpython; versions (--compiler): cpython-3.4, cpython-2.7", targetLines.Single(line => line.StartsWith("python ", StringComparison.Ordinal)));
-        Assert.EndsWith("; architecture (--arch): hlsl; named by: --compiler fxc or dxc; graphics APIs (--target): d3d; versions (--arch): hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1", targetLines.Single(line => line.StartsWith("hlsl ", StringComparison.Ordinal)));
+        Assert.EndsWith("; architecture (--arch): hlsl; named by: --compiler fxc or dxc; graphics APIs (--target): d3d, vulkan; versions (--arch): hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1", targetLines.Single(line => line.StartsWith("hlsl ", StringComparison.Ordinal)));
         Assert.Contains("\nFor the target java, --compiler javac is javac-25 (Java SE 25 and later).\n", targets.Output);
         Assert.Contains("\nFor the target python, --compiler cpython is cpython-3.4 (Python 3, version 3.4 and later).\n", targets.Output);
         Assert.Contains("\nFor the target hlsl, --arch hlsl, and no --arch, is hlsl-5.0 (HLSL 5.0: shader model 5.0, Direct3D 11).\n", targets.Output);
@@ -502,7 +502,7 @@ public sealed class TargetTests
         // "--target" is the graphics API of a shader build, and is said not to name the output.
         Assert.Contains("\n      --target <api>         the graphics API the shaders of a shader build are\n", help.Output);
         Assert.Contains(" (--compiler javac, not --target java).\n", help.Output);
-        Assert.Equal(2, help.Output.Split("--target").Length - 1);
+        Assert.Equal(3, help.Output.Split("--target").Length - 1); // the option, the command line for Vulkan, and what it is not
         Assert.DoesNotContain("--std", help.Output);
         Assert.Contains("\n  -c, --compiler <name>      the tool that takes the output, which is also what says\n", help.Output);
         Assert.Contains("\n      --source-only          write the output and do not run the compiler: the C\n", help.Output);

@@ -42,7 +42,7 @@ public static class HlslBuilder
         var files = new List<string>();
         bool missing = false;
 
-        if (HlslToolchain.CannotCompile(emit.Version, options.Compiler) is string refusal)
+        if (HlslToolchain.CannotCompile(emit.Version, options.Compiler, emit.Api) is string refusal)
         {
             diagnostics.Add(CompilerDiagnostic.Error(HlslCompiler.PlatformErrorId, refusal));
             return new HlslBuildResult(diagnostics, files, false);
@@ -53,13 +53,14 @@ public static class HlslBuilder
         {
             ShaderStageInfo[] stages = shader.Metadata.Stages ?? Array.Empty<ShaderStageInfo>();
             var programs = new List<ShaderProgram>();
+            HlslVulkanBindings? vulkan = emit.Api == ShaderApi.Vulkan ? HlslVulkanBindings.Of(shader.Metadata) : null;
             foreach (ShaderStageInfo stage in stages)
             {
-                string? compiler = HlslToolchain.CompilerFor(stage.Profile, options.Compiler);
+                string? compiler = HlslToolchain.CompilerFor(stage.Profile, options.Compiler, emit.Api);
                 if (compiler == null)
                 {
                     missing = true;
-                    string message = HlslToolchain.MissingMessage(stage.Profile, options.Compiler);
+                    string message = HlslToolchain.MissingMessage(stage.Profile, options.Compiler, emit.Api);
                     if (reported.Add(message)) diagnostics.Add(CompilerDiagnostic.Error(HlslCompiler.BuildErrorId, message));
                     continue;
                 }
@@ -68,11 +69,18 @@ public static class HlslBuilder
                 string compiled = Path.Combine(emit.OutputDirectory, shader.Name + (stage.Stage == ShaderStage.Vertex ? ".vs" : ".ps") + ".compiled");
                 try
                 {
-                    var build = new HlslStageBuild(shader.SourceFile, stage.Profile, stage.EntryPoint, compiled) { Debug = options.Debug };
+                    var build = new HlslStageBuild(shader.SourceFile, stage.Profile, stage.EntryPoint, compiled) { Debug = options.Debug, Vulkan = vulkan };
                     ProcessResult result = HlslToolchain.Compile(compiler, build);
                     if (!result.Success || !File.Exists(compiled))
                     {
                         string said = result.TimedOut ? "the compiler did not finish within the time limit" : result.Output.Trim();
+                        if (vulkan != null && HlslToolchain.CannotWriteSpirv(compiler, said) is string noSpirv)
+                        {
+                            // The machine has a dxc, and it is not one for Vulkan: the same for every stage of every shader.
+                            missing = true;
+                            if (reported.Add(noSpirv)) diagnostics.Add(CompilerDiagnostic.Error(HlslCompiler.BuildErrorId, noSpirv));
+                            continue;
+                        }
                         diagnostics.Add(CompilerDiagnostic.Error(HlslCompiler.BuildErrorId,
                             $"{Path.GetFileName(compiler)} did not compile the {(stage.Stage == ShaderStage.Vertex ? "vertex" : "pixel")} function '{stage.EntryPoint}' of shader '{shader.Name}' for {stage.Profile}:{Environment.NewLine}{said}"));
                         continue;

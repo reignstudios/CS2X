@@ -1,5 +1,6 @@
 using CS2X.Core.Platforms;
 using CS2X.Core.Targets;
+using CS2X.Shaders;
 
 namespace CS2X.Emitter.HLSL;
 
@@ -32,11 +33,13 @@ public sealed class HlslEmitterOptions
     public HlslStandard? Standard { get; set; }
 
     /// <summary>
-    /// The graphics API the shaders are compiled for ("cs2x --target d3d"). Null means the one
-    /// of the HLSL target (<see cref="HlslCompiler.DefaultGraphicsApi"/>): Direct3D, the only one
-    /// that is built so far, so nothing of a shader depends on it yet.
+    /// The graphics API the shaders are compiled for ("cs2x --target d3d" or "vulkan";
+    /// <see cref="HlslCompiler.ApiOf"/>): Direct3D, or Vulkan, for which dxc writes each stage
+    /// as SPIR-V. The HLSL that is written is the same for both; what differs is how the
+    /// stages are compiled, and the numbers of the metadata the API goes by (sets, bindings
+    /// and locations for Vulkan).
     /// </summary>
-    public GraphicsApi? Api { get; set; }
+    public ShaderApi Api { get; set; } = ShaderApi.Direct3D;
 
     /// <summary>The compiler that compiles the stages ("cs2x --compiler fxc" or "dxc").</summary>
     public HlslCompilerChoice Compiler { get; set; } = HlslCompilerChoice.Auto;

@@ -251,7 +251,7 @@ public sealed class ShaderBinaryTests
     {
         ShaderBinary binary = ShaderBinaryReader.Read(ShaderBinaryWriter.Write(Sample()));
         string text = ShaderText.Describe(binary);
-        Assert.StartsWith("shader file, format 1\nshader Textured (hlsl 5.0)\nstage vertex: VS, vs_5_0\nstage pixel: PS, ps_5_0\n", text);
+        Assert.StartsWith("shader file, format 2\nshader Textured (hlsl 5.0, Direct3D)\nstage vertex: VS, vs_5_0\nstage pixel: PS, ps_5_0\n", text);
         Assert.EndsWith("program vertex: 301 bytes\nprogram pixel: 96 bytes\n", text);
         Assert.Contains(ShaderText.Describe(binary.Metadata), text);
     }
@@ -307,7 +307,7 @@ public sealed class ShaderBinaryTests
         byte[] second = ShaderBinaryWriter.Write(Sample());
 
         Assert.Equal(first, second);
-        Assert.Equal(new byte[] { (byte)'C', (byte)'S', (byte)'X', (byte)'S', 1, 0 }, first.Take(6).ToArray());
+        Assert.Equal(new byte[] { (byte)'C', (byte)'S', (byte)'X', (byte)'S', 2, 0 }, first.Take(6).ToArray());
         Assert.Equal(".shader", ShaderBinaryFormat.FileExtension);
     }
 
@@ -390,11 +390,89 @@ public sealed class ShaderBinaryTests
     public void A_file_of_a_format_version_the_library_does_not_know_is_refused()
     {
         byte[] bytes = ShaderBinaryWriter.Write(Sample());
-        bytes[4] = 2;
+        bytes[4] = 3;
 
         var exception = Assert.Throws<ShaderBinaryException>(() => ShaderBinaryReader.Read(bytes));
-        Assert.Contains("format version 2", exception.Message);
-        Assert.Contains("reads version 1 only", exception.Message);
+        Assert.Contains("format version 3", exception.Message);
+        Assert.Contains("reads version 2 only", exception.Message);
+
+        // A file of the format before this one, which had no graphics API, is refused as well.
+        bytes[4] = 1;
+        exception = Assert.Throws<ShaderBinaryException>(() => ShaderBinaryReader.Read(bytes));
+        Assert.Contains("format version 1", exception.Message);
+    }
+
+    /// <summary>The sample as a shader for Vulkan: every buffer, texture and sampler has a set and a binding, every element that is no value of the system a location.</summary>
+    private static ShaderMetadataDesc VulkanMetadata()
+    {
+        ShaderMetadataDesc desc = SampleMetadata();
+        desc.Language = "hlsl";
+        desc.LanguageVersion = "6.0";
+        desc.Api = ShaderApi.Vulkan;
+        for (int i = 0; i < desc.VertexInputs.Length; i++) desc.VertexInputs[i].Location = i;
+        desc.VertexOutputs[0].Location = -1;
+        desc.VertexOutputs[1].Location = 0;
+        desc.PixelOutputs[0].Location = 1;
+        desc.ConstantsSet = 0;
+        desc.ConstantsBinding = 0;
+        for (int i = 0; i < desc.ConstantBuffers.Length; i++)
+        {
+            desc.ConstantBuffers[i].Set = 0;
+            desc.ConstantBuffers[i].Binding = 1 + i;
+        }
+        for (int i = 0; i < desc.Textures.Length; i++)
+        {
+            desc.Textures[i].Set = 1;
+            desc.Textures[i].Binding = 3 + i;
+        }
+        desc.Samplers[0].Set = 2;
+        desc.Samplers[0].Binding = 5;
+        return desc;
+    }
+
+    [Fact]
+    public void The_graphics_API_and_its_sets_bindings_and_locations_are_read_back()
+    {
+        ShaderMetadata direct3D = ShaderBinaryReader.ReadMetadata(ShaderBinaryWriter.Write(Sample()));
+        Assert.Equal(ShaderApi.Direct3D, direct3D.Api);
+
+        ShaderMetadata metadata = ShaderBinaryReader.ReadMetadata(ShaderBinaryWriter.Write(new ShaderBinaryDesc { Metadata = VulkanMetadata() }));
+        Assert.Equal(ShaderApi.Vulkan, metadata.Api);
+        Assert.Equal(new[] { 0, 1, 2 }, metadata.VertexInputs.Select(each => each.Location));
+        Assert.Equal(new[] { -1, 0 }, metadata.VertexOutputs.Select(each => each.Location));
+        Assert.Equal(1, metadata.PixelOutputs[0].Location);
+        Assert.Equal((0, 0), (metadata.ConstantsSet, metadata.ConstantsBinding));
+        Assert.Equal(new[] { (0, 1), (0, 2) }, metadata.ConstantBuffers.Select(each => (each.Set, each.Binding)));
+        Assert.Equal(new[] { (1, 3), (1, 4) }, metadata.Textures.Select(each => (each.Set, each.Binding)));
+        Assert.Equal((2, 5), (metadata.Samplers[0].Set, metadata.Samplers[0].Binding));
+
+        // The slots the shader was written with are still there: a program for Vulkan goes by the bindings.
+        Assert.Equal(new[] { 1, 2 }, metadata.ConstantBuffers.Select(each => each.Slot));
+        Assert.Equal(3, metadata.Samplers[0].Slot);
+
+        ShaderMetadataDesc openGL = SampleMetadata();
+        openGL.Api = ShaderApi.OpenGL;
+        Assert.Equal(ShaderApi.OpenGL, ShaderBinaryReader.ReadMetadata(ShaderBinaryWriter.Write(new ShaderBinaryDesc { Metadata = openGL })).Api);
+    }
+
+    [Fact]
+    public void The_text_of_a_shader_names_its_graphics_API_and_what_that_API_binds_by()
+    {
+        string text = ShaderText.Describe(ShaderBinaryReader.ReadMetadata(ShaderBinaryWriter.Write(new ShaderBinaryDesc { Metadata = VulkanMetadata() })));
+        Assert.StartsWith("shader Textured (hlsl 6.0, Vulkan)\n", text);
+        Assert.Contains("vertex input UV: float2 TEXCOORD0, stream 0, offset 12, location 1\n", text);
+        Assert.Contains("vertex output Position: float4 SV_Position0, offset 0\n", text);
+        Assert.Contains("vertex output UV: float2 TEXCOORD3, offset 16, location 0\n", text);
+        Assert.Contains("pixel output Color: float4 SV_Target1, offset 0, location 1\n", text);
+        Assert.Contains("constant buffer Material: slot 2, set 0 binding 2, 96 bytes, vertex and pixel\n", text);
+        Assert.Contains("constants: slot 0, set 0 binding 0, 80 bytes\n", text);
+        Assert.Contains("texture Sheets: Texture2DArray, slot 5, set 1 binding 4, vertex and pixel\n", text);
+        Assert.Contains("sampler DiffuseSampler: slot 3, set 2 binding 5, pixel, of texture Diffuse\n", text);
+
+        // Direct3D binds by the slots alone, and its text has nothing more.
+        string direct3D = ShaderText.Describe(ShaderBinaryReader.ReadMetadata(ShaderBinaryWriter.Write(Sample())));
+        Assert.DoesNotContain("binding", direct3D);
+        Assert.DoesNotContain("location", direct3D);
     }
 
     [Fact]

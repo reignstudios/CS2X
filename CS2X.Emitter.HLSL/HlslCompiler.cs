@@ -4,6 +4,7 @@ using CS2X.Core.Platforms;
 using CS2X.Core.Projects;
 using CS2X.Core.Targets;
 using CS2X.IntermediateSyntax;
+using CS2X.Shaders;
 using Microsoft.CodeAnalysis.Diagnostics;
 
 namespace CS2X.Emitter.HLSL;
@@ -34,18 +35,28 @@ public static class HlslCompiler
     public static HlslStandard DefaultStandard { get; } = (HlslStandard)LanguageStandards.Find(DefaultStandardName)!;
 
     /// <summary>
-    /// The graphics APIs of "cs2x --target", a table: Direct3D is the one the shaders are
-    /// compiled for today, and the default. Vulkan and OpenGL are known by name and refused as
-    /// not supported yet: each needs output of its own (SPIR-V from dxc, GLSL), and becomes a
-    /// build by its row saying so and the emitter and the toolchain reading
-    /// <see cref="HlslEmitterOptions.Api"/>.
+    /// The graphics APIs of "cs2x --target", a table: Direct3D is the default, and Vulkan is
+    /// what dxc compiles a shader of HLSL 6.0 for as SPIR-V (<see cref="HlslToolchain.CannotCompile"/>
+    /// says which version and which compiler). OpenGL is known by name and refused: its shaders
+    /// are GLSL, which is the target of the compilers "driver" and "glslc".
     /// </summary>
     public static IReadOnlyList<GraphicsApi> GraphicsApis { get; } = new[]
     {
         new GraphicsApi("d3d", "Direct3D", Supported: true),
-        new GraphicsApi("vulkan", "Vulkan", Supported: false),
+        new GraphicsApi("vulkan", "Vulkan", Supported: true),
         new GraphicsApi("opengl", "OpenGL", Supported: false)
     };
+
+    /// <summary>The graphics API of the command line as the emitter and the file of a shader name it. Null is the one of a command line without "--target".</summary>
+    public static ShaderApi ApiOf(GraphicsApi? api)
+    {
+        return (api ?? DefaultGraphicsApi).Name switch
+        {
+            "vulkan" => ShaderApi.Vulkan,
+            "opengl" => ShaderApi.OpenGL,
+            _ => ShaderApi.Direct3D
+        };
+    }
 
     /// <summary>The graphics API of a command line without "--target": Direct3D.</summary>
     public static GraphicsApi DefaultGraphicsApi { get; } = GraphicsApis[0];
@@ -123,7 +134,7 @@ public static class HlslCompiler
         string? refusal = platform == null ? null : Target.CannotBuildFor(platform);
         if (refusal == null && options != null)
         {
-            refusal = HlslToolchain.CannotCompile(new HlslVersion(options.Standard ?? DefaultStandard), options.Compiler);
+            refusal = HlslToolchain.CannotCompile(new HlslVersion(options.Standard ?? DefaultStandard), options.Compiler, options.Api);
         }
         return refusal == null ? null : new HlslCompileResult(new[] { CompilerDiagnostic.Error(PlatformErrorId, refusal) }, null);
     }

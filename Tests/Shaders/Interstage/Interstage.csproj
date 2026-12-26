@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Shaders whose pixel function reads another struct than the vertex function returns, with
+    every value where the vertex function writes it. Direct3D hands a value over by its
+    semantic, Vulkan by its location: both take these shaders.
+  -->
+
+</Project>

@@ -71,6 +71,9 @@ internal sealed partial class HlslShaderWriter
         /// <summary>The first constant register (c) before HLSL 4.0.</summary>
         public int Register { get; set; } = -1;
 
+        /// <summary>The binding of a buffer, a texture or a sampler where the graphics API binds by one (Vulkan), or -1.</summary>
+        public int Binding { get; set; } = -1;
+
         public ShaderStages Stages { get; set; }
 
         /// <summary>The value the class gives the field, as HLSL, or null.</summary>
@@ -108,6 +111,7 @@ internal sealed partial class HlslShaderWriter
     private readonly IRProgram _program;
     private readonly IRRoot _root;
     private readonly HlslVersion _version;
+    private readonly ShaderApi _api;
     private readonly HlslNames _names = new();
 
     /// <summary>The class of the shader and the classes it derives from, the first base first.</summary>
@@ -138,11 +142,18 @@ internal sealed partial class HlslShaderWriter
     private int _constantsSize;
     private bool _hasLooseConstants;
 
-    public HlslShaderWriter(IRProgram program, IRRoot root, HlslVersion version)
+    /// <summary>The binding of the buffer of the loose constants where the graphics API binds by one (Vulkan), or -1.</summary>
+    private int _constantsBinding = -1;
+
+    /// <summary>The descriptor set of everything a shader for Vulkan binds: there is one.</summary>
+    private const int DescriptorSet = 0;
+
+    public HlslShaderWriter(IRProgram program, IRRoot root, HlslVersion version, ShaderApi api = ShaderApi.Direct3D)
     {
         _program = program;
         _root = root;
         _version = version;
+        _api = api;
     }
 
     private string ShaderName => _root.Type.Name;
@@ -548,6 +559,7 @@ internal sealed partial class HlslShaderWriter
                 }
             }
             _constantsSize = HlslLayout.Align(offset);
+            if (_api == ShaderApi.Vulkan) Bind();
         }
         else
         {
@@ -569,7 +581,30 @@ internal sealed partial class HlslShaderWriter
             if (field.InitialValue == null || field.Constants.Count != 1) continue;
             ShaderConstant constant = field.Constants[0];
             constant.DefaultValue = HlslLayout.Bytes(constant.Type, field.InitialValue, !_version.HasConstantBuffers);
+
+            // For Vulkan the last column of a matrix is filled up as the others are.
+            if (constant.DefaultValue.Length < constant.Size) Array.Resize(ref constant.DefaultValue, constant.Size);
             field.Constants[0] = constant;
+        }
+    }
+
+    /// <summary>
+    /// Vulkan. A buffer, a texture and a sampler are bound by a descriptor set and a binding in
+    /// it, and a binding is one thing whatever its kind, where Direct3D counts each kind by
+    /// itself (b2, t2 and s2 are three things). So each gets a binding of its own, all in one
+    /// set (<see cref="DescriptorSet"/>), counted from 0 without a gap: the buffers in the
+    /// order of their slots, the one of the loose constants first, which is slot 0; then the
+    /// textures in the order of theirs, then the samplers. The HLSL is the same as for
+    /// Direct3D, registers included: dxc is told the binding of each register when it compiles
+    /// a stage (<see cref="HlslVulkanBindings"/>).
+    /// </summary>
+    private void Bind()
+    {
+        int next = 0;
+        if (_hasLooseConstants) _constantsBinding = next++;
+        foreach (FieldKind kind in new[] { FieldKind.Buffer, FieldKind.Texture, FieldKind.Sampler })
+        {
+            foreach (ShaderField field in _fieldOrder.Where(field => field.Kind == kind).OrderBy(field => field.Slot)) field.Binding = next++;
         }
     }
 
@@ -613,7 +648,8 @@ internal sealed partial class HlslShaderWriter
             };
             if (_version.HasConstantBuffers)
             {
-                constant.Offset = HlslLayout.PlaceInBuffer(value, arrayLength, ref offset, out int size) - origin;
+                int start = HasBlockLayout ? HlslLayout.PlaceInBlock(value, arrayLength, ref offset, out int size) : HlslLayout.PlaceInBuffer(value, arrayLength, ref offset, out size);
+                constant.Offset = start - origin;
                 constant.Size = size;
             }
             else
@@ -651,19 +687,45 @@ internal sealed partial class HlslShaderWriter
 
     private void FlattenMembers(ShaderField field, string prefix, IRType type, ref int offset, List<ShaderConstant> constants, int origin)
     {
-        if (_version.HasConstantBuffers) offset = HlslLayout.Align(offset);
+        int alignment = HasBlockLayout ? BlockAlignment(type) : HlslLayout.RegisterSize;
+        if (_version.HasConstantBuffers) offset = HlslLayout.RoundUp(offset, alignment);
         foreach (IRField member in type.Fields)
         {
-            IRType memberType = member.Type;
-            int length = 0;
-            if (memberType.Kind == IRTypeKind.Array)
-            {
-                length = Attribute(member.Attributes, "ArrayLength")?.Int32(0) ?? 0;
-                if (length <= 0) throw Error($"field '{member.Name}' of struct '{type.Name}' is an array without a length. HLSL has no array without one: write [ArrayLength(n)] on the field.");
-                memberType = memberType.ElementType!;
-            }
+            IRType memberType = MemberType(type, member, out int length);
             Flatten(field, prefix + FieldName(member), memberType, length, ref offset, constants, origin);
         }
+
+        // For Vulkan a struct is filled up to where the next one could start: nothing is packed into what is left of it.
+        if (HasBlockLayout) offset = HlslLayout.RoundUp(offset, alignment);
+    }
+
+    /// <summary>The type of a member of a struct of constants, and for an array the type of its elements and how many it has.</summary>
+    private IRType MemberType(IRType type, IRField member, out int length)
+    {
+        length = 0;
+        if (member.Type.Kind != IRTypeKind.Array) return member.Type;
+        length = Attribute(member.Attributes, "ArrayLength")?.Int32(0) ?? 0;
+        if (length <= 0) throw Error($"field '{member.Name}' of struct '{type.Name}' is an array without a length. HLSL has no array without one: write [ArrayLength(n)] on the field.");
+        return member.Type.ElementType!;
+    }
+
+    /// <summary>
+    /// The buffers of a shader for Vulkan have the layout every device of Vulkan takes
+    /// (std140, <see cref="HlslLayout"/>); those of Direct3D have the packing of HLSL.
+    /// </summary>
+    private bool HasBlockLayout => _api == ShaderApi.Vulkan;
+
+    /// <summary>What the start of a struct is a multiple of in a buffer for Vulkan: of what its members need, and of 16 bytes at least.</summary>
+    private int BlockAlignment(IRType type)
+    {
+        int alignment = HlslLayout.RegisterSize;
+        foreach (IRField member in type.Fields)
+        {
+            IRType memberType = MemberType(type, member, out int length);
+            if (HlslLayout.TryValueType(memberType, out ShaderValueType value)) alignment = Math.Max(alignment, HlslLayout.BlockAlignment(value, length > 0));
+            else if (memberType.Kind == IRTypeKind.Struct && memberType.NativeName == null) alignment = Math.Max(alignment, BlockAlignment(memberType));
+        }
+        return alignment;
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -688,13 +750,18 @@ internal sealed partial class HlslShaderWriter
             Name = ShaderName,
             Language = "hlsl",
             LanguageVersion = _version.Name,
+            Api = _api,
             Stages = stages.ToArray(),
             VertexInputs = _vertexMethod != null ? Inputs(_vertexMethod, StageStruct.VertexInput) : Array.Empty<ShaderElement>(),
             VertexOutputs = _vertexMethod != null ? Outputs(_vertexMethod, StageStruct.Interstage) : _pixelMethod != null ? Inputs(_pixelMethod, StageStruct.Interstage) : Array.Empty<ShaderElement>(),
             PixelOutputs = _pixelMethod != null ? Outputs(_pixelMethod, StageStruct.PixelOutput) : Array.Empty<ShaderElement>(),
             ConstantsSlot = _version.HasConstantBuffers && _hasLooseConstants ? 0 : -1,
-            ConstantsSize = _version.HasConstantBuffers ? _constantsSize : 0
+            ConstantsSize = _version.HasConstantBuffers ? _constantsSize : 0,
+            ConstantsSet = SetOf(_constantsBinding),
+            ConstantsBinding = _constantsBinding
         };
+
+        if (HasLocations && _vertexMethod != null && _pixelMethod != null) CheckInterstage(desc.VertexOutputs, Inputs(_pixelMethod, StageStruct.Interstage));
 
         var loose = new List<ShaderConstant>();
         var buffers = new List<ShaderConstantBuffer>();
@@ -715,6 +782,8 @@ internal sealed partial class HlslShaderWriter
                         Register = _version.HasConstantBuffers ? -1 : field.Register,
                         Size = field.Size,
                         Stages = field.Stages,
+                        Set = SetOf(field.Binding),
+                        Binding = field.Binding,
                         Constants = field.Constants.Select(constant => WithStages(constant, field.Stages)).ToArray()
                     });
                     break;
@@ -730,13 +799,15 @@ internal sealed partial class HlslShaderWriter
                             _ => ShaderTextureKind.Texture2D
                         },
                         Slot = field.Slot,
-                        Stages = field.Stages
+                        Stages = field.Stages,
+                        Set = SetOf(field.Binding),
+                        Binding = field.Binding
                     });
                     break;
                 case FieldKind.Sampler:
                     if (_version.HasConstantBuffers)
                     {
-                        samplers.Add(new ShaderSamplerInfo { Name = field.Name, Slot = field.Slot, Stages = field.Stages, Texture = "" });
+                        samplers.Add(new ShaderSamplerInfo { Name = field.Name, Slot = field.Slot, Stages = field.Stages, Texture = "", Set = SetOf(field.Binding), Binding = field.Binding });
                     }
                     break;
             }
@@ -746,7 +817,7 @@ internal sealed partial class HlslShaderWriter
         foreach (ShaderField texture in _fieldOrder)
         {
             if (texture.Kind != FieldKind.Texture || !_samplerOf.TryGetValue(texture, out ShaderField? sampler)) continue;
-            samplers.Add(new ShaderSamplerInfo { Name = sampler.Name, Slot = texture.Slot, Stages = texture.Stages, Texture = texture.Name });
+            samplers.Add(new ShaderSamplerInfo { Name = sampler.Name, Slot = texture.Slot, Stages = texture.Stages, Texture = texture.Name, Set = -1, Binding = -1 });
         }
 
         desc.Constants = loose.ToArray();
@@ -755,6 +826,9 @@ internal sealed partial class HlslShaderWriter
         desc.Samplers = samplers.ToArray();
         return desc;
     }
+
+    /// <summary>The descriptor set of what has a binding, and -1 for what has none.</summary>
+    private static int SetOf(int binding) => binding >= 0 ? DescriptorSet : -1;
 
     private static ShaderConstant WithStages(ShaderConstant constant, ShaderStages stages)
     {
@@ -777,7 +851,8 @@ internal sealed partial class HlslShaderWriter
     private ShaderElement[] Inputs(IRMethod method, StageStruct role)
     {
         var elements = new List<ShaderElement>();
-        foreach (IRParameter parameter in method.Parameters) AddElements(parameter.Type, role, elements);
+        int location = 0;
+        foreach (IRParameter parameter in method.Parameters) AddElements(parameter.Type, role, elements, ref location);
         return elements.ToArray();
     }
 
@@ -787,16 +862,66 @@ internal sealed partial class HlslShaderWriter
         if (role == StageStruct.PixelOutput && HlslLayout.TryValueType(method.ReturnType, out ShaderValueType color))
         {
             // A pixel function that returns the color itself.
-            elements.Add(new ShaderElement { Name = "Target", Semantic = _version.HasConstantBuffers ? "SV_Target" : "COLOR", SemanticIndex = 0, Type = color });
+            elements.Add(new ShaderElement { Name = "Target", Semantic = _version.HasConstantBuffers ? "SV_Target" : "COLOR", SemanticIndex = 0, Type = color, Location = HasLocations ? 0 : -1 });
         }
         else
         {
-            AddElements(method.ReturnType, role, elements);
+            int location = 0;
+            AddElements(method.ReturnType, role, elements, ref location);
         }
         return elements.ToArray();
     }
 
-    private void AddElements(IRType type, StageStruct role, List<ShaderElement> elements)
+    /// <summary>Vulkan numbers what a stage reads and writes; Direct3D goes by the semantic.</summary>
+    private bool HasLocations => _api == ShaderApi.Vulkan;
+
+    /// <summary>
+    /// The location dxc gives a value of a struct a stage reads or writes, and -1 for one that
+    /// has none. A color the pixel function writes is at the location of its number
+    /// (SV_Target1: 1). Every other value takes the next free ones in the order of the struct:
+    /// one for each row of a matrix, and two for each row of 64-bit numbers with more than two
+    /// of them. A value the API keeps itself (SV_Position, SV_Depth, every other SV_ semantic)
+    /// has no location.
+    /// </summary>
+    private int LocationOf(Semantic? semantic, ShaderValueType value, StageStruct role, ref int next)
+    {
+        if (!HasLocations) return -1;
+        string name = semantic?.Name ?? "";
+        if (role == StageStruct.PixelOutput && name.Equals("SV_Target", StringComparison.OrdinalIgnoreCase)) return semantic!.Value.Index;
+        if (name.StartsWith("SV_", StringComparison.OrdinalIgnoreCase)) return -1;
+        int location = next;
+        next += value.Rows * (value.ScalarSize == 8 && value.Columns > 2 ? 2 : 1);
+        return location;
+    }
+
+    /// <summary>
+    /// Vulkan hands a value from the vertex function to the pixel function by its location,
+    /// where Direct3D goes by the semantic. With one struct for both, the locations are the same.
+    /// With two structs they are those of each struct, so every value the pixel function reads
+    /// has to be where the vertex function writes it: anything else would be drawn with the
+    /// values mixed up, and no compiler says so.
+    /// </summary>
+    private void CheckInterstage(ShaderElement[] written, ShaderElement[] read)
+    {
+        foreach (ShaderElement element in read)
+        {
+            if (element.Location < 0) continue;
+            string semantic = element.Semantic + element.SemanticIndex.ToString(CultureInfo.InvariantCulture);
+            int at = Array.FindIndex(written, each => each.Location >= 0 && each.SemanticIndex == element.SemanticIndex && each.Semantic.Equals(element.Semantic, StringComparison.OrdinalIgnoreCase));
+            if (at < 0)
+            {
+                throw Error($"the pixel function reads '{element.Name}' ({semantic}), which the vertex function does not return.");
+            }
+            ShaderElement source = written[at];
+            if (source.Location != element.Location || source.Type != element.Type)
+            {
+                throw Error($"for Vulkan the pixel function reads '{element.Name}' ({semantic}) as {element.Type} at location {element.Location}, and the vertex function returns it as {source.Type} at location {source.Location}: " +
+                    "Vulkan hands a value over by its location, which is its place in the struct. Use one struct for both functions, or two with the same fields in the same order.");
+            }
+        }
+    }
+
+    private void AddElements(IRType type, StageStruct role, List<ShaderElement> elements, ref int location)
     {
         if (type.Kind != IRTypeKind.Struct || type.NativeName != null) return;
         var offsets = new Dictionary<int, int>();
@@ -813,7 +938,8 @@ internal sealed partial class HlslShaderWriter
                 SemanticIndex = semantic?.Index ?? 0,
                 Type = value,
                 Stream = stream,
-                Offset = offset
+                Offset = offset,
+                Location = LocationOf(semantic, value, role, ref location)
             });
             offsets[stream] = offset + (value.ComponentCount * 4);
         }

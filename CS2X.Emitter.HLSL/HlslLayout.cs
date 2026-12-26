@@ -17,6 +17,15 @@ namespace CS2X.Emitter.HLSL;
 /// members follow these rules; an array starts on one, and so does each of its elements, the
 /// last of which is not padded. What follows a struct or an array is packed straight after it.
 ///
+/// For Vulkan the buffers have the layout every device of Vulkan takes, std140 of OpenGL, which
+/// dxc is told to use (<see cref="HlslVulkanBindings"/>): a scalar starts at a multiple of its
+/// size, a vector of two at a multiple of two scalars, one of three or four at a multiple of
+/// four. A matrix is its columns, an array its elements, and each of those starts at a multiple
+/// of 16 bytes (32 for vectors of three or four 64-bit numbers) and is filled up to the next.
+/// A struct starts at a multiple of 16 bytes, or of what its members need where that is more,
+/// and is filled up likewise. Nothing is packed into what is left of an array, a matrix or a
+/// struct, which is where the layout differs from the one of Direct3D.
+///
 /// HLSL before 4.0, in the constant registers: a register is four floats. A scalar or a vector
 /// takes one, a matrix one for each column, an array those of its elements, a struct those of
 /// its members. The offset of a value is its first register times 16.
@@ -136,6 +145,38 @@ internal static class HlslLayout
             start = (aligned % RegisterSize) + one > RegisterSize ? Align(aligned) : aligned;
             size = one;
         }
+        offset = start + size;
+        return start;
+    }
+
+    public static int RoundUp(int offset, int alignment) => (offset + alignment - 1) / alignment * alignment;
+
+    /// <summary>
+    /// What the start of a value is a multiple of in a buffer for Vulkan (std140): of its size
+    /// for a scalar, of two scalars for a vector of two, of four for one of three or four. A
+    /// matrix is aligned as its columns are, and a column and an element of an array at 16
+    /// bytes at least.
+    /// </summary>
+    public static int BlockAlignment(ShaderValueType type, bool inArray)
+    {
+        int scalar = ScalarSize(type);
+
+        // A matrix is kept by columns: each is a vector of as many numbers as the matrix has rows.
+        int components = type.IsMatrix ? type.Rows : type.Columns;
+        int alignment = components == 1 ? scalar : components == 2 ? 2 * scalar : 4 * scalar;
+        return type.IsMatrix || inArray ? RoundUp(alignment, RegisterSize) : alignment;
+    }
+
+    /// <summary>
+    /// Puts a value, or an array of them, into a buffer for Vulkan (std140) from
+    /// <paramref name="offset"/> on: returns where it starts, and moves the offset behind it.
+    /// </summary>
+    public static int PlaceInBlock(ShaderValueType type, int arrayLength, ref int offset, out int size)
+    {
+        int alignment = BlockAlignment(type, arrayLength > 0);
+        int one = type.IsMatrix ? type.Columns * alignment : arrayLength > 0 ? alignment : type.Columns * ScalarSize(type);
+        size = one * Math.Max(1, arrayLength);
+        int start = RoundUp(offset, alignment);
         offset = start + size;
         return start;
     }

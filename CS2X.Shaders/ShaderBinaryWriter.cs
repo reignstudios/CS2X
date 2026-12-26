@@ -94,6 +94,7 @@ namespace CS2X.Shaders
             WriteText(output, desc.Name);
             WriteText(output, desc.Language);
             WriteText(output, desc.LanguageVersion);
+            output.Add((byte)desc.Api);
 
             ShaderStageInfo[] stages = desc.Stages ?? Array.Empty<ShaderStageInfo>();
             WriteCount(output, stages.Length, "stages");
@@ -117,12 +118,16 @@ namespace CS2X.Shaders
                 WriteInt32(output, buffer.Register);
                 WriteInt32(output, buffer.Size);
                 output.Add((byte)buffer.Stages);
+                WriteInt32(output, buffer.Set);
+                WriteInt32(output, buffer.Binding);
                 WriteConstants(output, buffer.Constants, "constants of a buffer");
             }
 
             WriteConstants(output, desc.Constants, "constants");
             WriteInt32(output, desc.ConstantsSlot);
             WriteInt32(output, desc.ConstantsSize);
+            WriteInt32(output, desc.ConstantsSet);
+            WriteInt32(output, desc.ConstantsBinding);
 
             ShaderTextureInfo[] textures = desc.Textures ?? Array.Empty<ShaderTextureInfo>();
             WriteCount(output, textures.Length, "textures");
@@ -132,6 +137,8 @@ namespace CS2X.Shaders
                 output.Add((byte)texture.Kind);
                 WriteInt32(output, texture.Slot);
                 output.Add((byte)texture.Stages);
+                WriteInt32(output, texture.Set);
+                WriteInt32(output, texture.Binding);
             }
 
             ShaderSamplerInfo[] samplers = desc.Samplers ?? Array.Empty<ShaderSamplerInfo>();
@@ -142,6 +149,8 @@ namespace CS2X.Shaders
                 WriteInt32(output, sampler.Slot);
                 output.Add((byte)sampler.Stages);
                 WriteText(output, sampler.Texture);
+                WriteInt32(output, sampler.Set);
+                WriteInt32(output, sampler.Binding);
             }
         }
 
@@ -157,6 +166,7 @@ namespace CS2X.Shaders
                 WriteType(output, element.Type);
                 WriteInt32(output, element.Stream);
                 WriteInt32(output, element.Offset);
+                WriteInt32(output, element.Location);
             }
         }
 

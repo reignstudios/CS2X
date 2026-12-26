@@ -1100,12 +1100,12 @@ public static class Program
         {
             Platform = platform,
             Standard = standard,
-            Api = api,
+            Api = HlslCompiler.ApiOf(api),
             Debug = debug,
             Compiler = compiler switch { "fxc" => HlslCompilerChoice.Fxc, "dxc" => HlslCompilerChoice.Dxc, _ => HlslCompilerChoice.Auto }
         };
-        // Which compiler compiles which version: fxc up to HLSL 5.1, dxc for HLSL 6.0.
-        if (HlslToolchain.CannotCompile(new HlslVersion(standard ?? HlslCompiler.DefaultStandard), options.Compiler) is string cannot)
+        // Which compiler compiles which version, and for which graphics API: fxc up to HLSL 5.1, dxc for HLSL 6.0, and dxc alone for Vulkan.
+        if (HlslToolchain.CannotCompile(new HlslVersion(standard ?? HlslCompiler.DefaultStandard), options.Compiler, options.Api) is string cannot)
         {
             Console.Error.WriteLine("cs2x: " + cannot);
             return ExitUsage;
@@ -1310,6 +1310,11 @@ public static class Program
         Console.WriteLine(HlslToolchain.FindDxc() is string dxc
             ? $"dxc: {dxc} ({HlslToolchain.VersionOf(dxc) ?? "of an unknown version"}); compiles the target {HlslCompiler.Target.Name} for hlsl-6.0"
             : "dxc: not found. " + HlslToolchain.MissingMessage("ps_6_0"));
+
+        // For Vulkan the dxc has to write SPIR-V: the one of the Vulkan SDK, which is looked for in another place.
+        Console.WriteLine(HlslToolchain.FindDxc(CS2X.Shaders.ShaderApi.Vulkan) is string spirv
+            ? $"dxc (Vulkan): {spirv} ({HlslToolchain.VersionOf(spirv) ?? "of an unknown version"}); compiles the target {HlslCompiler.Target.Name} for hlsl-6.0 as SPIR-V"
+            : "dxc (Vulkan): not found. " + HlslToolchain.MissingMessage("ps_6_0", api: CS2X.Shaders.ShaderApi.Vulkan));
         Console.WriteLine(HlslToolchain.FindLegacyFxc() is string legacy
             ? $"fxc /LD: {legacy} ({HlslToolchain.VersionOf(legacy) ?? "of an unknown version"}, DirectX SDK of June 2010); compiles the pixel shaders of hlsl-1.1 to hlsl-1.4"
             : "fxc /LD: not found. " + HlslToolchain.MissingMessage("ps_1_1"));
@@ -1531,11 +1536,12 @@ public static class Program
                                          is compiled with or without it. Not with --run.
                   --target <api>         the graphics API the shaders of a shader build are
                                          compiled for (--compiler fxc or dxc): d3d, which is
-                                         Direct3D and also the default. It is the only one so
-                                         far; vulkan and opengl are refused as not supported
-                                         yet. With any other compiler the option is an error:
-                                         it does not name the output, which the compiler does
-                                         (--compiler javac, not --target java).
+                                         Direct3D and also the default, or vulkan, for which
+                                         dxc writes a shader of HLSL 6.0 as SPIR-V (--compiler
+                                         dxc --arch hlsl-6.0 --target vulkan). opengl is refused
+                                         as not supported yet. With any other compiler the
+                                         option is an error: it does not name the output, which
+                                         the compiler does (--compiler javac, not --target java).
                   --platform <name>      what the program runs on: a system or a host, without
                                          its processor (--arch). It means the same for every
                                          target, and is never a version of a language: that is

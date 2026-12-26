@@ -51,39 +51,74 @@ internal static class HlslTestEnvironment
 
     public static HlslStandard Find(string standard) => Assert.IsType<HlslStandard>(LanguageStandards.Find(standard));
 
-    public static string ProjectDirectory(string project) => Path.Combine(ShadersDirectory, project.Replace('/', Path.DirectorySeparatorChar));
+    private static readonly ConcurrentDictionary<string, string> Changed = new(StringComparer.OrdinalIgnoreCase);
 
-    private static string Folder(string project, string standard) => project.Replace('/', '-') + "-" + standard;
+    public static string ProjectDirectory(string project)
+    {
+        return Changed.TryGetValue(project, out string? directory) ? directory : Path.Combine(ShadersDirectory, project.Replace('/', Path.DirectorySeparatorChar));
+    }
+
+    /// <summary>
+    /// A shader project of the tests with some of its lines changed, as a project of its own
+    /// under artifacts/tests/hlsl/changed: what the helpers here take as the project
+    /// <paramref name="name"/> from then on. The original is not touched.
+    /// </summary>
+    public static string ChangedProject(string project, string name, Func<string, string> change)
+    {
+        return Changed.GetOrAdd(name, _ =>
+        {
+            string original = ProjectDirectory(project);
+            string directory = Path.Combine(ArtifactsDirectory, "changed", name);
+            if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+            Directory.CreateDirectory(directory);
+            foreach (string file in Directory.GetFiles(original, "*.csproj")) File.Copy(file, Path.Combine(directory, Path.GetFileName(file)));
+            foreach (string file in Directory.GetFiles(original, "*.cs")) File.WriteAllLines(Path.Combine(directory, Path.GetFileName(file)), File.ReadAllLines(file).Select(change));
+            File.WriteAllText(Path.Combine(directory, "Directory.Build.props"),
+                File.ReadAllText(Path.Combine(ShadersDirectory, "Directory.Build.props")).Replace(@"$(MSBuildThisFileDirectory)..\..\", TestEnvironment.RepositoryRoot + Path.DirectorySeparatorChar));
+            return directory;
+        });
+    }
+
+    private static string Folder(string project, string standard, ShaderApi api = ShaderApi.Direct3D)
+    {
+        // The folders of Direct3D are named as they were before there was another API.
+        return project.Replace('/', '-') + "-" + standard + (api == ShaderApi.Direct3D ? "" : "-" + api.ToString().ToLowerInvariant());
+    }
+
+    /// <summary>The version of HLSL that is compiled for Vulkan: dxc writes SPIR-V, and it compiles HLSL 6.0.</summary>
+    public const string VulkanStandardName = "hlsl-6.0";
+
+    private static HlslEmitterOptions Options(string standard, ShaderApi api) => new() { Standard = Find(standard), Api = api };
 
     /// <summary>Writes the shaders of a project ("Simple", "Diagnostics/Classes") for a version, once: artifacts/tests/hlsl/Simple-hlsl-5.0.</summary>
-    public static HlslCompileResult Transpile(string project, string standard = StandardName)
+    public static HlslCompileResult Transpile(string project, string standard = StandardName, ShaderApi api = ShaderApi.Direct3D)
     {
-        string folder = Folder(project, standard);
+        string folder = Folder(project, standard, api);
         return Transpiled.GetOrAdd(folder, _ => new Lazy<HlslCompileResult>(() =>
         {
             string output = Path.Combine(ArtifactsDirectory, folder);
             if (Directory.Exists(output)) Directory.Delete(output, recursive: true);
-            return HlslCompiler.Compile(ProjectDirectory(project), output, new HlslEmitterOptions { Standard = Find(standard) });
+            return HlslCompiler.Compile(ProjectDirectory(project), output, Options(standard, api));
         })).Value;
     }
 
     /// <summary>The same, for a project that must be written without an error.</summary>
-    public static HlslEmitResult Emit(string project, string standard = StandardName)
+    public static HlslEmitResult Emit(string project, string standard = StandardName, ShaderApi api = ShaderApi.Direct3D)
     {
-        HlslCompileResult compiled = Transpile(project, standard);
+        HlslCompileResult compiled = Transpile(project, standard, api);
         Assert.True(compiled.Success, string.Join("\n", compiled.Diagnostics));
         return compiled.Emit!;
     }
 
-    public static HlslShaderOutput Shader(string project, string shader, string standard = StandardName)
+    public static HlslShaderOutput Shader(string project, string shader, string standard = StandardName, ShaderApi api = ShaderApi.Direct3D)
     {
-        return Assert.Single(Emit(project, standard).Shaders, each => each.Name == shader);
+        return Assert.Single(Emit(project, standard, api).Shaders, each => each.Name == shader);
     }
 
     /// <summary>The HLSL of one shader of a project.</summary>
-    public static string Source(string project, string shader, string standard = StandardName)
+    public static string Source(string project, string shader, string standard = StandardName, ShaderApi api = ShaderApi.Direct3D)
     {
-        return File.ReadAllText(Shader(project, shader, standard).SourceFile);
+        return File.ReadAllText(Shader(project, shader, standard, api).SourceFile);
     }
 
     /// <summary>
@@ -91,35 +126,53 @@ internal static class HlslTestEnvironment
     /// written as the file of a shader without programs and read back. It needs no compiler,
     /// and it is the same whether or not another test has built the shader.
     /// </summary>
-    public static ShaderMetadata Metadata(string project, string shader, string standard = StandardName)
+    public static ShaderMetadata Metadata(string project, string shader, string standard = StandardName, ShaderApi api = ShaderApi.Direct3D)
     {
-        return ShaderBinaryReader.ReadMetadata(ShaderBinaryWriter.Write(new ShaderBinaryDesc { Metadata = Shader(project, shader, standard).Metadata }));
+        return ShaderBinaryReader.ReadMetadata(ShaderBinaryWriter.Write(new ShaderBinaryDesc { Metadata = Shader(project, shader, standard, api).Metadata }));
     }
 
     /// <summary>The file of one shader of a project, built as "cs2x --compiler fxc" or "dxc" builds it and read back. Skips the test without the compiler of the version.</summary>
-    public static ShaderBinary Binary(string project, string shader, string standard = StandardName)
+    public static ShaderBinary Binary(string project, string shader, string standard = StandardName, ShaderApi api = ShaderApi.Direct3D)
     {
-        SkipWithoutCompiler(standard);
-        HlslBuildResult built = Build(project, standard);
+        SkipWithoutCompiler(standard, api);
+        HlslBuildResult built = Build(project, standard, api);
         Assert.True(built.Success, string.Join("\n", built.Diagnostics));
-        return ShaderBinaryReader.Read(Shader(project, shader, standard).BinaryFile);
+        return ShaderBinaryReader.Read(Shader(project, shader, standard, api).BinaryFile);
     }
 
-    /// <summary>Skips the test when a stage of the version has no compiler on this machine.</summary>
-    public static void SkipWithoutCompiler(string standard)
+    /// <summary>Skips the test when a stage of the version has no compiler for the graphics API on this machine.</summary>
+    public static void SkipWithoutCompiler(string standard, ShaderApi api = ShaderApi.Direct3D)
     {
         var version = new HlslVersion(Find(standard));
         foreach (string profile in new[] { version.VertexProfile, version.PixelProfile })
         {
-            Assert.SkipWhen(HlslToolchain.CompilerFor(profile) == null, HlslToolchain.MissingMessage(profile));
+            Assert.SkipWhen(HlslToolchain.CompilerFor(profile, api: api) == null, HlslToolchain.MissingMessage(profile, api: api));
         }
+        if (api == ShaderApi.Vulkan) Assert.SkipUnless(VulkanCompilerWritesSpirv.Value, HlslToolchain.MissingMessage(version.VertexProfile, api: api));
     }
 
-    /// <summary>Compiles the stages of the shaders of a project and writes the file of each shader, once, as "cs2x --compiler fxc" or "dxc" does.</summary>
-    public static HlslBuildResult Build(string project, string standard = StandardName)
+    /// <summary>
+    /// True when the dxc that was found for Vulkan writes SPIR-V. One that does not (CS2X_DXC
+    /// naming the dxc of the Windows SDK, or that one alone on PATH) is a machine without the
+    /// compiler: what the build says then has a test of its own.
+    /// </summary>
+    private static readonly Lazy<bool> VulkanCompilerWritesSpirv = new(() =>
     {
-        HlslEmitResult emit = Emit(project, standard);
-        return Built.GetOrAdd(Folder(project, standard), _ => new Lazy<HlslBuildResult>(() => HlslBuilder.Build(emit, new HlslEmitterOptions { Standard = Find(standard) }))).Value;
+        string? compiler = HlslToolchain.FindDxc(ShaderApi.Vulkan);
+        if (compiler == null) return false;
+        string folder = Path.Combine(ArtifactsDirectory, "spirv-probe");
+        Directory.CreateDirectory(folder);
+        string source = Path.Combine(folder, "probe.hlsl");
+        File.WriteAllText(source, "float4 main() : SV_Target { return 0; }\n");
+        var build = new HlslStageBuild(source, "ps_6_0", "main", Path.Combine(folder, "probe.spv")) { Vulkan = HlslVulkanBindings.Of(default) };
+        return HlslToolchain.Compile(compiler, build).Success;
+    });
+
+    /// <summary>Compiles the stages of the shaders of a project and writes the file of each shader, once, as "cs2x --compiler fxc" or "dxc" does.</summary>
+    public static HlslBuildResult Build(string project, string standard = StandardName, ShaderApi api = ShaderApi.Direct3D)
+    {
+        HlslEmitResult emit = Emit(project, standard, api);
+        return Built.GetOrAdd(Folder(project, standard, api), _ => new Lazy<HlslBuildResult>(() => HlslBuilder.Build(emit, Options(standard, api)))).Value;
     }
 
     /// <summary>

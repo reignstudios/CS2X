@@ -17,6 +17,13 @@ namespace CS2X.Shaders
         /// <summary>The version of that language: "5.0".</summary>
         public string LanguageVersion;
 
+        /// <summary>
+        /// The graphics API the shader was built for. It says what a program of the file is
+        /// (<see cref="ShaderProgram.Code"/>) and which of the numbers here the API goes by:
+        /// slots and semantics for Direct3D, sets, bindings and locations for Vulkan.
+        /// </summary>
+        public ShaderApi Api;
+
         public ShaderStageInfo[] Stages;
 
         /// <summary>The vertex stream: what the vertex stage reads for each vertex.</summary>
@@ -43,6 +50,12 @@ namespace CS2X.Shaders
 
         /// <summary>The size of that buffer in bytes, or 0.</summary>
         public int ConstantsSize;
+
+        /// <summary>The descriptor set of that buffer, where the graphics API has them (Vulkan), or -1.</summary>
+        public int ConstantsSet;
+
+        /// <summary>The binding of that buffer in <see cref="ConstantsSet"/>, where the graphics API has them (Vulkan), or -1.</summary>
+        public int ConstantsBinding;
 
         public ShaderTextureInfo[] Textures;
         public ShaderSamplerInfo[] Samplers;

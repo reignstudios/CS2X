@@ -2,6 +2,22 @@ using System;
 
 namespace CS2X.Shaders
 {
+    /// <summary>
+    /// The graphics API a shader was built for: what takes the programs of its file to create
+    /// the stages, and what its slots, bindings and locations are numbers of.
+    /// </summary>
+    public enum ShaderApi : byte
+    {
+        /// <summary>Direct3D. A program is what fxc or dxc wrote for the stage.</summary>
+        Direct3D = 0,
+
+        /// <summary>Vulkan. A program is the SPIR-V module of the stage.</summary>
+        Vulkan = 1,
+
+        /// <summary>OpenGL, OpenGL ES and WebGL. A program is the GLSL source of the stage as UTF-8 text, which the driver compiles.</summary>
+        OpenGL = 2
+    }
+
     /// <summary>A stage of a shader program.</summary>
     public enum ShaderStage : byte
     {
@@ -136,6 +152,17 @@ namespace CS2X.Shaders
 
         /// <summary>The offset of the element in bytes, among the elements of its stream in the order they are declared.</summary>
         public int Offset;
+
+        /// <summary>
+        /// The location of the element, where the graphics API numbers what a stage reads and
+        /// writes (Vulkan, and OpenGL where its shader language can say so): the number a
+        /// vertex attribute is described with, and the number of the color attachment a pixel
+        /// output is written to. A matrix takes one location for each of its rows from this one
+        /// on. -1 where the API has no such number (Direct3D, which goes by
+        /// <see cref="Semantic"/>) and for a value the API keeps itself (the position the
+        /// vertex stage writes, the depth).
+        /// </summary>
+        public int Location;
     }
 
     /// <summary>
@@ -201,6 +228,13 @@ namespace CS2X.Shaders
         public int Size;
 
         public ShaderStages Stages;
+
+        /// <summary>The descriptor set of the buffer, where the graphics API has them (Vulkan), or -1.</summary>
+        public int Set;
+
+        /// <summary>The binding of the buffer in <see cref="Set"/>, where the graphics API has them (Vulkan), or -1.</summary>
+        public int Binding;
+
         public ShaderConstant[] Constants;
     }
 
@@ -213,6 +247,12 @@ namespace CS2X.Shaders
         public int Slot;
 
         public ShaderStages Stages;
+
+        /// <summary>The descriptor set of the texture, where the graphics API has them (Vulkan), or -1.</summary>
+        public int Set;
+
+        /// <summary>The binding of the texture in <see cref="Set"/>, where the graphics API has them (Vulkan), or -1.</summary>
+        public int Binding;
     }
 
     public struct ShaderSamplerInfo
@@ -229,5 +269,11 @@ namespace CS2X.Shaders
         /// for each texture and both are bound together. Empty where a sampler stands for itself.
         /// </summary>
         public string Texture;
+
+        /// <summary>The descriptor set of the sampler, where the graphics API has them (Vulkan), or -1.</summary>
+        public int Set;
+
+        /// <summary>The binding of the sampler in <see cref="Set"/>, where the graphics API has them (Vulkan), or -1.</summary>
+        public int Binding;
     }
 }

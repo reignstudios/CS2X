@@ -52,15 +52,20 @@ public sealed class HlslShaderOutput
 
 public sealed class HlslEmitResult
 {
-    public HlslEmitResult(string outputDirectory, HlslVersion version, IReadOnlyList<HlslShaderOutput> shaders)
+    public HlslEmitResult(string outputDirectory, HlslVersion version, ShaderApi api, IReadOnlyList<HlslShaderOutput> shaders)
     {
         OutputDirectory = outputDirectory;
         Version = version;
+        Api = api;
         Shaders = shaders;
     }
 
     public string OutputDirectory { get; }
     public HlslVersion Version { get; }
+
+    /// <summary>The graphics API the shaders were written for, which their stages are compiled for.</summary>
+    public ShaderApi Api { get; }
+
     public IReadOnlyList<HlslShaderOutput> Shaders { get; }
 }
 
@@ -103,6 +108,7 @@ public static class HlslEmitter
     {
         options ??= new HlslEmitterOptions();
         var version = new HlslVersion(options.Standard ?? HlslCompiler.DefaultStandard);
+        if (HlslToolchain.CannotCompile(version, options.Compiler, options.Api) is string refusal) throw new HlslEmitException(refusal);
         if (program.Roots.Count == 0)
         {
             throw new HlslEmitException($"Project '{project.Name}' has no shader to write: no class that derives from CS2X.Shader is marked [ShaderEmit].");
@@ -118,7 +124,7 @@ public static class HlslEmitter
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (IRRoot root in program.Roots)
         {
-            var writer = new HlslShaderWriter(program, root, version);
+            var writer = new HlslShaderWriter(program, root, version, options.Api);
             string source = writer.Write();
             string name = HlslNames.Identifier(root.Type.Name);
             if (!names.Add(name))
@@ -140,6 +146,6 @@ public static class HlslEmitter
             // The file of the shader from an earlier build is not of this source.
             File.Delete(output.BinaryFile);
         }
-        return new HlslEmitResult(outputDirectory, version, written.Select(each => each.Output).ToList());
+        return new HlslEmitResult(outputDirectory, version, options.Api, written.Select(each => each.Output).ToList());
     }
 }

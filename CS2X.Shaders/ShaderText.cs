@@ -28,7 +28,7 @@ namespace CS2X.Shaders
         public static string Describe(in ShaderMetadata metadata)
         {
             var text = new StringBuilder();
-            text.Append("shader ").Append(metadata.Name).Append(" (").Append(metadata.Language).Append(' ').Append(metadata.LanguageVersion).Append(")\n");
+            text.Append("shader ").Append(metadata.Name).Append(" (").Append(metadata.Language).Append(' ').Append(metadata.LanguageVersion).Append(", ").Append(ApiName(metadata.Api)).Append(")\n");
 
             foreach (ShaderStageInfo stage in metadata.Stages)
             {
@@ -37,14 +37,17 @@ namespace CS2X.Shaders
                 text.Append('\n');
             }
 
-            Elements(text, "vertex input", metadata.VertexInputs, streams: true);
-            Elements(text, "vertex output", metadata.VertexOutputs, streams: false);
-            Elements(text, "pixel output", metadata.PixelOutputs, streams: false);
+            // Direct3D has no sets, bindings or locations: what the fields hold there is not written.
+            bool bound = metadata.Api != ShaderApi.Direct3D;
+            Elements(text, "vertex input", metadata.VertexInputs, streams: true, bound);
+            Elements(text, "vertex output", metadata.VertexOutputs, streams: false, bound);
+            Elements(text, "pixel output", metadata.PixelOutputs, streams: false, bound);
 
             foreach (ShaderConstantBuffer buffer in metadata.ConstantBuffers)
             {
                 text.Append("constant buffer ").Append(buffer.Name).Append(": ");
                 text.Append(buffer.Slot >= 0 ? "slot " + Number(buffer.Slot) : "register " + Number(buffer.Register));
+                if (bound) Binding(text, buffer.Set, buffer.Binding);
                 text.Append(", ").Append(Number(buffer.Size)).Append(" bytes, ").Append(Stages(buffer.Stages)).Append('\n');
                 foreach (ShaderConstant constant in buffer.Constants) Constant(text, "  ", constant);
             }
@@ -52,7 +55,16 @@ namespace CS2X.Shaders
             if (metadata.Constants.Length > 0)
             {
                 text.Append("constants: ");
-                text.Append(metadata.ConstantsSlot >= 0 ? "slot " + Number(metadata.ConstantsSlot) + ", " + Number(metadata.ConstantsSize) + " bytes" : "set by register");
+                if (metadata.ConstantsSlot >= 0)
+                {
+                    text.Append("slot ").Append(Number(metadata.ConstantsSlot));
+                    if (bound) Binding(text, metadata.ConstantsSet, metadata.ConstantsBinding);
+                    text.Append(", ").Append(Number(metadata.ConstantsSize)).Append(" bytes");
+                }
+                else
+                {
+                    text.Append("set by register");
+                }
                 text.Append('\n');
                 foreach (ShaderConstant constant in metadata.Constants) Constant(text, "  ", constant);
             }
@@ -60,25 +72,47 @@ namespace CS2X.Shaders
             foreach (ShaderTextureInfo texture in metadata.Textures)
             {
                 text.Append("texture ").Append(texture.Name).Append(": ").Append(texture.Kind.ToString()).Append(", slot ").Append(Number(texture.Slot));
+                if (bound) Binding(text, texture.Set, texture.Binding);
                 text.Append(", ").Append(Stages(texture.Stages)).Append('\n');
             }
             foreach (ShaderSamplerInfo sampler in metadata.Samplers)
             {
-                text.Append("sampler ").Append(sampler.Name).Append(": slot ").Append(Number(sampler.Slot)).Append(", ").Append(Stages(sampler.Stages));
+                text.Append("sampler ").Append(sampler.Name).Append(": slot ").Append(Number(sampler.Slot));
+                if (bound) Binding(text, sampler.Set, sampler.Binding);
+                text.Append(", ").Append(Stages(sampler.Stages));
                 if (sampler.Texture.Length > 0) text.Append(", of texture ").Append(sampler.Texture);
                 text.Append('\n');
             }
             return text.ToString();
         }
 
-        private static void Elements(StringBuilder text, string kind, ShaderElement[] elements, bool streams)
+        private static void Elements(StringBuilder text, string kind, ShaderElement[] elements, bool streams, bool bound)
         {
             foreach (ShaderElement element in elements)
             {
                 text.Append(kind).Append(' ').Append(element.Name).Append(": ").Append(element.Type.ToString()).Append(' ');
                 text.Append(element.Semantic).Append(Number(element.SemanticIndex));
                 if (streams) text.Append(", stream ").Append(Number(element.Stream));
-                text.Append(", offset ").Append(Number(element.Offset)).Append('\n');
+                text.Append(", offset ").Append(Number(element.Offset));
+                if (bound && element.Location >= 0) text.Append(", location ").Append(Number(element.Location));
+                text.Append('\n');
+            }
+        }
+
+        /// <summary>", set 0 binding 3" where the graphics API binds by them.</summary>
+        private static void Binding(StringBuilder text, int set, int binding)
+        {
+            if (binding >= 0) text.Append(", set ").Append(Number(set)).Append(" binding ").Append(Number(binding));
+        }
+
+        private static string ApiName(ShaderApi api)
+        {
+            switch (api)
+            {
+                case ShaderApi.Direct3D: return "Direct3D";
+                case ShaderApi.Vulkan: return "Vulkan";
+                case ShaderApi.OpenGL: return "OpenGL";
+                default: return "graphics API " + Number((int)api);
             }
         }
 
