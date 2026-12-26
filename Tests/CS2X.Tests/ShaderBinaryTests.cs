@@ -331,6 +331,11 @@ public sealed class ShaderBinaryTests
         ShaderBinary read = ShaderBinaryReader.Read(stream);
         Assert.Equal(2, read.Metadata.ConstantBuffers.Length);
         Assert.Equal(desc.Programs[0].Code, read.Programs[0].Code);
+
+        // A stream is read to its end, however much of it one read returns.
+        desc.Programs[1].Code = Code(300000, 3);
+        using var large = new MemoryStream(ShaderBinaryWriter.Write(desc));
+        Assert.Equal(desc.Programs[1].Code, ShaderBinaryReader.Read(large).Programs[1].Code);
     }
 
     [Fact]
@@ -494,5 +499,46 @@ public sealed class ShaderBinaryTests
         var references = typeof(ShaderBinary).Assembly.GetReferencedAssemblies().Select(name => name.Name).ToList();
         Assert.DoesNotContain(references, name => name != null && name.StartsWith("CS2X", StringComparison.Ordinal));
         Assert.DoesNotContain(references, name => name != null && name.StartsWith("Microsoft.CodeAnalysis", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// The source of the library is C# 2.0 (AGENTS.md, "HLSL target"): the project names that
+    /// language version, so the compiler refuses anything newer, and every file of it parses as
+    /// C# 2.0. The project is still built for the .NET of CS2X.
+    /// </summary>
+    [Fact]
+    public void The_library_is_written_in_CSharp_2()
+    {
+        string directory = Path.Combine(TestEnvironment.RepositoryRoot, "CS2X.Shaders");
+        string project = File.ReadAllText(Path.Combine(directory, "CS2X.Shaders.csproj"));
+        Assert.Contains("<LangVersion>ISO-2</LangVersion>", project);
+        Assert.Contains("<TargetFramework>net10.0</TargetFramework>", project);
+
+        var options = new Microsoft.CodeAnalysis.CSharp.CSharpParseOptions(Microsoft.CodeAnalysis.CSharp.LanguageVersion.CSharp2);
+        string[] files = Directory.GetFiles(directory, "*.cs", SearchOption.TopDirectoryOnly);
+        Assert.NotEmpty(files);
+        foreach (string file in files)
+        {
+            var tree = Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(File.ReadAllText(file), options, file);
+            Assert.Empty(tree.GetDiagnostics().Select(diagnostic => diagnostic.ToString()));
+        }
+    }
+
+    /// <summary>
+    /// The binary file is the one form the library saves and loads: no public member of it
+    /// writes a shader as text or reads one from text. (ShaderText, which prints a shader for
+    /// the tests, is in the tests.)
+    /// </summary>
+    [Fact]
+    public void The_library_has_the_binary_format_alone()
+    {
+        Type[] types = typeof(ShaderBinary).Assembly.GetExportedTypes();
+        Assert.Null(typeof(ShaderBinary).Assembly.GetType("CS2X.Shaders.ShaderText"));
+        Assert.Contains(typeof(ShaderBinaryWriter), types);
+        Assert.Contains(typeof(ShaderBinaryReader), types);
+        foreach (System.Reflection.MethodInfo method in typeof(ShaderBinaryWriter).GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static))
+        {
+            Assert.NotEqual(typeof(string), method.ReturnType);
+        }
     }
 }

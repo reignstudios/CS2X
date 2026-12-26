@@ -79,41 +79,91 @@ namespace CS2X.Shaders
             Columns = (byte)columns;
         }
 
-        public static ShaderValueType ScalarOf(ShaderScalarType scalar) => new ShaderValueType(scalar, 1, 1);
-        public static ShaderValueType Vector(ShaderScalarType scalar, int components) => new ShaderValueType(scalar, 1, components);
-        public static ShaderValueType Matrix(ShaderScalarType scalar, int rows, int columns) => new ShaderValueType(scalar, rows, columns);
+        public static ShaderValueType ScalarOf(ShaderScalarType scalar)
+        {
+            return new ShaderValueType(scalar, 1, 1);
+        }
+
+        public static ShaderValueType Vector(ShaderScalarType scalar, int components)
+        {
+            return new ShaderValueType(scalar, 1, components);
+        }
+
+        public static ShaderValueType Matrix(ShaderScalarType scalar, int rows, int columns)
+        {
+            return new ShaderValueType(scalar, rows, columns);
+        }
 
         /// <summary>The number of scalars in a value.</summary>
-        public int ComponentCount => Rows * Columns;
+        public int ComponentCount
+        {
+            get { return Rows * Columns; }
+        }
 
-        public bool IsScalar => Rows == 1 && Columns == 1;
-        public bool IsVector => Rows == 1 && Columns > 1;
-        public bool IsMatrix => Rows > 1;
+        public bool IsScalar
+        {
+            get { return Rows == 1 && Columns == 1; }
+        }
 
-        public bool Equals(ShaderValueType other) => Scalar == other.Scalar && Rows == other.Rows && Columns == other.Columns;
-        public override bool Equals(object obj) => obj is ShaderValueType other && Equals(other);
-        public override int GetHashCode() => ((int)Scalar << 16) | (Rows << 8) | Columns;
-        public static bool operator ==(ShaderValueType left, ShaderValueType right) => left.Equals(right);
-        public static bool operator !=(ShaderValueType left, ShaderValueType right) => !left.Equals(right);
+        public bool IsVector
+        {
+            get { return Rows == 1 && Columns > 1; }
+        }
+
+        public bool IsMatrix
+        {
+            get { return Rows > 1; }
+        }
+
+        public bool Equals(ShaderValueType other)
+        {
+            return Scalar == other.Scalar && Rows == other.Rows && Columns == other.Columns;
+        }
+
+        public override bool Equals(object obj)
+        {
+            return obj is ShaderValueType && Equals((ShaderValueType)obj);
+        }
+
+        public override int GetHashCode()
+        {
+            return ((int)Scalar << 16) | (Rows << 8) | Columns;
+        }
+
+        public static bool operator ==(ShaderValueType left, ShaderValueType right)
+        {
+            return left.Equals(right);
+        }
+
+        public static bool operator !=(ShaderValueType left, ShaderValueType right)
+        {
+            return !left.Equals(right);
+        }
 
         /// <summary>The bytes one scalar of the value takes: 8 for a double and a 64-bit integer, 4 for every other.</summary>
-        public int ScalarSize => Scalar == ShaderScalarType.Double || Scalar == ShaderScalarType.Int64 || Scalar == ShaderScalarType.UInt64 ? 8 : 4;
+        public int ScalarSize
+        {
+            get { return Scalar == ShaderScalarType.Double || Scalar == ShaderScalarType.Int64 || Scalar == ShaderScalarType.UInt64 ? 8 : 4; }
+        }
 
         /// <summary>The type as shader languages write it: "float", "float4", "int2", "float4x4", "int64_t".</summary>
         public override string ToString()
         {
-            string name = Scalar switch
+            string name;
+            switch (Scalar)
             {
-                ShaderScalarType.Bool => "bool",
-                ShaderScalarType.Int => "int",
-                ShaderScalarType.UInt => "uint",
-                ShaderScalarType.Double => "double",
-                ShaderScalarType.Int64 => "int64_t",
-                ShaderScalarType.UInt64 => "uint64_t",
-                _ => "float"
-            };
+                case ShaderScalarType.Bool: name = "bool"; break;
+                case ShaderScalarType.Int: name = "int"; break;
+                case ShaderScalarType.UInt: name = "uint"; break;
+                case ShaderScalarType.Double: name = "double"; break;
+                case ShaderScalarType.Int64: name = "int64_t"; break;
+                case ShaderScalarType.UInt64: name = "uint64_t"; break;
+                default: name = "float"; break;
+            }
             if (IsScalar) return name;
-            return IsVector ? name + Columns : name + Rows + "x" + Columns;
+            string columns = Columns.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            if (IsVector) return name + columns;
+            return name + Rows.ToString(System.Globalization.CultureInfo.InvariantCulture) + "x" + columns;
         }
     }
 

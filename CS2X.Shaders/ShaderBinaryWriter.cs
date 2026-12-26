@@ -10,33 +10,39 @@ namespace CS2X.Shaders
     {
         /// <summary>The bytes of the file. Needs no file system.</summary>
         /// <exception cref="ArgumentException">Two programs are for one stage, or a text or a list is longer than the format holds.</exception>
-        public static byte[] Write(in ShaderBinaryDesc desc)
+        public static byte[] Write(ShaderBinaryDesc desc)
         {
-            ShaderProgram[] programs = desc.Programs ?? Array.Empty<ShaderProgram>();
-            if (programs.Length > ShaderBinaryFormat.MaxCount) throw new ArgumentException($"The file of a shader holds at most {ShaderBinaryFormat.MaxCount} programs; there are {programs.Length}.");
+            ShaderProgram[] programs = desc.Programs ?? new ShaderProgram[0];
+            if (programs.Length > ShaderBinaryFormat.MaxCount)
+            {
+                throw new ArgumentException("The file of a shader holds at most " + Number(ShaderBinaryFormat.MaxCount) + " programs; there are " + Number(programs.Length) + ".");
+            }
             for (int i = 0; i < programs.Length; i++)
             {
                 for (int j = 0; j < i; j++)
                 {
-                    if (programs[j].Stage == programs[i].Stage) throw new ArgumentException($"The file of a shader holds one program for a stage; two are for the stage {programs[i].Stage}.");
+                    if (programs[j].Stage == programs[i].Stage)
+                    {
+                        throw new ArgumentException("The file of a shader holds one program for a stage; two are for the stage " + programs[i].Stage.ToString() + ".");
+                    }
                 }
             }
 
-            var metadata = new List<byte>(512);
+            List<byte> metadata = new List<byte>(512);
             WriteMetadata(metadata, desc.Metadata);
 
             // The header, then the metadata, then the programs, each part at a multiple of 8.
             int position = Align(ShaderBinaryFormat.HeaderSize + programs.Length * ShaderBinaryFormat.ProgramEntrySize);
             int metadataStart = position;
             position = checked(position + metadata.Count);
-            var starts = new int[programs.Length];
+            int[] starts = new int[programs.Length];
             for (int i = 0; i < programs.Length; i++)
             {
                 starts[i] = Align(position);
-                position = checked(starts[i] + (programs[i].Code?.Length ?? 0));
+                position = checked(starts[i] + SizeOf(programs[i].Code));
             }
 
-            var output = new List<byte>(position);
+            List<byte> output = new List<byte>(position);
             output.Add(ShaderBinaryFormat.Magic0);
             output.Add(ShaderBinaryFormat.Magic1);
             output.Add(ShaderBinaryFormat.Magic2);
@@ -53,7 +59,7 @@ namespace CS2X.Shaders
                 output.Add(0);
                 output.Add(0);
                 WriteInt32(output, starts[i]);
-                WriteInt32(output, programs[i].Code?.Length ?? 0);
+                WriteInt32(output, SizeOf(programs[i].Code));
             }
 
             Fill(output, metadataStart);
@@ -66,17 +72,28 @@ namespace CS2X.Shaders
             return output.ToArray();
         }
 
-        public static void Write(in ShaderBinaryDesc desc, Stream stream)
+        public static void Write(ShaderBinaryDesc desc, Stream stream)
         {
-            if (stream == null) throw new ArgumentNullException(nameof(stream));
+            if (stream == null) throw new ArgumentNullException("stream");
             byte[] data = Write(desc);
             stream.Write(data, 0, data.Length);
         }
 
-        public static void Write(in ShaderBinaryDesc desc, string path)
+        public static void Write(ShaderBinaryDesc desc, string path)
         {
-            if (path == null) throw new ArgumentNullException(nameof(path));
+            if (path == null) throw new ArgumentNullException("path");
             File.WriteAllBytes(path, Write(desc));
+        }
+
+        /// <summary>The bytes of a program; one that is null is saved as none.</summary>
+        private static int SizeOf(byte[] code)
+        {
+            return code == null ? 0 : code.Length;
+        }
+
+        private static string Number(int value)
+        {
+            return value.ToString(System.Globalization.CultureInfo.InvariantCulture);
         }
 
         private static int Align(int position)
@@ -89,14 +106,14 @@ namespace CS2X.Shaders
             while (output.Count < until) output.Add(0);
         }
 
-        private static void WriteMetadata(List<byte> output, in ShaderMetadataDesc desc)
+        private static void WriteMetadata(List<byte> output, ShaderMetadataDesc desc)
         {
             WriteText(output, desc.Name);
             WriteText(output, desc.Language);
             WriteText(output, desc.LanguageVersion);
             output.Add((byte)desc.Api);
 
-            ShaderStageInfo[] stages = desc.Stages ?? Array.Empty<ShaderStageInfo>();
+            ShaderStageInfo[] stages = desc.Stages ?? new ShaderStageInfo[0];
             WriteCount(output, stages.Length, "stages");
             foreach (ShaderStageInfo stage in stages)
             {
@@ -109,7 +126,7 @@ namespace CS2X.Shaders
             WriteElements(output, desc.VertexOutputs, "vertex outputs");
             WriteElements(output, desc.PixelOutputs, "pixel outputs");
 
-            ShaderConstantBuffer[] buffers = desc.ConstantBuffers ?? Array.Empty<ShaderConstantBuffer>();
+            ShaderConstantBuffer[] buffers = desc.ConstantBuffers ?? new ShaderConstantBuffer[0];
             WriteCount(output, buffers.Length, "constant buffers");
             foreach (ShaderConstantBuffer buffer in buffers)
             {
@@ -129,7 +146,7 @@ namespace CS2X.Shaders
             WriteInt32(output, desc.ConstantsSet);
             WriteInt32(output, desc.ConstantsBinding);
 
-            ShaderTextureInfo[] textures = desc.Textures ?? Array.Empty<ShaderTextureInfo>();
+            ShaderTextureInfo[] textures = desc.Textures ?? new ShaderTextureInfo[0];
             WriteCount(output, textures.Length, "textures");
             foreach (ShaderTextureInfo texture in textures)
             {
@@ -141,7 +158,7 @@ namespace CS2X.Shaders
                 WriteInt32(output, texture.Binding);
             }
 
-            ShaderSamplerInfo[] samplers = desc.Samplers ?? Array.Empty<ShaderSamplerInfo>();
+            ShaderSamplerInfo[] samplers = desc.Samplers ?? new ShaderSamplerInfo[0];
             WriteCount(output, samplers.Length, "samplers");
             foreach (ShaderSamplerInfo sampler in samplers)
             {
@@ -156,7 +173,7 @@ namespace CS2X.Shaders
 
         private static void WriteElements(List<byte> output, ShaderElement[] elements, string what)
         {
-            elements ??= Array.Empty<ShaderElement>();
+            if (elements == null) elements = new ShaderElement[0];
             WriteCount(output, elements.Length, what);
             foreach (ShaderElement element in elements)
             {
@@ -172,7 +189,7 @@ namespace CS2X.Shaders
 
         private static void WriteConstants(List<byte> output, ShaderConstant[] constants, string what)
         {
-            constants ??= Array.Empty<ShaderConstant>();
+            if (constants == null) constants = new ShaderConstant[0];
             WriteCount(output, constants.Length, what);
             foreach (ShaderConstant constant in constants)
             {
@@ -184,7 +201,7 @@ namespace CS2X.Shaders
                 WriteInt32(output, constant.Register);
                 WriteInt32(output, constant.RegisterCount);
                 output.Add((byte)constant.Stages);
-                byte[] value = constant.DefaultValue ?? Array.Empty<byte>();
+                byte[] value = constant.DefaultValue ?? new byte[0];
                 WriteInt32(output, value.Length);
                 output.AddRange(value);
             }
@@ -199,14 +216,20 @@ namespace CS2X.Shaders
 
         private static void WriteCount(List<byte> output, int count, string what)
         {
-            if (count > ShaderBinaryFormat.MaxCount) throw new ArgumentException($"The file of a shader holds at most {ShaderBinaryFormat.MaxCount} {what}; there are {count}.");
+            if (count > ShaderBinaryFormat.MaxCount)
+            {
+                throw new ArgumentException("The file of a shader holds at most " + Number(ShaderBinaryFormat.MaxCount) + " " + what + "; there are " + Number(count) + ".");
+            }
             WriteUInt16(output, count);
         }
 
         private static void WriteText(List<byte> output, string text)
         {
             byte[] bytes = Encoding.UTF8.GetBytes(text ?? "");
-            if (bytes.Length > ShaderBinaryFormat.MaxCount) throw new ArgumentException($"A text of the file of a shader is at most {ShaderBinaryFormat.MaxCount} bytes long; one is {bytes.Length}.");
+            if (bytes.Length > ShaderBinaryFormat.MaxCount)
+            {
+                throw new ArgumentException("A text of the file of a shader is at most " + Number(ShaderBinaryFormat.MaxCount) + " bytes long; one is " + Number(bytes.Length) + ".");
+            }
             WriteUInt16(output, bytes.Length);
             output.AddRange(bytes);
         }

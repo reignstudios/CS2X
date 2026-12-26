@@ -1,15 +1,18 @@
 using System.Globalization;
 using System.Text;
+using CS2X.Shaders;
 
-namespace CS2X.Shaders
+namespace CS2X.Tests
 {
     /// <summary>
     /// A shader as text a person reads: one line for each stage, element, constant buffer,
     /// constant, texture and sampler, and for the file of a shader one more for each compiled
-    /// program. It is for tools, logs and tests. The file of a shader itself is binary
-    /// (<see cref="ShaderBinaryFormat"/>), and nothing reads this text back.
+    /// program. The tests compare it with the expected metadata of a shader project
+    /// (<c>*.metadata.txt</c>). It is no format: <c>CS2X.Shaders</c> saves and loads a shader
+    /// as its binary file alone (<see cref="ShaderBinaryFormat"/>) and has no text form, so
+    /// this lives with the tests, and nothing reads the text back.
     /// </summary>
-    public static class ShaderText
+    internal static class ShaderText
     {
         /// <summary>The file of a shader: its format version, its metadata, and the stage and the size of each compiled program.</summary>
         public static string Describe(in ShaderBinary binary)

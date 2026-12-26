@@ -13,10 +13,26 @@
     It is an ordinary .NET library with no dependency, for the .NET version every project of
     CS2X is built for, so that an application can reference it as it is. Nothing of CS2X is
     needed to use it. (Building it for other .NET runtimes is for a publishing script, later.)
+
+    The binary file is the one form a shader is saved in and loaded from: the library has no
+    text format, and nothing that writes a shader as text.
+
+    Its C# is C# 2.0 (a decision of the owner, so that its source compiles with the oldest
+    compilers and runtimes a program that loads shaders may be built with), and the compiler
+    holds it to that: LangVersion ISO-2 is the C# 2.0 of ISO/IEC 23270:2006, and anything
+    newer is error CS8022 or its like. So no var, no lambda, no LINQ, no extension method, no
+    automatic property, no object or collection initializer, no expression-bodied member, no
+    string interpolation, no nameof, no ?. and no ??=, no "in" parameter, no pattern, no
+    switch expression, no default without its type, no optional or named argument. What C#
+    2.0 has is there to use: generics, static classes, nullable value types, ??, default(T),
+    anonymous methods, iterators. The language version is not the .NET version: the project
+    stays on the .NET of CS2X. The compiler does not check which members of .NET the code
+    calls, so that is a habit and not a rule of the build: the code keeps to what .NET 2.0
+    had (new T[0] and no Array.Empty, a loop and no Stream.CopyTo).
   -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
-    <LangVersion>latest</LangVersion>
+    <LangVersion>ISO-2</LangVersion>
     <Nullable>disable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
     <RootNamespace>CS2X.Shaders</RootNamespace>

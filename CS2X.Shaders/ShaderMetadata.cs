@@ -73,7 +73,7 @@ namespace CS2X.Shaders
                     return true;
                 }
             }
-            info = default;
+            info = default(ShaderStageInfo);
             return false;
         }
 
@@ -118,7 +118,7 @@ namespace CS2X.Shaders
                 }
             }
             buffer = -1;
-            constant = default;
+            constant = default(ShaderConstant);
             return false;
         }
 
