@@ -1,0 +1,19 @@
+HalfConvert 5 - 6 6
+Fp16 5 fp16 92 92
+Fp16Fml 5 fp16fml 12 12
+Bf16 5 bf16 15 15
+I8mm 5 i8mm 13 13
+Fcma 5 fcma 22 22 6
+Jscvt 5 jscvt 1 1 6
+Frintts 5 frintts 20 20 6
+Lut 5 lut 8 8
+Faminmax 5 faminmax 6 6
+Sha512 5 sha3 4 4
+Sm3 5 sm4 7 7
+SveAes 5 sveaes 4 4
+SvePmull128 5 svepmull128 2 2
+SveBitperm 5 svebitperm 12 12
+SveI8mm 5 sve,i8mm 7 7
+SveBf16 5 sve,bf16 9 9
+Sme 5 sme2 11 11
+SmeF64f64 5 smef64f64 4 4

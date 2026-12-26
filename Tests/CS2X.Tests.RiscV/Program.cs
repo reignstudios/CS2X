@@ -192,6 +192,11 @@ else if (set == "simd")
                 if (name == build.Name) Add("Simd/Accelerated", build, mode, $"accelerated: {SimdTests.Accelerates(build, toolchain, asks)}\ndot: 30\n");
             }
             Add("Simd/Registers", build, mode, SimdTests.ExpectedRegisters(build, toolchain));
+            // The classes of System.Runtime.Intrinsics.Extensions.RiscV: every method, held to the recorded numbers.
+            if (mode == COutputMode.SingleFile && !build.Stress && !build.Gnu)
+            {
+                Add(SimdTests.IntrinsicsExtensionsRiscV, build, mode, SimdTests.ExpectedOfIntrinsics(SimdTests.IntrinsicsExtensionsRiscV, build));
+            }
         }
     }
 }

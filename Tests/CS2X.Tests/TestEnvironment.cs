@@ -635,6 +635,17 @@ internal static class TestEnvironment
     private const uint ArmSve2InstructionsAvailable = 47;
     private const uint ArmSveSha3InstructionsAvailable = 55;
     private const uint ArmSveSm4InstructionsAvailable = 56;
+    private const uint ArmJscvtInstructionsAvailable = 44;
+    private const uint ArmSveAesInstructionsAvailable = 49;
+    private const uint ArmSvePmull128InstructionsAvailable = 50;
+    private const uint ArmSveBitpermInstructionsAvailable = 51;
+    private const uint ArmSveBf16InstructionsAvailable = 52;
+    private const uint ArmSveI8mmInstructionsAvailable = 57;
+    private const uint ArmSha3InstructionsAvailable = 64;
+    private const uint ArmSha512InstructionsAvailable = 65;
+    private const uint ArmI8mmInstructionsAvailable = 66;
+    private const uint ArmFp16InstructionsAvailable = 67;
+    private const uint ArmBf16InstructionsAvailable = 68;
 
     [DllImport("kernel32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -665,7 +676,7 @@ internal static class TestEnvironment
         ["dp"] = (new[] { "asimddp" }, new[] { "hw.optional.arm.FEAT_DotProd" }),
         ["sha"] = (new[] { "sha1", "sha2" }, new[] { "hw.optional.arm.FEAT_SHA1", "hw.optional.arm.FEAT_SHA256" }),
         ["rdm"] = (new[] { "asimdrdm" }, new[] { "hw.optional.arm.FEAT_RDM" }),
-        ["sha3"] = (new[] { "sha3" }, new[] { "hw.optional.arm.FEAT_SHA3" }),
+        ["sha3"] = (new[] { "sha3", "sha512" }, new[] { "hw.optional.arm.FEAT_SHA3", "hw.optional.arm.FEAT_SHA512" }),
         ["sve"] = (new[] { "sve" }, Array.Empty<string>()),
         ["sve2"] = (new[] { "sve2" }, Array.Empty<string>()),
         ["svesha3"] = (new[] { "svesha3" }, Array.Empty<string>()),
@@ -676,7 +687,15 @@ internal static class TestEnvironment
         ["jscvt"] = (new[] { "jscvt" }, new[] { "hw.optional.arm.FEAT_JSCVT" }),
         ["frintts"] = (new[] { "frint" }, new[] { "hw.optional.arm.FEAT_FRINTTS" }),
         ["fp16"] = (new[] { "fphp", "asimdhp" }, new[] { "hw.optional.arm.FEAT_FP16" }),
-        ["fp16fml"] = (new[] { "asimdfhm" }, new[] { "hw.optional.arm.FEAT_FHM" })
+        ["fp16fml"] = (new[] { "asimdfhm" }, new[] { "hw.optional.arm.FEAT_FHM" }),
+        ["sm4"] = (new[] { "sm3", "sm4" }, Array.Empty<string>()),
+        ["lut"] = (new[] { "lut" }, new[] { "hw.optional.arm.FEAT_LUT" }),
+        ["faminmax"] = (new[] { "faminmax" }, new[] { "hw.optional.arm.FEAT_FAMINMAX" }),
+        ["sveaes"] = (new[] { "sveaes" }, Array.Empty<string>()),
+        ["svepmull128"] = (new[] { "svepmull" }, Array.Empty<string>()),
+        ["svebitperm"] = (new[] { "svebitperm" }, Array.Empty<string>()),
+        ["sme2"] = (new[] { "sme2" }, new[] { "hw.optional.arm.FEAT_SME2" }),
+        ["smef64f64"] = (new[] { "smef64f64" }, new[] { "hw.optional.arm.FEAT_SME_F64F64" })
     };
 
     /// <summary>
@@ -685,7 +704,11 @@ internal static class TestEnvironment
     /// built with it is built and not run.
     ///   x64      the processor is asked (CPUID), for every extension.
     ///   ARM64    Linux names them in /proc/cpuinfo and macOS in sysctl; on Windows .NET says
-    ///            it for the ones it has classes for, and the system for SVE and SVE2.
+    ///            it for the ones it has classes for, and the system (IsProcessorFeaturePresent)
+    ///            for the ones it has a number for. It has none for the complex numbers, the
+    ///            rounding of ARMv8.5 and the widening products of half precision: a processor
+    ///            of ARMv9 has the first two (ARMv8.5-A requires them), and one from ARMv8.4
+    ///            on has the third when it has half precision arithmetic.
     ///   RISC-V   Linux names them in /proc/cpuinfo ("isa"), and the registers of 256 bits
     ///            are <see cref="MachineVectorBits"/>.
     /// </summary>
@@ -740,6 +763,18 @@ internal static class TestEnvironment
                         "sve2" => IsProcessorFeaturePresent(ArmSve2InstructionsAvailable),
                         "svesha3" => IsProcessorFeaturePresent(ArmSveSha3InstructionsAvailable),
                         "svesm4" => IsProcessorFeaturePresent(ArmSveSm4InstructionsAvailable),
+                        // Windows has no number for SM4 on NEON registers; a processor with SM4 on SVE registers has it.
+                        "sm4" => IsProcessorFeaturePresent(ArmSveSm4InstructionsAvailable),
+                        "sveaes" => IsProcessorFeaturePresent(ArmSveAesInstructionsAvailable),
+                        "svepmull128" => IsProcessorFeaturePresent(ArmSvePmull128InstructionsAvailable),
+                        "svebitperm" => IsProcessorFeaturePresent(ArmSveBitpermInstructionsAvailable),
+                        "sha3" => IsProcessorFeaturePresent(ArmSha3InstructionsAvailable) && IsProcessorFeaturePresent(ArmSha512InstructionsAvailable),
+                        "i8mm" => IsProcessorFeaturePresent(ArmI8mmInstructionsAvailable),
+                        "bf16" => IsProcessorFeaturePresent(ArmBf16InstructionsAvailable),
+                        "fp16" => IsProcessorFeaturePresent(ArmFp16InstructionsAvailable),
+                        "fp16fml" => IsProcessorFeaturePresent(ArmFp16InstructionsAvailable) && MachineIsArmV9.Value,
+                        "jscvt" => IsProcessorFeaturePresent(ArmJscvtInstructionsAvailable),
+                        "fcma" or "frintts" => MachineIsArmV9.Value,
                         _ => false
                     };
                 }

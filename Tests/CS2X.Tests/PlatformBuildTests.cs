@@ -769,11 +769,15 @@ public sealed class PlatformBuildTests
         Assert.Contains("GetNativeSystemInfo", imports);
         Assert.Equal(eleven, imports.Contains("IsWow64Process2"));
 
-        ProcessResult run = ProcessRunner.Run(built.ExecutablePath!, Array.Empty<string>(), timeout: TimeSpan.FromMinutes(2));
-        Assert.Equal(0, run.ExitCode);
-        int counted = int.Parse(run.StandardOutput.Trim(), System.Globalization.CultureInfo.InvariantCulture);
-        // GetSystemInfo counts the processors of one group, 64 at most; this machine has one group unless it has more than 64.
-        Assert.Equal(seven ? Environment.ProcessorCount : Math.Min(64, Environment.ProcessorCount), counted);
+        // A program for another processor than this machine's is built and not run (TestEnvironment.RunsHere): it ends itself there.
+        if (TestEnvironment.RunsHere(platform))
+        {
+            ProcessResult run = ProcessRunner.Run(built.ExecutablePath!, Array.Empty<string>(), timeout: TimeSpan.FromMinutes(2));
+            Assert.Equal(0, run.ExitCode);
+            int counted = int.Parse(run.StandardOutput.Trim(), System.Globalization.CultureInfo.InvariantCulture);
+            // GetSystemInfo counts the processors of one group, 64 at most; this machine has one group unless it has more than 64.
+            Assert.Equal(seven ? Environment.ProcessorCount : Math.Min(64, Environment.ProcessorCount), counted);
+        }
 
         // A program with threads, whose collector reads the registers of a thread it has stopped.
         if (!TestEnvironment.Portable) return;

@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The intrinsics classes of CS2X that .NET does not have (System.Runtime.Intrinsics.Extensions.X86, .Arm
+    and .RiscV), for a program that also runs on .NET: the same classes, where IsSupported is false and
+    every method throws PlatformNotSupportedException. It is an ordinary .NET library, compiled against
+    .NET and not against a core library of CS2X: a program on .NET references it, and the same program
+    compiled with CS2X gets the classes of its core library, where the instructions are. CS2X does not
+    compile a project of this name that a program references (ProjectLoader): its classes are the core
+    library's.
+
+    The files of X86, Arm and RiscV are written by a generator from the classes of the core library
+    (CS2X.CoreLib.C/System/Runtime/Intrinsics/Extensions) and are written again when those change; a test
+    holds the two to each other (ExtensionsLibraryTests).
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <RootNamespace />
+    <Deterministic>true</Deterministic>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+</Project>

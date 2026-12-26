@@ -133,6 +133,46 @@
     <CS2XNativeHeader Include="Native\cs2x_intrinsics_x86.h" Feature="intrinsics-x86-x86base" />
     <CS2XNativeHeader Include="Native\cs2x_vectors.h" Feature="intrinsics-x86-x86serialize" />
     <CS2XNativeHeader Include="Native\cs2x_intrinsics_x86.h" Feature="intrinsics-x86-x86serialize" />
+    <!-- extensions (System.Runtime.Intrinsics.Extensions) -->
+    <CS2XNativeHeader Include="Native\cs2x_vectors.h" Feature="intrinsics-x86-avx512bf16" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_x86.h" Feature="intrinsics-x86-avx512bf16" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_x86_extensions.h" Feature="intrinsics-x86-avx512bf16" />
+    <CS2XNativeHeader Include="Native\cs2x_vectors.h" Feature="intrinsics-x86-avx512bitalg" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_x86.h" Feature="intrinsics-x86-avx512bitalg" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_x86_extensions.h" Feature="intrinsics-x86-avx512bitalg" />
+    <CS2XNativeHeader Include="Native\cs2x_vectors.h" Feature="intrinsics-x86-avx512ifma" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_x86.h" Feature="intrinsics-x86-avx512ifma" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_x86_extensions.h" Feature="intrinsics-x86-avx512ifma" />
+    <CS2XNativeHeader Include="Native\cs2x_vectors.h" Feature="intrinsics-x86-avx512vp2intersect" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_x86.h" Feature="intrinsics-x86-avx512vp2intersect" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_x86_extensions.h" Feature="intrinsics-x86-avx512vp2intersect" />
+    <CS2XNativeHeader Include="Native\cs2x_vectors.h" Feature="intrinsics-x86-avx512vpopcntdq" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_x86.h" Feature="intrinsics-x86-avx512vpopcntdq" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_x86_extensions.h" Feature="intrinsics-x86-avx512vpopcntdq" />
+    <CS2XNativeHeader Include="Native\cs2x_vectors.h" Feature="intrinsics-x86-avxifma" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_x86.h" Feature="intrinsics-x86-avxifma" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_x86_extensions.h" Feature="intrinsics-x86-avxifma" />
+    <CS2XNativeHeader Include="Native\cs2x_vectors.h" Feature="intrinsics-x86-avxneconvert" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_x86.h" Feature="intrinsics-x86-avxneconvert" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_x86_extensions.h" Feature="intrinsics-x86-avxneconvert" />
+    <CS2XNativeHeader Include="Native\cs2x_vectors.h" Feature="intrinsics-x86-f16c" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_x86.h" Feature="intrinsics-x86-f16c" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_x86_extensions.h" Feature="intrinsics-x86-f16c" />
+    <CS2XNativeHeader Include="Native\cs2x_vectors.h" Feature="intrinsics-x86-sha" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_x86.h" Feature="intrinsics-x86-sha" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_x86_extensions.h" Feature="intrinsics-x86-sha" />
+    <CS2XNativeHeader Include="Native\cs2x_vectors.h" Feature="intrinsics-x86-sha512" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_x86.h" Feature="intrinsics-x86-sha512" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_x86_extensions.h" Feature="intrinsics-x86-sha512" />
+    <CS2XNativeHeader Include="Native\cs2x_vectors.h" Feature="intrinsics-x86-sm3" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_x86.h" Feature="intrinsics-x86-sm3" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_x86_extensions.h" Feature="intrinsics-x86-sm3" />
+    <CS2XNativeHeader Include="Native\cs2x_vectors.h" Feature="intrinsics-x86-sm4" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_x86.h" Feature="intrinsics-x86-sm4" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_x86_extensions.h" Feature="intrinsics-x86-sm4" />
+    <CS2XNativeHeader Include="Native\cs2x_vectors.h" Feature="intrinsics-x86-vaes" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_x86.h" Feature="intrinsics-x86-vaes" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_x86_extensions.h" Feature="intrinsics-x86-vaes" />
   </ItemGroup>
   <!-- END intrinsics-x86 -->
 
@@ -170,8 +210,81 @@
     <CS2XNativeHeader Include="Native\cs2x_vectors.h" Feature="intrinsics-arm-svesm4" />
     <CS2XNativeHeader Include="Native\cs2x_intrinsics_arm.h" Feature="intrinsics-arm-svesm4" />
     <CS2XNativeHeader Include="Native\cs2x_intrinsics_arm_sve.h" Feature="intrinsics-arm-svesm4" />
+    <!-- extensions (System.Runtime.Intrinsics.Extensions) -->
+    <CS2XNativeHeader Include="Native\cs2x_vectors.h" Feature="intrinsics-arm-halfconvert" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_arm.h" Feature="intrinsics-arm-halfconvert" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_arm_extensions.h" Feature="intrinsics-arm-halfconvert" />
+    <CS2XNativeHeader Include="Native\cs2x_vectors.h" Feature="intrinsics-arm-fp16" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_arm.h" Feature="intrinsics-arm-fp16" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_arm_extensions.h" Feature="intrinsics-arm-fp16" />
+    <CS2XNativeHeader Include="Native\cs2x_vectors.h" Feature="intrinsics-arm-fp16fml" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_arm.h" Feature="intrinsics-arm-fp16fml" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_arm_extensions.h" Feature="intrinsics-arm-fp16fml" />
+    <CS2XNativeHeader Include="Native\cs2x_vectors.h" Feature="intrinsics-arm-bf16" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_arm.h" Feature="intrinsics-arm-bf16" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_arm_extensions.h" Feature="intrinsics-arm-bf16" />
+    <CS2XNativeHeader Include="Native\cs2x_vectors.h" Feature="intrinsics-arm-i8mm" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_arm.h" Feature="intrinsics-arm-i8mm" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_arm_extensions.h" Feature="intrinsics-arm-i8mm" />
+    <CS2XNativeHeader Include="Native\cs2x_vectors.h" Feature="intrinsics-arm-fcma" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_arm.h" Feature="intrinsics-arm-fcma" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_arm_extensions.h" Feature="intrinsics-arm-fcma" />
+    <CS2XNativeHeader Include="Native\cs2x_vectors.h" Feature="intrinsics-arm-jscvt" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_arm.h" Feature="intrinsics-arm-jscvt" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_arm_extensions.h" Feature="intrinsics-arm-jscvt" />
+    <CS2XNativeHeader Include="Native\cs2x_vectors.h" Feature="intrinsics-arm-frintts" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_arm.h" Feature="intrinsics-arm-frintts" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_arm_extensions.h" Feature="intrinsics-arm-frintts" />
+    <CS2XNativeHeader Include="Native\cs2x_vectors.h" Feature="intrinsics-arm-lut" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_arm.h" Feature="intrinsics-arm-lut" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_arm_extensions.h" Feature="intrinsics-arm-lut" />
+    <CS2XNativeHeader Include="Native\cs2x_vectors.h" Feature="intrinsics-arm-faminmax" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_arm.h" Feature="intrinsics-arm-faminmax" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_arm_extensions.h" Feature="intrinsics-arm-faminmax" />
+    <CS2XNativeHeader Include="Native\cs2x_vectors.h" Feature="intrinsics-arm-sha512" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_arm.h" Feature="intrinsics-arm-sha512" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_arm_extensions.h" Feature="intrinsics-arm-sha512" />
+    <CS2XNativeHeader Include="Native\cs2x_vectors.h" Feature="intrinsics-arm-sm3" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_arm.h" Feature="intrinsics-arm-sm3" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_arm_extensions.h" Feature="intrinsics-arm-sm3" />
+    <CS2XNativeHeader Include="Native\cs2x_vectors.h" Feature="intrinsics-arm-sme" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_arm.h" Feature="intrinsics-arm-sme" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_arm_extensions.h" Feature="intrinsics-arm-sme" />
+    <CS2XNativeHeader Include="Native\cs2x_vectors.h" Feature="intrinsics-arm-smef64f64" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_arm.h" Feature="intrinsics-arm-smef64f64" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_arm_extensions.h" Feature="intrinsics-arm-smef64f64" />
+    <CS2XNativeHeader Include="Native\cs2x_vectors.h" Feature="intrinsics-arm-sveaes" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_arm.h" Feature="intrinsics-arm-sveaes" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_arm_sve.h" Feature="intrinsics-arm-sveaes" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_arm_sve_extensions.h" Feature="intrinsics-arm-sveaes" />
+    <CS2XNativeHeader Include="Native\cs2x_vectors.h" Feature="intrinsics-arm-svepmull128" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_arm.h" Feature="intrinsics-arm-svepmull128" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_arm_sve.h" Feature="intrinsics-arm-svepmull128" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_arm_sve_extensions.h" Feature="intrinsics-arm-svepmull128" />
+    <CS2XNativeHeader Include="Native\cs2x_vectors.h" Feature="intrinsics-arm-svebitperm" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_arm.h" Feature="intrinsics-arm-svebitperm" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_arm_sve.h" Feature="intrinsics-arm-svebitperm" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_arm_sve_extensions.h" Feature="intrinsics-arm-svebitperm" />
+    <CS2XNativeHeader Include="Native\cs2x_vectors.h" Feature="intrinsics-arm-svei8mm" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_arm.h" Feature="intrinsics-arm-svei8mm" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_arm_sve.h" Feature="intrinsics-arm-svei8mm" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_arm_sve_extensions.h" Feature="intrinsics-arm-svei8mm" />
+    <CS2XNativeHeader Include="Native\cs2x_vectors.h" Feature="intrinsics-arm-svebf16" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_arm.h" Feature="intrinsics-arm-svebf16" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_arm_sve.h" Feature="intrinsics-arm-svebf16" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_arm_sve_extensions.h" Feature="intrinsics-arm-svebf16" />
   </ItemGroup>
   <!-- END intrinsics-arm -->
+
+  <!-- BEGIN intrinsics-riscv (written by the generator of the intrinsics classes) -->
+  <ItemGroup>
+    <!-- extensions (System.Runtime.Intrinsics.Extensions) -->
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_riscv.h" Feature="intrinsics-riscv-zba" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_riscv.h" Feature="intrinsics-riscv-zbb" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_riscv.h" Feature="intrinsics-riscv-zbc" />
+    <CS2XNativeHeader Include="Native\cs2x_intrinsics_riscv.h" Feature="intrinsics-riscv-zbs" />
+  </ItemGroup>
+  <!-- END intrinsics-riscv -->
 
   <ItemGroup>
     <CS2XNativeHeader Include="Native\cs2x_clock.h" Feature="clock" />

@@ -197,6 +197,16 @@ public sealed class ProjectLoader
             $"Solution '{solution.File}' has {found.Count} projects named '{projectName}'. Name one by its path: {string.Join(", ", found.Select(project => Path.GetRelativePath(Path.GetDirectoryName(solution.File)!, project)))}.");
     }
 
+    /// <summary>
+    /// The name of the library that has the intrinsics classes of CS2X for a program on .NET
+    /// (CS2X.Libraries/System.Runtime.Intrinsics.Extensions: the classes of the core library's
+    /// namespaces of that name, where IsSupported is false and every method throws). A program
+    /// that also runs on .NET references it. CS2X does not load a referenced project of that
+    /// name: the program gets the classes of its core library, where the instructions are, and
+    /// the library's would be the same classes a second time.
+    /// </summary>
+    public const string ExtensionsLibrary = "System.Runtime.Intrinsics.Extensions";
+
     private ProjectInfo LoadProject(string projectFile)
     {
         projectFile = Path.GetFullPath(projectFile);
@@ -254,6 +264,8 @@ public sealed class ProjectLoader
                     if (string.Equals(item.Metadata("ReferenceOutputAssembly"), "false", StringComparison.OrdinalIgnoreCase)) break;
                     foreach (string include in item.Include.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
                     {
+                        // The classes of this library are the core library's for a program CS2X compiles (ExtensionsLibrary).
+                        if (string.Equals(Path.GetFileNameWithoutExtension(ItemPath(include)), ExtensionsLibrary, StringComparison.OrdinalIgnoreCase)) continue;
                         ProjectInfo reference = LoadProject(Path.GetFullPath(Path.Combine(item.BaseDirectory, ItemPath(include))));
                         if (!project.References.Contains(reference)) project.References.Add(reference);
                     }

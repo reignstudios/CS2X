@@ -23,6 +23,9 @@
   <Project Path="CS2X.Emitter.HLSL/CS2X.Emitter.HLSL.csproj" />
   <Project Path="CS2X.IntermediateSyntax/CS2X.IntermediateSyntax.csproj" Id="68f6e01c-1857-48da-b1e1-3defbd4fa185" />
   <Project Path="CS2X.Shaders/CS2X.Shaders.csproj" />
+  <Folder Name="/CS2X.Libraries/">
+    <Project Path="CS2X.Libraries/System.Runtime.Intrinsics.Extensions/System.Runtime.Intrinsics.Extensions.csproj" />
+  </Folder>
   <Folder Name="/Tests/">
     <Project Path="Tests/CS2X.Tests/CS2X.Tests.csproj" />
     <Project Path="Tests/CS2X.Tests.RiscV/CS2X.Tests.RiscV.csproj" />

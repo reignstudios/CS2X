@@ -558,12 +558,17 @@ public static partial class CBuilder
     /// ("cs2x --simd-extension"), or null when it can. Visual C++ has no SVE vectors of a
     /// fixed width (and no option for SVE at all), so a program with an extension that has SVE
     /// is one for GCC or Clang: built by Visual C++ it would have nothing of what was asked for.
+    /// The same holds for BFloat16 ("bf16"): its arm64_neon.h has no function for it.
     /// </summary>
     public static string? SimdRefusal(CToolchain toolchain, IReadOnlyList<string> extensions)
     {
         if (toolchain.Kind == CCompilerKind.Msvc && extensions.Contains("sve"))
         {
             return "Visual C++ cannot build a program with SVE (the SIMD extensions sve, sve2, svesha3, svesm4, sveaes, svepmull128 and svebitperm): it has no SVE vectors. Build the program with Clang (--compiler clang), or without the extension.";
+        }
+        if (toolchain.Kind == CCompilerKind.Msvc && extensions.Contains("bf16"))
+        {
+            return "Visual C++ cannot build a program with the SIMD extension bf16: it has no functions for BFloat16 numbers. Build the program with Clang (--compiler clang), or without the extension.";
         }
         return null;
     }
@@ -627,7 +632,9 @@ public static partial class CBuilder
     ///  - The level armv9-a is -march=armv9-a, with which both compilers switch SVE and SVE2
     ///    on although they are options of ARMv9.0-A: the option ends in "+nosve", or in
     ///    "+nosve2" in a build with SVE and without SVE2. What is taken away stands behind what
-    ///    is added: the assembler of GCC refuses the other order.
+    ///    is added: the assembler of GCC refuses the other order. The dot product, which the
+    ///    level has, is named with it (+dotprod): Clang 14 declares its functions only then
+    ///    (seen with Debian's 14.0.6: -march=armv9-a alone leaves vdotq_s32 undeclared).
     ///  - The version of the architecture is never below the one of the platform
     ///    (<see cref="CpuOptions"/>: ARMv8.1 for a platform whose processors have its atomic
     ///    instructions), because this -march replaces that one.
@@ -659,7 +666,7 @@ public static partial class CBuilder
         if (Has("aes")) parts.Add(gcc ? "+crypto" : "+aes");
         if (Has("sha")) parts.Add(gcc ? "+crypto" : "+sha2");
         if (Has("crc32")) parts.Add("+crc");
-        if (Has("dp")) parts.Add("+dotprod");
+        if (Has("dp") || v9) parts.Add("+dotprod");
         if (Has("rdm") && gcc) parts.Add("+rdma");
         if (Has("sha3")) parts.Add("+sha3");
         if (Has("sm4")) parts.Add("+sm4");

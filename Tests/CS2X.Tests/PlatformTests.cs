@@ -633,7 +633,9 @@ public sealed class PlatformTests
         if (OperatingSystem.IsWindows()) Assert.Same(TestEnvironment.FindPlatform(host.FullName), host);
         if (OperatingSystem.IsLinux() && host.Architecture is CpuArchitecture.X64 or CpuArchitecture.Arm64 or CpuArchitecture.RiscV64)
         {
-            Assert.Same(TestEnvironment.FindPlatform("linux-standard-6 " + PlatformCatalog.ArchitectureName(host.Architecture)), host);
+            // the platform of the kernel this machine runs: the newest one the catalog has that is not above it
+            string kernel = Environment.OSVersion.Version.Major >= 7 ? "7" : "6";
+            Assert.Same(TestEnvironment.FindPlatform("linux-standard-" + kernel + " " + PlatformCatalog.ArchitectureName(host.Architecture)), host);
         }
 
         Assert.Null(new CEmitterOptions().Platform);
@@ -955,10 +957,10 @@ public sealed class PlatformTests
     // of a processor. An extension is a part of the architecture option, and some make it a later architecture.
     [Theory]
     [InlineData(CSimdLevel.ArmV8A, "", "", "")]
-    [InlineData(CSimdLevel.ArmV9A, "", "-march=armv9-a+nosve", "-march=armv9-a+nosve")]
-    [InlineData(CSimdLevel.ArmV9A, "sve", "-march=armv9-a+sve+nosve2 -msve-vector-bits=128", "-march=armv9-a+sve+nosve2 -msve-vector-bits=128")]
-    [InlineData(CSimdLevel.ArmV9A, "sve,sve2", "-march=armv9-a+sve+sve2 -msve-vector-bits=128", "-march=armv9-a+sve+sve2 -msve-vector-bits=128")]
-    [InlineData(CSimdLevel.ArmV9A, "aes,sve,sve2,svebitperm", "-march=armv9-a+crypto+sve+sve2+sve2-bitperm -msve-vector-bits=128", "-march=armv9-a+aes+sve+sve2+sve2-bitperm -msve-vector-bits=128")]
+    [InlineData(CSimdLevel.ArmV9A, "", "-march=armv9-a+dotprod+nosve", "-march=armv9-a+dotprod+nosve")]
+    [InlineData(CSimdLevel.ArmV9A, "sve", "-march=armv9-a+dotprod+sve+nosve2 -msve-vector-bits=128", "-march=armv9-a+dotprod+sve+nosve2 -msve-vector-bits=128")]
+    [InlineData(CSimdLevel.ArmV9A, "sve,sve2", "-march=armv9-a+dotprod+sve+sve2 -msve-vector-bits=128", "-march=armv9-a+dotprod+sve+sve2 -msve-vector-bits=128")]
+    [InlineData(CSimdLevel.ArmV9A, "aes,sve,sve2,svebitperm", "-march=armv9-a+crypto+dotprod+sve+sve2+sve2-bitperm -msve-vector-bits=128", "-march=armv9-a+aes+dotprod+sve+sve2+sve2-bitperm -msve-vector-bits=128")]
     [InlineData(CSimdLevel.ArmV8A, "aes,sha", "-march=armv8-a+crypto", "-march=armv8-a+aes+sha2")]
     [InlineData(CSimdLevel.ArmV8A, "crc32", "-march=armv8-a+crc", "-march=armv8-a+crc")]
     [InlineData(CSimdLevel.ArmV8A, "dp", "-march=armv8.2-a+dotprod", "-march=armv8-a+dotprod")]
@@ -1013,8 +1015,11 @@ public sealed class PlatformTests
         Assert.Equal(refusal, CBuilder.SimdRefusal(Msvc, new[] { "sve" }));
         Assert.Equal(refusal, CBuilder.SimdRefusal(Msvc, CEmitter.SimdExtensionsOf(new[] { "svebitperm" }, CpuArchitecture.Arm64)));
         Assert.Null(CBuilder.SimdRefusal(Msvc, new[] { "aes", "crc32", "dp" }));
+        Assert.Equal("Visual C++ cannot build a program with the SIMD extension bf16: it has no functions for BFloat16 numbers. Build the program with Clang (--compiler clang), or without the extension.",
+            CBuilder.SimdRefusal(Msvc, new[] { "i8mm", "bf16" }));
+        Assert.Null(CBuilder.SimdRefusal(Msvc, new[] { "i8mm", "fcma", "jscvt", "frintts", "fp16", "fp16fml" }));
         Assert.Null(CBuilder.SimdRefusal(Msvc, NoExtensions));
-        foreach (CToolchain toolchain in new[] { LinuxGcc, LinuxClang, ClangForMsvc }) Assert.Null(CBuilder.SimdRefusal(toolchain, new[] { "sve", "sve2" }));
+        foreach (CToolchain toolchain in new[] { LinuxGcc, LinuxClang, ClangForMsvc }) Assert.Null(CBuilder.SimdRefusal(toolchain, new[] { "sve", "sve2", "bf16" }));
     }
 
     // The vector extension of RISC-V is not part of every such processor: the level is the architecture GCC and Clang are
