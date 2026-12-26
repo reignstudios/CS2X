@@ -39,6 +39,7 @@ public static class CCompiler
     {
         CoreLibrary = "CS2X.CoreLib.C",
         Compilers = new[] { "gcc", "clang", "msvc" },
+        PlatformCompilers = Toolchain.CToolchainLocator.HostedNames,
         NamedBy = "no --compiler, or --compiler gcc, clang, msvc or auto",
         CompilerWords = "a C program is built by a C compiler; a hosted platform has one of its own, which is auto"
     };

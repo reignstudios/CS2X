@@ -438,6 +438,13 @@ public static class Program
         // The compiler names the output: javac is a Java program, fxc a shader, and no compiler or a C compiler a C program.
         Target target = BuildSelection.TargetOf(Targets, compiler);
 
+        // A word no target has as a compiler is no compiler: it is not looked for as a C compiler on this machine.
+        if (BuildSelection.UnknownCompiler(Targets, compiler) is string unknownCompiler)
+        {
+            Console.Error.WriteLine("cs2x: " + unknownCompiler);
+            return ExitUsage;
+        }
+
         // The output alone, without the compiler: nothing is built, so nothing can be run.
         if (sourceOnly && run)
         {
@@ -459,7 +466,8 @@ public static class Program
         // platform of the target where its platforms are no systems (JavaScript: es6; BrightScript: a Roku device). The
         // target then says whether it has anything for the platform. The version of the language (the standard) is part
         // of the name of the compiler (javac-25, cpython-2.7) or of the architecture (hlsl-3.0), and the one of the target
-        // where neither names one. The names of C compilers are open: the C toolchain knows or refuses them.
+        // where neither names one. A word that is no compiler of any target was refused above (BuildSelection.UnknownCompiler); which of
+        // the C compilers builds for a platform, and whether this machine has it, is for the C toolchain to say.
         LanguageStandard? standard = null;
         string? selectionError = null;
         LanguageStandard? byArchitecture = null;
@@ -1112,7 +1120,7 @@ public static class Program
             Compiler = compiler switch { "fxc" => HlslCompilerChoice.Fxc, "dxc" => HlslCompilerChoice.Dxc, _ => HlslCompilerChoice.Auto }
         };
         // Which compiler compiles which version, and for which graphics API: fxc up to HLSL 5.1, dxc for HLSL 6.0, and dxc alone for Vulkan.
-        if (HlslToolchain.CannotCompile(new HlslVersion(standard ?? HlslCompiler.DefaultStandard), options.Compiler, options.Api) is string cannot)
+        if (HlslToolchain.CannotCompile(new HlslVersion(standard ?? HlslCompiler.DefaultStandardOf(options.Compiler)), options.Compiler, options.Api) is string cannot)
         {
             Console.Error.WriteLine("cs2x: " + cannot);
             return ExitUsage;
@@ -1631,7 +1639,8 @@ public static class Program
                                          which says what the shader reads and writes, and the
                                          compiled program of each stage. fxc compiles up to
                                          hlsl-5.1 and dxc compiles hlsl-6.0 (--arch); the other
-                                         pairing is an error (CS2X_FXC or CS2X_DXC, the
+                                         pairing is an error, and without --arch it is hlsl-5.0
+                                         with fxc and hlsl-6.0 with dxc (CS2X_FXC or CS2X_DXC, the
                                          executable or its folder; else PATH; else the newest
                                          Windows SDK), and the pixel shaders of hlsl-1.1 to
                                          hlsl-1.4 are compiled by the fxc of the DirectX SDK of
@@ -1670,6 +1679,9 @@ public static class Program
                                          one: emcc (wasm-2.0), emcc-fastcomp (asmjs), nacl-gcc
                                          (nacl-37), pnacl-clang (pnacl-37). 'cs2x toolchains'
                                          says what was found and what was looked for.
+                                         A name that is none of these compilers is refused with
+                                         the list of them, and the name of a target with the
+                                         compiler that names it (python: --compiler cpython).
                   --source-only          write the output and do not run the compiler: the C
                                          source without the executable, the .java files without
                                          the .jar, the .hlsl files without the compiled shaders,
@@ -1765,8 +1777,8 @@ public static class Program
                                          is also the default, or one version of HLSL, which is
                                          the shader model: hlsl-1.1, hlsl-1.2, hlsl-1.3,
                                          hlsl-1.4, hlsl-2.0, hlsl-3.0, hlsl-4.0, hlsl-4.1,
-                                         hlsl-5.0 (what hlsl alone means), hlsl-5.1 and
-                                         hlsl-6.0. The version is here and not in the name of
+                                         hlsl-5.0 (what hlsl alone means with fxc), hlsl-5.1 and
+                                         hlsl-6.0 (what it means with dxc). The version is here and not in the name of
                                          the compiler because fxc and dxc each compile several.
                                          It decides what a shader may use and how it is written:
                                          constant buffers, a switch, bitwise operators, uint and

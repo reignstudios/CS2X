@@ -93,7 +93,7 @@ public static class HlslEmitter
     /// </summary>
     public static IReadOnlyDictionary<string, bool> BuildSymbols(HlslEmitterOptions? options)
     {
-        HlslStandard chosen = options?.Standard ?? HlslCompiler.DefaultStandard;
+        HlslStandard chosen = HlslCompiler.StandardOf(options);
         var symbols = new Dictionary<string, bool> { [HlslCompiler.TargetSymbol] = true };
         foreach (HlslStandard platform in LanguageStandards.All.OfType<HlslStandard>())
         {
@@ -107,7 +107,7 @@ public static class HlslEmitter
     public static HlslEmitResult Emit(IRProgram program, ProjectInfo project, string outputDirectory, HlslEmitterOptions? options = null)
     {
         options ??= new HlslEmitterOptions();
-        var version = new HlslVersion(options.Standard ?? HlslCompiler.DefaultStandard);
+        var version = new HlslVersion(HlslCompiler.StandardOf(options));
         if (HlslToolchain.CannotCompile(version, options.Compiler, options.Api) is string refusal) throw new HlslEmitException(refusal);
         if (program.Roots.Count == 0)
         {

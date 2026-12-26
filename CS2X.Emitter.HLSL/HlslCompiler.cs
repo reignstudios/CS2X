@@ -34,6 +34,24 @@ public static class HlslCompiler
     /// <summary>The standard of "cs2x --arch hlsl", which is "hlsl-5.0", and of a command line without "--arch": HLSL 5.0, the shader model of Direct3D 11.</summary>
     public static HlslStandard DefaultStandard { get; } = (HlslStandard)LanguageStandards.Find(DefaultStandardName)!;
 
+    /// <summary>The name of the standard a project gets with dxc when it names none: HLSL 6.0, the one version dxc compiles.</summary>
+    public const string DefaultStandardNameOfDxc = "hlsl-6.0";
+
+    /// <summary>
+    /// The standard of a build that names none, which follows its compiler: HLSL 6.0 with dxc,
+    /// which compiles no other, and HLSL 5.0 with fxc and with no compiler named.
+    /// </summary>
+    public static HlslStandard DefaultStandardOf(HlslCompilerChoice compiler)
+    {
+        return compiler == HlslCompilerChoice.Dxc ? (HlslStandard)LanguageStandards.Find(DefaultStandardNameOfDxc)! : DefaultStandard;
+    }
+
+    /// <summary>The standard of a build with these options: the one they name, or the one of their compiler.</summary>
+    public static HlslStandard StandardOf(HlslEmitterOptions? options)
+    {
+        return options?.Standard ?? DefaultStandardOf(options?.Compiler ?? HlslCompilerChoice.Auto);
+    }
+
     /// <summary>
     /// The graphics APIs of "cs2x --target", a table: Direct3D is the default, and Vulkan is
     /// what dxc compiles a shader of HLSL 6.0 for as SPIR-V (<see cref="HlslToolchain.CannotCompile"/>
@@ -86,6 +104,7 @@ public static class HlslCompiler
         Architecture = ArchitectureName,
         ArchitectureWords = "a shader is made for graphics hardware that runs HLSL, not for a processor",
         Compilers = new[] { "fxc", "dxc" },
+        CompilerDefaultStandards = new Dictionary<string, LanguageStandard>(StringComparer.OrdinalIgnoreCase) { ["dxc"] = LanguageStandards.Find(DefaultStandardNameOfDxc)! },
         GraphicsApis = GraphicsApis,
         CompilerWords = "a shader is compiled by a compiler of HLSL: fxc up to HLSL 5.1, dxc for HLSL 6.0"
     };
@@ -134,7 +153,7 @@ public static class HlslCompiler
         string? refusal = platform == null ? null : Target.CannotBuildFor(platform);
         if (refusal == null && options != null)
         {
-            refusal = HlslToolchain.CannotCompile(new HlslVersion(options.Standard ?? DefaultStandard), options.Compiler, options.Api);
+            refusal = HlslToolchain.CannotCompile(new HlslVersion(StandardOf(options)), options.Compiler, options.Api);
         }
         return refusal == null ? null : new HlslCompileResult(new[] { CompilerDiagnostic.Error(PlatformErrorId, refusal) }, null);
     }

@@ -224,6 +224,13 @@ public sealed class Target
     public GraphicsApi? DefaultGraphicsApi => GraphicsApis.FirstOrDefault(api => api.Supported);
 
     /// <summary>
+    /// The compilers this target takes besides <see cref="Compilers"/>, each for one of its
+    /// platforms alone (c: emcc for wasm-2.0), so that a word of "--compiler" that is none of
+    /// either is known to be no compiler at all (<see cref="BuildSelection.UnknownCompiler"/>).
+    /// </summary>
+    public IReadOnlyList<string> PlatformCompilers { get; init; } = Array.Empty<string>();
+
+    /// <summary>
     /// The graphics API of each compiler, for a target each of whose compilers compiles for
     /// one API alone (glsl: the driver for opengl, glslc for vulkan). A command line without
     /// "--target" then has the API of its compiler, and one that names another is refused.
@@ -479,8 +486,8 @@ public sealed class BuildSelection
     /// The target of a command line, which its compiler names: the target that has a compiler
     /// of that name (javac, javac-25), then the one a compiler of which the word begins as
     /// (javac-17, which that target refuses), and the first target (C) for no compiler, for
-    /// "auto" and for every other name, which is then a C compiler the C toolchain knows or
-    /// refuses.
+    /// "auto" and for every other name: a C compiler, or a word that is no compiler at all,
+    /// which <see cref="UnknownCompiler"/> says.
     /// </summary>
     public static Target TargetOf(IReadOnlyList<Target> targets, string? compilerName)
     {
@@ -488,6 +495,26 @@ public sealed class BuildSelection
         return targets.FirstOrDefault(target => target.TakesCompiler(compilerName, out _, out _))
             ?? targets.Skip(1).FirstOrDefault(target => target.IsOfCompiler(compilerName))
             ?? targets[0];
+    }
+
+    /// <summary>
+    /// What to say about a word of "--compiler" that no target takes, or null for a word that
+    /// is a compiler: one of a target, with its version or without (javac, javac-25), one a
+    /// target has for one platform (emcc), "auto", or no word at all. A word that begins as a
+    /// compiler with a version (javac-17) is left to its target, which says which versions it
+    /// has. The name of a target is answered with the compiler that names the target.
+    /// </summary>
+    public static string? UnknownCompiler(IReadOnlyList<Target> targets, string? word)
+    {
+        if (word == null || string.Equals(word, "auto", StringComparison.OrdinalIgnoreCase)) return null;
+        if (targets.Any(target => target.TakesCompiler(word, out _, out _) || target.PlatformCompilers.Contains(word, StringComparer.OrdinalIgnoreCase))) return null;
+        if (targets.Skip(1).Any(target => target.IsOfCompiler(word))) return null;
+
+        // The name of a target: the compiler that names the target is what was meant.
+        if (Target.Find(targets, word) is Target named) return $"'{word}' is a target, not a compiler. The compiler names the target: {named.NamedBy}.";
+        string known = string.Join("; ", targets.Select(target =>
+            $"{CompilerNames(target)}{(target.PlatformCompilers.Count > 0 ? $", and for one platform each {string.Join(", ", target.PlatformCompilers)}" : "")} (the target {target.Name})"));
+        return $"unknown compiler '{word}' (--compiler). The compilers are: {known}; and auto, the compiler found for the platform. Run 'cs2x targets' for what each target is.";
     }
 
     /// <summary>The name of the option that names the graphics API of a shader build.</summary>

@@ -111,7 +111,15 @@ public sealed class TargetTests
                 Assert.Null(TestEnvironment.FindPlatform(compiler));
             }
         }
-        Assert.Equal(new[] { "gcc", "clang", "msvc" }, CCompiler.Target.Compilers); // and every name no target has is a C compiler too
+        Assert.Equal(new[] { "gcc", "clang", "msvc" }, CCompiler.Target.Compilers);
+        // The compilers of the hosted platforms are C compilers too, each for its platform; no other target has such.
+        Assert.Equal(new[] { "emcc", "emcc-fastcomp", "nacl-gcc", "pnacl-clang" }, CCompiler.Target.PlatformCompilers);
+        Assert.All(CS2X.CLI.Program.Targets.Skip(1), target => Assert.Empty(target.PlatformCompilers));
+        foreach (string hosted in CCompiler.Target.PlatformCompilers)
+        {
+            Assert.True(owners.TryAdd(hosted, "c"), $"'{hosted}' is a compiler of two targets.");
+            Assert.Same(CCompiler.Target, BuildSelection.TargetOf(CS2X.CLI.Program.Targets, hosted));
+        }
         Assert.Equal(new[] { "js", "js-chrome-41", "js-firefox-40", "js-safari-9", "js-node-4" }, JSCompiler.Target.Compilers);
         Assert.Equal(new[] { JavaToolchain.CompilerName }, JavaCompiler.Target.Compilers);
         Assert.Equal(new[] { PythonCompiler.CompilerName }, PythonCompiler.Target.Compilers);
@@ -429,16 +437,76 @@ public sealed class TargetTests
         Assert.False(Directory.Exists(directory), "A rejected command line must not write anything.");
     }
 
-    [Fact]
-    public void All_is_no_name_for_the_compilers_of_a_machine()
-    {
-        // "--compiler all" built with every compiler found. It is a name like any other now, and no compiler has it.
-        string directory = FreshDirectory("compiler-all");
-        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(Project, "-o", directory, "--quiet", "--compiler", "all");
+    /// <summary>The compilers of every target, as the message for a word that is none lists them.</summary>
+    private const string EveryCompiler = "gcc, clang, msvc, and for one platform each emcc, emcc-fastcomp, nacl-gcc, pnacl-clang (the target c); " +
+        "js, js-chrome-41, js-firefox-40, js-safari-9, js-node-4 (the target js); javac (which is javac-25), javac-25 (the target java); " +
+        "cpython (which is cpython-3.4), cpython-3.4, cpython-2.7 (the target python); brightscript (the target brightscript); " +
+        "fxc, dxc (the target hlsl); driver, glslc (the target glsl); and auto, the compiler found for the platform";
 
-        Assert.Equal(3, refused.ExitCode);
-        Assert.StartsWith("cs2x: C compiler 'all' was not found.\n", refused.Error);
-        Assert.Empty(Directory.GetFiles(directory, "*.exe"));
+    [Theory]
+    [InlineData("all")] // "--compiler all" built with every compiler found, once: a name no compiler has
+    [InlineData("bsc")]
+    [InlineData("tcc")]
+    [InlineData("gcc-14")] // a C compiler has no version in its name
+    [InlineData("MSVC-2022")]
+    [InlineData("hlsl-5.0")] // the version of a language, which is an architecture
+    [InlineData("win-11")] // a platform
+    [InlineData("vulkan")] // a graphics API
+    public void A_word_that_is_no_compiler_is_refused_with_the_compilers_there_are(string word)
+    {
+        // Such a word was taken for the name of a C compiler and failed after the C was written, as a compiler this machine does not have.
+        foreach (string[] more in new[] { Array.Empty<string>(), new[] { "--quiet" }, new[] { "--source-only" }, new[] { "--platform", "win-11", "--arch", "x64", "--run" } })
+        {
+            string directory = FreshDirectory("compiler-unknown-" + word);
+            TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(new[] { Project, "-o", directory, "--compiler", word }.Concat(more).ToArray());
+
+            Assert.Equal(2, refused.ExitCode);
+            Assert.Equal($"cs2x: unknown compiler '{word}' (--compiler). The compilers are: {EveryCompiler}. Run 'cs2x targets' for what each target is.\n", refused.Error);
+            Assert.Equal("", refused.Output);
+            Assert.False(Directory.Exists(directory), "A rejected command line must not write anything.");
+        }
+        Assert.Equal(refusedBy(word), BuildSelection.UnknownCompiler(CS2X.CLI.Program.Targets, word.ToUpperInvariant()));
+
+        static string refusedBy(string word) => $"unknown compiler '{word.ToUpperInvariant()}' (--compiler). The compilers are: {EveryCompiler}. Run 'cs2x targets' for what each target is.";
+    }
+
+    [Theory]
+    [InlineData("c", "no --compiler, or --compiler gcc, clang, msvc or auto")]
+    [InlineData("java", "--compiler javac")]
+    [InlineData("Python", "--compiler cpython")]
+    [InlineData("hlsl", "--compiler fxc or dxc")]
+    [InlineData("glsl", "--compiler driver or glslc")]
+    public void The_name_of_a_target_given_as_the_compiler_is_refused_with_the_compiler_that_names_it(string word, string namedBy)
+    {
+        // "js" and "brightscript" are the two targets whose compiler has their name.
+        string directory = FreshDirectory("compiler-target-" + word);
+        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(Project, "-o", directory, "--compiler", word);
+
+        Assert.Equal(2, refused.ExitCode);
+        Assert.Equal($"cs2x: '{word}' is a target, not a compiler. The compiler names the target: {namedBy}.\n", refused.Error);
+        Assert.Equal("", refused.Output);
+        Assert.False(Directory.Exists(directory), "A rejected command line must not write anything.");
+        Assert.Equal(namedBy, Target.Find(CS2X.CLI.Program.Targets, word)!.NamedBy);
+    }
+
+    [Fact]
+    public void Every_compiler_of_a_target_is_known_as_one()
+    {
+        // No word, "auto", each compiler with and without its version, the compilers of the hosted platforms, in any case;
+        // and a compiler with a version its target does not have, which the target itself refuses with its versions.
+        Assert.Null(BuildSelection.UnknownCompiler(CS2X.CLI.Program.Targets, null));
+        foreach (string word in new[] { "auto", "AUTO", "gcc", "Clang", "msvc", "emcc", "emcc-fastcomp", "nacl-gcc", "PNACL-CLANG", "js", "js-chrome-41", "javac", "javac-25", "cpython", "cpython-2.7", "CPython-3.4", "brightscript", "fxc", "DXC", "driver", "glslc", "javac-17", "cpython-3.13" })
+        {
+            Assert.Null(BuildSelection.UnknownCompiler(CS2X.CLI.Program.Targets, word));
+        }
+        foreach (Target target in CS2X.CLI.Program.Targets)
+        {
+            foreach (string compiler in target.Compilers) Assert.Null(BuildSelection.UnknownCompiler(CS2X.CLI.Program.Targets, compiler));
+            foreach (LanguageStandard standard in target.Standards.Where(_ => target.StandardIn == StandardPlace.Compiler))
+            {
+                Assert.Null(BuildSelection.UnknownCompiler(CS2X.CLI.Program.Targets, target.WordOf(standard, target.Compilers[0])));
+            }
+        }
     }
 
     [Fact]

@@ -28,7 +28,8 @@ public sealed class HlslEmitterOptions
 
     /// <summary>
     /// The version of HLSL the shaders are written for ("cs2x --arch hlsl-3.0"). Null means the one of the
-    /// HLSL target (<see cref="HlslCompiler.DefaultStandard"/>): HLSL 5.0.
+    /// compiler (<see cref="HlslCompiler.StandardOf"/>): HLSL 6.0 with dxc, and HLSL 5.0, the one of the
+    /// HLSL target (<see cref="HlslCompiler.DefaultStandard"/>), with fxc and with no compiler named.
     /// </summary>
     public HlslStandard? Standard { get; set; }
 
