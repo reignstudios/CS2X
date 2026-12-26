@@ -26,26 +26,53 @@ public sealed class JSCompileResult
 /// <summary>The whole JavaScript pipeline for one project: front end, then the JS emitter.</summary>
 public static class JSCompiler
 {
-    /// <summary>The name of the general JavaScript platform, which a program gets when it names none.</summary>
-    public const string DefaultPlatformName = "es-2015";
+    /// <summary>The name of the JavaScript platform a program gets when it names none: the level of the language.</summary>
+    public const string DefaultPlatformName = "es6";
+
+    /// <summary>What "cs2x --compiler" names the target by: the language, since no tool compiles a JavaScript program. Beside it, one name for each engine a program can be built for alone (<see cref="JSEngine"/>): js-chrome-41.</summary>
+    public const string CompilerName = "js";
 
     /// <summary>
-    /// The platform of "cs2x --target js" without "--platform": JavaScript for any browser and
-    /// node.js that has what the program needs. It is not the machine CS2X runs on, as it is for
-    /// C: JavaScript does not run on a machine but in an engine.
+    /// The platform of "cs2x --compiler js" without "--platform": JavaScript ES6, for any
+    /// browser and node.js that has what the program needs. It is not the machine CS2X runs on,
+    /// as it is for C: JavaScript does not run on a machine but in an engine.
     /// </summary>
     public static JavaScriptPlatform DefaultPlatform { get; } = (JavaScriptPlatform)PlatformCatalog.Find(DefaultPlatformName)!;
 
     /// <summary>
-    /// The target of this pipeline, as "cs2x --target" names it: JavaScript. It is for JavaScript
-    /// platforms (a language level, or one engine from a version on) and for nothing else.
+    /// The words that were platforms of this target and are something else now: the level of
+    /// the language under its old name, and the engines, which are compilers (also by the name
+    /// of the engine alone, which stood for its platform).
+    /// </summary>
+    private static IReadOnlyDictionary<string, string> FormerPlatforms()
+    {
+        var former = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["es-2015"] = "--platform " + DefaultPlatformName };
+        foreach (JSEngine engine in JSEngine.All)
+        {
+            former[engine.Name] = "--compiler " + engine.CompilerName;
+            former[engine.Family] = "--compiler " + engine.CompilerName;
+        }
+        return former;
+    }
+
+    /// <summary>
+    /// The target of this pipeline: JavaScript, which "cs2x --compiler js" names, or the
+    /// compiler of one engine (js-chrome-41). It is for JavaScript platforms (a level of the
+    /// language: es6) and for nothing else, and its architecture is none.
     /// </summary>
     public static Target Target { get; } = new(
         "js",
         "JavaScript source: one file that a browser or node.js runs",
-        "JavaScript platforms (a language level such as es-2015, or one engine such as chrome-41)",
+        "JavaScript platforms (a level of the language: es6)",
         platform => platform is JavaScriptPlatform,
-        DefaultPlatform) { CoreLibrary = "CS2X.CoreLib.JS" };
+        DefaultPlatform)
+    {
+        CoreLibrary = "CS2X.CoreLib.JS",
+        Compilers = new[] { CompilerName }.Concat(JSEngine.All.Select(engine => engine.CompilerName)).ToArray(),
+        CompilerWords = "a JavaScript program is not compiled: a JavaScript engine runs the source, and the compiler names the engines it is for",
+        NamedBy = "--compiler js, or the compiler of one engine: " + string.Join(", ", JSEngine.All.Select(engine => engine.CompilerName)),
+        FormerPlatforms = FormerPlatforms()
+    };
 
     public const string EmitErrorId = "CS2X4001";
 

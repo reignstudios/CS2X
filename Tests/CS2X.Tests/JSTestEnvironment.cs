@@ -10,7 +10,7 @@ namespace CS2X.Tests;
 /// What the tests of the JavaScript target share: transpiling a test program to JavaScript once
 /// per combination of options and platform, and running it with node.js.
 ///
-/// node.js is found as "cs2x --target js --run" finds it (JSRunner.FindNode: the environment
+/// node.js is found as "cs2x --compiler js --run" finds it (JSRunner.FindNode: the environment
 /// variable CS2X_NODE, else node on PATH). Without it the tests that run a program report as
 /// skipped, never as passed; the tests that only look at the generated JavaScript need none.
 ///
@@ -31,13 +31,14 @@ internal static class JSTestEnvironment
     /// <summary>The programs only the JavaScript target has tests for: one folder each under Tests/JS.</summary>
     public static string ProgramsDirectory => Path.Combine(TestEnvironment.RepositoryRoot, "Tests", "JS");
 
-    public static JavaScriptPlatform Platform(string name) => Assert.IsAssignableFrom<JavaScriptPlatform>(TestEnvironment.FindPlatform(name));
+    /// <summary>The one engine a program is built for alone, by the name of the engine and its version: "node-4" is what "cs2x --compiler js-node-4" names.</summary>
+    public static JSEngine Engine(string name) => Assert.Single(JSEngine.All, engine => engine.Name == name);
 
-    public static JSEmitterOptions Options(BuildOptions options, Platform? platform = null, bool debug = false)
+    public static JSEmitterOptions Options(BuildOptions options, JSEngine? engine = null, bool debug = false)
     {
         return new JSEmitterOptions
         {
-            Platform = platform,
+            Engine = engine,
             Debug = debug,
             NullChecks = options.NullChecks,
             BoundsChecks = options.BoundsChecks,
@@ -50,7 +51,8 @@ internal static class JSTestEnvironment
 
     /// <summary>
     /// Transpiles a program ("Apps/Name", "Options/Name", "JS/Name") to JavaScript, once per
-    /// combination of options, platform and debug: artifacts/tests/js/Arrays-bounds-checks-node-4.
+    /// combination of options, engine and debug: artifacts/tests/js/Arrays-bounds-checks-node-4.
+    /// <paramref name="platform"/> is the one engine the program is for ("node-4", <see cref="Engine"/>), or null for a program for every engine.
     /// </summary>
     public static JSCompileResult Transpile(string program, BuildOptions options, string? platform = null, bool debug = false)
     {
@@ -63,7 +65,7 @@ internal static class JSTestEnvironment
         {
             string output = Path.Combine(ArtifactsDirectory, folder);
             if (Directory.Exists(output)) Directory.Delete(output, recursive: true);
-            return JSCompiler.Compile(directory, output, Options(options, platform == null ? null : Platform(platform), debug));
+            return JSCompiler.Compile(directory, output, Options(options, platform == null ? null : Engine(platform), debug));
         })).Value;
     }
 
@@ -112,7 +114,7 @@ internal static class JSTestEnvironment
     /// </summary>
     public static void AssertFiles(JSEmitResult emit)
     {
-        bool page = emit.Platform is not JavaScriptEnginePlatform { Engine: JavaScriptEngine.Node };
+        bool page = emit.Engine is not { Engine: JavaScriptEngine.Node };
         string[] expected = page ? new[] { emit.ProgramName + ".html", emit.ProgramName + ".js" } : new[] { emit.ProgramName + ".js" };
         Assert.Equal(expected, Directory.GetFiles(emit.OutputDirectory).Select(Path.GetFileName).OrderBy(name => name, StringComparer.Ordinal));
         Assert.Empty(Directory.GetDirectories(emit.OutputDirectory));

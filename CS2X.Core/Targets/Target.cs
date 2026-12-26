@@ -3,21 +3,43 @@ using CS2X.Core.Platforms;
 namespace CS2X.Core.Targets;
 
 /// <summary>
-/// What a program is transpiled to: the output, which "cs2x --target" names. A target belongs to
-/// the emitter that produces it, and the emitter describes it here so that CS2X can list the
-/// targets, find one by name and say whether it can produce a program for a platform.
+/// What a program is transpiled to: the output. A target belongs to the emitter that produces
+/// it, and the emitter describes it here so that CS2X can list the targets, find the one of a
+/// compiler and say whether it can produce a program for a platform.
 ///
-/// A target is not a platform. The platform ("cs2x --platform", <see cref="Platform"/>) is what
-/// the program runs on, such as win-11; the target is what is written for it, such as C. There
-/// are six targets: C, which is the default, JavaScript, Java, Python, BrightScript and HLSL.
+/// No option names the target (a decision of the owner; "cs2x --target" is the graphics API of
+/// a shader build and nothing else): the compiler does, since a compiler takes one language. "--compiler javac" is a Java program,
+/// "--compiler fxc" a shader, and a command line without a compiler, or with a C compiler, is
+/// a C program (<see cref="BuildSelection.TargetOf"/>). The name of a target is still what
+/// messages, "cs2x targets" and a project file (the property CS2XTarget) call it by.
 ///
-/// A target also says which platform a program gets when none is named: for C the machine CS2X
-/// runs on, for JavaScript its general platform, for Java its release of Java SE.
+/// Three options say what a program is built for, and each means the same for every target (a
+/// decision of the owner):
 ///
-/// Names. A target is named after its language, in lower case: "c", "js", "java". A language that comes in
-/// versions keeps its one name, and its versions are its platforms: the target "hlsl" has the
-/// platforms "hlsl-1.1" to "hlsl-6.0", and its emitter tells them apart. No name of a target is
-/// the name of a platform, so the command line can say which of the two a word is.
+///   --platform   what the program runs on: a system (win-11, macos-26) or a host that stands
+///                in for one (wasm-2.0, nacl-37, es6, roku-9.4), "hosted" for any system, and
+///                "auto", which is also what no option means: the machine that builds, where
+///                the target is for systems (<see cref="DefaultPlatform"/> otherwise).
+///   --arch       what the output is made for: a processor (x64), "none" where there is none
+///                (a platform without one, and every platform of a target whose output no
+///                processor runs: java, python), or the architecture of a target whose output
+///                is for something else (<see cref="Architecture"/>: "hlsl").
+///   --compiler   the tool that takes the output (<see cref="Compilers"/>), which is also what
+///                says which output it is: clang, msvc, gcc, javac, cpython, fxc, dxc, and the
+///                name of the language where no tool of another name takes it: js,
+///                brightscript. With "--source-only" the output is written and the tool is
+///                not run.
+///
+/// The version of the language the output is written in (<see cref="Standards"/>) has no
+/// option of its own: it is part of the name of the compiler (javac-25, cpython-3.4) or, where
+/// one compiler takes several versions, of the architecture (hlsl-5.0), as
+/// <see cref="StandardIn"/> says. The name without a version is the version of a program that
+/// names none (<see cref="DefaultStandard"/>).
+///
+/// A target is not a platform. There are six targets: C, which is the default, JavaScript,
+/// Java, Python, BrightScript and HLSL. A target is named after its language, in lower case:
+/// "c", "js", "java". No name of a target is the name of a platform, and no compiler is one of
+/// two targets, so the command line can say what a word is.
 /// </summary>
 public sealed class Target
 {
@@ -35,8 +57,20 @@ public sealed class Target
     }
 
     /// <summary>
-    /// The platform of a program that names none ("cs2x" without "--platform"), or null when that
-    /// is the machine CS2X runs on (<see cref="PlatformCatalog.Host"/>).
+    /// What every target has that is written as source for something a system runs (Java, JavaScript,
+    /// Python, HLSL): the systems, as the C target has them, and "hosted" for any system.
+    /// </summary>
+    public const string SystemsAndHosted = "native platforms (an operating system on a CPU) and the platform hosted (any system)";
+
+    /// <summary>True for the platforms of <see cref="SystemsAndHosted"/>.</summary>
+    public static bool IsSystemOrHosted(Platform platform) => platform is NativePlatform or AnySystemPlatform;
+
+    /// <summary>
+    /// The platform of a program that names none ("cs2x" without "--platform", and "--platform
+    /// auto"), or null when that is the machine CS2X runs on (<see cref="PlatformCatalog.Host"/>),
+    /// which it is for every target that is for systems. Only a target whose platforms are no
+    /// systems a machine that builds could be has one: BrightScript, whose programs run on a
+    /// Roku device.
     /// </summary>
     public Platform? DefaultPlatform { get; }
 
@@ -51,7 +85,137 @@ public sealed class Target
     /// <summary>False for a target whose programs have no Main (HLSL): a program is then a library.</summary>
     public bool StartsAtMain { get; init; } = true;
 
-    /// <summary>The name the user gives to "cs2x --target": "c".</summary>
+    /// <summary>
+    /// The versions of its language a program of the target can be written in
+    /// (<see cref="LanguageStandard"/>): Java SE 25 for the target java. Empty for a target
+    /// without them (C, JavaScript, BrightScript).
+    /// </summary>
+    public IReadOnlyList<LanguageStandard> Standards { get; init; } = Array.Empty<LanguageStandard>();
+
+    /// <summary>The standard of a program that names none ("--compiler javac", "--arch hlsl"), or null for a target without standards.</summary>
+    public LanguageStandard? DefaultStandard { get; init; }
+
+    /// <summary>
+    /// Which option names a standard of this target: the compiler ("--compiler javac-25",
+    /// cpython-3.4), where a compiler is of one version, or the architecture ("--arch hlsl-5.0"),
+    /// where one compiler takes several. The one place that says so for a target: to move the
+    /// versions of a target to the other option is to change this.
+    /// </summary>
+    public StandardPlace StandardIn { get; init; }
+
+    /// <summary>The word that names a standard of this target on a command line: "javac-25" (with the first compiler of the target, or the one given), "hlsl-5.0".</summary>
+    public string WordOf(LanguageStandard standard, string? compiler = null)
+    {
+        return (StandardIn == StandardPlace.Architecture ? Architecture : compiler ?? Compilers[0]) + "-" + standard.Version;
+    }
+
+    /// <summary>The same with its option, for a message: "--compiler javac-25", "--arch hlsl-5.0".</summary>
+    public string OptionOf(LanguageStandard standard) => (StandardIn == StandardPlace.Architecture ? "--arch " : "--compiler ") + WordOf(standard);
+
+    /// <summary>
+    /// What a word of "--compiler" is for this target: the compiler as <see cref="Compilers"/>
+    /// has it, and the standard the word names with it (javac-25), or null for the compiler
+    /// alone. False for a word that is no compiler of the target. Case does not matter.
+    /// </summary>
+    public bool TakesCompiler(string word, out string compiler, out LanguageStandard? standard)
+    {
+        standard = null;
+        foreach (string each in Compilers)
+        {
+            compiler = each;
+            if (string.Equals(each, word, StringComparison.OrdinalIgnoreCase)) return true;
+            if (StandardIn != StandardPlace.Compiler) continue;
+            foreach (LanguageStandard candidate in Standards)
+            {
+                if (!string.Equals(WordOf(candidate, each), word, StringComparison.OrdinalIgnoreCase)) continue;
+                standard = candidate;
+                return true;
+            }
+        }
+        compiler = "";
+        return false;
+    }
+
+    /// <summary>True for a word that begins as a compiler of this target does and goes on with "-": a version or a variant the target does not have (javac-17, js-ie6).</summary>
+    public bool IsOfCompiler(string word) => Compilers.Any(each => word.StartsWith(each + "-", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>What a word of "--arch" is for this target, where it has an architecture of its own: true for the architecture (hlsl) and for a standard named with it (hlsl-5.0).</summary>
+    public bool TakesArchitecture(string word, out LanguageStandard? standard)
+    {
+        standard = null;
+        if (Architecture == null) return false;
+        if (string.Equals(Architecture, word, StringComparison.OrdinalIgnoreCase)) return true;
+        if (StandardIn != StandardPlace.Architecture) return false;
+        standard = Standards.FirstOrDefault(each => string.Equals(WordOf(each), word, StringComparison.OrdinalIgnoreCase));
+        return standard != null;
+    }
+
+    /// <summary>
+    /// The words that were platforms of this target once and are something else now, each with
+    /// what it is given as today, for the message that refuses it ("es-2015": "--platform es6").
+    /// The standards of the target are such words without being listed: java-25 was a platform.
+    /// </summary>
+    public IReadOnlyDictionary<string, string> FormerPlatforms { get; init; } = new Dictionary<string, string>();
+
+    /// <summary>What a word that was a platform of this target is given as today, or null.</summary>
+    public string? FormerPlatform(string word)
+    {
+        foreach (KeyValuePair<string, string> former in FormerPlatforms)
+        {
+            if (string.Equals(former.Key, word, StringComparison.OrdinalIgnoreCase)) return former.Value;
+        }
+        LanguageStandard? standard = Standards.FirstOrDefault(each => string.Equals(each.Name, word, StringComparison.OrdinalIgnoreCase));
+        return standard == null ? null : OptionOf(standard);
+    }
+
+    /// <summary>
+    /// What "cs2x --arch" is for this target on every platform, where that is not the processor
+    /// of the platform: "none" for a target whose output no processor runs (java, python: a
+    /// Java virtual machine and a Python do), and a word of its own where the output is made
+    /// for something else: "hlsl" for the target hlsl, whose shaders graphics hardware runs.
+    /// Null for every target whose "--arch" is the processor of its platform, or none where the
+    /// platform has no processor.
+    /// </summary>
+    public string? Architecture { get; init; }
+
+    /// <summary>What <see cref="Architecture"/> is, for a message: "a shader is made for graphics hardware that runs HLSL, not for a processor". Empty without one.</summary>
+    public string ArchitectureWords { get; init; } = "";
+
+    /// <summary>
+    /// The names "cs2x --compiler" takes for this target, besides "auto": the tools that take
+    /// its output. For the C target the compilers of a native platform; a hosted platform of C
+    /// has one compiler of its own, which is "auto".
+    /// </summary>
+    public IReadOnlyList<string> Compilers { get; init; } = Array.Empty<string>();
+
+    /// <summary>What the compiler of this target is, for a message: "a Java program is compiled by the Java compiler of a JDK".</summary>
+    public string CompilerWords { get; init; } = "";
+
+    /// <summary>
+    /// How a command line asks for this target, for a message: "--compiler javac", "--compiler fxc
+    /// or dxc". The C target, which is also what a command line without a compiler gets, says so
+    /// itself.
+    /// </summary>
+    public string NamedBy
+    {
+        get => _namedBy ?? "--compiler " + string.Join(" or ", Compilers);
+        init => _namedBy = value;
+    }
+
+    private readonly string? _namedBy;
+
+    /// <summary>
+    /// The graphics APIs a shader of this target is compiled for, which "cs2x --target" names
+    /// ("--target d3d"): a table, the ones that are built today and the ones that are only
+    /// known by name (<see cref="GraphicsApi.Supported"/>). Empty for a target whose output is
+    /// no shader: "--target" is an error with it. Another API is another row.
+    /// </summary>
+    public IReadOnlyList<GraphicsApi> GraphicsApis { get; init; } = Array.Empty<GraphicsApi>();
+
+    /// <summary>The graphics API of a command line without "--target": the first one of the table that is built. Null for a target without any.</summary>
+    public GraphicsApi? DefaultGraphicsApi => GraphicsApis.FirstOrDefault(api => api.Supported);
+
+    /// <summary>The name of the target, as messages and "cs2x targets" have it and a project file tests it (CS2XTarget): "c".</summary>
     public string Name { get; }
 
     /// <summary>One line for people: what is written, and what becomes of it.</summary>
@@ -67,7 +231,7 @@ public sealed class Target
     {
         return Supports(platform)
             ? null
-            : $"Target '{Name}' does not support platform '{platform.FullName}', which is a {platform.KindName}. It supports {SupportedPlatforms} only.";
+            : $"Target '{Name}' does not support platform '{(Architecture == null ? platform.FullName : platform.Name)}', which is a {platform.KindName}. It supports {SupportedPlatforms} only.";
     }
 
     /// <summary>The target with this name among those given, or null. Case does not matter.</summary>
@@ -82,3 +246,310 @@ public sealed class Target
 
     public override string ToString() => Name;
 }
+
+/// <summary>Which option of a command line names the standard of a target (<see cref="Target.StandardIn"/>).</summary>
+public enum StandardPlace
+{
+    /// <summary>The target has no standards, or one that is never named.</summary>
+    None,
+
+    /// <summary>The compiler: "--compiler javac-25".</summary>
+    Compiler,
+
+    /// <summary>The architecture: "--arch hlsl-5.0".</summary>
+    Architecture
+}
+
+/// <summary>
+/// What a command line asked a program to be built for, made of the words of "--platform",
+/// "--arch" and "--compiler": the one place that reads them, for every target, so that
+/// each means the same whatever the target is. A word that does not fit is refused with a
+/// message for the user (without the "cs2x: " in front of it).
+/// </summary>
+public sealed class BuildSelection
+{
+    /// <summary>What "cs2x --arch" takes for a platform without a processor.</summary>
+    public const string NoArchitectureName = "none";
+
+    private BuildSelection(Platform platform, LanguageStandard? standard, string? compiler)
+    {
+        Platform = platform;
+        Standard = standard;
+        Compiler = compiler;
+    }
+
+    /// <summary>The platform: the one that was named, or the one a program gets that names none.</summary>
+    public Platform Platform { get; }
+
+    /// <summary>The standard: the one the compiler or the architecture named, or the one of the target. Null for a target without standards.</summary>
+    public LanguageStandard? Standard { get; }
+
+    /// <summary>The compiler as the target names it ("javac", also for "javac-25"), "auto", or null when the command line named none.</summary>
+    public string? Compiler { get; }
+
+    private static string Names(IEnumerable<CpuArchitecture> processors) => string.Join(", ", processors.Select(PlatformCatalog.ArchitectureName));
+
+    private static bool IsNone(string? word) => string.Equals(word, NoArchitectureName, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The words "cs2x --arch" takes, for a message: the processors, none, and the architectures of targets that have one.</summary>
+    public static string ArchitectureWords(IEnumerable<Target> targets)
+    {
+        string[] without = targets.Where(target => IsNone(target.Architecture)).Select(target => target.Name).ToArray();
+        string none = without.Length == 0 ? "" : $", and so has every platform of the target{(without.Length == 1 ? "" : "s")} {string.Join(", ", without)}";
+        string own = string.Join("", targets.Where(target => target.Architecture != null && !IsNone(target.Architecture)).Select(target =>
+            $" The target {target.Name} has {target.Architecture}{(target.StandardIn == StandardPlace.Architecture ? $", or one version of it ({string.Join(", ", target.Standards.Select(standard => target.WordOf(standard)))})" : "")}."));
+        return $"The processors are: {Names(PlatformCatalog.Architectures)}. A platform without a processor has {NoArchitectureName}{none}.{own}";
+    }
+
+    /// <summary>True for a word "cs2x --arch" takes for some platform or target: a processor, none, or the architecture of a target (hlsl, hlsl-5.0, and hlsl-7.0, which its target then refuses).</summary>
+    public static bool IsArchitectureWord(IEnumerable<Target> targets, string word)
+    {
+        return IsNone(word) || PlatformCatalog.FindArchitecture(word) != null || ArchitectureOwner(targets, word) != null;
+    }
+
+    /// <summary>The target whose architecture a word is or begins as ("hlsl", "hlsl-5.0", "hlsl-7.0"), or null.</summary>
+    private static Target? ArchitectureOwner(IEnumerable<Target> targets, string word)
+    {
+        return targets.FirstOrDefault(each => each.Architecture != null && !IsNone(each.Architecture)
+            && (string.Equals(each.Architecture, word, StringComparison.OrdinalIgnoreCase) || word.StartsWith(each.Architecture + "-", StringComparison.OrdinalIgnoreCase)));
+    }
+
+    /// <summary>What the architecture of a target with one of its own is, for a message: "--arch none", "--arch hlsl (which is hlsl-5.0), or one version of it: hlsl-6.0, ...".</summary>
+    private static string OwnArchitecture(Target target)
+    {
+        if (target.StandardIn != StandardPlace.Architecture) return $"--arch {target.Architecture}, which is also what it has without the option";
+        return $"--arch {target.Architecture}, which is also what it has without the option and is {target.WordOf(target.DefaultStandard!)}, or one version of it: {string.Join(", ", target.Standards.Select(standard => target.WordOf(standard)))}";
+    }
+
+    /// <summary>
+    /// The platform of a command line. <paramref name="platformName"/> is a name of the catalog,
+    /// or null for "auto" and for no option; <paramref name="architecture"/> is the word of
+    /// "--arch", or null for none. <paramref name="standard"/> is the standard the architecture
+    /// names (hlsl-5.0), or null.
+    /// </summary>
+    public static Platform? ResolvePlatform(Target target, IReadOnlyList<Target> targets, string? platformName, string? architecture, out LanguageStandard? standard, out string? error)
+    {
+        error = null;
+        standard = null;
+        string platformNames = string.Join(", ", PlatformCatalog.Names);
+
+        // What the word of --arch is: nothing, none, the architecture of a target, or a processor.
+        bool none = IsNone(architecture);
+        Target? ownerOfWord = architecture == null || none ? null : ArchitectureOwner(targets, architecture);
+        CpuArchitecture? processor = architecture == null || none || ownerOfWord != null ? null : PlatformCatalog.FindArchitecture(architecture);
+        if (architecture != null && !none && ownerOfWord == null && processor == null)
+        {
+            error = $"unknown processor '{architecture}' (--arch). {ArchitectureWords(targets)}";
+            return null;
+        }
+        if (ownerOfWord != null && !ReferenceEquals(ownerOfWord, target))
+        {
+            error = $"option '--arch {architecture}' is for the target {ownerOfWord.Name} ({ownerOfWord.NamedBy}), not for the target '{target.Name}'. {ArchitectureWords(targets)}";
+            return null;
+        }
+
+        // A target whose output no processor runs: its architecture is its own, on every platform.
+        if (target.Architecture != null)
+        {
+            bool fits = architecture == null || (IsNone(target.Architecture) ? none : target.TakesArchitecture(architecture, out standard));
+            if (!fits)
+            {
+                error = ownerOfWord != null
+                    ? $"unknown architecture '{architecture}' (--arch) of the target {target.Name}. Its architecture is {OwnArchitecture(target)}."
+                    : $"option '--arch {architecture}' is not for the target '{target.Name}': {target.ArchitectureWords}. Its architecture is {OwnArchitecture(target)}.";
+                return null;
+            }
+            if (platformName == null)
+            {
+                if (target.DefaultPlatform != null) return target.DefaultPlatform;
+                return PlatformCatalog.Auto(null, out NativePlatform here) ?? here;
+            }
+            IReadOnlyList<Platform> profiles = PlatformCatalog.Profiles(platformName);
+            return profiles.FirstOrDefault(profile => PlatformCatalog.ArchitectureOf(profile) == PlatformCatalog.HostArchitecture) ?? profiles[0];
+        }
+
+        if (platformName != null)
+        {
+            IReadOnlyList<CpuArchitecture> processors = PlatformCatalog.ArchitecturesOf(platformName);
+            if (processors.Count == 0)
+            {
+                if (processor != null)
+                {
+                    error = $"option '--arch {architecture}' is not for platform '{platformName}': its programs are for no processor, and are the same on every machine. Leave the option out, or give --arch {NoArchitectureName}.";
+                    return null;
+                }
+                return PlatformCatalog.Find(platformName);
+            }
+            if (none)
+            {
+                error = $"option '--arch {NoArchitectureName}' is not for platform '{platformName}': its programs are for a processor. It is for {Names(processors)}; without the option it is the processor of this machine.";
+                return null;
+            }
+            Platform? found = PlatformCatalog.Find(platformName, processor);
+            if (found == null)
+            {
+                error = processor != null
+                    ? $"platform '{platformName}' is not for {PlatformCatalog.ArchitectureName(processor.Value)} (--arch). It is for {Names(processors)}."
+                    : $"platform '{platformName}' is not for {PlatformCatalog.ArchitectureName(PlatformCatalog.HostArchitecture)}, the processor of this machine. It is for {Names(processors)}: name one with --arch.";
+            }
+            return found;
+        }
+
+        // No name, and "auto": the platform the target has for that, or this machine.
+        if (target.DefaultPlatform != null)
+        {
+            if (processor != null)
+            {
+                error = $"option '--arch {architecture}' is not for platform '{target.DefaultPlatform.Name}', which a program of the target {target.Name} is for without --platform: its programs are for no processor, and are the same on every machine. Leave the option out, or give --arch {NoArchitectureName}.";
+                return null;
+            }
+            return target.DefaultPlatform;
+        }
+        if (none)
+        {
+            error = $"option '--arch {NoArchitectureName}' is not for the platform of this machine (--platform {PlatformCatalog.AutoName}), whose programs are for a processor. Name a platform without one with --platform, or leave the option out.";
+            return null;
+        }
+        Platform? auto = PlatformCatalog.Auto(processor, out NativePlatform machine);
+        if (auto == null)
+        {
+            error = $"the platform cannot be told from this machine (--platform {PlatformCatalog.AutoName}): no platform is {PlatformCatalog.MachineWords(machine)}. " +
+                $"Name the platform with --platform{(processor == null ? " and its processor with --arch" : "")}. The platforms are: {platformNames}. Run 'cs2x platforms' for what each one is.";
+        }
+        return auto;
+    }
+
+    /// <summary>What a word given to "--platform" is when it is no platform, for the message that refuses it.</summary>
+    public static string NotAPlatform(IReadOnlyList<Target> targets, string word)
+    {
+        string platformNames = string.Join(", ", PlatformCatalog.Names);
+        if (Target.Find(targets, word) is Target named)
+        {
+            return $"'{word}' is a target, not a platform. The compiler names the target: {named.NamedBy}. --platform names what the program runs on; the platforms are: {platformNames}.";
+        }
+        foreach (Target each in targets)
+        {
+            if (each.FormerPlatform(word) is string now)
+            {
+                return $"'{word}' is not a platform: for the target {each.Name} it is given as {now}. --platform names what the program runs on, a system or a host; the platforms are: {platformNames}.";
+            }
+        }
+        return $"unknown platform '{word}'. The platforms are: {platformNames}. Run 'cs2x platforms' for what each one is.";
+    }
+
+    /// <summary>
+    /// The target of a command line, which its compiler names: the target that has a compiler
+    /// of that name (javac, javac-25), then the one a compiler of which the word begins as
+    /// (javac-17, which that target refuses), and the first target (C) for no compiler, for
+    /// "auto" and for every other name, which is then a C compiler the C toolchain knows or
+    /// refuses.
+    /// </summary>
+    public static Target TargetOf(IReadOnlyList<Target> targets, string? compilerName)
+    {
+        if (compilerName == null) return targets[0];
+        return targets.FirstOrDefault(target => target.TakesCompiler(compilerName, out _, out _))
+            ?? targets.Skip(1).FirstOrDefault(target => target.IsOfCompiler(compilerName))
+            ?? targets[0];
+    }
+
+    /// <summary>The name of the option that names the graphics API of a shader build.</summary>
+    public const string GraphicsApiOption = "--target";
+
+    /// <summary>
+    /// The graphics API of a command line: what "--target" names for a target whose output is
+    /// shaders ("--target d3d"), and the one of the target without the option. Null with an
+    /// <paramref name="error"/> for a word that is none, for an API that is not built yet, and
+    /// for the option with any other target: it named the output once, which the compiler does
+    /// now, so the name of a target there is refused with the compiler that stands in its
+    /// place. Null without an error for a target without graphics APIs and no option.
+    /// </summary>
+    public static GraphicsApi? ResolveGraphicsApi(Target target, IReadOnlyList<Target> targets, string? word, out string? error)
+    {
+        error = null;
+        if (word == null) return target.DefaultGraphicsApi;
+
+        string shaders = string.Join("; ", targets.Where(each => each.GraphicsApis.Count > 0).Select(each => $"{each.NamedBy}: {GraphicsApiNames(each)}"));
+        // The name of a target: what the option took once, whatever the target of this command line is.
+        if (Target.Find(targets, word) is Target named)
+        {
+            error = $"option '{GraphicsApiOption} {named.Name}' does not name the output: the compiler does. In place of {GraphicsApiOption} {named.Name}: {named.NamedBy}. " +
+                $"{GraphicsApiOption} is for a shader build alone, where it names the graphics API the shaders are compiled for ({shaders}).";
+            return null;
+        }
+        if (target.GraphicsApis.Count == 0)
+        {
+            error = $"option '{GraphicsApiOption} {word}' is not for the target '{target.Name}': it is for a shader build alone, where it names the graphics API the shaders are compiled for ({shaders}). " +
+                "The output is named by the compiler; run 'cs2x targets'.";
+            return null;
+        }
+        GraphicsApi? api = target.GraphicsApis.FirstOrDefault(each => string.Equals(each.Name, word, StringComparison.OrdinalIgnoreCase));
+        string known = $"The graphics APIs of the target {target.Name} are: {GraphicsApiNames(target)}.";
+        if (api == null)
+        {
+            error = $"unknown graphics API '{word}' ({GraphicsApiOption}). {known}";
+            return null;
+        }
+        if (!api.Supported)
+        {
+            error = $"graphics API '{api.Name}' ({GraphicsApiOption}), which is {api.Description}, is not supported by the target {target.Name} yet. {known}";
+            return null;
+        }
+        return api;
+    }
+
+    /// <summary>The graphics APIs a target is built for, for a message: "d3d (Direct3D), which is also what a shader is for without the option".</summary>
+    public static string GraphicsApiNames(Target target)
+    {
+        GraphicsApi? first = target.DefaultGraphicsApi;
+        return string.Join(", ", target.GraphicsApis.Where(api => api.Supported).Select(api => $"{api.Name} ({api.Description})"))
+            + (first != null ? $"; without the option it is {first.Name}" : "");
+    }
+
+    /// <summary>The words "cs2x --compiler" takes for a target, for a message: "javac (which is javac-25), javac-25".</summary>
+    public static string CompilerNames(Target target)
+    {
+        if (target.StandardIn != StandardPlace.Compiler) return string.Join(", ", target.Compilers);
+        return string.Join(", ", target.Compilers.Select(compiler =>
+            $"{compiler} (which is {target.WordOf(target.DefaultStandard!, compiler)}), {string.Join(", ", target.Standards.Select(standard => target.WordOf(standard, compiler)))}"));
+    }
+
+    /// <summary>
+    /// The compiler of a command line as the target names it, "auto", or null for none, and the
+    /// standard its name carries (javac-25), or null. An error for a name that is no compiler of
+    /// the target. For the C target every name passes: which compilers build for a platform is
+    /// a matter of the platform and the machine, and the C toolchain says so.
+    /// </summary>
+    public static string? ResolveCompiler(Target target, string? name, bool namesAreOpen, out LanguageStandard? standard, out string? error)
+    {
+        error = null;
+        standard = null;
+        if (name == null) return null;
+        if (string.Equals(name, "auto", StringComparison.OrdinalIgnoreCase)) return "auto";
+        if (target.TakesCompiler(name, out string found, out standard)) return found;
+        if (namesAreOpen) return name;
+        error = $"compiler '{name}' is not for target '{target.Name}': {target.CompilerWords}. It is --compiler {CompilerNames(target)}.";
+        return null;
+    }
+
+    /// <summary>All of it: the platform, the standard and the compiler of a command line, or null and the first error.</summary>
+    public static BuildSelection? Resolve(Target target, IReadOnlyList<Target> targets, string? platformName, string? architecture, string? compilerName, bool compilerNamesAreOpen, out string? error)
+    {
+        string? compiler = ResolveCompiler(target, compilerName, compilerNamesAreOpen, out LanguageStandard? byCompiler, out error);
+        if (error != null) return null;
+        Platform? platform = ResolvePlatform(target, targets, platformName, architecture, out LanguageStandard? byArchitecture, out error);
+        if (platform == null) return null;
+        return new BuildSelection(platform, byCompiler ?? byArchitecture ?? target.DefaultStandard, compiler);
+    }
+}
+
+/// <summary>
+/// A graphics API a shader is compiled for, which "cs2x --target" names for a target whose
+/// output is shaders: "d3d". It is not the output (the compiler names that), not what the
+/// program runs on (the platform) and not the version of the shading language (the
+/// architecture, "--arch hlsl-5.0"): one compiler can compile the same shader for several
+/// APIs (dxc: Direct3D, and Vulkan as SPIR-V), so the compiler has to be told.
+/// </summary>
+/// <param name="Name">The word of the command line, lower case: "d3d".</param>
+/// <param name="Description">What it is, for people: "Direct3D".</param>
+/// <param name="Supported">Whether the target builds for it today. An API that is only known by name is refused as not supported yet.</param>
+public sealed record GraphicsApi(string Name, string Description, bool Supported);

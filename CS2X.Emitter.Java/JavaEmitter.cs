@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using CS2X.Core.Platforms;
+using CS2X.Core.Targets;
 using CS2X.Core.Projects;
 using CS2X.IntermediateSyntax;
 
@@ -52,7 +53,10 @@ public sealed partial class JavaEmitter
 
     private readonly IRProgram _program;
     private readonly JavaEmitterOptions _options;
-    private readonly JavaPlatform _platform;
+    private readonly Platform _platform;
+
+    /// <summary>The release of Java SE the sources are written for.</summary>
+    private readonly JavaStandard _standard;
 
     /// <summary>The types that are a Java class or interface, a base class before the classes that derive from it.</summary>
     private readonly List<IRType> _types;
@@ -65,9 +69,10 @@ public sealed partial class JavaEmitter
     {
         _program = program;
         _options = options;
-        Platform platform = options.Platform ?? JavaCompiler.DefaultPlatform;
-        _platform = platform as JavaPlatform
-            ?? throw new JavaEmitException($"Platform '{platform.FullName}' is a {platform.KindName}; the Java target builds for Java platforms only.");
+        // Without a platform the program is for the machine that builds it, as a C program is.
+        _platform = options.Platform ?? PlatformCatalog.Host();
+        if (JavaCompiler.Target.CannotBuildFor(_platform) is string refusal) throw new JavaEmitException(refusal);
+        _standard = options.Standard ?? JavaCompiler.DefaultStandard;
         _types = OrderTypes(program);
         _names = new JavaNames(program, IsStaticForm);
 
@@ -351,7 +356,7 @@ public sealed partial class JavaEmitter
         RemoveStaleSources(directory, list, written);
         File.WriteAllText(list, listText.ToString(), encoding);
 
-        return new JavaEmitResult(directory, programName, _platform, source, paths) { SourceList = list, Debug = _options.Debug };
+        return new JavaEmitResult(directory, programName, _platform, _standard, source, paths) { SourceList = list, Debug = _options.Debug };
     }
 
     /// <summary>
@@ -387,7 +392,8 @@ public sealed partial class JavaEmitter
     private string StartHeader(ProjectInfo project)
     {
         return FileHeader(JavaNames.RuntimeRoot, project.Name + ": the class that starts the program")
-            + "/*\n * Platform: " + JavaWriter.SafeComment($"{_platform.Name} ({_platform.Description})") + ".\n */\n";
+            + "/*\n * Platform: " + JavaWriter.SafeComment($"{_platform.Name} ({_platform.SystemDescription})") + ".\n"
+            + " * Compiler: " + JavaWriter.SafeComment($"{JavaCompiler.Target.WordOf(_standard)} ({_standard.Description})") + ".\n */\n";
     }
 
     private string FileHeader(string package, string what)

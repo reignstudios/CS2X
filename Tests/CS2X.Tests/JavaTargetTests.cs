@@ -12,7 +12,7 @@ namespace CS2X.Tests;
 /// <summary>
 /// Tests of the Java target (AGENTS.md, "Java target") other than running the test
 /// applications, which JavaAppTests does: the target and its platform, the command line
-/// ("cs2x --target java"), what the target refuses, the files of a program, the methods of GC,
+/// ("cs2x --compiler javac"), what the target refuses, the files of a program, the methods of GC,
 /// and the shape of the generated Java (no generics of Java, one file for each type, and what
 /// a program with and without threads has).
 /// </summary>
@@ -47,30 +47,91 @@ public sealed class JavaTargetTests
     // ---- The target and its platform ----------------------------------------------------------------
 
     [Fact]
-    public void The_Java_target_is_for_the_Java_platform_and_no_other_target_is()
+    public void The_Java_target_is_for_the_systems_C_is_for_and_for_hosted()
     {
         Assert.Equal(new[] { "c", "js", "java", "python", "brightscript", "hlsl" }, CS2X.CLI.Program.Targets.Select(target => target.Name));
         Assert.Same(JavaCompiler.Target, Target.Find(CS2X.CLI.Program.Targets, "java"));
         Assert.Same(JavaCompiler.Target, Target.Find(CS2X.CLI.Program.Targets, "JAVA"));
-        Assert.Equal("Java platforms (a Java SE release such as java-25)", JavaCompiler.Target.SupportedPlatforms);
+        Assert.Equal("native platforms (an operating system on a CPU) and the platform hosted (any system)", JavaCompiler.Target.SupportedPlatforms);
 
-        JavaPlatform platform = Assert.IsType<JavaPlatform>(TestEnvironment.FindPlatform("java-25"));
-        Assert.Equal(new[] { platform }, PlatformCatalog.All.OfType<JavaPlatform>());
-        Assert.Equal("Java platform", platform.KindName);
-        Assert.Same(platform, TestEnvironment.FindPlatform("JAVA-25"));
+        // "hosted" is the one platform for any system: no version, no processor, and one profile.
+        AnySystemPlatform hosted = Assert.IsType<AnySystemPlatform>(TestEnvironment.FindPlatform("hosted"));
+        Assert.Equal(new[] { hosted }, PlatformCatalog.All.OfType<AnySystemPlatform>());
+        Assert.Equal("hosted", hosted.Name);
+        Assert.Equal("hosted", hosted.FullName);
+        Assert.Equal("platform for any system", hosted.KindName);
+        Assert.Same(hosted, TestEnvironment.FindPlatform("HOSTED"));
+        Assert.Null(PlatformCatalog.ArchitectureOf(hosted));
+        Assert.Empty(PlatformCatalog.ArchitecturesOf("hosted"));
+        Assert.Null(PlatformCatalog.Find("hosted", CpuArchitecture.X64));
 
+        // A platform is a system: the release of Java is none, under any name.
+        Assert.Null(PlatformCatalog.Find("java-25"));
+        Assert.False(PlatformCatalog.IsName("java-25"));
+        Assert.DoesNotContain(PlatformCatalog.All, each => each.Family == "java");
+
+        // Every system and every processor the C target has, and no host of C, no version of another language.
         foreach (Platform each in PlatformCatalog.All)
         {
-            Assert.Equal(each is JavaPlatform, JavaCompiler.Target.Supports(each));
+            Assert.Equal(each is NativePlatform or AnySystemPlatform, JavaCompiler.Target.Supports(each));
             Assert.Equal(each is JavaScriptPlatform, JSCompiler.Target.Supports(each));
-            Assert.Equal(each is not (JavaPlatform or JavaScriptPlatform or PythonPlatform or RokuPlatform or HlslPlatform), CCompiler.Target.Supports(each));
+            Assert.Equal(each is NativePlatform or HostedPlatform, CCompiler.Target.Supports(each));
+            if (each is NativePlatform) Assert.True(CCompiler.Target.Supports(each) && JavaCompiler.Target.Supports(each), each.FullName);
         }
 
-        // A Java program runs in a Java virtual machine, so a program that names no platform is not for this machine.
-        Assert.Same(platform, JavaCompiler.Target.DefaultPlatform);
+        // A program that names no platform is for this machine, as a C program is: the target has no platform of its own.
+        Assert.Null(JavaCompiler.Target.DefaultPlatform);
+        Assert.Null(CCompiler.Target.DefaultPlatform);
 
-        // BoehmGC is for C programs on a PC: the Java platform is not on its list.
-        Assert.False(PlatformCatalog.AllowsBoehm(platform));
+        // BoehmGC is for C programs on a PC: hosted is not on its list.
+        Assert.False(PlatformCatalog.AllowsBoehm(hosted));
+    }
+
+    [Fact]
+    public void The_release_of_Java_is_part_of_the_name_of_the_compiler()
+    {
+        Target java = JavaCompiler.Target;
+        JavaStandard standard = Assert.IsType<JavaStandard>(Assert.Single(java.Standards));
+        Assert.Equal("java-25", standard.Name);
+        Assert.Equal(25, standard.Release);
+        Assert.Equal("release of Java", standard.KindName);
+        Assert.Same(standard, java.DefaultStandard);
+        Assert.Same(standard, JavaCompiler.DefaultStandard);
+        Assert.Null(new JavaEmitterOptions().Standard);
+
+        // The compiler is javac, and the release is behind its name: javac-25. The name alone is the release of the target.
+        Assert.Equal(StandardPlace.Compiler, java.StandardIn);
+        Assert.Equal(new[] { "javac" }, java.Compilers);
+        Assert.Equal("javac-25", java.WordOf(standard));
+        Assert.Equal("--compiler javac-25", java.OptionOf(standard));
+        foreach (string word in new[] { "javac", "JAVAC", "javac-25", "Javac-25" })
+        {
+            Assert.True(java.TakesCompiler(word, out string compiler, out LanguageStandard? named), word);
+            Assert.Equal("javac", compiler);
+            Assert.Same(word.Contains('-') ? standard : null, named);
+            Assert.Same(java, BuildSelection.TargetOf(CS2X.CLI.Program.Targets, word));
+        }
+        foreach (string word in new[] { "javac-17", "javac-8", "javac-", "javac-25.0" })
+        {
+            Assert.False(java.TakesCompiler(word, out _, out _), word);
+            // A word that begins as the compiler of the target is for the target, which then refuses it.
+            Assert.True(java.IsOfCompiler(word), word);
+            Assert.Same(java, BuildSelection.TargetOf(CS2X.CLI.Program.Targets, word));
+        }
+        Assert.False(java.TakesCompiler("java-25", out _, out _));
+        Assert.False(java.IsOfCompiler("java-25"));
+
+        // A release is no platform: the word it was as one is said to be the compiler now.
+        Assert.Same(standard, LanguageStandards.Find("java-25"));
+        Assert.Null(LanguageStandards.Find("java-17"));
+        Assert.Null(LanguageStandards.Find("win-11"));
+        Assert.False(PlatformCatalog.IsName("java-25"));
+        Assert.Equal("--compiler javac-25", java.FormerPlatform("JAVA-25"));
+        Assert.Null(java.FormerPlatform("java-17"));
+
+        // A .jar is for no processor: the architecture of the target is none, on every platform.
+        Assert.Equal("none", java.Architecture);
+        Assert.Equal(BuildSelection.NoArchitectureName, java.Architecture);
     }
 
     [Fact]
@@ -120,14 +181,14 @@ public sealed class JavaTargetTests
     public void The_command_line_writes_one_Java_file_for_each_type_builds_one_jar_and_runs_it()
     {
         string directory = FreshDirectory("hello");
-        TestEnvironment.CommandLineResult written = TestEnvironment.CommandLine(Project, "--target", "java", "-o", directory);
+        TestEnvironment.CommandLineResult written = TestEnvironment.CommandLine(Project, "--compiler", "javac", "--source-only", "-o", directory);
         Assert.Equal(0, written.ExitCode);
         string source = Path.Combine(directory, "src");
         string list = Path.Combine(directory, "HelloWorld.sources.txt");
         string[] files = Directory.GetFiles(directory, "*", SearchOption.AllDirectories);
         Assert.Equal($"cs2x: wrote {files.Length - 1} Java files to {source}\ncs2x: they are listed in {list}\n", written.Output);
 
-        // Without a compiler only source is written: the list, and .java files below "src" in the folders of their packages.
+        // With --source-only only source is written: the list, and .java files below "src" in the folders of their packages.
         Assert.Contains(list, files);
         Assert.All(files.Where(file => file != list), file => Assert.True(file.StartsWith(source + Path.DirectorySeparatorChar, StringComparison.Ordinal) && file.EndsWith(".java", StringComparison.Ordinal), file));
         Assert.Contains(Path.Combine(source, "program", "Program.java"), files);
@@ -135,22 +196,24 @@ public sealed class JavaTargetTests
         Assert.Contains(Path.Combine(source, "cs2x", "Start.java"), files);
         Assert.Contains(Path.Combine(source, "cs2x", "runtime", "Console.java"), files);
 
-        // Without --platform the program is for Java SE 25, not for this machine; the name of the platform gives the same files.
+        // Without --platform the program is for the system of this machine, as a C program is, and for Java SE 25;
+        // the name of the platform, no processor and the compiler with its release give the same files.
+        NativePlatform host = PlatformCatalog.Host();
         string text = TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(source, "cs2x", "Start.java")));
-        Assert.Contains("\n * Platform: java-25 (Java SE 25 and later, on a PC (Windows, Linux, macOS)).\n", text);
-        string named = FreshDirectory("hello-java-25");
-        Assert.Equal(0, TestEnvironment.CommandLine(Project, "--target", "JAVA", "--platform", "java-25", "-o", named, "--quiet", "--multi-file").ExitCode);
+        Assert.Contains($"\n/*\n * Platform: {host.Name} ({host.SystemDescription}).\n * Compiler: javac-25 (Java SE 25 and later).\n */\n", text);
+        string named = FreshDirectory("hello-named");
+        Assert.Equal(0, TestEnvironment.CommandLine(new[] { Project, "--compiler", "JAVAC-25", "--source-only", "-o", named, "--quiet", "--multi-file", "--platform", host.Name, "--arch", "none" }).ExitCode);
         Assert.Equal(text, TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(named, "src", "cs2x", "Start.java"))));
 
         JavaTestEnvironment.SkipWithoutJdk();
         string jar = Path.Combine(directory, "HelloWorld.jar");
-        TestEnvironment.CommandLineResult built = TestEnvironment.CommandLine(Project, "--target", "java", "-o", directory, "--compiler", "javac");
+        TestEnvironment.CommandLineResult built = TestEnvironment.CommandLine(Project, "-o", directory, "--compiler", "javac");
         Assert.Equal(0, built.ExitCode);
         Assert.EndsWith($"cs2x: built {jar} with javac\n", built.Output);
         Assert.True(File.Exists(jar), "The .jar was not built.");
         Assert.Single(Directory.GetFiles(directory, "*.jar", SearchOption.AllDirectories));
 
-        TestEnvironment.CommandLineResult run = TestEnvironment.CommandLine(Project, "--target", "java", "-o", directory, "--run", "--quiet");
+        TestEnvironment.CommandLineResult run = TestEnvironment.CommandLine(Project, "--compiler", "javac", "-o", directory, "--run", "--quiet");
         Assert.Equal(0, run.ExitCode);
         Assert.Equal(TestEnvironment.ExpectedOutput("Apps/HelloWorld", BuildOptions.Default), run.Output);
         Assert.Equal("", run.Error);
@@ -163,25 +226,210 @@ public sealed class JavaTargetTests
 
         // Apps/Using ends with an exception nothing catches: exit code 1, and the message on standard error.
         TestEnvironment.CommandLineResult failed = TestEnvironment.CommandLine(
-            TestEnvironment.ProgramDirectory("Apps/Using"), "--target", "java", "-o", FreshDirectory("using"), "--run", "--quiet");
+            TestEnvironment.ProgramDirectory("Apps/Using"), "--compiler", "javac", "-o", FreshDirectory("using"), "--run", "--quiet");
         Assert.Equal(1, failed.ExitCode);
         Assert.Equal(TestEnvironment.ExpectedOutput("Apps/Using", BuildOptions.Default), failed.Output);
         Assert.Contains("Unhandled exception. System.InvalidOperationException: unhandled", failed.Error);
     }
 
-    [Theory]
-    [InlineData("java", "win-11 x64", "cs2x: Target 'java' does not support platform 'win-11 x64', which is a native platform. It supports Java platforms (a Java SE release such as java-25) only.")]
-    [InlineData("java", "wasm-2.0", "cs2x: Target 'java' does not support platform 'wasm-2.0', which is a hosted platform.")]
-    [InlineData("java", "es-2015", "cs2x: Target 'java' does not support platform 'es-2015', which is a general JavaScript platform.")]
-    [InlineData("js", "java-25", "cs2x: Target 'js' does not support platform 'java-25', which is a Java platform.")]
-    [InlineData("c", "java-25", "cs2x: Target 'c' does not support platform 'java-25', which is a Java platform. It supports native platforms (an operating system on a CPU) and hosted platforms (WebAssembly, asm.js, Native Client) only.")]
-    [InlineData(null, "java-25", "cs2x: Target 'c' does not support platform 'java-25', which is a Java platform.")]
-    public void A_platform_of_another_target_is_refused(string? target, string platform, string message)
+    // ---- The platform is the system, there is no processor, the release of Java is in the name of the compiler ----
+
+    /// <summary>The comment at the head of cs2x/Start.java of a program the command line wrote with these arguments, which says what it is for.</summary>
+    private static string WrittenFor(string name, params string[] arguments)
     {
-        // The platform does not choose the target: each is given on its own, and the two must fit.
-        string directory = FreshDirectory("pair-" + (target ?? "none") + "-" + platform);
+        string directory = FreshDirectory("for-" + name);
+        TestEnvironment.CommandLineResult written = TestEnvironment.CommandLine(new[] { Project, "--source-only", "-o", directory, "--quiet" }.Concat(arguments.Contains("--compiler") ? Array.Empty<string>() : new[] { "--compiler", "javac" }).Concat(arguments).ToArray());
+        Assert.True(written.ExitCode == 0, written.Error);
+        Assert.Equal("", written.Error);
+        string text = TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(directory, "src", "cs2x", "Start.java")));
+        int start = text.IndexOf("/*\n * Platform: ", StringComparison.Ordinal);
+        Assert.True(start >= 0, text);
+        return text.Substring(start, text.IndexOf(" */\n", start, StringComparison.Ordinal) + 4 - start);
+    }
+
+    public static TheoryData<string> Systems()
+    {
+        var data = new TheoryData<string>();
+        foreach (string name in TestEnvironment.SystemNames) data.Add(name);
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(Systems))]
+    public void A_Java_program_is_for_each_system_a_C_program_is_for_and_for_no_processor(string name)
+    {
+        // Every Windows, Linux and macOS platform, under the names of the C target. A .jar is for no processor:
+        // "--arch none" and no "--arch" are the same, whatever processors a C program for the system has.
+        Platform platform = TestEnvironment.ProfileWithoutProcessor(name);
+        Assert.IsType<NativePlatform>(platform);
+        Assert.True(CCompiler.Target.Supports(platform));
+        Assert.Null(JavaCompiler.Target.CannotBuildFor(platform));
+
+        string written = WrittenFor(name, "--platform", name);
+        Assert.Equal($"/*\n * Platform: {name} ({platform.SystemDescription}).\n * Compiler: javac-25 (Java SE 25 and later).\n */\n", written);
+        Assert.Equal(written, WrittenFor(name + "-none", "--platform", name.ToUpperInvariant(), "--arch", "none"));
+        Assert.Equal(written, WrittenFor(name + "-25", "--arch", "NONE", "--compiler", "javac-25", "--platform", name));
+        Assert.DoesNotContain(", x64", written);
+        Assert.DoesNotContain(", arm64", written);
+
+        // Through the library the platform is what the emit result names.
+        string directory = FreshDirectory("library-" + name);
+        JavaCompileResult compiled = JavaCompiler.Compile(Project, directory, new JavaEmitterOptions { Platform = platform });
+        Assert.True(compiled.Success, string.Join("\n", compiled.Diagnostics));
+        Assert.Same(platform, compiled.Emit!.Platform);
+        Assert.Equal(25, compiled.Emit.Standard.Release);
+    }
+
+    [Theory]
+    [InlineData("x64", "--platform", "win-11", "--arch", "x64")]
+    [InlineData("AArch64", "--arch", "AArch64", "--platform", "win-11")]
+    [InlineData("amd64", "--arch", "amd64")]
+    [InlineData("riscv64", "--platform", "linux-embedded-6", "--arch", "riscv64")]
+    [InlineData("x86", "--platform", "hosted", "--arch", "x86")]
+    [InlineData("arm64", "--platform", "auto", "--arch", "arm64", "--source-only")]
+    public void A_processor_is_refused_for_Java_on_every_platform(string processor, params string[] options)
+    {
+        string directory = FreshDirectory("processor-" + string.Join("-", options.Select(option => option.TrimStart('-'))));
+        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(new[] { Project, "--compiler", "javac", "-o", directory }.Concat(options).ToArray());
+        Assert.Equal(2, refused.ExitCode);
+        Assert.Equal("", refused.Output);
+        Assert.Equal(
+            $"cs2x: option '--arch {processor}' is not for the target 'java': a .jar is not made for a processor: a Java virtual machine runs it, on any. Its architecture is --arch none, which is also what it has without the option.\n",
+            refused.Error);
+        Assert.False(Directory.Exists(directory), "A rejected command line must not write anything.");
+    }
+
+    [Theory]
+    [InlineData("cs2x: option '--arch hlsl-5.0' is for the target hlsl (--compiler fxc or dxc), not for the target 'java'. ", "hlsl-5.0")]
+    [InlineData("cs2x: option '--arch hlsl' is for the target hlsl (--compiler fxc or dxc), not for the target 'java'. ", "hlsl")]
+    [InlineData("cs2x: unknown processor 'sparc' (--arch). ", "sparc")]
+    public void An_architecture_of_another_target_or_of_none_is_refused_for_Java(string start, string architecture)
+    {
+        string directory = FreshDirectory("architecture-" + architecture);
+        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(Project, "--compiler", "javac", "-o", directory, "--arch", architecture);
+        Assert.Equal(2, refused.ExitCode);
+        Assert.Equal(
+            start + "The processors are: x64, x86, arm64, riscv64. A platform without a processor has none, and so has every platform of the targets java, python. "
+            + "The target hlsl has hlsl, or one version of it (hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1).\n",
+            refused.Error);
+        Assert.False(Directory.Exists(directory), "A rejected command line must not write anything.");
+    }
+
+    [Fact]
+    public void Hosted_is_the_platform_for_any_system_and_takes_no_processor()
+    {
+        AnySystemPlatform hosted = Assert.IsType<AnySystemPlatform>(TestEnvironment.FindPlatform("hosted"));
+        string written = WrittenFor("hosted", "--platform", "hosted");
+        Assert.Equal($"/*\n * Platform: hosted ({hosted.Description}).\n * Compiler: javac-25 (Java SE 25 and later).\n */\n", written);
+        Assert.Equal(written, WrittenFor("hosted-upper", "--platform", "HOSTED"));
+
+        // It is always named: a command line without --platform, and "auto", are this machine.
+        NativePlatform host = PlatformCatalog.Host();
+        if (PlatformCatalog.All.Contains(host))
+        {
+            string auto = WrittenFor("no-platform");
+            Assert.StartsWith($"/*\n * Platform: {host.Name} (", auto);
+            Assert.Equal(auto, WrittenFor("auto", "--platform", "auto"));
+            Assert.NotEqual(written, auto);
+        }
+
+        // No processor, as on every platform of the target: its "--arch" is none, with or without the option.
+        Assert.Equal(written, WrittenFor("hosted-none", "--platform", "hosted", "--arch", "none"));
+
+        // Through the library.
+        JavaCompileResult compiled = JavaCompiler.Compile(Project, FreshDirectory("library-hosted"), new JavaEmitterOptions { Platform = hosted });
+        Assert.True(compiled.Success, string.Join("\n", compiled.Diagnostics));
+        Assert.Same(hosted, compiled.Emit!.Platform);
+
+        // And without a platform the library builds for this machine, as the C library does.
+        JavaCompileResult plain = JavaCompiler.Compile(Project, FreshDirectory("library-none"), new JavaEmitterOptions());
+        Assert.True(plain.Success, string.Join("\n", plain.Diagnostics));
+        Assert.Equal(host.Name, plain.Emit!.Platform.Name);
+    }
+
+    [Fact]
+    public void A_built_program_is_the_same_for_every_platform_and_runs()
+    {
+        JavaTestEnvironment.SkipWithoutJdk();
+
+        // Nothing of a Java program depends on the system today: the platform is what the program says it is for.
+        foreach (string[] platform in new[] { new[] { "--platform", "hosted" }, new[] { "--platform", "linux-standard-6", "--arch", "none" }, new string[0] })
+        {
+            string directory = FreshDirectory("run-" + (platform.Length == 0 ? "auto" : string.Join("-", platform.Where(word => !word.StartsWith("--", StringComparison.Ordinal)))));
+            TestEnvironment.CommandLineResult run = TestEnvironment.CommandLine(new[] { Project, "--compiler", "javac-25", "-o", directory, "--run", "--quiet" }.Concat(platform).ToArray());
+            Assert.True(run.ExitCode == 0, run.Error);
+            Assert.Equal(TestEnvironment.ExpectedOutput("Apps/HelloWorld", BuildOptions.Default), run.Output);
+            Assert.Equal("", run.Error);
+        }
+    }
+
+    [Theory]
+    [InlineData("java-25", "cs2x: 'java-25' is not a platform: for the target java it is given as --compiler javac-25. --platform names what the program runs on, a system or a host; the platforms are: ", ".")]
+    [InlineData("JAVA-25", "cs2x: 'JAVA-25' is not a platform: for the target java it is given as --compiler javac-25. --platform names what the program runs on, a system or a host; the platforms are: ", ".")]
+    [InlineData("java-17", "cs2x: unknown platform 'java-17'. The platforms are: ", ". Run 'cs2x platforms' for what each one is.")]
+    [InlineData("java-8", "cs2x: unknown platform 'java-8'. The platforms are: ", ". Run 'cs2x platforms' for what each one is.")]
+    public void A_release_of_Java_given_as_the_platform_is_an_error_that_names_the_compiler(string word, string start, string end)
+    {
+        // A platform is what a program runs on, never a version of a language: the word that was a platform is said
+        // to be a compiler now, whatever compiler the command line names.
+        foreach (string? compiler in new[] { "javac", null, "auto", "js" })
+        {
+            string directory = FreshDirectory("version-as-platform-" + word.ToLowerInvariant() + "-" + (compiler ?? "none"));
+            var arguments = new List<string> { Project, "-o", directory, "--platform", word };
+            if (compiler != null) arguments.AddRange(new[] { "--compiler", compiler });
+
+            TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(arguments.ToArray());
+            Assert.Equal(2, refused.ExitCode);
+            Assert.Equal("", refused.Output);
+            Assert.Equal(start + string.Join(", ", PlatformCatalog.Names) + end + "\n", refused.Error);
+            Assert.False(Directory.Exists(directory), "A rejected command line must not write anything.");
+        }
+    }
+
+    [Theory]
+    [InlineData(new[] { "--compiler", "javac-17" }, "cs2x: compiler 'javac-17' is not for target 'java': a Java program is compiled by the Java compiler of a JDK, and the release of Java it is written for is part of the name. It is --compiler javac (which is javac-25), javac-25.")]
+    [InlineData(new[] { "--platform", "hosted", "--compiler", "JAVAC-8" }, "cs2x: compiler 'JAVAC-8' is not for target 'java': a Java program is compiled by the Java compiler of a JDK, and the release of Java it is written for is part of the name. It is --compiler javac (which is javac-25), javac-25.")]
+    [InlineData(new[] { "--compiler", "javac", "--std", "java-25" }, "cs2x: unknown option '--std'. Run 'cs2x --help' for the options.")]
+    [InlineData(new[] { "--compiler", "javac", "--compiler", "javac-25" }, "cs2x: option '--compiler' is given twice. A run builds with one compiler; another compiler is another run of cs2x.")]
+    [InlineData(new[] { "--compiler" }, "cs2x: option '--compiler' needs a value.")]
+    public void A_release_the_target_does_not_have_is_refused(string[] arguments, string message)
+    {
+        string directory = FreshDirectory("version-refused-" + string.Join("-", arguments).Replace("--", ""));
+        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(new[] { Project, "-o", directory }.Concat(arguments).ToArray());
+        Assert.Equal(2, refused.ExitCode);
+        Assert.Equal("", refused.Output);
+        Assert.Equal(message + "\n", refused.Error);
+        Assert.False(Directory.Exists(directory), "A rejected command line must not write anything.");
+    }
+
+    [Fact]
+    public void The_release_of_the_target_is_Java_25_with_or_without_it_in_the_name_of_the_compiler()
+    {
+        string without = WrittenFor("version-none", "--platform", "hosted");
+        Assert.Contains("\n * Compiler: javac-25 (Java SE 25 and later).\n", without);
+        string directory = FreshDirectory("version-25");
+        Assert.Equal(0, TestEnvironment.CommandLine(Project, "--compiler", "javac-25", "--source-only", "--platform", "hosted", "-o", directory, "-q").ExitCode);
+        Assert.Contains(without, TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(directory, "src", "cs2x", "Start.java"))));
+
+        // Through the library the release is an object of the target: the emit result names it.
+        JavaCompileResult compiled = JavaCompiler.Compile(Project, FreshDirectory("library-standard"), new JavaEmitterOptions { Platform = PlatformCatalog.Find("hosted"), Standard = JavaCompiler.DefaultStandard });
+        Assert.True(compiled.Success, string.Join("\n", compiled.Diagnostics));
+        Assert.Same(JavaCompiler.DefaultStandard, compiled.Emit!.Standard);
+    }
+
+    [Theory]
+    [InlineData("javac", "wasm-2.0", "cs2x: Target 'java' does not support platform 'wasm-2.0', which is a hosted platform. It supports native platforms (an operating system on a CPU) and the platform hosted (any system) only.")]
+    [InlineData("javac", "nacl-37", "cs2x: Target 'java' does not support platform 'nacl-37', which is a hosted platform.")]
+    [InlineData("javac-25", "es6", "cs2x: Target 'java' does not support platform 'es6', which is a JavaScript platform.")]
+    [InlineData("javac", "roku-9.4", "cs2x: Target 'java' does not support platform 'roku-9.4', which is a Roku platform.")]
+    [InlineData("auto", "hosted", "cs2x: Target 'c' does not support platform 'hosted', which is a platform for any system. It supports native platforms (an operating system on a CPU) and hosted platforms (WebAssembly, asm.js, Native Client) only.")]
+    [InlineData(null, "hosted", "cs2x: Target 'c' does not support platform 'hosted', which is a platform for any system.")]
+    public void A_platform_the_target_has_nothing_for_is_refused(string? compiler, string platform, string message)
+    {
+        // The platform does not choose the target: the compiler does, and the two must fit.
+        string directory = FreshDirectory("pair-" + (compiler ?? "none") + "-" + platform);
         var arguments = new List<string> { Project, "-o", directory, "--platform", platform };
-        if (target != null) arguments.AddRange(new[] { "--target", target });
+        if (compiler != null) arguments.AddRange(new[] { "--compiler", compiler });
 
         TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(arguments.ToArray());
         Assert.Equal(2, refused.ExitCode);
@@ -215,10 +463,10 @@ public sealed class JavaTargetTests
         {
             string directory = FreshDirectory("option-" + option.TrimStart('-').Replace('=', '-') + (value == null ? "" : "-" + value) + (targetFirst ? "" : "-after"));
             var arguments = new List<string> { Project, "-o", directory };
-            if (targetFirst) arguments.AddRange(new[] { "--target", "java" });
+            if (targetFirst) arguments.AddRange(new[] { "--compiler", "javac" });
             arguments.Add(option);
             if (value != null) arguments.Add(value);
-            if (!targetFirst) arguments.AddRange(new[] { "--target", "java" });
+            if (!targetFirst) arguments.AddRange(new[] { "--compiler", "javac" });
 
             TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(arguments.ToArray());
             Assert.Equal(2, refused.ExitCode);
@@ -227,26 +475,12 @@ public sealed class JavaTargetTests
         }
     }
 
-    [Theory]
-    [InlineData("gcc")]
-    [InlineData("clang")]
-    [InlineData("msvc")]
-    [InlineData("all")]
-    public void A_compiler_of_C_is_refused_for_Java(string name)
-    {
-        string directory = FreshDirectory("compiler-" + name);
-        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(Project, "-o", directory, "--target", "java", "--compiler", name);
-        Assert.Equal(2, refused.ExitCode);
-        Assert.Equal($"cs2x: compiler '{name}' is not for target 'java': a Java program is compiled by the Java compiler of a JDK. It is --compiler javac, or auto.\n", refused.Error);
-        Assert.False(Directory.Exists(directory), "A rejected command line must not write anything.");
-    }
-
     [Fact]
     public void The_options_every_target_has_are_taken_for_Java()
     {
         string directory = FreshDirectory("common-options");
         TestEnvironment.CommandLineResult written = TestEnvironment.CommandLine(
-            TestEnvironment.ProgramDirectory("Apps/Arrays"), "--target", "java", "--output", directory, "--checks", "--stack-nulling", "--debug", "-q", "--multi-file");
+            TestEnvironment.ProgramDirectory("Apps/Arrays"), "--compiler", "javac", "--source-only", "--output", directory, "--checks", "--stack-nulling", "--debug", "-q", "--multi-file");
         Assert.Equal(0, written.ExitCode);
         Assert.Equal("", written.Output);
 
@@ -259,7 +493,7 @@ public sealed class JavaTargetTests
 
         // A default build translates nothing.
         string plain = FreshDirectory("no-options");
-        Assert.Equal(0, TestEnvironment.CommandLine(TestEnvironment.ProgramDirectory("Apps/Arrays"), "--target", "java", "-o", plain, "-q").ExitCode);
+        Assert.Equal(0, TestEnvironment.CommandLine(TestEnvironment.ProgramDirectory("Apps/Arrays"), "--compiler", "javac", "--source-only", "-o", plain, "-q").ExitCode);
         hooks = TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(plain, "src", "cs2x", "runtime", "Hooks.java")));
         Assert.Contains("public static final boolean DEBUG = false;", hooks);
         Assert.DoesNotContain("instanceof java.lang.", hooks);
@@ -270,18 +504,19 @@ public sealed class JavaTargetTests
     {
         TestEnvironment.CommandLineResult targets = TestEnvironment.CommandLine("targets");
         Assert.Equal(0, targets.ExitCode);
-        Assert.Contains("\njava          Java source: one .java file for each type, built into one .jar that a Java virtual machine runs; for Java platforms (a Java SE release such as java-25)\n", targets.Output);
-        Assert.Contains("\nWithout --target: c.\n", targets.Output);
+        Assert.Contains("\njava          Java source: one .java file for each type, built into one .jar that a Java virtual machine runs; for native platforms (an operating system on a CPU) and the platform hosted (any system); architecture (--arch): none; named by: --compiler javac; versions (--compiler): javac-25\n", targets.Output);
+        Assert.Contains("\nThe compiler names the target. Without --compiler: c.\n", targets.Output);
+        Assert.Contains("\nFor the target java, --compiler javac is javac-25 (Java SE 25 and later).\n", targets.Output);
 
         TestEnvironment.CommandLineResult platforms = TestEnvironment.CommandLine("platforms");
         Assert.Equal(0, platforms.ExitCode);
-        Assert.Contains("\n" + TestEnvironment.PlatformLine("java-25", "Java SE 25 and later, on a PC (Windows, Linux, macOS); for the target java") + "\n", platforms.Output);
-        Assert.Contains("\nWithout --platform, for the target java: java-25.\n", platforms.Output);
+        Assert.Contains("\n" + TestEnvironment.PlatformLine("hosted", TestEnvironment.FindPlatform("hosted")!.Description + "; for the targets java, python, hlsl, with --arch none or the architecture of the target") + "\n", platforms.Output);
+        Assert.DoesNotContain("java-25  ", platforms.Output);
+        Assert.DoesNotContain("for the target java:", platforms.Output);
 
         TestEnvironment.CommandLineResult help = TestEnvironment.CommandLine("--help");
-        Assert.Contains("java (Java source: one .java file for each C# type", help.Output);
-        Assert.Contains("java-25", help.Output);
-        Assert.Contains("javac", help.Output);
+                Assert.Contains("javac, or javac-25: Java source, one .java file for each", help.Output);
+        Assert.DoesNotContain("--std", help.Output);
         Assert.Contains(JavaToolchain.JdkVariable, help.Output);
 
         TestEnvironment.CommandLineResult toolchains = TestEnvironment.CommandLine("toolchains");
@@ -307,7 +542,7 @@ public sealed class JavaTargetTests
 
         // Through the command line: errors in the program, and nothing is written.
         string directory = FreshDirectory("refused-" + Path.GetFileName(program));
-        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(TestEnvironment.ProgramDirectory(program), "--target", "java", "-o", directory);
+        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(TestEnvironment.ProgramDirectory(program), "--compiler", "javac", "-o", directory);
         Assert.Equal(1, refused.ExitCode);
         Assert.Contains("error " + id + ": ", refused.Error);
         Assert.EndsWith(" error(s). No Java code was generated.\n", refused.Error);

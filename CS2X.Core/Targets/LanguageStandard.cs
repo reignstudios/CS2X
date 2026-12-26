@@ -1,0 +1,232 @@
+using CS2X.Core.Platforms;
+
+namespace CS2X.Core.Targets;
+
+/// <summary>
+/// The version of the language a target writes a program in: a release of Java, a version of
+/// Python, a shader model of HLSL.
+///
+/// A standard is not a platform. The platform ("cs2x --platform", <see cref="Platform"/>) is the
+/// system or the host a program runs on, such as win-11 or roku-9.4, and it is the same kind of
+/// thing for every target; the standard is what the output is written in, and each target has
+/// its own (a decision of the owner: "--platform" is never a version of a language or of a
+/// runtime). No option of its own names a standard either: it is part of the name of the
+/// compiler, where a compiler is of one version, or of the architecture, where one compiler
+/// takes several (<see cref="Target.StandardIn"/>, <see cref="Target.WordOf"/>):
+///   --compiler javac-25                      Java SE 25 and later
+///   --compiler cpython-3.4, cpython-2.7      Python 3 from 3.4 on; Python 2.7
+///   --arch hlsl-5.0                          HLSL 5.0: shader model 5.0
+/// The name without a version (javac, cpython, hlsl) is the standard of a program that names
+/// none (<see cref="Target.DefaultStandard"/>).
+///
+/// <see cref="Name"/> is the language and the version (java-25, python-3.4, hlsl-5.0): what
+/// generated files and messages call the standard by, whatever the option that names it. A
+/// target without standards has none to name: C, whose dialect its platform and its compiler
+/// decide, JavaScript, whose level is its platform (es6), and BrightScript, whose language is
+/// the one of the Roku OS that is its platform.
+/// </summary>
+public abstract class LanguageStandard
+{
+    protected LanguageStandard(string family, string version, string description, IReadOnlyList<string>? sources)
+    {
+        if (family.Length == 0 || family.Contains('-')) throw new ArgumentException("The family of a standard is not empty and has no '-'.", nameof(family));
+        if (version.Length == 0 || version.Contains('-')) throw new ArgumentException("The version of a standard is not empty and has no '-'.", nameof(version));
+
+        Family = family;
+        Version = version;
+        Description = description;
+        Sources = sources ?? Array.Empty<string>();
+    }
+
+    /// <summary>The standard without its version: "java", "python", "hlsl".</summary>
+    public string Family { get; }
+
+    /// <summary>The version as it is written in the name: "25", "3.4", "5.0".</summary>
+    public string Version { get; }
+
+    /// <summary>The language and the version: "java-25". Not what a command line names it by: that is <see cref="Target.WordOf"/>.</summary>
+    public string Name => Family + "-" + Version;
+
+    /// <summary>One line for people: "Java SE 25 and later".</summary>
+    public string Description { get; }
+
+    /// <summary>The kind in words, for messages: "release of Java".</summary>
+    public abstract string KindName { get; }
+
+    /// <summary>Where the facts of this standard come from.</summary>
+    public IReadOnlyList<string> Sources { get; }
+
+    public override string ToString() => Name;
+}
+
+/// <summary>
+/// A release of Java SE: the language and the library a program of the target java may use, and
+/// the oldest Java virtual machine that runs it ("javac --release").
+/// </summary>
+public sealed class JavaStandard : LanguageStandard
+{
+    public JavaStandard(int release, string description, IReadOnlyList<string>? sources = null)
+        : base("java", release.ToString(System.Globalization.CultureInfo.InvariantCulture), description, sources)
+    {
+        Release = release;
+    }
+
+    public override string KindName => "release of Java";
+
+    /// <summary>The release as a number: 25.</summary>
+    public int Release { get; }
+
+    /// <summary>The release as people write it: "Java SE 25".</summary>
+    public string VersionName => "Java SE " + Version;
+}
+
+/// <summary>
+/// A version of Python: a major version of the language from a minor version on. Python 2 and
+/// Python 3 are two languages to a program (text, integers, the library), so each is a standard
+/// and a program written for one does not run on the other: python-3.4 is Python 3 from 3.4 on,
+/// python-2.7 is Python 2.7.
+/// </summary>
+public sealed class PythonStandard : LanguageStandard
+{
+    public PythonStandard(int major, int minor, string description, IReadOnlyList<string>? sources = null)
+        : base("python", major.ToString(System.Globalization.CultureInfo.InvariantCulture) + "." + minor.ToString(System.Globalization.CultureInfo.InvariantCulture), description, sources)
+    {
+        Major = major;
+        Minor = minor;
+    }
+
+    public override string KindName => "version of Python";
+
+    /// <summary>The major version of the language, which is the only one that runs the program: 2 or 3.</summary>
+    public int Major { get; }
+
+    /// <summary>The oldest minor version of that major version that runs the program: 7 for Python 2, 4 for Python 3.</summary>
+    public int Minor { get; }
+
+    /// <summary>The version as people write it: "Python 3.4".</summary>
+    public string VersionName => "Python " + Version;
+
+    /// <summary>
+    /// A Python interpreter has threads of the system on every machine. One of them runs Python
+    /// code at a time (the interpreter lock), so they behave like threads and add no speed.
+    /// </summary>
+    public ThreadSupport Threads => ThreadSupport.Preemptive;
+}
+
+/// <summary>
+/// A version of HLSL: the shader model the shaders of the target hlsl are written and compiled
+/// for. HLSL 5.0 is what a vs_5_0 and a ps_5_0 shader are written in; graphics hardware with
+/// that shader model or a later one runs them.
+/// </summary>
+public sealed class HlslStandard : LanguageStandard
+{
+    public HlslStandard(int major, int minor, string description, IReadOnlyList<string>? sources = null)
+        : base("hlsl", major.ToString(System.Globalization.CultureInfo.InvariantCulture) + "." + minor.ToString(System.Globalization.CultureInfo.InvariantCulture), description, sources)
+    {
+        Major = major;
+        Minor = minor;
+    }
+
+    public override string KindName => "version of HLSL";
+
+    /// <summary>The major version of the shader model: 5.</summary>
+    public int Major { get; }
+
+    /// <summary>The minor version of the shader model: 0.</summary>
+    public int Minor { get; }
+
+    /// <summary>The version as people write it: "HLSL 5.0".</summary>
+    public string VersionName => "HLSL " + Version;
+
+    /// <summary>True when the version is this one or a later one.</summary>
+    public bool IsAtLeast(int major, int minor) => Major > major || (Major == major && Minor >= minor);
+
+    /// <summary>A shader has no threads.</summary>
+    public ThreadSupport Threads => ThreadSupport.None;
+}
+
+/// <summary>
+/// Every standard that has a name, for all targets: the one place that knows them, as
+/// <see cref="PlatformCatalog"/> is for platforms. A target takes the ones of its language
+/// (<see cref="Target.Standards"/>).
+///
+/// Java (<see cref="JavaStandard"/>):
+///
+///   name          written for
+///   java-25       Java SE 25 and later: the JDK that compiles the program is 25 or later
+///
+/// The name is a minimum, as everywhere: a newer Java virtual machine runs the program. 25 is
+/// the release the sources are written for and so far the only one.
+///
+/// Python (<see cref="PythonStandard"/>):
+///
+///   name          written for
+///   python-3.4    Python 3, version 3.4 or later (CPython)
+///   python-2.7    Python 2.7 (CPython)
+///
+/// Python 2 and Python 3 are different languages to a program, so each is a standard of its own
+/// and a program for one refuses to start on the other. Within a major version the name is a
+/// minimum, as everywhere. 3.4 has everything the runtime of a program uses (the newest is
+/// gc.get_stats, of 3.4; the "u" prefix of a string literal came back in 3.3); 2.7 is the last
+/// Python 2, and the one that shares enough syntax with Python 3 for one emitter.
+///
+/// HLSL (<see cref="HlslStandard"/>):
+///
+///   name          shaders of                         written for
+///   hlsl-6.0      vs_6_0 and ps_6_0                  Direct3D 12
+///   hlsl-5.1      vs_5_1 and ps_5_1                  Direct3D 12 and 11.3
+///   hlsl-5.0      vs_5_0 and ps_5_0                  Direct3D 11
+///   hlsl-4.1      vs_4_1 and ps_4_1                  Direct3D 10.1
+///   hlsl-4.0      vs_4_0 and ps_4_0                  Direct3D 10
+///   hlsl-3.0      vs_3_0 and ps_3_0                  Direct3D 9.0c
+///   hlsl-2.0      vs_2_0 and ps_2_0                  Direct3D 9
+///   hlsl-1.4      vs_1_1 and ps_1_4                  Direct3D 8.1
+///   hlsl-1.3      vs_1_1 and ps_1_3                  Direct3D 8.1
+///   hlsl-1.2      vs_1_1 and ps_1_2                  Direct3D 8.1
+///   hlsl-1.1      vs_1_1 and ps_1_1                  Direct3D 8
+///
+/// The version is the shader model, and the name is that version exactly: a shader is compiled
+/// for one shader model, and hardware of a later one runs it. What a version has (bitwise
+/// operators and unsigned integers from 4.0, constant buffers from 4.0, a 64-bit integer from
+/// 6.0, hardly anything in a pixel shader before 2.0) is not a field here: the HLSL analyzer
+/// and the HLSL emitter know what follows from the version.
+/// </summary>
+public static class LanguageStandards
+{
+    private const string JavaSpecification = "The Java Language Specification and the Java SE API Specification, Java SE 25 (Oracle, docs.oracle.com/javase/specs): the release the sources of a program are written for (\"javac --release 25\"). Programs are compiled and run with the JDK 25 of Eclipse Temurin";
+
+    private const string Python3Documentation = "The Python Language Reference and The Python Standard Library, version 3.4 (python.org): gc.get_stats, the newest thing a program uses, is new in 3.4; threading.get_ident and the u prefix of a string literal are of 3.3. Programs are tested on CPython 3.7 and 3.14";
+    private const string Python2Documentation = "The Python Language Reference and The Python Standard Library, version 2.7 (python.org): the last release of Python 2, with the syntax Python 3 shares (except ... as, class decorators, the b and u prefixes of literals). Programs are tested on CPython 2.7.18";
+
+    private const string HlslDocumentation = "Direct3D shader models and HLSL reference (Microsoft, learn.microsoft.com/windows/win32/direct3dhlsl): shader model 1 is of Direct3D 8 and 8.1 (vertex shaders 1.1, pixel shaders 1.1 to 1.4), 2 and 3 of Direct3D 9, 4.0 of Direct3D 10, 4.1 of Direct3D 10.1, 5.0 of Direct3D 11, 5.1 of Direct3D 12 and 11.3, 6.0 of Direct3D 12. Shaders are compiled with fxc of the Windows SDK (shader models 2 to 5.1, and vertex shaders 1.1), with dxc of the Windows SDK (6.0), and pixel shaders 1.1 to 1.4 with fxc of the DirectX SDK of June 2010 (fxc /LD), the last compiler that has them";
+
+    /// <summary>Every standard that has a name, the ones of a language together and its newest first.</summary>
+    public static IReadOnlyList<LanguageStandard> All { get; } = new LanguageStandard[]
+    {
+        new JavaStandard(25, "Java SE 25 and later", new[] { JavaSpecification }),
+
+        new PythonStandard(3, 4, "Python 3, version 3.4 and later", new[] { Python3Documentation }),
+        new PythonStandard(2, 7, "Python 2.7", new[] { Python2Documentation }),
+
+        new HlslStandard(6, 0, "HLSL 6.0: shader model 6.0, Direct3D 12", new[] { HlslDocumentation }),
+        new HlslStandard(5, 1, "HLSL 5.1: shader model 5.1, Direct3D 12 and 11.3", new[] { HlslDocumentation }),
+        new HlslStandard(5, 0, "HLSL 5.0: shader model 5.0, Direct3D 11", new[] { HlslDocumentation }),
+        new HlslStandard(4, 1, "HLSL 4.1: shader model 4.1, Direct3D 10.1", new[] { HlslDocumentation }),
+        new HlslStandard(4, 0, "HLSL 4.0: shader model 4.0, Direct3D 10", new[] { HlslDocumentation }),
+        new HlslStandard(3, 0, "HLSL 3.0: shader model 3.0, Direct3D 9.0c: no bitwise operators, no unsigned integers, no constant buffers", new[] { HlslDocumentation }),
+        new HlslStandard(2, 0, "HLSL 2.0: shader model 2.0, Direct3D 9", new[] { HlslDocumentation }),
+        new HlslStandard(1, 4, "HLSL 1.4: vertex shaders 1.1 and pixel shaders 1.4, Direct3D 8.1", new[] { HlslDocumentation }),
+        new HlslStandard(1, 3, "HLSL 1.3: vertex shaders 1.1 and pixel shaders 1.3, Direct3D 8.1", new[] { HlslDocumentation }),
+        new HlslStandard(1, 2, "HLSL 1.2: vertex shaders 1.1 and pixel shaders 1.2, Direct3D 8.1", new[] { HlslDocumentation }),
+        new HlslStandard(1, 1, "HLSL 1.1: vertex shaders 1.1 and pixel shaders 1.1, Direct3D 8, the oldest HLSL", new[] { HlslDocumentation })
+    };
+
+    /// <summary>The names of the standards, in the order of <see cref="All"/>.</summary>
+    public static IReadOnlyList<string> Names { get; } = All.Select(standard => standard.Name).ToArray();
+
+    /// <summary>The standard with this name, or null. Case does not matter.</summary>
+    public static LanguageStandard? Find(string name) => All.FirstOrDefault(standard => string.Equals(standard.Name, name, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>True when the word is the name of a standard.</summary>
+    public static bool IsName(string name) => Find(name) != null;
+}

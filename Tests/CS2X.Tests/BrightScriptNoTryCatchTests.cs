@@ -395,22 +395,22 @@ public sealed class BrightScriptNoTryCatchTests
         string project = TestEnvironment.ProgramDirectory(Program);
 
         string older = FreshDirectory("no-try-catch-" + WithoutTryCatch);
-        Assert.Equal(0, TestEnvironment.CommandLine(project, "--target", "brightscript", "--platform", WithoutTryCatch, "-o", older, "-q").ExitCode);
+        Assert.Equal(0, TestEnvironment.CommandLine(project, "--compiler", "brightscript", "--platform", WithoutTryCatch, "-o", older, "-q").ExitCode);
         Assert.Equal(BrightScriptTestEnvironment.Source(Build(WithoutTryCatch)), TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(older, "source", "NoTryCatch.brs"))));
 
         string option = FreshDirectory("no-try-catch-option");
-        Assert.Equal(0, TestEnvironment.CommandLine(project, "--no-try-catch", "--target", "brightscript", "-o", option, "-q").ExitCode);
+        Assert.Equal(0, TestEnvironment.CommandLine(project, "--no-try-catch", "--compiler", "brightscript", "-o", option, "-q").ExitCode);
         Assert.Equal(BrightScriptTestEnvironment.Source(Build(Newest, noTryCatch: true)), TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(option, "source", "NoTryCatch.brs"))));
 
         // On a platform that has no try and catch the option changes nothing.
         string both = FreshDirectory("no-try-catch-both");
-        Assert.Equal(0, TestEnvironment.CommandLine(project, "--target", "brightscript", "--platform", WithoutTryCatch, "--no-try-catch", "-o", both, "-q").ExitCode);
+        Assert.Equal(0, TestEnvironment.CommandLine(project, "--compiler", "brightscript", "--platform", WithoutTryCatch, "--no-try-catch", "-o", both, "-q").ExitCode);
         Assert.Equal(File.ReadAllText(Path.Combine(older, "source", "NoTryCatch.brs")), File.ReadAllText(Path.Combine(both, "source", "NoTryCatch.brs")));
 
         // --run gives the exit code of the program: 1 for something thrown.
         BrightScriptTestEnvironment.SkipWithoutSimulator();
         string run = FreshDirectory("no-try-catch-run");
-        TestEnvironment.CommandLineResult thrown = TestEnvironment.CommandLine(project, "--target", "brightscript", "--no-try-catch", "-o", run, "--run", "--quiet", "--", "boom");
+        TestEnvironment.CommandLineResult thrown = TestEnvironment.CommandLine(project, "--compiler", "brightscript", "--no-try-catch", "-o", run, "--run", "--quiet", "--", "boom");
         Assert.Equal(1, thrown.ExitCode);
         Assert.EndsWith("\nfinally\nbefore\n", thrown.Output);
         Assert.Contains("Unhandled exception. System.InvalidOperationException: boom\n", thrown.Error);
@@ -430,9 +430,9 @@ public sealed class BrightScriptNoTryCatchTests
         {
             string directory = FreshDirectory("no-try-catch-" + (target ?? "none") + (targetFirst ? "" : "-after"));
             var arguments = new List<string> { TestEnvironment.ProgramDirectory(Program), "-o", directory };
-            if (targetFirst && target != null) arguments.AddRange(new[] { "--target", target });
+            if (targetFirst) arguments.AddRange(TestEnvironment.CompilerArguments(target));
             arguments.Add("--no-try-catch");
-            if (!targetFirst && target != null) arguments.AddRange(new[] { "--target", target });
+            if (!targetFirst) arguments.AddRange(TestEnvironment.CompilerArguments(target));
 
             TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(arguments.ToArray());
             Assert.Equal(2, refused.ExitCode);

@@ -1,28 +1,29 @@
 using CS2X.Core.Platforms;
+using CS2X.Core.Targets;
 
 namespace CS2X.Emitter.HLSL;
 
 /// <summary>
-/// What follows from the version of HLSL a shader is written for. The platform model has only
-/// the version (<see cref="HlslPlatform"/>); what the language of that version has is known here.
+/// What follows from the version of HLSL a shader is written for. The standard has only
+/// the version (<see cref="HlslStandard"/>); what the language of that version has is known here.
 /// </summary>
 public sealed class HlslVersion
 {
-    public HlslVersion(HlslPlatform platform)
+    public HlslVersion(HlslStandard platform)
     {
-        Platform = platform;
+        Standard = platform;
         Major = platform.Major;
         Minor = platform.Minor;
     }
 
-    public HlslPlatform Platform { get; }
+    public HlslStandard Standard { get; }
     public int Major { get; }
     public int Minor { get; }
 
     public bool IsAtLeast(int major, int minor) => Major > major || (Major == major && Minor >= minor);
 
     /// <summary>"5.0".</summary>
-    public string Name => Platform.Version;
+    public string Name => Standard.Version;
 
     /// <summary>
     /// HLSL 4.0 and later: constant buffers, textures apart from samplers, system-value

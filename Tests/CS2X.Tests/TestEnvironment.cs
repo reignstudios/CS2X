@@ -426,7 +426,7 @@ internal static class TestEnvironment
     /// <summary>
     /// The profile a test names: a platform and its processor as <see cref="Platform.FullName"/>
     /// has them ("win-10 x64", "nacl-37 x86"), or the name alone of a platform without a
-    /// processor ("wasm-2.0", "chrome-41"). Null for no profile. The rows of the theories name
+    /// processor ("wasm-2.0", "es6"). Null for no profile. The rows of the theories name
     /// profiles this way, in one word of data; the command line takes the two apart
     /// (<see cref="PlatformArguments"/>). A name with processors and without one is the profile
     /// for the processor of this machine, as on the command line.
@@ -438,6 +438,40 @@ internal static class TestEnvironment
         CpuArchitecture? architecture = PlatformCatalog.FindArchitecture(profile.Substring(space + 1));
         return architecture == null ? null : PlatformCatalog.Find(profile.Substring(0, space), architecture);
     }
+
+    /// <summary>What a message says the words of "--arch" are, behind what it refuses (BuildSelection.ArchitectureWords).</summary>
+    public const string ArchitectureWords =
+        "The processors are: x64, x86, arm64, riscv64. A platform without a processor has none, and so has every platform of the targets java, python. "
+        + "The target hlsl has hlsl, or one version of it (hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1).";
+
+    /// <summary>
+    /// The profile of a platform a target without a processor (java, python, hlsl) builds for when the
+    /// platform is named: the one for the processor of this machine where the platform has it, else its first.
+    /// Nothing of such a program depends on the processor; what it says it is for is the name of the platform.
+    /// </summary>
+    public static Platform ProfileWithoutProcessor(string name)
+    {
+        IReadOnlyList<Platform> profiles = PlatformCatalog.Profiles(name);
+        return profiles.FirstOrDefault(profile => PlatformCatalog.ArchitectureOf(profile) == PlatformCatalog.HostArchitecture) ?? profiles[0];
+    }
+
+    /// <summary>The names of the platforms that are an operating system on a processor, each once: "win-11", "linux-standard-6", "macos-26".</summary>
+    public static IReadOnlyList<string> SystemNames => PlatformCatalog.All.OfType<NativePlatform>().Select(platform => platform.Name).Distinct().ToArray();
+
+    /// <summary>
+    /// What the command line takes for a target: the compiler that names it ("--compiler javac"
+    /// for "java"), and nothing for the target c, which a command line without a compiler is for.
+    /// </summary>
+    public static string[] CompilerArguments(string? target) => target switch
+    {
+        null or "c" => Array.Empty<string>(),
+        "js" => new[] { "--compiler", "js" },
+        "java" => new[] { "--compiler", "javac" },
+        "python" => new[] { "--compiler", "cpython" },
+        "brightscript" => new[] { "--compiler", "brightscript" },
+        "hlsl" => new[] { "--compiler", "fxc" },
+        _ => throw new ArgumentException("No target '" + target + "'.", nameof(target))
+    };
 
     /// <summary>What the command line takes for a profile named as <see cref="FindPlatform"/> names it: "--platform win-10 --arch x64", or "--platform wasm-2.0".</summary>
     public static string[] PlatformArguments(string profile)

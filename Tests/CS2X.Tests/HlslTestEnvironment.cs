@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.RegularExpressions;
 using CS2X.Core.Platforms;
+using CS2X.Core.Targets;
 using CS2X.Core.Tools;
 using CS2X.Emitter.HLSL;
 using CS2X.Shaders;
@@ -14,7 +15,7 @@ namespace CS2X.Tests;
 /// HLSL once per version, and building its shaders: compiling the stages and writing each
 /// shader as one file.
 ///
-/// The stages are compiled by the compilers "cs2x --target hlsl" uses, found the way it finds
+/// The stages are compiled by the compilers "cs2x --compiler fxc" or "dxc" uses, found the way it finds
 /// them (HlslToolchain): fxc and dxc of the Windows SDK, and for the pixel shaders of HLSL 1.1
 /// to 1.4 the fxc of the DirectX SDK of June 2010. A test that needs a compiler this machine
 /// does not have reports as skipped, with what is missing, never as passed. The tests that
@@ -28,7 +29,7 @@ internal static class HlslTestEnvironment
     private static readonly ConcurrentDictionary<string, Lazy<HlslCompileResult>> Transpiled = new(StringComparer.OrdinalIgnoreCase);
     private static readonly ConcurrentDictionary<string, Lazy<HlslBuildResult>> Built = new(StringComparer.OrdinalIgnoreCase);
 
-    public const string PlatformName = HlslCompiler.DefaultPlatformName;
+    public const string StandardName = HlslCompiler.DefaultStandardName;
 
     /// <summary>Tests/Shaders: the shader projects of the tests.</summary>
     public static string ShadersDirectory => Path.Combine(TestEnvironment.RepositoryRoot, "Tests", "Shaders");
@@ -37,52 +38,52 @@ internal static class HlslTestEnvironment
     public static string ArtifactsDirectory => Path.Combine(TestEnvironment.ArtifactsDirectory, "hlsl");
 
     /// <summary>Every version of HLSL the target has, oldest first.</summary>
-    public static IEnumerable<string> Platforms()
+    public static IEnumerable<string> Standards()
     {
-        return PlatformCatalog.All.OfType<HlslPlatform>().OrderBy(platform => platform.Major).ThenBy(platform => platform.Minor).Select(platform => platform.FullName);
+        return LanguageStandards.All.OfType<HlslStandard>().OrderBy(standard => standard.Major).ThenBy(standard => standard.Minor).Select(standard => standard.Name);
     }
 
     /// <summary>The versions from <paramref name="major"/>.<paramref name="minor"/> on.</summary>
-    public static IEnumerable<string> PlatformsFrom(int major, int minor)
+    public static IEnumerable<string> StandardsFrom(int major, int minor)
     {
-        return Platforms().Where(name => Find(name).IsAtLeast(major, minor));
+        return Standards().Where(name => Find(name).IsAtLeast(major, minor));
     }
 
-    public static HlslPlatform Find(string platform) => Assert.IsType<HlslPlatform>(TestEnvironment.FindPlatform(platform));
+    public static HlslStandard Find(string standard) => Assert.IsType<HlslStandard>(LanguageStandards.Find(standard));
 
     public static string ProjectDirectory(string project) => Path.Combine(ShadersDirectory, project.Replace('/', Path.DirectorySeparatorChar));
 
-    private static string Folder(string project, string platform) => project.Replace('/', '-') + "-" + platform;
+    private static string Folder(string project, string standard) => project.Replace('/', '-') + "-" + standard;
 
     /// <summary>Writes the shaders of a project ("Simple", "Diagnostics/Classes") for a version, once: artifacts/tests/hlsl/Simple-hlsl-5.0.</summary>
-    public static HlslCompileResult Transpile(string project, string platform = PlatformName)
+    public static HlslCompileResult Transpile(string project, string standard = StandardName)
     {
-        string folder = Folder(project, platform);
+        string folder = Folder(project, standard);
         return Transpiled.GetOrAdd(folder, _ => new Lazy<HlslCompileResult>(() =>
         {
             string output = Path.Combine(ArtifactsDirectory, folder);
             if (Directory.Exists(output)) Directory.Delete(output, recursive: true);
-            return HlslCompiler.Compile(ProjectDirectory(project), output, new HlslEmitterOptions { Platform = Find(platform) });
+            return HlslCompiler.Compile(ProjectDirectory(project), output, new HlslEmitterOptions { Standard = Find(standard) });
         })).Value;
     }
 
     /// <summary>The same, for a project that must be written without an error.</summary>
-    public static HlslEmitResult Emit(string project, string platform = PlatformName)
+    public static HlslEmitResult Emit(string project, string standard = StandardName)
     {
-        HlslCompileResult compiled = Transpile(project, platform);
+        HlslCompileResult compiled = Transpile(project, standard);
         Assert.True(compiled.Success, string.Join("\n", compiled.Diagnostics));
         return compiled.Emit!;
     }
 
-    public static HlslShaderOutput Shader(string project, string shader, string platform = PlatformName)
+    public static HlslShaderOutput Shader(string project, string shader, string standard = StandardName)
     {
-        return Assert.Single(Emit(project, platform).Shaders, each => each.Name == shader);
+        return Assert.Single(Emit(project, standard).Shaders, each => each.Name == shader);
     }
 
     /// <summary>The HLSL of one shader of a project.</summary>
-    public static string Source(string project, string shader, string platform = PlatformName)
+    public static string Source(string project, string shader, string standard = StandardName)
     {
-        return File.ReadAllText(Shader(project, shader, platform).SourceFile);
+        return File.ReadAllText(Shader(project, shader, standard).SourceFile);
     }
 
     /// <summary>
@@ -90,45 +91,45 @@ internal static class HlslTestEnvironment
     /// written as the file of a shader without programs and read back. It needs no compiler,
     /// and it is the same whether or not another test has built the shader.
     /// </summary>
-    public static ShaderMetadata Metadata(string project, string shader, string platform = PlatformName)
+    public static ShaderMetadata Metadata(string project, string shader, string standard = StandardName)
     {
-        return ShaderBinaryReader.ReadMetadata(ShaderBinaryWriter.Write(new ShaderBinaryDesc { Metadata = Shader(project, shader, platform).Metadata }));
+        return ShaderBinaryReader.ReadMetadata(ShaderBinaryWriter.Write(new ShaderBinaryDesc { Metadata = Shader(project, shader, standard).Metadata }));
     }
 
-    /// <summary>The file of one shader of a project, built as "cs2x --target hlsl" builds it and read back. Skips the test without the compiler of the version.</summary>
-    public static ShaderBinary Binary(string project, string shader, string platform = PlatformName)
+    /// <summary>The file of one shader of a project, built as "cs2x --compiler fxc" or "dxc" builds it and read back. Skips the test without the compiler of the version.</summary>
+    public static ShaderBinary Binary(string project, string shader, string standard = StandardName)
     {
-        SkipWithoutCompiler(platform);
-        HlslBuildResult built = Build(project, platform);
+        SkipWithoutCompiler(standard);
+        HlslBuildResult built = Build(project, standard);
         Assert.True(built.Success, string.Join("\n", built.Diagnostics));
-        return ShaderBinaryReader.Read(Shader(project, shader, platform).BinaryFile);
+        return ShaderBinaryReader.Read(Shader(project, shader, standard).BinaryFile);
     }
 
     /// <summary>Skips the test when a stage of the version has no compiler on this machine.</summary>
-    public static void SkipWithoutCompiler(string platform)
+    public static void SkipWithoutCompiler(string standard)
     {
-        var version = new HlslVersion(Find(platform));
+        var version = new HlslVersion(Find(standard));
         foreach (string profile in new[] { version.VertexProfile, version.PixelProfile })
         {
             Assert.SkipWhen(HlslToolchain.CompilerFor(profile) == null, HlslToolchain.MissingMessage(profile));
         }
     }
 
-    /// <summary>Compiles the stages of the shaders of a project and writes the file of each shader, once, as "cs2x --target hlsl" does.</summary>
-    public static HlslBuildResult Build(string project, string platform = PlatformName)
+    /// <summary>Compiles the stages of the shaders of a project and writes the file of each shader, once, as "cs2x --compiler fxc" or "dxc" does.</summary>
+    public static HlslBuildResult Build(string project, string standard = StandardName)
     {
-        HlslEmitResult emit = Emit(project, platform);
-        return Built.GetOrAdd(Folder(project, platform), _ => new Lazy<HlslBuildResult>(() => HlslBuilder.Build(emit, new HlslEmitterOptions { Platform = Find(platform) }))).Value;
+        HlslEmitResult emit = Emit(project, standard);
+        return Built.GetOrAdd(Folder(project, standard), _ => new Lazy<HlslBuildResult>(() => HlslBuilder.Build(emit, new HlslEmitterOptions { Standard = Find(standard) }))).Value;
     }
 
     /// <summary>
     /// Compiles one stage of a shader with a listing, and returns the listing: what the
     /// compiler itself says of the constants, registers and bindings of the stage.
     /// </summary>
-    public static string Listing(string project, string shader, string platform, ShaderStage stage)
+    public static string Listing(string project, string shader, string standard, ShaderStage stage)
     {
-        HlslShaderOutput output = Shader(project, shader, platform);
-        var version = new HlslVersion(Find(platform));
+        HlslShaderOutput output = Shader(project, shader, standard);
+        var version = new HlslVersion(Find(standard));
         string profile = stage == ShaderStage.Vertex ? version.VertexProfile : version.PixelProfile;
         string? compiler = HlslToolchain.CompilerFor(profile);
         Assert.SkipWhen(compiler == null, HlslToolchain.MissingMessage(profile));

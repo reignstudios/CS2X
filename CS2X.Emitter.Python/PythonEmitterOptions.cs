@@ -1,14 +1,22 @@
 using CS2X.Core.Platforms;
+using CS2X.Core.Targets;
 
 namespace CS2X.Emitter.Python;
 
 public sealed class PythonEmitterOptions
 {
     /// <summary>
-    /// The platform the program is built for ("cs2x --platform"). Null means the default
-    /// platform of the Python target (<see cref="PythonCompiler.DefaultPlatform"/>): Python 3.
+    /// The platform the program is built for ("cs2x --platform"): a system, or "hosted" for any
+    /// system. Null means the machine that builds (<see cref="PlatformCatalog.Host"/>), as for
+    /// the C target.
     /// </summary>
     public Platform? Platform { get; set; }
+
+    /// <summary>
+    /// The version of Python the program is written in ("cs2x --compiler cpython-2.7"). Null means the one of the
+    /// Python target (<see cref="PythonCompiler.DefaultStandard"/>): Python 3.
+    /// </summary>
+    public PythonStandard? Standard { get; set; }
 
     /// <summary>
     /// A debug build ("cs2x --debug"): the program says once, on standard error, when it calls
@@ -52,11 +60,12 @@ public sealed class PythonEmitterOptions
 /// <summary>The file an emit produced.</summary>
 public sealed class PythonEmitResult
 {
-    public PythonEmitResult(string outputDirectory, string programName, PythonPlatform platform, string scriptFile)
+    public PythonEmitResult(string outputDirectory, string programName, Platform platform, PythonStandard standard, string scriptFile)
     {
         OutputDirectory = outputDirectory;
         ProgramName = programName;
         Platform = platform;
+        Standard = standard;
         ScriptFile = scriptFile;
     }
 
@@ -64,7 +73,10 @@ public sealed class PythonEmitResult
     public string ProgramName { get; }
 
     /// <summary>The platform the program was emitted for.</summary>
-    public PythonPlatform Platform { get; }
+    public Platform Platform { get; }
+
+    /// <summary>The version of Python the program is written in.</summary>
+    public PythonStandard Standard { get; }
 
     /// <summary>The program: one Python file, as a full path. It runs with "python file".</summary>
     public string ScriptFile { get; }

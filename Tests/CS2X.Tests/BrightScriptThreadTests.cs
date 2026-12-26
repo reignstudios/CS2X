@@ -347,7 +347,7 @@ public sealed class BrightScriptThreadTests
         foreach (string option in new[] { "", "--thread-emulation", "--thread-emulation=nested" })
         {
             string directory = FreshDirectory("threads" + option.TrimStart('-').Replace('=', '-'));
-            var arguments = new List<string> { project, "--target", "brightscript", "-o", directory, "-q" };
+            var arguments = new List<string> { project, "--compiler", "brightscript", "-o", directory, "-q" };
             if (option.Length > 0) arguments.Add(option);
             TestEnvironment.CommandLineResult written = TestEnvironment.CommandLine(arguments.ToArray());
             Assert.True(written.ExitCode == 0, written.Error);
@@ -357,7 +357,7 @@ public sealed class BrightScriptThreadTests
         // Nor does it give a program that cannot start a thread anything of threads.
         string arrays = TestEnvironment.ProgramDirectory("Apps/Arrays");
         string plain = FreshDirectory("threads-none");
-        Assert.Equal(0, TestEnvironment.CommandLine(arrays, "--target", "brightscript", "--thread-emulation", "-o", plain, "-q").ExitCode);
+        Assert.Equal(0, TestEnvironment.CommandLine(arrays, "--compiler", "brightscript", "--thread-emulation", "-o", plain, "-q").ExitCode);
         Assert.Equal(
             BrightScriptTestEnvironment.Source(BrightScriptTestEnvironment.Transpile("Apps/Arrays", BuildOptions.Default)),
             TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(plain, "source", "Arrays.brs"))));
@@ -366,7 +366,7 @@ public sealed class BrightScriptThreadTests
         // --run gives what the program prints and its exit code.
         BrightScriptTestEnvironment.SkipWithoutSimulator();
         string run = FreshDirectory("threads-run");
-        TestEnvironment.CommandLineResult ran = TestEnvironment.CommandLine(project, "--target", "brightscript", "-o", run, "--run", "--quiet");
+        TestEnvironment.CommandLineResult ran = TestEnvironment.CommandLine(project, "--compiler", "brightscript", "-o", run, "--run", "--quiet");
         Assert.Equal(0, ran.ExitCode);
         Assert.Equal(BrightScriptTestEnvironment.ExpectedOutput(Program, BuildOptions.Default), ran.Output);
     }
@@ -377,12 +377,12 @@ public sealed class BrightScriptThreadTests
         // Two threads that wait for each other's lock: the program is not refused at build, and says at run time what it cannot do.
         const string program = "ThreadReports/Deadlock";
         string directory = FreshDirectory("threads-report");
-        TestEnvironment.CommandLineResult written = TestEnvironment.CommandLine(TestEnvironment.ProgramDirectory(program), "--target", "brightscript", "-o", directory, "-q");
+        TestEnvironment.CommandLineResult written = TestEnvironment.CommandLine(TestEnvironment.ProgramDirectory(program), "--compiler", "brightscript", "-o", directory, "-q");
         Assert.True(written.ExitCode == 0, written.Error);
         Assert.True(File.Exists(Path.Combine(directory, "source", "Deadlock.brs")));
 
         BrightScriptTestEnvironment.SkipWithoutSimulator();
-        TestEnvironment.CommandLineResult ran = TestEnvironment.CommandLine(TestEnvironment.ProgramDirectory(program), "--target", "brightscript", "-o", directory, "--run", "--quiet");
+        TestEnvironment.CommandLineResult ran = TestEnvironment.CommandLine(TestEnvironment.ProgramDirectory(program), "--compiler", "brightscript", "-o", directory, "--run", "--quiet");
         Assert.Equal(70, ran.ExitCode);
         Assert.Contains(
             "CS2X: the program cannot go on with thread emulation that has no stack per thread (nested):\n" +

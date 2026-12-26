@@ -26,22 +26,42 @@ public sealed class JavaCompileResult
 /// <summary>The whole Java pipeline for one project: front end, then the Java emitter.</summary>
 public static class JavaCompiler
 {
-    /// <summary>The name of the platform a Java program gets when it names none.</summary>
-    public const string DefaultPlatformName = "java-25";
+    /// <summary>The name of the standard a program gets when it names none: Java SE 25.</summary>
+    public const string DefaultStandardName = "java-25";
 
     /// <summary>
-    /// The platform of "cs2x --target java" without "--platform": Java SE on a PC. It is not the
-    /// machine CS2X runs on, as it is for C: a Java program runs in a Java virtual machine.
+    /// The standard of "cs2x --compiler javac", which is "javac-25": Java SE 25, the language and the
+    /// library a program may use and the version of its class files (69, which an older virtual
+    /// machine refuses to load: The Java Virtual Machine Specification, Java SE 25 Edition).
+    /// Older releases would be more standards, each without what it lacks; none exists yet.
     /// </summary>
-    public static JavaPlatform DefaultPlatform { get; } = (JavaPlatform)PlatformCatalog.Find(DefaultPlatformName)!;
+    public static JavaStandard DefaultStandard { get; } = (JavaStandard)LanguageStandards.Find(DefaultStandardName)!;
 
-    /// <summary>The target of this pipeline, as "cs2x --target" names it: Java. It is for Java platforms and for nothing else.</summary>
+    /// <summary>
+    /// The target of this pipeline: Java. Its platforms are those of
+    /// C that are a system (Windows, Linux, macOS; <see cref="NativePlatform"/>), named the
+    /// same way ("--platform win-11"; without "--platform" the system of the machine CS2X runs
+    /// on), and "hosted", the platform for any system (<see cref="AnySystemPlatform"/>). The
+    /// release of Java is part of the name of its compiler ("cs2x --compiler javac-25"), never
+    /// a platform. Its architecture is none on every platform: a Java virtual machine runs a
+    /// .jar, and no processor does.
+    /// </summary>
     public static Target Target { get; } = new(
         "java",
         "Java source: one .java file for each type, built into one .jar that a Java virtual machine runs",
-        "Java platforms (a Java SE release such as java-25)",
-        platform => platform is JavaPlatform,
-        DefaultPlatform) { CoreLibrary = "CS2X.CoreLib.Java" };
+        Target.SystemsAndHosted,
+        Target.IsSystemOrHosted)
+    {
+        CoreLibrary = "CS2X.CoreLib.Java",
+        Standards = LanguageStandards.All.OfType<JavaStandard>().ToArray(),
+        DefaultStandard = DefaultStandard,
+        StandardIn = StandardPlace.Compiler,
+        // The one line that says a Java program is for no processor. Without it "--arch" is the processor of the platform, as for C.
+        Architecture = BuildSelection.NoArchitectureName,
+        ArchitectureWords = "a .jar is not made for a processor: a Java virtual machine runs it, on any",
+        Compilers = new[] { JavaToolchain.CompilerName },
+        CompilerWords = "a Java program is compiled by the Java compiler of a JDK, and the release of Java it is written for is part of the name"
+    };
 
     public const string EmitErrorId = "CS2X5001";
 

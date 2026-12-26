@@ -6,7 +6,7 @@ namespace CS2X.Tests;
 /// End-to-end tests of the BrightScript target: every application under Tests/Apps, the same
 /// ones the other targets are tested with (but the one that only makes a collector work,
 /// BrightScriptTestEnvironment.AppNames), is transpiled to BrightScript
-/// ("cs2x --target brightscript"), run in brs-node, and its output and exit code compared with
+/// ("cs2x --compiler brightscript"), run in brs-node, and its output and exit code compared with
 /// the expected ones. The expected output is the one of the C target, except where the
 /// BrightScript target differs from .NET and says so (expected.brightscript.txt,
 /// BrightScriptTestEnvironment).

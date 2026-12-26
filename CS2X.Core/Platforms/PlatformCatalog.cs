@@ -111,20 +111,13 @@ namespace CS2X.Core.Platforms;
 /// Native Client on x64 has 32-bit pointers: the sandbox is 4 GB of addresses. A hosted
 /// platform whose program is machine code has a profile for each processor, as every native
 /// platform has; one whose program is for no processor (WebAssembly, asm.js, the bitcode of
-/// Portable Native Client) has one profile and takes no "--arch".
+/// Portable Native Client) has one profile, and its "--arch" is none.
 ///
-/// JavaScript platforms (<see cref="JavaScriptPlatform"/>): a program for one of them is
-/// JavaScript source, which a JavaScript engine runs.
+/// JavaScript platforms (<see cref="JavaScriptLanguagePlatform"/>): a program for one of them is
+/// JavaScript source at a level of the language, for every engine that has that level.
 ///
-///   name          runs in                                      kind
-///   es-2015       any engine that has the features below       general: a language level
-///   chrome-41     Chrome 41 and later, and no other engine     engine-specific
-///   firefox-40    Firefox 40 and later                         engine-specific
-///   safari-9     Safari 9 and later                          engine-specific
-///   node-4       node.js 4 and later                         engine-specific
-///
-/// All five have the same features, and each engine version is the oldest that has all of them
-/// (the first version with each, from the engines' compatibility tables):
+///   name          runs in
+///   es6           any engine that has the features below, which are of ECMAScript 6 (ES2015)
 ///
 ///   feature                                    Chrome   Firefox   Safari   node.js
 ///   typed arrays                               7        4         5.1      0.10
@@ -137,32 +130,26 @@ namespace CS2X.Core.Platforms;
 ///   String includes                            41       40        9        4
 ///
 /// Nothing a program uses is newer than ECMAScript 2015: a long is two 32-bit numbers and not a
-/// BigInt (JSEmitter.Wide.cs in CS2X.Emitter.JS). A bare engine name is its platform: "chrome"
-/// is "chrome-41". Lower language levels and older engines would be more entries, each without
-/// some of the features; none exists yet.
+/// BigInt (JSEmitter.Wide.cs in CS2X.Emitter.JS). The first version of each engine with every
+/// feature is Chrome 41, Firefox 40, Safari 9 and node.js 4. ECMAScript 5 and older levels
+/// would be more entries, each without some of the features; none exists yet.
 ///
-/// Java platforms (<see cref="JavaPlatform"/>): a program for one of them is Java classes, which
-/// a Java virtual machine runs.
+/// A program for one engine alone (Chrome 41 and later) is named by its compiler
+/// ("cs2x --compiler js-chrome-41", in CS2X.Emitter.JS), not by a platform: the platform is
+/// still the level, es6.
 ///
-///   name          runs in
-///   java-25       a Java virtual machine of Java SE 25 or later, on a PC
+/// The platform for any system (<see cref="AnySystemPlatform"/>): a program for it asks for no
+/// operating system and no processor.
 ///
-/// The name is the Java SE release: the language and the library a program may use, and the
-/// version of its class files (69 for Java 25). Older releases would be more entries, each
-/// without what it lacks; none exists yet.
+///   name          runs on
+///   hosted        any system that has what runs the program (a Java virtual machine, a Python,
+///                 a Direct3D)
 ///
-/// Python platforms (<see cref="PythonPlatform"/>): a program for one of them is Python source,
-/// which a Python interpreter runs.
-///
-///   name          runs in
-///   python-3.4    Python 3, version 3.4 or later (CPython), on a PC
-///   python-2.7    Python 2.7 (CPython), on a PC
-///
-/// Python 2 and Python 3 are different languages to a program, so each is a platform of its
-/// own and a program for one refuses to start on the other. Within a major version the name is
-/// a minimum, as everywhere. 3.4 has everything the runtime of a program uses (the newest is
-/// gc.get_stats, of 3.4; the "u" prefix of a string literal came back in 3.3); 2.7 is the last
-/// Python 2, and the one that shares enough syntax with Python 3 for one emitter.
+/// It is for a target whose programs are run by something that is the same on every system: the
+/// targets java, python and hlsl, whose other platforms are the native ones, as for C (a
+/// decision of the owner: a platform is a system, never a runtime or a version of a language;
+/// that is part of the name of the compiler or of the architecture). It is never what a command line without
+/// "--platform" means: that is the machine that builds (<see cref="Auto"/>).
 ///
 /// Roku platforms (<see cref="RokuPlatform"/>): a program for one of them is BrightScript
 /// source in a channel, which a Roku device compiles and runs.
@@ -181,28 +168,6 @@ namespace CS2X.Core.Platforms;
 /// or throw either, so nothing it throws is caught.
 /// Which statement is of which Roku OS is not a field here (the model has no fields of an
 /// emitter): the version is, and the BrightScript emitter knows what follows from it.
-///
-/// HLSL platforms (<see cref="HlslPlatform"/>): a program for one of them is a set of shaders,
-/// HLSL source that the HLSL compiler of that version compiles and graphics hardware runs.
-///
-///   name          shaders of                         written for
-///   hlsl-6.0      vs_6_0 and ps_6_0                  Direct3D 12
-///   hlsl-5.1      vs_5_1 and ps_5_1                  Direct3D 12 and 11.3
-///   hlsl-5.0      vs_5_0 and ps_5_0                  Direct3D 11
-///   hlsl-4.1      vs_4_1 and ps_4_1                  Direct3D 10.1
-///   hlsl-4.0      vs_4_0 and ps_4_0                  Direct3D 10
-///   hlsl-3.0      vs_3_0 and ps_3_0                  Direct3D 9.0c
-///   hlsl-2.0      vs_2_0 and ps_2_0                  Direct3D 9
-///   hlsl-1.4      vs_1_1 and ps_1_4                  Direct3D 8.1
-///   hlsl-1.3      vs_1_1 and ps_1_3                  Direct3D 8.1
-///   hlsl-1.2      vs_1_1 and ps_1_2                  Direct3D 8.1
-///   hlsl-1.1      vs_1_1 and ps_1_1                  Direct3D 8
-///
-/// The version is the shader model, and the name is that version exactly: a shader is compiled
-/// for one shader model, and hardware of a later one runs it. What a version has (bitwise
-/// operators and unsigned integers from 4.0, constant buffers from 4.0, a 64-bit integer from
-/// 6.0, hardly anything in a pixel shader before 2.0) is not a field here: the HLSL analyzer
-/// and the HLSL emitter know what follows from the version.
 /// </summary>
 public static class PlatformCatalog
 {
@@ -234,14 +199,7 @@ public static class PlatformCatalog
 
     private const string JavaScriptCompatibility = "MDN browser compatibility data (developer.mozilla.org): String.prototype.repeat, startsWith and endsWith in Chrome 41, Firefox 24, Safari 9, node.js 4; String.prototype.includes in Firefox 40; Math.imul, Math.fround, Math.trunc, WeakMap and ArrayBuffer.isView in older versions of each. ECMAScript 2015 (ECMA-262, 6th edition) is the edition that has them all";
 
-    private const string JavaSpecification = "The Java Language Specification and The Java Virtual Machine Specification, Java SE 25 Edition (Oracle): class files of version 69, which an older virtual machine refuses to load";
-
-    private const string Python3Documentation = "The Python Language Reference and The Python Standard Library, version 3.4 (python.org): gc.get_stats, the newest thing a program uses, is new in 3.4; threading.get_ident and the u prefix of a string literal are of 3.3. Programs are tested on CPython 3.7 and 3.14";
-    private const string Python2Documentation = "The Python Language Reference and The Python Standard Library, version 2.7 (python.org): the last release of Python 2, with the syntax Python 3 shares (except ... as, class decorators, the b and u prefixes of literals). Programs are tested on CPython 2.7.18";
-
     private const string RokuDocumentation = "BrightScript Language Reference and Roku OS release notes (developer.roku.com): TRY, CATCH and THROW are of Roku OS 9.4 (September 2020), CONTINUE FOR and CONTINUE WHILE of Roku OS 11.5 (September 2022), the LongInteger type of Roku OS 7.0 (November 2015), the operators ++ and -- and the assignments += to >>= of Roku OS 7.1 (April 2016), the oldest Roku OS a program can be built for; the call stack is 1024 calls deep before Roku OS 16.0 and 8192 from it on. Programs are tested in the BrightScript Simulation Engine (brs-node), which simulates Roku OS 16.0 and has the whole language whatever the platform is, and not on a device";
-
-    private const string HlslDocumentation = "Direct3D shader models and HLSL reference (Microsoft, learn.microsoft.com/windows/win32/direct3dhlsl): shader model 1 is of Direct3D 8 and 8.1 (vertex shaders 1.1, pixel shaders 1.1 to 1.4), 2 and 3 of Direct3D 9, 4.0 of Direct3D 10, 4.1 of Direct3D 10.1, 5.0 of Direct3D 11, 5.1 of Direct3D 12 and 11.3, 6.0 of Direct3D 12. Shaders are compiled with fxc of the Windows SDK (shader models 2 to 5.1, and vertex shaders 1.1), with dxc of the Windows SDK (6.0), and pixel shaders 1.1 to 1.4 with fxc of the DirectX SDK of June 2010 (fxc /LD), the last compiler that has them";
 
     /// <summary>What every JavaScript platform so far has.</summary>
     private static readonly string[] JavaScript2015 =
@@ -314,32 +272,13 @@ public static class PlatformCatalog
         new HostedPlatform("pnacl", "37", null, "Portable Native Client with Pepper 37 (Chrome 37 and later)",
             HostedCode.PortableNativeClient, null, 32, ThreadSupport.Preemptive, new[] { NativeClientDocumentation }),
 
-        new JavaScriptLanguagePlatform(2015, "JavaScript ES2015, in any browser or node.js that has it", JavaScript2015, new[] { JavaScriptCompatibility }),
-        new JavaScriptEnginePlatform(JavaScriptEngine.Chrome, 41, "JavaScript for Chrome 41 and later only", JavaScript2015, new[] { JavaScriptCompatibility }),
-        new JavaScriptEnginePlatform(JavaScriptEngine.Firefox, 40, "JavaScript for Firefox 40 and later only", JavaScript2015, new[] { JavaScriptCompatibility }),
-        new JavaScriptEnginePlatform(JavaScriptEngine.Safari, 9, "JavaScript for Safari 9 and later only", JavaScript2015, new[] { JavaScriptCompatibility }),
-        new JavaScriptEnginePlatform(JavaScriptEngine.Node, 4, "JavaScript for node.js 4 and later only", JavaScript2015, new[] { JavaScriptCompatibility }),
+        new AnySystemPlatform("Any system: no operating system and no processor, wherever what runs the program is"),
 
-        new JavaPlatform(25, "Java SE 25 and later, on a PC (Windows, Linux, macOS)", new[] { JavaSpecification }),
-
-        new PythonPlatform(3, 4, "Python 3, version 3.4 and later, on a PC (Windows, Linux, macOS)", new[] { Python3Documentation }),
-        new PythonPlatform(2, 7, "Python 2.7, on a PC (Windows, Linux, macOS)", new[] { Python2Documentation }),
+        new JavaScriptLanguagePlatform(6, 2015, "JavaScript ES6 (ECMAScript 2015), in any browser or node.js that has it", JavaScript2015, new[] { JavaScriptCompatibility }),
 
         new RokuPlatform(11, 5, "Roku OS 11.5 and later, on a Roku streaming player or television", new[] { RokuDocumentation }),
         new RokuPlatform(9, 4, "Roku OS 9.4 and later: BrightScript without continue", new[] { RokuDocumentation }),
         new RokuPlatform(7, 1, "Roku OS 7.1 and later, the oldest Roku OS: BrightScript without continue and without try, catch and throw", new[] { RokuDocumentation }),
-
-        new HlslPlatform(6, 0, "HLSL 6.0: shader model 6.0, Direct3D 12", new[] { HlslDocumentation }),
-        new HlslPlatform(5, 1, "HLSL 5.1: shader model 5.1, Direct3D 12 and 11.3", new[] { HlslDocumentation }),
-        new HlslPlatform(5, 0, "HLSL 5.0: shader model 5.0, Direct3D 11", new[] { HlslDocumentation }),
-        new HlslPlatform(4, 1, "HLSL 4.1: shader model 4.1, Direct3D 10.1", new[] { HlslDocumentation }),
-        new HlslPlatform(4, 0, "HLSL 4.0: shader model 4.0, Direct3D 10", new[] { HlslDocumentation }),
-        new HlslPlatform(3, 0, "HLSL 3.0: shader model 3.0, Direct3D 9.0c: no bitwise operators, no unsigned integers, no constant buffers", new[] { HlslDocumentation }),
-        new HlslPlatform(2, 0, "HLSL 2.0: shader model 2.0, Direct3D 9", new[] { HlslDocumentation }),
-        new HlslPlatform(1, 4, "HLSL 1.4: vertex shaders 1.1 and pixel shaders 1.4, Direct3D 8.1", new[] { HlslDocumentation }),
-        new HlslPlatform(1, 3, "HLSL 1.3: vertex shaders 1.1 and pixel shaders 1.3, Direct3D 8.1", new[] { HlslDocumentation }),
-        new HlslPlatform(1, 2, "HLSL 1.2: vertex shaders 1.1 and pixel shaders 1.2, Direct3D 8.1", new[] { HlslDocumentation }),
-        new HlslPlatform(1, 1, "HLSL 1.1: vertex shaders 1.1 and pixel shaders 1.1, Direct3D 8, the oldest HLSL", new[] { HlslDocumentation })
     };
 
     /// <summary>The names "cs2x --platform" accepts, in catalog order, each once: a name with several processors has several profiles.</summary>
@@ -376,14 +315,13 @@ public static class PlatformCatalog
         _ => CpuArchitecture.Other
     };
 
-    /// <summary>True for a name "cs2x --platform" accepts (<see cref="Names"/>, or a JavaScript engine without its version). Case does not matter.</summary>
+    /// <summary>True for a name "cs2x --platform" accepts (<see cref="Names"/>). Case does not matter.</summary>
     public static bool IsName(string name) => Profiles(name).Count > 0;
 
     /// <summary>Every profile of a name: one for each processor it has, or the one of a platform without a processor. Empty for no name.</summary>
     public static IReadOnlyList<Platform> Profiles(string name)
     {
         var profiles = All.Where(platform => string.Equals(platform.Name, name, StringComparison.OrdinalIgnoreCase)).ToList();
-        if (profiles.Count == 0) profiles = All.Where(platform => platform is JavaScriptEnginePlatform && string.Equals(platform.Family, name, StringComparison.OrdinalIgnoreCase)).ToList();
         return profiles;
     }
 
@@ -415,8 +353,7 @@ public static class PlatformCatalog
     public const string BoehmPlatforms = "Windows, Linux and macOS";
 
     /// <summary>
-    /// The profile of this name for this processor, or null. Case does not matter. A JavaScript
-    /// engine may be named without its version: "chrome" is "chrome-41".
+    /// The profile of this name for this processor, or null. Case does not matter.
     ///
     /// Without a processor it is the profile for the processor of the machine CS2X runs on
     /// (<see cref="HostArchitecture"/>), as "cs2x --platform win-11" without "--arch" is; null

@@ -13,14 +13,14 @@ namespace CS2X.Tests;
 ///
 ///   - five applications, HelloWorld (the page and the console), Strings, Arithmetic, Long
 ///     (64-bit integers, which are two numbers each: every engine has to compute the same
-///     with them) and Exceptions, each as a program for any engine (es-2015) and as a
-///     program for that browser alone (firefox-40, chrome-41);
+///     with them) and Exceptions, each as a program for any engine (--compiler js) and as a
+///     program for that browser alone (--compiler js-firefox-40, js-chrome-41);
 ///   - a program for another engine, which the browser has to refuse: the page shows why, and
 ///     reports exit code 70.
 ///
 /// The browsers are the ones CS2X_FIREFOX and CS2X_CHROME name (BrowserHost); without the
 /// variable of its browser a test is skipped. Safari is not on a Windows machine, so a
-/// program for safari-9 is only ever seen refused. A program for node-4 has no page; a
+/// program for js-safari-9 is only ever seen refused. A program for js-node-4 has no page; a
 /// browser is given it with the page of the general build, and refuses it as well.
 ///
 /// A page shows standard output and standard error as one text. A program that ends with
@@ -31,7 +31,7 @@ public abstract class JSBrowserTests
 {
     protected abstract BrowserKind Browser { get; }
 
-    /// <summary>The platform of this browser alone: "firefox-40".</summary>
+    /// <summary>This browser alone, as JSTestEnvironment.Engine names it: "firefox-40", which "cs2x --compiler js-firefox-40" builds for.</summary>
     protected abstract string OwnPlatform { get; }
 
     /// <summary>True when the JavaScript programs are run in this test run (TheoryWhen).</summary>
@@ -50,7 +50,7 @@ public abstract class JSBrowserTests
 
     public static IEnumerable<TheoryDataRow<string>> EnginePlatforms()
     {
-        foreach (JavaScriptEnginePlatform platform in PlatformCatalog.All.OfType<JavaScriptEnginePlatform>()) yield return new TheoryDataRow<string>(platform.FullName);
+        foreach (JSEngine engine in JSEngine.All) yield return new TheoryDataRow<string>(engine.Name);
     }
 
     private BrowserRun Run(string program, string? platform, out BuildOptions options)
@@ -61,7 +61,7 @@ public abstract class JSBrowserTests
         options = TestEnvironment.RequiredOptions(program);
         JSCompileResult compiled = JSTestEnvironment.Transpile(program, options, platform);
         Assert.True(compiled.Success, "Transpiling failed:\n" + string.Join("\n", compiled.Diagnostics));
-        string work = Path.Combine(JSTestEnvironment.ArtifactsDirectory, "browser", Browser + "-" + (platform ?? "es-2015") + "-" + program.Replace('/', '-'));
+        string work = Path.Combine(JSTestEnvironment.ArtifactsDirectory, "browser", Browser + "-" + (platform ?? "es6") + "-" + program.Replace('/', '-'));
         string? page = compiled.Emit!.PageFile;
         if (page == null)
         {
@@ -102,8 +102,8 @@ public abstract class JSBrowserTests
         // Its own platform is not another engine: the theory above runs that.
         if (platform == OwnPlatform) return;
 
-        JavaScriptEnginePlatform built = Assert.IsType<JavaScriptEnginePlatform>(TestEnvironment.FindPlatform(platform));
-        JavaScriptEnginePlatform own = Assert.IsType<JavaScriptEnginePlatform>(TestEnvironment.FindPlatform(OwnPlatform));
+        JSEngine built = JSTestEnvironment.Engine(platform);
+        JSEngine own = JSTestEnvironment.Engine(OwnPlatform);
 
         BrowserRun run = Run("Apps/HelloWorld", platform, out _);
         Assert.True(run.Ended, "The page did not report the refusal.\n" + run.Describe());
@@ -112,7 +112,7 @@ public abstract class JSBrowserTests
         // Nothing of the program ran: the page shows the refusal and nothing else.
         Assert.Matches(
             "^" + Regex.Escape($"CS2X: this program was built for {built.EngineName} {built.MinimumVersion} or later and cannot run in {own.EngineName} ") + "\\d+"
-            + Regex.Escape($". Build it for this browser (cs2x --platform {own.FullName}) or for any browser (cs2x without --platform).") + "\n$",
+            + Regex.Escape($". Build it for this browser (cs2x --compiler {own.CompilerName}) or for any browser (cs2x --compiler js).") + "\n$",
             TestEnvironment.NormalizeNewlines(run.Output));
     }
 }

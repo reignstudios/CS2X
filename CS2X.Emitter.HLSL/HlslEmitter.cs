@@ -1,5 +1,6 @@
 using System.Text;
 using CS2X.Core.Platforms;
+using CS2X.Core.Targets;
 using CS2X.Core.Projects;
 using CS2X.IntermediateSyntax;
 using CS2X.Shaders;
@@ -76,7 +77,7 @@ public sealed class HlslEmitResult
 public static class HlslEmitter
 {
     /// <summary>The conditional compilation symbol of the version a build is for: CS2X_HLSL_5_0.</summary>
-    public static string VersionSymbol(HlslPlatform platform) => $"{HlslCompiler.TargetSymbol}_{platform.Major}_{platform.Minor}";
+    public static string VersionSymbol(HlslStandard platform) => $"{HlslCompiler.TargetSymbol}_{platform.Major}_{platform.Minor}";
 
     /// <summary>
     /// The symbols of a build: CS2X_HLSL, which every HLSL build has (the core library is its
@@ -87,9 +88,9 @@ public static class HlslEmitter
     /// </summary>
     public static IReadOnlyDictionary<string, bool> BuildSymbols(HlslEmitterOptions? options)
     {
-        HlslPlatform chosen = options?.Platform as HlslPlatform ?? HlslCompiler.DefaultPlatform;
+        HlslStandard chosen = options?.Standard ?? HlslCompiler.DefaultStandard;
         var symbols = new Dictionary<string, bool> { [HlslCompiler.TargetSymbol] = true };
-        foreach (HlslPlatform platform in PlatformCatalog.All.OfType<HlslPlatform>())
+        foreach (HlslStandard platform in LanguageStandards.All.OfType<HlslStandard>())
         {
             symbols[VersionSymbol(platform)] = platform.Name == chosen.Name;
             symbols[VersionSymbol(platform) + "_OR_GREATER"] = chosen.IsAtLeast(platform.Major, platform.Minor);
@@ -101,7 +102,7 @@ public static class HlslEmitter
     public static HlslEmitResult Emit(IRProgram program, ProjectInfo project, string outputDirectory, HlslEmitterOptions? options = null)
     {
         options ??= new HlslEmitterOptions();
-        var version = new HlslVersion(options.Platform as HlslPlatform ?? HlslCompiler.DefaultPlatform);
+        var version = new HlslVersion(options.Standard ?? HlslCompiler.DefaultStandard);
         if (program.Roots.Count == 0)
         {
             throw new HlslEmitException($"Project '{project.Name}' has no shader to write: no class that derives from CS2X.Shader is marked [ShaderEmit].");

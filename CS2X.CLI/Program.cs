@@ -15,10 +15,15 @@ namespace CS2X.CLI;
 
 /// <summary>
 /// The cs2x command line: transpiles a C# project to a target (C, JavaScript, Java, Python or BrightScript)
-/// for a platform and optionally builds and runs it. The target is the output ("--target c",
-/// "--target js", "--target java", "--target python"), the platform is what the program runs on
-/// ("--platform win-11", "--platform chrome-41", "--platform java-25", "--platform python-2.7"),
-/// and where a program is machine code "--arch" names its processor ("--arch arm64").
+/// for a platform and optionally builds and runs it. The target is the output, which the
+/// compiler names ("--compiler javac" is Java, "--compiler js" JavaScript, "--compiler fxc" HLSL;
+/// no compiler, or a C compiler, is C; "--target" names the graphics API of a shader build, "--target d3d", and nothing else), the platform is what the program runs on
+/// ("--platform win-11", "--platform es6", "--platform roku-9.4"; "--platform hosted"
+/// for any system), "--arch" names what the output is made for (a processor, "--arch arm64";
+/// "none" where no processor runs it; "hlsl" for shaders) and "--compiler" the tool that takes
+/// the output. The version of a language has no option: it is part of the name of the
+/// compiler ("--compiler javac-25") or of the architecture ("--arch hlsl-5.0"). Each of the
+/// three means the same for every target (CS2X.Core.Targets.BuildSelection reads them).
 /// Exit codes: 0 success, 1 errors in the C# program, 2 bad command line, 3 native build failed
 /// or nothing was found that runs the program.
 /// With --run the exit code of the program is returned.
@@ -26,8 +31,8 @@ namespace CS2X.CLI;
 public static class Program
 {
     /// <summary>
-    /// The targets of this cs2x, one per emitter: what "--target" chooses among. The first is
-    /// the one a command line without "--target" gets: C.
+    /// The targets of this cs2x, one per emitter: what "--compiler" chooses among. The first is
+    /// the one a command line without a compiler gets: C.
     /// </summary>
     public static IReadOnlyList<Target> Targets { get; } = new[] { CCompiler.Target, JSCompiler.Target, JavaCompiler.Target, PythonCompiler.Target, BrightScriptCompiler.Target, HlslCompiler.Target };
 
@@ -76,11 +81,13 @@ public static class Program
         bool llvmJit = false;
         bool quiet = false;
         bool noTryCatch = false;
-        Target target = Targets[0];
+        // The output is written and the compiler is not run ("--source-only").
+        bool sourceOnly = false;
         // The platform as it was named, or null for the one of this machine ("--platform auto", and no "--platform").
         string? platformName = null;
-        // The processor "--arch" names, or null for the one of this machine.
-        CpuArchitecture? architecture = null;
+        // What "--arch" names, as it was written: a processor, none, or the architecture of a target (hlsl). Null without the option.
+        string? architectureWord = null;
+        string? graphicsApiWord = null;
         var emitterOptions = new CEmitterOptions();
         var programArguments = new List<string>();
 
@@ -134,10 +141,8 @@ public static class Program
                             Console.Error.WriteLine($"cs2x: option '{argument}' names one compiler, and '{value}' is a list. A run builds with one compiler; another compiler is another run of cs2x.");
                             return ExitUsage;
                         }
+                        // Every target has compilers: which names are its own is said when the target is known.
                         compiler = value.Trim();
-                        onlyC.Add(argument);
-                        notForPython.Add(argument);
-                        notForBrightScript.Add(argument);
                         break;
                     }
                 case "--gc":
@@ -181,20 +186,16 @@ public static class Program
                     }
                 case "--target":
                     {
+                        // The graphics API of a shader build ("--target d3d"). It named the output once, which the
+                        // compiler does now: what it is for is said when the target is known (BuildSelection.ResolveGraphicsApi).
                         string? value = Next();
                         if (value == null) return ExitUsage;
-                        Target? named = Target.Find(Targets, value);
-                        if (named == null)
-                        {
-                            // The platform was given with this option once; say where it goes now.
-                            Console.Error.WriteLine(PlatformCatalog.IsName(value)
-                                ? $"cs2x: '{value}' is a platform, not a target. Give it with --platform: --platform {value}. --target names the output; the targets are: {TargetNames}."
-                                : $"cs2x: unknown target '{value}'. The targets are: {TargetNames}. Run 'cs2x targets' for what each one is. A platform, such as win-11, is given with --platform.");
-                            return ExitUsage;
-                        }
-                        target = named;
+                        graphicsApiWord = value;
                         break;
                     }
+                case "--source-only":
+                    sourceOnly = true;
+                    break;
                 case "--platform":
                     {
                         string? value = Next();
@@ -207,9 +208,8 @@ public static class Program
                         }
                         if (!PlatformCatalog.IsName(value))
                         {
-                            Console.Error.WriteLine(Target.Find(Targets, value) != null
-                                ? $"cs2x: '{value}' is a target, not a platform. Give it with --target: --target {value}. --platform names what the program runs on; the platforms are: {PlatformNames}."
-                                : $"cs2x: unknown platform '{value}'. The platforms are: {PlatformNames}. Run 'cs2x platforms' for what each one is.");
+                            // A word is said to be what it is: a target, what was a platform once (java-25, chrome-41), or nothing known.
+                            Console.Error.WriteLine("cs2x: " + BuildSelection.NotAPlatform(Targets, value));
                             return ExitUsage;
                         }
                         platformName = value;
@@ -219,12 +219,14 @@ public static class Program
                     {
                         string? value = Next();
                         if (value == null) return ExitUsage;
-                        architecture = PlatformCatalog.FindArchitecture(value);
-                        if (architecture == null)
+                        // A processor, none where there is none, or the architecture of a target (hlsl, hlsl-5.0). Whether it fits the
+                        // platform and the target is said when both are known.
+                        if (!BuildSelection.IsArchitectureWord(Targets, value))
                         {
-                            Console.Error.WriteLine($"cs2x: unknown processor '{value}' (--arch). The processors are: {ProcessorNames(PlatformCatalog.Architectures)}.");
+                            Console.Error.WriteLine($"cs2x: unknown processor '{value}' (--arch). {BuildSelection.ArchitectureWords(Targets)}");
                             return ExitUsage;
                         }
+                        architectureWord = value;
                         break;
                     }
                 case "--multi-file":
@@ -432,6 +434,16 @@ public static class Program
             return ExitUsage;
         }
 
+        // The compiler names the output: javac is a Java program, fxc a shader, and no compiler or a C compiler a C program.
+        Target target = BuildSelection.TargetOf(Targets, compiler);
+
+        // The output alone, without the compiler: nothing is built, so nothing can be run.
+        if (sourceOnly && run)
+        {
+            Console.Error.WriteLine("cs2x: option '--source-only' is not for a build with --run: it writes the output and does not run the compiler, and --run needs the program built. Leave one of them out.");
+            return ExitUsage;
+        }
+
         // A program without try and catch: the BrightScript target can build one, and no other target yet.
         // The HLSL target says itself why it has no such option: a shader has no exceptions at all.
         if (noTryCatch && !ReferenceEquals(target, BrightScriptCompiler.Target) && !ReferenceEquals(target, HlslCompiler.Target))
@@ -440,70 +452,50 @@ public static class Program
             return ExitUsage;
         }
 
-        // The platform: the one that is named, for the processor that is named or for the one of this machine. Without a
-        // name ("--platform auto" too) it is the platform of the target where the target has one, and this machine otherwise.
-        // The target then says whether it has anything for the platform.
-        if (platformName != null)
+        // The compiler, the platform and its architecture are read in one place for every target (BuildSelection), so that
+        // each option means the same whatever the target is. The platform is the one that is named, for the processor that
+        // is named or for the one of this machine; without a name ("--platform auto" too) it is this machine, or the
+        // platform of the target where its platforms are no systems (JavaScript: es6; BrightScript: a Roku device). The
+        // target then says whether it has anything for the platform. The version of the language (the standard) is part
+        // of the name of the compiler (javac-25, cpython-2.7) or of the architecture (hlsl-3.0), and the one of the target
+        // where neither names one. The names of C compilers are open: the C toolchain knows or refuses them.
+        LanguageStandard? standard = null;
+        string? selectionError = null;
+        LanguageStandard? byArchitecture = null;
+        // "--target" is the graphics API of a shader build, and an error with any other target.
+        GraphicsApi? graphicsApi = BuildSelection.ResolveGraphicsApi(target, Targets, graphicsApiWord, out selectionError);
+        if (selectionError == null && !ReferenceEquals(target, CCompiler.Target)) compiler = BuildSelection.ResolveCompiler(target, compiler, namesAreOpen: false, out standard, out selectionError);
+        if (selectionError == null) emitterOptions.Platform = BuildSelection.ResolvePlatform(target, Targets, platformName, architectureWord, out byArchitecture, out selectionError);
+        standard ??= byArchitecture ?? target.DefaultStandard;
+        if (selectionError != null)
         {
-            IReadOnlyList<CpuArchitecture> processors = PlatformCatalog.ArchitecturesOf(platformName);
-            if (processors.Count == 0 && architecture != null)
-            {
-                Console.Error.WriteLine($"cs2x: option '--arch' is not for platform '{platformName}': its programs are for no processor, and are the same on every machine. Leave the option out.");
-                return ExitUsage;
-            }
-            emitterOptions.Platform = PlatformCatalog.Find(platformName, architecture);
-            if (emitterOptions.Platform == null)
-            {
-                Console.Error.WriteLine(architecture != null
-                    ? $"cs2x: platform '{platformName}' is not for {PlatformCatalog.ArchitectureName(architecture.Value)} (--arch). It is for {ProcessorNames(processors)}."
-                    : $"cs2x: platform '{platformName}' is not for {PlatformCatalog.ArchitectureName(PlatformCatalog.HostArchitecture)}, the processor of this machine. It is for {ProcessorNames(processors)}: name one with --arch.");
-                return ExitUsage;
-            }
-        }
-        else if (target.DefaultPlatform != null)
-        {
-            if (architecture != null)
-            {
-                Console.Error.WriteLine($"cs2x: option '--arch' is not for the target '{target.Name}': its programs are for no processor. Leave the option out.");
-                return ExitUsage;
-            }
-            emitterOptions.Platform = target.DefaultPlatform;
-        }
-        else
-        {
-            emitterOptions.Platform = PlatformCatalog.Auto(architecture, out NativePlatform machine);
-            if (emitterOptions.Platform == null)
-            {
-                Console.Error.WriteLine(
-                    $"cs2x: the platform cannot be told from this machine (--platform {PlatformCatalog.AutoName}): no platform is {PlatformCatalog.MachineWords(machine)}. " +
-                    $"Name the platform with --platform{(architecture == null ? " and its processor with --arch" : "")}. The platforms are: {PlatformNames}. Run 'cs2x platforms' for what each one is.");
-                return ExitUsage;
-            }
+            Console.Error.WriteLine("cs2x: " + selectionError);
+            return ExitUsage;
         }
 
         if (ReferenceEquals(target, JSCompiler.Target))
         {
-            return BuildJavaScript(project, projectName, output, emitterOptions, onlyC, run, debug: !optimize, quiet, programArguments);
+            return BuildJavaScript(project, projectName, output, emitterOptions, onlyC, compiler, run, debug: !optimize, quiet, programArguments);
         }
 
         if (ReferenceEquals(target, JavaCompiler.Target))
         {
-            return BuildJava(project, projectName, output, emitterOptions, notForJava, compiler, run, debug: !optimize, quiet, programArguments);
+            return BuildJava(project, projectName, output, emitterOptions, (JavaStandard?)standard, notForJava, compiler, sourceOnly, run, debug: !optimize, quiet, programArguments);
         }
 
         if (ReferenceEquals(target, PythonCompiler.Target))
         {
-            return BuildPython(project, projectName, output, emitterOptions, notForPython, run, debug: !optimize, quiet, programArguments);
+            return BuildPython(project, projectName, output, emitterOptions, (PythonStandard?)standard, notForPython, compiler, run, debug: !optimize, quiet, programArguments);
         }
 
         if (ReferenceEquals(target, BrightScriptCompiler.Target))
         {
-            return BuildBrightScript(project, projectName, output, emitterOptions, notForBrightScript, noTryCatch, run, debug: !optimize, quiet, programArguments);
+            return BuildBrightScript(project, projectName, output, emitterOptions, notForBrightScript, compiler, noTryCatch, run, debug: !optimize, quiet, programArguments);
         }
 
         if (ReferenceEquals(target, HlslCompiler.Target))
         {
-            return BuildHlsl(project, projectName, output, emitterOptions.Platform, options, compiler, debug: !optimize, quiet);
+            return BuildHlsl(project, projectName, output, emitterOptions.Platform, (HlslStandard?)standard, graphicsApi, options, compiler, sourceOnly, debug: !optimize, quiet);
         }
 
         if (!string.Equals(emitterOptions.GarbageCollector, CEmitter.PortableCollector, StringComparison.OrdinalIgnoreCase)
@@ -529,7 +521,7 @@ public static class Program
             return ExitUsage;
         }
 
-        if (target.CannotBuildFor(emitterOptions.Platform) is string unsupported)
+        if (target.CannotBuildFor(emitterOptions.Platform!) is string unsupported)
         {
             Console.Error.WriteLine("cs2x: " + unsupported);
             return ExitUsage;
@@ -543,7 +535,7 @@ public static class Program
         emitterOptions.ApplySimdLevel();
 
         // A level, a set and an extension are each a matter of one kind of processor.
-        if (CEmitter.SimdProblem(emitterOptions, emitterOptions.Platform) is string simdProblem)
+        if (CEmitter.SimdProblem(emitterOptions, emitterOptions.Platform!) is string simdProblem)
         {
             Console.Error.WriteLine("cs2x: " + char.ToLowerInvariant(simdProblem[0]) + simdProblem.Substring(1));
             return ExitUsage;
@@ -584,7 +576,7 @@ public static class Program
                 Console.WriteLine($"cs2x: they are listed in {Path.Combine(compiled.Emit.OutputDirectory, CEmitter.ManifestFileName)}");
             }
         }
-        if (compiler == null) return ExitSuccess;
+        if (compiler == null || sourceOnly) return ExitSuccess;
 
         // The compiler of a hosted platform is given what its platform is built with.
         if (optimizationLevel == 3 && compiled.Emit.PlatformSettings.Platform is HostedPlatform)
@@ -683,7 +675,6 @@ public static class Program
     {
         string reason = option switch
         {
-            "-c" or "--compiler" => "JavaScript is not compiled. --run runs the program with node.js",
             "--gc" or "--bdwgc" or "--gc-min-allocation" => "the garbage collector of a JavaScript program is the one of the JavaScript engine that runs it",
             "--multi-file" => "a JavaScript program is always one file",
             "--collections" => "the collections of a JavaScript program have one layout, the one of the target",
@@ -697,8 +688,8 @@ public static class Program
         return $"cs2x: option '{option}' is not for target 'js': {reason}.";
     }
 
-    /// <summary>"cs2x --target js": writes the program as one JavaScript file, and runs it with node.js for --run.</summary>
-    private static int BuildJavaScript(string project, string? projectName, string? output, CEmitterOptions given, List<string> onlyC, bool run, bool debug, bool quiet, List<string> programArguments)
+    /// <summary>"cs2x --compiler js": writes the program as one JavaScript file, and runs it with node.js for --run.</summary>
+    private static int BuildJavaScript(string project, string? projectName, string? output, CEmitterOptions given, List<string> onlyC, string? compiler, bool run, bool debug, bool quiet, List<string> programArguments)
     {
         if (onlyC.Count > 0)
         {
@@ -706,9 +697,11 @@ public static class Program
             return ExitUsage;
         }
 
-        // Without --platform the program is for any engine that has what it needs (es-2015), not for this machine.
+        // The platform is the level of the language (es6, also without --platform). The compiler is js for a program
+        // for every engine of that level, or the compiler of one engine (js-chrome-41), which the program is then for alone.
         Target target = JSCompiler.Target;
-        Platform platform = given.Platform ?? target.DefaultPlatform!;
+        if (!AcceptsCompiler(target, ref compiler)) return ExitUsage;
+        Platform platform = given.Platform!;
         if (target.CannotBuildFor(platform) is string unsupported)
         {
             Console.Error.WriteLine("cs2x: " + unsupported);
@@ -718,6 +711,7 @@ public static class Program
         var options = new JSEmitterOptions
         {
             Platform = platform,
+            Engine = JSEngine.Find(compiler),
             Debug = debug,
             NullChecks = given.NullChecks,
             BoundsChecks = given.BoundsChecks,
@@ -788,25 +782,23 @@ public static class Program
     }
 
     /// <summary>
-    /// "cs2x --target java": writes the program as Java source, one file for each type. With
-    /// --compiler javac (or auto) the JDK compiles it into one .jar, and --run runs that.
+    /// "cs2x --compiler javac": writes the program as Java source, one file for each type, and the
+    /// JDK compiles it into one .jar, unless --source-only says not to; --run runs the .jar.
     /// </summary>
-    private static int BuildJava(string project, string? projectName, string? output, CEmitterOptions given, List<string> refused, string? compiler, bool run, bool debug, bool quiet, List<string> programArguments)
+    private static int BuildJava(string project, string? projectName, string? output, CEmitterOptions given, JavaStandard? standard, List<string> refused, string? compiler, bool sourceOnly, bool run, bool debug, bool quiet, List<string> programArguments)
     {
         if (refused.Count > 0)
         {
             Console.Error.WriteLine(NotForJava(refused[0]));
             return ExitUsage;
         }
-        if (compiler is not (null or JavaToolchain.CompilerName or "auto"))
-        {
-            Console.Error.WriteLine($"cs2x: compiler '{compiler}' is not for target 'java': a Java program is compiled by the Java compiler of a JDK. It is --compiler javac, or auto.");
-            return ExitUsage;
-        }
+        if (!AcceptsCompiler(JavaCompiler.Target, ref compiler)) return ExitUsage;
 
-        // Without --platform the program is for Java SE (java-25), not for this machine.
+        // The platform was found as the one of a C program is: the system that is named and its processor, or this
+        // machine without --platform. "hosted" is the one platform that is for any system. The release of Java is
+        // no platform: it is part of the name of the compiler (javac-25).
         Target target = JavaCompiler.Target;
-        Platform platform = given.Platform ?? target.DefaultPlatform!;
+        Platform platform = given.Platform!;
         if (target.CannotBuildFor(platform) is string unsupported)
         {
             Console.Error.WriteLine("cs2x: " + unsupported);
@@ -816,6 +808,7 @@ public static class Program
         var options = new JavaEmitterOptions
         {
             Platform = platform,
+            Standard = standard,
             Debug = debug,
             NullChecks = given.NullChecks,
             BoundsChecks = given.BoundsChecks,
@@ -848,7 +841,7 @@ public static class Program
             Console.WriteLine($"cs2x: wrote {compiled.Emit.SourceFiles.Count} Java files to {compiled.Emit.SourceDirectory}");
             Console.WriteLine($"cs2x: they are listed in {compiled.Emit.SourceList}");
         }
-        if (!run && compiler == null) return ExitSuccess;
+        if (sourceOnly) return ExitSuccess;
 
         JavaBuildResult built = JavaBuilder.Build(compiled.Emit);
         if (!built.Success || built.JarFile == null)
@@ -878,7 +871,6 @@ public static class Program
     {
         string reason = option switch
         {
-            "-c" or "--compiler" => "Python is not compiled. --run runs the program with Python",
             "--gc" or "--bdwgc" or "--gc-min-allocation" => "the garbage collector of a Python program is the one of the Python that runs it",
             "--multi-file" => "a Python program is always one file",
             "--collections" => "the collections of a Python program have one layout, the one of the target",
@@ -893,8 +885,8 @@ public static class Program
         return $"cs2x: option '{option}' is not for target 'python': {reason}.";
     }
 
-    /// <summary>"cs2x --target python": writes the program as one Python file, and runs it with Python for --run.</summary>
-    private static int BuildPython(string project, string? projectName, string? output, CEmitterOptions given, List<string> refused, bool run, bool debug, bool quiet, List<string> programArguments)
+    /// <summary>"cs2x --compiler python": writes the program as one Python file, and runs it with Python for --run.</summary>
+    private static int BuildPython(string project, string? projectName, string? output, CEmitterOptions given, PythonStandard? standard, List<string> refused, string? compiler, bool run, bool debug, bool quiet, List<string> programArguments)
     {
         if (refused.Count > 0)
         {
@@ -902,9 +894,11 @@ public static class Program
             return ExitUsage;
         }
 
-        // Without --platform the program is for Python 3 (python-3.4), not for this machine.
+        // The platform was found as the one of a C program is: a system, hosted, or this machine without --platform.
+        // The version of Python is part of the name of the compiler (cpython-2.7), which names the Python that runs the program.
         Target target = PythonCompiler.Target;
-        Platform platform = given.Platform ?? target.DefaultPlatform!;
+        if (!AcceptsCompiler(target, ref compiler)) return ExitUsage;
+        Platform platform = given.Platform!;
         if (target.CannotBuildFor(platform) is string unsupported)
         {
             Console.Error.WriteLine("cs2x: " + unsupported);
@@ -914,6 +908,7 @@ public static class Program
         var options = new PythonEmitterOptions
         {
             Platform = platform,
+            Standard = standard,
             Debug = debug,
             NullChecks = given.NullChecks,
             BoundsChecks = given.BoundsChecks,
@@ -944,10 +939,10 @@ public static class Program
         if (!quiet) Console.WriteLine("cs2x: wrote " + compiled.Emit.ScriptFile);
         if (!run) return ExitSuccess;
 
-        PythonInterpreter? python = PythonRunner.Find(compiled.Emit.Platform);
+        PythonInterpreter? python = PythonRunner.Find(compiled.Emit.Standard);
         if (python == null)
         {
-            Console.Error.WriteLine("cs2x: the program was written and cannot be run here. " + PythonRunner.MissingMessage(compiled.Emit.Platform));
+            Console.Error.WriteLine("cs2x: the program was written and cannot be run here. " + PythonRunner.MissingMessage(compiled.Emit.Standard));
             return ExitBuildError;
         }
         ProcessResult result = PythonRunner.Run(python, compiled.Emit, programArguments, TimeSpan.FromMinutes(10));
@@ -966,7 +961,6 @@ public static class Program
     {
         string reason = option switch
         {
-            "-c" or "--compiler" => "BrightScript is not compiled. --run runs the program in brs-node",
             "--gc" or "--bdwgc" or "--gc-min-allocation" => "the garbage collector of a BrightScript program is the one of the Roku device that runs it",
             "--multi-file" => "a BrightScript program is always one source file",
             "--collections" => "the collections of a BrightScript program have one layout, the one of the target",
@@ -982,8 +976,8 @@ public static class Program
         return $"cs2x: option '{option}' is not for target 'brightscript': {reason}.";
     }
 
-    /// <summary>"cs2x --target brightscript": writes the program as a Roku channel, and runs it in brs-node for --run.</summary>
-    private static int BuildBrightScript(string project, string? projectName, string? output, CEmitterOptions given, List<string> refused, bool noTryCatch, bool run, bool debug, bool quiet, List<string> programArguments)
+    /// <summary>"cs2x --compiler brightscript": writes the program as a Roku channel, and runs it in brs-node for --run.</summary>
+    private static int BuildBrightScript(string project, string? projectName, string? output, CEmitterOptions given, List<string> refused, string? compiler, bool noTryCatch, bool run, bool debug, bool quiet, List<string> programArguments)
     {
         if (refused.Count > 0)
         {
@@ -992,7 +986,9 @@ public static class Program
         }
 
         // Without --platform the program is for a Roku device (roku-11.5), not for this machine.
+        // The compiler names BrightScript itself: a Roku device compiles the channel, and brs-node runs it here.
         Target target = BrightScriptCompiler.Target;
+        if (!AcceptsCompiler(target, ref compiler)) return ExitUsage;
         Platform platform = given.Platform ?? target.DefaultPlatform!;
         if (target.CannotBuildFor(platform) is string unsupported)
         {
@@ -1059,7 +1055,7 @@ public static class Program
     {
         string? reason = option switch
         {
-            "-o" or "--output" or "--project" or "--target" or "--platform" or "--arch" or "-c" or "--compiler" or "--debug" or "-q" or "--quiet" or "--single-file" => null,
+            "-o" or "--output" or "--project" or "--source-only" or "--platform" or "--arch" or "--target" or "-c" or "--compiler" or "--debug" or "-q" or "--quiet" or "--single-file" => null,
             "--run" => "a shader is not a program that runs by itself: graphics hardware runs it when a program draws with it",
             "--gc" or "--bdwgc" or "--gc-min-allocation" => "a shader allocates nothing, so it has no garbage collector",
             "--multi-file" => "a shader is always one file of HLSL, with both of its stages",
@@ -1077,8 +1073,8 @@ public static class Program
         return reason == null ? null : $"cs2x: option '{option}' is not for target 'hlsl': {reason}.";
     }
 
-    /// <summary>"cs2x --target hlsl": writes the shaders of the project as HLSL, compiles their stages, and writes each shader as one file with its metadata and its compiled programs.</summary>
-    private static int BuildHlsl(string project, string? projectName, string? output, Platform? given, List<string> written, string? compiler, bool debug, bool quiet)
+    /// <summary>"cs2x --compiler fxc" or "dxc": writes the shaders of the project as HLSL, compiles their stages, and writes each shader as one file with its metadata and its compiled programs.</summary>
+    private static int BuildHlsl(string project, string? projectName, string? output, Platform? given, HlslStandard? standard, GraphicsApi? api, List<string> written, string? compiler, bool sourceOnly, bool debug, bool quiet)
     {
         foreach (string option in written)
         {
@@ -1089,34 +1085,27 @@ public static class Program
             }
         }
 
-        // Without --platform the shaders are written for HLSL 5.0, not for this machine.
+        // The platform was found as the one of a C program is: a system, hosted, or this machine without --platform; the
+        // architecture is hlsl on each, or one version of it (hlsl-3.0): HLSL 5.0 without one.
         Target target = HlslCompiler.Target;
-        Platform platform = given ?? target.DefaultPlatform!;
+        if (!AcceptsCompiler(target, ref compiler)) return ExitUsage;
+        Platform platform = given!;
         if (target.CannotBuildFor(platform) is string unsupported)
         {
             Console.Error.WriteLine("cs2x: " + unsupported);
             return ExitUsage;
         }
 
-        var options = new HlslEmitterOptions { Platform = platform, Debug = debug };
-        if (compiler != null)
+        var options = new HlslEmitterOptions
         {
-            switch (compiler.ToLowerInvariant())
-            {
-                case "fxc":
-                    options.Compiler = HlslCompilerChoice.Fxc;
-                    break;
-                case "dxc":
-                    options.Compiler = HlslCompilerChoice.Dxc;
-                    break;
-                case "auto":
-                    break;
-                default:
-                    Console.Error.WriteLine($"cs2x: '{compiler}' is not a compiler of the target hlsl. It is --compiler fxc or --compiler dxc; without the option it is the compiler of the version: fxc up to HLSL 5.1, dxc for HLSL 6.0.");
-                    return ExitUsage;
-            }
-        }
-        if (HlslToolchain.CannotCompile(new HlslVersion((HlslPlatform)platform), options.Compiler) is string cannot)
+            Platform = platform,
+            Standard = standard,
+            Api = api,
+            Debug = debug,
+            Compiler = compiler switch { "fxc" => HlslCompilerChoice.Fxc, "dxc" => HlslCompilerChoice.Dxc, _ => HlslCompilerChoice.Auto }
+        };
+        // Which compiler compiles which version: fxc up to HLSL 5.1, dxc for HLSL 6.0.
+        if (HlslToolchain.CannotCompile(new HlslVersion(standard ?? HlslCompiler.DefaultStandard), options.Compiler) is string cannot)
         {
             Console.Error.WriteLine("cs2x: " + cannot);
             return ExitUsage;
@@ -1143,6 +1132,9 @@ public static class Program
                 Console.WriteLine("cs2x: wrote " + shader.SourceFile);
             }
         }
+
+        // The HLSL alone: the stages are not compiled, and no shader file is written.
+        if (sourceOnly) return ExitSuccess;
 
         HlslBuildResult built = HlslBuilder.Build(compiled.Emit, options);
         foreach (CompilerDiagnostic diagnostic in built.Diagnostics) Console.Error.WriteLine(diagnostic);
@@ -1297,13 +1289,13 @@ public static class Program
                 ? $"javac: {jdk.Compiler} (Java {jdk.Version}, found through {jdk.Source}); not used: the target {JavaCompiler.Target.Name} needs a JDK {JavaBuilder.Release} or later"
                 : $"javac: {jdk.Compiler} (Java {jdk.Version ?? "of an unknown version"}, found through {jdk.Source}); builds and runs the target {JavaCompiler.Target.Name}");
 
-        // The Pythons, which run a program of the target python: one for each of its platforms.
-        foreach (PythonPlatform each in PlatformCatalog.All.OfType<PythonPlatform>())
+        // The Pythons, which run a program of the target python: one for each version its compiler names.
+        foreach (PythonStandard each in LanguageStandards.All.OfType<PythonStandard>())
         {
             PythonInterpreter? python = PythonRunner.Find(each);
             Console.WriteLine(python != null
-                ? $"python ({each.Name}): {python.Path} (Python {python.Version}); runs the target {PythonCompiler.Target.Name}"
-                : $"python ({each.Name}): not found. " + PythonRunner.MissingMessage(each));
+                ? $"{PythonCompiler.Target.WordOf(each)}: {python.Path} (Python {python.Version}); runs the target {PythonCompiler.Target.Name}"
+                : $"{PythonCompiler.Target.WordOf(each)}: not found. " + PythonRunner.MissingMessage(each));
         }
 
         // brs-node, which runs a program of the target brightscript on this machine.
@@ -1326,15 +1318,39 @@ public static class Program
 
     private static string TargetNames => string.Join(", ", Targets.Select(each => each.Name));
 
+    /// <summary>
+    /// True when the compiler the command line names is one of the target ("--compiler"), which it then is under the
+    /// name the target has for it; false after the error that says which the target has. No name is fine.
+    /// </summary>
+    private static bool AcceptsCompiler(Target target, ref string? compiler)
+    {
+        compiler = BuildSelection.ResolveCompiler(target, compiler, namesAreOpen: false, out _, out string? error);
+        if (error == null) return true;
+        Console.Error.WriteLine("cs2x: " + error);
+        return false;
+    }
+
     private static int ListTargets()
     {
         foreach (Target target in Targets)
         {
-            Console.WriteLine(target.Name.PadRight(14) + target.Description + "; for " + target.SupportedPlatforms);
+            Console.WriteLine(target.Name.PadRight(14) + target.Description + "; for " + target.SupportedPlatforms
+                + (target.Architecture != null ? $"; architecture (--arch): {target.Architecture}" : "")
+                + $"; named by: {target.NamedBy}"
+                + (target.GraphicsApis.Count > 0 ? $"; graphics APIs ({BuildSelection.GraphicsApiOption}): {string.Join(", ", target.GraphicsApis.Where(api => api.Supported).Select(api => api.Name))}" : "")
+                + (target.Standards.Count > 0 ? $"; versions ({(target.StandardIn == StandardPlace.Architecture ? "--arch" : "--compiler")}): {string.Join(", ", target.Standards.Select(standard => target.WordOf(standard)))}" : ""));
         }
         Console.WriteLine();
-        Console.WriteLine($"Without --target: {Targets[0].Name}.");
-        Console.WriteLine("A target is the output. What the program runs on is the platform: run 'cs2x platforms'.");
+        Console.WriteLine($"The compiler names the target. Without --compiler: {Targets[0].Name}.");
+        foreach (Target target in Targets)
+        {
+            if (target.DefaultStandard != null) Console.WriteLine($"For the target {target.Name}, {(target.StandardIn == StandardPlace.Architecture ? $"--arch {target.Architecture}, and no --arch," : $"--compiler {target.Compilers[0]}")} is {target.WordOf(target.DefaultStandard)} ({target.DefaultStandard.Description}).");
+        }
+        foreach (Target target in Targets)
+        {
+            if (target.DefaultGraphicsApi is GraphicsApi api) Console.WriteLine($"For the target {target.Name}, no {BuildSelection.GraphicsApiOption} is {BuildSelection.GraphicsApiOption} {api.Name} ({api.Description}), the graphics API the shaders are compiled for.");
+        }
+        Console.WriteLine("A target is the output. What the program runs on is the platform: run 'cs2x platforms'. The version of the language the output is written in is part of the name of the compiler (javac-25, cpython-3.4) or of the architecture (hlsl-5.0), never a platform; the level of JavaScript is the one that is (es6).");
         return ExitSuccess;
     }
 
@@ -1375,34 +1391,32 @@ public static class Program
             {
                 line += "; for the target " + JSCompiler.Target.Name;
             }
-            else if (platform is JavaPlatform)
+            else if (platform is AnySystemPlatform)
             {
-                line += "; for the target " + JavaCompiler.Target.Name;
-            }
-            else if (platform is PythonPlatform)
-            {
-                line += "; for the target " + PythonCompiler.Target.Name;
+                line += "; for the targets " + string.Join(", ", Targets.Where(each => each.Supports(platform)).Select(each => each.Name)) + $", with --arch {BuildSelection.NoArchitectureName} or the architecture of the target";
             }
             else if (platform is RokuPlatform)
             {
                 line += "; for the target " + BrightScriptCompiler.Target.Name;
             }
-            else if (platform is HlslPlatform)
-            {
-                line += "; for the target " + HlslCompiler.Target.Name;
-            }
             Console.WriteLine(line);
         }
         Console.WriteLine();
-        Console.WriteLine("A platform is named with --platform, and its processor, where it has one, with --arch: --platform win-11 --arch arm64.");
+        Console.WriteLine($"A platform is named with --platform, and its processor with --arch: --platform win-11 --arch arm64. A platform without a processor has --arch {BuildSelection.NoArchitectureName}, which is also what it has without the option.");
         Console.WriteLine(PlatformCatalog.All.Contains(host)
             ? $"Without --platform, and with --platform {PlatformCatalog.AutoName}: {host.Name} (this machine). Without --arch: {PlatformCatalog.ArchitectureName(host.Architecture)} (this machine)."
             : $"Without --platform, and with --platform {PlatformCatalog.AutoName}: no platform is {PlatformCatalog.MachineWords(host)}, so the platform has to be named.");
         foreach (Target target in Targets)
         {
-            // A target whose programs do not run on a machine has a platform of its own for a command line that names none.
+            // A target whose platforms are no systems a machine that builds could be has one of its own for a command line that names none.
             if (target.DefaultPlatform != null) Console.WriteLine($"Without --platform, for the target {target.Name}: {target.DefaultPlatform.Name}.");
         }
+        string[] withoutProcessor = Targets.Where(each => each.Supports(host) && string.Equals(each.Architecture, BuildSelection.NoArchitectureName, StringComparison.Ordinal)).Select(each => each.Name).ToArray();
+        Console.WriteLine(
+            $"The targets {string.Join(", ", Targets.Where(each => each.Supports(host)).Select(each => each.Name))} are for the systems (Windows, Linux and macOS; this machine without --platform); " +
+            $"all of them but {Targets[0].Name} are also for {AnySystemPlatform.PlatformName}, which is any system and is always named. " +
+            $"A program of the target{(withoutProcessor.Length == 1 ? "" : "s")} {string.Join(", ", withoutProcessor)} is for no processor on any of them (--arch {BuildSelection.NoArchitectureName}). " +
+            "The version of a language (java-25, python-3.4, hlsl-5.0) is no platform: it is part of the name of the compiler (--compiler javac-25, cpython-3.4) or of the architecture (--arch hlsl-5.0); run 'cs2x targets'.");
         return ExitSuccess;
     }
 
@@ -1427,41 +1441,107 @@ public static class Program
     {
         Console.WriteLine(
             """
-            cs2x - C# subset transpiler: a target (the output: C, JavaScript, Java, Python,
-            BrightScript or HLSL) for a platform
+            cs2x - C# subset transpiler: an output (C, JavaScript, Java, Python, BrightScript
+            or HLSL), which the compiler names, for a platform
 
             Usage:
               cs2x <project.csproj | solution.sln | solution.slnx | directory> [options] [-- program arguments]
               cs2x toolchains            list the C compilers, the BoehmGC source, the JDK, the Pythons,
                                          brs-node and the HLSL compilers that were found
-              cs2x targets               list the targets (the outputs)
+              cs2x targets               list the targets (the outputs) and the compiler of each
               cs2x platforms             list the platforms
               cs2x --version             print the version
               cs2x --help                print this help (also -h, help and /?)
 
             Options:
-                  --target <name>        the output the program is transpiled to: c (C source,
-                                         and with --compiler a native program), js (JavaScript
-                                         source: one file that a browser or node.js runs, and a
-                                         page, <project>.html, that loads it in a browser),
-                                         java (Java source: one .java file for each C# type, and
-                                         with --compiler one .jar that a Java virtual machine
-                                         runs), python (Python source: one file,
-                                         <project>.py, that Python 3 or Python 2.7 runs) or
-                                         brightscript (BrightScript source: a Roku channel, which
-                                         is a manifest, one file, source/<project>.brs, and the
-                                         two as <project>.zip, which a Roku device runs) or
-                                         hlsl (HLSL source: the shaders of a project, which has
-                                         no Main. Each class that derives from CS2X.Shader and
-                                         is marked [ShaderEmit] is one file, <Class>.hlsl, with
-                                         its vertex and its pixel function; fxc or dxc compiles
-                                         each stage, and the shader is one binary file,
-                                         <Class>.shader: a header, the metadata, which says
-                                         what the shader reads and writes, and the compiled
-                                         program of each stage).
-                                         Default: c.
-                  --platform <name>      the platform the program is for: a system or a host,
-                                         without its processor (--arch).
+              -c, --compiler <name>      the tool that takes the output, which is also what says
+                                         what the output is: no option names the output apart
+                                         from it. It means the same for every target.
+                                         gcc, clang, msvc or auto: C source, and a native
+                                         program built from it. Without the option: C source
+                                         alone.
+                                         javac, or javac-25: Java source, one .java file for each
+                                         C# type, and <project>.jar, which a Java virtual machine
+                                         runs, built by the Java compiler of a JDK 25 or later
+                                         (CS2X_JDK, else JAVA_HOME, else javac on PATH). The
+                                         number is the release of Java the program is written
+                                         for: its language and library, and the oldest Java
+                                         virtual machine that runs it. 25 is the only one so far,
+                                         and what javac alone means.
+                                         js: JavaScript source, one file that a browser or
+                                         node.js runs, and a page, <project>.html, that loads it
+                                         in a browser. JavaScript is not compiled, so the
+                                         compiler has the name of the language. The program is
+                                         for every engine that has the level of its platform
+                                         (--platform es6), and says so and ends with exit code
+                                         70 where it is started in one that has not.
+                                         js-chrome-41, js-firefox-40, js-safari-9 or js-node-4:
+                                         the same program for one JavaScript engine alone, from
+                                         that version on. It runs in newer versions of that
+                                         engine and refuses to run in another one (exit code 70).
+                                         A program for node.js alone has no page.
+                                         cpython, cpython-3.4 or cpython-2.7: Python source, one
+                                         file, <project>.py, that CPython runs, the Python of
+                                         python.org. Not compiled either. The number is the
+                                         version of Python the program is written in: Python 3
+                                         from version 3.4 on (cpython-3.4, and what cpython alone
+                                         means) or Python 2.7. Python 2 and Python 3 are two
+                                         languages: a program for one says so when the other
+                                         starts it, and ends with exit code 70.
+                                         brightscript: BrightScript source, a Roku channel,
+                                         which is a manifest, one file, source/<project>.brs,
+                                         and the two as <project>.zip. The Roku device that runs
+                                         the channel compiles it.
+                                         fxc or dxc: HLSL source, the shaders of a project,
+                                         which has no Main. Each class that derives from
+                                         CS2X.Shader and is marked [ShaderEmit] is one file,
+                                         <Class>.hlsl, with its vertex and its pixel function;
+                                         the compiler compiles each stage, and the shader is one
+                                         binary file, <Class>.shader: a header, the metadata,
+                                         which says what the shader reads and writes, and the
+                                         compiled program of each stage. fxc compiles up to
+                                         hlsl-5.1 and dxc compiles hlsl-6.0 (--arch); the other
+                                         pairing is an error (CS2X_FXC or CS2X_DXC, the
+                                         executable or its folder; else PATH; else the newest
+                                         Windows SDK), and the pixel shaders of hlsl-1.1 to
+                                         hlsl-1.4 are compiled by the fxc of the DirectX SDK of
+                                         June 2010 (CS2X_DXSDK, else DXSDK_DIR, else its folder
+                                         under Program Files).
+                                         A run builds with one compiler: a list of names, or the
+                                         option given twice, is refused.
+                                         Of the C compilers: for a Windows platform
+                                         it is clang or msvc: gcc is not supported for Windows
+                                         and is refused there, and clang is the one Microsoft
+                                         provides with Visual Studio, the only Clang supported
+                                         and tested on Windows (CS2X_CLANG may name another,
+                                         unsupported and untested). For a macOS platform it is
+                                         clang, the one of Apple's build tools (Xcode or the
+                                         Command Line Tools), which builds for both processors
+                                         of a Mac; gcc is not supported for macOS and is refused
+                                         there. A hosted platform has
+                                         one compiler of its own, from its SDK, and auto is that
+                                         one: emcc (wasm-2.0), emcc-fastcomp (asmjs), nacl-gcc
+                                         (nacl-37), pnacl-clang (pnacl-37). 'cs2x toolchains'
+                                         says what was found and what was looked for.
+                  --source-only          write the output and do not run the compiler: the C
+                                         source without the executable, the .java files without
+                                         the .jar, the .hlsl files without the compiled shaders.
+                                         The compiler still names the output (--compiler javac
+                                         --source-only). For js, cpython and brightscript nothing
+                                         is compiled with or without it. Not with --run.
+                  --target <api>         the graphics API the shaders of a shader build are
+                                         compiled for (--compiler fxc or dxc): d3d, which is
+                                         Direct3D and also the default. It is the only one so
+                                         far; vulkan and opengl are refused as not supported
+                                         yet. With any other compiler the option is an error:
+                                         it does not name the output, which the compiler does
+                                         (--compiler javac, not --target java).
+                  --platform <name>      what the program runs on: a system or a host, without
+                                         its processor (--arch). It means the same for every
+                                         target, and is never a version of a language: that is
+                                         part of the name of the compiler (--compiler javac-25,
+                                         cpython-3.4) or of the architecture (--arch hlsl-5.0),
+                                         and --platform java-25 is an error that says so.
                                          Windows: win-xp, win-vista, win-7, win-8, win-10,
                                          win-11. Linux, with the major version of the kernel:
                                          linux-standard-6, linux-standard-7 (Linux as a PC has
@@ -1470,68 +1550,79 @@ public static class Program
                                          --thread-emulation is allowed). macOS: macos-11 to
                                          macos-15, macos-26, macos-27. A version is the oldest
                                          system the program starts on.
-                                         Or a hosted platform, whose programs run inside
-                                         a host: wasm-2.0 (WebAssembly), asmjs (asm.js),
-                                         nacl-37 (Native Client) and pnacl-37 (Portable Native
-                                         Client), of which only Native Client is for a
-                                         processor. Or auto, which is the default: the system
-                                         of this machine, and an error on a machine that is
-                                         none of the platforms.
+                                         Or a host that stands in for a system: wasm-2.0
+                                         (WebAssembly), asmjs (asm.js), nacl-37 (Native Client)
+                                         and pnacl-37 (Portable Native Client) for the target c,
+                                         of which only Native Client is for a processor; es6
+                                         (any JavaScript engine that has ECMAScript 6, which is
+                                         ES2015) for the target js, the one target whose
+                                         platform is the level of its language, since an engine
+                                         of that level is what runs the program, on any system;
+                                         roku-11.5, roku-9.4 and roku-7.1 (a Roku device with
+                                         that Roku OS or a later one) for the target
+                                         brightscript.
+                                         Or hosted: any system. A program for no system and no
+                                         processor, for the targets java, python and hlsl. It is
+                                         the one platform that says nothing of the system, and
+                                         it is always named.
+                                         Or auto, which is the default: the system of this
+                                         machine, for the targets c, java, python and hlsl
+                                         alike, and an error on a machine that is none of the
+                                         platforms. For the target js it is es6, and for the
+                                         target brightscript roku-11.5: no machine that builds
+                                         is a JavaScript engine or a Roku device.
                                          The platform decides what the target may use: for C, the
                                          C standard (C89 always compiles; newer C only where the
                                          platform has it), the CPU features and the oldest system
                                          the executable starts on. A C compiler that cannot build
                                          for the platform is refused. Of several Visual C++
                                          versions on a machine, msvc is the newest that can.
-                                         A program runs only on the kind of processor it was
+                                         A C program runs only on the kind of processor it was
                                          built for: started on a machine with another (an x86
                                          program on x64, an x64 program on ARM64), it says so
                                          and ends.
-                                         The target js has platforms of its own, and no other:
-                                         es-2015 (any browser or node.js that has JavaScript
-                                         ES2015; the default for js), or one engine from a version
-                                         on: chrome-41, firefox-40, safari-9, node-4. A program
-                                         for one engine runs in newer versions of it and refuses
-                                         to run in another engine; a program started where it
-                                         cannot run says so and ends with exit code 70.
-                                         The target java has one platform: java-25 (a Java
-                                         virtual machine of Java SE 25 or later, on a PC; the
-                                         default for java).
-                                         The target python has two: python-3.4 (Python 3, from
-                                         version 3.4 on; the default for python) and python-2.7
-                                         (Python 2.7). Python 2 and Python 3 are two languages:
-                                         a program for one says so when the other starts it,
-                                         and ends with exit code 70.
-                                         The target brightscript has three, each a Roku device
-                                         with a Roku OS or a later one: roku-11.5 (Roku OS 11.5;
-                                         the default for brightscript), roku-9.4 (Roku OS 9.4,
-                                         whose BrightScript has no continue: a loop is written
-                                         without it) and roku-7.1 (Roku OS 7.1, whose
-                                         BrightScript has no try, catch and throw either: the
-                                         program is built as with --no-try-catch). Roku OS 7.1
-                                         is the oldest the target supports.
-                                         The target hlsl has the versions of HLSL, which are the
-                                         shader models: hlsl-1.1, hlsl-1.2, hlsl-1.3, hlsl-1.4,
-                                         hlsl-2.0, hlsl-3.0, hlsl-4.0, hlsl-4.1, hlsl-5.0 (the
-                                         default for hlsl), hlsl-5.1 and hlsl-6.0. The version
-                                         decides what a shader may use and how it is written:
+                                         A JavaScript program started in an engine without the
+                                         level of its platform says so and ends with exit code
+                                         70. A BrightScript program is written
+                                         with what the BrightScript of its Roku OS has: roku-9.4
+                                         has no continue (a loop is written without it), and
+                                         roku-7.1, the oldest the target supports, no try, catch
+                                         and throw either (the program is built as with
+                                         --no-try-catch).
+                  --arch <architecture>  what the output is made for: the processor of the
+                                         platform, x64, x86, arm64 or riscv64 (also amd64,
+                                         x86-64, x86_64; i386, i686, win32; aarch64; rv64);
+                                         none, where no processor runs the output; or hlsl, for
+                                         the target hlsl, whose shaders graphics hardware runs.
+                                         For the target c, default: the processor of this
+                                         machine, and none for a platform without one. A
+                                         platform has the processors its system has (win-11: x64
+                                         and arm64; win-10: also x86; an older Windows: x64 and
+                                         x86; Linux: x64, arm64, riscv64; macOS: x64 and arm64,
+                                         macos-27 arm64 only; nacl-37: x64 and x86), and any
+                                         other is an error. The platforms without a processor
+                                         are wasm-2.0, asmjs, pnacl-37, es6 and the roku ones: a
+                                         processor is an error with them, and none is an error
+                                         with a platform that has processors.
+                                         For the targets java and python it is none on every
+                                         platform, which is also the default: a Java virtual
+                                         machine runs a .jar and Python runs the source, on any
+                                         processor. A processor is an error with them.
+                                         For the target hlsl it is hlsl on every platform, which
+                                         is also the default, or one version of HLSL, which is
+                                         the shader model: hlsl-1.1, hlsl-1.2, hlsl-1.3,
+                                         hlsl-1.4, hlsl-2.0, hlsl-3.0, hlsl-4.0, hlsl-4.1,
+                                         hlsl-5.0 (what hlsl alone means), hlsl-5.1 and
+                                         hlsl-6.0. The version is here and not in the name of
+                                         the compiler because fxc and dxc each compile several.
+                                         It decides what a shader may use and how it is written:
                                          constant buffers, a switch, bitwise operators, uint and
                                          Texture2DArray from hlsl-4.0 on, double from hlsl-5.0
                                          on, long and ulong from hlsl-6.0 on, and a handful of
                                          functions in a pixel function before hlsl-2.0. What a
-                                         version lacks is an error that names the version.
-                  --arch <processor>     the processor the program is for, where its platform
-                                         has one: x64, x86, arm64 or riscv64 (also amd64,
-                                         x86-64, x86_64; i386, i686, win32; aarch64; rv64).
-                                         Default: the processor of this machine. A platform has
-                                         the processors its system has (win-11: x64 and arm64;
-                                         win-10: also x86; an older Windows: x64 and x86; Linux:
-                                         x64, arm64, riscv64; macOS: x64 and arm64, macos-27
-                                         arm64 only; nacl-37: x64 and x86), and any other is an
-                                         error. Not for a
-                                         platform whose programs are for no processor (wasm-2.0,
-                                         asmjs, pnacl-37, and the platforms of the other
-                                         targets).
+                                         version lacks is an error that names the version. A
+                                         processor and none are errors with the target hlsl, and
+                                         hlsl is an error with every other target.
                   --project <name>       for a solution with several programs: the project
                                          to build, by the name of its project file (with or
                                          without .csproj) or by its path. A solution with one
@@ -1555,45 +1646,15 @@ public static class Program
                                          writes one .java file for each type, with or without
                                          it. Not for the target hlsl: a shader is always one
                                          file.
-              -c, --compiler <name>      also build an executable: gcc, clang, msvc or auto. A
-                                         run builds with one compiler: a list of names, or the
-                                         option given twice, is refused. For a Windows platform
-                                         it is clang or msvc: gcc is not supported for Windows
-                                         and is refused there, and clang is the one Microsoft
-                                         provides with Visual Studio, the only Clang supported
-                                         and tested on Windows (CS2X_CLANG may name another,
-                                         unsupported and untested). For a macOS platform it is
-                                         clang, the one of Apple's build tools (Xcode or the
-                                         Command Line Tools), which builds for both processors
-                                         of a Mac; gcc is not supported for macOS and is refused
-                                         there. A hosted platform has
-                                         one compiler of its own, from its SDK, and auto is that
-                                         one: emcc (wasm-2.0), emcc-fastcomp (asmjs), nacl-gcc
-                                         (nacl-37), pnacl-clang (pnacl-37). 'cs2x toolchains'
-                                         says what was found and what was looked for.
-                                         Not for the target js: JavaScript is not compiled.
-                                         For the target java: javac (or auto), the Java compiler
-                                         of a JDK 25 or later (CS2X_JDK, else JAVA_HOME, else
-                                         javac on PATH), which builds <project>.jar.
-                                         Not for the targets python and brightscript: Python
-                                         and BrightScript are not compiled.
-                                         For the target hlsl the stages are always compiled, with
-                                         or without the option, by the compiler of the version:
-                                         fxc up to hlsl-5.1, dxc for hlsl-6.0 (CS2X_FXC or
-                                         CS2X_DXC, the executable or its folder; else PATH; else
-                                         the newest Windows SDK), and for the pixel shaders of
-                                         hlsl-1.1 to hlsl-1.4 the fxc of the DirectX SDK of June
-                                         2010 (CS2X_DXSDK, else DXSDK_DIR, else its folder under
-                                         Program Files). The option names one: fxc, dxc or auto.
-                  --run                  run the executable after building it (implies --compiler
-                                         auto). An asmjs program is built and not run: it is for
+                  --run                  run the executable after building it (without --compiler:
+                                         --compiler auto, a C program). An asmjs program is built and not run: it is for
                                          the asm.js compiler of a browser (Firefox), which loads
                                          the page written next to it.
                                          For the target js: run the program with node.js
                                          (CS2X_NODE, else node on PATH). For the target java: run
                                          the .jar with the Java virtual machine of the same JDK.
                                          For the target python: run the program with the Python
-                                         of its platform, Python 3 or Python 2.7 (CS2X_PYTHON3 or
+                                         of its version, Python 3 or Python 2.7 (CS2X_PYTHON3 or
                                          CS2X_PYTHON2, the executable or its folder; else the
                                          Pythons registered on Windows; else python3 or python2,
                                          then python, on PATH).

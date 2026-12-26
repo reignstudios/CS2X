@@ -1,14 +1,23 @@
 using CS2X.Core.Platforms;
+using CS2X.Core.Targets;
 
 namespace CS2X.Emitter.Java;
 
 public sealed class JavaEmitterOptions
 {
     /// <summary>
-    /// The platform the program is built for ("cs2x --platform"). Null means the platform of the
-    /// Java target (<see cref="JavaCompiler.DefaultPlatform"/>).
+    /// The platform the program is built for ("cs2x --platform"): a system on a processor, or
+    /// "hosted" for any system. Null means the machine CS2X runs on
+    /// (<see cref="PlatformCatalog.Host"/>), as for C.
     /// </summary>
     public Platform? Platform { get; set; }
+
+    /// <summary>
+    /// The release of Java SE the program is written for ("cs2x --compiler javac-25"). Null means the one of
+    /// the Java target (<see cref="JavaCompiler.DefaultStandard"/>): Java SE 25. It is a standard
+    /// of the target, never a platform.
+    /// </summary>
+    public JavaStandard? Standard { get; set; }
 
     /// <summary>
     /// A debug build ("cs2x --debug"): the classes are compiled with debug information, and an
@@ -55,11 +64,12 @@ public sealed class JavaEmitterOptions
 /// <summary>The files an emit produced.</summary>
 public sealed class JavaEmitResult
 {
-    public JavaEmitResult(string outputDirectory, string programName, JavaPlatform platform, string sourceDirectory, IReadOnlyList<string> sourceFiles)
+    public JavaEmitResult(string outputDirectory, string programName, Platform platform, JavaStandard standard, string sourceDirectory, IReadOnlyList<string> sourceFiles)
     {
         OutputDirectory = outputDirectory;
         ProgramName = programName;
         Platform = platform;
+        Standard = standard;
         SourceDirectory = sourceDirectory;
         SourceFiles = sourceFiles;
     }
@@ -67,8 +77,11 @@ public sealed class JavaEmitResult
     public string OutputDirectory { get; }
     public string ProgramName { get; }
 
-    /// <summary>The platform the program was emitted for.</summary>
-    public JavaPlatform Platform { get; }
+    /// <summary>The platform the program was emitted for: a system on a processor, or "hosted".</summary>
+    public Platform Platform { get; }
+
+    /// <summary>The release of Java SE the sources are written for, which the Java compiler is told ("javac --release").</summary>
+    public JavaStandard Standard { get; }
 
     /// <summary>The root of the source tree: a folder for each package below it.</summary>
     public string SourceDirectory { get; }

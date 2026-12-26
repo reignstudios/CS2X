@@ -1,4 +1,4 @@
-// platform: hlsl-3.0
+// arch: hlsl-3.0
 using CS2X;
 
 namespace Refused

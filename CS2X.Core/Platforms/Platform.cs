@@ -2,44 +2,49 @@ namespace CS2X.Core.Platforms;
 
 /// <summary>
 /// What a program runs on: what "cs2x --platform" names. The user names the platform, and the
-/// target (the output, "cs2x --target": CS2X.Core.Targets.Target) decides for itself what is best
-/// for it (language level, flags, API use, ...).
+/// target (the output, which "cs2x --compiler" names: CS2X.Core.Targets.Target) decides for itself what is best
+/// for it (flags, API use, ...).
+///
+/// A platform is a system or a host, and it means the same for every target (a decision of the
+/// owner). The version of a language is no platform: it is part of the name of the compiler
+/// ("cs2x --compiler javac-25", cpython-3.4) or of the architecture ("cs2x --arch hlsl-5.0";
+/// CS2X.Core.Targets.LanguageStandard). The one language whose level is a platform is JavaScript
+/// (es6): what runs a JavaScript program is an engine of that level, on whatever system.
 ///
 /// A platform is a name, a version and a kind, and nothing here belongs to one target. A kind is
 /// a subclass with the facts of that kind: an operating system exists for native platforms only
 /// (<see cref="NativePlatform"/>); a hosted platform (<see cref="HostedPlatform"/>) has a host
 /// instead, a program that runs its programs, and a CPU only where its programs are machine
-/// code. A JavaScript platform (<see cref="JavaScriptPlatform"/>) is what a program written as
-/// JavaScript runs in: any engine of a language level, or one engine from a version on. A Java
-/// platform (<see cref="JavaPlatform"/>) is a release of Java SE, whose virtual machines run a
-/// program written as Java. A Python platform (<see cref="PythonPlatform"/>) is a major version
-/// of Python from a minor version on, whose interpreters run a program written as Python. A
-/// Roku platform (<see cref="RokuPlatform"/>) is a version of Roku OS, whose devices run a
-/// program written as BrightScript. An HLSL platform (<see cref="HlslPlatform"/>) is a version
-/// of HLSL, the shader model of the graphics hardware that runs a program written as shaders.
-/// Another kind of platform is another subclass, and a target says which platforms it supports.
+/// code. A JavaScript platform (<see cref="JavaScriptLanguagePlatform"/>) is a level of
+/// ECMAScript, which every engine of that level runs. A Roku
+/// platform (<see cref="RokuPlatform"/>) is a version of Roku OS, whose devices run a program
+/// written as BrightScript. The platform "hosted" (<see cref="AnySystemPlatform"/>) is no system
+/// at all: a program for it asks for no operating system and no processor, and runs wherever
+/// what runs its target does (a Java virtual machine, a JavaScript engine, a Python). It is the
+/// one platform that says nothing of the system. Another kind of platform is another subclass,
+/// and a target says which platforms it supports.
 ///
 /// Names have the form family-version. A name says what system or host the program is for and
 /// never for which processor: where programs are machine code, the processor is named beside the
 /// platform ("cs2x --arch", <see cref="CpuArchitecture"/>), as in IL2X, and one name stands
 /// for the platform on every processor it has (<see cref="FullName"/> is the two together).
+/// A platform without a processor has "--arch none", which is also what it has without the option.
 ///   win-11, win-10         Windows 11 (x64, arm64); Windows 10 (x64, x86, arm64)
 ///   linux-standard-6, linux-embedded-6
 ///                          Linux as a PC has it; Linux on a device (x64, arm64, riscv64), kernel 6 and later
 ///   macos-11               macOS 11 and later (x64: an Intel Mac; arm64: Apple silicon)
 ///   wasm-2.0, nacl-37      WebAssembly 2.0; Native Client with Pepper 37 (x64, x86)
-///   es-2015, chrome-41     JavaScript ES2015 in any engine; Chrome 41 and later only
-///   java-25                Java SE 25 and later
-///   python-3.4, python-2.7 Python 3 from 3.4 on; Python 2.7
+///   es6                    ECMAScript 6 (ES2015), in any engine that has it
 ///   roku-11.5              Roku OS 11.5 and later
-///   hlsl-5.0               HLSL 5.0: shader model 5.0
+///   hosted                 any system: no operating system and no processor
 ///   classic_mac-os9        (future example) Mac OS 9
 /// The family may contain "_" but no "-". A platform that never came in versions has none, and
-/// its name is the family alone: asmjs.
+/// its name is the family alone: asmjs, hosted. A level of ECMAScript is named as people write
+/// it, without "-": es6.
 ///
-/// A language is not a platform: C, JavaScript and HLSL are targets. A version of a language
-/// that says what the program runs on is one: es-2015 for the target js, hlsl-5.0 for the
-/// target hlsl.
+/// A language is not a platform: C, JavaScript and HLSL are targets, and their versions are
+/// part of the name of the compiler or of the architecture (es6, the level of JavaScript, is
+/// the one that is a platform).
 /// </summary>
 public abstract class Platform
 {
@@ -77,6 +82,9 @@ public abstract class Platform
 
     /// <summary>One line for people: "Windows 11, x64".</summary>
     public string Description { get; }
+
+    /// <summary>The description without the processor: "Windows 11" for "Windows 11, x64". For a target whose programs no processor runs, on any platform (Java, Python).</summary>
+    public string SystemDescription => Variant != null && Description.EndsWith(", " + Variant, StringComparison.Ordinal) ? Description[..^(Variant.Length + 2)] : Description;
 
     /// <summary>The name the user gives to "cs2x --platform": "win-11", "linux-standard-6". The processor is no part of it.</summary>
     public string Name => Family + (Edition == null ? "" : "-" + Edition) + (Version.Length == 0 ? "" : "-" + Version);
@@ -340,7 +348,7 @@ public static class JavaScriptFeature
     public const string Library2015 = "es2015-library";
 }
 
-/// <summary>The JavaScript engines that have a platform of their own.</summary>
+/// <summary>The JavaScript engines a program can be built for alone ("cs2x --compiler js-chrome-41").</summary>
 public enum JavaScriptEngine
 {
     Chrome,
@@ -352,15 +360,11 @@ public enum JavaScriptEngine
 /// <summary>
 /// A platform whose programs are JavaScript source: what runs them is a JavaScript engine, in a
 /// browser, in node.js or inside another program. There is no operating system, no CPU and no
-/// pointer size here. There are two kinds:
-///
-///   general             a language level (<see cref="JavaScriptLanguagePlatform"/>): es-2015.
-///                       The program runs in every engine that has the features of that level.
-///   engine-specific     one engine from a version on (<see cref="JavaScriptEnginePlatform"/>):
-///                       chrome-41. The program runs in that engine, at that version or a later
-///                       one, and in no other.
-///
-/// Either way the platform is a minimum: a newer engine runs a program built for an older one.
+/// pointer size here. A platform is a level of the language
+/// (<see cref="JavaScriptLanguagePlatform"/>): es6. The program runs in every engine that has
+/// the features of that level, and the platform is a minimum: a newer engine runs a program
+/// built for an older level. A program for one engine alone is named by its compiler
+/// ("cs2x --compiler js-chrome-41"), not by a platform.
 /// </summary>
 public abstract class JavaScriptPlatform : Platform
 {
@@ -383,127 +387,53 @@ public abstract class JavaScriptPlatform : Platform
     public bool Has(string feature) => Features.Contains(feature);
 }
 
-/// <summary>The general JavaScript platform of a language level: any engine that has its features.</summary>
+/// <summary>
+/// The JavaScript platform of a language level: any engine that has its features. Its name is
+/// the level as people write it, by the number of the edition: es6 is ECMAScript 2015.
+/// </summary>
 public sealed class JavaScriptLanguagePlatform : JavaScriptPlatform
 {
-    public JavaScriptLanguagePlatform(int year, string description, IReadOnlyList<string> features, IReadOnlyList<string>? sources = null)
-        : base("es", year.ToString(System.Globalization.CultureInfo.InvariantCulture), description, features, sources)
+    public JavaScriptLanguagePlatform(int edition, int year, string description, IReadOnlyList<string> features, IReadOnlyList<string>? sources = null)
+        : base("es" + edition.ToString(System.Globalization.CultureInfo.InvariantCulture), "", description, features, sources)
     {
+        EditionNumber = edition;
         Year = year;
     }
 
-    public override string KindName => "general JavaScript platform";
+    public override string KindName => "JavaScript platform";
+
+    /// <summary>The edition of ECMAScript, by its number: 6.</summary>
+    public int EditionNumber { get; }
 
     /// <summary>The edition of ECMAScript, by its year: 2015.</summary>
     public int Year { get; }
 
-    /// <summary>The level as people write it: "ES2015".</summary>
-    public string LevelName => "ES" + Version;
-}
-
-/// <summary>One JavaScript engine from a version on: the programs of this platform run in no other engine.</summary>
-public sealed class JavaScriptEnginePlatform : JavaScriptPlatform
-{
-    public JavaScriptEnginePlatform(JavaScriptEngine engine, int minimumVersion, string description, IReadOnlyList<string> features, IReadOnlyList<string>? sources = null)
-        : base(FamilyOf(engine), minimumVersion.ToString(System.Globalization.CultureInfo.InvariantCulture), description, features, sources)
-    {
-        Engine = engine;
-        MinimumVersion = minimumVersion;
-    }
-
-    public override string KindName => "JavaScript engine platform";
-
-    public JavaScriptEngine Engine { get; }
-
-    /// <summary>The oldest major version of the engine that runs the program.</summary>
-    public int MinimumVersion { get; }
-
-    /// <summary>The engine as people write it: "Chrome", "node.js".</summary>
-    public string EngineName => NameOf(Engine);
-
-    /// <summary>The first part of the platform name: "chrome".</summary>
-    public static string FamilyOf(JavaScriptEngine engine) => engine switch
-    {
-        JavaScriptEngine.Chrome => "chrome",
-        JavaScriptEngine.Firefox => "firefox",
-        JavaScriptEngine.Safari => "safari",
-        _ => "node"
-    };
-
-    public static string NameOf(JavaScriptEngine engine) => engine switch
-    {
-        JavaScriptEngine.Chrome => "Chrome",
-        JavaScriptEngine.Firefox => "Firefox",
-        JavaScriptEngine.Safari => "Safari",
-        _ => "node.js"
-    };
+    /// <summary>The level by its year, as a program says it: "ES2015".</summary>
+    public string LevelName => "ES" + Year.ToString(System.Globalization.CultureInfo.InvariantCulture);
 }
 
 /// <summary>
-/// A platform whose programs are Java classes: what runs them is a Java virtual machine of a
-/// Java SE release or a later one. There is no operating system and no CPU here: the same
-/// classes run on every machine that has such a virtual machine. The name is the release:
-/// java-25. So far the machine is a PC (Windows, Linux, macOS); a Java platform that is not
-/// (Android) would be another kind.
+/// The platform "hosted": any system. A program for it asks for no operating system and no
+/// processor: it is the same on every machine, and runs wherever what runs its target does (a
+/// Java virtual machine, a Python). It is the one platform that says
+/// nothing of the system, and it is always named: a command line without "--platform" is for
+/// the system of the machine that builds (<see cref="PlatformCatalog.Auto"/>), never for this.
+///
+/// It has no version and no processor, so its name is the family alone and its "--arch" is
+/// none. It is not a <see cref="HostedPlatform"/>: those are the hosts a C program can
+/// be built for (WebAssembly, asm.js, Native Client), each with facts of its own.
 /// </summary>
-public sealed class JavaPlatform : Platform
+public sealed class AnySystemPlatform : Platform
 {
-    public JavaPlatform(int release, string description, IReadOnlyList<string>? sources = null)
-        : base("java", release.ToString(System.Globalization.CultureInfo.InvariantCulture), description)
+    /// <summary>The name "cs2x --platform" takes for it.</summary>
+    public const string PlatformName = "hosted";
+
+    public AnySystemPlatform(string description)
+        : base(PlatformName, "", description)
     {
-        Release = release;
-        Sources = sources ?? Array.Empty<string>();
     }
 
-    public override string KindName => "Java platform";
-
-    /// <summary>The Java SE release whose language and library a program may use, and the oldest that runs it: 25.</summary>
-    public int Release { get; }
-
-    /// <summary>A Java virtual machine has threads of its own on every machine.</summary>
-    public ThreadSupport Threads => ThreadSupport.Preemptive;
-
-    /// <summary>Where the facts of this profile come from.</summary>
-    public IReadOnlyList<string> Sources { get; }
-}
-
-/// <summary>
-/// A platform whose programs are Python source: what runs them is a Python interpreter of one
-/// major version, at a minor version or a later one. Python 2 and Python 3 are two languages
-/// to a program (text, integers, the library), so each is a platform and a program for one
-/// does not run on the other: python-3.4 is Python 3 from 3.4 on, python-2.7 is Python 2.7.
-/// There is no operating system and no CPU here: the same file runs on every machine that has
-/// such an interpreter. So far the machine is a PC (Windows, Linux, macOS).
-/// </summary>
-public sealed class PythonPlatform : Platform
-{
-    public PythonPlatform(int major, int minor, string description, IReadOnlyList<string>? sources = null)
-        : base("python", major.ToString(System.Globalization.CultureInfo.InvariantCulture) + "." + minor.ToString(System.Globalization.CultureInfo.InvariantCulture), description)
-    {
-        Major = major;
-        Minor = minor;
-        Sources = sources ?? Array.Empty<string>();
-    }
-
-    public override string KindName => "Python platform";
-
-    /// <summary>The major version of the language, which is the only one that runs the program: 2 or 3.</summary>
-    public int Major { get; }
-
-    /// <summary>The oldest minor version of that major version that runs the program: 7 for Python 2, 4 for Python 3.</summary>
-    public int Minor { get; }
-
-    /// <summary>The version as people write it: "Python 3.4".</summary>
-    public string VersionName => "Python " + Version;
-
-    /// <summary>
-    /// A Python interpreter has threads of the system on every machine. One of them runs Python
-    /// code at a time (the interpreter lock), so they behave like threads and add no speed.
-    /// </summary>
-    public ThreadSupport Threads => ThreadSupport.Preemptive;
-
-    /// <summary>Where the facts of this profile come from.</summary>
-    public IReadOnlyList<string> Sources { get; }
+    public override string KindName => "platform for any system";
 }
 
 /// <summary>
@@ -540,43 +470,6 @@ public sealed class RokuPlatform : Platform
     /// of its own and no memory in common with this one.) The BrightScript target emulates
     /// the threads of a program on that one thread.
     /// </summary>
-    public ThreadSupport Threads => ThreadSupport.None;
-
-    /// <summary>Where the facts of this profile come from.</summary>
-    public IReadOnlyList<string> Sources { get; }
-}
-/// <summary>
-/// A platform whose programs are HLSL shaders: what runs them is graphics hardware, through a
-/// Direct3D that has the shader model of this version or a later one. The version of HLSL is
-/// the shader model: HLSL 5.0 is what a vs_5_0 and a ps_5_0 shader are written in. There is no
-/// operating system and no CPU a shader can reach, no memory it allocates and nothing it runs
-/// by itself: a program draws with it.
-/// </summary>
-public sealed class HlslPlatform : Platform
-{
-    public HlslPlatform(int major, int minor, string description, IReadOnlyList<string>? sources = null)
-        : base("hlsl", major.ToString(System.Globalization.CultureInfo.InvariantCulture) + "." + minor.ToString(System.Globalization.CultureInfo.InvariantCulture), description)
-    {
-        Major = major;
-        Minor = minor;
-        Sources = sources ?? Array.Empty<string>();
-    }
-
-    public override string KindName => "platform of HLSL";
-
-    /// <summary>The major version of the shader model: 5.</summary>
-    public int Major { get; }
-
-    /// <summary>The minor version of the shader model: 0.</summary>
-    public int Minor { get; }
-
-    /// <summary>The version as people write it: "HLSL 5.0".</summary>
-    public string VersionName => "HLSL " + Version;
-
-    /// <summary>True when the version is this one or a later one.</summary>
-    public bool IsAtLeast(int major, int minor) => Major > major || (Major == major && Minor >= minor);
-
-    /// <summary>A shader has no threads.</summary>
     public ThreadSupport Threads => ThreadSupport.None;
 
     /// <summary>Where the facts of this profile come from.</summary>

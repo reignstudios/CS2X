@@ -232,8 +232,8 @@ public sealed class LlvmJitTests
     public void It_is_refused_for_every_other_target(string target, string reason)
     {
         string directory = Path.Combine(Directory, "refused-" + target);
-        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(
-            TestEnvironment.ProgramDirectory("Apps/HelloWorld"), "-o", directory, "--target", target, "--llvm-jit");
+        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(new[]
+            { TestEnvironment.ProgramDirectory("Apps/HelloWorld"), "-o", directory }.Concat(TestEnvironment.CompilerArguments(target)).Append("--llvm-jit").ToArray());
         Assert.Equal(2, refused.ExitCode);
         Assert.Contains("--llvm-jit", refused.Error);
         Assert.Contains(reason, refused.Error);

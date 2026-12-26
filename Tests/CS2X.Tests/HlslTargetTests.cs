@@ -3,6 +3,7 @@ using System.Runtime.Loader;
 using System.Text.RegularExpressions;
 using CS2X.Core;
 using CS2X.Core.Platforms;
+using CS2X.Core.Targets;
 using CS2X.Emitter.HLSL;
 using CS2X.Shaders;
 using Microsoft.CodeAnalysis;
@@ -18,15 +19,15 @@ namespace CS2X.Tests;
 /// </summary>
 public sealed class HlslTargetTests
 {
-    public static IEnumerable<TheoryDataRow<string>> EveryPlatform() => HlslTestEnvironment.Platforms().Select(name => new TheoryDataRow<string>(name));
+    public static IEnumerable<TheoryDataRow<string>> EveryPlatform() => HlslTestEnvironment.Standards().Select(name => new TheoryDataRow<string>(name));
 
-    public static IEnumerable<TheoryDataRow<string>> From20() => HlslTestEnvironment.PlatformsFrom(2, 0).Select(name => new TheoryDataRow<string>(name));
+    public static IEnumerable<TheoryDataRow<string>> From20() => HlslTestEnvironment.StandardsFrom(2, 0).Select(name => new TheoryDataRow<string>(name));
 
-    public static IEnumerable<TheoryDataRow<string>> From30() => HlslTestEnvironment.PlatformsFrom(3, 0).Select(name => new TheoryDataRow<string>(name));
+    public static IEnumerable<TheoryDataRow<string>> From30() => HlslTestEnvironment.StandardsFrom(3, 0).Select(name => new TheoryDataRow<string>(name));
 
-    public static IEnumerable<TheoryDataRow<string>> From40() => HlslTestEnvironment.PlatformsFrom(4, 0).Select(name => new TheoryDataRow<string>(name));
+    public static IEnumerable<TheoryDataRow<string>> From40() => HlslTestEnvironment.StandardsFrom(4, 0).Select(name => new TheoryDataRow<string>(name));
 
-    public static IEnumerable<TheoryDataRow<string>> From50() => HlslTestEnvironment.PlatformsFrom(5, 0).Select(name => new TheoryDataRow<string>(name));
+    public static IEnumerable<TheoryDataRow<string>> From50() => HlslTestEnvironment.StandardsFrom(5, 0).Select(name => new TheoryDataRow<string>(name));
 
     private static string Expected(string project, string name)
     {
@@ -367,7 +368,7 @@ public sealed class HlslTargetTests
     public void An_array_that_is_a_local_is_an_HLSL_array(string platform)
     {
         string source = HlslTestEnvironment.Source("Locals", "Locals", platform);
-        HlslPlatform version = HlslTestEnvironment.Find(platform);
+        HlslStandard version = HlslTestEnvironment.Find(platform);
 
         // "new T[n]" is an array of zeros, and a list of values is the list of HLSL. The length is in the type.
         Assert.Contains("    float weights[3] = { 0.25, 0.5, 0.25 };\n    float2 offsets[3] = (float2[3])0;\n    Tap taps[3] = (Tap[3])0;\n", source);
@@ -444,7 +445,7 @@ public sealed class HlslTargetTests
         File.WriteAllText(Path.Combine(project, "Directory.Build.props"),
             File.ReadAllText(Path.Combine(HlslTestEnvironment.ShadersDirectory, "Directory.Build.props")).Replace(@"$(MSBuildThisFileDirectory)..\..\", TestEnvironment.RepositoryRoot + Path.DirectorySeparatorChar));
 
-        var options = new HlslEmitterOptions { Platform = HlslTestEnvironment.Find(platform) };
+        var options = new HlslEmitterOptions { Standard = HlslTestEnvironment.Find(platform) };
         HlslCompileResult compiled = HlslCompiler.Compile(project, project + "-out", options);
         Assert.True(compiled.Success, string.Join("\n", compiled.Diagnostics));
         HlslBuildResult built = HlslBuilder.Build(compiled.Emit!, options);
@@ -523,7 +524,7 @@ public sealed class HlslTargetTests
         Assert.Contains("uint mask = ((uint)(bits)) >> 1;", HlslTestEnvironment.Source("Features", "Features", "hlsl-6.0"));
         Assert.DoesNotContain("bits", HlslTestEnvironment.Source("Features", "Features", "hlsl-3.0"));
 
-        IReadOnlyDictionary<string, bool> symbols = HlslEmitter.BuildSymbols(new HlslEmitterOptions { Platform = HlslTestEnvironment.Find("hlsl-4.1") });
+        IReadOnlyDictionary<string, bool> symbols = HlslEmitter.BuildSymbols(new HlslEmitterOptions { Standard = HlslTestEnvironment.Find("hlsl-4.1") });
         Assert.True(symbols["CS2X_HLSL"]);
         Assert.True(symbols["CS2X_HLSL_4_1"]);
         Assert.False(symbols["CS2X_HLSL_4_0"]);
@@ -543,7 +544,7 @@ public sealed class HlslTargetTests
         {
             string output = Path.Combine(HlslTestEnvironment.ArtifactsDirectory, name);
             if (Directory.Exists(output)) Directory.Delete(output, recursive: true);
-            HlslCompileResult compiled = HlslCompiler.Compile(HlslTestEnvironment.ProjectDirectory("Features"), output, new HlslEmitterOptions { Platform = HlslTestEnvironment.Find(HlslTestEnvironment.PlatformName) });
+            HlslCompileResult compiled = HlslCompiler.Compile(HlslTestEnvironment.ProjectDirectory("Features"), output, new HlslEmitterOptions { Standard = HlslTestEnvironment.Find(HlslTestEnvironment.StandardName) });
             Assert.True(compiled.Success, string.Join("\n", compiled.Diagnostics));
             written.Add(output);
 
@@ -562,7 +563,7 @@ public sealed class HlslTargetTests
     // ---- What the analyzer refuses ---------------------------------------------------------------
 
     private static readonly Regex Expectation = new(@"//\s*expect:\s*(?<ids>[A-Z0-9 ,]+)\s*$", RegexOptions.Compiled);
-    private static readonly Regex PlatformLine = new(@"^//\s*platform:\s*(?<name>\S+)\s*$", RegexOptions.Compiled);
+    private static readonly Regex PlatformLine = new(@"^//\s*arch:\s*(?<name>\S+)\s*$", RegexOptions.Compiled);
 
     public static IEnumerable<TheoryDataRow<string>> Refused()
     {
@@ -576,7 +577,7 @@ public sealed class HlslTargetTests
     /// Every project under Tests/Shaders/Diagnostics is one CS2X must refuse. A line that must be
     /// reported ends with "// expect: ID [ID...]"; the test fails when an expected error is
     /// missing and when an error is reported anywhere else. The first line of the file names the
-    /// version it is built for ("// platform: hlsl-3.0") where that is not the default.
+    /// version it is built for ("// arch: hlsl-3.0", as "--arch hlsl-3.0" names it) where that is not the default.
     /// </summary>
     [Theory]
     [MemberData(nameof(Refused))]
@@ -616,7 +617,7 @@ public sealed class HlslTargetTests
         }
         Assert.True(expected.Count > 0, $"{name} has no '// expect:' comments.");
 
-        HlslCompileResult result = HlslTestEnvironment.Transpile(project, onPlatform ?? (platform.Success ? platform.Groups["name"].Value : HlslTestEnvironment.PlatformName));
+        HlslCompileResult result = HlslTestEnvironment.Transpile(project, onPlatform ?? (platform.Success ? platform.Groups["name"].Value : HlslTestEnvironment.StandardName));
         var actual = new SortedSet<string>(StringComparer.Ordinal);
         foreach (CompilerDiagnostic diagnostic in result.Diagnostics.Where(diagnostic => diagnostic.IsError))
         {
@@ -712,7 +713,7 @@ public sealed class HlslTargetTests
         Assert.Equal(HlslCompiler.EmitErrorId, error.Id);
         Assert.Contains("has no shader to write: no class that derives from CS2X.Shader is marked [ShaderEmit]", error.Message);
         Assert.Null(result.Emit);
-        Assert.False(Directory.Exists(Path.Combine(HlslTestEnvironment.ArtifactsDirectory, "Unmarked-" + HlslTestEnvironment.PlatformName)));
+        Assert.False(Directory.Exists(Path.Combine(HlslTestEnvironment.ArtifactsDirectory, "Unmarked-" + HlslTestEnvironment.StandardName)));
     }
 
     // ---- The command line ----------------------------------------------------------------------
@@ -720,11 +721,11 @@ public sealed class HlslTargetTests
     [Fact]
     public void The_command_line_writes_and_compiles_the_shaders()
     {
-        HlslTestEnvironment.SkipWithoutCompiler(HlslTestEnvironment.PlatformName);
+        HlslTestEnvironment.SkipWithoutCompiler(HlslTestEnvironment.StandardName);
         string output = Path.Combine(HlslTestEnvironment.ArtifactsDirectory, "cli-Simple");
         if (Directory.Exists(output)) Directory.Delete(output, recursive: true);
 
-        TestEnvironment.CommandLineResult result = TestEnvironment.CommandLine(HlslTestEnvironment.ProjectDirectory("Simple"), "--target", "hlsl", "-o", output);
+        TestEnvironment.CommandLineResult result = TestEnvironment.CommandLine(HlslTestEnvironment.ProjectDirectory("Simple"), "--compiler", "fxc", "-o", output);
         Assert.True(result.ExitCode == 0, result.Output + result.Error);
         foreach (string file in new[] { "Simple.hlsl", "Simple.shader" })
         {
@@ -735,7 +736,7 @@ public sealed class HlslTargetTests
         // The source of the shader and its one file, and nothing else.
         Assert.Equal(new[] { "Simple.hlsl", "Simple.shader" }, Directory.GetFiles(output).Select(Path.GetFileName).Order(StringComparer.Ordinal).ToArray());
 
-        // Without --platform the version is HLSL 5.0.
+        // Without --arch, and with --arch hlsl, the version is HLSL 5.0.
         Assert.Contains("// Simple: HLSL 5.0,", File.ReadAllText(Path.Combine(output, "Simple.hlsl")));
         ShaderBinary binary = ShaderBinaryReader.Read(Path.Combine(output, "Simple.shader"));
         ShaderMetadata metadata = binary.Metadata;
@@ -756,7 +757,7 @@ public sealed class HlslTargetTests
         string output = Path.Combine(HlslTestEnvironment.ArtifactsDirectory, "cli-Features-2.0");
         if (Directory.Exists(output)) Directory.Delete(output, recursive: true);
 
-        TestEnvironment.CommandLineResult result = TestEnvironment.CommandLine(HlslTestEnvironment.ProjectDirectory("Features"), "--target", "hlsl", "--platform", "hlsl-2.0", "-o", output);
+        TestEnvironment.CommandLineResult result = TestEnvironment.CommandLine(HlslTestEnvironment.ProjectDirectory("Features"), "--compiler", "fxc", "--arch", "hlsl-2.0", "-o", output);
         Assert.Equal(3, result.ExitCode);
         Assert.Contains("CS2X8003", result.Error);
         Assert.Contains("ps_2_0", result.Error);
@@ -789,7 +790,7 @@ public sealed class HlslTargetTests
     [InlineData("--thread-emulation", "a shader has no threads")]
     public void An_option_that_means_nothing_for_a_shader_is_refused(string option, string reason)
     {
-        var arguments = new List<string> { HlslTestEnvironment.ProjectDirectory("Simple"), "--target", "hlsl", option };
+        var arguments = new List<string> { HlslTestEnvironment.ProjectDirectory("Simple"), "--compiler", "fxc", option };
         if (option == "--gc") arguments.Add("portable");
         if (option == "--gc-min-allocation") arguments.Add("4096");
         if (option == "--collections") arguments.Add("speed");
@@ -808,31 +809,237 @@ public sealed class HlslTargetTests
     }
 
     [Fact]
-    public void A_version_of_HLSL_is_a_platform_of_the_target_hlsl()
+    public void A_version_of_HLSL_is_part_of_the_architecture_of_the_target_hlsl_and_no_platform()
     {
         string project = HlslTestEnvironment.ProjectDirectory("Simple");
         string output = Path.Combine(HlslTestEnvironment.ArtifactsDirectory, "cli-platforms");
 
-        // An HLSL platform without --target hlsl, and another platform with it, are errors.
-        TestEnvironment.CommandLineResult withoutTarget = TestEnvironment.CommandLine(project, "--platform", "hlsl-5.0", "-o", output);
-        Assert.Equal(2, withoutTarget.ExitCode);
-        Assert.Contains("hlsl-5.0", withoutTarget.Error);
-        TestEnvironment.CommandLineResult otherPlatform = TestEnvironment.CommandLine(project, "--target", "hlsl", "--platform", "win-11 x64", "-o", output);
-        Assert.Equal(2, otherPlatform.ExitCode);
-        Assert.Contains("win-11 x64", otherPlatform.Error);
-        Assert.Contains("HLSL platforms", otherPlatform.Error);
+        // A version given as the platform is an error that names --arch, with any compiler and with none.
+        foreach (string[] compiler in new[] { new[] { "--compiler", "fxc" }, new[] { "--compiler", "dxc" }, new string[0] })
+        {
+            TestEnvironment.CommandLineResult asPlatform = TestEnvironment.CommandLine(new[] { project, "--platform", "hlsl-5.0", "-o", output }.Concat(compiler).ToArray());
+            Assert.Equal(2, asPlatform.ExitCode);
+            Assert.StartsWith("cs2x: 'hlsl-5.0' is not a platform: for the target hlsl it is given as --arch hlsl-5.0. --platform names what the program runs on, a system or a host; the platforms are: ", asPlatform.Error);
+        }
 
-        // A version is not a target.
-        TestEnvironment.CommandLineResult asTarget = TestEnvironment.CommandLine(project, "--target", "hlsl-5.0", "-o", output);
-        Assert.Equal(2, asTarget.ExitCode);
-        Assert.Contains("--platform", asTarget.Error);
+        // A version of HLSL without a compiler of HLSL is an architecture of another target: without --compiler the output is C.
+        TestEnvironment.CommandLineResult withoutCompiler = TestEnvironment.CommandLine(project, "--arch", "hlsl-5.0", "-o", output);
+        Assert.Equal(2, withoutCompiler.ExitCode);
+        Assert.Equal("cs2x: option '--arch hlsl-5.0' is for the target hlsl (--compiler fxc or dxc), not for the target 'c'. The processors are: x64, x86, arm64, riscv64. A platform without a processor has none, and so has every platform of the targets java, python. The target hlsl has hlsl, or one version of it (hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1).\n", withoutCompiler.Error);
+
+        // A platform no shader is for.
+        TestEnvironment.CommandLineResult otherPlatform = TestEnvironment.CommandLine(project, "--compiler", "fxc", "--platform", "roku-9.4", "-o", output);
+        Assert.Equal(2, otherPlatform.ExitCode);
+        Assert.Equal("cs2x: Target 'hlsl' does not support platform 'roku-9.4', which is a Roku platform. It supports native platforms (an operating system on a CPU) and the platform hosted (any system) only.\n", otherPlatform.Error);
         Assert.False(Directory.Exists(output));
 
-        Assert.Same(HlslCompiler.DefaultPlatform, HlslCompiler.Target.DefaultPlatform);
-        Assert.Equal("hlsl-5.0", HlslCompiler.DefaultPlatform.Name);
-        Assert.Equal(11, PlatformCatalog.All.OfType<HlslPlatform>().Count());
-        Assert.All(PlatformCatalog.All.OfType<HlslPlatform>(), platform => Assert.Null(HlslCompiler.Target.CannotBuildFor(platform)));
-        Assert.NotNull(HlslCompiler.Target.CannotBuildFor(TestEnvironment.FindPlatform("win-11 x64")!));
+        Assert.Null(HlslCompiler.Target.DefaultPlatform);
+        Assert.Same(HlslCompiler.DefaultStandard, HlslCompiler.Target.DefaultStandard);
+        Assert.Equal("hlsl-5.0", HlslCompiler.DefaultStandard.Name);
+        Assert.Equal(11, HlslCompiler.Target.Standards.Count);
+        Assert.Equal(HlslCompiler.Target.Standards, LanguageStandards.All.OfType<HlslStandard>());
+
+        // One compiler builds several versions, so the version is behind the architecture and not behind the compiler.
+        Target hlsl = HlslCompiler.Target;
+        Assert.Equal(StandardPlace.Architecture, hlsl.StandardIn);
+        Assert.Equal("--arch hlsl-5.0", hlsl.OptionOf(HlslCompiler.DefaultStandard));
+        Assert.Equal("--arch hlsl-5.0", hlsl.FormerPlatform("HLSL-5.0"));
+        Assert.Null(hlsl.FormerPlatform("hlsl-7.0"));
+        foreach (LanguageStandard standard in hlsl.Standards)
+        {
+            Assert.Equal(standard.Name, hlsl.WordOf(standard));
+            Assert.True(hlsl.TakesArchitecture(standard.Name.ToUpperInvariant(), out LanguageStandard? named));
+            Assert.Same(standard, named);
+            Assert.False(hlsl.TakesCompiler("fxc-" + standard.Version, out _, out _));
+        }
+        Assert.True(hlsl.TakesArchitecture("hlsl", out LanguageStandard? plain));
+        Assert.Null(plain);
+        Assert.False(hlsl.TakesArchitecture("hlsl-7.0", out _));
+        Assert.False(hlsl.TakesArchitecture("x64", out _));
+        Assert.False(hlsl.TakesArchitecture("none", out _));
+        Assert.DoesNotContain(PlatformCatalog.All, platform => platform.Family == "hlsl");
+        Assert.All(PlatformCatalog.All, platform => Assert.Equal(platform is NativePlatform or AnySystemPlatform, HlslCompiler.Target.CannotBuildFor(platform) == null));
+    }
+
+    [Theory]
+    [InlineData("win-11", "hlsl")]
+    [InlineData("win-11", "hlsl-5.0")]
+    [InlineData(null, "HLSL-5.0")]
+    [InlineData("win-11", null)]
+    [InlineData("WIN-7", "HLSL")]
+    [InlineData("win-xp", "hlsl")]
+    [InlineData("linux-standard-6", "hlsl")]
+    [InlineData("macos-26", null)]
+    [InlineData("hosted", "hlsl")]
+    [InlineData("hosted", null)]
+    [InlineData("auto", "hlsl")]
+    [InlineData(null, "hlsl")]
+    [InlineData(null, null)]
+    public void A_shader_is_for_a_system_and_its_architecture_is_hlsl(string? platform, string? architecture)
+    {
+        // --platform is the system, --compiler the shader compiler and --arch hlsl, which is also what a shader has
+        // without the option. Nothing of a shader depends on the system today: the source is the same for each.
+        string output = Path.Combine(HlslTestEnvironment.ArtifactsDirectory, "cli-for-" + (platform ?? "none") + "-" + (architecture ?? "none"));
+        if (Directory.Exists(output)) Directory.Delete(output, recursive: true);
+        var arguments = new List<string> { HlslTestEnvironment.ProjectDirectory("Simple"), "--compiler", "fxc", "--source-only", "-o", output, "-q" };
+        if (platform != null) arguments.AddRange(new[] { "--platform", platform });
+        if (architecture != null) arguments.AddRange(new[] { "--arch", architecture });
+        TestEnvironment.CommandLineResult written = TestEnvironment.CommandLine(arguments.ToArray());
+        Assert.True(written.ExitCode == 0, written.Error);
+        Assert.Equal(HlslTestEnvironment.Source("Simple", "Simple"), TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(output, "Simple.hlsl"))));
+    }
+
+    [Theory]
+    [MemberData(nameof(EveryPlatform))]
+    public void The_architecture_names_the_version_of_HLSL_the_shaders_are_written_in(string standard)
+    {
+        // "--arch hlsl-3.0": the version is behind the architecture, since one compiler builds several versions.
+        string output = Path.Combine(HlslTestEnvironment.ArtifactsDirectory, "cli-version-" + standard);
+        if (Directory.Exists(output)) Directory.Delete(output, recursive: true);
+        string compiler = HlslTestEnvironment.Find(standard).IsAtLeast(6, 0) ? "dxc" : "fxc";
+        TestEnvironment.CommandLineResult written = TestEnvironment.CommandLine(HlslTestEnvironment.ProjectDirectory("Simple"), "--compiler", compiler, "--arch", standard, "--source-only", "-o", output, "-q");
+        Assert.True(written.ExitCode == 0, written.Error);
+        string text = TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(output, "Simple.hlsl")));
+        Assert.Equal(HlslTestEnvironment.Source("Simple", "Simple", standard), text);
+        Assert.Contains("// Simple: HLSL " + HlslTestEnvironment.Find(standard).Version + ",", text);
+    }
+
+    [Theory]
+    [InlineData(new[] { "--compiler", "fxc", "--arch", "x64" }, "cs2x: option '--arch x64' is not for the target 'hlsl': a shader is made for graphics hardware that runs HLSL, not for a processor. Its architecture is --arch hlsl, which is also what it has without the option and is hlsl-5.0, or one version of it: hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1.")]
+    [InlineData(new[] { "--compiler", "dxc", "--platform", "win-11", "--arch", "arm64" }, "cs2x: option '--arch arm64' is not for the target 'hlsl': a shader is made for graphics hardware that runs HLSL, not for a processor. Its architecture is --arch hlsl, which is also what it has without the option and is hlsl-5.0, or one version of it: hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1.")]
+    [InlineData(new[] { "--compiler", "fxc", "--platform", "hosted", "--arch", "none" }, "cs2x: option '--arch none' is not for the target 'hlsl': a shader is made for graphics hardware that runs HLSL, not for a processor. Its architecture is --arch hlsl, which is also what it has without the option and is hlsl-5.0, or one version of it: hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1.")]
+    [InlineData(new[] { "--arch", "hlsl" }, "cs2x: option '--arch hlsl' is for the target hlsl (--compiler fxc or dxc), not for the target 'c'. The processors are: x64, x86, arm64, riscv64. A platform without a processor has none, and so has every platform of the targets java, python. The target hlsl has hlsl, or one version of it (hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1).")]
+    [InlineData(new[] { "--compiler", "javac", "--arch", "hlsl-3.0" }, "cs2x: option '--arch hlsl-3.0' is for the target hlsl (--compiler fxc or dxc), not for the target 'java'. The processors are: x64, x86, arm64, riscv64. A platform without a processor has none, and so has every platform of the targets java, python. The target hlsl has hlsl, or one version of it (hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1).")]
+    [InlineData(new[] { "--compiler", "fxc", "--arch", "hlsl-6.0" }, "cs2x: fxc does not compile HLSL 6.0: it compiles HLSL 1.1 to 5.1, and dxc compiles HLSL 6.0. Give --compiler dxc, or a version up to --arch hlsl-5.1.")]
+    [InlineData(new[] { "--compiler", "dxc" }, "cs2x: dxc does not compile HLSL 5.0: it compiles HLSL 6.0, and fxc compiles every version before it. Give --compiler fxc, or --arch hlsl-6.0.")]
+    [InlineData(new[] { "--compiler", "dxc", "--arch", "hlsl" }, "cs2x: dxc does not compile HLSL 5.0: it compiles HLSL 6.0, and fxc compiles every version before it. Give --compiler fxc, or --arch hlsl-6.0.")]
+    [InlineData(new[] { "--compiler", "dxc", "--arch", "hlsl-3.0" }, "cs2x: dxc does not compile HLSL 3.0: it compiles HLSL 6.0, and fxc compiles every version before it. Give --compiler fxc, or --arch hlsl-6.0.")]
+    [InlineData(new[] { "--compiler", "dxc", "--arch", "HLSL-5.1", "--source-only" }, "cs2x: dxc does not compile HLSL 5.1: it compiles HLSL 6.0, and fxc compiles every version before it. Give --compiler fxc, or --arch hlsl-6.0.")]
+    [InlineData(new[] { "--compiler", "fxc", "--arch", "hlsl-7.0" }, "cs2x: unknown architecture 'hlsl-7.0' (--arch) of the target hlsl. Its architecture is --arch hlsl, which is also what it has without the option and is hlsl-5.0, or one version of it: hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1.")]
+    [InlineData(new[] { "--compiler", "fxc", "--arch", "hlsl-5" }, "cs2x: unknown architecture 'hlsl-5' (--arch) of the target hlsl. Its architecture is --arch hlsl, which is also what it has without the option and is hlsl-5.0, or one version of it: hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1.")]
+    [InlineData(new[] { "--compiler", "fxc-5.0" }, "cs2x: compiler 'fxc-5.0' is not for target 'hlsl': a shader is compiled by a compiler of HLSL: fxc up to HLSL 5.1, dxc for HLSL 6.0. It is --compiler fxc, dxc.")]
+    [InlineData(new[] { "--compiler", "fxc", "--std", "hlsl-5.0" }, "cs2x: unknown option '--std'. Run 'cs2x --help' for the options.")]
+    public void An_architecture_a_compiler_or_a_version_that_does_not_fit_a_shader_is_refused(string[] arguments, string message)
+    {
+        string output = Path.Combine(HlslTestEnvironment.ArtifactsDirectory, "cli-unfit-" + string.Join("-", arguments).Replace("--", ""));
+        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(new[] { HlslTestEnvironment.ProjectDirectory("Simple"), "-o", output }.Concat(arguments).ToArray());
+        Assert.Equal(2, refused.ExitCode);
+        Assert.Equal("", refused.Output);
+        Assert.Equal(message + "\n", refused.Error);
+        Assert.False(Directory.Exists(output), "A rejected command line must not write anything.");
+    }
+
+    [Fact]
+    public void Each_compiler_of_HLSL_names_the_target_and_compiles_its_versions()
+    {
+        // fxc and dxc both name the target hlsl; which one it is says which versions the build may be for.
+        Assert.Equal(new[] { "fxc", "dxc" }, HlslCompiler.Target.Compilers);
+        Assert.Equal("--compiler fxc or dxc", HlslCompiler.Target.NamedBy);
+        Assert.Equal("hlsl", HlslCompiler.Target.Architecture);
+        Assert.Equal(HlslCompiler.ArchitectureName, HlslCompiler.Target.Architecture);
+        // The other targets have a processor (c), none on every platform (java, python), or what their platforms have (js, brightscript: none).
+        Assert.Equal(new string?[] { null, null, "none", "none", null, "hlsl" }, CS2X.CLI.Program.Targets.Select(target => target.Architecture));
+        foreach (HlslStandard standard in LanguageStandards.All.OfType<HlslStandard>())
+        {
+            var version = new HlslVersion(standard);
+            Assert.Equal(standard.IsAtLeast(6, 0), HlslToolchain.CannotCompile(version, HlslCompilerChoice.Fxc) != null);
+            Assert.Equal(!standard.IsAtLeast(6, 0), HlslToolchain.CannotCompile(version, HlslCompilerChoice.Dxc) != null);
+            Assert.Null(HlslToolchain.CannotCompile(version, HlslCompilerChoice.Auto));
+        }
+
+        HlslTestEnvironment.SkipWithoutCompiler("hlsl-6.0");
+        string output = Path.Combine(HlslTestEnvironment.ArtifactsDirectory, "cli-dxc");
+        if (Directory.Exists(output)) Directory.Delete(output, recursive: true);
+        TestEnvironment.CommandLineResult built = TestEnvironment.CommandLine(HlslTestEnvironment.ProjectDirectory("Simple"), "--compiler", "dxc", "--platform", "win-11", "--arch", "hlsl-6.0", "-o", output, "-q");
+        Assert.True(built.ExitCode == 0, built.Output + built.Error);
+        Assert.Equal(new[] { "Simple.hlsl", "Simple.shader" }, Directory.GetFiles(output).Select(Path.GetFileName).Order(StringComparer.Ordinal).ToArray());
+        ShaderBinary binary = ShaderBinaryReader.Read(Path.Combine(output, "Simple.shader"));
+        Assert.Equal("6.0", binary.Metadata.LanguageVersion);
+    }
+
+    [Fact]
+    public void Source_only_writes_the_HLSL_and_compiles_nothing()
+    {
+        string output = Path.Combine(HlslTestEnvironment.ArtifactsDirectory, "cli-source-only");
+        if (Directory.Exists(output)) Directory.Delete(output, recursive: true);
+        TestEnvironment.CommandLineResult written = TestEnvironment.CommandLine(HlslTestEnvironment.ProjectDirectory("Simple"), "--compiler", "fxc", "--source-only", "-o", output);
+        Assert.True(written.ExitCode == 0, written.Output + written.Error);
+        Assert.Contains("Simple.hlsl", written.Output);
+        Assert.DoesNotContain("Simple.shader", written.Output);
+        Assert.Equal(new[] { "Simple.hlsl" }, Directory.GetFiles(output, "*", SearchOption.AllDirectories).Select(Path.GetFileName).ToArray());
+    }
+
+    // ---- The graphics API: --target ---------------------------------------------------------------
+
+    private static string[] TargetOutput(string name, params string[] arguments)
+    {
+        string output = Path.Combine(HlslTestEnvironment.ArtifactsDirectory, "cli-target-" + name);
+        if (Directory.Exists(output)) Directory.Delete(output, recursive: true);
+        TestEnvironment.CommandLineResult result = TestEnvironment.CommandLine(new[] { HlslTestEnvironment.ProjectDirectory("Simple"), "-o", output, "-q" }.Concat(arguments).ToArray());
+        Assert.True(result.ExitCode == 0, result.Output + result.Error);
+        Assert.Equal("", result.Error);
+        return Directory.GetFiles(output).OrderBy(file => file, StringComparer.Ordinal).Select(file => Path.GetFileName(file) + " " + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(file)))).ToArray();
+    }
+
+    [Theory]
+    [InlineData("fxc", "hlsl")]
+    [InlineData("fxc", "hlsl-5.0")]
+    [InlineData("fxc", "hlsl-3.0")]
+    [InlineData("fxc", "hlsl-1.1")]
+    [InlineData("dxc", "hlsl-6.0")]
+    public void A_shader_is_for_Direct3D_with_the_target_named_and_without_it(string compiler, string architecture)
+    {
+        // "--target d3d" is the graphics API of a shader build, and what a shader is for without the option: the same HLSL.
+        string name = compiler + "-" + architecture;
+        string[] without = TargetOutput(name + "-without", "--compiler", compiler, "--arch", architecture, "--source-only");
+        Assert.Equal("Simple.hlsl", Assert.Single(without).Split(' ')[0]);
+        Assert.Equal(without, TargetOutput(name + "-named", "--compiler", compiler, "--arch", architecture, "--target", "d3d", "--source-only"));
+        Assert.Equal(without, TargetOutput(name + "-upper", "--target", "D3D", "--compiler", compiler, "--arch", architecture, "--source-only"));
+        Assert.Equal(without, TargetOutput(name + "-platform", "--platform", "win-11", "--compiler", compiler, "--arch", architecture, "--target", "d3d", "--source-only"));
+        Assert.Equal(without, TargetOutput(name + "-hosted", "--platform", "hosted", "--target", "d3d", "--compiler", compiler, "--arch", architecture, "--source-only"));
+
+        // And the same compiled shaders, where this machine has the compiler.
+        HlslTestEnvironment.SkipWithoutCompiler(architecture == "hlsl" ? HlslCompiler.DefaultStandardName : architecture);
+        string[] built = TargetOutput(name + "-built", "--compiler", compiler, "--arch", architecture);
+        Assert.Equal(new[] { "Simple.hlsl", "Simple.shader" }, built.Select(file => file.Split(' ')[0]));
+        Assert.Equal(built, TargetOutput(name + "-built-named", "--compiler", compiler, "--arch", architecture, "--target", "d3d"));
+        Assert.Equal(without[0], built[0]);
+    }
+
+    [Fact]
+    public void The_options_of_a_shader_build_carry_its_graphics_API()
+    {
+        var options = new HlslEmitterOptions();
+        Assert.Null(options.Api); // the one of the target: Direct3D
+        options.Api = HlslCompiler.DefaultGraphicsApi;
+        Assert.Equal("d3d", options.Api.Name);
+        Assert.True(options.Api.Supported);
+    }
+
+    [Theory]
+    [InlineData("fxc", "hlsl-5.0", "vulkan", "cs2x: graphics API 'vulkan' (--target), which is Vulkan, is not supported by the target hlsl yet. The graphics APIs of the target hlsl are: d3d (Direct3D); without the option it is d3d.")]
+    [InlineData("dxc", "hlsl-6.0", "vulkan", "cs2x: graphics API 'vulkan' (--target), which is Vulkan, is not supported by the target hlsl yet. The graphics APIs of the target hlsl are: d3d (Direct3D); without the option it is d3d.")]
+    [InlineData("dxc", "hlsl-6.0", "Vulkan", "cs2x: graphics API 'vulkan' (--target), which is Vulkan, is not supported by the target hlsl yet. The graphics APIs of the target hlsl are: d3d (Direct3D); without the option it is d3d.")]
+    [InlineData("fxc", "hlsl", "opengl", "cs2x: graphics API 'opengl' (--target), which is OpenGL, is not supported by the target hlsl yet. The graphics APIs of the target hlsl are: d3d (Direct3D); without the option it is d3d.")]
+    [InlineData("dxc", "hlsl-6.0", "OPENGL", "cs2x: graphics API 'opengl' (--target), which is OpenGL, is not supported by the target hlsl yet. The graphics APIs of the target hlsl are: d3d (Direct3D); without the option it is d3d.")]
+    [InlineData("fxc", "hlsl", "metal", "cs2x: unknown graphics API 'metal' (--target). The graphics APIs of the target hlsl are: d3d (Direct3D); without the option it is d3d.")]
+    [InlineData("fxc", "hlsl", "d3d11", "cs2x: unknown graphics API 'd3d11' (--target). The graphics APIs of the target hlsl are: d3d (Direct3D); without the option it is d3d.")]
+    [InlineData("dxc", "hlsl-6.0", "spirv", "cs2x: unknown graphics API 'spirv' (--target). The graphics APIs of the target hlsl are: d3d (Direct3D); without the option it is d3d.")]
+    [InlineData("fxc", "hlsl", "win-11", "cs2x: unknown graphics API 'win-11' (--target). The graphics APIs of the target hlsl are: d3d (Direct3D); without the option it is d3d.")]
+    public void A_graphics_API_that_is_not_built_yet_or_not_known_is_refused(string compiler, string architecture, string api, string message)
+    {
+        foreach (bool sourceOnly in new[] { false, true })
+        {
+            string output = Path.Combine(HlslTestEnvironment.ArtifactsDirectory, "cli-target-refused-" + compiler + "-" + api + (sourceOnly ? "-source" : ""));
+            if (Directory.Exists(output)) Directory.Delete(output, recursive: true);
+            var arguments = new List<string> { HlslTestEnvironment.ProjectDirectory("Simple"), "-o", output, "--compiler", compiler, "--arch", architecture, "--target", api };
+            if (sourceOnly) arguments.Add("--source-only");
+            TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(arguments.ToArray());
+            Assert.Equal(2, refused.ExitCode);
+            Assert.Equal("", refused.Output);
+            Assert.Equal(message + "\n", refused.Error);
+            Assert.False(Directory.Exists(output), "A rejected command line must not write anything.");
+        }
     }
 
     // ---- The core library on the CPU -------------------------------------------------------------

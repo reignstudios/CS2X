@@ -1,4 +1,4 @@
-// platform: hlsl-1.1
+// arch: hlsl-1.1
 using CS2X;
 
 namespace Refused

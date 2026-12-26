@@ -10,7 +10,7 @@ namespace CS2X.Tests;
 /// <summary>
 /// Tests of the JavaScript target (AGENTS.md, "JavaScript target") other than running the test
 /// applications, which JSAppTests does: the target and its platforms, the command line
-/// ("cs2x --target js"), what the target refuses, the check a program makes of the engine it
+/// ("cs2x --compiler js"), what the target refuses, the check a program makes of the engine it
 /// is started in, the methods of GC, and the shape of the generated JavaScript.
 /// </summary>
 public sealed class JSTargetTests
@@ -32,28 +32,40 @@ public sealed class JSTargetTests
         Assert.Equal("js", CS2X.CLI.Program.Targets[1].Name);
         Assert.Same(JSCompiler.Target, Target.Find(CS2X.CLI.Program.Targets, "js"));
         Assert.Same(JSCompiler.Target, Target.Find(CS2X.CLI.Program.Targets, "JS"));
-        Assert.Equal("JavaScript platforms (a language level such as es-2015, or one engine such as chrome-41)", JSCompiler.Target.SupportedPlatforms);
+        Assert.Equal("JavaScript platforms (a level of the language: es6)", JSCompiler.Target.SupportedPlatforms);
 
         foreach (Platform platform in PlatformCatalog.All)
         {
             Assert.Equal(platform is JavaScriptPlatform, JSCompiler.Target.Supports(platform));
-            Assert.Equal(platform is not (JavaScriptPlatform or JavaPlatform or PythonPlatform or RokuPlatform or HlslPlatform), CCompiler.Target.Supports(platform));
+            Assert.Equal(platform is not (JavaScriptPlatform or RokuPlatform or AnySystemPlatform), CCompiler.Target.Supports(platform));
         }
 
         // JavaScript does not run on a machine, so a program that names no platform is not for this machine.
-        Assert.Same(TestEnvironment.FindPlatform("es-2015"), JSCompiler.Target.DefaultPlatform);
+        Assert.Same(TestEnvironment.FindPlatform("es6"), JSCompiler.Target.DefaultPlatform);
+        Assert.Null(JSCompiler.Target.Architecture);
         Assert.Null(CCompiler.Target.DefaultPlatform);
     }
 
     [Fact]
-    public void The_JavaScript_platforms_are_a_language_level_and_four_engines()
+    public void The_JavaScript_platform_is_the_level_of_the_language_and_an_engine_is_a_compiler()
     {
-        Assert.Equal(
-            new[] { "es-2015", "chrome-41", "firefox-40", "safari-9", "node-4" },
-            PlatformCatalog.All.OfType<JavaScriptPlatform>().Select(platform => platform.FullName));
+        Assert.Equal(new[] { "es6" }, PlatformCatalog.All.OfType<JavaScriptPlatform>().Select(platform => platform.FullName));
 
-        JavaScriptLanguagePlatform general = Assert.IsType<JavaScriptLanguagePlatform>(TestEnvironment.FindPlatform("es-2015"));
-        Assert.Equal("general JavaScript platform", general.KindName);
+        JavaScriptLanguagePlatform general = Assert.IsType<JavaScriptLanguagePlatform>(TestEnvironment.FindPlatform("es6"));
+        Assert.Equal("JavaScript platform", general.KindName);
+        Assert.Equal(6, general.EditionNumber);
+        Assert.Equal(2015, general.Year);
+        Assert.Equal("ES2015", general.LevelName);
+        Assert.Same(general, TestEnvironment.FindPlatform("ES6"));
+        Assert.Empty(PlatformCatalog.ArchitecturesOf("es6"));
+
+        // One engine from a version on is a compiler beside "js", never a platform.
+        Assert.Equal("js", JSCompiler.CompilerName);
+        Assert.Equal(new[] { "js", "js-chrome-41", "js-firefox-40", "js-safari-9", "js-node-4" }, JSCompiler.Target.Compilers);
+        Assert.Equal("--compiler js, or the compiler of one engine: js-chrome-41, js-firefox-40, js-safari-9, js-node-4", JSCompiler.Target.NamedBy);
+        Assert.Null(JSEngine.Find("js"));
+        Assert.Null(JSEngine.Find(null));
+        Assert.Null(JSEngine.Find("js-ie-6"));
 
         (string Name, JavaScriptEngine Engine, int Version, string Family)[] engines =
         {
@@ -62,17 +74,26 @@ public sealed class JSTargetTests
             ("safari-9", JavaScriptEngine.Safari, 9, "safari"),
             ("node-4", JavaScriptEngine.Node, 4, "node")
         };
+        Assert.Equal(engines.Select(each => "js-" + each.Name), JSEngine.All.Select(each => each.CompilerName));
         foreach ((string name, JavaScriptEngine engine, int version, string family) in engines)
         {
-            JavaScriptEnginePlatform platform = Assert.IsType<JavaScriptEnginePlatform>(TestEnvironment.FindPlatform(name));
-            Assert.Equal("JavaScript engine platform", platform.KindName);
-            Assert.Equal(engine, platform.Engine);
-            Assert.Equal(version, platform.MinimumVersion);
+            JSEngine found = Assert.IsType<JSEngine>(JSEngine.Find("js-" + name));
+            Assert.Equal(engine, found.Engine);
+            Assert.Equal(version, found.MinimumVersion);
+            Assert.Equal(name, found.Name);
+            Assert.Equal(family, found.Family);
+            Assert.Equal(engine != JavaScriptEngine.Node, found.IsBrowser);
+            Assert.Same(found, JSEngine.Find(("js-" + name).ToUpperInvariant()));
+            Assert.Same(JSCompiler.Target, BuildSelection.TargetOf(CS2X.CLI.Program.Targets, "js-" + name));
 
-            // The engine alone names the oldest version there is a platform for.
-            Assert.Same(platform, TestEnvironment.FindPlatform(family));
-            Assert.Same(platform, TestEnvironment.FindPlatform(name.ToUpperInvariant()));
+            // What was a platform, by its name and by the engine alone, is said to be a compiler now.
+            Assert.Null(TestEnvironment.FindPlatform(name));
+            Assert.Null(TestEnvironment.FindPlatform(family));
+            Assert.Equal("--compiler js-" + name, JSCompiler.Target.FormerPlatform(name));
+            Assert.Equal("--compiler js-" + name, JSCompiler.Target.FormerPlatform(family));
         }
+        Assert.Equal("--platform es6", JSCompiler.Target.FormerPlatform("es-2015"));
+        Assert.Null(JSCompiler.Target.FormerPlatform("es6"));
     }
 
     // ---- The command line -----------------------------------------------------------------------------
@@ -81,7 +102,7 @@ public sealed class JSTargetTests
     public void The_command_line_writes_one_JavaScript_file_and_its_page_and_runs_the_file_with_node()
     {
         string directory = FreshDirectory("hello");
-        TestEnvironment.CommandLineResult written = TestEnvironment.CommandLine(Project, "--target", "js", "-o", directory);
+        TestEnvironment.CommandLineResult written = TestEnvironment.CommandLine(Project, "--compiler", "js", "-o", directory);
         Assert.Equal(0, written.ExitCode);
         string script = Path.Combine(directory, "HelloWorld.js");
         string page = Path.Combine(directory, "HelloWorld.html");
@@ -90,20 +111,21 @@ public sealed class JSTargetTests
 
         // A program for node.js alone has no page.
         string forNode = FreshDirectory("hello-node");
-        TestEnvironment.CommandLineResult node = TestEnvironment.CommandLine(Project, "--target", "js", "--platform", "node-4", "-o", forNode);
+        TestEnvironment.CommandLineResult node = TestEnvironment.CommandLine(Project, "--compiler", "js-node-4", "-o", forNode);
         Assert.Equal(0, node.ExitCode);
         Assert.Equal("cs2x: wrote " + Path.Combine(forNode, "HelloWorld.js") + "\n", node.Output);
         Assert.Equal(new[] { Path.Combine(forNode, "HelloWorld.js") }, Directory.GetFiles(forNode, "*", SearchOption.AllDirectories));
 
         // Without --platform the program is for any engine with ES2015, not for this machine.
         string text = TestEnvironment.NormalizeNewlines(File.ReadAllText(script));
-        Assert.Contains("\n * Platform: es-2015 (JavaScript ES2015, in any browser or node.js that has it).\n", text);
-        string named = FreshDirectory("hello-es-2015");
-        Assert.Equal(0, TestEnvironment.CommandLine(Project, "--target", "JS", "--platform", "es-2015", "-o", named, "--quiet", "--single-file").ExitCode);
+        Assert.Contains("\n * Platform: es6 (JavaScript ES6 (ECMAScript 2015), in any browser or node.js that has it).\n", text);
+        Assert.DoesNotContain("\n * Compiler: ", text);
+        string named = FreshDirectory("hello-es6");
+        Assert.Equal(0, TestEnvironment.CommandLine(Project, "--compiler", "JS", "--platform", "ES6", "--arch", "none", "-o", named, "--quiet", "--single-file").ExitCode);
         Assert.Equal(text, TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(named, "HelloWorld.js"))));
 
         JSTestEnvironment.SkipWithoutNode();
-        TestEnvironment.CommandLineResult run = TestEnvironment.CommandLine(Project, "--target", "js", "-o", directory, "--run", "--quiet");
+        TestEnvironment.CommandLineResult run = TestEnvironment.CommandLine(Project, "--compiler", "js", "-o", directory, "--run", "--quiet");
         Assert.Equal(0, run.ExitCode);
         Assert.Equal(TestEnvironment.ExpectedOutput("Apps/HelloWorld", BuildOptions.Default), run.Output);
         Assert.Equal("", run.Error);
@@ -116,45 +138,92 @@ public sealed class JSTargetTests
 
         // Apps/Using ends with an exception nothing catches: exit code 1, and the message on standard error.
         TestEnvironment.CommandLineResult failed = TestEnvironment.CommandLine(
-            TestEnvironment.ProgramDirectory("Apps/Using"), "--target", "js", "-o", FreshDirectory("using"), "--run", "--quiet");
+            TestEnvironment.ProgramDirectory("Apps/Using"), "--compiler", "js", "-o", FreshDirectory("using"), "--run", "--quiet");
         Assert.Equal(1, failed.ExitCode);
         Assert.Equal(TestEnvironment.ExpectedOutput("Apps/Using", BuildOptions.Default), failed.Output);
         Assert.Contains("Unhandled exception. System.InvalidOperationException: unhandled", failed.Error);
     }
 
     [Theory]
-    [InlineData("es-2015", "es-2015")]
-    [InlineData("ES-2015", "es-2015")]
-    [InlineData("chrome-41", "chrome-41")]
-    [InlineData("chrome", "chrome-41")]
-    [InlineData("firefox-40", "firefox-40")]
-    [InlineData("firefox", "firefox-40")]
-    [InlineData("safari-9", "safari-9")]
-    [InlineData("safari", "safari-9")]
-    [InlineData("node-4", "node-4")]
-    [InlineData("node", "node-4")]
-    public void The_command_line_generates_JavaScript_for_the_platform_it_is_given(string given, string name)
+    [InlineData("js", null)]
+    [InlineData("JS", null)]
+    [InlineData("js-chrome-41", "js-chrome-41 (JavaScript for Chrome 41 and later only)")]
+    [InlineData("JS-Chrome-41", "js-chrome-41 (JavaScript for Chrome 41 and later only)")]
+    [InlineData("js-firefox-40", "js-firefox-40 (JavaScript for Firefox 40 and later only)")]
+    [InlineData("js-safari-9", "js-safari-9 (JavaScript for Safari 9 and later only)")]
+    [InlineData("js-node-4", "js-node-4 (JavaScript for node.js 4 and later only)")]
+    public void The_command_line_generates_JavaScript_for_the_engines_its_compiler_names(string compiler, string? engine)
     {
-        string directory = FreshDirectory("platform-" + given);
-        Assert.Equal(0, TestEnvironment.CommandLine(Project, "-o", directory, "--platform", given, "--target", "js", "--quiet").ExitCode);
-        string text = TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(directory, "HelloWorld.js")));
-        Assert.Contains($"\n * Platform: {name} ({TestEnvironment.FindPlatform(name)!.Description}).\n", text);
+        // The platform is the level of the language whatever the compiler: named, or the one of the target.
+        foreach (string[] platform in new[] { Array.Empty<string>(), new[] { "--platform", "es6" }, new[] { "--platform", "es6", "--arch", "none" }, new[] { "--arch", "none" }, new[] { "--platform", "auto" } })
+        {
+            string directory = FreshDirectory("compiler-" + compiler.ToLowerInvariant() + "-" + platform.Length + (platform.Length > 0 ? platform[0].TrimStart('-') + platform[1] : ""));
+            Assert.Equal(0, TestEnvironment.CommandLine(new[] { Project, "-o", directory }.Concat(platform).Concat(new[] { "--compiler", compiler, "--quiet" }).ToArray()).ExitCode);
+            string text = TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(directory, "HelloWorld.js")));
+            Assert.Contains("\n * Platform: es6 (JavaScript ES6 (ECMAScript 2015), in any browser or node.js that has it).\n", text);
+            if (engine == null) Assert.DoesNotContain("\n * Compiler: ", text);
+            else Assert.Contains($"\n * Platform: es6 (JavaScript ES6 (ECMAScript 2015), in any browser or node.js that has it).\n * Compiler: {engine}.\n", text);
+        }
     }
 
     [Theory]
-    [InlineData("js", "win-11 x64", "cs2x: Target 'js' does not support platform 'win-11 x64', which is a native platform. It supports JavaScript platforms (a language level such as es-2015, or one engine such as chrome-41) only.")]
-    [InlineData("js", "asmjs", "cs2x: Target 'js' does not support platform 'asmjs', which is a hosted platform. It supports JavaScript platforms (a language level such as es-2015, or one engine such as chrome-41) only.")]
+    [InlineData("es-2015", "--platform es6")]
+    [InlineData("ES-2015", "--platform es6")]
+    [InlineData("chrome-41", "--compiler js-chrome-41")]
+    [InlineData("chrome", "--compiler js-chrome-41")]
+    [InlineData("firefox-40", "--compiler js-firefox-40")]
+    [InlineData("firefox", "--compiler js-firefox-40")]
+    [InlineData("safari-9", "--compiler js-safari-9")]
+    [InlineData("Safari", "--compiler js-safari-9")]
+    [InlineData("node-4", "--compiler js-node-4")]
+    [InlineData("node", "--compiler js-node-4")]
+    public void What_was_a_platform_of_JavaScript_is_refused_with_what_it_is_given_as_now(string word, string now)
+    {
+        foreach (string? compiler in new[] { null, "js" })
+        {
+            string directory = FreshDirectory("former-" + word.ToLowerInvariant() + "-" + (compiler ?? "none"));
+            var arguments = new List<string> { Project, "-o", directory, "--platform", word };
+            if (compiler != null) arguments.AddRange(new[] { "--compiler", compiler });
+
+            TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(arguments.ToArray());
+            Assert.Equal(2, refused.ExitCode);
+            Assert.Equal(
+                $"cs2x: '{word}' is not a platform: for the target js it is given as {now}. --platform names what the program runs on, a system or a host; the platforms are: {string.Join(", ", PlatformCatalog.Names)}.\n",
+                refused.Error);
+            Assert.False(Directory.Exists(directory), "A rejected command line must not write anything.");
+        }
+    }
+
+    [Theory]
+    [InlineData("cs2x: compiler 'js-ie-6' is not for target 'js': a JavaScript program is not compiled: a JavaScript engine runs the source, and the compiler names the engines it is for. It is --compiler js, js-chrome-41, js-firefox-40, js-safari-9, js-node-4.\n", "--compiler", "js-ie-6")]
+    [InlineData("cs2x: compiler 'js-chrome-40' is not for target 'js': a JavaScript program is not compiled: a JavaScript engine runs the source, and the compiler names the engines it is for. It is --compiler js, js-chrome-41, js-firefox-40, js-safari-9, js-node-4.\n", "--compiler", "js-chrome-40")]
+    [InlineData("cs2x: option '--arch x64' is not for platform 'es6', which a program of the target js is for without --platform: its programs are for no processor, and are the same on every machine. Leave the option out, or give --arch none.\n", "--compiler", "js", "--arch", "x64")]
+    [InlineData("cs2x: option '--arch arm64' is not for platform 'es6': its programs are for no processor, and are the same on every machine. Leave the option out, or give --arch none.\n", "--compiler", "js-node-4", "--platform", "es6", "--arch", "arm64")]
+    [InlineData("cs2x: option '--compiler' is given twice. A run builds with one compiler; another compiler is another run of cs2x.\n", "--compiler", "js", "--compiler", "js-node-4")]
+    public void A_compiler_or_an_architecture_that_does_not_fit_JavaScript_is_refused(string message, params string[] options)
+    {
+        string directory = FreshDirectory("misfit-" + string.Join("-", options.Select(option => option.TrimStart('-'))));
+        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(new[] { Project, "-o", directory }.Concat(options).ToArray());
+        Assert.Equal(2, refused.ExitCode);
+        Assert.Equal(message, refused.Error);
+        Assert.False(Directory.Exists(directory), "A rejected command line must not write anything.");
+    }
+
+    [Theory]
+    [InlineData("js", "win-11 x64", "cs2x: Target 'js' does not support platform 'win-11 x64', which is a native platform. It supports JavaScript platforms (a level of the language: es6) only.")]
+    [InlineData("js", "asmjs", "cs2x: Target 'js' does not support platform 'asmjs', which is a hosted platform. It supports JavaScript platforms (a level of the language: es6) only.")]
     [InlineData("js", "wasm-2.0", "cs2x: Target 'js' does not support platform 'wasm-2.0', which is a hosted platform.")]
-    [InlineData("c", "es-2015", "cs2x: Target 'c' does not support platform 'es-2015', which is a general JavaScript platform. It supports native platforms (an operating system on a CPU) and hosted platforms (WebAssembly, asm.js, Native Client) only.")]
-    [InlineData(null, "es-2015", "cs2x: Target 'c' does not support platform 'es-2015', which is a general JavaScript platform.")]
-    [InlineData(null, "chrome-41", "cs2x: Target 'c' does not support platform 'chrome-41', which is a JavaScript engine platform.")]
-    [InlineData(null, "node", "cs2x: Target 'c' does not support platform 'node-4', which is a JavaScript engine platform.")]
+    [InlineData("js", "hosted", "cs2x: Target 'js' does not support platform 'hosted', which is a platform for any system.")]
+    [InlineData("js-node-4", "roku-9.4", "cs2x: Target 'js' does not support platform 'roku-9.4', which is a Roku platform.")]
+    [InlineData("gcc", "es6", "cs2x: Target 'c' does not support platform 'es6', which is a JavaScript platform. It supports native platforms (an operating system on a CPU) and hosted platforms (WebAssembly, asm.js, Native Client) only.")]
+    [InlineData(null, "es6", "cs2x: Target 'c' does not support platform 'es6', which is a JavaScript platform.")]
+    [InlineData("javac", "es6", "cs2x: Target 'java' does not support platform 'es6', which is a JavaScript platform.")]
     public void A_platform_of_the_other_target_is_refused(string? target, string platform, string message)
     {
-        // The platform does not choose the target: each is given on its own, and the two must fit.
+        // The platform does not choose the target: the compiler does, and the two must fit.
         string directory = FreshDirectory("pair-" + (target ?? "none") + "-" + platform);
         var arguments = new List<string> { Project, "-o", directory, "--platform", platform };
-        if (target != null) arguments.AddRange(new[] { "--target", target });
+        if (target != null) arguments.AddRange(new[] { "--compiler", target });
 
         TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(arguments.ToArray());
         Assert.Equal(2, refused.ExitCode);
@@ -164,8 +233,6 @@ public sealed class JSTargetTests
 
     [Theory]
     [InlineData("--multi-file", null, "a JavaScript program is always one file")]
-    [InlineData("-c", "gcc", "JavaScript is not compiled. --run runs the program with node.js")]
-    [InlineData("--compiler", "auto", "JavaScript is not compiled. --run runs the program with node.js")]
     [InlineData("--gc", "portable", "the garbage collector of a JavaScript program is the one of the JavaScript engine that runs it")]
     [InlineData("--gc", "boehm", "the garbage collector of a JavaScript program is the one of the JavaScript engine that runs it")]
     [InlineData("--bdwgc", "somewhere", "the garbage collector of a JavaScript program is the one of the JavaScript engine that runs it")]
@@ -190,10 +257,10 @@ public sealed class JSTargetTests
         {
             string directory = FreshDirectory("option-" + option.TrimStart('-').Replace('=', '-') + (value == null ? "" : "-" + value) + (targetFirst ? "" : "-after"));
             var arguments = new List<string> { Project, "-o", directory };
-            if (targetFirst) arguments.AddRange(new[] { "--target", "js" });
+            if (targetFirst) arguments.AddRange(new[] { "--compiler", "js" });
             arguments.Add(option);
             if (value != null) arguments.Add(value);
-            if (!targetFirst) arguments.AddRange(new[] { "--target", "js" });
+            if (!targetFirst) arguments.AddRange(new[] { "--compiler", "js" });
 
             TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(arguments.ToArray());
             Assert.Equal(2, refused.ExitCode);
@@ -207,7 +274,7 @@ public sealed class JSTargetTests
     {
         string directory = FreshDirectory("common-options");
         TestEnvironment.CommandLineResult written = TestEnvironment.CommandLine(
-            TestEnvironment.ProgramDirectory("Apps/Arrays"), "--target", "js", "--output", directory, "--checks", "--stack-nulling", "--debug", "-q", "--single-file");
+            TestEnvironment.ProgramDirectory("Apps/Arrays"), "--compiler", "js", "--output", directory, "--checks", "--stack-nulling", "--debug", "-q", "--single-file");
         Assert.Equal(0, written.ExitCode);
         Assert.Equal("", written.Output);
 
@@ -224,22 +291,20 @@ public sealed class JSTargetTests
     {
         TestEnvironment.CommandLineResult targets = TestEnvironment.CommandLine("targets");
         Assert.Equal(0, targets.ExitCode);
-        Assert.Contains("\njs            JavaScript source: one file that a browser or node.js runs; for JavaScript platforms (a language level such as es-2015, or one engine such as chrome-41)\n", targets.Output);
-        Assert.Contains("\nWithout --target: c.\n", targets.Output);
+        Assert.Contains("\njs            JavaScript source: one file that a browser or node.js runs; for JavaScript platforms (a level of the language: es6); named by: --compiler js, or the compiler of one engine: js-chrome-41, js-firefox-40, js-safari-9, js-node-4\n", targets.Output);
+        Assert.Contains("\nThe compiler names the target. Without --compiler: c.\n", targets.Output);
 
         TestEnvironment.CommandLineResult platforms = TestEnvironment.CommandLine("platforms");
         Assert.Equal(0, platforms.ExitCode);
-        Assert.Contains("\n" + TestEnvironment.PlatformLine("es-2015", "JavaScript ES2015, in any browser or node.js that has it; for the target js") + "\n", platforms.Output);
-        Assert.Contains("\n" + TestEnvironment.PlatformLine("chrome-41", "JavaScript for Chrome 41 and later only; for the target js") + "\n", platforms.Output);
-        Assert.Contains("\n" + TestEnvironment.PlatformLine("firefox-40", "JavaScript for Firefox 40 and later only; for the target js") + "\n", platforms.Output);
-        Assert.Contains("\n" + TestEnvironment.PlatformLine("safari-9", "JavaScript for Safari 9 and later only; for the target js") + "\n", platforms.Output);
-        Assert.Contains("\n" + TestEnvironment.PlatformLine("node-4", "JavaScript for node.js 4 and later only; for the target js") + "\n", platforms.Output);
-        Assert.Contains("\nWithout --platform, for the target js: es-2015.\n", platforms.Output);
+        Assert.Contains("\n" + TestEnvironment.PlatformLine("es6", "JavaScript ES6 (ECMAScript 2015), in any browser or node.js that has it; for the target js") + "\n", platforms.Output);
+        foreach (string engine in new[] { "chrome", "firefox", "safari", "node-4" }) Assert.DoesNotContain(engine, platforms.Output);
+        Assert.Contains("\nWithout --platform, for the target js: es6.\n", platforms.Output);
 
         TestEnvironment.CommandLineResult help = TestEnvironment.CommandLine("--help");
-        Assert.Contains(" js (JavaScript", help.Output);
-        Assert.Contains("es-2015", help.Output);
-        foreach (string platform in new[] { "chrome-41", "firefox-40", "safari-9", "node-4" }) Assert.Contains(platform, help.Output);
+        Assert.Contains(" js: JavaScript source, one file that a browser or", help.Output);
+        Assert.Contains("(--platform es6)", help.Output);
+        Assert.Contains(" js-chrome-41, js-firefox-40, js-safari-9 or js-node-4:\n", help.Output);
+        Assert.DoesNotContain("es-2015", help.Output);
     }
 
     // ---- What the target refuses ----------------------------------------------------------------------
@@ -258,7 +323,7 @@ public sealed class JSTargetTests
 
         // Through the command line: errors in the program, and nothing is written.
         string directory = FreshDirectory("refused-" + Path.GetFileName(program));
-        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(TestEnvironment.ProgramDirectory(program), "--target", "js", "-o", directory);
+        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(TestEnvironment.ProgramDirectory(program), "--compiler", "js", "-o", directory);
         Assert.Equal(1, refused.ExitCode);
         Assert.Contains("error " + id + ": ", refused.Error);
         Assert.EndsWith(" error(s). No JavaScript was generated.\n", refused.Error);
@@ -377,8 +442,8 @@ public sealed class JSTargetTests
         string script = JSTestEnvironment.Script(JSTestEnvironment.Transpile("Apps/HelloWorld", BuildOptions.Default, platform));
         Assert.Contains($"if (engine === \"{engine}\" && version >= {version}) return null;", script);
         Assert.Contains($"\"CS2X: this program was built for {engine} {version} or later and cannot run in \" + engine + \" \" + version + \". Build it for this \"", script);
-        Assert.Contains("\" (cs2x --platform \" + platforms[engine] + \") or for any browser (cs2x without --platform).\"", script);
-        Assert.Contains("var platforms = { \"Chrome\": \"chrome-41\", \"Firefox\": \"firefox-40\", \"Safari\": \"safari-9\", \"node.js\": \"node-4\" };", script);
+        Assert.Contains("\" (cs2x --compiler \" + compilers[engine] + \") or for any browser (cs2x --compiler js).\"", script);
+        Assert.Contains("var compilers = { \"Chrome\": \"js-chrome-41\", \"Firefox\": \"js-firefox-40\", \"Safari\": \"js-safari-9\", \"node.js\": \"js-node-4\" };", script);
     }
 
     [Fact]
@@ -455,11 +520,11 @@ public sealed class JSTargetTests
         Assert.Equal("", run.StandardOutput);
         Assert.Matches(
             "^" + Regex.Escape($"CS2X: this program was built for {built} or later and cannot run in node.js ") + "\\d+"
-            + Regex.Escape(". Build it for this engine (cs2x --platform node-4) or for any browser (cs2x without --platform).") + "\n$",
+            + Regex.Escape(". Build it for this engine (cs2x --compiler js-node-4) or for any browser (cs2x --compiler js).") + "\n$",
             TestEnvironment.NormalizeNewlines(run.StandardError));
 
         // The command line passes the exit code on.
-        TestEnvironment.CommandLineResult cli = TestEnvironment.CommandLine(Project, "--target", "js", "--platform", platform, "-o", FreshDirectory("refuses-" + platform), "--run", "--quiet");
+        TestEnvironment.CommandLineResult cli = TestEnvironment.CommandLine(Project, "--compiler", "js-" + platform, "-o", FreshDirectory("refuses-" + platform), "--run", "--quiet");
         Assert.Equal(JSEmitter.WrongEngineExitCode, cli.ExitCode);
         Assert.Equal("", cli.Output);
         Assert.StartsWith($"CS2X: this program was built for {built} or later and cannot run in node.js ", cli.Error);

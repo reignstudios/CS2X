@@ -1,16 +1,23 @@
 using CS2X.Core.Platforms;
 using CS2X.Core.Targets;
+using CS2X.Emitter.BrightScript;
 using CS2X.Emitter.C;
+using CS2X.Emitter.HLSL;
+using CS2X.Emitter.Java;
+using CS2X.Emitter.JS;
+using CS2X.Emitter.Python;
 using Xunit;
 
 namespace CS2X.Tests;
 
 /// <summary>
 /// Tests of targets (AGENTS.md, "Targets and Platforms"): the target is the output a program is
-/// transpiled to, which "cs2x --target" names: C, the default, or JavaScript (JSTargetTests). What a program runs on is
-/// the platform, "cs2x --platform", and has its own tests (PlatformTests). The two words are
-/// not interchangeable: a platform given as the target is an error that says where it goes, and
-/// the other way round.
+/// transpiled to. No option names it: the compiler does ("cs2x --compiler javac" is Java, and a
+/// command line without a compiler is C). "--target" named it once; it is the graphics API of
+/// a shader build now ("--target d3d"), an error with every other target, and the name of a
+/// target there is refused with the compiler that stands in its place. What a program runs on is the platform,
+/// "cs2x --platform", and has its own tests (PlatformTests). The words are not interchangeable:
+/// a target given as the platform is an error that says how the target is named.
 /// </summary>
 public sealed class TargetTests
 {
@@ -26,7 +33,7 @@ public sealed class TargetTests
     // ---- The model --------------------------------------------------------------------------------
 
     [Fact]
-    public void C_is_the_first_target_and_the_one_a_command_line_gets_without_the_option()
+    public void C_is_the_first_target_and_the_one_a_command_line_gets_without_a_compiler()
     {
         Target target = CS2X.CLI.Program.Targets[0];
         Assert.Same(CCompiler.Target, target);
@@ -57,105 +64,339 @@ public sealed class TargetTests
         Assert.Throws<ArgumentException>(() => new Target("c 89", "", "", _ => true));
     }
 
-    // ---- The command line -------------------------------------------------------------------------
+    // ---- The compiler names the target ----------------------------------------------------------------
 
     [Theory]
-    [InlineData("c")]
-    [InlineData("C")]
-    public void The_command_line_takes_the_target_and_generates_the_same_C_as_without_it(string name)
+    [InlineData(null, "c")]
+    [InlineData("auto", "c")]
+    [InlineData("gcc", "c")]
+    [InlineData("clang", "c")]
+    [InlineData("MSVC", "c")]
+    [InlineData("tcc", "c")] // a C compiler CS2X does not know by name is still a C compiler
+    [InlineData("python", "c")] // the name of a language is no compiler: the Python that runs a program is cpython
+    [InlineData("javac", "java")]
+    [InlineData("JAVAC", "java")]
+    [InlineData("javac-25", "java")]
+    [InlineData("javac-17", "java")] // of the target, which refuses the release
+    [InlineData("js", "js")]
+    [InlineData("JS", "js")]
+    [InlineData("js-chrome-41", "js")]
+    [InlineData("js-firefox-40", "js")]
+    [InlineData("js-safari-9", "js")]
+    [InlineData("js-node-4", "js")]
+    [InlineData("js-ie-6", "js")]
+    [InlineData("cpython", "python")]
+    [InlineData("cpython-3.4", "python")]
+    [InlineData("CPython-2.7", "python")]
+    [InlineData("brightscript", "brightscript")]
+    [InlineData("fxc", "hlsl")]
+    [InlineData("DXC", "hlsl")]
+    public void The_compiler_names_the_target(string? compiler, string target)
     {
-        string without = FreshDirectory("default");
-        string with = FreshDirectory("named-" + (name == "c" ? "lower" : "upper"));
-        Assert.Equal(0, TestEnvironment.CommandLine(Project, "-o", without, "--quiet").ExitCode);
-        Assert.Equal(0, TestEnvironment.CommandLine(Project, "-o", with, "--quiet", "--target", name).ExitCode);
-        Assert.Equal(File.ReadAllText(Path.Combine(without, "HelloWorld.c")), File.ReadAllText(Path.Combine(with, "HelloWorld.c")));
+        Assert.Equal(target, BuildSelection.TargetOf(CS2X.CLI.Program.Targets, compiler).Name);
     }
 
     [Fact]
-    public void The_target_and_the_platform_are_given_side_by_side()
+    public void No_two_targets_share_a_compiler_and_each_name_is_in_one_place()
+    {
+        // What decides that the compiler can name the output: a name belongs to one target.
+        var owners = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (Target target in CS2X.CLI.Program.Targets)
+        {
+            foreach (string compiler in target.Compilers)
+            {
+                Assert.True(owners.TryAdd(compiler, target.Name), $"'{compiler}' is a compiler of {target.Name} and of {owners.GetValueOrDefault(compiler)}.");
+                Assert.Same(target, BuildSelection.TargetOf(CS2X.CLI.Program.Targets, compiler));
+                Assert.Null(TestEnvironment.FindPlatform(compiler));
+            }
+        }
+        Assert.Equal(new[] { "gcc", "clang", "msvc" }, CCompiler.Target.Compilers); // and every name no target has is a C compiler too
+        Assert.Equal(new[] { "js", "js-chrome-41", "js-firefox-40", "js-safari-9", "js-node-4" }, JSCompiler.Target.Compilers);
+        Assert.Equal(new[] { JavaToolchain.CompilerName }, JavaCompiler.Target.Compilers);
+        Assert.Equal(new[] { PythonCompiler.CompilerName }, PythonCompiler.Target.Compilers);
+        Assert.Equal(new[] { BrightScriptCompiler.CompilerName }, BrightScriptCompiler.Target.Compilers);
+        Assert.Equal(new[] { "fxc", "dxc" }, HlslCompiler.Target.Compilers);
+        Assert.Equal(("javac", "cpython", "brightscript", "js"), (JavaToolchain.CompilerName, PythonCompiler.CompilerName, BrightScriptCompiler.CompilerName, JSCompiler.CompilerName));
+
+        // The version of a language is behind the name of the compiler (java, python) or of the architecture (hlsl).
+        Assert.Equal(
+            new[] { StandardPlace.None, StandardPlace.None, StandardPlace.Compiler, StandardPlace.Compiler, StandardPlace.None, StandardPlace.Architecture },
+            CS2X.CLI.Program.Targets.Select(target => target.StandardIn));
+    }
+
+    public static TheoryData<string, string, string> Outputs() => new()
+    {
+        // compiler, platform, a file of the output
+        { "", "", "HelloWorld.c" },
+        { "javac", "", "src/program/Program.java" },
+        { "javac-25", "hosted", "src/program/Program.java" },
+        { "js", "", "HelloWorld.js" },
+        { "js", "es6", "HelloWorld.js" },
+        { "js-chrome-41", "", "HelloWorld.js" },
+        { "js-firefox-40", "", "HelloWorld.js" },
+        { "js-safari-9", "", "HelloWorld.js" },
+        { "js-node-4", "", "HelloWorld.js" },
+        { "cpython", "", "HelloWorld.py" },
+        { "cpython-3.4", "win-11", "HelloWorld.py" },
+        { "cpython-2.7", "linux-standard-6", "HelloWorld.py" },
+        { "brightscript", "", "source/HelloWorld.brs" },
+        { "brightscript", "roku-9.4", "source/HelloWorld.brs" }
+    };
+
+    [Theory]
+    [MemberData(nameof(Outputs))]
+    public void Each_compiler_writes_the_output_of_its_language(string compiler, string platform, string file)
+    {
+        // With --source-only nothing is compiled, so every row runs on a machine without the compiler; the files
+        // are the ones a build without the option writes before it compiles.
+        string[] extensions = { ".c", ".java", ".js", ".py", ".brs" };
+        string extension = Path.GetExtension(file);
+        foreach (bool sourceOnly in new[] { true, false })
+        {
+            // Without --source-only a C program is still source alone (no compiler is named); Java would be compiled.
+            if (!sourceOnly && compiler.StartsWith("javac", StringComparison.Ordinal)) continue;
+            string directory = FreshDirectory("output-" + (compiler.Length == 0 ? "none" : compiler) + "-" + (platform.Length == 0 ? "auto" : platform) + (sourceOnly ? "-source" : ""));
+            var arguments = new List<string> { Project, "-o", directory, "--quiet" };
+            if (compiler.Length > 0) arguments.AddRange(new[] { "--compiler", compiler });
+            if (platform.Length > 0) arguments.AddRange(new[] { "--platform", platform });
+            if (sourceOnly) arguments.Add("--source-only");
+            TestEnvironment.CommandLineResult written = TestEnvironment.CommandLine(arguments.ToArray());
+            Assert.True(written.ExitCode == 0, written.Error);
+            Assert.Equal("", written.Error);
+            Assert.True(File.Exists(Path.Combine(directory, file.Replace('/', Path.DirectorySeparatorChar))), file);
+
+            // The source of that language, and of no other.
+            string[] sources = Directory.GetFiles(directory, "*", SearchOption.AllDirectories).Select(Path.GetExtension).Where(each => extensions.Contains(each)).Distinct().ToArray()!;
+            Assert.Equal(new[] { extension }, sources);
+            Assert.Empty(Directory.GetFiles(directory, "*.exe", SearchOption.AllDirectories));
+            Assert.Empty(Directory.GetFiles(directory, "*.jar", SearchOption.AllDirectories));
+        }
+    }
+
+    [Theory]
+    [InlineData("fxc", "hlsl-5.0")]
+    [InlineData("fxc", "hlsl-3.0")]
+    [InlineData("dxc", "hlsl-6.0")]
+    public void A_compiler_of_HLSL_writes_the_shaders_of_a_project(string compiler, string architecture)
+    {
+        string directory = FreshDirectory("output-" + compiler + "-" + architecture);
+        TestEnvironment.CommandLineResult written = TestEnvironment.CommandLine(HlslTestEnvironment.ProjectDirectory("Simple"), "-o", directory, "--quiet", "--compiler", compiler, "--arch", architecture, "--source-only");
+        Assert.True(written.ExitCode == 0, written.Error);
+        Assert.Equal(new[] { "Simple.hlsl" }, Directory.GetFiles(directory, "*", SearchOption.AllDirectories).Select(Path.GetFileName));
+    }
+
+    [Fact]
+    public void The_C_compilers_and_no_compiler_generate_the_same_C()
+    {
+        string without = FreshDirectory("default");
+        Assert.Equal(0, TestEnvironment.CommandLine(Project, "-o", without, "--quiet").ExitCode);
+        string text = File.ReadAllText(Path.Combine(without, "HelloWorld.c"));
+        foreach (string compiler in new[] { "auto", "clang", "msvc", "gcc" })
+        {
+            string with = FreshDirectory("named-" + compiler);
+            Assert.Equal(0, TestEnvironment.CommandLine(Project, "-o", with, "--quiet", "--compiler", compiler, "--source-only", "--platform", "linux-standard-6", "--arch", "x64").ExitCode);
+            Assert.Empty(Directory.GetFiles(with, "*", SearchOption.AllDirectories).Where(file => Path.GetExtension(file) is ".exe" or ".obj" or ".o" or ""));
+        }
+        string plain = FreshDirectory("source-only");
+        Assert.Equal(0, TestEnvironment.CommandLine(Project, "-o", plain, "--quiet", "--source-only").ExitCode);
+        Assert.Equal(text, File.ReadAllText(Path.Combine(plain, "HelloWorld.c")));
+    }
+
+    [Fact]
+    public void The_compiler_and_the_platform_are_given_side_by_side()
     {
         string directory = FreshDirectory("with-platform");
-        Assert.Equal(0, TestEnvironment.CommandLine(Project, "-o", directory, "--quiet", "--platform", "win-10 x64", "--target", "c").ExitCode);
+        Assert.Equal(0, TestEnvironment.CommandLine(Project, "-o", directory, "--quiet", "--platform", "win-10 x64", "--compiler", "msvc", "--source-only").ExitCode);
         string text = TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(directory, "HelloWorld.c")));
         Assert.Contains(" * Platform: win-10 x64 (Windows 10, x64). ", text);
     }
 
-    [Theory]
-    [InlineData("win-11")]
-    [InlineData("win-10")]
-    [InlineData("win-xp")]
-    [InlineData("linux-standard-6")]
-    [InlineData("nacl-37")]
-    [InlineData("WIN-7")]
-    [InlineData("java-25")] // the platform of the target java is not that target
-    [InlineData("python-2.7")] // nor is a platform of the target python
-    [InlineData("roku-11.5")] // nor is the platform of the target brightscript
-    [InlineData("hlsl-5.0")] // nor is a version of HLSL, which is a platform of the target hlsl
-    public void A_platform_given_as_the_target_is_an_error_that_names_the_platform_option(string platform)
-    {
-        // "--target" took the platform once. It is not an alias: the command line says where the platform goes.
-        string directory = FreshDirectory("platform-as-target-" + platform);
-        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(Project, "-o", directory, "--target", platform);
-
-        Assert.Equal(2, refused.ExitCode);
-        Assert.Contains(
-            $"cs2x: '{platform}' is a platform, not a target. Give it with --platform: --platform {platform}. --target names the output; the targets are: c, js, java, python, brightscript, hlsl.",
-            refused.Error);
-        Assert.False(Directory.Exists(directory), "A rejected command line must not write anything.");
-    }
+    // ---- --source-only --------------------------------------------------------------------------------
 
     [Theory]
-    [InlineData("glsl")] // a target of the future: nothing of it exists
-    [InlineData("jvm")]
-    [InlineData("c89")]
-    [InlineData("win-9")] // neither a target nor a platform
-    public void The_command_line_rejects_a_target_it_does_not_know(string name)
+    [InlineData(null)]
+    [InlineData("auto")]
+    [InlineData("javac")]
+    [InlineData("js")]
+    [InlineData("cpython")]
+    [InlineData("brightscript")]
+    public void Source_only_is_not_for_a_build_that_runs_the_program(string? name)
     {
-        string directory = FreshDirectory("unknown-" + name);
-        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(Project, "-o", directory, "--target", name);
-
-        Assert.Equal(2, refused.ExitCode);
-        Assert.Contains(
-            $"cs2x: unknown target '{name}'. The targets are: c, js, java, python, brightscript, hlsl. Run 'cs2x targets' for what each one is. A platform, such as win-11, is given with --platform.",
-            refused.Error);
-        Assert.False(Directory.Exists(directory), "A rejected command line must not write anything.");
+        string[] compiler = name == null ? Array.Empty<string>() : new[] { "--compiler", name };
+        foreach (bool first in new[] { true, false })
+        {
+            string directory = FreshDirectory("source-only-run-" + string.Join("-", compiler).Replace("--", "") + (first ? "" : "-after"));
+            var arguments = new List<string> { Project, "-o", directory };
+            arguments.AddRange(compiler);
+            arguments.AddRange(first ? new[] { "--source-only", "--run" } : new[] { "--run", "--source-only" });
+            TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(arguments.ToArray());
+            Assert.Equal(2, refused.ExitCode);
+            Assert.Equal("", refused.Output);
+            Assert.Equal("cs2x: option '--source-only' is not for a build with --run: it writes the output and does not run the compiler, and --run needs the program built. Leave one of them out.\n", refused.Error);
+            Assert.False(Directory.Exists(directory), "A rejected command line must not write anything.");
+        }
     }
 
     [Fact]
-    public void A_target_given_as_the_platform_is_an_error_that_names_the_target_option()
+    public void Source_only_writes_the_Java_files_and_no_jar_and_needs_no_JDK()
     {
-        string directory = FreshDirectory("target-as-platform");
-        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(Project, "-o", directory, "--platform", "c");
+        string directory = FreshDirectory("source-only-java");
+        TestEnvironment.CommandLineResult written = TestEnvironment.CommandLine(Project, "--compiler", "javac", "--source-only", "-o", directory);
+        Assert.Equal(0, written.ExitCode);
+        Assert.DoesNotContain("built ", written.Output);
+        Assert.Empty(Directory.GetFiles(directory, "*.jar", SearchOption.AllDirectories));
+        Assert.Empty(Directory.GetFiles(directory, "*.class", SearchOption.AllDirectories));
+        Assert.NotEmpty(Directory.GetFiles(directory, "*.java", SearchOption.AllDirectories));
+    }
+
+    // ---- --target is the graphics API of a shader build, and nothing else -----------------------------
+
+    /// <summary>What a message says "--target" is for, behind what it refuses.</summary>
+    private const string ForShaders = "--target is for a shader build alone, where it names the graphics API the shaders are compiled for (--compiler fxc or dxc: d3d (Direct3D); without the option it is d3d).";
+
+    private const string ForShadersOnly = "it is for a shader build alone, where it names the graphics API the shaders are compiled for (--compiler fxc or dxc: d3d (Direct3D); without the option it is d3d). The output is named by the compiler; run 'cs2x targets'.";
+
+    [Fact]
+    public void The_graphics_APIs_are_a_table_of_the_target_hlsl_and_of_no_other()
+    {
+        foreach (Target target in CS2X.CLI.Program.Targets.Where(target => !ReferenceEquals(target, HlslCompiler.Target)))
+        {
+            Assert.Empty(target.GraphicsApis);
+            Assert.Null(target.DefaultGraphicsApi);
+            Assert.Null(BuildSelection.ResolveGraphicsApi(target, CS2X.CLI.Program.Targets, null, out string? none));
+            Assert.Null(none);
+        }
+
+        // Direct3D is what is built, and what a shader is for without the option. Vulkan and OpenGL are known by name only.
+        Assert.Equal(new[] { ("d3d", "Direct3D", true), ("vulkan", "Vulkan", false), ("opengl", "OpenGL", false) }, HlslCompiler.Target.GraphicsApis.Select(api => (api.Name, api.Description, api.Supported)));
+        Assert.Same(HlslCompiler.GraphicsApis[0], HlslCompiler.Target.DefaultGraphicsApi);
+        Assert.Same(HlslCompiler.GraphicsApis[0], HlslCompiler.DefaultGraphicsApi);
+        Assert.Equal("--target", BuildSelection.GraphicsApiOption);
+        foreach (string word in new[] { "d3d", "D3D", "D3d" })
+        {
+            Assert.Same(HlslCompiler.DefaultGraphicsApi, BuildSelection.ResolveGraphicsApi(HlslCompiler.Target, CS2X.CLI.Program.Targets, word, out string? error));
+            Assert.Null(error);
+        }
+        Assert.Same(HlslCompiler.DefaultGraphicsApi, BuildSelection.ResolveGraphicsApi(HlslCompiler.Target, CS2X.CLI.Program.Targets, null, out _));
+
+        // No graphics API has the name of a target, of a platform or of a compiler: a word is one thing.
+        foreach (GraphicsApi api in HlslCompiler.GraphicsApis)
+        {
+            Assert.Null(Target.Find(CS2X.CLI.Program.Targets, api.Name));
+            Assert.Null(TestEnvironment.FindPlatform(api.Name));
+            Assert.Same(CCompiler.Target, BuildSelection.TargetOf(CS2X.CLI.Program.Targets, api.Name));
+            Assert.Equal(api.Name, api.Name.ToLowerInvariant());
+        }
+    }
+
+    [Theory]
+    [InlineData("c", "no --compiler, or --compiler gcc, clang, msvc or auto")]
+    [InlineData("C", "no --compiler, or --compiler gcc, clang, msvc or auto")]
+    [InlineData("js", "--compiler js, or the compiler of one engine: js-chrome-41, js-firefox-40, js-safari-9, js-node-4")]
+    [InlineData("java", "--compiler javac")]
+    [InlineData("JAVA", "--compiler javac")]
+    [InlineData("python", "--compiler cpython")]
+    [InlineData("brightscript", "--compiler brightscript")]
+    [InlineData("hlsl", "--compiler fxc or dxc")]
+    public void The_name_of_a_target_given_as_the_target_is_refused_with_the_compiler_that_names_it(string value, string namedBy)
+    {
+        // "--target" named the output once. With no compiler, with other options on either side, with the compiler that
+        // names that output already, and with the compiler of a shader build: the same message.
+        string name = value.ToLowerInvariant();
+        var forms = new List<string[]>
+        {
+            new[] { "--target", value },
+            new[] { "--platform", "win-11", "--target", value, "--quiet" },
+            new[] { "--compiler", "javac", "--target", value },
+            new[] { "--target", value, "--compiler", "fxc", "--arch", "hlsl-5.0" }
+        };
+        foreach (string[] form in forms)
+        {
+            string directory = FreshDirectory("target-" + value + "-" + forms.IndexOf(form));
+            TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(new[] { Project, "-o", directory }.Concat(form).ToArray());
+            Assert.Equal(2, refused.ExitCode);
+            Assert.Equal("", refused.Output);
+            Assert.Equal($"cs2x: option '--target {name}' does not name the output: the compiler does. In place of --target {name}: {namedBy}. {ForShaders}\n", refused.Error);
+            Assert.False(Directory.Exists(directory), "A rejected command line must not write anything.");
+        }
+    }
+
+    [Theory]
+    [InlineData(null, "c", "d3d")] // the graphics API that is built, but no shader build
+    [InlineData(null, "c", "vulkan")]
+    [InlineData(null, "c", "glsl")] // never a target
+    [InlineData(null, "c", "win-11")] // a platform
+    [InlineData(null, "c", "javac")] // a compiler
+    [InlineData("clang", "c", "d3d")]
+    [InlineData("javac", "java", "d3d")]
+    [InlineData("javac-25", "java", "opengl")]
+    [InlineData("js", "js", "d3d")]
+    [InlineData("js-node-4", "js", "es6")]
+    [InlineData("cpython", "python", "D3D")]
+    [InlineData("cpython-2.7", "python", "metal")]
+    [InlineData("brightscript", "brightscript", "d3d")]
+    public void The_target_option_is_refused_for_a_build_that_is_no_shader_build(string? compiler, string target, string value)
+    {
+        string directory = FreshDirectory("target-not-shaders-" + (compiler ?? "none") + "-" + value);
+        var arguments = new List<string> { Project, "-o", directory };
+        if (compiler != null) arguments.AddRange(new[] { "--compiler", compiler });
+        arguments.AddRange(new[] { "--target", value });
+        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(arguments.ToArray());
 
         Assert.Equal(2, refused.ExitCode);
-        Assert.Contains("cs2x: 'c' is a target, not a platform. Give it with --target: --target c. --platform names what the program runs on; the platforms are: win-xp, win-vista, win-7, win-8, ", refused.Error);
+        Assert.Equal("", refused.Output);
+        Assert.Equal($"cs2x: option '--target {value}' is not for the target '{target}': {ForShadersOnly}\n", refused.Error);
         Assert.False(Directory.Exists(directory), "A rejected command line must not write anything.");
     }
 
-    [Fact]
-    public void The_target_option_needs_a_value()
+    [Theory]
+    [InlineData(new string[0], "--target")]
+    [InlineData(new[] { "--compiler", "fxc" }, "--target")]
+    [InlineData(new[] { "--compiler", "javac" }, "--target")]
+    public void The_target_option_needs_a_value(string[] before, string option)
     {
-        string directory = FreshDirectory("no-value");
-        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(Project, "-o", directory, "--target");
+        string directory = FreshDirectory("target-no-value-" + before.Length);
+        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(new[] { Project, "-o", directory }.Concat(before).Append(option).ToArray());
         Assert.Equal(2, refused.ExitCode);
-        Assert.Contains("cs2x: option '--target' needs a value.", refused.Error);
+        Assert.Equal("cs2x: option '--target' needs a value.\n", refused.Error);
         Assert.False(Directory.Exists(directory), "A rejected command line must not write anything.");
+    }
+
+    [Theory]
+    [InlineData("c", "no --compiler, or --compiler gcc, clang, msvc or auto")]
+    [InlineData("js", "--compiler js, or the compiler of one engine: js-chrome-41, js-firefox-40, js-safari-9, js-node-4")]
+    [InlineData("JAVA", "--compiler javac")]
+    [InlineData("python", "--compiler cpython")]
+    [InlineData("brightscript", "--compiler brightscript")]
+    [InlineData("hlsl", "--compiler fxc or dxc")]
+    public void A_target_given_as_the_platform_is_an_error_that_says_how_the_target_is_named(string target, string namedBy)
+    {
+        string directory = FreshDirectory("target-as-platform-" + target);
+        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(Project, "-o", directory, "--platform", target);
+
+        Assert.Equal(2, refused.ExitCode);
+        Assert.Equal(
+            $"cs2x: '{target}' is a target, not a platform. The compiler names the target: {namedBy}. --platform names what the program runs on; the platforms are: {string.Join(", ", PlatformCatalog.Names)}.\n",
+            refused.Error);
+        Assert.False(Directory.Exists(directory), "A rejected command line must not write anything.");
+        Assert.Equal(namedBy, Target.Find(CS2X.CLI.Program.Targets, target)!.NamedBy);
     }
 
     // ---- One compiler for a run -------------------------------------------------------------------
     // A run builds with one compiler (AGENTS.md, "Targets and Platforms"): another compiler is another run.
 
     [Theory]
-    [InlineData("c", "--compiler", "clang,msvc")]
-    [InlineData("c", "-c", "gcc,clang")]
-    [InlineData("c", "--compiler", "clang,")]
-    [InlineData("java", "--compiler", "javac,gcc")]
-    [InlineData("hlsl", "--compiler", "fxc,dxc")]
-    [InlineData("js", "-c", "clang,msvc")]
-    public void A_list_of_compilers_is_refused(string target, string option, string names)
+    [InlineData("--compiler", "clang,msvc")]
+    [InlineData("-c", "gcc,clang")]
+    [InlineData("--compiler", "clang,")]
+    [InlineData("--compiler", "javac,gcc")]
+    [InlineData("--compiler", "fxc,dxc")]
+    [InlineData("-c", "js,js-node-4")]
+    [InlineData("--compiler", "cpython-3.4,cpython-2.7")]
+    public void A_list_of_compilers_is_refused(string option, string names)
     {
-        string directory = FreshDirectory("compiler-list-" + target + "-" + names.Replace(',', '-'));
-        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(Project, "-o", directory, "--target", target, option, names, "--run");
+        string directory = FreshDirectory("compiler-list-" + names.Replace(',', '-'));
+        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(Project, "-o", directory, option, names, "--run");
 
         Assert.Equal(2, refused.ExitCode);
         Assert.Equal($"cs2x: option '{option}' names one compiler, and '{names}' is a list. A run builds with one compiler; another compiler is another run of cs2x.\n", refused.Error);
@@ -167,6 +408,8 @@ public sealed class TargetTests
     [InlineData("--compiler", "clang", "--compiler", "msvc")]
     [InlineData("--compiler", "clang", "-c", "clang")]
     [InlineData("-c", "auto", "--compiler", "clang")]
+    [InlineData("--compiler", "javac", "--compiler", "cpython")]
+    [InlineData("--compiler", "js", "-c", "js")]
     public void The_compiler_option_given_twice_is_refused(string first, string firstName, string second, string secondName)
     {
         string directory = FreshDirectory("compiler-twice-" + firstName + "-" + secondName + "-" + second.TrimStart('-'));
@@ -195,16 +438,29 @@ public sealed class TargetTests
     {
         TestEnvironment.CommandLineResult targets = TestEnvironment.CommandLine("targets");
         Assert.Equal(0, targets.ExitCode);
-        Assert.StartsWith("c             C source (C89 as the baseline) and, with a C compiler, a program built from it; for native platforms (an operating system on a CPU) and hosted platforms (WebAssembly, asm.js, Native Client)\n", targets.Output);
-        Assert.Contains("\nWithout --target: c.\n", targets.Output);
-        foreach (string platform in PlatformCatalog.Names) Assert.DoesNotContain(platform + " ", targets.Output);
+        Assert.StartsWith("c             C source (C89 as the baseline) and, with a C compiler, a program built from it; for native platforms (an operating system on a CPU) and hosted platforms (WebAssembly, asm.js, Native Client); named by: no --compiler, or --compiler gcc, clang, msvc or auto\n", targets.Output);
+        Assert.Contains("\nThe compiler names the target. Without --compiler: c.\n", targets.Output);
+        Assert.DoesNotContain("--std", targets.Output);
+        // "--target" is there for the one target that has graphics APIs, and for what it means there.
+        Assert.Equal(3, targets.Output.Split("--target").Length - 1);
+        Assert.Contains("\nFor the target hlsl, no --target is --target d3d (Direct3D), the graphics API the shaders are compiled for.\n", targets.Output);
+        // No system is listed with the targets: only the platforms a target has of its own are named with it (es6, the Roku ones).
+        foreach (string platform in TestEnvironment.SystemNames) Assert.DoesNotContain(platform, targets.Output);
+        // The versions of a language are listed with its target, as the words that name them, and so is what a program gets that names none.
+        string[] targetLines = targets.Output.Split('\n');
+        Assert.EndsWith("; architecture (--arch): none; named by: --compiler javac; versions (--compiler): javac-25", targetLines.Single(line => line.StartsWith("java ", StringComparison.Ordinal)));
+        Assert.EndsWith("; architecture (--arch): none; named by: --compiler cpython; versions (--compiler): cpython-3.4, cpython-2.7", targetLines.Single(line => line.StartsWith("python ", StringComparison.Ordinal)));
+        Assert.EndsWith("; architecture (--arch): hlsl; named by: --compiler fxc or dxc; graphics APIs (--target): d3d; versions (--arch): hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1", targetLines.Single(line => line.StartsWith("hlsl ", StringComparison.Ordinal)));
+        Assert.Contains("\nFor the target java, --compiler javac is javac-25 (Java SE 25 and later).\n", targets.Output);
+        Assert.Contains("\nFor the target python, --compiler cpython is cpython-3.4 (Python 3, version 3.4 and later).\n", targets.Output);
+        Assert.Contains("\nFor the target hlsl, --arch hlsl, and no --arch, is hlsl-5.0 (HLSL 5.0: shader model 5.0, Direct3D 11).\n", targets.Output);
 
         TestEnvironment.CommandLineResult platforms = TestEnvironment.CommandLine("platforms");
         Assert.Equal(0, platforms.ExitCode);
         string[] lines = platforms.Output.Split('\n');
         // A line for each profile: the name, and the processor of a platform that has one.
         Assert.Equal(PlatformCatalog.All.Select(platform => platform.FullName), lines.Take(PlatformCatalog.All.Count).Select(line => line.Substring(0, CS2X.CLI.Program.PlatformColumnWidth).TrimEnd()));
-        Assert.Contains("\nA platform is named with --platform, and its processor, where it has one, with --arch: --platform win-11 --arch arm64.\n", platforms.Output);
+        Assert.Contains("\nA platform is named with --platform, and its processor with --arch: --platform win-11 --arch arm64. A platform without a processor has --arch none, which is also what it has without the option.\n", platforms.Output);
         Assert.StartsWith("win-11 x64                Windows 11, x64; CPU: sse2, sse4.1, cmpxchg16b, lahf-sahf, prefetchw", lines.Single(line => line.StartsWith("win-11 x64 ", StringComparison.Ordinal)));
 
         // The first column holds the longest name and two spaces, so what follows a name starts in one place on every line.
@@ -218,7 +474,7 @@ public sealed class TargetTests
             Assert.Equal(' ', line[CS2X.CLI.Program.PlatformColumnWidth - 1]);
             Assert.NotEqual(' ', line[CS2X.CLI.Program.PlatformColumnWidth]);
         }
-        Assert.Equal("java-25                   rest", TestEnvironment.PlatformLine("java-25", "rest"));
+        Assert.Equal("hosted                    rest", TestEnvironment.PlatformLine("hosted", "rest"));
 
         // "cs2x toolchains" has the same column, two spaces in, for the platforms a C compiler builds for.
         TestEnvironment.CommandLineResult toolchains = TestEnvironment.CommandLine("toolchains");
@@ -239,16 +495,22 @@ public sealed class TargetTests
     }
 
     [Fact]
-    public void The_help_has_both_options_and_both_lists()
+    public void The_help_has_the_three_options_and_both_lists_and_the_target_option_for_shaders_alone()
     {
         TestEnvironment.CommandLineResult help = TestEnvironment.CommandLine("--help");
         Assert.Equal(0, help.ExitCode);
-        Assert.Contains("\n      --target <name>        the output the program is transpiled to: c ", help.Output);
-        Assert.Contains("\n      --platform <name>      the platform the program is for: a system or a host,\n", help.Output);
+        // "--target" is the graphics API of a shader build, and is said not to name the output.
+        Assert.Contains("\n      --target <api>         the graphics API the shaders of a shader build are\n", help.Output);
+        Assert.Contains(" (--compiler javac, not --target java).\n", help.Output);
+        Assert.Equal(2, help.Output.Split("--target").Length - 1);
+        Assert.DoesNotContain("--std", help.Output);
+        Assert.Contains("\n  -c, --compiler <name>      the tool that takes the output, which is also what says\n", help.Output);
+        Assert.Contains("\n      --source-only          write the output and do not run the compiler: the C\n", help.Output);
+        Assert.Contains("\n      --platform <name>      what the program runs on: a system or a host, without\n", help.Output);
         Assert.Contains(" Windows: win-xp, win-vista, win-7, win-8, win-10,\n", help.Output);
-        Assert.Contains("\n      --arch <processor>     the processor the program is for, where its platform\n", help.Output);
-        Assert.Contains(" processor. Or auto, which is the default: the system\n", help.Output);
-        Assert.Contains("\n  cs2x targets               list the targets (the outputs)\n", help.Output);
+        Assert.Contains("\n      --arch <architecture>  what the output is made for: the processor of the\n", help.Output);
+        Assert.Contains(" Or auto, which is the default: the system of this\n", help.Output);
+        Assert.Contains("\n  cs2x targets               list the targets (the outputs) and the compiler of each\n", help.Output);
         Assert.Contains("\n  cs2x platforms             list the platforms\n", help.Output);
     }
 }

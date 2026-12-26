@@ -38,7 +38,7 @@ public sealed class ProjectLoader
 {
     /// <summary>
     /// The property that names the target a program is built for: "CS2XTarget", with the name
-    /// "cs2x --target" takes ("c", "js"). A project file tests it in a condition to reference
+    /// of the target ("c", "js": Target.Name). A project file tests it in a condition to reference
     /// the core library of that target. In the IDE and in "dotnet build" it is empty.
     /// </summary>
     public const string TargetProperty = "CS2XTarget";

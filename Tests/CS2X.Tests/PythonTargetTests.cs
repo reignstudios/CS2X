@@ -13,7 +13,7 @@ namespace CS2X.Tests;
 /// <summary>
 /// Tests of the Python target (AGENTS.md, "Python target") other than running the test
 /// applications, which PythonAppTests does: the target and its two platforms, the command line
-/// ("cs2x --target python"), what the target refuses, the one file of a program, the text that
+/// ("cs2x --compiler cpython"), what the target refuses, the one file of a program, the text that
 /// Python 2.7 and Python 3 share, the methods of GC, the checks, what the target leaves to
 /// Python (SPEC.md), and what a program with and without
 /// threads has.
@@ -40,37 +40,75 @@ public sealed class PythonTargetTests
     // ---- The target and its platforms ---------------------------------------------------------------
 
     [Fact]
-    public void The_Python_target_is_for_the_Python_platforms_and_no_other_target_is()
+    public void The_Python_target_is_for_the_systems_and_its_versions_are_in_the_name_of_its_compiler()
     {
         Assert.Equal(new[] { "c", "js", "java", "python", "brightscript", "hlsl" }, CS2X.CLI.Program.Targets.Select(target => target.Name));
         Assert.Same(PythonCompiler.Target, Target.Find(CS2X.CLI.Program.Targets, "python"));
         Assert.Same(PythonCompiler.Target, Target.Find(CS2X.CLI.Program.Targets, "PYTHON"));
-        Assert.Equal("Python platforms (Python 3 as python-3.4, Python 2.7 as python-2.7)", PythonCompiler.Target.SupportedPlatforms);
+        Assert.Equal(Target.SystemsAndHosted, PythonCompiler.Target.SupportedPlatforms);
+        Assert.Equal("native platforms (an operating system on a CPU) and the platform hosted (any system)", PythonCompiler.Target.SupportedPlatforms);
 
-        PythonPlatform python3 = Assert.IsType<PythonPlatform>(TestEnvironment.FindPlatform(Python3));
-        PythonPlatform python2 = Assert.IsType<PythonPlatform>(TestEnvironment.FindPlatform(Python2));
-        Assert.Equal(new[] { python3, python2 }, PlatformCatalog.All.OfType<PythonPlatform>());
-        Assert.Equal(PythonTestEnvironment.PlatformNames, PlatformCatalog.All.OfType<PythonPlatform>().Select(platform => platform.FullName));
-        Assert.Equal("Python platform", python3.KindName);
-        Assert.Same(python2, TestEnvironment.FindPlatform("PYTHON-2.7"));
+        // The versions of Python are the standards of the target, not platforms: each is part of the name of the compiler.
+        PythonStandard python3 = Assert.IsType<PythonStandard>(LanguageStandards.Find(Python3));
+        PythonStandard python2 = Assert.IsType<PythonStandard>(LanguageStandards.Find(Python2));
+        Assert.Equal(new LanguageStandard[] { python3, python2 }, PythonCompiler.Target.Standards);
+        Assert.Equal(PythonTestEnvironment.StandardNames, PythonCompiler.Target.Standards.Select(standard => standard.Name));
+        Assert.Equal("version of Python", python3.KindName);
+        Assert.Same(python2, LanguageStandards.Find("PYTHON-2.7"));
         Assert.Equal((3, 4, "Python 3.4"), (python3.Major, python3.Minor, python3.VersionName));
         Assert.Equal((2, 7, "Python 2.7"), (python2.Major, python2.Minor, python2.VersionName));
+        Assert.Null(PlatformCatalog.Find(Python3));
+        Assert.Null(PlatformCatalog.Find(Python2));
+        Assert.False(PlatformCatalog.IsName(Python3));
 
         foreach (Platform each in PlatformCatalog.All)
         {
-            Assert.Equal(each is PythonPlatform, PythonCompiler.Target.Supports(each));
-            Assert.Equal(each is JavaPlatform, JavaCompiler.Target.Supports(each));
+            Assert.Equal(each is NativePlatform or AnySystemPlatform, PythonCompiler.Target.Supports(each));
+            Assert.Equal(each is NativePlatform or AnySystemPlatform, JavaCompiler.Target.Supports(each));
             Assert.Equal(each is JavaScriptPlatform, JSCompiler.Target.Supports(each));
-            Assert.Equal(each is not (PythonPlatform or JavaPlatform or JavaScriptPlatform or RokuPlatform or HlslPlatform), CCompiler.Target.Supports(each));
+            Assert.Equal(each is NativePlatform or HostedPlatform, CCompiler.Target.Supports(each));
         }
 
-        // A Python program runs in a Python, so a program that names no platform is not for this machine: it is for Python 3.
-        Assert.Same(python3, PythonCompiler.Target.DefaultPlatform);
-        Assert.Same(python3, PythonCompiler.DefaultPlatform);
+        // A program that names no platform is for this machine, as a C program is, and one that names no standard is for Python 3.
+        Assert.Null(PythonCompiler.Target.DefaultPlatform);
+        Assert.Same(python3, PythonCompiler.Target.DefaultStandard);
+        Assert.Same(python3, PythonCompiler.DefaultStandard);
 
-        // BoehmGC is for C programs on a PC: no Python platform is on its list.
-        Assert.False(PlatformCatalog.AllowsBoehm(python3));
-        Assert.False(PlatformCatalog.AllowsBoehm(python2));
+        // Python is not compiled: the compiler names the Python that runs the program, CPython, and the version
+        // of the language behind it. The name alone is the version of the target, Python 3.
+        Target python = PythonCompiler.Target;
+        Assert.Equal(new[] { "cpython" }, python.Compilers);
+        Assert.Equal("cpython", PythonCompiler.CompilerName);
+        Assert.Equal("--compiler cpython", python.NamedBy);
+        Assert.Equal(StandardPlace.Compiler, python.StandardIn);
+        Assert.Equal("cpython-3.4", python.WordOf(python3));
+        Assert.Equal("cpython-2.7", python.WordOf(python2));
+        Assert.Equal("--compiler cpython-2.7", python.OptionOf(python2));
+        (string Word, LanguageStandard? Standard)[] names = { ("cpython", null), ("CPython", null), ("cpython-3.4", python3), ("CPYTHON-2.7", python2) };
+        foreach ((string word, LanguageStandard? standard) in names)
+        {
+            Assert.True(python.TakesCompiler(word, out string compiler, out LanguageStandard? named), word);
+            Assert.Equal("cpython", compiler);
+            Assert.Same(standard, named);
+            Assert.Same(python, BuildSelection.TargetOf(CS2X.CLI.Program.Targets, word));
+        }
+        foreach (string word in new[] { "cpython-3.3", "cpython-3", "cpython-2.6", "cpython-3.14" })
+        {
+            Assert.False(python.TakesCompiler(word, out _, out _), word);
+            Assert.Same(python, BuildSelection.TargetOf(CS2X.CLI.Program.Targets, word));
+        }
+        // The name of the language is no compiler, and neither is another Python: both are names the C target is asked about.
+        foreach (string word in new[] { "python", "python-3.4", "pypy", "python3" })
+        {
+            Assert.False(python.TakesCompiler(word, out _, out _), word);
+            Assert.Same(CCompiler.Target, BuildSelection.TargetOf(CS2X.CLI.Program.Targets, word));
+        }
+        Assert.Equal("--compiler cpython-3.4", python.FormerPlatform("python-3.4"));
+        Assert.Equal("--compiler cpython-2.7", python.FormerPlatform("PYTHON-2.7"));
+        Assert.Null(python.FormerPlatform("python-3.3"));
+
+        // A Python program is for no processor: the architecture of the target is none, on every platform.
+        Assert.Equal(BuildSelection.NoArchitectureName, python.Architecture);
 
         // Every thread of a program is a thread of Python.
         Assert.Equal(ThreadSupport.Preemptive, python3.Threads);
@@ -80,8 +118,8 @@ public sealed class PythonTargetTests
     [Fact]
     public void A_Python_runs_the_programs_of_its_own_major_version_only()
     {
-        PythonPlatform python3 = PythonTestEnvironment.Platform(Python3);
-        PythonPlatform python2 = PythonTestEnvironment.Platform(Python2);
+        PythonStandard python3 = PythonTestEnvironment.Standard(Python3);
+        PythonStandard python2 = PythonTestEnvironment.Standard(Python2);
         (int Major, int Minor, bool Runs3, bool Runs2)[] cases =
         {
             (3, 14, true, false), (3, 4, true, false), (3, 3, false, false), (2, 7, false, true), (2, 6, false, false), (4, 0, false, false)
@@ -117,25 +155,28 @@ public sealed class PythonTargetTests
     {
         string directory = FreshDirectory("hello");
         string file = Path.Combine(directory, "HelloWorld.py");
-        TestEnvironment.CommandLineResult written = TestEnvironment.CommandLine(Project, "--target", "python", "-o", directory);
+        TestEnvironment.CommandLineResult written = TestEnvironment.CommandLine(Project, "--compiler", "cpython", "-o", directory);
         Assert.Equal(0, written.ExitCode);
         Assert.Equal($"cs2x: wrote {file}\n", written.Output);
         Assert.Equal(new[] { file }, Directory.GetFiles(directory, "*", SearchOption.AllDirectories));
 
-        // Without --platform the program is for Python 3, not for this machine; the name of the platform gives the same file.
+        // Without --platform the program is for the system of this machine, as a C program is, and "cpython" alone is
+        // Python 3; the name of the platform, no processor and the compiler with its version give the same file.
+        NativePlatform host = PlatformCatalog.Host();
         string text = TestEnvironment.NormalizeNewlines(File.ReadAllText(file));
         Assert.StartsWith(
             "# HelloWorld: generated by CS2X (Python emitter). Do not edit; change the C# source instead.\n" +
-            "# Platform: python-3.4 (Python 3, version 3.4 and later, on a PC (Windows, Linux, macOS)).\n", text);
+            $"# Platform: {host.Name} ({host.SystemDescription}).\n" +
+            "# Compiler: cpython-3.4 (Python 3, version 3.4 and later).\n", text);
         string named = FreshDirectory("hello-python-3.4");
-        Assert.Equal(0, TestEnvironment.CommandLine(Project, "--target", "PYTHON", "--platform", "python-3.4", "-o", named, "--quiet", "--single-file").ExitCode);
+        Assert.Equal(0, TestEnvironment.CommandLine(new[] { Project, "--compiler", "CPYTHON-3.4", "-o", named, "--quiet", "--single-file", "--platform", host.Name, "--arch", "none" }).ExitCode);
         Assert.Equal(text, TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(named, "HelloWorld.py"))));
 
-        foreach (string platform in PythonTestEnvironment.PlatformNames)
+        foreach (string platform in PythonTestEnvironment.StandardNames)
         {
-            if (PythonRunner.Find(PythonTestEnvironment.Platform(platform)) == null) continue;
+            if (PythonRunner.Find(PythonTestEnvironment.Standard(platform)) == null) continue;
             string output = FreshDirectory("hello-run-" + platform);
-            TestEnvironment.CommandLineResult run = TestEnvironment.CommandLine(Project, "--target", "python", "--platform", platform, "-o", output, "--run", "--quiet");
+            TestEnvironment.CommandLineResult run = TestEnvironment.CommandLine(Project, "--compiler", PythonTestEnvironment.Compiler(platform), "--platform", "hosted", "--arch", "none", "-o", output, "--run", "--quiet");
             Assert.Equal(0, run.ExitCode);
             Assert.Equal(TestEnvironment.ExpectedOutput("Apps/HelloWorld", BuildOptions.Default), run.Output);
             Assert.Equal("", run.Error);
@@ -154,45 +195,93 @@ public sealed class PythonTargetTests
 
         // Apps/Using ends with an exception nothing catches: exit code 1, and the message on standard error.
         TestEnvironment.CommandLineResult failed = TestEnvironment.CommandLine(
-            TestEnvironment.ProgramDirectory("Apps/Using"), "--target", "python", "--platform", platform, "-o", FreshDirectory("using-" + platform), "--run", "--quiet");
+            TestEnvironment.ProgramDirectory("Apps/Using"), "--compiler", PythonTestEnvironment.Compiler(platform), "-o", FreshDirectory("using-" + platform), "--run", "--quiet");
         Assert.Equal(1, failed.ExitCode);
         Assert.Equal(TestEnvironment.ExpectedOutput("Apps/Using", BuildOptions.Default), failed.Output);
         Assert.Contains("Unhandled exception. System.InvalidOperationException: unhandled", failed.Error);
 
         // What follows "--" is for the program.
         TestEnvironment.CommandLineResult chosen = TestEnvironment.CommandLine(
-            TestEnvironment.ProgramDirectory("Python/FloatErrors"), "--target", "python", "--platform", platform, "-o", FreshDirectory("arguments-" + platform), "--run", "--quiet", "--", "single");
+            TestEnvironment.ProgramDirectory("Python/FloatErrors"), "--compiler", PythonTestEnvironment.Compiler(platform), "-o", FreshDirectory("arguments-" + platform), "--run", "--quiet", "--", "single");
         Assert.Equal(0, chosen.ExitCode);
         Assert.Equal("before\nsingle: 1\nfinally\n", chosen.Output);
     }
 
     [Theory]
-    [InlineData("python", "win-11 x64", "cs2x: Target 'python' does not support platform 'win-11 x64', which is a native platform. It supports Python platforms (Python 3 as python-3.4, Python 2.7 as python-2.7) only.")]
-    [InlineData("python", "wasm-2.0", "cs2x: Target 'python' does not support platform 'wasm-2.0', which is a hosted platform.")]
-    [InlineData("python", "es-2015", "cs2x: Target 'python' does not support platform 'es-2015', which is a general JavaScript platform.")]
-    [InlineData("python", "java-25", "cs2x: Target 'python' does not support platform 'java-25', which is a Java platform.")]
-    [InlineData("js", "python-3.4", "cs2x: Target 'js' does not support platform 'python-3.4', which is a Python platform.")]
-    [InlineData("java", "python-2.7", "cs2x: Target 'java' does not support platform 'python-2.7', which is a Python platform.")]
-    [InlineData("c", "python-3.4", "cs2x: Target 'c' does not support platform 'python-3.4', which is a Python platform. It supports native platforms (an operating system on a CPU) and hosted platforms (WebAssembly, asm.js, Native Client) only.")]
-    [InlineData(null, "python-2.7", "cs2x: Target 'c' does not support platform 'python-2.7', which is a Python platform.")]
-    public void A_platform_of_another_target_is_refused(string? target, string platform, string message)
+    [InlineData("wasm-2.0", "cs2x: Target 'python' does not support platform 'wasm-2.0', which is a hosted platform. It supports native platforms (an operating system on a CPU) and the platform hosted (any system) only.")]
+    [InlineData("nacl-37", "cs2x: Target 'python' does not support platform 'nacl-37', which is a hosted platform.")]
+    [InlineData("es6", "cs2x: Target 'python' does not support platform 'es6', which is a JavaScript platform.")]
+    [InlineData("roku-11.5", "cs2x: Target 'python' does not support platform 'roku-11.5', which is a Roku platform.")]
+    public void A_platform_the_target_has_nothing_for_is_refused(string platform, string message)
     {
-        // The platform does not choose the target: each is given on its own, and the two must fit.
-        string directory = FreshDirectory("pair-" + (target ?? "none") + "-" + platform);
-        var arguments = new List<string> { Project, "-o", directory, "--platform", platform };
-        if (target != null) arguments.AddRange(new[] { "--target", target });
-
-        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(arguments.ToArray());
+        // The platform does not choose the target: the compiler does, and the two must fit.
+        string directory = FreshDirectory("pair-" + platform);
+        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(Project, "-o", directory, "--platform", platform, "--compiler", "cpython");
         Assert.Equal(2, refused.ExitCode);
         Assert.Contains(message, refused.Error);
         Assert.False(Directory.Exists(directory), "A rejected command line must not write anything.");
     }
 
+    public static TheoryData<string> Systems()
+    {
+        var data = new TheoryData<string>();
+        foreach (string name in TestEnvironment.SystemNames) data.Add(name);
+        data.Add("hosted");
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(Systems))]
+    public void A_Python_program_is_for_a_system_or_for_any_system_and_for_no_processor(string name)
+    {
+        // --platform is what the program runs on, under the names of the C target; hosted is any system. Python runs
+        // the source on any processor, so "--arch none" and no "--arch" are the same on every platform.
+        Platform platform = TestEnvironment.ProfileWithoutProcessor(name);
+        Assert.Null(PythonCompiler.Target.CannotBuildFor(platform));
+        foreach (string standard in PythonTestEnvironment.StandardNames)
+        {
+            PythonStandard python = PythonTestEnvironment.Standard(standard);
+            string? first = null;
+            foreach (string[] architecture in new[] { Array.Empty<string>(), new[] { "--arch", "none" }, new[] { "--arch", "NONE" } })
+            {
+                string directory = FreshDirectory("for-" + name + "-" + standard + "-" + architecture.Length + (architecture.Length > 0 ? architecture[1] : ""));
+                var arguments = new List<string> { Project, "--compiler", PythonTestEnvironment.Compiler(standard), "-o", directory, "-q", "--platform", name };
+                arguments.AddRange(architecture);
+                TestEnvironment.CommandLineResult written = TestEnvironment.CommandLine(arguments.ToArray());
+                Assert.True(written.ExitCode == 0, written.Error);
+                string text = TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(directory, "HelloWorld.py")));
+                Assert.StartsWith(
+                    "# HelloWorld: generated by CS2X (Python emitter). Do not edit; change the C# source instead.\n" +
+                    $"# Platform: {name} ({platform.SystemDescription}).\n" +
+                    $"# Compiler: cpython-{python.Version} ({python.Description}).\n",
+                    text);
+                Assert.Equal(first ??= text, text);
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(new[] { "--compiler", "cpython", "--platform", "python-3.4" }, "cs2x: 'python-3.4' is not a platform: for the target python it is given as --compiler cpython-3.4. --platform names what the program runs on, a system or a host; the platforms are: ")]
+    [InlineData(new[] { "--platform", "PYTHON-2.7" }, "cs2x: 'PYTHON-2.7' is not a platform: for the target python it is given as --compiler cpython-2.7. --platform names what the program runs on, a system or a host; the platforms are: ")]
+    [InlineData(new[] { "--compiler", "cpython-3.3" }, "cs2x: compiler 'cpython-3.3' is not for target 'python': a Python program is not compiled: the compiler names the Python that runs it (also for --run), and the version of Python it is written in is part of the name. It is --compiler cpython (which is cpython-3.4), cpython-3.4, cpython-2.7.\n")]
+    [InlineData(new[] { "--compiler", "CPython-3" }, "cs2x: compiler 'CPython-3' is not for target 'python': a Python program is not compiled: the compiler names the Python that runs it (also for --run), and the version of Python it is written in is part of the name. It is --compiler cpython (which is cpython-3.4), cpython-3.4, cpython-2.7.\n")]
+    [InlineData(new[] { "--compiler", "cpython", "--std", "python-2.7" }, "cs2x: unknown option '--std'. Run 'cs2x --help' for the options.\n")]
+    [InlineData(new[] { "--compiler", "cpython", "--platform", "hosted", "--arch", "x64" }, "cs2x: option '--arch x64' is not for the target 'python': a Python program is not made for a processor: Python runs the source, on any. Its architecture is --arch none, which is also what it has without the option.\n")]
+    [InlineData(new[] { "--compiler", "cpython-2.7", "--platform", "linux-standard-7", "--arch", "riscv64" }, "cs2x: option '--arch riscv64' is not for the target 'python': a Python program is not made for a processor: Python runs the source, on any. Its architecture is --arch none, which is also what it has without the option.\n")]
+    [InlineData(new[] { "--arch", "ARM64", "--compiler", "cpython" }, "cs2x: option '--arch ARM64' is not for the target 'python': a Python program is not made for a processor: Python runs the source, on any. Its architecture is --arch none, which is also what it has without the option.\n")]
+    [InlineData(new[] { "--compiler", "cpython", "--arch", "hlsl" }, "cs2x: option '--arch hlsl' is for the target hlsl (--compiler fxc or dxc), not for the target 'python'. The processors are: x64, x86, arm64, riscv64. A platform without a processor has none, and so has every platform of the targets java, python. The target hlsl has hlsl, or one version of it (hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1).\n")]
+    public void What_does_not_fit_the_target_is_refused(string[] arguments, string message)
+    {
+        string directory = FreshDirectory("refused-" + string.Join("-", arguments).Replace("--", ""));
+        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(new[] { Project, "-o", directory }.Concat(arguments).ToArray());
+        Assert.Equal(2, refused.ExitCode);
+        Assert.Equal("", refused.Output);
+        Assert.StartsWith(message, refused.Error);
+        Assert.False(Directory.Exists(directory), "A rejected command line must not write anything.");
+    }
+
     [Theory]
     [InlineData("--multi-file", null, "a Python program is always one file")]
-    [InlineData("--compiler", "gcc", "Python is not compiled. --run runs the program with Python")]
-    [InlineData("--compiler", "auto", "Python is not compiled. --run runs the program with Python")]
-    [InlineData("-c", "all", "Python is not compiled. --run runs the program with Python")]
     [InlineData("--gc", "portable", "the garbage collector of a Python program is the one of the Python that runs it")]
     [InlineData("--gc", "boehm", "the garbage collector of a Python program is the one of the Python that runs it")]
     [InlineData("--bdwgc", "somewhere", "the garbage collector of a Python program is the one of the Python that runs it")]
@@ -217,10 +306,10 @@ public sealed class PythonTargetTests
         {
             string directory = FreshDirectory("option-" + option.TrimStart('-').Replace('=', '-') + (value == null ? "" : "-" + value) + (targetFirst ? "" : "-after"));
             var arguments = new List<string> { Project, "-o", directory };
-            if (targetFirst) arguments.AddRange(new[] { "--target", "python" });
+            if (targetFirst) arguments.AddRange(new[] { "--compiler", "cpython" });
             arguments.Add(option);
             if (value != null) arguments.Add(value);
-            if (!targetFirst) arguments.AddRange(new[] { "--target", "python" });
+            if (!targetFirst) arguments.AddRange(new[] { "--compiler", "cpython" });
 
             TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(arguments.ToArray());
             Assert.Equal(2, refused.ExitCode);
@@ -234,20 +323,20 @@ public sealed class PythonTargetTests
     {
         string arrays = TestEnvironment.ProgramDirectory("Apps/Arrays");
         string plain = FreshDirectory("no-options");
-        Assert.Equal(0, TestEnvironment.CommandLine(arrays, "--target", "python", "-o", plain, "-q").ExitCode);
+        Assert.Equal(0, TestEnvironment.CommandLine(arrays, "--compiler", "cpython", "-o", plain, "-q").ExitCode);
         string plainText = TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(plain, "Arrays.py")));
         Assert.Contains("\ncs2x_debug = False\n", plainText);
         Assert.Contains("\n" + PythonEmitter.ProgramMarker + "\n", plainText);
 
         // --single-file is what a Python program always is, and a local of Python has no value before it is assigned: neither changes a line.
         string same = FreshDirectory("same-options");
-        TestEnvironment.CommandLineResult written = TestEnvironment.CommandLine(arrays, "--target", "python", "--output", same, "--single-file", "--stack-nulling", "-q");
+        TestEnvironment.CommandLineResult written = TestEnvironment.CommandLine(arrays, "--compiler", "cpython", "--output", same, "--single-file", "--stack-nulling", "-q");
         Assert.Equal(0, written.ExitCode);
         Assert.Equal("", written.Output);
         Assert.Equal(plainText, TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(same, "Arrays.py"))));
 
         string all = FreshDirectory("common-options");
-        Assert.Equal(0, TestEnvironment.CommandLine(arrays, "--target", "python", "--output", all, "--checks", "--stack-nulling", "--debug", "-q").ExitCode);
+        Assert.Equal(0, TestEnvironment.CommandLine(arrays, "--compiler", "cpython", "--output", all, "--checks", "--stack-nulling", "--debug", "-q").ExitCode);
         string checkedText = TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(all, "Arrays.py")));
         Assert.Contains("\ncs2x_debug = True\n", checkedText);
         Assert.Matches(@"(?<!def )cs2x_(?:element|element_nn|index_nn)\(", checkedText);
@@ -259,28 +348,27 @@ public sealed class PythonTargetTests
     {
         TestEnvironment.CommandLineResult targets = TestEnvironment.CommandLine("targets");
         Assert.Equal(0, targets.ExitCode);
-        Assert.Contains("\npython        Python source: one file that Python 3 or Python 2.7 runs; for Python platforms (Python 3 as python-3.4, Python 2.7 as python-2.7)\n", targets.Output);
-        Assert.Contains("\nWithout --target: c.\n", targets.Output);
+        Assert.Contains("\npython        Python source: one file that Python 3 or Python 2.7 runs; for native platforms (an operating system on a CPU) and the platform hosted (any system); architecture (--arch): none; named by: --compiler cpython; versions (--compiler): cpython-3.4, cpython-2.7\n", targets.Output);
+        Assert.Contains("\nThe compiler names the target. Without --compiler: c.\n", targets.Output);
+        Assert.Contains("\nFor the target python, --compiler cpython is cpython-3.4 (Python 3, version 3.4 and later).\n", targets.Output);
 
         TestEnvironment.CommandLineResult platforms = TestEnvironment.CommandLine("platforms");
         Assert.Equal(0, platforms.ExitCode);
-        Assert.Contains("\n" + TestEnvironment.PlatformLine("python-3.4", "Python 3, version 3.4 and later, on a PC (Windows, Linux, macOS); for the target python") + "\n", platforms.Output);
-        Assert.Contains("\n" + TestEnvironment.PlatformLine("python-2.7", "Python 2.7, on a PC (Windows, Linux, macOS); for the target python") + "\n", platforms.Output);
-        Assert.Contains("\nWithout --platform, for the target python: python-3.4.\n", platforms.Output);
+        Assert.DoesNotContain("\npython-", platforms.Output);
+        Assert.DoesNotContain("for the target python:", platforms.Output);
+        Assert.Contains("A program of the targets java, python is for no processor on any of them (--arch none).", platforms.Output);
 
         TestEnvironment.CommandLineResult help = TestEnvironment.CommandLine("--help");
-        Assert.Contains("python (Python source: one file", help.Output);
-        Assert.Contains("python-3.4", help.Output);
-        Assert.Contains("python-2.7", help.Output);
+        Assert.Contains("cpython, cpython-3.4 or cpython-2.7: Python source, one", help.Output);
         Assert.Contains(PythonRunner.Python3Variable, help.Output);
         Assert.Contains(PythonRunner.Python2Variable, help.Output);
 
         TestEnvironment.CommandLineResult toolchains = TestEnvironment.CommandLine("toolchains");
-        foreach (PythonPlatform platform in PlatformCatalog.All.OfType<PythonPlatform>())
+        foreach (PythonStandard platform in LanguageStandards.All.OfType<PythonStandard>())
         {
             PythonInterpreter? python = PythonRunner.Find(platform);
-            if (python != null) Assert.Contains($"\npython ({platform.FullName}): {python.Path} (Python {python.Version}); runs the target python\n", toolchains.Output);
-            else Assert.Contains($"\npython ({platform.FullName}): not found. ", toolchains.Output);
+            if (python != null) Assert.Contains($"\n{PythonCompiler.Target.WordOf(platform)}: {python.Path} (Python {python.Version}); runs the target python\n", toolchains.Output);
+            else Assert.Contains($"\n{PythonCompiler.Target.WordOf(platform)}: not found. ", toolchains.Output);
         }
     }
 
@@ -300,7 +388,7 @@ public sealed class PythonTargetTests
 
         // Through the command line: errors in the program, and nothing is written.
         string directory = FreshDirectory("refused-" + Path.GetFileName(program));
-        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(TestEnvironment.ProgramDirectory(program), "--target", "python", "-o", directory);
+        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(TestEnvironment.ProgramDirectory(program), "--compiler", "cpython", "-o", directory);
         Assert.Equal(1, refused.ExitCode);
         Assert.Contains("error " + id + ": ", refused.Error);
         Assert.EndsWith(" error(s). No Python was generated.\n", refused.Error);
@@ -456,18 +544,20 @@ public sealed class PythonTargetTests
     [Fact]
     public void A_program_started_with_the_other_Python_says_so_and_ends_with_exit_code_70()
     {
-        PythonInterpreter? python3 = PythonRunner.Find(PythonTestEnvironment.Platform(Python3));
-        PythonInterpreter? python2 = PythonRunner.Find(PythonTestEnvironment.Platform(Python2));
+        PythonInterpreter? python3 = PythonRunner.Find(PythonTestEnvironment.Standard(Python3));
+        PythonInterpreter? python2 = PythonRunner.Find(PythonTestEnvironment.Standard(Python2));
         Assert.Equal(70, PythonEmitter.WrongPythonExitCode);
 
         // The check is the first thing a program does, in syntax both Pythons read, so the other one gets as far as the check.
-        foreach (string platform in PythonTestEnvironment.PlatformNames)
+        foreach (string platform in PythonTestEnvironment.StandardNames)
         {
             string text = PythonTestEnvironment.Source(PythonTestEnvironment.Transpile("Apps/HelloWorld", BuildOptions.Default, platform));
             string[] lines = text.Split('\n');
-            Assert.Equal("import sys", lines[2]);
-            Assert.Equal(platform == Python3 ? "if sys.version_info[0] != 3 or sys.version_info < (3, 4):" : "if sys.version_info[0] != 2 or sys.version_info < (2, 7):", lines[3]);
-            Assert.Equal("    sys.exit(70)", lines[5]);
+            Assert.StartsWith("# Platform: ", lines[1]);
+            Assert.Equal($"# Compiler: {PythonTestEnvironment.Compiler(platform)} ({PythonTestEnvironment.Standard(platform).Description}).", lines[2]);
+            Assert.Equal("import sys", lines[3]);
+            Assert.Equal(platform == Python3 ? "if sys.version_info[0] != 3 or sys.version_info < (3, 4):" : "if sys.version_info[0] != 2 or sys.version_info < (2, 7):", lines[4]);
+            Assert.Equal("    sys.exit(70)", lines[6]);
         }
 
         Assert.SkipWhen(python3 == null || python2 == null, "Both Python 3 and Python 2.7 are needed to start a program with the wrong one.");
@@ -480,7 +570,7 @@ public sealed class PythonTargetTests
                 ProcessResult run = PythonRunner.Run(other, compiled.Emit!, null, TimeSpan.FromMinutes(1));
                 Assert.Equal(70, run.ExitCode);
                 Assert.Equal("", run.StandardOutput);
-                Assert.Equal($"This program was built for {platform} and cannot run on Python {other.Major}.{other.Minor}.\n", TestEnvironment.NormalizeNewlines(run.StandardError));
+                Assert.Equal($"This program was built for {PythonTestEnvironment.Compiler(platform)} and cannot run on Python {other.Major}.{other.Minor}.\n", TestEnvironment.NormalizeNewlines(run.StandardError));
             }
         }
     }

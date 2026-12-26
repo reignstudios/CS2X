@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using System.Runtime.Versioning;
 using CS2X.Core.Platforms;
+using CS2X.Core.Targets;
 using Microsoft.Win32;
 
 namespace CS2X.Emitter.Python;
@@ -26,7 +27,7 @@ public sealed class PythonInterpreter
     public string Version => string.Format(CultureInfo.InvariantCulture, "{0}.{1}.{2}", Major, Minor, Micro);
 
     /// <summary>True when a program built for <paramref name="platform"/> runs on this Python: the same major version, and not an older one.</summary>
-    public bool Runs(PythonPlatform platform)
+    public bool Runs(PythonStandard platform)
     {
         if (Major != platform.Major) return false;
         return platform.Major == 2 ? Minor == platform.Minor : Minor >= platform.Minor;
@@ -68,13 +69,13 @@ public static class PythonRunner
     private static string VariableName(int major) => major == 2 ? Python2Variable : Python3Variable;
 
     /// <summary>The Python that runs programs of <paramref name="platform"/>, or null when this machine has none.</summary>
-    public static PythonInterpreter? Find(PythonPlatform platform)
+    public static PythonInterpreter? Find(PythonStandard platform)
     {
         string key = platform.Name + "|" + Pinned(platform.Major);
         return Found.GetOrAdd(key, _ => Search(platform));
     }
 
-    private static PythonInterpreter? Search(PythonPlatform platform)
+    private static PythonInterpreter? Search(PythonStandard platform)
     {
         string? pinned = Pinned(platform.Major);
         if (pinned != null)
@@ -197,14 +198,14 @@ public static class PythonRunner
     }
 
     /// <summary>Why there is no Python for a platform, for a message.</summary>
-    public static string MissingMessage(PythonPlatform platform)
+    public static string MissingMessage(PythonStandard platform)
     {
         string? pinned = Pinned(platform.Major);
         string variable = VariableName(platform.Major);
         string wanted = platform.Major == 2 ? "Python 2.7" : $"Python {platform.Version} or later";
         return pinned != null
             ? $"{variable} is '{pinned}', which is not {wanted} (the variable names the Python executable, or the folder it is in)."
-            : $"{wanted} was not found (set {variable} to its executable, or the folder it is in); it runs programs of the platform {platform.Name}.";
+            : $"{wanted} was not found (set {variable} to its executable, or the folder it is in); it runs programs of --compiler {PythonCompiler.Target.WordOf(platform)}.";
     }
 
     /// <summary>
@@ -213,7 +214,7 @@ public static class PythonRunner
     /// </summary>
     public static ProcessResult Run(PythonEmitResult emit, IEnumerable<string>? arguments = null, TimeSpan? timeout = null, string? workingDirectory = null)
     {
-        PythonInterpreter python = Find(emit.Platform) ?? throw new PythonEmitException(MissingMessage(emit.Platform));
+        PythonInterpreter python = Find(emit.Standard) ?? throw new PythonEmitException(MissingMessage(emit.Standard));
         return Run(python, emit, arguments, timeout, workingDirectory);
     }
 

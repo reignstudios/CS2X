@@ -184,11 +184,11 @@ public static class HlslToolchain
     {
         if (choice == HlslCompilerChoice.Dxc && !version.UsesDxc)
         {
-            return $"dxc does not compile HLSL {version.Name}: it compiles HLSL 6.0, and fxc compiles every version before it. Leave --compiler out, or give --compiler fxc.";
+            return $"dxc does not compile HLSL {version.Name}: it compiles HLSL 6.0, and fxc compiles every version before it. Give --compiler fxc, or --arch hlsl-6.0.";
         }
         if (choice == HlslCompilerChoice.Fxc && version.UsesDxc)
         {
-            return $"fxc does not compile HLSL {version.Name}: it compiles HLSL 1.1 to 5.1, and dxc compiles HLSL 6.0. Leave --compiler out, or give --compiler dxc.";
+            return $"fxc does not compile HLSL {version.Name}: it compiles HLSL 1.1 to 5.1, and dxc compiles HLSL 6.0. Give --compiler dxc, or a version up to --arch hlsl-5.1.";
         }
         return null;
     }

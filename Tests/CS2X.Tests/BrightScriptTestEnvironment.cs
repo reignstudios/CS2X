@@ -11,7 +11,7 @@ namespace CS2X.Tests;
 ///
 /// A program runs in brs-node, the BrightScript Simulation Engine, which simulates Roku OS on
 /// node.js; Roku has no emulator that runs on a PC, and the tests have no Roku device. It is
-/// found as "cs2x --target brightscript --run" finds it (BrightScriptRunner: the environment
+/// found as "cs2x --compiler brightscript --run" finds it (BrightScriptRunner: the environment
 /// variable CS2X_BRS, else brs-cli on PATH; node.js through CS2X_NODE, else PATH). Without it
 /// the tests that run a program report as skipped, never as passed; the tests that only look
 /// at the generated BrightScript need nothing.

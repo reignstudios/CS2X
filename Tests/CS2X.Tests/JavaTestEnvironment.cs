@@ -10,7 +10,7 @@ namespace CS2X.Tests;
 /// combination of options, building it into a .jar with the Java compiler of the JDK, and
 /// running it with the Java virtual machine of the same JDK.
 ///
-/// The JDK is found as "cs2x --target java --run" finds it (JavaToolchain.Find: the environment
+/// The JDK is found as "cs2x --compiler javac --run" finds it (JavaToolchain.Find: the environment
 /// variable CS2X_JDK, else JAVA_HOME, else javac on PATH). Without it, or with one that is older
 /// than the release the sources are written for, the tests that build a program report as
 /// skipped, with the reason, never as passed; the tests that only look at the generated Java
@@ -30,8 +30,6 @@ internal static class JavaTestEnvironment
 
     /// <summary>Where the Java of the test programs is written: artifacts/tests/java.</summary>
     public static string ArtifactsDirectory => Path.Combine(TestEnvironment.ArtifactsDirectory, "java");
-
-    public static JavaPlatform Platform(string name) => Assert.IsAssignableFrom<JavaPlatform>(TestEnvironment.FindPlatform(name));
 
     public static JavaEmitterOptions Options(BuildOptions options, Platform? platform = null, bool debug = false)
     {

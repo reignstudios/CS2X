@@ -30,14 +30,14 @@ public static class BrightScriptCompiler
     public const string DefaultPlatformName = "roku-11.5";
 
     /// <summary>
-    /// The platform of "cs2x --target brightscript" without "--platform": Roku OS 11.5 and
+    /// The platform of "cs2x --compiler brightscript" without "--platform": Roku OS 11.5 and
     /// later. It is not the machine CS2X runs on, as it is for C: a BrightScript program runs
     /// on a Roku device.
     /// </summary>
     public static RokuPlatform DefaultPlatform { get; } = (RokuPlatform)PlatformCatalog.Find(DefaultPlatformName)!;
 
     /// <summary>
-    /// The target of this pipeline, as "cs2x --target" names it: BrightScript. It is for Roku
+    /// The target of this pipeline: BrightScript. It is for Roku
     /// platforms (Roku OS from a version on) and for nothing else.
     /// </summary>
     public static Target Target { get; } = new(
@@ -45,7 +45,15 @@ public static class BrightScriptCompiler
         "BrightScript source: a Roku channel with one source file, which a Roku device runs",
         "Roku platforms (Roku OS from a version on: roku-11.5, roku-9.4, roku-7.1)",
         platform => platform is RokuPlatform,
-        DefaultPlatform) { CoreLibrary = "CS2X.CoreLib.BrightScript" };
+        DefaultPlatform)
+    {
+        CoreLibrary = "CS2X.CoreLib.BrightScript",
+        Compilers = new[] { CompilerName },
+        CompilerWords = "BrightScript is compiled by the Roku device that runs the channel, and brs-node, which is BrightScript on a PC, runs the program (--run)"
+    };
+
+    /// <summary>What "cs2x --compiler" names for this target: BrightScript, which a Roku device compiles and runs, and brs-node runs on a PC for "--run".</summary>
+    public const string CompilerName = "brightscript";
 
     public const string EmitErrorId = "CS2X7001";
 

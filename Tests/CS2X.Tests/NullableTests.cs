@@ -306,7 +306,7 @@ public sealed class NullableTests
         string directory = Path.Combine(TestEnvironment.RepositoryRoot, "artifacts", "tests", "refused-nullable-" + target);
         if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
 
-        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(project, "--target", target, "-o", directory);
+        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(new[] { project }.Concat(TestEnvironment.CompilerArguments(target)).Concat(new[] { "-o", directory }).ToArray());
         Assert.Equal(1, refused.ExitCode);
         Assert.Contains(
             "error CS2X1009: '<Nullable>enable</Nullable>' in project 'NullableProject' is not supported by CS2X: there are no nullable reference types, " +

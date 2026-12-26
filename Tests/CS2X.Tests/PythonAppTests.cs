@@ -6,7 +6,7 @@ namespace CS2X.Tests;
 /// End-to-end tests of the Python target: every application under Tests/Apps, the same ones
 /// the C, JavaScript and Java targets are tested with (but the one that is about the wrap of
 /// 64-bit integers, PythonTestEnvironment.AppNames), is transpiled to Python
-/// ("cs2x --target python") for each of the two platforms, run with the Python of that
+/// ("cs2x --compiler cpython") for each of the two platforms, run with the Python of that
 /// platform (Python 3 for python-3.4, Python 2.7 for python-2.7), and its output and exit code
 /// compared with the expected ones. The expected output is the one of the C target, except
 /// where the Python target differs from .NET and says so (expected.python.txt,
@@ -28,7 +28,7 @@ public sealed class PythonAppTests
     {
         foreach (string app in PythonTestEnvironment.AppNames())
         {
-            foreach (string platform in PythonTestEnvironment.PlatformNames) yield return new TheoryDataRow<string, string>(app, platform);
+            foreach (string platform in PythonTestEnvironment.StandardNames) yield return new TheoryDataRow<string, string>(app, platform);
         }
     }
 
@@ -60,7 +60,7 @@ public sealed class PythonOptionAppTests
 
     public static IEnumerable<TheoryDataRow<string, string, string>> Programs()
     {
-        foreach (string platform in PythonTestEnvironment.PlatformNames)
+        foreach (string platform in PythonTestEnvironment.StandardNames)
         {
             foreach (string app in PythonTestEnvironment.AppNames())
             {
@@ -107,7 +107,7 @@ public sealed class PythonThreadAppTests
             .Concat(new[] { "Python/ThreadPlaces", "Python/Locks" });
         foreach (string program in programs)
         {
-            foreach (string platform in PythonTestEnvironment.PlatformNames)
+            foreach (string platform in PythonTestEnvironment.StandardNames)
             {
                 yield return new TheoryDataRow<string, string, string>(program, BuildOptions.Default.Name, platform);
                 yield return new TheoryDataRow<string, string, string>(program, BuildOptions.Checks.Name, platform);

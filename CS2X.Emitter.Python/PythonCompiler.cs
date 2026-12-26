@@ -26,26 +26,42 @@ public sealed class PythonCompileResult
 /// <summary>The whole Python pipeline for one project: front end, then the Python emitter.</summary>
 public static class PythonCompiler
 {
-    /// <summary>The name of the Python platform a program gets when it names none.</summary>
-    public const string DefaultPlatformName = "python-3.4";
+    /// <summary>The name of the standard a program gets when it names none: Python 3, from 3.4 on.</summary>
+    public const string DefaultStandardName = "python-3.4";
+
+    /// <summary>The standard of "cs2x --compiler cpython", which is "cpython-3.4": Python 3, from version 3.4 on.</summary>
+    public static PythonStandard DefaultStandard { get; } = (PythonStandard)LanguageStandards.Find(DefaultStandardName)!;
 
     /// <summary>
-    /// The platform of "cs2x --target python" without "--platform": Python 3, from version 3.4
-    /// on. It is not the machine CS2X runs on, as it is for C: a Python program runs in a
-    /// Python interpreter.
+    /// What "cs2x --compiler" names for this target: CPython, the Python of python.org, which
+    /// runs the program (also for "--run"); with a version behind it (cpython-3.4, cpython-2.7)
+    /// the version of Python the program is written in. Another implementation of Python would
+    /// be another name beside it; none exists yet. The one place the name is.
     /// </summary>
-    public static PythonPlatform DefaultPlatform { get; } = (PythonPlatform)PlatformCatalog.Find(DefaultPlatformName)!;
+    public const string CompilerName = "cpython";
 
     /// <summary>
-    /// The target of this pipeline, as "cs2x --target" names it: Python. It is for Python
-    /// platforms (Python 3 from a version on, or Python 2.7) and for nothing else.
+    /// The target of this pipeline: Python. Its platforms are the
+    /// systems, as for C, and "hosted" for any system; without "--platform" a program is for the
+    /// system of the machine that builds. The version of the language is part of the name of
+    /// its compiler ("cs2x --compiler cpython-2.7"), never a platform. Its architecture is none
+    /// on every platform: Python runs the source, and no processor does.
     /// </summary>
     public static Target Target { get; } = new(
         "python",
         "Python source: one file that Python 3 or Python 2.7 runs",
-        "Python platforms (Python 3 as python-3.4, Python 2.7 as python-2.7)",
-        platform => platform is PythonPlatform,
-        DefaultPlatform) { CoreLibrary = "CS2X.CoreLib.Python" };
+        Target.SystemsAndHosted,
+        Target.IsSystemOrHosted)
+    {
+        CoreLibrary = "CS2X.CoreLib.Python",
+        Standards = LanguageStandards.All.OfType<PythonStandard>().ToArray(),
+        DefaultStandard = DefaultStandard,
+        StandardIn = StandardPlace.Compiler,
+        Architecture = BuildSelection.NoArchitectureName,
+        ArchitectureWords = "a Python program is not made for a processor: Python runs the source, on any",
+        Compilers = new[] { CompilerName },
+        CompilerWords = "a Python program is not compiled: the compiler names the Python that runs it (also for --run), and the version of Python it is written in is part of the name"
+    };
 
     public const string EmitErrorId = "CS2X6001";
 

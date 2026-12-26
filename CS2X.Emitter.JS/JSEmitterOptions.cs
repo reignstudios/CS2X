@@ -12,6 +12,12 @@ public sealed class JSEmitterOptions
     public Platform? Platform { get; set; }
 
     /// <summary>
+    /// The one engine the program is for, which "cs2x --compiler js-chrome-41" names, or null
+    /// for a program for every engine that has the level of the platform ("cs2x --compiler js").
+    /// </summary>
+    public JSEngine? Engine { get; set; }
+
+    /// <summary>
     /// A debug build ("cs2x --debug"): the program says once, on standard error, when it calls
     /// something that does nothing on this target (GC.Collect).
     /// </summary>
@@ -53,11 +59,12 @@ public sealed class JSEmitterOptions
 /// <summary>The files an emit produced.</summary>
 public sealed class JSEmitResult
 {
-    public JSEmitResult(string outputDirectory, string programName, JavaScriptPlatform platform, string scriptFile)
+    public JSEmitResult(string outputDirectory, string programName, JavaScriptPlatform platform, JSEngine? engine, string scriptFile)
     {
         OutputDirectory = outputDirectory;
         ProgramName = programName;
         Platform = platform;
+        Engine = engine;
         ScriptFile = scriptFile;
     }
 
@@ -66,6 +73,9 @@ public sealed class JSEmitResult
 
     /// <summary>The platform the program was emitted for.</summary>
     public JavaScriptPlatform Platform { get; }
+
+    /// <summary>The one engine the program was emitted for, or null for a program for every engine of the platform.</summary>
+    public JSEngine? Engine { get; }
 
     /// <summary>The program: one JavaScript file, as a full path. It runs with "node file" and loads with a script tag.</summary>
     public string ScriptFile { get; }

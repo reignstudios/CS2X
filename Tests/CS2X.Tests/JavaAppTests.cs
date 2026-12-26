@@ -4,7 +4,7 @@ namespace CS2X.Tests;
 
 /// <summary>
 /// End-to-end tests of the Java target: every application under Tests/Apps, the same ones the
-/// C and JavaScript targets are tested with, is transpiled to Java ("cs2x --target java"),
+/// C and JavaScript targets are tested with, is transpiled to Java ("cs2x --compiler javac"),
 /// built into a .jar with the Java compiler of the JDK, run with its Java virtual machine, and
 /// its output and exit code compared with expected.txt and exitcode.txt. The expected output is
 /// the one of the C target: a program prints the same on every target.

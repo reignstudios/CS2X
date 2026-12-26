@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using CS2X.Core;
 using CS2X.Core.Platforms;
+using CS2X.Core.Targets;
 using CS2X.Emitter.BrightScript;
 using CS2X.Emitter.C;
 using CS2X.Emitter.C.Toolchain;
@@ -64,7 +65,9 @@ public sealed class DocsTests
     {
         // The other tests are only worth something when these two lists are what the command line accepts.
         IReadOnlyList<string> options = Options();
-        Assert.Contains("--target", options);
+        Assert.Contains("--compiler", options);
+        Assert.Contains("--source-only", options);
+        Assert.Contains("--target", options); // the graphics API of a shader build
         Assert.Contains("-o", options);
         Assert.Contains("--thread-emulation=nested", options);
         Assert.True(options.Count >= 24, "Options found: " + string.Join(" ", options));
@@ -126,13 +129,20 @@ public sealed class DocsTests
             .Concat(PlatformCatalog.Names)
             .Concat(CToolchainLocator.KnownNames)
             .Concat(CToolchainLocator.HostedNames)
+            // Every word that names a target as its compiler, and every word that carries the version of a language:
+            // in the name of the compiler (javac-25, cpython-2.7) or in the architecture (hlsl-3.0).
+            .Concat(CS2X.CLI.Program.Targets.SelectMany(target => target.Compilers))
+            .Concat(CS2X.CLI.Program.Targets.Where(target => target.StandardIn != StandardPlace.None).SelectMany(target => target.Standards.Select(standard => target.WordOf(standard))))
+            .Concat(CS2X.CLI.Program.Targets.SelectMany(target => target.GraphicsApis.Select(api => api.Name)))
+            .Concat(new[] { BuildSelection.NoArchitectureName, "hlsl" })
             .Concat(new[] { "auto", JavaToolchain.CompilerName, "fxc", "dxc", CEmitter.PortableCollector, CEmitter.BoehmCollector, "stackful", "nested", "speed", "memory" });
         foreach (string name in names)
         {
             if (!docs.Contains("`" + name + "`", StringComparison.Ordinal)) missing.Add(name);
         }
 
-        // The platforms are seven tables (native, hosted, JavaScript, Java, Python, Roku and HLSL): a row for each, and no row for a platform that does not exist.
+        // The platforms are five tables (native, hosted, the one for any system, JavaScript and Roku): a row for each, and no row for a platform that does not exist.
+        // The version of a language is no platform, so the versions of Java, Python and HLSL have no row there.
         // A name whose processors differ in what the table says has a row for each of them, one after the other.
         int start = docs.IndexOf("\n## Platforms\n", StringComparison.Ordinal);
         int end = docs.IndexOf("\n## Compilers\n", StringComparison.Ordinal);

@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using CS2X.Core.Platforms;
+using CS2X.Core.Targets;
 using CS2X.Emitter.Python;
 using Xunit;
 
@@ -7,11 +8,11 @@ namespace CS2X.Tests;
 
 /// <summary>
 /// What the tests of the Python target share: transpiling a test program to Python once per
-/// platform and combination of options, and running it with the Python of its platform.
+/// standard and combination of options, and running it with the Python of its standard.
 ///
-/// A Python is found as "cs2x --target python --run" finds it (PythonRunner.Find: the
+/// A Python is found as "cs2x --compiler cpython --run" finds it (PythonRunner.Find: the
 /// environment variable CS2X_PYTHON3 or CS2X_PYTHON2, else the registry on Windows, else PATH).
-/// The two platforms need two Pythons. Without the one of a platform the tests that run a
+/// The two platforms need two Pythons. Without the one of a standard the tests that run a
 /// program for it report as skipped, never as passed; the tests that only look at the
 /// generated Python need none.
 ///
@@ -35,16 +36,19 @@ internal static class PythonTestEnvironment
     /// <summary>Where the Python of the test programs is written: artifacts/tests/python.</summary>
     public static string ArtifactsDirectory => Path.Combine(TestEnvironment.ArtifactsDirectory, "python");
 
-    /// <summary>The platforms of the target, by name: the default one first.</summary>
-    public static IReadOnlyList<string> PlatformNames { get; } = new[] { "python-3.4", "python-2.7" };
+    /// <summary>The standards of the target, by name: the default one first.</summary>
+    public static IReadOnlyList<string> StandardNames { get; } = new[] { "python-3.4", "python-2.7" };
 
-    public static PythonPlatform Platform(string name) => Assert.IsAssignableFrom<PythonPlatform>(TestEnvironment.FindPlatform(name));
+    public static PythonStandard Standard(string name) => Assert.IsType<PythonStandard>(LanguageStandards.Find(name));
 
-    public static PythonEmitterOptions Options(BuildOptions options, Platform? platform = null, bool debug = false)
+    /// <summary>What the command line takes for a standard of the target: the compiler with the version in its name, "cpython-2.7" for "python-2.7".</summary>
+    public static string Compiler(string standard) => PythonCompiler.Target.WordOf(Standard(standard));
+
+    public static PythonEmitterOptions Options(BuildOptions options, PythonStandard? standard = null, bool debug = false)
     {
         return new PythonEmitterOptions
         {
-            Platform = platform,
+            Standard = standard,
             Debug = debug,
             NullChecks = options.NullChecks,
             BoundsChecks = options.BoundsChecks,
@@ -55,36 +59,36 @@ internal static class PythonTestEnvironment
         };
     }
 
-    private static string Folder(string program, BuildOptions options, string platform, bool debug)
+    private static string Folder(string program, BuildOptions options, string standard, bool debug)
     {
         return Path.GetFileName(TestEnvironment.ProgramDirectory(program))
             + (options.IsDefault ? "" : "-" + options.Name)
             + (debug ? "-debug" : "")
-            + (platform == PythonCompiler.DefaultPlatformName ? "" : "-" + platform);
+            + (standard == PythonCompiler.DefaultStandardName ? "" : "-" + standard);
     }
 
     /// <summary>
-    /// Transpiles a program ("Apps/Name", "Options/Name") to Python, once per platform,
+    /// Transpiles a program ("Apps/Name", "Options/Name") to Python, once per standard,
     /// combination of options and debug: artifacts/tests/python/Arrays-bounds-checks-python-2.7.
     /// </summary>
-    public static PythonCompileResult Transpile(string program, BuildOptions options, string platform = PythonCompiler.DefaultPlatformName, bool debug = false)
+    public static PythonCompileResult Transpile(string program, BuildOptions options, string standard = PythonCompiler.DefaultStandardName, bool debug = false)
     {
-        string folder = Folder(program, options, platform, debug);
+        string folder = Folder(program, options, standard, debug);
         return Transpiled.GetOrAdd(folder, _ => new Lazy<PythonCompileResult>(() =>
         {
             string output = Path.Combine(ArtifactsDirectory, folder);
             if (Directory.Exists(output)) Directory.Delete(output, recursive: true);
-            return PythonCompiler.Compile(TestEnvironment.ProgramDirectory(program), output, Options(options, Platform(platform), debug));
+            return PythonCompiler.Compile(TestEnvironment.ProgramDirectory(program), output, Options(options, Standard(standard), debug));
         })).Value;
     }
 
-    public static void SkipWithoutPython(string platform)
+    public static void SkipWithoutPython(string standard)
     {
-        PythonPlatform python = Platform(platform);
+        PythonStandard python = Standard(standard);
         Assert.SkipWhen(PythonRunner.Find(python) == null, PythonRunner.MissingMessage(python));
     }
 
-    /// <summary>Runs a transpiled program with the Python of its platform.</summary>
+    /// <summary>Runs a transpiled program with the Python of its standard.</summary>
     public static ProcessResult Run(PythonCompileResult compiled, params string[] arguments)
     {
         Assert.True(compiled.Success, "Transpiling failed:\n" + string.Join("\n", compiled.Diagnostics));
@@ -175,19 +179,19 @@ internal static class PythonTestEnvironment
     }
 
     /// <summary>
-    /// Runs a program on one platform and compares what it printed and its exit code with the
+    /// Runs a program on one standard and compares what it printed and its exit code with the
     /// expected ones. <paramref name="expectedName"/> names another file of the folder of the
     /// program ("expected.unchecked"), for a program whose output on Python is one the C target
     /// has a file for.
     /// </summary>
-    public static void AssertRuns(string program, BuildOptions options, string platform, string? expectedName = null)
+    public static void AssertRuns(string program, BuildOptions options, string standard, string? expectedName = null)
     {
-        PythonCompileResult compiled = Transpile(program, options, platform);
+        PythonCompileResult compiled = Transpile(program, options, standard);
         Assert.True(compiled.Success, "Transpiling failed:\n" + string.Join("\n", compiled.Diagnostics));
-        Assert.Equal(platform, compiled.Emit!.Platform.FullName);
+        Assert.Equal(standard, compiled.Emit!.Standard.Name);
         AssertFiles(compiled.Emit);
 
-        SkipWithoutPython(platform);
+        SkipWithoutPython(standard);
         ProcessResult run = Run(compiled);
         string expected = expectedName == null
             ? ExpectedOutput(program, options)

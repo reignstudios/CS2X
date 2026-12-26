@@ -25,12 +25,12 @@ public sealed class CoreLibraryTargetTests
     // ---- Stopwatch and TimeSpan ----------------------------------------------------------------------
 
     [Theory]
-    [InlineData("es-2015")]
-    [InlineData("node-4")]
-    public void JavaScript_measures_time_and_prints_a_TimeSpan_as_dotnet_does(string platform)
+    [InlineData(null)] // --compiler js: a program for every engine
+    [InlineData("node-4")] // --compiler js-node-4
+    public void JavaScript_measures_time_and_prints_a_TimeSpan_as_dotnet_does(string? engine)
     {
         JSTestEnvironment.SkipWithoutNode();
-        JSTestEnvironment.AssertRuns(Stopwatch, BuildOptions.Default, platform);
+        JSTestEnvironment.AssertRuns(Stopwatch, BuildOptions.Default, engine);
     }
 
     [Fact]

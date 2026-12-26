@@ -129,7 +129,7 @@ public sealed class SolutionTests
     public void The_programs_of_a_solution_are_those_of_the_target()
     {
         // No project of the solution references the core library of HLSL.
-        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(Path.Combine(Paths, "Paths.slnx"), "--target", "hlsl", "-o", Output("hlsl"));
+        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(Path.Combine(Paths, "Paths.slnx"), "--compiler", "fxc", "-o", Output("hlsl"));
         Assert.Equal(1, refused.ExitCode);
         Assert.Contains("has no program for the target 'hlsl': such a program is a project that references the core library CS2X.CoreLib.HLSL.", refused.Error);
 

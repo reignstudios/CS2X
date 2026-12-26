@@ -27,25 +27,57 @@ public sealed class HlslCompileResult
 /// <summary>The whole HLSL pipeline for one project: front end, then the HLSL emitter.</summary>
 public static class HlslCompiler
 {
-    /// <summary>The name of the HLSL platform a project gets when it names none.</summary>
-    public const string DefaultPlatformName = "hlsl-5.0";
+    /// <summary>The name of the standard a project gets when it names none: HLSL 5.0.</summary>
+    public const string DefaultStandardName = "hlsl-5.0";
+
+    /// <summary>The standard of "cs2x --arch hlsl", which is "hlsl-5.0", and of a command line without "--arch": HLSL 5.0, the shader model of Direct3D 11.</summary>
+    public static HlslStandard DefaultStandard { get; } = (HlslStandard)LanguageStandards.Find(DefaultStandardName)!;
 
     /// <summary>
-    /// The platform of "cs2x --target hlsl" without "--platform": HLSL 5.0, the shader model of
-    /// Direct3D 11. It is not the machine CS2X runs on: graphics hardware runs a shader.
+    /// The graphics APIs of "cs2x --target", a table: Direct3D is the one the shaders are
+    /// compiled for today, and the default. Vulkan and OpenGL are known by name and refused as
+    /// not supported yet: each needs output of its own (SPIR-V from dxc, GLSL), and becomes a
+    /// build by its row saying so and the emitter and the toolchain reading
+    /// <see cref="HlslEmitterOptions.Api"/>.
     /// </summary>
-    public static HlslPlatform DefaultPlatform { get; } = (HlslPlatform)PlatformCatalog.Find(DefaultPlatformName)!;
+    public static IReadOnlyList<GraphicsApi> GraphicsApis { get; } = new[]
+    {
+        new GraphicsApi("d3d", "Direct3D", Supported: true),
+        new GraphicsApi("vulkan", "Vulkan", Supported: false),
+        new GraphicsApi("opengl", "OpenGL", Supported: false)
+    };
+
+    /// <summary>The graphics API of a command line without "--target": Direct3D.</summary>
+    public static GraphicsApi DefaultGraphicsApi { get; } = GraphicsApis[0];
+
+    /// <summary>What "cs2x --arch" is for this target: a shader is made for graphics hardware that runs HLSL, not for a processor. With a version behind it (hlsl-3.0) the version of HLSL, since one compiler takes several.</summary>
+    public const string ArchitectureName = "hlsl";
 
     /// <summary>
-    /// The target of this pipeline, as "cs2x --target" names it: HLSL. It is for HLSL platforms
-    /// (a version of HLSL, which is a shader model) and for nothing else.
+    /// The target of this pipeline: HLSL. Its platforms are the
+    /// systems, as for C, and "hosted" for any system; without "--platform" the shaders are for
+    /// the machine that builds. Its architecture is "hlsl" on every platform ("cs2x --arch
+    /// hlsl"): no processor runs a shader. The version of HLSL, which is the shader model, is
+    /// part of that name ("cs2x --arch hlsl-3.0"), never a platform: it is not in the name of
+    /// the compiler, because fxc and dxc each compile several versions.
     /// </summary>
     public static Target Target { get; } = new(
         "hlsl",
         "HLSL source: the shaders of a project, each as one file with its vertex and its pixel function, which fxc or dxc compiles into one binary file with the metadata of the shader and the compiled program of each stage",
-        "HLSL platforms (a version of HLSL: hlsl-1.1, hlsl-1.2, hlsl-1.3, hlsl-1.4, hlsl-2.0, hlsl-3.0, hlsl-4.0, hlsl-4.1, hlsl-5.0, hlsl-5.1, hlsl-6.0)",
-        platform => platform is HlslPlatform,
-        DefaultPlatform) { CoreLibrary = "CS2X.CoreLib.HLSL", StartsAtMain = false };
+        Target.SystemsAndHosted,
+        Target.IsSystemOrHosted)
+    {
+        CoreLibrary = "CS2X.CoreLib.HLSL",
+        StartsAtMain = false,
+        Standards = LanguageStandards.All.OfType<HlslStandard>().ToArray(),
+        DefaultStandard = DefaultStandard,
+        StandardIn = StandardPlace.Architecture,
+        Architecture = ArchitectureName,
+        ArchitectureWords = "a shader is made for graphics hardware that runs HLSL, not for a processor",
+        Compilers = new[] { "fxc", "dxc" },
+        GraphicsApis = GraphicsApis,
+        CompilerWords = "a shader is compiled by a compiler of HLSL: fxc up to HLSL 5.1, dxc for HLSL 6.0"
+    };
 
     public const string EmitErrorId = "CS2X8001";
 
@@ -91,7 +123,7 @@ public static class HlslCompiler
         string? refusal = platform == null ? null : Target.CannotBuildFor(platform);
         if (refusal == null && options != null)
         {
-            refusal = HlslToolchain.CannotCompile(new HlslVersion(platform as HlslPlatform ?? DefaultPlatform), options.Compiler);
+            refusal = HlslToolchain.CannotCompile(new HlslVersion(options.Standard ?? DefaultStandard), options.Compiler);
         }
         return refusal == null ? null : new HlslCompileResult(new[] { CompilerDiagnostic.Error(PlatformErrorId, refusal) }, null);
     }

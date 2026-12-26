@@ -27,7 +27,7 @@ public sealed class CCompileResult
 public static class CCompiler
 {
     /// <summary>
-    /// The target of this pipeline, as "cs2x --target" names it: C. It is for native platforms
+    /// The target of this pipeline: C. It is for native platforms
     /// (an operating system on a CPU) and for hosted platforms (WebAssembly, asm.js, Native
     /// Client: whatever a C compiler exists for), and for nothing else.
     /// </summary>
@@ -35,7 +35,13 @@ public static class CCompiler
         "c",
         "C source (C89 as the baseline) and, with a C compiler, a program built from it",
         "native platforms (an operating system on a CPU) and hosted platforms (WebAssembly, asm.js, Native Client)",
-        CPlatformSettings.Supports) { CoreLibrary = "CS2X.CoreLib.C" };
+        CPlatformSettings.Supports)
+    {
+        CoreLibrary = "CS2X.CoreLib.C",
+        Compilers = new[] { "gcc", "clang", "msvc" },
+        NamedBy = "no --compiler, or --compiler gcc, clang, msvc or auto",
+        CompilerWords = "a C program is built by a C compiler; a hosted platform has one of its own, which is auto"
+    };
 
     public const string EmitErrorId = "CS2X3001";
 

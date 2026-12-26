@@ -4,7 +4,7 @@ namespace CS2X.Tests;
 
 /// <summary>
 /// End-to-end tests of the JavaScript target: every application under Tests/Apps, the same ones
-/// the C target is tested with, is transpiled to JavaScript ("cs2x --target js"), run with
+/// the C target is tested with, is transpiled to JavaScript ("cs2x --compiler js"), run with
 /// node.js, and its output and exit code compared with expected.txt and exitcode.txt. The
 /// expected output is the one of the C target: a program prints the same on both.
 ///

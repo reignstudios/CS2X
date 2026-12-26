@@ -222,7 +222,11 @@ public sealed class JavaBuildResult
 /// </summary>
 public static class JavaBuilder
 {
-    /// <summary>The Java SE release the sources are written for and compiled against.</summary>
+    /// <summary>
+    /// The oldest Java SE release the sources can be written for and compiled against, which is
+    /// also the oldest JDK that builds a program. The release of one program is the standard of the
+    /// target ("cs2x --compiler javac-25", <see cref="JavaEmitResult.Standard"/>).
+    /// </summary>
     public const int Release = 25;
 
     public static JavaBuildResult Build(JavaEmitResult emit, TimeSpan? timeout = null)
@@ -247,7 +251,7 @@ public static class JavaBuilder
             // them. Its paths are from the output directory, which the compiler runs in.
             var arguments = new List<string>
             {
-                "--release", Release.ToString(CultureInfo.InvariantCulture),
+                "--release", emit.Standard.Release.ToString(CultureInfo.InvariantCulture),
                 "-encoding", "UTF-8",
                 "-nowarn",
                 "-proc:none",

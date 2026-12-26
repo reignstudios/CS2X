@@ -25,10 +25,10 @@ namespace CS2X.Emitter.JS;
 /// </summary>
 internal static class JSHostPage
 {
-    /// <summary>True when a browser can run programs of the platform: every platform but the one of node.js alone.</summary>
-    public static bool IsFor(JavaScriptPlatform platform)
+    /// <summary>True when a browser can run the program: every program but one for node.js alone.</summary>
+    public static bool IsFor(JSEngine? engine)
     {
-        return platform is not JavaScriptEnginePlatform { Engine: JavaScriptEngine.Node };
+        return engine == null || engine.IsBrowser;
     }
 
     /// <summary>The text of the page. <paramref name="programName"/> is the name of the script without ".js": letters, digits and "_" only.</summary>

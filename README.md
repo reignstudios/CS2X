@@ -95,14 +95,19 @@ cs2x App -c clang                        #build it with Clang
 cs2x App -c msvc                         #build it with Visual C++
 cs2x App --run                           #build it with the first compiler found, and run it
 cs2x App -c clang --run             	   #build it with specific compiler
-cs2x App --target java -c javac          #write Java and build MyApp.jar
-cs2x App --target java --run             #build MyApp.jar and run it
-cs2x App --target js                     #write JavaScript (one .js file and a page that loads it)
-cs2x App --target js --run               #write JavaScript and run it with node.js
-cs2x App --target python                 #write Python (one .py file)
-cs2x App --target python --run           #write Python and run it
-cs2x App --target brightscript           #write a Roku channel (manifest, source/MyApp.brs and MyApp.zip)
-cs2x App --target brightscript --run     #write the channel and run it in brs-node
+cs2x App --platform win-11 --arch arm64 -c msvc   #what it runs on, what it is made for, and the compiler: the same three options for every output
+cs2x App -c javac                        #write Java and build MyApp.jar (the compiler names the output)
+cs2x App -c javac --run                  #build MyApp.jar and run it
+cs2x App -c javac --source-only          #write the Java source and build nothing
+cs2x App -c js                           #write JavaScript (one .js file and a page that loads it)
+cs2x App -c js --run                     #write JavaScript and run it with node.js
+cs2x App -c js-chrome-41                 #write JavaScript for Chrome 41 and later only
+cs2x App -c cpython                      #write Python 3 (one .py file)
+cs2x App -c cpython-2.7 --run            #write Python 2.7 and run it
+cs2x App -c brightscript                 #write a Roku channel (manifest, source/MyApp.brs and MyApp.zip)
+cs2x App -c brightscript --run           #write the channel and run it in brs-node
+cs2x Shaders -c fxc --arch hlsl-3.0      #write the shaders of a project as HLSL 3.0 and compile them with fxc
+cs2x Shaders -c dxc --arch hlsl-6.0 --target d3d   #HLSL 6.0, compiled with dxc for Direct3D
 ```
 * Configure .csproj to be CS2X compatible targeting the language emitter of choice
 * For existing code bases, simply create a new project and link files
