@@ -1351,6 +1351,28 @@ public static class Program
         return ExitBuildError;
     }
 
+    /// <summary>
+    /// Which Visual C++ each Windows platform is built with, for the list of "cs2x toolchains":
+    /// "Visual Studio 2017 for win-xp and win-vista, Visual Studio 2019 for win-7 and win-8, the
+    /// newest for win-10 and win-11". The platforms are those of the catalog and the Visual
+    /// Studios are what <see cref="MsvcSetup.ChoiceFor"/> says, so a row that is added there is
+    /// said here.
+    /// </summary>
+    private static string MsvcChoiceWords()
+    {
+        return string.Join(", ", PlatformCatalog.All.OfType<NativePlatform>()
+            .Where(platform => platform.OperatingSystem == OperatingSystemFamily.Windows)
+            .GroupBy(platform => platform.Name)
+            .Select(profiles => profiles.First())
+            .GroupBy(platform => MsvcSetup.ChoiceFor(platform)?.Product ?? "the newest", platform => platform.Name)
+            .Select(group =>
+            {
+                string[] names = group.ToArray();
+                string platforms = names.Length == 1 ? names[0] : string.Join(", ", names.Take(names.Length - 1)) + " and " + names[names.Length - 1];
+                return $"{group.Key} for {platforms}";
+            }));
+    }
+
     private static int ListToolchains()
     {
         IReadOnlyList<CToolchain> toolchains = CToolchainLocator.FindAll();
@@ -1399,12 +1421,12 @@ public static class Program
             }
         }
 
-        // "msvc" is every Visual C++ on the machine; the platform picks one of them.
+        // "msvc" is every Visual C++ on the machine; the platform picks the one of its time (MsvcSetup.ChoiceFor), and a version in the name names one.
         IReadOnlyList<MsvcSetup> setups = CToolchainLocator.MsvcSetups;
         if (setups.Count > 0)
         {
             Console.WriteLine();
-            Console.WriteLine("Visual C++ on this machine (msvc uses the newest one whose libraries are made for the platform's Windows, and the newest one when none are):");
+            Console.WriteLine($"Visual C++ on this machine (msvc takes the Visual C++ of the time of the platform's Windows: {MsvcChoiceWords()}; without that one the newest whose libraries are made for that Windows, and the newest of all when none are; a version in the name, as msvc-14.29, names one):");
             foreach (IGrouping<string, MsvcSetup> group in setups.GroupBy(setup => setup.Name))
             {
                 // The oldest Windows can differ by architecture: Windows XP is 5.1 on x86 and 5.2 on x64.
