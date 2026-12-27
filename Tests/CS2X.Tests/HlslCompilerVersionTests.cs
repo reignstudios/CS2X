@@ -73,6 +73,42 @@ public sealed class HlslCompilerVersionTests
     }
 
     [Fact]
+    public void Plain_fxc_is_the_latest_fxc_that_compiles_the_profile()
+    {
+        const string windows = "windows-sdk-fxc", june2010 = "june-2010-fxc";
+        foreach (HlslStandard standard in Hlsl.Standards.OfType<HlslStandard>())
+        {
+            var version = new HlslVersion(standard);
+            if (version.UsesDxc) continue;
+            foreach (string profile in new[] { version.VertexProfile, version.PixelProfile })
+            {
+                bool pixelOfOne = HlslToolchain.IsLegacyPixelProfile(profile);
+                bool after = HlslToolchain.IsAfterLegacyFxc(profile);
+                Assert.Equal(profile.StartsWith("ps_1_", StringComparison.Ordinal), pixelOfOne);
+                Assert.Equal(standard.IsAtLeast(5, 1), after);
+
+                // Both on the machine: the one of the Windows SDK, but for the pixel shaders of HLSL 1.x, which it does not have.
+                Assert.Equal(pixelOfOne ? june2010 : windows, HlslToolchain.FxcFor(profile, windows, june2010, named: false));
+                // The one of June 2010 alone: it compiles everything up to HLSL 5.0, and HLSL 5.1 has no compiler.
+                Assert.Equal(after ? null : june2010, HlslToolchain.FxcFor(profile, null, june2010, named: false));
+                // The one of a Windows SDK alone: everything but the pixel shaders of HLSL 1.x.
+                Assert.Equal(pixelOfOne ? null : windows, HlslToolchain.FxcFor(profile, windows, null, named: false));
+                Assert.Null(HlslToolchain.FxcFor(profile, null, null, named: false));
+                // The variable names the fxc: where it names none, no other is taken in its place.
+                Assert.Equal(pixelOfOne ? june2010 : null, HlslToolchain.FxcFor(profile, null, june2010, named: true));
+                Assert.Equal(pixelOfOne ? june2010 : windows, HlslToolchain.FxcFor(profile, windows, june2010, named: true));
+            }
+        }
+
+        // What this machine has is what the build takes.
+        bool variable = !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(HlslToolchain.FxcVariable));
+        foreach (string profile in new[] { "vs_1_1", "ps_1_1", "ps_3_0", "vs_5_0", "ps_5_1" })
+        {
+            Assert.Equal(HlslToolchain.FxcFor(profile, HlslToolchain.FindFxc(), HlslToolchain.FindLegacyFxc(), variable), HlslToolchain.CompilerFor(profile, HlslCompilerChoice.Fxc));
+        }
+    }
+
+    [Fact]
     public void A_version_names_the_newest_compiler_of_this_machine_that_has_it_and_no_other()
     {
         // Without a version the compiler is the one it was.

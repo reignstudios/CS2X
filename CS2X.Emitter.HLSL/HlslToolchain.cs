@@ -131,6 +131,8 @@ public sealed class HlslVulkanBindings
 ///            For Vulkan it has to be a dxc that writes SPIR-V, which the one of the Windows SDK
 ///            does not and the one of the Vulkan SDK does: CS2X_DXC, else the Vulkan SDK
 ///            (VULKAN_SDK, which its installer sets), else PATH.
+///            Where the machine has no fxc of a Windows SDK, the fxc of the DirectX SDK of
+///            June 2010 compiles what it can in its place: HLSL up to 5.0 (FxcFor).
 ///   fxc /LD  The pixel shaders of HLSL 1.1 to 1.4. Only the fxc of the DirectX SDK of June
 ///            2010 still compiles them, with its option /LD: CS2X_DXSDK (the folder of that
 ///            SDK), else DXSDK_DIR, which its installer sets, else
@@ -446,7 +448,7 @@ public static class HlslToolchain
                 "Give the version of that one (--compiler fxc-9.29), or --compiler fxc, which takes that one for them.";
             return null;
         }
-        if (!dxc && named.IsOfDirectXSdk && profile.EndsWith("_5_1", StringComparison.Ordinal))
+        if (!dxc && named.IsOfDirectXSdk && IsAfterLegacyFxc(profile))
         {
             problem = $"fxc {named.VersionText} (--compiler fxc-{version}) does not compile {profile}: the fxc of the DirectX SDK of June 2010 compiles HLSL 1.1 to 5.0, and the fxc of a Windows SDK compiles HLSL 5.1. " +
                 "Give --compiler fxc, or a version up to --arch hlsl-5.0.";
@@ -488,8 +490,26 @@ public static class HlslToolchain
         if (api == ShaderApi.Vulkan) return FindDxc(api);
         if (IsLegacyPixelProfile(profile)) return FindLegacyFxc();
         bool dxc = choice == HlslCompilerChoice.Dxc || (choice == HlslCompilerChoice.Auto && IsDxcProfile(profile));
-        return dxc ? FindDxc() : FindFxc();
+        return dxc ? FindDxc() : FxcFor(profile, FindFxc(), FindLegacyFxc(), Setting(FxcVariable) != null);
     }
+
+    /// <summary>
+    /// The fxc that compiles a profile when none is named by its version: the latest fxc of
+    /// the machine that compiles it (a decision of the owner). That is the one of a Windows
+    /// SDK, and the one of the DirectX SDK of June 2010 for the pixel shaders of HLSL 1.x,
+    /// which no later fxc has, and for every profile it compiles (up to HLSL 5.0) on a machine
+    /// that has no fxc of a Windows SDK. Where <see cref="FxcVariable"/> names the fxc,
+    /// nothing is taken in its place.
+    /// </summary>
+    public static string? FxcFor(string profile, string? ofWindowsSdk, string? ofJune2010, bool named)
+    {
+        if (IsLegacyPixelProfile(profile)) return ofJune2010;
+        if (ofWindowsSdk != null || named) return ofWindowsSdk;
+        return IsAfterLegacyFxc(profile) ? null : ofJune2010;
+    }
+
+    /// <summary>True when the profile is of HLSL 5.1, which came after the fxc of the DirectX SDK of June 2010: that one compiles HLSL 1.1 to 5.0.</summary>
+    public static bool IsAfterLegacyFxc(string profile) => profile.EndsWith("_5_1", StringComparison.Ordinal);
 
     private static bool IsDxcProfile(string profile)
     {
@@ -536,9 +556,14 @@ public static class HlslToolchain
                 $"the last compiler that has them. Install that SDK (its installer sets DXSDK_DIR), or set {LegacySdkVariable} to its folder.";
         }
         bool dxc = choice == HlslCompilerChoice.Dxc || (choice == HlslCompilerChoice.Auto && IsDxcProfile(profile));
-        return dxc
-            ? $"dxc was not found: it compiles HLSL 6.0 and later and is part of the Windows SDK. Install the Windows SDK, put dxc on PATH, or set {DxcVariable} to dxc.exe or its folder."
-            : $"fxc was not found: it compiles HLSL up to 5.1 and is part of the Windows SDK. Install the Windows SDK, put fxc on PATH, or set {FxcVariable} to fxc.exe or its folder.";
+        if (dxc) return $"dxc was not found: it compiles HLSL 6.0 and later and is part of the Windows SDK. Install the Windows SDK, put dxc on PATH, or set {DxcVariable} to dxc.exe or its folder.";
+
+        // The fxc of June 2010 stands in for the one of a Windows SDK up to HLSL 5.0. Who has it alone is told why it is not used here.
+        string older = FindLegacyFxc() == null ? ""
+            : Setting(FxcVariable) != null ? $" The fxc of the DirectX SDK of June 2010 is on this machine, and it is not used in place of the fxc {FxcVariable} names."
+            : IsAfterLegacyFxc(profile) ? $" The fxc of the DirectX SDK of June 2010 is on this machine, and it compiles HLSL up to 5.0 and not {profile}."
+            : "";
+        return $"fxc was not found: it compiles HLSL up to 5.1 and is part of the Windows SDK. Install the Windows SDK, put fxc on PATH, or set {FxcVariable} to fxc.exe or its folder." + older;
     }
 
     /// <summary>What a dxc that was built without SPIR-V says when it is asked for it.</summary>

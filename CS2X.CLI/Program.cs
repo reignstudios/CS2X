@@ -1686,7 +1686,9 @@ public static class Program
         // The compilers of HLSL, which compile the shaders of the target hlsl.
         Console.WriteLine(HlslToolchain.FindFxc() is string fxc
             ? $"fxc: {fxc} ({HlslToolchain.VersionOf(fxc) ?? "of an unknown version"}); compiles the target {HlslCompiler.Target.Name} for hlsl-2.0 to hlsl-5.1, and the vertex shaders of hlsl-1.1 to hlsl-1.4"
-            : "fxc: not found. " + HlslToolchain.MissingMessage("ps_5_0"));
+            : HlslToolchain.CompilerFor("ps_5_0", HlslCompilerChoice.Fxc) is string older
+                ? $"fxc: {older} ({HlslToolchain.VersionOf(older) ?? "of an unknown version"}, DirectX SDK of June 2010, since this machine has no fxc of a Windows SDK); compiles the target {HlslCompiler.Target.Name} for hlsl-1.1 to hlsl-5.0"
+                : "fxc: not found. " + HlslToolchain.MissingMessage("ps_5_0"));
         Console.WriteLine(HlslToolchain.FindDxc() is string dxc
             ? $"dxc: {dxc} ({HlslToolchain.VersionOf(dxc) ?? "of an unknown version"}); compiles the target {HlslCompiler.Target.Name} for hlsl-6.0"
             : "dxc: not found. " + HlslToolchain.MissingMessage("ps_6_0"));
