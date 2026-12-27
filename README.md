@@ -121,14 +121,15 @@ cs2x App -c cpython-2.7 --run            #write Python 2.7 and run it
 cs2x App -c brightscript                 #write a Roku channel (manifest, source/App.brs and App.zip)
 cs2x App -c brightscript --run           #write the channel and run it in brs-node
 
-#Shaders: a project of shader classes; --arch is the version of the language, --target the graphics API
-cs2x Shaders -c fxc --arch hlsl-3.0                          #write the shaders as HLSL 3.0 and compile them with fxc
-cs2x Shaders -c dxc --arch hlsl-6.0 --target d3d             #HLSL 6.0, compiled with dxc for Direct3D
-cs2x Shaders -c dxc --arch hlsl-6.0 --target vulkan          #the same HLSL, compiled with dxc to SPIR-V for Vulkan
-cs2x Shaders -c driver --arch glsl-3.30 --target opengl      #write the shaders as GLSL 3.30, which the OpenGL driver compiles
-cs2x Shaders -c driver --arch glsl-es-3.00 --target opengl   #GLSL ES 3.00, for OpenGL ES and WebGL 2
-cs2x Shaders -c glslc --arch glsl-4.50 --target vulkan       #GLSL 4.50, compiled with glslc to SPIR-V for Vulkan
-cs2x Shaders -c fxc --source-only                            #write the HLSL and compile nothing
+#Shaders: a project of shader classes; --target is the graphics API and its version, --arch the version of the shader language
+cs2x Shaders -c fxc --target d3d-11                          #HLSL for Direct3D 11, compiled with fxc
+cs2x Shaders -c fxc --arch hlsl-3.0 --target d3d-9           #HLSL 3.0 for Direct3D 9
+cs2x Shaders -c fxc --arch-vs hlsl-3.0 --arch-ps hlsl-2.0    #Direct3D 9 with one version for the vertex shaders and another for the pixel shaders
+cs2x Shaders -c dxc --target vulkan-1.2                      #HLSL, compiled with dxc to SPIR-V for Vulkan 1.2
+cs2x Shaders -c driver --target opengl-3.3                   #GLSL for OpenGL 3.3, which the driver compiles
+cs2x Shaders -c driver --target gles-3.0                     #GLSL ES for OpenGL ES 3.0 and WebGL 2
+cs2x Shaders -c glslc --target vulkan-1.0                    #GLSL, compiled with glslc to SPIR-V for Vulkan 1.0
+cs2x Shaders -c fxc --target d3d-11 --source-only            #write the HLSL and compile nothing
 
 #What cs2x has, and what it found on this machine
 cs2x targets                             #the outputs, and the compiler that names each
