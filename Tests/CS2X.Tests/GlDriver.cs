@@ -34,13 +34,14 @@ internal sealed class GlBlock
 /// <summary>
 /// The OpenGL driver of this machine as a compiler of GLSL: a context of OpenGL or of OpenGL ES
 /// on a window that is never shown, in which the stages of a shader are compiled and linked
-/// as a program draws with them would. Nothing is drawn. The context is made through WGL, so on
+/// as a program draws with them would, and with which a triangle is drawn into a texture
+/// (GlDriver.Draw.cs). The context is made through WGL, so on
 /// a system that is not Windows <see cref="Run"/> says that there is none.
 ///
 /// A context belongs to the thread that made it, so one is made, used and given up within one
 /// call of <see cref="Run"/>.
 /// </summary>
-internal sealed class GlDriver : IDisposable
+internal sealed partial class GlDriver : IDisposable
 {
     private readonly IntPtr _window;
     private readonly IntPtr _deviceContext;
@@ -49,6 +50,9 @@ internal sealed class GlDriver : IDisposable
     private readonly bool _hasBlocks;
     private readonly bool _hasNamedOutputs;
     private readonly bool _bindsOutputs;
+
+    // OpenGL ES 2.0 takes a matrix only as OpenGL keeps it, by columns (GlDriver.Draw.cs).
+    private readonly bool _es2;
 
     private GlDriver(IntPtr window, IntPtr deviceContext, IntPtr context, bool es, int major, int minor)
     {
@@ -61,6 +65,7 @@ internal sealed class GlDriver : IDisposable
         _hasBlocks = es ? major >= 3 : major > 3 || (major == 3 && minor >= 1);
         _hasNamedOutputs = major >= 3;
         _bindsOutputs = !es && major >= 3;
+        _es2 = es && major == 2;
     }
 
     /// <summary>"4.6.0 NVIDIA 566.36": the version of the context, as the driver names it.</summary>
