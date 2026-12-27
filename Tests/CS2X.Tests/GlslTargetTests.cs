@@ -89,10 +89,12 @@ public sealed class GlslTargetTests
         GlslBuildResult built = GlslTestEnvironment.Build(project, version);
         Assert.True(built.Success, string.Join("\n", built.Diagnostics));
         // A shader that asks for an extension glslang does not know is written unchecked, and the build says so.
-        Assert.Equal(GlslTestEnvironment.Emit(project, version).Shaders.Where(shader => GlslTestEnvironment.UnknownToGlslang(shader).Length > 0).Select(shader =>
-                $"shader '{shader.Name}' is written unchecked: {Path.GetFileName(GlslTestEnvironment.Glslang())}, the reference compiler of GLSL, does not know the extension {Assert.Single(GlslTestEnvironment.UnknownToGlslang(shader))} " +
-                "the shader asks for (--target-extension). The driver is the first to compile it."),
-            built.Diagnostics.Select(diagnostic => { Assert.False(diagnostic.IsError); return diagnostic.Message; }));
+        // A machine without glslang checks no shader and says nothing of it.
+        string? glslang = GlslToolchain.FindGlslang();
+        string[] expected = glslang == null ? Array.Empty<string>() : GlslTestEnvironment.Emit(project, version).Shaders.Where(shader => GlslTestEnvironment.UnknownToGlslang(shader).Length > 0).Select(shader =>
+                $"shader '{shader.Name}' is written unchecked: {Path.GetFileName(glslang)}, the reference compiler of GLSL, does not know the extension {Assert.Single(GlslTestEnvironment.UnknownToGlslang(shader))} " +
+                "the shader asks for (--target-extension). The driver is the first to compile it.").ToArray();
+        Assert.Equal(expected, built.Diagnostics.Select(diagnostic => { Assert.False(diagnostic.IsError); return diagnostic.Message; }).ToArray());
         Assert.False(built.CompilerMissing);
 
         GlslVersion language = GlslTestEnvironment.Find(version);

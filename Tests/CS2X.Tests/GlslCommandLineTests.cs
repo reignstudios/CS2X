@@ -536,10 +536,10 @@ public sealed class GlslCommandLineTests
         Assert.EndsWith("cs2x: 7 error(s). No GLSL was generated.\n", one.Error);
 
         // With both, each stage asks for what it uses. glslang reads the shader whose extension it knows, and the build
-        // says which shader it could not read.
+        // says which shader it could not read. A machine without glslang checks neither and says nothing.
         TestEnvironment.CommandLineResult built = TestEnvironment.CommandLine(build.Concat(new[] { "--target-extension", "opengl-texture-lod,OpenGL-GPU-Shader4", "-q" }).ToArray());
         Assert.True(built.ExitCode == 0, built.Output + built.Error);
-        Assert.Equal("CS2X: warning CS2X9003: shader 'Bits' is written unchecked: " + Path.GetFileName(GlslTestEnvironment.Glslang()) + ", the reference compiler of GLSL, does not know the extension GL_EXT_gpu_shader4 " +
+        Assert.Equal(GlslToolchain.FindGlslang() is not string glslang ? "" : "CS2X: warning CS2X9003: shader 'Bits' is written unchecked: " + Path.GetFileName(glslang) + ", the reference compiler of GLSL, does not know the extension GL_EXT_gpu_shader4 " +
             "the shader asks for (--target-extension). The driver is the first to compile it.\n", built.Output + built.Error);
         Assert.StartsWith("#version 110\n", File.ReadAllText(Path.Combine(output, "Lod.frag")).Replace("\r\n", "\n"));
         Assert.Contains("\n#extension GL_ARB_shader_texture_lod : require\n", File.ReadAllText(Path.Combine(output, "Lod.frag")).Replace("\r\n", "\n"));

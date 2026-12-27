@@ -41,10 +41,20 @@ internal static class Direct3DDevice
     /// The test is skipped, with the reason, on a machine that gives no such device.
     /// <paramref name="api"/> is 8 or 9 for a device of another Direct3D than the shader was built for.
     /// </summary>
-    public static Drawn Draw(ShaderBinary shader, string directory, IReadOnlyDictionary<string, float[]> constants, float positionOffset, float[] vertexColor, uint texel, int? api = null)
+    /// <summary>
+    /// Skips the test on a machine that cannot have a Direct3D 8 or 9 device. A test asks before
+    /// it builds its shader: a machine that is no Windows has no fxc either, and the build would
+    /// fail there for that.
+    /// </summary>
+    public static void SkipWithoutDirect3D()
     {
         Assert.SkipUnless(OperatingSystem.IsWindows(), "Direct3D is of Windows.");
         Assert.SkipUnless(File.Exists(PowerShell), "This Windows has no 32-bit Windows PowerShell, which runs the program that calls Direct3D 8: " + PowerShell);
+    }
+
+    public static Drawn Draw(ShaderBinary shader, string directory, IReadOnlyDictionary<string, float[]> constants, float positionOffset, float[] vertexColor, uint texel, int? api = null)
+    {
+        SkipWithoutDirect3D();
         ShaderMetadata metadata = shader.Metadata;
         Assert.True(metadata.Api == ShaderApi.Direct3D && (metadata.ApiMajor == 8 || metadata.ApiMajor == 9), "The shader is for " + metadata.Api + " " + metadata.ApiMajor + ".");
         api ??= metadata.ApiMajor;

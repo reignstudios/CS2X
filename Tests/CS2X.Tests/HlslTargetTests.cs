@@ -1498,12 +1498,13 @@ public sealed class HlslTargetTests
     [InlineData("d3d-9", "hlsl-2.0", "hlsl-1.4")]
     public void A_shader_for_Direct3D_8_or_9_draws_on_a_device_of_this_machine(string api, string? version, string? pixelVersion)
     {
+        Direct3DDevice.SkipWithoutDirect3D();
         var arguments = new List<string> { "--target", api };
         if (pixelVersion != null) arguments.AddRange(new[] { "--arch-vs", version!, "--arch-ps", pixelVersion });
         else if (version != null) arguments.AddRange(new[] { "--arch", version });
         string name = $"device-{api}-{version}-{pixelVersion}".ToLowerInvariant();
         TestEnvironment.CommandLineResult built = Stages(name, "Simple", out string output, arguments.ToArray());
-        if (built.ExitCode != 0 && built.Error.Contains("No compiler for", StringComparison.Ordinal)) Assert.Skip(built.Error);
+        SkipWithoutCompiler(built);
         Assert.True(built.ExitCode == 0, built.Output + built.Error);
         ShaderBinary shader = ShaderBinaryReader.Read(Path.Combine(output, "Simple.shader"));
 
@@ -1516,6 +1517,17 @@ public sealed class HlslTargetTests
             Assert.True(drawn[call] == 0, call + "\n" + drawn.Log);
         }
         AssertSimplePixel(drawn);
+    }
+
+    /// <summary>
+    /// Skips the test where the build failed because the machine has no compiler for a stage: no
+    /// fxc at all ("fxc was not found"), or none that compiles a pixel shader of HLSL 1.1 to 1.4
+    /// ("No compiler for ps_1_1 was found").
+    /// </summary>
+    private static void SkipWithoutCompiler(TestEnvironment.CommandLineResult built)
+    {
+        if (built.ExitCode == 0) return;
+        Assert.SkipWhen(built.Error.Contains("fxc was not found", StringComparison.Ordinal) || built.Error.Contains("No compiler for", StringComparison.Ordinal), built.Error);
     }
 
     /// <summary>
@@ -1555,10 +1567,11 @@ public sealed class HlslTargetTests
     [Fact]
     public void Direct3D_8_refuses_the_vertex_program_of_Direct3D_9()
     {
+        Direct3DDevice.SkipWithoutDirect3D();
         // The reason the shader of Direct3D 8 has a vertex program of its own: the device of this
         // machine does not create the one fxc writes, which is the one of Direct3D 9.
         TestEnvironment.CommandLineResult built = Stages("device-refused", "Simple", out string output, "--target", "d3d-9", "--arch", "hlsl-1.1");
-        if (built.ExitCode != 0 && built.Error.Contains("No compiler for", StringComparison.Ordinal)) Assert.Skip(built.Error);
+        SkipWithoutCompiler(built);
         Assert.True(built.ExitCode == 0, built.Output + built.Error);
         ShaderBinary shader = ShaderBinaryReader.Read(Path.Combine(output, "Simple.shader"));
 
