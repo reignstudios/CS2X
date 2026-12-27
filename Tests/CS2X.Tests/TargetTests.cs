@@ -707,6 +707,12 @@ public sealed class TargetTests
         int apis = CS2X.CLI.Program.Targets.Where(target => shaderTargets.Contains(target.Name)).Sum(target => target.GraphicsApis.Count(api => api.Supported));
         Assert.Equal(33, apis);
         Assert.Equal(apis + 2 * 4, System.Text.RegularExpressions.Regex.Matches(targets.Output, "--target(?!-)").Count);
+        // Which system has which API, for a platform that is named.
+        Assert.Contains("\nFor the target hlsl, a platform that is named (--platform) has to have the graphics API: d3d-8, d3d-8.1, d3d-9 for Windows; d3d-10, d3d-10.1, d3d-11 for Windows Vista and later; d3d-12 for Windows 10 and later; " +
+            "vulkan-1.0, vulkan-1.1, vulkan-1.2, vulkan-1.3 for Windows 7 and later, Linux and macOS (with MoltenVK, which a program brings).\n", targets.Output);
+        Assert.Contains("\nFor the target glsl, a platform that is named (--platform) has to have the graphics API: opengl-2.0, opengl-2.1, opengl-3.2, opengl-3.3, opengl-4.0, opengl-4.1 for Windows, Linux and macOS; " +
+            "opengl-3.0, opengl-3.1, opengl-4.2, opengl-4.3, opengl-4.4, opengl-4.5, opengl-4.6 for Windows and Linux; gles-2.0, gles-3.0, gles-3.1, gles-3.2 for Windows, Linux and macOS (with ANGLE, which a program brings); " +
+            "vulkan-1.0, vulkan-1.1, vulkan-1.2, vulkan-1.3, vulkan-1.4 for Windows 7 and later, Linux and macOS (with MoltenVK, which a program brings).\n", targets.Output);
         // "--target-extension" is there for the target that has extensions: each with what it allows and the version it is for.
         Assert.Equal(new[] { "glsl" }, CS2X.CLI.Program.Targets.Where(target => target.Extensions.Count > 0).Select(target => target.Name));
         Assert.Contains("\nFor the target glsl, --target-extension <name>[,<name>...] turns on what a build leaves off until it is named, because not every implementation has it:\n" +

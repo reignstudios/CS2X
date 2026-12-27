@@ -174,7 +174,14 @@ public static class HlslCompiler
 
     private static GraphicsApi Direct3D(string name, int major, int minor, bool supported, params string[] standards)
     {
-        return new GraphicsApi(name, Direct3DFamily, major, minor, "Direct3D " + name.Substring(Direct3DFamily.Length + 1), supported) { FamilyDescription = "Direct3D", Standards = standards };
+        return new GraphicsApi(name, Direct3DFamily, major, minor, "Direct3D " + name.Substring(Direct3DFamily.Length + 1), supported)
+        {
+            FamilyDescription = "Direct3D",
+            Standards = standards,
+            // Direct3D is of Windows alone: 8 and 9 of every Windows there is a platform for, 10 and 10.1 came with
+            // Windows Vista, which has 11 too (with its Platform Update), and 12 came with Windows 10.
+            Systems = new[] { major >= 12 ? ApiSystem.Windows10 : major >= 10 ? ApiSystem.WindowsVista : ApiSystem.Windows }
+        };
     }
 
     private static GraphicsApi Vulkan(int minor)
@@ -183,6 +190,7 @@ public static class HlslCompiler
         return new GraphicsApi($"{VulkanFamily}-1.{minor}", VulkanFamily, 1, minor, $"Vulkan 1.{minor}", Supported: built)
         {
             FamilyDescription = "Vulkan",
+            Systems = ApiSystem.OfVulkan,
             Standards = ShaderModel6.ToArray(),
             DefaultStandard = DefaultStandardNameOfDxc,
             NotBuiltBecause = built ? null : $"dxc, which compiles HLSL for Vulkan, writes SPIR-V for no Vulkan after 1.{HlslVulkanBindings.NewestEnvironmentOfDxc} (its option -fspv-target-env has no vulkan1.{minor})"

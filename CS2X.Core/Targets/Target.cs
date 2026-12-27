@@ -551,6 +551,38 @@ public sealed class BuildSelection
         return auto;
     }
 
+    /// <summary>Whether a command line names its platform: no option and "--platform auto" do not, and are this machine.</summary>
+    public static bool NamesPlatform(string? platformName)
+    {
+        return platformName != null && !string.Equals(platformName, PlatformCatalog.AutoName, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Why a shader build is not for the platform its command line names: the system of the
+    /// platform does not have the graphics API ("--platform linux-standard-6 --target d3d-11"),
+    /// with the graphics APIs of the compiler that the platform has. Null where it has it.
+    /// Options that do not go together are an error (a decision of the owner), also where the
+    /// API is the one the build has without "--target". Only a platform that is named is held
+    /// to this (<see cref="NamesPlatform"/>): a build without "--platform" is on this machine
+    /// and for no system in particular, since the compilers of shaders build for the graphics
+    /// hardware and not for the machine they run on (dxc on Linux builds for Direct3D 12).
+    /// </summary>
+    public static string? ApiNotOnPlatform(Target target, GraphicsApi api, bool apiNamed, string? compiler, Platform platform)
+    {
+        if (!target.Supports(platform) || api.IsOn(platform)) return null;
+        bool tied = compiler != null && target.CompilerGraphicsApis.ContainsKey(compiler);
+        string[] has = target.GraphicsApisOf(compiler).Where(each => each.IsOn(platform)).Select(each => each.Name).ToArray();
+        string builder = tied ? $"--compiler {compiler}" : $"the target {target.Name}";
+        string what = apiNamed
+            ? $"option '{GraphicsApiOption} {api.Name}' is not for the platform '{platform.Name}'"
+            : $"the graphics API '{api.Name}', which the build has without {GraphicsApiOption}, is not for the platform '{platform.Name}'";
+        return $"{what} ({platform.SystemDescription}): {api.Description} is for {api.SystemsDescription}. " +
+            (has.Length > 0
+                ? $"For {platform.Name}, {builder} builds: {string.Join(", ", has)}. "
+                : $"No graphics API of {builder} is for {platform.Name}. ") +
+            "Without --platform a shader build is held to no system.";
+    }
+
     /// <summary>What a word given to "--platform" is when it is no platform, for the message that refuses it.</summary>
     public static string NotAPlatform(IReadOnlyList<Target> targets, string word)
     {
@@ -967,4 +999,62 @@ public sealed record GraphicsApi(string Name, string Family, int Major, int Mino
 
     /// <summary>Whether this version of the API takes a version of the language.</summary>
     public bool Takes(LanguageStandard standard) => Standards.Contains(standard.Name);
+
+    /// <summary>
+    /// The systems that have this version of the API, in the order they are said. A command
+    /// line that names a platform ("--platform linux-standard-6") and an API its system does
+    /// not have ("--target d3d-11") is refused (a decision of the owner: options that do not
+    /// go together are an error; <see cref="BuildSelection.ApiNotOnPlatform"/>). None: the
+    /// API is held to no system.
+    /// </summary>
+    public IReadOnlyList<ApiSystem> Systems { get; init; } = Array.Empty<ApiSystem>();
+
+    /// <summary>Whether the system of a platform has this version of the API.</summary>
+    public bool IsOn(Platform platform) => Systems.Count == 0 || Systems.Any(system => system.Is(platform));
+
+    /// <summary>The systems in words: "Windows 7 and later, Linux and macOS (with MoltenVK, which a program brings)".</summary>
+    public string SystemsDescription
+    {
+        get
+        {
+            string[] names = Systems.Select(system => system.Description).ToArray();
+            return names.Length <= 1 ? string.Concat(names) : string.Join(", ", names[..^1]) + " and " + names[^1];
+        }
+    }
+}
+
+/// <summary>
+/// A system that has a graphics API: an operating system, from one of its versions on where
+/// the API came with a later one. What counts is that a program of the system can use the API
+/// there: in the system itself, in the drivers of its graphics hardware, or in a library that
+/// is made for the system and that a program brings (MoltenVK, which is Vulkan on macOS).
+/// </summary>
+/// <param name="Family">The operating system.</param>
+/// <param name="Description">The system in words, as a message names it: "Windows Vista and later".</param>
+public sealed record ApiSystem(OperatingSystemFamily Family, string Description)
+{
+    /// <summary>The first version of the system that has the API, as the system numbers itself (Windows 7: 6.1). Null: every version.</summary>
+    public Version? From { get; init; }
+
+    public bool Is(Platform platform)
+    {
+        return platform is NativePlatform native && native.OperatingSystem == Family && (From == null || native.OperatingSystemVersion >= From);
+    }
+
+    public static ApiSystem Windows { get; } = new(OperatingSystemFamily.Windows, "Windows");
+    public static ApiSystem WindowsVista { get; } = new(OperatingSystemFamily.Windows, "Windows Vista and later") { From = new Version(6, 0) };
+    public static ApiSystem Windows7 { get; } = new(OperatingSystemFamily.Windows, "Windows 7 and later") { From = new Version(6, 1) };
+    public static ApiSystem Windows10 { get; } = new(OperatingSystemFamily.Windows, "Windows 10 and later") { From = new Version(10, 0) };
+    public static ApiSystem Linux { get; } = new(OperatingSystemFamily.Linux, "Linux");
+    public static ApiSystem MacOS { get; } = new(OperatingSystemFamily.MacOS, "macOS");
+
+    /// <summary>macOS, which has the API through a library a program brings and not of its own.</summary>
+    public static ApiSystem MacOSWith(string library) => new(OperatingSystemFamily.MacOS, $"macOS (with {library}, which a program brings)");
+
+    /// <summary>
+    /// The systems with Vulkan, for every target that builds for it: Windows from 7 on (no
+    /// driver has it for an older one), Linux, and macOS, where it is MoltenVK, a library a
+    /// program brings that runs Vulkan on Metal.
+    /// </summary>
+    public static IReadOnlyList<ApiSystem> OfVulkan { get; } = new[] { Windows7, Linux, MacOSWith("MoltenVK") };
 }

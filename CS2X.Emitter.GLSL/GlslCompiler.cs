@@ -94,6 +94,8 @@ public static class GlslCompiler
             apis.Add(new GraphicsApi($"{OpenGLFamily}-{own.ApiMajor}.{own.ApiMinor}", OpenGLFamily, own.ApiMajor, own.ApiMinor, $"OpenGL {own.ApiMajor}.{own.ApiMinor}", Supported: true)
             {
                 FamilyDescription = "OpenGL",
+                // macOS has OpenGL 2.1 and, in the core profile, 3.2 to 4.1: no context there is 3.0 or 3.1, and none is newer than 4.1.
+                Systems = own.Number <= 120 || (own.Number >= 150 && own.Number <= 410) ? new[] { ApiSystem.Windows, ApiSystem.Linux, ApiSystem.MacOS } : new[] { ApiSystem.Windows, ApiSystem.Linux },
                 Standards = desktop.Where(version => version.Number >= oldest && version.Number <= own.Number).Select(version => version.Name).ToArray()
             });
         }
@@ -102,13 +104,15 @@ public static class GlslCompiler
             apis.Add(new GraphicsApi($"{OpenGLESFamily}-{own.ApiMajor}.{own.ApiMinor}", OpenGLESFamily, own.ApiMajor, own.ApiMinor, $"OpenGL ES {own.ApiMajor}.{own.ApiMinor}", Supported: true)
             {
                 FamilyDescription = "OpenGL ES",
+                // The drivers of Windows and Linux have OpenGL ES; macOS has none of its own, and a program there brings ANGLE, which runs it on Metal.
+                Systems = new[] { ApiSystem.Windows, ApiSystem.Linux, ApiSystem.MacOSWith("ANGLE") },
                 Standards = es.Where(version => version.Number <= own.Number).Select(version => version.Name).ToArray()
             });
         }
         string[] forVulkan = desktop.Concat(es).Where(version => version.IsForVulkan).Select(version => version.Name).ToArray();
         for (int minor = 0; minor <= NewestVulkanMinor; minor++)
         {
-            apis.Add(new GraphicsApi($"{VulkanFamily}-1.{minor}", VulkanFamily, 1, minor, $"Vulkan 1.{minor}", Supported: true) { FamilyDescription = "Vulkan", Standards = forVulkan, DefaultStandard = GlslVersion.DefaultForVulkan.Name });
+            apis.Add(new GraphicsApi($"{VulkanFamily}-1.{minor}", VulkanFamily, 1, minor, $"Vulkan 1.{minor}", Supported: true) { FamilyDescription = "Vulkan", Systems = ApiSystem.OfVulkan, Standards = forVulkan, DefaultStandard = GlslVersion.DefaultForVulkan.Name });
         }
         return apis;
     }

@@ -919,17 +919,16 @@ public sealed class HlslTargetTests
     [InlineData(null, "HLSL-5.0")]
     [InlineData("win-11", null)]
     [InlineData("WIN-7", "HLSL")]
-    [InlineData("win-xp", "hlsl")]
-    [InlineData("linux-standard-6", "hlsl")]
-    [InlineData("macos-26", null)]
-    [InlineData("linux-embedded-7", "hlsl")]
+    [InlineData("win-vista", "hlsl")]
+    [InlineData("win-10", null)]
     [InlineData("auto", "hlsl")]
     [InlineData(null, "hlsl")]
     [InlineData(null, null)]
     public void A_shader_is_for_a_system_and_its_architecture_is_hlsl(string? platform, string? architecture)
     {
         // --platform is the system, --compiler the shader compiler and --arch hlsl, which is also what a shader has
-        // without the option. Nothing of a shader depends on the system today: the source is the same for each.
+        // without the option. The source is the same for each system that has the graphics API of the build, which is
+        // Direct3D 11 here (Windows Vista and later); a system without it is refused (the next test).
         string output = Path.Combine(HlslTestEnvironment.ArtifactsDirectory, "cli-for-" + (platform ?? "none") + "-" + (architecture ?? "none"));
         if (Directory.Exists(output)) Directory.Delete(output, recursive: true);
         var arguments = new List<string> { HlslTestEnvironment.ProjectDirectory("Simple"), "--compiler", "fxc", "--source-only", "-o", output, "-q" };
@@ -953,6 +952,100 @@ public sealed class HlslTargetTests
         string text = TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(output, "Simple.hlsl")));
         Assert.Equal(HlslTestEnvironment.Source("Simple", "Simple", standard), text);
         Assert.Contains("// Simple: HLSL " + HlslTestEnvironment.Find(standard).Version + ",", text);
+    }
+
+    private const string Linux6 = "Linux with a standard kernel and C library, as on a PC, kernel 6 and later";
+    private const string NoSystem = "Without --platform a shader build is held to no system.\n";
+    private const string VulkanOfDxc = "vulkan-1.0, vulkan-1.1, vulkan-1.2, vulkan-1.3";
+    private const string VulkanSystems = "Windows 7 and later, Linux and macOS (with MoltenVK, which a program brings)";
+
+    [Theory]
+    // The owner's example: Direct3D is of Windows alone.
+    [InlineData(new[] { "--platform", "linux-standard-6", "--compiler", "fxc", "--target", "d3d-11" },
+        "cs2x: option '--target d3d-11' is not for the platform 'linux-standard-6' (" + Linux6 + "): Direct3D 11 is for Windows Vista and later. For linux-standard-6, the target hlsl builds: " + VulkanOfDxc + ". " + NoSystem)]
+    [InlineData(new[] { "--platform", "macos-26", "--compiler", "dxc", "--target", "D3D-12", "--arch", "hlsl-6.2" },
+        "cs2x: option '--target d3d-12' is not for the platform 'macos-26' (macOS 26): Direct3D 12 is for Windows 10 and later. For macos-26, the target hlsl builds: " + VulkanOfDxc + ". " + NoSystem)]
+    // The API a build has without "--target" is held to the platform as well.
+    [InlineData(new[] { "--platform", "linux-embedded-7", "--compiler", "dxc" },
+        "cs2x: the graphics API 'd3d-12', which the build has without --target, is not for the platform 'linux-embedded-7' (Linux on an embedded device, kernel 7 and later): Direct3D 12 is for Windows 10 and later. " +
+        "For linux-embedded-7, the target hlsl builds: " + VulkanOfDxc + ". " + NoSystem)]
+    // A version of Windows from before the API.
+    [InlineData(new[] { "--platform", "win-8", "--compiler", "fxc", "--arch", "hlsl-5.1" },
+        "cs2x: the graphics API 'd3d-12', which the build has without --target, is not for the platform 'win-8' (Windows 8): Direct3D 12 is for Windows 10 and later. " +
+        "For win-8, the target hlsl builds: d3d-8, d3d-8.1, d3d-9, d3d-10, d3d-10.1, d3d-11, " + VulkanOfDxc + ". " + NoSystem)]
+    [InlineData(new[] { "--platform", "win-xp", "--compiler", "fxc", "--target", "d3d-10" },
+        "cs2x: option '--target d3d-10' is not for the platform 'win-xp' (Windows XP): Direct3D 10 is for Windows Vista and later. For win-xp, the target hlsl builds: d3d-8, d3d-8.1, d3d-9. " + NoSystem)]
+    [InlineData(new[] { "--platform", "win-xp", "--compiler", "fxc" },
+        "cs2x: the graphics API 'd3d-11', which the build has without --target, is not for the platform 'win-xp' (Windows XP): Direct3D 11 is for Windows Vista and later. For win-xp, the target hlsl builds: d3d-8, d3d-8.1, d3d-9. " + NoSystem)]
+    [InlineData(new[] { "--platform", "win-vista", "--compiler", "dxc", "--target", "vulkan-1.1" },
+        "cs2x: option '--target vulkan-1.1' is not for the platform 'win-vista' (Windows Vista): Vulkan 1.1 is for " + VulkanSystems + ". For win-vista, the target hlsl builds: d3d-8, d3d-8.1, d3d-9, d3d-10, d3d-10.1, d3d-11. " + NoSystem)]
+    public void A_graphics_API_is_refused_for_a_platform_whose_system_does_not_have_it(string[] options, string message)
+    {
+        // "--platform linux-standard-6 --target d3d-11": options that do not go together are an error (a decision of the owner).
+        string output = Path.Combine(HlslTestEnvironment.ArtifactsDirectory, "cli-api-not-on-platform");
+        if (Directory.Exists(output)) Directory.Delete(output, recursive: true);
+        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(new[] { HlslTestEnvironment.ProjectDirectory("Simple"), "--source-only", "-o", output }.Concat(options).ToArray());
+        Assert.Equal(2, refused.ExitCode);
+        Assert.Equal("", refused.Output);
+        // Windows XP for x64 has a name of its own, which a machine with that processor says.
+        Assert.Equal(message, refused.Error.Replace("Windows XP Professional x64 Edition", "Windows XP"));
+        Assert.False(Directory.Exists(output));
+    }
+
+    [Theory]
+    // Each system with the APIs it has: Direct3D 8 and 9 on every Windows, 10 to 11 from Windows Vista on, 12 from Windows 10 on.
+    [InlineData("win-xp", "fxc", "d3d-8")]
+    [InlineData("win-xp", "fxc", "d3d-9")]
+    [InlineData("win-vista", "fxc", "d3d-10")]
+    [InlineData("win-vista", "fxc", "d3d-11")]
+    [InlineData("win-10", "fxc", "d3d-12")]
+    [InlineData("win-11", "dxc", "d3d-12")]
+    // Vulkan: Windows from 7 on, Linux, and macOS with MoltenVK.
+    [InlineData("win-7", "dxc", "vulkan-1.0")]
+    [InlineData("linux-standard-6", "dxc", "vulkan-1.3")]
+    [InlineData("linux-embedded-7", "dxc", "vulkan-1.2")]
+    [InlineData("macos-26", "dxc", "vulkan-1.2")]
+    public void A_shader_is_built_for_a_platform_that_has_its_graphics_API(string platform, string compiler, string api)
+    {
+        // A platform that is named and has the API changes nothing of the shader: the files are those of a build without "--platform".
+        string[] without = TargetOutput("on-" + platform + "-" + api + "-without", "--compiler", compiler, "--target", api, "--source-only");
+        Assert.Equal(without, TargetOutput("on-" + platform + "-" + api, "--platform", platform, "--compiler", compiler, "--target", api, "--source-only"));
+    }
+
+    [Fact]
+    public void Every_graphics_API_says_which_systems_have_it()
+    {
+        static string[] On(Target target, string api) => PlatformCatalog.All.Where(platform => target.Supports(platform) && target.GraphicsApis.Single(each => each.Name == api).IsOn(platform))
+            .Select(platform => platform.Name).Distinct().ToArray();
+        string[] windows = { "win-xp", "win-vista", "win-7", "win-8", "win-10", "win-11" };
+        string[] linux = { "linux-standard-6", "linux-standard-7", "linux-embedded-6", "linux-embedded-7" };
+        string[] mac = PlatformCatalog.Names.Where(name => name.StartsWith("macos-", StringComparison.Ordinal)).ToArray();
+        Assert.NotEmpty(mac);
+
+        Target hlsl = HlslCompiler.Target;
+        Assert.All(hlsl.GraphicsApis, api => Assert.NotEmpty(api.Systems));
+        foreach (string api in new[] { "d3d-8", "d3d-8.1", "d3d-9" }) Assert.Equal(windows, On(hlsl, api));
+        foreach (string api in new[] { "d3d-10", "d3d-10.1", "d3d-11" }) Assert.Equal(windows.Skip(1), On(hlsl, api));
+        Assert.Equal(new[] { "win-10", "win-11" }, On(hlsl, "d3d-12"));
+        string[] vulkan = windows.Skip(2).Concat(linux).Concat(mac).ToArray();
+        for (int minor = 0; minor <= 4; minor++) Assert.Equal(vulkan, On(hlsl, "vulkan-1." + minor));
+
+        Target glsl = CS2X.Emitter.GLSL.GlslCompiler.Target;
+        Assert.All(glsl.GraphicsApis, api => Assert.NotEmpty(api.Systems));
+        for (int minor = 0; minor <= 4; minor++) Assert.Equal(vulkan, On(glsl, "vulkan-1." + minor));
+        // macOS has OpenGL 2.1 and, in the core profile, 3.2 to 4.1.
+        string[] everywhere = windows.Concat(linux).Concat(mac).ToArray();
+        string[] notOnMac = windows.Concat(linux).ToArray();
+        foreach (string api in new[] { "opengl-2.0", "opengl-2.1", "opengl-3.2", "opengl-3.3", "opengl-4.0", "opengl-4.1" }) Assert.Equal(everywhere, On(glsl, api));
+        foreach (string api in new[] { "opengl-3.0", "opengl-3.1", "opengl-4.2", "opengl-4.3", "opengl-4.4", "opengl-4.5", "opengl-4.6" }) Assert.Equal(notOnMac, On(glsl, api));
+        foreach (string api in new[] { "gles-2.0", "gles-3.0", "gles-3.1", "gles-3.2" }) Assert.Equal(everywhere, On(glsl, api));
+        Assert.Equal("Windows 7 and later, Linux and macOS (with MoltenVK, which a program brings)", glsl.GraphicsApis.Single(api => api.Name == "vulkan-1.4").SystemsDescription);
+        Assert.Equal("Windows, Linux and macOS (with ANGLE, which a program brings)", glsl.GraphicsApis.Single(api => api.Name == "gles-2.0").SystemsDescription);
+
+        // Only a platform that is named is held to it: no option and "auto" are this machine, and a shader is built on any machine.
+        Assert.False(BuildSelection.NamesPlatform(null));
+        Assert.False(BuildSelection.NamesPlatform("AUTO"));
+        Assert.True(BuildSelection.NamesPlatform("win-11"));
     }
 
     [Theory]
@@ -1110,7 +1203,7 @@ public sealed class HlslTargetTests
         Assert.Equal(without, TargetOutput(name + "-named", "--compiler", compiler, "--arch", architecture, "--target", api, "--source-only"));
         Assert.Equal(without, TargetOutput(name + "-upper", "--target", api.ToUpperInvariant(), "--compiler", compiler, "--arch", architecture, "--source-only"));
         Assert.Equal(without, TargetOutput(name + "-platform", "--platform", "win-11", "--compiler", compiler, "--arch", architecture, "--target", api, "--source-only"));
-        Assert.Equal(without, TargetOutput(name + "-linux", "--platform", "linux-standard-6", "--target", api, "--compiler", compiler, "--arch", architecture, "--source-only"));
+        Assert.Equal(without, TargetOutput(name + "-auto", "--platform", "auto", "--target", api, "--compiler", compiler, "--arch", architecture, "--source-only"));
 
         // And the same compiled shaders, where this machine has the compiler.
         HlslTestEnvironment.SkipWithoutCompiler(architecture == "hlsl" ? HlslCompiler.DefaultStandardName : architecture);

@@ -368,6 +368,48 @@ public sealed class GlslCommandLineTests
         }
     }
 
+    private const string NoSystem = "Without --platform a shader build is held to no system.\n";
+    private const string OnMac = "opengl-2.0, opengl-2.1, opengl-3.2, opengl-3.3, opengl-4.0, opengl-4.1, gles-2.0, gles-3.0, gles-3.1, gles-3.2";
+
+    [Theory]
+    // macOS has OpenGL 2.1 and, in the core profile, 3.2 to 4.1.
+    [InlineData(new[] { "--platform", "macos-15", "--compiler", "driver", "--target", "opengl-4.6" },
+        "cs2x: option '--target opengl-4.6' is not for the platform 'macos-15' (macOS 15): OpenGL 4.6 is for Windows and Linux. For macos-15, --compiler driver builds: " + OnMac + ". " + NoSystem)]
+    [InlineData(new[] { "--platform", "macos-15", "--compiler", "driver", "--arch", "glsl-1.30" },
+        "cs2x: the graphics API 'opengl-3.0', which the build has without --target, is not for the platform 'macos-15' (macOS 15): OpenGL 3.0 is for Windows and Linux. For macos-15, --compiler driver builds: " + OnMac + ". " + NoSystem)]
+    // Vulkan is of Windows 7 and later: no driver has it for an older Windows.
+    [InlineData(new[] { "--platform", "win-vista", "--compiler", "glslc" },
+        "cs2x: the graphics API 'vulkan-1.0', which the build has without --target, is not for the platform 'win-vista' (Windows Vista): Vulkan 1.0 is for Windows 7 and later, Linux and macOS (with MoltenVK, which a program brings). " +
+        "No graphics API of --compiler glslc is for win-vista. " + NoSystem)]
+    public void A_graphics_API_is_refused_for_a_platform_whose_system_does_not_have_it(string[] options, string message)
+    {
+        string output = Fresh("api-not-on-platform");
+        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(new[] { Project("Simple"), "--source-only", "-o", output }.Concat(options).ToArray());
+        Assert.Equal(2, refused.ExitCode);
+        Assert.Equal("", refused.Output);
+        Assert.Equal(message, refused.Error);
+        Assert.False(Directory.Exists(output));
+    }
+
+    [Theory]
+    [InlineData("macos-15", "driver", "opengl-4.1")]
+    [InlineData("macos-27", "driver", "opengl-2.1")]
+    [InlineData("macos-15", "driver", "gles-3.0")]
+    [InlineData("macos-26", "glslc", "vulkan-1.3")]
+    [InlineData("linux-standard-7", "driver", "opengl-4.6")]
+    [InlineData("linux-embedded-6", "driver", "gles-2.0")]
+    [InlineData("linux-standard-6", "glslc", "vulkan-1.4")]
+    [InlineData("win-xp", "driver", "opengl-2.0")]
+    [InlineData("win-7", "glslc", "vulkan-1.0")]
+    public void A_shader_is_written_for_a_platform_that_has_its_graphics_API(string platform, string compiler, string api)
+    {
+        string output = Fresh("on-" + platform + "-" + api);
+        TestEnvironment.CommandLineResult written = TestEnvironment.CommandLine(Project("Simple"), "--source-only", "-q", "-o", output, "--platform", platform, "--compiler", compiler, "--target", api);
+        Assert.True(written.ExitCode == 0, written.Output + written.Error);
+        Assert.Equal("", written.Error);
+        Assert.True(File.Exists(Path.Combine(output, "Simple.frag")));
+    }
+
     private const string OnlyEs100 = ": only the specification of GLSL ES 1.00 lets graphics hardware refuse that (its appendix A), and every other version of GLSL and of GLSL ES has it without an extension.\n";
     private const string WithExtensions = "The targets with extensions are: glsl (--compiler driver or glslc) with gles-dynamic-loop, gles-while-loop, gles-dynamic-index.\n";
     private const string ExtensionList = "The extensions of the target glsl are: gles-dynamic-loop, gles-while-loop, gles-dynamic-index.\n";

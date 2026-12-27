@@ -524,6 +524,11 @@ public static class Program
             // Different versions for the two stages are for Direct3D 9 alone.
             if (selectionError == null && graphicsApi != null && vertexStandard != null) selectionError = HlslCompiler.CannotMix(vertexStandard, pixelStandard!, graphicsApi);
         }
+        // A platform that is named has the graphics API of the build, or the two do not go together.
+        if (selectionError == null && graphicsApi != null && emitterOptions.Platform != null && BuildSelection.NamesPlatform(platformName))
+        {
+            selectionError = BuildSelection.ApiNotOnPlatform(target, graphicsApi, graphicsApiWord != null, compiler, emitterOptions.Platform);
+        }
         standard ??= target.DefaultStandardOf(compiler);
         // The extensions of the target that are on, each an error where the target or the version of the language has no such thing.
         IReadOnlyList<TargetExtension>? targetExtensions = null;
@@ -1655,6 +1660,9 @@ public static class Program
             }
             Console.WriteLine($"For the target {target.Name}, no {BuildSelection.GraphicsApiOption} is the oldest graphics API{(target.CompilerGraphicsApis.Count > 0 ? " of the compiler" : "")} that takes the version of the language" +
                 (target.DefaultGraphicsApi is GraphicsApi first ? $": {BuildSelection.GraphicsApiOption} {first.Name} ({first.Description}) for {target.WordOf(target.DefaultStandard!)}." : "."));
+            // Which system has which API: a platform that is named has to have the API of the build.
+            Console.WriteLine($"For the target {target.Name}, a platform that is named (--platform) has to have the graphics API: " +
+                string.Join("; ", target.GraphicsApis.Where(api => api.Supported && api.Systems.Count > 0).GroupBy(api => api.SystemsDescription).Select(group => $"{string.Join(", ", group.Select(api => api.Name))} for {group.Key}")) + ".");
         }
         foreach (Target target in Targets)
         {
@@ -1914,6 +1922,13 @@ public static class Program
                                          their vertex program is not the one of Direct3D 9
                                          (it has no dcl and no def instructions; the file of
                                          the shader has the input registers and the numbers).
+                                         A platform that is named has to have the API:
+                                         --platform linux-standard-6 --target d3d-11 is an
+                                         error, as are d3d-12 before win-10, d3d-10 and d3d-11
+                                         before win-vista, Vulkan before win-7, and on macOS
+                                         every Direct3D and the OpenGL versions other than 2.0,
+                                         2.1 and 3.2 to 4.1. Without --platform a shader build
+                                         is held to no system ('cs2x targets' has the table).
                                          With any other compiler the option is an error: it
                                          does not name the output, which the compiler does
                                          (--compiler javac, not --target java).
