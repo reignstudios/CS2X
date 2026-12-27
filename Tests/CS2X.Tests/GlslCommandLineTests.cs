@@ -411,8 +411,10 @@ public sealed class GlslCommandLineTests
     }
 
     private const string OnlyEs100 = ": only the specification of GLSL ES 1.00 lets graphics hardware refuse that (its appendix A), and every other version of GLSL and of GLSL ES has it without an extension.\n";
-    private const string WithExtensions = "The targets with extensions are: glsl (--compiler driver or glslc) with gles-dynamic-loop, gles-while-loop, gles-dynamic-index.\n";
-    private const string ExtensionList = "The extensions of the target glsl are: gles-dynamic-loop, gles-while-loop, gles-dynamic-index.\n";
+    private const string GlslList = "gles-dynamic-loop, gles-while-loop, gles-dynamic-index, gles-derivatives, gles-texture-lod, gles-frag-depth, gles-draw-buffers, gles-texture-3d, opengl-texture-lod, opengl-gpu-shader4, vulkan-double";
+    private const string HlslList = "d3d-double, d3d-int64, vulkan-double, vulkan-int64";
+    private const string WithExtensions = "The targets with extensions are: hlsl (--compiler fxc or dxc) with " + HlslList + "; glsl (--compiler driver or glslc) with " + GlslList + ".\n";
+    private const string ExtensionList = "The extensions of the target glsl are: " + GlslList + ".\n";
 
     [Theory]
     // An extension is for the version that leaves something off: every other version has it always.
@@ -430,7 +432,29 @@ public sealed class GlslCommandLineTests
     [InlineData(new[] { "--compiler", "driver", "--arch", "glsl-es-1.00", "--target-extension", "gles-while-loop," },
         "cs2x: option '--target-extension' has a name that is empty. It is --target-extension <name>[,<name>...]. " + ExtensionList)]
     // A target without extensions, a shader target or not.
-    [InlineData(new[] { "--compiler", "fxc", "--target-extension", "gles-while-loop" }, "cs2x: option '--target-extension gles-while-loop' is not for the target 'hlsl', which has no extensions. " + WithExtensions)]
+    // An extension of another target, and one of the target for another graphics API or another version than the build has.
+    [InlineData(new[] { "--compiler", "fxc", "--target-extension", "gles-while-loop" }, "cs2x: extension 'gles-while-loop' (--target-extension) is one of the target glsl (--compiler driver or glslc), not of the target hlsl. The extensions of the target hlsl are: " + HlslList + ".\n")]
+    [InlineData(new[] { "--compiler", "driver", "--target-extension", "d3d-double" }, "cs2x: extension 'd3d-double' (--target-extension) is one of the target hlsl (--compiler fxc or dxc), not of the target glsl. " + ExtensionList)]
+    [InlineData(new[] { "--compiler", "fxc", "--target-extension", "vulkan-double" },
+        "cs2x: extension 'vulkan-double' (--target-extension) is for Vulkan alone, and the build is for d3d-11 (Direct3D 11). It allows 'double', which a Vulkan device computes with only where it has the feature shaderFloat64: the name for Direct3D is d3d-double.\n")]
+    [InlineData(new[] { "--compiler", "dxc", "--target", "vulkan-1.2", "--target-extension", "d3d-int64" },
+        "cs2x: extension 'd3d-int64' (--target-extension) is for Direct3D alone, and the build is for vulkan-1.2 (Vulkan 1.2). It allows 'long' and 'ulong', which a Direct3D 12 device computes with only where it has the feature Int64ShaderOps: " +
+        "HLSL has no integer of 64 bits before 6.0, and the name for Vulkan is vulkan-int64.\n")]
+    [InlineData(new[] { "--compiler", "fxc", "--arch", "hlsl-4.0", "--target-extension", "d3d-double" },
+        "cs2x: extension 'd3d-double' (--target-extension) is for hlsl-5.0 and later alone, and the build is for hlsl-4.0. It allows 'double', which a Direct3D device computes with only where it has the feature for doubles (D3D11_FEATURE_DOUBLES, DoublePrecisionFloatShaderOps): " +
+        "HLSL has no double before 5.0, and the name for Vulkan is vulkan-double.\n")]
+    [InlineData(new[] { "--compiler", "dxc", "--arch", "hlsl-5.1", "--target-extension", "d3d-int64" },
+        "cs2x: extension 'd3d-int64' (--target-extension) is for hlsl-6.0 and later alone, and the build is for hlsl-5.1. It allows 'long' and 'ulong', which a Direct3D 12 device computes with only where it has the feature Int64ShaderOps: " +
+        "HLSL has no integer of 64 bits before 6.0, and the name for Vulkan is vulkan-int64.\n")]
+    [InlineData(new[] { "--compiler", "driver", "--target-extension", "vulkan-double" },
+        "cs2x: extension 'vulkan-double' (--target-extension) is for Vulkan alone, and the build is for opengl-3.3 (OpenGL 3.3). It allows 'double', which a Vulkan device computes with only where it has the feature shaderFloat64: " +
+        "OpenGL 4.0 and later compute with doubles always, and no version of OpenGL ES does.\n")]
+    [InlineData(new[] { "--compiler", "driver", "--arch", "glsl-1.30", "--target-extension", "opengl-gpu-shader4" },
+        "cs2x: extension 'opengl-gpu-shader4' (--target-extension) is for glsl-1.10 and glsl-1.20 alone, and the build is for glsl-1.30. It allows the operators on the bits of an integer, SV_VertexID, SV_InstanceID and Load, by GL_EXT_gpu_shader4: " +
+        "GLSL has it without an extension from 1.30 on (SV_InstanceID from 1.40 on), and GLSL ES from 3.00 on.\n")]
+    [InlineData(new[] { "--compiler", "driver", "--arch", "glsl-1.20", "--target-extension", "gles-texture-lod" },
+        "cs2x: extension 'gles-texture-lod' (--target-extension) is for glsl-es-1.00 alone, and the build is for glsl-1.20. It allows SampleLevel in a pixel function and SampleGrad, by GL_EXT_shader_texture_lod: " +
+        "GLSL ES has it without an extension from 3.00 on, and the extension of GLSL 1.10 and 1.20 is opengl-texture-lod.\n")]
     [InlineData(new[] { "--target-extension", "gles-while-loop" }, "cs2x: option '--target-extension gles-while-loop' is not for the target 'c', which has no extensions. " + WithExtensions)]
     [InlineData(new[] { "--compiler", "javac", "--target-extension", "anything" }, "cs2x: option '--target-extension anything' is not for the target 'java', which has no extensions. " + WithExtensions)]
     public void An_extension_the_build_cannot_have_is_refused(string[] options, string message)
@@ -486,6 +510,72 @@ public sealed class GlslCommandLineTests
         Assert.True(plain.ExitCode == 0, plain.Output + plain.Error);
         Assert.Equal("", plain.Error);
         Assert.True(File.Exists(Path.Combine(counted, "Counted.shader")));
+    }
+
+    [Fact]
+    public void An_extension_of_GLSL_is_asked_for_by_the_shader_when_the_command_line_names_it()
+    {
+        // OpenGL 2.0 has GLSL 1.10, which reads a level of a texture in a pixel function, and has the operators of
+        // bits, only by an extension of GLSL. Without the names every use is an error that names its extension.
+        string output = Fresh("extension-of-glsl");
+        string[] build = { Project("Extensions/Old"), "-o", output, "--compiler", "driver", "--target", "opengl-2.0" };
+        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(build);
+        Assert.Equal(1, refused.ExitCode);
+        string source = Path.Combine(Project("Extensions/Old"), "Shaders.cs");
+        Assert.Contains($"{source}(59,20): error CS2X9001: Shader 'Extensions.Lod': in 'Lod.Pixel': 'Texture2D.SampleLevel' is used in what the pixel function runs, a read of a level the shader names. " +
+            "GLSL 1.10 has that by the extension GL_ARB_shader_texture_lod only, which not all graphics hardware has. Do without it, or add '--target-extension opengl-texture-lod', " +
+            "which writes it with '#extension GL_ARB_shader_texture_lod : require', for the hardware that has the extension.\n", refused.Error);
+        Assert.Contains("CS2X: error CS2X9001: Shader 'Extensions.Bits': the semantic 'SV_VertexID' is used, the number of the vertex (gl_VertexID). GLSL 1.10 has that by the extension GL_EXT_gpu_shader4 only", refused.Error);
+        Assert.EndsWith("cs2x: 14 error(s). No GLSL was generated.\n", refused.Error);
+        Assert.False(Directory.Exists(output) && Directory.EnumerateFiles(output).Any());
+
+        // With one of the two, what the other gives is still refused.
+        TestEnvironment.CommandLineResult one = TestEnvironment.CommandLine(build.Concat(new[] { "--target-extension", "opengl-texture-lod" }).ToArray());
+        Assert.Equal(1, one.ExitCode);
+        Assert.DoesNotContain("opengl-texture-lod", one.Error);
+        Assert.EndsWith("cs2x: 7 error(s). No GLSL was generated.\n", one.Error);
+
+        // With both, each stage asks for what it uses. glslang reads the shader whose extension it knows, and the build
+        // says which shader it could not read.
+        TestEnvironment.CommandLineResult built = TestEnvironment.CommandLine(build.Concat(new[] { "--target-extension", "opengl-texture-lod,OpenGL-GPU-Shader4", "-q" }).ToArray());
+        Assert.True(built.ExitCode == 0, built.Output + built.Error);
+        Assert.Equal("CS2X: warning CS2X9003: shader 'Bits' is written unchecked: " + Path.GetFileName(GlslTestEnvironment.Glslang()) + ", the reference compiler of GLSL, does not know the extension GL_EXT_gpu_shader4 " +
+            "the shader asks for (--target-extension). The driver is the first to compile it.\n", built.Output + built.Error);
+        Assert.StartsWith("#version 110\n", File.ReadAllText(Path.Combine(output, "Lod.frag")).Replace("\r\n", "\n"));
+        Assert.Contains("\n#extension GL_ARB_shader_texture_lod : require\n", File.ReadAllText(Path.Combine(output, "Lod.frag")).Replace("\r\n", "\n"));
+        Assert.Contains("\n#extension GL_EXT_gpu_shader4 : require\n", File.ReadAllText(Path.Combine(output, "Bits.vert")).Replace("\r\n", "\n"));
+        Assert.True(File.Exists(Path.Combine(output, "Lod.shader")));
+        Assert.True(File.Exists(Path.Combine(output, "Bits.shader")));
+    }
+
+    [Fact]
+    public void A_type_a_device_may_lack_is_built_only_with_the_extension_of_the_graphics_API()
+    {
+        // Arrays has a double from HLSL 5.0 on. Nothing in a build tells whether a device computes with doubles, so the
+        // command line has to ask for them, under the name of the graphics API.
+        string output = Fresh("extension-of-a-device");
+        string[] build = { Project("Arrays"), "-o", output, "--source-only", "-q", "--compiler", "fxc" };
+        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(build);
+        Assert.Equal(1, refused.ExitCode);
+        Assert.Equal("CS2X: error CS2X8001: Shader 'Demo.Arrays': a double is used. Direct3D computes with it only on a device that has the feature for doubles " +
+            "(D3D11_FEATURE_DOUBLES of Direct3D 11, DoublePrecisionFloatShaderOps of Direct3D 12), which not all graphics hardware has. Use float, or add '--target-extension d3d-double', " +
+            "which builds it for the devices that have the feature: the program has to ask the device for it.\ncs2x: 1 error(s). No HLSL was generated.\n", refused.Error);
+
+        TestEnvironment.CommandLineResult built = TestEnvironment.CommandLine(build.Concat(new[] { "--target-extension", "d3d-double" }).ToArray());
+        Assert.True(built.ExitCode == 0, built.Output + built.Error);
+        Assert.Contains("double", File.ReadAllText(Path.Combine(output, "Arrays.hlsl")));
+
+        // The same shader as GLSL: OpenGL 4.0 and later compute with doubles always, and Vulkan has its own name.
+        string open = Fresh("extension-of-a-device-opengl");
+        TestEnvironment.CommandLineResult driver = TestEnvironment.CommandLine(Project("Arrays"), "-o", open, "--source-only", "-q", "--compiler", "driver", "--arch", "glsl-4.00");
+        Assert.True(driver.ExitCode == 0, driver.Output + driver.Error);
+        string vulkan = Fresh("extension-of-a-device-vulkan");
+        TestEnvironment.CommandLineResult glslc = TestEnvironment.CommandLine(Project("Arrays"), "-o", vulkan, "--source-only", "-q", "--compiler", "glslc");
+        Assert.Equal(1, glslc.ExitCode);
+        Assert.Contains("add '--target-extension vulkan-double'", glslc.Error);
+        glslc = TestEnvironment.CommandLine(Project("Arrays"), "-o", vulkan, "--source-only", "-q", "--compiler", "glslc", "--target-extension", "vulkan-double");
+        Assert.True(glslc.ExitCode == 0, glslc.Output + glslc.Error);
+        Assert.Contains("double", File.ReadAllText(Path.Combine(vulkan, "Arrays.frag")));
     }
 
     [Fact]

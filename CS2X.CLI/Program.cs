@@ -532,7 +532,7 @@ public static class Program
         standard ??= target.DefaultStandardOf(compiler);
         // The extensions of the target that are on, each an error where the target or the version of the language has no such thing.
         IReadOnlyList<TargetExtension>? targetExtensions = null;
-        if (selectionError == null) targetExtensions = BuildSelection.ResolveExtensions(target, Targets, extensionWords, standard, out selectionError);
+        if (selectionError == null) targetExtensions = BuildSelection.ResolveExtensions(target, Targets, extensionWords, standard, graphicsApi, out selectionError);
         if (selectionError != null)
         {
             Console.Error.WriteLine("cs2x: " + selectionError);
@@ -561,7 +561,7 @@ public static class Program
 
         if (ReferenceEquals(target, HlslCompiler.Target))
         {
-            return BuildHlsl(project, projectName, output, emitterOptions.Platform, (HlslStandard?)standard, vertexStandard, pixelStandard, graphicsApi, options, compiler, sourceOnly, debug: !optimize, quiet);
+            return BuildHlsl(project, projectName, output, emitterOptions.Platform, (HlslStandard?)standard, vertexStandard, pixelStandard, graphicsApi, targetExtensions!, options, compiler, sourceOnly, debug: !optimize, quiet);
         }
 
         if (ReferenceEquals(target, GlslCompiler.Target))
@@ -1134,7 +1134,7 @@ public static class Program
     {
         string? reason = option switch
         {
-            "-o" or "--output" or "--project" or "--source-only" or "--platform" or "--arch" or HlslCompiler.VertexOption or HlslCompiler.PixelOption or "--target" or "-c" or "--compiler" or "--debug" or "-q" or "--quiet" or "--single-file" => null,
+            "-o" or "--output" or "--project" or "--source-only" or "--platform" or "--arch" or HlslCompiler.VertexOption or HlslCompiler.PixelOption or "--target" or "--target-extension" or "-c" or "--compiler" or "--debug" or "-q" or "--quiet" or "--single-file" => null,
             "--run" => "a shader is not a program that runs by itself: graphics hardware runs it when a program draws with it",
             "--gc" or "--bdwgc" or "--gc-min-allocation" => "a shader allocates nothing, so it has no garbage collector",
             "--multi-file" => "a shader is always one file of HLSL, with both of its stages",
@@ -1186,7 +1186,7 @@ public static class Program
         return null;
     }
 
-    private static int BuildHlsl(string project, string? projectName, string? output, Platform? given, HlslStandard? standard, HlslStandard? vertexStandard, HlslStandard? pixelStandard, GraphicsApi? api, List<string> written, string? compiler, bool sourceOnly, bool debug, bool quiet)
+    private static int BuildHlsl(string project, string? projectName, string? output, Platform? given, HlslStandard? standard, HlslStandard? vertexStandard, HlslStandard? pixelStandard, GraphicsApi? api, IReadOnlyList<TargetExtension> extensions, List<string> written, string? compiler, bool sourceOnly, bool debug, bool quiet)
     {
         foreach (string option in written)
         {
@@ -1218,6 +1218,7 @@ public static class Program
             Debug = debug,
             Compiler = compiler switch { "fxc" => HlslCompilerChoice.Fxc, "dxc" => HlslCompilerChoice.Dxc, _ => HlslCompilerChoice.Auto }
         };
+        foreach (TargetExtension extension in extensions) options.Extensions.Add(extension.Name);
         // Which compiler compiles which version, and for which graphics API: fxc up to HLSL 5.1, dxc for HLSL 6.0, and dxc alone for Vulkan.
         if (HlslCompiler.CannotBuild(options) is string cannot)
         {
@@ -1673,7 +1674,10 @@ public static class Program
             foreach (TargetExtension extension in target.Extensions)
             {
                 string[] versions = extension.Standards.Select(name => target.Standards.FirstOrDefault(standard => standard.Name == name) is LanguageStandard standard ? target.WordOf(standard) : name).ToArray();
-                Console.WriteLine($"  {(BuildSelection.ExtensionOption + " " + extension.Name).PadRight(39)}{extension.Description}{(versions.Length > 0 ? $"; for {string.Join(", ", versions)} alone" : "")}");
+                string forVersions = extension.StandardsText ?? string.Join(", ", versions);
+                string[] apis = extension.Apis.Select(family => target.GraphicsApis.FirstOrDefault(api => api.Family == family) is { FamilyDescription.Length: > 0 } api ? api.FamilyDescription : family).ToArray();
+                string[] its = (apis.Length > 0 ? new[] { string.Join(", ", apis) } : Array.Empty<string>()).Concat(versions.Length > 0 ? new[] { forVersions } : Array.Empty<string>()).ToArray();
+                Console.WriteLine($"  {(BuildSelection.ExtensionOption + " " + extension.Name).PadRight(39)}{extension.Description}{(its.Length > 0 ? $"; for {string.Join(" with ", its)} alone" : "")}");
             }
         }
         Console.WriteLine();
@@ -1940,10 +1944,10 @@ public static class Program
                                          runs wherever its target does, and what an extension
                                          allows is a compiler error without it, which names
                                          the extension. The code analyzers do not report it.
-                                         So far the target glsl has three, for --arch
-                                         glsl-es-1.00 alone (appendix A of its specification
-                                         lets OpenGL ES 2.0 hardware refuse them):
-                                         gles-dynamic-loop (a 'for' loop that is not one int
+                                         The target glsl has three for --arch glsl-es-1.00
+                                         that are the limits of that version (appendix A of
+                                         its specification lets OpenGL ES 2.0 hardware refuse
+                                         them): gles-dynamic-loop (a 'for' loop that is not one int
                                          or float counter declared in its header with a
                                          constant, compared with a constant, stepped by ++,
                                          --, += or -= a constant and unchanged in its body),
@@ -1951,9 +1955,25 @@ public static class Program
                                          gles-dynamic-index (an index of an array, a vector or
                                          a matrix made of more than constants and counters of
                                          such loops; an index of a uniform needs it in a pixel
-                                         function only). A name the target does not have, and
-                                         one for another version of the language than the
-                                         build has, is an error. 'cs2x targets' lists them.
+                                         function only). It has seven that are extensions of
+                                         GLSL, which the shader then asks for ('#extension
+                                         ... : require'). For glsl-es-1.00: gles-derivatives
+                                         (Ddx, Ddy, Fwidth), gles-texture-lod (SampleLevel in
+                                         a pixel function, SampleGrad), gles-frag-depth
+                                         (SV_Depth), gles-draw-buffers (more than one color)
+                                         and gles-texture-3d (Texture3D). For glsl-1.10 and
+                                         glsl-1.20: opengl-texture-lod (SampleLevel in a pixel
+                                         function, SampleGrad) and opengl-gpu-shader4 (the
+                                         operators on the bits of an int, SV_VertexID,
+                                         SV_InstanceID, Load). And a type a device computes
+                                         with only where it has the feature is built only
+                                         with its name: d3d-double (double) and d3d-int64
+                                         (long, ulong) for the target hlsl with Direct3D,
+                                         vulkan-double and vulkan-int64 for hlsl with Vulkan,
+                                         vulkan-double for glsl with glslc. A name the target
+                                         does not have, and one for another version of the
+                                         language or another graphics API than the build has,
+                                         is an error. 'cs2x targets' lists them.
                   --platform <name>      what the program runs on: a system or a host, without
                                          its processor (--arch). It means the same for every
                                          target, and is never a version of a language: that is

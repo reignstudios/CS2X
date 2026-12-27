@@ -1,10 +1,21 @@
+using CS2X.Analyzer.GLSL;
 using CS2X.Core.Targets;
 
 namespace CS2X.Emitter.GLSL;
 
 /// <summary>
 /// The extensions of the target glsl ("--target-extension"): what a build writes only when the
-/// command line names it. So far they are the limits of GLSL ES 1.00. Appendix A of its
+/// command line names it. There are three kinds.
+///
+/// The extensions of GLSL itself that give an old version something later versions have
+/// always (GL_OES_standard_derivatives in GLSL ES 1.00, GL_ARB_shader_texture_lod in GLSL 1.10
+/// and 1.20). A build that names one writes its "#extension ... : require" line into each
+/// stage that uses it, so a driver without the extension refuses the shader when it is loaded.
+///
+/// A feature of Vulkan a device may lack (doubles): the shader says nothing of it, and the
+/// program has to ask the device.
+///
+/// And the limits of GLSL ES 1.00, which no "#extension" line stands for. Appendix A of its
 /// specification ("Limitations for ES 2.0") lists what OpenGL ES 2.0 hardware may refuse of the
 /// language, and says that hardware may take more "without the use of an extension": whether a
 /// shader runs is then a matter of the hardware. A build for GLSL ES 1.00 therefore has only
@@ -13,8 +24,9 @@ namespace CS2X.Emitter.GLSL;
 /// version of GLSL and of GLSL ES has all of it always, so an extension named for one of them
 /// is an error (<see cref="BuildSelection.WrongExtension"/>).
 ///
-/// The code analyzers report none of this: the same C# is built for versions without the
-/// limits. The build does (<see cref="GlslShaderWriter"/>), with the name of the extension.
+/// The code analyzers report none of this (<see cref="ShaderExtensions"/>): the same C# is
+/// built for versions that have it always. The build does (<see cref="GlslShaderWriter"/>),
+/// with the name of the extension.
 /// </summary>
 public static class GlslExtensions
 {
@@ -41,12 +53,55 @@ public static class GlslExtensions
     /// </summary>
     public const string DynamicIndex = "gles-dynamic-index";
 
+    /// <summary>Ddx, Ddy and Fwidth in GLSL ES 1.00: GL_OES_standard_derivatives.</summary>
+    public const string GlesDerivatives = ShaderExtensions.GlesDerivatives;
+
+    /// <summary>SampleLevel in a pixel function and SampleGrad in GLSL ES 1.00, of a Texture2D and a TextureCube: GL_EXT_shader_texture_lod.</summary>
+    public const string GlesTextureLod = ShaderExtensions.GlesTextureLod;
+
+    /// <summary>The depth a pixel function writes (SV_Depth) in GLSL ES 1.00: GL_EXT_frag_depth.</summary>
+    public const string GlesFragDepth = ShaderExtensions.GlesFragDepth;
+
+    /// <summary>More than one color a pixel function writes in GLSL ES 1.00: GL_EXT_draw_buffers.</summary>
+    public const string GlesDrawBuffers = ShaderExtensions.GlesDrawBuffers;
+
+    /// <summary>Texture3D in GLSL ES 1.00, with SampleLevel in a vertex function: GL_OES_texture_3D.</summary>
+    public const string GlesTexture3D = ShaderExtensions.GlesTexture3D;
+
+    /// <summary>SampleLevel in a pixel function and SampleGrad in GLSL 1.10 and 1.20: GL_ARB_shader_texture_lod.</summary>
+    public const string OpenGLTextureLod = ShaderExtensions.OpenGLTextureLod;
+
+    /// <summary>
+    /// The operators on the bits of an integer, SV_VertexID, SV_InstanceID and Load in GLSL 1.10
+    /// and 1.20: GL_EXT_gpu_shader4. Not its unsigned integers: the extension has no
+    /// conversion between "unsigned int" and any other type (its issue 6 leaves that for
+    /// later), so a cast of C# could not be written.
+    /// </summary>
+    public const string OpenGLGpuShader4 = ShaderExtensions.OpenGLGpuShader4;
+
+    /// <summary>double in a shader for Vulkan: the feature shaderFloat64 of a device. OpenGL 4.0 and later have doubles always.</summary>
+    public const string VulkanDouble = "vulkan-double";
+
+    private static readonly string[] Old = { "glsl-1.10", "glsl-1.20" };
+
+    private const string GlesElsewhere = "GLSL ES has it without an extension from 3.00 on, and GLSL has it always";
+
+    private const string OldElsewhere = "GLSL has it without an extension from 1.30 on";
+
     /// <summary>Every extension of the target, in the order they are listed in.</summary>
     public static IReadOnlyList<TargetExtension> All { get; } = new[]
     {
         new TargetExtension(DynamicLoop, "a 'for' loop that is not one counter, declared in its header with a constant, compared with a constant and stepped by a constant") { Standards = new[] { Es100 }, Elsewhere = ElsewhereText },
         new TargetExtension(WhileLoop, "'while' and 'do' loops") { Standards = new[] { Es100 }, Elsewhere = ElsewhereText },
-        new TargetExtension(DynamicIndex, "an index of an array, a vector or a matrix that is made of more than constants and counters of 'for' loops") { Standards = new[] { Es100 }, Elsewhere = ElsewhereText }
+        new TargetExtension(DynamicIndex, "an index of an array, a vector or a matrix that is made of more than constants and counters of 'for' loops") { Standards = new[] { Es100 }, Elsewhere = ElsewhereText },
+        new TargetExtension(GlesDerivatives, "Ddx, Ddy and Fwidth, by GL_OES_standard_derivatives") { Standards = new[] { Es100 }, Elsewhere = GlesElsewhere },
+        new TargetExtension(GlesTextureLod, "SampleLevel in a pixel function and SampleGrad, by GL_EXT_shader_texture_lod") { Standards = new[] { Es100 }, Elsewhere = "GLSL ES has it without an extension from 3.00 on, and the extension of GLSL 1.10 and 1.20 is opengl-texture-lod" },
+        new TargetExtension(GlesFragDepth, "a pixel function that writes the depth (SV_Depth), by GL_EXT_frag_depth") { Standards = new[] { Es100 }, Elsewhere = GlesElsewhere },
+        new TargetExtension(GlesDrawBuffers, "a pixel function that writes more than one color, by GL_EXT_draw_buffers") { Standards = new[] { Es100 }, Elsewhere = GlesElsewhere },
+        new TargetExtension(GlesTexture3D, "Texture3D, by GL_OES_texture_3D") { Standards = new[] { Es100 }, Elsewhere = GlesElsewhere },
+        new TargetExtension(OpenGLTextureLod, "SampleLevel in a pixel function and SampleGrad, by GL_ARB_shader_texture_lod") { Standards = Old, Elsewhere = OldElsewhere + ", and the extension of GLSL ES 1.00 is gles-texture-lod" },
+        new TargetExtension(OpenGLGpuShader4, "the operators on the bits of an integer, SV_VertexID, SV_InstanceID and Load, by GL_EXT_gpu_shader4") { Standards = Old, Elsewhere = OldElsewhere + " (SV_InstanceID from 1.40 on), and GLSL ES from 3.00 on" },
+        new TargetExtension(VulkanDouble, "'double', which a Vulkan device computes with only where it has the feature shaderFloat64") { Apis = new[] { "vulkan" }, Elsewhere = "OpenGL 4.0 and later compute with doubles always, and no version of OpenGL ES does" },
     };
 
     /// <summary>The extension of a name, or null.</summary>
@@ -56,5 +111,17 @@ public static class GlslExtensions
     public static string Hint(string extension)
     {
         return $"add '{BuildSelection.ExtensionOption} {extension}', which builds it as it is, for the hardware that takes it.";
+    }
+
+    /// <summary>The same for something an extension of GLSL gives: the shader then asks for that extension.</summary>
+    public static string HintWith(string extension, string glName)
+    {
+        return $"add '{BuildSelection.ExtensionOption} {extension}', which writes it with '#extension {glName} : require', for the hardware that has the extension.";
+    }
+
+    /// <summary>The same for a feature of a device that a shader does not ask for in its source.</summary>
+    public static string HintFeature(string extension)
+    {
+        return $"add '{BuildSelection.ExtensionOption} {extension}', which builds it for the devices that have the feature: the program has to ask the device for it.";
     }
 }

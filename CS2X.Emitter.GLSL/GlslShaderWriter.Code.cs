@@ -1208,6 +1208,12 @@ internal sealed partial class GlslShaderWriter
         private void RequireBits()
         {
             if (_w._version.HasIntegersWithBits) return;
+            if (_w.IsFor(GlslExtensions.OpenGLGpuShader4))
+            {
+                // GLSL 1.10 and 1.20: by GL_EXT_gpu_shader4.
+                _w.With(GlslExtensions.OpenGLGpuShader4, "GL_EXT_gpu_shader4", _w._stage.Stage, "an operator on the bits of an integer is used (&, |, ^, ~, <<, >>)", _location, Error);
+                return;
+            }
             throw Error($"an operator on the bits of an integer is used (&, |, ^, ~, <<, >>). {_w._version.DisplayName} has none: an integer is a number without bits before GLSL 1.30 and GLSL ES 3.00.");
         }
 
@@ -1332,6 +1338,7 @@ internal sealed partial class GlslShaderWriter
         {
             IRMethod method = call.Method;
             string native = _w.NativeOf(method) ?? throw Error($"'{method.DeclaringType.Name}.{method.Name}' is extern and has no GLSL name.");
+            native = _w.NativeInOldVersion(method, native, _location, Error);
             IReadOnlyList<IRExpression> arguments = call.Arguments;
 
             if (method.Kind == IRMethodKind.Constructor) return Construct(method, arguments);

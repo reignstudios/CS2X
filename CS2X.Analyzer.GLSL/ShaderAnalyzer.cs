@@ -984,6 +984,8 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
         private void CheckBitwise(OperationAnalysisContext context, BinaryOperatorKind kind, ITypeSymbol? type)
         {
             if (_version.IsAtLeast(130, 300)) return;
+            // GLSL 1.10 and 1.20 have them by an extension, and whether the build names it is known where the shader is written.
+            if (ShaderExtensions.IsFor(ShaderExtensions.OpenGLGpuShader4, _version.Es, _version.Number)) return;
             if (kind is not (BinaryOperatorKind.And or BinaryOperatorKind.Or or BinaryOperatorKind.ExclusiveOr or BinaryOperatorKind.LeftShift or BinaryOperatorKind.RightShift or BinaryOperatorKind.UnsignedRightShift)) return;
             if (type == null || type.SpecialType == SpecialType.System_Boolean) return;
             context.ReportDiagnostic(Diagnostic.Create(Rules.ShaderVersion, context.Operation.Syntax.GetLocation(), "An operator on the bits of an integer (&, |, ^, ~, <<, >>)", ShaderVersion.Needed(130, 300), _version.ToString(),
@@ -1007,7 +1009,29 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
         private void Requires(Action<Diagnostic> report, ISymbol symbol, Location location, string what)
         {
             if (!Versions(symbol, out int desktop, out int es) || _version.IsAtLeast(desktop, es)) return;
+            if (ByExtension(symbol)) return;
             report(Diagnostic.Create(Rules.ShaderVersion, location, what, ShaderVersion.Needed(desktop, es), _version.ToString(), ""));
+        }
+
+        /// <summary>
+        /// True for something of the core library that the version of the build has by an
+        /// extension ([GlslExtension]). It is not reported: a build that does not name the
+        /// extension refuses it where the shader is written, with the name of the extension.
+        /// </summary>
+        private bool ByExtension(ISymbol symbol)
+        {
+            if (Extended(symbol)) return true;
+            return symbol is IMethodSymbol { AssociatedSymbol: { } associated } && Extended(associated);
+        }
+
+        private bool Extended(ISymbol symbol)
+        {
+            foreach (AttributeData attribute in symbol.GetAttributes())
+            {
+                if (attribute.AttributeClass is not { } type || type.Name != "GlslExtensionAttribute" || !InCS2X(type)) continue;
+                if (attribute.ConstructorArguments.Length == 1 && attribute.ConstructorArguments[0].Value is string name && ShaderExtensions.IsFor(name, _version.Es, _version.Number)) return true;
+            }
+            return false;
         }
 
         private void Uses(OperationAnalysisContext context, ISymbol symbol, Location location)

@@ -1,5 +1,6 @@
 using System.Text;
 using CS2X.Core;
+using CS2X.Core.Targets;
 using CS2X.Shaders;
 
 namespace CS2X.Emitter.GLSL;
@@ -126,9 +127,36 @@ public static class GlslBuilder
             return true;
         }
         string said = result.TimedOut ? "the compiler did not finish within the time limit" : result.Output.Trim();
+        if (!result.TimedOut && Unknown(said, shader) is { Count: > 0 } unknown)
+        {
+            // The reference compiler does not know every extension of GLSL (GL_EXT_gpu_shader4, GL_EXT_draw_buffers in GLSL ES 1.00).
+            // A shader that asks for one of those cannot be read by it, and is written as it is: the build says so.
+            diagnostics.Add(new CompilerDiagnostic(GlslCompiler.BuildErrorId, CompilerDiagnosticSeverity.Warning,
+                $"shader '{shader.Name}' is written unchecked: {Path.GetFileName(glslang)}, the reference compiler of GLSL, does not know the extension{(unknown.Count > 1 ? "s" : "")} {string.Join(", ", unknown)} the shader asks for ({BuildSelection.ExtensionOption}). The driver is the first to compile it."));
+            return true;
+        }
         diagnostics.Add(CompilerDiagnostic.Error(GlslCompiler.BuildErrorId,
             $"{Path.GetFileName(glslang)}, the reference compiler of GLSL, refuses shader '{shader.Name}':{Environment.NewLine}{said}"));
         return false;
+    }
+
+    /// <summary>
+    /// The extensions of GLSL a shader asks for ("#extension ... : require") that the reference
+    /// compiler says it does not support, where that is all it refuses a stage for.
+    /// </summary>
+    private static List<string> Unknown(string said, GlslShaderOutput shader)
+    {
+        const string words = "extension not supported: ";
+        var unknown = new List<string>();
+        foreach (string line in said.Split('\n'))
+        {
+            int at = line.IndexOf(words, StringComparison.Ordinal);
+            if (at < 0) continue;
+            string name = line.Substring(at + words.Length).Trim();
+            if (!shader.Sources.Any(source => source.Text.Contains("#extension " + name + " : require\n", StringComparison.Ordinal))) return new List<string>();
+            if (!unknown.Contains(name)) unknown.Add(name);
+        }
+        return unknown;
     }
 
     /// <summary>What a compiler remarks about GLSL that it took: "WARNING: ...", "file:3: warning: ...".</summary>

@@ -651,7 +651,7 @@ public sealed class BuildSelection
     /// than the build has (<paramref name="standard"/>): an extension that could change nothing
     /// is not taken and dropped, the command line is refused.
     /// </summary>
-    public static IReadOnlyList<TargetExtension>? ResolveExtensions(Target target, IReadOnlyList<Target> targets, IReadOnlyList<string> words, LanguageStandard? standard, out string? error)
+    public static IReadOnlyList<TargetExtension>? ResolveExtensions(Target target, IReadOnlyList<Target> targets, IReadOnlyList<string> words, LanguageStandard? standard, GraphicsApi? api, out string? error)
     {
         error = null;
         var named = new List<TargetExtension>();
@@ -666,7 +666,7 @@ public sealed class BuildSelection
                     error = UnknownExtension(target, targets, name);
                     return null;
                 }
-                if (WrongExtension(target, extension, standard) is string wrong)
+                if (WrongExtension(target, extension, standard, api) is string wrong)
                 {
                     error = wrong;
                     return null;
@@ -695,14 +695,20 @@ public sealed class BuildSelection
     /// <summary>
     /// Why an extension cannot be named in a build for a version of the language, or null where
     /// it can: an extension is for the versions that leave something off (<see cref="TargetExtension.Standards"/>),
-    /// and every other version has that always or never.
+    /// and every other version has that always or never. The same for the graphics API of the
+    /// build (<see cref="TargetExtension.Apis"/>): a feature of one API is none of another.
     /// </summary>
-    public static string? WrongExtension(Target target, TargetExtension extension, LanguageStandard? standard)
+    public static string? WrongExtension(Target target, TargetExtension extension, LanguageStandard? standard, GraphicsApi? api = null)
     {
+        string allows = $"It allows {extension.Description}{(extension.Elsewhere != null ? ": " + extension.Elsewhere : "")}.";
+        if (api != null && extension.Apis.Count > 0 && !extension.Apis.Contains(api.Family, StringComparer.OrdinalIgnoreCase))
+        {
+            string[] families = extension.Apis.Select(family => target.GraphicsApis.FirstOrDefault(each => string.Equals(each.Family, family, StringComparison.OrdinalIgnoreCase)) is GraphicsApi found && found.FamilyDescription.Length > 0 ? found.FamilyDescription : family).ToArray();
+            return $"extension '{extension.Name}' ({ExtensionOption}) is for {Words(families)} alone, and the build is for {api.Name} ({api.Description}). {allows}";
+        }
         if (standard == null || extension.Standards.Count == 0 || extension.Standards.Contains(standard.Name)) return null;
         string[] its = extension.Standards.Select(name => target.Standards.FirstOrDefault(each => each.Name == name) is LanguageStandard found ? target.WordOf(found) : name).ToArray();
-        return $"extension '{extension.Name}' ({ExtensionOption}) is for {Words(its)} alone, and the build is for {target.WordOf(standard)}. " +
-            $"It allows {extension.Description}{(extension.Elsewhere != null ? ": " + extension.Elsewhere : "")}.";
+        return $"extension '{extension.Name}' ({ExtensionOption}) is for {extension.StandardsText ?? Words(its)} alone, and the build is for {target.WordOf(standard)}. {allows}";
     }
 
     /// <summary>
@@ -935,7 +941,13 @@ public sealed record TargetExtension(string Name, string Description)
     /// <summary>The versions of the language the extension is for, by name ("glsl-es-1.00"). None: every version of the target.</summary>
     public IReadOnlyList<string> Standards { get; init; } = Array.Empty<string>();
 
-    /// <summary>What the other versions make of it, as a sentence without its full stop: said where the extension is named for one of them.</summary>
+    /// <summary>The same versions in words, where a list of them would be long ("hlsl-5.0 and later"). Null: the list.</summary>
+    public string? StandardsText { get; init; }
+
+    /// <summary>The graphics APIs the extension is for, each without its version ("vulkan": <see cref="GraphicsApi.Family"/>). None: every API of the target.</summary>
+    public IReadOnlyList<string> Apis { get; init; } = Array.Empty<string>();
+
+    /// <summary>What the other versions and the other graphics APIs make of it, as a sentence without its full stop: said where the extension is named for one of them.</summary>
     public string? Elsewhere { get; init; }
 }
 

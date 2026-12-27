@@ -88,7 +88,31 @@ internal static class HlslTestEnvironment
     /// <summary>The version of HLSL that is compiled for Vulkan: dxc writes SPIR-V, and it compiles HLSL 6.0.</summary>
     public const string VulkanStandardName = "hlsl-6.0";
 
-    private static HlslEmitterOptions Options(string standard, ShaderApi api) => new() { Standard = Find(standard), Api = api };
+    /// <summary>
+    /// The extensions a test project is built with ("--target-extension"): the types a device
+    /// computes with only where it has a feature for them, which a build without the name
+    /// refuses. Arrays, Language and Long have a double from HLSL 5.0 on, and Long (and what a
+    /// test makes of it, "Long-without-Sign") is all about the integers of 64 bits of HLSL 6.0.
+    /// The name is the one of the graphics API.
+    /// </summary>
+    public static IReadOnlyList<string> Extensions(string project, string standard, ShaderApi api)
+    {
+        HlslStandard version = Find(standard);
+        bool vulkan = api == ShaderApi.Vulkan;
+        var extensions = new List<string>();
+        // The projects of the diagnostics are about what the analyzer reports, so they have every type their version has.
+        bool longs = project.StartsWith("Long", StringComparison.Ordinal) || project.StartsWith("Diagnostics/", StringComparison.Ordinal);
+        if ((project is "Arrays" or "Language" || longs) && version.Major >= 5) extensions.Add(vulkan ? HlslExtensions.VulkanDouble : HlslExtensions.Direct3DDouble);
+        if (longs && version.Major >= 6) extensions.Add(vulkan ? HlslExtensions.VulkanInt64 : HlslExtensions.Direct3DInt64);
+        return extensions;
+    }
+
+    private static HlslEmitterOptions Options(string project, string standard, ShaderApi api)
+    {
+        var options = new HlslEmitterOptions { Standard = Find(standard), Api = api };
+        foreach (string extension in Extensions(project, standard, api)) options.Extensions.Add(extension);
+        return options;
+    }
 
     /// <summary>Writes the shaders of a project ("Simple", "Diagnostics/Classes") for a version, once: artifacts/tests/hlsl/Simple-hlsl-5.0.</summary>
     public static HlslCompileResult Transpile(string project, string standard = StandardName, ShaderApi api = ShaderApi.Direct3D)
@@ -98,7 +122,7 @@ internal static class HlslTestEnvironment
         {
             string output = Path.Combine(ArtifactsDirectory, folder);
             if (Directory.Exists(output)) Directory.Delete(output, recursive: true);
-            return HlslCompiler.Compile(ProjectDirectory(project), output, Options(standard, api));
+            return HlslCompiler.Compile(ProjectDirectory(project), output, Options(project, standard, api));
         })).Value;
     }
 
@@ -172,7 +196,7 @@ internal static class HlslTestEnvironment
     public static HlslBuildResult Build(string project, string standard = StandardName, ShaderApi api = ShaderApi.Direct3D)
     {
         HlslEmitResult emit = Emit(project, standard, api);
-        return Built.GetOrAdd(Folder(project, standard, api), _ => new Lazy<HlslBuildResult>(() => HlslBuilder.Build(emit, Options(standard, api)))).Value;
+        return Built.GetOrAdd(Folder(project, standard, api), _ => new Lazy<HlslBuildResult>(() => HlslBuilder.Build(emit, Options(project, standard, api)))).Value;
     }
 
     /// <summary>

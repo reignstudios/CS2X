@@ -150,8 +150,9 @@ internal sealed partial class HlslShaderWriter
     private const int DescriptorSet = 0;
 
     /// <param name="apiVersion">The version of <paramref name="api"/> the shader is for, which its metadata says. Null is the oldest that takes the version of HLSL.</param>
-    public HlslShaderWriter(IRProgram program, IRRoot root, HlslVersion version, ShaderApi api = ShaderApi.Direct3D, GraphicsApi? apiVersion = null)
+    public HlslShaderWriter(IRProgram program, IRRoot root, HlslVersion version, ShaderApi api = ShaderApi.Direct3D, GraphicsApi? apiVersion = null, IEnumerable<string>? extensions = null)
     {
+        if (extensions != null) _extensions.UnionWith(extensions);
         _program = program;
         _root = root;
         _version = version;
@@ -162,6 +163,24 @@ internal sealed partial class HlslShaderWriter
     }
 
     private readonly GraphicsApi _apiVersion;
+
+    /// <summary>The extensions of the target that are on ("--target-extension").</summary>
+    private readonly HashSet<string> _extensions = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// A type a graphics API computes with only on a device that has a feature for it: written
+    /// when the build names the extension of the API, and refused with its name otherwise.
+    /// </summary>
+    private string Optional(string name, bool wide)
+    {
+        bool vulkan = _api == ShaderApi.Vulkan;
+        string extension = wide ? (vulkan ? HlslExtensions.VulkanInt64 : HlslExtensions.Direct3DInt64) : (vulkan ? HlslExtensions.VulkanDouble : HlslExtensions.Direct3DDouble);
+        if (_extensions.Contains(extension)) return name;
+        string what = wide ? "an integer of 64 bits is used (long, ulong)" : "a double is used";
+        string feature = wide ? (vulkan ? "shaderInt64" : "Int64ShaderOps") : (vulkan ? "shaderFloat64" : "for doubles (D3D11_FEATURE_DOUBLES of Direct3D 11, DoublePrecisionFloatShaderOps of Direct3D 12)");
+        string instead = wide ? "int or uint" : "float";
+        throw Error($"{what}. {(vulkan ? "Vulkan" : "Direct3D")} computes with it only on a device that has the feature {feature}, which not all graphics hardware has. Use {instead}, or {HlslExtensions.Hint(extension)}");
+    }
 
     private string ShaderName => _root.Type.Name;
 
@@ -1022,9 +1041,9 @@ internal sealed partial class HlslShaderWriter
                     case IRPrimitive.Int32: return "int";
                     case IRPrimitive.UInt32: return "uint";
                     case IRPrimitive.Single: return "float";
-                    case IRPrimitive.Double: return "double";
-                    case IRPrimitive.Int64: return "int64_t";
-                    case IRPrimitive.UInt64: return "uint64_t";
+                    case IRPrimitive.Double: return Optional("double", wide: false);
+                    case IRPrimitive.Int64: return Optional("int64_t", wide: true);
+                    case IRPrimitive.UInt64: return Optional("uint64_t", wide: true);
                 }
                 break;
             case IRTypeKind.Struct:

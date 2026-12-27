@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Text.RegularExpressions;
 using CS2X.Core.Tools;
 using CS2X.Emitter.GLSL;
 using CS2X.Shaders;
@@ -52,6 +53,10 @@ internal static class GlslTestEnvironment
     {
         var projects = new List<string> { "Arrays", "Features", "GlesLimits/Counted", "GlesLimits/Refused", "Interstage", "Language", "Locals", "NativeCode", "NativeMembers", "Simple", "Textured" };
         if (version.IsAtLeast(130, 300)) projects.Insert(6, "Layers");
+        // What an old version has by an extension of GLSL: the project of GLSL ES 1.00, and the one of GLSL 1.10 and 1.20. Each
+        // is also a project of the versions that have all of it without an extension (the number of the instance from GLSL 1.40 on).
+        if (version.IsEs100 || version.IsAtLeast(130, 300)) projects.Insert(2, "Extensions/Gles");
+        if (version.IsAtLeast(140, 300) || (!version.Es && version.Number < 130)) projects.Insert(version.IsEs100 ? 2 : 3, "Extensions/Old");
         return projects;
     }
 
@@ -68,22 +73,47 @@ internal static class GlslTestEnvironment
     /// version leaves to the graphics hardware: a build without them refuses the project, and
     /// every other version has no such extension. GlesLimits/Refused is all about them.
     /// </summary>
-    public static IReadOnlyList<string> Extensions(string project, string version)
+    public static IReadOnlyList<string> Extensions(string project, string version, ShaderApi api = ShaderApi.OpenGL)
     {
+        // A double, which Arrays and Language have from GLSL 4.00 on: Vulkan computes with it only on a device that has the feature.
+        if (api == ShaderApi.Vulkan) return project is "Arrays" or "Language" && Find(version).HasDouble ? new[] { GlslExtensions.VulkanDouble } : Array.Empty<string>();
+        if (project == "Extensions/Old") return Find(version) is { Es: false, Number: < 130 } ? OldExtensions : Array.Empty<string>();
         if (version != Es100) return Array.Empty<string>();
         return project switch
         {
             "Features" or "Language" => new[] { GlslExtensions.WhileLoop },
             "Locals" => new[] { GlslExtensions.DynamicIndex },
-            "GlesLimits/Refused" => GlslExtensions.All.Select(each => each.Name).ToArray(),
+            "GlesLimits/Refused" => new[] { GlslExtensions.DynamicLoop, GlslExtensions.WhileLoop, GlslExtensions.DynamicIndex },
+            "Extensions/Gles" => GlesExtensions,
             _ => Array.Empty<string>()
         };
     }
 
+    private static readonly Regex Asked = new(@"^#extension (?<name>\S+) : require$", RegexOptions.Compiled | RegexOptions.Multiline);
+
+    /// <summary>The extensions of GLSL a source asks for ("#extension GL_EXT_frag_depth : require"), in the order of its lines.</summary>
+    public static string[] Asks(string source) => Asked.Matches(source).Select(match => match.Groups["name"].Value).ToArray();
+
+    /// <summary>
+    /// The extensions a shader asks for that glslang does not know, in the one of the Vulkan SDK
+    /// 1.4: GL_EXT_gpu_shader4, and GL_EXT_draw_buffers in GLSL ES 1.00. glslang cannot read such
+    /// a shader; a build writes it unchecked and says so, and the driver is what compiles it.
+    /// </summary>
+    public static string[] UnknownToGlslang(GlslShaderOutput shader)
+    {
+        return shader.Sources.SelectMany(source => Asks(source.Text)).Where(name => name is "GL_EXT_gpu_shader4" or "GL_EXT_draw_buffers").Distinct().ToArray();
+    }
+
+    /// <summary>The extensions of GLSL that GLSL ES 1.00 has, all of which Extensions/Gles uses.</summary>
+    public static readonly string[] GlesExtensions = { GlslExtensions.GlesDerivatives, GlslExtensions.GlesTextureLod, GlslExtensions.GlesFragDepth, GlslExtensions.GlesDrawBuffers, GlslExtensions.GlesTexture3D };
+
+    /// <summary>The extensions of GLSL that GLSL 1.10 and 1.20 have, both of which Extensions/Old uses.</summary>
+    public static readonly string[] OldExtensions = { GlslExtensions.OpenGLTextureLod, GlslExtensions.OpenGLGpuShader4 };
+
     private static GlslEmitterOptions Options(string project, string version, ShaderApi api, IReadOnlyList<string>? extensions = null)
     {
         var options = new GlslEmitterOptions { Version = Find(version), Api = api };
-        foreach (string extension in extensions ?? Extensions(project, version)) options.Extensions.Add(extension);
+        foreach (string extension in extensions ?? Extensions(project, version, api)) options.Extensions.Add(extension);
         return options;
     }
 

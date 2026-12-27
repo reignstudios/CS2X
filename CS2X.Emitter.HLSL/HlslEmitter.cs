@@ -138,7 +138,7 @@ public static class HlslEmitter
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (IRRoot root in program.Roots)
         {
-            var writer = new HlslShaderWriter(program, root, version, options.Api, api);
+            var writer = new HlslShaderWriter(program, root, version, options.Api, api, options.Extensions);
             string source = writer.Write();
             string name = HlslNames.Identifier(root.Type.Name);
             if (!names.Add(name))

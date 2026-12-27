@@ -216,7 +216,7 @@ public static class GlslCompiler
         foreach (string name in options.Extensions)
         {
             if (GlslExtensions.Find(name) is not TargetExtension extension) return $"unknown extension '{name}' ({BuildSelection.ExtensionOption}). The extensions of the target {Target.Name} are: {string.Join(", ", GlslExtensions.All.Select(each => each.Name))}.";
-            if (BuildSelection.WrongExtension(Target, extension, language) is string wrong) return wrong;
+            if (BuildSelection.WrongExtension(Target, extension, language, GraphicsApiOf(options)) is string wrong) return wrong;
         }
         return Target.Standards.FirstOrDefault(each => each.Name == version.Name) is LanguageStandard standard ? BuildSelection.WrongVersion(Target, GraphicsApiOf(options), standard, "--arch") : null;
     }

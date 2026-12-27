@@ -11,6 +11,7 @@ namespace CS2X
     // ("texture"). Before them each kind has its own ("texture2D", "textureCube"), and a pixel
     // function reads neither a level it names nor with slopes it gives, nor one texel by its
     // number; a texture of layers is not there, and GLSL ES 1.00 has none of three dimensions.
+    // Some of that an extension of the target gives those versions ([GlslExtension]).
 
     /// <summary>How a texture is read: filtering and addressing.</summary>
     [Native("sampler")]
@@ -28,7 +29,7 @@ namespace CS2X
         public Float4 Sample(SamplerState sampler, Float2 location) { throw new System.NotSupportedException("A texture cannot be read on the CPU."); }
 #endif
 #if CS2X_GLSL
-        [Native("textureLod($s, $2, $3)"), GlslVersion(130, 300)] public extern Float4 SampleLevel(SamplerState sampler, Float2 location, float lod);
+        [Native("textureLod($s, $2, $3)"), GlslVersion(130, 300), GlslExtension("gles-texture-lod"), GlslExtension("opengl-texture-lod")] public extern Float4 SampleLevel(SamplerState sampler, Float2 location, float lod);
 #else
         public Float4 SampleLevel(SamplerState sampler, Float2 location, float lod) { throw new System.NotSupportedException("A texture cannot be read on the CPU."); }
 #endif
@@ -38,21 +39,21 @@ namespace CS2X
         public Float4 SampleBias(SamplerState sampler, Float2 location, float bias) { throw new System.NotSupportedException("A texture cannot be read on the CPU."); }
 #endif
 #if CS2X_GLSL
-        [Native("textureGrad($s, $2, $3, $4)"), GlslVersion(130, 300)] public extern Float4 SampleGrad(SamplerState sampler, Float2 location, Float2 ddx, Float2 ddy);
+        [Native("textureGrad($s, $2, $3, $4)"), GlslVersion(130, 300), GlslExtension("gles-texture-lod"), GlslExtension("opengl-texture-lod")] public extern Float4 SampleGrad(SamplerState sampler, Float2 location, Float2 ddx, Float2 ddy);
 #else
         public Float4 SampleGrad(SamplerState sampler, Float2 location, Float2 ddx, Float2 ddy) { throw new System.NotSupportedException("A texture cannot be read on the CPU."); }
 #endif
 
         /// <summary>Reads one texel without a sampler: x, y and the mip level.</summary>
 #if CS2X_GLSL
-        [Native("texelFetch($t, $1.xy, $1.z)"), GlslVersion(130, 300)] public extern Float4 Load(Int3 location);
+        [Native("texelFetch($t, $1.xy, $1.z)"), GlslVersion(130, 300), GlslExtension("opengl-gpu-shader4")] public extern Float4 Load(Int3 location);
 #else
         public Float4 Load(Int3 location) { throw new System.NotSupportedException("A texture cannot be read on the CPU."); }
 #endif
     }
 
     /// <summary>In GLSL a sampler3D. GLSL ES has it from 3.00 on.</summary>
-    [Native("sampler3D"), GlslVersion(110, 300)]
+    [Native("sampler3D"), GlslVersion(110, 300), GlslExtension("gles-texture-3d")]
     public struct Texture3D
     {
 #if CS2X_GLSL
@@ -61,7 +62,7 @@ namespace CS2X
         public Float4 Sample(SamplerState sampler, Float3 location) { throw new System.NotSupportedException("A texture cannot be read on the CPU."); }
 #endif
 #if CS2X_GLSL
-        [Native("textureLod($s, $2, $3)"), GlslVersion(130, 300)] public extern Float4 SampleLevel(SamplerState sampler, Float3 location, float lod);
+        [Native("textureLod($s, $2, $3)"), GlslVersion(130, 300), GlslExtension("gles-texture-3d"), GlslExtension("opengl-texture-lod")] public extern Float4 SampleLevel(SamplerState sampler, Float3 location, float lod);
 #else
         public Float4 SampleLevel(SamplerState sampler, Float3 location, float lod) { throw new System.NotSupportedException("A texture cannot be read on the CPU."); }
 #endif
@@ -71,14 +72,14 @@ namespace CS2X
         public Float4 SampleBias(SamplerState sampler, Float3 location, float bias) { throw new System.NotSupportedException("A texture cannot be read on the CPU."); }
 #endif
 #if CS2X_GLSL
-        [Native("textureGrad($s, $2, $3, $4)"), GlslVersion(130, 300)] public extern Float4 SampleGrad(SamplerState sampler, Float3 location, Float3 ddx, Float3 ddy);
+        [Native("textureGrad($s, $2, $3, $4)"), GlslVersion(130, 300), GlslExtension("opengl-texture-lod")] public extern Float4 SampleGrad(SamplerState sampler, Float3 location, Float3 ddx, Float3 ddy);
 #else
         public Float4 SampleGrad(SamplerState sampler, Float3 location, Float3 ddx, Float3 ddy) { throw new System.NotSupportedException("A texture cannot be read on the CPU."); }
 #endif
 
         /// <summary>Reads one texel without a sampler: x, y, z and the mip level.</summary>
 #if CS2X_GLSL
-        [Native("texelFetch($t, $1.xyz, $1.w)"), GlslVersion(130, 300)] public extern Float4 Load(Int4 location);
+        [Native("texelFetch($t, $1.xyz, $1.w)"), GlslVersion(130, 300), GlslExtension("opengl-gpu-shader4")] public extern Float4 Load(Int4 location);
 #else
         public Float4 Load(Int4 location) { throw new System.NotSupportedException("A texture cannot be read on the CPU."); }
 #endif
@@ -132,7 +133,7 @@ namespace CS2X
         public Float4 Sample(SamplerState sampler, Float3 location) { throw new System.NotSupportedException("A texture cannot be read on the CPU."); }
 #endif
 #if CS2X_GLSL
-        [Native("textureLod($s, $2, $3)"), GlslVersion(130, 300)] public extern Float4 SampleLevel(SamplerState sampler, Float3 location, float lod);
+        [Native("textureLod($s, $2, $3)"), GlslVersion(130, 300), GlslExtension("gles-texture-lod"), GlslExtension("opengl-texture-lod")] public extern Float4 SampleLevel(SamplerState sampler, Float3 location, float lod);
 #else
         public Float4 SampleLevel(SamplerState sampler, Float3 location, float lod) { throw new System.NotSupportedException("A texture cannot be read on the CPU."); }
 #endif
@@ -142,7 +143,7 @@ namespace CS2X
         public Float4 SampleBias(SamplerState sampler, Float3 location, float bias) { throw new System.NotSupportedException("A texture cannot be read on the CPU."); }
 #endif
 #if CS2X_GLSL
-        [Native("textureGrad($s, $2, $3, $4)"), GlslVersion(130, 300)] public extern Float4 SampleGrad(SamplerState sampler, Float3 location, Float3 ddx, Float3 ddy);
+        [Native("textureGrad($s, $2, $3, $4)"), GlslVersion(130, 300), GlslExtension("gles-texture-lod"), GlslExtension("opengl-texture-lod")] public extern Float4 SampleGrad(SamplerState sampler, Float3 location, Float3 ddx, Float3 ddy);
 #else
         public Float4 SampleGrad(SamplerState sampler, Float3 location, Float3 ddx, Float3 ddy) { throw new System.NotSupportedException("A texture cannot be read on the CPU."); }
 #endif

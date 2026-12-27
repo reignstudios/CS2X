@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    What GLSL ES 1.00 has by an extension of GLSL only: every line marked "extension:" is refused in a build for
+    glsl-es-1.00 that does not name the extension of the mark (the option target-extension of cs2x), once for each time the
+    mark names it. With the extensions the shader asks for them ("#extension ... : require").
+  -->
+
+</Project>

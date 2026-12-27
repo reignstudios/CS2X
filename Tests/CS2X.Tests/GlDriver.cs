@@ -73,6 +73,16 @@ internal sealed class GlDriver : IDisposable
     public string LanguageVersion { get; private set; } = "";
 
     /// <summary>
+    /// The extensions of the context ("GL_EXT_frag_depth GL_OES_texture_3D ..."), where it is
+    /// asked for a version that lists them as one text: OpenGL ES 2.0 and OpenGL before 3.0.
+    /// Empty for a context of a later version, which lists them one by one.
+    /// </summary>
+    public string Extensions { get; private set; } = "";
+
+    /// <summary>True when the context names an extension, and when it has no list to say.</summary>
+    public bool Has(string extension) => Extensions.Length == 0 || Extensions.Split(' ').Contains(extension);
+
+    /// <summary>
     /// Makes a context and runs <paramref name="work"/> in it, on a thread of its own. A
     /// context of OpenGL is of the core profile from OpenGL 3.2 on, which is the first that has
     /// profiles; before it a driver gives the version asked for or a later one that still has
@@ -188,7 +198,9 @@ internal sealed class GlDriver : IDisposable
             {
                 Version = Text(glGetString(0x1F02)),
                 Renderer = Text(glGetString(0x1F01)),
-                LanguageVersion = Text(glGetString(0x8B8C))
+                LanguageVersion = Text(glGetString(0x8B8C)),
+                // GL_EXTENSIONS is no name a core profile takes: OpenGL 3.2 and later say nothing here.
+                Extensions = major < 3 ? Text(glGetString(0x1F03)) : ""
             };
             driver.Load();
             window = IntPtr.Zero;

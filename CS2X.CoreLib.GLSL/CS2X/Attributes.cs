@@ -47,6 +47,21 @@ namespace CS2X
     }
 
     /// <summary>
+    /// On a type or an extern member of this library that has [GlslVersion]: an extension of the
+    /// target ("cs2x --target-extension gles-derivatives") that gives it to the versions the
+    /// extension is for, which do not have it by themselves. The analyzer then says nothing of
+    /// a use, and a build that does not name the extension refuses the use with its name.
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct | AttributeTargets.Method | AttributeTargets.Constructor
+        | AttributeTargets.Property | AttributeTargets.Field, AllowMultiple = true)]
+    public sealed class GlslExtensionAttribute : Attribute
+    {
+        public GlslExtensionAttribute(string name)
+        {
+        }
+    }
+
+    /// <summary>
     /// On an extern member of this library, beside its [Native] attribute: what the member is in
     /// the versions of GLSL before <paramref name="desktop"/> and of GLSL ES before
     /// <paramref name="es"/>, each as the number of its "#version" line, where the old versions

@@ -188,6 +188,33 @@ internal sealed partial class GlslShaderWriter
     /// </summary>
     private bool LeavesOut(string extension) => _version.IsEs100 && !_extensions.Contains(extension);
 
+    /// <summary>The "#extension" lines of each stage: the extensions of GLSL that what the stage uses is written with.</summary>
+    private readonly Dictionary<ShaderStage, SortedSet<string>> _extensionLines = new();
+
+    /// <summary>
+    /// Something the version of the build has by an extension of GLSL only, which not all
+    /// graphics hardware has, so that a build has it only when the command line names it
+    /// ("--target-extension gles-derivatives"). With the name the stage gets the "#extension"
+    /// line, and true is returned. Without it the use is refused, with the name.
+    /// </summary>
+    /// <param name="extension">The name of the command line.</param>
+    /// <param name="glName">The extension as GLSL names it: "GL_OES_standard_derivatives".</param>
+    /// <param name="what">What is used, as a sentence without its full stop.</param>
+    private bool With(string extension, string glName, ShaderStage stage, string what, IRSourceLocation? location, Func<string, GlslEmitException>? error = null)
+    {
+        if (_extensions.Contains(extension))
+        {
+            if (!_extensionLines.TryGetValue(stage, out SortedSet<string>? lines)) _extensionLines.Add(stage, lines = new SortedSet<string>(StringComparer.Ordinal));
+            lines.Add(glName);
+            return true;
+        }
+        string message = $"{what}. {_version.DisplayName} has that by the extension {glName} only, which not all graphics hardware has. Do without it, or {GlslExtensions.HintWith(extension, glName)}";
+        Refuse(error != null ? error(message) : Error(message), location);
+        return false;
+    }
+
+    private bool IsFor(string extension) => Analyzer.GLSL.ShaderExtensions.IsFor(extension, _version.Es, _version.Number);
+
     private readonly List<GlslRefusal> _refused = new();
 
     /// <summary>
@@ -1060,12 +1087,22 @@ internal sealed partial class GlslShaderWriter
             case StageStruct.VertexInput:
                 if (name == "SV_VERTEXID")
                 {
-                    if (!_version.HasVertexId) throw Error($"the semantic '{known.Name}' is used. {_version.DisplayName} has no number of the vertex: GLSL has gl_VertexID from 1.30 on and GLSL ES from 3.00 on.");
+                    if (!_version.HasVertexId)
+                    {
+                        // GLSL 1.10 and 1.20: by GL_EXT_gpu_shader4.
+                        if (!IsFor(GlslExtensions.OpenGLGpuShader4)) throw Error($"the semantic '{known.Name}' is used. {_version.DisplayName} has no number of the vertex: GLSL has gl_VertexID from 1.30 on and GLSL ES from 3.00 on.");
+                        With(GlslExtensions.OpenGLGpuShader4, "GL_EXT_gpu_shader4", ShaderStage.Vertex, $"the semantic '{known.Name}' is used, the number of the vertex (gl_VertexID)", null);
+                    }
                     return new BuiltinVariable(IsVulkan ? "gl_VertexIndex" : "gl_VertexID", integer);
                 }
                 if (name == "SV_INSTANCEID")
                 {
-                    if (!_version.HasInstanceId) throw Error($"the semantic '{known.Name}' is used. {_version.DisplayName} has no number of the instance: GLSL has gl_InstanceID from 1.40 on and GLSL ES from 3.00 on.");
+                    if (!_version.HasInstanceId)
+                    {
+                        // GLSL 1.10 and 1.20: by GL_EXT_gpu_shader4, which has the variable (it counts where the hardware draws instances).
+                        if (!IsFor(GlslExtensions.OpenGLGpuShader4)) throw Error($"the semantic '{known.Name}' is used. {_version.DisplayName} has no number of the instance: GLSL has gl_InstanceID from 1.40 on and GLSL ES from 3.00 on.");
+                        With(GlslExtensions.OpenGLGpuShader4, "GL_EXT_gpu_shader4", ShaderStage.Vertex, $"the semantic '{known.Name}' is used, the number of the instance (gl_InstanceID)", null);
+                    }
                     return new BuiltinVariable(IsVulkan ? "gl_InstanceIndex" : "gl_InstanceID", integer);
                 }
                 break;
@@ -1080,7 +1117,12 @@ internal sealed partial class GlslShaderWriter
             case StageStruct.PixelOutput:
                 if (name == "SV_DEPTH")
                 {
-                    if (!_version.HasDepthAndSeveralTargets) throw Error($"the pixel function writes the depth ('{known.Name}'). {_version.DisplayName} has gl_FragDepth as an extension only, which CS2X does not write: GLSL ES has it from 3.00 on.");
+                    if (!_version.HasDepthAndSeveralTargets)
+                    {
+                        // GLSL ES 1.00: by GL_EXT_frag_depth, under the name of the extension.
+                        With(GlslExtensions.GlesFragDepth, "GL_EXT_frag_depth", ShaderStage.Pixel, $"the pixel function writes the depth ('{known.Name}')", null);
+                        return new BuiltinVariable("gl_FragDepthEXT", real);
+                    }
                     return new BuiltinVariable("gl_FragDepth", real);
                 }
                 if (name == "SV_TARGET") return null;
@@ -1125,6 +1167,11 @@ internal sealed partial class GlslShaderWriter
                     case IRPrimitive.Single: return "float";
                     case IRPrimitive.Double:
                         if (!_version.HasDouble) throw Error($"a double is used. {_version.DisplayName} has none: GLSL 4.00 is the first version that has, and no version of GLSL ES does.");
+                        if (IsVulkan && !_extensions.Contains(GlslExtensions.VulkanDouble))
+                        {
+                            // OpenGL 4.0 and later compute with doubles always. Vulkan has them as a feature a device may lack (shaderFloat64).
+                            Refuse(Error($"a double is used. Vulkan computes with it only on a device that has the feature shaderFloat64, which not all graphics hardware has. Use float, or {GlslExtensions.HintFeature(GlslExtensions.VulkanDouble)}"), null);
+                        }
                         return "double";
                     case IRPrimitive.Int64:
                     case IRPrimitive.UInt64:
@@ -1141,7 +1188,8 @@ internal sealed partial class GlslShaderWriter
                     }
                     if (type.NativeName == "sampler3D" && !_version.IsAtLeast(110, 300))
                     {
-                        throw Error($"a texture of three dimensions is used. {_version.DisplayName} has sampler3D as an extension only, which CS2X does not write: GLSL ES has it from 3.00 on.");
+                        // GLSL ES 1.00: by GL_OES_texture_3D.
+                        With(GlslExtensions.GlesTexture3D, "GL_OES_texture_3D", _stage.Stage, "a texture of three dimensions is used (Texture3D)", null);
                     }
                     // GLSL for Vulkan has the texture apart from its sampler: "texture2D" where OpenGL has "sampler2D".
                     string texture = IsVulkan ? "texture" + type.NativeName.Substring("sampler".Length) : type.NativeName;
@@ -1187,6 +1235,66 @@ internal sealed partial class GlslShaderWriter
             if (!_version.IsAtLeast(attribute.Int32(0), attribute.Int32(1)) && attribute.Text(2) is { Length: > 0 } text) return text;
         }
         return method.NativeName;
+    }
+
+    /// <summary>
+    /// What an extern member of the core library is in a version that does not have it
+    /// ([GlslVersion]) and has something for it all the same. The versions before GLSL 1.30
+    /// and GLSL ES 3.00 read a level of a texture in a vertex function ("texture2DLod"), and
+    /// an extension of GLSL gives a pixel function the same, the read with slopes, the read
+    /// of one texel, and GLSL ES 1.00 the slopes themselves. Each of those is written only
+    /// when the build names the extension (<see cref="With"/>), and refused with its name
+    /// otherwise. Anything else the version does not have is refused as that.
+    /// </summary>
+    private string NativeInOldVersion(IRMethod method, string native, IRSourceLocation? location, Func<string, GlslEmitException> error)
+    {
+        IRAttribute? since = IRAttribute.Find(method.Attributes, "CS2X.GlslVersion");
+        if (since == null || _version.IsAtLeast(since.Int32(0), since.Int32(1))) return native;
+
+        string member = $"'{method.DeclaringType.Name}.{method.Name}'";
+        ShaderStage stage = _stage.Stage;
+        bool es = _version.IsEs100;
+        // The functions of the old versions say the kind of the texture in their name.
+        string kind = method.DeclaringType.NativeName switch { "sampler2D" => "2D", "samplerCube" => "Cube", "sampler3D" => "3D", _ => "" };
+        string lod = es ? GlslExtensions.GlesTextureLod : GlslExtensions.OpenGLTextureLod;
+        string lodName = es ? "GL_EXT_shader_texture_lod" : "GL_ARB_shader_texture_lod";
+        switch (native)
+        {
+            case "dFdx" or "dFdy" or "fwidth" when es:
+                With(GlslExtensions.GlesDerivatives, "GL_OES_standard_derivatives", stage, $"{member} is used, a slope", location, error);
+                return native;
+
+            case "textureLod($s, $2, $3)" when kind.Length > 0 && (es || !_version.Es):
+                // A vertex function reads a level in every version. GLSL ES 1.00 has a texture of three dimensions by an extension that has this function too.
+                if (stage == ShaderStage.Vertex) return $"texture{kind}Lod($s, $2, $3)";
+                if (es && kind == "3D") break;
+                With(lod, lodName, stage, $"{member} is used in what the pixel function runs, a read of a level the shader names", location, error);
+                return es ? $"texture{kind}LodEXT($s, $2, $3)" : $"texture{kind}Lod($s, $2, $3)";
+
+            case "textureGrad($s, $2, $3, $4)" when kind.Length > 0 && (es || !_version.Es):
+                if (es && kind == "3D") break;
+                With(lod, lodName, stage, $"{member} is used, a read with slopes the shader gives", location, error);
+                return $"texture{kind}Grad{(es ? "EXT" : "ARB")}($s, $2, $3, $4)";
+
+            case "texelFetch($t, $1.xy, $1.z)" when kind == "2D" && IsFor(GlslExtensions.OpenGLGpuShader4):
+                With(GlslExtensions.OpenGLGpuShader4, "GL_EXT_gpu_shader4", stage, $"{member} is used, a read of one texel by its number", location, error);
+                return "texelFetch2D($t, $1.xy, $1.z)";
+
+            case "texelFetch($t, $1.xyz, $1.w)" when kind == "3D" && IsFor(GlslExtensions.OpenGLGpuShader4):
+                With(GlslExtensions.OpenGLGpuShader4, "GL_EXT_gpu_shader4", stage, $"{member} is used, a read of one texel by its number", location, error);
+                return "texelFetch3D($t, $1.xyz, $1.w)";
+        }
+        string where = es && kind == "3D" && stage == ShaderStage.Pixel && native.StartsWith("textureLod", StringComparison.Ordinal) ? " in a pixel function" : "";
+        Refuse(error($"{member} is used{where}. {_version.DisplayName} does not have it{where}, and no extension CS2X writes gives it: {Since(since.Int32(0), since.Int32(1))}."), location);
+        return native;
+    }
+
+    private static string Since(int desktop, int es)
+    {
+        static string Text(int number) => (number / 100).ToString(CultureInfo.InvariantCulture) + "." + (number % 100).ToString("00", CultureInfo.InvariantCulture);
+        if (desktop == 0) return $"GLSL ES has it from {Text(es)} on, and no version of GLSL";
+        if (es == 0) return $"GLSL has it from {Text(desktop)} on, and no version of GLSL ES";
+        return $"GLSL has it from {Text(desktop)} on and GLSL ES from {Text(es)} on";
     }
 
     /// <summary>The length of an array that is a field of a struct.</summary>
@@ -1572,7 +1680,8 @@ internal sealed partial class GlslShaderWriter
         }
         if (location > 0 && !_version.HasDepthAndSeveralTargets)
         {
-            throw Error($"the pixel function writes the color '{fieldName}' to target {location}. {_version.DisplayName} has one color a pixel function writes: more are an extension there, which CS2X does not write, and are of GLSL ES from 3.00 on.");
+            // GLSL ES 1.00 has one color a pixel function writes, and more by GL_EXT_draw_buffers.
+            With(GlslExtensions.GlesDrawBuffers, "GL_EXT_draw_buffers", ShaderStage.Pixel, $"the pixel function writes the color '{fieldName}' to target {location}, and so more than one color", null);
         }
         return only ? "gl_FragColor" : "gl_FragData[" + location.ToString(CultureInfo.InvariantCulture) + "]";
     }
@@ -1606,6 +1715,11 @@ internal sealed partial class GlslShaderWriter
         {
             // A texture read without a sampler ("Load"), which SPIR-V has and GLSL for Vulkan has by this extension only.
             text.Append("#extension GL_EXT_samplerless_texture_functions : require\n");
+        }
+        if (_extensionLines.TryGetValue(stage.Stage, out SortedSet<string>? extensionLines))
+        {
+            // What the stage uses that its version has by an extension ("--target-extension"): a driver without one refuses the shader here.
+            foreach (string name in extensionLines) text.Append("#extension ").Append(name).Append(" : require\n");
         }
         if (_version.IsEs100)
         {

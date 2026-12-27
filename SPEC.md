@@ -609,21 +609,30 @@ A shader project that is written as GLSL is the same C#, and every rule of "HLSL
 - **`CountBits`, `FirstBitHigh`, `FirstBitLow` and `ReverseBits` are functions of GLSL from 4.00 on and of GLSL ES from 3.10 on.** `CS2X1054`.
 - Everything else a shader may use is in every version from GLSL 3.30 and GLSL ES 3.00 on: `uint` and its vectors, the operators of bits, `switch`, `Texture2DArray`, `Load` of a texture, constant buffers, and writing an element of an array at an index that is computed when the shader runs.
 
-The versions before them lack more, each by its specification, and CS2X writes no extension. All of it is `CS2X1054`, or `CS2X9001` where only the emitter sees it:
+The versions before them lack more, each by its specification. All of it is `CS2X1054`, or `CS2X9001` where only the emitter sees it. Some of it an extension of GLSL gives an old version, and a build has that only when the command line names the extension (`--target-extension`; `DOCS.md`, "Target extensions"): the last column.
 
-| What | GLSL from | GLSL ES from |
-|---|---|---|
-| `uint` and its vectors; `&`, `\|`, `^`, `~`, `<<`, `>>` of integers; an integer a vertex function hands to a pixel function | 1.30 | 3.00 |
-| `Texture2DArray`; `SampleLevel`, `SampleGrad` and `Load` of every texture | 1.30 | 3.00 |
-| `Round`, `Trunc`, `Sinh`, `Cosh`, `Tanh`, `Modf`, `IsNaN`, `IsInf`; `Abs`, `Sign`, `Min`, `Max`, `Clamp` of integers | 1.30 | 3.00 |
-| `SV_VertexID` | 1.30 | 3.00 |
-| `SV_InstanceID` | 1.40 | 3.00 |
-| Copying or returning a struct that has an array in it. Such a struct is a local or a parameter whose fields are set one by one, `default` and `new S()` included. | 1.20 | 3.00 |
-| Matrices that are not square (`Float3x4`); `Transpose` | 1.20 | 3.00 |
-| A matrix made of another matrix (`(Float3x3)world`) | 1.20 | 1.00 |
-| `Determinant` | 1.50 | 3.00 |
-| `AsFloat`, `AsInt` and `AsUInt` of a float; a constant that is not a number, or is one without an end (`0f / 0f`) | 3.30 | 3.00 |
-| `Texture3D`; `Ddx`, `Ddy`, `Fwidth`; `SV_Depth`; a second color of a pixel function | 1.10 | 3.00 |
+| What | GLSL from | GLSL ES from | Before, with |
+|---|---|---|---|
+| `uint` and its vectors; an integer a vertex function hands to a pixel function | 1.30 | 3.00 | |
+| `&`, `\|`, `^`, `~`, `<<`, `>>` of integers | 1.30 | 3.00 | `opengl-gpu-shader4` (GLSL 1.10, 1.20) |
+| `Texture2DArray` | 1.30 | 3.00 | |
+| `SampleLevel` in what a pixel function runs, and `SampleGrad` (a vertex function reads a level in every version) | 1.30 | 3.00 | `opengl-texture-lod` (GLSL 1.10, 1.20); `gles-texture-lod` (GLSL ES 1.00: `Texture2D`, `TextureCube`) |
+| `Load` of a texture | 1.30 | 3.00 | `opengl-gpu-shader4` (GLSL 1.10, 1.20) |
+| `Round`, `Trunc`, `Sinh`, `Cosh`, `Tanh`, `Modf`, `IsNaN`, `IsInf`; `Abs`, `Sign`, `Min`, `Max`, `Clamp` of integers | 1.30 | 3.00 | |
+| `SV_VertexID` | 1.30 | 3.00 | `opengl-gpu-shader4` (GLSL 1.10, 1.20) |
+| `SV_InstanceID` | 1.40 | 3.00 | `opengl-gpu-shader4` (GLSL 1.10, 1.20) |
+| Copying or returning a struct that has an array in it. Such a struct is a local or a parameter whose fields are set one by one, `default` and `new S()` included. | 1.20 | 3.00 | |
+| Matrices that are not square (`Float3x4`); `Transpose` | 1.20 | 3.00 | |
+| A matrix made of another matrix (`(Float3x3)world`) | 1.20 | 1.00 | |
+| `Determinant` | 1.50 | 3.00 | |
+| `AsFloat`, `AsInt` and `AsUInt` of a float; a constant that is not a number, or is one without an end (`0f / 0f`) | 3.30 | 3.00 | |
+| `Texture3D` | 1.10 | 3.00 | `gles-texture-3d` (without `SampleGrad`, and `SampleLevel` in a vertex function only) |
+| `Ddx`, `Ddy`, `Fwidth` | 1.10 | 3.00 | `gles-derivatives` |
+| `SV_Depth` | 1.10 | 3.00 | `gles-frag-depth` |
+| A second color of a pixel function | 1.10 | 3.00 | `gles-draw-buffers` |
+
+- **A shader built with one of these extensions asks for it** (`#extension GL_OES_standard_derivatives : require` in each stage that uses it), so a driver without the extension refuses the shader when a program loads it, and no later. The names of what is written are those of the extension (`texture2DLodEXT`, `gl_FragDepthEXT`).
+- **`double` and `long` are built for Direct3D and Vulkan only when the command line names the feature** (`--target-extension d3d-double`, `d3d-int64`, `vulkan-double`, `vulkan-int64`): a device computes with them only where it has the feature, and a shader with such a type is not created by a device without it. The shader itself is the same with the name; the program asks the device. OpenGL 4.0 and later compute with doubles always.
 
 - **`switch` is a chain of tests before GLSL 1.30 and GLSL ES 3.00**, which have none, as it is for HLSL before 4.0.
 - **`a & b` and `a | b` of two bools still compute both sides** where the integers have no bits: as a product and a sum of 0 and 1.

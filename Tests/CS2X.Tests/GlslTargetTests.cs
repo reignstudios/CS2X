@@ -51,6 +51,22 @@ public sealed class GlslTargetTests
         Assert.NotEmpty(emit.Shaders);
         foreach (GlslShaderOutput shader in emit.Shaders)
         {
+            // glslang does not know every extension of GLSL: a stage that asks for one of those it refuses for that, and
+            // the driver is what compiles the shader (The_driver_of_this_machine_compiles_every_shader...).
+            string[] unknown = GlslTestEnvironment.UnknownToGlslang(shader);
+            if (unknown.Length > 0)
+            {
+                foreach (GlslStageSource source in shader.Sources)
+                {
+                    string[] asked = GlslTestEnvironment.Asks(source.Text).Intersect(unknown).ToArray();
+                    if (asked.Length == 0) continue;
+                    ProcessResult refused = GlslTestEnvironment.RunGlslang(Array.Empty<string>(), source.File);
+                    Assert.False(refused.Success, $"{shader.Name}, {source.Stage}, {version}: glslang knows {string.Join(", ", asked)} now, so the shader is one it reads");
+                    Assert.All(asked, name => Assert.Contains("extension not supported: " + name, refused.Output));
+                }
+                continue;
+            }
+
             // Each stage by itself, and the stages together as the program they are linked to. What it only remarks counts as well.
             foreach (GlslStageSource source in shader.Sources)
             {
@@ -72,7 +88,11 @@ public sealed class GlslTargetTests
         // A build has glslang read the shaders where the machine has it, and writes the same files where it has not.
         GlslBuildResult built = GlslTestEnvironment.Build(project, version);
         Assert.True(built.Success, string.Join("\n", built.Diagnostics));
-        Assert.Empty(built.Diagnostics);
+        // A shader that asks for an extension glslang does not know is written unchecked, and the build says so.
+        Assert.Equal(GlslTestEnvironment.Emit(project, version).Shaders.Where(shader => GlslTestEnvironment.UnknownToGlslang(shader).Length > 0).Select(shader =>
+                $"shader '{shader.Name}' is written unchecked: {Path.GetFileName(GlslTestEnvironment.Glslang())}, the reference compiler of GLSL, does not know the extension {Assert.Single(GlslTestEnvironment.UnknownToGlslang(shader))} " +
+                "the shader asks for (--target-extension). The driver is the first to compile it."),
+            built.Diagnostics.Select(diagnostic => { Assert.False(diagnostic.IsError); return diagnostic.Message; }));
         Assert.False(built.CompilerMissing);
 
         GlslVersion language = GlslTestEnvironment.Find(version);
@@ -116,6 +136,7 @@ public sealed class GlslTargetTests
     {
         GlslVersion language = GlslTestEnvironment.Find(version);
         GlslEmitResult emit = GlslTestEnvironment.Emit(project, version);
+        var missing = new List<string>();
         var results = GlslTestEnvironment.WithDriver(language, driver =>
         {
             var built = new List<(GlslShaderOutput Shader, GlProgramResult Result, string Driver)>();
@@ -128,12 +149,24 @@ public sealed class GlslTargetTests
                 // name and the number the metadata has, before it links: what a program that draws with the shader does.
                 (string Name, int Location)[] inputs = (shader.Metadata.VertexInputs ?? Array.Empty<ShaderElement>()).Select(input => ("in_" + input.Name, input.Location)).ToArray();
                 (string Name, int Location)[] colors = Colors(shader.Metadata);
-                built.Add((shader, driver.Build(vertex, pixel, language.HasLocations ? null : inputs, language.HasLocations || !language.HasInAndOut ? null : colors, colors.Select(color => color.Name).ToArray()),
-                    $"{driver.Renderer}, {driver.Version}"));
+                GlProgramResult program = driver.Build(vertex, pixel, language.HasLocations ? null : inputs, language.HasLocations || !language.HasInAndOut ? null : colors, colors.Select(color => color.Name).ToArray());
+
+                // A shader that asks for an extension is one for the hardware that has it, and this driver may not: one
+                // it refuses is no failure where the driver does not name the extension. (A driver may take an extension
+                // it does not name: the context NVIDIA gives for OpenGL ES 2.0 is one of OpenGL ES 3.2, which lists
+                // neither GL_OES_texture_3D nor GL_EXT_draw_buffers and compiles a GLSL ES 1.00 shader that asks for them.)
+                string[] lacks = shader.Sources.SelectMany(source => GlslTestEnvironment.Asks(source.Text)).Distinct().Where(name => !driver.Has(name)).ToArray();
+                if (program.Error != null && lacks.Length > 0)
+                {
+                    missing.Add($"{shader.Name} asks for {string.Join(", ", lacks)}, which {driver.Renderer} ({driver.Version}) does not have: {program.Error}");
+                    continue;
+                }
+                built.Add((shader, program, $"{driver.Renderer}, {driver.Version}"));
             }
             return built;
         });
 
+        Assert.SkipWhen(missing.Count > 0, string.Join("; ", missing));
         foreach ((GlslShaderOutput shader, GlProgramResult result, string driver) in results)
         {
             Assert.True(result.Error == null, $"{shader.Name}, {version}, {driver}: {result.Error}");
@@ -514,26 +547,30 @@ public sealed class GlslTargetTests
         AssertReportsExactly(project, "glsl-1.10");
 
         AssertReports(project, "glsl-1.10", "CS2X1054", "'uint' needs GLSL 1.30 or GLSL ES 3.00 (before them GLSL has no unsigned integer), and the shaders are built for GLSL 1.10");
-        AssertReports(project, "glsl-1.10", "CS2X1054", "An operator on the bits of an integer (&, |, ^, ~, <<, >>) needs GLSL 1.30 or GLSL ES 3.00");
         AssertReports(project, "glsl-1.10", "CS2X1054", "'Float3x4' needs GLSL 1.20 or GLSL ES 3.00");
         AssertReports(project, "glsl-1.10", "CS2X1054", "'Float3x3.explicit operator Float3x3(Float4x4)' needs GLSL 1.20 or GLSL ES 1.00");
         AssertReports(project, "glsl-1.10", "CS2X1054", "Returning the struct 'Kernel', which has an array in it, needs GLSL 1.20 or GLSL ES 3.00");
         AssertReports(project, "glsl-1.10", "CS2X1054", "Copying the struct 'Kernel', which has an array in it, needs GLSL 1.20 or GLSL ES 3.00");
         AssertReports(project, "glsl-1.10", "CS2X1054", "A constant that is not a number, or is one without an end, needs GLSL 3.30 or GLSL ES 3.00");
-        AssertReports(project, "glsl-1.10", "CS2X1054", "'Texture2D.SampleLevel(SamplerState, Float2, float)' needs GLSL 1.30 or GLSL ES 3.00");
+        // What an extension of GLSL gives the version is no error of the analyzer: the build reports it where it writes,
+        // with the name of the extension (An_old_version_refuses_what_an_extension_of_GLSL_gives_until_it_is_named).
+        GlslCompileResult first = GlslTestEnvironment.Transpile(project, "glsl-1.10");
+        Assert.DoesNotContain(first.Diagnostics, diagnostic => diagnostic.Message.Contains("SampleLevel", StringComparison.Ordinal) || diagnostic.Message.Contains("operator on the bits", StringComparison.Ordinal));
         AssertReports(project, "glsl-1.10", "CS2X1054", "'Shader.Determinant(Float4x4)' needs GLSL 1.50 or GLSL ES 3.00");
 
-        // GLSL ES 1.00 makes a matrix of a matrix, and has the slope of a value only as an extension.
+        // GLSL ES 1.00 makes a matrix of a matrix, and has the slope of a value only as an extension, which the analyzer
+        // leaves to the build. No extension gives it the operators of bits.
         GlslCompileResult es = GlslTestEnvironment.Transpile(project, "glsl-es-1.00");
         Assert.DoesNotContain(es.Diagnostics, diagnostic => diagnostic.Message.Contains("explicit operator", StringComparison.Ordinal));
-        AssertReports(project, "glsl-es-1.00", "CS2X1054", "'Shader.Ddx(float)' needs GLSL 1.10 or GLSL ES 3.00, and the shaders are built for GLSL ES 1.00");
+        Assert.DoesNotContain(es.Diagnostics, diagnostic => diagnostic.Message.Contains("Ddx", StringComparison.Ordinal) || diagnostic.Message.Contains("SampleLevel", StringComparison.Ordinal));
+        AssertReports(project, "glsl-es-1.00", "CS2X1054", "An operator on the bits of an integer (&, |, ^, ~, <<, >>) needs GLSL 1.30 or GLSL ES 3.00");
 
         // GLSL 1.20 has arrays as values and every shape of matrix; 1.30 the integers with bits and the newer functions.
         GlslCompileResult second = GlslTestEnvironment.Transpile(project, "glsl-1.20");
         Assert.DoesNotContain(second.Diagnostics, diagnostic => diagnostic.Message.Contains("Kernel", StringComparison.Ordinal) || diagnostic.Message.Contains("Float3x4", StringComparison.Ordinal) || diagnostic.Message.Contains("Transpose", StringComparison.Ordinal));
         AssertReports(project, "glsl-1.20", "CS2X1054", "'uint' needs GLSL 1.30 or GLSL ES 3.00");
-        Assert.Equal(new[] { 57, 73 }, GlslTestEnvironment.Transpile(project, "glsl-1.30").Diagnostics.Where(diagnostic => diagnostic.IsError).Select(diagnostic => diagnostic.Line).OrderBy(line => line));
-        Assert.Equal(new[] { 73 }, GlslTestEnvironment.Transpile(project, "glsl-1.50").Diagnostics.Where(diagnostic => diagnostic.IsError).Select(diagnostic => diagnostic.Line));
+        Assert.Equal(new[] { 57, 75 }, GlslTestEnvironment.Transpile(project, "glsl-1.30").Diagnostics.Where(diagnostic => diagnostic.IsError).Select(diagnostic => diagnostic.Line).OrderBy(line => line));
+        Assert.Equal(new[] { 75 }, GlslTestEnvironment.Transpile(project, "glsl-1.50").Diagnostics.Where(diagnostic => diagnostic.IsError).Select(diagnostic => diagnostic.Line));
         Assert.True(GlslTestEnvironment.Transpile(project, "glsl-3.30").Success);
         Assert.True(GlslTestEnvironment.Transpile(project, "glsl-es-3.00").Success);
     }
@@ -786,8 +823,8 @@ public sealed class GlslTargetTests
                 if (!on.Contains(name)) expected.Add($"line {i + 1}: {name}");
             }
         }
-        // The project has every extension of the target on some line.
-        Assert.Equal(GlslExtensions.All.Select(each => each.Name).OrderBy(name => name, StringComparer.Ordinal), marked.OrderBy(name => name, StringComparer.Ordinal));
+        // The project has every limit of GLSL ES 1.00 on some line.
+        Assert.Equal(new[] { GlslExtensions.DynamicIndex, GlslExtensions.DynamicLoop, GlslExtensions.WhileLoop }, marked.OrderBy(name => name, StringComparer.Ordinal));
         Assert.NotEmpty(expected);
 
         GlslCompileResult result = GlslTestEnvironment.TranspileWith(project, GlslTestEnvironment.Es100, on);
@@ -891,7 +928,7 @@ public sealed class GlslTargetTests
     [Fact]
     public void An_extension_is_refused_for_a_version_that_leaves_nothing_off()
     {
-        foreach (TargetExtension extension in GlslExtensions.All)
+        foreach (TargetExtension extension in GlslExtensions.All.Take(3))
         {
             Assert.Equal(new[] { GlslTestEnvironment.Es100 }, extension.Standards);
             var fits = new GlslEmitterOptions { Version = GlslTestEnvironment.Find(GlslTestEnvironment.Es100) };
@@ -907,11 +944,11 @@ public sealed class GlslTargetTests
                     GlslCompiler.CannotBuild(options));
             }
         }
-        Assert.Equal(new[] { "gles-dynamic-loop", "gles-while-loop", "gles-dynamic-index" }, GlslCompiler.Target.Extensions.Select(each => each.Name));
+        Assert.Equal(ShaderExtensionTests.GlslNames, GlslCompiler.Target.Extensions.Select(each => each.Name));
 
         var unknown = new GlslEmitterOptions { Version = GlslTestEnvironment.Find(GlslTestEnvironment.Es100) };
         unknown.Extensions.Add("gles-loops");
-        Assert.Equal("unknown extension 'gles-loops' (--target-extension). The extensions of the target glsl are: gles-dynamic-loop, gles-while-loop, gles-dynamic-index.", GlslCompiler.CannotBuild(unknown));
+        Assert.Equal($"unknown extension 'gles-loops' (--target-extension). The extensions of the target glsl are: {string.Join(", ", ShaderExtensionTests.GlslNames)}.", GlslCompiler.CannotBuild(unknown));
     }
 }
 

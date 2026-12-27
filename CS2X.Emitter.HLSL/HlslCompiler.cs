@@ -123,6 +123,15 @@ public static class HlslCompiler
         HlslVersion version = VersionOf(options);
         if (HlslToolchain.CannotCompile(version, options?.Compiler ?? HlslCompilerChoice.Auto, options?.Api ?? ShaderApi.Direct3D) is string refusal) return refusal;
         GraphicsApi api = GraphicsApiOf(options);
+        // An extension is for its graphics API and for the versions that have its type, and a name that is no extension is not passed over.
+        if (options != null)
+        {
+            foreach (string name in options.Extensions)
+            {
+                if (HlslExtensions.Find(name) is not TargetExtension extension) return $"unknown extension '{name}' ({BuildSelection.ExtensionOption}). The extensions of the target {Target.Name} are: {string.Join(", ", HlslExtensions.All.Select(each => each.Name))}.";
+                if (BuildSelection.WrongExtension(Target, extension, version.Standard, api) is string wrong) return wrong;
+            }
+        }
         return version.IsMixed ? CannotMix(version.VertexStandard, version.PixelStandard, api) : BuildSelection.WrongVersion(Target, api, version.Standard, "--arch");
     }
 
@@ -253,6 +262,7 @@ public static class HlslCompiler
         Compilers = new[] { "fxc", "dxc" },
         CompilerDefaultStandards = new Dictionary<string, LanguageStandard>(StringComparer.OrdinalIgnoreCase) { ["dxc"] = LanguageStandards.Find(DefaultStandardNameOfDxc)! },
         GraphicsApis = GraphicsApis,
+        Extensions = HlslExtensions.All,
         CompilerWords = "a shader is compiled by a compiler of HLSL: fxc up to HLSL 5.1, dxc for HLSL 6.0"
     };
 

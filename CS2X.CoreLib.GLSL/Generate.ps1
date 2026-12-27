@@ -67,6 +67,10 @@ function Before([string]$version, [string]$native) {
 # functions that came with them (trunc, round, isnan, the functions of integers).
 $bitsVersion = '130, 300'
 
+# The functions an extension of the target gives to versions that do not have them
+# (CS2X.GlslExtensionAttribute): the slopes, which GLSL ES 1.00 has by GL_OES_standard_derivatives.
+$byExtension = @{ Ddx = 'gles-derivatives'; Ddy = 'gles-derivatives'; Fwidth = 'gles-derivatives' }
+
 # The GLSL type of a type of this library: "vec3" for Float3, "float" for float.
 function G([string]$type) {
     if ($type -match '^Float([234])x([234])$') {
@@ -403,6 +407,8 @@ function SizeOf([string]$type) {
 function Add([string]$return, [string]$name, [string]$native, [string]$parameters, [string]$version, [string]$body, [switch]$Whole, [string]$Old) {
     # -Old is what the function is before the versions of $bitsVersion, where it is written another way there.
     $attributes = if ($Old) { "Native(`"$native`")$(Before $bitsVersion $Old)" } else { "Native(`"$native`")$(Version $version)" }
+    # An extension of the target that gives the function to versions without it (CS2X.GlslExtensionAttribute).
+    if ($script:byExtension.ContainsKey($name)) { $attributes += ", GlslExtension(`"$($script:byExtension[$name])`")" }
     $script:ext.Add("        [$attributes] public static extern $return $name($parameters);")
     $head = "        public static $return $name($parameters)"
     if (-not $body) {

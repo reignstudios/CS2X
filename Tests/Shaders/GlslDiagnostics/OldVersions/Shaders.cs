@@ -61,8 +61,10 @@ namespace Oldest
         [Pixel]
         public Float4 Pixel(Mid input)
         {
-            int mixed = (Small & 6) | (Small << 2); // expect: CS2X1054 CS2X1054 CS2X1054
-            mixed ^= ~Small; // expect: CS2X1054 CS2X1054
+            // The operators of bits are an extension of GLSL 1.10 and 1.20 (opengl-gpu-shader4), so the build
+            // reports them where it writes, not the analyzer: GLSL ES 1.00 has none, and reports them here.
+            int mixed = (Small & 6) | (Small << 2);
+            mixed ^= ~Small;
             bool both = Small > 1 & Small < 9;
             Kernel local = default(Kernel);
             local.Scale = 1f;
@@ -72,7 +74,7 @@ namespace Oldest
             float sum = Sum(local) + Sum(Blur) + Sum(copy);
             float none = 0f / 0f + 1f / 0f; // expect: CS2X1054
             float wide = Round(Sinh(sum)) + Ddx(input.UV.X) + (float)Abs(mixed); // expect: CS2X1054 CS2X1054 CS2X1054
-            Float4 color = Diffuse.Sample(Linear, input.UV) + Diffuse.SampleLevel(Linear, input.UV, 0f); // expect: CS2X1054
+            Float4 color = Diffuse.Sample(Linear, input.UV) + Diffuse.SampleLevel(Linear, input.UV, 0f); // by an extension, as the slopes of GLSL ES 1.00 are
             return color * (both ? sum : none) * wide * 7.5f % 2f;
         }
     }

@@ -54,6 +54,12 @@ public sealed class HlslEmitterOptions
     public ShaderApi Api { get; set; } = ShaderApi.Direct3D;
 
     /// <summary>
+    /// The extensions that are on, by name (<see cref="HlslExtensions"/>): what "--target-extension"
+    /// names. Each is off until it is named.
+    /// </summary>
+    public ISet<string> Extensions { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
     /// That API in the version the shaders are built for ("cs2x --target d3d-9", "vulkan-1.2"),
     /// one of <see cref="HlslCompiler.GraphicsApis"/>. Null means the oldest version of
     /// <see cref="Api"/> that takes the version of HLSL (<see cref="HlslCompiler.GraphicsApiOf"/>).
