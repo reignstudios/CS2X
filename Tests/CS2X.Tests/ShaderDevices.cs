@@ -116,6 +116,8 @@ internal static class ShaderDevices
 
     private static readonly Lazy<Checker> VulkanChecker = new(() =>
     {
+        if (!OperatingSystem.IsWindows()) return Compile("vulkan", null);
+
         // The SDK is the folder above the one glslc is in.
         string? glslc = GlslToolchain.FindGlslc();
         string? sdk = glslc == null ? null : Path.GetDirectoryName(Path.GetDirectoryName(glslc));
