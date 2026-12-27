@@ -86,6 +86,7 @@ cs2x App                                 #write C for this machine to App/obj/cs
 cs2x App -c auto                         #build an executable for this machine with the first C compiler found
 cs2x App --run                           #the same, and run it
 cs2x App -c clang --run -- one two       #build it with Clang (or gcc, msvc), and run it with two arguments
+cs2x App -c msvc-14.44                   #a C compiler of one version: gcc-14, clang-20, msvc-14 (the newest 14.x), msvc-14.44; never another one
 cs2x App --checks --debug --run          #every check on (null, bounds, casts, ...) and not optimized, for debugging
 cs2x App -c clang --optimization-level 3 #-O3 in place of -O2 (GCC and Clang)
 cs2x App -c auto --gc boehm              #BoehmGC in place of PortableGC (fetch its source first: ThirdParty/fetch-bdwgc.ps1 or .sh)
@@ -134,7 +135,7 @@ cs2x Shaders -c fxc --target d3d-11 --source-only            #write the HLSL and
 #What cs2x has, and what it found on this machine
 cs2x targets                             #the outputs, and the compiler that names each
 cs2x platforms                           #the platforms and their processors
-cs2x toolchains                          #the C compilers, JDK, Pythons, brs-node and shader compilers that were found
+cs2x toolchains                          #the C compilers and their versions, JDK, Pythons, brs-node and shader compilers that were found
 cs2x --help                              #every option
 ```
 * Configure .csproj to be CS2X compatible targeting the language emitter of choice
