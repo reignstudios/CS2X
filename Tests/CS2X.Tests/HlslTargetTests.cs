@@ -903,7 +903,9 @@ public sealed class HlslTargetTests
             Assert.Equal(standard.Name, hlsl.WordOf(standard));
             Assert.True(hlsl.TakesArchitecture(standard.Name.ToUpperInvariant(), out LanguageStandard? named));
             Assert.Same(standard, named);
-            Assert.False(hlsl.TakesCompiler("fxc-" + standard.Version, out _, out _));
+            // A number behind fxc is the version of the compiler (fxc-10.0.22621: HlslCompilerVersionTests), never the one of the language: no standard comes with it.
+            Assert.Equal(CompilerVersion.Parse(standard.Version) != null, hlsl.TakesCompiler("fxc-" + standard.Version, out _, out LanguageStandard? withCompiler));
+            Assert.Null(withCompiler);
         }
         Assert.True(hlsl.TakesArchitecture("hlsl", out LanguageStandard? plain));
         Assert.Null(plain);
@@ -1063,7 +1065,7 @@ public sealed class HlslTargetTests
     [InlineData(new[] { "--compiler", "dxc", "--arch", "HLSL-5.1", "--source-only" }, "cs2x: dxc does not compile HLSL 5.1: it compiles HLSL 6.0 and later, and fxc compiles every version before it. Give --compiler fxc, or --arch hlsl-6.0.")]
     [InlineData(new[] { "--compiler", "fxc", "--arch", "hlsl-7.0" }, "cs2x: unknown architecture 'hlsl-7.0' (--arch) of the target hlsl. Its architecture is --arch hlsl, which is also what it has without the option and is hlsl-5.0 (hlsl-6.0 with --compiler dxc), or one version of it: hlsl-6.9, hlsl-6.8, hlsl-6.7, hlsl-6.6, hlsl-6.5, hlsl-6.4, hlsl-6.3, hlsl-6.2, hlsl-6.1, hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.a, hlsl-2.b, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1.")]
     [InlineData(new[] { "--compiler", "fxc", "--arch", "hlsl-5" }, "cs2x: unknown architecture 'hlsl-5' (--arch) of the target hlsl. Its architecture is --arch hlsl, which is also what it has without the option and is hlsl-5.0 (hlsl-6.0 with --compiler dxc), or one version of it: hlsl-6.9, hlsl-6.8, hlsl-6.7, hlsl-6.6, hlsl-6.5, hlsl-6.4, hlsl-6.3, hlsl-6.2, hlsl-6.1, hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.a, hlsl-2.b, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1.")]
-    [InlineData(new[] { "--compiler", "fxc-5.0" }, "cs2x: compiler 'fxc-5.0' is not for target 'hlsl': a shader is compiled by a compiler of HLSL: fxc up to HLSL 5.1, dxc for HLSL 6.0. It is --compiler fxc, dxc.")]
+    [InlineData(new[] { "--compiler", "fxc-hlsl-5.0" }, "cs2x: compiler 'fxc-hlsl-5.0' is not for target 'hlsl': a shader is compiled by a compiler of HLSL: fxc up to HLSL 5.1, dxc for HLSL 6.0. It is --compiler fxc, dxc.")]
     [InlineData(new[] { "--compiler", "fxc", "--std", "hlsl-5.0" }, "cs2x: unknown option '--std'. Run 'cs2x --help' for the options.")]
     public void An_architecture_a_compiler_or_a_version_that_does_not_fit_a_shader_is_refused(string[] arguments, string message)
     {

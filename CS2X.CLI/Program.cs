@@ -501,10 +501,11 @@ public static class Program
         // when that version is known, below. Without the option the API is the oldest one of the compiler that takes the
         // version; with the option and without a version, the version is the one of the API.
         GraphicsApi? graphicsApi = BuildSelection.ResolveGraphicsApi(target, Targets, graphicsApiWord, compiler, null, out _, out selectionError);
-        if (selectionError == null && !ReferenceEquals(target, CCompiler.Target)) compiler = BuildSelection.ResolveCompiler(target, compiler, namesAreOpen: false, out standard, out selectionError);
-        // A C compiler may be named with its version (gcc-14, msvc-14.29): the name is the compiler, as it is without one,
-        // and the version says which one of this machine builds. The compiler of a hosted platform has no version.
+        // A C compiler may be named with its version (gcc-14, msvc-14.29), and so may a compiler of HLSL (fxc-10.0.22621,
+        // dxc-1.9, fxc-2010): the name is the compiler, as it is without one, and the version says which one of this
+        // machine builds. The compiler of a hosted platform has no version, and no other target has compilers with one.
         CompilerVersion? compilerVersion = null;
+        if (selectionError == null && !ReferenceEquals(target, CCompiler.Target)) compiler = BuildSelection.ResolveCompiler(target, compiler, namesAreOpen: false, out standard, out compilerVersion, out selectionError);
         if (selectionError == null && ReferenceEquals(target, CCompiler.Target)) compiler = BuildSelection.ResolveCompiler(target, compiler, namesAreOpen: true, out _, out compilerVersion, out selectionError);
         if (selectionError == null) emitterOptions.Platform = BuildSelection.ResolvePlatform(target, Targets, platformName, architectureWord, out byArchitecture, out selectionError);
         standard ??= byArchitecture;
@@ -562,7 +563,7 @@ public static class Program
 
         if (ReferenceEquals(target, HlslCompiler.Target))
         {
-            return BuildHlsl(project, projectName, output, emitterOptions.Platform, (HlslStandard?)standard, vertexStandard, pixelStandard, graphicsApi, targetExtensions!, options, compiler, sourceOnly, debug: !optimize, quiet);
+            return BuildHlsl(project, projectName, output, emitterOptions.Platform, (HlslStandard?)standard, vertexStandard, pixelStandard, graphicsApi, targetExtensions!, options, compiler, compilerVersion, sourceOnly, debug: !optimize, quiet);
         }
 
         if (ReferenceEquals(target, GlslCompiler.Target))
@@ -1192,7 +1193,7 @@ public static class Program
         return null;
     }
 
-    private static int BuildHlsl(string project, string? projectName, string? output, Platform? given, HlslStandard? standard, HlslStandard? vertexStandard, HlslStandard? pixelStandard, GraphicsApi? api, IReadOnlyList<TargetExtension> extensions, List<string> written, string? compiler, bool sourceOnly, bool debug, bool quiet)
+    private static int BuildHlsl(string project, string? projectName, string? output, Platform? given, HlslStandard? standard, HlslStandard? vertexStandard, HlslStandard? pixelStandard, GraphicsApi? api, IReadOnlyList<TargetExtension> extensions, List<string> written, string? compiler, CompilerVersion? compilerVersion, bool sourceOnly, bool debug, bool quiet)
     {
         foreach (string option in written)
         {
@@ -1222,7 +1223,8 @@ public static class Program
             PixelStandard = pixelStandard,
             ApiVersion = api,
             Debug = debug,
-            Compiler = compiler switch { "fxc" => HlslCompilerChoice.Fxc, "dxc" => HlslCompilerChoice.Dxc, _ => HlslCompilerChoice.Auto }
+            Compiler = compiler switch { "fxc" => HlslCompilerChoice.Fxc, "dxc" => HlslCompilerChoice.Dxc, _ => HlslCompilerChoice.Auto },
+            CompilerVersion = compilerVersion
         };
         foreach (TargetExtension extension in extensions) options.Extensions.Add(extension.Name);
         // Which compiler compiles which version, and for which graphics API: fxc up to HLSL 5.1, dxc for HLSL 6.0, and dxc alone for Vulkan.
@@ -1693,6 +1695,18 @@ public static class Program
         Console.WriteLine(HlslToolchain.FindDxc(CS2X.Shaders.ShaderApi.Vulkan) is string spirv
             ? $"dxc (Vulkan): {spirv} ({HlslToolchain.VersionOf(spirv) ?? "of an unknown version"}); compiles the target {HlslCompiler.Target.Name} for hlsl-6.0 as SPIR-V"
             : "dxc (Vulkan): not found. " + HlslToolchain.MissingMessage("ps_6_0", api: CS2X.Shaders.ShaderApi.Vulkan));
+
+        // Every fxc and dxc by its version: what a version behind the name names.
+        var hlslVersions = new List<string>();
+        foreach (HlslToolchain.Installed each in HlslToolchain.InstalledFxc()) hlslVersions.Add($"  fxc {each.VersionText}: {each.File}; {each.Origin}");
+        foreach (HlslToolchain.Installed each in HlslToolchain.InstalledDxc()) hlslVersions.Add($"  dxc {each.VersionText}: {each.File}; {each.Origin}; compiles for Direct3D");
+        foreach (HlslToolchain.Installed each in HlslToolchain.InstalledDxc(CS2X.Shaders.ShaderApi.Vulkan)) hlslVersions.Add($"  dxc {each.VersionText}: {each.File}; {each.Origin}; compiles for Vulkan");
+        if (hlslVersions.Count > 0)
+        {
+            Console.WriteLine("Compilers of HLSL by version (a version behind the name names one: --compiler fxc-10.0.22621, dxc-1.9, and fxc-2010 for the fxc of the DirectX SDK of June 2010; " +
+                "by as many numbers as are given, the newest, and no other):");
+            foreach (string line in hlslVersions) Console.WriteLine(line);
+        }
         // The compilers of GLSL. The driver is no tool of a build: it compiles when a program loads a shader.
         Console.WriteLine($"driver: the OpenGL driver of the machine a program runs on; compiles the target {GlslCompiler.Target.Name} for OpenGL and OpenGL ES when the program loads a shader, so a build compiles nothing and needs no tool");
         Console.WriteLine(GlslToolchain.FindGlslang() is string glslang
@@ -1747,7 +1761,11 @@ public static class Program
                 Console.WriteLine($"For the target {target.Name} with --compiler {own.Key}, --arch {target.Architecture}, and no --arch, is {target.WordOf(own.Value)} ({own.Value.Description}).");
             }
             // A compiler that is a tool of several versions on one machine: its version behind its name names one (CompilerVersion).
-            if (target.CompilersHaveVersions)
+            if (target.CompilersHaveVersions && target.CompilerVersionWords != null)
+            {
+                Console.WriteLine($"For the target {target.Name}, {target.CompilerVersionWords}");
+            }
+            else if (target.CompilersHaveVersions)
             {
                 Console.WriteLine($"For the target {target.Name}, --compiler {string.Join(", ", target.Compilers)} may each have the version of the compiler behind the name, in numbers " +
                     $"({target.Compilers[0]}-14, {target.Compilers[^1]}-14.44): by as many numbers as are given, the newest compiler of that version on this machine that builds for the platform, and no other. " +
@@ -1910,6 +1928,10 @@ public static class Program
                                          when the machine has none the build ends with the
                                          versions it has: no other compiler is used in its
                                          place. 'cs2x toolchains' lists the versions.
+                                         fxc and dxc take a version the same way (the version
+                                         of the file of the compiler: fxc-10.0.22621, dxc-1.9),
+                                         and fxc-2010 is the fxc of the DirectX SDK of June
+                                         2010, named by its SDK.
                                          javac, or javac-25: Java source, one .java file for each
                                          C# type, and <project>.jar, which a Java virtual machine
                                          runs, built by the Java compiler of a JDK 25 or later

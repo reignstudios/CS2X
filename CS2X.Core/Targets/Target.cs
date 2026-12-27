@@ -120,11 +120,19 @@ public sealed class Target
     /// <summary>
     /// True for a target whose compilers are named with the version of the tool behind their
     /// name ("--compiler gcc-14", "msvc-14.29": <see cref="CompilerVersion"/>), because a
-    /// machine can have several of one name: the target c. The version says which compiler of
-    /// this machine builds, and nothing about the output. A target whose compiler names carry
-    /// the version of the language (<see cref="StandardPlace.Compiler"/>) has none of this.
+    /// machine can have several of one name: the targets c and hlsl (fxc-10.0.22621, dxc-1.9).
+    /// The version says which compiler of this machine builds, and nothing about the output. A
+    /// target whose compiler names carry the version of the language
+    /// (<see cref="StandardPlace.Compiler"/>) has none of this.
     /// </summary>
     public bool CompilersHaveVersions { get; init; }
+
+    /// <summary>
+    /// What "cs2x targets" says about the versions of the compilers of this target, as
+    /// sentences, where they are not the C compilers: which number is meant and which compiler
+    /// of the machine a version names. Null: the sentences of the C compilers.
+    /// </summary>
+    public string? CompilerVersionWords { get; init; }
 
     /// <summary>
     /// What a word of "--compiler" is for this target: the compiler as <see cref="Compilers"/>

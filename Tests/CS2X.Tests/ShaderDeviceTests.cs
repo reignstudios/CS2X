@@ -27,6 +27,9 @@ public sealed class ShaderDeviceTests
     [InlineData("fxc", "d3d-11", "hlsl-4.0")]
     [InlineData("fxc", "d3d-11", "hlsl-4.1")]
     [InlineData("fxc", "d3d-11", "hlsl-5.0")]
+    // The fxc of the DirectX SDK of June 2010, where the machine has it: the programs of another compiler from the same HLSL.
+    [InlineData("fxc-2010", "d3d-10", "hlsl-4.0")]
+    [InlineData("fxc-2010", "d3d-11", "hlsl-5.0")]
     // Direct3D 12: the programs of fxc and the ones of dxc.
     [InlineData("fxc", "d3d-12", "hlsl-5.0")]
     [InlineData("fxc", "d3d-12", "hlsl-5.1")]

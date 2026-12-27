@@ -82,6 +82,14 @@ public sealed class HlslEmitterOptions
     public HlslCompilerChoice Compiler { get; set; } = HlslCompilerChoice.Auto;
 
     /// <summary>
+    /// The version behind the name of the compiler ("cs2x --compiler fxc-10.0.22621", "dxc-1.9",
+    /// "fxc-2010"), or null for the name alone: which compiler of this machine compiles the
+    /// stages (<see cref="HlslToolchain.CompilerFor(string, HlslCompilerChoice, ShaderApi, CompilerVersion?, out string?)"/>).
+    /// It changes nothing of what is written.
+    /// </summary>
+    public CompilerVersion? CompilerVersion { get; set; }
+
+    /// <summary>
     /// A debug build ("cs2x --debug"): the stages are compiled without optimization and with
     /// debug information. The HLSL that is written is the same.
     /// </summary>

@@ -42,7 +42,7 @@ public static class HlslBuilder
         var files = new List<string>();
         bool missing = false;
 
-        if (HlslToolchain.CannotCompile(emit.Version, options.Compiler, emit.Api) is string refusal)
+        if (HlslToolchain.CannotCompile(emit.Version, options.Compiler, emit.Api, options.CompilerVersion) is string refusal)
         {
             diagnostics.Add(CompilerDiagnostic.Error(HlslCompiler.PlatformErrorId, refusal));
             return new HlslBuildResult(diagnostics, files, false);
@@ -56,11 +56,12 @@ public static class HlslBuilder
             HlslVulkanBindings? vulkan = emit.Api == ShaderApi.Vulkan ? HlslVulkanBindings.Of(shader.Metadata) : null;
             foreach (ShaderStageInfo stage in stages)
             {
-                string? compiler = HlslToolchain.CompilerFor(stage.Profile, options.Compiler, emit.Api);
+                string? compiler = HlslToolchain.CompilerFor(stage.Profile, options.Compiler, emit.Api, options.CompilerVersion, out string? notNamed);
                 if (compiler == null)
                 {
+                    // A compiler that was named with its version and is not there, or does not compile the stage: no other one is used in its place.
                     missing = true;
-                    string message = HlslToolchain.MissingMessage(stage.Profile, options.Compiler, emit.Api);
+                    string message = notNamed ?? HlslToolchain.MissingMessage(stage.Profile, options.Compiler, emit.Api);
                     if (reported.Add(message)) diagnostics.Add(CompilerDiagnostic.Error(HlslCompiler.BuildErrorId, message));
                     continue;
                 }

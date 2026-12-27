@@ -160,8 +160,9 @@ public sealed class CompilerVersionTests
             Assert.Null(BuildSelection.UnknownCompiler(CS2X.CLI.Program.Targets, hosted));
         }
 
-        // The number in the name of a compiler of another target is the version of its language, as it was, and no target but C has versions of a tool.
-        Assert.All(CS2X.CLI.Program.Targets.Skip(1), target => Assert.False(target.CompilersHaveVersions));
+        // The number in the name of a compiler of another target is the version of its language, as it was, and no target but C and HLSL
+        // (fxc and dxc: HlslCompilerVersionTests) has versions of a tool.
+        Assert.All(CS2X.CLI.Program.Targets.Skip(1), target => Assert.Equal(target.Name == "hlsl", target.CompilersHaveVersions));
         Assert.True(JavaCompiler.Target.TakesCompiler("javac-25", out string javac, out LanguageStandard? java, out version));
         Assert.Equal("javac", javac);
         Assert.NotNull(java);
@@ -491,7 +492,9 @@ public sealed class CompilerVersionTests
             "\nFor the target c, --compiler gcc, clang, msvc may each have the version of the compiler behind the name, in numbers (gcc-14, msvc-14.44): by as many numbers as are given, " +
             "the newest compiler of that version on this machine that builds for the platform, and no other. Run 'cs2x toolchains' for the versions this machine has.\n",
             targets.Output);
-        Assert.Single(targets.Output.Split('\n'), line => line.Contains("the version of the compiler behind the name"));
+        // One such line for the C compilers and one for the compilers of HLSL (HlslCompilerVersionTests).
+        Assert.Equal(new[] { "For the target c,", "For the target hlsl," },
+            targets.Output.Split('\n').Where(line => line.Contains("the version of the compiler behind the name")).Select(line => line.Substring(0, line.IndexOf(',') + 1)));
 
         string help = string.Join(" ", TestEnvironment.CommandLine("--help").Output.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
         Assert.Contains(

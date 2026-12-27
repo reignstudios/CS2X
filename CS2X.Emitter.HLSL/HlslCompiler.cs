@@ -121,7 +121,7 @@ public static class HlslCompiler
     public static string? CannotBuild(HlslEmitterOptions? options)
     {
         HlslVersion version = VersionOf(options);
-        if (HlslToolchain.CannotCompile(version, options?.Compiler ?? HlslCompilerChoice.Auto, options?.Api ?? ShaderApi.Direct3D) is string refusal) return refusal;
+        if (HlslToolchain.CannotCompile(version, options?.Compiler ?? HlslCompilerChoice.Auto, options?.Api ?? ShaderApi.Direct3D, options?.CompilerVersion) is string refusal) return refusal;
         GraphicsApi api = GraphicsApiOf(options);
         // An extension is for its graphics API and for the versions that have its type, and a name that is no extension is not passed over.
         if (options != null)
@@ -260,6 +260,10 @@ public static class HlslCompiler
         Architecture = ArchitectureName,
         ArchitectureWords = "a shader is made for graphics hardware that runs HLSL, not for a processor",
         Compilers = new[] { "fxc", "dxc" },
+        CompilersHaveVersions = true,
+        CompilerVersionWords = "--compiler fxc and dxc may each have the version of the compiler behind the name, in numbers (fxc-10.0.22621, dxc-1.9): the version of its file, which for the fxc of a Windows SDK " +
+            "is the version of that SDK. By as many numbers as are given, the newest compiler of that version on this machine, and no other. fxc-2010 is the fxc of the DirectX SDK of June 2010, named by its SDK " +
+            "(its own version is 9.29). Run 'cs2x toolchains' for the versions this machine has.",
         CompilerDefaultStandards = new Dictionary<string, LanguageStandard>(StringComparer.OrdinalIgnoreCase) { ["dxc"] = LanguageStandards.Find(DefaultStandardNameOfDxc)! },
         GraphicsApis = GraphicsApis,
         Extensions = HlslExtensions.All,

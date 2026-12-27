@@ -389,7 +389,7 @@ public sealed class MetalCommandLineTests
 
     [Theory]
     // The target has one compiler, and its name has no second part: not the version of the language, which is the
-    // architecture, and no other word. A word of that shape is refused as it is for every target (fxc-5.0, glslc-4.50).
+    // architecture, and no other word. A word of that shape is refused as it is for every target (fxc-hlsl-5.0, glslc-4.50).
     [InlineData("metal-2.3")]
     [InlineData("metal-driver")]
     [InlineData("METAL-Driver")]
