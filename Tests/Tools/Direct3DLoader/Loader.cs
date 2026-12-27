@@ -16,6 +16,16 @@
 //   psconst <register> <file>         float registers of the pixel stage
 //   texture <stage> <width> <height> <file>   a texture of A8R8G8B8
 //   pixel <x> <y>                     a pixel of the back buffer to print after the draw
+//
+// The numbers of Direct3D 9 (the version Direct3DCreate9 is given, the places of the methods, the fields of
+// D3DPRESENT_PARAMETERS, the flags) are those of d3d9.h of the DirectX SDK of June 2010, and a test compares
+// them with that file where the SDK is installed. That SDK has no header of Direct3D 8: its numbers are those
+// of d3d8.h of the DirectX 8.1 SDK (version 220), and that the device draws is what checks them.
+//
+// Windows gives no Direct3D 8 or 9 device to a program whose desktop is not the one on the screen: while the
+// screen saver runs, while the session is locked, while a prompt of Windows is up (CreateDevice returns
+// D3DERR_NOTAVAILABLE, 8876086A). The program then prints what it sees of that ("state ..."), so that the test
+// can say why nothing was drawn.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -29,6 +39,13 @@ public static class Loader
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr CreateWindowExW(uint exStyle, string className, string name, uint style, int x, int y, int w, int h, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr param);
     [DllImport("user32.dll")] private static extern int DestroyWindow(IntPtr window);
+    [DllImport("user32.dll")] private static extern bool SystemParametersInfoW(uint action, uint param, out int value, uint winIni);
+    [DllImport("user32.dll")] private static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
+    [DllImport("user32.dll")] private static extern bool CloseDesktop(IntPtr desktop);
+    [DllImport("user32.dll")] private static extern IntPtr GetThreadDesktop(uint thread);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern bool GetUserObjectInformationW(IntPtr handle, int index, System.Text.StringBuilder text, int bytes, out int needed);
+    [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
 
     // Every method of the two APIs takes its object and values of four bytes (a float as its bits), and returns four.
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate int F0(IntPtr self);
@@ -100,6 +117,28 @@ public static class Loader
         return (int)memory;
     }
 
+    private static string DesktopName(IntPtr desktop)
+    {
+        if (desktop == IntPtr.Zero) return "(none)";
+        var text = new System.Text.StringBuilder(256);
+        int needed;
+        // UOI_NAME
+        return GetUserObjectInformationW(desktop, 2, text, 512, out needed) && text.Length > 0 ? text.ToString() : "(unnamed)";
+    }
+
+    /// <summary>What a test needs to say why there is no device: whether the screen saver runs, and the desktop of this program and the one on the screen.</summary>
+    private static void SayState()
+    {
+        int saver;
+        // SPI_GETSCREENSAVERRUNNING
+        if (!SystemParametersInfoW(0x0072, 0, out saver, 0)) saver = 0;
+        Console.WriteLine("state saver " + (saver != 0 ? 1 : 0));
+        // DESKTOP_READOBJECTS. The desktop of a locked session is not opened by a program of the user.
+        IntPtr shown = OpenInputDesktop(0, false, 0x0001);
+        Console.WriteLine("state desktop " + DesktopName(GetThreadDesktop(GetCurrentThreadId())) + " shown " + DesktopName(shown));
+        if (shown != IntPtr.Zero) CloseDesktop(shown);
+    }
+
     private static void Say(string what, int result)
     {
         Console.WriteLine(what + " " + ((uint)result).ToString("X8", CultureInfo.InvariantCulture));
@@ -133,6 +172,7 @@ public static class Loader
         if (direct3D == IntPtr.Zero)
         {
             Console.WriteLine("device none: Direct3DCreate" + api + " returned nothing");
+            SayState();
             return;
         }
 
@@ -160,6 +200,7 @@ public static class Loader
         if (result < 0 || device == IntPtr.Zero)
         {
             Console.WriteLine("device none: CreateDevice returned " + ((uint)result).ToString("X8", CultureInfo.InvariantCulture));
+            SayState();
             return;
         }
         Console.WriteLine("device " + api);

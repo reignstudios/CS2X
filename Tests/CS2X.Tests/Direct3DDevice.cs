@@ -30,7 +30,7 @@ internal static class Direct3DDevice
 
     private static string PowerShell => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "SysWOW64", "WindowsPowerShell", "v1.0", "powershell.exe");
 
-    private static string LoaderSource => Path.Combine(TestEnvironment.RepositoryRoot, "Tests", "Tools", "Direct3DLoader", "Loader.cs");
+    public static string LoaderSource => Path.Combine(TestEnvironment.RepositoryRoot, "Tests", "Tools", "Direct3DLoader", "Loader.cs");
 
     /// <summary>
     /// Draws one triangle that covers the whole target once <paramref name="positionOffset"/> is taken
@@ -41,6 +41,31 @@ internal static class Direct3DDevice
     /// The test is skipped, with the reason, on a machine that gives no such device.
     /// <paramref name="api"/> is 8 or 9 for a device of another Direct3D than the shader was built for.
     /// </summary>
+    /// <summary>The words every test that could not draw is skipped with, so that a run in which nothing was drawn is found by them.</summary>
+    public const string NotDrawnMark = "NOT DRAWN";
+
+    /// <summary>
+    /// Why there was no device, from what the program printed of the session. Windows gives no
+    /// Direct3D 8 or 9 device to a program whose desktop is not the one on the screen
+    /// (D3DERR_NOTAVAILABLE): the screen saver runs, the session is locked, or a prompt of Windows is up.
+    /// </summary>
+    private static string NotDrawn(int api, string none, string[] lines)
+    {
+        string answer = none.Substring("device none: ".Length);
+        string again = " Run the test again with the desktop on the screen.";
+        if (lines.Contains("state saver 1"))
+        {
+            return NotDrawnMark + ": Windows gives no Direct3D " + api + " device while the screen saver runs (" + answer + ")." + again;
+        }
+        string[] desktop = (lines.FirstOrDefault(line => line.StartsWith("state desktop ", StringComparison.Ordinal)) ?? "").Split(' ');
+        if (desktop.Length == 5 && desktop[2] != desktop[4])
+        {
+            return NotDrawnMark + ": Windows gives no Direct3D " + api + " device while the desktop on the screen (" + desktop[4] + ") is not the one of the tests (" + desktop[2] +
+                "): the session is locked, or a prompt of Windows is up (" + answer + ")." + again;
+        }
+        return NotDrawnMark + ": this machine gives no Direct3D " + api + " device now (" + answer + "). The screen saver does not run, and the desktop of the tests is the one on the screen.";
+    }
+
     /// <summary>
     /// Skips the test on a machine that cannot have a Direct3D 8 or 9 device. A test asks before
     /// it builds its shader: a machine that is no Windows has no fxc either, and the build would
@@ -125,7 +150,7 @@ internal static class Direct3DDevice
         string log = run.Output.Replace("\r\n", "\n");
         string[] lines = log.Split('\n', StringSplitOptions.RemoveEmptyEntries);
         string? none = lines.FirstOrDefault(line => line.StartsWith("device none", StringComparison.Ordinal));
-        Assert.SkipWhen(none != null, "This machine gives no Direct3D " + api + " device now (" + none + ").");
+        if (none != null) Assert.Skip(NotDrawn(api.Value, none, lines));
         Assert.True(run.Success && lines.Contains("done"), "The program that calls Direct3D " + api + " did not finish:\n" + log);
 
         var results = new Dictionary<string, uint>();

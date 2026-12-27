@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Reflection;
 using System.Runtime.Loader;
 using System.Text.RegularExpressions;
@@ -1582,6 +1583,88 @@ public sealed class HlslTargetTests
         Assert.True(drawn["vs"] == 0x8876086C, drawn.Log);
         Assert.True(drawn["ps"] == 0, drawn.Log);
         Assert.Null(drawn.Pixel);
+    }
+
+    [Fact]
+    public void The_program_that_calls_Direct3D_9_has_the_numbers_of_the_header_of_the_DirectX_SDK()
+    {
+        // The program of the device tests calls Direct3D 9 by the place of each method and writes
+        // its structs field by field. d3d9.h of the DirectX SDK of June 2010 is what those numbers are of.
+        string? fxc = HlslToolchain.FindLegacyFxc();
+        string? header = fxc == null ? null : Path.GetFullPath(Path.Combine(Path.GetDirectoryName(fxc)!, "..", "..", "..", "Include", "d3d9.h"));
+        Assert.SkipWhen(header == null || !File.Exists(header), "The DirectX SDK of June 2010 is not installed: the numbers of the program are compared with its d3d9.h.");
+        string text = File.ReadAllText(header!);
+        string types = File.ReadAllText(Path.Combine(Path.GetDirectoryName(header!)!, "d3d9types.h"));
+        string program = File.ReadAllText(Direct3DDevice.LoaderSource);
+
+        // D3D_SDK_VERSION as a release build has it (the other definition has a bracket in front of the number).
+        Match version = Regex.Match(text, @"#define D3D_SDK_VERSION\s+(\d+)\s");
+        Assert.True(version.Success);
+        Assert.Contains("Direct3DCreate9(" + version.Groups[1].Value + ")", program, StringComparison.Ordinal);
+
+        (string Field, string Interface, string Method)[] places =
+        {
+            ("DisplayMode", "IDirect3D9", "GetAdapterDisplayMode"), ("CreateDevice", "IDirect3D9", "CreateDevice"),
+            ("BackBuffer", "IDirect3DDevice9", "GetBackBuffer"), ("CreateTexture", "IDirect3DDevice9", "CreateTexture"),
+            ("CreateVertexBuffer", "IDirect3DDevice9", "CreateVertexBuffer"), ("BeginScene", "IDirect3DDevice9", "BeginScene"),
+            ("EndScene", "IDirect3DDevice9", "EndScene"), ("Clear", "IDirect3DDevice9", "Clear"),
+            ("SetRenderState", "IDirect3DDevice9", "SetRenderState"), ("SetTexture", "IDirect3DDevice9", "SetTexture"),
+            ("DrawPrimitive", "IDirect3DDevice9", "DrawPrimitive"), ("CreateVertexShader", "IDirect3DDevice9", "CreateVertexShader"),
+            ("SetVertexShader", "IDirect3DDevice9", "SetVertexShader"), ("SetVertexConstant", "IDirect3DDevice9", "SetVertexShaderConstantF"),
+            ("SetStreamSource", "IDirect3DDevice9", "SetStreamSource"), ("CreatePixelShader", "IDirect3DDevice9", "CreatePixelShader"),
+            ("SetPixelShader", "IDirect3DDevice9", "SetPixelShader"), ("SetPixelConstant", "IDirect3DDevice9", "SetPixelShaderConstantF"),
+            ("CreateDeclaration", "IDirect3DDevice9", "CreateVertexDeclaration"), ("SetDeclaration", "IDirect3DDevice9", "SetVertexDeclaration"),
+            ("TextureLock", "IDirect3DTexture9", "LockRect"), ("TextureUnlock", "IDirect3DTexture9", "UnlockRect"),
+            ("SurfaceLock", "IDirect3DSurface9", "LockRect"), ("SurfaceUnlock", "IDirect3DSurface9", "UnlockRect"),
+            ("BufferLock", "IDirect3DVertexBuffer9", "Lock"), ("BufferUnlock", "IDirect3DVertexBuffer9", "Unlock"),
+            ("Release", "IDirect3DDevice9", "Release")
+        };
+        // The numbers of Direct3D 9, and the ones the two APIs share.
+        string numbers = Regex.Match(program, @"Of9 = new Methods\s*\{(.*?)\};", RegexOptions.Singleline).Groups[1].Value +
+            Regex.Match(program, @"private const int (BufferLock = .*?);").Groups[1].Value;
+        foreach ((string field, string name, string method) in places)
+        {
+            Match number = Regex.Match(numbers, @"\b" + field + @" = (\d+)");
+            Assert.True(number.Success, field);
+            Assert.True(Array.IndexOf(MethodsOf(text, name), method) == int.Parse(number.Groups[1].Value, CultureInfo.InvariantCulture),
+                $"{name}::{method} is method {Array.IndexOf(MethodsOf(text, name), method)} in d3d9.h, and the program calls {number.Groups[1].Value} for {field}.");
+        }
+
+        // D3DPRESENT_PARAMETERS, as the program fills it: fourteen fields of four bytes.
+        string[] fields = Regex.Matches(Regex.Match(types, @"typedef struct _D3DPRESENT_PARAMETERS_\s*\{(.*?)\}", RegexOptions.Singleline).Groups[1].Value, @"^\s+\w+\s+(\w+);", RegexOptions.Multiline)
+            .Select(field => field.Groups[1].Value).ToArray();
+        Assert.Equal(
+            new[]
+            {
+                "BackBufferWidth", "BackBufferHeight", "BackBufferFormat", "BackBufferCount", "MultiSampleType", "MultiSampleQuality", "SwapEffect",
+                "hDeviceWindow", "Windowed", "EnableAutoDepthStencil", "AutoDepthStencilFormat", "Flags", "FullScreen_RefreshRateInHz", "PresentationInterval"
+            },
+            fields);
+        Assert.Contains(": new[] { Size, Size, format, 1, 0, 0, 1, (int)window, 1, 0, 0, 1, 0, 0 };", program, StringComparison.Ordinal);
+
+        // The values it puts there and gives CreateDevice: discard, a back buffer that can be locked, a HAL device, hardware and software vertex processing.
+        foreach ((string name, string value) in new[]
+        {
+            ("D3DSWAPEFFECT_DISCARD", "1"), ("D3DPRESENTFLAG_LOCKABLE_BACKBUFFER", "0x00000001"), ("D3DDEVTYPE_HAL", "1"),
+            ("D3DCREATE_HARDWARE_VERTEXPROCESSING", "0x00000040L"), ("D3DCREATE_SOFTWARE_VERTEXPROCESSING", "0x00000020L")
+        })
+        {
+            Assert.True(Regex.IsMatch(text + types, @"\b" + name + @"\s+(=\s*)?" + Regex.Escape(value) + @"\b"), name);
+        }
+        Assert.Contains("m.CreateDevice, 0, 1, (int)window, behavior,", program, StringComparison.Ordinal);
+        Assert.Contains("foreach (int behavior in new[] { 0x40, 0x20 })", program, StringComparison.Ordinal);
+    }
+
+    /// <summary>The methods of an interface in the order d3d9.h declares them, which is their place in the object.</summary>
+    private static string[] MethodsOf(string header, string name)
+    {
+        Match declared = Regex.Match(header, @"DECLARE_INTERFACE_\(" + name + @",.*?\n\{(.*?)\n\};", RegexOptions.Singleline);
+        Assert.True(declared.Success, name);
+        string body = declared.Groups[1].Value;
+        // What a debug build has behind the methods is no method.
+        int debug = body.IndexOf("#ifdef D3D_DEBUG_INFO", StringComparison.Ordinal);
+        if (debug >= 0) body = body.Substring(0, debug);
+        return Regex.Matches(body, @"STDMETHOD_?\((?:[^,()]+,\s*)?(\w+)\)").Select(method => method.Groups[1].Value).ToArray();
     }
 
     [Fact]
