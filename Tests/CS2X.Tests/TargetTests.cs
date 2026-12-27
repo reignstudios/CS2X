@@ -5,6 +5,7 @@ using CS2X.Emitter.C;
 using CS2X.Emitter.GLSL;
 using CS2X.Emitter.HLSL;
 using CS2X.Emitter.Java;
+using CS2X.Emitter.Metal;
 using CS2X.Emitter.JS;
 using CS2X.Emitter.Python;
 using System.Text.RegularExpressions;
@@ -39,7 +40,7 @@ public sealed class TargetTests
     {
         Target target = CS2X.CLI.Program.Targets[0];
         Assert.Same(CCompiler.Target, target);
-        Assert.Equal(new[] { "c", "js", "java", "python", "brightscript", "hlsl", "glsl" }, CS2X.CLI.Program.Targets.Select(each => each.Name));
+        Assert.Equal(new[] { "c", "js", "java", "python", "brightscript", "hlsl", "glsl", "metal" }, CS2X.CLI.Program.Targets.Select(each => each.Name));
         Assert.Equal("c", target.Name);
         Assert.Equal("native platforms (an operating system on a CPU) and hosted platforms (WebAssembly, asm.js, Native Client)", target.SupportedPlatforms);
 
@@ -132,9 +133,11 @@ public sealed class TargetTests
         Assert.Equal(new[] { "driver", "glslc" }, GlslCompiler.Target.Compilers);
         Assert.Equal(("javac", "cpython", "brightscript", "js"), (JavaToolchain.CompilerName, PythonCompiler.CompilerName, BrightScriptCompiler.CompilerName, JSCompiler.CompilerName));
 
-        // The version of a language is behind the name of the compiler (java, python) or of the architecture (hlsl, glsl).
+        Assert.Equal(new[] { MetalCompiler.CompilerName }, MetalCompiler.Target.Compilers);
+
+        // The version of a language is behind the name of the compiler (java, python) or of the architecture (hlsl, glsl, metal).
         Assert.Equal(
-            new[] { StandardPlace.None, StandardPlace.None, StandardPlace.Compiler, StandardPlace.Compiler, StandardPlace.None, StandardPlace.Architecture, StandardPlace.Architecture },
+            new[] { StandardPlace.None, StandardPlace.None, StandardPlace.Compiler, StandardPlace.Compiler, StandardPlace.None, StandardPlace.Architecture, StandardPlace.Architecture, StandardPlace.Architecture },
             CS2X.CLI.Program.Targets.Select(target => target.StandardIn));
     }
 
@@ -265,10 +268,11 @@ public sealed class TargetTests
 
     // ---- --target is the graphics API of a shader build, and nothing else -----------------------------
 
-    /// <summary>The graphics APIs of the two shader targets as a message lists them.</summary>
+    /// <summary>The graphics APIs of the three shader targets as a message lists them.</summary>
     private const string ShaderApis = "--compiler fxc or dxc: d3d-8, d3d-8.1, d3d-9, d3d-10, d3d-10.1, d3d-11, d3d-12 (Direct3D); vulkan-1.0, vulkan-1.1, vulkan-1.2, vulkan-1.3 (Vulkan); without the option it is the oldest one that takes the version of the language, and never d3d-8 or d3d-8.1; " +
         "--compiler driver or glslc: opengl-2.0, opengl-2.1, opengl-3.0, opengl-3.1, opengl-3.2, opengl-3.3, opengl-4.0, opengl-4.1, opengl-4.2, opengl-4.3, opengl-4.4, opengl-4.5, opengl-4.6 (OpenGL, with --compiler driver); " +
-        "gles-2.0, gles-3.0, gles-3.1, gles-3.2 (OpenGL ES, with --compiler driver); vulkan-1.0, vulkan-1.1, vulkan-1.2, vulkan-1.3, vulkan-1.4 (Vulkan, with --compiler glslc); without the option it is the oldest one of the compiler that takes the version of the language";
+        "gles-2.0, gles-3.0, gles-3.1, gles-3.2 (OpenGL ES, with --compiler driver); vulkan-1.0, vulkan-1.1, vulkan-1.2, vulkan-1.3, vulkan-1.4 (Vulkan, with --compiler glslc); without the option it is the oldest one of the compiler that takes the version of the language; " +
+        "--compiler metal: metal-1.1, metal-1.2, metal-2.0, metal-2.1, metal-2.2, metal-2.3, metal-2.4, metal-3.0, metal-3.1, metal-3.2, metal-4.0, metal-4.1 (Metal); without the option it is the oldest one that takes the version of the language";
 
     /// <summary>What a message says "--target" is for, behind what it refuses.</summary>
     private const string ForShaders = "--target is for a shader build alone, where it names the graphics API the shaders are compiled for, with its version (" + ShaderApis + ").";
@@ -278,7 +282,7 @@ public sealed class TargetTests
     [Fact]
     public void The_graphics_APIs_are_a_table_of_the_shader_targets_and_of_no_other()
     {
-        foreach (Target target in CS2X.CLI.Program.Targets.Where(target => !ReferenceEquals(target, HlslCompiler.Target) && !ReferenceEquals(target, GlslCompiler.Target)))
+        foreach (Target target in CS2X.CLI.Program.Targets.Where(target => !ReferenceEquals(target, HlslCompiler.Target) && !ReferenceEquals(target, GlslCompiler.Target) && !ReferenceEquals(target, MetalCompiler.Target)))
         {
             Assert.Empty(target.GraphicsApis);
             Assert.Null(target.DefaultGraphicsApi);
@@ -584,7 +588,7 @@ public sealed class TargetTests
     private const string EveryCompiler = "gcc, clang, msvc, and for one platform each emcc, emcc-fastcomp, nacl-gcc, pnacl-clang (the target c); " +
         "js, js-chrome-41, js-firefox-40, js-safari-9, js-node-4 (the target js); javac (which is javac-25), javac-25 (the target java); " +
         "cpython (which is cpython-3.4), cpython-3.4, cpython-2.7 (the target python); brightscript (the target brightscript); " +
-        "fxc, dxc (the target hlsl); driver, glslc (the target glsl); and auto, the compiler found for the platform";
+        "fxc, dxc (the target hlsl); driver, glslc (the target glsl); metal (the target metal); and auto, the compiler found for the platform";
 
     [Theory]
     [InlineData("all")] // "--compiler all" built with every compiler found, once: a name no compiler has
@@ -701,18 +705,22 @@ public sealed class TargetTests
         Assert.StartsWith("c             C source (C89 as the baseline) and, with a C compiler, a program built from it; for native platforms (an operating system on a CPU) and hosted platforms (WebAssembly, asm.js, Native Client); named by: no --compiler, or --compiler gcc, clang, msvc or auto\n", targets.Output);
         Assert.Contains("\nThe compiler names the target. Without --compiler: c.\n", targets.Output);
         Assert.DoesNotContain("--std", targets.Output);
-        // "--target" is there for the two targets that have graphics APIs, and for what it means there: in the line of
+        // "--target" is there for the three targets that have graphics APIs, and for what it means there: in the line of
         // each, in the table of its APIs (a line for each with the versions it takes), and in what a command line without it means.
-        string[] shaderTargets = { "hlsl", "glsl" };
+        string[] shaderTargets = { "hlsl", "glsl", "metal" };
         int apis = CS2X.CLI.Program.Targets.Where(target => shaderTargets.Contains(target.Name)).Sum(target => target.GraphicsApis.Count(api => api.Supported));
-        Assert.Equal(33, apis);
-        Assert.Equal(apis + 2 * 4, System.Text.RegularExpressions.Regex.Matches(targets.Output, "--target(?!-)").Count);
+        Assert.Equal(45, apis);
+        Assert.Equal(apis + 3 * 4, System.Text.RegularExpressions.Regex.Matches(targets.Output, "--target(?!-)").Count);
         // Which system has which API, for a platform that is named.
         Assert.Contains("\nFor the target hlsl, a platform that is named (--platform) has to have the graphics API: d3d-8, d3d-8.1, d3d-9 for Windows; d3d-10, d3d-10.1, d3d-11 for Windows Vista and later; d3d-12 for Windows 10 and later; " +
             "vulkan-1.0, vulkan-1.1, vulkan-1.2, vulkan-1.3 for Windows 7 and later, Linux and macOS (with MoltenVK, which a program brings).\n", targets.Output);
         Assert.Contains("\nFor the target glsl, a platform that is named (--platform) has to have the graphics API: opengl-2.0, opengl-2.1, opengl-3.2, opengl-3.3, opengl-4.0, opengl-4.1 for Windows, Linux and macOS; " +
             "opengl-3.0, opengl-3.1, opengl-4.2, opengl-4.3, opengl-4.4, opengl-4.5, opengl-4.6 for Windows and Linux; gles-2.0, gles-3.0, gles-3.1, gles-3.2 for Windows, Linux and macOS (with ANGLE, which a program brings); " +
             "vulkan-1.0, vulkan-1.1, vulkan-1.2, vulkan-1.3, vulkan-1.4 for Windows 7 and later, Linux and macOS (with MoltenVK, which a program brings).\n", targets.Output);
+        // Metal is of the Mac alone, each version from the macOS it came with on.
+        Assert.Contains("\nFor the target metal, a platform that is named (--platform) has to have the graphics API: metal-1.1 for OS X 10.11 and later; metal-1.2 for macOS 10.12 and later; " +
+            "metal-2.0 for macOS 10.13 and later; metal-2.1 for macOS 10.14 and later; metal-2.2 for macOS 10.15 and later; metal-2.3 for macOS 11 and later; metal-2.4 for macOS 12 and later; " +
+            "metal-3.0 for macOS 13 and later; metal-3.1 for macOS 14 and later; metal-3.2 for macOS 15 and later; metal-4.0 for macOS 26 and later; metal-4.1 for macOS 27 and later.\n", targets.Output);
         // "--target-extension" is there for the target that has extensions: each with what it allows and the version it is for.
         Assert.Equal(new[] { "hlsl", "glsl" }, CS2X.CLI.Program.Targets.Where(target => target.Extensions.Count > 0).Select(target => target.Name));
         Assert.Contains("\nFor the target hlsl, --target-extension <name>[,<name>...] turns on what a build leaves off until it is named, because not every implementation has it:\n" +

@@ -202,6 +202,48 @@ public sealed class GlslStandard : LanguageStandard
 }
 
 /// <summary>
+/// A version of the Metal Shading Language (MSL): what the shaders of a program for Metal are
+/// written in. The name is the version exactly, as for HLSL and GLSL ("msl-2.4"): a shader is
+/// compiled as one version of the language, and a Metal of that version or a later one runs it.
+/// The version of the language and the version of Metal have one number: MSL 2.4 came with
+/// the Metal of macOS 12, and the graphics API of that name ("--target metal-2.4") takes MSL
+/// 1.1 to 2.4.
+///
+/// MSL 1.0 is not here: it is of iOS alone (MTLLanguageVersion1_0 is not available on macOS),
+/// and CS2X has no platform of iOS.
+/// </summary>
+public sealed class MslStandard : LanguageStandard
+{
+    public MslStandard(int major, int minor, string firstSystem, string description, IReadOnlyList<string>? sources = null)
+        : base("msl", major.ToString(System.Globalization.CultureInfo.InvariantCulture) + "." + minor.ToString(System.Globalization.CultureInfo.InvariantCulture), description, sources)
+    {
+        Major = major;
+        Minor = minor;
+        FirstMacOS = System.Version.Parse(firstSystem);
+    }
+
+    public override string KindName => "version of the Metal Shading Language";
+
+    /// <summary>The major version: 2.</summary>
+    public int Major { get; }
+
+    /// <summary>The minor version: 4.</summary>
+    public int Minor { get; }
+
+    /// <summary>The first macOS whose Metal compiles this version of the language (MTLLanguageVersion in MTLLibrary.h): 12.0 for MSL 2.4.</summary>
+    public System.Version FirstMacOS { get; }
+
+    /// <summary>The version as people write it: "MSL 2.4".</summary>
+    public string VersionName => "MSL " + Version;
+
+    /// <summary>True for this version and every later one.</summary>
+    public bool IsAtLeast(int major, int minor) => Major > major || (Major == major && Minor >= minor);
+
+    /// <summary>A shader has no threads.</summary>
+    public ThreadSupport Threads => ThreadSupport.None;
+}
+
+/// <summary>
 /// Every standard that has a name, for all targets: the one place that knows them, as
 /// <see cref="PlatformCatalog"/> is for platforms. A target takes the ones of its language
 /// (<see cref="Target.Standards"/>).
@@ -275,6 +317,26 @@ public sealed class GlslStandard : LanguageStandard
 /// numbered inputs and outputs, integers with bits, switch). An older version is written with
 /// what it has, and the analyzer refuses what it has nothing for. What a version has, and
 /// which versions are compiled for Vulkan, the GLSL emitter knows (GlslVersion).
+///
+/// The Metal Shading Language (<see cref="MslStandard"/>):
+///
+///   name        compiled as (-std=)     the language of
+///   msl-4.1     metal4.1                Metal 4.1: macOS 27
+///   msl-4.0     metal4.0                Metal 4: macOS 26
+///   msl-3.2     metal3.2                Metal 3.2: macOS 15
+///   msl-3.1     metal3.1                Metal 3.1: macOS 14
+///   msl-3.0     metal3.0                Metal 3: macOS 13
+///   msl-2.4     macos-metal2.4          Metal 2.4: macOS 12
+///   msl-2.3     macos-metal2.3          Metal 2.3: macOS 11
+///   msl-2.2     macos-metal2.2          Metal 2.2: macOS 10.15
+///   msl-2.1     macos-metal2.1          Metal 2.1: macOS 10.14
+///   msl-2.0     macos-metal2.0          Metal 2: macOS 10.13
+///   msl-1.2     macos-metal1.2          Metal 1.2: macOS 10.12
+///   msl-1.1     macos-metal1.1          Metal 1.1: OS X 10.11
+///
+/// The name is that version exactly. The versions and the macOS of each are those of
+/// MTLLanguageVersion in MTLLibrary.h of the macOS SDK; MSL 1.0 is of iOS alone and is no
+/// version here. What a version has, the Metal emitter knows (MetalVersion).
 /// </summary>
 public static class LanguageStandards
 {
@@ -286,6 +348,8 @@ public static class LanguageStandards
     private const string HlslDocumentation = "Direct3D shader models and HLSL reference (Microsoft, learn.microsoft.com/windows/win32/direct3dhlsl): shader model 1 is of Direct3D 8 and 8.1 (vertex shaders 1.1, pixel shaders 1.1 to 1.4), 2 and 3 of Direct3D 9, 4.0 of Direct3D 10, 4.1 of Direct3D 10.1, 5.0 of Direct3D 11, 5.1 of Direct3D 12 and 11.3, 6.0 of Direct3D 12. Shaders are compiled with fxc of the Windows SDK (shader models 2 to 5.1, and vertex shaders 1.1), with dxc of the Windows SDK (6.0), and pixel shaders 1.1 to 1.4 with fxc of the DirectX SDK of June 2010 (fxc /LD), the last compiler that has them";
 
     private const string GlslSpecification = "The OpenGL Shading Language, versions 1.10 to 4.60, and The OpenGL ES Shading Language, versions 1.00 to 3.20 (Khronos, registry.khronos.org/OpenGL): the specification of each version, core profile where the version has profiles, without extensions. Shaders are checked with glslang, the reference compiler of Khronos, compiled for Vulkan with glslc, both of the Vulkan SDK, and compiled for OpenGL and OpenGL ES by the driver of an NVIDIA GeForce RTX 3060";
+
+    private const string MslSpecification = "Metal Shading Language Specification (Apple, developer.apple.com/metal) and MTLLanguageVersion in MTLLibrary.h of the macOS SDK, which names the versions and the first macOS of each. Shaders are compiled with Apple's metal compiler (xcrun metal, Xcode 26.1) for MSL 1.1 to 4.0, and by Metal itself when a program loads them";
 
     /// <summary>Every standard that has a name, the ones of a language together and its newest first.</summary>
     public static IReadOnlyList<LanguageStandard> All { get; } = new LanguageStandard[]
@@ -334,7 +398,20 @@ public static class LanguageStandards
         new GlslStandard(true, 3, 20, "GLSL ES 3.20: OpenGL ES 3.2", new[] { GlslSpecification }),
         new GlslStandard(true, 3, 10, "GLSL ES 3.10: OpenGL ES 3.1, the first GLSL ES that is compiled for Vulkan", new[] { GlslSpecification }),
         new GlslStandard(true, 3, 0, "GLSL ES 3.00: OpenGL ES 3.0 and WebGL 2", new[] { GlslSpecification }),
-        new GlslStandard(true, 1, 0, "GLSL ES 1.00: OpenGL ES 2.0 and WebGL 1, the oldest GLSL ES: no unsigned integers, no bitwise operators, no uniform blocks, one color a pixel function writes", new[] { GlslSpecification })
+        new GlslStandard(true, 1, 0, "GLSL ES 1.00: OpenGL ES 2.0 and WebGL 1, the oldest GLSL ES: no unsigned integers, no bitwise operators, no uniform blocks, one color a pixel function writes", new[] { GlslSpecification }),
+
+        new MslStandard(4, 1, "27.0", "MSL 4.1: Metal 4.1, macOS 27, the newest Metal Shading Language", new[] { MslSpecification }),
+        new MslStandard(4, 0, "26.0", "MSL 4.0: Metal 4, macOS 26", new[] { MslSpecification }),
+        new MslStandard(3, 2, "15.0", "MSL 3.2: Metal 3.2, macOS 15", new[] { MslSpecification }),
+        new MslStandard(3, 1, "14.0", "MSL 3.1: Metal 3.1, macOS 14", new[] { MslSpecification }),
+        new MslStandard(3, 0, "13.0", "MSL 3.0: Metal 3, macOS 13", new[] { MslSpecification }),
+        new MslStandard(2, 4, "12.0", "MSL 2.4: Metal 2.4, macOS 12", new[] { MslSpecification }),
+        new MslStandard(2, 3, "11.0", "MSL 2.3: Metal 2.3, macOS 11, and what a shader for Metal is written in that names no version: the first with long and ulong", new[] { MslSpecification }),
+        new MslStandard(2, 2, "10.15", "MSL 2.2: Metal 2.2, macOS 10.15", new[] { MslSpecification }),
+        new MslStandard(2, 1, "10.14", "MSL 2.1: Metal 2.1, macOS 10.14", new[] { MslSpecification }),
+        new MslStandard(2, 0, "10.13", "MSL 2.0: Metal 2, macOS 10.13", new[] { MslSpecification }),
+        new MslStandard(1, 2, "10.12", "MSL 1.2: Metal 1.2, macOS 10.12", new[] { MslSpecification }),
+        new MslStandard(1, 1, "10.11", "MSL 1.1: Metal 1.1, OS X 10.11, the oldest Metal Shading Language of macOS", new[] { MslSpecification })
     };
 
     /// <summary>The names of the standards, in the order of <see cref="All"/>.</summary>

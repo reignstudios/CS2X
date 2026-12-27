@@ -49,8 +49,8 @@ namespace Language
 
     public static class Tools
     {
-#if CS2X_GLSL && !CS2X_GLSL_4_00_OR_GREATER
-        // GLSL has "double" from 4.00 on, and GLSL ES has none.
+#if CS2X_METAL || (CS2X_GLSL && !CS2X_GLSL_4_00_OR_GREATER)
+        // GLSL has "double" from 4.00 on, and GLSL ES and the Metal Shading Language have none.
         public const float Tau = 6.2831855f;
 #else
         public const double Tau = 6.283185307179586;
@@ -69,7 +69,7 @@ namespace Language
     [ShaderEmit]
     public class Probe : Shader
     {
-#if CS2X_GLSL && !CS2X_GLSL_4_00_OR_GREATER
+#if CS2X_METAL || (CS2X_GLSL && !CS2X_GLSL_4_00_OR_GREATER)
         public float Precise = 0.1f;
 #else
         public double Precise = 0.1;
@@ -102,8 +102,9 @@ namespace Language
                 n += 2;
                 if (n > 6) break;
             }
-#if CS2X_GLSL
-            // What the oldest versions of GLSL write without the words of the newer ones: a remainder of floats, and the "and" and "or" that compute both sides.
+#if CS2X_GLSL || CS2X_METAL
+            // What the oldest versions of GLSL write without the words of the newer ones, and the Metal Shading Language with a function or a conversion:
+            // a remainder of floats, and the "and" and "or" that compute both sides.
             bool both = found > 0f & limit > 0f | n > 2;
             found += limit % 3f + Fmod(limit, 2f) + (both ? 1f : 0f);
 #endif
@@ -129,7 +130,7 @@ namespace Language
             {
                 area = -area;
             }
-#if CS2X_GLSL && !CS2X_GLSL_4_00_OR_GREATER
+#if CS2X_METAL || (CS2X_GLSL && !CS2X_GLSL_4_00_OR_GREATER)
             float wide = Precise * Tools.Tau + 0.25f;
 #else
             double wide = Precise * Tools.Tau + 0.25;

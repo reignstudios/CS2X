@@ -44,7 +44,12 @@ namespace Wide
     {
         public Totals Totals;
         public float Lead;
+#if CS2X_METAL
+        // The Metal Shading Language has no "double".
+        public float Wide;
+#else
         public double Wide;
+#endif
         public float Mid;
         public long Ticks = -5000000000L;
         public float Tail;
@@ -79,7 +84,11 @@ namespace Wide
             int e = (int)(c % 10L) + Sign(a);
             bool same = a == (long)b || Lowest < a;
             a <<= Small;
+#if CS2X_METAL
+            float x = (float)a + (Wide * 2f) + Lead + Mid + Tail + Both.First + Both.After + Totals.Lead + Totals.End;
+#else
             float x = (float)a + (float)(Wide * 2.0) + Lead + Mid + Tail + Both.First + Both.After + Totals.Lead + Totals.End;
+#endif
             return new Float4(x * input.UV.X, (float)b + Kind(a), (float)d + (float)(-c) + (float)(~b), same ? 1f : (float)e);
         }
     }

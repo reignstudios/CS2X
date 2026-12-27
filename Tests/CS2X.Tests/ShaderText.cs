@@ -129,6 +129,7 @@ namespace CS2X.Tests
                 case ShaderApi.Vulkan: return "Vulkan " + version;
                 case ShaderApi.OpenGL: return "OpenGL " + version;
                 case ShaderApi.OpenGLES: return "OpenGL ES " + version;
+                case ShaderApi.Metal: return "Metal " + version;
                 default: return "graphics API " + Number((int)api) + " " + version;
             }
         }

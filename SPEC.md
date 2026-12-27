@@ -7,7 +7,7 @@ CS2X compiles a subset of C#. This file lists the places where a CS2X program di
 
 The command line, the targets, the platforms and the core library (collections, vectors, threads) are in `DOCS.md`. This file is changed together with the language: a rule that is added, changed or removed is added, changed or removed here, and `DocsTests` fails when an error of an analyzer or of the compiler is not named in this file.
 
-The targets are C, JavaScript (JS), Java, Python, BrightScript, HLSL and GLSL. An entry holds for every target unless it names one. A shader, of HLSL or of GLSL, is a much smaller language; "HLSL shaders" lists what holds for it alone, and "GLSL shaders" what differs for GLSL.
+The targets are C, JavaScript (JS), Java, Python, BrightScript, HLSL, GLSL and Metal. An entry holds for every target unless it names one. A shader, of HLSL, of GLSL or of the Metal Shading Language, is a much smaller language; "HLSL shaders" lists what holds for it alone, "GLSL shaders" what differs for GLSL, and "Metal shaders" what differs for Metal.
 
 Error numbers:
 
@@ -16,7 +16,7 @@ Error numbers:
 | `CSxxxx` | The C# compiler. |
 | `CS2X1xxx` | An analyzer of CS2X. It is reported for all code of the project, and also shown in the IDE. |
 | `CS2X2xxx` | The CS2X compiler, when it reads the program: `CS2X2001` for what is not supported, `CS2X2002` for an interface that is used in a way a type class cannot be. It is reported only for code that `Main` can reach. |
-| `CS2X3xxx` to `CS2X9xxx` | One target, when it writes the program: `CS2X4001` is the JavaScript target, `CS2X8xxx` the HLSL target and `CS2X9xxx` the GLSL target. |
+| `CS2X3xxx` to `CS2X9xxx` | One target, when it writes the program: `CS2X4001` is the JavaScript target, `CS2X8xxx` the HLSL target, `CS2X90xx` the GLSL target and `CS2X95xx` the Metal target. |
 
 ## The program
 
@@ -664,3 +664,41 @@ A shader is GLSL, and it computes what GLSL computes. Nothing is added to make i
 - **A shader is built for OpenGL or for OpenGL ES in one version** (`--target opengl-3.3`, `--target gles-3.0`), and its file says which (`ShaderApi.OpenGL` or `ShaderApi.OpenGLES`, `ApiMajor`, `ApiMinor`). A shader of GLSL needs a context of OpenGL of that version or a later one that still takes its GLSL, in the core profile from OpenGL 3.2 on, which has GLSL 1.40 as its oldest; a shader of GLSL ES needs a context of OpenGL ES of that version or later. The GLSL itself does not differ with the version of the API: the version decides which versions of the language the build accepts, by what the specification of that OpenGL asks every driver to compile. A driver may compile more than its specification asks, and CS2X does not rely on it.
 - **A `double` needs a device that has it** (`shaderFloat64` of Vulkan; OpenGL has it from 4.0 on).
 - **An OpenGL driver compiles the shader when a program loads it**, so an error of a driver is not seen in the build. A shader is therefore written by the specification of its version alone, and the build checks it with glslang, the reference compiler, where the machine has it.
+
+## Metal shaders
+
+A shader project that is written in the Metal Shading Language (MSL) is the same C#, and every rule of "HLSL shaders" holds for it under the same number. How a shader is written in the language is in `DOCS.md` ("The Metal target", "Metal versions"). What a version of the language has is different:
+
+- **No version has `double`.** The real numbers of the language are `float`, of 32 bits. `CS2X1055`.
+- **`long` and `ulong` are types from MSL 2.3 on.** `CS2X1054`.
+- **`ReverseBits` is a function from MSL 2.1 on.** `CS2X1054`.
+- Everything else a shader may use is in every version from MSL 1.1 on: `uint` and its vectors, the operators of bits, `switch`, `Texture2DArray`, `Load` of a texture, constant buffers, matrices that are not square, and writing an element of an array at an index that is computed when the shader runs.
+- **There is no MSL 1.0.** It is the language of the first Metal of iOS, and CS2X writes shaders for the Mac.
+
+What only the emitter sees is `CS2X9501`:
+
+- **A vertex function returns a position** (`[Position]`). The other shader languages take a vertex function without one; Metal does not.
+- **`Clip` and `Discard` are for a pixel function**, and for what only a pixel function calls. The language has no word that discards in a vertex function.
+- **The pixel function reads what the vertex function returns.** It may read another struct, and fewer values, but each value it reads is one the vertex function returns, under the same semantic and with the same type.
+- **A function of a stage takes 31 buffers, 128 textures and 16 samplers**, a vertex has 31 values, and a pixel function writes the colors 0 to 7. A shader with more, or with a slot beyond them, is refused.
+
+### What a shader does differently (Metal target)
+
+A shader is the Metal Shading Language, and it computes what that language computes. Nothing is added to make it compute what .NET would, and where the Metal target differs from the HLSL and the GLSL target, that is here.
+
+- **`a && b`, `a || b` and `c ? a : b` evaluate what C# evaluates**: the language leaves out the right-hand side where the left one decides, and the branch that is not taken, as GLSL does. The compilers of HLSL evaluate both.
+- **`a % b` has the sign of `a`, as in C#.** For floats it is `fmod` of the language. For `int` and its vectors it is written out, `a - b * (a / b)`, since the language does not say what `%` of a negative integer is. `%` of `uint` is the operator of the language.
+- **Apple's compiler computes floats with its fast math, which is what it does without being told otherwise, and CS2X tells it nothing.** It may reorder a sum, multiply and add in one step, and take it that no number is a NaN or an infinity: `IsNaN` and `IsInf` may then answer false for one that is, and a number computed with a NaN is not defined. A shader that needs such a number to be found does not have the means for it on this target.
+- Numbers are otherwise those of the language and of the graphics hardware: a division of integers by zero gives what the hardware gives, and a `float` to `int` conversion out of range is not defined.
+- **A constant buffer lies as the language lays out a struct, which is neither the packing of Direct3D nor `std140`.** A `float`, an `int` and a `uint` are 4 bytes at a multiple of 4; a `bool` is 1 byte; a `long` is 8 bytes at a multiple of 8; a vector of two is two numbers at a multiple of that; a vector of three and one of four are both four numbers at a multiple of that, so a `Float3` takes 16 bytes and the value after it is not packed into its last four; an element of an array is as large as the value alone; a struct starts at a multiple of the most its members need and is filled up to one. `float A; Float3 B; float C;` is 0, 16 and 32 here, where Direct3D has 0, 4 and 16 and `std140` 0, 16 and 28. A program that fills a buffer goes by the offsets of the metadata, which are those of this layout, and so differ from the ones the same shader has for the other targets.
+- **A matrix lies in a buffer by its columns, as a program fills it for HLSL**, each column as a vector of the language. A column of three or four numbers takes 16 bytes, which is where `std140` has it, so a matrix of three or four rows has the bytes it has for Vulkan and OpenGL; a column of two numbers takes 8 bytes, where `std140` gives it 16. A matrix of C# is written as the matrix of the language with the same rows and columns, and a product as the same product, so a shader computes the same numbers.
+- **A buffer, a texture and a sampler are bound by an index, each kind counted from 0 for itself**, as Direct3D counts its slots: `Slot` of the metadata is the index for `setVertexBuffer`, `setFragmentTexture` and `setFragmentSamplerState`. The vertex data of a program takes indexes of the same table of buffers as the constants of the vertex function, so a program gives its vertex streams indexes the shader does not use (`DOCS.md`, "The Metal target").
+- **A value goes from the vertex function to the pixel function by its semantic** (`[[user(TEXCOORD0)]]`), as for Direct3D and for OpenGL, and by no number.
+- **A field has the value it was declared with only when the program sets it.** The language has no value a buffer starts with, so it is in the metadata alone.
+- A static field of a static class is a variable of the function of the stage that is set again for every vertex and every pixel, as in HLSL: nothing is kept from one run to the next, and the two stages do not share it.
+- **Nothing is turned around.** The position a vertex function returns is handed on as it is. Metal has y pointing up and depth from 0 to 1, as Direct3D has.
+- **`[Position]` in what a pixel function reads is the place of the pixel**, counted from the upper left corner as for Direct3D, and its fourth number is one divided by w, as for Vulkan and OpenGL.
+- **The derivatives are those of the language.** `Ddx`, `Ddy` and `Fwidth` are `dfdx`, `dfdy` and `fwidth`.
+- **A shader is built for Metal in one version** (`--target metal-2.3`; `DOCS.md`, "Graphics APIs"), and its file says which (`ShaderApi.Metal`, `ApiMajor`, `ApiMinor`). The libraries of its stages are compiled for the macOS that first had that Metal and are loaded by that macOS and every later one. The version of the language may be an older one than the Metal has; it decides what the shader may use, and the source does not differ with it. A platform that is named has to be a Mac whose macOS has that Metal (`--platform macos-12 --target metal-3.0` is an error of the command line); without `--platform` a shader is built on any machine.
+- **Nothing of a shader for Metal is built only when it is named.** The target has no extensions (`--target-extension` is an error with it): a `double` does not exist in the language (`CS2X1055`), `long` and `ulong` are part of the language from MSL 2.3 on (`CS2X1054`), and what a Mac of the version may lack is not written.
+- **A shader is always compiled when it is built.** The file holds the library of each stage and never its source, so an error of the compiler is an error of the build, and a build needs Apple's compiler (`DOCS.md`, "Compilers").

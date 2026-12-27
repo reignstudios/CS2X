@@ -753,8 +753,10 @@ public sealed class BuildSelection
         }
 
         string shaders = string.Join("; ", targets.Where(each => each.GraphicsApis.Count > 0).Select(each => $"{each.NamedBy}: {GraphicsApiNames(each)}"));
-        // The name of a target: what the option took once, whatever the target of this command line is.
-        if (Target.Find(targets, word) is Target named)
+        // The name of a target: what the option took once, whatever the target of this command line is. A word that is
+        // also a graphics API (metal is the target and the API) is the API here, which this option is for.
+        bool isApi = targets.Any(each => each.GraphicsApis.Any(its => string.Equals(its.Family, word, StringComparison.OrdinalIgnoreCase) || string.Equals(its.Name, word, StringComparison.OrdinalIgnoreCase)));
+        if (!isApi && Target.Find(targets, word) is Target named)
         {
             error = $"option '{GraphicsApiOption} {named.Name}' does not name the output: the compiler does. In place of {GraphicsApiOption} {named.Name}: {named.NamedBy}. " +
                 $"{GraphicsApiOption} is for a shader build alone, where it names the graphics API the shaders are compiled for, with its version ({shaders}).";
@@ -779,13 +781,17 @@ public sealed class BuildSelection
                 return null;
             }
             // An API of another shader target, with or without its version: the compilers of that target are what the command line needs.
-            Target? other = targets.FirstOrDefault(each => !ReferenceEquals(each, target)
-                && each.GraphicsApis.Any(its => its.Supported && (string.Equals(its.Name, word, StringComparison.OrdinalIgnoreCase) || string.Equals(its.Family, word, StringComparison.OrdinalIgnoreCase))));
-            if (other != null)
+            // Vulkan is the API of two targets, and both are named.
+            Target[] others = targets.Where(each => !ReferenceEquals(each, target)
+                && each.GraphicsApis.Any(its => its.Supported && (string.Equals(its.Name, word, StringComparison.OrdinalIgnoreCase) || string.Equals(its.Family, word, StringComparison.OrdinalIgnoreCase)))).ToArray();
+            if (others.Length > 0)
             {
-                GraphicsApi its = other.GraphicsApis.First(each => each.Supported && (string.Equals(each.Name, word, StringComparison.OrdinalIgnoreCase) || string.Equals(each.Family, word, StringComparison.OrdinalIgnoreCase)));
+                GraphicsApi its = others[0].GraphicsApis.First(each => each.Supported && (string.Equals(each.Name, word, StringComparison.OrdinalIgnoreCase) || string.Equals(each.Family, word, StringComparison.OrdinalIgnoreCase)));
                 bool whole = string.Equals(its.Name, word, StringComparison.OrdinalIgnoreCase);
-                error = $"graphics API '{(whole ? its.Name : its.Family)}' ({GraphicsApiOption}), which is {(whole ? its.Description : its.FamilyDescription)}, is not one the target {target.Name} is compiled for: the target {other.Name} is ({other.NamedBy}). {known}";
+                string compiledFor = others.Length == 1
+                    ? $"the target {others[0].Name} is ({others[0].NamedBy})"
+                    : $"the targets {string.Join(" and ", others.Select(each => $"{each.Name} ({each.NamedBy})"))} are";
+                error = $"graphics API '{(whole ? its.Name : its.Family)}' ({GraphicsApiOption}), which is {(whole ? its.Description : its.FamilyDescription)}, is not one the target {target.Name} is compiled for: {compiledFor}. {known}";
                 return null;
             }
             error = $"unknown graphics API '{word}' ({GraphicsApiOption}). {known}";

@@ -20,6 +20,8 @@ namespace CS2X.Analyzer.BrightScript;
 namespace CS2X.Analyzer.HLSL;
 #elif CS2X_ANALYZER_GLSL
 namespace CS2X.Analyzer.GLSL;
+#elif CS2X_ANALYZER_METAL
+namespace CS2X.Analyzer.Metal;
 #elif CS2X_ANALYZER_C_MICRO
 namespace CS2X.Analyzer.C.Micro;
 #else

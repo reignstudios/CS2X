@@ -6,11 +6,11 @@
     opens and compiles in Visual Studio. A shader project has no Main: every class that derives
     from CS2X.Shader and is marked [ShaderEmit] is written as one shader.
 
-    The same source is built as HLSL and as GLSL: the two core libraries have the same types
-    under the same names. CS2X names the language of a build in the property CS2XTarget; the
+    The same source is built as HLSL, as GLSL and in the Metal Shading Language: the three core
+    libraries have the same types under the same names. CS2X names the language of a build in the property CS2XTarget; the
     IDE and "dotnet build" set none, and check the project as HLSL.
 
-    CS2X_HLSL and CS2X_GLSL are the symbols every build of CS2X for that language has. The one
+    CS2X_HLSL, CS2X_GLSL and CS2X_METAL are the symbols every build of CS2X for that language has. The one
     of the language is defined here as well, so that the IDE and "dotnet build" check the
     project as CS2X compiles it.
   -->
@@ -29,7 +29,7 @@
     <NoWarn>$(NoWarn);CS0649;CS0169;CS0414</NoWarn>
   </PropertyGroup>
 
-  <PropertyGroup Condition="'$(CS2XTarget)' != 'glsl'">
+  <PropertyGroup Condition="'$(CS2XTarget)' != 'glsl' And '$(CS2XTarget)' != 'metal'">
     <DefineConstants>$(DefineConstants);CS2X_HLSL</DefineConstants>
   </PropertyGroup>
 
@@ -37,7 +37,11 @@
     <DefineConstants>$(DefineConstants);CS2X_GLSL</DefineConstants>
   </PropertyGroup>
 
-  <ItemGroup Condition="'$(CS2XTarget)' != 'glsl'">
+  <PropertyGroup Condition="'$(CS2XTarget)' == 'metal'">
+    <DefineConstants>$(DefineConstants);CS2X_METAL</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(CS2XTarget)' != 'glsl' And '$(CS2XTarget)' != 'metal'">
     <ProjectReference Include="$(MSBuildThisFileDirectory)..\..\CS2X.CoreLib.HLSL\CS2X.CoreLib.HLSL.csproj" />
 
     <!-- Shows the CS2X1xxx errors of the HLSL target in the IDE and in "dotnet build". -->
@@ -48,6 +52,12 @@
   <ItemGroup Condition="'$(CS2XTarget)' == 'glsl'">
     <ProjectReference Include="$(MSBuildThisFileDirectory)..\..\CS2X.CoreLib.GLSL\CS2X.CoreLib.GLSL.csproj" />
     <ProjectReference Include="$(MSBuildThisFileDirectory)..\..\CS2X.Analyzer.GLSL\CS2X.Analyzer.GLSL.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(CS2XTarget)' == 'metal'">
+    <ProjectReference Include="$(MSBuildThisFileDirectory)..\..\CS2X.CoreLib.Metal\CS2X.CoreLib.Metal.csproj" />
+    <ProjectReference Include="$(MSBuildThisFileDirectory)..\..\CS2X.Analyzer.Metal\CS2X.Analyzer.Metal.csproj"
                       OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
 

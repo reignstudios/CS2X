@@ -1,0 +1,663 @@
+using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
+using CS2X.Core.Tools;
+using CS2X.Emitter.Metal;
+using CS2X.Shaders;
+using Xunit;
+
+namespace CS2X.Tests;
+
+/// <summary>
+/// The shaders of the Metal target on a Metal device: a Mac. Each test builds shaders as a build
+/// of CS2X does, reads the file of a shader as a program does (CS2X.Shaders), and hands the
+/// library of each stage to a small program (Tests/Metal/DeviceCheck/main.m, compiled here with
+/// the Clang of Xcode) that loads it with newLibraryWithData, makes a render pipeline, draws a
+/// triangle into a texture and prints the pixel in its middle and what Metal reports about
+/// the two functions.
+///
+///   What Metal reports is compared with the metadata of the shader: the index of every
+///   buffer, texture and sampler, the size of every buffer, the place and the type of every
+///   constant, and the number and the type of every value of a vertex.
+///
+///   The shaders of Tests/Shaders/Draw compute a color from what they are given, and so does
+///   the test, by itself: the pixel has to be that color. The buffers are filled as a program
+///   fills them, by the offsets of the metadata.
+///
+/// Every test is skipped, with the reason, on a machine that is no Mac, and on a Mac without
+/// Apple's compiler of the Metal Shading Language.
+/// </summary>
+public sealed class MetalDeviceTests
+{
+    // ---------------------------------------------------------------------------------------------
+    // The program that draws
+    // ---------------------------------------------------------------------------------------------
+
+    private static readonly Lazy<(string? Program, string? Problem)> Checker = new(() =>
+    {
+        string source = Path.Combine(TestEnvironment.RepositoryRoot, "Tests", "Metal", "DeviceCheck", "main.m");
+        string folder = Path.Combine(MetalTestEnvironment.ArtifactsDirectory, "devicecheck");
+        Directory.CreateDirectory(folder);
+        string program = Path.Combine(folder, "devicecheck");
+        ProcessResult built = ProcessRunner.Run("/usr/bin/xcrun",
+            new[] { "clang", "-fobjc-arc", "-Wall", "-Wextra", "-Werror", "-O1", "-framework", "Metal", "-framework", "Foundation", "-framework", "CoreGraphics", source, "-o", program },
+            folder, null, TimeSpan.FromMinutes(5));
+        return built.Success ? (program, null) : (null, built.Output);
+    });
+
+    /// <summary>The program that draws; the test is skipped where there is no Metal to draw with.</summary>
+    private static string Program()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "A shader of the Metal target is drawn with on a Mac, which has Metal; this machine is none.");
+        MetalTestEnvironment.Toolchain();
+        (string? program, string? problem) = Checker.Value;
+        Assert.True(program != null, "The program the tests draw with (Tests/Metal/DeviceCheck/main.m) was not compiled:\n" + problem);
+        return program!;
+    }
+
+    /// <summary>What a test gives a shader to draw with. What it does not name is zero, and a texture is white.</summary>
+    private sealed class Inputs
+    {
+        /// <summary>The numbers of a constant by its name ("Scene.Sun.Power", "Weights[1]"): a matrix by its rows.</summary>
+        public Dictionary<string, double[]> Constants { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>The numbers of a value of a vertex by its name; three times as many for a value that differs from vertex to vertex.</summary>
+        public Dictionary<string, float[]> Vertex { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>The color of a texture by its name, as four bytes.</summary>
+        public Dictionary<string, byte[]> Textures { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>Whether the constants start with the values the class gives them, which the metadata has.</summary>
+        public bool Defaults { get; set; }
+    }
+
+    private sealed record Member(string Path, int Offset, string Type, int ArrayLength, int Stride);
+
+    private sealed record Binding(string Stage, string Kind, string Name, int Index, bool Used, int Size, string TextureType)
+    {
+        public List<Member> Members { get; } = new();
+    }
+
+    private sealed record Attribute(string Name, int Index, string Type);
+
+    private sealed class Drawn
+    {
+        public string Device = "";
+        public List<Attribute> Attributes { get; } = new();
+        public List<Binding> Bindings { get; } = new();
+        public Dictionary<int, float[]> Pixels { get; } = new();
+        public bool Pipeline;
+    }
+
+    private static string Number(int value) => value.ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>The full triangle: three corners that cover the whole target, in the middle of the depth.</summary>
+    private static readonly float[] Corners = { -1f, -1f, 0.5f, 3f, -1f, 0.5f, -1f, 3f, 0.5f };
+
+    /// <summary>Writes the numbers of one constant into the bytes of its buffer, where the metadata says it lies.</summary>
+    private static void Store(byte[] buffer, ShaderConstant constant, double[] numbers)
+    {
+        ShaderValueType type = constant.Type;
+        int elements = Math.Max(constant.ArrayLength, 1);
+        int stride = constant.Size / elements;
+        int scalar = type.Scalar == ShaderScalarType.Bool ? 1 : type.ScalarSize;
+        Assert.Equal(elements * type.ComponentCount, numbers.Length);
+
+        // A matrix lies by its columns, each as far from the one before as the matrix is large divided by its columns.
+        int column = type.IsMatrix ? stride / type.Columns : 0;
+        int at = 0;
+        for (int element = 0; element < elements; element++)
+        {
+            for (int row = 0; row < type.Rows; row++)
+            {
+                for (int cell = 0; cell < type.Columns; cell++)
+                {
+                    int offset = constant.Offset + (element * stride) + (type.IsMatrix ? (cell * column) + (row * scalar) : cell * scalar);
+                    double number = numbers[at++];
+                    byte[] bytes = type.Scalar switch
+                    {
+                        ShaderScalarType.Bool => new[] { (byte)(number != 0 ? 1 : 0) },
+                        ShaderScalarType.Int => BitConverter.GetBytes((int)number),
+                        ShaderScalarType.UInt => BitConverter.GetBytes((uint)number),
+                        ShaderScalarType.Int64 => BitConverter.GetBytes((long)number),
+                        ShaderScalarType.UInt64 => BitConverter.GetBytes((ulong)number),
+                        _ => BitConverter.GetBytes((float)number)
+                    };
+                    Assert.True(offset + bytes.Length <= buffer.Length, $"'{constant.Name}' lies beyond its buffer.");
+                    bytes.CopyTo(buffer, offset);
+                }
+            }
+        }
+    }
+
+    private static byte[] Fill(ShaderConstant[] constants, int size, Inputs inputs, string prefix, HashSet<string> stored)
+    {
+        // Metal reads a whole struct, so a buffer has its size at least; a buffer of no bytes cannot be made.
+        var buffer = new byte[Math.Max(size, 16)];
+        foreach (ShaderConstant constant in constants)
+        {
+            if (inputs.Defaults && constant.DefaultValue is { Length: > 0 } start) start.CopyTo(buffer, constant.Offset);
+            if (inputs.Constants.TryGetValue(prefix + constant.Name, out double[]? numbers))
+            {
+                Store(buffer, constant, numbers);
+                stored.Add(prefix + constant.Name);
+            }
+        }
+        return buffer;
+    }
+
+    private static string FormatOf(ShaderValueType type)
+    {
+        string scalar = type.Scalar switch { ShaderScalarType.Int => "int", ShaderScalarType.UInt => "uint", _ => "float" };
+        return type.Columns == 1 ? scalar : scalar + Number(type.Columns);
+    }
+
+    /// <summary>
+    /// A vertex function for a shader that has none: it returns the corners of the full
+    /// triangle and a zero for every value the pixel function reads, which are the members of
+    /// the struct "fragment_in" of its source.
+    /// </summary>
+    private static string StandInVertexFunction(string pixelSource)
+    {
+        Match found = Regex.Match(pixelSource, @"struct fragment_in\n\{\n((?:    [^\n]+\n)*)\};");
+        var members = new StringBuilder();
+        string position = "cs2x_position";
+        bool hasPosition = false;
+        if (found.Success)
+        {
+            foreach (string line in found.Groups[1].Value.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+            {
+                members.Append(line).Append('\n');
+                Match member = Regex.Match(line, @"^\s+\S+ (\w+) \[\[position\]\];");
+                if (member.Success)
+                {
+                    position = member.Groups[1].Value;
+                    hasPosition = true;
+                }
+            }
+        }
+        if (!hasPosition) members.Append("    float4 cs2x_position [[position]];\n");
+        return "#include <metal_stdlib>\n\nusing namespace metal;\n\nstruct stand_in\n{\n" + members + "};\n\n" +
+            "vertex stand_in vertex_main(uint corner [[vertex_id]])\n{\n    stand_in output = {};\n" +
+            $"    output.{position} = float4(corner == 1u ? 3.0f : -1.0f, corner == 2u ? 3.0f : -1.0f, 0.5f, 1.0f);\n    return output;\n}}\n";
+    }
+
+    /// <summary>Draws with one shader of a project and reads what the program printed.</summary>
+    private static Drawn Draw(string project, string shader, string version, Inputs inputs)
+    {
+        string program = Program();
+        ShaderBinary binary = MetalTestEnvironment.Binary(project, shader, version);
+        ShaderMetadata metadata = binary.Metadata;
+        MetalShaderOutput output = MetalTestEnvironment.Shader(project, shader, version);
+        string folder = Path.Combine(Path.GetDirectoryName(output.BinaryFile)!, "draw-" + shader);
+        if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+        Directory.CreateDirectory(folder);
+        var list = new List<string>();
+
+        // The library of each stage, from the file of the shader, under the name the metadata gives its function.
+        foreach (ShaderStage stage in new[] { ShaderStage.Vertex, ShaderStage.Pixel })
+        {
+            string word = stage == ShaderStage.Vertex ? "vertex" : "fragment";
+            string file = Path.Combine(folder, word + ".metallib");
+            if (binary.TryGetProgram(stage, out byte[] code))
+            {
+                Assert.True(metadata.TryGetStage(stage, out ShaderStageInfo info));
+                File.WriteAllBytes(file, code);
+                list.Add($"library\t{word}\t{file}\t{info.EntryPoint}");
+            }
+            else if (stage == ShaderStage.Vertex)
+            {
+                // A shader with a pixel function alone is drawn with a vertex function of the test.
+                MetalVersion language = MetalTestEnvironment.Find(version);
+                MetalToolchain toolchain = MetalTestEnvironment.Toolchain(language);
+                string source = Path.Combine(folder, "stand-in.metal");
+                File.WriteAllText(source, StandInVertexFunction(MetalTestEnvironment.Source(project, shader, ShaderStage.Pixel, version)));
+                ProcessResult compiled = toolchain.Compile(language, language.FirstMacOS.ToString(), source, source + ".air", debug: false);
+                Assert.True(compiled.Success, compiled.Output);
+                ProcessResult linked = toolchain.Link(source + ".air", file);
+                Assert.True(linked.Success, linked.Output);
+                list.Add($"library\tvertex\t{file}\tvertex_main");
+            }
+        }
+
+        // The vertices: one buffer for each stream, at the indexes from 30 down, which no shader of the tests has a buffer at.
+        var stored = new HashSet<string>(StringComparer.Ordinal);
+        if (binary.TryGetProgram(ShaderStage.Vertex, out _))
+        {
+            foreach (IGrouping<int, ShaderElement> stream in metadata.VertexInputs.Where(element => element.Location >= 0).GroupBy(element => element.Stream))
+            {
+                int index = 30 - stream.Key;
+                int stride = stream.Max(element => element.Offset + (element.Type.ComponentCount * 4));
+                var bytes = new byte[stride * 3];
+                foreach (ShaderElement element in stream)
+                {
+                    list.Add($"attribute\t{Number(element.Location)}\t{FormatOf(element.Type)}\t{Number(element.Offset)}\t{Number(index)}");
+                    if (!inputs.Vertex.TryGetValue(element.Name, out float[]? numbers)) continue;
+                    stored.Add("vertex " + element.Name);
+                    int count = element.Type.ComponentCount;
+                    Assert.True(numbers.Length == count || numbers.Length == count * 3, $"'{element.Name}' has {count} numbers, or as many for each of the three corners.");
+                    for (int corner = 0; corner < 3; corner++)
+                    {
+                        for (int part = 0; part < count; part++)
+                        {
+                            float number = numbers[numbers.Length == count ? part : (corner * count) + part];
+                            byte[] four = element.Type.Scalar switch
+                            {
+                                ShaderScalarType.Int => BitConverter.GetBytes((int)number),
+                                ShaderScalarType.UInt => BitConverter.GetBytes((uint)number),
+                                _ => BitConverter.GetBytes(number)
+                            };
+                            four.CopyTo(bytes, (corner * stride) + element.Offset + (part * 4));
+                        }
+                    }
+                }
+                string file = Path.Combine(folder, "vertices-" + Number(stream.Key) + ".bin");
+                File.WriteAllBytes(file, bytes);
+                list.Add($"vertices\t{Number(index)}\t{Number(stride)}\t{file}");
+            }
+        }
+
+        // The buffers, the textures and the samplers, for both stages alike, as a program binds them: by the slot of the metadata.
+        var buffers = new List<(int Slot, byte[] Bytes)>();
+        if (metadata.Constants.Length > 0) buffers.Add((metadata.ConstantsSlot, Fill(metadata.Constants, metadata.ConstantsSize, inputs, "", stored)));
+        foreach (ShaderConstantBuffer buffer in metadata.ConstantBuffers) buffers.Add((buffer.Slot, Fill(buffer.Constants, buffer.Size, inputs, buffer.Name + ".", stored)));
+        foreach ((int slot, byte[] bytes) in buffers)
+        {
+            string file = Path.Combine(folder, "buffer-" + Number(slot) + ".bin");
+            File.WriteAllBytes(file, bytes);
+            list.Add($"buffer\tvertex\t{Number(slot)}\t{file}");
+            list.Add($"buffer\tfragment\t{Number(slot)}\t{file}");
+        }
+        foreach (ShaderTextureInfo texture in metadata.Textures)
+        {
+            string kind = texture.Kind switch
+            {
+                ShaderTextureKind.Texture3D => "3d",
+                ShaderTextureKind.TextureCube => "cube",
+                ShaderTextureKind.Texture2DArray => "2darray",
+                _ => "2d"
+            };
+            byte[] color = inputs.Textures.TryGetValue(texture.Name, out byte[]? given) ? given : new byte[] { 255, 255, 255, 255 };
+            if (given != null) stored.Add("texture " + texture.Name);
+            string colors = string.Join("\t", color.Select(part => Number(part)));
+            list.Add($"texture\tvertex\t{Number(texture.Slot)}\t{kind}\t{colors}");
+            list.Add($"texture\tfragment\t{Number(texture.Slot)}\t{kind}\t{colors}");
+        }
+        foreach (ShaderSamplerInfo sampler in metadata.Samplers)
+        {
+            list.Add($"sampler\tvertex\t{Number(sampler.Slot)}");
+            list.Add($"sampler\tfragment\t{Number(sampler.Slot)}");
+        }
+        ShaderElement[] colorsOut = metadata.PixelOutputs.Where(element => element.Location >= 0).ToArray();
+        list.Add("colors\t" + Number(colorsOut.Length == 0 ? 1 : colorsOut.Max(element => element.Location) + 1));
+        if (metadata.PixelOutputs.Any(element => element.Location < 0)) list.Add("depth");
+
+        // Everything a test names is something the shader has: a name that is not one is a mistake of the test.
+        foreach (string name in inputs.Constants.Keys) Assert.True(stored.Contains(name), $"{shader} has no constant '{name}'.");
+        foreach (string name in inputs.Vertex.Keys) Assert.True(stored.Contains("vertex " + name), $"{shader} has no value of a vertex '{name}'.");
+        foreach (string name in inputs.Textures.Keys) Assert.True(stored.Contains("texture " + name), $"{shader} has no texture '{name}'.");
+
+        string listFile = Path.Combine(folder, "draw.list");
+        File.WriteAllText(listFile, string.Join("\n", list) + "\n");
+
+        // With the checks of Metal on: what a program does wrong with a pipeline ends the program with what was wrong.
+        var environment = new Dictionary<string, string> { ["MTL_DEBUG_LAYER"] = "1" };
+        ProcessResult result = ProcessRunner.Run(program, new[] { listFile }, folder, environment, TimeSpan.FromMinutes(2));
+        Assert.True(result.Success && result.StandardOutput.TrimEnd().EndsWith("\ndone", StringComparison.Ordinal),
+            $"{project}, {shader}, {version}: the program that draws says\n{result.StandardOutput}\n{result.StandardError}\nwith the list\n{string.Join("\n", list)}");
+
+        var drawn = new Drawn();
+        Binding? last = null;
+        foreach (string line in result.StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            string[] fields = line.TrimEnd('\r').Split('\t');
+            switch (fields[0])
+            {
+                case "device":
+                    drawn.Device = fields[1];
+                    break;
+                case "pipeline":
+                    drawn.Pipeline = true;
+                    break;
+                case "attribute":
+                    drawn.Attributes.Add(new Attribute(fields[1], int.Parse(fields[2], CultureInfo.InvariantCulture), fields[3]));
+                    break;
+                case "binding":
+                    last = new Binding(fields[1], fields[2], fields[3], int.Parse(fields[4], CultureInfo.InvariantCulture), fields[5] == "1",
+                        fields[2] == "buffer" ? int.Parse(fields[6], CultureInfo.InvariantCulture) : 0, fields[2] == "texture" ? fields[6] : "");
+                    drawn.Bindings.Add(last);
+                    break;
+                case "member":
+                    Assert.NotNull(last);
+                    Assert.Equal((last!.Stage, last.Name), (fields[1], fields[2]));
+                    last.Members.Add(new Member(fields[3], int.Parse(fields[4], CultureInfo.InvariantCulture), fields[5], int.Parse(fields[6], CultureInfo.InvariantCulture), int.Parse(fields[7], CultureInfo.InvariantCulture)));
+                    break;
+                case "pixel":
+                    drawn.Pixels[int.Parse(fields[1], CultureInfo.InvariantCulture)] = fields.Skip(2).Select(number => float.Parse(number, CultureInfo.InvariantCulture)).ToArray();
+                    break;
+            }
+        }
+        Assert.True(drawn.Pipeline, "No pipeline was made.");
+        return drawn;
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // What Metal reports, and what the metadata says
+    // ---------------------------------------------------------------------------------------------
+
+    /// <summary>The name Metal has for a type of the metadata: a matrix of three rows and four columns is "float4x3" there, the columns first.</summary>
+    private static string MetalName(ShaderValueType type)
+    {
+        string scalar = type.Scalar switch
+        {
+            ShaderScalarType.Bool => "bool",
+            ShaderScalarType.Int => "int",
+            ShaderScalarType.UInt => "uint",
+            ShaderScalarType.Int64 => "long",
+            ShaderScalarType.UInt64 => "ulong",
+            ShaderScalarType.Double => "double",
+            _ => "float"
+        };
+        if (type.IsScalar) return scalar;
+        if (type.IsVector) return scalar + Number(type.Columns);
+        return scalar + Number(type.Columns) + "x" + Number(type.Rows);
+    }
+
+    private static void SameMembers(string what, ShaderConstant[] constants, int size, Binding binding)
+    {
+        Assert.True(size == binding.Size, $"{what}: the metadata says {size} bytes, Metal {binding.Size}.");
+        var expected = constants.OrderBy(constant => constant.Offset).Select(constant =>
+            new Member(constant.Name, constant.Offset, MetalName(constant.Type), constant.ArrayLength, constant.ArrayLength > 0 ? constant.Size / constant.ArrayLength : 0)).ToArray();
+        Member[] reported = binding.Members.OrderBy(member => member.Offset).ToArray();
+        Assert.True(expected.SequenceEqual(reported),
+            $"{what}: the metadata says\n  {string.Join("\n  ", expected.Select(member => member.ToString()))}\nand Metal reports\n  {string.Join("\n  ", reported.Select(member => member.ToString()))}");
+    }
+
+    /// <summary>Everything Metal reports about the two functions is what the metadata says, and the other way round.</summary>
+    private static void SameAsMetadata(string project, string shader, string version, Drawn drawn)
+    {
+        ShaderBinary binary = MetalTestEnvironment.Binary(project, shader, version);
+        ShaderMetadata metadata = binary.Metadata;
+        string what = $"{project}, {shader}, {version}";
+
+        // The values of a vertex, by the number each has in a vertex descriptor.
+        if (binary.TryGetProgram(ShaderStage.Vertex, out _))
+        {
+            Assert.Equal(
+                metadata.VertexInputs.Where(element => element.Location >= 0).Select(element => new Attribute(element.Name, element.Location, MetalName(element.Type))).OrderBy(each => each.Index),
+                drawn.Attributes.OrderBy(each => each.Index));
+        }
+
+        foreach ((ShaderStage stage, string word, ShaderStages flag) in new[] { (ShaderStage.Vertex, "vertex", ShaderStages.Vertex), (ShaderStage.Pixel, "fragment", ShaderStages.Pixel) })
+        {
+            if (!binary.TryGetProgram(stage, out _)) continue;
+
+            // (Metal lists the buffers of the vertices among the buffers of the vertex function, as "vertexBuffer.0".)
+            Binding[] reported = drawn.Bindings.Where(binding => binding.Stage == word && !binding.Name.StartsWith("vertexBuffer.", StringComparison.Ordinal)).ToArray();
+            Assert.DoesNotContain(reported, binding => binding.Kind == "other");
+
+            // The buffers: the one of the loose constants, which the source calls "globals", and the constant buffers by their names.
+            var buffers = new List<(string Name, int Slot, int Size, ShaderConstant[] Constants)>();
+            if (metadata.Constants.Any(constant => (constant.Stages & flag) != 0)) buffers.Add(("globals", metadata.ConstantsSlot, metadata.ConstantsSize, metadata.Constants));
+            foreach (ShaderConstantBuffer buffer in metadata.ConstantBuffers.Where(buffer => (buffer.Stages & flag) != 0)) buffers.Add((buffer.Name, buffer.Slot, buffer.Size, buffer.Constants));
+            Assert.Equal(
+                buffers.Select(buffer => (buffer.Name, buffer.Slot)).OrderBy(each => each.Slot),
+                reported.Where(binding => binding.Kind == "buffer").Select(binding => (binding.Name, binding.Index)).OrderBy(each => each.Index));
+            foreach ((string name, int slot, int size, ShaderConstant[] constants) in buffers)
+            {
+                SameMembers($"{what}, {word}, buffer {name}", constants, size, reported.Single(binding => binding.Kind == "buffer" && binding.Index == slot));
+            }
+
+            Assert.Equal(
+                metadata.Textures.Where(texture => (texture.Stages & flag) != 0).Select(texture => (texture.Name, texture.Slot, texture.Kind switch
+                {
+                    ShaderTextureKind.Texture3D => "3d",
+                    ShaderTextureKind.TextureCube => "cube",
+                    ShaderTextureKind.Texture2DArray => "2darray",
+                    _ => "2d"
+                })).OrderBy(each => each.Slot),
+                reported.Where(binding => binding.Kind == "texture").Select(binding => (binding.Name, binding.Index, binding.TextureType)).OrderBy(each => each.Index));
+            Assert.Equal(
+                metadata.Samplers.Where(sampler => (sampler.Stages & flag) != 0).Select(sampler => (sampler.Name, sampler.Slot)).OrderBy(each => each.Slot),
+                reported.Where(binding => binding.Kind == "sampler").Select(binding => (binding.Name, binding.Index)).OrderBy(each => each.Index));
+        }
+    }
+
+    /// <summary>Every shader of the test projects, in the version a build has that names none.</summary>
+    public static IEnumerable<TheoryDataRow<string, string>> EveryShader()
+    {
+        // (Read from the sources, which need no compiler: on a machine that is no Mac the rows are there and each is skipped.)
+        foreach (string project in MetalTestEnvironment.Projects(MetalVersion.Default))
+        {
+            foreach (MetalShaderOutput shader in MetalTestEnvironment.Emit(project).Shaders) yield return new TheoryDataRow<string, string>(project, shader.Name);
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(EveryShader))]
+    public void Metal_loads_every_shader_makes_a_pipeline_of_it_and_reports_what_the_metadata_says(string project, string shader)
+    {
+        Drawn drawn = Draw(project, shader, MetalTestEnvironment.VersionName, new Inputs { Defaults = true });
+        Assert.NotEqual("", drawn.Device);
+        Assert.NotEmpty(drawn.Pixels);
+        SameAsMetadata(project, shader, MetalTestEnvironment.VersionName, drawn);
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // The pixel
+    // ---------------------------------------------------------------------------------------------
+
+    private const string DrawProject = "Draw";
+
+    public static IEnumerable<TheoryDataRow<string>> EveryVersion() => MetalTestEnvironment.Versions().Select(version => new TheoryDataRow<string>(version));
+
+    private static Inputs FullTriangle()
+    {
+        var inputs = new Inputs { Defaults = true };
+        inputs.Vertex["Position"] = Corners;
+        inputs.Vertex["UV"] = new[] { 0.25f, 0.75f };
+        inputs.Vertex["Color"] = new[] { 0.5f, 1f, 0.25f, 1f };
+        return inputs;
+    }
+
+    private static void SamePixel(string what, float[] expected, float[] drawn)
+    {
+        // (A value that went from one stage to the other, or came from a texture of bytes, is exact to a few last bits.)
+        bool same = expected.Length == drawn.Length && expected.Zip(drawn, (left, right) => Math.Abs(left - right) <= 1e-5f * Math.Max(1f, Math.Abs(left))).All(each => each);
+        Assert.True(same, $"{what}: the color is ({string.Join(", ", drawn.Select(number => number.ToString("R", CultureInfo.InvariantCulture)))}), and the shader computes ({string.Join(", ", expected.Select(number => number.ToString("R", CultureInfo.InvariantCulture)))}).");
+    }
+
+    [Theory]
+    [MemberData(nameof(EveryVersion))]
+    public void A_constant_is_read_from_where_the_metadata_says_it_lies(string version)
+    {
+        Inputs inputs = FullTriangle();
+        Dictionary<string, double[]> c = inputs.Constants;
+        c["Scene.First"] = new[] { 0.5 };
+        c["Scene.Three"] = new[] { 0.25, 0.75, 1.25 };
+        c["Scene.AfterThree"] = new[] { 1.5 };
+        c["Scene.Flag"] = new[] { 1.0 };
+        c["Scene.Count"] = new[] { 3.0 };
+        c["Scene.Pair"] = new[] { 0.125, 0.375 };
+        c["Scene.Sun.Direction"] = new[] { 2, 2.25, 2.5 };
+        c["Scene.Sun.Power"] = new[] { 0.625 };
+        c["Scene.Sun.Color"] = new[] { 0.875, 3, 3.25 };
+        c["Scene.Weights"] = new[] { 1.125, 1.375, 1.625 };
+        c["Scene.Offsets"] = new[] { 1.75, 4, 4.25, 4.5, 4.75, 1.875 };
+        c["Scene.Last"] = new[] { 2.125 };
+        c["Loose"] = new[] { 0.25 };
+        c["LooseThree"] = new[] { 5, 0.75, 6 };
+        c["LooseFlag"] = new[] { 1.0 };
+        c["LooseAfter"] = new[] { 1.25 };
+        c["Cell"] = new[] { 2.0, -1.0 };
+        c["Bits"] = new[] { 3.0 };
+
+        // What the pixel function of DrawLayout computes (Tests/Shaders/Draw/Shaders.cs).
+        float r = 0.5f + (0.25f * 2f) + (0.75f * 4f) + (1.25f * 8f) + (1.5f * 16f);
+        float g = 1f + (3f * 2f) + (0.125f * 4f) + (0.375f * 8f) + (2.5f * 16f) + (0.625f * 32f) + (0.875f * 64f);
+        float b = 1.125f + (1.375f * 2f) + (1.625f * 4f) + (1.75f * 8f) + (1.875f * 16f) + (2.125f * 32f);
+        float a = 0.25f + (0.75f * 2f) + 4f + (1.25f * 8f) + (2f * 16f) + (-1f * 32f) + (3f * 64f);
+
+        Drawn drawn = Draw(DrawProject, "DrawLayout", version, inputs);
+        SamePixel("DrawLayout, " + version, new[] { r, g, b, a }, drawn.Pixels[0]);
+    }
+
+    /// <summary>The product of two matrices, each given by its rows.</summary>
+    private static float[,] Product(float[,] left, float[,] right)
+    {
+        var product = new float[left.GetLength(0), right.GetLength(1)];
+        for (int row = 0; row < left.GetLength(0); row++)
+        {
+            for (int column = 0; column < right.GetLength(1); column++)
+            {
+                for (int each = 0; each < right.GetLength(0); each++) product[row, column] += left[row, each] * right[each, column];
+            }
+        }
+        return product;
+    }
+
+    private static float[,] Row(params float[] vector)
+    {
+        var matrix = new float[1, vector.Length];
+        for (int column = 0; column < vector.Length; column++) matrix[0, column] = vector[column];
+        return matrix;
+    }
+
+    private static float[,] Column(params float[] vector)
+    {
+        var matrix = new float[vector.Length, 1];
+        for (int row = 0; row < vector.Length; row++) matrix[row, 0] = vector[row];
+        return matrix;
+    }
+
+    private static double[] ByRows(float[,] matrix)
+    {
+        var numbers = new List<double>();
+        for (int row = 0; row < matrix.GetLength(0); row++)
+        {
+            for (int column = 0; column < matrix.GetLength(1); column++) numbers.Add(matrix[row, column]);
+        }
+        return numbers.ToArray();
+    }
+
+    [Theory]
+    [MemberData(nameof(EveryVersion))]
+    public void A_matrix_has_its_rows_its_cells_and_its_products(string version)
+    {
+        // Numbers that are all different, so that a matrix read by its columns, or a product the wrong way round, is another color.
+        var world = new float[4, 4];
+        var wide = new float[3, 4];
+        var tall = new float[4, 3];
+        for (int row = 0; row < 4; row++)
+        {
+            for (int column = 0; column < 4; column++)
+            {
+                world[row, column] = ((row * 4) + column + 1) / 4f;
+                if (row < 3) wide[row, column] = ((row * 5) + (column * 3) + 2) / 8f;
+                if (column < 3) tall[row, column] = ((row * 2) + (column * 7) + 1) / 8f;
+            }
+        }
+        float[,] small = { { 0.5f, 1.5f }, { 2.5f, 3.5f } };
+        float[] point = { 1f, 0.5f, 0.25f, 2f };
+        float[] axis = { 0.5f, 2f, 1.5f };
+
+        Inputs inputs = FullTriangle();
+        inputs.Constants["World"] = ByRows(world);
+        inputs.Constants["Wide"] = ByRows(wide);
+        inputs.Constants["Tall"] = ByRows(tall);
+        inputs.Constants["Small"] = ByRows(small);
+        inputs.Constants["Point"] = point.Select(number => (double)number).ToArray();
+        inputs.Constants["Axis"] = axis.Select(number => (double)number).ToArray();
+
+        // What the pixel function of DrawMatrix computes (Tests/Shaders/Draw/Shaders.cs).
+        float[,] rowTimes = Product(Row(point), world);
+        float[,] timesColumn = Product(world, Column(point));
+        float r = rowTimes[0, 0] + (rowTimes[0, 1] * 2f) + (rowTimes[0, 2] * 4f) + (rowTimes[0, 3] * 8f)
+            + (timesColumn[0, 0] * 16f) + (timesColumn[1, 0] * 32f) + (timesColumn[2, 0] * 64f) + (timesColumn[3, 0] * 128f);
+
+        float[,] widePoint = Product(wide, Column(point));
+        float[,] axisWide = Product(Row(axis), wide);
+        float[,] tallAxis = Product(tall, Column(axis));
+        float g = widePoint[0, 0] + (widePoint[1, 0] * 2f) + (widePoint[2, 0] * 4f) + (axisWide[0, 0] * 8f) + (axisWide[0, 3] * 16f) + (tallAxis[0, 0] * 32f) + (tallAxis[3, 0] * 64f);
+
+        float b = world[1, 2] + (wide[2, 3] * 2f) + (tall[3, 0] * 4f) + (small[1, 0] * 8f) + (small[0, 1] * 16f) + (world[1, 0] * 32f) + (world[1, 3] * 64f) + (tall[3, 1] * 128f);
+
+        float[,] twice = Product(world, world);
+        float[,] square = Product(wide, tall);
+        float[,] made = { { point[0], point[1] }, { point[2], point[3] } };
+        float[,] turned = Product(made, Column(1f, 2f));
+        float a = twice[0, 1] + (twice[2, 0] * 2f) + (twice[3, 3] * 4f) + (square[0, 2] * 8f) + (square[2, 1] * 16f) + (turned[0, 0] * 32f) + (turned[1, 0] * 64f);
+
+        Drawn drawn = Draw(DrawProject, "DrawMatrix", version, inputs);
+        SamePixel("DrawMatrix, " + version, new[] { r, g, b, a }, drawn.Pixels[0]);
+    }
+
+    [Theory]
+    [MemberData(nameof(EveryVersion))]
+    public void The_rest_of_a_division_bools_a_switch_and_a_static_field_compute_what_CSharp_computes(string version)
+    {
+        // The constants have the values the class gives them, which the test takes from the metadata as a program does.
+        Drawn drawn = Draw(DrawProject, "DrawMath", version, FullTriangle());
+
+        // -7 % 3 is -1 and -7 / 3 is -2; -7.5 % 2 is -1.5.
+        float r = -1f + (-2f * 4f) + (-1.5f * 16f);
+
+        // true & false, true | false, true ^ false; 0xF0 >> 4 is 15, and 0xF0 & 0x30 is 48.
+        float g = 0f + 2f + 4f + (15f * 8f) + 48f;
+
+        // DrawMode.Full is the third section; then twice 0, 1 and 2.
+        float b = 3f + 0f + 2f + 4f;
+
+        // Three calls were counted, and the constant of the static class is (0.25, 0.5, 0.125).
+        float a = 3f + (0.25f * 8f) + (0.5f * 4f) + (0.125f * 16f);
+        SamePixel("DrawMath, " + version, new[] { r, g, b, a }, drawn.Pixels[0]);
+    }
+
+    [Theory]
+    [MemberData(nameof(EveryVersion))]
+    public void Values_go_from_one_stage_to_the_other_and_two_textures_give_two_colors(string version)
+    {
+        Inputs inputs = FullTriangle();
+        inputs.Constants["Shift"] = new[] { 1.0, 2.0, 3.0 };
+        inputs.Constants["Tint"] = new[] { 2.0, 0.5, 4.0, 1.0 };
+        inputs.Constants["Gain"] = new[] { 0.5 };
+        inputs.Textures["Diffuse"] = new byte[] { 51, 102, 204, 255 };
+        inputs.Textures["Detail"] = new byte[] { 255, 0, 153, 255 };
+
+        Drawn drawn = Draw(DrawProject, "DrawStages", version, inputs);
+
+        // The color of the vertex times the tint, times the first texture.
+        float[] color = { 0.5f * 2f, 1f * 0.5f, 0.25f * 4f, 1f * 1f };
+        float[] diffuse = { 51 / 255f, 102 / 255f, 204 / 255f, 1f };
+        SamePixel("DrawStages, the first color, " + version, color.Zip(diffuse, (left, right) => left * right).ToArray(), drawn.Pixels[0]);
+
+        // The second texture times the gain, and the texture coordinates moved by the shift.
+        float[] detail = { 1f, 0f, 153 / 255f, 1f };
+        float[] moved = { 0.25f + 1f, 0.75f + 2f, 1f + 3f, 1f };
+        SamePixel("DrawStages, the second color, " + version, detail.Zip(moved, (left, right) => (left * 0.5f) + right).ToArray(), drawn.Pixels[1]);
+    }
+
+    [Fact]
+    public void The_Simple_shader_draws_the_texture_times_the_color_faded_to_its_tint()
+    {
+        Inputs inputs = FullTriangle();
+        inputs.Constants["WorldViewProjection"] = new double[] { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+        inputs.Textures["Diffuse"] = new byte[] { 51, 102, 204, 255 };
+
+        // Tint and Fade have the values of the class: (1, 0.5, 0.25, 1) and 0.25.
+        Drawn drawn = Draw("Simple", "Simple", MetalTestEnvironment.VersionName, inputs);
+        float[] color = { (51 / 255f) * 0.5f, (102 / 255f) * 1f, (204 / 255f) * 0.25f, 1f };
+        float[] tint = { 1f, 0.5f, 0.25f, 1f };
+        SamePixel("Simple", color.Zip(tint, (from, to) => from + ((to - from) * 0.25f)).ToArray(), drawn.Pixels[0]);
+    }
+
+    [Fact]
+    public void A_position_moved_off_the_target_draws_nothing()
+    {
+        // The matrix is a program's own: one that moves every corner to the right of the target leaves the color the target was cleared with.
+        Inputs inputs = FullTriangle();
+        inputs.Constants["WorldViewProjection"] = new double[] { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 10, 0, 0, 1 };
+        Drawn drawn = Draw("Simple", "Simple", MetalTestEnvironment.VersionName, inputs);
+        Assert.Equal(new[] { -1f, -2f, -3f, -4f }, drawn.Pixels[0]);
+    }
+}

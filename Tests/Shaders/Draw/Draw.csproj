@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Shaders a test draws with: each computes a color from what a program gives it, which the
+    test computes too and compares with the pixel that was drawn (MetalDeviceTests).
+  -->
+
+</Project>

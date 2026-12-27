@@ -130,6 +130,7 @@ cs2x Shaders -c dxc --target vulkan-1.2                      #HLSL, compiled wit
 cs2x Shaders -c driver --target opengl-3.3                   #GLSL for OpenGL 3.3, which the driver compiles
 cs2x Shaders -c driver --target gles-3.0                     #GLSL ES for OpenGL ES 3.0 and WebGL 2
 cs2x Shaders -c glslc --target vulkan-1.0                    #GLSL, compiled with glslc to SPIR-V for Vulkan 1.0
+cs2x Shaders -c metal --target metal-2.3                     #Metal Shading Language for Metal 2.3 (macOS 11), compiled with Apple's metal and metallib
 cs2x Shaders -c fxc --target d3d-11 --source-only            #write the HLSL and compile nothing
 
 #What cs2x has, and what it found on this machine

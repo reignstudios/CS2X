@@ -39,6 +39,8 @@ namespace Demo
         [Native("fract")]
 #elif CS2X_GLSL
         [Native("dFdx")]
+#elif CS2X_METAL
+        [Native("dfdx")]
 #else
         [Native("ddx")]
 #endif

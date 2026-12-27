@@ -7,6 +7,7 @@
   <Project Path="CS2X.Analyzer.Python/CS2X.Analyzer.Python.csproj" />
   <Project Path="CS2X.Analyzer.GLSL/CS2X.Analyzer.GLSL.csproj" />
   <Project Path="CS2X.Analyzer.HLSL/CS2X.Analyzer.HLSL.csproj" />
+  <Project Path="CS2X.Analyzer.Metal/CS2X.Analyzer.Metal.csproj" />
   <Project Path="CS2X.CLI/CS2X.CLI.csproj" Id="c271e9df-c90f-47e5-b467-f3648b5a4ef3" />
   <Project Path="CS2X.Core/CS2X.Core.csproj" />
   <Project Path="CS2X.CoreLib.C/CS2X.CoreLib.C.csproj" Id="fbbbe7f1-1c73-46bb-8531-689c78a8acd1" />
@@ -17,6 +18,7 @@
   <Project Path="CS2X.CoreLib.Python/CS2X.CoreLib.Python.csproj" />
   <Project Path="CS2X.CoreLib.GLSL/CS2X.CoreLib.GLSL.csproj" />
   <Project Path="CS2X.CoreLib.HLSL/CS2X.CoreLib.HLSL.csproj" />
+  <Project Path="CS2X.CoreLib.Metal/CS2X.CoreLib.Metal.csproj" />
   <Project Path="CS2X.Emitter.C/CS2X.Emitter.C.csproj" Id="3261d64e-6d7f-4d77-981e-6ec7df0dedfb" />
   <Project Path="CS2X.Emitter.JS/CS2X.Emitter.JS.csproj" />
   <Project Path="CS2X.Emitter.Java/CS2X.Emitter.Java.csproj" />
@@ -24,6 +26,7 @@
   <Project Path="CS2X.Emitter.Python/CS2X.Emitter.Python.csproj" />
   <Project Path="CS2X.Emitter.GLSL/CS2X.Emitter.GLSL.csproj" />
   <Project Path="CS2X.Emitter.HLSL/CS2X.Emitter.HLSL.csproj" />
+  <Project Path="CS2X.Emitter.Metal/CS2X.Emitter.Metal.csproj" />
   <Project Path="CS2X.IntermediateSyntax/CS2X.IntermediateSyntax.csproj" Id="68f6e01c-1857-48da-b1e1-3defbd4fa185" />
   <Project Path="CS2X.Shaders/CS2X.Shaders.csproj" />
   <Folder Name="/CS2X.Libraries/">
@@ -71,6 +74,7 @@
   <Folder Name="/Tests/Shaders/">
     <File Path="Tests/Shaders/Directory.Build.props" />
     <Project Path="Tests/Shaders/Arrays/Arrays.csproj" />
+    <Project Path="Tests/Shaders/Draw/Draw.csproj" />
     <Project Path="Tests/Shaders/Features/Features.csproj" />
     <Project Path="Tests/Shaders/Language/Language.csproj" />
     <Project Path="Tests/Shaders/Layers/Layers.csproj" />

@@ -295,7 +295,8 @@ public sealed class GlslCommandLineTests
     // Direct3D is the API of the other shader target.
     [InlineData("driver", null, "d3d-11", "cs2x: graphics API 'd3d-11' (--target), which is Direct3D 11, is not one the target glsl is compiled for: the target hlsl is (--compiler fxc or dxc). " + ApiList)]
     [InlineData("driver", null, "d3d", "cs2x: graphics API 'd3d' (--target), which is Direct3D, is not one the target glsl is compiled for: the target hlsl is (--compiler fxc or dxc). " + ApiList)]
-    [InlineData("glslc", "glsl-4.50", "metal", "cs2x: unknown graphics API 'metal' (--target). " + ApiList)]
+    [InlineData("glslc", "glsl-4.50", "metal", "cs2x: graphics API 'metal' (--target), which is Metal, is not one the target glsl is compiled for: the target metal is (--compiler metal). " + ApiList)]
+    [InlineData("glslc", "glsl-4.50", "webgpu", "cs2x: unknown graphics API 'webgpu' (--target). " + ApiList)]
     // The architecture of the other shader target, a processor and none.
     [InlineData("driver", "hlsl-5.0", null, "cs2x: option '--arch hlsl-5.0' is for the target hlsl (--compiler fxc or dxc), not for the target 'glsl'. ")]
     [InlineData("driver", "x64", null, "cs2x: option '--arch x64' is not for the target 'glsl': a shader is made for graphics hardware that runs GLSL, not for a processor. " + OwnArchitecture)]
@@ -631,7 +632,7 @@ public sealed class GlslCommandLineTests
         TestEnvironment.CommandLineResult help = TestEnvironment.CommandLine("--help");
         Assert.Contains("driver or glslc: GLSL source", help.Output);
         Assert.Contains("Each compiles for its\n                             graphics APIs alone: driver for OpenGL and OpenGL ES,\n                             glslc for Vulkan (--target opengl-3.3, gles-3.0,\n                             vulkan-1.0).", help.Output);
-        Assert.Contains("opengl-3.3 for glsl-3.30, gles-3.0 for\n                             glsl-es-3.00, vulkan-1.0 with glslc.", help.Output);
+        Assert.Contains("opengl-3.3 for glsl-3.30, gles-3.0 for\n                             glsl-es-3.00, vulkan-1.0 with glslc,", help.Output);
         Assert.Contains("There is no glsl-3.00: that number is one\n                             of GLSL ES, glsl-es-3.00.", help.Output);
     }
 }

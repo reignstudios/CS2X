@@ -18,7 +18,15 @@ namespace CS2X.Shaders
         OpenGL = 2,
 
         /// <summary>OpenGL ES, and WebGL, which is OpenGL ES in a browser. A program is the GLSL ES source of the stage as UTF-8 text, which the driver compiles.</summary>
-        OpenGLES = 3
+        OpenGLES = 3,
+
+        /// <summary>
+        /// Metal. A program is the library of the stage: one metallib compiled (the bytes begin
+        /// with "MTLB", for newLibraryWithData), or the Metal Shading Language source of the
+        /// stage as UTF-8 text, which Metal compiles when a program loads it
+        /// (newLibraryWithSource, with the language version of the stage).
+        /// </summary>
+        Metal = 4
     }
 
     /// <summary>A stage of a shader program.</summary>

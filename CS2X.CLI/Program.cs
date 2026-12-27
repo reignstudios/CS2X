@@ -9,6 +9,7 @@ using CS2X.Emitter.JS;
 using CS2X.Emitter.Java;
 using CS2X.Emitter.BrightScript;
 using CS2X.Emitter.GLSL;
+using CS2X.Emitter.Metal;
 using CS2X.Emitter.HLSL;
 using CS2X.Emitter.Python;
 
@@ -35,7 +36,7 @@ public static class Program
     /// The targets of this cs2x, one per emitter: what "--compiler" chooses among. The first is
     /// the one a command line without a compiler gets: C.
     /// </summary>
-    public static IReadOnlyList<Target> Targets { get; } = new[] { CCompiler.Target, JSCompiler.Target, JavaCompiler.Target, PythonCompiler.Target, BrightScriptCompiler.Target, HlslCompiler.Target, GlslCompiler.Target };
+    public static IReadOnlyList<Target> Targets { get; } = new[] { CCompiler.Target, JSCompiler.Target, JavaCompiler.Target, PythonCompiler.Target, BrightScriptCompiler.Target, HlslCompiler.Target, GlslCompiler.Target, MetalCompiler.Target };
 
     private const int ExitSuccess = 0;
     private const int ExitCompileError = 1;
@@ -478,7 +479,7 @@ public static class Program
 
         // A program without try and catch: the BrightScript target can build one, and no other target yet.
         // The shader targets say themselves why they have no such option: a shader has no exceptions at all.
-        if (noTryCatch && !ReferenceEquals(target, BrightScriptCompiler.Target) && !ReferenceEquals(target, HlslCompiler.Target) && !ReferenceEquals(target, GlslCompiler.Target))
+        if (noTryCatch && !ReferenceEquals(target, BrightScriptCompiler.Target) && !ReferenceEquals(target, HlslCompiler.Target) && !ReferenceEquals(target, GlslCompiler.Target) && !ReferenceEquals(target, MetalCompiler.Target))
         {
             Console.Error.WriteLine($"cs2x: option '--no-try-catch' is not for target '{target.Name}': a program without try and catch can only be built for the target brightscript.");
             return ExitUsage;
@@ -567,6 +568,11 @@ public static class Program
         if (ReferenceEquals(target, GlslCompiler.Target))
         {
             return BuildGlsl(project, projectName, output, emitterOptions.Platform, (GlslStandard?)standard, graphicsApi, targetExtensions!, options, compiler, sourceOnly, debug: !optimize, quiet);
+        }
+
+        if (ReferenceEquals(target, MetalCompiler.Target))
+        {
+            return BuildMetal(project, projectName, output, emitterOptions.Platform, (MslStandard?)standard, graphicsApi, options, compiler, sourceOnly, debug: !optimize, quiet);
         }
 
         if (!string.Equals(emitterOptions.GarbageCollector, CEmitter.PortableCollector, StringComparison.OrdinalIgnoreCase)
@@ -1372,6 +1378,109 @@ public static class Program
         return ExitBuildError;
     }
 
+    /// <summary>Why an option is not one of the Metal target, or null for an option it takes.</summary>
+    private static string? NotForMetal(string option)
+    {
+        string? reason = option switch
+        {
+            "-o" or "--output" or "--project" or "--source-only" or "--platform" or "--arch" or "--target" or "--target-extension" or "-c" or "--compiler" or "--debug" or "-q" or "--quiet" or "--single-file" => null,
+            "--run" => "a shader is not a program that runs by itself: graphics hardware runs it when a program draws with it",
+            "--gc" or "--bdwgc" or "--gc-min-allocation" => "a shader allocates nothing, so it has no garbage collector",
+            "--multi-file" => "a shader is always one file of the Metal Shading Language for each of its stages",
+            "--collections" => "a shader has no collections",
+            "--optimization-level" => "the compiler of the Metal Shading Language optimizes a shader as it always does",
+            "--llvm-jit" => "a shader is compiled by Apple's compiler of the Metal Shading Language, into a library of Metal",
+            "--no-simd" => "the vectors of a shader are the ones of the Metal Shading Language, which the graphics hardware computes",
+            "--simd-level" or "--simd-vector" or "--simd-extension" =>
+                "a shader is not built for a processor: the graphics hardware computes it, and its vectors are the ones of the Metal Shading Language",
+            "--no-try-catch" => "a shader has no exceptions, so there is no try and catch to leave out",
+            "--null-checks" or "--bounds-checks" or "--cast-checks" or "--arithmetic-checks" or "--argument-checks" or "--checks" or "--stack-nulling" =>
+                "a shader has no exceptions and no references, so there is nothing such a check could report",
+            _ => "a shader has no threads"
+        };
+        return reason == null ? null : $"cs2x: option '{option}' is not for target 'metal': {reason}.";
+    }
+
+    /// <summary>
+    /// "cs2x --compiler metal": writes the shaders of the project in the Metal Shading Language,
+    /// one file for each stage, and writes each shader as one file with its metadata and the
+    /// program of each stage: the library of Metal that Apple's compiler made of it.
+    /// </summary>
+    private static int BuildMetal(string project, string? projectName, string? output, Platform? given, MslStandard? standard, GraphicsApi? api, List<string> written, string? compiler, bool sourceOnly, bool debug, bool quiet)
+    {
+        foreach (string option in written)
+        {
+            if (NotForMetal(option) is string refusal)
+            {
+                Console.Error.WriteLine(refusal);
+                return ExitUsage;
+            }
+        }
+
+        // The platform was found as the one of a C program is: a system, or this machine without --platform; the
+        // architecture is msl on each, or one version of the Metal Shading Language (msl-2.4).
+        Target target = MetalCompiler.Target;
+        if (!AcceptsCompiler(target, ref compiler)) return ExitUsage;
+        Platform platform = given!;
+        if (target.CannotBuildFor(platform) is string unsupported)
+        {
+            Console.Error.WriteLine("cs2x: " + unsupported);
+            return ExitUsage;
+        }
+
+        var options = new MetalEmitterOptions
+        {
+            Platform = platform,
+            Version = MetalCompiler.VersionOf(standard),
+            ApiVersion = api,
+            Debug = debug
+        };
+        // Which version is written for which Metal: each takes the versions of the language up to its own.
+        if (MetalCompiler.CannotBuild(options) is string cannot)
+        {
+            Console.Error.WriteLine("cs2x: " + cannot);
+            return ExitUsage;
+        }
+
+        ProgramSource? source = ResolveProgram(project, projectName, MetalCompiler.Target, MetalCompiler.BuildProperties);
+        if (source == null) return ExitCompileError;
+        string projectFile = source.ProjectFile;
+
+        output ??= Path.Combine(Path.GetDirectoryName(projectFile)!, "obj", "cs2x");
+
+        MetalCompileResult compiled = MetalCompiler.Compile(projectFile, output, options, source.Properties);
+        foreach (CompilerDiagnostic diagnostic in compiled.Diagnostics) Console.Error.WriteLine(diagnostic);
+        if (!compiled.Success || compiled.Emit == null)
+        {
+            Console.Error.WriteLine($"cs2x: {compiled.Diagnostics.Count(d => d.IsError)} error(s). No source of the Metal Shading Language was generated.");
+            return ExitCompileError;
+        }
+
+        if (!quiet)
+        {
+            foreach (MetalShaderOutput shader in compiled.Emit.Shaders)
+            {
+                foreach (MetalStageSource stage in shader.Sources) Console.WriteLine("cs2x: wrote " + stage.File);
+            }
+        }
+
+        // The sources alone: nothing compiles the stages, and no shader file is written.
+        if (sourceOnly) return ExitSuccess;
+
+        MetalBuildResult built = MetalBuilder.Build(compiled.Emit, options);
+        foreach (CompilerDiagnostic diagnostic in built.Diagnostics) Console.Error.WriteLine(diagnostic);
+        if (!quiet)
+        {
+            foreach (string file in built.Files) Console.WriteLine("cs2x: built " + file);
+        }
+        if (built.Success) return ExitSuccess;
+
+        Console.Error.WriteLine(built.CompilerMissing
+            ? "cs2x: the sources of the shaders were written and their stages could not be compiled here, so no shader has a file. With --source-only a build writes the sources alone."
+            : $"cs2x: {built.Diagnostics.Count(d => d.IsError)} error(s). The sources of the shaders were written and not every shader was built. A shader without all of its stages has no file.");
+        return ExitBuildError;
+    }
+
     /// <summary>
     /// Which Visual C++ each Windows platform is built with, for the list of "cs2x toolchains":
     /// "Visual Studio 2017 for win-xp and win-vista, Visual Studio 2019 for win-7 and win-8, the
@@ -1592,6 +1701,11 @@ public static class Program
         Console.WriteLine(GlslToolchain.FindGlslc() is string glslc
             ? $"glslc: {glslc} ({GlslToolchain.VersionOf(glslc) ?? "of an unknown version"}); compiles the target {GlslCompiler.Target.Name} for Vulkan as SPIR-V, for {string.Join(", ", GlslVersion.All.Where(version => version.IsForVulkan).Select(version => version.Name))}"
             : "glslc: not found. " + GlslToolchain.MissingGlslc);
+        // Apple's compiler of the Metal Shading Language, which compiles the shaders of the target metal.
+        MetalToolchain? metal = MetalToolchain.Find();
+        Console.WriteLine(metal != null
+            ? $"metal: {metal.Description} ({metal.Version() ?? "of an unknown version"}); compiles the target {MetalCompiler.Target.Name}, each stage into a library of Metal"
+            : "metal: not found. " + MetalToolchain.Missing);
         Console.WriteLine(HlslToolchain.FindLegacyFxc() is string legacy
             ? $"fxc /LD: {legacy} ({HlslToolchain.VersionOf(legacy) ?? "of an unknown version"}, DirectX SDK of June 2010); compiles the pixel shaders of hlsl-1.1 to hlsl-1.4"
             : "fxc /LD: not found. " + HlslToolchain.MissingMessage("ps_1_1"));
@@ -1768,12 +1882,13 @@ public static class Program
         Console.WriteLine(
             """
             cs2x - C# subset transpiler: an output (C, JavaScript, Java, Python, BrightScript,
-            HLSL or GLSL), which the compiler names, for a platform
+            HLSL, GLSL or the Metal Shading Language), which the compiler names, for a platform
 
             Usage:
               cs2x <project.csproj | solution.sln | solution.slnx | directory> [options] [-- program arguments]
               cs2x toolchains            list the C compilers, the BoehmGC source, the JDK, the Pythons,
-                                         brs-node and the HLSL and GLSL compilers that were found
+                                         brs-node and the HLSL, GLSL and Metal compilers that
+                                         were found
               cs2x targets               list the targets (the outputs) and the compiler of each
               cs2x platforms             list the platforms
               cs2x --version             print the version
@@ -1861,6 +1976,20 @@ public static class Program
                                          vulkan-1.0). Only what the specification of the version
                                          has is written: the core profile, no extension of a
                                          vendor.
+                                         metal: source of the Metal Shading Language, the
+                                         shaders of the same kind of project. Each shader is one
+                                         file for each stage, <Class>.vert.metal and
+                                         <Class>.frag.metal, and one binary file,
+                                         <Class>.shader, with the metadata and the library of
+                                         Metal of each stage. metal is Apple's compiler of the
+                                         language, the one compiler of the target: with
+                                         metallib it compiles each stage into a library when
+                                         the shader is built, as fxc compiles HLSL, and no
+                                         driver compiles the source. It is part of Xcode on a
+                                         Mac (xcrun), and is found on PATH or through
+                                         CS2X_METAL elsewhere. Without it a build is an error
+                                         that says so, and --source-only writes the sources
+                                         alone.
                                          A run builds with one compiler: a list of names, or the
                                          option given twice, is refused.
                                          Of the C compilers: for a Windows platform
@@ -1883,7 +2012,8 @@ public static class Program
                   --source-only          write the output and do not run the compiler: the C
                                          source without the executable, the .java files without
                                          the .jar, the .hlsl files without the compiled shaders,
-                                         the .vert and .frag files without the .shader file.
+                                         the .vert and .frag files without the .shader file,
+                                         the .vert.metal and .frag.metal files without it.
                                          The compiler still names the output (--compiler javac
                                          --source-only). For js, cpython and brightscript nothing
                                          is compiled with or without it. Not with --run.
@@ -1908,7 +2038,13 @@ public static class Program
                                          opengl-4.5, opengl-4.6 (each glsl-1.40 to its own
                                          GLSL), and gles-2.0 (glsl-es-1.00), gles-3.0, gles-3.1,
                                          gles-3.2 (each glsl-es-1.00 to its own GLSL ES), with
-                                         --compiler driver. 'cs2x targets' prints the table.
+                                         --compiler driver;
+                                         metal-1.1, metal-1.2, metal-2.0, metal-2.1, metal-2.2,
+                                         metal-2.3, metal-2.4, metal-3.0, metal-3.1, metal-3.2,
+                                         metal-4.0, metal-4.1 (each msl-1.1 to the MSL of its
+                                         own number: the Metal of macOS 10.11, 10.12, 10.13,
+                                         10.14, 10.15, 11, 12, 13, 14, 15, 26 and 27), with
+                                         --compiler metal. 'cs2x targets' prints the table.
                                          A version of the language the API does not take is an
                                          error that names what it takes (--target d3d-9 --arch
                                          hlsl-4.0), and so is an API without its version
@@ -1920,8 +2056,11 @@ public static class Program
                                          --target the API is the oldest one of the compiler
                                          that takes the version: d3d-11 for hlsl-5.0, d3d-9
                                          for hlsl-3.0, opengl-3.3 for glsl-3.30, gles-3.0 for
-                                         glsl-es-3.00, vulkan-1.0 with glslc. The version of
-                                         Vulkan is what dxc and glslc write the SPIR-V for.
+                                         glsl-es-3.00, vulkan-1.0 with glslc, metal-2.3 for
+                                         msl-2.3. The version of
+                                         Vulkan is what dxc and glslc write the SPIR-V for, and
+                                         the version of Metal the oldest macOS a library of a
+                                         stage is compiled for.
                                          d3d-8 and d3d-8.1 are built only when they are named:
                                          their vertex program is not the one of Direct3D 9
                                          (it has no dcl and no def instructions; the file of
@@ -1931,7 +2070,11 @@ public static class Program
                                          error, as are d3d-12 before win-10, d3d-10 and d3d-11
                                          before win-vista, Vulkan before win-7, and on macOS
                                          every Direct3D and the OpenGL versions other than 2.0,
-                                         2.1 and 3.2 to 4.1. Without --platform a shader build
+                                         2.1 and 3.2 to 4.1. Metal is of macOS alone, each
+                                         version from the macOS it came with on: --platform
+                                         macos-12 --target metal-3.0 is an error, and so is
+                                         --compiler metal with a Windows or a Linux platform.
+                                         Without --platform a shader build
                                          is held to no system ('cs2x targets' has the table).
                                          With any other compiler the option is an error: it
                                          does not name the output, which the compiler does
@@ -1970,7 +2113,8 @@ public static class Program
                                          with its name: d3d-double (double) and d3d-int64
                                          (long, ulong) for the target hlsl with Direct3D,
                                          vulkan-double and vulkan-int64 for hlsl with Vulkan,
-                                         vulkan-double for glsl with glslc. A name the target
+                                         vulkan-double for glsl with glslc. The target metal
+                                         has no extensions. A name the target
                                          does not have, and one for another version of the
                                          language or another graphics API than the build has,
                                          is an error. 'cs2x targets' lists them.
@@ -2000,8 +2144,8 @@ public static class Program
                                          that Roku OS or a later one) for the target
                                          brightscript.
                                          Or auto, which is the default: the system of this
-                                         machine, for the targets c, java, python, hlsl and glsl
-                                         alike, and an error on a machine that is none of the
+                                         machine, for the targets c, java, python, hlsl, glsl and
+                                         metal alike, and an error on a machine that is none of the
                                          platforms. For the target js it is es6, and for the
                                          target brightscript roku-11.5: no machine that builds
                                          is a JavaScript engine or a Roku device.
@@ -2026,9 +2170,9 @@ public static class Program
                   --arch <architecture>  what the output is made for: the processor of the
                                          platform, x64, x86, arm64 or riscv64 (also amd64,
                                          x86-64, x86_64; i386, i686, win32; aarch64; rv64);
-                                         none, where no processor runs the output; or hlsl or
-                                         glsl, for the targets hlsl and glsl, whose shaders
-                                         graphics hardware runs.
+                                         none, where no processor runs the output; or hlsl,
+                                         glsl or msl, for the targets hlsl, glsl and metal,
+                                         whose shaders graphics hardware runs.
                                          For the targets c and java, default: the processor of
                                          this machine, and none for a platform without one. A
                                          platform has the processors its system has (win-11: x64
@@ -2110,15 +2254,32 @@ public static class Program
                                          has no double. A processor and none are errors with the
                                          target glsl, and glsl is an error with every other
                                          target.
+                                         For the target metal it is msl on every platform, which
+                                         is also the default, or one version of the Metal
+                                         Shading Language: msl-1.1 (the Metal of OS X 10.11),
+                                         msl-1.2, msl-2.0, msl-2.1, msl-2.2, msl-2.3 (macOS 11;
+                                         what msl alone means), msl-2.4, msl-3.0, msl-3.1,
+                                         msl-3.2, msl-4.0 and msl-4.1 (macOS 27). The source of
+                                         a shader is the same in every version; the version is
+                                         what the compiler is told (-std), and it decides what
+                                         a shader may use: long and ulong from msl-2.3 on,
+                                         ReverseBits from msl-2.1 on, and no version has a
+                                         double. What a version lacks is an error that names
+                                         the version. There is no msl-1.0: it is the language
+                                         of the first Metal of iOS, which no Mac has. A
+                                         processor and none are errors with the target metal,
+                                         and msl is an error with every other target.
                   --project <name>       for a solution with several programs: the project
                                          to build, by the name of its project file (with or
                                          without .csproj) or by its path. A solution with one
                                          program needs no name: a program is an executable
                                          project that references the core library of the
-                                         target (for the targets hlsl and glsl: any such project)
+                                         target (for the targets hlsl, glsl and metal: any such
+                                         project)
               -o, --output <dir>         where to write the C, JavaScript, Java, Python,
-                                         BrightScript, HLSL or GLSL code, and the executable, the .jar
-                                         or the compiled shaders when they are built
+                                         BrightScript, HLSL, GLSL or Metal Shading Language code,
+                                         and the executable, the .jar or the compiled shaders
+                                         when they are built
                                          (default: <project>/obj/cs2x)
                   --single-file          write the whole program as one .c file (the default).
                                          Not for the target java: a Java program is one .java
@@ -2132,7 +2293,7 @@ public static class Program
                                          Python program and a BrightScript program are always
                                          one file. The target java always
                                          writes one .java file for each type, with or without
-                                         it. Not for the targets hlsl and glsl: a shader is
+                                         it. Not for the targets hlsl, glsl and metal: a shader is
                                          always one file, or one for each stage.
                   --run                  run the executable after building it (without --compiler:
                                          --compiler auto, a C program). An asmjs program is built and not run: it is for
@@ -2152,8 +2313,8 @@ public static class Program
                                          into, else brs-cli on PATH; node.js as for js). Roku
                                          has no emulator that runs on a PC. A Roku device runs
                                          the .zip file, which is sideloaded onto it.
-                                         Not for the targets hlsl and glsl: a shader does not
-                                         run by itself.
+                                         Not for the targets hlsl, glsl and metal: a shader does
+                                         not run by itself.
                   --optimization-level <2|3>
                                          the level GCC and Clang optimize a program at: 2 (-O2,
                                          the default) or 3 (-O3). For Windows, Linux and macOS
@@ -2209,8 +2370,8 @@ public static class Program
                                          one of the Roku device. No method of GC throws:
                                          GC.Collect asks BrightScript for a collection, and
                                          GC.CollectionCount and GC.GetTotalMemory return 0.
-                                         Not for the targets hlsl and glsl: a shader allocates
-                                         nothing.
+                                         Not for the targets hlsl, glsl and metal: a shader
+                                         allocates nothing.
                   --bdwgc <dir>          BoehmGC source tree, for --gc boehm with a compiler
                                          (default: the one CS2X_BDWGC names, else ThirdParty/bdwgc)
                   --gc-min-allocation <KB>
@@ -2236,8 +2397,8 @@ public static class Program
             program it is mostly the answer of BrightScript and no error: an element outside an
             array reads as null, and storing one makes the array longer; a member of a null
             reference is an error of BrightScript, which no catch of the program sees.)
-            None of these options is for the targets hlsl and glsl: a shader has no exceptions
-            and no references, so there is nothing a check could report.
+            None of these options is for the targets hlsl, glsl and metal: a shader has no
+            exceptions and no references, so there is nothing a check could report.
                   --null-checks          using a null reference raises NullReferenceException
                   --bounds-checks        an array or string index out of range raises
                                          IndexOutOfRangeException, a negative length of a new
@@ -2264,8 +2425,8 @@ public static class Program
                                          the option overrides it: speed on every platform so
                                          far. Not for the targets js, java, python and
                                          brightscript: their collections have one layout, the
-                                         one of the target. Not for the targets hlsl and glsl,
-                                         which have no collections.
+                                         one of the target. Not for the targets hlsl, glsl and
+                                         metal, which have no collections.
                   --no-simd              compute the vector types of System.Numerics and
                                          System.Runtime.Intrinsics (Vector<T>, Vector64<T> to
                                          Vector512<T>, Vector4, Quaternion, Matrix4x4) with
@@ -2407,7 +2568,7 @@ public static class Program
                                          platform whose BrightScript has no try and catch is
                                          always built this way (roku-7.1); the option does the
                                          same on a newer one. Not for the targets c, js, java,
-                                         python, hlsl and glsl.
+                                         python, hlsl, glsl and metal.
 
             Threads (System.Threading: Thread, lock, Lock, Monitor, Interlocked, [ThreadStatic]).
             A program that starts threads gets threads of the system where the platform has them
@@ -2441,8 +2602,8 @@ public static class Program
             BrightScript.
             The target java has the threads of Java, and the target python has the threads of
             Python, which run one at a time. The option is refused for both: they do not
-            emulate threads. The targets hlsl and glsl have no threads, and the option is
-            refused.
+            emulate threads. The targets hlsl, glsl and metal have no threads, and the option
+            is refused.
 
             Other:
               -q, --quiet                print only diagnostics and program output
