@@ -226,6 +226,11 @@ public sealed class PlatformBuildTests
         {
             MsvcSetup? setup = CToolchainLocator.MsvcSetupFor(platform);
             CToolchain toolchain = CToolchainLocator.Find("msvc", platform)!;
+
+            // The Visual Studio of the time of that Windows (2017 for Windows XP and Vista, 2019 for Windows 7 and 8),
+            // where the platform has one and the machine has it for the platform; none for Windows 10 and 11.
+            MsvcSetup.Choice? choice = MsvcSetup.ChoiceFor(platform);
+            bool ofItsTime = choice != null && CToolchainLocator.MsvcSetups.Any(each => choice.Is(each, platform));
             if (setup == null)
             {
                 // No Visual C++ of the machine has libraries for that Windows. With one for the processor, the newest of
@@ -238,6 +243,9 @@ public sealed class PlatformBuildTests
                     Assert.Equal(CToolchainLocator.MsvcSetups.Where(each => each.Architecture == platform.Architecture && !each.WindowsXP).Max(each => each.CompilerVersion), toolchain.MsvcVersion);
                     Assert.StartsWith($"platform '{platform.FullName}' is older than the system the libraries of msvc are made for: ", toolchain.OlderPlatformNote(platform));
                     Assert.Contains("Visual C++ on this machine", toolchain.OlderPlatformNote(platform));
+
+                    // And where the platform has a Visual Studio of its time, a second note names it as missing.
+                    Assert.Equal(choice == null ? null : $"{choice.Missing(platform)} The program is built with {toolchain.Setup} instead.", toolchain.ChoiceNote);
                     continue;
                 }
                 string? refusal = toolchain.CannotBuildFor(platform);
@@ -247,16 +255,31 @@ public sealed class PlatformBuildTests
                 continue;
             }
 
-            // The newest setup that serves the platform, and no newer one that does not.
+            // A setup that serves the platform, and the compiler is that one.
             Assert.Null(toolchain.CannotBuildFor(platform));
             Assert.Null(toolchain.OlderPlatformNote(platform));
             Assert.Equal(setup.Name, toolchain.Setup);
             Assert.Equal(setup.CompilerVersion, toolchain.MsvcVersion);
             Assert.Equal(platform.Architecture, toolchain.Architecture);
             Assert.True(setup.MinimumWindows <= platform.OperatingSystemVersion);
-            Assert.DoesNotContain(
-                CToolchainLocator.MsvcSetups,
-                other => other.ToolsVersion > setup.ToolsVersion && other.Architecture == platform.Architecture && other.MinimumWindows <= platform.OperatingSystemVersion);
+            if (ofItsTime)
+            {
+                // The Visual C++ of the time of the platform, the newest of that Visual Studio, though a newer Visual
+                // C++ of the machine may serve the platform too. Nothing is said, since nothing is missing.
+                Assert.True(choice!.Is(setup, platform), $"{platform.FullName} is built with {setup.Name}, which is not {choice.Product} ({choice.Toolsets}).");
+                Assert.DoesNotContain(CToolchainLocator.MsvcSetups, other => other.ToolsVersion > setup.ToolsVersion && choice.Is(other, platform));
+                Assert.Null(toolchain.ChoiceNote);
+            }
+            else
+            {
+                // Windows 10 and 11, and a machine without the Visual Studio of the platform: the newest setup that
+                // serves the platform, and no newer one that does not. Where one is missing, a note names it and the
+                // one that builds in its place.
+                Assert.DoesNotContain(
+                    CToolchainLocator.MsvcSetups,
+                    other => other.ToolsVersion > setup.ToolsVersion && other.Architecture == platform.Architecture && other.MinimumWindows <= platform.OperatingSystemVersion);
+                Assert.Equal(choice == null ? null : $"{choice.Missing(platform)} The program is built with {setup.Name} instead.", toolchain.ChoiceNote);
+            }
 
             // What the libraries of each Visual C++ can do (Supported Platforms, Microsoft C++).
             if (setup.WindowsXP)
@@ -640,7 +663,9 @@ public sealed class PlatformBuildTests
 
         const string program = "Apps/RepeatedIncrements";
         string output = Path.Combine(TestEnvironment.ArtifactsDirectory, "platforms", "vcvars-" + TestEnvironment.PathName(name) + (boehm ? "-boehm" : ""));
-        var arguments = new List<string> { TestEnvironment.ProgramDirectory(program), "--platform", name, "--compiler", "msvc", "--null-checks", "--run", "-o", output };
+        var arguments = new List<string> { TestEnvironment.ProgramDirectory(program) };
+        arguments.AddRange(TestEnvironment.PlatformArguments(name));
+        arguments.AddRange(new[] { "--compiler", "msvc", "--null-checks", "--run", "-o", output });
         if (boehm) arguments.AddRange(new[] { "--gc", "boehm" });
         var environment = new Dictionary<string, string> { ["CS2X_VCVARS"] = vcvars! };
 
