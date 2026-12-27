@@ -109,6 +109,32 @@ public sealed class CToolchain
     /// </summary>
     public int MsvcVersion { get; init; }
 
+    /// <summary>
+    /// The version of a Visual C++ as "--compiler" names it (msvc-14.44): the one of its
+    /// toolset, as the folder of the toolset is named (14.44.35207), which is neither the
+    /// version of Visual Studio (2022, 17.14) nor the one its cl prints (19.44.35207). Empty for
+    /// other compilers, and for a Visual C++ that does not say it.
+    /// </summary>
+    public IReadOnlyList<int> ToolsetVersion { get; init; } = Array.Empty<int>();
+
+    /// <summary>
+    /// The version of this compiler, as a version behind the name of a compiler is compared
+    /// with it ("--compiler gcc-14", <see cref="CS2X.Core.Targets.CompilerVersion.Matches"/>):
+    /// all the numbers the compiler itself says. For GCC and Clang they are read from the line
+    /// it prints (<see cref="CBuilder.GccVersionNumbers"/>, <see cref="CBuilder.ClangVersionNumbers"/>:
+    /// "Apple clang version 17.0.0" is 17.0.0), for Visual C++ they are those of its toolset
+    /// (<see cref="ToolsetVersion"/>). Empty when the compiler does not say its version.
+    /// </summary>
+    public IReadOnlyList<int> ToolVersion => Kind switch
+    {
+        CCompilerKind.Msvc => ToolsetVersion,
+        CCompilerKind.Gcc => CBuilder.GccVersionNumbers(this),
+        _ => CBuilder.ClangVersionNumbers(this)
+    };
+
+    /// <summary>The name with the version: "gcc 14.2.0", "msvc 14.44.35207"; the name alone for a compiler that does not say its version.</summary>
+    public string NameAndVersion => ToolVersion.Count == 0 ? Name : Name + " " + CS2X.Core.Targets.CompilerVersion.TextOf(ToolVersion);
+
 
     /// <summary>
     /// What the search for another setup of this compiler found, when none can build for the
@@ -160,6 +186,7 @@ public sealed class CToolchain
             Setup = Setup,
             Defines = Defines,
             MsvcVersion = MsvcVersion,
+            ToolsetVersion = ToolsetVersion,
             MinimumOperatingSystemVersion = MinimumOperatingSystemVersion,
             MinimumOperatingSystemReason = MinimumOperatingSystemReason,
             SearchNote = note,
@@ -260,6 +287,10 @@ public sealed class CToolchain
 /// normally lives and can be pinned with an environment variable:
 ///   CS2X_GCC, CS2X_CLANG  full path of the compiler executable
 ///   CS2X_VCVARS           full path of vcvars64.bat (MSVC); with it, that one setup is the only Visual C++
+///
+/// A compiler is also named with its version ("--compiler gcc-14", "clang-20", "msvc-14.29"),
+/// and then it is the newest one of that version on the machine and no other
+/// (<see cref="Find(string, CS2X.Core.Targets.CompilerVersion, Platform, out string?)"/>, CToolchain.Versions.cs).
 ///
 /// GCC is a compiler for Linux and for the platforms whose own toolchain it is (the Native
 /// Client SDK: HostedToolchains). It is not one for Windows: a GCC that produces Windows programs
@@ -511,7 +542,7 @@ public static partial class CToolchainLocator
         // On Windows nothing is missing either, and only the first gcc of its PATH is looked at, to say why it is not used:
         // GCC is not a compiler for the platforms a Windows machine builds for.
         _gccSearch = new CompilerSearch(CCompilerKind.Gcc, Environment.GetEnvironmentVariable("CS2X_GCC"), OnPathAs("gcc"), !IsWindows, PlatformCatalog.Host(), Notes,
-            IsWindows ? "" : "gcc: not found on PATH (set CS2X_GCC to its full path).");
+            IsWindows ? "" : "gcc: not found on PATH (set CS2X_GCC to its full path).", IsWindows ? null : OnPathWithVersion("gcc"));
         return _gccSearch.ForMachine();
     }
 
@@ -542,9 +573,7 @@ public static partial class CToolchainLocator
             {
                 // Visual Studio has one Clang for each processor it runs on, and each builds for its own: on an
                 // ARM64 machine the one for ARM64 is the compiler of the machine, and the one for x64 is not looked at.
-                if (RuntimeInformation.OSArchitecture == Architecture.Arm64) candidates.Add(Path.Combine(visualStudio, "VC", "Tools", "Llvm", "ARM64", "bin", "clang.exe"));
-                candidates.Add(Path.Combine(visualStudio, "VC", "Tools", "Llvm", "x64", "bin", "clang.exe"));
-                candidates.Add(Path.Combine(visualStudio, "VC", "Tools", "Llvm", "bin", "clang.exe"));
+                candidates.AddRange(ClangFilesOf(visualStudio));
             }
         }
 
@@ -555,8 +584,31 @@ public static partial class CToolchainLocator
             IsWindows
                 ? "clang: not found in Visual Studio (its component 'C++ Clang tools for Windows' installs it). CS2X_CLANG names any other Clang by its full path; such a Clang is not supported and not tested."
                 : IsMacOS ? $"clang: '{pinned}', which CS2X_CLANG names, does not exist."
-                : "clang: not found on PATH (set CS2X_CLANG to its full path).");
+                : "clang: not found on PATH (set CS2X_CLANG to its full path).",
+            onPath ? OnPathWithVersion("clang") : IsWindows ? ClangOfEveryVisualStudio() : null);
         return _clangSearch.ForMachine();
+    }
+
+    /// <summary>The files the Clang of a Visual Studio installation may be, in the order they are looked at: the first that exists is its Clang.</summary>
+    private static IEnumerable<string> ClangFilesOf(string visualStudio)
+    {
+        if (RuntimeInformation.OSArchitecture == Architecture.Arm64) yield return Path.Combine(visualStudio, "VC", "Tools", "Llvm", "ARM64", "bin", "clang.exe");
+        yield return Path.Combine(visualStudio, "VC", "Tools", "Llvm", "x64", "bin", "clang.exe");
+        yield return Path.Combine(visualStudio, "VC", "Tools", "Llvm", "bin", "clang.exe");
+    }
+
+    /// <summary>
+    /// The Clang of every Visual Studio installation of the machine, one file for each that has
+    /// one: what a Clang that is named with its version is looked for in (clang-19), where the
+    /// name alone is the one of the newest installation. Still the Clang of Microsoft and no
+    /// other. Asking this runs vswhere, so it is asked only for such a lookup.
+    /// </summary>
+    private static IEnumerable<string> ClangOfEveryVisualStudio()
+    {
+        foreach ((string path, string _) in MsvcSetup.FindInstallations())
+        {
+            if (ClangFilesOf(path).FirstOrDefault(File.Exists) is string file) yield return file;
+        }
     }
 
     private static IReadOnlyList<MsvcSetup>? _setups;
@@ -729,9 +781,19 @@ public static partial class CToolchainLocator
             ? (setup.MinimumWindows, setup.MinimumReason)
             : MsvcSetup.MinimumOf(compilerVersion, "this Visual C++ and its libraries");
 
+        // The version of the toolset: the one of its folder; for a pinned one what vcvars says, and where it says
+        // nothing what cl prints, which is the toolset's with 19 for its 14.
+        IReadOnlyList<int>? toolset = setup != null ? CS2X.Core.Targets.CompilerVersion.PartsOf(setup.ToolsVersion.ToString())
+            : variables.TryGetValue("VCToolsVersion", out string? said) ? CS2X.Core.Targets.CompilerVersion.PartsOf(said.Trim()) : null;
+        if (toolset == null && Regex.Match(version, @"\b(\d+)\.(\d+)\.(\d+)") is { Success: true } printed)
+        {
+            toolset = new[] { int.Parse(printed.Groups[1].Value) - 5, int.Parse(printed.Groups[2].Value), int.Parse(printed.Groups[3].Value) };
+        }
+
         variables.TryGetValue("VSCMD_ARG_TGT_ARCH", out string? targetArchitecture);
         return new CToolchain(CCompilerKind.Msvc, compiler, version, variables)
         {
+            ToolsetVersion = toolset ?? Array.Empty<int>(),
             OperatingSystem = OperatingSystemFamily.Windows,
             Architecture = (targetArchitecture ?? "x64").ToLowerInvariant() switch
             {

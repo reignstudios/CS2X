@@ -39,6 +39,7 @@ public static class CCompiler
     {
         CoreLibrary = "CS2X.CoreLib.C",
         Compilers = new[] { "gcc", "clang", "msvc" },
+        CompilersHaveVersions = true,
         PlatformCompilers = Toolchain.CToolchainLocator.HostedNames,
         CompilerHint = NotAName,
         NamedBy = "no --compiler, or --compiler gcc, clang, msvc or auto",
@@ -47,19 +48,26 @@ public static class CCompiler
 
     /// <summary>
     /// What to say about a word of "--compiler" that is a C compiler under another name or at
-    /// another place (gcc-14, clang-18, riscv64-linux-gnu-gcc, /usr/bin/gcc-14), or null for a
-    /// word that is none: the option takes the names gcc and clang alone, and which GCC or
-    /// Clang that is, is said by a variable with its full path (CToolchainLocator).
+    /// another place (riscv64-linux-gnu-gcc, /usr/bin/gcc-14, clang-cl, gcc-14x, msvc-v143), or
+    /// null for a word that is none. The option takes the names gcc, clang and msvc, each alone
+    /// or with the version of the compiler behind it in numbers (gcc-14, clang-20, msvc-14.29:
+    /// CompilerVersion), which is a compiler and never gets here. Any other GCC or Clang is
+    /// said by a variable with its full path (CToolchainLocator), and any other Visual C++ by
+    /// the one with its vcvars.
     /// </summary>
     public static string? NotAName(string word)
     {
         bool gcc = word.Contains("gcc", StringComparison.OrdinalIgnoreCase);
         bool clang = word.Contains("clang", StringComparison.OrdinalIgnoreCase);
-        if (gcc && !clang) return "A GCC of another name or at another place is named by the full path of its executable in the variable CS2X_GCC, with --compiler gcc.";
-        if (clang && !gcc) return "A Clang of another name or at another place is named by the full path of its executable in the variable CS2X_CLANG, with --compiler clang.";
+        if (gcc && !clang) return "A GCC of another name or at another place is named by the full path of its executable in the variable CS2X_GCC, with --compiler gcc. One of a version is named by its numbers alone, as gcc-14.";
+        if (clang && !gcc) return "A Clang of another name or at another place is named by the full path of its executable in the variable CS2X_CLANG, with --compiler clang. One of a version is named by its numbers alone, as clang-20.";
         if (gcc || word.Contains('/') || word.Contains('\\'))
         {
-            return "A GCC or Clang of another name or at another place is named by the full path of its executable in the variable CS2X_GCC or CS2X_CLANG, with --compiler gcc or clang.";
+            return "A GCC or Clang of another name or at another place is named by the full path of its executable in the variable CS2X_GCC or CS2X_CLANG, with --compiler gcc or clang. One of a version is named by its numbers alone, as gcc-14 or clang-20.";
+        }
+        if (word.StartsWith("msvc", StringComparison.OrdinalIgnoreCase))
+        {
+            return "A Visual C++ of a version is named by the numbers of its compiler toolset alone, as msvc-14 or msvc-14.44; another one is named by the full path of its vcvars64.bat in the variable CS2X_VCVARS, with --compiler msvc.";
         }
         return null;
     }

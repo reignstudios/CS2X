@@ -35,7 +35,13 @@ namespace CS2X.Emitter.C.Toolchain;
 /// </summary>
 public sealed class MsvcSetup
 {
-    internal MsvcSetup(string installationPath, string product, Version toolsVersion, CpuArchitecture architecture, bool windowsXP)
+    /// <summary>
+    /// A setup by what it is. The setups of this machine are found (<see cref="FindAll"/>); one
+    /// that is made by hand is for asking what would be chosen from a list of setups that is
+    /// not the one of this machine (<see cref="Named"/>, <see cref="InOrderFor"/>), and it sets
+    /// up no compiler.
+    /// </summary>
+    public MsvcSetup(string installationPath, string product, Version toolsVersion, CpuArchitecture architecture, bool windowsXP)
     {
         InstallationPath = installationPath;
         Product = product;
@@ -174,6 +180,61 @@ public sealed class MsvcSetup
         }
     }
 
+    // ---- The Visual C++ a version names ----------------------------------------------------
+
+    /// <summary>The numbers of <see cref="ToolsVersion"/>, as a version behind "msvc" is compared with them: 14, 44, 35207.</summary>
+    public IReadOnlyList<int> ToolsVersionNumbers => CS2X.Core.Targets.CompilerVersion.PartsOf(ToolsVersion.ToString()) ?? Array.Empty<int>();
+
+    /// <summary>
+    /// What "--compiler msvc" says its number is when it names none of this machine, for the
+    /// message: the number is the one of the toolset, which is the one thing of the three that
+    /// names a compiler and its libraries.
+    /// </summary>
+    public const string VersionWords = "The number is the version of the compiler toolset (14.44), not the one of Visual Studio (2022, 17) or of cl (19.44).";
+
+    /// <summary>The setups a version names (msvc-14.29: every setup of a toolset 14.29.x), in the order they are given: newest compiler first.</summary>
+    public static IReadOnlyList<MsvcSetup> Named(IEnumerable<MsvcSetup> setups, CS2X.Core.Targets.CompilerVersion version)
+    {
+        return setups.Where(setup => version.Matches(setup.ToolsVersionNumbers)).ToList();
+    }
+
+    /// <summary>
+    /// The setups among those a version names that produce programs for the processor of a
+    /// Windows platform, in the order they are tried: first those whose libraries are made for
+    /// the Windows of the platform, newest compiler first and of one compiler the ordinary
+    /// setup before the Windows XP one (so msvc-14.16 is the Windows XP setup for win-xp and
+    /// the ordinary one for win-10); then the others, which build the platform with a note
+    /// (CToolchain.OlderPlatformNote), the ordinary ones first. Empty when none is for the
+    /// processor. The choice a platform makes without a version (<see cref="ChoiceFor"/>) has
+    /// no part in this: the version was named.
+    /// </summary>
+    public static IReadOnlyList<MsvcSetup> InOrderFor(IEnumerable<MsvcSetup> named, NativePlatform platform)
+    {
+        MsvcSetup[] forProcessor = named.Where(setup => setup.Architecture == platform.Architecture).ToArray();
+        return forProcessor.Where(setup => setup.MinimumWindows <= platform.OperatingSystemVersion)
+            .Concat(forProcessor.Where(setup => setup.MinimumWindows > platform.OperatingSystemVersion).OrderBy(setup => setup.WindowsXP))
+            .ToList();
+    }
+
+    /// <summary>
+    /// The Visual C++ versions among setups, for a message, newest first: "14.52.37025 (Visual
+    /// Studio 2026); 14.44.35207 (Visual Studio 2022)". A version that two installations have
+    /// is said for each.
+    /// </summary>
+    public static string VersionsOf(IEnumerable<MsvcSetup> setups)
+    {
+        return string.Join("; ", setups.Select(setup => $"{setup.ToolsVersion} ({setup.Product})").Distinct());
+    }
+
+    /// <summary>The processors each Visual C++ among setups has, for a message: "Visual C++ 14.16.27023 (Visual Studio 2017) for x64 and x86".</summary>
+    public static string ProcessorsOf(IEnumerable<MsvcSetup> setups)
+    {
+        return string.Join("; ", setups
+            .Where(setup => !setup.WindowsXP)
+            .GroupBy(setup => setup.Name)
+            .Select(group => group.Key + " for " + string.Join(" and ", group.Select(setup => PlatformCatalog.ArchitectureName(setup.Architecture)))));
+    }
+
     // ---- Discovery ----------------------------------------------------------------------
 
     private static readonly CpuArchitecture[] Architectures = { CpuArchitecture.X64, CpuArchitecture.X86, CpuArchitecture.Arm64 };
@@ -266,7 +327,7 @@ public sealed class MsvcSetup
     }
 
     /// <summary>The Visual Studio installations, as vswhere lists them: (directory, "Visual Studio 2022").</summary>
-    private static List<(string Path, string Product)> FindInstallations()
+    internal static List<(string Path, string Product)> FindInstallations()
     {
         var installations = new List<(string, string)>();
         string programFiles = Environment.GetEnvironmentVariable("ProgramFiles(x86)") ?? @"C:\Program Files (x86)";

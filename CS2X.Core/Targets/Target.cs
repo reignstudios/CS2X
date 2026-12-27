@@ -36,6 +36,11 @@ namespace CS2X.Core.Targets;
 /// <see cref="StandardIn"/> says. The name without a version is the version of a program that
 /// names none (<see cref="DefaultStandard"/>).
 ///
+/// The version of the tool itself is another thing, and is part of the name of the compiler
+/// where a machine has several of one name to choose from (<see cref="CompilersHaveVersions"/>:
+/// gcc-14, clang-20, msvc-14.29; <see cref="CompilerVersion"/>). Such a word is the compiler
+/// of its name, and says which one of this machine builds.
+///
 /// A target is not a platform. There are six targets: C, which is the default, JavaScript,
 /// Java, Python, BrightScript and HLSL. A target is named after its language, in lower case:
 /// "c", "js", "java". No name of a target is the name of a platform, and no compiler is one of
@@ -113,17 +118,44 @@ public sealed class Target
     public string OptionOf(LanguageStandard standard) => (StandardIn == StandardPlace.Architecture ? "--arch " : "--compiler ") + WordOf(standard);
 
     /// <summary>
+    /// True for a target whose compilers are named with the version of the tool behind their
+    /// name ("--compiler gcc-14", "msvc-14.29": <see cref="CompilerVersion"/>), because a
+    /// machine can have several of one name: the target c. The version says which compiler of
+    /// this machine builds, and nothing about the output. A target whose compiler names carry
+    /// the version of the language (<see cref="StandardPlace.Compiler"/>) has none of this.
+    /// </summary>
+    public bool CompilersHaveVersions { get; init; }
+
+    /// <summary>
     /// What a word of "--compiler" is for this target: the compiler as <see cref="Compilers"/>
     /// has it, and the standard the word names with it (javac-25), or null for the compiler
     /// alone. False for a word that is no compiler of the target. Case does not matter.
     /// </summary>
     public bool TakesCompiler(string word, out string compiler, out LanguageStandard? standard)
     {
+        return TakesCompiler(word, out compiler, out standard, out _);
+    }
+
+    /// <summary>
+    /// The same, with the version of the tool the word names behind the compiler (gcc-14: gcc
+    /// and 14), or null for a word without one. This is the one place that takes such a word
+    /// apart: the name is one of <see cref="Compilers"/>, then "-", then a version
+    /// (<see cref="CompilerVersion.Parse"/>), and anything else is no compiler of the target
+    /// (gcc-14x, gcc-, x86_64-linux-gnu-gcc-14).
+    /// </summary>
+    public bool TakesCompiler(string word, out string compiler, out LanguageStandard? standard, out CompilerVersion? version)
+    {
         standard = null;
+        version = null;
         foreach (string each in Compilers)
         {
             compiler = each;
             if (string.Equals(each, word, StringComparison.OrdinalIgnoreCase)) return true;
+            if (CompilersHaveVersions && word.Length > each.Length + 1 && word[each.Length] == '-' && word.StartsWith(each, StringComparison.OrdinalIgnoreCase))
+            {
+                version = CompilerVersion.Parse(word.Substring(each.Length + 1));
+                if (version != null) return true;
+            }
             if (StandardIn != StandardPlace.Compiler) continue;
             foreach (LanguageStandard candidate in Standards)
             {
@@ -239,7 +271,7 @@ public sealed class Target
 
     /// <summary>
     /// What to say about a word of "--compiler" that is no compiler of any target, where this
-    /// target knows what was meant ("gcc-14": a GCC of another name, which a variable names);
+    /// target knows what was meant ("riscv64-linux-gnu-gcc": a GCC of another name, which a variable names);
     /// null where it does not. Without the function nothing is added to the message.
     /// </summary>
     public Func<string, string?>? CompilerHint { get; init; }
@@ -372,8 +404,11 @@ public sealed class BuildSelection
     /// <summary>The standard: the one the compiler or the architecture named, or the one of the target. Null for a target without standards.</summary>
     public LanguageStandard? Standard { get; }
 
-    /// <summary>The compiler as the target names it ("javac", also for "javac-25"), "auto", or null when the command line named none.</summary>
+    /// <summary>The compiler as the target names it ("javac", also for "javac-25"; "gcc", also for "gcc-14"), "auto", or null when the command line named none.</summary>
     public string? Compiler { get; }
+
+    /// <summary>The version of the tool the word of the compiler named behind its name (gcc-14), or null.</summary>
+    public CompilerVersion? CompilerVersion { get; private init; }
 
     private static string Names(IEnumerable<CpuArchitecture> processors) => string.Join(", ", processors.Select(PlatformCatalog.ArchitectureName));
 
@@ -532,8 +567,8 @@ public sealed class BuildSelection
     /// The target of a command line, which its compiler names: the target that has a compiler
     /// of that name (javac, javac-25), then the one a compiler of which the word begins as
     /// (javac-17, which that target refuses), and the first target (C) for no compiler, for
-    /// "auto" and for every other name: a C compiler, or a word that is no compiler at all,
-    /// which <see cref="UnknownCompiler"/> says.
+    /// "auto" and for every other name: a C compiler, with the version of the tool or without
+    /// (gcc, gcc-14), or a word that is no compiler at all, which <see cref="UnknownCompiler"/> says.
     /// </summary>
     public static Target TargetOf(IReadOnlyList<Target> targets, string? compilerName)
     {
@@ -545,8 +580,8 @@ public sealed class BuildSelection
 
     /// <summary>
     /// What to say about a word of "--compiler" that no target takes, or null for a word that
-    /// is a compiler: one of a target, with its version or without (javac, javac-25), one a
-    /// target has for one platform (emcc), "auto", or no word at all. A word that begins as a
+    /// is a compiler: one of a target, with its version or without (javac, javac-25; gcc,
+    /// gcc-14), one a target has for one platform (emcc), "auto", or no word at all. A word that begins as a
     /// compiler with a version (javac-17) is left to its target, which says which versions it
     /// has. The name of a target is answered with the compiler that names the target.
     /// </summary>
@@ -732,11 +767,22 @@ public sealed class BuildSelection
     /// </summary>
     public static string? ResolveCompiler(Target target, string? name, bool namesAreOpen, out LanguageStandard? standard, out string? error)
     {
+        return ResolveCompiler(target, name, namesAreOpen, out standard, out _, out error);
+    }
+
+    /// <summary>
+    /// The same, with the version of the tool the name carries (gcc-14: "gcc" comes back, and
+    /// 14 as <paramref name="version"/>), or null. "auto" and a name the target does not have
+    /// in <see cref="Target.Compilers"/> (the compiler of a hosted platform) have none.
+    /// </summary>
+    public static string? ResolveCompiler(Target target, string? name, bool namesAreOpen, out LanguageStandard? standard, out CompilerVersion? version, out string? error)
+    {
         error = null;
         standard = null;
+        version = null;
         if (name == null) return null;
         if (string.Equals(name, "auto", StringComparison.OrdinalIgnoreCase)) return "auto";
-        if (target.TakesCompiler(name, out string found, out standard)) return found;
+        if (target.TakesCompiler(name, out string found, out standard, out version)) return found;
         if (namesAreOpen) return name;
         error = $"compiler '{name}' is not for target '{target.Name}': {target.CompilerWords}. It is --compiler {CompilerNames(target)}.";
         return null;
@@ -745,11 +791,11 @@ public sealed class BuildSelection
     /// <summary>All of it: the platform, the standard and the compiler of a command line, or null and the first error.</summary>
     public static BuildSelection? Resolve(Target target, IReadOnlyList<Target> targets, string? platformName, string? architecture, string? compilerName, bool compilerNamesAreOpen, out string? error)
     {
-        string? compiler = ResolveCompiler(target, compilerName, compilerNamesAreOpen, out LanguageStandard? byCompiler, out error);
+        string? compiler = ResolveCompiler(target, compilerName, compilerNamesAreOpen, out LanguageStandard? byCompiler, out CompilerVersion? version, out error);
         if (error != null) return null;
         Platform? platform = ResolvePlatform(target, targets, platformName, architecture, out LanguageStandard? byArchitecture, out error);
         if (platform == null) return null;
-        return new BuildSelection(platform, byCompiler ?? byArchitecture ?? target.DefaultStandard, compiler);
+        return new BuildSelection(platform, byCompiler ?? byArchitecture ?? target.DefaultStandard, compiler) { CompilerVersion = version };
     }
 }
 

@@ -811,8 +811,20 @@ public static partial class CBuilder
     /// <summary>The major version of a Clang, from its banner ("clang version 18.1.8": 18), or 0 when the banner does not say it.</summary>
     public static int ClangVersion(CToolchain toolchain)
     {
-        System.Text.RegularExpressions.Match match = System.Text.RegularExpressions.Regex.Match(toolchain.Version, @"clang version (\d+)\.");
-        return match.Success && int.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int major) ? major : 0;
+        IReadOnlyList<int> numbers = ClangVersionNumbers(toolchain);
+        return numbers.Count >= 2 ? numbers[0] : 0;
+    }
+
+    /// <summary>
+    /// The version of a Clang as all the numbers its banner says, or none when the banner does not say it:
+    /// "clang version 18.1.8" and "Bianbu clang version 18.1.8 (11bb1)" are 18, 1, 8, and
+    /// "Apple clang version 17.0.0 (clang-1700.0.13.5)" is 17, 0, 0. What a Clang that is named with its
+    /// version is compared with (<see cref="CToolchain.ToolVersion"/>).
+    /// </summary>
+    public static IReadOnlyList<int> ClangVersionNumbers(CToolchain toolchain)
+    {
+        System.Text.RegularExpressions.Match match = System.Text.RegularExpressions.Regex.Match(toolchain.Version, @"clang version (\d+(?:\.\d+)*)");
+        return match.Success ? CS2X.Core.Targets.CompilerVersion.PartsOf(match.Groups[1].Value) ?? Array.Empty<int>() : Array.Empty<int>();
     }
 
     /// <summary>
@@ -915,12 +927,20 @@ public static partial class CBuilder
     /// </summary>
     public static Version? GccFullVersion(CToolchain toolchain)
     {
+        IReadOnlyList<int> numbers = GccVersionNumbers(toolchain);
+        return numbers.Count >= 2 ? new Version(numbers[0], numbers[1]) : null;
+    }
+
+    /// <summary>
+    /// The version of a GCC as all the numbers the line it prints says, or none when the line does not say it, read
+    /// where <see cref="GccFullVersion"/> reads its two: "gcc (Ubuntu 13.2.0-23ubuntu4) 13.2.0" is 13, 2, 0. What a
+    /// GCC that is named with its version is compared with (<see cref="CToolchain.ToolVersion"/>).
+    /// </summary>
+    public static IReadOnlyList<int> GccVersionNumbers(CToolchain toolchain)
+    {
         string line = System.Text.RegularExpressions.Regex.Replace(toolchain.Version, @"\([^)]*\)", " ");
-        System.Text.RegularExpressions.Match match = System.Text.RegularExpressions.Regex.Match(line, @"(?<![\w.])(\d+)\.(\d+)");
-        if (!match.Success) return null;
-        bool read = int.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int major);
-        read &= int.TryParse(match.Groups[2].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int minor);
-        return read ? new Version(major, minor) : null;
+        System.Text.RegularExpressions.Match match = System.Text.RegularExpressions.Regex.Match(line, @"(?<![\w.])(\d+\.\d+(?:\.\d+)*)");
+        return match.Success ? CS2X.Core.Targets.CompilerVersion.PartsOf(match.Groups[1].Value) ?? Array.Empty<int>() : Array.Empty<int>();
     }
 
     /// <summary>

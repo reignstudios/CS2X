@@ -14,6 +14,11 @@ namespace CS2X.Tests;
 /// ("--version", "-dumpmachine") and write each run to a file, so a test can count the runs. They
 /// are in folders of their own, in the order a PATH would have them, so the tests need no real
 /// compiler and change no PATH. They run on Linux, where compilers are looked up on PATH.
+///
+/// The second part is the lookup of a compiler that is named with its version (gcc-14,
+/// CompilerSearch.ForVersion): the files it looks at beside the ones of the name alone, that what
+/// a compiler says its version is decides, and that the lookup of a name alone runs nothing more
+/// for it. What is tested of a version without a compiler is in CompilerVersionTests.
 /// </summary>
 public sealed class CompilerSearchTests : IDisposable
 {
@@ -41,9 +46,14 @@ public sealed class CompilerSearchTests : IDisposable
     private string[] Runs() => File.Exists(Log) ? File.ReadAllLines(Log) : Array.Empty<string>();
 
     /// <summary>A compiler in the next folder of the lookup that answers with this version line and this target.</summary>
-    private string Compiler(string name, string version, string triple)
+    private string Compiler(string name, string version, string triple) => CompilerIn(Folder(), name, version, triple);
+
+    /// <summary>The next folder of the lookup, empty.</summary>
+    private string Folder() => Directory.CreateDirectory(Path.Combine(_root, (++_folders).ToString())).FullName;
+
+    /// <summary>A compiler in a folder, beside the ones that are there, as a distribution installs gcc-13 and gcc-14 in one.</summary>
+    private string CompilerIn(string folder, string name, string version, string triple)
     {
-        string folder = Directory.CreateDirectory(Path.Combine(_root, (++_folders).ToString())).FullName;
         string path = Path.Combine(folder, name);
         File.WriteAllText(path,
             "#!/bin/sh\n" +
@@ -275,6 +285,240 @@ public sealed class CompilerSearchTests : IDisposable
         Assert.Equal(first, search.For(x64)?.CompilerPath);
         Assert.NotNull(search.For(x64)!.CannotBuildFor(x64));
         Assert.Equal(1, search.Described);
+    }
+
+    // ---- A compiler that is named with its version (gcc-14) ---------------------------------------
+
+    /// <summary>A lookup with the files that may be more compilers of the name: the name with a version behind it.</summary>
+    private CToolchainLocator.CompilerSearch Search(CCompilerKind kind, string machine, string? pinned, string[] candidates, IEnumerable<string> withVersion) =>
+        new(kind, pinned, candidates, everyOne: true, Platform(machine), _notes, "", withVersion);
+
+    private static CS2X.Core.Targets.CompilerVersion Version(string text) => Assert.IsType<CS2X.Core.Targets.CompilerVersion>(CS2X.Core.Targets.CompilerVersion.Parse(text));
+
+    [Fact]
+    public void A_version_names_the_newest_compiler_that_says_it_is_of_that_version()
+    {
+        OnLinuxOnly();
+
+        // A machine with four GCCs in one folder of PATH, as a distribution installs them, and one more in another.
+        string system = Folder();
+        string gcc = CompilerIn(system, "gcc", "gcc (Ubuntu 13.2.0-23ubuntu4) 13.2.0", X64);
+        string gcc12 = CompilerIn(system, "gcc-12", "gcc-12 (Ubuntu 12.3.0-17ubuntu1) 12.3.0", X64);
+        string gcc14 = CompilerIn(system, "gcc-14", "gcc-14 (Ubuntu 14.2.0-4ubuntu2) 14.2.0", X64);
+        CompilerIn(system, "gcc-ar", "GNU ar (GNU Binutils for Ubuntu) 2.42", X64);
+        CompilerIn(system, "x86_64-linux-gnu-gcc-14", "x86_64-linux-gnu-gcc-14 (Ubuntu 14.2.0-4ubuntu2) 14.2.0", X64);
+
+        // What a compiler says decides, never the name of its file: this "gcc-15" is a GCC 14, and the newest one.
+        string other = Folder();
+        string named15 = CompilerIn(other, "gcc-15", "gcc (GCC) 14.3.0", X64);
+        string[] path = { system, other };
+        CToolchainLocator.CompilerSearch search = Search(CCompilerKind.Gcc, "linux-standard-6 x64", null,
+            path.Select(folder => Path.Combine(folder, "gcc")).ToArray(), CToolchainLocator.FilesWithVersion(path, "gcc"));
+
+        Assert.Equal(named15, search.ForVersion(Version("14"), null)?.CompilerPath);
+        Assert.Equal(gcc14, search.ForVersion(Version("14.2"), null)?.CompilerPath);
+        Assert.Equal(gcc14, search.ForVersion(Version("14.2.0"), null)?.CompilerPath);
+        Assert.Equal(named15, search.ForVersion(Version("14.3"), null)?.CompilerPath);
+        Assert.Equal(gcc, search.ForVersion(Version("13"), null)?.CompilerPath);
+        Assert.Equal(gcc12, search.ForVersion(Version("12.3.0"), Platform("linux-standard-6 x64"))?.CompilerPath);
+
+        // A version none of them has is no compiler: not the nearest one, and not the one of the name alone.
+        Assert.Null(search.ForVersion(Version("15"), null));
+        Assert.Null(search.ForVersion(Version("14.1"), null));
+        Assert.Null(search.ForVersion(Version("14.2.1"), null));
+        Assert.Null(search.ForVersion(Version("1"), null));
+        Assert.Null(search.ForVersion(Version("13.2.0.1"), null));
+
+        // The compilers a version can name, in the order of the lookup, and what an error says of them.
+        IReadOnlyList<CToolchain> every = search.EveryVersion();
+        Assert.Equal(new[] { gcc, gcc12, gcc14, named15 }, every.Select(each => each.CompilerPath));
+        Assert.Equal(
+            $"The versions of GCC on this machine are: 13.2.0 ({gcc}); 12.3.0 ({gcc12}); 14.2.0 ({gcc14}); 14.3.0 ({named15}).",
+            CToolchainLocator.VersionsFound("gcc", every, search.Pinned));
+
+        // Every one was run once, for its version and its target, and no file that is not the name with a version was run at all.
+        Assert.Equal(4, search.Described);
+        Assert.Equal(8, Runs().Length);
+        Assert.All(new[] { gcc, gcc12, gcc14, named15 }, file => Assert.Equal(new[] { file + " --version", file + " -dumpmachine" }, Runs().Where(run => run.StartsWith(file + " ", StringComparison.Ordinal))));
+        Assert.Empty(_notes);
+
+        // The name alone is what it was: the first one on PATH.
+        Assert.Same(every[0], search.ForMachine());
+        Assert.Same(every[0], search.For(Platform("linux-standard-6 x64")));
+        Assert.Equal(new[] { every[0] }, search.All());
+        Assert.Equal(8, Runs().Length);
+    }
+
+    [Fact]
+    public void Of_two_compilers_of_one_version_the_first_in_the_order_of_the_lookup_is_used()
+    {
+        OnLinuxOnly();
+        string first = Compiler("gcc-14", "gcc (GCC) 14.2.0", X64);
+        string second = Compiler("gcc-14", "gcc (Other) 14.2.0", X64);
+        string third = Compiler("gcc", "gcc (Third) 14.2.0", X64);
+
+        // The compilers of the name alone come first, then the files with a version, each in the order of PATH.
+        Assert.Equal(third, Search(CCompilerKind.Gcc, "linux-standard-6 x64", null, new[] { third }, new[] { first, second }).ForVersion(Version("14"), null)?.CompilerPath);
+        Assert.Equal(first, Search(CCompilerKind.Gcc, "linux-standard-6 x64", null, Array.Empty<string>(), new[] { first, second }).ForVersion(Version("14.2"), null)?.CompilerPath);
+        Assert.Equal(second, Search(CCompilerKind.Gcc, "linux-standard-6 x64", null, Array.Empty<string>(), new[] { second, first }).ForVersion(Version("14.2.0"), null)?.CompilerPath);
+    }
+
+    [Fact]
+    public void A_version_for_a_platform_is_the_newest_compiler_of_it_that_builds_for_the_platform()
+    {
+        OnLinuxOnly();
+        string forX64 = Compiler("gcc", "gcc (GCC) 14.1.0", X64);
+        string forArm64 = Compiler("gcc-14", "gcc (GCC) 14.3.0", Arm64);
+        string newerForX64 = Compiler("gcc-14", "gcc (GCC) 14.2.0", X64);
+        string olderForArm64 = Compiler("gcc-14", "gcc (GCC) 14.2.0", Arm64);
+        CToolchainLocator.CompilerSearch search = Search(CCompilerKind.Gcc, "linux-standard-6 x64", null, new[] { forX64 }, new[] { forArm64, newerForX64, olderForArm64 });
+
+        // Without a platform it is for this machine: the newest of all builds for another processor and is passed over.
+        Assert.Equal(newerForX64, search.ForVersion(Version("14"), null)?.CompilerPath);
+        Assert.Equal(newerForX64, search.ForVersion(Version("14"), Platform("linux-standard-7 x64"))?.CompilerPath);
+        Assert.Equal(forX64, search.ForVersion(Version("14.1"), null)?.CompilerPath);
+
+        // For the platform of the other processor it is the newest one that builds for that.
+        NativePlatform arm64 = Platform("linux-embedded-6 arm64");
+        Assert.Equal(forArm64, search.ForVersion(Version("14"), arm64)?.CompilerPath);
+        Assert.Equal(olderForArm64, search.ForVersion(Version("14.2"), arm64)?.CompilerPath);
+        Assert.Null(search.ForVersion(Version("14"), arm64)!.CannotBuildFor(arm64));
+
+        // A version whose compilers all build for another processor is the newest of them, which says why it cannot;
+        // a compiler of another version that could is not used in its place.
+        NativePlatform riscV = Platform("linux-standard-6 riscv64");
+        CToolchain? none = search.ForVersion(Version("14"), riscV);
+        Assert.Equal(forArm64, none?.CompilerPath);
+        Assert.StartsWith("gcc cannot build for platform 'linux-standard-6 riscv64': this compiler is set up for arm64, the platform is riscv64.", none!.CannotBuildFor(riscV));
+        CToolchain? onlyX64 = search.ForVersion(Version("14.1"), arm64);
+        Assert.Equal(forX64, onlyX64?.CompilerPath);
+        Assert.StartsWith("gcc cannot build for platform 'linux-embedded-6 arm64': this compiler is set up for x64, the platform is arm64.", onlyX64!.CannotBuildFor(arm64));
+
+        // All of that asked each compiler once.
+        Assert.Equal(4, search.Described);
+        Assert.Equal(8, Runs().Length);
+    }
+
+    [Fact]
+    public void A_compiler_that_is_there_under_its_name_and_under_the_name_with_its_version_is_run_once()
+    {
+        OnLinuxOnly();
+
+        // "gcc" is a link to "gcc-14" on most systems, and /bin is /usr/bin.
+        string system = Folder();
+        string gcc14 = CompilerIn(system, "gcc-14", "gcc-14 (Debian 14.2.0-19) 14.2.0", X64);
+        string gcc = Path.Combine(system, "gcc");
+        File.CreateSymbolicLink(gcc, gcc14);
+        string link = Path.Combine(_root, "link");
+        Directory.CreateSymbolicLink(link, system);
+        string[] path = { system, link };
+        CToolchainLocator.CompilerSearch search = Search(CCompilerKind.Gcc, "linux-standard-6 x64", null,
+            path.Select(folder => Path.Combine(folder, "gcc")).ToArray(), CToolchainLocator.FilesWithVersion(path, "gcc"));
+
+        // One compiler, under the name the lookup of the name alone found it by.
+        CToolchain? found = search.ForVersion(Version("14"), null);
+        Assert.Equal(gcc, found?.CompilerPath);
+        Assert.Same(found, search.ForMachine());
+        Assert.Equal(new[] { found! }, search.EveryVersion());
+        Assert.Equal(1, search.Described);
+        Assert.Equal(new[] { gcc + " --version", gcc + " -dumpmachine" }, Runs());
+    }
+
+    [Fact]
+    public void A_compiler_named_by_a_variable_is_the_only_one_for_a_version_too()
+    {
+        OnLinuxOnly();
+        string pinned = Compiler("my-gcc", "gcc (GCC) 13.2.0", X64);
+        string onPath = Compiler("gcc", "gcc (GCC) 14.1.0", X64);
+        string withVersion = Compiler("gcc-14", "gcc (GCC) 14.2.0", X64);
+        CToolchainLocator.CompilerSearch search = Search(CCompilerKind.Gcc, "linux-standard-6 x64", pinned, new[] { onPath }, new[] { withVersion });
+
+        // The version it has names it, by any number of its numbers.
+        CToolchain? found = search.ForVersion(Version("13"), null);
+        Assert.Equal(pinned, found?.CompilerPath);
+        Assert.Same(found, search.ForVersion(Version("13.2.0"), Platform("linux-standard-6 x64")));
+        Assert.Same(found, search.ForMachine());
+
+        // Another version names nothing, although the machine has such a GCC: the variable says which GCC there is.
+        Assert.Null(search.ForVersion(Version("14"), null));
+        Assert.Null(search.ForVersion(Version("14.2"), null));
+        Assert.True(search.Pinned);
+        Assert.Equal(new[] { found! }, search.EveryVersion());
+        Assert.Equal($"The variable CS2X_GCC names the one GCC there is, and it is 13.2.0 ({pinned}).", CToolchainLocator.VersionsFound("gcc", search.EveryVersion(), search.Pinned));
+
+        // Nothing else was run.
+        Assert.Equal(1, search.Described);
+        Assert.Equal(new[] { pinned + " --version", pinned + " -dumpmachine" }, Runs());
+    }
+
+    [Fact]
+    public void The_lookup_of_a_name_alone_never_looks_at_the_files_with_a_version()
+    {
+        OnLinuxOnly();
+        string first = Gcc(X64);
+        string second = Gcc(X64);
+        string withVersion = Compiler("gcc-14", "gcc (GCC) 14.2.0", Arm64);
+        int listed = 0;
+        IEnumerable<string> Listed()
+        {
+            listed++;
+            yield return withVersion;
+        }
+        CToolchainLocator.CompilerSearch search = Search(CCompilerKind.Gcc, "linux-standard-6 x64", null, new[] { first, second }, Listed());
+
+        // For this machine, for a platform it builds for, for one no compiler of the name builds for (the lookup goes to
+        // its end, and there it ends), and every compiler of the name: as cheap as it was.
+        NativePlatform arm64 = Platform("linux-standard-6 arm64");
+        Assert.Equal(first, search.ForMachine()?.CompilerPath);
+        Assert.Equal(1, search.Described);
+        Assert.Equal(first, search.For(Platform("linux-standard-6 x64"))?.CompilerPath);
+        Assert.Equal(1, search.Described);
+        Assert.Equal(first, search.For(arm64)?.CompilerPath);
+        Assert.NotNull(search.For(arm64)!.CannotBuildFor(arm64));
+        Assert.Equal(2, search.All().Count);
+        Assert.Equal(2, search.Described);
+        Assert.Equal(0, listed);
+        Assert.DoesNotContain(Runs(), run => run.StartsWith(withVersion, StringComparison.Ordinal));
+
+        // Only a version makes the lookup go further, once.
+        Assert.Equal(withVersion, search.ForVersion(Version("14"), arm64)?.CompilerPath);
+        Assert.Equal(withVersion, search.ForVersion(Version("14.2"), arm64)?.CompilerPath);
+        Assert.Equal(1, listed);
+        Assert.Equal(3, search.Described);
+
+        // And the name alone stays what it was after it: the file with a version is no compiler of the name alone.
+        Assert.Equal(first, search.For(arm64)?.CompilerPath);
+        Assert.Equal(2, search.All().Count);
+    }
+
+    [Fact]
+    public void A_file_with_a_version_in_its_name_that_is_not_the_compiler_is_passed_over_with_a_note()
+    {
+        OnLinuxOnly();
+        string broken = Path.Combine(Folder(), "clang-19");
+        File.WriteAllText(broken, "#!/bin/sh\nexit 1\n");
+        File.SetUnixFileMode(broken, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        string clang = Compiler("clang", "Ubuntu clang version 18.1.3 (1ubuntu1)", X64);
+        string clang19 = Compiler("clang-19", "Ubuntu clang version 19.1.1 (1ubuntu1~24.04.2)", X64);
+        string clang20 = Compiler("clang-20", "Ubuntu clang version 20.1.2 (0ubuntu1)", X64);
+        CToolchainLocator.CompilerSearch search = Search(CCompilerKind.Clang, "linux-standard-6 x64", null, new[] { clang }, new[] { broken, clang19, clang20, Path.Combine(_root, "nothing", "clang-21") });
+
+        Assert.Equal(clang19, search.ForVersion(Version("19"), null)?.CompilerPath);
+        Assert.Equal(clang20, search.ForVersion(Version("20.1"), null)?.CompilerPath);
+        Assert.Equal(clang, search.ForVersion(Version("18.1.3"), null)?.CompilerPath);
+        Assert.Null(search.ForVersion(Version("21"), null));
+        Assert.Equal(new[] { $"clang: '{broken}' exists but did not run." }, _notes);
+        Assert.Equal(
+            $"The versions of Clang on this machine are: 18.1.3 ({clang}); 19.1.1 ({clang19}); 20.1.2 ({clang20}).",
+            CToolchainLocator.VersionsFound("clang", search.EveryVersion(), search.Pinned));
+
+        // A "gcc-14" that is Clang is no GCC 14.
+        _notes.Clear();
+        string notGcc = Compiler("gcc-14", "clang version 14.0.0", X64);
+        CToolchainLocator.CompilerSearch gcc = Search(CCompilerKind.Gcc, "linux-standard-6 x64", null, Array.Empty<string>(), new[] { notGcc });
+        Assert.Null(gcc.ForVersion(Version("14"), null));
+        Assert.Equal(new[] { $"gcc: '{notGcc}' is Clang (clang version 14.0.0), not GCC." }, _notes);
+        Assert.Equal("No GCC was found on this machine.", CToolchainLocator.VersionsFound("gcc", gcc.EveryVersion(), gcc.Pinned));
     }
 
     // ---- The compilers of this machine ------------------------------------------------------------

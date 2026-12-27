@@ -490,6 +490,10 @@ public static class Program
         // version; with the option and without a version, the version is the one of the API.
         GraphicsApi? graphicsApi = BuildSelection.ResolveGraphicsApi(target, Targets, graphicsApiWord, compiler, null, out _, out selectionError);
         if (selectionError == null && !ReferenceEquals(target, CCompiler.Target)) compiler = BuildSelection.ResolveCompiler(target, compiler, namesAreOpen: false, out standard, out selectionError);
+        // A C compiler may be named with its version (gcc-14, msvc-14.29): the name is the compiler, as it is without one,
+        // and the version says which one of this machine builds. The compiler of a hosted platform has no version.
+        CompilerVersion? compilerVersion = null;
+        if (selectionError == null && ReferenceEquals(target, CCompiler.Target)) compiler = BuildSelection.ResolveCompiler(target, compiler, namesAreOpen: true, out _, out compilerVersion, out selectionError);
         if (selectionError == null) emitterOptions.Platform = BuildSelection.ResolvePlatform(target, Targets, platformName, architectureWord, out byArchitecture, out selectionError);
         standard ??= byArchitecture;
         // The version of each stage, for HLSL alone: a stage that names none has the one of "--arch", and without that
@@ -643,6 +647,8 @@ public static class Program
             ? new[] { CToolchainLocator.HostedNote(hosted) }.Where(note => note.Length > 0)
             : CToolchainLocator.SearchNotes;
         CToolchain? toolchain;
+        // What a version that names no compiler of this machine says: the versions the machine has.
+        string? versionNotFound = null;
         if (compiler == "auto")
         {
             // The first compiler that can build for the platform, one whose libraries are made for its system before one
@@ -659,12 +665,17 @@ public static class Program
                 Console.Error.WriteLine("cs2x: " + notFor);
                 return ExitBuildError;
             }
-            toolchain = CToolchainLocator.Find(compiler, platform);
+            // With its version it is the newest compiler of that version, and never another one: the choice a platform makes
+            // among the compilers of a name (the Visual C++ of its time, the first on PATH) is for a name without a version.
+            toolchain = compilerVersion == null
+                ? CToolchainLocator.Find(compiler, platform)
+                : CToolchainLocator.Find(compiler, compilerVersion, platform, out versionNotFound);
         }
         if (toolchain == null)
         {
             Console.Error.WriteLine(compiler == "auto"
                 ? (platform is HostedPlatform ? $"cs2x: the C compiler for platform '{platform.FullName}' was not found." : "cs2x: no C compiler was found.")
+                : compilerVersion != null ? $"cs2x: C compiler '{compiler}-{compilerVersion}' was not found. {versionNotFound}"
                 : $"cs2x: C compiler '{compiler}' was not found.");
             foreach (string note in SearchNotes()) Console.Error.WriteLine("  " + note);
             return ExitBuildError;
@@ -697,7 +708,8 @@ public static class Program
         {
             if (toolchain.ChoiceNote is string choice) Console.WriteLine("cs2x: note: " + char.ToLowerInvariant(choice[0]) + choice.Substring(1));
             if (toolchain.OlderPlatformNote(platform) is string olderPlatform) Console.WriteLine("cs2x: note: " + olderPlatform);
-            Console.WriteLine($"cs2x: built {built.ExecutablePath} with {toolchain.Name}");
+            // A compiler that was named with its version says the whole version that built.
+            Console.WriteLine($"cs2x: built {built.ExecutablePath} with {(compilerVersion != null ? toolchain.NameAndVersion : toolchain.Name)}");
             if (built.HostPage != null) Console.WriteLine($"cs2x: {built.HostPage} loads the program in its host");
         }
 
@@ -1409,6 +1421,31 @@ public static class Program
             }
         }
 
+        // What a compiler that is named with its version is chosen from: every GCC and Clang of the machine (on Linux also
+        // the files of PATH that are the name with a version, gcc-14), each with the version it says it has.
+        var versions = new List<string>();
+        foreach (string name in new[] { "gcc", "clang" })
+        {
+            foreach (CToolchain each in CToolchainLocator.FindEvery(name))
+            {
+                versions.Add($"  {name} {(each.ToolVersion.Count > 0 ? CompilerVersion.TextOf(each.ToolVersion) : "of an unknown version")}: {each.CompilerPath}; builds for {PlatformCatalog.SystemName(each.OperatingSystem)}, " +
+                    string.Join(" and ", new[] { each.Architecture }.Concat(each.OtherArchitectures).Select(PlatformCatalog.ArchitectureName)));
+            }
+        }
+        foreach (IGrouping<Version, MsvcSetup> toolset in setups.GroupBy(setup => setup.ToolsVersion)) versions.Add($"  msvc {toolset.Key}: {string.Join(", ", toolset.Select(setup => setup.Product).Distinct())}");
+
+        // A Visual C++ that CS2X_VCVARS names is the only one, and the one a version has to name.
+        if (setups.Count == 0 && toolchains.FirstOrDefault(each => each.Kind == CCompilerKind.Msvc) is { ToolVersion.Count: > 0 } pinned)
+        {
+            versions.Add($"  msvc {CompilerVersion.TextOf(pinned.ToolVersion)}: the one the variable CS2X_VCVARS names");
+        }
+        if (versions.Count > 0)
+        {
+            Console.WriteLine();
+            Console.WriteLine("Compilers by version (a version behind the name names one: --compiler gcc-14, clang-20.1, msvc-14 or msvc-14.44; by as many numbers as are given, the newest that builds for the platform, and no other):");
+            foreach (string line in versions) Console.WriteLine(line);
+        }
+
         // The compilers of the hosted platforms: one each, found through its SDK.
         var hostedShown = new List<string>();
         var hostedLines = new List<string>();
@@ -1552,6 +1589,13 @@ public static class Program
             {
                 Console.WriteLine($"For the target {target.Name} with --compiler {own.Key}, --arch {target.Architecture}, and no --arch, is {target.WordOf(own.Value)} ({own.Value.Description}).");
             }
+            // A compiler that is a tool of several versions on one machine: its version behind its name names one (CompilerVersion).
+            if (target.CompilersHaveVersions)
+            {
+                Console.WriteLine($"For the target {target.Name}, --compiler {string.Join(", ", target.Compilers)} may each have the version of the compiler behind the name, in numbers " +
+                    $"({target.Compilers[0]}-14, {target.Compilers[^1]}-14.44): by as many numbers as are given, the newest compiler of that version on this machine that builds for the platform, and no other. " +
+                    "Run 'cs2x toolchains' for the versions this machine has.");
+            }
         }
         foreach (Target target in Targets)
         {
@@ -1680,7 +1724,16 @@ public static class Program
                                          from it. It means the same for every target.
                                          gcc, clang, msvc or auto: C source, and a native
                                          program built from it. Without the option: C source
-                                         alone.
+                                         alone. Each of the three is also named with the
+                                         version of the compiler behind it, in numbers: gcc-14,
+                                         clang-20, msvc-14, msvc-14.44. That is the newest
+                                         compiler of the machine whose own version begins with
+                                         those numbers (msvc-14 is any 14.x, msvc-14.44 any
+                                         14.44.x; for msvc the number is the one of the
+                                         compiler toolset, not of Visual Studio or of cl), and
+                                         when the machine has none the build ends with the
+                                         versions it has: no other compiler is used in its
+                                         place. 'cs2x toolchains' lists the versions.
                                          javac, or javac-25: Java source, one .java file for each
                                          C# type, and <project>.jar, which a Java virtual machine
                                          runs, built by the Java compiler of a JDK 25 or later

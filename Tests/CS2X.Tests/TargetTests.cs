@@ -74,6 +74,9 @@ public sealed class TargetTests
     [InlineData("gcc", "c")]
     [InlineData("clang", "c")]
     [InlineData("MSVC", "c")]
+    [InlineData("gcc-14", "c")] // a C compiler with its version is that C compiler
+    [InlineData("clang-20.1", "c")]
+    [InlineData("MSVC-14.29", "c")]
     [InlineData("tcc", "c")] // a C compiler CS2X does not know by name is still a C compiler
     [InlineData("python", "c")] // the name of a language is no compiler: the Python that runs a program is cpython
     [InlineData("javac", "java")]
@@ -587,7 +590,9 @@ public sealed class TargetTests
     [InlineData("all")] // "--compiler all" built with every compiler found, once: a name no compiler has
     [InlineData("bsc")]
     [InlineData("tcc")]
-    [InlineData("MSVC-2022")] // a C compiler has no version in its name
+    [InlineData("MSVC-vs2022")] // the version of a C compiler is numbers alone
+    [InlineData("emcc-3")] // the compiler of a hosted platform has no version
+    [InlineData("auto-14")]
     [InlineData("hlsl-5.0")] // the version of a language, which is an architecture
     [InlineData("win-11")] // a platform
     [InlineData("vulkan")] // a graphics API
@@ -600,26 +605,42 @@ public sealed class TargetTests
             TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(new[] { Project, "-o", directory, "--compiler", word }.Concat(more).ToArray());
 
             Assert.Equal(2, refused.ExitCode);
-            Assert.Equal($"cs2x: unknown compiler '{word}' (--compiler). The compilers are: {EveryCompiler}. Run 'cs2x targets' for what each target is.\n", refused.Error);
+            Assert.Equal($"cs2x: unknown compiler '{word}' (--compiler). {HintOf(word)}The compilers are: {EveryCompiler}. Run 'cs2x targets' for what each target is.\n", refused.Error);
             Assert.Equal("", refused.Output);
             Assert.False(Directory.Exists(directory), "A rejected command line must not write anything.");
         }
         Assert.Equal(refusedBy(word), BuildSelection.UnknownCompiler(CS2X.CLI.Program.Targets, word.ToUpperInvariant()));
 
-        static string refusedBy(string word) => $"unknown compiler '{word.ToUpperInvariant()}' (--compiler). The compilers are: {EveryCompiler}. Run 'cs2x targets' for what each target is.";
+        static string refusedBy(string word) => $"unknown compiler '{word.ToUpperInvariant()}' (--compiler). {HintOf(word)}The compilers are: {EveryCompiler}. Run 'cs2x targets' for what each target is.";
     }
 
+    /// <summary>What the C target says of a word that begins as msvc and is no compiler, with the space behind it; nothing for any other word of the theory above.</summary>
+    private static string HintOf(string word) => word.StartsWith("msvc", StringComparison.OrdinalIgnoreCase) ? MsvcHint + " " : "";
+
+    private const string GccHint = "A GCC of another name or at another place is named by the full path of its executable in the variable CS2X_GCC, with --compiler gcc. One of a version is named by its numbers alone, as gcc-14.";
+    private const string ClangHint = "A Clang of another name or at another place is named by the full path of its executable in the variable CS2X_CLANG, with --compiler clang. One of a version is named by its numbers alone, as clang-20.";
+    private const string EitherHint = "A GCC or Clang of another name or at another place is named by the full path of its executable in the variable CS2X_GCC or CS2X_CLANG, with --compiler gcc or clang. One of a version is named by its numbers alone, as gcc-14 or clang-20.";
+    private const string MsvcHint = "A Visual C++ of a version is named by the numbers of its compiler toolset alone, as msvc-14 or msvc-14.44; another one is named by the full path of its vcvars64.bat in the variable CS2X_VCVARS, with --compiler msvc.";
+
     [Theory]
-    [InlineData("gcc-14", "A GCC of another name or at another place is named by the full path of its executable in the variable CS2X_GCC, with --compiler gcc.")]
-    [InlineData("GCC-15", "A GCC of another name or at another place is named by the full path of its executable in the variable CS2X_GCC, with --compiler gcc.")]
-    [InlineData("riscv64-linux-gnu-gcc", "A GCC of another name or at another place is named by the full path of its executable in the variable CS2X_GCC, with --compiler gcc.")]
-    [InlineData("/usr/bin/gcc-14", "A GCC of another name or at another place is named by the full path of its executable in the variable CS2X_GCC, with --compiler gcc.")]
-    [InlineData("clang-18", "A Clang of another name or at another place is named by the full path of its executable in the variable CS2X_CLANG, with --compiler clang.")]
-    [InlineData("C:\\LLVM\\bin\\clang.exe", "A Clang of another name or at another place is named by the full path of its executable in the variable CS2X_CLANG, with --compiler clang.")]
-    [InlineData("/opt/tools/cc", "A GCC or Clang of another name or at another place is named by the full path of its executable in the variable CS2X_GCC or CS2X_CLANG, with --compiler gcc or clang.")]
+    [InlineData("gcc-14x", GccHint)] // a version is numbers alone
+    [InlineData("GCC-", GccHint)]
+    [InlineData("gcc-14.", GccHint)]
+    [InlineData("gcc-.2", GccHint)]
+    [InlineData("gcc-14-base", GccHint)]
+    [InlineData("riscv64-linux-gnu-gcc", GccHint)]
+    [InlineData("x86_64-linux-gnu-gcc-14", GccHint)]
+    [InlineData("/usr/bin/gcc-14", GccHint)]
+    [InlineData("clang-cl", ClangHint)]
+    [InlineData("clang-18-rc1", ClangHint)]
+    [InlineData("C:\\LLVM\\bin\\clang.exe", ClangHint)]
+    [InlineData("/opt/tools/cc", EitherHint)]
+    [InlineData("msvc-v143", MsvcHint)]
+    [InlineData("msvc2022", MsvcHint)]
     public void A_C_compiler_of_another_name_or_place_is_refused_with_the_variable_that_names_it(string word, string hint)
     {
-        // "--compiler" takes the names gcc and clang alone, as it always did. Which GCC or Clang that is, a variable says.
+        // "--compiler" takes the names gcc, clang and msvc, each alone or with the version of the compiler in numbers
+        // (gcc-14: CompilerVersionTests). Which GCC or Clang another name or a path is, a variable says.
         string directory = FreshDirectory("compiler-other-name");
         TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(Project, "-o", directory, "--compiler", word);
 
@@ -630,7 +651,7 @@ public sealed class TargetTests
         Assert.Equal(hint, CCompiler.NotAName(word));
         Assert.Equal(hint, CCompiler.Target.CompilerHint!(word));
         Assert.All(CS2X.CLI.Program.Targets.Skip(1), target => Assert.Null(target.CompilerHint));
-        foreach (string none in new[] { "all", "bsc", "tcc", "python", "hlsl-5.0" }) Assert.Null(CCompiler.NotAName(none));
+        foreach (string none in new[] { "all", "bsc", "tcc", "python", "hlsl-5.0", "emcc-3", "auto-14" }) Assert.Null(CCompiler.NotAName(none));
     }
 
     [Theory]
@@ -658,7 +679,7 @@ public sealed class TargetTests
         // No word, "auto", each compiler with and without its version, the compilers of the hosted platforms, in any case;
         // and a compiler with a version its target does not have, which the target itself refuses with its versions.
         Assert.Null(BuildSelection.UnknownCompiler(CS2X.CLI.Program.Targets, null));
-        foreach (string word in new[] { "auto", "AUTO", "gcc", "Clang", "msvc", "emcc", "emcc-fastcomp", "nacl-gcc", "PNACL-CLANG", "js", "js-chrome-41", "javac", "javac-25", "cpython", "cpython-2.7", "CPython-3.4", "brightscript", "fxc", "DXC", "driver", "glslc", "javac-17", "cpython-3.13" })
+        foreach (string word in new[] { "auto", "AUTO", "gcc", "Clang", "msvc", "emcc", "emcc-fastcomp", "nacl-gcc", "PNACL-CLANG", "js", "js-chrome-41", "javac", "javac-25", "cpython", "cpython-2.7", "CPython-3.4", "brightscript", "fxc", "DXC", "driver", "glslc", "javac-17", "cpython-3.13", "gcc-14", "GCC-14.2.0", "clang-20", "msvc-14", "MSVC-14.29.30133", "msvc-2022" })
         {
             Assert.Null(BuildSelection.UnknownCompiler(CS2X.CLI.Program.Targets, word));
         }
