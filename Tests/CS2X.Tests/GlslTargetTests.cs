@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.RegularExpressions;
 using CS2X.Core;
+using CS2X.Core.Targets;
 using CS2X.Core.Tools;
 using CS2X.Emitter.GLSL;
 using CS2X.Shaders;
@@ -743,6 +744,174 @@ public sealed class GlslTargetTests
         CompilerDiagnostic error = Assert.Single(result.Diagnostics, diagnostic => diagnostic.IsError);
         Assert.Equal(GlslCompiler.EmitErrorId, error.Id);
         Assert.Contains("the pixel function reads 'UV' (TEXCOORD0), which the vertex function does not return.", error.Message);
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // The extensions (--target-extension): what GLSL ES 1.00 leaves to the graphics hardware
+    // ---------------------------------------------------------------------------------------------
+
+    private static readonly Regex Limit = new(@"//\s*limit:\s*(?<names>[a-z\- ]+?)\s*$", RegexOptions.Compiled);
+    private static readonly Regex Hint = new(@"or add '--target-extension (?<name>[a-z\-]+)', which builds it as it is, for the hardware that takes it\.$", RegexOptions.Compiled);
+
+    /// <summary>
+    /// Appendix A of the GLSL ES 1.00 specification lists what OpenGL ES 2.0 hardware may refuse
+    /// of the language. A build for that version has only what every hardware runs, and each
+    /// thing the appendix leaves open is an extension that is off until it is named: every line
+    /// of GlesLimits/Refused marked "limit:" is an error of a build without the extension the
+    /// mark names, once for each time it names it, with the line, and no other line is.
+    /// </summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData("gles-dynamic-loop")]
+    [InlineData("gles-while-loop")]
+    [InlineData("gles-dynamic-index")]
+    [InlineData("gles-dynamic-loop,gles-while-loop")]
+    [InlineData("gles-dynamic-loop,gles-dynamic-index")]
+    [InlineData("gles-while-loop,gles-dynamic-index")]
+    public void GLSL_ES_1_00_refuses_what_it_leaves_to_the_hardware_until_the_extension_is_named(string names)
+    {
+        const string project = "GlesLimits/Refused";
+        string[] on = names.Split(',', StringSplitOptions.RemoveEmptyEntries);
+        string file = Path.Combine(HlslTestEnvironment.ProjectDirectory(project), "Shaders.cs");
+        string[] lines = File.ReadAllLines(file);
+        var expected = new List<string>();
+        var marked = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = 0; i < lines.Length; i++)
+        {
+            Match match = Limit.Match(lines[i]);
+            if (!match.Success) continue;
+            foreach (string name in match.Groups["names"].Value.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+            {
+                marked.Add(name);
+                if (!on.Contains(name)) expected.Add($"line {i + 1}: {name}");
+            }
+        }
+        // The project has every extension of the target on some line.
+        Assert.Equal(GlslExtensions.All.Select(each => each.Name).OrderBy(name => name, StringComparer.Ordinal), marked.OrderBy(name => name, StringComparer.Ordinal));
+        Assert.NotEmpty(expected);
+
+        GlslCompileResult result = GlslTestEnvironment.TranspileWith(project, GlslTestEnvironment.Es100, on);
+        Assert.Null(result.Emit);
+        var actual = new List<string>();
+        foreach (CompilerDiagnostic diagnostic in result.Diagnostics.Where(diagnostic => diagnostic.IsError))
+        {
+            Assert.Equal(GlslCompiler.EmitErrorId, diagnostic.Id);
+            Assert.Equal(file, Path.GetFullPath(diagnostic.File!), ignoreCase: true);
+            Assert.StartsWith("Shader 'Limits.Refused': in 'Refused.", diagnostic.Message);
+            Assert.Contains("appendix A of its specification", diagnostic.Message);
+            Match hint = Hint.Match(diagnostic.Message);
+            Assert.True(hint.Success, diagnostic.Message);
+            actual.Add($"line {diagnostic.Line}: {hint.Groups["name"].Value}");
+        }
+        expected.Sort(StringComparer.Ordinal);
+        actual.Sort(StringComparer.Ordinal);
+        Assert.Equal(expected, actual);
+    }
+
+    [Fact]
+    public void GLSL_ES_1_00_says_what_it_refuses_and_which_extension_allows_it()
+    {
+        const string project = "GlesLimits/Refused";
+        GlslCompileResult result = GlslTestEnvironment.TranspileWith(project, GlslTestEnvironment.Es100);
+        string[] messages = result.Diagnostics.Where(diagnostic => diagnostic.IsError).Select(diagnostic => diagnostic.Message).ToArray();
+
+        const string loop = ". GLSL ES 1.00 makes graphics hardware run only a 'for' that counts to a constant (appendix A of its specification): one counter that is an int or a float, " +
+            "declared in the header with a constant, compared there with a constant, stepped there by ++, --, += or -= a constant, and not changed in the body. " +
+            "Write the loop that way with a 'break' in it, or add '--target-extension gles-dynamic-loop', which builds it as it is, for the hardware that takes it.";
+        foreach (string why in new[]
+        {
+            "has a condition that is not its counter compared with a constant ('i < 4')",
+            "starts its counter 'i' with a value that is no constant",
+            "does not declare one counter in its header ('for (int i = 0; ...')",
+            "does not step its counter with 'i++', 'i--', 'i += constant' or 'i -= constant' alone",
+            "changes its counter 'i' in its body"
+        })
+        {
+            Assert.Contains($"Shader 'Limits.Refused': in 'Refused.Loops': a 'for' loop {why}{loop}", messages);
+        }
+
+        foreach (string word in new[] { "while", "do" })
+        {
+            Assert.Contains($"Shader 'Limits.Refused': in 'Refused.Whiles': a '{word}' loop is used. GLSL ES 1.00 lets graphics hardware refuse 'while' and 'do' (appendix A of its specification): " +
+                "the one loop every OpenGL ES 2.0 runs is a 'for' that counts to a constant. Write the loop as such a 'for' with a 'break' in it, " +
+                "or add '--target-extension gles-while-loop', which builds it as it is, for the hardware that takes it.", messages);
+        }
+
+        const string index = "Use such an index, or add '--target-extension gles-dynamic-index', which builds it as it is, for the hardware that takes it.";
+        Assert.Contains("Shader 'Limits.Refused': in 'Refused.Indexes': the index 'at + 1' is used, which is made of more than constants and counters of 'for' loops. " +
+            "GLSL ES 1.00 lets graphics hardware refuse any other index of an array, a vector or a matrix, apart from one of a constant of the shader in a vertex function (appendix A of its specification). " + index, messages);
+        // A constant of the shader takes any index in what the vertex function alone runs (OfVertex), and not in what the pixel function runs.
+        Assert.Contains("Shader 'Limits.Refused': in 'Refused.OfBoth': the index 'Pick + 1' is used, which is made of more than constants and counters of 'for' loops, on a constant of the shader, in what the pixel function runs. " +
+            "GLSL ES 1.00 makes graphics hardware take such an index of a uniform in a vertex function alone (appendix A of its specification). " + index, messages);
+        Assert.DoesNotContain(messages, message => message.Contains("in 'Refused.OfVertex'", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void GLSL_ES_1_00_writes_what_it_leaves_to_the_hardware_as_it_is_with_the_extensions()
+    {
+        // The test projects are built with the extensions they need, GlesLimits/Refused with all of them (GlslTestEnvironment.Extensions).
+        string pixel = GlslTestEnvironment.Source("GlesLimits/Refused", "Refused", ShaderStage.Pixel, GlslTestEnvironment.Es100);
+        Assert.Contains("    for (int i = 0; i < Count; i++)\n", pixel);
+        Assert.Contains("    for (n = 0; n < 4; n++)\n", pixel);
+        Assert.Contains("    while (left > 0)\n", pixel);
+        Assert.Contains("    do\n", pixel);
+        Assert.Contains("    while (left < 2);\n", pixel);
+        Assert.Contains("weights[Pick]", pixel);
+        Assert.Contains("    float total = Table[Pick];\n", pixel);
+        // The extensions are of CS2X and not of GLSL: the source names none.
+        Assert.DoesNotContain("#extension", pixel);
+
+        // Every other version has all of it always, and is written the same without a name.
+        Assert.Contains("    while (left > 0)\n", GlslTestEnvironment.Source("GlesLimits/Refused", "Refused", ShaderStage.Pixel, "glsl-1.10"));
+        Assert.Contains("    while (left > 0)\n", GlslTestEnvironment.Source("GlesLimits/Refused", "Refused", ShaderStage.Pixel, "glsl-es-3.00"));
+    }
+
+    [Fact]
+    public void GLSL_ES_1_00_takes_the_loops_that_count_to_a_constant_without_an_extension()
+    {
+        // GlesLimits/Counted has no extension (GlslTestEnvironment.Extensions): every form of loop and index appendix A makes hardware take.
+        Assert.Empty(GlslTestEnvironment.Extensions("GlesLimits/Counted", GlslTestEnvironment.Es100));
+        string pixel = GlslTestEnvironment.Source("GlesLimits/Counted", "Counted", ShaderStage.Pixel, GlslTestEnvironment.Es100);
+        Assert.Contains("    for (int i = 0; i < 3; i++)\n", pixel);
+        Assert.Contains("    for (int i_2 = 2; i_2 >= 0; i_2--)\n", pixel);
+        Assert.Contains("    for (int i_3 = 0; i_3 != 4; i_3 += 2)\n", pixel);
+        Assert.Contains("    for (float f = 0.0; f <= 1.0; f += 0.5)\n", pixel);
+        Assert.Contains("    for (int i_4 = 3; i_4 > 0; i_4 -= 1)\n", pixel);
+        // "++i" is written as the specification has the step, "i++": nothing reads its value. The length of an array is its number.
+        Assert.Contains("    for (int i_5 = 0; i_5 < 3; i_5++)\n", pixel);
+        Assert.Contains("    for (int i_5 = 0; i_5 < 3; ++i_5)\n", GlslTestEnvironment.Source("GlesLimits/Counted", "Counted", ShaderStage.Pixel, "glsl-1.10"));
+        // An index of constants and counters, and of a field the source has as "const".
+        Assert.Contains("ViewProjection[i_5][j]) + mask[(i_5 + j) / 2];\n", pixel);
+        Assert.Contains("weights[Sizes_Last]", pixel);
+        // A constant of the shader with any index, in what the vertex function alone runs.
+        string vertex = GlslTestEnvironment.Source("GlesLimits/Counted", "Counted", ShaderStage.Vertex, GlslTestEnvironment.Es100);
+        Assert.Contains("    return ((Bones[bone] * position) * Table[Pick]) + (Bones[Pick][bone] * ViewProjection[bone].x);\n", vertex);
+    }
+
+    [Fact]
+    public void An_extension_is_refused_for_a_version_that_leaves_nothing_off()
+    {
+        foreach (TargetExtension extension in GlslExtensions.All)
+        {
+            Assert.Equal(new[] { GlslTestEnvironment.Es100 }, extension.Standards);
+            var fits = new GlslEmitterOptions { Version = GlslTestEnvironment.Find(GlslTestEnvironment.Es100) };
+            fits.Extensions.Add(extension.Name.ToUpperInvariant());
+            Assert.Null(GlslCompiler.CannotBuild(fits));
+
+            foreach (string version in GlslTestEnvironment.Versions().Where(each => each != GlslTestEnvironment.Es100))
+            {
+                var options = new GlslEmitterOptions { Version = GlslTestEnvironment.Find(version) };
+                options.Extensions.Add(extension.Name);
+                Assert.Equal($"extension '{extension.Name}' (--target-extension) is for glsl-es-1.00 alone, and the build is for {version}. It allows {extension.Description}: " +
+                    "only the specification of GLSL ES 1.00 lets graphics hardware refuse that (its appendix A), and every other version of GLSL and of GLSL ES has it without an extension.",
+                    GlslCompiler.CannotBuild(options));
+            }
+        }
+        Assert.Equal(new[] { "gles-dynamic-loop", "gles-while-loop", "gles-dynamic-index" }, GlslCompiler.Target.Extensions.Select(each => each.Name));
+
+        var unknown = new GlslEmitterOptions { Version = GlslTestEnvironment.Find(GlslTestEnvironment.Es100) };
+        unknown.Extensions.Add("gles-loops");
+        Assert.Equal("unknown extension 'gles-loops' (--target-extension). The extensions of the target glsl are: gles-dynamic-loop, gles-while-loop, gles-dynamic-index.", GlslCompiler.CannotBuild(unknown));
     }
 }
 

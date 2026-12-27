@@ -368,6 +368,84 @@ public sealed class GlslCommandLineTests
         }
     }
 
+    private const string OnlyEs100 = ": only the specification of GLSL ES 1.00 lets graphics hardware refuse that (its appendix A), and every other version of GLSL and of GLSL ES has it without an extension.\n";
+    private const string WithExtensions = "The targets with extensions are: glsl (--compiler driver or glslc) with gles-dynamic-loop, gles-while-loop, gles-dynamic-index.\n";
+    private const string ExtensionList = "The extensions of the target glsl are: gles-dynamic-loop, gles-while-loop, gles-dynamic-index.\n";
+
+    [Theory]
+    // An extension is for the version that leaves something off: every other version has it always.
+    [InlineData(new[] { "--compiler", "driver", "--arch", "glsl-3.30", "--target-extension", "gles-while-loop" },
+        "cs2x: extension 'gles-while-loop' (--target-extension) is for glsl-es-1.00 alone, and the build is for glsl-3.30. It allows 'while' and 'do' loops" + OnlyEs100)]
+    [InlineData(new[] { "--compiler", "driver", "--target", "gles-3.0", "--target-extension", "gles-dynamic-loop,gles-dynamic-index" },
+        "cs2x: extension 'gles-dynamic-loop' (--target-extension) is for glsl-es-1.00 alone, and the build is for glsl-es-3.00. It allows a 'for' loop that is not one counter, declared in its header with a constant, compared with a constant and stepped by a constant" + OnlyEs100)]
+    [InlineData(new[] { "--compiler", "glslc", "--target-extension", "GLES-Dynamic-Index" },
+        "cs2x: extension 'gles-dynamic-index' (--target-extension) is for glsl-es-1.00 alone, and the build is for glsl-4.50. It allows an index of an array, a vector or a matrix that is made of more than constants and counters of 'for' loops" + OnlyEs100)]
+    // A name that is none, and one that is empty.
+    [InlineData(new[] { "--compiler", "driver", "--arch", "glsl-es-1.00", "--target-extension", "gles-loop" },
+        "cs2x: unknown extension 'gles-loop' (--target-extension). It is --target-extension <name>[,<name>...]. " + ExtensionList)]
+    [InlineData(new[] { "--compiler", "driver", "--arch", "glsl-es-1.00", "--target-extension", "gles-while-loop,gles-dynamic-sampler" },
+        "cs2x: unknown extension 'gles-dynamic-sampler' (--target-extension). It is --target-extension <name>[,<name>...]. " + ExtensionList)]
+    [InlineData(new[] { "--compiler", "driver", "--arch", "glsl-es-1.00", "--target-extension", "gles-while-loop," },
+        "cs2x: option '--target-extension' has a name that is empty. It is --target-extension <name>[,<name>...]. " + ExtensionList)]
+    // A target without extensions, a shader target or not.
+    [InlineData(new[] { "--compiler", "fxc", "--target-extension", "gles-while-loop" }, "cs2x: option '--target-extension gles-while-loop' is not for the target 'hlsl', which has no extensions. " + WithExtensions)]
+    [InlineData(new[] { "--target-extension", "gles-while-loop" }, "cs2x: option '--target-extension gles-while-loop' is not for the target 'c', which has no extensions. " + WithExtensions)]
+    [InlineData(new[] { "--compiler", "javac", "--target-extension", "anything" }, "cs2x: option '--target-extension anything' is not for the target 'java', which has no extensions. " + WithExtensions)]
+    public void An_extension_the_build_cannot_have_is_refused(string[] options, string message)
+    {
+        string output = Fresh("extension-refused");
+        var arguments = new List<string> { Project("Simple"), "-o", output };
+        arguments.AddRange(options);
+        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(arguments.ToArray());
+        Assert.Equal(2, refused.ExitCode);
+        Assert.Equal("", refused.Output);
+        Assert.Equal(message, refused.Error);
+        Assert.False(Directory.Exists(output));
+    }
+
+    [Fact]
+    public void An_extension_is_off_until_the_command_line_names_it()
+    {
+        // GLSL ES 1.00 leaves loops and indexes to the graphics hardware (appendix A of its specification). Without the
+        // extensions a build has what every OpenGL ES 2.0 runs, and says every use of anything else, with its line.
+        string output = Fresh("extension-off");
+        string[] build = { Project("GlesLimits/Refused"), "-o", output, "--compiler", "driver", "--target", "gles-2.0" };
+        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(build);
+        Assert.Equal(1, refused.ExitCode);
+        Assert.Equal("", refused.Output);
+        string source = Path.Combine(Project("GlesLimits/Refused"), "Shaders.cs");
+        Assert.Contains($"{source}(82,13): error CS2X9001: Shader 'Limits.Refused': in 'Refused.Whiles': a 'while' loop is used. GLSL ES 1.00 lets graphics hardware refuse 'while' and 'do' (appendix A of its specification): " +
+            "the one loop every OpenGL ES 2.0 runs is a 'for' that counts to a constant. Write the loop as such a 'for' with a 'break' in it, " +
+            "or add '--target-extension gles-while-loop', which builds it as it is, for the hardware that takes it.\n", refused.Error);
+        Assert.EndsWith("cs2x: 24 error(s). No GLSL was generated.\n", refused.Error);
+        Assert.False(Directory.Exists(output) && Directory.EnumerateFiles(output).Any());
+
+        // Two of the three: what the third allows is still refused, and nothing else.
+        TestEnvironment.CommandLineResult two = TestEnvironment.CommandLine(build.Concat(new[] { "--target-extension", "gles-dynamic-loop,GLES-Dynamic-Index" }).ToArray());
+        Assert.Equal(1, two.ExitCode);
+        Assert.DoesNotContain("gles-dynamic-loop", two.Error);
+        Assert.DoesNotContain("gles-dynamic-index", two.Error);
+        Assert.EndsWith("cs2x: 2 error(s). No GLSL was generated.\n", two.Error);
+
+        // All three, in one value or in several: the shader is written as it is. The version is the one of the API, glsl-es-1.00.
+        TestEnvironment.CommandLineResult built = TestEnvironment.CommandLine(build.Concat(new[] { "--target-extension", "gles-dynamic-loop,GLES-Dynamic-Index", "--target-extension", "gles-while-loop" }).ToArray());
+        Assert.True(built.ExitCode == 0, built.Output + built.Error);
+        Assert.Equal("", built.Error);
+        string pixel = File.ReadAllText(Path.Combine(output, "Refused.frag")).Replace("\r\n", "\n");
+        Assert.StartsWith("#version 100\n", pixel);
+        Assert.Contains("    while (left > 0)\n", pixel);
+        Assert.Contains("    for (int i = 0; i < Count; i++)\n", pixel);
+        Assert.Contains("weights[Pick]", pixel);
+        Assert.True(File.Exists(Path.Combine(output, "Refused.shader")));
+
+        // What every OpenGL ES 2.0 runs needs no extension.
+        string counted = Fresh("extension-none");
+        TestEnvironment.CommandLineResult plain = TestEnvironment.CommandLine(Project("GlesLimits/Counted"), "-o", counted, "--compiler", "driver", "--arch", "glsl-es-1.00");
+        Assert.True(plain.ExitCode == 0, plain.Output + plain.Error);
+        Assert.Equal("", plain.Error);
+        Assert.True(File.Exists(Path.Combine(counted, "Counted.shader")));
+    }
+
     [Fact]
     public void An_error_of_a_shader_is_an_error_of_the_command_line()
     {

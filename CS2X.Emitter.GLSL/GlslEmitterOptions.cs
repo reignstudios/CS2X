@@ -55,6 +55,12 @@ public sealed class GlslEmitterOptions
     public bool Debug { get; set; }
 
     /// <summary>
+    /// The extensions that are on, by name (<see cref="GlslExtensions"/>): what "--target-extension"
+    /// names. Without one a build has only what every implementation of its version has to take.
+    /// </summary>
+    public ISet<string> Extensions { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
     /// The version of these options: the one named, or the one of the graphics API where its
     /// version is named ("--target gles-3.0": GLSL ES 3.00), or the default of the graphics API.
     /// </summary>

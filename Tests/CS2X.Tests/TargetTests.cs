@@ -706,7 +706,14 @@ public sealed class TargetTests
         string[] shaderTargets = { "hlsl", "glsl" };
         int apis = CS2X.CLI.Program.Targets.Where(target => shaderTargets.Contains(target.Name)).Sum(target => target.GraphicsApis.Count(api => api.Supported));
         Assert.Equal(33, apis);
-        Assert.Equal(apis + 2 * 4, targets.Output.Split("--target").Length - 1);
+        Assert.Equal(apis + 2 * 4, System.Text.RegularExpressions.Regex.Matches(targets.Output, "--target(?!-)").Count);
+        // "--target-extension" is there for the target that has extensions: each with what it allows and the version it is for.
+        Assert.Equal(new[] { "glsl" }, CS2X.CLI.Program.Targets.Where(target => target.Extensions.Count > 0).Select(target => target.Name));
+        Assert.Contains("\nFor the target glsl, --target-extension <name>[,<name>...] turns on what a build leaves off until it is named, because not every implementation has it:\n" +
+            "  --target-extension gles-dynamic-loop   a 'for' loop that is not one counter, declared in its header with a constant, compared with a constant and stepped by a constant; for glsl-es-1.00 alone\n" +
+            "  --target-extension gles-while-loop     'while' and 'do' loops; for glsl-es-1.00 alone\n" +
+            "  --target-extension gles-dynamic-index  an index of an array, a vector or a matrix that is made of more than constants and counters of 'for' loops; for glsl-es-1.00 alone\n", targets.Output);
+        Assert.Equal(1 + 3, targets.Output.Split("--target-extension").Length - 1);
         Assert.Contains("\nFor the target hlsl, --target names the graphics API the shaders are compiled for, always with its version, which says what --arch it takes:\n  --target d3d-8        Direct3D 8: hlsl-1.1; without --arch: hlsl-1.1; only when it is named\n  --target d3d-8.1      Direct3D 8.1: hlsl-1.1, hlsl-1.2, hlsl-1.3, hlsl-1.4; without --arch: hlsl-1.4; only when it is named\n  --target d3d-9        Direct3D 9: hlsl-1.1, hlsl-1.2, hlsl-1.3, hlsl-1.4, hlsl-2.0, hlsl-2.b, hlsl-2.a, hlsl-3.0; without --arch: hlsl-3.0\n  --target d3d-10       Direct3D 10: hlsl-4.0; without --arch: hlsl-4.0\n", targets.Output);
         Assert.Contains("\n  --target gles-3.0     OpenGL ES 3.0: glsl-es-1.00, glsl-es-3.00; without --arch: glsl-es-3.00\n", targets.Output);
         Assert.Contains("\n  --target vulkan-1.4   Vulkan 1.4: glsl-4.20, glsl-4.30, glsl-4.40, glsl-4.50, glsl-4.60, glsl-es-3.10, glsl-es-3.20; without --arch: glsl-4.50\n", targets.Output);

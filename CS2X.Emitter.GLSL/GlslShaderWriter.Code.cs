@@ -187,6 +187,16 @@ internal sealed partial class GlslShaderWriter
 
         private int _indent;
 
+        /// <summary>
+        /// The counters of the "for" loops the statement that is written stands in, of GLSL ES
+        /// 1.00 alone and only of a loop every OpenGL ES 2.0 runs (<see cref="NotCounted"/>):
+        /// what an index may be made of there besides constants.
+        /// </summary>
+        private readonly List<IRLocal> _counters = new();
+
+        /// <summary>Where the source has the statement that is written, for what is refused without ending the shader.</summary>
+        private IRSourceLocation? _location;
+
         /// <summary>True in a method or a constructor of a struct: "this" is the variable "self".</summary>
         private readonly bool _hasSelf;
 
@@ -306,6 +316,20 @@ internal sealed partial class GlslShaderWriter
 
         private void Statement(IRStatement statement)
         {
+            IRSourceLocation? outer = _location;
+            _location = statement.Location ?? outer;
+            try
+            {
+                Write(statement);
+            }
+            finally
+            {
+                _location = outer;
+            }
+        }
+
+        private void Write(IRStatement statement)
+        {
             switch (statement)
             {
                 case IRBlock block:
@@ -324,10 +348,12 @@ internal sealed partial class GlslShaderWriter
                     If(conditional, "if");
                     break;
                 case IRWhile loop:
+                    if (_w.LeavesOut(GlslExtensions.WhileLoop)) _w.Refuse(Error(NoWhile("while")), loop.Location ?? _location);
                     Line($"while ({Bare(Expression(loop.Condition))})");
                     Block(loop.Body);
                     break;
                 case IRDoWhile loop:
+                    if (_w.LeavesOut(GlslExtensions.WhileLoop)) _w.Refuse(Error(NoWhile("do")), loop.Location ?? _location);
                     Line("do");
                     Block(loop.Body);
                     Line($"while ({Bare(Expression(loop.Condition))});");
@@ -583,8 +609,147 @@ internal sealed partial class GlslShaderWriter
             }
         }
 
+        private static string NoWhile(string word)
+        {
+            return $"a '{word}' loop is used. GLSL ES 1.00 lets graphics hardware refuse 'while' and 'do' (appendix A of its specification): the one loop every OpenGL ES 2.0 runs is a 'for' that counts to a constant. " +
+                $"Write the loop as such a 'for' with a 'break' in it, or {GlslExtensions.Hint(GlslExtensions.WhileLoop)}";
+        }
+
+        /// <summary>
+        /// Why a "for" is not the loop every OpenGL ES 2.0 has to run, or null with its counter
+        /// where it is. Appendix A of the GLSL ES 1.00 specification (section 4) has the form:
+        /// one counter of the type int or float, declared in the header with a constant
+        /// ("int i = 0"); a condition that is the counter, one of &lt; &lt;= &gt; &gt;= == != and a
+        /// constant; a step that is ++, --, += constant or -= constant; and a body that does not
+        /// assign the counter or pass it as out or inout.
+        /// </summary>
+        private string? NotCounted(IRFor loop, out IRLocal? counter)
+        {
+            counter = null;
+            if (loop.Initializers.Count != 1
+                || loop.Initializers[0] is not IRLocalDeclaration { Initializer: not null } declaration
+                || !_scopes.TryGetValue(declaration.Local, out IRLocalScope? scope) || !ReferenceEquals(scope.For, loop))
+            {
+                return "does not declare one counter in its header ('for (int i = 0; ...')";
+            }
+            IRLocal local = declaration.Local;
+            string type = local.Type.Kind == IRTypeKind.Array ? "" : _w.TypeName(local.Type);
+            if (type != "int" && type != "float") return $"has the counter '{local.Name}' of the type '{local.Type.Name}', and a counter is an int or a float";
+            if (!IsConstant(declaration.Initializer!)) return $"starts its counter '{local.Name}' with a value that is no constant";
+            if (loop.Condition is not IRBinary { Operator: IRBinaryOperator.LessThan or IRBinaryOperator.LessThanOrEqual or IRBinaryOperator.GreaterThan or IRBinaryOperator.GreaterThanOrEqual or IRBinaryOperator.Equal or IRBinaryOperator.NotEqual } condition
+                || condition.Left is not IRLocalReference left || !ReferenceEquals(left.Local, local) || !IsConstant(condition.Right))
+            {
+                return $"has a condition that is not its counter compared with a constant ('{local.Name} < 4')";
+            }
+            bool stepped = loop.Increments.Count == 1 && loop.Increments[0] switch
+            {
+                IRIncrement increment => increment.Target is IRLocalReference target && ReferenceEquals(target.Local, local),
+                IRCompoundAssignment { Operator: IRBinaryOperator.Add or IRBinaryOperator.Subtract } compound => compound.Target is IRLocalReference target && ReferenceEquals(target.Local, local) && IsConstant(compound.Value),
+                _ => false
+            };
+            if (!stepped) return $"does not step its counter with '{local.Name}++', '{local.Name}--', '{local.Name} += constant' or '{local.Name} -= constant' alone";
+            if (IRWalk.AllExpressions(loop.Body).Any(each => IRWalk.Writes(each, local))) return $"changes its counter '{local.Name}' in its body";
+            counter = local;
+            return null;
+        }
+
+        /// <summary>
+        /// True for an expression GLSL ES 1.00 takes as a constant: a literal, a field the
+        /// source has as "const" (a static readonly field of numbers), the length of an array,
+        /// which is written as its number, and operators and conversions of those.
+        /// </summary>
+        private bool IsConstant(IRExpression expression) => IsMadeOf(expression, counters: false);
+
+        /// <summary>
+        /// True for what appendix A of the GLSL ES 1.00 specification (section 5) calls a
+        /// constant-index-expression: constants, counters of the loops around it, and
+        /// expressions made of both.
+        /// </summary>
+        private bool IsMadeOf(IRExpression expression, bool counters)
+        {
+            switch (expression)
+            {
+                case IRLiteral:
+                    return true;
+                case IRLocalReference local:
+                    return counters && _counters.Contains(local.Local);
+                case IRFieldAccess { Field: { IsStatic: true, IsReadOnly: true } } field:
+                    return field.Type.Kind is IRTypeKind.Primitive or IRTypeKind.Enum;
+                case IRCall { Method: { IsExtern: true, Name: "get_Length", DeclaringType.FullName: "System.Array" } }:
+                    // The length of an array is written as the number it is.
+                    return true;
+                case IRCast { Kind: IRCastKind.Numeric } cast:
+                    return IsMadeOf(cast.Operand, counters);
+                case IRUnary unary:
+                    return IsMadeOf(unary.Operand, counters);
+                case IRBinary binary:
+                    return IsMadeOf(binary.Left, counters) && IsMadeOf(binary.Right, counters);
+                case IRConditional conditional:
+                    return IsMadeOf(conditional.Condition, counters) && IsMadeOf(conditional.WhenTrue, counters) && IsMadeOf(conditional.WhenFalse, counters);
+                default:
+                    return false;
+            }
+        }
+
+        /// <summary>
+        /// GLSL ES 1.00 without the extension gles-dynamic-index: an index is made of constants
+        /// and counters of loops (appendix A, section 5), whatever is indexed, an array, a vector
+        /// or a matrix. The one exception is a constant of the shader (a uniform) in what the
+        /// vertex function runs, which is decided when the stage of the function is known.
+        /// <paramref name="written"/> is the index as the GLSL has it, for the message.
+        /// </summary>
+        private void CheckIndex(IRExpression indexed, IRExpression index, string written)
+        {
+            if (!_w.LeavesOut(GlslExtensions.DynamicIndex) || IsMadeOf(index, counters: true)) return;
+            string start = $"the index '{written}' is used, which is made of more than constants and counters of 'for' loops";
+            string end = $"Use such an index, or {GlslExtensions.Hint(GlslExtensions.DynamicIndex)}";
+            if (_function != null && IsOfConstant(indexed))
+            {
+                var refusal = new GlslRefusal(Error($"{start}, on a constant of the shader, in what the pixel function runs. GLSL ES 1.00 makes graphics hardware take such an index of a uniform in a vertex function alone (appendix A of its specification). {end}").Message, _location);
+                if (!_function.IndexesOfConstants.Contains(refusal)) _function.IndexesOfConstants.Add(refusal);
+                return;
+            }
+            _w.Refuse(Error($"{start}. GLSL ES 1.00 lets graphics hardware refuse any other index of an array, a vector or a matrix, apart from one of a constant of the shader in a vertex function (appendix A of its specification). {end}"), _location);
+        }
+
+        /// <summary>True for a constant of the shader or a part of one: what GLSL has as a uniform.</summary>
+        private bool IsOfConstant(IRExpression expression)
+        {
+            while (true)
+            {
+                switch (expression)
+                {
+                    case IRArrayElement element:
+                        expression = element.Array;
+                        continue;
+                    case IRCast { Kind: IRCastKind.Upcast } cast:
+                        expression = cast.Operand;
+                        continue;
+                    case IRCall { Instance: { } instance, Method.IsAccessor: true }:
+                        expression = instance;
+                        continue;
+                    case IRFieldAccess { Instance: { } instance } access when !access.Field.IsStatic && access.Field.DeclaringType.Kind != IRTypeKind.Class:
+                        expression = instance;
+                        continue;
+                    case IRFieldAccess { Instance: { } instance } access when !access.Field.IsStatic:
+                        return IsThis(instance) && _w._fields.TryGetValue(access.Field, out ShaderField? field) && field.Kind is FieldKind.Constant or FieldKind.Buffer;
+                    default:
+                        return false;
+                }
+            }
+        }
+
         private void For(IRFor loop)
         {
+            // GLSL ES 1.00: the loop every OpenGL ES 2.0 runs, or any loop with the extension that allows it.
+            IRLocal? counter = null;
+            if (_w._version.IsEs100 && NotCounted(loop, out counter) is string why && _w.LeavesOut(GlslExtensions.DynamicLoop))
+            {
+                _w.Refuse(Error($"a 'for' loop {why}. GLSL ES 1.00 makes graphics hardware run only a 'for' that counts to a constant (appendix A of its specification): one counter that is an int or a float, " +
+                    "declared in the header with a constant, compared there with a constant, stepped there by ++, --, += or -= a constant, and not changed in the body. " +
+                    $"Write the loop that way with a 'break' in it, or {GlslExtensions.Hint(GlslExtensions.DynamicLoop)}"), loop.Location ?? _location);
+            }
+
             // The header declares its locals when it declares nothing else and all are of one type; anything else stands before the loop.
             var parts = new List<string>();
             string? type = null;
@@ -621,8 +786,12 @@ internal sealed partial class GlslShaderWriter
 
             string condition = loop.Condition != null ? " " + Bare(Expression(loop.Condition)) : "";
             string increments = loop.Increments.Count > 0 ? " " + string.Join(", ", loop.Increments.Select(each => Bare(Expression(each)))) : "";
+            // The step of a counted loop of GLSL ES 1.00 is written as its specification has it: "i++", also for "++i", whose value nothing reads.
+            if (counter != null && loop.Increments[0] is IRIncrement step) increments = $" {_locals[counter]}{(step.IsDecrement ? "--" : "++")}";
             Line($"for ({header};{condition};{increments})");
+            if (counter != null) _counters.Add(counter);
             Block(loop.Body);
+            if (counter != null) _counters.Remove(counter);
         }
 
         private void Switch(IRSwitch switchStatement)
@@ -849,7 +1018,12 @@ internal sealed partial class GlslShaderWriter
                 case IRFieldAccess field:
                     return Field(field);
                 case IRArrayElement element:
-                    return $"{Expression(element.Array)}[{Bare(Expression(element.Index))}]";
+                    {
+                        string array = Expression(element.Array);
+                        string index = Bare(Expression(element.Index));
+                        CheckIndex(element.Array, element.Index, index);
+                        return $"{array}[{index}]";
+                    }
                 case IRCall call:
                     return Call(call);
                 case IRNewObject creation:
@@ -1183,7 +1357,9 @@ internal sealed partial class GlslShaderWriter
                 bool writes = method.Name.StartsWith("set_", StringComparison.Ordinal);
                 if (native == "[]")
                 {
-                    string element = $"{receiver}[{Bare(Expression(arguments[0]))}]";
+                    string index = Bare(Expression(arguments[0]));
+                    CheckIndex(call.Instance, arguments[0], index);
+                    string element = $"{receiver}[{index}]";
                     return writes ? $"({element} = {Bare(Expression(arguments[1]))})" : element;
                 }
                 string member = native.StartsWith('[') ? receiver + native : $"{receiver}.{native}";

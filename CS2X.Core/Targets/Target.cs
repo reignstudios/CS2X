@@ -248,6 +248,12 @@ public sealed class Target
     public IReadOnlyList<GraphicsApi> GraphicsApis { get; init; } = Array.Empty<GraphicsApi>();
 
     /// <summary>
+    /// What the target writes only when the command line names it ("--target-extension
+    /// gles-while-loop"), each off without its name. None for a target that has no such thing.
+    /// </summary>
+    public IReadOnlyList<TargetExtension> Extensions { get; init; } = Array.Empty<TargetExtension>();
+
+    /// <summary>
     /// What to say about a word of "--arch" that begins as the architecture of this target and
     /// is none of its versions, where the target knows what was meant ("glsl-3.00": that is a
     /// version of GLSL ES, glsl-es-3.00); null where it does not. Without the function nothing
@@ -602,6 +608,71 @@ public sealed class BuildSelection
     /// <summary>The name of the option that names the graphics API of a shader build.</summary>
     public const string GraphicsApiOption = "--target";
 
+    /// <summary>The name of the option that turns extensions of the target on.</summary>
+    public const string ExtensionOption = "--target-extension";
+
+    /// <summary>
+    /// The extensions a command line names ("--target-extension gles-dynamic-loop,gles-while-loop",
+    /// and the option any number of times), each once and in the order of the target. Null with
+    /// an <paramref name="error"/> for a name that is none, for one of another target, for a
+    /// target that has no extensions, and for one that is for another version of the language
+    /// than the build has (<paramref name="standard"/>): an extension that could change nothing
+    /// is not taken and dropped, the command line is refused.
+    /// </summary>
+    public static IReadOnlyList<TargetExtension>? ResolveExtensions(Target target, IReadOnlyList<Target> targets, IReadOnlyList<string> words, LanguageStandard? standard, out string? error)
+    {
+        error = null;
+        var named = new List<TargetExtension>();
+        foreach (string word in words)
+        {
+            foreach (string part in word.Split(','))
+            {
+                string name = part.Trim();
+                TargetExtension? extension = target.Extensions.FirstOrDefault(each => string.Equals(each.Name, name, StringComparison.OrdinalIgnoreCase));
+                if (extension == null)
+                {
+                    error = UnknownExtension(target, targets, name);
+                    return null;
+                }
+                if (WrongExtension(target, extension, standard) is string wrong)
+                {
+                    error = wrong;
+                    return null;
+                }
+                if (!named.Contains(extension)) named.Add(extension);
+            }
+        }
+        return target.Extensions.Where(named.Contains).ToArray();
+    }
+
+    private static string UnknownExtension(Target target, IReadOnlyList<Target> targets, string name)
+    {
+        string all = "The targets with extensions are: " + string.Join("; ", targets.Where(each => each.Extensions.Count > 0).Select(each => $"{each.Name} ({each.NamedBy}) with {string.Join(", ", each.Extensions.Select(its => its.Name))}")) + ".";
+        string form = $"It is {ExtensionOption} <name>[,<name>...].";
+        if (target.Extensions.Count == 0)
+        {
+            return $"option '{ExtensionOption}{(name.Length > 0 ? " " + name : "")}' is not for the target '{target.Name}', which has no extensions. {all}";
+        }
+        string known = $"The extensions of the target {target.Name} are: {string.Join(", ", target.Extensions.Select(each => each.Name))}.";
+        if (name.Length == 0) return $"option '{ExtensionOption}' has a name that is empty. {form} {known}";
+        Target? other = targets.FirstOrDefault(each => !ReferenceEquals(each, target) && each.Extensions.Any(its => string.Equals(its.Name, name, StringComparison.OrdinalIgnoreCase)));
+        if (other != null) return $"extension '{name.ToLowerInvariant()}' ({ExtensionOption}) is one of the target {other.Name} ({other.NamedBy}), not of the target {target.Name}. {known}";
+        return $"unknown extension '{name}' ({ExtensionOption}). {form} {known}";
+    }
+
+    /// <summary>
+    /// Why an extension cannot be named in a build for a version of the language, or null where
+    /// it can: an extension is for the versions that leave something off (<see cref="TargetExtension.Standards"/>),
+    /// and every other version has that always or never.
+    /// </summary>
+    public static string? WrongExtension(Target target, TargetExtension extension, LanguageStandard? standard)
+    {
+        if (standard == null || extension.Standards.Count == 0 || extension.Standards.Contains(standard.Name)) return null;
+        string[] its = extension.Standards.Select(name => target.Standards.FirstOrDefault(each => each.Name == name) is LanguageStandard found ? target.WordOf(found) : name).ToArray();
+        return $"extension '{extension.Name}' ({ExtensionOption}) is for {Words(its)} alone, and the build is for {target.WordOf(standard)}. " +
+            $"It allows {extension.Description}{(extension.Elsewhere != null ? ": " + extension.Elsewhere : "")}.";
+    }
+
     /// <summary>
     /// The graphics API of a command line and the version of the language that goes with it:
     /// what "--target" names for a target whose output is shaders ("--target d3d-9"), always
@@ -815,6 +886,25 @@ public sealed class BuildSelection
         if (platform == null) return null;
         return new BuildSelection(platform, byCompiler ?? byArchitecture ?? target.DefaultStandard, compiler) { CompilerVersion = version };
     }
+}
+
+/// <summary>
+/// Something a target writes only when the command line names it ("--target-extension
+/// gles-while-loop"): a part of a language or of a graphics API that its specification lets an
+/// implementation leave out, so that a build without the name runs wherever the target does.
+/// Every extension is off until it is named (a decision of the owner). The code analyzers do
+/// not report what an extension allows, because the same C# is built for versions that have
+/// it always: the build reports it, with the name of the extension that allows it.
+/// </summary>
+/// <param name="Name">The word of the command line, lower case: "gles-while-loop".</param>
+/// <param name="Description">What it allows, as the end of a sentence: "'while' and 'do' loops".</param>
+public sealed record TargetExtension(string Name, string Description)
+{
+    /// <summary>The versions of the language the extension is for, by name ("glsl-es-1.00"). None: every version of the target.</summary>
+    public IReadOnlyList<string> Standards { get; init; } = Array.Empty<string>();
+
+    /// <summary>What the other versions make of it, as a sentence without its full stop: said where the extension is named for one of them.</summary>
+    public string? Elsewhere { get; init; }
 }
 
 /// <summary>

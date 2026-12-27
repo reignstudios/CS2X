@@ -136,6 +136,7 @@ public static class GlslCompiler
         ArchitectureHint = NotAVersion,
         Compilers = new[] { DriverCompiler, GlslcCompiler },
         GraphicsApis = GraphicsApis,
+        Extensions = GlslExtensions.All,
         CompilerGraphicsApis = new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase) { [DriverCompiler] = new[] { OpenGLFamily, OpenGLESFamily }, [GlslcCompiler] = new[] { VulkanFamily } },
         CompilerDefaultStandards = new Dictionary<string, LanguageStandard>(StringComparer.OrdinalIgnoreCase) { [GlslcCompiler] = LanguageStandards.Find(GlslVersion.DefaultForVulkan.Name)! },
         CompilerWords = "a shader of GLSL is compiled by the OpenGL driver when a program loads it (driver), or by glslc for Vulkan"
@@ -206,6 +207,13 @@ public static class GlslCompiler
         options ??= new GlslEmitterOptions();
         GlslVersion version = options.VersionOrDefault;
         if (GlslEmitter.CannotWrite(version, options.Api) is string refusal) return refusal;
+        // An extension is for the version that leaves something off, and a name that is no extension is not passed over.
+        LanguageStandard? language = Target.Standards.FirstOrDefault(each => each.Name == version.Name);
+        foreach (string name in options.Extensions)
+        {
+            if (GlslExtensions.Find(name) is not TargetExtension extension) return $"unknown extension '{name}' ({BuildSelection.ExtensionOption}). The extensions of the target {Target.Name} are: {string.Join(", ", GlslExtensions.All.Select(each => each.Name))}.";
+            if (BuildSelection.WrongExtension(Target, extension, language) is string wrong) return wrong;
+        }
         return Target.Standards.FirstOrDefault(each => each.Name == version.Name) is LanguageStandard standard ? BuildSelection.WrongVersion(Target, GraphicsApiOf(options), standard, "--arch") : null;
     }
 
@@ -274,7 +282,12 @@ public static class GlslCompiler
         }
         catch (GlslEmitException exception)
         {
-            diagnostics.Add(CompilerDiagnostic.Error(EmitErrorId, exception.Message));
+            foreach (GlslRefusal refusal in exception.Refusals)
+            {
+                diagnostics.Add(refusal.Location is { } location
+                    ? new CompilerDiagnostic(EmitErrorId, CompilerDiagnosticSeverity.Error, refusal.Message, location.File, location.Line, location.Column)
+                    : CompilerDiagnostic.Error(EmitErrorId, refusal.Message));
+            }
             return new GlslCompileResult(diagnostics, null);
         }
     }

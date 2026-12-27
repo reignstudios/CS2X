@@ -50,8 +50,8 @@ internal static class GlslTestEnvironment
     /// </summary>
     public static IEnumerable<string> Projects(GlslVersion version)
     {
-        var projects = new List<string> { "Arrays", "Features", "Interstage", "Language", "Locals", "NativeCode", "NativeMembers", "Simple", "Textured" };
-        if (version.IsAtLeast(130, 300)) projects.Insert(4, "Layers");
+        var projects = new List<string> { "Arrays", "Features", "GlesLimits/Counted", "GlesLimits/Refused", "Interstage", "Language", "Locals", "NativeCode", "NativeMembers", "Simple", "Textured" };
+        if (version.IsAtLeast(130, 300)) projects.Insert(6, "Layers");
         return projects;
     }
 
@@ -60,7 +60,47 @@ internal static class GlslTestEnvironment
         return project.Replace('/', '-') + "-" + version + (api == ShaderApi.OpenGL ? "" : "-" + api.ToString().ToLowerInvariant());
     }
 
-    private static GlslEmitterOptions Options(string version, ShaderApi api) => new() { Version = Find(version), Api = api };
+    /// <summary>The version that leaves loops and indexes to the graphics hardware (appendix A of its specification).</summary>
+    public const string Es100 = "glsl-es-1.00";
+
+    /// <summary>
+    /// The extensions a test project is built with for GLSL ES 1.00, where it uses what that
+    /// version leaves to the graphics hardware: a build without them refuses the project, and
+    /// every other version has no such extension. GlesLimits/Refused is all about them.
+    /// </summary>
+    public static IReadOnlyList<string> Extensions(string project, string version)
+    {
+        if (version != Es100) return Array.Empty<string>();
+        return project switch
+        {
+            "Features" or "Language" => new[] { GlslExtensions.WhileLoop },
+            "Locals" => new[] { GlslExtensions.DynamicIndex },
+            "GlesLimits/Refused" => GlslExtensions.All.Select(each => each.Name).ToArray(),
+            _ => Array.Empty<string>()
+        };
+    }
+
+    private static GlslEmitterOptions Options(string project, string version, ShaderApi api, IReadOnlyList<string>? extensions = null)
+    {
+        var options = new GlslEmitterOptions { Version = Find(version), Api = api };
+        foreach (string extension in extensions ?? Extensions(project, version)) options.Extensions.Add(extension);
+        return options;
+    }
+
+    /// <summary>
+    /// Writes the shaders of a project for a version with the extensions that are named and no
+    /// other, once: artifacts/tests/glsl/GlesLimits-Refused-glsl-es-1.00-with-gles-while-loop.
+    /// </summary>
+    public static GlslCompileResult TranspileWith(string project, string version, params string[] extensions)
+    {
+        string folder = Folder(project, version, ShaderApi.OpenGL) + "-with-" + (extensions.Length == 0 ? "nothing" : string.Join("-", extensions));
+        return Transpiled.GetOrAdd(folder, _ => new Lazy<GlslCompileResult>(() =>
+        {
+            string output = Path.Combine(ArtifactsDirectory, folder);
+            if (Directory.Exists(output)) Directory.Delete(output, recursive: true);
+            return GlslCompiler.Compile(HlslTestEnvironment.ProjectDirectory(project), output, Options(project, version, ShaderApi.OpenGL, extensions));
+        })).Value;
+    }
 
     /// <summary>Writes the shaders of a project for a version and a graphics API, once: artifacts/tests/glsl/Simple-glsl-3.30.</summary>
     public static GlslCompileResult Transpile(string project, string version = VersionName, ShaderApi api = ShaderApi.OpenGL)
@@ -70,7 +110,7 @@ internal static class GlslTestEnvironment
         {
             string output = Path.Combine(ArtifactsDirectory, folder);
             if (Directory.Exists(output)) Directory.Delete(output, recursive: true);
-            return GlslCompiler.Compile(HlslTestEnvironment.ProjectDirectory(project), output, Options(version, api));
+            return GlslCompiler.Compile(HlslTestEnvironment.ProjectDirectory(project), output, Options(project, version, api));
         })).Value;
     }
 
@@ -103,7 +143,7 @@ internal static class GlslTestEnvironment
     public static GlslBuildResult Build(string project, string version = VersionName, ShaderApi api = ShaderApi.OpenGL)
     {
         GlslEmitResult emit = Emit(project, version, api);
-        return Built.GetOrAdd(Folder(project, version, api), _ => new Lazy<GlslBuildResult>(() => GlslBuilder.Build(emit, Options(version, api)))).Value;
+        return Built.GetOrAdd(Folder(project, version, api), _ => new Lazy<GlslBuildResult>(() => GlslBuilder.Build(emit, Options(project, version, api)))).Value;
     }
 
     /// <summary>The file of one shader of a project, built and read back. For Vulkan the test is skipped without glslc.</summary>

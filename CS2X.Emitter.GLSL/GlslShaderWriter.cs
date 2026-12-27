@@ -110,6 +110,14 @@ internal sealed partial class GlslShaderWriter
 
         /// <summary>The fields of the shader this one names.</summary>
         public HashSet<ShaderField> Fields { get; } = new();
+
+        /// <summary>
+        /// Each index of a constant of the shader that is more than constants and counters of
+        /// loops, as what is said of it where it is refused. GLSL ES 1.00 makes hardware take such an
+        /// index in a vertex function alone, and which stage a function runs in is known when
+        /// every function is written (<see cref="CheckIndexes"/>).
+        /// </summary>
+        public List<GlslRefusal> IndexesOfConstants { get; } = new();
     }
 
     /// <summary>What the source of one stage is made of, in the order it is written.</summary>
@@ -171,6 +179,30 @@ internal sealed partial class GlslShaderWriter
 
     private readonly List<StageText> _stages = new();
 
+    /// <summary>The extensions that are on (<see cref="GlslExtensions"/>).</summary>
+    private readonly HashSet<string> _extensions = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// True where the version leaves something to the graphics hardware and the build has not
+    /// asked for it: GLSL ES 1.00 without the extension. Such a thing is refused where it would be written.
+    /// </summary>
+    private bool LeavesOut(string extension) => _version.IsEs100 && !_extensions.Contains(extension);
+
+    private readonly List<GlslRefusal> _refused = new();
+
+    /// <summary>
+    /// What the shader uses that its version leaves to the graphics hardware and no extension
+    /// asked for, each use once. The shader is written to its end all the same, so that a build
+    /// says all of it; nothing of a build with one of these is kept.
+    /// </summary>
+    public IReadOnlyList<GlslRefusal> Refused => _refused;
+
+    private void Refuse(GlslEmitException error, IRSourceLocation? location)
+    {
+        var refusal = new GlslRefusal(error.Message, location);
+        if (!_refused.Contains(refusal)) _refused.Add(refusal);
+    }
+
     /// <summary>The stage that is being written.</summary>
     private StageText _stage = null!;
 
@@ -193,8 +225,9 @@ internal sealed partial class GlslShaderWriter
     public const string GlobalsBlock = "Globals";
 
     /// <param name="apiVersion">The version of <paramref name="api"/> the shader is for, which its metadata says. Null is the oldest that takes the version of GLSL.</param>
-    public GlslShaderWriter(IRProgram program, IRRoot root, GlslVersion version, ShaderApi api, GraphicsApi? apiVersion = null)
+    public GlslShaderWriter(IRProgram program, IRRoot root, GlslVersion version, ShaderApi api, GraphicsApi? apiVersion = null, IEnumerable<string>? extensions = null)
     {
+        if (extensions != null) _extensions.UnionWith(extensions);
         _program = program;
         _root = root;
         _version = version;
@@ -240,6 +273,7 @@ internal sealed partial class GlslShaderWriter
         }
 
         MarkStages();
+        CheckIndexes();
         Place();
         CheckInterstage();
         foreach (StageText stage in _stages)
@@ -447,6 +481,32 @@ internal sealed partial class GlslShaderWriter
         {
             Function function = pending.Pop();
             foreach (ShaderField field in function.Fields) field.Stages |= stage;
+            foreach (Function called in function.Calls)
+            {
+                if (seen.Add(called)) pending.Push(called);
+            }
+        }
+    }
+
+    /// <summary>
+    /// GLSL ES 1.00 without the extension gles-dynamic-index: an index of a constant of the
+    /// shader that is more than constants and counters of loops is one every hardware takes in
+    /// a vertex function, and not in a pixel function (appendix A, section 5). What the pixel
+    /// function runs is refused here.
+    /// </summary>
+    private void CheckIndexes()
+    {
+        if (_pixel == null || !LeavesOut(GlslExtensions.DynamicIndex)) return;
+        var seen = new HashSet<Function> { _pixel };
+        var pending = new Stack<Function>();
+        pending.Push(_pixel);
+        while (pending.Count > 0)
+        {
+            Function function = pending.Pop();
+            foreach (GlslRefusal refusal in function.IndexesOfConstants)
+            {
+                if (!_refused.Contains(refusal)) _refused.Add(refusal);
+            }
             foreach (Function called in function.Calls)
             {
                 if (seen.Add(called)) pending.Push(called);

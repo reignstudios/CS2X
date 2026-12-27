@@ -89,6 +89,8 @@ public static class Program
         // What "--arch" names, as it was written: a processor, none, or the architecture of a target (hlsl). Null without the option.
         string? architectureWord = null;
         string? graphicsApiWord = null;
+        // What "--target-extension" names, as it was written, each value with its commas.
+        var extensionWords = new List<string>();
         // What "--arch-vs" and "--arch-ps" name, as they were written: the version of HLSL of the vertex and of the pixel functions alone.
         string? vertexWord = null, pixelWord = null;
         var emitterOptions = new CEmitterOptions();
@@ -194,6 +196,15 @@ public static class Program
                         string? value = Next();
                         if (value == null) return ExitUsage;
                         graphicsApiWord = value;
+                        break;
+                    }
+                case "--target-extension":
+                    {
+                        // What the target writes only when it is named ("--target-extension gles-while-loop"), one name or several
+                        // with commas. Which names the target has is said when the target is known (BuildSelection.ResolveExtensions).
+                        string? value = Next();
+                        if (value == null) return ExitUsage;
+                        extensionWords.Add(value);
                         break;
                     }
                 case "--arch-vs":
@@ -514,6 +525,9 @@ public static class Program
             if (selectionError == null && graphicsApi != null && vertexStandard != null) selectionError = HlslCompiler.CannotMix(vertexStandard, pixelStandard!, graphicsApi);
         }
         standard ??= target.DefaultStandardOf(compiler);
+        // The extensions of the target that are on, each an error where the target or the version of the language has no such thing.
+        IReadOnlyList<TargetExtension>? targetExtensions = null;
+        if (selectionError == null) targetExtensions = BuildSelection.ResolveExtensions(target, Targets, extensionWords, standard, out selectionError);
         if (selectionError != null)
         {
             Console.Error.WriteLine("cs2x: " + selectionError);
@@ -547,7 +561,7 @@ public static class Program
 
         if (ReferenceEquals(target, GlslCompiler.Target))
         {
-            return BuildGlsl(project, projectName, output, emitterOptions.Platform, (GlslStandard?)standard, graphicsApi, options, compiler, sourceOnly, debug: !optimize, quiet);
+            return BuildGlsl(project, projectName, output, emitterOptions.Platform, (GlslStandard?)standard, graphicsApi, targetExtensions!, options, compiler, sourceOnly, debug: !optimize, quiet);
         }
 
         if (!string.Equals(emitterOptions.GarbageCollector, CEmitter.PortableCollector, StringComparison.OrdinalIgnoreCase)
@@ -1250,7 +1264,7 @@ public static class Program
     {
         string? reason = option switch
         {
-            "-o" or "--output" or "--project" or "--source-only" or "--platform" or "--arch" or "--target" or "-c" or "--compiler" or "--debug" or "-q" or "--quiet" or "--single-file" => null,
+            "-o" or "--output" or "--project" or "--source-only" or "--platform" or "--arch" or "--target" or "--target-extension" or "-c" or "--compiler" or "--debug" or "-q" or "--quiet" or "--single-file" => null,
             "--run" => "a shader is not a program that runs by itself: graphics hardware runs it when a program draws with it",
             "--gc" or "--bdwgc" or "--gc-min-allocation" => "a shader allocates nothing, so it has no garbage collector",
             "--multi-file" => "a shader is always one file of GLSL for each of its stages",
@@ -1274,7 +1288,7 @@ public static class Program
     /// each stage: its GLSL for OpenGL, which the driver compiles when a program loads it, or
     /// the SPIR-V glslc compiled it to for Vulkan.
     /// </summary>
-    private static int BuildGlsl(string project, string? projectName, string? output, Platform? given, GlslStandard? standard, GraphicsApi? api, List<string> written, string? compiler, bool sourceOnly, bool debug, bool quiet)
+    private static int BuildGlsl(string project, string? projectName, string? output, Platform? given, GlslStandard? standard, GraphicsApi? api, IReadOnlyList<TargetExtension> extensions, List<string> written, string? compiler, bool sourceOnly, bool debug, bool quiet)
     {
         foreach (string option in written)
         {
@@ -1305,6 +1319,7 @@ public static class Program
             ApiVersion = api,
             Debug = debug
         };
+        foreach (TargetExtension extension in extensions) options.Extensions.Add(extension.Name);
         // Which version is written for which graphics API: every one for OpenGL, and for Vulkan those whose specification has bindings.
         if (GlslCompiler.CannotBuild(options) is string cannot)
         {
@@ -1641,6 +1656,18 @@ public static class Program
             Console.WriteLine($"For the target {target.Name}, no {BuildSelection.GraphicsApiOption} is the oldest graphics API{(target.CompilerGraphicsApis.Count > 0 ? " of the compiler" : "")} that takes the version of the language" +
                 (target.DefaultGraphicsApi is GraphicsApi first ? $": {BuildSelection.GraphicsApiOption} {first.Name} ({first.Description}) for {target.WordOf(target.DefaultStandard!)}." : "."));
         }
+        foreach (Target target in Targets)
+        {
+            if (target.Extensions.Count == 0) continue;
+            // What a build leaves off until it is named, and for which versions of the language.
+            Console.WriteLine();
+            Console.WriteLine($"For the target {target.Name}, {BuildSelection.ExtensionOption} <name>[,<name>...] turns on what a build leaves off until it is named, because not every implementation has it:");
+            foreach (TargetExtension extension in target.Extensions)
+            {
+                string[] versions = extension.Standards.Select(name => target.Standards.FirstOrDefault(standard => standard.Name == name) is LanguageStandard standard ? target.WordOf(standard) : name).ToArray();
+                Console.WriteLine($"  {(BuildSelection.ExtensionOption + " " + extension.Name).PadRight(39)}{extension.Description}{(versions.Length > 0 ? $"; for {string.Join(", ", versions)} alone" : "")}");
+            }
+        }
         Console.WriteLine();
         Console.WriteLine("A target is the output. What the program runs on is the platform: run 'cs2x platforms'. The version of the language the output is written in is part of the name of the compiler (javac-25, cpython-3.4) or of the architecture (hlsl-5.0), never a platform; the level of JavaScript is the one that is (es6).");
         return ExitSuccess;
@@ -1890,6 +1917,28 @@ public static class Program
                                          With any other compiler the option is an error: it
                                          does not name the output, which the compiler does
                                          (--compiler javac, not --target java).
+                  --target-extension <name>[,<name>...]
+                                         what the target writes only when it is named: a part
+                                         of a language or of a graphics API that its
+                                         specification lets an implementation leave out. Every
+                                         extension is off without the option, so that a build
+                                         runs wherever its target does, and what an extension
+                                         allows is a compiler error without it, which names
+                                         the extension. The code analyzers do not report it.
+                                         So far the target glsl has three, for --arch
+                                         glsl-es-1.00 alone (appendix A of its specification
+                                         lets OpenGL ES 2.0 hardware refuse them):
+                                         gles-dynamic-loop (a 'for' loop that is not one int
+                                         or float counter declared in its header with a
+                                         constant, compared with a constant, stepped by ++,
+                                         --, += or -= a constant and unchanged in its body),
+                                         gles-while-loop ('while' and 'do' loops) and
+                                         gles-dynamic-index (an index of an array, a vector or
+                                         a matrix made of more than constants and counters of
+                                         such loops; an index of a uniform needs it in a pixel
+                                         function only). A name the target does not have, and
+                                         one for another version of the language than the
+                                         build has, is an error. 'cs2x targets' lists them.
                   --platform <name>      what the program runs on: a system or a host, without
                                          its processor (--arch). It means the same for every
                                          target, and is never a version of a language: that is

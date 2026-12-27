@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Loops and indexes every OpenGL ES 2.0 has to take (appendix A of the GLSL ES 1.00 specification): built for glsl-es-1.00 without an extension. -->
+
+</Project>

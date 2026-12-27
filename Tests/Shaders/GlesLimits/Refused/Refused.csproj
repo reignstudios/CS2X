@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    What appendix A of the GLSL ES 1.00 specification lets OpenGL ES 2.0 hardware refuse: every line marked "limit:" is
+    refused in a build for glsl-es-1.00 that does not name the extension of the mark, once for each time the mark names it.
+    Every other version of GLSL builds the project as it is.
+  -->
+
+</Project>

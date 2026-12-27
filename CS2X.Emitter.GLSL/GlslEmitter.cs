@@ -9,8 +9,21 @@ public sealed class GlslEmitException : Exception
 {
     public GlslEmitException(string message) : base(message)
     {
+        Refusals = new[] { new GlslRefusal(message, null) };
     }
+
+    /// <summary>Several things at once, each with its place: what a build leaves off without an extension is reported whole, not one use for each build.</summary>
+    public GlslEmitException(IReadOnlyList<GlslRefusal> refusals) : base(string.Join("\n", refusals.Select(each => each.Message)))
+    {
+        Refusals = refusals;
+    }
+
+    /// <summary>What was refused: one thing, or several.</summary>
+    public IReadOnlyList<GlslRefusal> Refusals { get; }
 }
+
+/// <summary>One thing the emitter refuses, and where the source has it, if that is known.</summary>
+public sealed record GlslRefusal(string Message, IRSourceLocation? Location);
 
 /// <summary>The source of one stage of a shader that was written.</summary>
 public sealed class GlslStageSource
@@ -150,10 +163,12 @@ public static class GlslEmitter
 
         var written = new List<GlslShaderOutput>();
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var refused = new List<GlslRefusal>();
         foreach (IRRoot root in program.Roots)
         {
-            var writer = new GlslShaderWriter(program, root, version, options.Api, GlslCompiler.GraphicsApiOf(options));
+            var writer = new GlslShaderWriter(program, root, version, options.Api, GlslCompiler.GraphicsApiOf(options), options.Extensions);
             IReadOnlyList<(ShaderStage Stage, string Source)> stages = writer.Write();
+            refused.AddRange(writer.Refused);
             string name = GlslNames.Identifier(root.Type.Name);
             if (!names.Add(name))
             {
@@ -166,6 +181,9 @@ public static class GlslEmitter
             }
             written.Add(new GlslShaderOutput(name, sources, Path.Combine(outputDirectory, name + ShaderBinaryFormat.FileExtension), writer.Metadata()));
         }
+
+        // What the version leaves to the graphics hardware and no extension asked for, of every shader at once.
+        if (refused.Count > 0) throw new GlslEmitException(refused);
 
         // Nothing is written until every shader of the program could be.
         Directory.CreateDirectory(outputDirectory);
