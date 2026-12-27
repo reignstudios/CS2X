@@ -684,6 +684,17 @@ public sealed class BuildSelection
         }
         if (!api.Supported)
         {
+            if (api.NotBuiltBecause is string reason)
+            {
+                // A version the target cannot be built for: the versions of the same API it is built for, and the target that is built for this one.
+                string[] built = target.GraphicsApis.Where(each => each.Supported && each.Family == api.Family).Select(each => each.Name).ToArray();
+                Target? builder = targets.FirstOrDefault(each => !ReferenceEquals(each, target) && each.GraphicsApis.Any(its => its.Supported && string.Equals(its.Name, api.Name, StringComparison.OrdinalIgnoreCase)));
+                error = $"graphics API '{api.Name}' ({GraphicsApiOption}), which is {api.Description}, is not one the target {target.Name} can be built for: {reason}. " +
+                    (built.Length > 0 ? $"The target {target.Name} is built for {Words(built)}. " : "") +
+                    (builder != null ? $"The target {builder.Name} is built for {api.Name} ({CompilersFor(builder, api)})." : "");
+                error = error.TrimEnd();
+                return null;
+            }
             error = $"graphics API '{api.Name}' ({GraphicsApiOption}), which is {api.Description}, is not supported by the target {target.Name} yet. {known}";
             return null;
         }
@@ -720,6 +731,13 @@ public sealed class BuildSelection
         GraphicsApi[] takers = target.GraphicsApis.Where(each => each.Supported && each.Takes(standard)).ToArray();
         string home = takers.Length == 0 ? "" : $" {target.WordOf(standard)} is for {Words(takers.Select(each => each.Name).ToArray())}.";
         return $"option '{option} {target.WordOf(standard)}' does not go with '{GraphicsApiOption} {api.Name}': {api.Description} takes {taken}.{home}";
+    }
+
+    /// <summary>How a command line names a target for one graphics API: "--compiler glslc", the compilers of the target that compile for that API.</summary>
+    private static string CompilersFor(Target target, GraphicsApi api)
+    {
+        string[] compilers = target.CompilerGraphicsApis.Where(each => each.Value.Contains(api.Family)).Select(each => each.Key).ToArray();
+        return compilers.Length == 0 ? target.NamedBy : "--compiler " + string.Join(" or ", compilers);
     }
 
     /// <summary>"a", "a and b", "a, b and c".</summary>
@@ -847,6 +865,15 @@ public sealed record GraphicsApi(string Name, string Family, int Major, int Mino
     /// wrote, where the one for Direct3D 8 is changed).
     /// </summary>
     public bool OnlyWhenNamed { get; init; }
+
+    /// <summary>
+    /// For a version of the API the target knows and cannot be built for
+    /// (<see cref="Supported"/> is false): why, as the middle of a sentence ("dxc writes
+    /// SPIR-V for no Vulkan after 1.3"). A command line that names such a version is an error
+    /// that says this and names the versions that are built: it is never built for another
+    /// version in its place.
+    /// </summary>
+    public string? NotBuiltBecause { get; init; }
 
     /// <summary>Whether this version of the API takes a version of the language.</summary>
     public bool Takes(LanguageStandard standard) => Standards.Contains(standard.Name);

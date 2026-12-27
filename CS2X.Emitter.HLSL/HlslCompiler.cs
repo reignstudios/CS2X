@@ -87,6 +87,13 @@ public static class HlslCompiler
                 $"{api.Description} takes one version for both. Give one version with --arch, or {BuildSelection.GraphicsApiOption} {nine.Name} with versions up to {Target.WordOf(Target.Standards.First(each => each.Name == nine.Standards[nine.Standards.Count - 1]))}.";
         }
         if (BuildSelection.WrongVersion(Target, api, vertex, VertexOption) is string wrongVertex) return wrongVertex;
+        if (!HasVertexShader(vertex))
+        {
+            // The version named for the vertex functions alone is one Direct3D has no vertex shader of: nothing is built as another version without a word.
+            string[] with = nine.Standards.Select(name => Target.Standards.First(each => each.Name == name)).OfType<HlslStandard>().Where(HasVertexShader).Select(each => Target.WordOf(each)).ToArray();
+            return $"'{VertexOption} {Target.WordOf(vertex)}' names a version that has no vertex shader of its own: with --arch {Target.WordOf(vertex)} the vertex functions are compiled for {HlslVersion.ProfileOf(vertex, vertex: true)}, " +
+                $"and HLSL {vertex.Version} is the version of the pixel functions. {nine.Description} has vertex shaders of {string.Join(", ", with)}.";
+        }
         if (BuildSelection.WrongVersion(Target, api, pixel, PixelOption) is string wrongPixel) return wrongPixel;
         if (pixel.Major >= 3 && vertex.Major < 3)
         {
@@ -94,6 +101,15 @@ public static class HlslCompiler
                 $"The other way round runs: a vertex shader of HLSL {pixel.Version} with a pixel shader of any version before it.";
         }
         return null;
+    }
+
+    /// <summary>
+    /// Whether Direct3D has a vertex shader of this version: not of HLSL 1.2 to 1.4 and 2.b,
+    /// which are versions of the pixel shader with the vertex shader of 1.1 and of 2.0.
+    /// </summary>
+    public static bool HasVertexShader(HlslStandard standard)
+    {
+        return HlslVersion.ProfileOf(standard, vertex: true).Substring(3) == HlslVersion.ProfileOf(standard, vertex: false).Substring(3);
     }
 
     /// <summary>
@@ -132,6 +148,10 @@ public static class HlslCompiler
     ///
     /// A command line that names an API and no version of HLSL has the newest one the API
     /// takes, but for Direct3D 12 and Vulkan, where it is HLSL 6.0, the version every dxc has.
+    ///
+    /// Vulkan 1.4 is in the table as a version that is not built: dxc writes SPIR-V for Vulkan
+    /// 1.0 to 1.3 (<see cref="HlslVulkanBindings.NewestEnvironmentOfDxc"/>), and a shader is
+    /// never built for another version than the command line names.
     /// </summary>
     public static IReadOnlyList<GraphicsApi> GraphicsApis { get; } = new[]
     {
@@ -159,7 +179,14 @@ public static class HlslCompiler
 
     private static GraphicsApi Vulkan(int minor)
     {
-        return new GraphicsApi($"{VulkanFamily}-1.{minor}", VulkanFamily, 1, minor, $"Vulkan 1.{minor}", Supported: true) { FamilyDescription = "Vulkan", Standards = ShaderModel6.ToArray(), DefaultStandard = DefaultStandardNameOfDxc };
+        bool built = minor <= HlslVulkanBindings.NewestEnvironmentOfDxc;
+        return new GraphicsApi($"{VulkanFamily}-1.{minor}", VulkanFamily, 1, minor, $"Vulkan 1.{minor}", Supported: built)
+        {
+            FamilyDescription = "Vulkan",
+            Standards = ShaderModel6.ToArray(),
+            DefaultStandard = DefaultStandardNameOfDxc,
+            NotBuiltBecause = built ? null : $"dxc, which compiles HLSL for Vulkan, writes SPIR-V for no Vulkan after 1.{HlslVulkanBindings.NewestEnvironmentOfDxc} (its option -fspv-target-env has no vulkan1.{minor})"
+        };
     }
 
     /// <summary>The name of Direct3D in "cs2x --target", in front of its version: "d3d-11".</summary>

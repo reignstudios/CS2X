@@ -1856,10 +1856,11 @@ public static class Program
                                          hlsl-2.a), d3d-10 (hlsl-4.0), d3d-10.1 (hlsl-4.0,
                                          hlsl-4.1), d3d-11 (hlsl-4.0 to hlsl-5.0), d3d-12
                                          (hlsl-5.0 and later), with --compiler fxc or dxc;
-                                         vulkan-1.0, vulkan-1.1, vulkan-1.2, vulkan-1.3,
-                                         vulkan-1.4, with --compiler dxc (hlsl-6.0 and later,
-                                         written as SPIR-V) and with --compiler glslc (glsl-4.20
-                                         and later, glsl-es-3.10 and later);
+                                         vulkan-1.0, vulkan-1.1, vulkan-1.2, vulkan-1.3 with
+                                         --compiler dxc (hlsl-6.0 and later, written as SPIR-V;
+                                         dxc has no vulkan-1.4, which is an error with it) and
+                                         vulkan-1.0 to vulkan-1.4 with --compiler glslc
+                                         (glsl-4.20 and later, glsl-es-3.10 and later);
                                          opengl-2.0 (glsl-1.10), opengl-2.1 (to glsl-1.20),
                                          opengl-3.0 (to glsl-1.30), opengl-3.1 (glsl-1.30,
                                          glsl-1.40), opengl-3.2 (glsl-1.40, glsl-1.50),
@@ -1990,7 +1991,9 @@ public static class Program
                                          without it. With any other graphics API different
                                          versions are an error, and so is a pixel shader of
                                          hlsl-3.0 with a vertex shader of an older version,
-                                         which Direct3D 9 does not run. A stage that is not
+                                         which Direct3D 9 does not run, and --arch-vs with a
+                                         version that has no vertex shader of its own (hlsl-1.2
+                                         to hlsl-1.4, hlsl-2.b). A stage that is not
                                          named has the version of --arch, and without --arch
                                          the one of the other stage. Each function may use what
                                          the version of its stage has. An error with every

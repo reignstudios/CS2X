@@ -266,7 +266,7 @@ public sealed class TargetTests
     // ---- --target is the graphics API of a shader build, and nothing else -----------------------------
 
     /// <summary>The graphics APIs of the two shader targets as a message lists them.</summary>
-    private const string ShaderApis = "--compiler fxc or dxc: d3d-8, d3d-8.1, d3d-9, d3d-10, d3d-10.1, d3d-11, d3d-12 (Direct3D); vulkan-1.0, vulkan-1.1, vulkan-1.2, vulkan-1.3, vulkan-1.4 (Vulkan); without the option it is the oldest one that takes the version of the language, and never d3d-8 or d3d-8.1; " +
+    private const string ShaderApis = "--compiler fxc or dxc: d3d-8, d3d-8.1, d3d-9, d3d-10, d3d-10.1, d3d-11, d3d-12 (Direct3D); vulkan-1.0, vulkan-1.1, vulkan-1.2, vulkan-1.3 (Vulkan); without the option it is the oldest one that takes the version of the language, and never d3d-8 or d3d-8.1; " +
         "--compiler driver or glslc: opengl-2.0, opengl-2.1, opengl-3.0, opengl-3.1, opengl-3.2, opengl-3.3, opengl-4.0, opengl-4.1, opengl-4.2, opengl-4.3, opengl-4.4, opengl-4.5, opengl-4.6 (OpenGL, with --compiler driver); " +
         "gles-2.0, gles-3.0, gles-3.1, gles-3.2 (OpenGL ES, with --compiler driver); vulkan-1.0, vulkan-1.1, vulkan-1.2, vulkan-1.3, vulkan-1.4 (Vulkan, with --compiler glslc); without the option it is the oldest one of the compiler that takes the version of the language";
 
@@ -289,7 +289,7 @@ public sealed class TargetTests
         // Every API is named in one of its versions.
         Assert.Equal(
             new[] { ("d3d-8", "Direct3D 8", true), ("d3d-8.1", "Direct3D 8.1", true), ("d3d-9", "Direct3D 9", true), ("d3d-10", "Direct3D 10", true), ("d3d-10.1", "Direct3D 10.1", true), ("d3d-11", "Direct3D 11", true), ("d3d-12", "Direct3D 12", true),
-                ("vulkan-1.0", "Vulkan 1.0", true), ("vulkan-1.1", "Vulkan 1.1", true), ("vulkan-1.2", "Vulkan 1.2", true), ("vulkan-1.3", "Vulkan 1.3", true), ("vulkan-1.4", "Vulkan 1.4", true) },
+                ("vulkan-1.0", "Vulkan 1.0", true), ("vulkan-1.1", "Vulkan 1.1", true), ("vulkan-1.2", "Vulkan 1.2", true), ("vulkan-1.3", "Vulkan 1.3", true), ("vulkan-1.4", "Vulkan 1.4", false) },
             HlslCompiler.Target.GraphicsApis.Select(api => (api.Name, api.Description, api.Supported)));
         Assert.Equal(
             "opengl-2.0 opengl-2.1 opengl-3.0 opengl-3.1 opengl-3.2 opengl-3.3 opengl-4.0 opengl-4.1 opengl-4.2 opengl-4.3 opengl-4.4 opengl-4.5 opengl-4.6 gles-2.0 gles-3.0 gles-3.1 gles-3.2 vulkan-1.0 vulkan-1.1 vulkan-1.2 vulkan-1.3 vulkan-1.4",
@@ -335,7 +335,7 @@ public sealed class TargetTests
     [InlineData("d3d-11", "hlsl-4.0 hlsl-4.1 hlsl-5.0", "hlsl-5.0")]
     [InlineData("d3d-12", "hlsl-5.0 hlsl-5.1 hlsl-6.0 hlsl-6.1 hlsl-6.2 hlsl-6.3 hlsl-6.4 hlsl-6.5 hlsl-6.6 hlsl-6.7 hlsl-6.8 hlsl-6.9", "hlsl-6.0")]
     [InlineData("vulkan-1.0", "hlsl-6.0 hlsl-6.1 hlsl-6.2 hlsl-6.3 hlsl-6.4 hlsl-6.5 hlsl-6.6 hlsl-6.7 hlsl-6.8 hlsl-6.9", "hlsl-6.0")]
-    [InlineData("vulkan-1.4", "hlsl-6.0 hlsl-6.1 hlsl-6.2 hlsl-6.3 hlsl-6.4 hlsl-6.5 hlsl-6.6 hlsl-6.7 hlsl-6.8 hlsl-6.9", "hlsl-6.0")]
+    [InlineData("vulkan-1.3", "hlsl-6.0 hlsl-6.1 hlsl-6.2 hlsl-6.3 hlsl-6.4 hlsl-6.5 hlsl-6.6 hlsl-6.7 hlsl-6.8 hlsl-6.9", "hlsl-6.0")]
     public void A_version_of_Direct3D_or_Vulkan_takes_its_versions_of_HLSL(string name, string standards, string own)
     {
         Target target = HlslCompiler.Target;
@@ -412,7 +412,7 @@ public sealed class TargetTests
         {
             (HlslCompiler.Target, "d3d", "graphics API 'd3d' (--target) has no version: --target names Direct3D in one of its versions, which says what the shaders may be written in. The versions are: d3d-8, d3d-8.1, d3d-9, d3d-10, d3d-10.1, d3d-11, d3d-12."),
             (HlslCompiler.Target, "D3D", "graphics API 'd3d' (--target) has no version: --target names Direct3D in one of its versions, which says what the shaders may be written in. The versions are: d3d-8, d3d-8.1, d3d-9, d3d-10, d3d-10.1, d3d-11, d3d-12."),
-            (HlslCompiler.Target, "vulkan", "graphics API 'vulkan' (--target) has no version: --target names Vulkan in one of its versions, which says what the shaders may be written in. The versions are: vulkan-1.0, vulkan-1.1, vulkan-1.2, vulkan-1.3, vulkan-1.4."),
+            (HlslCompiler.Target, "vulkan", "graphics API 'vulkan' (--target) has no version: --target names Vulkan in one of its versions, which says what the shaders may be written in. The versions are: vulkan-1.0, vulkan-1.1, vulkan-1.2, vulkan-1.3."),
             (GlslCompiler.Target, "opengl", "graphics API 'opengl' (--target) has no version: --target names OpenGL in one of its versions, which says what the shaders may be written in. The versions are: opengl-2.0, opengl-2.1, opengl-3.0, opengl-3.1, opengl-3.2, opengl-3.3, opengl-4.0, opengl-4.1, opengl-4.2, opengl-4.3, opengl-4.4, opengl-4.5, opengl-4.6."),
             (GlslCompiler.Target, "gles", "graphics API 'gles' (--target) has no version: --target names OpenGL ES in one of its versions, which says what the shaders may be written in. The versions are: gles-2.0, gles-3.0, gles-3.1, gles-3.2."),
             (GlslCompiler.Target, "vulkan", "graphics API 'vulkan' (--target) has no version: --target names Vulkan in one of its versions, which says what the shaders may be written in. The versions are: vulkan-1.0, vulkan-1.1, vulkan-1.2, vulkan-1.3, vulkan-1.4.")
@@ -424,7 +424,7 @@ public sealed class TargetTests
         }
 
         // A version there is no row for is a word like any other.
-        const string known = "The graphics APIs of the target hlsl are: d3d-8, d3d-8.1, d3d-9, d3d-10, d3d-10.1, d3d-11, d3d-12 (Direct3D); vulkan-1.0, vulkan-1.1, vulkan-1.2, vulkan-1.3, vulkan-1.4 (Vulkan); without the option it is the oldest one that takes the version of the language, and never d3d-8 or d3d-8.1.";
+        const string known = "The graphics APIs of the target hlsl are: d3d-8, d3d-8.1, d3d-9, d3d-10, d3d-10.1, d3d-11, d3d-12 (Direct3D); vulkan-1.0, vulkan-1.1, vulkan-1.2, vulkan-1.3 (Vulkan); without the option it is the oldest one that takes the version of the language, and never d3d-8 or d3d-8.1.";
         Assert.Null(BuildSelection.ResolveGraphicsApi(HlslCompiler.Target, CS2X.CLI.Program.Targets, "d3d-13", out string? unknown));
         Assert.Equal("unknown graphics API 'd3d-13' (--target). " + known, unknown);
         // Direct3D 8 and 8.1 are built when they are named, and no command line without the option is for them:
@@ -705,7 +705,7 @@ public sealed class TargetTests
         // each, in the table of its APIs (a line for each with the versions it takes), and in what a command line without it means.
         string[] shaderTargets = { "hlsl", "glsl" };
         int apis = CS2X.CLI.Program.Targets.Where(target => shaderTargets.Contains(target.Name)).Sum(target => target.GraphicsApis.Count(api => api.Supported));
-        Assert.Equal(34, apis);
+        Assert.Equal(33, apis);
         Assert.Equal(apis + 2 * 4, targets.Output.Split("--target").Length - 1);
         Assert.Contains("\nFor the target hlsl, --target names the graphics API the shaders are compiled for, always with its version, which says what --arch it takes:\n  --target d3d-8        Direct3D 8: hlsl-1.1; without --arch: hlsl-1.1; only when it is named\n  --target d3d-8.1      Direct3D 8.1: hlsl-1.1, hlsl-1.2, hlsl-1.3, hlsl-1.4; without --arch: hlsl-1.4; only when it is named\n  --target d3d-9        Direct3D 9: hlsl-1.1, hlsl-1.2, hlsl-1.3, hlsl-1.4, hlsl-2.0, hlsl-2.b, hlsl-2.a, hlsl-3.0; without --arch: hlsl-3.0\n  --target d3d-10       Direct3D 10: hlsl-4.0; without --arch: hlsl-4.0\n", targets.Output);
         Assert.Contains("\n  --target gles-3.0     OpenGL ES 3.0: glsl-es-1.00, glsl-es-3.00; without --arch: glsl-es-3.00\n", targets.Output);
@@ -718,7 +718,7 @@ public sealed class TargetTests
         string[] targetLines = targets.Output.Split('\n');
         Assert.EndsWith("; for native platforms (an operating system on a CPU); named by: --compiler javac; versions (--compiler): javac-25", targetLines.Single(line => line.StartsWith("java ", StringComparison.Ordinal)));
         Assert.EndsWith("; architecture (--arch): none; named by: --compiler cpython; versions (--compiler): cpython-3.4, cpython-2.7", targetLines.Single(line => line.StartsWith("python ", StringComparison.Ordinal)));
-        Assert.EndsWith("; architecture (--arch): hlsl; named by: --compiler fxc or dxc; graphics APIs (--target): d3d-8, d3d-8.1, d3d-9, d3d-10, d3d-10.1, d3d-11, d3d-12, vulkan-1.0, vulkan-1.1, vulkan-1.2, vulkan-1.3, vulkan-1.4; versions (--arch): hlsl-6.9, hlsl-6.8, hlsl-6.7, hlsl-6.6, hlsl-6.5, hlsl-6.4, hlsl-6.3, hlsl-6.2, hlsl-6.1, hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.a, hlsl-2.b, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1", targetLines.Single(line => line.StartsWith("hlsl ", StringComparison.Ordinal)));
+        Assert.EndsWith("; architecture (--arch): hlsl; named by: --compiler fxc or dxc; graphics APIs (--target): d3d-8, d3d-8.1, d3d-9, d3d-10, d3d-10.1, d3d-11, d3d-12, vulkan-1.0, vulkan-1.1, vulkan-1.2, vulkan-1.3; versions (--arch): hlsl-6.9, hlsl-6.8, hlsl-6.7, hlsl-6.6, hlsl-6.5, hlsl-6.4, hlsl-6.3, hlsl-6.2, hlsl-6.1, hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.a, hlsl-2.b, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1", targetLines.Single(line => line.StartsWith("hlsl ", StringComparison.Ordinal)));
         Assert.Contains("\nFor the target java, --compiler javac is javac-25 (Java SE 25 and later).\n", targets.Output);
         Assert.Contains("\nFor the target python, --compiler cpython is cpython-3.4 (Python 3, version 3.4 and later).\n", targets.Output);
         Assert.Contains("\nFor the target hlsl, --arch hlsl, and no --arch, is hlsl-5.0 (HLSL 5.0: shader model 5.0, Direct3D 11).\n", targets.Output);

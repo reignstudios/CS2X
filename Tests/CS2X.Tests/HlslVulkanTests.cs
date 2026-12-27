@@ -480,8 +480,7 @@ public sealed class HlslVulkanTests
         }
 
         // The version of Vulkan is what dxc writes the SPIR-V for: its version is the word behind the first of a module.
-        // dxc knows Vulkan up to 1.3 by name, and a shader for Vulkan 1.4 is written as one for 1.3.
-        foreach ((string api, int minor, uint spirv) in new[] { ("vulkan-1.1", 1, 0x00010300u), ("vulkan-1.2", 2, 0x00010500u), ("vulkan-1.3", 3, 0x00010600u), ("vulkan-1.4", 4, 0x00010600u) })
+        foreach ((string api, int minor, uint spirv) in new[] { ("vulkan-1.1", 1, 0x00010300u), ("vulkan-1.2", 2, 0x00010500u), ("vulkan-1.3", 3, 0x00010600u) })
         {
             string versioned = Path.Combine(HlslTestEnvironment.ArtifactsDirectory, "cli-" + api);
             if (Directory.Exists(versioned)) Directory.Delete(versioned, recursive: true);
@@ -495,6 +494,14 @@ public sealed class HlslVulkanTests
                 Assert.Equal(spirv, BitConverter.ToUInt32(code, 4));
             }
         }
+
+        // dxc writes SPIR-V for Vulkan up to 1.3. A shader for Vulkan 1.4 is refused and nothing is written: it is not built as one for 1.3.
+        string refused = Path.Combine(HlslTestEnvironment.ArtifactsDirectory, "cli-vulkan-1.4");
+        if (Directory.Exists(refused)) Directory.Delete(refused, recursive: true);
+        built = TestEnvironment.CommandLine(HlslTestEnvironment.ProjectDirectory("Textured"), "-o", refused, "--compiler", "dxc", "--target", "vulkan-1.4", "-q");
+        Assert.Equal(2, built.ExitCode);
+        Assert.StartsWith("cs2x: graphics API 'vulkan-1.4' (--target), which is Vulkan 1.4, is not one the target hlsl can be built for: dxc, which compiles HLSL for Vulkan, writes SPIR-V for no Vulkan after 1.3", built.Error);
+        Assert.False(Directory.Exists(refused));
 
         // Without the option the same command line is a shader for Direct3D.
         string direct = Path.Combine(HlslTestEnvironment.ArtifactsDirectory, "cli-vulkan-not");

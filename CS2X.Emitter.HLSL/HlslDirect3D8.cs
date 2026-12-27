@@ -22,8 +22,8 @@ namespace CS2X.Emitter.HLSL;
 /// is the same in both APIs and stays as fxc wrote it, the comments with the table of
 /// constants included. A pixel program is not changed at all: Direct3D 8 has def there.
 ///
-/// No machine the tests run on has a Direct3D 8 device, so what this writes was compared with
-/// the documentation of Direct3D 8 and 9 and not created on one (DOCS.md, "Graphics APIs").
+/// The tests create and draw what this writes on a Direct3D 8 device (Direct3DDevice of the
+/// tests; DOCS.md, "Graphics APIs"): the device refuses the program with either instruction.
 /// </summary>
 public static class HlslDirect3D8
 {

@@ -52,7 +52,11 @@ public sealed class HlslVulkanBindings
     /// <summary>The minor version of the Vulkan the shader is for ("cs2x --target vulkan-1.2": 2).</summary>
     public int Minor { get; }
 
-    /// <summary>The newest Vulkan dxc knows by name ("-fspv-target-env=vulkan1.3"). A shader for a later one is written for this one: its SPIR-V is what the later one takes too.</summary>
+    /// <summary>
+    /// The newest Vulkan dxc knows by name ("-fspv-target-env=vulkan1.3"). A shader for a later
+    /// one is not built from HLSL (<see cref="HlslCompiler.GraphicsApis"/> has it as a version
+    /// that is not built): it is never written for this one in its place.
+    /// </summary>
     public const int NewestEnvironmentOfDxc = 3;
 
     /// <summary>
@@ -60,7 +64,9 @@ public sealed class HlslVulkanBindings
     /// writes for without the option. The version of Vulkan decides the version of SPIR-V:
     /// 1.0 for Vulkan 1.0, 1.3 for 1.1, 1.5 for 1.2, 1.6 for 1.3 and later.
     /// </summary>
-    public string? Environment => Minor <= 0 ? null : "vulkan1." + Number(Math.Min(Minor, NewestEnvironmentOfDxc));
+    public string? Environment => Minor <= 0 ? null
+        : Minor <= NewestEnvironmentOfDxc ? "vulkan1." + Number(Minor)
+        : throw new InvalidOperationException($"dxc writes SPIR-V for no Vulkan after 1.{NewestEnvironmentOfDxc}, and the shader is for Vulkan 1.{Minor}.");
 
     /// <summary>Each register of the shader ("b1", "t0", "s0") with its descriptor set and its binding.</summary>
     public IReadOnlyList<(string Register, int Set, int Binding)> Registers { get; }

@@ -1175,14 +1175,21 @@ public sealed class HlslTargetTests
         Assert.Equal(HlslCompiler.PlatformErrorId, Assert.Single(refused.Diagnostics).Id);
     }
 
-    private const string ApiList = "The graphics APIs of the target hlsl are: d3d-8, d3d-8.1, d3d-9, d3d-10, d3d-10.1, d3d-11, d3d-12 (Direct3D); vulkan-1.0, vulkan-1.1, vulkan-1.2, vulkan-1.3, vulkan-1.4 (Vulkan); without the option it is the oldest one that takes the version of the language, and never d3d-8 or d3d-8.1.";
+    private const string Vulkan14 = "cs2x: graphics API 'vulkan-1.4' (--target), which is Vulkan 1.4, is not one the target hlsl can be built for: dxc, which compiles HLSL for Vulkan, writes SPIR-V for no Vulkan after 1.3 (its option -fspv-target-env has no vulkan1.4). " +
+        "The target hlsl is built for vulkan-1.0, vulkan-1.1, vulkan-1.2 and vulkan-1.3. The target glsl is built for vulkan-1.4 (--compiler glslc).";
+
+    private const string ApiList = "The graphics APIs of the target hlsl are: d3d-8, d3d-8.1, d3d-9, d3d-10, d3d-10.1, d3d-11, d3d-12 (Direct3D); vulkan-1.0, vulkan-1.1, vulkan-1.2, vulkan-1.3 (Vulkan); without the option it is the oldest one that takes the version of the language, and never d3d-8 or d3d-8.1.";
 
     [Theory]
     [InlineData("fxc", "hlsl-6.0", "vulkan-1.0", "cs2x: fxc does not compile for Vulkan: dxc does, which writes a shader of HLSL 6.0 or later as SPIR-V. Give --compiler dxc and --arch hlsl-6.0.")]
     [InlineData("fxc", "hlsl", "Vulkan-1.3", "cs2x: fxc does not compile for Vulkan: dxc does, which writes a shader of HLSL 6.0 or later as SPIR-V. Give --compiler dxc and --arch hlsl-6.0.")]
     // An API is named with its version.
     [InlineData("fxc", "hlsl", "d3d", "cs2x: graphics API 'd3d' (--target) has no version: --target names Direct3D in one of its versions, which says what the shaders may be written in. The versions are: d3d-8, d3d-8.1, d3d-9, d3d-10, d3d-10.1, d3d-11, d3d-12.")]
-    [InlineData("dxc", "hlsl-6.0", "VULKAN", "cs2x: graphics API 'vulkan' (--target) has no version: --target names Vulkan in one of its versions, which says what the shaders may be written in. The versions are: vulkan-1.0, vulkan-1.1, vulkan-1.2, vulkan-1.3, vulkan-1.4.")]
+    [InlineData("dxc", "hlsl-6.0", "VULKAN", "cs2x: graphics API 'vulkan' (--target) has no version: --target names Vulkan in one of its versions, which says what the shaders may be written in. The versions are: vulkan-1.0, vulkan-1.1, vulkan-1.2, vulkan-1.3.")]
+    // A version of Vulkan dxc has no setting for is refused, with a version of HLSL and without one: it is not built for the one before it.
+    [InlineData("dxc", "hlsl", "vulkan-1.4", Vulkan14)]
+    [InlineData("dxc", "hlsl-6.6", "vulkan-1.4", Vulkan14)]
+    [InlineData("fxc", "hlsl", "VULKAN-1.4", Vulkan14)]
     // The version of the API says which versions of HLSL it takes.
     [InlineData("fxc", "hlsl-4.0", "d3d-9", "cs2x: option '--arch hlsl-4.0' does not go with '--target d3d-9': Direct3D 9 takes hlsl-1.1, hlsl-1.2, hlsl-1.3, hlsl-1.4, hlsl-2.0, hlsl-2.b, hlsl-2.a and hlsl-3.0. hlsl-4.0 is for d3d-10, d3d-10.1 and d3d-11.")]
     [InlineData("fxc", "hlsl-3.0", "d3d-11", "cs2x: option '--arch hlsl-3.0' does not go with '--target d3d-11': Direct3D 11 takes hlsl-4.0, hlsl-4.1 and hlsl-5.0. hlsl-3.0 is for d3d-9.")]
@@ -1380,6 +1387,96 @@ public sealed class HlslTargetTests
             text.Split('\n').Skip(1).Where(line => !line.StartsWith("  literal: ", StringComparison.Ordinal)).Select(line => System.Text.RegularExpressions.Regex.Replace(line, ", register [0-9]+$", "")));
     }
 
+    [Theory]
+    // Direct3D 8: the version the API has when nothing is said, and every version it takes.
+    [InlineData("d3d-8", null, null)]
+    [InlineData("d3d-8.1", null, null)]
+    [InlineData("d3d-8.1", "hlsl-1.1", null)]
+    [InlineData("d3d-8.1", "hlsl-1.2", null)]
+    [InlineData("d3d-8.1", "hlsl-1.3", null)]
+    // Direct3D 9: every version it takes, and a vertex shader of one version with a pixel shader of another.
+    [InlineData("d3d-9", "hlsl-1.1", null)]
+    [InlineData("d3d-9", "hlsl-1.4", null)]
+    [InlineData("d3d-9", "hlsl-2.0", null)]
+    [InlineData("d3d-9", "hlsl-2.b", null)]
+    [InlineData("d3d-9", "hlsl-2.a", null)]
+    [InlineData("d3d-9", "hlsl-3.0", null)]
+    [InlineData("d3d-9", "hlsl-3.0", "hlsl-2.0")]
+    [InlineData("d3d-9", "hlsl-2.0", "hlsl-1.4")]
+    public void A_shader_for_Direct3D_8_or_9_draws_on_a_device_of_this_machine(string api, string? version, string? pixelVersion)
+    {
+        var arguments = new List<string> { "--target", api };
+        if (pixelVersion != null) arguments.AddRange(new[] { "--arch-vs", version!, "--arch-ps", pixelVersion });
+        else if (version != null) arguments.AddRange(new[] { "--arch", version });
+        string name = $"device-{api}-{version}-{pixelVersion}".ToLowerInvariant();
+        TestEnvironment.CommandLineResult built = Stages(name, "Simple", out string output, arguments.ToArray());
+        if (built.ExitCode != 0 && built.Error.Contains("No compiler for", StringComparison.Ordinal)) Assert.Skip(built.Error);
+        Assert.True(built.ExitCode == 0, built.Output + built.Error);
+        ShaderBinary shader = ShaderBinaryReader.Read(Path.Combine(output, "Simple.shader"));
+
+        Direct3DDevice.Drawn drawn = DrawSimple(shader, Path.Combine(output, "device"));
+
+        // Every call succeeded: the device took the vertex declaration, both programs, the registers and the texture.
+        Assert.True(drawn.Results.All(each => each.Value == 0), drawn.Log);
+        foreach (string call in new[] { "vs", "ps", "buffer", "clear", "begin", "stream", "set-vs", "set-ps", "vsconst", "psconst", "texture", "set-texture", "draw", "end", "back-buffer", "lock" })
+        {
+            Assert.True(drawn[call] == 0, call + "\n" + drawn.Log);
+        }
+        AssertSimplePixel(drawn);
+    }
+
+    /// <summary>
+    /// Draws the shader Simple so that every part of it shows in the pixel: the triangle lies five
+    /// units to the left of the target and the matrix moves it back (the matrix registers of the
+    /// vertex stage, and the 1 of the position, which is a number of the vertex program), the
+    /// texture and the color of the vertices are multiplied, and the result is faded to the tint
+    /// (the default values of the two constants of the pixel stage).
+    /// </summary>
+    private static Direct3DDevice.Drawn DrawSimple(ShaderBinary shader, string directory, int? api = null)
+    {
+        var constants = new Dictionary<string, float[]>
+        {
+            // In the order of the registers: x is the position times the first register, and so on.
+            ["WorldViewProjection"] = new[] { 1f, 0f, 0f, 5f, 0f, 1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f }
+        };
+        return Direct3DDevice.Draw(shader, directory, constants, positionOffset: -5f, vertexColor: new[] { 1f, 0.5f, 1f, 1f }, texel: 0xFF80FF40, api);
+    }
+
+    /// <summary>
+    /// The texel (128, 255, 64) times the vertex color (1, 0.5, 1) is (128, 128, 64) of 255, and a
+    /// quarter of the way to the tint (1, 0.5, 0.25) that is (160, 128, 64). A pixel shader before
+    /// 2.0 computes with few bits, so a channel may be off by a little.
+    /// </summary>
+    private static void AssertSimplePixel(Direct3DDevice.Drawn drawn)
+    {
+        Assert.True(drawn.Pixel != null, drawn.Log);
+        uint pixel = drawn.Pixel!.Value;
+        int[] channels = { (int)((pixel >> 16) & 0xFF), (int)((pixel >> 8) & 0xFF), (int)(pixel & 0xFF) };
+        int[] expected = { 160, 128, 64 };
+        for (int channel = 0; channel < 3; channel++)
+        {
+            Assert.True(Math.Abs(channels[channel] - expected[channel]) <= 3, $"The pixel is ({channels[0]}, {channels[1]}, {channels[2]}), expected about (160, 128, 64).\n" + drawn.Log);
+        }
+    }
+
+    [Fact]
+    public void Direct3D_8_refuses_the_vertex_program_of_Direct3D_9()
+    {
+        // The reason the shader of Direct3D 8 has a vertex program of its own: the device of this
+        // machine does not create the one fxc writes, which is the one of Direct3D 9.
+        TestEnvironment.CommandLineResult built = Stages("device-refused", "Simple", out string output, "--target", "d3d-9", "--arch", "hlsl-1.1");
+        if (built.ExitCode != 0 && built.Error.Contains("No compiler for", StringComparison.Ordinal)) Assert.Skip(built.Error);
+        Assert.True(built.ExitCode == 0, built.Output + built.Error);
+        ShaderBinary shader = ShaderBinaryReader.Read(Path.Combine(output, "Simple.shader"));
+
+        Direct3DDevice.Drawn drawn = DrawSimple(shader, Path.Combine(output, "device"), api: 8);
+
+        // D3DERR_INVALIDCALL. The pixel program is taken as it is.
+        Assert.True(drawn["vs"] == 0x8876086C, drawn.Log);
+        Assert.True(drawn["ps"] == 0, drawn.Log);
+        Assert.Null(drawn.Pixel);
+    }
+
     [Fact]
     public void The_vertex_program_of_Direct3D_8_is_made_token_by_token()
     {
@@ -1444,6 +1541,11 @@ public sealed class HlslTargetTests
     [InlineData("hlsl-4.0", "hlsl-3.0", null, "d3d-9", "cs2x: option '--arch-vs hlsl-4.0' does not go with '--target d3d-9': Direct3D 9 takes hlsl-1.1, hlsl-1.2, hlsl-1.3, hlsl-1.4, hlsl-2.0, hlsl-2.b, hlsl-2.a and hlsl-3.0. hlsl-4.0 is for d3d-10, d3d-10.1 and d3d-11.")]
     [InlineData("hlsl-2.0", "hlsl-3.0", null, "d3d-9", "cs2x: '--arch-vs hlsl-2.0' with '--arch-ps hlsl-3.0' is not a pair Direct3D 9 runs: a pixel shader of HLSL 3.0 runs with a vertex shader of HLSL 3.0 alone. The other way round runs: a vertex shader of HLSL 3.0 with a pixel shader of any version before it.")]
     [InlineData("hlsl-2.a", "hlsl-3.0", null, null, "cs2x: '--arch-vs hlsl-2.a' with '--arch-ps hlsl-3.0' is not a pair Direct3D 9 runs: a pixel shader of HLSL 3.0 runs with a vertex shader of HLSL 3.0 alone. The other way round runs: a vertex shader of HLSL 3.0 with a pixel shader of any version before it.")]
+    // A version that has no vertex shader of its own is not built as the vertex shader of another version.
+    [InlineData("hlsl-2.b", "hlsl-2.0", null, null, "cs2x: '--arch-vs hlsl-2.b' names a version that has no vertex shader of its own: with --arch hlsl-2.b the vertex functions are compiled for vs_2_0, and HLSL 2.b is the version of the pixel functions. Direct3D 9 has vertex shaders of hlsl-1.1, hlsl-2.0, hlsl-2.a, hlsl-3.0.")]
+    [InlineData("hlsl-2.b", null, "hlsl-2.a", "d3d-9", "cs2x: '--arch-vs hlsl-2.b' names a version that has no vertex shader of its own: with --arch hlsl-2.b the vertex functions are compiled for vs_2_0, and HLSL 2.b is the version of the pixel functions. Direct3D 9 has vertex shaders of hlsl-1.1, hlsl-2.0, hlsl-2.a, hlsl-3.0.")]
+    [InlineData("hlsl-1.4", "hlsl-1.1", null, "d3d-9", "cs2x: '--arch-vs hlsl-1.4' names a version that has no vertex shader of its own: with --arch hlsl-1.4 the vertex functions are compiled for vs_1_1, and HLSL 1.4 is the version of the pixel functions. Direct3D 9 has vertex shaders of hlsl-1.1, hlsl-2.0, hlsl-2.a, hlsl-3.0.")]
+    [InlineData("hlsl-1.2", "hlsl-2.0", null, null, "cs2x: '--arch-vs hlsl-1.2' names a version that has no vertex shader of its own: with --arch hlsl-1.2 the vertex functions are compiled for vs_1_1, and HLSL 1.2 is the version of the pixel functions. Direct3D 9 has vertex shaders of hlsl-1.1, hlsl-2.0, hlsl-2.a, hlsl-3.0.")]
     // A word that is no version of HLSL.
     [InlineData("3.0", "hlsl-2.0", null, null, "cs2x: '3.0' (--arch-vs) is no version of HLSL. The versions are: hlsl-6.9, hlsl-6.8, hlsl-6.7, hlsl-6.6, hlsl-6.5, hlsl-6.4, hlsl-6.3, hlsl-6.2, hlsl-6.1, hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.a, hlsl-2.b, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1.")]
     [InlineData("hlsl-3.0", "hlsl", null, null, "cs2x: 'hlsl' (--arch-ps) is no version of HLSL. The versions are: hlsl-6.9, hlsl-6.8, hlsl-6.7, hlsl-6.6, hlsl-6.5, hlsl-6.4, hlsl-6.3, hlsl-6.2, hlsl-6.1, hlsl-6.0, hlsl-5.1, hlsl-5.0, hlsl-4.1, hlsl-4.0, hlsl-3.0, hlsl-2.a, hlsl-2.b, hlsl-2.0, hlsl-1.4, hlsl-1.3, hlsl-1.2, hlsl-1.1.")]
