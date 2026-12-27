@@ -140,8 +140,8 @@ public sealed class HlslVulkanBindings
 /// <see cref="CompilerVersion"/>), as a C compiler may: the version is the one of the file of
 /// the compiler, the newest compiler of this machine that has it compiles, and no other does
 /// (<see cref="CompilerFor(string, HlslCompilerChoice, ShaderApi, CompilerVersion?, out string?)"/>).
-/// "fxc-2010" is the fxc of the DirectX SDK of June 2010, named by its SDK: a decision of the
-/// owner, since that is how the compiler is known (its own version is 9.29).
+/// The fxc of the DirectX SDK of June 2010 has no name of its own: it is named by its version,
+/// which is 9.29 ("--compiler fxc-9.29").
 /// </summary>
 public static class HlslToolchain
 {
@@ -303,12 +303,6 @@ public static class HlslToolchain
     // A compiler of one version
     // ---------------------------------------------------------------------------------------------
 
-    /// <summary>The number that names the fxc of the DirectX SDK of June 2010 by its SDK: "--compiler fxc-2010".</summary>
-    public const int LegacySdkYear = 2010;
-
-    /// <summary>True for the version that names the fxc of the DirectX SDK of June 2010 by its SDK: 2010 alone. No fxc has a version of its own that begins so (9.29, 10.0).</summary>
-    public static bool IsLegacySdk(CompilerVersion? version) => version != null && version.Parts.Count == 1 && version.Parts[0] == LegacySdkYear;
-
     /// <summary>
     /// A compiler of HLSL of this machine: its file, the numbers of its version (none where
     /// neither the file nor the compiler says one) and where it was found, for a message.
@@ -339,7 +333,7 @@ public static class HlslToolchain
             Add(found, OnPath("fxc.exe"), "on PATH");
             foreach ((string file, string sdk) in InKits("fxc.exe")) Add(found, file, "of the Windows SDK " + sdk);
         }
-        Add(found, FindLegacyFxc(), "of the DirectX SDK of June 2010, which is also fxc-" + LegacySdkYear.ToString(CultureInfo.InvariantCulture));
+        Add(found, FindLegacyFxc(), "of the DirectX SDK of June 2010");
         return found;
     }
 
@@ -427,43 +421,29 @@ public static class HlslToolchain
 
         bool dxc = choice == HlslCompilerChoice.Dxc;
         string name = dxc ? "dxc" : "fxc";
-        Installed? named;
-        if (!dxc && IsLegacySdk(version))
+        IReadOnlyList<Installed> all = dxc ? InstalledDxc(api) : InstalledFxc();
+        Installed? named = all.Where(each => each.Version.Count > 0 && version.Matches(each.Version))
+            .OrderByDescending(each => each.Version, Comparer<IReadOnlyList<int>>.Create(CompilerVersion.Compare)).FirstOrDefault();
+        if (named == null)
         {
-            named = InstalledFxc().FirstOrDefault(each => each.IsOfDirectXSdk);
-            if (named == null)
-            {
-                problem = $"The fxc of the DirectX SDK of June 2010 (--compiler fxc-{version}) was not found, and no other compiler is used in its place. " +
-                    $"Install that SDK (its installer sets DXSDK_DIR), or set {LegacySdkVariable} to its folder.";
-                return null;
-            }
-        }
-        else
-        {
-            IReadOnlyList<Installed> all = dxc ? InstalledDxc(api) : InstalledFxc();
-            named = all.Where(each => each.Version.Count > 0 && version.Matches(each.Version))
-                .OrderByDescending(each => each.Version, Comparer<IReadOnlyList<int>>.Create(CompilerVersion.Compare)).FirstOrDefault();
-            if (named == null)
-            {
-                bool vulkan = api == ShaderApi.Vulkan;
-                problem = $"{name} {version} was not found (--compiler {name}-{version}), and no other compiler is used in its place. " + (all.Count == 0
-                    ? $"This machine has no {name}{(vulkan ? " that compiles for Vulkan" : "")}."
-                    : $"The versions of {name} on this machine{(vulkan ? " that compile for Vulkan" : "")} are: {string.Join("; ", all.Select(each => $"{each.VersionText} ({each.Origin}: {each.File})"))}.");
+            bool vulkan = api == ShaderApi.Vulkan;
+            problem = $"{name} {version} was not found (--compiler {name}-{version}), and no other compiler is used in its place. " + (all.Count == 0
+                ? $"This machine has no {name}{(vulkan ? " that compiles for Vulkan" : "")}."
+                : $"The versions of {name} on this machine{(vulkan ? " that compile for Vulkan" : "")} are: {string.Join("; ", all.Select(each => $"{each.VersionText} ({each.Origin}: {each.File})"))}.");
 
-                // The number behind the name is the version of the compiler. Who wrote the version of the language there is told where that goes.
-                if (HlslCompiler.Target.Standards.FirstOrDefault(each => each.Version == version.Text) is LanguageStandard language)
-                {
-                    problem += $" The number behind {name} is the version of the compiler; the version of HLSL is {HlslCompiler.Target.OptionOf(language)}.";
-                }
-                return null;
+            // The number behind the name is the version of the compiler. Who wrote the version of the language there is told where that goes.
+            if (HlslCompiler.Target.Standards.FirstOrDefault(each => each.Version == version.Text) is LanguageStandard language)
+            {
+                problem += $" The number behind {name} is the version of the compiler; the version of HLSL is {HlslCompiler.Target.OptionOf(language)}.";
             }
+            return null;
         }
 
         // What the compiler of that version does not compile: it is the one that was named, so the build ends.
         if (!dxc && IsLegacyPixelProfile(profile) && !named.IsOfDirectXSdk)
         {
             problem = $"fxc {named.VersionText} (--compiler fxc-{version}) does not compile {profile}: the pixel shaders of HLSL 1.1 to 1.4 are compiled by the fxc of the DirectX SDK of June 2010 alone. " +
-                $"Give --compiler fxc-{LegacySdkYear.ToString(CultureInfo.InvariantCulture)}, or --compiler fxc, which takes that one for them.";
+                "Give the version of that one (--compiler fxc-9.29), or --compiler fxc, which takes that one for them.";
             return null;
         }
         if (!dxc && named.IsOfDirectXSdk && profile.EndsWith("_5_1", StringComparison.Ordinal))
@@ -519,14 +499,8 @@ public static class HlslToolchain
     }
 
     /// <summary>Why a choice of compiler cannot compile a version of HLSL for a graphics API, or null when it can.</summary>
-    public static string? CannotCompile(HlslVersion version, HlslCompilerChoice choice, ShaderApi api = ShaderApi.Direct3D, CompilerVersion? named = null)
+    public static string? CannotCompile(HlslVersion version, HlslCompilerChoice choice, ShaderApi api = ShaderApi.Direct3D)
     {
-        // The fxc of June 2010 is before HLSL 5.1, which came with Direct3D 12: known without looking for it.
-        if (choice == HlslCompilerChoice.Fxc && IsLegacySdk(named) && version.Standard.IsAtLeast(5, 1) && !version.UsesDxc)
-        {
-            return $"fxc-{named} does not compile HLSL {version.Name}: it is the fxc of the DirectX SDK of June 2010, which compiles HLSL 1.1 to 5.0, and the fxc of a Windows SDK compiles HLSL 5.1. " +
-                "Give --compiler fxc, or a version up to --arch hlsl-5.0.";
-        }
         if (api == ShaderApi.OpenGL)
         {
             return "HLSL is not compiled for OpenGL: its shaders are for Direct3D, and for Vulkan as SPIR-V.";

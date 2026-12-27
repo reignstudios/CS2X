@@ -42,7 +42,7 @@ public static class HlslBuilder
         var files = new List<string>();
         bool missing = false;
 
-        if (HlslToolchain.CannotCompile(emit.Version, options.Compiler, emit.Api, options.CompilerVersion) is string refusal)
+        if (HlslToolchain.CannotCompile(emit.Version, options.Compiler, emit.Api) is string refusal)
         {
             diagnostics.Add(CompilerDiagnostic.Error(HlslCompiler.PlatformErrorId, refusal));
             return new HlslBuildResult(diagnostics, files, false);

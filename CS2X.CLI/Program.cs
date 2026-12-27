@@ -502,7 +502,7 @@ public static class Program
         // version; with the option and without a version, the version is the one of the API.
         GraphicsApi? graphicsApi = BuildSelection.ResolveGraphicsApi(target, Targets, graphicsApiWord, compiler, null, out _, out selectionError);
         // A C compiler may be named with its version (gcc-14, msvc-14.29), and so may a compiler of HLSL (fxc-10.0.22621,
-        // dxc-1.9, fxc-2010): the name is the compiler, as it is without one, and the version says which one of this
+        // dxc-1.9, fxc-9.29): the name is the compiler, as it is without one, and the version says which one of this
         // machine builds. The compiler of a hosted platform has no version, and no other target has compilers with one.
         CompilerVersion? compilerVersion = null;
         if (selectionError == null && !ReferenceEquals(target, CCompiler.Target)) compiler = BuildSelection.ResolveCompiler(target, compiler, namesAreOpen: false, out standard, out compilerVersion, out selectionError);
@@ -1703,7 +1703,7 @@ public static class Program
         foreach (HlslToolchain.Installed each in HlslToolchain.InstalledDxc(CS2X.Shaders.ShaderApi.Vulkan)) hlslVersions.Add($"  dxc {each.VersionText}: {each.File}; {each.Origin}; compiles for Vulkan");
         if (hlslVersions.Count > 0)
         {
-            Console.WriteLine("Compilers of HLSL by version (a version behind the name names one: --compiler fxc-10.0.22621, dxc-1.9, and fxc-2010 for the fxc of the DirectX SDK of June 2010; " +
+            Console.WriteLine("Compilers of HLSL by version (a version behind the name names one: --compiler fxc-10.0.22621, dxc-1.9, and fxc-9.29 for the fxc of the DirectX SDK of June 2010; " +
                 "by as many numbers as are given, the newest, and no other):");
             foreach (string line in hlslVersions) Console.WriteLine(line);
         }
@@ -1930,8 +1930,8 @@ public static class Program
                                          place. 'cs2x toolchains' lists the versions.
                                          fxc and dxc take a version the same way (the version
                                          of the file of the compiler: fxc-10.0.22621, dxc-1.9),
-                                         and fxc-2010 is the fxc of the DirectX SDK of June
-                                         2010, named by its SDK.
+                                         and the fxc of the DirectX SDK of June 2010 is
+                                         fxc-9.29.
                                          javac, or javac-25: Java source, one .java file for each
                                          C# type, and <project>.jar, which a Java virtual machine
                                          runs, built by the Java compiler of a JDK 25 or later

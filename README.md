@@ -125,7 +125,7 @@ cs2x App -c brightscript --run           #write the channel and run it in brs-no
 #Shaders: a project of shader classes; --target is the graphics API and its version, --arch the version of the shader language
 cs2x Shaders -c fxc --target d3d-11                          #HLSL for Direct3D 11, compiled with fxc
 cs2x Shaders -c fxc --arch hlsl-3.0 --target d3d-9           #HLSL 3.0 for Direct3D 9
-cs2x Shaders -c fxc-2010 --target d3d-9                      #the same with the fxc of the DirectX SDK of June 2010; fxc-10.0.22621 and dxc-1.9 name a compiler by its version
+cs2x Shaders -c fxc-9.29 --target d3d-9                      #the same with the fxc of the DirectX SDK of June 2010, named by its version as fxc-10.0.22621 and dxc-1.9 are
 cs2x Shaders -c fxc --arch-vs hlsl-3.0 --arch-ps hlsl-2.0    #Direct3D 9 with one version for the vertex shaders and another for the pixel shaders
 cs2x Shaders -c dxc --target vulkan-1.2                      #HLSL, compiled with dxc to SPIR-V for Vulkan 1.2
 cs2x Shaders -c driver --target opengl-3.3                   #GLSL for OpenGL 3.3, which the driver compiles

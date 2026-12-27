@@ -7,8 +7,8 @@ using Xunit;
 namespace CS2X.Tests;
 
 /// <summary>
-/// A compiler of HLSL named with its version ("--compiler fxc-10.0.22621", "dxc-1.9"), and the
-/// fxc of the DirectX SDK of June 2010 named by its SDK ("--compiler fxc-2010"): the compiler
+/// A compiler of HLSL named with its version ("--compiler fxc-10.0.22621", "dxc-1.9", and
+/// "fxc-9.29" for the fxc of the DirectX SDK of June 2010, which has no other name): the compiler
 /// of that version compiles, and no other does in its place. What the words are is the same on
 /// every machine; the builds are for a machine that has the compilers and are skipped elsewhere.
 /// </summary>
@@ -25,26 +25,19 @@ public sealed class HlslCompilerVersionTests
         Assert.True(Hlsl.TakesCompiler("fxc", out string compiler, out _, out CompilerVersion? version));
         Assert.Equal("fxc", compiler);
         Assert.Null(version);
-        Assert.False(HlslToolchain.IsLegacySdk(version));
 
-        Assert.True(Hlsl.TakesCompiler("fxc-2010", out compiler, out LanguageStandard? standard, out version));
+        Assert.True(Hlsl.TakesCompiler("fxc-9.29", out compiler, out LanguageStandard? standard, out version));
         Assert.Equal("fxc", compiler);
         Assert.Null(standard);
-        Assert.Equal("2010", version!.Text);
-        Assert.True(HlslToolchain.IsLegacySdk(version));
+        Assert.Equal("9.29", version!.Text);
 
         Assert.True(Hlsl.TakesCompiler("FXC-10.0.22621", out compiler, out _, out version));
         Assert.Equal("fxc", compiler);
         Assert.Equal(new[] { 10, 0, 22621 }, version!.Parts);
-        Assert.False(HlslToolchain.IsLegacySdk(version));
 
         Assert.True(Hlsl.TakesCompiler("dxc-1.9", out compiler, out _, out version));
         Assert.Equal("dxc", compiler);
         Assert.Equal(new[] { 1, 9 }, version!.Parts);
-
-        // 2010 with more numbers is a version like any other, and so is 2010 of dxc.
-        Assert.True(Hlsl.TakesCompiler("fxc-2010.1", out _, out _, out version));
-        Assert.False(HlslToolchain.IsLegacySdk(version));
 
         foreach (string word in new[] { "fxc-", "fxc-2010x", "fxc-june-2010", "fxc-v10", "dxc-1..9", "fxc2010" })
         {
@@ -53,14 +46,14 @@ public sealed class HlslCompilerVersionTests
             Assert.Contains("is not for target 'hlsl'", error);
         }
 
-        Assert.Equal("fxc", BuildSelection.ResolveCompiler(Hlsl, "fxc-2010", namesAreOpen: false, out _, out version, out string? none));
+        Assert.Equal("fxc", BuildSelection.ResolveCompiler(Hlsl, "fxc-9.29", namesAreOpen: false, out _, out version, out string? none));
         Assert.Null(none);
-        Assert.True(HlslToolchain.IsLegacySdk(version));
+        Assert.Equal(new[] { 9, 29 }, version!.Parts);
 
         // What the command line says about it.
         Assert.Contains("\nFor the target hlsl, --compiler fxc and dxc may each have the version of the compiler behind the name, in numbers (fxc-10.0.22621, dxc-1.9)", TestEnvironment.CommandLine("targets").Output);
         string help = string.Join(" ", TestEnvironment.CommandLine("--help").Output.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-        Assert.Contains("fxc and dxc take a version the same way (the version of the file of the compiler: fxc-10.0.22621, dxc-1.9), and fxc-2010 is the fxc of the DirectX SDK of June 2010, named by its SDK.", help);
+        Assert.Contains("fxc and dxc take a version the same way (the version of the file of the compiler: fxc-10.0.22621, dxc-1.9), and the fxc of the DirectX SDK of June 2010 is fxc-9.29.", help);
 
         // "cs2x toolchains" has every fxc and dxc a version can name, with the version it is named by.
         string[] toolchains = TestEnvironment.CommandLine("toolchains").Output.Split('\n').Select(line => line.TrimEnd('\r')).ToArray();
@@ -77,30 +70,6 @@ public sealed class HlslCompilerVersionTests
         string[] listed = toolchains.Skip(start + 1).TakeWhile(line => line.StartsWith("  ", StringComparison.Ordinal)).ToArray();
         Assert.Equal(installed.Length, listed.Length);
         for (int index = 0; index < installed.Length; index++) Assert.StartsWith(installed[index], listed[index]);
-    }
-
-    [Fact]
-    public void The_fxc_of_June_2010_is_refused_for_a_version_it_does_not_compile_on_every_machine()
-    {
-        CompilerVersion sdk = CompilerVersion.Parse("2010")!;
-        foreach (HlslStandard standard in Hlsl.Standards.OfType<HlslStandard>())
-        {
-            var version = new HlslVersion(standard);
-            string? refusal = HlslToolchain.CannotCompile(version, HlslCompilerChoice.Fxc, ShaderApi.Direct3D, sdk);
-
-            // Up to HLSL 5.0 it compiles; 5.1 is of the fxc of a Windows SDK; 6.0 and later no fxc compiles, as without a version.
-            if (!standard.IsAtLeast(5, 1)) Assert.Null(refusal);
-            else if (!version.UsesDxc) Assert.Contains("fxc-2010 does not compile HLSL " + version.Name, refusal);
-            else Assert.Contains("fxc does not compile HLSL", refusal);
-
-            // Any other version says nothing here: what its compiler compiles is known when it is found.
-            Assert.Equal(HlslToolchain.CannotCompile(version, HlslCompilerChoice.Fxc), HlslToolchain.CannotCompile(version, HlslCompilerChoice.Fxc, ShaderApi.Direct3D, CompilerVersion.Parse("10")));
-        }
-
-        var options = new HlslEmitterOptions { Compiler = HlslCompilerChoice.Fxc, CompilerVersion = sdk, Standard = HlslTestEnvironment.Find("hlsl-5.1") };
-        Assert.Contains("fxc-2010 does not compile HLSL 5.1", HlslCompiler.CannotBuild(options));
-        options.Standard = HlslTestEnvironment.Find("hlsl-5.0");
-        Assert.Null(HlslCompiler.CannotBuild(options));
     }
 
     [Fact]
@@ -135,18 +104,23 @@ public sealed class HlslCompilerVersionTests
             }
         }
 
-        // fxc-2010 is the fxc of the DirectX SDK of June 2010, whatever else the machine has.
-        string? legacy = HlslToolchain.CompilerFor("vs_2_0", HlslCompilerChoice.Fxc, ShaderApi.Direct3D, CompilerVersion.Parse("2010"), out problem);
+        // The fxc of the DirectX SDK of June 2010 has no name of its own: the year of its SDK is a version no fxc has.
+        Assert.Null(HlslToolchain.CompilerFor("vs_2_0", HlslCompilerChoice.Fxc, ShaderApi.Direct3D, CompilerVersion.Parse("2010"), out problem));
+        Assert.Contains("fxc 2010 was not found (--compiler fxc-2010), and no other compiler is used in its place.", problem);
+
+        // It is fxc-9.29, its own version, whatever else the machine has.
+        string? legacy = HlslToolchain.CompilerFor("vs_2_0", HlslCompilerChoice.Fxc, ShaderApi.Direct3D, CompilerVersion.Parse("9.29"), out problem);
         if (HlslToolchain.FindLegacyFxc() == null)
         {
             Assert.Null(legacy);
-            Assert.Contains("The fxc of the DirectX SDK of June 2010 (--compiler fxc-2010) was not found, and no other compiler is used in its place.", problem);
+            Assert.Contains("fxc 9.29 was not found (--compiler fxc-9.29), and no other compiler is used in its place.", problem);
             return;
         }
         Assert.Equal(Path.GetFullPath(HlslToolchain.FindLegacyFxc()!), legacy);
-        Assert.Equal(9, HlslToolchain.VersionNumbersOf(legacy!)[0]);
+        Assert.Equal(new[] { 9, 29 }, HlslToolchain.VersionNumbersOf(legacy!).Take(2));
 
-        // Found by its own number as well, where it does not compile HLSL 5.1.
+        // It compiles every stage up to HLSL 5.0, and not HLSL 5.1, which came after it.
+        Assert.Equal(legacy, HlslToolchain.CompilerFor("ps_1_1", HlslCompilerChoice.Fxc, ShaderApi.Direct3D, CompilerVersion.Parse("9.29"), out problem));
         Assert.Equal(legacy, HlslToolchain.CompilerFor("ps_5_0", HlslCompilerChoice.Fxc, ShaderApi.Direct3D, CompilerVersion.Parse("9"), out problem));
         Assert.Null(HlslToolchain.CompilerFor("ps_5_1", HlslCompilerChoice.Fxc, ShaderApi.Direct3D, CompilerVersion.Parse("9"), out problem));
         Assert.Contains("does not compile ps_5_1", problem);
@@ -156,7 +130,7 @@ public sealed class HlslCompilerVersionTests
         if (ofWindows == null) return;
         Assert.Null(HlslToolchain.CompilerFor("ps_1_1", HlslCompilerChoice.Fxc, ShaderApi.Direct3D, CompilerVersion.Parse(CompilerVersion.TextOf(ofWindows.Version)), out problem));
         Assert.Contains("does not compile ps_1_1", problem);
-        Assert.Contains("--compiler fxc-2010", problem);
+        Assert.Contains("--compiler fxc-9.29", problem);
     }
 
     /// <summary>The text of the compiler a stage of Direct3D 9 was compiled by, which fxc writes into the program ("Microsoft (R) HLSL Shader Compiler 9.29.952.3111").</summary>
@@ -181,14 +155,8 @@ public sealed class HlslCompilerVersionTests
     [Fact]
     public void The_command_line_builds_with_the_fxc_that_is_named()
     {
-        // A version it does not compile is refused before anything is written, on every machine.
-        TestEnvironment.CommandLineResult refused = Build("2010-5.1", out string output, "--compiler", "fxc-2010", "--arch", "hlsl-5.1");
-        Assert.Equal(2, refused.ExitCode);
-        Assert.Contains("fxc-2010 does not compile HLSL 5.1", refused.Error);
-        Assert.False(File.Exists(Path.Combine(output, "Simple.hlsl")));
-
         // A version the machine does not have: the HLSL is written, nothing is compiled, and no other fxc is used.
-        TestEnvironment.CommandLineResult absent = Build("999", out output, "--compiler", "fxc-999", "--arch", "hlsl-3.0");
+        TestEnvironment.CommandLineResult absent = Build("999", out string output, "--compiler", "fxc-999", "--arch", "hlsl-3.0");
         Assert.Equal(3, absent.ExitCode);
         Assert.Contains("fxc 999 was not found (--compiler fxc-999), and no other compiler is used in its place.", absent.Error);
         Assert.False(File.Exists(Path.Combine(output, "Simple.shader")));
@@ -202,17 +170,29 @@ public sealed class HlslCompilerVersionTests
 
         Assert.SkipWhen(HlslToolchain.FindLegacyFxc() == null, HlslToolchain.MissingMessage("ps_1_1"));
 
-        // fxc-2010 compiles both stages; plain fxc is the latest fxc that builds the version, which is the one of a Windows SDK where the machine has one.
-        TestEnvironment.CommandLineResult named = Build("2010", out output, "--compiler", "fxc-2010", "--arch", "hlsl-3.0");
+        // The year of the SDK is no name of the compiler: it is a version no fxc has.
+        TestEnvironment.CommandLineResult year = Build("2010", out output, "--compiler", "fxc-2010", "--arch", "hlsl-3.0");
+        Assert.Equal(3, year.ExitCode);
+        Assert.Contains("fxc 2010 was not found (--compiler fxc-2010), and no other compiler is used in its place.", year.Error);
+
+        // fxc-9.29 compiles both stages; plain fxc is the latest fxc that builds the version, which is the one of a Windows SDK where the machine has one.
+        TestEnvironment.CommandLineResult named = Build("9.29", out output, "--compiler", "fxc-9.29", "--arch", "hlsl-3.0");
         Assert.True(named.ExitCode == 0, named.Output + named.Error);
         Assert.Equal("Microsoft (R) HLSL Shader Compiler 9.29.952.3111", CompilerIn(Path.Combine(output, "Simple.shader"), ShaderStage.Vertex));
         Assert.Equal("Microsoft (R) HLSL Shader Compiler 9.29.952.3111", CompilerIn(Path.Combine(output, "Simple.shader"), ShaderStage.Pixel));
 
         // It builds for Direct3D 8 and for Direct3D 11 as well: the same options, another compiler.
-        Assert.Equal(0, Build("2010-d3d-8", out output, "--compiler", "fxc-2010", "--target", "d3d-8").ExitCode);
+        Assert.Equal(0, Build("9.29-d3d-8", out output, "--compiler", "fxc-9.29", "--target", "d3d-8").ExitCode);
         Assert.True(File.Exists(Path.Combine(output, "Simple.shader")));
-        Assert.Equal(0, Build("2010-d3d-11", out output, "--compiler", "fxc-2010", "--target", "d3d-11").ExitCode);
+        Assert.Equal(0, Build("9.29-d3d-11", out output, "--compiler", "fxc-9.29", "--target", "d3d-11").ExitCode);
         Assert.True(File.Exists(Path.Combine(output, "Simple.shader")));
+
+        // HLSL 5.1 came after it: the HLSL is written, and the build ends with what the named compiler does not compile.
+        TestEnvironment.CommandLineResult after = Build("9.29-5.1", out output, "--compiler", "fxc-9.29", "--arch", "hlsl-5.1");
+        Assert.Equal(3, after.ExitCode);
+        Assert.Contains("(--compiler fxc-9.29) does not compile", after.Error);
+        Assert.Contains("_5_1: the fxc of the DirectX SDK of June 2010 compiles HLSL 1.1 to 5.0", after.Error);
+        Assert.False(File.Exists(Path.Combine(output, "Simple.shader")));
 
         HlslToolchain.Installed? ofWindows = HlslToolchain.InstalledFxc().FirstOrDefault(each => each.Version.Count > 0 && !each.IsOfDirectXSdk);
         Assert.SkipWhen(ofWindows == null, HlslToolchain.MissingMessage("ps_3_0"));
