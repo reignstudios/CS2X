@@ -100,7 +100,7 @@ cs2x App --llvm-jit --optimization-level 3 -o out   #the same at -O3, written to
 cs2x App --platform win-11 --arch arm64 -c msvc      #Windows 11 on ARM64, built with Visual C++
 cs2x App --platform win-xp --arch x86 -c msvc        #Windows XP on 32-bit x86 (C89)
 cs2x App --platform linux-standard-6 --arch riscv64  #C for another system and processor; add -c where a compiler for it is installed
-cs2x App --platform wasm-2.0 --run                   #WebAssembly, built with emcc and run by node.js
+cs2x App --platform wasm-2.0 --run                   #C compiled to WebAssembly with emcc (Emscripten), and run by node.js
 
 #SIMD (off by default; nothing checks that the processor has what is named)
 cs2x App -c auto --simd-level x86-64-v3  #AVX2 (x86-64-v1 is SSE2, x86-64-v4 is AVX-512)
@@ -114,7 +114,7 @@ cs2x App -c javac                        #write Java and build App.jar (needs a 
 cs2x App -c javac --run                  #build App.jar and run it
 cs2x App -c javac --source-only          #write the Java source and build nothing
 cs2x App -c js                           #write JavaScript (App.js and a page that loads it)
-cs2x App -c js --run                     #write JavaScript and run it with node.js
+cs2x App -c js --platform es6 --run      #the same with its platform written out (es6, the default and the only JavaScript platform so far), run with node.js
 cs2x App -c js-chrome-41                 #write JavaScript for Chrome 41 and later only
 cs2x App -c cpython --run                #write Python 3 (App.py) and run it
 cs2x App -c cpython-2.7 --run            #write Python 2.7 and run it
