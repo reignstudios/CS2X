@@ -345,6 +345,7 @@ internal sealed partial class HlslShaderWriter
             {
                 if (_scopes.ContainsKey(local)) continue;
                 if (local.Type.Kind == IRTypeKind.Array) Line($"{ArrayDeclarator(local)} = {Bare(ZeroArray(local.Type, ArrayLength(local)))};");
+                else if (IsRayQuery(local.Type)) Line($"{_w.TypeName(local.Type)} {_locals[local]};");
                 else Line($"{_w.TypeName(local.Type)} {_locals[local]} = {Bare(_w.Zero(local.Type))};");
             }
 
@@ -455,6 +456,12 @@ internal sealed partial class HlslShaderWriter
             if (declaration.Local.Type.Kind == IRTypeKind.Array)
             {
                 DeclareArray(declaration.Local, initializer);
+            }
+            else if (IsRayQuery(declaration.Local.Type))
+            {
+                // A ray query is no value: it is declared, and TraceRayInline starts it.
+                if (initializer is not (null or IRDefault or IRNewObject { Constructor: null })) throw Error(QueryIsNoValue);
+                if (_scopes.ContainsKey(declaration.Local)) Line($"{_w.TypeName(declaration.Local.Type)} {name};");
             }
             else if (_scopes.ContainsKey(declaration.Local))
             {
@@ -1002,6 +1009,9 @@ internal sealed partial class HlslShaderWriter
             return $"{Expression(access.Instance)}.{_w.FieldName(field)}";
         }
 
+        /// <summary>What is said where a ray query is used as a value.</summary>
+        private const string QueryIsNoValue = "a ray query is given a value. A ray query (RayQuery) is a local of a function that TraceRayInline starts: it is no value that is copied, stored or handed to another function.";
+
         private string Arguments(IReadOnlyList<IRExpression> arguments)
         {
             return string.Join(", ", arguments.Select(each => Bare(Expression(each))));
@@ -1138,6 +1148,14 @@ internal sealed partial class HlslShaderWriter
             }
 
             if (IsTexture(method.DeclaringType)) return TextureRead(call, native);
+            if (IsRayQuery(method.DeclaringType))
+            {
+                if (call.Instance is not IRLocalReference) throw Error($"'{method.Name}' is called on something that is no local. A ray query (RayQuery) is a local of the function that traces the ray.");
+                if (native == "TraceRayInline" && (arguments[0] is not IRFieldAccess { Field: var sceneField } || !_w._fields.TryGetValue(sceneField, out ShaderField? scene) || scene.Kind != FieldKind.Scene))
+                {
+                    throw Error("a ray is traced in something that is no field of the shader. The scene of TraceRayInline is a field of the shader with the type RaytracingAccelerationStructure.");
+                }
+            }
             return $"{Expression(call.Instance)}.{native}({Arguments(arguments)})";
         }
 

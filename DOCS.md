@@ -683,6 +683,7 @@ end sub
 | `SamplerState` | a sampler; `[Slot(n)]` gives its slot | `SamplerState Name : register(sN)` | nothing: a texture is its own sampler. The metadata names the sampler each texture is read with, at the slot of the texture. A texture that is read with two samplers is an error. |
 | `StructuredBuffer<T>`, `RWStructuredBuffer<T>` | a buffer of elements of one type, read (and with `RW` written) by index; `[Slot(n)]` gives its slot | from HLSL 5.0 on: `StructuredBuffer<T> Name : register(tN)`, `RWStructuredBuffer<T> Name : register(uN)` | refused, as in HLSL 4.0 and 4.1 (CS2X1054) |
 | `RWTexture2D<T>`, `RWTexture3D<T>`, `RWTexture2DArray<T>` | a texture a shader writes, texel by texel; `[Slot(n)]` gives its slot and `[Format]` what a texel is | from HLSL 5.0 on: `RWTexture2D<float4> Name : register(uN)` | refused, as in HLSL 4.0 and 4.1 (CS2X1054) |
+| `RaytracingAccelerationStructure` | the scene the functions of the shader trace rays in ("Ray queries"); `[Slot(n)]` gives its slot | from HLSL 6.5 on: `RaytracingAccelerationStructure Name : register(tN)` | refused, as in every version before 6.5 (CS2X1054) |
 
 - A field may have a value where it is declared (`public float Fade = 0.25f;`), made of numbers. It is written in the HLSL for fxc, which keeps it as the default of the constant, and it is in the metadata for every version. HLSL 6.0 has it in the metadata alone: dxc ignores a value written in the HLSL.
 - Before HLSL 4.0 the constants the pixel function reads get the first registers, since a pixel shader of HLSL 1.x has eight. A constant of any type is set through float registers there: an `int` or a `bool` constant is a float in its register.
@@ -716,7 +717,7 @@ The architecture of the target `hlsl` is `hlsl`, or one version of HLSL, which D
 | `hlsl-6.8` | `d3d-12`, `vulkan-1.0` to `vulkan-1.3` | `vs_6_8`, `ps_6_8`, by dxc | `CS2X_HLSL_6_8`, `CS2X_HLSL_6_8_OR_GREATER`, `CS2X_HLSL_VS_6_8`, `CS2X_HLSL_PS_6_8` | nothing a shader of CS2X can use |
 | `hlsl-6.7` | `d3d-12`, `vulkan-1.0` to `vulkan-1.3` | `vs_6_7`, `ps_6_7`, by dxc | `CS2X_HLSL_6_7`, `CS2X_HLSL_6_7_OR_GREATER`, `CS2X_HLSL_VS_6_7`, `CS2X_HLSL_PS_6_7` | nothing a shader of CS2X can use |
 | `hlsl-6.6` | `d3d-12`, `vulkan-1.0` to `vulkan-1.3` | `vs_6_6`, `ps_6_6`, by dxc | `CS2X_HLSL_6_6`, `CS2X_HLSL_6_6_OR_GREATER`, `CS2X_HLSL_VS_6_6`, `CS2X_HLSL_PS_6_6` | nothing a shader of CS2X can use |
-| `hlsl-6.5` | `d3d-12`, `vulkan-1.0` to `vulkan-1.3` | `vs_6_5`, `ps_6_5`, by dxc | `CS2X_HLSL_6_5`, `CS2X_HLSL_6_5_OR_GREATER`, `CS2X_HLSL_VS_6_5`, `CS2X_HLSL_PS_6_5` | a mesh and an amplification function ("Mesh and amplification functions") |
+| `hlsl-6.5` | `d3d-12`, `vulkan-1.0` to `vulkan-1.3` | `vs_6_5`, `ps_6_5`, by dxc | `CS2X_HLSL_6_5`, `CS2X_HLSL_6_5_OR_GREATER`, `CS2X_HLSL_VS_6_5`, `CS2X_HLSL_PS_6_5` | a mesh and an amplification function ("Mesh and amplification functions"), and a ray a function traces ("Ray queries") |
 | `hlsl-6.4` | `d3d-12`, `vulkan-1.0` to `vulkan-1.3` | `vs_6_4`, `ps_6_4`, by dxc | `CS2X_HLSL_6_4`, `CS2X_HLSL_6_4_OR_GREATER`, `CS2X_HLSL_VS_6_4`, `CS2X_HLSL_PS_6_4` | nothing a shader of CS2X can use |
 | `hlsl-6.3` | `d3d-12`, `vulkan-1.0` to `vulkan-1.3` | `vs_6_3`, `ps_6_3`, by dxc | `CS2X_HLSL_6_3`, `CS2X_HLSL_6_3_OR_GREATER`, `CS2X_HLSL_VS_6_3`, `CS2X_HLSL_PS_6_3` | nothing a shader of CS2X can use |
 | `hlsl-6.2` | `d3d-12`, `vulkan-1.0` to `vulkan-1.3` | `vs_6_2`, `ps_6_2`, by dxc | `CS2X_HLSL_6_2`, `CS2X_HLSL_6_2_OR_GREATER`, `CS2X_HLSL_VS_6_2`, `CS2X_HLSL_PS_6_2` | nothing a shader of CS2X can use |
@@ -778,6 +779,7 @@ A shader project is written as GLSL in place of HLSL from the same C#: the class
 | `SamplerState` | nothing: a texture is read with one sampler, which a program binds to the unit of the texture. The metadata lists the sampler once for each texture it is read with. A texture that is read with two samplers is an error | `uniform sampler Name;` with its set and binding; a read is `texture(sampler2D(Name, Sampler), uv)` |
 | `StructuredBuffer<T>`, `RWStructuredBuffer<T>` | a shader storage block, from GLSL 4.30 on: `layout(std430, row_major, binding = n) readonly buffer Name { T Name_[]; };` ("Buffers of elements and textures a shader writes") | the same block, with its set and binding (also GLSL ES from 3.10 on) |
 | `RWTexture2D<T>`, `RWTexture3D<T>`, `RWTexture2DArray<T>` | an image, from GLSL 4.20 on: `layout(rgba32f, binding = n) uniform image2D Name;` | refused in a vertex and in a pixel function |
+| `RaytracingAccelerationStructure` | refused: OpenGL and OpenGL ES trace no rays ("Ray queries") | in GLSL 4.60: `uniform accelerationStructureEXT Name;` with its set and binding |
 
 - A uniform block has the layout `std140`, by rows (`layout(std140, row_major)`). The offsets and sizes of the metadata are those of that layout, and they are the ones the HLSL target has for Vulkan.
 - A matrix of C# is the matrix of GLSL with rows and columns exchanged: `Float3x4`, three rows of four numbers, is `mat3x4`, three columns of four. `M12` is `[0][1]`, and `Mul(a, b)` is written `b * a`. A program fills a matrix as it does for HLSL, row after row.
@@ -795,7 +797,7 @@ GLSL and GLSL ES are two languages, each with version numbers of its own, so eac
 
 | `--arch` | Of | First line of a shader | For Vulkan | Symbols | What it has that the version before it lacks |
 |---|---|---|---|---|---|
-| `glsl-4.60` | OpenGL 4.6 | `#version 460 core` | yes | `CS2X_GLSL_4_60`, `CS2X_GLSL_4_60_OR_GREATER` | nothing a shader of CS2X can use |
+| `glsl-4.60` | OpenGL 4.6 | `#version 460 core` | yes | `CS2X_GLSL_4_60`, `CS2X_GLSL_4_60_OR_GREATER` | a ray a function traces, for Vulkan alone ("Ray queries") |
 | `glsl-4.50` | OpenGL 4.5 | `#version 450 core` | yes | `CS2X_GLSL_4_50`, `CS2X_GLSL_4_50_OR_GREATER` | a mesh and an amplification function, for Vulkan alone ("Mesh and amplification functions") |
 | `glsl-4.40` | OpenGL 4.4 | `#version 440 core` | yes | `CS2X_GLSL_4_40`, `CS2X_GLSL_4_40_OR_GREATER` | nothing a shader of CS2X can use |
 | `glsl-4.30` | OpenGL 4.3 | `#version 430 core` | yes | `CS2X_GLSL_4_30`, `CS2X_GLSL_4_30_OR_GREATER` | nothing a shader of CS2X can use |
@@ -854,6 +856,7 @@ A shader project is written in the Metal Shading Language (MSL) from the same C#
 | `SamplerState` | `sampler Name [[sampler(n)]]`, at its slot. A texture and a sampler are apart, as in HLSL: a texture is read with any sampler of the shader (`Diffuse.sample(Linear, uv)`) |
 | `StructuredBuffer<T>`, `RWStructuredBuffer<T>` | `const device T* Name [[buffer(n)]]`, `device T* Name [[buffer(n)]]`: an index of the buffers, which the constant buffers share ("Buffers of elements and textures a shader writes") |
 | `RWTexture2D<T>`, `RWTexture3D<T>`, `RWTexture2DArray<T>` | `texture2d<float, access::write> Name [[texture(n)]]` (`access::read_write` for a texture of one number): an index of the textures |
+| `RaytracingAccelerationStructure` | from MSL 2.4 on: `raytracing::instance_acceleration_structure Name [[buffer(n)]]`, an index of the buffers ("Ray queries") |
 
 - **The buffers, the textures and the samplers are counted apart, each from 0**, as Metal binds them (`setVertexBuffer`, `setFragmentTexture`, `setFragmentSamplerState`), and both stages have a field at the same index. `Slot` of the metadata is that index, and the set and binding of Vulkan are -1. A function of Metal takes 31 buffers, 128 textures and 16 samplers; a shader with more, or with a slot beyond them, is refused (CS2X9501).
 - **The vertex data of a program takes buffer indexes of the vertex function too**: Metal has one table of buffers for a stage, and a vertex descriptor names an index of it for each stream. A program gives its streams indexes the shader does not use, which the metadata shows (the constant buffers and `ConstantsSlot`); counting down from 30 is the custom.
@@ -878,7 +881,7 @@ The Metal Shading Language has a version for each Metal, under the same number. 
 | `msl-3.2` | Metal 3.2, macOS 15 | `-std=metal3.2` | `CS2X_METAL_3_2`, `CS2X_METAL_3_2_OR_GREATER` | nothing a shader of CS2X can use |
 | `msl-3.1` | Metal 3.1, macOS 14 | `-std=metal3.1` | `CS2X_METAL_3_1`, `CS2X_METAL_3_1_OR_GREATER` | nothing a shader of CS2X can use |
 | `msl-3.0` | Metal 3.0, macOS 13 | `-std=metal3.0` | `CS2X_METAL_3_0`, `CS2X_METAL_3_0_OR_GREATER` | a mesh and an amplification function ("Mesh and amplification functions") |
-| `msl-2.4` | Metal 2.4, macOS 12 | `-std=macos-metal2.4` | `CS2X_METAL_2_4`, `CS2X_METAL_2_4_OR_GREATER` | nothing a shader of CS2X can use |
+| `msl-2.4` | Metal 2.4, macOS 12 | `-std=macos-metal2.4` | `CS2X_METAL_2_4`, `CS2X_METAL_2_4_OR_GREATER` | a ray a function traces ("Ray queries") |
 | `msl-2.3` | Metal 2.3, macOS 11 | `-std=macos-metal2.3` | `CS2X_METAL_2_3`, `CS2X_METAL_2_3_OR_GREATER` | `long` and `ulong` |
 | `msl-2.2` | Metal 2.2, macOS 10.15 | `-std=macos-metal2.2` | `CS2X_METAL_2_2`, `CS2X_METAL_2_2_OR_GREATER` | nothing a shader of CS2X can use |
 | `msl-2.1` | Metal 2.1, macOS 10.14 | `-std=macos-metal2.1` | `CS2X_METAL_2_1`, `CS2X_METAL_2_1_OR_GREATER` | `ReverseBits` |
@@ -888,7 +891,7 @@ The Metal Shading Language has a version for each Metal, under the same number. 
 
 - `msl-2.3` is the default, what `--compiler metal` has without `--arch` and with `--arch msl`: it is the first version with every type a shader of CS2X can use, and the language of the Metal of macOS 11, the oldest macOS CS2X has a platform for.
 - **There is no `msl-1.0`.** It is the language of the first Metal of iOS, which no Mac has, and CS2X has no platform of iOS. The versions are those a Mac has (`MTLLanguageVersion` of the macOS SDK), and the libraries are compiled for macOS.
-- No version has a `double` (CS2X1055). `long` and `ulong` are from `msl-2.3` on, `ReverseBits` from `msl-2.1` on, a domain function from `msl-1.2` on and a mesh and an amplification function from `msl-3.0` on (CS2X1054), each with the version that has it.
+- No version has a `double` (CS2X1055). `long` and `ulong` are from `msl-2.3` on, `ReverseBits` from `msl-2.1` on, a domain function from `msl-1.2` on, a ray a function traces from `msl-2.4` on and a mesh and an amplification function from `msl-3.0` on (CS2X1054), each with the version that has it.
 - Every project of a build has `CS2X_METAL`, the symbol of its version, and `CS2X_METAL_<version>_OR_GREATER` for its version and every one before it: a build for `msl-2.4` has `CS2X_METAL_2_3_OR_GREATER` and not `CS2X_METAL_3_0_OR_GREATER`.
 - The source is the same in every version, and names none: what differs is what the analyzer lets a shader use, and what the compiler is told.
 
@@ -1415,6 +1418,146 @@ Metal has no `--target-extension`: every Mac with Apple silicon has mesh functio
 
 **What was tried.** Every compiler compiles the shaders of the tests (`Tests/Shaders/Mesh`: a mesh function with an amplification function and values of a primitive, an override, lines, and a group of threads in two directions that reads a buffer of elements): dxc for HLSL 6.5 and later, for Direct3D 12 and for Vulkan 1.2 and 1.3, glslc for GLSL 4.50 and 4.60, and Apple's compiler for MSL 3.0 to 4.1. The threads of a group, the topology, the most vertices and primitives, the locations and which values are of a primitive are compared with the SPIR-V of both languages, which `spirv-val` checks. **A mesh was drawn on a device of every API that has mesh functions** (`Tests/Shaders/MeshDraw`): no vertex is given, the three threads of one group each write a corner of a triangle that lies beside the target until a constant moves it there, the amplification function hands on a tint it read from a constant buffer, a loose constant and a number made of its group, the mesh function writes two values for the primitive, and the pixel function puts all of it into the color, so the pixel that is read back shows that each function ran with its constants, that what is handed on arrives, and that the values of a primitive reach the pixel function. The same was drawn with a mesh function alone. On an Nvidia RTX 3060: Direct3D 12 with HLSL 6.5 to 6.8, Vulkan 1.2 and 1.3 from HLSL 6.5 and 6.8, and Vulkan 1.2 to 1.4 from GLSL 4.50 and 4.60, under the validation layer. On an Apple M6: MSL 3.0 to 4.1 under the checks of Metal, and what Metal reports about the object, the mesh and the pixel function of every mesh shader of the tests (the buffers, the place of each constant, and the size of what is handed on) is what the metadata says. The AMD Radeon Pro 580X of the other test Mac has no mesh functions. Lines were compiled and not drawn, and **no mesh and no amplification function that writes a buffer or a texture was run on a device**: the compilers of all three targets take one that writes a buffer.
 
+### Ray queries
+
+A function of a shader may trace a ray itself and ask what it hit: whether anything lies between a place and a light, how far the next wall is, which thing a pixel looks at. That is a **ray query** (inline ray tracing). It is no stage: a function of any stage traces, in a shader that is otherwise what it was. The scene the rays are traced in is a field of the shader, which a program gives it as it gives a texture, and the query is a local of the function. All three shader targets have it, for the newest graphics APIs alone ("Which builds have ray queries", below). The types and their members are those of HLSL, under its names.
+
+```csharp
+[ShaderEmit]
+public class Shadow : Shader
+{
+    public Float4x4 Transform;
+    public Float3 Light;
+    public RaytracingAccelerationStructure Scene;
+
+    [Vertex]
+    public Seen Vs(Vertex input)
+    {
+        Seen output = new Seen();
+        output.Position = Mul(input.Position, Transform);
+        output.World = input.Position.XYZ;
+        return output;
+    }
+
+    // 1 where nothing is between the two places, and a quarter where something is.
+    private float Reaches(Float3 from, Float3 to)
+    {
+        RayDesc ray = new RayDesc();
+        ray.Origin = from;
+        ray.TMin = 0.001f;
+        ray.Direction = to - from;
+        ray.TMax = 1.0f;
+
+        RayQuery query = new RayQuery();
+        query.TraceRayInline(Scene, RayFlags.AcceptFirstHitAndEndSearch | RayFlags.ForceOpaque, 0xFFu, ray);
+        query.Proceed();
+        return query.CommittedStatus() == CommittedStatus.Nothing ? 1.0f : 0.25f;
+    }
+
+    [Pixel]
+    public Shaded Ps(Seen input)
+    {
+        Shaded output = new Shaded();
+        float light = Reaches(input.World, Light);
+        output.Color = new Float4(light, light, light, 1.0f);
+        return output;
+    }
+}
+```
+
+- **`RaytracingAccelerationStructure` is the scene: what a program built of its triangles and boxes for rays to be traced in.** It is a field of a shader and nothing else, as a texture is: no local, no parameter, no field of a struct, no static field (CS2X1058) and no array (CS2X1055), and `[Slot(n)]` gives its slot. A shader may have several.
+- **`RayDesc` is the ray**: `Origin`, `Direction`, and `TMin` and `TMax`, the part of it that is traced. A place on the ray is `Origin + Direction * t`, so a distance is counted in lengths of `Direction`, which need not be 1.
+- **`RayFlags` say what the ray takes and what it leaves out**, and may be combined: `ForceOpaque` and `ForceNonOpaque` (take everything as opaque, or as not opaque, whatever the scene says), `AcceptFirstHitAndEndSearch` (end at the first hit, which need not be the nearest), `CullBackFacingTriangles` and `CullFrontFacingTriangles`, `CullOpaque` and `CullNonOpaque`. **Of `ForceOpaque`, `ForceNonOpaque`, `CullOpaque` and `CullNonOpaque` a ray has one at most**: Direct3D and Vulkan say that two of them together are not allowed, and a device then finds what it likes (an RTX 3060 found nothing where a ray with `ForceNonOpaque | CullOpaque` met an opaque triangle). Nothing checks it.
+- **The mask** is eight bits: the ray meets an instance of the scene where the mask of the ray and the mask the program gave the instance have a bit in common. Only the low eight bits count.
+- **`RayQuery` is a local of a function, and a function may have several**, also traced side by side. It is declared without a value, or with `new RayQuery()` or `default`, which is the same. It is nothing else: no field, no parameter, no return value, no element of an array, and it is not copied (`RayQuery other = query;`) or assigned (CS2X1058, CS2X1055, CS2X1052). The scene `TraceRayInline` is given is a field of the shader, named as it is.
+
+**How a query goes.** `TraceRayInline(scene, flags, mask, ray)` starts it and traces nothing yet. `Proceed()` traces until the ray meets something the function has to decide on, and answers true; it answers false when the ray is done. What the function decides on is a triangle that is not opaque, and every box (a procedural primitive, whose shape only the shader knows), opaque or not. An opaque triangle is taken by the query itself and never stops it. So a scene of opaque triangles needs one `Proceed()`, as above, and any other scene a loop:
+
+```csharp
+RayQuery query = new RayQuery();
+query.TraceRayInline(Scene, RayFlags.None, 0xFFu, ray);
+while (query.Proceed())
+{
+    if (query.CandidateType() == CandidateType.NonOpaqueTriangle)
+    {
+        // A triangle that is not opaque, such as one with a texture that has holes: the shader says whether the ray hits it.
+        Float2 weights = query.CandidateTriangleBarycentrics();
+        if (weights.X + weights.Y <= Cover)
+        {
+            query.CommitNonOpaqueTriangleHit();
+        }
+    }
+    else
+    {
+        // A box: the shader computes where the ray meets what is inside, with the ray as the thing itself sees it.
+        float at = Ball(query.CandidateObjectRayOrigin(), query.CandidateObjectRayDirection());
+        if (at >= query.RayTMin())
+        {
+            query.CommitProceduralPrimitiveHit(at);
+        }
+    }
+}
+if (query.CommittedStatus() != CommittedStatus.Nothing)
+{
+    float distance = query.CommittedRayT();
+}
+```
+
+A hit that is committed is the nearest so far, and the ray is traced on only in front of it. `Abort()` ends a query where it is; what was committed stays.
+
+| Member of `RayQuery` | What it is | GLSL | MSL |
+|---|---|---|---|
+| `TraceRayInline(scene, flags, mask, ray)` | starts the query | `rayQueryInitializeEXT` | `reset`, with the flags as `intersection_params` |
+| `Proceed()` | traces to the next thing to decide on; false when the ray is done | `rayQueryProceedEXT` | `next()` |
+| `Abort()` | ends the query | `rayQueryTerminateEXT` | `abort()` |
+| `CandidateType()` | what the query stopped at: `NonOpaqueTriangle` or `ProceduralPrimitive` | `rayQueryGetIntersectionTypeEXT(q, false)` | `get_candidate_intersection_type()` |
+| `CommitNonOpaqueTriangleHit()` | takes the triangle the query stopped at as a hit | `rayQueryConfirmIntersectionEXT` | `commit_triangle_intersection()` |
+| `CommitProceduralPrimitiveHit(t)` | takes the box the query stopped at as a hit, at the distance the shader computed | `rayQueryGenerateIntersectionEXT` | `commit_bounding_box_intersection(t)` |
+| `CandidateProceduralPrimitiveNonOpaque()` | whether the box the query stopped at is not opaque | `!rayQueryGetIntersectionCandidateAABBOpaqueEXT` | `is_candidate_non_opaque_bounding_box()` |
+| `CommittedStatus()` | what the ray has hit: `Nothing`, `TriangleHit` or `ProceduralPrimitiveHit` | `rayQueryGetIntersectionTypeEXT(q, true)` | `get_committed_intersection_type()` |
+| `CommittedRayT()`, `CandidateTriangleRayT()` | the distance of the hit, and of the triangle the query stopped at | `rayQueryGetIntersectionTEXT` | `get_committed_distance()`, `get_candidate_triangle_distance()` |
+| `WorldRayOrigin()`, `WorldRayDirection()`, `RayTMin()` | the ray as it was given | `rayQueryGetWorldRayOriginEXT` and the like | `get_world_space_ray_origin()` and the like |
+| `CommittedInstanceIndex()`, `CommittedInstanceID()` | which instance: its place in the order the program gave the instances, and the number the program gave it | `rayQueryGetIntersectionInstanceIdEXT`, `...InstanceCustomIndexEXT` | `get_committed_instance_id()`, `get_committed_user_instance_id()` |
+| `CommittedGeometryIndex()`, `CommittedPrimitiveIndex()` | which geometry of the instance, and which triangle or box of the geometry | `...GeometryIndexEXT`, `...PrimitiveIndexEXT` | `get_committed_geometry_id()`, `get_committed_primitive_id()` |
+| `CommittedObjectRayOrigin()`, `CommittedObjectRayDirection()` | the ray as the instance sees it, before the instance was moved into the scene | `...ObjectRayOriginEXT`, `...ObjectRayDirectionEXT` | `get_committed_ray_origin()`, `get_committed_ray_direction()` |
+| `CommittedObjectToWorld3x4()`, `CommittedWorldToObject3x4()` | how the instance was moved into the scene, and back: a `Float3x4`, three rows of four | `transpose(...ObjectToWorldEXT)`, `transpose(...WorldToObjectEXT)` | `get_committed_object_to_world_transform()` and its counterpart |
+| `CommittedTriangleBarycentrics()` | where on the triangle: the weights of its second and its third corner | `...BarycentricsEXT` | `get_committed_triangle_barycentric_coord()` |
+| `CommittedTriangleFrontFace()` | whether the ray met the front of the triangle | `...FrontFaceEXT` | `is_committed_triangle_front_facing()` |
+
+Each of the last six rows also has its `Candidate` form (`CandidateInstanceIndex()`, `CandidateTriangleBarycentrics()` and so on), for what the query stopped at. In HLSL every member has the name it has in C#. A member of a hit is asked only where there is one, and one of a triangle only for a triangle: what it says otherwise is undefined.
+
+- **The front of a triangle** is the side from which its corners go clockwise, unless the program says otherwise where it puts the instance into the scene. That is the same on Direct3D 12, Vulkan and Metal (run on devices, see "What was tried").
+- **Only what all three languages have is here.** So a query has no flags of its own (HLSL writes `RayQuery<RAY_FLAG_NONE>`), and there is no flag that skips all triangles or all boxes, which a Vulkan device has by another feature alone.
+- **What is written.** HLSL: `RaytracingAccelerationStructure Scene : register(t0);`, at a register of the textures and of the buffers that are read: the one `[Slot(n)]` names, or the next free one. A query is `RayQuery<RAY_FLAG_NONE> query;`, the flags are the numbers of HLSL, and the HLSL of a build for Vulkan is the same text. GLSL: `layout(set = 0, binding = n) uniform accelerationStructureEXT Scene;` and `rayQueryEXT query;`, with `#extension GL_EXT_ray_query : require` in each stage that traces, and in no other; `RayDesc` is a struct the source declares, and `TraceRayInline` a function of the stage (`cs2x_TraceRayInline`). MSL: the scene is an argument of every function that traces or calls one that does, `raytracing::instance_acceleration_structure Scene [[buffer(n)]]` in the function of the stage, the query is a `raytracing::intersection_query<raytracing::instancing, raytracing::triangle_data>`, and `TraceRayInline` a function that makes the `intersection_params` of the flags.
+- **Where the scene is, as each graphics API counts.** Direct3D 12: the slot is a `t` register, which the textures and the buffers that are read share. Vulkan: a binding of its own in set 0, behind the constants, the textures, the samplers, the buffers and the written textures, so a shader without a scene keeps the bindings it had, and HLSL and GLSL give the same shader the same binding. Metal: an index of the buffers, which the constant buffers and the buffers of elements share (31 in a function). The metadata lists each scene in `AccelerationStructures`, with its `Name`, its `Slot`, its `Set` and `Binding` for Vulkan (-1 otherwise), and the `Stages` whose functions trace in it.
+
+**What a program does.** It builds the scene with the graphics API, in two levels: structures of triangles or boxes, and one structure of instances of those, each instance with a matrix of three rows of four, a number and a mask. The structure of instances is what the shader is given.
+
+| Graphics API | The device | What is given at the slot | Of an instance |
+|---|---|---|---|
+| Direct3D 12 | `RaytracingTier` of `D3D12_FEATURE_D3D12_OPTIONS5` is `D3D12_RAYTRACING_TIER_1_1` or more | the top level structure: a root parameter that is a shader resource view with the address of its buffer (`SetGraphicsRootShaderResourceView`, `SetComputeRootShaderResourceView`), or a view of the dimension `D3D12_SRV_DIMENSION_RAYTRACING_ACCELERATION_STRUCTURE` in a table | `InstanceID` (24 bits), `InstanceMask` |
+| Vulkan | the extensions `VK_KHR_acceleration_structure`, `VK_KHR_ray_query` and `VK_KHR_deferred_host_operations`, with the features `accelerationStructure`, `rayQuery` and `bufferDeviceAddress` turned on when the device is made | a descriptor of the type `VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR` at the set and the binding of the metadata (`VkWriteDescriptorSetAccelerationStructureKHR`) | `instanceCustomIndex` (24 bits), `mask` |
+| Metal | `supportsRaytracing` of the device | the instance acceleration structure, at the index of the buffers: `setAccelerationStructure:atBufferIndex:` of a compute encoder, `setVertexAccelerationStructure:atBufferIndex:` and `setFragmentAccelerationStructure:atBufferIndex:` of a render encoder, and `useResource` for each structure of primitives it is made of | `userID` of an `MTLAccelerationStructureUserIDInstanceDescriptor`, `mask` |
+
+A geometry is opaque where the program says so when it builds it (`D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE`, `VK_GEOMETRY_OPAQUE_BIT_KHR`, `opaque` of the geometry descriptor of Metal). A number of an instance stays below 2^24, which is what Direct3D and Vulkan keep of it.
+
+**Which builds have ray queries.** A version or an API that has none is an error that names it (CS2X1054 for the version of a language, CS2X8001 or CS2X9001 for the API):
+
+| Graphics API | Ray queries | With |
+|---|---|---|
+| Direct3D 12 | on a device with DirectX Raytracing 1.1: only with `--target-extension d3d-ray-tracing` | HLSL 6.5 and later with `dxc` |
+| Direct3D 8 to 11 | no | |
+| Vulkan 1.2 and later | on a device with the extensions `VK_KHR_ray_query` and `VK_KHR_acceleration_structure`: only with `--target-extension vulkan-ray-query` | HLSL 6.5 and later with `dxc` (Vulkan 1.2 and 1.3); GLSL 4.60 with `glslc` |
+| Vulkan 1.0 and 1.1 | no: the extension asks for SPIR-V 1.4 or later, which the compilers write for Vulkan 1.2 and later. dxc itself compiles a query for Vulkan 1.0, so CS2X refuses it | |
+| OpenGL, OpenGL ES | no, in any version: they trace no rays, and GLSL ES has no ray query | |
+| Metal 2.4 and later | yes | MSL 2.4 and later |
+
+Metal has no `--target-extension`: a Mac with Apple silicon traces rays, and one with older graphics hardware may not, which a program asks the device (`supportsRaytracing`) before it loads the shader.
+
+**Not built yet**, each for a later step or to be decided when it is wanted: a query that is handed to another function, a query with flags of its own and the flags that skip all triangles or all boxes, a scene that is one structure of triangles without instances (Metal alone has it), and what only one language has of a hit (the motion and the curves of Metal). The ray tracing stages (a ray generation function and the functions a hit runs) are another feature, which CS2X does not have yet.
+
+**What was tried.** Every compiler compiles the shaders of the tests (`Tests/Shaders/RayQuery`: a pixel function that traces through a function it calls, a compute function that uses every member of a query, and one with two scenes and three queries, two of them traced side by side): dxc for HLSL 6.5 and later, for Direct3D 12 and for Vulkan 1.2 and 1.3, glslc for GLSL 4.60 and Vulkan 1.2 to 1.4, and Apple's compiler for MSL 2.4 to 4.1. The binding of the scene and the capability of each module are compared with the SPIR-V of both languages, which `spirv-val` checks. **Rays were traced on a device of every API that has them** (`Tests/Shaders/RayQueryRun`): a compute function traces 32 rays through a scene of five instances (opaque triangles of two geometries, a triangle that is not opaque, a box of each kind, one instance scaled and all of them moved) and writes every member of the query into a buffer, and the test computes by itself what each ray has to find: which instance, geometry and primitive, the distance, the weights, the side of the triangle, the ray as the instance sees it and both matrices, for rays with each flag, with masks, with a near and a far end, and with a direction that is not of length 1. That ran on an Nvidia RTX 3060 for Direct3D 12 (HLSL 6.5, 6.6 and 6.8), for Vulkan 1.2 and 1.3 from HLSL and for Vulkan 1.2 to 1.4 from GLSL, with the validation layer silent, and on an Apple M6 for MSL 2.4 to 4.1; a scene that is moved by one is reported as wrong in every row. The AMD Radeon Pro 580X of an Intel Mac traces no rays (`supportsRaytracing` is false), so nothing ran there; asked for a compute pipeline of a function that traces all the same, Metal does not refuse it there: its compiler ends ("Compilation failed due to an interrupted connection"), which is why a program asks the device first. On the Mac every shader of the two projects is also made a pipeline of, and what Metal reports about the scene is what the metadata says. **A vertex and a pixel function that trace were not checked for what they find**: the pixel function of the tests is compiled for every API and drawn with once on the Mac, with a scene of one triangle, and its color is not compared. No geometry, hull, domain, mesh or amplification function with a query was compiled.
+
 ### Graphics APIs
 
 `--target` names the graphics API a shader build is for, always with its version. The version says which versions of the shader language the API takes, so a shader that is built for an API runs on every device and driver of that API. `cs2x targets` prints the same table.
@@ -1557,6 +1700,8 @@ There are three kinds, and `cs2x targets` lists them all.
 | `vulkan-tessellation` | `hlsl` with `dxc`, and `glsl` with `glslc` | a hull and a domain function (`[Hull]`, `[PatchConstant]`, `[Domain]`; "Hull and domain functions") | `tessellationShader`, the same way |
 | `d3d-mesh-shader` | `hlsl`, Direct3D 12 with HLSL 6.5 and later | a mesh and an amplification function (`[Mesh]`, `[Amplification]`; "Mesh and amplification functions") | `MeshShaderTier` of `D3D12_FEATURE_D3D12_OPTIONS7` |
 | `vulkan-mesh-shader` | Vulkan 1.2 and later: `hlsl` with `dxc`, HLSL 6.5 and later, and `glsl` with `glslc`, GLSL 4.50 and 4.60 | a mesh and an amplification function, the same | the extension `VK_EXT_mesh_shader` with its features `meshShader` and `taskShader`, which the program turns on when it makes the device. The GLSL asks for `GL_EXT_mesh_shader` |
+| `d3d-ray-tracing` | `hlsl`, Direct3D 12 with HLSL 6.5 and later | a ray a function traces (`RayQuery`, `RaytracingAccelerationStructure`; "Ray queries") | `RaytracingTier` of `D3D12_FEATURE_D3D12_OPTIONS5` is `D3D12_RAYTRACING_TIER_1_1` or more |
+| `vulkan-ray-query` | Vulkan 1.2 and later: `hlsl` with `dxc`, HLSL 6.5 and later, and `glsl` with `glslc`, GLSL 4.60 | a ray a function traces, the same | the extensions `VK_KHR_ray_query` and `VK_KHR_acceleration_structure` with their features `rayQuery` and `accelerationStructure`, which the program turns on when it makes the device. The GLSL asks for `GL_EXT_ray_query` |
 
 - **They are the limits of GLSL ES 1.00.** Appendix A of its specification ("Limitations for ES 2.0") lists what OpenGL ES 2.0 hardware may refuse, and lets hardware take more "without the use of an extension": the language has no word for it, so CS2X has. WebGL 1 refuses all of it, and OpenGL ES 2.0 hardware may; the drivers of a desktop and glslang take all of it. A shader for WebGL 1 is built without these extensions.
 - **The errors are of the build, not of the code analyzers**: the same C# is built for versions that have all of it always, so nothing is reported while the code is written. A build for `glsl-es-1.00` reports every use at once, each with its file and line (CS2X9001), and nothing is written:

@@ -129,7 +129,13 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
         private static bool IsWrittenTexture(ITypeSymbol type) => InCS2X(type) && type.Name is "RWTexture2D" or "RWTexture3D" or "RWTexture2DArray";
 
         /// <summary>What a program gives a shader that is no constant: a texture, a sampler, a buffer of elements.</summary>
-        private static bool IsResource(ITypeSymbol type) => IsTexture(type) || IsSampler(type) || IsBuffer(type) || IsWrittenTexture(type);
+        private static bool IsResource(ITypeSymbol type) => IsTexture(type) || IsSampler(type) || IsBuffer(type) || IsWrittenTexture(type) || IsScene(type);
+
+        /// <summary>The scene a shader traces rays in, which a program gives it: RaytracingAccelerationStructure.</summary>
+        private static bool IsScene(ITypeSymbol type) => InCS2X(type) && type.Name == "RaytracingAccelerationStructure";
+
+        /// <summary>A ray a function traces itself: RayQuery.</summary>
+        private static bool IsRayQuery(ITypeSymbol? type) => type != null && InCS2X(type) && type.Name == "RayQuery";
 
         /// <summary>What a geometry function writes its vertices to: a parameter of that function and nothing else.</summary>
         private static bool IsStream(ITypeSymbol type) => InCS2X(type) && type.Name is "PointStream" or "LineStream" or "TriangleStream";
@@ -320,9 +326,14 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
                 Requires(report, type, location, $"'{name}'");
                 return;
             }
+            if (IsRayQuery(type) && role != "local")
+            {
+                report(Diagnostic.Create(Rules.ShaderMember, location, name, $"a ray query cannot be the type of a {role}: it is a local of the function that traces the ray, and nothing else"));
+                return;
+            }
             if (IsResource(type) && !resourceAllowed)
             {
-                report(Diagnostic.Create(Rules.ShaderMember, location, name, $"a texture, a sampler or a buffer cannot be the type of a {role}: it is what a program gives the shader, so it is a field of the shader and nothing else"));
+                report(Diagnostic.Create(Rules.ShaderMember, location, name, $"a texture, a sampler, a buffer or a scene cannot be the type of a {role}: it is what a program gives the shader, so it is a field of the shader and nothing else"));
                 return;
             }
             if (type is INamedTypeSymbol { TypeArguments.Length: 1 } generic && (IsBuffer(type) || IsWrittenTexture(type)))
@@ -1041,7 +1052,7 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
             if (Has(declared, "Slot") && !(ofShader && IsResource(field.Type)))
             {
                 context.ReportDiagnostic(Diagnostic.Create(Rules.ShaderMember, location, declared.Name,
-                    "[Slot] is for a texture, a sampler or a buffer of elements of a shader. The slot of a constant buffer is on its struct: [ConstantBuffer(n)]"));
+                    "[Slot] is for a texture, a sampler, a buffer of elements or a scene of a shader. The slot of a constant buffer is on its struct: [ConstantBuffer(n)]"));
             }
             if (Has(declared, "Format") && !(ofShader && IsWrittenTexture(field.Type)))
             {
@@ -1594,6 +1605,10 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
                         Location declared = declarator.Symbol.Locations.Length > 0 ? declarator.Symbol.Locations[0] : location;
                         if (declarator.Symbol.Type is IArrayTypeSymbol array) CheckLocalArray(context, declarator, array, declared);
                         else CheckType(context.ReportDiagnostic, declarator.Symbol.Type, declared, "local");
+                        if (IsRayQuery(declarator.Symbol.Type) && declarator.GetVariableInitializer()?.Value is { } started && Unwrapped(started) is not (IObjectCreationOperation { Arguments.Length: 0 } or IDefaultValueOperation))
+                        {
+                            Feature(context, "Giving a ray query a value", "a ray query is a local that TraceRayInline starts, and no value that is copied; declare it without a value");
+                        }
                         break;
                     }
                 case IObjectCreationOperation creation:
@@ -1669,6 +1684,10 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
                     if (assignment.Target.Type is IArrayTypeSymbol && Unwrapped(assignment.Value) is not IArrayCreationOperation)
                     {
                         Feature(context, "Storing an array in a variable", "an array of C# is a reference and an array of HLSL is a value, so the two would not do the same; copy the elements");
+                    }
+                    if (IsRayQuery(assignment.Target.Type))
+                    {
+                        Feature(context, "Giving a ray query a value", "a ray query is a local that TraceRayInline starts, and no value that is copied; start it again with TraceRayInline, or declare another one");
                     }
                     break;
                 case ICompoundAssignmentOperation compound:

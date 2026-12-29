@@ -48,6 +48,17 @@
 //
 // "buffer", "texture" and "sampler" are for the compute program as they are for a draw.
 //
+// A job of a compute program may have a scene that rays are traced in. The program builds it, on a device
+// with the extensions VK_KHR_acceleration_structure and VK_KHR_ray_query and their features, which it turns
+// on with bufferDeviceAddress (it prints "device none: ..." where no device has them):
+//
+//   geometry <structure> triangles|boxes <opaque> <file>   one geometry of a bottom-level structure, which are counted from 0:
+//                                                          a file of 32-bit floats, nine for a triangle (its three corners)
+//                                                          and six for a box (its least corner and its greatest); opaque is 0 or 1
+//   instance <structure> <id> <mask> <12 numbers>          an instance of a structure in the scene, in the order of the lines: the number
+//                                                          the program gives it, its mask, and its matrix, three rows of four
+//   scene <set> <binding>                                  the scene: the top-level structure
+//
 // Where the machine has the validation layer of the SDK, the program turns it on and prints every message
 // of it as "validation <text>": a shader whose interface is not what the program was told (a binding of
 // another type, a location the vertex stream does not have) draws on most drivers all the same, and the
@@ -70,6 +81,9 @@ struct Sampler { uint32_t set, binding; };
 struct Elements { uint32_t set, binding; std::vector<unsigned char> bytes; };
 struct Written { uint32_t id, set, binding; std::vector<unsigned char> bytes; };
 struct StorageImage { uint32_t id, set, binding, width, height; std::string format; std::vector<unsigned char> bytes; };
+struct Geometry { uint32_t structure; bool boxes, opaque; std::vector<unsigned char> bytes; };
+struct Instance { uint32_t structure, id, mask; float matrix[12]; };
+struct Scene { uint32_t set, binding; };
 
 struct Job
 {
@@ -83,6 +97,9 @@ struct Job
     std::vector<Written> written;
     std::vector<StorageImage> images;
     uint32_t groups[3] = { 1, 1, 1 };
+    std::vector<Geometry> geometries;
+    std::vector<Instance> instances;
+    std::vector<Scene> scenes;
     uint32_t stride = 0, count = 0;
     std::vector<Input> inputs;
     std::vector<Buffer> buffers;
@@ -149,6 +166,9 @@ static Job Read(const char* file)
         else if (word == "written") { Written each; line >> each.id >> each.set >> each.binding; each.bytes = Bytes(Rest(line)); job.written.push_back(each); }
         else if (word == "image") { StorageImage each; line >> each.id >> each.set >> each.binding >> each.width >> each.height >> each.format; each.bytes = Bytes(Rest(line)); job.images.push_back(each); }
         else if (word == "dispatch") line >> job.groups[0] >> job.groups[1] >> job.groups[2];
+        else if (word == "geometry") { Geometry each; std::string kind; uint32_t opaque = 0; line >> each.structure >> kind >> opaque; each.boxes = kind == "boxes"; each.opaque = opaque != 0; each.bytes = Bytes(Rest(line)); job.geometries.push_back(each); }
+        else if (word == "instance") { Instance each; line >> each.structure >> each.id >> each.mask; for (float& cell : each.matrix) line >> cell; job.instances.push_back(each); }
+        else if (word == "scene") { Scene each; line >> each.set >> each.binding; job.scenes.push_back(each); }
         else { printf("failed: the job has the line '%s'\n", text.c_str()); exit(2); }
     }
     return job;
@@ -350,6 +370,31 @@ static bool Open(const Job& job, uint32_t& family, VkQueue& queue)
             vkGetPhysicalDeviceFeatures2(each, &asked);
             if (!has.meshShader || (!job.as.empty() && !has.taskShader)) { seen += " without the feature meshShader or taskShader"; continue; }
         }
+        if (!job.scenes.empty())
+        {
+            // Rays are traced only on a device with the extensions for it and their features.
+            uint32_t extensionCount = 0;
+            vkEnumerateDeviceExtensionProperties(each, nullptr, &extensionCount, nullptr);
+            std::vector<VkExtensionProperties> extensions(extensionCount);
+            vkEnumerateDeviceExtensionProperties(each, nullptr, &extensionCount, extensions.data());
+            bool structures = false, queries = false, deferred = false;
+            for (const VkExtensionProperties& extension : extensions)
+            {
+                if (strcmp(extension.extensionName, VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME) == 0) structures = true;
+                if (strcmp(extension.extensionName, VK_KHR_RAY_QUERY_EXTENSION_NAME) == 0) queries = true;
+                if (strcmp(extension.extensionName, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME) == 0) deferred = true;
+            }
+            if (!structures || !queries || !deferred || properties.apiVersion < VK_MAKE_VERSION(1, 2, 0)) { seen += " without the extensions VK_KHR_acceleration_structure and VK_KHR_ray_query"; continue; }
+            VkPhysicalDeviceBufferDeviceAddressFeatures hasAddresses = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES };
+            VkPhysicalDeviceRayQueryFeaturesKHR hasQueries = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR };
+            hasQueries.pNext = &hasAddresses;
+            VkPhysicalDeviceAccelerationStructureFeaturesKHR hasStructures = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR };
+            hasStructures.pNext = &hasQueries;
+            VkPhysicalDeviceFeatures2 asked = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
+            asked.pNext = &hasStructures;
+            vkGetPhysicalDeviceFeatures2(each, &asked);
+            if (!hasStructures.accelerationStructure || !hasQueries.rayQuery || !hasAddresses.bufferDeviceAddress) { seen += " without the feature accelerationStructure, rayQuery or bufferDeviceAddress"; continue; }
+        }
         const VkQueueFlags needed = job.cs.empty() ? (VkQueueFlags)VK_QUEUE_GRAPHICS_BIT : (VkQueueFlags)(VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT);
         uint32_t familyCount = 0;
         vkGetPhysicalDeviceQueueFamilyProperties(each, &familyCount, nullptr);
@@ -368,7 +413,8 @@ static bool Open(const Job& job, uint32_t& family, VkQueue& queue)
     if (physical == VK_NULL_HANDLE)
     {
         printf("device none: no device of this machine has Vulkan %u.%u%s (%s)\n", job.major, job.minor,
-            !job.ms.empty() ? " and mesh shaders (VK_EXT_mesh_shader)" : job.hs.empty() ? (job.gs.empty() ? "" : " and the feature geometryShader") : " and the feature tessellationShader", seen.empty() ? "it has no Vulkan device" : seen.c_str());
+            !job.scenes.empty() ? " and ray queries (VK_KHR_ray_query)" : !job.ms.empty() ? " and mesh shaders (VK_EXT_mesh_shader)" : job.hs.empty() ? (job.gs.empty() ? "" : " and the feature geometryShader") : " and the feature tessellationShader",
+            seen.empty() ? "it has no Vulkan device" : seen.c_str());
         return false;
     }
 
@@ -396,6 +442,21 @@ static bool Open(const Job& job, uint32_t& family, VkQueue& queue)
         deviceInfo.enabledExtensionCount = 1; deviceInfo.ppEnabledExtensionNames = meshExtension;
         deviceInfo.pNext = &meshFeatures;
         if (job.major > 1 || job.minor >= 3) meshFeatures.pNext = &later;
+    }
+    // A scene rays are traced in: the extensions, and their features in the chain, with the addresses of buffers the structures are built from.
+    const char* rayExtensions[] = { VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME, VK_KHR_RAY_QUERY_EXTENSION_NAME, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME };
+    VkPhysicalDeviceBufferDeviceAddressFeatures addresses = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES };
+    addresses.bufferDeviceAddress = VK_TRUE;
+    VkPhysicalDeviceRayQueryFeaturesKHR queries = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR };
+    queries.rayQuery = VK_TRUE;
+    queries.pNext = &addresses;
+    VkPhysicalDeviceAccelerationStructureFeaturesKHR structures = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR };
+    structures.accelerationStructure = VK_TRUE;
+    structures.pNext = &queries;
+    if (!job.scenes.empty())
+    {
+        deviceInfo.enabledExtensionCount = 3; deviceInfo.ppEnabledExtensionNames = rayExtensions;
+        deviceInfo.pNext = &structures;
     }
     if (!Say("device-create", vkCreateDevice(physical, &deviceInfo, nullptr, &device))) return false;
     vkGetDeviceQueue(device, family, 0, &queue);
@@ -691,6 +752,172 @@ static void Draw(const Job& job)
 }
 
 // A compute program: the descriptor sets made of what the job names, the pipeline, one dispatch, and what it wrote.
+// A buffer the device gives an address of, with the bytes in it: what an acceleration structure is built from, and what it lies in.
+static VkBuffer AddressBuffer(const char* call, VkBufferUsageFlags usage, const unsigned char* bytes, size_t size, VkDeviceSize room, VkDeviceAddress* address)
+{
+    VkBufferCreateInfo info = { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
+    info.size = room; info.usage = usage | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT; info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    VkBuffer buffer = VK_NULL_HANDLE;
+    if (!Say(call, vkCreateBuffer(device, &info, nullptr, &buffer))) return VK_NULL_HANDLE;
+    VkMemoryRequirements needs;
+    vkGetBufferMemoryRequirements(device, buffer, &needs);
+    const VkMemoryPropertyFlags properties = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    VkPhysicalDeviceMemoryProperties kinds;
+    vkGetPhysicalDeviceMemoryProperties(physical, &kinds);
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+    for (uint32_t index = 0; index < kinds.memoryTypeCount && memory == VK_NULL_HANDLE; index++)
+    {
+        if ((needs.memoryTypeBits & (1u << index)) == 0 || (kinds.memoryTypes[index].propertyFlags & properties) != properties) continue;
+        // Memory of a buffer with an address says so when it is allocated.
+        VkMemoryAllocateFlagsInfo flags = { VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO };
+        flags.flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT;
+        VkMemoryAllocateInfo allocate = { VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO };
+        allocate.pNext = &flags;
+        allocate.allocationSize = needs.size;
+        allocate.memoryTypeIndex = index;
+        if (!Say(call, vkAllocateMemory(device, &allocate, nullptr, &memory))) return VK_NULL_HANDLE;
+    }
+    if (memory == VK_NULL_HANDLE) { printf("failed: the device has no memory of the kind %s needs\n", call); failed = true; return VK_NULL_HANDLE; }
+    if (!Say(call, vkBindBufferMemory(device, buffer, memory, 0))) return VK_NULL_HANDLE;
+    void* mapped = nullptr;
+    if (!Say(call, vkMapMemory(device, memory, 0, room, 0, &mapped))) return VK_NULL_HANDLE;
+    memset(mapped, 0, (size_t)room);
+    if (bytes != nullptr) memcpy(mapped, bytes, size);
+    vkUnmapMemory(device, memory);
+    VkBufferDeviceAddressInfo where = { VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO };
+    where.buffer = buffer;
+    *address = vkGetBufferDeviceAddress(device, &where);
+    return buffer;
+}
+
+// The scene of a job: a bottom-level structure for each number the geometries name, and the top-level structure of the instances,
+// built by commands of their own before the program runs. VK_NULL_HANDLE where it was not built.
+static VkAccelerationStructureKHR BuildScene(const Job& job, uint32_t family, VkQueue queue)
+{
+    auto sizesOf = (PFN_vkGetAccelerationStructureBuildSizesKHR)vkGetDeviceProcAddr(device, "vkGetAccelerationStructureBuildSizesKHR");
+    auto create = (PFN_vkCreateAccelerationStructureKHR)vkGetDeviceProcAddr(device, "vkCreateAccelerationStructureKHR");
+    auto build = (PFN_vkCmdBuildAccelerationStructuresKHR)vkGetDeviceProcAddr(device, "vkCmdBuildAccelerationStructuresKHR");
+    auto addressOf = (PFN_vkGetAccelerationStructureDeviceAddressKHR)vkGetDeviceProcAddr(device, "vkGetAccelerationStructureDeviceAddressKHR");
+    if (sizesOf == nullptr || create == nullptr || build == nullptr || addressOf == nullptr) { printf("failed: the device has no functions of VK_KHR_acceleration_structure\n"); failed = true; return VK_NULL_HANDLE; }
+
+    VkPhysicalDeviceAccelerationStructurePropertiesKHR limits = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR };
+    VkPhysicalDeviceProperties2 properties = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2 };
+    properties.pNext = &limits;
+    vkGetPhysicalDeviceProperties2(physical, &properties);
+    const VkDeviceSize alignment = limits.minAccelerationStructureScratchOffsetAlignment == 0 ? 1 : limits.minAccelerationStructureScratchOffsetAlignment;
+
+    // The one command buffer builds each structure in turn, so beginning it again has to reset it.
+    VkCommandPoolCreateInfo poolInfo = { VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO };
+    poolInfo.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+    poolInfo.queueFamilyIndex = family;
+    VkCommandPool pool = VK_NULL_HANDLE;
+    if (!Say("scene-commands", vkCreateCommandPool(device, &poolInfo, nullptr, &pool))) return VK_NULL_HANDLE;
+    VkCommandBufferAllocateInfo commandInfo = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO };
+    commandInfo.commandPool = pool; commandInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY; commandInfo.commandBufferCount = 1;
+    VkCommandBuffer commands = VK_NULL_HANDLE;
+    if (!Say("scene-commands", vkAllocateCommandBuffers(device, &commandInfo, &commands))) return VK_NULL_HANDLE;
+
+    // One structure: the device says how large it is, a buffer of that size holds it, and the commands build it. The queue has built it when this returns.
+    auto structure = [&](const char* call, VkAccelerationStructureTypeKHR type, const std::vector<VkAccelerationStructureGeometryKHR>& geometries, const std::vector<uint32_t>& counts) -> VkAccelerationStructureKHR
+    {
+        VkAccelerationStructureBuildGeometryInfoKHR info = { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR };
+        info.type = type;
+        info.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
+        info.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
+        info.geometryCount = (uint32_t)geometries.size();
+        info.pGeometries = geometries.data();
+        VkAccelerationStructureBuildSizesInfoKHR sizes = { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR };
+        sizesOf(device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &info, counts.data(), &sizes);
+
+        VkDeviceAddress unused = 0, scratchAddress = 0;
+        VkBuffer storage = AddressBuffer(call, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR, nullptr, 0, sizes.accelerationStructureSize, &unused);
+        if (storage == VK_NULL_HANDLE) return VK_NULL_HANDLE;
+        VkAccelerationStructureCreateInfoKHR createInfo = { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR };
+        createInfo.buffer = storage; createInfo.size = sizes.accelerationStructureSize; createInfo.type = type;
+        VkAccelerationStructureKHR made = VK_NULL_HANDLE;
+        if (!Say(call, create(device, &createInfo, nullptr, &made))) return VK_NULL_HANDLE;
+        VkBuffer scratch = AddressBuffer("scratch", VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, nullptr, 0, sizes.buildScratchSize + alignment, &scratchAddress);
+        if (scratch == VK_NULL_HANDLE) return VK_NULL_HANDLE;
+        info.dstAccelerationStructure = made;
+        info.scratchData.deviceAddress = (scratchAddress + alignment - 1) / alignment * alignment;
+
+        std::vector<VkAccelerationStructureBuildRangeInfoKHR> ranges(counts.size());
+        for (size_t index = 0; index < counts.size(); index++) ranges[index].primitiveCount = counts[index];
+        const VkAccelerationStructureBuildRangeInfoKHR* rangesOf = ranges.data();
+        VkCommandBufferBeginInfo begin = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
+        if (!Say("scene-begin", vkBeginCommandBuffer(commands, &begin))) return VK_NULL_HANDLE;
+        build(commands, 1, &info, &rangesOf);
+        if (!Say("scene-end", vkEndCommandBuffer(commands))) return VK_NULL_HANDLE;
+        VkSubmitInfo submit = { VK_STRUCTURE_TYPE_SUBMIT_INFO };
+        submit.commandBufferCount = 1; submit.pCommandBuffers = &commands;
+        if (!Say("scene-build", vkQueueSubmit(queue, 1, &submit, VK_NULL_HANDLE))) return VK_NULL_HANDLE;
+        if (!Say("scene-wait", vkQueueWaitIdle(queue))) return VK_NULL_HANDLE;
+        return made;
+    };
+
+    uint32_t count = 0;
+    for (const Geometry& each : job.geometries) count = each.structure + 1 > count ? each.structure + 1 : count;
+    std::vector<VkDeviceAddress> bottoms(count);
+    for (uint32_t number = 0; number < count; number++)
+    {
+        std::vector<VkAccelerationStructureGeometryKHR> geometries;
+        std::vector<uint32_t> counts;
+        for (const Geometry& each : job.geometries)
+        {
+            if (each.structure != number) continue;
+            VkDeviceAddress data = 0;
+            if (AddressBuffer("geometry", VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR, each.bytes.data(), each.bytes.size(), each.bytes.size(), &data) == VK_NULL_HANDLE) return VK_NULL_HANDLE;
+            VkAccelerationStructureGeometryKHR geometry = { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR };
+            geometry.flags = each.opaque ? (VkGeometryFlagsKHR)VK_GEOMETRY_OPAQUE_BIT_KHR : 0;
+            if (each.boxes)
+            {
+                geometry.geometryType = VK_GEOMETRY_TYPE_AABBS_KHR;
+                geometry.geometry.aabbs.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_AABBS_DATA_KHR;
+                geometry.geometry.aabbs.data.deviceAddress = data;
+                geometry.geometry.aabbs.stride = 24;
+                counts.push_back((uint32_t)(each.bytes.size() / 24));
+            }
+            else
+            {
+                geometry.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
+                geometry.geometry.triangles.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR;
+                geometry.geometry.triangles.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT;
+                geometry.geometry.triangles.vertexData.deviceAddress = data;
+                geometry.geometry.triangles.vertexStride = 12;
+                geometry.geometry.triangles.maxVertex = (uint32_t)(each.bytes.size() / 12) - 1;
+                geometry.geometry.triangles.indexType = VK_INDEX_TYPE_NONE_KHR;
+                counts.push_back((uint32_t)(each.bytes.size() / 36));
+            }
+            geometries.push_back(geometry);
+        }
+        VkAccelerationStructureKHR bottom = structure("bottom", VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR, geometries, counts);
+        if (bottom == VK_NULL_HANDLE) return VK_NULL_HANDLE;
+        VkAccelerationStructureDeviceAddressInfoKHR where = { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR };
+        where.accelerationStructure = bottom;
+        bottoms[number] = addressOf(device, &where);
+    }
+
+    std::vector<VkAccelerationStructureInstanceKHR> instances;
+    for (const Instance& each : job.instances)
+    {
+        if (each.structure >= count) { printf("failed: an instance names the structure %u, and the job has %u\n", each.structure, count); failed = true; return VK_NULL_HANDLE; }
+        VkAccelerationStructureInstanceKHR instance = {};
+        memcpy(instance.transform.matrix, each.matrix, sizeof(instance.transform.matrix));
+        instance.instanceCustomIndex = each.id;
+        instance.mask = each.mask;
+        instance.accelerationStructureReference = bottoms[each.structure];
+        instances.push_back(instance);
+    }
+    VkDeviceAddress instanceData = 0;
+    size_t size = instances.size() * sizeof(VkAccelerationStructureInstanceKHR);
+    if (AddressBuffer("instances", VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR, (const unsigned char*)instances.data(), size, size, &instanceData) == VK_NULL_HANDLE) return VK_NULL_HANDLE;
+    VkAccelerationStructureGeometryKHR all = { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR };
+    all.geometryType = VK_GEOMETRY_TYPE_INSTANCES_KHR;
+    all.geometry.instances.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR;
+    all.geometry.instances.data.deviceAddress = instanceData;
+    return structure("top", VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR, { all }, { (uint32_t)instances.size() });
+}
+
 static void Compute(const Job& job)
 {
     uint32_t family = 0;
@@ -710,8 +937,10 @@ static void Compute(const Job& job)
     for (const Elements& each : job.elements) if (each.set + 1 > setCount) setCount = each.set + 1;
     for (const Written& each : job.written) if (each.set + 1 > setCount) setCount = each.set + 1;
     for (const StorageImage& each : job.images) if (each.set + 1 > setCount) setCount = each.set + 1;
+    for (const Scene& each : job.scenes) if (each.set + 1 > setCount) setCount = each.set + 1;
     std::vector<std::vector<VkDescriptorSetLayoutBinding>> bindings(setCount);
     const VkShaderStageFlags stage = VK_SHADER_STAGE_COMPUTE_BIT;
+    for (const Scene& each : job.scenes) bindings[each.set].push_back({ each.binding, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1, stage, nullptr });
     for (const Buffer& each : job.buffers) bindings[each.set].push_back({ each.binding, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, stage, nullptr });
     for (const Texture& each : job.textures) bindings[each.set].push_back({ each.binding, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, stage, nullptr });
     for (const Sampler& each : job.samplers) bindings[each.set].push_back({ each.binding, VK_DESCRIPTOR_TYPE_SAMPLER, 1, stage, nullptr });
@@ -804,6 +1033,12 @@ static void Compute(const Job& job)
         if (copy == VK_NULL_HANDLE) return;
         images.push_back(image); imageViews.push_back(view); imageUploads.push_back(upload); imageCopies.push_back(copy); imageMemory.push_back(memory);
     }
+    VkAccelerationStructureKHR scene = VK_NULL_HANDLE;
+    if (!job.scenes.empty())
+    {
+        scene = BuildScene(job, family, queue);
+        if (scene == VK_NULL_HANDLE) return;
+    }
 
     std::vector<VkDescriptorSet> sets(setCount);
     if (setCount > 0)
@@ -814,6 +1049,7 @@ static void Compute(const Job& job)
         if (!job.samplers.empty()) sizes.push_back({ VK_DESCRIPTOR_TYPE_SAMPLER, (uint32_t)job.samplers.size() });
         if (!job.elements.empty() || !job.written.empty()) sizes.push_back({ VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, (uint32_t)(job.elements.size() + job.written.size()) });
         if (!job.images.empty()) sizes.push_back({ VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, (uint32_t)job.images.size() });
+        if (!job.scenes.empty()) sizes.push_back({ VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, (uint32_t)job.scenes.size() });
         VkDescriptorPoolCreateInfo poolInfo = { VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
         poolInfo.maxSets = setCount; poolInfo.poolSizeCount = (uint32_t)sizes.size(); poolInfo.pPoolSizes = sizes.data();
         VkDescriptorPool pool = VK_NULL_HANDLE;
@@ -842,6 +1078,16 @@ static void Compute(const Job& job)
         for (size_t index = 0; index < job.textures.size(); index++) imageAt(job.textures[index].set, job.textures[index].binding, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_NULL_HANDLE, textureViews[index], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         for (size_t index = 0; index < job.samplers.size(); index++) imageAt(job.samplers[index].set, job.samplers[index].binding, VK_DESCRIPTOR_TYPE_SAMPLER, samplers[index], VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED);
         for (size_t index = 0; index < job.images.size(); index++) imageAt(job.images[index].set, job.images[index].binding, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_NULL_HANDLE, imageViews[index], VK_IMAGE_LAYOUT_GENERAL);
+        for (const Scene& each : job.scenes)
+        {
+            // The structure is named in the chain of the write, not in the write itself.
+            VkWriteDescriptorSetAccelerationStructureKHR named = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR };
+            named.accelerationStructureCount = 1; named.pAccelerationStructures = &scene;
+            VkWriteDescriptorSet write = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET };
+            write.pNext = &named;
+            write.dstSet = sets[each.set]; write.dstBinding = each.binding; write.descriptorCount = 1; write.descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
+            vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+        }
     }
 
     VkCommandPoolCreateInfo commandPoolInfo = { VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO };

@@ -763,6 +763,13 @@ public sealed class GlslTargetTests
         foreach (string version in new[] { "glsl-4.50", "glsl-4.60" }) AssertReportsExactly("Diagnostics/Mesh", version);
     }
 
+    /// <summary>What a ray query and the scene rays are traced in cannot be, in the version that has them (GLSL 4.60): the lines the HLSL target reports, with the same errors.</summary>
+    [Fact]
+    public void What_no_ray_query_and_no_scene_can_be_is_refused_as_the_HLSL_target_refuses_it()
+    {
+        AssertReportsExactly("Diagnostics/RayQuery", "glsl-4.60");
+    }
+
     /// <summary>What a buffer of elements and a texture that is written cannot be, in the versions that have them: the lines the HLSL target reports, with the same errors.</summary>
     [Fact]
     public void What_no_buffer_and_no_written_texture_can_be_is_refused_as_the_HLSL_target_refuses_it()
@@ -837,7 +844,7 @@ public sealed class GlslTargetTests
             Assert.Contains("        discard;\n", pixel);
 
             // What GLSL has no function for is a function of the shader: an argument is computed once, and "out" is "out".
-            Assert.Contains("void cs2x_SinCos(float x1, out float x2, out float x3)\n{\n    x2 = sin(x1); x3 = cos(x1);\n}\n", pixel);
+            Assert.Contains("void cs2x_SinCos(float x1, out float x2, out float x3)\n{\n    x2 = sin(x1);\n    x3 = cos(x1);\n}\n", pixel);
             Assert.Contains("    cs2x_SinCos(color.x + Fade, s, c);\n", pixel);
             GlslBuildResult built = GlslTestEnvironment.Build(discards, version);
             Assert.True(built.Success, string.Join("\n", built.Diagnostics));

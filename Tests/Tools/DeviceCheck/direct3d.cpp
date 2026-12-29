@@ -43,6 +43,16 @@
 //   dispatch <x> <y> <z>                                   the groups to run in each direction
 //
 // "buffer", "texture" and "sampler" are for the compute program as they are for a draw.
+//
+// A job of a compute program for Direct3D 12 may have a scene that rays are traced in. The program builds it,
+// on a device with DirectX Raytracing 1.1 (it asks the device, and prints "device none: ..." where it has none):
+//
+//   geometry <structure> triangles|boxes <opaque> <file>   one geometry of a bottom-level structure, which are counted from 0:
+//                                                          a file of 32-bit floats, nine for a triangle (its three corners)
+//                                                          and six for a box (its least corner and its greatest); opaque is 0 or 1
+//   instance <structure> <id> <mask> <12 numbers>          an instance of a structure in the scene, in the order of the lines: the number
+//                                                          the program gives it, its mask, and its matrix, three rows of four
+//   scene <slot>                                           the scene (register t<slot>)
 #include <windows.h>
 #include <d3d10_1.h>
 #include <d3d11.h>
@@ -70,6 +80,8 @@ struct Texture { UINT slot, width, height; std::vector<BYTE> bytes; };
 struct Elements { UINT slot, stride; std::vector<BYTE> bytes; };
 struct Written { UINT id, slot, stride; std::vector<BYTE> bytes; };
 struct Image { UINT id, slot, width, height; std::string format; std::vector<BYTE> bytes; };
+struct Geometry { UINT structure; bool boxes, opaque; std::vector<BYTE> bytes; };
+struct Instance { UINT structure, id, mask; float matrix[12]; };
 
 struct Job
 {
@@ -81,6 +93,9 @@ struct Job
     std::vector<Written> written;
     std::vector<Image> images;
     UINT groups[3] = { 1, 1, 1 };
+    std::vector<Geometry> geometries;
+    std::vector<Instance> instances;
+    std::vector<UINT> scenes;
     UINT stride = 0, count = 0;
     std::vector<Input> inputs;
     std::vector<Buffer> buffers;
@@ -148,6 +163,9 @@ static Job Read(const char* file)
         else if (word == "written") { Written each; line >> each.id >> each.slot >> each.stride; each.bytes = Bytes(Rest(line)); job.written.push_back(each); }
         else if (word == "image") { Image each; line >> each.id >> each.slot >> each.width >> each.height >> each.format; each.bytes = Bytes(Rest(line)); job.images.push_back(each); }
         else if (word == "dispatch") line >> job.groups[0] >> job.groups[1] >> job.groups[2];
+        else if (word == "geometry") { Geometry each; std::string kind; UINT opaque = 0; line >> each.structure >> kind >> opaque; each.boxes = kind == "boxes"; each.opaque = opaque != 0; each.bytes = Bytes(Rest(line)); job.geometries.push_back(each); }
+        else if (word == "instance") { Instance each; line >> each.structure >> each.id >> each.mask; for (float& cell : each.matrix) line >> cell; job.instances.push_back(each); }
+        else if (word == "scene") { UINT slot; line >> slot; job.scenes.push_back(slot); }
         else { printf("failed: the job has the line '%s'\n", text.c_str()); exit(2); }
     }
     return job;
@@ -954,6 +972,110 @@ static ID3D12Resource* Texture12(ID3D12Device* device, ID3D12GraphicsCommandList
 }
 
 // A compute program: a root signature made of what the job names, the pipeline, one dispatch, and what it wrote.
+// One acceleration structure, built by the command list: the device says how large it is, and a buffer of that size holds it.
+static ID3D12Resource* Structure12(ID3D12Device5* device, ID3D12GraphicsCommandList4* list, const char* call, const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS& inputs)
+{
+    D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO sizes = {};
+    device->GetRaytracingAccelerationStructurePrebuildInfo(&inputs, &sizes);
+    D3D12_HEAP_PROPERTIES heap = Heap(D3D12_HEAP_TYPE_DEFAULT);
+    D3D12_RESOURCE_DESC desc = BufferOf(sizes.ResultDataMaxSizeInBytes);
+    desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+    ID3D12Resource* result = nullptr;
+    ID3D12Resource* scratch = nullptr;
+    if (!Say(call, device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE, nullptr, IID_PPV_ARGS(&result)))) return nullptr;
+    desc = BufferOf(sizes.ScratchDataSizeInBytes);
+    desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+    if (!Say("scratch", device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr, IID_PPV_ARGS(&scratch)))) return nullptr;
+    D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC build = {};
+    build.Inputs = inputs;
+    build.DestAccelerationStructureData = result->GetGPUVirtualAddress();
+    build.ScratchAccelerationStructureData = scratch->GetGPUVirtualAddress();
+    list->BuildRaytracingAccelerationStructure(&build, 0, nullptr);
+    // What is built next reads this one.
+    D3D12_RESOURCE_BARRIER built = {};
+    built.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+    built.UAV.pResource = result;
+    list->ResourceBarrier(1, &built);
+    return result;
+}
+
+// The scene of a job: a bottom-level structure for each number the geometries name, and the top-level structure of the instances.
+// Null where it was not built; "none" says that the device traces no rays.
+static ID3D12Resource* Scene12(ID3D12Device* device, ID3D12GraphicsCommandList* list, const Job& job, bool* none)
+{
+    ID3D12Device5* tracing = nullptr;
+    D3D12_FEATURE_DATA_D3D12_OPTIONS5 options = {};
+    if (FAILED(device->QueryInterface(IID_PPV_ARGS(&tracing))) || FAILED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &options, sizeof(options)))
+        || options.RaytracingTier < D3D12_RAYTRACING_TIER_1_1)
+    {
+        printf("device none: the Direct3D 12 device has no DirectX Raytracing 1.1 (its RaytracingTier is %d)\n", (int)options.RaytracingTier);
+        *none = true;
+        return nullptr;
+    }
+    ID3D12GraphicsCommandList4* builder = nullptr;
+    if (!Say("list4", list->QueryInterface(IID_PPV_ARGS(&builder)))) return nullptr;
+
+    UINT count = 0;
+    for (const Geometry& each : job.geometries) count = each.structure + 1 > count ? each.structure + 1 : count;
+    std::vector<ID3D12Resource*> bottoms(count);
+    for (UINT structure = 0; structure < count; structure++)
+    {
+        std::vector<D3D12_RAYTRACING_GEOMETRY_DESC> descs;
+        for (const Geometry& each : job.geometries)
+        {
+            if (each.structure != structure) continue;
+            ID3D12Resource* data = Upload(device, "geometry", each.bytes.data(), each.bytes.size(), each.bytes.size());
+            if (data == nullptr) return nullptr;
+            D3D12_RAYTRACING_GEOMETRY_DESC desc = {};
+            desc.Flags = each.opaque ? D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE : D3D12_RAYTRACING_GEOMETRY_FLAG_NONE;
+            if (each.boxes)
+            {
+                desc.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_PROCEDURAL_PRIMITIVE_AABBS;
+                desc.AABBs.AABBCount = each.bytes.size() / 24;
+                desc.AABBs.AABBs.StartAddress = data->GetGPUVirtualAddress();
+                desc.AABBs.AABBs.StrideInBytes = 24;
+            }
+            else
+            {
+                desc.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
+                desc.Triangles.VertexFormat = DXGI_FORMAT_R32G32B32_FLOAT;
+                desc.Triangles.VertexCount = (UINT)(each.bytes.size() / 12);
+                desc.Triangles.VertexBuffer.StartAddress = data->GetGPUVirtualAddress();
+                desc.Triangles.VertexBuffer.StrideInBytes = 12;
+            }
+            descs.push_back(desc);
+        }
+        D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS inputs = {};
+        inputs.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
+        inputs.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
+        inputs.NumDescs = (UINT)descs.size();
+        inputs.pGeometryDescs = descs.data();
+        bottoms[structure] = Structure12(tracing, builder, "bottom", inputs);
+        if (bottoms[structure] == nullptr) return nullptr;
+    }
+
+    std::vector<D3D12_RAYTRACING_INSTANCE_DESC> instances;
+    for (const Instance& each : job.instances)
+    {
+        if (each.structure >= count) { printf("failed: an instance names the structure %u, and the job has %u\n", each.structure, count); failed = true; return nullptr; }
+        D3D12_RAYTRACING_INSTANCE_DESC desc = {};
+        memcpy(desc.Transform, each.matrix, sizeof(desc.Transform));
+        desc.InstanceID = each.id;
+        desc.InstanceMask = each.mask;
+        desc.AccelerationStructure = bottoms[each.structure]->GetGPUVirtualAddress();
+        instances.push_back(desc);
+    }
+    size_t size = instances.size() * sizeof(D3D12_RAYTRACING_INSTANCE_DESC);
+    ID3D12Resource* instanceData = Upload(device, "instances", (const BYTE*)instances.data(), size, size);
+    if (instanceData == nullptr) return nullptr;
+    D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS inputs = {};
+    inputs.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL;
+    inputs.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
+    inputs.NumDescs = (UINT)instances.size();
+    inputs.InstanceDescs = instanceData->GetGPUVirtualAddress();
+    return Structure12(tracing, builder, "top", inputs);
+}
+
 static void Compute12(const Job& job)
 {
     ID3D12Device* device = nullptr;
@@ -1009,6 +1131,14 @@ static void Compute12(const Job& job)
         parameter.Descriptor.ShaderRegister = each.slot;
         parameters.push_back(parameter);
     }
+    // The scene rays are traced in is a parameter of its own too: a program gives the address of the top-level structure.
+    for (UINT slot : job.scenes)
+    {
+        D3D12_ROOT_PARAMETER parameter = {};
+        parameter.ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
+        parameter.Descriptor.ShaderRegister = slot;
+        parameters.push_back(parameter);
+    }
     std::vector<D3D12_STATIC_SAMPLER_DESC> samplers;
     for (UINT slot : job.samplers)
     {
@@ -1027,6 +1157,14 @@ static void Compute12(const Job& job)
     ID3D12RootSignature* root = nullptr;
     if (!Say("root-serialize", D3D12SerializeRootSignature(&rootDesc, D3D_ROOT_SIGNATURE_VERSION_1, &rootBlob, &rootError))) return;
     if (!Say("root", device->CreateRootSignature(0, rootBlob->GetBufferPointer(), rootBlob->GetBufferSize(), IID_PPV_ARGS(&root)))) return;
+
+    ID3D12Resource* scene = nullptr;
+    if (!job.scenes.empty())
+    {
+        bool none = false;
+        scene = Scene12(device, list, job, &none);
+        if (scene == nullptr) return;
+    }
 
     // The pipeline is where Direct3D 12 takes the program and checks it against the root signature.
     D3D12_COMPUTE_PIPELINE_STATE_DESC pipelineDesc = {};
@@ -1115,6 +1253,7 @@ static void Compute12(const Job& job)
     }
     for (ID3D12Resource* buffer : elements) list->SetComputeRootShaderResourceView(parameter++, buffer->GetGPUVirtualAddress());
     for (ID3D12Resource* buffer : written) list->SetComputeRootUnorderedAccessView(parameter++, buffer->GetGPUVirtualAddress());
+    for (size_t index = 0; index < job.scenes.size(); index++) list->SetComputeRootShaderResourceView(parameter++, scene->GetGPUVirtualAddress());
     list->Dispatch(job.groups[0], job.groups[1], job.groups[2]);
 
     // What was written is copied into buffers the processor reads.

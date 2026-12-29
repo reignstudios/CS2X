@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- RayQuery: functions that trace a ray themselves through a scene the program gives the shader (an inline ray query). HLSL has it from 6.5 on, GLSL 4.60 for Vulkan, and the Metal Shading Language from 2.4 on. -->
+
+</Project>

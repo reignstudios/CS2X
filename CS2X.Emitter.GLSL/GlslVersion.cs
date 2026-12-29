@@ -120,6 +120,9 @@ public sealed class GlslVersion
     /// <summary>Mesh shaders, by the extension GL_EXT_mesh_shader: GLSL from 4.50 on. glslang has none of it for GLSL ES.</summary>
     public bool HasMesh => !Es && Number >= 450;
 
+    /// <summary>Ray queries, by the extension GL_EXT_ray_query: GLSL 4.60. glslang has none of it for an earlier GLSL or for GLSL ES.</summary>
+    public bool HasRayQuery => !Es && Number >= 460;
+
     /// <summary>Compute shaders: GLSL from 4.30 on and GLSL ES from 3.10 on.</summary>
     public bool HasCompute => IsAtLeast(430, 310);
 

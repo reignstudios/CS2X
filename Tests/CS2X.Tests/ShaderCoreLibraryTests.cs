@@ -63,7 +63,9 @@ public sealed class ShaderCoreLibraryTests
     /// language (its symbol and CS2X_SHADER), every extern member has a name for that language,
     /// its own attribute or [Native], and so has every type and field that is named for any
     /// language. A member a language does not have at all is inside "#if" of its symbol and is
-    /// not there to be read.
+    /// not there to be read. The one type that needs no name is a struct with fields that one
+    /// language has itself (RayDesc of HLSL): a language without a name for it declares the
+    /// struct, as it declares a struct of a program.
     /// </summary>
     [Theory]
     [MemberData(nameof(Libraries))]
@@ -87,7 +89,8 @@ public sealed class ShaderCoreLibraryTests
                 }
                 else if (member is TypeDeclarationSyntax or FieldDeclarationSyntax && NamesAny(member.AttributeLists) && !Names(member.AttributeLists, attribute))
                 {
-                    missing.Add(place + ": type or field");
+                    bool declared = member is StructDeclarationSyntax type && type.Members.OfType<FieldDeclarationSyntax>().Any(field => !field.Modifiers.Any(SyntaxKind.StaticKeyword) && !field.Modifiers.Any(SyntaxKind.ConstKeyword));
+                    if (!declared) missing.Add(place + ": type or field");
                 }
             }
         }

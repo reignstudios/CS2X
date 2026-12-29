@@ -104,6 +104,8 @@ internal static class GlslTestEnvironment
         // A mesh and an amplification function, which Vulkan runs only on a device that has the feature.
         // (The name is for Vulkan and the versions with mesh functions alone, and so is not given to another build, which is refused for the shader it has.)
         if (HlslTestEnvironment.IsOfMeshFunctions(project)) return api == ShaderApi.Vulkan && Find(version).HasMesh ? new[] { GlslExtensions.VulkanMeshShader } : Array.Empty<string>();
+        // A function that traces rays itself, which Vulkan lets one do only on a device that has the feature: as for a mesh function.
+        if (HlslTestEnvironment.IsOfRayQueries(project)) return api == ShaderApi.Vulkan && Find(version).HasRayQuery ? new[] { GlslExtensions.VulkanRayQuery } : Array.Empty<string>();
         if (project.StartsWith("Tessellation", StringComparison.Ordinal))
         {
             // Hull and domain functions, and a geometry function behind them in one shader: as for a geometry function.
@@ -155,8 +157,8 @@ internal static class GlslTestEnvironment
     private static GlslEmitterOptions Options(string project, string version, ShaderApi api, IReadOnlyList<string>? extensions = null)
     {
         var options = new GlslEmitterOptions { Version = Find(version), Api = api };
-        // The projects with mesh functions are built for Vulkan 1.2, the first with mesh functions.
-        if (HlslTestEnvironment.IsOfMeshFunctions(project) && api == ShaderApi.Vulkan) options.ApiVersion = MeshVulkan;
+        // The projects with mesh functions are built for Vulkan 1.2, the first with mesh functions, and so are those with functions that trace rays.
+        if ((HlslTestEnvironment.IsOfMeshFunctions(project) || HlslTestEnvironment.IsOfRayQueries(project)) && api == ShaderApi.Vulkan) options.ApiVersion = MeshVulkan;
         foreach (string extension in extensions ?? Extensions(project, version, api)) options.Extensions.Add(extension);
         return options;
     }

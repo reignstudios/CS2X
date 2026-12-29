@@ -60,6 +60,18 @@
 //   sampler    compute  <index>
 //   dispatch   <x> <y> <z>                                     the groups that run
 //
+// A list may have a scene that rays are traced in. The program builds it, a primitive acceleration
+// structure for each number the geometries name and the instance acceleration structure of the
+// instances, and gives it to the function at the index of a buffer. On a device that traces no
+// rays it prints "none <reason>" and runs nothing.
+//
+//   geometry   <structure>  triangles|boxes  <opaque>  <file>  one geometry of a primitive structure, which are counted from 0: a file
+//                                                              of 32-bit floats, nine for a triangle (its three corners) and six for a
+//                                                              box (its least corner and its greatest); opaque is 0 or 1
+//   instance   <structure>  <id>  <mask>  <12 numbers>         an instance of a structure in the scene, in the order of the lines: the number
+//                                                              the program gives it, its mask, and its matrix, three rows of four
+//   scene      compute|vertex|fragment  <index>                the scene, for a function
+//
 // What it prints is lines of the same kind, and "done" as the last one. An error is a line
 // "error <text>" and exit code 1.
 
@@ -236,6 +248,10 @@ static void PrintBindings(NSString *stage, NSArray<id<MTLBinding>> *bindings)
                     (unsigned long)handed.objectPayloadDataSize, (unsigned long)handed.objectPayloadAlignment, AccessName(binding.access));
                 break;
             }
+            case MTLBindingTypeInstanceAccelerationStructure:
+                // The scene rays are traced in has the index of a buffer.
+                printf("binding\t%s\tscene\t%s\t%lu\t%d\n", stage.UTF8String, binding.name.UTF8String, (unsigned long)binding.index, binding.used ? 1 : 0);
+                break;
             default:
                 printf("binding\t%s\tother\t%s\t%lu\t%d\n", stage.UTF8String, binding.name.UTF8String, (unsigned long)binding.index, binding.used ? 1 : 0);
                 break;
@@ -384,9 +400,112 @@ static Image *MakeImage(id<MTLDevice> device, NSString *kind, MTLPixelFormat for
     return image;
 }
 
-// Runs a compute function: the pipeline, what Metal reports about the function, what the list gives it, the groups, and what it wrote.
-static void Compute(id<MTLDevice> device, id<MTLFunction> function, NSArray<NSArray<NSString *> *> *resources, MTLSize threads, MTLSize groups)
+// One acceleration structure: the device says how large it is, and a command of its own builds it.
+static id<MTLAccelerationStructure> BuildStructure(id<MTLDevice> device, id<MTLCommandQueue> queue, MTLAccelerationStructureDescriptor *descriptor)
 {
+    MTLAccelerationStructureSizes sizes = [device accelerationStructureSizesWithDescriptor:descriptor];
+    id<MTLAccelerationStructure> structure = [device newAccelerationStructureWithSize:sizes.accelerationStructureSize];
+    id<MTLBuffer> scratch = [device newBufferWithLength:MAX(sizes.buildScratchBufferSize, (NSUInteger)16) options:MTLResourceStorageModePrivate];
+    if (structure == nil || scratch == nil) Fail(@"Metal makes no acceleration structure of the size it named");
+    id<MTLCommandBuffer> commands = [queue commandBuffer];
+    id<MTLAccelerationStructureCommandEncoder> encoder = [commands accelerationStructureCommandEncoder];
+    [encoder buildAccelerationStructure:structure descriptor:descriptor scratchBuffer:scratch scratchBufferOffset:0];
+    [encoder endEncoding];
+    [commands commit];
+    [commands waitUntilCompleted];
+    if (commands.status != MTLCommandBufferStatusCompleted) Fail([@"Metal did not build an acceleration structure: " stringByAppendingString:commands.error.localizedDescription ?: @"no reason given"]);
+    return structure;
+}
+
+// The scene of a list: the primitive structures, which a function that traces has to be told it uses, and the structure of the
+// instances, which is what the function is given. Nil, with a line "none", on a device that traces no rays.
+static id<MTLAccelerationStructure> BuildScene(id<MTLDevice> device, NSArray<NSArray<NSString *> *> *geometries, NSArray<NSArray<NSString *> *> *instances, NSMutableArray<id<MTLAccelerationStructure>> *primitives)
+{
+    if (!device.supportsRaytracing)
+    {
+        printf("none\tthe Metal device of this Mac traces no rays\n");
+        return nil;
+    }
+    id<MTLCommandQueue> queue = [device newCommandQueue];
+    NSInteger count = 0;
+    for (NSArray<NSString *> *geometry in geometries) count = MAX(count, geometry[1].integerValue + 1);
+    for (NSInteger number = 0; number < count; number++)
+    {
+        NSMutableArray<MTLAccelerationStructureGeometryDescriptor *> *descriptors = [NSMutableArray array];
+        for (NSArray<NSString *> *geometry in geometries)
+        {
+            if (geometry[1].integerValue != number) continue;
+            NSData *bytes = [NSData dataWithContentsOfFile:geometry[4]];
+            if (bytes == nil || bytes.length == 0) Fail([@"cannot read the numbers of a geometry: " stringByAppendingString:geometry[4]]);
+            id<MTLBuffer> data = [device newBufferWithBytes:bytes.bytes length:bytes.length options:MTLResourceStorageModeShared];
+            const BOOL opaque = geometry[3].integerValue != 0;
+            if ([geometry[2] isEqualToString:@"boxes"])
+            {
+                MTLAccelerationStructureBoundingBoxGeometryDescriptor *boxes = [MTLAccelerationStructureBoundingBoxGeometryDescriptor descriptor];
+                boxes.boundingBoxBuffer = data;
+                boxes.boundingBoxStride = 24;
+                boxes.boundingBoxCount = bytes.length / 24;
+                boxes.opaque = opaque;
+                [descriptors addObject:boxes];
+            }
+            else
+            {
+                MTLAccelerationStructureTriangleGeometryDescriptor *triangles = [MTLAccelerationStructureTriangleGeometryDescriptor descriptor];
+                triangles.vertexBuffer = data;
+                triangles.vertexStride = 12;
+                triangles.triangleCount = bytes.length / 36;
+                triangles.opaque = opaque;
+                [descriptors addObject:triangles];
+            }
+        }
+        MTLPrimitiveAccelerationStructureDescriptor *descriptor = [MTLPrimitiveAccelerationStructureDescriptor descriptor];
+        descriptor.geometryDescriptors = descriptors;
+        [primitives addObject:BuildStructure(device, queue, descriptor)];
+        printf("bottom\n");
+    }
+
+    NSMutableData *described = [NSMutableData dataWithLength:MAX(instances.count, (NSUInteger)1) * sizeof(MTLAccelerationStructureUserIDInstanceDescriptor)];
+    MTLAccelerationStructureUserIDInstanceDescriptor *each = (MTLAccelerationStructureUserIDInstanceDescriptor *)described.mutableBytes;
+    for (NSUInteger index = 0; index < instances.count; index++)
+    {
+        NSArray<NSString *> *instance = instances[index];
+        if (instance.count != 16) Fail(@"an instance of the list has no matrix of twelve numbers");
+        if (instance[1].integerValue >= count) Fail(@"an instance names a structure the list does not have");
+        // The matrix of the list is three rows of four, and Metal takes four columns of three.
+        for (NSUInteger column = 0; column < 4; column++)
+        {
+            for (NSUInteger row = 0; row < 3; row++) each[index].transformationMatrix.columns[column].elements[row] = instance[4 + (row * 4) + column].floatValue;
+        }
+        each[index].options = MTLAccelerationStructureInstanceOptionNone;
+        each[index].mask = (uint32_t)instance[3].integerValue;
+        each[index].accelerationStructureIndex = (uint32_t)instance[1].integerValue;
+        each[index].userID = (uint32_t)instance[2].integerValue;
+    }
+    MTLInstanceAccelerationStructureDescriptor *descriptor = [MTLInstanceAccelerationStructureDescriptor descriptor];
+    descriptor.instancedAccelerationStructures = primitives;
+    descriptor.instanceCount = instances.count;
+    descriptor.instanceDescriptorBuffer = [device newBufferWithBytes:described.bytes length:described.length options:MTLResourceStorageModeShared];
+    descriptor.instanceDescriptorType = MTLAccelerationStructureInstanceDescriptorTypeUserID;
+    id<MTLAccelerationStructure> scene = BuildStructure(device, queue, descriptor);
+    printf("top\n");
+    return scene;
+}
+
+// Runs a compute function: the pipeline, what Metal reports about the function, what the list gives it, the groups, and what it wrote.
+static void Compute(id<MTLDevice> device, id<MTLFunction> function, NSArray<NSArray<NSString *> *> *resources, MTLSize threads, MTLSize groups,
+    NSArray<NSArray<NSString *> *> *geometries, NSArray<NSArray<NSString *> *> *instances)
+{
+    // A device that traces no rays is asked for no pipeline of a function that traces: Metal does not refuse one there, its compiler ends
+    // ("Compilation failed due to an interrupted connection", on an AMD Radeon Pro 580X).
+    for (NSArray<NSString *> *resource in resources)
+    {
+        if ([resource[0] isEqualToString:@"scene"] && !device.supportsRaytracing)
+        {
+            printf("none\tthe Metal device of this Mac traces no rays\n");
+            return;
+        }
+    }
+
     NSError *error = nil;
     MTLComputePipelineReflection *reflection = nil;
     id<MTLComputePipelineState> pipeline = [device newComputePipelineStateWithFunction:function options:MTLPipelineOptionBindingInfo | MTLPipelineOptionBufferTypeInfo reflection:&reflection error:&error];
@@ -401,11 +520,18 @@ static void Compute(id<MTLDevice> device, id<MTLFunction> function, NSArray<NSAr
     NSMutableArray<Image *> *images = [NSMutableArray array];
     NSMutableArray<NSArray *> *bound = [NSMutableArray array];
     NSMutableArray<NSArray *> *written = [NSMutableArray array];
+    NSMutableArray<id<MTLAccelerationStructure>> *primitives = [NSMutableArray array];
     for (NSArray<NSString *> *resource in resources)
     {
         NSString *kind = resource[0];
         NSNumber *index = @(resource[2].integerValue);
-        if ([kind isEqualToString:@"buffer"] || [kind isEqualToString:@"elements"])
+        if ([kind isEqualToString:@"scene"])
+        {
+            id<MTLAccelerationStructure> scene = BuildScene(device, geometries, instances, primitives);
+            if (scene == nil) return;
+            [bound addObject:@[ @"scene", index, scene ]];
+        }
+        else if ([kind isEqualToString:@"buffer"] || [kind isEqualToString:@"elements"])
         {
             BOOL read = [kind isEqualToString:@"buffer"];
             NSString *file = resource[read ? 3 : 4];
@@ -456,8 +582,11 @@ static void Compute(id<MTLDevice> device, id<MTLFunction> function, NSArray<NSAr
         NSUInteger index = [each[1] unsignedIntegerValue];
         if ([each[0] isEqualToString:@"buffer"]) [encoder setBuffer:each[2] offset:0 atIndex:index];
         else if ([each[0] isEqualToString:@"texture"]) [encoder setTexture:each[2] atIndex:index];
+        else if ([each[0] isEqualToString:@"scene"]) [encoder setAccelerationStructure:each[2] atBufferIndex:index];
         else [encoder setSamplerState:each[2] atIndex:index];
     }
+    // The function reads the primitive structures through the scene, and Metal is told so.
+    for (id<MTLAccelerationStructure> primitive in primitives) [encoder useResource:primitive usage:MTLResourceUsageRead];
     [encoder dispatchThreadgroups:groups threadsPerThreadgroup:threads];
     [encoder endEncoding];
 
@@ -521,6 +650,8 @@ int main(int argc, const char **argv)
         BOOL depth = NO;
         MTLVertexDescriptor *vertexDescriptor = nil;
         NSMutableArray<NSArray<NSString *> *> *resources = [NSMutableArray array];
+        NSMutableArray<NSArray<NSString *> *> *geometries = [NSMutableArray array];
+        NSMutableArray<NSArray<NSString *> *> *instances = [NSMutableArray array];
         NSArray<NSString *> *factors = nil;
         NSString *winding = @"cw";
         NSString *partition = @"integer";
@@ -570,7 +701,9 @@ int main(int argc, const char **argv)
             else if ([kind isEqualToString:@"threads"]) threads = MTLSizeMake((NSUInteger)fields[1].integerValue, (NSUInteger)fields[2].integerValue, (NSUInteger)fields[3].integerValue);
             else if ([kind isEqualToString:@"dispatch"]) groups = MTLSizeMake((NSUInteger)fields[1].integerValue, (NSUInteger)fields[2].integerValue, (NSUInteger)fields[3].integerValue);
             else if ([kind isEqualToString:@"buffer"] || [kind isEqualToString:@"texture"] || [kind isEqualToString:@"written"] || [kind isEqualToString:@"sampler"]
-                || [kind isEqualToString:@"elements"] || [kind isEqualToString:@"texels"] || [kind isEqualToString:@"image"]) [resources addObject:fields];
+                || [kind isEqualToString:@"elements"] || [kind isEqualToString:@"texels"] || [kind isEqualToString:@"image"] || [kind isEqualToString:@"scene"]) [resources addObject:fields];
+            else if ([kind isEqualToString:@"geometry"]) [geometries addObject:fields];
+            else if ([kind isEqualToString:@"instance"]) [instances addObject:fields];
             else Fail([@"unknown line of the list: " stringByAppendingString:line]);
         }
 
@@ -578,7 +711,7 @@ int main(int argc, const char **argv)
         if (computeFunction != nil)
         {
             if (vertexFunction != nil || fragmentFunction != nil || meshFunction != nil || objectFunction != nil) Fail(@"the list names a compute function and another one");
-            Compute(device, computeFunction, resources, threads, groups);
+            Compute(device, computeFunction, resources, threads, groups, geometries, instances);
             printf("done\n");
             return 0;
         }
@@ -616,6 +749,20 @@ int main(int argc, const char **argv)
         {
             printf("done\n");
             return 0;
+        }
+
+        // The scene rays are traced in, where a function has one: on a device that traces none nothing is drawn.
+        NSMutableArray<id<MTLAccelerationStructure>> *primitives = [NSMutableArray array];
+        id<MTLAccelerationStructure> scene = nil;
+        for (NSArray<NSString *> *resource in resources)
+        {
+            if (![resource[0] isEqualToString:@"scene"] || scene != nil) continue;
+            scene = BuildScene(device, geometries, instances, primitives);
+            if (scene == nil)
+            {
+                printf("done\n");
+                return 0;
+            }
         }
 
         const NSUInteger size = 4;
@@ -725,7 +872,14 @@ int main(int argc, const char **argv)
             BOOL ofMesh = [resource[1] isEqualToString:@"mesh"];
             BOOL ofObject = [resource[1] isEqualToString:@"object"];
             NSUInteger index = (NSUInteger)resource[2].integerValue;
-            if ([resource[0] isEqualToString:@"buffer"])
+            if ([resource[0] isEqualToString:@"scene"])
+            {
+                if (ofMesh || ofObject) Fail(@"the program gives a mesh and an object function no scene");
+                if (ofVertex) [encoder setVertexAccelerationStructure:scene atBufferIndex:index];
+                else [encoder setFragmentAccelerationStructure:scene atBufferIndex:index];
+                for (id<MTLAccelerationStructure> primitive in primitives) [encoder useResource:primitive usage:MTLResourceUsageRead stages:ofVertex ? MTLRenderStageVertex : MTLRenderStageFragment];
+            }
+            else if ([resource[0] isEqualToString:@"buffer"])
             {
                 NSData *bytes = [NSData dataWithContentsOfFile:resource[3]];
                 if (bytes == nil || bytes.length == 0) Fail([@"cannot read the bytes of a buffer: " stringByAppendingString:resource[3]]);

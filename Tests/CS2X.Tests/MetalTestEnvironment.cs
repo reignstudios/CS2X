@@ -59,6 +59,10 @@ internal static class MetalTestEnvironment
         // Mesh has mesh and amplification functions, which MSL 3.0 is the first to have, as mesh and object functions.
         // MeshDraw is the mesh functions the tests draw with on a device.
         if (version.IsAtLeast(3, 0)) projects.InsertRange(projects.IndexOf("NativeCode"), new[] { "Mesh", "MeshDraw" });
+
+        // RayQuery has functions that trace rays themselves, which MSL 2.4 is the first to have.
+        // RayQueryRun is the compute function the tests trace rays with on a device.
+        if (version.IsAtLeast(2, 4)) projects.InsertRange(projects.IndexOf("Simple"), new[] { "RayQuery", "RayQueryRun" });
         return projects;
     }
 

@@ -578,4 +578,66 @@ public sealed class ShaderDeviceTests
         foreach (string call in calls) Assert.True(computed.Calls.Contains(call), "The device was not asked for '" + call + "'.\n" + computed.Log);
         ComputeRun.Check(shader.Metadata, computed.Written, $"{name} on {computed.Device}\n{computed.Log}");
     }
+
+    /// <summary>
+    /// A ray a function traces itself (an inline ray query) finds what the test computes. The
+    /// compute function of Tests/Shaders/RayQueryRun traces 32 rays through a scene the
+    /// program that calls the device builds, of the triangles, the boxes and the instances
+    /// <see cref="RayQueryRun"/> describes, and writes everything the query says of each ray:
+    /// what was hit and where, the numbers of the instance, the geometry and the primitive,
+    /// the weights in a triangle and the side that was hit, the ray in the space of the
+    /// instance, both matrices of the instance, and what the query stopped at for the function
+    /// to decide. The same scene, moved by a unit, has to be reported as wrong.
+    /// </summary>
+    [Theory]
+    // Direct3D 12: HLSL 6.5 is the first with ray queries.
+    [InlineData("dxc", "d3d-12", "hlsl-6.5")]
+    [InlineData("dxc", "d3d-12", "hlsl-6.6")]
+    [InlineData("dxc", "d3d-12", "hlsl-6.8")]
+    // Vulkan from HLSL.
+    [InlineData("dxc", "vulkan-1.2", "hlsl-6.5")]
+    [InlineData("dxc", "vulkan-1.3", "hlsl-6.6")]
+    [InlineData("dxc", "vulkan-1.3", "hlsl-6.8")]
+    // Vulkan from GLSL.
+    [InlineData("glslc", "vulkan-1.2", "glsl-4.60")]
+    [InlineData("glslc", "vulkan-1.3", "glsl-4.60")]
+    [InlineData("glslc", "vulkan-1.4", "glsl-4.60")]
+    public void A_ray_a_function_traces_finds_on_a_device_what_the_test_computes(string compiler, string target, string version)
+    {
+        string name = $"{compiler}-{target}-{version}";
+        string output = Path.Combine(TestEnvironment.ArtifactsDirectory, "shader-devices-rays", name);
+        if (Directory.Exists(output)) Directory.Delete(output, recursive: true);
+        string extension = target.StartsWith("vulkan", StringComparison.Ordinal) ? "vulkan-ray-query" : "d3d-ray-tracing";
+        TestEnvironment.CommandLineResult built = TestEnvironment.CommandLine(
+            HlslTestEnvironment.ProjectDirectory(RayQueryRun.Project), "-o", output, "--compiler", compiler, "--target", target, "--arch", version, "--target-extension", extension);
+
+        // A machine without the compiler builds nothing to run.
+        Assert.SkipWhen(built.ExitCode != 0 && built.Error.Contains(" was not found", StringComparison.Ordinal), built.Error);
+        Assert.True(built.ExitCode == 0, built.Output + built.Error);
+        ShaderBinary shader = ShaderBinaryReader.Read(Path.Combine(output, RayQueryRun.Shader + ".shader"));
+        Assert.True(shader.Metadata.TryGetStage(ShaderStage.Compute, out ShaderStageInfo stage));
+        Assert.Equal((RayQueryRun.GroupSize, 1, 1), (stage.GroupSizeX, stage.GroupSizeY, stage.GroupSizeZ));
+        ShaderAccelerationStructureInfo traced = Assert.Single(shader.Metadata.AccelerationStructures);
+        Assert.Equal("Scene", traced.Name);
+        Assert.Equal(ShaderStages.Compute, traced.Stages);
+        Assert.True(RayQueryRun.Hits >= 12, "Too few rays of the test hit anything.");
+
+        ShaderDevices.Computed Run(ShaderDevices.ComputeScene scene, string directory)
+        {
+            return shader.Metadata.Api == ShaderApi.Direct3D
+                ? ShaderDevices.Direct3DCompute(shader, Path.Combine(output, directory), scene)
+                : ShaderDevices.VulkanCompute(shader, Path.Combine(output, directory), scene);
+        }
+
+        ShaderDevices.Computed computed = Run(RayQueryRun.Given(shader.Metadata), "device");
+        string[] calls = shader.Metadata.Api == ShaderApi.Direct3D
+            ? new[] { "root", "bottom", "top", "pipeline", "constants", "elements", "written", "dispatch", "device-after", "map" }
+            : new[] { "cs", "set-layout", "layout", "pipeline", "constants", "elements", "written", "bottom", "top", "sets", "dispatch", "wait", "map" };
+        foreach (string call in calls) Assert.True(computed.Calls.Contains(call), "The device was not asked for '" + call + "'.\n" + computed.Log);
+        RayQueryRun.Check(shader.Metadata, computed.Written, $"{name} on {computed.Device}\n{computed.Log}");
+
+        // The scene somewhere else: the rays hit other things, and the check has to say so.
+        ShaderDevices.Computed elsewhere = Run(RayQueryRun.Given(shader.Metadata, moved: 1f), "device-moved");
+        Assert.True(RayQueryRun.Wrong(shader.Metadata, elsewhere.Written, name) != null, "The rays found the same in a scene that was moved: nothing shows that the scene of the job is what they are traced in.");
+    }
 }

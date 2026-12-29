@@ -74,6 +74,45 @@ internal static class ShaderDevices
         public int GroupsX { get; init; } = 1;
         public int GroupsY { get; init; } = 1;
         public int GroupsZ { get; init; } = 1;
+
+        /// <summary>The scene rays are traced in, for a shader that has one: the program that calls the device builds it.</summary>
+        public RayScene? Rays { get; init; }
+    }
+
+    /// <summary>
+    /// A scene rays are traced in, as a test describes it: bottom-level structures, counted from 0,
+    /// each of one or more geometries, and the instances of them in the order of the list.
+    /// </summary>
+    public sealed class RayScene
+    {
+        /// <summary>One geometry of a structure: triangles (nine numbers each, three corners) or boxes (six numbers each: the least corner, the greatest).</summary>
+        public sealed record Geometry(int Structure, bool Boxes, bool Opaque, float[] Numbers);
+
+        /// <summary>An instance of a structure: the number the program gives it, its mask, and its matrix, three rows of four.</summary>
+        public sealed record Instance(int Structure, int Id, int Mask, float[] Matrix);
+
+        public List<Geometry> Geometries { get; } = new();
+        public List<Instance> Instances { get; } = new();
+    }
+
+    /// <summary>The lines of a job that describe a scene: "geometry" and "instance", which every program that builds one reads the same.</summary>
+    public static void AppendScene(StringBuilder job, string directory, RayScene scene)
+    {
+        for (int index = 0; index < scene.Geometries.Count; index++)
+        {
+            RayScene.Geometry geometry = scene.Geometries[index];
+            var bytes = new byte[geometry.Numbers.Length * 4];
+            System.Buffer.BlockCopy(geometry.Numbers, 0, bytes, 0, bytes.Length);
+            job.Append("geometry ").Append(Number(geometry.Structure)).Append(geometry.Boxes ? " boxes " : " triangles ").Append(geometry.Opaque ? "1 " : "0 ")
+                .Append(Save(directory, "geometry-" + Number(index) + ".bin", bytes)).Append('\n');
+        }
+        foreach (RayScene.Instance instance in scene.Instances)
+        {
+            Assert.Equal(12, instance.Matrix.Length);
+            job.Append("instance ").Append(Number(instance.Structure)).Append(' ').Append(Number(instance.Id)).Append(' ').Append(Number(instance.Mask));
+            foreach (float cell in instance.Matrix) job.Append(' ').Append(cell.ToString("R", CultureInfo.InvariantCulture));
+            job.Append('\n');
+        }
     }
 
     /// <summary>What a compute function did on a device: the calls the device answered, and what the function wrote into each buffer and texture, by its name.</summary>
@@ -386,6 +425,13 @@ internal static class ShaderDevices
             else job.Append("image ").Append(Number(names.Count)).Append(' ').Append(Number(texture.Slot)).Append(' ').Append(size).Append(' ').Append(FormatWord(texture.Format)).Append(' ').Append(file).Append('\n');
             if (texture.Access != ShaderAccess.Read) names.Add(texture.Name);
         }
+        if (metadata.AccelerationStructures.Length > 0)
+        {
+            // The scene has a register of the textures too.
+            Assert.True(scene.Rays != null, "The test gives the shader no scene to trace rays in.");
+            AppendScene(job, directory, scene.Rays!);
+            foreach (ShaderAccelerationStructureInfo traced in metadata.AccelerationStructures) job.Append("scene ").Append(Number(traced.Slot)).Append('\n');
+        }
         job.Append("dispatch ").Append(Number(scene.GroupsX)).Append(' ').Append(Number(scene.GroupsY)).Append(' ').Append(Number(scene.GroupsZ)).Append('\n');
         return Named(Run(program, directory, job, "Direct3D " + api), names);
     }
@@ -518,6 +564,12 @@ internal static class ShaderDevices
             if (texture.Access == ShaderAccess.Read) job.Append("texture ").Append(place).Append(' ').Append(file).Append('\n');
             else job.Append("image ").Append(Number(names.Count)).Append(' ').Append(place).Append(' ').Append(FormatWord(texture.Format)).Append(' ').Append(file).Append('\n');
             if (texture.Access != ShaderAccess.Read) names.Add(texture.Name);
+        }
+        if (metadata.AccelerationStructures.Length > 0)
+        {
+            Assert.True(scene.Rays != null, "The test gives the shader no scene to trace rays in.");
+            AppendScene(job, directory, scene.Rays!);
+            foreach (ShaderAccelerationStructureInfo traced in metadata.AccelerationStructures) job.Append("scene ").Append(Number(traced.Set)).Append(' ').Append(Number(traced.Binding)).Append('\n');
         }
         job.Append("dispatch ").Append(Number(scene.GroupsX)).Append(' ').Append(Number(scene.GroupsY)).Append(' ').Append(Number(scene.GroupsZ)).Append('\n');
 

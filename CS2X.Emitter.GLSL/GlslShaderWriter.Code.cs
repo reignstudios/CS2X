@@ -303,6 +303,11 @@ internal sealed partial class GlslShaderWriter
                 {
                     ZeroArrayLocal(local, true);
                 }
+                else if (IsRayQuery(local.Type))
+                {
+                    _function!.TracesRays = true;
+                    Line($"{_w.TypeName(local.Type)} {_locals[local]};");
+                }
                 else if (InPlace(local.Type))
                 {
                     Line($"{_w.TypeName(local.Type)} {_locals[local]};");
@@ -434,6 +439,13 @@ internal sealed partial class GlslShaderWriter
             if (declaration.Local.Type.Kind == IRTypeKind.Array)
             {
                 DeclareArray(declaration.Local, initializer);
+            }
+            else if (IsRayQuery(declaration.Local.Type))
+            {
+                // A ray query is no value: it is declared, and TraceRayInline starts it.
+                if (initializer is not (null or IRDefault or IRNewObject { Constructor: null })) throw Error(QueryIsNoValue);
+                _function!.TracesRays = true;
+                if (_scopes.ContainsKey(declaration.Local)) Line($"{_w.TypeName(declaration.Local.Type)} {name};");
             }
             else if (InPlace(declaration.Local.Type))
             {
@@ -1301,6 +1313,9 @@ internal sealed partial class GlslShaderWriter
             return name.StartsWith('[') ? Expression(access.Instance) + name : $"{Expression(access.Instance)}.{name}";
         }
 
+        /// <summary>What is said where a ray query is used as a value.</summary>
+        private const string QueryIsNoValue = "a ray query is given a value. A ray query (RayQuery) is a local of a function that TraceRayInline starts: it is no value that is copied, stored or handed to another function.";
+
         private string Arguments(IReadOnlyList<IRExpression> arguments)
         {
             return string.Join(", ", arguments.Select(each => Bare(Expression(each))));
@@ -1440,6 +1455,15 @@ internal sealed partial class GlslShaderWriter
             }
 
             if (IsTexture(method.DeclaringType)) return Template(method, native, arguments, call);
+            if (IsRayQuery(method.DeclaringType))
+            {
+                if (call.Instance is not IRLocalReference) throw Error($"'{method.Name}' is called on something that is no local. A ray query (RayQuery) is a local of the function that traces the ray.");
+                if (method.Name == "TraceRayInline" && (arguments[0] is not IRFieldAccess { Field: var sceneField } || !_w._fields.TryGetValue(sceneField, out ShaderField? scene) || scene.Kind != FieldKind.Scene))
+                {
+                    throw Error("a ray is traced in something that is no field of the shader. The scene of TraceRayInline is a field of the shader with the type RaytracingAccelerationStructure.");
+                }
+                return Template(method, native, arguments, null, call.Instance);
+            }
             throw Error($"'{method.DeclaringType.Name}.{method.Name}' is called, a method of a type of GLSL. GLSL has functions and no methods.");
         }
 
@@ -1499,7 +1523,8 @@ internal sealed partial class GlslShaderWriter
         /// (<see cref="Helper"/>), so that an argument is computed once, and "out" arguments
         /// are what they are in C#.
         /// </summary>
-        private string Template(IRMethod method, string native, IReadOnlyList<IRExpression> arguments, IRCall? textureRead)
+        /// <param name="query">The ray query a method of RayQuery is called on, which "$t" is then.</param>
+        private string Template(IRMethod method, string native, IReadOnlyList<IRExpression> arguments, IRCall? textureRead, IRExpression? query = null)
         {
             bool statements = native.EndsWith(';');
             if (native.Contains("discard", StringComparison.Ordinal)) Discards();
@@ -1517,7 +1542,7 @@ internal sealed partial class GlslShaderWriter
             {
                 return Substitute(native,
                     (index, bare) => bare ? Bare(Expression(arguments[index - 1])) : Expression(arguments[index - 1]),
-                    form => TextureOperand(method, textureRead, arguments, form));
+                    form => query != null ? Expression(query) : TextureOperand(method, textureRead, arguments, form));
             }
             // A read of a texture: the function takes the texture, and for Vulkan its sampler, which GLSL lets a function have as a parameter.
             ShaderField? texture = null;
@@ -1540,6 +1565,13 @@ internal sealed partial class GlslShaderWriter
                     while (_w._names.IsTaken(textureName)) textureName += "x";
                     parameters.Add(_w.TypeName(texture.ValueType) + " " + textureName);
                 }
+                else if (query != null)
+                {
+                    // The function takes the query, which GLSL lets a function have as a parameter.
+                    textureName = "t";
+                    while (_w._names.IsTaken(textureName)) textureName += "x";
+                    parameters.Add(_w.TypeName(query.Type) + " " + textureName);
+                }
                 for (int i = 0; i < method.Parameters.Count; i++)
                 {
                     IRParameter parameter = method.Parameters[i];
@@ -1560,13 +1592,15 @@ internal sealed partial class GlslShaderWriter
                 signature.Append(string.Join(", ", parameters)).Append(")\n{\n    ");
                 string text = Substitute(native, (index, bare) => names[index - 1],
                     form => form == 's' && _w.IsVulkan ? $"{texture!.ValueType.NativeName}({textureName}, {names[0]})" : textureName);
-                if (statements) signature.Append(text);
+                // One statement on a line, as everywhere in what is written.
+                if (statements) signature.Append(text.Replace("; ", ";\n    ", StringComparison.Ordinal));
                 else signature.Append("return ").Append(Bare(text)).Append(';');
                 return signature.Append("\n}\n").ToString();
             });
 
             var passed = new List<string>();
             if (texture != null) passed.Add(texture.Name);
+            else if (query != null) passed.Add(Expression(query));
             for (int i = 0; i < arguments.Count; i++)
             {
                 if (IsSampler(method.Parameters[i].Type))

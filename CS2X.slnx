@@ -88,6 +88,8 @@
     <Project Path="Tests/Shaders/Long/Long.csproj" />
     <Project Path="Tests/Shaders/Mesh/Mesh.csproj" />
     <Project Path="Tests/Shaders/MeshDraw/MeshDraw.csproj" />
+    <Project Path="Tests/Shaders/RayQuery/RayQuery.csproj" />
+    <Project Path="Tests/Shaders/RayQueryRun/RayQueryRun.csproj" />
     <Project Path="Tests/Shaders/Simple/Simple.csproj" />
     <Project Path="Tests/Shaders/Tessellation/Tessellation.csproj" />
     <Project Path="Tests/Shaders/TessellationDraw/TessellationDraw.csproj" />

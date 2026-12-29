@@ -131,8 +131,16 @@ internal static class HlslTestEnvironment
         // A mesh and an amplification function, which Direct3D 12 and Vulkan run only on a device that has the feature.
         // (The name is for the versions with mesh functions alone, and so is not given to a build for an older one, which the analyzer refuses.)
         if (IsOfMeshFunctions(project) && (version.Major > 6 || (version.Major == 6 && version.Minor >= 5))) extensions.Add(vulkan ? HlslExtensions.VulkanMeshShader : HlslExtensions.Direct3DMeshShader);
+        // A function that traces rays itself, which Direct3D 12 and Vulkan let one do only on a device that has the feature.
+        if (IsOfRayQueries(project) && (version.Major > 6 || (version.Major == 6 && version.Minor >= 5))) extensions.Add(vulkan ? HlslExtensions.VulkanRayQuery : HlslExtensions.Direct3DRayTracing);
         return extensions;
     }
+
+    /// <summary>True for the projects with functions that trace rays themselves (RayQuery, RayQueryRun and what a test makes of them, "RayQuery-..."): they are built for Vulkan 1.2, the first with ray queries.</summary>
+    public static bool IsOfRayQueries(string project) => project.StartsWith("RayQuery", StringComparison.Ordinal);
+
+    /// <summary>The first version of HLSL with ray queries.</summary>
+    public const string RayQueryStandardName = "hlsl-6.5";
 
     /// <summary>True for the projects with mesh functions (Mesh, MeshDraw and what a test makes of them, "Mesh-..."): they are built for Vulkan 1.2, the first with mesh functions.</summary>
     public static bool IsOfMeshFunctions(string project) => project.StartsWith("Mesh", StringComparison.Ordinal);
@@ -146,7 +154,7 @@ internal static class HlslTestEnvironment
     private static HlslEmitterOptions Options(string project, string standard, ShaderApi api)
     {
         var options = new HlslEmitterOptions { Standard = Find(standard), Api = api };
-        if (IsOfMeshFunctions(project) && api == ShaderApi.Vulkan) options.ApiVersion = MeshVulkan;
+        if ((IsOfMeshFunctions(project) || IsOfRayQueries(project)) && api == ShaderApi.Vulkan) options.ApiVersion = MeshVulkan;
         foreach (string extension in Extensions(project, standard, api)) options.Extensions.Add(extension);
         return options;
     }

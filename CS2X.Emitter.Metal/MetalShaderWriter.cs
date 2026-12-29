@@ -64,7 +64,10 @@ internal sealed partial class MetalShaderWriter
         Elements,
 
         /// <summary>A texture the shader writes (RWTexture2D and the like): a texture with an access of its own.</summary>
-        Image
+        Image,
+
+        /// <summary>The scene a shader traces rays in (RaytracingAccelerationStructure): an acceleration structure of instances.</summary>
+        Scene
     }
 
     /// <summary>A field of the shader class or of a class it derives from.</summary>
@@ -457,6 +460,21 @@ internal sealed partial class MetalShaderWriter
 
     private static bool IsSampler(IRType type) => type.Kind == IRTypeKind.Struct && type.NativeName == "sampler";
 
+    /// <summary>The scene a shader traces rays in: RaytracingAccelerationStructure.</summary>
+    private static bool IsScene(IRType type) => type.Kind == IRTypeKind.Struct && type.NativeName == "raytracing::instance_acceleration_structure";
+
+    /// <summary>A ray a function traces itself: RayQuery.</summary>
+    private static bool IsRayQuery(IRType type) => type.Kind == IRTypeKind.Struct && type.NativeName != null && type.NativeName.StartsWith("raytracing::intersection_query<", StringComparison.Ordinal);
+
+    /// <summary>A shader traces a ray itself (a field that is a scene, a local that is a ray query): MSL 2.4 is the first with intersection queries.</summary>
+    private void RequireRayQuery(string what)
+    {
+        if (!_version.IsAtLeast(2, 4))
+        {
+            throw Error($"{what}. {_version.DisplayName} traces no rays in a function: MSL 2.4 is the first with intersection queries (--arch msl-2.4).");
+        }
+    }
+
     /// <summary>A buffer of elements of the core library: StructuredBuffer&lt;T&gt; ("const device"), RWStructuredBuffer&lt;T&gt; ("device").</summary>
     private static bool IsElements(IRType type) => type.Kind == IRTypeKind.Struct && type.TypeArguments.Count == 1 && type.NativeName is "const device" or "device";
 
@@ -573,6 +591,7 @@ internal sealed partial class MetalShaderWriter
                 FieldKind kind;
                 if (IsImage(valueType)) kind = FieldKind.Image;
                 else if (IsElements(valueType)) kind = FieldKind.Elements;
+                else if (IsScene(valueType)) kind = FieldKind.Scene;
                 else if (IsTexture(valueType)) kind = FieldKind.Texture;
                 else if (IsSampler(valueType)) kind = FieldKind.Sampler;
                 else if (valueType.Kind == IRTypeKind.Struct && valueType.NativeName == null && Has(valueType.Attributes, "ConstantBuffer")) kind = FieldKind.Buffer;
@@ -586,6 +605,7 @@ internal sealed partial class MetalShaderWriter
 
                 var shaderField = new ShaderField(field, _names.Take(field.Name, MetalNames.Join(type.Name, field.Name)), kind) { ValueType = valueType, ArrayLength = arrayLength };
                 if (kind is FieldKind.Elements or FieldKind.Image) ClassifyResource(shaderField, field, valueType);
+                if (kind == FieldKind.Scene) RequireRayQuery($"field '{field.Name}' is a scene that rays are traced in (RaytracingAccelerationStructure)");
                 if (kind == FieldKind.Buffer)
                 {
                     IRAttribute buffer = Attribute(valueType.Attributes, "ConstantBuffer")!;
@@ -945,6 +965,10 @@ internal sealed partial class MetalShaderWriter
                 case FieldKind.Image:
                     needs.Add(new Need($"{ImageType(field)} {field.Name}", field.Name, $"texture({slot})"));
                     break;
+                case FieldKind.Scene:
+                    // Metal binds an acceleration structure as it binds a buffer, at an index of the buffers.
+                    needs.Add(new Need($"{TypeName(field.ValueType)} {field.Name}", field.Name, $"buffer({slot})"));
+                    break;
             }
         }
         if (!withStatics) return needs;
@@ -1110,7 +1134,8 @@ internal sealed partial class MetalShaderWriter
         // with those that are read, and a buffer of elements with the constant buffers.
         Number(field => field.Kind is FieldKind.Texture or FieldKind.Image, null, "texture", MaximumTextures);
         Number(field => field.Kind == FieldKind.Sampler, null, "sampler", MaximumSamplers);
-        Number(field => field.Kind is FieldKind.Buffer or FieldKind.Elements, _hasLooseConstants, _fieldOrder.Any(field => field.Kind == FieldKind.Elements) ? "buffer" : "constant buffer", MaximumBuffers);
+        // The scene rays are traced in is bound as a buffer is, so it is counted with them.
+        Number(field => field.Kind is FieldKind.Buffer or FieldKind.Elements or FieldKind.Scene, _hasLooseConstants, _fieldOrder.Any(field => field.Kind is FieldKind.Elements or FieldKind.Scene) ? "buffer" : "constant buffer", MaximumBuffers);
 
         int offset = 0;
         int alignment = 1;
@@ -1354,10 +1379,14 @@ internal sealed partial class MetalShaderWriter
         var textures = new List<ShaderTextureInfo>();
         var samplers = new List<ShaderSamplerInfo>();
         var elements = new List<ShaderBufferInfo>();
+        var scenes = new List<ShaderAccelerationStructureInfo>();
         foreach (ShaderField field in _fieldOrder)
         {
             switch (field.Kind)
             {
+                case FieldKind.Scene:
+                    scenes.Add(new ShaderAccelerationStructureInfo { Name = field.Name, Slot = field.Slot, Stages = field.Stages, Set = -1, Binding = -1 });
+                    break;
                 case FieldKind.Elements:
                     elements.Add(new ShaderBufferInfo
                     {
@@ -1415,6 +1444,7 @@ internal sealed partial class MetalShaderWriter
         desc.Textures = textures.ToArray();
         desc.Samplers = samplers.ToArray();
         desc.Buffers = elements.ToArray();
+        desc.AccelerationStructures = scenes.ToArray();
         return desc;
     }
 
@@ -1637,6 +1667,8 @@ internal sealed partial class MetalShaderWriter
                 break;
             case IRTypeKind.Struct:
                 if (IsElements(type) || IsImage(type)) throw Error($"a {(IsImage(type) ? "texture that is written" : "buffer of elements")} is used as a value ({type.Name}). It is a field of the shader and nothing else.");
+                if (IsScene(type)) RequireRayQuery("a scene that rays are traced in is used (RaytracingAccelerationStructure)");
+                if (IsRayQuery(type)) RequireRayQuery("a ray is traced (RayQuery)");
                 return type.NativeName ?? StructName(type);
         }
         throw Error($"the type '{type.FullName}' is used, which the Metal Shading Language has nothing for. A shader has bool, int, uint, long, ulong, float, the vectors and matrices of CS2X, enums and structs of those.");

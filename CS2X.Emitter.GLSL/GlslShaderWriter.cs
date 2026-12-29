@@ -52,7 +52,10 @@ internal sealed partial class GlslShaderWriter
         Elements,
 
         /// <summary>A texture the shader writes (RWTexture2D and the like): an image.</summary>
-        Image
+        Image,
+
+        /// <summary>The scene a shader traces rays in (RaytracingAccelerationStructure): an accelerationStructureEXT.</summary>
+        Scene
     }
 
     /// <summary>A field of the shader class or of a class it derives from.</summary>
@@ -143,6 +146,9 @@ internal sealed partial class GlslShaderWriter
         /// every function is written (<see cref="CheckIndexes"/>).
         /// </summary>
         public List<GlslRefusal> IndexesOfConstants { get; } = new();
+
+        /// <summary>True for a function that has a ray query: the stage that runs it names the extension of GLSL.</summary>
+        public bool TracesRays { get; set; }
     }
 
     /// <summary>What the source of one stage is made of, in the order it is written.</summary>
@@ -404,6 +410,44 @@ internal sealed partial class GlslShaderWriter
     /// <summary>What a geometry function writes its vertices to: PointStream&lt;T&gt;, LineStream&lt;T&gt;, TriangleStream&lt;T&gt;, whose name for GLSL is what a geometry shader says it writes.</summary>
     private static bool IsStream(IRType type) => type.Kind == IRTypeKind.Struct && type.TypeArguments.Count == 1 && type.NativeName is "points" or "line_strip" or "triangle_strip";
 
+    /// <summary>The scene a shader traces rays in: RaytracingAccelerationStructure.</summary>
+    private static bool IsScene(IRType type) => type.Kind == IRTypeKind.Struct && type.NativeName == "accelerationStructureEXT";
+
+    /// <summary>A ray a function traces itself: RayQuery.</summary>
+    private static bool IsRayQuery(IRType type) => type.Kind == IRTypeKind.Struct && type.NativeName == "rayQueryEXT";
+
+    /// <summary>The extension of GLSL a ray query is written with.</summary>
+    private const string RayQueryExtension = "GL_EXT_ray_query";
+
+    /// <summary>The stages that run a function with a ray query.</summary>
+    private ShaderStages _tracing;
+
+    /// <summary>
+    /// A shader traces a ray itself (a field that is a scene, a local that is a ray query).
+    /// GLSL has that for Vulkan alone, in 4.60, by the extension GL_EXT_ray_query; the build is
+    /// for Vulkan 1.2 or later and names the extension of the target, since a device traces
+    /// rays only where it has VK_KHR_ray_query.
+    /// </summary>
+    private void RequireRayQuery(string what)
+    {
+        if (!IsVulkan)
+        {
+            throw Error($"{what}, and the build is for {(_version.Es ? "OpenGL ES" : "OpenGL")}, which traces no rays in any version. CS2X writes the ray queries of GLSL for Vulkan (--compiler glslc --arch glsl-4.60 --target vulkan-1.2).");
+        }
+        if (!_version.HasRayQuery)
+        {
+            throw Error($"{what}. {_version.DisplayName} traces no rays: GLSL has ray queries in 4.60, by the extension {RayQueryExtension}, and GLSL ES has none.");
+        }
+        if (_apiVersion.Major == 1 && _apiVersion.Minor < 2)
+        {
+            throw Error($"{what}, and the build is for Vulkan {_apiVersion.Major}.{_apiVersion.Minor}. A ray query is built for Vulkan 1.2 and later, which has the SPIR-V the extension VK_KHR_ray_query asks for (--target vulkan-1.2).");
+        }
+        if (!_extensions.Contains(GlslExtensions.VulkanRayQuery))
+        {
+            throw Error($"{what}. Vulkan traces a ray in a function only on a device that has the extensions VK_KHR_ray_query and VK_KHR_acceleration_structure, which not all graphics hardware has. To build it, {GlslExtensions.HintFeature(GlslExtensions.VulkanRayQuery)}");
+        }
+    }
+
     /// <summary>A texture of the core library that is written: RWTexture2D&lt;T&gt; and the like, which are images.</summary>
     private static bool IsImage(IRType type) => type.Kind == IRTypeKind.Struct && type.TypeArguments.Count == 1 && type.NativeName is "image2D" or "image3D" or "image2DArray";
 
@@ -512,9 +556,10 @@ internal sealed partial class GlslShaderWriter
                 else if (IsSampler(valueType)) kind = FieldKind.Sampler;
                 else if (IsElements(valueType)) kind = FieldKind.Elements;
                 else if (IsImage(valueType)) kind = FieldKind.Image;
+                else if (IsScene(valueType)) kind = FieldKind.Scene;
                 else if (valueType.Kind == IRTypeKind.Struct && valueType.NativeName == null && Has(valueType.Attributes, "ConstantBuffer")) kind = FieldKind.Buffer;
                 else if (GlslLayout.TryValueType(valueType, out _) || (valueType.Kind == IRTypeKind.Struct && valueType.NativeName == null)) kind = FieldKind.Constant;
-                else throw Error($"field '{field.Name}' has the type '{field.Type.FullName}', which nothing of a shader can be: a field of a shader is a constant (a number, a vector, a matrix, a struct of those), a constant buffer, a texture, a sampler, a buffer of elements or a texture that is written.");
+                else throw Error($"field '{field.Name}' has the type '{field.Type.FullName}', which nothing of a shader can be: a field of a shader is a constant (a number, a vector, a matrix, a struct of those), a constant buffer, a texture, a sampler, a buffer of elements, a texture that is written or the scene rays are traced in.");
 
                 if (arrayLength > 0 && kind != FieldKind.Constant)
                 {
@@ -523,6 +568,7 @@ internal sealed partial class GlslShaderWriter
 
                 var shaderField = new ShaderField(field, _names.Take(field.Name, GlslNames.Join(type.Name, field.Name)), kind) { ValueType = valueType, ArrayLength = arrayLength };
                 if (kind is FieldKind.Elements or FieldKind.Image) ClassifyResource(shaderField, field, valueType);
+                if (kind == FieldKind.Scene) RequireRayQuery($"field '{field.Name}' is a scene that rays are traced in (RaytracingAccelerationStructure)");
                 if (kind == FieldKind.Buffer)
                 {
                     IRAttribute buffer = Attribute(valueType.Attributes, "ConstantBuffer")!;
@@ -1555,7 +1601,7 @@ internal sealed partial class GlslShaderWriter
         Mark(_mesh, ShaderStages.Mesh);
     }
 
-    private static void Mark(Function? entry, ShaderStages stage)
+    private void Mark(Function? entry, ShaderStages stage)
     {
         if (entry == null) return;
         var seen = new HashSet<Function> { entry };
@@ -1564,6 +1610,7 @@ internal sealed partial class GlslShaderWriter
         while (pending.Count > 0)
         {
             Function function = pending.Pop();
+            if (function.TracesRays) _tracing |= stage;
             foreach (ShaderField field in function.Fields) field.Stages |= stage;
             foreach (Function called in function.Calls)
             {
@@ -1765,8 +1812,9 @@ internal sealed partial class GlslShaderWriter
         {
             // What orders the bindings is what a shader of HLSL has for its registers: a buffer of elements that is
             // read is counted with the textures, and what is written (a buffer, a texture) by itself.
-            bool readsElements = _fieldOrder.Any(field => field.Kind == FieldKind.Elements && !field.Writes);
-            Number(field => field.Kind == FieldKind.Texture || (field.Kind == FieldKind.Elements && !field.Writes), 0, readsElements ? "texture and buffer" : "texture");
+            // The scene rays are traced in is counted with them too.
+            bool readsElements = _fieldOrder.Any(field => (field.Kind == FieldKind.Elements && !field.Writes) || field.Kind == FieldKind.Scene);
+            Number(field => field.Kind is FieldKind.Texture or FieldKind.Scene || (field.Kind == FieldKind.Elements && !field.Writes), 0, readsElements ? "texture and buffer" : "texture");
             Number(field => field.Kind == FieldKind.Image || (field.Kind == FieldKind.Elements && field.Writes), 0, "written texture and buffer");
         }
         else
@@ -1839,6 +1887,7 @@ internal sealed partial class GlslShaderWriter
         // elements, those that are read first, then the textures that are written.
         foreach (ShaderField field in _fieldOrder.Where(field => field.Kind == FieldKind.Elements).OrderBy(field => field.Writes).ThenBy(field => field.Slot)) field.Binding = next++;
         foreach (ShaderField field in _fieldOrder.Where(field => field.Kind == FieldKind.Image).OrderBy(field => field.Slot)) field.Binding = next++;
+        foreach (ShaderField field in _fieldOrder.Where(field => field.Kind == FieldKind.Scene).OrderBy(field => field.Slot)) field.Binding = next++;
     }
 
     /// <summary>What OpenGL promises of shader storage blocks and of image units in a pixel function: 8 of each (the least GL_MAX_FRAGMENT_SHADER_STORAGE_BLOCKS and GL_MAX_FRAGMENT_IMAGE_UNIFORMS can be).</summary>
@@ -2145,10 +2194,14 @@ internal sealed partial class GlslShaderWriter
         var textures = new List<ShaderTextureInfo>();
         var samplers = new List<ShaderSamplerInfo>();
         var elements = new List<ShaderBufferInfo>();
+        var scenes = new List<ShaderAccelerationStructureInfo>();
         foreach (ShaderField field in _fieldOrder)
         {
             switch (field.Kind)
             {
+                case FieldKind.Scene:
+                    scenes.Add(new ShaderAccelerationStructureInfo { Name = field.Name, Slot = field.Slot, Stages = field.Stages, Set = SetOf(field.Binding), Binding = field.Binding });
+                    break;
                 case FieldKind.Elements:
                     elements.Add(new ShaderBufferInfo
                     {
@@ -2236,6 +2289,7 @@ internal sealed partial class GlslShaderWriter
         desc.Textures = textures.ToArray();
         desc.Samplers = samplers.ToArray();
         desc.Buffers = elements.ToArray();
+        desc.AccelerationStructures = scenes.ToArray();
         return desc;
     }
 
@@ -2491,6 +2545,11 @@ internal sealed partial class GlslShaderWriter
                     return image;
                 }
                 if (IsElements(type)) throw Error($"a buffer of elements is used as a value ({type.Name}). It is a field of the shader and nothing else.");
+                if (IsScene(type) || IsRayQuery(type))
+                {
+                    RequireRayQuery(IsScene(type) ? "a scene that rays are traced in is used (RaytracingAccelerationStructure)" : "a ray is traced (RayQuery)");
+                    return type.NativeName;
+                }
                 if (IsTexture(type))
                 {
                     if (type.NativeName == "sampler2DArray" && !_version.IsAtLeast(130, 300))
@@ -3207,6 +3266,11 @@ internal sealed partial class GlslShaderWriter
             // A texture read without a sampler ("Load"), which SPIR-V has and GLSL for Vulkan has by this extension only.
             text.Append("#extension GL_EXT_samplerless_texture_functions : require\n");
         }
+        if ((_tracing & FlagOf(stage.Stage)) != 0)
+        {
+            // A ray query, which GLSL has by this extension only.
+            text.Append("#extension ").Append(RayQueryExtension).Append(" : require\n");
+        }
         if (_extensionLines.TryGetValue(stage.Stage, out SortedSet<string>? extensionLines))
         {
             // What the stage uses that its version has by an extension ("--target-extension"): a driver without one refuses the shader here.
@@ -3346,6 +3410,16 @@ internal sealed partial class GlslShaderWriter
             first = false;
             string access = field.IsRead && field.IsStored ? "" : field.IsStored ? "writeonly " : "readonly ";
             text.Append(ImageLayout(field)).Append("uniform ").Append(access).Append(TypeName(field.ValueType)).Append(' ').Append(field.Name).Append(";\n");
+        }
+
+        // The scene rays are traced in.
+        first = true;
+        foreach (ShaderField field in _fieldOrder)
+        {
+            if (field.Kind != FieldKind.Scene || (field.Stages & flag) == 0) continue;
+            if (first && text.Length > 0) text.Append('\n');
+            first = false;
+            text.Append($"layout(set = {DescriptorSet}, binding = {field.Binding}) ").Append("uniform ").Append(TypeName(field.ValueType)).Append(' ').Append(field.Name).Append(";\n");
         }
         return text.ToString();
     }

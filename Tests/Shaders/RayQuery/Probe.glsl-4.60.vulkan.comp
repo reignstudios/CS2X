@@ -1,0 +1,158 @@
+#version 460 core
+// Probe: the compute function 'Cs' as GLSL 4.60 for Vulkan, written by CS2X from the class Demo.Probe.
+#extension GL_EXT_ray_query : require
+
+const int RayFlags_None = 0;
+const int RayFlags_ForceOpaque = 1;
+const int RayFlags_ForceNonOpaque = 2;
+const int RayFlags_AcceptFirstHitAndEndSearch = 4;
+const int RayFlags_CullBackFacingTriangles = 16;
+const int RayFlags_CullFrontFacingTriangles = 32;
+const int RayFlags_CullOpaque = 64;
+const int RayFlags_CullNonOpaque = 128;
+
+const int CandidateType_NonOpaqueTriangle = 0;
+const int CandidateType_ProceduralPrimitive = 1;
+
+const int CommittedStatus_Nothing = 0;
+const int CommittedStatus_TriangleHit = 1;
+const int CommittedStatus_ProceduralPrimitiveHit = 2;
+
+struct Asked
+{
+    vec3 Origin;
+    float Near;
+    vec3 Direction;
+    float Far;
+};
+
+struct RayDesc
+{
+    vec3 Origin;
+    float TMin;
+    vec3 Direction;
+    float TMax;
+};
+
+struct Found
+{
+    float Distance;
+    uint Instance;
+    uint Id;
+    uint Primitive;
+    uint Geometry;
+    uint Kind;
+    vec2 Weights;
+    vec3 Origin;
+    vec3 Direction;
+    vec3 Moved;
+    vec3 Back;
+};
+
+layout(std140, row_major, set = 0, binding = 0) uniform Globals
+{
+    float Radius;
+    uint Mask;
+};
+
+layout(std430, row_major, set = 0, binding = 1) readonly buffer Rays
+{
+    Asked Rays_[];
+};
+
+layout(std430, row_major, set = 0, binding = 2) buffer Hits
+{
+    Found Hits_[];
+};
+
+layout(set = 0, binding = 3) uniform accelerationStructureEXT Scene;
+
+layout(local_size_x = 8, local_size_y = 1, local_size_z = 1) in;
+
+void cs2x_TraceRayInline(rayQueryEXT t, accelerationStructureEXT x1, int x2, uint x3, RayDesc x4)
+{
+    rayQueryInitializeEXT(t, x1, uint(x2), x3, x4.Origin, x4.TMin, x4.Direction, x4.TMax);
+}
+
+float Ball(vec3 origin, vec3 direction)
+{
+    float a = dot(direction, direction);
+    float b = dot(origin, direction);
+    float c = dot(origin, origin) - (Radius * Radius);
+    float inside = (b * b) - (a * c);
+    if (inside < 0.0)
+    {
+        return -1.0;
+    }
+    return ((-b) - sqrt(inside)) / a;
+}
+
+void Cs(uvec3 thread)
+{
+    Asked asked = Rays_[thread.x];
+    RayDesc ray = RayDesc(vec3(0.0), 0.0, vec3(0.0), 0.0);
+    ray.Origin = asked.Origin;
+    ray.TMin = asked.Near;
+    ray.Direction = asked.Direction;
+    ray.TMax = asked.Far;
+    rayQueryEXT query;
+    cs2x_TraceRayInline(query, Scene, RayFlags_CullBackFacingTriangles, Mask, ray);
+    uint steps = 0u;
+    while (rayQueryProceedEXT(query))
+    {
+        steps++;
+        if (steps > 64u)
+        {
+            rayQueryTerminateEXT(query);
+        }
+        else if (int(rayQueryGetIntersectionTypeEXT(query, false)) == CandidateType_NonOpaqueTriangle)
+        {
+            vec2 weights = rayQueryGetIntersectionBarycentricsEXT(query, false);
+            if ((((weights.x + weights.y) < 0.5) && rayQueryGetIntersectionFrontFaceEXT(query, false)) && (rayQueryGetIntersectionTEXT(query, false) > rayQueryGetRayTMinEXT(query)))
+            {
+                rayQueryConfirmIntersectionEXT(query);
+            }
+        }
+        else
+        {
+            float at = Ball(rayQueryGetIntersectionObjectRayOriginEXT(query, false), rayQueryGetIntersectionObjectRayDirectionEXT(query, false));
+            bool counts = (!rayQueryGetIntersectionCandidateAABBOpaqueEXT(query)) || (uint(rayQueryGetIntersectionInstanceCustomIndexEXT(query, false)) != 7u);
+            if (((at >= rayQueryGetRayTMinEXT(query)) && counts) && (((uint(rayQueryGetIntersectionInstanceIdEXT(query, false)) + uint(rayQueryGetIntersectionGeometryIndexEXT(query, false))) + uint(rayQueryGetIntersectionPrimitiveIndexEXT(query, false))) < 1000u))
+            {
+                rayQueryGenerateIntersectionEXT(query, at);
+            }
+        }
+    }
+    Found found = Found(0.0, 0u, 0u, 0u, 0u, 0u, vec2(0.0), vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0));
+    found.Kind = uint(int(rayQueryGetIntersectionTypeEXT(query, true)));
+    found.Origin = rayQueryGetWorldRayOriginEXT(query);
+    found.Direction = rayQueryGetWorldRayDirectionEXT(query);
+    if (int(rayQueryGetIntersectionTypeEXT(query, true)) != CommittedStatus_Nothing)
+    {
+        found.Distance = rayQueryGetIntersectionTEXT(query, true);
+        found.Instance = uint(rayQueryGetIntersectionInstanceIdEXT(query, true));
+        found.Id = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(query, true));
+        found.Primitive = uint(rayQueryGetIntersectionPrimitiveIndexEXT(query, true));
+        found.Geometry = uint(rayQueryGetIntersectionGeometryIndexEXT(query, true));
+        vec3 place = rayQueryGetIntersectionObjectRayOriginEXT(query, true) + (rayQueryGetIntersectionObjectRayDirectionEXT(query, true) * found.Distance);
+        found.Moved = vec4(place, 1.0) * transpose(rayQueryGetIntersectionObjectToWorldEXT(query, true));
+        found.Back = vec4(found.Moved, 1.0) * transpose(rayQueryGetIntersectionWorldToObjectEXT(query, true));
+        mat3x4 there = transpose(rayQueryGetIntersectionObjectToWorldEXT(query, false));
+        mat3x4 back = transpose(rayQueryGetIntersectionWorldToObjectEXT(query, false));
+        found.Back = found.Back + ((there[0][0] - there[0][0]) * back[0][0]);
+    }
+    if (int(rayQueryGetIntersectionTypeEXT(query, true)) == CommittedStatus_TriangleHit)
+    {
+        found.Weights = rayQueryGetIntersectionBarycentricsEXT(query, true);
+        if (!rayQueryGetIntersectionFrontFaceEXT(query, true))
+        {
+            found.Kind = found.Kind + 16u;
+        }
+    }
+    Hits_[thread.x] = found;
+}
+
+void main()
+{
+    Cs(gl_GlobalInvocationID);
+}

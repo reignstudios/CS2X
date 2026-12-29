@@ -520,6 +520,13 @@ public sealed class MetalTargetTests
         foreach (string version in new[] { "msl-3.0", "msl-3.2", "msl-4.1" }) AssertReportsExactly("Diagnostics/Mesh", version);
     }
 
+    /// <summary>What a ray query and the scene rays are traced in cannot be, in the versions that have them (MSL 2.4 and later): the lines the HLSL target reports, with the same errors.</summary>
+    [Fact]
+    public void What_no_ray_query_and_no_scene_can_be_is_refused_as_the_HLSL_target_refuses_it()
+    {
+        foreach (string version in new[] { "msl-2.4", "msl-3.2", "msl-4.1" }) AssertReportsExactly("Diagnostics/RayQuery", version);
+    }
+
     /// <summary>What a buffer of elements and a texture that is written cannot be: the lines the HLSL target reports, with the same errors.</summary>
     [Fact]
     public void What_no_buffer_and_no_written_texture_can_be_is_refused_as_the_HLSL_target_refuses_it()
@@ -601,7 +608,7 @@ public sealed class MetalTargetTests
         Assert.Equal(3, Regex.Matches(pixel, @"discard_fragment\(\)").Count);
 
         // What the language has no function for is a function of the shader: an argument is computed once, and "out" is a reference.
-        Assert.Contains("thread float& x2, thread float& x3)\n{\n    x2 = sin(x1); x3 = cos(x1);\n}\n", pixel);
+        Assert.Contains("thread float& x2, thread float& x3)\n{\n    x2 = sin(x1);\n    x3 = cos(x1);\n}\n", pixel);
         Assert.Contains("(color.x + globals.Fade, s, c);\n", pixel);
 
         const string project = "Simple-clip-in-vertex-metal";

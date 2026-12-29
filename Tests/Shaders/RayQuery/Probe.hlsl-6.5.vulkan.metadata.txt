@@ -1,0 +1,23 @@
+shader Probe (hlsl 6.5, Vulkan 1.2)
+stage compute: Cs, cs_6_5, groups of 8 by 1 by 1
+constants: slot 0, set 0 binding 0, 16 bytes
+  Radius: float, offset 0, 4 bytes, compute
+  Mask: uint, offset 4, 4 bytes, compute
+buffer Rays: read, slot 0, set 0 binding 1, 32 bytes an element, compute
+  Origin: float3, offset 0, 12 bytes, compute
+  Near: float, offset 12, 4 bytes, compute
+  Direction: float3, offset 16, 12 bytes, compute
+  Far: float, offset 28, 4 bytes, compute
+buffer Hits: read and written, slot 0, set 0 binding 2, 96 bytes an element, compute
+  Distance: float, offset 0, 4 bytes, compute
+  Instance: uint, offset 4, 4 bytes, compute
+  Id: uint, offset 8, 4 bytes, compute
+  Primitive: uint, offset 12, 4 bytes, compute
+  Geometry: uint, offset 16, 4 bytes, compute
+  Kind: uint, offset 20, 4 bytes, compute
+  Weights: float2, offset 24, 8 bytes, compute
+  Origin: float3, offset 32, 12 bytes, compute
+  Direction: float3, offset 48, 12 bytes, compute
+  Moved: float3, offset 64, 12 bytes, compute
+  Back: float3, offset 80, 12 bytes, compute
+acceleration structure Scene: slot 3, set 0 binding 3, compute

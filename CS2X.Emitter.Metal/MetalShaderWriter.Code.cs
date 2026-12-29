@@ -343,6 +343,7 @@ internal sealed partial class MetalShaderWriter
             {
                 if (_scopes.ContainsKey(local)) continue;
                 if (local.Type.Kind == IRTypeKind.Array) Line($"{ArrayDeclarator(local)} = {{}};");
+                else if (IsRayQuery(local.Type)) Line($"{_w.TypeName(local.Type)} {_locals[local]};");
                 else Line($"{_w.TypeName(local.Type)} {_locals[local]} = {Bare(_w.Zero(local.Type))};");
             }
 
@@ -459,6 +460,12 @@ internal sealed partial class MetalShaderWriter
             if (declaration.Local.Type.Kind == IRTypeKind.Array)
             {
                 DeclareArray(declaration.Local, initializer);
+            }
+            else if (IsRayQuery(declaration.Local.Type))
+            {
+                // A ray query is no value: it is declared, and TraceRayInline starts it.
+                if (initializer is not (null or IRDefault or IRNewObject { Constructor: null })) throw Error(QueryIsNoValue);
+                if (_scopes.ContainsKey(declaration.Local)) Line($"{_w.TypeName(declaration.Local.Type)} {name};");
             }
             else if (_scopes.ContainsKey(declaration.Local))
             {
@@ -1101,6 +1108,9 @@ internal sealed partial class MetalShaderWriter
             return $"{function.Name}({string.Join(", ", passed)})";
         }
 
+        /// <summary>What is said where a ray query is used as a value.</summary>
+        private const string QueryIsNoValue = "a ray query is given a value. A ray query (RayQuery) is a local of a function that TraceRayInline starts: it is no value that is copied, stored or handed to another function.";
+
         private string Arguments(IReadOnlyList<IRExpression> arguments)
         {
             return string.Join(", ", arguments.Select(each => Bare(Expression(each))));
@@ -1223,6 +1233,17 @@ internal sealed partial class MetalShaderWriter
             }
 
             if (IsTexture(method.DeclaringType)) return Template(method, native, arguments, call);
+            if (IsRayQuery(method.DeclaringType))
+            {
+                if (call.Instance is not IRLocalReference) throw Error($"'{method.Name}' is called on something that is no local. A ray query (RayQuery) is a local of the function that traces the ray.");
+                if (method.Name == "TraceRayInline" && (arguments[0] is not IRFieldAccess { Field: var sceneField } || !_w._fields.TryGetValue(sceneField, out ShaderField? scene) || scene.Kind != FieldKind.Scene))
+                {
+                    throw Error("a ray is traced in something that is no field of the shader. The scene of TraceRayInline is a field of the shader with the type RaytracingAccelerationStructure.");
+                }
+
+                // "$t" is the query, which a function of the shader takes by reference.
+                return Template(method, native, arguments, call);
+            }
             throw Error($"'{method.DeclaringType.Name}.{method.Name}' is called, a method of a type of the core library that has no [Msl] or [Native] text for the Metal Shading Language.");
         }
 
@@ -1322,7 +1343,7 @@ internal sealed partial class MetalShaderWriter
                 {
                     textureName = "t";
                     while (_w._names.IsTaken(textureName)) textureName += "x";
-                    parameters.Add(_w.TypeName(method.DeclaringType) + " " + textureName);
+                    parameters.Add((IsRayQuery(method.DeclaringType) ? "thread " + _w.TypeName(method.DeclaringType) + "&" : _w.TypeName(method.DeclaringType)) + " " + textureName);
                 }
                 for (int i = 0; i < method.Parameters.Count; i++)
                 {
@@ -1337,7 +1358,8 @@ internal sealed partial class MetalShaderWriter
                 signature.Append("static ").Append(_w.TypeName(method.Kind == IRMethodKind.Constructor ? method.DeclaringType : method.ReturnType)).Append(' ').Append(name).Append('(');
                 signature.Append(string.Join(", ", parameters)).Append(")\n{\n    ");
                 string text = Substitute(native, (index, bare) => names[index - 1], _ => textureName);
-                if (statements) signature.Append(text);
+                // One statement on a line, as everywhere in what is written.
+                if (statements) signature.Append(text.Replace("; ", ";\n    ", StringComparison.Ordinal));
                 else signature.Append("return ").Append(Bare(text)).Append(';');
                 return signature.Append("\n}\n").ToString();
             });

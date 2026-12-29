@@ -1,0 +1,7 @@
+shader Both (hlsl 6.5, Vulkan 1.2)
+stage compute: Cs, cs_6_5, groups of 4 by 1 by 1
+buffer Hits: read and written, slot 0, set 0 binding 0, 8 bytes an element, compute
+  Near: float, offset 0, 4 bytes, compute
+  Far: float, offset 4, 4 bytes, compute
+acceleration structure Walls: slot 0, set 0 binding 1, compute
+acceleration structure Glass: slot 5, set 0 binding 2, compute

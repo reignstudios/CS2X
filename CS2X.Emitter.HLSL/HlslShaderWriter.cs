@@ -47,7 +47,10 @@ internal sealed partial class HlslShaderWriter
         Elements,
 
         /// <summary>A texture the shader writes: RWTexture2D, RWTexture3D, RWTexture2DArray.</summary>
-        Image
+        Image,
+
+        /// <summary>The scene a shader traces rays in: RaytracingAccelerationStructure.</summary>
+        Scene
     }
 
     /// <summary>A field of the shader class or of a class it derives from.</summary>
@@ -274,6 +277,49 @@ internal sealed partial class HlslShaderWriter
     /// <summary>What a geometry function writes its vertices to: PointStream&lt;T&gt;, LineStream&lt;T&gt;, TriangleStream&lt;T&gt;.</summary>
     private static bool IsStream(IRType type) => type.Kind == IRTypeKind.Struct && type.TypeArguments.Count == 1 && type.NativeName is "PointStream" or "LineStream" or "TriangleStream";
 
+    /// <summary>The scene a shader traces rays in: RaytracingAccelerationStructure.</summary>
+    private static bool IsScene(IRType type) => type.Kind == IRTypeKind.Struct && type.NativeName == "RaytracingAccelerationStructure";
+
+    /// <summary>A ray a function traces itself: RayQuery.</summary>
+    private static bool IsRayQuery(IRType type) => type.Kind == IRTypeKind.Struct && type.NativeName != null && type.NativeName.StartsWith("RayQuery<", StringComparison.Ordinal);
+
+    /// <summary>
+    /// A shader traces a ray itself (a field that is a scene, a local that is a ray query):
+    /// HLSL 6.5 is the first with RayQuery, and a device traces rays only where it has the
+    /// feature, so the build names the extension of its graphics API. dxc writes a ray query
+    /// for every Vulkan without a word; the extension of Vulkan asks for the SPIR-V of
+    /// Vulkan 1.2, so an older one is refused here.
+    /// </summary>
+    private void RequireRayQuery(string what)
+    {
+        if (!_version.IsAtLeast(6, 5))
+        {
+            throw Error($"{what}. HLSL {_version.Name} traces no rays: HLSL 6.5 is the first with ray queries.");
+        }
+        if (_api == ShaderApi.Vulkan)
+        {
+            if (_apiVersion.Major == 1 && _apiVersion.Minor < 2)
+            {
+                throw Error($"{what}, and the build is for Vulkan {_apiVersion.Major}.{_apiVersion.Minor}. A ray query is built for Vulkan 1.2 and later, which has the SPIR-V the extension VK_KHR_ray_query asks for (--target vulkan-1.2).");
+            }
+            if (!_extensions.Contains(HlslExtensions.VulkanRayQuery))
+            {
+                throw Error($"{what}. Vulkan traces a ray in a function only on a device that has the extensions VK_KHR_ray_query and VK_KHR_acceleration_structure, which not all graphics hardware has. To build it, {HlslExtensions.Hint(HlslExtensions.VulkanRayQuery)}");
+            }
+        }
+        else
+        {
+            if (_apiVersion.Major != 12)
+            {
+                throw Error($"{what}, and the build is for Direct3D {_apiVersion.Major}. Direct3D 12 is the first that traces rays (--target d3d-12).");
+            }
+            if (!_extensions.Contains(HlslExtensions.Direct3DRayTracing))
+            {
+                throw Error($"{what}. Direct3D 12 traces a ray in a function only on a device with DirectX Raytracing 1.1 (RaytracingTier of D3D12_FEATURE_D3D12_OPTIONS5 is D3D12_RAYTRACING_TIER_1_1 or more), which not all graphics hardware has. To build it, {HlslExtensions.Hint(HlslExtensions.Direct3DRayTracing)}");
+            }
+        }
+    }
+
     /// <summary>A texture of the core library that is written: RWTexture2D&lt;T&gt; and the like.</summary>
     private static bool IsImage(IRType type) => type.Kind == IRTypeKind.Struct && type.TypeArguments.Count == 1 && type.NativeName is "RWTexture2D" or "RWTexture3D" or "RWTexture2DArray";
 
@@ -381,9 +427,10 @@ internal sealed partial class HlslShaderWriter
                 else if (IsSampler(valueType)) kind = FieldKind.Sampler;
                 else if (IsElements(valueType)) kind = FieldKind.Elements;
                 else if (IsImage(valueType)) kind = FieldKind.Image;
+                else if (IsScene(valueType)) kind = FieldKind.Scene;
                 else if (valueType.Kind == IRTypeKind.Struct && valueType.NativeName == null && Has(valueType.Attributes, "ConstantBuffer")) kind = FieldKind.Buffer;
                 else if (HlslLayout.TryValueType(valueType, out _) || (valueType.Kind == IRTypeKind.Struct && valueType.NativeName == null)) kind = FieldKind.Constant;
-                else throw Error($"field '{field.Name}' has the type '{field.Type.FullName}', which nothing of a shader can be: a field of a shader is a constant (a number, a vector, a matrix, a struct of those), a constant buffer, a texture, a sampler, a buffer of elements or a texture that is written.");
+                else throw Error($"field '{field.Name}' has the type '{field.Type.FullName}', which nothing of a shader can be: a field of a shader is a constant (a number, a vector, a matrix, a struct of those), a constant buffer, a texture, a sampler, a buffer of elements, a texture that is written or the scene rays are traced in.");
 
                 if (arrayLength > 0 && kind != FieldKind.Constant)
                 {
@@ -392,6 +439,7 @@ internal sealed partial class HlslShaderWriter
 
                 var shaderField = new ShaderField(field, _names.Take(field.Name, type.Name + "_" + field.Name), kind) { ValueType = valueType, ArrayLength = arrayLength };
                 if (kind is FieldKind.Elements or FieldKind.Image) ClassifyResource(shaderField, field, valueType);
+                if (kind == FieldKind.Scene) RequireRayQuery($"field '{field.Name}' is a scene that rays are traced in (RaytracingAccelerationStructure)");
                 if (kind == FieldKind.Buffer)
                 {
                     IRAttribute buffer = Attribute(valueType.Attributes, "ConstantBuffer")!;
@@ -1331,9 +1379,9 @@ internal sealed partial class HlslShaderWriter
     /// </summary>
     private void Place()
     {
-        // A buffer of elements that is read has a t register, as a texture has.
-        bool readsElements = _fieldOrder.Any(field => field.Kind == FieldKind.Elements && !field.Writes);
-        Number(field => field.Kind == FieldKind.Texture || (field.Kind == FieldKind.Elements && !field.Writes), 0, readsElements ? "texture and buffer (register t)" : "texture");
+        // A buffer of elements that is read has a t register, as a texture has, and so has the scene rays are traced in.
+        bool readsElements = _fieldOrder.Any(field => (field.Kind == FieldKind.Elements && !field.Writes) || field.Kind == FieldKind.Scene);
+        Number(field => field.Kind is FieldKind.Texture or FieldKind.Scene || (field.Kind == FieldKind.Elements && !field.Writes), 0, readsElements ? "texture and buffer (register t)" : "texture");
         if (_version.HasConstantBuffers)
         {
             PlaceWritten();
@@ -1421,6 +1469,7 @@ internal sealed partial class HlslShaderWriter
         // elements, those that are read first, then the textures that are written.
         foreach (ShaderField field in _fieldOrder.Where(field => field.Kind == FieldKind.Elements).OrderBy(field => field.Writes).ThenBy(field => field.Slot)) field.Binding = next++;
         foreach (ShaderField field in _fieldOrder.Where(field => field.Kind == FieldKind.Image).OrderBy(field => field.Slot)) field.Binding = next++;
+        foreach (ShaderField field in _fieldOrder.Where(field => field.Kind == FieldKind.Scene).OrderBy(field => field.Slot)) field.Binding = next++;
     }
 
     /// <summary>The buffers of elements and the textures that are written which Vulkan promises each function of a pipeline (maxPerStageDescriptorStorageBuffers, maxPerStageDescriptorStorageImages).</summary>
@@ -1861,12 +1910,16 @@ internal sealed partial class HlslShaderWriter
         var textures = new List<ShaderTextureInfo>();
         var samplers = new List<ShaderSamplerInfo>();
         var elements = new List<ShaderBufferInfo>();
+        var scenes = new List<ShaderAccelerationStructureInfo>();
         foreach (ShaderField field in _fieldOrder)
         {
             switch (field.Kind)
             {
                 case FieldKind.Constant:
                     foreach (ShaderConstant constant in field.Constants) loose.Add(WithStages(constant, field.Stages));
+                    break;
+                case FieldKind.Scene:
+                    scenes.Add(new ShaderAccelerationStructureInfo { Name = field.Name, Slot = field.Slot, Stages = field.Stages, Set = SetOf(field.Binding), Binding = field.Binding });
                     break;
                 case FieldKind.Buffer:
                     buffers.Add(new ShaderConstantBuffer
@@ -1952,6 +2005,7 @@ internal sealed partial class HlslShaderWriter
         desc.Textures = textures.ToArray();
         desc.Samplers = samplers.ToArray();
         desc.Buffers = elements.ToArray();
+        desc.AccelerationStructures = scenes.ToArray();
         return desc;
     }
 
@@ -2159,6 +2213,7 @@ internal sealed partial class HlslShaderWriter
 
                 // A buffer of elements and a texture that is written name the type of their elements: "StructuredBuffer<Particle>".
                 if (IsElements(type) || IsImage(type) || IsStream(type)) return type.NativeName + "<" + TypeName(type.TypeArguments[0]) + ">";
+                if (IsRayQuery(type)) RequireRayQuery("a ray is traced (RayQuery)");
                 if (_version.HasConstantBuffers) return type.NativeName;
                 return type.NativeName switch
                 {
@@ -2279,7 +2334,7 @@ internal sealed partial class HlslShaderWriter
         int previous = -1;
         foreach (ShaderField field in _fieldOrder)
         {
-            // 0: a constant, one line. 1: a constant buffer, a block of its own. 2: a texture or a sampler, one line. 3: a buffer of elements or a texture that is written, one line.
+            // 0: a constant, one line. 1: a constant buffer, a block of its own. 2: a texture or a sampler, one line. 3: a buffer of elements, a texture that is written or a scene, one line.
             int group = field.Kind switch
             {
                 FieldKind.Buffer => modern ? 1 : 0,
@@ -2287,6 +2342,7 @@ internal sealed partial class HlslShaderWriter
                 FieldKind.Sampler => 2,
                 FieldKind.Elements => 3,
                 FieldKind.Image => 3,
+                FieldKind.Scene => 3,
                 _ => 0
             };
             if (field.Kind == FieldKind.Sampler && !modern) continue;
@@ -2322,6 +2378,9 @@ internal sealed partial class HlslShaderWriter
                     break;
                 case FieldKind.Elements:
                     text.Append(TypeName(field.ValueType)).Append(' ').Append(field.Name).Append(" : register(").Append(field.Writes ? 'u' : 't').Append(field.Slot).Append(");\n");
+                    break;
+                case FieldKind.Scene:
+                    text.Append("RaytracingAccelerationStructure ").Append(field.Name).Append(" : register(t").Append(field.Slot).Append(");\n");
                     break;
                 case FieldKind.Image:
                     // For Vulkan a texture that is written says its format where the type of its texels does not: nothing

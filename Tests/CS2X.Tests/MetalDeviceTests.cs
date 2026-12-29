@@ -362,6 +362,18 @@ public sealed class MetalDeviceTests
         {
             foreach (string word in words) list.Add($"sampler\t{word}\t{Number(sampler.Slot)}");
         }
+        if (metadata.AccelerationStructures.Length > 0)
+        {
+            // The scene rays are traced in: one triangle in front of everything, for a shader that is drawn with to see that Metal takes it.
+            SceneLines(list, folder, PlainScene());
+            foreach (ShaderAccelerationStructureInfo traced in metadata.AccelerationStructures)
+            {
+                foreach ((ShaderStage stage, string word) in stages.Zip(words))
+                {
+                    if ((traced.Stages & FlagOf(stage)) != 0) list.Add($"scene\t{word}\t{Number(traced.Slot)}");
+                }
+            }
+        }
         ShaderElement[] colorsOut = metadata.PixelOutputs.Where(element => element.Location >= 0).ToArray();
         list.Add("colors\t" + Number(colorsOut.Length == 0 ? 1 : colorsOut.Max(element => element.Location) + 1));
         if (metadata.PixelOutputs.Any(element => element.Location < 0)) list.Add("depth");
@@ -392,6 +404,35 @@ public sealed class MetalDeviceTests
         Drawn drawn = Read(result.StandardOutput);
         Assert.True(drawn.Pipeline, "No pipeline was made.");
         return drawn;
+    }
+
+    private static ShaderStages FlagOf(ShaderStage stage) => (ShaderStages)(1 << (int)stage);
+
+    /// <summary>A scene of one opaque triangle, for a shader the tests only make a pipeline of and run once.</summary>
+    private static ShaderDevices.RayScene PlainScene()
+    {
+        var scene = new ShaderDevices.RayScene();
+        scene.Geometries.Add(new ShaderDevices.RayScene.Geometry(0, false, true, new float[] { 0, 0, 0, 0, 4, 0, 4, 0, 0 }));
+        scene.Instances.Add(new ShaderDevices.RayScene.Instance(0, 1, 0xFF, new float[] { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 8 }));
+        return scene;
+    }
+
+    /// <summary>The lines of a list that describe a scene, which the program builds acceleration structures of.</summary>
+    private static void SceneLines(List<string> list, string folder, ShaderDevices.RayScene scene)
+    {
+        for (int index = 0; index < scene.Geometries.Count; index++)
+        {
+            ShaderDevices.RayScene.Geometry geometry = scene.Geometries[index];
+            var bytes = new byte[geometry.Numbers.Length * 4];
+            Buffer.BlockCopy(geometry.Numbers, 0, bytes, 0, bytes.Length);
+            string file = Path.Combine(folder, "geometry-" + Number(index) + ".bin");
+            File.WriteAllBytes(file, bytes);
+            list.Add($"geometry\t{Number(geometry.Structure)}\t{(geometry.Boxes ? "boxes" : "triangles")}\t{(geometry.Opaque ? "1" : "0")}\t{file}");
+        }
+        foreach (ShaderDevices.RayScene.Instance instance in scene.Instances)
+        {
+            list.Add($"instance\t{Number(instance.Structure)}\t{Number(instance.Id)}\t{Number(instance.Mask)}\t{string.Join("\t", instance.Matrix.Select(cell => cell.ToString("R", CultureInfo.InvariantCulture)))}");
+        }
     }
 
     /// <summary>What the program printed.</summary>
@@ -534,6 +575,12 @@ public sealed class MetalDeviceTests
             names.Add(texture.Name);
         }
         foreach (ShaderSamplerInfo sampler in metadata.Samplers) list.Add($"sampler\tcompute\t{Number(sampler.Slot)}");
+        if (metadata.AccelerationStructures.Length > 0)
+        {
+            // The scene rays are traced in, which the program builds: the one of the test, or one triangle.
+            SceneLines(list, folder, scene?.Rays ?? PlainScene());
+            foreach (ShaderAccelerationStructureInfo traced in metadata.AccelerationStructures) list.Add($"scene\tcompute\t{Number(traced.Slot)}");
+        }
         list.Add($"dispatch\t{Number(given.GroupsX)}\t{Number(given.GroupsY)}\t{Number(given.GroupsZ)}");
 
         string listFile = Path.Combine(folder, "compute.list");
@@ -544,6 +591,10 @@ public sealed class MetalDeviceTests
         ProcessResult result = ProcessRunner.Run(program, new[] { listFile }, folder, environment, TimeSpan.FromMinutes(2));
         Assert.True(result.Success && result.StandardOutput.TrimEnd().EndsWith("\ndone", StringComparison.Ordinal),
             $"{project}, {shader}, {version}: the program that runs a compute function says\n{result.StandardOutput}\n{result.StandardError}\nwith the list\n{string.Join("\n", list)}");
+
+        // A Mac whose graphics hardware traces no rays runs nothing with a scene.
+        string? none = result.StandardOutput.Split('\n').FirstOrDefault(line => line.StartsWith("none\t", StringComparison.Ordinal));
+        Assert.SkipWhen(none != null, Direct3DDevice.NotDrawnMark + ": " + none?.Substring(5).TrimEnd() + ".");
 
         Drawn run = Read(result.StandardOutput);
         Assert.True(run.Pipeline, "No compute pipeline was made.");
@@ -629,6 +680,11 @@ public sealed class MetalDeviceTests
             if (metadata.Constants.Any(constant => (constant.Stages & flag) != 0)) buffers.Add(("globals", metadata.ConstantsSlot, metadata.ConstantsSize, metadata.Constants));
             foreach (ShaderConstantBuffer buffer in metadata.ConstantBuffers.Where(buffer => (buffer.Stages & flag) != 0)) buffers.Add((buffer.Name, buffer.Slot, buffer.Size, buffer.Constants));
             // (A buffer of elements is a buffer to Metal like any other: which of the two one is, is what the metadata says.)
+            // The scenes rays are traced in: each at the index of a buffer, which is its slot.
+            Assert.Equal(
+                metadata.AccelerationStructures.Where(traced => (traced.Stages & flag) != 0).Select(traced => (traced.Name, traced.Slot)).OrderBy(each => each.Slot),
+                reported.Where(binding => binding.Kind == "scene").Select(binding => (binding.Name, binding.Index)).OrderBy(each => each.Index));
+
             ShaderBufferInfo[] elements = metadata.Buffers.Where(buffer => (buffer.Stages & flag) != 0).ToArray();
             bool OfElements(Binding binding) => binding.Kind == "buffer" && elements.Any(buffer => buffer.Name == binding.Name);
             Assert.Equal(
@@ -722,6 +778,71 @@ public sealed class MetalDeviceTests
         Drawn run = Compute(ComputeRun.Project, ComputeRun.Shader, version, ComputeRun.Scene(metadata), out Dictionary<string, byte[]> written);
         ComputeRun.Check(metadata, written, $"{version} on {run.Device}");
         SameAsMetadata(ComputeRun.Project, ComputeRun.Shader, version, run);
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Rays a function traces
+    // ---------------------------------------------------------------------------------------------
+
+    /// <summary>The first version with ray queries.</summary>
+    private const string RayVersion = "msl-2.4";
+
+    /// <summary>The versions with ray queries.</summary>
+    public static IEnumerable<TheoryDataRow<string>> RayVersions()
+    {
+        return MetalVersion.All.Where(version => version.IsAtLeast(2, 4)).Select(version => new TheoryDataRow<string>(version.Name));
+    }
+
+    /// <summary>Every shader of the test projects that traces rays, in the first version with ray queries.</summary>
+    public static IEnumerable<TheoryDataRow<string, string>> RayShaders()
+    {
+        foreach (string project in new[] { "RayQuery", RayQueryRun.Project })
+        {
+            foreach (MetalShaderOutput shader in MetalTestEnvironment.Emit(project, RayVersion).Shaders) yield return new TheoryDataRow<string, string>(project, shader.Name);
+        }
+    }
+
+    /// <summary>
+    /// Metal makes a pipeline of every shader that traces rays, runs it once with a scene the
+    /// program builds, under the checks of Metal, and reports the scene at the index of a
+    /// buffer the metadata says, beside everything else of the function.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(RayShaders))]
+    public void Metal_makes_a_pipeline_of_every_shader_that_traces_rays_and_reports_what_the_metadata_says(string project, string shader)
+    {
+        ShaderMetadata metadata = MetalTestEnvironment.Binary(project, shader, RayVersion).Metadata;
+        Assert.NotEmpty(metadata.AccelerationStructures);
+        Drawn drawn = HasCompute(project, shader, RayVersion)
+            ? Compute(project, shader, RayVersion, null, out _)
+            : Draw(project, shader, RayVersion, new Inputs { Defaults = true });
+        Assert.NotEqual("", drawn.Device);
+        Assert.Contains(drawn.Bindings, binding => binding.Kind == "scene");
+        SameAsMetadata(project, shader, RayVersion, drawn);
+    }
+
+    /// <summary>
+    /// A ray a function traces itself finds what the test computes: the compute function of
+    /// Tests/Shaders/RayQueryRun traces the 32 rays of <see cref="RayQueryRun"/> through the
+    /// scene the program builds of its triangles, boxes and instances, and writes everything
+    /// the query says of each. The same scene, moved by a unit, has to be reported as wrong.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(RayVersions))]
+    public void A_ray_a_function_traces_finds_what_the_test_computes(string version)
+    {
+        Program();
+        ShaderMetadata metadata = MetalTestEnvironment.Binary(RayQueryRun.Project, RayQueryRun.Shader, version).Metadata;
+        Assert.True(metadata.TryGetStage(ShaderStage.Compute, out ShaderStageInfo stage));
+        Assert.Equal((RayQueryRun.GroupSize, 1, 1), (stage.GroupSizeX, stage.GroupSizeY, stage.GroupSizeZ));
+
+        Drawn run = Compute(RayQueryRun.Project, RayQueryRun.Shader, version, RayQueryRun.Given(metadata), out Dictionary<string, byte[]> written);
+        RayQueryRun.Check(metadata, written, $"{version} on {run.Device}");
+        SameAsMetadata(RayQueryRun.Project, RayQueryRun.Shader, version, run);
+
+        // The scene somewhere else: the rays hit other things, and the check has to say so.
+        Compute(RayQueryRun.Project, RayQueryRun.Shader, version, RayQueryRun.Given(metadata, moved: 1f), out Dictionary<string, byte[]> elsewhere);
+        Assert.True(RayQueryRun.Wrong(metadata, elsewhere, version) != null, "The rays found the same in a scene that was moved: nothing shows that the scene of the list is what they are traced in.");
     }
 
     [Fact]

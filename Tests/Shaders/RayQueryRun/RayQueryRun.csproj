@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- RayQueryRun: the compute function the tests run on a device with a scene they build, to see that a ray a function traces itself hits what the test computes. -->
+
+</Project>

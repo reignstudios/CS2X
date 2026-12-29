@@ -2296,6 +2296,12 @@ public static class Program
                                          later with Direct3D 12, and with vulkan-mesh-shader
                                          for Vulkan 1.2 and later, from hlsl-6.5 and later
                                          with dxc and from glsl-4.50 and glsl-4.60 with glslc.
+                                         A ray a function traces itself (RayQuery,
+                                         RaytracingAccelerationStructure) is built only with
+                                         d3d-ray-tracing for hlsl-6.5 and later with Direct3D
+                                         12, and with vulkan-ray-query for Vulkan 1.2 and
+                                         later, from hlsl-6.5 and later with dxc and from
+                                         glsl-4.60 with glslc.
                                          And a type a device computes
                                          with only where it has the feature is built only
                                          with its name: d3d-double (double) and d3d-int64
