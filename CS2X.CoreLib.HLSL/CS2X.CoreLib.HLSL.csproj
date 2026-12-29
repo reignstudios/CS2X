@@ -11,8 +11,15 @@
     matrix types, the textures, and the attributes that say what a method, a struct or a field
     is to the shader.
 
-    A core library is complete in itself and shares no source with another (AGENTS.md,
-    "Code shared between targets"). Vectors.cs, Matrices.cs and Intrinsics.cs are written by
+    Its source is the folder CS2X.CoreLib.Shaders, which the core library of every shader
+    language compiles (CS2X.CoreLib.HLSL, CS2X.CoreLib.GLSL, CS2X.CoreLib.Metal): a shader is the
+    same C# for all of them, and a declaration says what it is in each language side by side,
+    [Hlsl("lerp"), Glsl("mix"), Msl("mix")]. A build for HLSL reads [Hlsl], and [Native] where
+    a declaration has no [Hlsl]. That is the one exception to the rule that a core library shares
+    no source with another (AGENTS.md, "Code shared between targets"). A type or a member that
+    only HLSL has is a file of this project, beside this one.
+
+    Vectors.cs, Matrices.cs, Intrinsics.cs and Textures.cs of that folder are written by its
     Generate.ps1, which is not part of the build: change the script and run it, not the files.
   -->
   <PropertyGroup>
@@ -28,9 +35,19 @@
     <GenerateTargetFrameworkAttribute>false</GenerateTargetFrameworkAttribute>
     <RuntimeMetadataVersion>v4.0.30319</RuntimeMetadataVersion>
     <ProduceReferenceAssembly>false</ProduceReferenceAssembly>
-    <DefineConstants>$(DefineConstants);CS2X_HLSL</DefineConstants>
+    <!--
+      CS2X_HLSL is the language of this library: the shared source tests it for what one language
+      does not have. CS2X_SHADER says that the members are the extern declarations CS2X reads;
+      the shared source without it, built with real .NET, has C# bodies that run a shader on the CPU.
+    -->
+    <DefineConstants>$(DefineConstants);CS2X_HLSL;CS2X_SHADER</DefineConstants>
     <NoWarn>$(NoWarn);CS0626;CS0649;CS0169;CS0414;CS0660;CS0661;CS0824</NoWarn>
   </PropertyGroup>
+
+  <!-- The source every shader core library compiles. -->
+  <ItemGroup>
+    <Compile Include="..\CS2X.CoreLib.Shaders\**\*.cs" Link="Shaders\%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
 
   <!-- CoreLib is transpiled like any other code, so it must stay inside the HLSL target's subset too. -->
   <ItemGroup>
@@ -38,7 +55,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <None Include="Generate.ps1" />
+    <None Include="..\CS2X.CoreLib.Shaders\Generate.ps1" Link="Shaders\Generate.ps1" />
   </ItemGroup>
 
 </Project>

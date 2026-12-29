@@ -58,7 +58,7 @@ public static class MetalBuilder
             var programs = new List<ShaderProgram>();
             foreach (MetalStageSource source in shader.Sources)
             {
-                if (Compile(toolchain, emit.Version, macOS, shader, source, options.Debug, diagnostics) is byte[] code) programs.Add(new ShaderProgram { Stage = source.Stage, Code = code });
+                if (Compile(toolchain, emit.Version, macOS, shader, source, options.Debug, diagnostics) is byte[] code) programs.Add(new ShaderProgram { Code = code });
             }
 
             if (programs.Count != shader.Sources.Count) continue;
@@ -70,7 +70,12 @@ public static class MetalBuilder
         return new MetalBuildResult(diagnostics, files, false);
     }
 
-    private static string StageWords(ShaderStage stage) => stage == ShaderStage.Vertex ? "vertex" : "pixel";
+    private static string StageWords(ShaderStage stage) => stage switch
+    {
+        ShaderStage.Vertex => "vertex",
+        ShaderStage.Pixel => "pixel",
+        _ => "compute"
+    };
 
     /// <summary>The library of one stage, or null with an error.</summary>
     private static byte[]? Compile(MetalToolchain toolchain, MetalVersion version, string macOS, MetalShaderOutput shader, MetalStageSource source, bool debug, List<CompilerDiagnostic> diagnostics)

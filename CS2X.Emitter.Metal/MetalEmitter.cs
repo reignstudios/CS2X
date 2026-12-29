@@ -24,7 +24,7 @@ public sealed class MetalStageSource
 
     public ShaderStage Stage { get; }
 
-    /// <summary>The file of the source: "&lt;Class&gt;.vert.metal" or "&lt;Class&gt;.frag.metal". Apple's compiler tells a source by the ending ".metal".</summary>
+    /// <summary>The file of the source: "&lt;Class&gt;.vert.metal", "&lt;Class&gt;.frag.metal" or "&lt;Class&gt;.comp.metal". Apple's compiler tells a source by the ending ".metal".</summary>
     public string File { get; }
 
     /// <summary>The source, with lines that end in a line feed.</summary>
@@ -151,7 +151,7 @@ public static class MetalEmitter
         foreach (MetalShaderOutput output in written)
         {
             // The source of a stage the shader had in an earlier build and has no more is not of this source.
-            foreach (ShaderStage stage in new[] { ShaderStage.Vertex, ShaderStage.Pixel }) File.Delete(Path.Combine(outputDirectory, output.Name + StageExtension(stage)));
+            foreach (ShaderStage stage in new[] { ShaderStage.Vertex, ShaderStage.Pixel, ShaderStage.Compute }) File.Delete(Path.Combine(outputDirectory, output.Name + StageExtension(stage)));
             foreach (MetalStageSource source in output.Sources) File.WriteAllText(source.File, source.Text, encoding);
 
             // Nor is the file of the shader from an earlier build.
@@ -160,6 +160,11 @@ public static class MetalEmitter
         return new MetalEmitResult(outputDirectory, version, written);
     }
 
-    /// <summary>".vert.metal" and ".frag.metal": the stage, and the ending Apple's compiler tells a source of the Metal Shading Language by.</summary>
-    public static string StageExtension(ShaderStage stage) => stage == ShaderStage.Vertex ? ".vert.metal" : ".frag.metal";
+    /// <summary>".vert.metal", ".frag.metal" and ".comp.metal": the stage, and the ending Apple's compiler tells a source of the Metal Shading Language by.</summary>
+    public static string StageExtension(ShaderStage stage) => stage switch
+    {
+        ShaderStage.Vertex => ".vert.metal",
+        ShaderStage.Pixel => ".frag.metal",
+        _ => ".comp.metal"
+    };
 }

@@ -1,0 +1,6 @@
+shader Grow (glsl-es 3.10, OpenGL ES 3.1)
+stage compute: main, 310 es, groups of 4 by 4 by 4
+constants: slot 0, 16 bytes
+  Scale: float, offset 0, 4 bytes, compute, default 00 00 00 40
+texture Cells: Texture3D, read and written, R32Float, slot 0, compute
+texture Slices: Texture2DArray, read and written, R32Int, slot 1, compute

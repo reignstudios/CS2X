@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Buffers of elements a shader reads: a struct with every kind of member, a vector and a matrix. -->
+
+</Project>

@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- What a pixel function writes beside its color: a buffer of elements and textures, for the graphics APIs that let it. -->
+
+</Project>

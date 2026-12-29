@@ -26,6 +26,16 @@ namespace CS2X.Emitter.HLSL;
 /// and is filled up likewise. Nothing is packed into what is left of an array, a matrix or a
 /// struct, which is where the layout differs from the one of Direct3D.
 ///
+/// The element of a buffer of elements (StructuredBuffer, RWStructuredBuffer). For Direct3D
+/// it is packed as a struct of C is: a number starts at a multiple of its size (4 bytes, 8
+/// for a double and a 64-bit integer), a vector and a matrix are their numbers one after the
+/// other, a matrix by columns, an array is its elements one after the other, and a struct
+/// starts at a multiple of the largest number in it and is filled up to one. Nothing moves to
+/// a 16-byte boundary. For Vulkan the element has the layout std430, which is std140 without
+/// the 16 bytes an array, a matrix and a struct are filled up to there: an element of an array
+/// and a column of a matrix start at a multiple of what a vector of that size is aligned to,
+/// and a struct at a multiple of what its members need.
+///
 /// HLSL before 4.0, in the constant registers: a register is four floats. A scalar or a vector
 /// takes one, a matrix one for each column, an array those of its elements, a struct those of
 /// its members. The offset of a value is its first register times 16.
@@ -157,26 +167,45 @@ internal static class HlslLayout
     /// matrix is aligned as its columns are, and a column and an element of an array at 16
     /// bytes at least.
     /// </summary>
-    public static int BlockAlignment(ShaderValueType type, bool inArray)
+    /// <param name="std430">True in the element of a buffer of elements: nothing is filled up to 16 bytes there.</param>
+    public static int BlockAlignment(ShaderValueType type, bool inArray, bool std430 = false)
     {
         int scalar = ScalarSize(type);
 
         // A matrix is kept by columns: each is a vector of as many numbers as the matrix has rows.
         int components = type.IsMatrix ? type.Rows : type.Columns;
         int alignment = components == 1 ? scalar : components == 2 ? 2 * scalar : 4 * scalar;
-        return type.IsMatrix || inArray ? RoundUp(alignment, RegisterSize) : alignment;
+        return (type.IsMatrix || inArray) && !std430 ? RoundUp(alignment, RegisterSize) : alignment;
     }
 
     /// <summary>
     /// Puts a value, or an array of them, into a buffer for Vulkan (std140) from
     /// <paramref name="offset"/> on: returns where it starts, and moves the offset behind it.
     /// </summary>
-    public static int PlaceInBlock(ShaderValueType type, int arrayLength, ref int offset, out int size)
+    /// <param name="std430">True in the element of a buffer of elements (std430).</param>
+    public static int PlaceInBlock(ShaderValueType type, int arrayLength, ref int offset, out int size, bool std430 = false)
     {
-        int alignment = BlockAlignment(type, arrayLength > 0);
-        int one = type.IsMatrix ? type.Columns * alignment : arrayLength > 0 ? alignment : type.Columns * ScalarSize(type);
+        int alignment = BlockAlignment(type, arrayLength > 0, std430);
+
+        // An element of an array takes its size filled up to its alignment: 16 bytes for three floats, and in std140 16 bytes at least.
+        int one = type.IsMatrix ? type.Columns * alignment : arrayLength > 0 ? RoundUp(type.Columns * ScalarSize(type), alignment) : type.Columns * ScalarSize(type);
         size = one * Math.Max(1, arrayLength);
         int start = RoundUp(offset, alignment);
+        offset = start + size;
+        return start;
+    }
+
+    /// <summary>
+    /// Puts a value, or an array of them, into the element of a buffer of elements of Direct3D
+    /// from <paramref name="offset"/> on: returns where it starts, and moves the offset behind
+    /// it. A value starts at a multiple of the size of its numbers and takes those numbers and
+    /// nothing else (fxc and dxc agree).
+    /// </summary>
+    public static int PlaceInElement(ShaderValueType type, int arrayLength, ref int offset, out int size)
+    {
+        int scalar = ScalarSize(type);
+        size = type.ComponentCount * scalar * Math.Max(1, arrayLength);
+        int start = RoundUp(offset, scalar);
         offset = start + size;
         return start;
     }

@@ -30,6 +30,18 @@ public sealed class IRRoots
 
     /// <summary>The full names of the attribute classes that mark a method as one that is called from outside: <c>CS2X.VertexAttribute</c>.</summary>
     public IReadOnlyList<string> MethodAttributes { get; }
+
+    /// <summary>
+    /// The name of an attribute class of the namespace <c>CS2X</c> that says what a declaration
+    /// is in the language of this build, or null: <c>HlslAttribute</c>. Core libraries that are
+    /// one source for several languages (the shader targets, CS2X.CoreLib.Shaders) say what a
+    /// declaration is in each language side by side (<c>[Hlsl("lerp"), Glsl("mix")]</c>), and
+    /// the target of a build names its own here. A declaration with that attribute has its text
+    /// as its native name; one without it has the text of <c>[CS2X.Native]</c>, which is then
+    /// what the declaration is in every language. The loader knows no target: it reads the
+    /// attribute it is told.
+    /// </summary>
+    public string? NativeAttribute { get; init; }
 }
 
 /// <summary>One class a program without an entry point starts from (<see cref="IRRoots"/>).</summary>

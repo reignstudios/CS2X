@@ -69,6 +69,14 @@ public sealed class IRType
     public IRType? ElementType { get; set; }
 
     /// <summary>
+    /// The type arguments of one copy of a generic type, in the order of its type parameters:
+    /// "int" for List&lt;int&gt;. Empty for a type that is not generic. A copy is a type like
+    /// any other and nothing has to read this; it is for a target that writes a native generic
+    /// type of its own with the argument (the shader targets: StructuredBuffer&lt;Particle&gt;).
+    /// </summary>
+    public List<IRType> TypeArguments { get; } = new();
+
+    /// <summary>
     /// For "T?" (System.Nullable&lt;T&gt;): T. A nullable value type is a struct as any other, with
     /// two fields, in this order: the flag that says whether it has a value
     /// (<see cref="NullableHasValue"/>) and the value (<see cref="NullableValue"/>). No value is

@@ -68,6 +68,9 @@ public sealed class HlslVersion
     /// <summary>The profile the pixel function is compiled for.</summary>
     public string PixelProfile => ProfileOf(PixelStandard, vertex: false);
 
+    /// <summary>The profile the compute function is compiled for: cs_5_0. HLSL 5.0 is the first with one.</summary>
+    public string ComputeProfile => $"cs_{Standard.Major}_{Standard.Minor}";
+
     /// <summary>
     /// The profile of a stage in a version: vs_5_0, ps_5_0. Every HLSL 1.x has the vertex
     /// shaders of 1.1. HLSL 2.a is vs_2_a and ps_2_a; HLSL 2.b is ps_2_b with vs_2_0, because

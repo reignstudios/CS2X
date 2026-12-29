@@ -86,6 +86,23 @@ internal sealed partial class MetalShaderWriter
         });
     }
 
+    /// <summary>
+    /// A texel of textures that are one texture (texture2d_array), which MSL reads and writes
+    /// at x and y and, apart from them, the number of the texture: a function takes the three
+    /// as one place, so that the place is computed once.
+    /// </summary>
+    private string LayerHelper(ShaderField image, bool writes)
+    {
+        string type = ImageType(image);
+        ShaderValueType texel = TexelOf(image);
+        string four = (texel.Scalar switch { ShaderScalarType.Int => "int", ShaderScalarType.UInt => "uint", _ => "float" }) + "4";
+        if (!writes)
+        {
+            return Helper("read layer " + type, "read_layer", function => $"static {four} {function}({type} image, uint3 place)\n{{\n    return image.read(place.xy, place.z);\n}}\n");
+        }
+        return Helper("write layer " + type, "write_layer", function => $"static void {function}({type} image, {four} value, uint3 place)\n{{\n    image.write(value, place.xy, place.z);\n}}\n");
+    }
+
     /// <summary>The method a call on the shader runs: for a virtual call the override the shader class has.</summary>
     private IRMethod Resolve(IRMethod method, bool isVirtual)
     {
@@ -786,7 +803,7 @@ internal sealed partial class MetalShaderWriter
         {
             if (_w._stage.Stage != ShaderStage.Pixel)
             {
-                throw Error("a pixel is discarded (Discard, Clip) in what the vertex function calls. Only a pixel function can discard.");
+                throw Error($"a pixel is discarded (Discard, Clip) in what the {StageWords(_w._stage.Stage)} function calls. Only a pixel function can discard.");
             }
         }
 
@@ -1062,7 +1079,7 @@ internal sealed partial class MetalShaderWriter
             return CallOf(_w.Require(creation.Constructor), "", creation.Arguments);
         }
 
-        /// <summary>A constructor of the core library: the constructor of MSL ("float4(a, b)"), or what its [Native] attribute writes.</summary>
+        /// <summary>A constructor of the core library: the constructor of MSL ("float4(a, b)"), or what its [Msl] or [Native] attribute writes.</summary>
         private string Construct(IRMethod constructor, IReadOnlyList<IRExpression> arguments)
         {
             string native = NativeOf(constructor) ?? throw Error($"the constructor of '{constructor.DeclaringType.Name}' has no name in the Metal Shading Language.");
@@ -1111,7 +1128,7 @@ internal sealed partial class MetalShaderWriter
 
         /// <summary>
         /// A call of something the core library declares extern: what MSL has for it, as its
-        /// [Native] attribute says (CS2X.NativeAttribute lists the forms).
+        /// [Msl] or [Native] attribute says (CS2X.MslAttribute lists the forms).
         /// </summary>
         private string Native(IRCall call)
         {
@@ -1140,6 +1157,10 @@ internal sealed partial class MetalShaderWriter
             {
                 string receiver = Expression(call.Instance);
                 bool writes = method.Name.StartsWith("set_", StringComparison.Ordinal);
+                if (native == "[]" && call.Instance is IRFieldAccess { Field: var imageField } && _w._fields.TryGetValue(imageField, out ShaderField? image) && image.Kind == FieldKind.Image)
+                {
+                    return Texel(image, receiver, arguments, writes);
+                }
                 if (native == "[]")
                 {
                     string element = $"{receiver}[{Bare(Expression(arguments[0]))}]";
@@ -1156,7 +1177,44 @@ internal sealed partial class MetalShaderWriter
             }
 
             if (IsTexture(method.DeclaringType)) return Template(method, native, arguments, call);
-            throw Error($"'{method.DeclaringType.Name}.{method.Name}' is called, a method of a type of the core library that has no [Native] text for the Metal Shading Language.");
+            throw Error($"'{method.DeclaringType.Name}.{method.Name}' is called, a method of a type of the core library that has no [Msl] or [Native] text for the Metal Shading Language.");
+        }
+
+        /// <summary>
+        /// A texel of a texture that is written: read with "read" and written with "write", both
+        /// at a place of unsigned integers and both with four numbers. A texture of one number
+        /// is the first of the four.
+        /// </summary>
+        private string Texel(ShaderField image, string receiver, IReadOnlyList<IRExpression> arguments, bool writes)
+        {
+            ShaderValueType texel = TexelOf(image);
+            MetalLayout.TryValueType(arguments[0].Type, out ShaderValueType place);
+            string location = Bare(Expression(arguments[0]));
+            if (place.Scalar != ShaderScalarType.UInt) location = $"uint{place.Columns.ToString(CultureInfo.InvariantCulture)}({location})";
+            bool layers = image.ValueType.NativeName == "texture2d_array";
+            if (!writes)
+            {
+                if (!_w.IsReadBack(image))
+                {
+                    throw Error(texel.IsScalar
+                        ? $"a texel of the texture '{image.Name}' is read, and the shader writes that texture. {_w._version.DisplayName} has no texture that is read and written: MSL 1.2 is the first that has."
+                        : $"a texel of the texture '{image.Name}' is read, and the shader writes that texture. Metal reads a texture that is written on every device only where a texel is one number of 32 bits (RWTexture2D<float>, <int>, <uint>). Read the texels from a Texture2D of the same texture, or write to another one.");
+                }
+                string read = layers ? $"{_w.LayerHelper(image, writes: false)}({receiver}, {location})" : $"{receiver}.read({location})";
+                return texel.IsScalar ? read + ".x" : read;
+            }
+
+            string value = Bare(Expression(arguments[1]));
+            if (texel.IsScalar)
+            {
+                value = texel.Scalar switch
+                {
+                    ShaderScalarType.Int => $"int4({value}, 0, 0, 1)",
+                    ShaderScalarType.UInt => $"uint4({value}, 0u, 0u, 1u)",
+                    _ => $"float4({value}, 0.0f, 0.0f, 1.0f)"
+                };
+            }
+            return layers ? $"{_w.LayerHelper(image, writes: true)}({receiver}, {value}, {location})" : $"{receiver}.write({value}, {location})";
         }
 
         /// <summary>The [Native] text of the indexer of a matrix, which is a row of it.</summary>
@@ -1193,13 +1251,13 @@ internal sealed partial class MetalShaderWriter
             bool repeats = false;
             Substitute(native, (index, bare) =>
             {
-                if (index < 1 || index > arguments.Count) throw Error($"the [Native] text of '{method.DeclaringType.Name}.{method.Name}' names the argument ${index}, and the method has {arguments.Count}.");
+                if (index < 1 || index > arguments.Count) throw Error($"the [Msl] or [Native] text of '{method.DeclaringType.Name}.{method.Name}' names the argument ${index}, and the method has {arguments.Count}.");
                 if (++uses[index] > 1) repeats = true;
                 return "";
             }, _ => "");
             if (textureRead == null && native.Contains("$t", StringComparison.Ordinal))
             {
-                throw Error($"the [Native] text of '{method.DeclaringType.Name}.{method.Name}' names a texture, and the method is none of a texture.");
+                throw Error($"the [Msl] or [Native] text of '{method.DeclaringType.Name}.{method.Name}' names a texture, and the method is none of a texture.");
             }
 
             if (!statements && !repeats)

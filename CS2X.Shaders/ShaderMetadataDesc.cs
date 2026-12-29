@@ -28,7 +28,7 @@ namespace CS2X.Shaders
         /// (<see cref="ShaderProgram.Code"/>) and which of the numbers here the API goes by:
         /// slots and semantics for Direct3D, sets, bindings and locations for Vulkan, slots
         /// (the binding points of uniform blocks and the texture units), locations and names
-        /// for OpenGL and OpenGL ES.
+        /// for OpenGL and OpenGL ES, slots (the index of a buffer, a texture and a sampler) for Metal.
         /// </summary>
         public ShaderApi Api;
 
@@ -73,5 +73,20 @@ namespace CS2X.Shaders
 
         public ShaderTextureInfo[] Textures;
         public ShaderSamplerInfo[] Samplers;
+
+        /// <summary>The buffers of values of one type the shader reads or writes element by element.</summary>
+        public ShaderBufferInfo[] Buffers;
+
+        /// <summary>The scenes the shader traces rays in.</summary>
+        public ShaderAccelerationStructureInfo[] AccelerationStructures;
+
+        /// <summary>The hit groups of a shader with the stages of ray tracing.</summary>
+        public ShaderHitGroup[] HitGroups;
+
+        /// <summary>The bytes of the largest value a ray carries from stage to stage (its payload) in a shader with the stages of ray tracing, or 0.</summary>
+        public int MaxPayloadSize;
+
+        /// <summary>The bytes of the largest value an intersection hands to the hit stages in a shader with the stages of ray tracing, or 0.</summary>
+        public int MaxAttributeSize;
     }
 }

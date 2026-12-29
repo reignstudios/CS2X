@@ -97,7 +97,7 @@ public sealed class MetalTargetTests
                 Assert.True(code.Length > 4);
                 Assert.Equal("MTLB", System.Text.Encoding.ASCII.GetString(code, 0, 4));
                 Assert.True(shader.Metadata.TryGetStage(source.Stage, out ShaderStageInfo stage));
-                Assert.Equal(source.Stage == ShaderStage.Vertex ? "vertex_main" : "fragment_main", stage.EntryPoint);
+                Assert.Equal(source.Stage switch { ShaderStage.Vertex => "vertex_main", ShaderStage.Pixel => "fragment_main", _ => "compute_main" }, stage.EntryPoint);
                 Assert.Equal(version.CompilerStandard, stage.Profile);
                 Assert.Equal(version.Text, stage.LanguageVersion);
 
@@ -504,6 +504,33 @@ public sealed class MetalTargetTests
     public void What_no_shader_can_be_is_refused_as_the_HLSL_target_refuses_it(string name)
     {
         foreach (string version in new[] { "msl-1.1", "msl-2.3", "msl-4.1" }) AssertReportsExactly("Diagnostics/" + name, version);
+    }
+
+    /// <summary>What a compute function cannot be: the lines the HLSL target reports, with the same errors.</summary>
+    [Fact]
+    public void What_no_compute_function_can_be_is_refused_as_the_HLSL_target_refuses_it()
+    {
+        foreach (string version in new[] { "msl-1.1", "msl-2.3", "msl-4.1" }) AssertReportsExactly("Diagnostics/Compute", version);
+    }
+
+    /// <summary>What a buffer of elements and a texture that is written cannot be: the lines the HLSL target reports, with the same errors.</summary>
+    [Fact]
+    public void What_no_buffer_and_no_written_texture_can_be_is_refused_as_the_HLSL_target_refuses_it()
+    {
+        foreach (string version in new[] { "msl-1.1", "msl-2.3", "msl-4.1" }) AssertReportsExactly("Diagnostics/Buffers", version);
+    }
+
+    /// <summary>
+    /// A member that says what it is in HLSL and in GLSL alone has no name in the Metal Shading
+    /// Language: a build for Metal reads [Msl], and [Native] where a member has none.
+    /// </summary>
+    [Fact]
+    public void A_name_for_the_other_languages_alone_is_no_name()
+    {
+        foreach (string version in new[] { "msl-1.1", "msl-2.3", "msl-4.1" }) AssertReportsExactly("MetalDiagnostics/NativeNames", version);
+        AssertReports("MetalDiagnostics/NativeNames", "msl-2.3", "CS2X1040",
+            "'Names.Other(float)' is extern and has neither a [CS2X.Msl(\"...\")] nor a [CS2X.Native(\"...\")] attribute, so the CS2X Metal target has nothing to write for it: name what it is in the Metal Shading Language with [CS2X.Msl], or in every shader language with [CS2X.Native], or give it a body");
+        AssertReports("MetalDiagnostics/NativeNames", "msl-2.3", "CS2X1041", "give the type a [CS2X.Msl(\"...\")] or a [CS2X.Native(\"...\")] attribute that names what it is there");
     }
 
     [Fact]

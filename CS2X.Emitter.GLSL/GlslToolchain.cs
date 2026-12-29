@@ -102,7 +102,12 @@ public static class GlslToolchain
     public static string MissingGlslc =>
         $"glslc was not found: it compiles GLSL to SPIR-V for Vulkan and is part of the Vulkan SDK. Install the Vulkan SDK (its installer sets {VulkanSdkVariable}), put glslc on PATH, or set {GlslcVariable} to glslc or its folder.";
 
-    private static string StageName(ShaderStage stage) => stage == ShaderStage.Vertex ? "vertex" : "fragment";
+    private static string StageName(ShaderStage stage) => stage switch
+    {
+        ShaderStage.Vertex => "vertex",
+        ShaderStage.Pixel => "fragment",
+        _ => "compute"
+    };
 
     /// <summary>
     /// The command line with which glslc compiles the source of a stage to SPIR-V for Vulkan

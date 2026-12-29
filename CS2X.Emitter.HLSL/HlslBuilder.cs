@@ -67,7 +67,7 @@ public static class HlslBuilder
                 }
 
                 // What the compiler writes for the stage: read into the file of the shader, and not kept.
-                string compiled = Path.Combine(emit.OutputDirectory, shader.Name + (stage.Stage == ShaderStage.Vertex ? ".vs" : ".ps") + ".compiled");
+                string compiled = Path.Combine(emit.OutputDirectory, shader.Name + StageExtension(stage.Stage) + ".compiled");
                 try
                 {
                     var build = new HlslStageBuild(shader.SourceFile, stage.Profile, stage.EntryPoint, compiled) { Debug = options.Debug, Vulkan = vulkan };
@@ -83,7 +83,7 @@ public static class HlslBuilder
                             continue;
                         }
                         diagnostics.Add(CompilerDiagnostic.Error(HlslCompiler.BuildErrorId,
-                            $"{Path.GetFileName(compiler)} did not compile the {(stage.Stage == ShaderStage.Vertex ? "vertex" : "pixel")} function '{stage.EntryPoint}' of shader '{shader.Name}' for {stage.Profile}:{Environment.NewLine}{said}"));
+                            $"{Path.GetFileName(compiler)} did not compile the {StageWords(stage.Stage)} function '{stage.EntryPoint}' of shader '{shader.Name}' for {stage.Profile}:{Environment.NewLine}{said}"));
                         continue;
                     }
 
@@ -112,7 +112,7 @@ public static class HlslBuilder
                         int index = Array.FindIndex(stages, each => each.Stage == ShaderStage.Vertex);
                         stages[index].Literals = literals;
                     }
-                    programs.Add(new ShaderProgram { Stage = stage.Stage, Code = code });
+                    programs.Add(new ShaderProgram { Code = code });
                 }
                 finally
                 {
@@ -128,4 +128,19 @@ public static class HlslBuilder
         }
         return new HlslBuildResult(diagnostics, files, missing);
     }
+
+    /// <summary>What the file a compiler writes for a stage is named by, before it is read into the file of the shader.</summary>
+    private static string StageExtension(ShaderStage stage) => stage switch
+    {
+        ShaderStage.Vertex => ".vs",
+        ShaderStage.Pixel => ".ps",
+        _ => ".cs"
+    };
+
+    private static string StageWords(ShaderStage stage) => stage switch
+    {
+        ShaderStage.Vertex => "vertex",
+        ShaderStage.Pixel => "pixel",
+        _ => "compute"
+    };
 }

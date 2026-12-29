@@ -6,7 +6,9 @@
 // of each stage as a program would (newLibraryWithData), makes a render pipeline of the two
 // functions, draws one triangle into a texture of 4 by 4 pixels, and prints what Metal
 // reports about the functions (the attributes of a vertex, the buffers with the place of
-// each member, the textures and the samplers) and the pixel in the middle of each color.
+// each member, the buffers of elements with the place of each value of an element, the
+// textures with what a function does with each, and the samplers) and the pixel in the
+// middle of each color.
 //
 // A line of the list is fields with a tab between them:
 //
@@ -15,6 +17,7 @@
 //   vertices   <buffer index>  <stride>  <file of the bytes>   the vertices of one stream
 //   buffer     vertex|fragment  <index>  <file of the bytes>
 //   texture    vertex|fragment  <index>  2d|3d|cube|2darray  <r> <g> <b> <a>   bytes, 0 to 255
+//   written    vertex|fragment  <index>  2d|3d|2darray  <format>       a texture a function writes
 //   sampler    vertex|fragment  <index>
 //   colors     <count>
 //   depth                                                      the pixel function writes a depth
@@ -123,6 +126,18 @@ static void PrintMembers(NSString *stage, NSString *buffer, NSString *prefix, NS
     }
 }
 
+// What a function does with a buffer or a texture, as Metal reports it.
+static const char *AccessName(MTLBindingAccess access)
+{
+    switch (access)
+    {
+        case MTLBindingAccessReadOnly: return "read";
+        case MTLBindingAccessReadWrite: return "readwrite";
+        case MTLBindingAccessWriteOnly: return "write";
+        default: return "unknown";
+    }
+}
+
 static void PrintBindings(NSString *stage, NSArray<id<MTLBinding>> *bindings)
 {
     for (id<MTLBinding> binding in bindings)
@@ -132,16 +147,32 @@ static void PrintBindings(NSString *stage, NSArray<id<MTLBinding>> *bindings)
             case MTLBindingTypeBuffer:
             {
                 id<MTLBufferBinding> buffer = (id<MTLBufferBinding>)binding;
-                printf("binding\t%s\tbuffer\t%s\t%lu\t%d\t%lu\t%lu\n", stage.UTF8String, binding.name.UTF8String, (unsigned long)binding.index, binding.used ? 1 : 0,
-                    (unsigned long)buffer.bufferDataSize, (unsigned long)buffer.bufferAlignment);
-                if (buffer.bufferStructType != nil) PrintMembers(stage, binding.name, @"", 0, buffer.bufferStructType);
+
+                // Metal reports what a buffer points to: the struct of a constant buffer, or one element of a buffer of
+                // elements, with its size and the place of each of its values. An element that is one value is one member without a name.
+                MTLDataType type = buffer.bufferDataType;
+                MTLStructType *members = buffer.bufferStructType;
+                NSUInteger size = buffer.bufferDataSize;
+                NSUInteger alignment = buffer.bufferAlignment;
+                MTLPointerType *pointer = buffer.bufferPointerType;
+                if (type == MTLDataTypePointer && pointer != nil)
+                {
+                    type = pointer.elementType;
+                    members = pointer.elementStructType;
+                    size = pointer.dataSize;
+                    alignment = pointer.alignment;
+                }
+                printf("binding\t%s\tbuffer\t%s\t%lu\t%d\t%lu\t%lu\t%s\n", stage.UTF8String, binding.name.UTF8String, (unsigned long)binding.index, binding.used ? 1 : 0,
+                    (unsigned long)size, (unsigned long)alignment, AccessName(binding.access));
+                if (type == MTLDataTypeStruct && members != nil) PrintMembers(stage, binding.name, @"", 0, members);
+                else printf("member\t%s\t%s\t\t0\t%s\t0\t0\n", stage.UTF8String, binding.name.UTF8String, TypeName(type).UTF8String);
                 break;
             }
             case MTLBindingTypeTexture:
             {
                 id<MTLTextureBinding> texture = (id<MTLTextureBinding>)binding;
-                printf("binding\t%s\ttexture\t%s\t%lu\t%d\t%s\n", stage.UTF8String, binding.name.UTF8String, (unsigned long)binding.index, binding.used ? 1 : 0,
-                    TextureTypeName(texture.textureType).UTF8String);
+                printf("binding\t%s\ttexture\t%s\t%lu\t%d\t%s\t%s\t%s\n", stage.UTF8String, binding.name.UTF8String, (unsigned long)binding.index, binding.used ? 1 : 0,
+                    TextureTypeName(texture.textureType).UTF8String, AccessName(binding.access), TypeName(texture.textureDataType).UTF8String);
                 break;
             }
             case MTLBindingTypeSampler:
@@ -204,6 +235,29 @@ static id<MTLTexture> SolidTexture(id<MTLDevice> device, NSString *kind, NSArray
     return texture;
 }
 
+// A texture a function writes: of the format the shader names, which a program reads from the
+// file of the shader, and made to be read and written by a shader. Nothing is put into it.
+static id<MTLTexture> WrittenTexture(id<MTLDevice> device, NSString *kind, NSString *format)
+{
+    NSDictionary<NSString *, NSNumber *> *formats = @{
+        @"Rgba32Float": @(MTLPixelFormatRGBA32Float), @"Rgba16Float": @(MTLPixelFormatRGBA16Float), @"R32Float": @(MTLPixelFormatR32Float),
+        @"Rgba8Unorm": @(MTLPixelFormatRGBA8Unorm), @"Rgba8Snorm": @(MTLPixelFormatRGBA8Snorm),
+        @"Rgba32Int": @(MTLPixelFormatRGBA32Sint), @"Rgba16Int": @(MTLPixelFormatRGBA16Sint), @"Rgba8Int": @(MTLPixelFormatRGBA8Sint), @"R32Int": @(MTLPixelFormatR32Sint),
+        @"Rgba32UInt": @(MTLPixelFormatRGBA32Uint), @"Rgba16UInt": @(MTLPixelFormatRGBA16Uint), @"Rgba8UInt": @(MTLPixelFormatRGBA8Uint), @"R32UInt": @(MTLPixelFormatR32Uint) };
+    NSNumber *pixelFormat = formats[format];
+    if (pixelFormat == nil) Fail([@"unknown format of a texture " stringByAppendingString:format]);
+    const NSUInteger size = 4;
+    MTLTextureDescriptor *descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:(MTLPixelFormat)pixelFormat.unsignedIntegerValue width:size height:size mipmapped:NO];
+    if ([kind isEqualToString:@"3d"]) { descriptor.textureType = MTLTextureType3D; descriptor.depth = size; }
+    else if ([kind isEqualToString:@"2darray"]) { descriptor.textureType = MTLTextureType2DArray; descriptor.arrayLength = 2; }
+    else if (![kind isEqualToString:@"2d"]) Fail([@"unknown kind of texture " stringByAppendingString:kind]);
+    descriptor.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+    descriptor.storageMode = MTLStorageModePrivate;
+    id<MTLTexture> texture = [device newTextureWithDescriptor:descriptor];
+    if (texture == nil) Fail(@"no texture to write to was made");
+    return texture;
+}
+
 int main(int argc, const char **argv)
 {
     @autoreleasepool
@@ -258,7 +312,7 @@ int main(int argc, const char **argv)
             }
             else if ([kind isEqualToString:@"colors"]) colors = (NSUInteger)fields[1].integerValue;
             else if ([kind isEqualToString:@"depth"]) depth = YES;
-            else if ([kind isEqualToString:@"buffer"] || [kind isEqualToString:@"texture"] || [kind isEqualToString:@"sampler"]) [resources addObject:fields];
+            else if ([kind isEqualToString:@"buffer"] || [kind isEqualToString:@"texture"] || [kind isEqualToString:@"written"] || [kind isEqualToString:@"sampler"]) [resources addObject:fields];
             else Fail([@"unknown line of the list: " stringByAppendingString:line]);
         }
         if (vertexFunction == nil) Fail(@"the list names no vertex function");
@@ -342,6 +396,11 @@ int main(int argc, const char **argv)
                 if (bytes == nil || bytes.length == 0) Fail([@"cannot read the bytes of a buffer: " stringByAppendingString:resource[3]]);
                 id<MTLBuffer> buffer = [device newBufferWithBytes:bytes.bytes length:bytes.length options:MTLResourceStorageModeShared];
                 if (ofVertex) [encoder setVertexBuffer:buffer offset:0 atIndex:index]; else [encoder setFragmentBuffer:buffer offset:0 atIndex:index];
+            }
+            else if ([resource[0] isEqualToString:@"written"])
+            {
+                id<MTLTexture> texture = WrittenTexture(device, resource[3], resource[4]);
+                if (ofVertex) [encoder setVertexTexture:texture atIndex:index]; else [encoder setFragmentTexture:texture atIndex:index];
             }
             else if ([resource[0] isEqualToString:@"texture"])
             {

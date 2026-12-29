@@ -3,13 +3,14 @@ using System;
 namespace CS2X.Shaders
 {
     /// <summary>
-    /// The compiled program of one stage of a shader: the bytes the compiler of the shader
-    /// language wrote, which the graphics API of the platform takes to create the stage.
+    /// A compiled program of a shader: the bytes the compiler of the shader language wrote,
+    /// which the graphics API of the platform takes to create a stage. The stages of the
+    /// metadata say which program is theirs (<see cref="ShaderStageInfo.Program"/>): a program
+    /// is that of one stage, but where the compiler writes several stages as one (a library
+    /// of Direct3D 12 with the stages of ray tracing).
     /// </summary>
     public struct ShaderProgram
     {
-        public ShaderStage Stage;
-
         /// <summary>The compiled program. Null is saved as no bytes; a program that was read is never null.</summary>
         public byte[] Code;
     }
@@ -23,7 +24,10 @@ namespace CS2X.Shaders
     {
         public ShaderMetadataDesc Metadata;
 
-        /// <summary>The compiled programs, at most one for a stage. Null is saved as none.</summary>
+        /// <summary>
+        /// The compiled programs, which the stages of the metadata name by their index here
+        /// (<see cref="ShaderStageInfo.Program"/>). Null is saved as none.
+        /// </summary>
         public ShaderProgram[] Programs;
     }
 
@@ -39,17 +43,26 @@ namespace CS2X.Shaders
         /// <summary>What the shader exposes.</summary>
         public ShaderMetadata Metadata;
 
-        /// <summary>The compiled programs, in the order of the file. A stage that was not compiled has none.</summary>
+        /// <summary>
+        /// The compiled programs, in the order of the file. The stages of the metadata name
+        /// them by their index here (<see cref="ShaderStageInfo.Program"/>); a stage that was
+        /// not compiled has none.
+        /// </summary>
         public ShaderProgram[] Programs;
 
-        /// <summary>True when the file has the compiled program of the stage; <paramref name="code"/> is then that program.</summary>
+        /// <summary>
+        /// True when the file has the compiled program of the stage; <paramref name="code"/>
+        /// is then that program. Where the shader has several stages of the kind, it is the
+        /// program of the first.
+        /// </summary>
         public bool TryGetProgram(ShaderStage stage, out byte[] code)
         {
-            for (int i = 0; i < Programs.Length; i++)
+            ShaderStageInfo[] stages = Metadata.Stages;
+            for (int i = 0; stages != null && i < stages.Length; i++)
             {
-                if (Programs[i].Stage == stage)
+                if (stages[i].Stage == stage && stages[i].Program >= 0)
                 {
-                    code = Programs[i].Code;
+                    code = Programs[stages[i].Program].Code;
                     return true;
                 }
             }

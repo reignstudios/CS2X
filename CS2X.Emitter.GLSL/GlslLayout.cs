@@ -107,24 +107,32 @@ internal static class GlslLayout
     /// a vector of two, of four for one of three or four. A matrix is aligned as its columns
     /// are, and a column and an element of an array at 16 bytes at least.
     /// </summary>
-    public static int Alignment(ShaderValueType type, bool inArray)
+    /// <param name="std430">
+    /// True in a shader storage block, which a buffer of elements is: its layout is std430,
+    /// which is std140 without the 16 bytes a column and an element of an array are filled up
+    /// to there.
+    /// </param>
+    public static int Alignment(ShaderValueType type, bool inArray, bool std430 = false)
     {
         int scalar = type.ScalarSize;
 
         // A matrix is kept by the columns of the matrix of C#: each is a vector of as many numbers as that matrix has rows.
         int components = type.IsMatrix ? type.Rows : type.Columns;
         int alignment = components == 1 ? scalar : components == 2 ? 2 * scalar : 4 * scalar;
-        return type.IsMatrix || inArray ? RoundUp(alignment, VectorSize) : alignment;
+        return (type.IsMatrix || inArray) && !std430 ? RoundUp(alignment, VectorSize) : alignment;
     }
 
     /// <summary>
     /// Puts a value, or an array of them, into a block from <paramref name="offset"/> on:
     /// returns where it starts, and moves the offset behind it.
     /// </summary>
-    public static int Place(ShaderValueType type, int arrayLength, ref int offset, out int size)
+    /// <param name="std430">True in a shader storage block (std430).</param>
+    public static int Place(ShaderValueType type, int arrayLength, ref int offset, out int size, bool std430 = false)
     {
-        int alignment = Alignment(type, arrayLength > 0);
-        int one = type.IsMatrix ? type.Columns * alignment : arrayLength > 0 ? alignment : type.Columns * type.ScalarSize;
+        int alignment = Alignment(type, arrayLength > 0, std430);
+
+        // An element of an array takes its size filled up to its alignment: 16 bytes for three floats, and in std140 16 bytes at least.
+        int one = type.IsMatrix ? type.Columns * alignment : arrayLength > 0 ? RoundUp(type.Columns * type.ScalarSize, alignment) : type.Columns * type.ScalarSize;
         size = one * Math.Max(1, arrayLength);
         int start = RoundUp(offset, alignment);
         offset = start + size;

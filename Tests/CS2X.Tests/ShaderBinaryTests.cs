@@ -27,8 +27,8 @@ public sealed class ShaderBinaryTests
             Metadata = SampleMetadata(),
             Programs = new[]
             {
-                new ShaderProgram { Stage = ShaderStage.Vertex, Code = Code(301, 1) },
-                new ShaderProgram { Stage = ShaderStage.Pixel, Code = Code(96, 2) }
+                new ShaderProgram { Code = Code(301, 1) },
+                new ShaderProgram { Code = Code(96, 2) }
             }
         };
     }
@@ -43,8 +43,8 @@ public sealed class ShaderBinaryTests
             ApiMajor = 11,
             Stages = new[]
             {
-                new ShaderStageInfo { Stage = ShaderStage.Vertex, EntryPoint = "VS", Profile = "vs_5_0" },
-                new ShaderStageInfo { Stage = ShaderStage.Pixel, EntryPoint = "PS", Profile = "ps_5_0" }
+                new ShaderStageInfo { Stage = ShaderStage.Vertex, Program = 0, EntryPoint = "VS", Profile = "vs_5_0" },
+                new ShaderStageInfo { Stage = ShaderStage.Pixel, Program = 1, EntryPoint = "PS", Profile = "ps_5_0" }
             },
             VertexInputs = new[]
             {
@@ -70,7 +70,7 @@ public sealed class ShaderBinaryTests
                 },
                 new ShaderConstantBuffer
                 {
-                    Name = "Material", Slot = 2, Register = -1, Size = 96, Stages = ShaderStages.All,
+                    Name = "Material", Slot = 2, Register = -1, Size = 96, Stages = ShaderStages.Vertex | ShaderStages.Pixel,
                     Constants = new[]
                     {
                         new ShaderConstant { Name = "World", Type = ShaderValueType.Matrix(ShaderScalarType.Float, 4, 4), Size = 64 },
@@ -181,9 +181,8 @@ public sealed class ShaderBinaryTests
         ShaderBinary binary = ShaderBinaryReader.Read(bytes);
 
         Assert.Equal(2, binary.Programs.Length);
-        Assert.Equal(ShaderStage.Vertex, binary.Programs[0].Stage);
+        Assert.Equal(new[] { 0, 1 }, binary.Metadata.Stages.Select(stage => stage.Program));
         Assert.Equal(desc.Programs[0].Code, binary.Programs[0].Code);
-        Assert.Equal(ShaderStage.Pixel, binary.Programs[1].Stage);
         Assert.Equal(desc.Programs[1].Code, binary.Programs[1].Code);
         Assert.True(binary.TryGetProgram(ShaderStage.Pixel, out byte[] pixel));
         Assert.Equal(desc.Programs[1].Code, pixel);
@@ -193,14 +192,13 @@ public sealed class ShaderBinaryTests
         Assert.Equal(bytes.Length, BitConverter.ToInt32(bytes, 8));
         int metadataStart = BitConverter.ToInt32(bytes, 12);
         int metadataSize = BitConverter.ToInt32(bytes, 16);
-        Assert.Equal(48, metadataStart); // 20 bytes, and 12 for each program, up to a multiple of 8
+        Assert.Equal(40, metadataStart); // 20 bytes, and 8 for each program, up to a multiple of 8
         int end = metadataStart + metadataSize;
         for (int i = 0; i < 2; i++)
         {
-            int entry = 20 + i * 12;
-            Assert.Equal((byte)desc.Programs[i].Stage, bytes[entry]);
-            int start = BitConverter.ToInt32(bytes, entry + 4);
-            int size = BitConverter.ToInt32(bytes, entry + 8);
+            int entry = 20 + i * 8;
+            int start = BitConverter.ToInt32(bytes, entry);
+            int size = BitConverter.ToInt32(bytes, entry + 4);
             Assert.Equal(0, start % 8);
             Assert.True(start >= end && start < end + 8, $"program {i} starts at {start}, and what is before it ends at {end}");
             Assert.All(bytes.Skip(end).Take(start - end), each => Assert.Equal(0, each));
@@ -213,7 +211,7 @@ public sealed class ShaderBinaryTests
     [Fact]
     public void A_shader_whose_stages_were_not_compiled_is_its_metadata_alone()
     {
-        byte[] bytes = ShaderBinaryWriter.Write(new ShaderBinaryDesc { Metadata = SampleMetadata() });
+        byte[] bytes = ShaderText.MetadataAlone(SampleMetadata());
         ShaderBinary binary = ShaderBinaryReader.Read(bytes);
 
         Assert.Empty(binary.Programs);
@@ -223,20 +221,192 @@ public sealed class ShaderBinaryTests
         Assert.Equal(bytes.Length, BitConverter.ToInt32(bytes, 8));
 
         // A program without bytes is one all the same.
-        binary = ShaderBinaryReader.Read(ShaderBinaryWriter.Write(new ShaderBinaryDesc { Programs = new[] { new ShaderProgram { Stage = ShaderStage.Pixel } } }));
+        var empty = new ShaderMetadataDesc { Stages = new[] { new ShaderStageInfo { Stage = ShaderStage.Pixel, Program = 0 } } };
+        binary = ShaderBinaryReader.Read(ShaderBinaryWriter.Write(new ShaderBinaryDesc { Metadata = empty, Programs = new[] { new ShaderProgram() } }));
         Assert.True(binary.TryGetProgram(ShaderStage.Pixel, out code));
         Assert.Empty(code);
     }
 
     [Fact]
-    public void Two_programs_for_one_stage_are_refused()
+    public void Every_stage_and_what_a_shader_reads_and_writes_is_what_the_reader_returns()
     {
-        var desc = new ShaderBinaryDesc
+        var metadata = new ShaderMetadataDesc
         {
-            Programs = new[] { new ShaderProgram { Stage = ShaderStage.Pixel, Code = Code(8, 1) }, new ShaderProgram { Stage = ShaderStage.Pixel, Code = Code(8, 2) } }
+            Name = "Everything",
+            Language = "hlsl",
+            LanguageVersion = "6.5",
+            Api = ShaderApi.Vulkan,
+            ApiMajor = 1,
+            ApiMinor = 2,
+            Stages = new[]
+            {
+                new ShaderStageInfo { Stage = ShaderStage.Compute, Program = -1, EntryPoint = "Simulate", Profile = "cs_6_5", GroupSizeX = 8, GroupSizeY = 4, GroupSizeZ = 2 },
+                new ShaderStageInfo { Stage = ShaderStage.Geometry, Program = -1, EntryPoint = "Fins", InputPrimitive = ShaderPrimitive.TrianglesAdjacency, OutputPrimitive = ShaderPrimitive.TriangleStrip, MaxVertices = 6 },
+                new ShaderStageInfo
+                {
+                    Stage = ShaderStage.Hull, Program = -1, EntryPoint = "Patch", InputPrimitive = ShaderPrimitive.Patches, InputControlPoints = 16, OutputControlPoints = 4,
+                    OutputPrimitive = ShaderPrimitive.Triangles, PatchDomain = ShaderPatchDomain.Quad, Partitioning = ShaderPartitioning.FractionalOdd, Clockwise = true
+                },
+                new ShaderStageInfo { Stage = ShaderStage.Domain, Program = -1, EntryPoint = "Surface", InputPrimitive = ShaderPrimitive.Patches, InputControlPoints = 4, PatchDomain = ShaderPatchDomain.Quad },
+                new ShaderStageInfo { Stage = ShaderStage.Mesh, Program = -1, EntryPoint = "Meshlet", GroupSizeX = 32, GroupSizeY = 1, GroupSizeZ = 1, MaxVertices = 64, MaxPrimitives = 126, OutputPrimitive = ShaderPrimitive.Triangles },
+                new ShaderStageInfo { Stage = ShaderStage.Amplification, Program = -1, EntryPoint = "Cull", GroupSizeX = 1, GroupSizeY = 1, GroupSizeZ = 1 },
+                new ShaderStageInfo { Stage = ShaderStage.RayGeneration, Program = -1, EntryPoint = "Camera" },
+                new ShaderStageInfo { Stage = ShaderStage.Intersection, Program = -1, EntryPoint = "Sphere" },
+                new ShaderStageInfo { Stage = ShaderStage.AnyHit, Program = -1, EntryPoint = "Leaf" },
+                new ShaderStageInfo { Stage = ShaderStage.ClosestHit, Program = -1, EntryPoint = "Shade" },
+                new ShaderStageInfo { Stage = ShaderStage.Miss, Program = -1, EntryPoint = "Sky" },
+                new ShaderStageInfo { Stage = ShaderStage.Callable, Program = -1, EntryPoint = "Light" },
+                new ShaderStageInfo { Stage = ShaderStage.Node, Program = -1, EntryPoint = "Bin" }
+            },
+            Textures = new[]
+            {
+                new ShaderTextureInfo { Name = "Source", Kind = ShaderTextureKind.Texture2D, Slot = 0, Stages = ShaderStages.Compute, Set = 0, Binding = 3 },
+                new ShaderTextureInfo
+                {
+                    Name = "Target", Kind = ShaderTextureKind.Texture2D, Access = ShaderAccess.Write, Format = ShaderTextureFormat.Rgba16Float, Slot = 1,
+                    Stages = ShaderStages.Compute | ShaderStages.RayGeneration, Set = 0, Binding = 4
+                },
+                new ShaderTextureInfo { Name = "Counts", Kind = ShaderTextureKind.Texture3D, Access = ShaderAccess.ReadWrite, Format = ShaderTextureFormat.R32UInt, Slot = 2, Stages = ShaderStages.Node, Set = 0, Binding = 5 }
+            },
+            Buffers = new[]
+            {
+                new ShaderBufferInfo
+                {
+                    Name = "Particles", Access = ShaderAccess.ReadWrite, Stride = 32, Slot = 0, Stages = ShaderStages.Compute | ShaderStages.Mesh, Set = 0, Binding = 1,
+                    Fields = new[]
+                    {
+                        new ShaderConstant { Name = "Position", Type = ShaderValueType.Vector(ShaderScalarType.Float, 3), Size = 12, Register = -1, Stages = ShaderStages.Compute | ShaderStages.Mesh },
+                        new ShaderConstant { Name = "Life", Type = ShaderValueType.ScalarOf(ShaderScalarType.Float), Offset = 12, Size = 4, Register = -1, Stages = ShaderStages.Compute | ShaderStages.Mesh },
+                        new ShaderConstant { Name = "Velocity", Type = ShaderValueType.Vector(ShaderScalarType.Float, 3), Offset = 16, Size = 12, Register = -1, Stages = ShaderStages.Compute | ShaderStages.Mesh }
+                    }
+                },
+                new ShaderBufferInfo
+                {
+                    Name = "Weights", Access = ShaderAccess.Read, Stride = 4, Slot = 3, Stages = ShaderStages.ClosestHit | ShaderStages.AnyHit, Set = 0, Binding = 2,
+                    Fields = new[] { new ShaderConstant { Name = "", Type = ShaderValueType.ScalarOf(ShaderScalarType.Float), Size = 4, Register = -1 } }
+                }
+            },
+            AccelerationStructures = new[] { new ShaderAccelerationStructureInfo { Name = "Scene", Slot = 4, Stages = ShaderStages.RayGeneration | ShaderStages.ClosestHit, Set = 0, Binding = 0 } },
+            HitGroups = new[]
+            {
+                new ShaderHitGroup { Name = "Solid", ClosestHit = 9, AnyHit = -1, Intersection = -1 },
+                new ShaderHitGroup { Name = "Spheres", ClosestHit = 9, AnyHit = 8, Intersection = 7 }
+            },
+            MaxPayloadSize = 16,
+            MaxAttributeSize = 8
         };
+
+        ShaderMetadata read = ShaderBinaryReader.ReadMetadata(ShaderBinaryWriter.Write(new ShaderBinaryDesc { Metadata = metadata }));
+
+        // The stages, each with what its kind records. A number is the number of its flag: 1 shifted left by it.
+        Assert.Equal(Enumerable.Range(2, 13).Select(number => (ShaderStage)number), read.Stages.Select(stage => stage.Stage));
+        foreach (ShaderStage stage in Enum.GetValues<ShaderStage>())
+        {
+            Assert.True(Enum.TryParse(stage.ToString(), out ShaderStages flag), stage.ToString());
+            Assert.Equal(1u << (int)stage, (uint)flag);
+        }
+        Assert.Equal((8, 4, 2), (read.Stages[0].GroupSizeX, read.Stages[0].GroupSizeY, read.Stages[0].GroupSizeZ));
+        Assert.Equal((ShaderPrimitive.TrianglesAdjacency, ShaderPrimitive.TriangleStrip, 6), (read.Stages[1].InputPrimitive, read.Stages[1].OutputPrimitive, read.Stages[1].MaxVertices));
+        ShaderStageInfo hull = read.Stages[2];
+        Assert.Equal((16, 4), (hull.InputControlPoints, hull.OutputControlPoints));
+        Assert.Equal((ShaderPrimitive.Patches, ShaderPrimitive.Triangles, ShaderPatchDomain.Quad, ShaderPartitioning.FractionalOdd, true), (hull.InputPrimitive, hull.OutputPrimitive, hull.PatchDomain, hull.Partitioning, hull.Clockwise));
+        Assert.False(read.Stages[3].Clockwise);
+        Assert.Equal((64, 126, ShaderPrimitive.Triangles), (read.Stages[4].MaxVertices, read.Stages[4].MaxPrimitives, read.Stages[4].OutputPrimitive));
+        Assert.All(read.Stages, stage => Assert.Equal(-1, stage.Program));
+
+        Assert.Equal((ShaderAccess.Read, ShaderTextureFormat.Unknown), (read.Textures[0].Access, read.Textures[0].Format));
+        Assert.Equal((ShaderAccess.Write, ShaderTextureFormat.Rgba16Float, 1), (read.Textures[1].Access, read.Textures[1].Format, read.Textures[1].Slot));
+        Assert.Equal(ShaderStages.Compute | ShaderStages.RayGeneration, read.Textures[1].Stages);
+        Assert.Equal((ShaderAccess.ReadWrite, ShaderTextureFormat.R32UInt, ShaderStages.Node), (read.Textures[2].Access, read.Textures[2].Format, read.Textures[2].Stages));
+
+        Assert.Equal(0, read.FindBuffer("Particles"));
+        Assert.Equal(1, read.FindBuffer("Weights"));
+        Assert.Equal(-1, read.FindBuffer("Scene"));
+        ShaderBufferInfo particles = read.Buffers[0];
+        Assert.Equal((ShaderAccess.ReadWrite, 32, 0, 0, 1), (particles.Access, particles.Stride, particles.Slot, particles.Set, particles.Binding));
+        Assert.Equal(ShaderStages.Compute | ShaderStages.Mesh, particles.Stages);
+        Assert.Equal(new[] { "Position", "Life", "Velocity" }, particles.Fields.Select(field => field.Name));
+        Assert.Equal(new[] { 0, 12, 16 }, particles.Fields.Select(field => field.Offset));
+        Assert.Equal((ShaderAccess.Read, 4, 3), (read.Buffers[1].Access, read.Buffers[1].Stride, read.Buffers[1].Slot));
+        Assert.Equal("", Assert.Single(read.Buffers[1].Fields).Name);
+
+        ShaderAccelerationStructureInfo scene = Assert.Single(read.AccelerationStructures);
+        Assert.Equal(("Scene", 4, 0, 0), (scene.Name, scene.Slot, scene.Set, scene.Binding));
+        Assert.Equal(ShaderStages.RayGeneration | ShaderStages.ClosestHit, scene.Stages);
+
+        Assert.Equal(1, read.FindHitGroup("Spheres"));
+        Assert.Equal(-1, read.FindHitGroup("spheres"));
+        Assert.Equal((9, -1, -1), (read.HitGroups[0].ClosestHit, read.HitGroups[0].AnyHit, read.HitGroups[0].Intersection));
+        Assert.Equal((9, 8, 7), (read.HitGroups[1].ClosestHit, read.HitGroups[1].AnyHit, read.HitGroups[1].Intersection));
+        Assert.Equal((16, 8), (read.MaxPayloadSize, read.MaxAttributeSize));
+
+        string text = ShaderText.Describe(read);
+        Assert.Contains("stage compute: Simulate, cs_6_5, groups of 8 by 4 by 2\n", text);
+        Assert.Contains("stage geometry: Fins, reads TrianglesAdjacency, writes TriangleStrip, at most 6 vertices\n", text);
+        Assert.Contains("stage hull: Patch, reads Patches of 16 control points, writes Triangles, 4 control points written, domain Quad, partitioning FractionalOdd, clockwise\n", text);
+        Assert.Contains("stage mesh: Meshlet, groups of 32 by 1 by 1, writes Triangles, at most 64 vertices, at most 126 primitives\n", text);
+        Assert.Contains("stage closest hit: Shade\n", text);
+        Assert.Contains("texture Source: Texture2D, slot 0, set 0 binding 3, compute\n", text);
+        Assert.Contains("texture Target: Texture2D, written, Rgba16Float, slot 1, set 0 binding 4, compute and ray generation\n", text);
+        Assert.Contains("texture Counts: Texture3D, read and written, R32UInt, slot 2, set 0 binding 5, node\n", text);
+        Assert.Contains("buffer Particles: read and written, slot 0, set 0 binding 1, 32 bytes an element, compute and mesh\n  Position: float3, offset 0, 12 bytes, compute and mesh\n", text);
+        Assert.Contains("buffer Weights: read, slot 3, set 0 binding 2, 4 bytes an element, any hit and closest hit\n  (the element): float, offset 0, 4 bytes, unused\n", text);
+        Assert.Contains("acceleration structure Scene: slot 4, set 0 binding 0, ray generation and closest hit\n", text);
+        Assert.Contains("hit group Solid: closest hit Shade\nhit group Spheres: closest hit Shade, any hit Leaf, intersection Sphere\n", text);
+        Assert.EndsWith("rays: payload of at most 16 bytes, attributes of at most 8 bytes\n", text);
+
+        // A hit group names its stages by their index: one the shader does not have is refused.
+        metadata.HitGroups[0].AnyHit = 13;
+        Assert.Contains("The hit group 'Solid' of the shader names the stage 13, and the shader has 13 stages", Assert.Throws<ArgumentException>(() => ShaderBinaryWriter.Write(new ShaderBinaryDesc { Metadata = metadata })).Message);
+    }
+
+    [Fact]
+    public void A_stage_names_its_program_and_several_stages_can_name_one()
+    {
+        // The stages of ray tracing of Direct3D 12 are compiled as one library: three stages, of which two are of one kind, in one program.
+        var metadata = new ShaderMetadataDesc
+        {
+            Name = "Traced",
+            Stages = new[]
+            {
+                new ShaderStageInfo { Stage = ShaderStage.RayGeneration, Program = 1, EntryPoint = "Generate", Profile = "lib_6_3" },
+                new ShaderStageInfo { Stage = ShaderStage.Miss, Program = 1, EntryPoint = "Sky", Profile = "lib_6_3" },
+                new ShaderStageInfo { Stage = ShaderStage.Miss, Program = 1, EntryPoint = "Shadow", Profile = "lib_6_3" },
+                new ShaderStageInfo { Stage = ShaderStage.Compute, Program = 0, EntryPoint = "Clear", Profile = "cs_6_3", GroupSizeX = 8, GroupSizeY = 8, GroupSizeZ = 1 },
+                new ShaderStageInfo { Stage = ShaderStage.Callable, Program = -1, EntryPoint = "Unbuilt" }
+            }
+        };
+        var desc = new ShaderBinaryDesc { Metadata = metadata, Programs = new[] { new ShaderProgram { Code = Code(40, 1) }, new ShaderProgram { Code = Code(900, 2) } } };
+        ShaderBinary binary = ShaderBinaryReader.Read(ShaderBinaryWriter.Write(desc));
+
+        Assert.Equal(new[] { 1, 1, 1, 0, -1 }, binary.Metadata.Stages.Select(stage => stage.Program));
+        Assert.True(binary.TryGetProgram(ShaderStage.Compute, out byte[] compute));
+        Assert.Equal(desc.Programs[0].Code, compute);
+
+        // Of several stages of one kind the first is the one that is asked for by its kind; each is found by its name in the stages.
+        Assert.True(binary.TryGetProgram(ShaderStage.Miss, out byte[] library));
+        Assert.Equal(desc.Programs[1].Code, library);
+        Assert.True(binary.Metadata.TryGetStage(ShaderStage.Miss, out ShaderStageInfo miss));
+        Assert.Equal("Sky", miss.EntryPoint);
+        Assert.False(binary.TryGetProgram(ShaderStage.Callable, out _));
+        Assert.False(binary.TryGetProgram(ShaderStage.Vertex, out _));
+
+        Assert.EndsWith("program compute: 40 bytes\nprogram ray generation, miss, miss: 900 bytes\n", ShaderText.Describe(binary));
+
+        // A stage that names a program the file does not have is refused, by the writer and by the reader.
+        metadata.Stages[4].Program = 2;
         var exception = Assert.Throws<ArgumentException>(() => ShaderBinaryWriter.Write(desc));
-        Assert.Contains("two are for the stage Pixel", exception.Message);
+        Assert.Contains("The stage Callable of the shader names the program 2, and the file has 2 programs", exception.Message);
+        metadata.Stages[4].Program = -2;
+        Assert.Throws<ArgumentException>(() => ShaderBinaryWriter.Write(desc));
+
+        metadata.Stages = new[] { new ShaderStageInfo { Stage = ShaderStage.Compute, Program = 0, EntryPoint = "" } };
+        metadata.Name = "";
+        byte[] bytes = ShaderBinaryWriter.Write(new ShaderBinaryDesc { Metadata = metadata, Programs = new[] { new ShaderProgram() } });
+        int program = BitConverter.ToInt32(bytes, 12) + 2 + 2 + 2 + 3 + 2 + 1 + 2 + 2 + 2 + 2;
+        Assert.Equal(0, BitConverter.ToInt32(bytes, program));
+        BitConverter.GetBytes(1).CopyTo(bytes, program);
+        Assert.Contains("names the program 1, and the file has 1 programs", Assert.Throws<ShaderBinaryException>(() => ShaderBinaryReader.Read(bytes)).Message);
     }
 
     [Fact]
@@ -252,7 +422,7 @@ public sealed class ShaderBinaryTests
     {
         ShaderBinary binary = ShaderBinaryReader.Read(ShaderBinaryWriter.Write(Sample()));
         string text = ShaderText.Describe(binary);
-        Assert.StartsWith("shader file, format 4\nshader Textured (hlsl 5.0, Direct3D 11)\nstage vertex: VS, vs_5_0\nstage pixel: PS, ps_5_0\n", text);
+        Assert.StartsWith("shader file, format 5\nshader Textured (hlsl 5.0, Direct3D 11)\nstage vertex: VS, vs_5_0\nstage pixel: PS, ps_5_0\n", text);
         Assert.EndsWith("program vertex: 301 bytes\nprogram pixel: 96 bytes\n", text);
         Assert.Contains(ShaderText.Describe(binary.Metadata), text);
     }
@@ -298,6 +468,11 @@ public sealed class ShaderBinaryTests
         Assert.Equal(0, metadata.ConstantsSize);
         Assert.Empty(metadata.Textures);
         Assert.Empty(metadata.Samplers);
+        Assert.Empty(metadata.Buffers);
+        Assert.Empty(metadata.AccelerationStructures);
+        Assert.Empty(metadata.HitGroups);
+        Assert.Equal(0, metadata.MaxPayloadSize);
+        Assert.Equal(0, metadata.MaxAttributeSize);
         Assert.False(metadata.TryGetStage(ShaderStage.Vertex, out _));
     }
 
@@ -308,7 +483,7 @@ public sealed class ShaderBinaryTests
         byte[] second = ShaderBinaryWriter.Write(Sample());
 
         Assert.Equal(first, second);
-        Assert.Equal(new byte[] { (byte)'C', (byte)'S', (byte)'X', (byte)'S', 4, 0 }, first.Take(6).ToArray());
+        Assert.Equal(new byte[] { (byte)'C', (byte)'S', (byte)'X', (byte)'S', 5, 0 }, first.Take(6).ToArray());
         Assert.Equal(".shader", ShaderBinaryFormat.FileExtension);
     }
 
@@ -377,13 +552,13 @@ public sealed class ShaderBinaryTests
 
         // The pixel program, the second entry of the header: its size, then where it starts.
         byte[] longer = (byte[])bytes.Clone();
-        BitConverter.GetBytes(BitConverter.ToInt32(bytes, 20 + 12 + 8) + 1).CopyTo(longer, 20 + 12 + 8);
+        BitConverter.GetBytes(BitConverter.ToInt32(bytes, 20 + 8 + 4) + 1).CopyTo(longer, 20 + 8 + 4);
         var exception = Assert.Throws<ShaderBinaryException>(() => ShaderBinaryReader.Read(longer));
         Assert.Contains("is damaged", exception.Message);
-        Assert.Contains("program of the stage Pixel", exception.Message);
+        Assert.Contains("its header has the program 1 at byte", exception.Message);
 
         byte[] inHeader = (byte[])bytes.Clone();
-        BitConverter.GetBytes(8).CopyTo(inHeader, 20 + 12 + 4);
+        BitConverter.GetBytes(8).CopyTo(inHeader, 20 + 8);
         Assert.Contains("is damaged", Assert.Throws<ShaderBinaryException>(() => ShaderBinaryReader.Read(inHeader)).Message);
 
         // Metadata that is shorter than what it says it holds.
@@ -396,14 +571,15 @@ public sealed class ShaderBinaryTests
     public void A_file_of_a_format_version_the_library_does_not_know_is_refused()
     {
         byte[] bytes = ShaderBinaryWriter.Write(Sample());
-        bytes[4] = 5;
+        bytes[4] = 6;
 
         var exception = Assert.Throws<ShaderBinaryException>(() => ShaderBinaryReader.Read(bytes));
-        Assert.Contains("format version 5", exception.Message);
-        Assert.Contains("reads version 4 only", exception.Message);
+        Assert.Contains("format version 6", exception.Message);
+        Assert.Contains("reads version 5 only", exception.Message);
 
-        // A file of a format before this one, which had no graphics API (1), no version of it (2) or no literals (3), is refused as well.
-        foreach (byte older in new byte[] { 1, 2, 3 })
+        // A file of a format before this one, which had no graphics API (1), no version of it (2), no literals (3)
+        // or two stages and nothing a shader writes (4), is refused as well.
+        foreach (byte older in new byte[] { 1, 2, 3, 4 })
         {
             bytes[4] = older;
             exception = Assert.Throws<ShaderBinaryException>(() => ShaderBinaryReader.Read(bytes));
@@ -449,7 +625,7 @@ public sealed class ShaderBinaryTests
         // A stage that names no version of its own has the one of the shader.
         Assert.All(direct3D.Stages, stage => Assert.Equal("5.0", stage.LanguageVersion));
 
-        ShaderMetadata metadata = ShaderBinaryReader.ReadMetadata(ShaderBinaryWriter.Write(new ShaderBinaryDesc { Metadata = VulkanMetadata() }));
+        ShaderMetadata metadata = ShaderBinaryReader.ReadMetadata(ShaderText.MetadataAlone(VulkanMetadata()));
         Assert.Equal((ShaderApi.Vulkan, 1, 2), (metadata.Api, metadata.ApiMajor, metadata.ApiMinor));
         Assert.Equal(new[] { 0, 1, 2 }, metadata.VertexInputs.Select(each => each.Location));
         Assert.Equal(new[] { -1, 0 }, metadata.VertexOutputs.Select(each => each.Location));
@@ -465,18 +641,18 @@ public sealed class ShaderBinaryTests
 
         ShaderMetadataDesc openGL = SampleMetadata();
         openGL.Api = ShaderApi.OpenGL;
-        Assert.Equal(ShaderApi.OpenGL, ShaderBinaryReader.ReadMetadata(ShaderBinaryWriter.Write(new ShaderBinaryDesc { Metadata = openGL })).Api);
+        Assert.Equal(ShaderApi.OpenGL, ShaderBinaryReader.ReadMetadata(ShaderText.MetadataAlone(openGL)).Api);
 
         // OpenGL ES is an API of its own, and the version of an API is a byte each.
         ShaderMetadataDesc es = SampleMetadata();
         es.Api = ShaderApi.OpenGLES;
         es.ApiMajor = 3;
         es.ApiMinor = 2;
-        ShaderMetadata read = ShaderBinaryReader.ReadMetadata(ShaderBinaryWriter.Write(new ShaderBinaryDesc { Metadata = es }));
+        ShaderMetadata read = ShaderBinaryReader.ReadMetadata(ShaderText.MetadataAlone(es));
         Assert.Equal((ShaderApi.OpenGLES, 3, 2), (read.Api, read.ApiMajor, read.ApiMinor));
         Assert.StartsWith("shader Textured (hlsl 5.0, OpenGL ES 3.2)\n", ShaderText.Describe(read));
         es.ApiMinor = 256;
-        Assert.Contains("minor version of the graphics API of the shader is 256", Assert.Throws<ShaderBinaryException>(() => ShaderBinaryWriter.Write(new ShaderBinaryDesc { Metadata = es })).Message);
+        Assert.Contains("minor version of the graphics API of the shader is 256", Assert.Throws<ShaderBinaryException>(() => ShaderText.MetadataAlone(es)).Message);
 
         // A shader of Direct3D 9 whose stages were built for different versions: each stage says its own.
         ShaderMetadataDesc mixed = SampleMetadata();
@@ -487,7 +663,7 @@ public sealed class ShaderBinaryTests
             new ShaderStageInfo { Stage = ShaderStage.Vertex, EntryPoint = "VS", Profile = "vs_3_0", LanguageVersion = "3.0" },
             new ShaderStageInfo { Stage = ShaderStage.Pixel, EntryPoint = "PS", Profile = "ps_2_0", LanguageVersion = "2.0" }
         };
-        read = ShaderBinaryReader.ReadMetadata(ShaderBinaryWriter.Write(new ShaderBinaryDesc { Metadata = mixed }));
+        read = ShaderBinaryReader.ReadMetadata(ShaderText.MetadataAlone(mixed));
         Assert.Equal(new[] { "3.0", "2.0" }, read.Stages.Select(stage => stage.LanguageVersion));
         Assert.StartsWith("shader Textured (hlsl 2.0, Direct3D 9)\nstage vertex: VS, vs_3_0, hlsl 3.0\nstage pixel: PS, ps_2_0\n", ShaderText.Describe(read));
         Assert.All(read.Stages, stage => Assert.Empty(stage.Literals));
@@ -512,7 +688,7 @@ public sealed class ShaderBinaryTests
             new ShaderStageInfo { Stage = ShaderStage.Pixel, EntryPoint = "PS", Profile = "ps_1_4" }
         };
         for (int i = 0; i < old.VertexInputs.Length; i++) old.VertexInputs[i].Location = i == 1 ? -1 : i;
-        read = ShaderBinaryReader.ReadMetadata(ShaderBinaryWriter.Write(new ShaderBinaryDesc { Metadata = old }));
+        read = ShaderBinaryReader.ReadMetadata(ShaderText.MetadataAlone(old));
         Assert.Equal((ShaderApi.Direct3D, 8, 1), (read.Api, read.ApiMajor, read.ApiMinor));
         ShaderLiteral[] literals = read.Stages[0].Literals;
         Assert.Equal(new[] { 0, 95 }, literals.Select(literal => literal.Register));
@@ -530,7 +706,7 @@ public sealed class ShaderBinaryTests
     [Fact]
     public void The_text_of_a_shader_names_its_graphics_API_and_what_that_API_binds_by()
     {
-        string text = ShaderText.Describe(ShaderBinaryReader.ReadMetadata(ShaderBinaryWriter.Write(new ShaderBinaryDesc { Metadata = VulkanMetadata() })));
+        string text = ShaderText.Describe(ShaderBinaryReader.ReadMetadata(ShaderText.MetadataAlone(VulkanMetadata())));
         Assert.StartsWith("shader Textured (hlsl 6.0, Vulkan 1.2)\n", text);
         Assert.Contains("vertex input UV: float2 TEXCOORD0, stream 0, offset 12, location 1\n", text);
         Assert.Contains("vertex output Position: float4 SV_Position0, offset 0\n", text);

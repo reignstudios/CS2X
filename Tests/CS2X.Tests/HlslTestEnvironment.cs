@@ -152,7 +152,7 @@ internal static class HlslTestEnvironment
     /// </summary>
     public static ShaderMetadata Metadata(string project, string shader, string standard = StandardName, ShaderApi api = ShaderApi.Direct3D)
     {
-        return ShaderBinaryReader.ReadMetadata(ShaderBinaryWriter.Write(new ShaderBinaryDesc { Metadata = Shader(project, shader, standard, api).Metadata }));
+        return ShaderBinaryReader.ReadMetadata(ShaderText.MetadataAlone(Shader(project, shader, standard, api).Metadata));
     }
 
     /// <summary>The file of one shader of a project, built as "cs2x --compiler fxc" or "dxc" builds it and read back. Skips the test without the compiler of the version.</summary>
@@ -207,12 +207,12 @@ internal static class HlslTestEnvironment
     {
         HlslShaderOutput output = Shader(project, shader, standard);
         var version = new HlslVersion(Find(standard));
-        string profile = stage == ShaderStage.Vertex ? version.VertexProfile : version.PixelProfile;
+        string profile = stage switch { ShaderStage.Vertex => version.VertexProfile, ShaderStage.Pixel => version.PixelProfile, _ => version.ComputeProfile };
         string? compiler = HlslToolchain.CompilerFor(profile);
         Assert.SkipWhen(compiler == null, HlslToolchain.MissingMessage(profile));
 
         ShaderStageInfo info = Assert.Single(output.Metadata.Stages, each => each.Stage == stage);
-        string name = Path.Combine(Path.GetDirectoryName(output.SourceFile)!, shader + (stage == ShaderStage.Vertex ? ".vs" : ".ps") + ".listing");
+        string name = Path.Combine(Path.GetDirectoryName(output.SourceFile)!, shader + (stage switch { ShaderStage.Vertex => ".vs", ShaderStage.Pixel => ".ps", _ => ".cs" }) + ".listing");
         var build = new HlslStageBuild(output.SourceFile, profile, info.EntryPoint, name + ".compiled") { ListingFile = name + ".txt" };
         ProcessResult result = HlslToolchain.Compile(compiler!, build);
         Assert.True(result.Success, result.CommandLine + "\n" + result.Output);
@@ -248,14 +248,47 @@ internal static class HlslTestEnvironment
     {
         bool dxc = IsDxcListing(listing);
         if (dxc) listing = string.Join("\n", listing.Split('\n').Select(line => line.StartsWith(";", StringComparison.Ordinal) ? "//" + line.Substring(1).Replace("; Offset:", "// Offset:") : line));
-        IReadOnlyList<ListedConstant> constants = ReadListedConstants(listing);
+        IReadOnlyList<ListedConstant> constants = ReadListedConstants(listing, ConstantBufferStart);
         if (!dxc) return constants;
 
         // "$Globals.Lead" is "Lead", and "Scene.Scene.Sun" is "Scene.Sun".
         return constants.Select(each => each with { Name = each.Name.Substring(each.Name.IndexOf('.') + 1) }).ToList();
     }
 
-    private static IReadOnlyList<ListedConstant> ReadListedConstants(string listing)
+    private const string ConstantBufferStart = @"^// cbuffer (?<name>\S+)\s*$";
+    private const string ElementsStart = @"^// Resource bind info for (?<name>\S+)\s*$";
+
+    /// <summary>
+    /// The elements of the buffers of elements of a listing of fxc for HLSL 5.0 and later, or of
+    /// dxc ("Resource bind info for Particles"): every value of one element that is not a
+    /// struct, named with the path to it ("Inside.Color"; "" for an element that is one value),
+    /// under the name of its buffer.
+    /// </summary>
+    public static IReadOnlyList<ListedConstant> ListedElements(string listing)
+    {
+        if (IsDxcListing(listing)) listing = string.Join("\n", listing.Split('\n').Select(line => line.StartsWith(";", StringComparison.Ordinal) ? "//" + line.Substring(1).Replace("; Offset:", "// Offset:") : line));
+
+        // Both compilers call an element "$Element": "$Element.Inside.Color" is "Inside.Color" of an element.
+        return ReadListedConstants(listing, ElementsStart).Select(each => each with { Name = each.Name == "$Element" ? "" : each.Name.Substring("$Element.".Length) }).ToList();
+    }
+
+    /// <summary>How far one element of each buffer of elements is from the next, by the name of the buffer: the size the listing gives "$Element".</summary>
+    public static IReadOnlyDictionary<string, int> ListedStrides(string listing)
+    {
+        var strides = new Dictionary<string, int>(StringComparer.Ordinal);
+        string? buffer = null;
+        foreach (string each in listing.Split('\n'))
+        {
+            string line = each.StartsWith(";", StringComparison.Ordinal) ? "//" + each.Substring(1).Replace("; Offset:", "// Offset:") : each;
+            Match start = Regex.Match(line, ElementsStart);
+            if (start.Success) buffer = start.Groups["name"].Value;
+            Match size = Regex.Match(line, @"\$Element;+\s+// Offset:\s+0\s+Size:\s+(?<size>\d+)");
+            if (buffer != null && size.Success) strides[buffer] = int.Parse(size.Groups["size"].Value, CultureInfo.InvariantCulture);
+        }
+        return strides;
+    }
+
+    private static IReadOnlyList<ListedConstant> ReadListedConstants(string listing, string startOfBuffer)
     {
         var constants = new List<ListedConstant>();
         string? buffer = null;
@@ -264,7 +297,7 @@ internal static class HlslTestEnvironment
         var open = new Stack<int>();
         foreach (string line in listing.Split('\n'))
         {
-            Match start = Regex.Match(line, @"^// cbuffer (?<name>\S+)\s*$");
+            Match start = Regex.Match(line, startOfBuffer);
             if (start.Success)
             {
                 buffer = start.Groups["name"].Value;
@@ -328,6 +361,24 @@ internal static class HlslTestEnvironment
         return registers;
     }
 
+    /// <summary>
+    /// The "Resource Bindings" of a listing of fxc for HLSL 5.0 and later, or of dxc: the name of
+    /// each thing the stage writes ("UAV"), with what the compiler says its numbers are
+    /// ("float4", "sint", "uint"; dxc: "f32", "i32", "u32"; "struct" for a buffer of elements)
+    /// and its kind ("2d", "3d", "2darray"; "r/w" for a buffer).
+    /// </summary>
+    public static IReadOnlyDictionary<string, (string Numbers, string Kind)> ListedWritten(string listing)
+    {
+        var written = new Dictionary<string, (string, string)>(StringComparer.Ordinal);
+        foreach (string each in listing.Split('\n'))
+        {
+            string line = each.StartsWith(";", StringComparison.Ordinal) ? "//" + each.Substring(1) : each;
+            Match row = Regex.Match(line, @"^// (?<name>\S+)\s+UAV\s+(?<numbers>\S+)\s+(?<kind>\S+)\s");
+            if (row.Success) written[row.Groups["name"].Value] = (row.Groups["numbers"].Value, row.Groups["kind"].Value);
+        }
+        return written;
+    }
+
     /// <summary>The "Resource Bindings" of a listing of fxc for HLSL 4.0 and later, or of dxc: the name of each texture the stage uses, and its kind as the compiler names it ("2d", "3d", "cube", "2darray").</summary>
     public static IReadOnlyDictionary<string, string> ListedTextureKinds(string listing)
     {
@@ -341,7 +392,10 @@ internal static class HlslTestEnvironment
         return kinds;
     }
 
-    /// <summary>The "Resource Bindings" of a listing of fxc for HLSL 4.0 and later, or of dxc: the name of each buffer, texture and sampler the stage uses, and what it is bound to ("cb2", "t3", "s0").</summary>
+    /// <summary>
+    /// The "Resource Bindings" of a listing of fxc for HLSL 4.0 and later, or of dxc: the name of each buffer, texture and sampler the stage uses, and what it is bound to ("cb2", "t3", "s0").
+    /// A buffer of elements that is read is listed as a texture ("t1"), and what the stage writes, a buffer or a texture, with "u" ("u2").
+    /// </summary>
     public static IReadOnlyDictionary<string, string> ListedBindings(string listing)
     {
         var bindings = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -356,7 +410,7 @@ internal static class HlslTestEnvironment
             }
             if (!inTable) continue;
             if (line.Contains("signature:", StringComparison.Ordinal)) break;
-            Match row = Regex.Match(line, @"^// (?<name>\S+)\s+(?:cbuffer|texture|sampler)\s+.*\s(?<bind>(?:cb|t|s)\d+)\s+\d+\s*$");
+            Match row = Regex.Match(line, @"^// (?<name>\S+)\s+(?:cbuffer|texture|sampler|UAV)\s+.*\s(?<bind>(?:cb|t|s|u)\d+)\s+\d+\s*$");
             if (row.Success) bindings[row.Groups["name"].Value] = row.Groups["bind"].Value;
         }
         return bindings;

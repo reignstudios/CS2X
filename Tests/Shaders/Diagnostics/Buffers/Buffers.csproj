@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- What a buffer of elements and a texture that a shader writes cannot be. -->
+
+</Project>

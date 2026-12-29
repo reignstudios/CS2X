@@ -1,0 +1,6 @@
+shader Grow (hlsl 6.0, Vulkan 1.0)
+stage compute: Fill, cs_6_0, groups of 4 by 4 by 4
+constants: slot 0, set 0 binding 0, 16 bytes
+  Scale: float, offset 0, 4 bytes, compute, default 00 00 00 40
+texture Cells: Texture3D, read and written, R32Float, slot 0, set 0 binding 1, compute
+texture Slices: Texture2DArray, read and written, R32Int, slot 1, set 0 binding 2, compute

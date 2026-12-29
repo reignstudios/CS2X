@@ -1,0 +1,11 @@
+shader Filter (hlsl 5.0, Direct3D 11)
+stage compute: Main, cs_5_0, groups of 8 by 8 by 1
+constants: slot 0, 32 bytes
+  TexelSize: float2, offset 0, 8 bytes, compute
+  Tint: float4, offset 16, 16 bytes, compute, default 00 00 80 3F 00 00 00 3F 00 00 80 3E 00 00 80 3F
+texture Source: Texture2D, slot 0, compute
+texture Target: Texture2D, written, Rgba32Float, slot 0, compute
+texture Small: Texture2D, written, Rgba8Unorm, slot 1, compute
+texture Luma: Texture2D, read and written, R32Float, slot 2, compute
+texture Hits: Texture2D, read and written, R32UInt, slot 3, compute
+sampler Linear: slot 0, compute

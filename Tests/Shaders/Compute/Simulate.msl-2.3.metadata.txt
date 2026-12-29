@@ -1,0 +1,21 @@
+shader Simulate (msl 2.3, Metal 2.3)
+stage compute: compute_main, macos-metal2.3, groups of 64 by 1 by 1
+constant buffer Frame: slot 1, 32 bytes, compute
+  Gravity: float3, offset 0, 16 bytes, compute
+  Delta: float, offset 16, 4 bytes, compute
+  Count: uint, offset 20, 4 bytes, compute
+constants: slot 0, 8 bytes
+  Damping: float, offset 0, 4 bytes, compute, default 00 00 00 3F
+  Edges: int, offset 4, 4 bytes, compute, default 01 00 00 00
+buffer Before: read, slot 2, 64 bytes an element, compute
+  Position: float3, offset 0, 16 bytes, compute
+  Life: float, offset 16, 4 bytes, compute
+  Velocity: float3, offset 32, 16 bytes, compute
+  Seed: uint, offset 48, 4 bytes, compute
+buffer After: read and written, slot 3, 64 bytes an element, compute
+  Position: float3, offset 0, 16 bytes, compute
+  Life: float, offset 16, 4 bytes, compute
+  Velocity: float3, offset 32, 16 bytes, compute
+  Seed: uint, offset 48, 4 bytes, compute
+buffer Alive: read and written, slot 4, 4 bytes an element, compute
+  (the element): uint, offset 0, 4 bytes, compute

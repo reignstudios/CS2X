@@ -1,0 +1,41 @@
+#version 450 core
+// Grow: the compute function 'Fill' as GLSL 4.50 for Vulkan, written by CS2X from the class Demo.Grow.
+
+layout(std140, row_major, set = 0, binding = 0) uniform Globals
+{
+    float Scale;
+};
+
+layout(set = 0, binding = 1, r32f) uniform image3D Cells;
+layout(set = 0, binding = 2, r32i) uniform iimage2DArray Slices;
+
+layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
+
+float Total = 0.0;
+
+void Add(float value)
+{
+    Total = Total + value;
+}
+
+void Volume_Fill(uvec3 cell, uint index)
+{
+    imageStore(Cells, ivec3(cell), vec4(0.0, 0.0, 0.0, 1.0));
+}
+
+void Fill(uvec3 cell, uint index)
+{
+    Total = 0.0;
+    for (int i = 0; i < 3; i++)
+    {
+        Add(imageLoad(Cells, ivec3(cell)).x * Scale);
+    }
+    Volume_Fill(cell, index);
+    imageStore(Cells, ivec3(cell), vec4(Total + float(index), 0.0, 0.0, 1.0));
+    imageStore(Slices, ivec3(cell), ivec4(imageLoad(Slices, ivec3(cell)).x + int(cell.z), 0, 0, 1));
+}
+
+void main()
+{
+    Fill(gl_GlobalInvocationID, gl_LocalInvocationIndex);
+}

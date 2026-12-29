@@ -46,7 +46,13 @@ internal sealed partial class GlslShaderWriter
         Constant,
         Buffer,
         Texture,
-        Sampler
+        Sampler,
+
+        /// <summary>A buffer of elements (StructuredBuffer, RWStructuredBuffer): a shader storage block.</summary>
+        Elements,
+
+        /// <summary>A texture the shader writes (RWTexture2D and the like): an image.</summary>
+        Image
     }
 
     /// <summary>A field of the shader class or of a class it derives from.</summary>
@@ -66,8 +72,27 @@ internal sealed partial class GlslShaderWriter
 
         public FieldKind Kind { get; }
 
-        /// <summary>Of a constant buffer: the name of the one member of its block, which is the struct. A block and a variable cannot share a name.</summary>
+        /// <summary>
+        /// Of a constant buffer: the name of the one member of its block, which is the struct. A
+        /// block and a variable cannot share a name. Of a buffer of elements: the name of the
+        /// array of its elements, which is the one member of its block.
+        /// </summary>
         public string Member { get; set; } = "";
+
+        /// <summary>The type of an element of a buffer of elements, and of a texel of a texture that is written.</summary>
+        public IRType? ElementType { get; set; }
+
+        /// <summary>True for what the shader writes: RWStructuredBuffer, and every texture that is written.</summary>
+        public bool Writes { get; set; }
+
+        /// <summary>What a texel of a texture that is written is.</summary>
+        public ShaderTextureFormat Format { get; set; }
+
+        /// <summary>Whether a function of the shader reads an element or a texel of it.</summary>
+        public bool IsRead { get; set; }
+
+        /// <summary>Whether a function of the shader writes an element or a texel of it.</summary>
+        public bool IsStored { get; set; }
 
         /// <summary>The type of the value, or of one element when the field is an array.</summary>
         public IRType ValueType { get; set; } = null!;
@@ -235,8 +260,16 @@ internal sealed partial class GlslShaderWriter
 
     private Function? _vertex;
     private Function? _pixel;
+    private Function? _compute;
     private IRMethod? _vertexMethod;
     private IRMethod? _pixelMethod;
+    private IRMethod? _computeMethod;
+
+    /// <summary>The method that is marked [Compute], which is the compute function or what it overrides: its attribute has the threads of a group.</summary>
+    private IRMethod? _computeMarked;
+
+    /// <summary>The threads of one group of the compute function, in each of three directions.</summary>
+    private readonly int[] _groupSize = new int[3];
     private int _constantsSize;
     private bool _hasLooseConstants;
     private string _inputName = "";
@@ -298,6 +331,12 @@ internal sealed partial class GlslShaderWriter
             _stages.Add(_stage);
             _stage.Entry = _pixel = Require(_pixelMethod);
         }
+        if (_computeMethod != null)
+        {
+            _stage = new StageText(ShaderStage.Compute);
+            _stages.Add(_stage);
+            _stage.Entry = _compute = Require(_computeMethod);
+        }
 
         MarkStages();
         CheckIndexes();
@@ -323,6 +362,94 @@ internal sealed partial class GlslShaderWriter
 
     private static bool IsSampler(IRType type) => type.Kind == IRTypeKind.Struct && type.NativeName == "sampler";
 
+    /// <summary>A buffer of elements of the core library: StructuredBuffer&lt;T&gt; ("readonly buffer"), RWStructuredBuffer&lt;T&gt; ("buffer").</summary>
+    private static bool IsElements(IRType type) => type.Kind == IRTypeKind.Struct && type.TypeArguments.Count == 1 && type.NativeName is "readonly buffer" or "buffer";
+
+    /// <summary>A texture of the core library that is written: RWTexture2D&lt;T&gt; and the like, which are images.</summary>
+    private static bool IsImage(IRType type) => type.Kind == IRTypeKind.Struct && type.TypeArguments.Count == 1 && type.NativeName is "image2D" or "image3D" or "image2DArray";
+
+    /// <summary>The format a texture that is written has by the type of its texels: four numbers of 32 bits for a vector of four, one for a number.</summary>
+    private static ShaderTextureFormat DefaultFormat(ShaderValueType texel) => texel.Scalar switch
+    {
+        ShaderScalarType.Int => texel.IsScalar ? ShaderTextureFormat.R32Int : ShaderTextureFormat.Rgba32Int,
+        ShaderScalarType.UInt => texel.IsScalar ? ShaderTextureFormat.R32UInt : ShaderTextureFormat.Rgba32UInt,
+        _ => texel.IsScalar ? ShaderTextureFormat.R32Float : ShaderTextureFormat.Rgba32Float
+    };
+
+    /// <summary>The kind of number a texel of a format is to a shader, and whether it is one number.</summary>
+    private static (ShaderScalarType Scalar, bool IsOne) FormatClass(ShaderTextureFormat format) => format switch
+    {
+        ShaderTextureFormat.R32Float => (ShaderScalarType.Float, true),
+        ShaderTextureFormat.R32Int => (ShaderScalarType.Int, true),
+        ShaderTextureFormat.R32UInt => (ShaderScalarType.UInt, true),
+        ShaderTextureFormat.Rgba32Int or ShaderTextureFormat.Rgba16Int or ShaderTextureFormat.Rgba8Int => (ShaderScalarType.Int, false),
+        ShaderTextureFormat.Rgba32UInt or ShaderTextureFormat.Rgba16UInt or ShaderTextureFormat.Rgba8UInt => (ShaderScalarType.UInt, false),
+        _ => (ShaderScalarType.Float, false)
+    };
+
+    /// <summary>The name of a format in the layout of an image.</summary>
+    private static string FormatName(ShaderTextureFormat format) => format switch
+    {
+        ShaderTextureFormat.Rgba32Float => "rgba32f",
+        ShaderTextureFormat.Rgba16Float => "rgba16f",
+        ShaderTextureFormat.R32Float => "r32f",
+        ShaderTextureFormat.Rgba8Unorm => "rgba8",
+        ShaderTextureFormat.Rgba8Snorm => "rgba8_snorm",
+        ShaderTextureFormat.Rgba32Int => "rgba32i",
+        ShaderTextureFormat.Rgba16Int => "rgba16i",
+        ShaderTextureFormat.Rgba8Int => "rgba8i",
+        ShaderTextureFormat.R32Int => "r32i",
+        ShaderTextureFormat.Rgba32UInt => "rgba32ui",
+        ShaderTextureFormat.Rgba16UInt => "rgba16ui",
+        ShaderTextureFormat.Rgba8UInt => "rgba8ui",
+        _ => "r32ui"
+    };
+
+    /// <summary>
+    /// A buffer of elements or a texture that is written: the type of its elements, which the
+    /// type of the field names, and for a texture the format of a texel.
+    /// </summary>
+    private void ClassifyResource(ShaderField shaderField, IRField field, IRType type)
+    {
+        IRType element = type.TypeArguments[0];
+        shaderField.ElementType = element;
+        shaderField.Writes = type.NativeName != "readonly buffer";
+        if (shaderField.Kind == FieldKind.Elements)
+        {
+            if (!_version.HasStorageBlocks)
+            {
+                throw Error($"field '{field.Name}' is a buffer of elements ({type.Name}). {_version.DisplayName} has none: GLSL has shader storage blocks from 4.30 on and GLSL ES from 3.10 on.");
+            }
+            if (!GlslLayout.TryValueType(element, out _) && !(element.Kind == IRTypeKind.Struct && element.NativeName == null))
+            {
+                throw Error($"field '{field.Name}' is a buffer of '{element.FullName}', which an element cannot be: an element is a number, a vector, a matrix, or a struct of those.");
+            }
+            if (Attribute(field.Attributes, "Format") != null) throw Error($"field '{field.Name}' is a buffer of elements and has [Format], which is for a texture that is written.");
+            return;
+        }
+
+        if (!_version.HasImages)
+        {
+            throw Error($"field '{field.Name}' is a texture that is written ({type.Name}). {_version.DisplayName} has none: GLSL has images from 4.20 on and GLSL ES from 3.10 on.");
+        }
+        if (!GlslLayout.TryValueType(element, out ShaderValueType texel) || texel.IsMatrix || !(texel.IsScalar || texel.Columns == 4)
+            || texel.Scalar is not (ShaderScalarType.Float or ShaderScalarType.Int or ShaderScalarType.UInt) || element.Kind == IRTypeKind.Enum)
+        {
+            throw Error($"field '{field.Name}' is a texture of '{element.FullName}', which a texel cannot be: a texel of a texture that is written is Float4, Int4 or UInt4, or float, int or uint for a texture of one number.");
+        }
+        shaderField.Format = DefaultFormat(texel);
+        if (Attribute(field.Attributes, "Format") is { } format)
+        {
+            var wanted = (ShaderTextureFormat)format.Int32(0);
+            (ShaderScalarType scalar, bool isOne) = FormatClass(wanted);
+            if (wanted < ShaderTextureFormat.Rgba32Float || wanted > ShaderTextureFormat.R32UInt || scalar != texel.Scalar || isOne != texel.IsScalar)
+            {
+                throw Error($"field '{field.Name}' is a texture of '{element.Name}' and has the format {wanted}, which is not a format of that type: the format has to hold what a texel is to the shader, floats for Float4 and float, signed integers for Int4 and int, unsigned ones for UInt4 and uint, four numbers for a vector and one for a number.");
+            }
+            shaderField.Format = wanted;
+        }
+    }
+
     private void ClassifyFields()
     {
         foreach (IRType type in _chain)
@@ -344,9 +471,11 @@ internal sealed partial class GlslShaderWriter
                 FieldKind kind;
                 if (IsTexture(valueType)) kind = FieldKind.Texture;
                 else if (IsSampler(valueType)) kind = FieldKind.Sampler;
+                else if (IsElements(valueType)) kind = FieldKind.Elements;
+                else if (IsImage(valueType)) kind = FieldKind.Image;
                 else if (valueType.Kind == IRTypeKind.Struct && valueType.NativeName == null && Has(valueType.Attributes, "ConstantBuffer")) kind = FieldKind.Buffer;
                 else if (GlslLayout.TryValueType(valueType, out _) || (valueType.Kind == IRTypeKind.Struct && valueType.NativeName == null)) kind = FieldKind.Constant;
-                else throw Error($"field '{field.Name}' has the type '{field.Type.FullName}', which nothing of a shader can be: a field of a shader is a constant (a number, a vector, a matrix, a struct of those), a constant buffer, a texture or a sampler.");
+                else throw Error($"field '{field.Name}' has the type '{field.Type.FullName}', which nothing of a shader can be: a field of a shader is a constant (a number, a vector, a matrix, a struct of those), a constant buffer, a texture, a sampler, a buffer of elements or a texture that is written.");
 
                 if (arrayLength > 0 && kind != FieldKind.Constant)
                 {
@@ -354,6 +483,7 @@ internal sealed partial class GlslShaderWriter
                 }
 
                 var shaderField = new ShaderField(field, _names.Take(field.Name, GlslNames.Join(type.Name, field.Name)), kind) { ValueType = valueType, ArrayLength = arrayLength };
+                if (kind is FieldKind.Elements or FieldKind.Image) ClassifyResource(shaderField, field, valueType);
                 if (kind == FieldKind.Buffer)
                 {
                     IRAttribute buffer = Attribute(valueType.Attributes, "ConstantBuffer")!;
@@ -389,6 +519,9 @@ internal sealed partial class GlslShaderWriter
         {
             // Without uniform blocks a constant buffer is a uniform that is a struct, and its own name is the name of that uniform.
             if (field.Kind == FieldKind.Buffer) field.Member = _version.HasUniformBlocks ? _names.Take(field.Name + "_") : field.Name;
+
+            // A buffer of elements is a block with one member, the array of its elements.
+            if (field.Kind == FieldKind.Elements) field.Member = _names.Take(field.Name + "_");
         }
         _inputName = _names.Take("stage_input");
         _outputName = _names.Take("stage_output");
@@ -474,21 +607,110 @@ internal sealed partial class GlslShaderWriter
                 }
                 _pixelMethod = method;
             }
+            if (Has(marked.Attributes, "Compute"))
+            {
+                if (_computeMethod != null && !ReferenceEquals(_computeMethod, method))
+                {
+                    throw Error($"'{_computeMethod.Name}' and '{method.Name}' are both marked [Compute]. A shader has one compute function.");
+                }
+                _computeMethod = method;
+                _computeMarked = marked;
+            }
         }
-        if (_vertexMethod == null && _pixelMethod == null)
+        if (_vertexMethod == null && _pixelMethod == null && _computeMethod == null)
         {
-            throw Error("it has no method marked [Vertex] and none marked [Pixel], so there is nothing to write.");
+            throw Error("it has no method marked [Vertex], [Pixel] or [Compute], so there is nothing to write.");
         }
-        foreach (IRMethod? method in new[] { _vertexMethod, _pixelMethod })
+        if (_computeMethod != null && (_vertexMethod != null || _pixelMethod != null))
+        {
+            throw Error($"it has a compute function ('{_computeMethod.Name}') and a vertex or a pixel function. A compute function draws nothing and is a pipeline by itself: write it in a shader of its own.");
+        }
+        foreach (IRMethod? method in new[] { _vertexMethod, _pixelMethod, _computeMethod })
         {
             if (method == null) continue;
             if (method.IsAbstract || method.Body == null) throw Error($"the stage function '{method.Name}' has no body in this class.");
             if (method.IsStatic || method.DeclaringType.Kind != IRTypeKind.Class) throw Error($"the stage function '{method.Name}' must be a method of the shader, not a static one.");
+            if (ReferenceEquals(method, _computeMethod)) continue;
             if (method.Parameters.Count > 1 || method.Parameters.Any(parameter => parameter.RefKind != IRRefKind.None))
             {
                 throw Error($"the stage function '{method.Name}' takes more than the one struct its stage reads.");
             }
         }
+        if (_computeMethod != null) ReadCompute(_computeMethod);
+    }
+
+    /// <summary>The most threads a group has in OpenGL: in all and in each of the first two directions (the least GL_MAX_COMPUTE_WORK_GROUP_INVOCATIONS and GL_MAX_COMPUTE_WORK_GROUP_SIZE can be in OpenGL 4.3).</summary>
+    private const int GroupThreads = 1024;
+
+    /// <summary>The same in OpenGL ES 3.1 and in Vulkan (maxComputeWorkGroupInvocations, maxComputeWorkGroupSize).</summary>
+    private const int SmallGroupThreads = 128;
+
+    /// <summary>The most threads of a group in the third direction, in every graphics API.</summary>
+    private const int GroupDepth = 64;
+
+    /// <summary>
+    /// The compute function: the version has one, it returns nothing, and its group has the
+    /// threads every implementation of the graphics API has. OpenGL promises groups of 1024
+    /// threads, OpenGL ES and Vulkan of 128: more is a limit of the device a program has to ask
+    /// for, so more is refused. No extension of the target says that a build wants it.
+    /// </summary>
+    private void ReadCompute(IRMethod method)
+    {
+        if (!_version.HasCompute)
+        {
+            throw Error($"it has a compute function ('{method.Name}'). {_version.DisplayName} has none: GLSL 4.30 and GLSL ES 3.10 are the first that have.");
+        }
+        if (method.ReturnType.Kind != IRTypeKind.Void)
+        {
+            throw Error($"the compute function '{method.Name}' returns a value. A compute function returns nothing: what it computes it writes to a buffer or a texture of the shader.");
+        }
+
+        IRAttribute attribute = Attribute(_computeMarked!.Attributes, "Compute")!;
+        for (int i = 0; i < 3; i++) _groupSize[i] = attribute.Int32(i);
+        string written = $"[Compute({_groupSize[0]}, {_groupSize[1]}, {_groupSize[2]})]";
+        long threads = (long)_groupSize[0] * _groupSize[1] * _groupSize[2];
+        if (_groupSize.Any(size => size < 1))
+        {
+            throw Error($"the compute function '{method.Name}' has {written}, a group without threads: the three numbers are the threads of a group in each direction, 1 at least.");
+        }
+        if (_groupSize[0] > GroupThreads || _groupSize[1] > GroupThreads || _groupSize[2] > GroupDepth || threads > GroupThreads)
+        {
+            throw Error($"the compute function '{method.Name}' has {written}, a group of {threads} threads. A group has {GroupThreads} threads at most, {GroupThreads} in each of the first two directions and {GroupDepth} in the third.");
+        }
+        if ((IsVulkan || _version.Es) && (_groupSize[0] > SmallGroupThreads || _groupSize[1] > SmallGroupThreads || threads > SmallGroupThreads))
+        {
+            string api = IsVulkan ? "Vulkan" : "OpenGL ES";
+            string limits = IsVulkan ? "maxComputeWorkGroupInvocations, maxComputeWorkGroupSize" : "GL_MAX_COMPUTE_WORK_GROUP_INVOCATIONS, GL_MAX_COMPUTE_WORK_GROUP_SIZE";
+            throw Error($"the compute function '{method.Name}' has {written}, a group of {threads} threads. {api} promises every device a group of {SmallGroupThreads} threads, {SmallGroupThreads} in each of the first two directions and {GroupDepth} in the third " +
+                $"({limits}); a larger group runs only on a device with higher limits, and CS2X has no extension for it yet. Use a smaller group.");
+        }
+        foreach (IRParameter parameter in method.Parameters) ThreadValue(parameter);
+    }
+
+    /// <summary>The numbers a thread of a compute function is told, by the attribute of the parameter that is one: the variable of GLSL that has it.</summary>
+    private static readonly (string Attribute, string Variable, bool IsNumber)[] ThreadValues =
+    {
+        ("DispatchThreadId", "gl_GlobalInvocationID", false),
+        ("GroupThreadId", "gl_LocalInvocationID", false),
+        ("GroupId", "gl_WorkGroupID", false),
+        ("GroupIndex", "gl_LocalInvocationIndex", true)
+    };
+
+    /// <summary>The variable of GLSL a parameter of the compute function is: which number of the thread.</summary>
+    private string ThreadValue(IRParameter parameter)
+    {
+        // An override need not repeat the attributes of what it overrides.
+        IReadOnlyList<IRAttribute> attributes = parameter.Attributes;
+        if (attributes.Count == 0 && _computeMarked != null && parameter.Index < _computeMarked.Parameters.Count) attributes = _computeMarked.Parameters[parameter.Index].Attributes;
+        foreach ((string attribute, string variable, bool isNumber) in ThreadValues)
+        {
+            if (!Has(attributes, attribute)) continue;
+            bool right = parameter.RefKind == IRRefKind.None && GlslLayout.TryValueType(parameter.Type, out ShaderValueType type) && type.Scalar == ShaderScalarType.UInt && !type.IsMatrix
+                && (isNumber ? type.IsScalar : type.Columns == 3);
+            if (!right) throw Error($"parameter '{parameter.Name}' of the compute function '{_computeMethod!.Name}' is [{attribute}], which is a {(isNumber ? "uint" : "UInt3")} that is passed by value.");
+            return variable;
+        }
+        throw Error($"parameter '{parameter.Name}' of the compute function '{_computeMethod!.Name}' is none of the numbers a thread is told: mark it [DispatchThreadId], [GroupThreadId], [GroupId] or [GroupIndex].");
     }
 
     /// <summary>Which stages read each field of the shader: what the function of the stage reaches names it.</summary>
@@ -496,6 +718,7 @@ internal sealed partial class GlslShaderWriter
     {
         Mark(_vertex, ShaderStages.Vertex);
         Mark(_pixel, ShaderStages.Pixel);
+        Mark(_compute, ShaderStages.Compute);
     }
 
     private static void Mark(Function? entry, ShaderStages stage)
@@ -541,7 +764,15 @@ internal sealed partial class GlslShaderWriter
         }
     }
 
-    private static ShaderStages FlagOf(ShaderStage stage) => stage == ShaderStage.Vertex ? ShaderStages.Vertex : ShaderStages.Pixel;
+    private static ShaderStages FlagOf(ShaderStage stage) => (ShaderStages)(1u << (int)stage);
+
+    /// <summary>"vertex", "pixel", "compute": the stage in the words of a message and of the comment at the head of a source.</summary>
+    private static string StageWords(ShaderStage stage) => stage switch
+    {
+        ShaderStage.Vertex => "vertex",
+        ShaderStage.Pixel => "pixel",
+        _ => "compute"
+    };
 
     // ---------------------------------------------------------------------------------------------
     // The values the class gives its fields
@@ -690,7 +921,23 @@ internal sealed partial class GlslShaderWriter
     /// </summary>
     private void Place()
     {
-        Number(FieldKind.Texture, 0, "texture");
+        CheckWritten();
+        if (IsVulkan)
+        {
+            // What orders the bindings is what a shader of HLSL has for its registers: a buffer of elements that is
+            // read is counted with the textures, and what is written (a buffer, a texture) by itself.
+            bool readsElements = _fieldOrder.Any(field => field.Kind == FieldKind.Elements && !field.Writes);
+            Number(field => field.Kind == FieldKind.Texture || (field.Kind == FieldKind.Elements && !field.Writes), 0, readsElements ? "texture and buffer" : "texture");
+            Number(field => field.Kind == FieldKind.Image || (field.Kind == FieldKind.Elements && field.Writes), 0, "written texture and buffer");
+        }
+        else
+        {
+            // OpenGL counts each kind by itself: the units of the textures, the binding points of the
+            // shader storage blocks, and the image units of the textures that are written.
+            Number(FieldKind.Texture, 0, "texture");
+            Number(FieldKind.Elements, 0, "buffer");
+            Number(FieldKind.Image, 0, "written texture");
+        }
         if (IsVulkan) Number(FieldKind.Sampler, 0, "sampler");
         foreach (ShaderField buffer in _fieldOrder.Where(field => field.Kind == FieldKind.Buffer && field.WantedSlot == 0))
         {
@@ -713,6 +960,12 @@ internal sealed partial class GlslShaderWriter
                 int inside = 0;
                 FlattenMembers(field, "", field.ValueType, ref inside, field.Constants, 0);
                 field.Size = GlslLayout.RoundUp(inside, GlslLayout.VectorSize);
+            }
+            else if (field.Kind == FieldKind.Elements)
+            {
+                int inside = 0;
+                FlattenElement(field, "", field.ElementType!, 0, ref inside, out int alignment);
+                field.Size = GlslLayout.RoundUp(inside, alignment);
             }
         }
         _constantsSize = GlslLayout.RoundUp(offset, GlslLayout.VectorSize);
@@ -742,15 +995,110 @@ internal sealed partial class GlslShaderWriter
         {
             foreach (ShaderField field in _fieldOrder.Where(field => field.Kind == kind).OrderBy(field => field.Slot)) field.Binding = next++;
         }
+
+        // What came later follows, so that a shader without it keeps its bindings: the buffers of
+        // elements, those that are read first, then the textures that are written.
+        foreach (ShaderField field in _fieldOrder.Where(field => field.Kind == FieldKind.Elements).OrderBy(field => field.Writes).ThenBy(field => field.Slot)) field.Binding = next++;
+        foreach (ShaderField field in _fieldOrder.Where(field => field.Kind == FieldKind.Image).OrderBy(field => field.Slot)) field.Binding = next++;
+    }
+
+    /// <summary>What OpenGL promises of shader storage blocks and of image units in a pixel function: 8 of each (the least GL_MAX_FRAGMENT_SHADER_STORAGE_BLOCKS and GL_MAX_FRAGMENT_IMAGE_UNIFORMS can be).</summary>
+    private const int PixelStorageLimit = 8;
+
+    /// <summary>The shader storage blocks and the image units OpenGL ES 3.1 promises a compute function (the least GL_MAX_COMPUTE_SHADER_STORAGE_BLOCKS and GL_MAX_COMPUTE_IMAGE_UNIFORMS can be).</summary>
+    private const int EsStorageLimit = 4;
+
+    /// <summary>The buffers of elements and the textures that are written which Vulkan promises each function of a pipeline.</summary>
+    private const int VulkanStorageLimit = 4;
+
+    /// <summary>
+    /// Which function may use a buffer of elements and a texture that is written is the
+    /// graphics API's, and only what every implementation of the API has is written:
+    ///
+    /// OpenGL promises 8 shader storage blocks and 8 image units to a pixel function and none
+    /// to a vertex function (the least GL_MAX_VERTEX_SHADER_STORAGE_BLOCKS and
+    /// GL_MAX_VERTEX_IMAGE_UNIFORMS can be is 0). OpenGL ES promises none to either: only a
+    /// compute function has them there.
+    ///
+    /// Vulkan lets every function read a buffer of elements. With what it could write, a vertex
+    /// function and a pixel function work only on a device with a feature for it
+    /// (vertexPipelineStoresAndAtomics, fragmentStoresAndAtomics).
+    ///
+    /// A compute function has them in every API: 8 shader storage blocks and 8 image units in
+    /// OpenGL, 4 and 4 in OpenGL ES, and in Vulkan 4 buffers of elements and 4 textures that
+    /// are written for each function (maxPerStageDescriptorStorageBuffers,
+    /// maxPerStageDescriptorStorageImages), which holds for a vertex and a pixel function that
+    /// read buffers too.
+    ///
+    /// No extension of the target names any of this yet, so each is refused.
+    /// </summary>
+    private void CheckWritten()
+    {
+        int blocks = 0;
+        int images = 0;
+        int limit = _version.Es ? EsStorageLimit : PixelStorageLimit;
+        string api = _version.Es ? "OpenGL ES" : "OpenGL";
+        foreach (ShaderField field in _fieldOrder)
+        {
+            if (field.Kind is not (FieldKind.Elements or FieldKind.Image)) continue;
+            bool image = field.Kind == FieldKind.Image;
+            string what = image ? "the texture" : "the buffer";
+            bool inVertex = (field.Stages & ShaderStages.Vertex) != 0;
+            bool inPixel = (field.Stages & ShaderStages.Pixel) != 0;
+            bool inCompute = (field.Stages & ShaderStages.Compute) != 0;
+            string function = inVertex ? "vertex" : "pixel";
+            if (IsVulkan)
+            {
+                if (!field.Writes || !(inVertex || inPixel)) continue;
+                string feature = inVertex ? "vertexPipelineStoresAndAtomics" : "fragmentStoresAndAtomics";
+                throw Error($"the {function} function uses {what} '{field.Name}', which a shader writes. Vulkan lets a {function} function use one only on a device with the feature {feature}, which not all graphics hardware has, and CS2X has no extension for it yet.{(image ? "" : " A buffer the function only reads is a StructuredBuffer, which every device takes.")}");
+            }
+            string kind = image ? "a texture that a shader writes (an image)" : "a buffer of elements (a shader storage block)";
+            if (_version.Es && (inVertex || inPixel))
+            {
+                throw Error($"the {function} function uses {what} '{field.Name}'. OpenGL ES promises {kind} to a compute function alone: a device may have none for a vertex and a pixel function, and CS2X has no extension for it yet.");
+            }
+            if (inVertex)
+            {
+                throw Error($"the vertex function uses {what} '{field.Name}'. OpenGL promises {kind} to a pixel function and not to a vertex function, where a device may have none, and CS2X has no extension for it yet.");
+            }
+            if ((inPixel || inCompute) && (image ? ++images : ++blocks) > limit)
+            {
+                throw Error($"the {(inCompute ? "compute" : "pixel")} function uses more than {limit} {(image ? "textures that a shader writes" : "buffers of elements")} ('{field.Name}' is one too many). {api} promises a {(inCompute ? "compute" : "pixel")} function {limit}.");
+            }
+            if (field.WantedSlot >= limit)
+            {
+                throw Error($"'{field.Name}' asks for slot {field.WantedSlot}. {api} promises {limit} {(image ? "image units" : "binding points of shader storage blocks")}, so the slots are 0 to {limit - 1}.");
+            }
+        }
+
+        // What a function may use at all comes first, and then how much of it: Vulkan counts for each function.
+        if (IsVulkan)
+        {
+            foreach (StageText stage in _stages)
+            {
+                ShaderStages flag = FlagOf(stage.Stage);
+                foreach (bool image in new[] { false, true })
+                {
+                    List<ShaderField> used = _fieldOrder.Where(field => field.Kind == (image ? FieldKind.Image : FieldKind.Elements) && (field.Stages & flag) != 0).ToList();
+                    if (used.Count <= VulkanStorageLimit) continue;
+                    throw Error($"the {StageWords(stage.Stage)} function uses {used.Count} {(image ? "textures that a shader writes" : "buffers of elements")} ('{used[VulkanStorageLimit].Name}' is one too many). Vulkan promises a function {VulkanStorageLimit} " +
+                        $"({(image ? "maxPerStageDescriptorStorageImages" : "maxPerStageDescriptorStorageBuffers")}); more work only on a device with a higher limit, and CS2X has no extension for it yet.");
+                }
+            }
+        }
     }
 
     /// <summary>Numbers the fields of one kind: the slots the program asked for stay, the others take the free ones in the order of declaration.</summary>
-    private void Number(FieldKind kind, int first, string what)
+    private void Number(FieldKind kind, int first, string what) => Number(field => field.Kind == kind, first, what);
+
+    /// <summary>Numbers the fields that share one kind of slot: the slots the program asked for stay, the others take the free ones in the order of declaration.</summary>
+    private void Number(Func<ShaderField, bool> shares, int first, string what)
     {
         var taken = new Dictionary<int, ShaderField>();
         foreach (ShaderField field in _fieldOrder)
         {
-            if (field.Kind != kind || field.WantedSlot < 0) continue;
+            if (!shares(field) || field.WantedSlot < 0) continue;
             if (taken.TryGetValue(field.WantedSlot, out ShaderField? other))
             {
                 throw Error($"'{other.Name}' and '{field.Name}' both ask for {what} slot {field.WantedSlot}.");
@@ -761,7 +1109,7 @@ internal sealed partial class GlslShaderWriter
         int next = first;
         foreach (ShaderField field in _fieldOrder)
         {
-            if (field.Kind != kind || field.WantedSlot >= 0) continue;
+            if (!shares(field) || field.WantedSlot >= 0) continue;
             while (taken.ContainsKey(next)) next++;
             field.Slot = next;
             taken.Add(next, field);
@@ -819,6 +1167,54 @@ internal sealed partial class GlslShaderWriter
         offset = GlslLayout.RoundUp(offset, alignment);
     }
 
+    /// <summary>
+    /// Adds the values an element of a buffer of elements is made of, each where it lies in the
+    /// element. A shader storage block has the layout std430 (<see cref="GlslLayout"/>).
+    /// <paramref name="alignment"/> is what the start of the value is a multiple of.
+    /// </summary>
+    private void FlattenElement(ShaderField field, string name, IRType type, int arrayLength, ref int offset, out int alignment)
+    {
+        if (GlslLayout.TryValueType(type, out ShaderValueType value))
+        {
+            int start = GlslLayout.Place(value, arrayLength, ref offset, out int size, std430: true);
+            alignment = GlslLayout.Alignment(value, arrayLength > 0, std430: true);
+            field.Constants.Add(new ShaderConstant { Name = name, Type = value, ArrayLength = arrayLength, Register = -1, Offset = start, Size = size, Stages = field.Stages, DefaultValue = Array.Empty<byte>() });
+            return;
+        }
+        if (type.Kind != IRTypeKind.Struct || type.NativeName != null)
+        {
+            throw Error($"'{(name.Length > 0 ? name : field.Name)}' has the type '{type.FullName}', which an element of a buffer cannot be made of: an element is a number, a vector, a matrix, or a struct of those.");
+        }
+
+        alignment = ElementAlignment(type);
+        for (int i = 0; i < Math.Max(1, arrayLength); i++)
+        {
+            string prefix = arrayLength > 0 ? name + "[" + i.ToString(CultureInfo.InvariantCulture) + "]." : name.Length > 0 ? name + "." : "";
+            offset = GlslLayout.RoundUp(offset, alignment);
+            foreach (IRField member in type.Fields)
+            {
+                IRType memberType = MemberType(type, member, out int length);
+                FlattenElement(field, prefix + FieldName(member), memberType, length, ref offset, out _);
+            }
+
+            // A struct is filled up to where the next one could start.
+            offset = GlslLayout.RoundUp(offset, alignment);
+        }
+    }
+
+    /// <summary>What the start of a struct is a multiple of in a shader storage block: what its members need.</summary>
+    private int ElementAlignment(IRType type)
+    {
+        int alignment = 1;
+        foreach (IRField member in type.Fields)
+        {
+            IRType memberType = MemberType(type, member, out int length);
+            if (GlslLayout.TryValueType(memberType, out ShaderValueType value)) alignment = Math.Max(alignment, GlslLayout.Alignment(value, length > 0, std430: true));
+            else if (memberType.Kind == IRTypeKind.Struct && memberType.NativeName == null) alignment = Math.Max(alignment, ElementAlignment(memberType));
+        }
+        return alignment;
+    }
+
     /// <summary>The type of a member of a struct, and for an array the type of its elements and how many it has.</summary>
     private IRType MemberType(IRType type, IRField member, out int length)
     {
@@ -852,7 +1248,18 @@ internal sealed partial class GlslShaderWriter
         var stages = new List<ShaderStageInfo>();
         foreach (StageText stage in _stages)
         {
-            stages.Add(new ShaderStageInfo { Stage = stage.Stage, EntryPoint = "main", Profile = _version.Directive, Literals = Array.Empty<ShaderLiteral>() });
+            bool compute = stage.Stage == ShaderStage.Compute;
+            stages.Add(new ShaderStageInfo
+            {
+                Stage = stage.Stage,
+                Program = stages.Count,
+                EntryPoint = "main",
+                Profile = _version.Directive,
+                Literals = Array.Empty<ShaderLiteral>(),
+                GroupSizeX = compute ? _groupSize[0] : 0,
+                GroupSizeY = compute ? _groupSize[1] : 0,
+                GroupSizeZ = compute ? _groupSize[2] : 0
+            });
         }
 
         var desc = new ShaderMetadataDesc
@@ -877,10 +1284,44 @@ internal sealed partial class GlslShaderWriter
         var buffers = new List<ShaderConstantBuffer>();
         var textures = new List<ShaderTextureInfo>();
         var samplers = new List<ShaderSamplerInfo>();
+        var elements = new List<ShaderBufferInfo>();
         foreach (ShaderField field in _fieldOrder)
         {
             switch (field.Kind)
             {
+                case FieldKind.Elements:
+                    elements.Add(new ShaderBufferInfo
+                    {
+                        Name = field.Name,
+                        Access = field.Writes ? ShaderAccess.ReadWrite : ShaderAccess.Read,
+                        Stride = field.Size,
+                        Slot = field.Slot,
+                        Stages = field.Stages,
+                        Set = SetOf(field.Binding),
+                        Binding = field.Binding,
+                        Fields = field.Constants.Select(constant => WithStages(constant, field.Stages)).ToArray()
+                    });
+                    break;
+                case FieldKind.Image:
+                    textures.Add(new ShaderTextureInfo
+                    {
+                        Name = field.Name,
+                        Kind = field.ValueType.NativeName switch
+                        {
+                            "image3D" => ShaderTextureKind.Texture3D,
+                            "image2DArray" => ShaderTextureKind.Texture2DArray,
+                            _ => ShaderTextureKind.Texture2D
+                        },
+                        Slot = field.Slot,
+                        Stages = field.Stages,
+                        Set = SetOf(field.Binding),
+                        Binding = field.Binding,
+
+                        // A texture no function reads is written alone, which lets a program bind it so.
+                        Access = field.IsRead || !field.IsStored ? ShaderAccess.ReadWrite : ShaderAccess.Write,
+                        Format = field.Format
+                    });
+                    break;
                 case FieldKind.Constant:
                     foreach (ShaderConstant constant in field.Constants) loose.Add(WithStages(constant, field.Stages));
                     break;
@@ -934,6 +1375,7 @@ internal sealed partial class GlslShaderWriter
         desc.ConstantBuffers = buffers.ToArray();
         desc.Textures = textures.ToArray();
         desc.Samplers = samplers.ToArray();
+        desc.Buffers = elements.ToArray();
         return desc;
     }
 
@@ -1180,6 +1622,15 @@ internal sealed partial class GlslShaderWriter
                 break;
             case IRTypeKind.Struct:
                 if (type.NativeName == null) return StructName(type);
+                if (IsImage(type))
+                {
+                    // An image says the kind of its numbers in its name: image2D, iimage2D, uimage2D.
+                    GlslLayout.TryValueType(type.TypeArguments[0], out ShaderValueType texel);
+                    string image = (texel.Scalar == ShaderScalarType.Int ? "i" : texel.Scalar == ShaderScalarType.UInt ? "u" : "") + type.NativeName;
+                    _stage.TextureTypes.Add(image);
+                    return image;
+                }
+                if (IsElements(type)) throw Error($"a buffer of elements is used as a value ({type.Name}). It is a field of the shader and nothing else.");
                 if (IsTexture(type))
                 {
                     if (type.NativeName == "sampler2DArray" && !_version.IsAtLeast(130, 300))
@@ -1224,14 +1675,14 @@ internal sealed partial class GlslShaderWriter
 
     /// <summary>
     /// What an extern declaration of the core library is in the version that is written: the
-    /// text of its [Native] attribute, or the one of a [NativeBefore] attribute that names a
+    /// text of its [Glsl] or [Native] attribute, or the one of a [GlslBefore] attribute that names a
     /// version the shader is older than ("texture2D($s, $2)" where "texture" does not exist yet).
     /// </summary>
     private string? NativeOf(IRMethod method)
     {
         foreach (IRAttribute attribute in method.Attributes)
         {
-            if (!attribute.Is("CS2X.NativeBefore")) continue;
+            if (!attribute.Is("CS2X.GlslBefore")) continue;
             if (!_version.IsAtLeast(attribute.Int32(0), attribute.Int32(1)) && attribute.Text(2) is { Length: > 0 } text) return text;
         }
         return method.NativeName;
@@ -1543,6 +1994,15 @@ internal sealed partial class GlslShaderWriter
     /// </summary>
     private void WriteMain(StageText stage, StringBuilder declarations, StringBuilder main)
     {
+        if (stage.Stage == ShaderStage.Compute)
+        {
+            // A compute function reads no struct and returns nothing: the source says the threads of a group,
+            // and each parameter is a variable GLSL keeps for the thread.
+            declarations.Append("layout(local_size_x = ").Append(_groupSize[0]).Append(", local_size_y = ").Append(_groupSize[1]).Append(", local_size_z = ").Append(_groupSize[2]).Append(") in;\n");
+            main.Append("void main()\n{\n    ").Append(stage.Entry!.Name).Append('(').Append(string.Join(", ", _computeMethod!.Parameters.Select(ThreadValue))).Append(");\n}\n");
+            return;
+        }
+
         bool vertex = stage.Stage == ShaderStage.Vertex;
         IRMethod method = vertex ? _vertexMethod! : _pixelMethod!;
         main.Append("void main()\n{\n");
@@ -1705,7 +2165,7 @@ internal sealed partial class GlslShaderWriter
         var main = new StringBuilder();
         WriteMain(stage, declarations, main);
 
-        string what = stage.Stage == ShaderStage.Vertex ? "vertex" : "pixel";
+        string what = StageWords(stage.Stage);
         var text = new StringBuilder();
         text.Append("#version ").Append(_version.Directive).Append('\n');
         text.Append("// ").Append(ShaderName).Append(": the ").Append(what).Append(" function '").Append(stage.Entry!.Name).Append("' as ").Append(_version.DisplayName);
@@ -1774,6 +2234,19 @@ internal sealed partial class GlslShaderWriter
         return _version.HasBindingQualifiers ? $"layout(binding = {field.Slot}) " : "";
     }
 
+    /// <summary>"layout(std430, row_major, binding = 1) ": how a shader storage block lies, and where it is bound. Every version that has such a block says the binding in the source.</summary>
+    private string ElementsLayout(ShaderField field)
+    {
+        return IsVulkan ? $"layout(std430, row_major, set = {DescriptorSet}, binding = {field.Binding}) " : $"layout(std430, row_major, binding = {field.Slot}) ";
+    }
+
+    /// <summary>"layout(rgba16f, binding = 1) ": what a texel of an image is, and its image unit.</summary>
+    private string ImageLayout(ShaderField field)
+    {
+        string format = FormatName(field.Format);
+        return IsVulkan ? $"layout(set = {DescriptorSet}, binding = {field.Binding}, {format}) " : $"layout({format}, binding = {field.Slot}) ";
+    }
+
     /// <summary>
     /// What a program gives the shader, of that what the stage reads, in the order of the
     /// fields. The block of the loose constants is written whole in every stage that reads one
@@ -1822,6 +2295,26 @@ internal sealed partial class GlslShaderWriter
             if (first && text.Length > 0) text.Append('\n');
             first = false;
             text.Append(TextureLayout(field)).Append("uniform ").Append(TypeName(field.ValueType)).Append(' ').Append(field.Name).Append(";\n");
+        }
+
+        // A buffer of elements: a shader storage block whose one member is the array of the elements, which has no length.
+        foreach (ShaderField field in _fieldOrder)
+        {
+            if (field.Kind != FieldKind.Elements || (field.Stages & flag) == 0) continue;
+            if (text.Length > 0) text.Append('\n');
+            text.Append(ElementsLayout(field)).Append(field.Writes ? "buffer " : "readonly buffer ").Append(field.Name).Append("\n{\n    ");
+            text.Append(TypeName(field.ElementType!)).Append(' ').Append(field.Member).Append("[];\n};\n");
+        }
+
+        // A texture that is written: an image, which says its format and whether it is read, written or both.
+        first = true;
+        foreach (ShaderField field in _fieldOrder)
+        {
+            if (field.Kind != FieldKind.Image || (field.Stages & flag) == 0) continue;
+            if (first && text.Length > 0) text.Append('\n');
+            first = false;
+            string access = field.IsRead && field.IsStored ? "" : field.IsStored ? "writeonly " : "readonly ";
+            text.Append(ImageLayout(field)).Append("uniform ").Append(access).Append(TypeName(field.ValueType)).Append(' ').Append(field.Name).Append(";\n");
         }
         return text.ToString();
     }

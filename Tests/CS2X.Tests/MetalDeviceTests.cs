@@ -67,13 +67,23 @@ public sealed class MetalDeviceTests
         /// <summary>The color of a texture by its name, as four bytes.</summary>
         public Dictionary<string, byte[]> Textures { get; } = new(StringComparer.Ordinal);
 
+        /// <summary>
+        /// The elements of a buffer of elements by its name: for each element the numbers of its
+        /// values by their names ("Inner.Power"; "" for an element that is one value). A buffer
+        /// a test does not name has sixteen elements of zeros.
+        /// </summary>
+        public Dictionary<string, Dictionary<string, double[]>[]> Elements { get; } = new(StringComparer.Ordinal);
+
         /// <summary>Whether the constants start with the values the class gives them, which the metadata has.</summary>
         public bool Defaults { get; set; }
     }
 
     private sealed record Member(string Path, int Offset, string Type, int ArrayLength, int Stride);
 
-    private sealed record Binding(string Stage, string Kind, string Name, int Index, bool Used, int Size, string TextureType)
+    /// <param name="Kind">"buffer" (a constant buffer or a buffer of elements, which are one thing to Metal), "texture" or "sampler".</param>
+    /// <param name="Access">What the function does with a buffer or a texture: "read", "write" or "readwrite".</param>
+    /// <param name="Numbers">The kind of number a texture gives a function: "float", "int" or "uint".</param>
+    private sealed record Binding(string Stage, string Kind, string Name, int Index, bool Used, int Size, string TextureType, string Access = "", string Numbers = "")
     {
         public List<Member> Members { get; } = new();
     }
@@ -261,6 +271,23 @@ public sealed class MetalDeviceTests
         var buffers = new List<(int Slot, byte[] Bytes)>();
         if (metadata.Constants.Length > 0) buffers.Add((metadata.ConstantsSlot, Fill(metadata.Constants, metadata.ConstantsSize, inputs, "", stored)));
         foreach (ShaderConstantBuffer buffer in metadata.ConstantBuffers) buffers.Add((buffer.Slot, Fill(buffer.Constants, buffer.Size, inputs, buffer.Name + ".", stored)));
+        foreach (ShaderBufferInfo buffer in metadata.Buffers)
+        {
+            // A buffer of elements: the elements one after the other, each value where the metadata says it lies in its element.
+            inputs.Elements.TryGetValue(buffer.Name, out Dictionary<string, double[]>[]? elements);
+            if (elements != null) stored.Add("elements " + buffer.Name);
+            var bytes = new byte[(elements?.Length ?? 16) * buffer.Stride];
+            for (int element = 0; element < (elements?.Length ?? 0); element++)
+            {
+                foreach ((string name, double[] numbers) in elements![element])
+                {
+                    ShaderConstant field = Assert.Single(buffer.Fields, each => each.Name == name);
+                    field.Offset += element * buffer.Stride;
+                    Store(bytes, field, numbers);
+                }
+            }
+            buffers.Add((buffer.Slot, bytes));
+        }
         foreach ((int slot, byte[] bytes) in buffers)
         {
             string file = Path.Combine(folder, "buffer-" + Number(slot) + ".bin");
@@ -277,6 +304,13 @@ public sealed class MetalDeviceTests
                 ShaderTextureKind.Texture2DArray => "2darray",
                 _ => "2d"
             };
+            if (texture.Access != ShaderAccess.Read)
+            {
+                // A texture the shader writes: a program makes it of the format the metadata has.
+                list.Add($"written\tvertex\t{Number(texture.Slot)}\t{kind}\t{texture.Format}");
+                list.Add($"written\tfragment\t{Number(texture.Slot)}\t{kind}\t{texture.Format}");
+                continue;
+            }
             byte[] color = inputs.Textures.TryGetValue(texture.Name, out byte[]? given) ? given : new byte[] { 255, 255, 255, 255 };
             if (given != null) stored.Add("texture " + texture.Name);
             string colors = string.Join("\t", color.Select(part => Number(part)));
@@ -296,6 +330,7 @@ public sealed class MetalDeviceTests
         foreach (string name in inputs.Constants.Keys) Assert.True(stored.Contains(name), $"{shader} has no constant '{name}'.");
         foreach (string name in inputs.Vertex.Keys) Assert.True(stored.Contains("vertex " + name), $"{shader} has no value of a vertex '{name}'.");
         foreach (string name in inputs.Textures.Keys) Assert.True(stored.Contains("texture " + name), $"{shader} has no texture '{name}'.");
+        foreach (string name in inputs.Elements.Keys) Assert.True(stored.Contains("elements " + name), $"{shader} has no buffer of elements '{name}'.");
 
         string listFile = Path.Combine(folder, "draw.list");
         File.WriteAllText(listFile, string.Join("\n", list) + "\n");
@@ -324,7 +359,8 @@ public sealed class MetalDeviceTests
                     break;
                 case "binding":
                     last = new Binding(fields[1], fields[2], fields[3], int.Parse(fields[4], CultureInfo.InvariantCulture), fields[5] == "1",
-                        fields[2] == "buffer" ? int.Parse(fields[6], CultureInfo.InvariantCulture) : 0, fields[2] == "texture" ? fields[6] : "");
+                        fields[2] == "buffer" ? int.Parse(fields[6], CultureInfo.InvariantCulture) : 0, fields[2] == "texture" ? fields[6] : "",
+                        fields[2] == "buffer" ? fields[8] : fields[2] == "texture" ? fields[7] : "", fields[2] == "texture" ? fields[8] : "");
                     drawn.Bindings.Add(last);
                     break;
                 case "member":
@@ -400,14 +436,28 @@ public sealed class MetalDeviceTests
             var buffers = new List<(string Name, int Slot, int Size, ShaderConstant[] Constants)>();
             if (metadata.Constants.Any(constant => (constant.Stages & flag) != 0)) buffers.Add(("globals", metadata.ConstantsSlot, metadata.ConstantsSize, metadata.Constants));
             foreach (ShaderConstantBuffer buffer in metadata.ConstantBuffers.Where(buffer => (buffer.Stages & flag) != 0)) buffers.Add((buffer.Name, buffer.Slot, buffer.Size, buffer.Constants));
+            // (A buffer of elements is a buffer to Metal like any other: which of the two one is, is what the metadata says.)
+            ShaderBufferInfo[] elements = metadata.Buffers.Where(buffer => (buffer.Stages & flag) != 0).ToArray();
+            bool OfElements(Binding binding) => binding.Kind == "buffer" && elements.Any(buffer => buffer.Name == binding.Name);
             Assert.Equal(
                 buffers.Select(buffer => (buffer.Name, buffer.Slot)).OrderBy(each => each.Slot),
-                reported.Where(binding => binding.Kind == "buffer").Select(binding => (binding.Name, binding.Index)).OrderBy(each => each.Index));
+                reported.Where(binding => binding.Kind == "buffer" && !OfElements(binding)).Select(binding => (binding.Name, binding.Index)).OrderBy(each => each.Index));
             foreach ((string name, int slot, int size, ShaderConstant[] constants) in buffers)
             {
                 SameMembers($"{what}, {word}, buffer {name}", constants, size, reported.Single(binding => binding.Kind == "buffer" && binding.Index == slot));
             }
 
+            // The buffers of elements: each at its index, read or read and written as the metadata says, with one element as
+            // large as the elements are apart and every value of an element where the metadata has it.
+            Assert.Equal(
+                elements.Select(buffer => (buffer.Name, buffer.Slot, buffer.Access == ShaderAccess.Read ? "read" : "readwrite")).OrderBy(each => each.Slot),
+                reported.Where(OfElements).Select(binding => (binding.Name, binding.Index, binding.Access)).OrderBy(each => each.Index));
+            foreach (ShaderBufferInfo buffer in elements)
+            {
+                SameMembers($"{what}, {word}, buffer of elements {buffer.Name}", buffer.Fields, buffer.Stride, reported.Single(binding => binding.Kind == "buffer" && binding.Index == buffer.Slot));
+            }
+
+            // The textures, those a function writes among them: each with what the function does with it and the kind of its numbers.
             Assert.Equal(
                 metadata.Textures.Where(texture => (texture.Stages & flag) != 0).Select(texture => (texture.Name, texture.Slot, texture.Kind switch
                 {
@@ -415,8 +465,13 @@ public sealed class MetalDeviceTests
                     ShaderTextureKind.TextureCube => "cube",
                     ShaderTextureKind.Texture2DArray => "2darray",
                     _ => "2d"
-                })).OrderBy(each => each.Slot),
-                reported.Where(binding => binding.Kind == "texture").Select(binding => (binding.Name, binding.Index, binding.TextureType)).OrderBy(each => each.Index));
+                }, texture.Access switch { ShaderAccess.Write => "write", ShaderAccess.ReadWrite => "readwrite", _ => "read" })).OrderBy(each => each.Slot),
+                reported.Where(binding => binding.Kind == "texture").Select(binding => (binding.Name, binding.Index, binding.TextureType, binding.Access)).OrderBy(each => each.Index));
+            foreach (ShaderTextureInfo texture in metadata.Textures.Where(texture => (texture.Stages & flag) != 0 && texture.Access != ShaderAccess.Read))
+            {
+                string numbers = texture.Format.ToString() is var format && format.EndsWith("UInt", StringComparison.Ordinal) ? "uint" : format.EndsWith("Int", StringComparison.Ordinal) ? "int" : "float";
+                Assert.Equal((texture.Name, numbers), (texture.Name, reported.Single(binding => binding.Kind == "texture" && binding.Index == texture.Slot).Numbers));
+            }
             Assert.Equal(
                 metadata.Samplers.Where(sampler => (sampler.Stages & flag) != 0).Select(sampler => (sampler.Name, sampler.Slot)).OrderBy(each => each.Slot),
                 reported.Where(binding => binding.Kind == "sampler").Select(binding => (binding.Name, binding.Index)).OrderBy(each => each.Index));
@@ -538,6 +593,43 @@ public sealed class MetalDeviceTests
             for (int column = 0; column < matrix.GetLength(1); column++) numbers.Add(matrix[row, column]);
         }
         return numbers.ToArray();
+    }
+
+    [Theory]
+    [MemberData(nameof(EveryVersion))]
+    public void An_element_of_a_buffer_is_read_from_where_the_metadata_says_it_lies(string version)
+    {
+        Inputs inputs = FullTriangle();
+        inputs.Constants["Pick"] = new[] { 1.0 };
+
+        // Three spots; the shader reads the second and the third (Pick and Pick + 1), so the first is numbers no color has.
+        Dictionary<string, double[]> Spot(double from) => new()
+        {
+            ["Color"] = new[] { from, from + 0.125, from + 0.25 },
+            ["Power"] = new[] { from + 0.375 },
+            ["Pair"] = new[] { from + 0.5, from + 0.625 },
+            ["Turn"] = new[] { from + 0.75, from + 0.875, from + 1, from + 1.125 },
+            ["Weights"] = new[] { from + 1.25, from + 1.375 },
+            ["Inner.Direction"] = new[] { from + 1.5, from + 1.625, from + 1.75 },
+            ["Inner.Power"] = new[] { from + 1.875 },
+            ["Inner.Color"] = new[] { from + 2, from + 2.125, from + 2.25 },
+            ["Count"] = new[] { from }
+        };
+        inputs.Elements["Spots"] = new[] { Spot(64), Spot(2), Spot(5) };
+        inputs.Elements["Points"] = new[] { 0.5, 1.5, 2.5 }.Select(from => new Dictionary<string, double[]> { [""] = new[] { from, from + 0.125, from + 0.25 } }).ToArray();
+        inputs.Elements["Numbers"] = new[] { 0.75, 9, 9, 1.25 }.Select(number => new Dictionary<string, double[]> { [""] = new[] { number } }).ToArray();
+        inputs.Elements["Bones"] = new[] { 0.0, 16.0 }.Select(from => new Dictionary<string, double[]> { [""] = Enumerable.Range(0, 16).Select(cell => from + (cell * 0.125)).ToArray() }).ToArray();
+
+        // What the pixel function of DrawBuffers computes (Tests/Shaders/Draw/Shaders.cs): "spot" is the second spot, "next" the third.
+        float r = 2f + (2.25f * 2f) + (2.375f * 4f) + (2.625f * 8f) + (5.125f * 16f) + (5.375f * 32f);
+        float g = 2.875f + (3f * 2f) + (3.375f * 4f) + (3.875f * 8f) + (2f * 16f) + (7f * 32f) + (5f * 64f);
+        float b = 1.75f + (2.5f * 2f) + (1.25f * 4f) + (0.75f * 8f);
+
+        // A matrix by its rows: M14 is the fourth number, M41 the thirteenth, M23 the seventh.
+        float a = (16f + (3 * 0.125f)) + ((16f + (12 * 0.125f)) * 2f) + ((6 * 0.125f) * 4f);
+
+        Drawn drawn = Draw(DrawProject, "DrawBuffers", version, inputs);
+        SamePixel("DrawBuffers, " + version, new[] { r, g, b, a }, drawn.Pixels[0]);
     }
 
     [Theory]

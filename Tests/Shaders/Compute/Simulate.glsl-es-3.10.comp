@@ -1,0 +1,105 @@
+#version 310 es
+// Simulate: the compute function 'Main' as GLSL ES 3.10 for OpenGL, written by CS2X from the class Demo.Simulate.
+
+precision highp float;
+precision highp int;
+
+const int Edge_Stop = 0;
+const int Edge_Bounce = 1;
+const int Edge_Wrap = 2;
+
+struct Particle
+{
+    vec3 Position;
+    float Life;
+    vec3 Velocity;
+    uint Seed;
+};
+
+struct Step
+{
+    vec3 Gravity;
+    float Delta;
+    uint Count;
+};
+
+layout(std140, row_major, binding = 0) uniform Globals
+{
+    float Damping;
+    int Edges;
+};
+
+layout(std140, row_major, binding = 1) uniform Frame
+{
+    Step Frame_;
+};
+
+layout(std430, row_major, binding = 0) readonly buffer Before
+{
+    Particle Before_[];
+};
+
+layout(std430, row_major, binding = 1) buffer After
+{
+    Particle After_[];
+};
+
+layout(std430, row_major, binding = 2) buffer Alive
+{
+    uint Alive_[];
+};
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+uint Next(uint seed)
+{
+    return (seed * 1664525u) + 1013904223u;
+}
+
+Particle Move(Particle particle)
+{
+    particle.Velocity = particle.Velocity + (Frame_.Gravity * Frame_.Delta);
+    particle.Position = particle.Position + (particle.Velocity * Frame_.Delta);
+    switch (Edges)
+    {
+        case Edge_Bounce:
+        {
+            if (particle.Position.y < 0.0)
+            {
+                particle.Position.y = -particle.Position.y;
+                particle.Velocity.y = (-particle.Velocity.y) * Damping;
+            }
+            break;
+        }
+        case Edge_Wrap:
+        {
+            particle.Position.y = fract(particle.Position.y);
+            break;
+        }
+        default:
+        {
+            particle.Position.y = max(particle.Position.y, 0.0);
+            break;
+        }
+    }
+    particle.Life = particle.Life - Frame_.Delta;
+    particle.Seed = Next(particle.Seed);
+    return particle;
+}
+
+void Main(uvec3 thread, uvec3 inGroup, uvec3 group, uint index)
+{
+    uint at = (group.x * 64u) + inGroup.x;
+    if (thread.x >= Frame_.Count)
+    {
+        return;
+    }
+    Particle particle = Move(Before_[at]);
+    After_[thread.x] = particle;
+    Alive_[thread.x] = (particle.Life > 0.0) ? (index + 1u) : 0u;
+}
+
+void main()
+{
+    Main(gl_GlobalInvocationID, gl_LocalInvocationID, gl_WorkGroupID, gl_LocalInvocationIndex);
+}

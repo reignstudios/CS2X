@@ -108,6 +108,15 @@ public sealed class GlslVersion
     /// </summary>
     public bool HasBindingQualifiers => IsAtLeast(420, 310);
 
+    /// <summary>Shader storage blocks ("buffer"), which a buffer of elements is: GLSL from 4.30 on and GLSL ES from 3.10 on.</summary>
+    public bool HasStorageBlocks => IsAtLeast(430, 310);
+
+    /// <summary>Compute shaders: GLSL from 4.30 on and GLSL ES from 3.10 on.</summary>
+    public bool HasCompute => IsAtLeast(430, 310);
+
+    /// <summary>Images, which a texture that a shader writes is (image2D, imageStore): GLSL from 4.20 on and GLSL ES from 3.10 on.</summary>
+    public bool HasImages => IsAtLeast(420, 310);
+
     /// <summary>The type double: GLSL 4.00. GLSL ES has none.</summary>
     public bool HasDouble => IsAtLeast(400, 0);
 

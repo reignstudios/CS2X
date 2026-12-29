@@ -281,16 +281,24 @@ public static class HlslCompiler
 
     /// <summary>
     /// The conditional compilation symbol every project of an HLSL build has, the core library
-    /// included. CS2X.CoreLib.HLSL is its extern declarations with it; without it, built by
-    /// .NET, the same types have C# bodies, so that a shader can be run and debugged on the CPU.
+    /// included: a shader tests it to know its language (#if CS2X_HLSL), and the source the shader
+    /// core libraries share (CS2X.CoreLib.Shaders) for what one language does not have. Whether
+    /// that source is extern declarations or C# bodies, for a build with .NET that runs a shader
+    /// on the CPU, is another symbol, CS2X_SHADER, which each of those core library projects defines.
     /// </summary>
     public const string TargetSymbol = "CS2X_HLSL";
 
     /// <summary>
     /// What a program of this target is loaded from, since it has no Main: the classes that
     /// derive from CS2X.Shader and are marked [ShaderEmit], each with its [Vertex] and [Pixel] methods.
+    /// What a declaration is in the language of this target is what its [Hlsl] attribute says,
+    /// and [Native] where it has none: the core library is source that every shader language
+    /// compiles (CS2X.CoreLib.Shaders), with what a declaration is in each language side by side.
     /// </summary>
-    public static IRRoots Roots { get; } = new("CS2X.Shader", new[] { "CS2X.VertexAttribute", "CS2X.PixelAttribute" }, "CS2X.ShaderEmitAttribute");
+    public static IRRoots Roots { get; } = new("CS2X.Shader", new[] { "CS2X.VertexAttribute", "CS2X.PixelAttribute", "CS2X.ComputeAttribute" }, "CS2X.ShaderEmitAttribute")
+    {
+        NativeAttribute = "HlslAttribute"
+    };
 
     /// <summary>
     /// The analyzers that restrict C# to what the HLSL target supports (CS2X.Analyzer.HLSL). They run

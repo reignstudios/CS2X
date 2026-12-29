@@ -584,7 +584,7 @@ public sealed class HlslTargetTests
             written.Add(output);
 
             // What is saved about each shader, as the bytes of its file before any stage is compiled.
-            described.Add(compiled.Emit!.Shaders.Select(shader => ShaderBinaryWriter.Write(new ShaderBinaryDesc { Metadata = shader.Metadata })).ToArray());
+            described.Add(compiled.Emit!.Shaders.Select(shader => ShaderText.MetadataAlone(shader.Metadata)).ToArray());
         }
         foreach (string file in new[] { "Features.hlsl", "Flat.hlsl" })
         {
@@ -1833,8 +1833,9 @@ public sealed class HlslTargetTests
     // ---- The core library on the CPU -------------------------------------------------------------
 
     /// <summary>
-    /// CS2X.CoreLib.HLSL is extern declarations in a CS2X build (the symbol CS2X_HLSL). Without
-    /// the symbol the same files are plain C# with bodies, so that .NET can run a shader on the
+    /// The core library of the shader targets (the folder CS2X.CoreLib.Shaders) is extern
+    /// declarations in a CS2X build: its projects define the symbol CS2X_SHADER. Without the
+    /// symbol the same files are plain C# with bodies, so that .NET can run a shader on the
     /// CPU and a debugger can step through it. Here the library and the vertex function of a
     /// test shader are compiled that way and run.
     /// </summary>
@@ -1842,7 +1843,7 @@ public sealed class HlslTargetTests
     public void Without_the_symbol_the_core_library_runs_on_the_CPU()
     {
         var sources = new List<string>();
-        sources.AddRange(Directory.GetFiles(Path.Combine(TestEnvironment.RepositoryRoot, "CS2X.CoreLib.HLSL", "CS2X"), "*.cs"));
+        sources.AddRange(Directory.GetFiles(Path.Combine(TestEnvironment.RepositoryRoot, "CS2X.CoreLib.Shaders", "CS2X"), "*.cs"));
         sources.Add(Path.Combine(HlslTestEnvironment.ProjectDirectory("Simple"), "Shaders.cs"));
         sources.Add(Path.Combine(HlslTestEnvironment.ProjectDirectory("Features"), "Shaders.cs"));
         sources.Add(Path.Combine(HlslTestEnvironment.ProjectDirectory("Long"), "Shaders.cs"));

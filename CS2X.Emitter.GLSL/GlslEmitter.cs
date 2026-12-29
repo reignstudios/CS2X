@@ -37,7 +37,7 @@ public sealed class GlslStageSource
 
     public ShaderStage Stage { get; }
 
-    /// <summary>The file of the source: "&lt;Class&gt;.vert" or "&lt;Class&gt;.frag", the endings the compilers of GLSL tell a stage by.</summary>
+    /// <summary>The file of the source: "&lt;Class&gt;.vert", "&lt;Class&gt;.frag" or "&lt;Class&gt;.comp", the endings the compilers of GLSL tell a stage by.</summary>
     public string File { get; }
 
     /// <summary>The GLSL, with lines that end in a line feed.</summary>
@@ -191,7 +191,7 @@ public static class GlslEmitter
         foreach (GlslShaderOutput output in written)
         {
             // The source of a stage the shader had in an earlier build and has no more is not of this source.
-            foreach (ShaderStage stage in new[] { ShaderStage.Vertex, ShaderStage.Pixel }) File.Delete(Path.Combine(outputDirectory, output.Name + StageExtension(stage)));
+            foreach (ShaderStage stage in new[] { ShaderStage.Vertex, ShaderStage.Pixel, ShaderStage.Compute }) File.Delete(Path.Combine(outputDirectory, output.Name + StageExtension(stage)));
             foreach (GlslStageSource source in output.Sources) File.WriteAllText(source.File, source.Text, encoding);
 
             // Nor is the file of the shader from an earlier build.
@@ -200,6 +200,11 @@ public static class GlslEmitter
         return new GlslEmitResult(outputDirectory, version, options.Api, written);
     }
 
-    /// <summary>".vert" and ".frag": what the compilers of GLSL tell the stage of a file by.</summary>
-    public static string StageExtension(ShaderStage stage) => stage == ShaderStage.Vertex ? ".vert" : ".frag";
+    /// <summary>".vert", ".frag" and ".comp": what the compilers of GLSL tell the stage of a file by.</summary>
+    public static string StageExtension(ShaderStage stage) => stage switch
+    {
+        ShaderStage.Vertex => ".vert",
+        ShaderStage.Pixel => ".frag",
+        _ => ".comp"
+    };
 }

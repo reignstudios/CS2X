@@ -13,6 +13,10 @@ namespace CS2X.Tests;
 /// member without the attribute has nothing to be and is refused, and so is an extern
 /// constructor of a type that has no attribute: what it makes is a value of the target.
 ///
+/// A shader project may also say what a member is in each shader language side by side,
+/// [Hlsl("frac"), Glsl("fract"), Msl("fract")], as the core library of the shader targets does:
+/// those tests are in ShaderCoreLibraryTests.
+///
 /// This class has the C target, which has had it from the start, and the HLSL target. The
 /// other targets have it in their own tests (the tests named An_extern_... in JSTargetTests,
 /// JavaTargetTests, PythonTargetTests and BrightScriptTargetTests).

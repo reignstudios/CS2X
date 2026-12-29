@@ -118,6 +118,7 @@ internal sealed partial class MetalShaderWriter
     {
         Function entry = stage.Entry!;
         IRMethod method = entry.Method;
+        if (stage.Stage == ShaderStage.Compute) return WriteKernel(stage, out structs);
         bool vertex = stage.Stage == ShaderStage.Vertex;
         var declared = new StringBuilder();
         var parameters = new List<string>();
@@ -252,6 +253,40 @@ internal sealed partial class MetalShaderWriter
         foreach (string line in lines) text.Append("    ").Append(line).Append('\n');
         text.Append("}\n");
         structs = declared.ToString();
+        return text.ToString();
+    }
+
+    /// <summary>
+    /// The function Metal calls for each thread of a compute function: a kernel. It reads no
+    /// struct and returns nothing. Each parameter of the compute function is an argument with
+    /// the attribute of the number of the thread it is, and what the shader reads and writes
+    /// of the program are arguments with the index Metal binds them by, as for every stage.
+    /// The language has no place for the threads of a group: a program names them where it
+    /// dispatches, and the metadata of the shader has them.
+    /// </summary>
+    private string WriteKernel(StageText stage, out string structs)
+    {
+        Function entry = stage.Entry!;
+        var parameters = new List<string>();
+        var values = new List<string>();
+        foreach (IRParameter parameter in entry.Method.Parameters)
+        {
+            string name = _names.Take(MetalNames.Identifier(parameter.Name));
+            parameters.Add($"{TypeName(parameter.Type)} {name} [[{ThreadValue(parameter)}]]");
+            values.Add(name);
+        }
+        foreach (Need need in Needs(entry, false)) parameters.Add($"{need.Declaration} [[{need.Attribute}]]");
+
+        List<string> arguments = Needs(entry, true).Select(need => need.Name).ToList();
+        arguments.AddRange(values);
+
+        var text = new StringBuilder();
+        text.Append("kernel void ").Append(MetalNames.ComputeEntry).Append('(').Append(string.Join(", ", parameters)).Append(")\n{\n");
+
+        // The static fields that are variables: each starts with its value where the stage starts.
+        foreach (string line in stage.StaticDeclarations) text.Append("    ").Append(line).Append('\n');
+        text.Append("    ").Append(entry.Name).Append('(').Append(string.Join(", ", arguments)).Append(");\n}\n");
+        structs = "";
         return text.ToString();
     }
 

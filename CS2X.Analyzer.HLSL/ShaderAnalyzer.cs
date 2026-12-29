@@ -83,7 +83,7 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
         }
 
         // -----------------------------------------------------------------------------------------
-        // What the types of CS2X.CoreLib.HLSL are
+        // What the types of the core library (CS2X.CoreLib.Shaders, compiled by CS2X.CoreLib.HLSL) are
         // -----------------------------------------------------------------------------------------
 
         private static bool InCS2X(ISymbol symbol) => symbol.ContainingNamespace is { Name: "CS2X", ContainingNamespace.IsGlobalNamespace: true };
@@ -120,6 +120,45 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
         private static bool IsTexture(ITypeSymbol type) => InCS2X(type) && type.Name is "Texture2D" or "Texture3D" or "TextureCube" or "Texture2DArray";
 
         private static bool IsSampler(ITypeSymbol type) => InCS2X(type) && type.Name == "SamplerState";
+
+        /// <summary>A buffer of elements: StructuredBuffer&lt;T&gt;, RWStructuredBuffer&lt;T&gt;.</summary>
+        private static bool IsBuffer(ITypeSymbol type) => InCS2X(type) && type.Name is "StructuredBuffer" or "RWStructuredBuffer";
+
+        /// <summary>A texture a shader writes: RWTexture2D&lt;T&gt; and the like.</summary>
+        private static bool IsWrittenTexture(ITypeSymbol type) => InCS2X(type) && type.Name is "RWTexture2D" or "RWTexture3D" or "RWTexture2DArray";
+
+        /// <summary>What a program gives a shader that is no constant: a texture, a sampler, a buffer of elements.</summary>
+        private static bool IsResource(ITypeSymbol type) => IsTexture(type) || IsSampler(type) || IsBuffer(type) || IsWrittenTexture(type);
+
+        /// <summary>What a texel of a texture that is written is to a shader: four numbers, or one.</summary>
+        private static bool IsTexel(ITypeSymbol type)
+        {
+            return type.SpecialType is SpecialType.System_Single or SpecialType.System_Int32 or SpecialType.System_UInt32
+                || (InCS2X(type) && type.Name is "Float4" or "Int4" or "UInt4");
+        }
+
+        /// <summary>
+        /// Whether a format of [Format] holds what a texel of the type is to a shader. The
+        /// name of a format says it: "R32..." is one number and every other four, "...UInt"
+        /// unsigned integers, "...Int" signed ones, and every other floats.
+        /// </summary>
+        private static bool FormatHolds(TypedConstant format, ITypeSymbol texel)
+        {
+            string? name = null;
+            if (format.Type is INamedTypeSymbol { TypeKind: TypeKind.Enum } formats)
+            {
+                foreach (IFieldSymbol member in formats.GetMembers().OfType<IFieldSymbol>())
+                {
+                    if (member.HasConstantValue && Equals(member.ConstantValue, format.Value)) name = member.Name;
+                }
+            }
+            if (name == null) return false;
+            bool one = name.StartsWith("R32", System.StringComparison.Ordinal);
+            string numbers = name.EndsWith("UInt", System.StringComparison.Ordinal) ? "UInt" : name.EndsWith("Int", System.StringComparison.Ordinal) ? "Int" : "Float";
+            bool texelIsOne = texel.SpecialType != SpecialType.None;
+            string texelNumbers = texel.SpecialType == SpecialType.System_UInt32 || texel.Name == "UInt4" ? "UInt" : texel.SpecialType == SpecialType.System_Int32 || texel.Name == "Int4" ? "Int" : "Float";
+            return one == texelIsOne && numbers == texelNumbers;
+        }
 
         /// <summary>A number, or a vector of the core library (Float3, Int2, Bool4).</summary>
         private static bool IsScalarOrVector(ITypeSymbol type)
@@ -251,10 +290,31 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
                 report(Diagnostic.Create(Rules.ShaderType, location, name, "HLSL has no value that may be missing"));
                 return;
             }
-            if ((IsTexture(type) || IsSampler(type)) && !resourceAllowed)
+            if (IsResource(type) && !resourceAllowed)
             {
-                report(Diagnostic.Create(Rules.ShaderMember, location, name, $"a texture or a sampler cannot be the type of a {role}: it is what a program gives the shader, so it is a field of the shader and nothing else"));
+                report(Diagnostic.Create(Rules.ShaderMember, location, name, $"a texture, a sampler or a buffer cannot be the type of a {role}: it is what a program gives the shader, so it is a field of the shader and nothing else"));
                 return;
+            }
+            if (type is INamedTypeSymbol { TypeArguments.Length: 1 } generic && (IsBuffer(type) || IsWrittenTexture(type)))
+            {
+                // What a buffer or a texture that is written is made of.
+                ITypeSymbol element = generic.TypeArguments[0];
+                string elementName = element.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat);
+                if (element.TypeKind is TypeKind.TypeParameter or TypeKind.Error)
+                {
+                }
+                else if (IsWrittenTexture(type) && !IsTexel(element))
+                {
+                    report(Diagnostic.Create(Rules.ShaderType, location, elementName, "a texel of a texture that is written is Float4, Int4 or UInt4, or float, int or uint for a texture of one number"));
+                }
+                else if (IsBuffer(type) && !IsElement(element))
+                {
+                    report(Diagnostic.Create(Rules.ShaderType, location, elementName, "an element of a buffer is a number, a vector, a matrix or a struct of those"));
+                }
+                else
+                {
+                    CheckType(report, element, location, role);
+                }
             }
             Requires(report, type, location, $"'{name}'");
         }
@@ -306,10 +366,14 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
             }
         }
 
-        /// <summary>A shader that is written out has a vertex function or a pixel function, and one of each at most.</summary>
+        /// <summary>
+        /// A shader that is written out has a vertex function or a pixel function, or a compute
+        /// function and nothing else, and one of a kind at most.
+        /// </summary>
         private static void CheckStages(SymbolAnalysisContext context, INamedTypeSymbol type, Location location)
         {
-            foreach (string stage in new[] { "Vertex", "Pixel" })
+            var marked = new HashSet<string>(StringComparer.Ordinal);
+            foreach (string stage in new[] { "Vertex", "Pixel", "Compute" })
             {
                 var found = new List<IMethodSymbol>();
                 for (INamedTypeSymbol? each = type; each != null; each = each.BaseType)
@@ -324,6 +388,7 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
                         if (!found.Any(other => SymbolEqualityComparer.Default.Equals(other, first))) found.Add(first);
                     }
                 }
+                if (found.Count > 0) marked.Add(stage);
                 if (found.Count > 1)
                 {
                     context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, location, type.Name,
@@ -331,15 +396,71 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
                 }
             }
 
-            bool any = false;
-            for (INamedTypeSymbol? each = type; each != null && !any; each = each.BaseType)
-            {
-                any = each.GetMembers().OfType<IMethodSymbol>().Any(method => Has(method, "Vertex") || Has(method, "Pixel"));
-            }
-            if (!any)
+            if (marked.Count == 0)
             {
                 context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, location, type.Name,
-                    "the shader is marked [ShaderEmit] and has no method marked [Vertex] and none marked [Pixel], so there is nothing to write"));
+                    "the shader is marked [ShaderEmit] and has no method marked [Vertex], [Pixel] or [Compute], so there is nothing to write"));
+            }
+            if (marked.Contains("Compute") && marked.Count > 1)
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, location, type.Name,
+                    "the shader has a compute function and a vertex or a pixel function. A compute function draws nothing and is a pipeline by itself: write it in a shader of its own"));
+            }
+        }
+
+        /// <summary>The attributes that say which number of a thread a parameter of a compute function is.</summary>
+        private static readonly string[] ThreadValues = { "DispatchThreadId", "GroupThreadId", "GroupId", "GroupIndex" };
+
+        /// <summary>The most threads a group of a compute function has in the first two directions and in all, and in the third direction: what no graphics API goes beyond.</summary>
+        private const int MostThreads = 1024;
+
+        private const int MostThreadsDeep = 64;
+
+        /// <summary>
+        /// A compute function returns nothing, its group has threads the graphics APIs have,
+        /// and each of its parameters is one number a thread is told, once.
+        /// </summary>
+        private void CheckCompute(SymbolAnalysisContext context, IMethodSymbol method, Location location)
+        {
+            void Report(string problem) => context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, location, method.Name, problem));
+
+            AttributeData attribute = Attribute(method, "Compute")!;
+            if (attribute.AttributeClass is { } declared) Requires(context.ReportDiagnostic, declared, location, "A compute function ([Compute])");
+            if (!method.ReturnsVoid) Report("a compute function returns nothing: what it computes it writes to a buffer or a texture of the shader");
+
+            if (attribute.ConstructorArguments.Length == 3 && attribute.ConstructorArguments.All(argument => argument.Value is int))
+            {
+                int x = (int)attribute.ConstructorArguments[0].Value!;
+                int y = (int)attribute.ConstructorArguments[1].Value!;
+                int z = (int)attribute.ConstructorArguments[2].Value!;
+                if (x < 1 || y < 1 || z < 1)
+                {
+                    Report($"[Compute({x}, {y}, {z})] names a group without threads: the three numbers are the threads of a group in each direction, 1 at least, as in [Compute(8, 8, 1)]");
+                }
+                else if (x > MostThreads || y > MostThreads || z > MostThreadsDeep || (long)x * y * z > MostThreads)
+                {
+                    Report($"[Compute({x}, {y}, {z})] is a group of {(long)x * y * z} threads. No graphics API has a group of more than {MostThreads} threads, of more than {MostThreads} in one of the first two directions, or of more than {MostThreadsDeep} in the third");
+                }
+            }
+
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (IParameterSymbol parameter in method.Parameters)
+            {
+                Location at = parameter.Locations.Length > 0 ? parameter.Locations[0] : location;
+                void ReportParameter(string problem) => context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, at, parameter.Name, problem));
+
+                string[] kinds = ThreadValues.Where(value => Has(parameter, value)).ToArray();
+                if (kinds.Length != 1)
+                {
+                    ReportParameter("a parameter of a compute function is one of the numbers a thread is told: mark it [DispatchThreadId], [GroupThreadId], [GroupId] or [GroupIndex], and with one of them");
+                    continue;
+                }
+                string kind = kinds[0];
+                bool isNumber = kind == "GroupIndex";
+                bool right = parameter.RefKind == RefKind.None
+                    && (isNumber ? parameter.Type.SpecialType == SpecialType.System_UInt32 : InCS2X(parameter.Type) && parameter.Type.Name == "UInt3");
+                if (!right) ReportParameter(isNumber ? "[GroupIndex] is for a uint that is passed by value" : $"[{kind}] is for a UInt3 that is passed by value");
+                if (!seen.Add(kind)) ReportParameter($"another parameter of the function is [{kind}] already");
             }
         }
 
@@ -453,10 +574,21 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
 
             CheckType(context.ReportDiagnostic, field.Type, location, "field", arrayAllowed: ofShader || ofStruct, resourceAllowed: ofShader);
 
-            if (Has(declared, "Slot") && !(ofShader && (IsTexture(field.Type) || IsSampler(field.Type))))
+            if (Has(declared, "Slot") && !(ofShader && IsResource(field.Type)))
             {
                 context.ReportDiagnostic(Diagnostic.Create(Rules.ShaderMember, location, declared.Name,
-                    "[Slot] is for a texture or a sampler of a shader. The slot of a constant buffer is on its struct: [ConstantBuffer(n)]"));
+                    "[Slot] is for a texture, a sampler or a buffer of elements of a shader. The slot of a constant buffer is on its struct: [ConstantBuffer(n)]"));
+            }
+            if (Has(declared, "Format") && !(ofShader && IsWrittenTexture(field.Type)))
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Rules.ShaderMember, location, declared.Name,
+                    "[Format] is for a texture of a shader that the shader writes (RWTexture2D and the like): it says what a texel of it is"));
+            }
+            else if (Attribute(declared, "Format") is { ConstructorArguments.Length: 1 } format && field.Type is INamedTypeSymbol { TypeArguments.Length: 1 } written
+                && IsTexel(written.TypeArguments[0]) && !FormatHolds(format.ConstructorArguments[0], written.TypeArguments[0]))
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Rules.ShaderMember, location, declared.Name,
+                    $"the format is not one of a texture of '{written.TypeArguments[0].ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)}': a format holds what a texel is to the shader, floats for Float4 and float, signed integers for Int4 and int, unsigned ones for UInt4 and uint, four numbers for a vector and one for a number"));
             }
         }
 
@@ -506,7 +638,24 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
 
             bool vertex = Has(method, "Vertex");
             bool pixel = Has(method, "Pixel");
-            if (!vertex && !pixel) return;
+            bool compute = Has(method, "Compute");
+            bool overridesCompute = false;
+            for (IMethodSymbol? overridden = method.OverriddenMethod; overridden != null && !overridesCompute; overridden = overridden.OverriddenMethod) overridesCompute = Has(overridden, "Compute");
+            if (!compute && !overridesCompute)
+            {
+                // The numbers a thread is told are for the function a thread runs.
+                foreach (IParameterSymbol parameter in method.Parameters)
+                {
+                    if (parameter.Locations.Length == 0) continue;
+                    foreach (string value in ThreadValues)
+                    {
+                        if (!Has(parameter, value)) continue;
+                        context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, parameter.Locations[0], parameter.Name,
+                            $"[{value}] is for a parameter of a compute function, a method marked [Compute]"));
+                    }
+                }
+            }
+            if (!vertex && !pixel && !compute) return;
             string name = method.Name;
             void Report(string problem) => context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, location, name, problem));
 
@@ -515,14 +664,24 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
                 Report("a method is the vertex function or the pixel function of a shader, not both");
                 return;
             }
+            if (compute && (vertex || pixel))
+            {
+                Report("a method is the function of one stage of a shader: a compute function is neither a vertex function nor a pixel function");
+                return;
+            }
             if (!IsShader(method.ContainingType) || method.IsStatic)
             {
-                Report($"[{(vertex ? "Vertex" : "Pixel")}] is for a method of a shader (a class that derives from CS2X.Shader) that is not static");
+                Report($"[{(vertex ? "Vertex" : pixel ? "Pixel" : "Compute")}] is for a method of a shader (a class that derives from CS2X.Shader) that is not static");
                 return;
             }
             if (method.IsGenericMethod)
             {
                 Report("a stage function cannot be generic");
+                return;
+            }
+            if (compute)
+            {
+                CheckCompute(context, method, location);
                 return;
             }
 
@@ -968,6 +1127,8 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
                         each = reference.ArrayReference;
                         break;
                     case IPropertyReferenceOperation property:
+                        // (An element of a buffer and a texel of a texture are written at any index: they are no component of a value.)
+                        if (property.Property.IsIndexer && (IsBuffer(property.Property.ContainingType) || IsWrittenTexture(property.Property.ContainingType))) return;
                         if (property.Property.IsIndexer && InCS2X(property.Property.ContainingType) && property.Arguments.Any(argument => !IsKnownIndex(argument.Value))) component = true;
                         if (property.Instance == null) root = property;
                         each = property.Instance;
@@ -1057,6 +1218,8 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
                         each = field.Instance;
                         break;
                     case IPropertyReferenceOperation property:
+                        // An element of a buffer and a texel of a texture the shader writes: that is what they are for, and no write to the field.
+                        if (property.Property.IsIndexer && (IsBuffer(property.Property.ContainingType) || IsWrittenTexture(property.Property.ContainingType))) return;
                         if (property.Instance != null && !property.Property.IsStatic && IsShader(property.Property.ContainingType))
                         {
                             Report(property.Property.Name);

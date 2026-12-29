@@ -18,6 +18,19 @@
 //
 // A file name is the rest of its line. The target is 64 by 64 pixels of R8G8B8A8.
 //
+// A job with a compute program runs it in place of a draw and prints what the program wrote
+// ("bytes <id> <hex digits>": the elements of a buffer one after the other, the texels of an image row by
+// row), each under the number the job gave it:
+//
+//   cs <entry point> <file>                                        the compute program (SPIR-V)
+//   elements <set> <binding> <file>                                a storage buffer that is read
+//   written <id> <set> <binding> <file>                            a storage buffer that is written, with what it holds before
+//   image <id> <set> <binding> <width> <height> <format> <file>    a storage image, with what it holds before:
+//                                                                  r32f, r32i, r32ui, rgba32f or rgba8
+//   dispatch <x> <y> <z>                                           the groups to run in each direction
+//
+// "buffer", "texture" and "sampler" are for the compute program as they are for a draw.
+//
 // Where the machine has the validation layer of the SDK, the program turns it on and prints every message
 // of it as "validation <text>": a shader whose interface is not what the program was told (a binding of
 // another type, a location the vertex stream does not have) draws on most drivers all the same, and the
@@ -37,12 +50,19 @@ struct Input { uint32_t location, components, offset; };
 struct Buffer { uint32_t set, binding; std::vector<unsigned char> bytes; };
 struct Texture { uint32_t set, binding, width, height; std::vector<unsigned char> bytes; };
 struct Sampler { uint32_t set, binding; };
+struct Elements { uint32_t set, binding; std::vector<unsigned char> bytes; };
+struct Written { uint32_t id, set, binding; std::vector<unsigned char> bytes; };
+struct StorageImage { uint32_t id, set, binding, width, height; std::string format; std::vector<unsigned char> bytes; };
 
 struct Job
 {
     uint32_t major = 1, minor = 0;
-    std::string vsEntry, psEntry;
-    std::vector<unsigned char> vs, ps, vertices;
+    std::string vsEntry, psEntry, csEntry;
+    std::vector<unsigned char> vs, ps, vertices, cs;
+    std::vector<Elements> elements;
+    std::vector<Written> written;
+    std::vector<StorageImage> images;
+    uint32_t groups[3] = { 1, 1, 1 };
     uint32_t stride = 0, count = 0;
     std::vector<Input> inputs;
     std::vector<Buffer> buffers;
@@ -97,6 +117,11 @@ static Job Read(const char* file)
         else if (word == "texture") { Texture texture; line >> texture.set >> texture.binding >> texture.width >> texture.height; texture.bytes = Bytes(Rest(line)); job.textures.push_back(texture); }
         else if (word == "sampler") { Sampler sampler; line >> sampler.set >> sampler.binding; job.samplers.push_back(sampler); }
         else if (word == "pixel") { line >> job.pixelX >> job.pixelY; job.wantsPixel = true; }
+        else if (word == "cs") { line >> job.csEntry; job.cs = Bytes(Rest(line)); }
+        else if (word == "elements") { Elements each; line >> each.set >> each.binding; each.bytes = Bytes(Rest(line)); job.elements.push_back(each); }
+        else if (word == "written") { Written each; line >> each.id >> each.set >> each.binding; each.bytes = Bytes(Rest(line)); job.written.push_back(each); }
+        else if (word == "image") { StorageImage each; line >> each.id >> each.set >> each.binding >> each.width >> each.height >> each.format; each.bytes = Bytes(Rest(line)); job.images.push_back(each); }
+        else if (word == "dispatch") line >> job.groups[0] >> job.groups[1] >> job.groups[2];
         else { printf("failed: the job has the line '%s'\n", text.c_str()); exit(2); }
     }
     return job;
@@ -111,6 +136,26 @@ static VkFormat FormatOf(uint32_t components)
         case 3: return VK_FORMAT_R32G32B32_SFLOAT;
         default: return VK_FORMAT_R32G32B32A32_SFLOAT;
     }
+}
+
+// The format of an image that is written, and the bytes of one texel of it.
+static VkFormat FormatOf(const std::string& name, uint32_t* texel)
+{
+    *texel = name == "rgba32f" ? 16 : 4;
+    if (name == "r32f") return VK_FORMAT_R32_SFLOAT;
+    if (name == "r32i") return VK_FORMAT_R32_SINT;
+    if (name == "r32ui") return VK_FORMAT_R32_UINT;
+    if (name == "rgba32f") return VK_FORMAT_R32G32B32A32_SFLOAT;
+    if (name == "rgba8") return VK_FORMAT_R8G8B8A8_UNORM;
+    printf("failed: the job has the format '%s'\n", name.c_str());
+    exit(2);
+}
+
+static void SayBytes(uint32_t id, const unsigned char* bytes, size_t size)
+{
+    printf("bytes %u ", id);
+    for (size_t index = 0; index < size; index++) printf("%02X", bytes[index]);
+    printf("\n");
 }
 
 static VKAPI_ATTR VkBool32 VKAPI_CALL Validation(VkDebugUtilsMessageSeverityFlagBitsEXT severity, VkDebugUtilsMessageTypeFlagsEXT, const VkDebugUtilsMessengerCallbackDataEXT* data, void*)
@@ -169,10 +214,10 @@ static VkBuffer HostBuffer(const char* call, VkBufferUsageFlags usage, const uns
     return buffer;
 }
 
-static VkImage Image(const char* call, uint32_t width, uint32_t height, VkImageUsageFlags usage, VkImageView* view)
+static VkImage Image(const char* call, uint32_t width, uint32_t height, VkImageUsageFlags usage, VkImageView* view, VkFormat format = VK_FORMAT_R8G8B8A8_UNORM)
 {
     VkImageCreateInfo info = { VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
-    info.imageType = VK_IMAGE_TYPE_2D; info.format = VK_FORMAT_R8G8B8A8_UNORM;
+    info.imageType = VK_IMAGE_TYPE_2D; info.format = format;
     info.extent = { width, height, 1 }; info.mipLevels = 1; info.arrayLayers = 1;
     info.samples = VK_SAMPLE_COUNT_1_BIT; info.tiling = VK_IMAGE_TILING_OPTIMAL; info.usage = usage;
     info.sharingMode = VK_SHARING_MODE_EXCLUSIVE; info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -184,7 +229,7 @@ static VkImage Image(const char* call, uint32_t width, uint32_t height, VkImageU
     if (memory == VK_NULL_HANDLE) return VK_NULL_HANDLE;
     if (!Say(call, vkBindImageMemory(device, image, memory, 0))) return VK_NULL_HANDLE;
     VkImageViewCreateInfo viewInfo = { VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
-    viewInfo.image = image; viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D; viewInfo.format = VK_FORMAT_R8G8B8A8_UNORM;
+    viewInfo.image = image; viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D; viewInfo.format = format;
     viewInfo.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
     if (!Say(call, vkCreateImageView(device, &viewInfo, nullptr, view))) return VK_NULL_HANDLE;
     return image;
@@ -201,7 +246,8 @@ static void Layout(VkCommandBuffer commands, VkImage image, VkImageLayout from, 
     vkCmdPipelineBarrier(commands, source, destination, 0, 0, nullptr, 0, nullptr, 1, &barrier);
 }
 
-static void Draw(const Job& job)
+// The instance, the device and its queue. False where the machine gave none ("device none: ...") or a call failed.
+static bool Open(const Job& job, uint32_t& family, VkQueue& queue)
 {
     // The instance, with the validation layer where the machine has it.
     uint32_t layerCount = 0;
@@ -232,7 +278,7 @@ static void Draw(const Job& job)
     }
     VkInstance instance = VK_NULL_HANDLE;
     VkResult made = vkCreateInstance(&instanceInfo, nullptr, &instance);
-    if (made != VK_SUCCESS) { printf("device none: vkCreateInstance returned %d for Vulkan %u.%u\n", (int)made, job.major, job.minor); return; }
+    if (made != VK_SUCCESS) { printf("device none: vkCreateInstance returned %d for Vulkan %u.%u\n", (int)made, job.major, job.minor); return false; }
     printf("layer %s\n", validation ? "validation" : "none");
     if (validation)
     {
@@ -241,12 +287,11 @@ static void Draw(const Job& job)
         if (create != nullptr) create(instance, &messenger, nullptr, &handle);
     }
 
-    // The first device with a queue that draws, of the Vulkan the shader was built for or a later one.
+    // The first device with a queue that draws (and computes, for a compute program), of the Vulkan the shader was built for or a later one.
     uint32_t deviceCount = 0;
     vkEnumeratePhysicalDevices(instance, &deviceCount, nullptr);
     std::vector<VkPhysicalDevice> devices(deviceCount);
     vkEnumeratePhysicalDevices(instance, &deviceCount, devices.data());
-    uint32_t family = 0;
     std::string seen;
     for (VkPhysicalDevice each : devices)
     {
@@ -254,13 +299,14 @@ static void Draw(const Job& job)
         vkGetPhysicalDeviceProperties(each, &properties);
         seen += std::string(seen.empty() ? "" : ", ") + properties.deviceName + " with Vulkan " + std::to_string(VK_VERSION_MAJOR(properties.apiVersion)) + "." + std::to_string(VK_VERSION_MINOR(properties.apiVersion));
         if (properties.apiVersion < VK_MAKE_VERSION(job.major, job.minor, 0)) continue;
+        const VkQueueFlags needed = job.cs.empty() ? (VkQueueFlags)VK_QUEUE_GRAPHICS_BIT : (VkQueueFlags)(VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT);
         uint32_t familyCount = 0;
         vkGetPhysicalDeviceQueueFamilyProperties(each, &familyCount, nullptr);
         std::vector<VkQueueFamilyProperties> families(familyCount);
         vkGetPhysicalDeviceQueueFamilyProperties(each, &familyCount, families.data());
         for (uint32_t index = 0; index < familyCount && physical == VK_NULL_HANDLE; index++)
         {
-            if ((families[index].queueFlags & VK_QUEUE_GRAPHICS_BIT) != 0) { physical = each; family = index; }
+            if ((families[index].queueFlags & needed) == needed) { physical = each; family = index; }
         }
         if (physical != VK_NULL_HANDLE)
         {
@@ -271,7 +317,7 @@ static void Draw(const Job& job)
     if (physical == VK_NULL_HANDLE)
     {
         printf("device none: no device of this machine has Vulkan %u.%u (%s)\n", job.major, job.minor, seen.empty() ? "it has no Vulkan device" : seen.c_str());
-        return;
+        return false;
     }
 
     float priority = 1;
@@ -279,9 +325,16 @@ static void Draw(const Job& job)
     queueInfo.queueFamilyIndex = family; queueInfo.queueCount = 1; queueInfo.pQueuePriorities = &priority;
     VkDeviceCreateInfo deviceInfo = { VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO };
     deviceInfo.queueCreateInfoCount = 1; deviceInfo.pQueueCreateInfos = &queueInfo;
-    if (!Say("device-create", vkCreateDevice(physical, &deviceInfo, nullptr, &device))) return;
-    VkQueue queue = VK_NULL_HANDLE;
+    if (!Say("device-create", vkCreateDevice(physical, &deviceInfo, nullptr, &device))) return false;
     vkGetDeviceQueue(device, family, 0, &queue);
+    return true;
+}
+
+static void Draw(const Job& job)
+{
+    uint32_t family = 0;
+    VkQueue queue = VK_NULL_HANDLE;
+    if (!Open(job, family, queue)) return;
 
     // The target, its render pass and its framebuffer.
     VkImageView targetView = VK_NULL_HANDLE;
@@ -507,11 +560,235 @@ static void Draw(const Job& job)
     }
 }
 
+// A compute program: the descriptor sets made of what the job names, the pipeline, one dispatch, and what it wrote.
+static void Compute(const Job& job)
+{
+    uint32_t family = 0;
+    VkQueue queue = VK_NULL_HANDLE;
+    if (!Open(job, family, queue)) return;
+
+    VkShaderModuleCreateInfo csInfo = { VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };
+    csInfo.codeSize = job.cs.size(); csInfo.pCode = (const uint32_t*)job.cs.data();
+    VkShaderModule cs = VK_NULL_HANDLE;
+    if (!Say("cs", vkCreateShaderModule(device, &csInfo, nullptr, &cs))) return;
+
+    // The descriptor sets, as a program makes them of the metadata: everything by its set and binding.
+    uint32_t setCount = 0;
+    for (const Buffer& each : job.buffers) if (each.set + 1 > setCount) setCount = each.set + 1;
+    for (const Texture& each : job.textures) if (each.set + 1 > setCount) setCount = each.set + 1;
+    for (const Sampler& each : job.samplers) if (each.set + 1 > setCount) setCount = each.set + 1;
+    for (const Elements& each : job.elements) if (each.set + 1 > setCount) setCount = each.set + 1;
+    for (const Written& each : job.written) if (each.set + 1 > setCount) setCount = each.set + 1;
+    for (const StorageImage& each : job.images) if (each.set + 1 > setCount) setCount = each.set + 1;
+    std::vector<std::vector<VkDescriptorSetLayoutBinding>> bindings(setCount);
+    const VkShaderStageFlags stage = VK_SHADER_STAGE_COMPUTE_BIT;
+    for (const Buffer& each : job.buffers) bindings[each.set].push_back({ each.binding, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, stage, nullptr });
+    for (const Texture& each : job.textures) bindings[each.set].push_back({ each.binding, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, stage, nullptr });
+    for (const Sampler& each : job.samplers) bindings[each.set].push_back({ each.binding, VK_DESCRIPTOR_TYPE_SAMPLER, 1, stage, nullptr });
+    for (const Elements& each : job.elements) bindings[each.set].push_back({ each.binding, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, stage, nullptr });
+    for (const Written& each : job.written) bindings[each.set].push_back({ each.binding, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, stage, nullptr });
+    for (const StorageImage& each : job.images) bindings[each.set].push_back({ each.binding, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, stage, nullptr });
+    std::vector<VkDescriptorSetLayout> setLayouts(setCount);
+    for (uint32_t set = 0; set < setCount; set++)
+    {
+        VkDescriptorSetLayoutCreateInfo info = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
+        info.bindingCount = (uint32_t)bindings[set].size(); info.pBindings = bindings[set].data();
+        if (!Say("set-layout", vkCreateDescriptorSetLayout(device, &info, nullptr, &setLayouts[set]))) return;
+    }
+    VkPipelineLayoutCreateInfo layoutInfo = { VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
+    layoutInfo.setLayoutCount = setCount; layoutInfo.pSetLayouts = setLayouts.data();
+    VkPipelineLayout layout = VK_NULL_HANDLE;
+    if (!Say("layout", vkCreatePipelineLayout(device, &layoutInfo, nullptr, &layout))) return;
+
+    // The pipeline is where Vulkan takes the program with the layout.
+    VkComputePipelineCreateInfo pipelineInfo = { VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO };
+    pipelineInfo.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    pipelineInfo.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT; pipelineInfo.stage.module = cs; pipelineInfo.stage.pName = job.csEntry.c_str();
+    pipelineInfo.layout = layout;
+    VkPipeline pipeline = VK_NULL_HANDLE;
+    if (!Say("pipeline", vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &pipeline))) return;
+
+    // What the program reads and writes.
+    VkDeviceMemory unused = VK_NULL_HANDLE;
+    std::vector<VkBuffer> constants;
+    for (const Buffer& each : job.buffers)
+    {
+        VkBuffer buffer = HostBuffer("constants", VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, each.bytes.data(), each.bytes.size(), each.bytes.size(), &unused);
+        if (buffer == VK_NULL_HANDLE) return;
+        constants.push_back(buffer);
+    }
+    std::vector<VkImage> textures;
+    std::vector<VkImageView> textureViews;
+    std::vector<VkBuffer> textureUploads;
+    for (const Texture& each : job.textures)
+    {
+        VkImageView view = VK_NULL_HANDLE;
+        VkImage image = Image("texture", each.width, each.height, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, &view);
+        if (image == VK_NULL_HANDLE) return;
+        VkBuffer upload = HostBuffer("texture-upload", VK_BUFFER_USAGE_TRANSFER_SRC_BIT, each.bytes.data(), each.bytes.size(), each.bytes.size(), &unused);
+        if (upload == VK_NULL_HANDLE) return;
+        textures.push_back(image); textureViews.push_back(view); textureUploads.push_back(upload);
+    }
+    std::vector<VkSampler> samplers;
+    for (size_t index = 0; index < job.samplers.size(); index++)
+    {
+        VkSamplerCreateInfo info = { VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO };
+        info.magFilter = VK_FILTER_NEAREST; info.minFilter = VK_FILTER_NEAREST; info.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+        info.addressModeU = info.addressModeV = info.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        info.maxLod = VK_LOD_CLAMP_NONE;
+        VkSampler sampler = VK_NULL_HANDLE;
+        if (!Say("sampler", vkCreateSampler(device, &info, nullptr, &sampler))) return;
+        samplers.push_back(sampler);
+    }
+    std::vector<VkBuffer> elements;
+    for (const Elements& each : job.elements)
+    {
+        VkBuffer buffer = HostBuffer("elements", VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, each.bytes.data(), each.bytes.size(), each.bytes.size(), &unused);
+        if (buffer == VK_NULL_HANDLE) return;
+        elements.push_back(buffer);
+    }
+    std::vector<VkBuffer> written;
+    std::vector<VkDeviceMemory> writtenMemory;
+    for (const Written& each : job.written)
+    {
+        VkDeviceMemory memory = VK_NULL_HANDLE;
+        VkBuffer buffer = HostBuffer("written", VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, each.bytes.data(), each.bytes.size(), each.bytes.size(), &memory);
+        if (buffer == VK_NULL_HANDLE) return;
+        written.push_back(buffer); writtenMemory.push_back(memory);
+    }
+    std::vector<VkImage> images;
+    std::vector<VkImageView> imageViews;
+    std::vector<VkBuffer> imageUploads, imageCopies;
+    std::vector<VkDeviceMemory> imageMemory;
+    for (const StorageImage& each : job.images)
+    {
+        uint32_t texel = 0;
+        VkFormat format = FormatOf(each.format, &texel);
+        VkImageView view = VK_NULL_HANDLE;
+        VkImage image = Image("image", each.width, each.height, VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, &view, format);
+        if (image == VK_NULL_HANDLE) return;
+        VkBuffer upload = HostBuffer("image-upload", VK_BUFFER_USAGE_TRANSFER_SRC_BIT, each.bytes.data(), each.bytes.size(), each.bytes.size(), &unused);
+        if (upload == VK_NULL_HANDLE) return;
+        VkDeviceMemory memory = VK_NULL_HANDLE;
+        VkBuffer copy = HostBuffer("copy", VK_BUFFER_USAGE_TRANSFER_DST_BIT, nullptr, 0, (VkDeviceSize)each.width * each.height * texel, &memory);
+        if (copy == VK_NULL_HANDLE) return;
+        images.push_back(image); imageViews.push_back(view); imageUploads.push_back(upload); imageCopies.push_back(copy); imageMemory.push_back(memory);
+    }
+
+    std::vector<VkDescriptorSet> sets(setCount);
+    if (setCount > 0)
+    {
+        std::vector<VkDescriptorPoolSize> sizes;
+        if (!job.buffers.empty()) sizes.push_back({ VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, (uint32_t)job.buffers.size() });
+        if (!job.textures.empty()) sizes.push_back({ VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, (uint32_t)job.textures.size() });
+        if (!job.samplers.empty()) sizes.push_back({ VK_DESCRIPTOR_TYPE_SAMPLER, (uint32_t)job.samplers.size() });
+        if (!job.elements.empty() || !job.written.empty()) sizes.push_back({ VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, (uint32_t)(job.elements.size() + job.written.size()) });
+        if (!job.images.empty()) sizes.push_back({ VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, (uint32_t)job.images.size() });
+        VkDescriptorPoolCreateInfo poolInfo = { VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
+        poolInfo.maxSets = setCount; poolInfo.poolSizeCount = (uint32_t)sizes.size(); poolInfo.pPoolSizes = sizes.data();
+        VkDescriptorPool pool = VK_NULL_HANDLE;
+        if (!Say("pool", vkCreateDescriptorPool(device, &poolInfo, nullptr, &pool))) return;
+        VkDescriptorSetAllocateInfo allocate = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO };
+        allocate.descriptorPool = pool; allocate.descriptorSetCount = setCount; allocate.pSetLayouts = setLayouts.data();
+        if (!Say("sets", vkAllocateDescriptorSets(device, &allocate, sets.data()))) return;
+
+        auto bufferAt = [&](uint32_t set, uint32_t binding, VkDescriptorType type, VkBuffer buffer)
+        {
+            VkDescriptorBufferInfo info = { buffer, 0, VK_WHOLE_SIZE };
+            VkWriteDescriptorSet write = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET };
+            write.dstSet = sets[set]; write.dstBinding = binding; write.descriptorCount = 1; write.descriptorType = type; write.pBufferInfo = &info;
+            vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+        };
+        auto imageAt = [&](uint32_t set, uint32_t binding, VkDescriptorType type, VkSampler sampler, VkImageView view, VkImageLayout imageLayout)
+        {
+            VkDescriptorImageInfo info = { sampler, view, imageLayout };
+            VkWriteDescriptorSet write = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET };
+            write.dstSet = sets[set]; write.dstBinding = binding; write.descriptorCount = 1; write.descriptorType = type; write.pImageInfo = &info;
+            vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+        };
+        for (size_t index = 0; index < job.buffers.size(); index++) bufferAt(job.buffers[index].set, job.buffers[index].binding, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, constants[index]);
+        for (size_t index = 0; index < job.elements.size(); index++) bufferAt(job.elements[index].set, job.elements[index].binding, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, elements[index]);
+        for (size_t index = 0; index < job.written.size(); index++) bufferAt(job.written[index].set, job.written[index].binding, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, written[index]);
+        for (size_t index = 0; index < job.textures.size(); index++) imageAt(job.textures[index].set, job.textures[index].binding, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_NULL_HANDLE, textureViews[index], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        for (size_t index = 0; index < job.samplers.size(); index++) imageAt(job.samplers[index].set, job.samplers[index].binding, VK_DESCRIPTOR_TYPE_SAMPLER, samplers[index], VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED);
+        for (size_t index = 0; index < job.images.size(); index++) imageAt(job.images[index].set, job.images[index].binding, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_NULL_HANDLE, imageViews[index], VK_IMAGE_LAYOUT_GENERAL);
+    }
+
+    VkCommandPoolCreateInfo commandPoolInfo = { VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO };
+    commandPoolInfo.queueFamilyIndex = family;
+    VkCommandPool commandPool = VK_NULL_HANDLE;
+    if (!Say("commands", vkCreateCommandPool(device, &commandPoolInfo, nullptr, &commandPool))) return;
+    VkCommandBufferAllocateInfo commandInfo = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO };
+    commandInfo.commandPool = commandPool; commandInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY; commandInfo.commandBufferCount = 1;
+    VkCommandBuffer commands = VK_NULL_HANDLE;
+    if (!Say("commands", vkAllocateCommandBuffers(device, &commandInfo, &commands))) return;
+    VkCommandBufferBeginInfo begin = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
+    if (!Say("begin", vkBeginCommandBuffer(commands, &begin))) return;
+
+    for (size_t index = 0; index < job.textures.size(); index++)
+    {
+        Layout(commands, textures[index], VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+        VkBufferImageCopy region = {};
+        region.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+        region.imageExtent = { job.textures[index].width, job.textures[index].height, 1 };
+        vkCmdCopyBufferToImage(commands, textureUploads[index], textures[index], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+        Layout(commands, textures[index], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
+            VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+    }
+    // An image the program writes is in the general layout while it runs.
+    for (size_t index = 0; index < job.images.size(); index++)
+    {
+        Layout(commands, images[index], VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+        VkBufferImageCopy region = {};
+        region.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+        region.imageExtent = { job.images[index].width, job.images[index].height, 1 };
+        vkCmdCopyBufferToImage(commands, imageUploads[index], images[index], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+        Layout(commands, images[index], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
+            VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+    }
+
+    vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
+    if (setCount > 0) vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, setCount, sets.data(), 0, nullptr);
+    vkCmdDispatch(commands, job.groups[0], job.groups[1], job.groups[2]);
+
+    for (size_t index = 0; index < job.images.size(); index++)
+    {
+        Layout(commands, images[index], VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT,
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+        VkBufferImageCopy whole = {};
+        whole.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+        whole.imageExtent = { job.images[index].width, job.images[index].height, 1 };
+        vkCmdCopyImageToBuffer(commands, images[index], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, imageCopies[index], 1, &whole);
+    }
+    if (!Say("end", vkEndCommandBuffer(commands))) return;
+
+    VkSubmitInfo submit = { VK_STRUCTURE_TYPE_SUBMIT_INFO };
+    submit.commandBufferCount = 1; submit.pCommandBuffers = &commands;
+    if (!Say("dispatch", vkQueueSubmit(queue, 1, &submit, VK_NULL_HANDLE))) return;
+    if (!Say("wait", vkQueueWaitIdle(queue))) return;
+
+    for (size_t index = 0; index < job.written.size(); index++)
+    {
+        void* mapped = nullptr;
+        if (!Say("map", vkMapMemory(device, writtenMemory[index], 0, VK_WHOLE_SIZE, 0, &mapped))) return;
+        SayBytes(job.written[index].id, (const unsigned char*)mapped, job.written[index].bytes.size());
+        vkUnmapMemory(device, writtenMemory[index]);
+    }
+    for (size_t index = 0; index < job.images.size(); index++)
+    {
+        void* mapped = nullptr;
+        if (!Say("map", vkMapMemory(device, imageMemory[index], 0, VK_WHOLE_SIZE, 0, &mapped))) return;
+        SayBytes(job.images[index].id, (const unsigned char*)mapped, job.images[index].bytes.size());
+        vkUnmapMemory(device, imageMemory[index]);
+    }
+}
+
 int main(int argc, char** argv)
 {
     if (argc != 2) { printf("failed: the program takes the file of a job\n"); return 2; }
     Job job = Read(argv[1]);
-    Draw(job);
+    if (!job.cs.empty()) Compute(job);
+    else Draw(job);
     if (!failed) printf("done\n");
     fflush(stdout);
     // The objects are given back by the end of the process.

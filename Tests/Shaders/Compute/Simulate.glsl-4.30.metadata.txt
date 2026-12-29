@@ -1,0 +1,21 @@
+shader Simulate (glsl 4.30, OpenGL 4.3)
+stage compute: main, 430 core, groups of 64 by 1 by 1
+constant buffer Frame: slot 1, 32 bytes, compute
+  Gravity: float3, offset 0, 12 bytes, compute
+  Delta: float, offset 12, 4 bytes, compute
+  Count: uint, offset 16, 4 bytes, compute
+constants: slot 0, 16 bytes
+  Damping: float, offset 0, 4 bytes, compute, default 00 00 00 3F
+  Edges: int, offset 4, 4 bytes, compute, default 01 00 00 00
+buffer Before: read, slot 0, 32 bytes an element, compute
+  Position: float3, offset 0, 12 bytes, compute
+  Life: float, offset 12, 4 bytes, compute
+  Velocity: float3, offset 16, 12 bytes, compute
+  Seed: uint, offset 28, 4 bytes, compute
+buffer After: read and written, slot 1, 32 bytes an element, compute
+  Position: float3, offset 0, 12 bytes, compute
+  Life: float, offset 12, 4 bytes, compute
+  Velocity: float3, offset 16, 12 bytes, compute
+  Seed: uint, offset 28, 4 bytes, compute
+buffer Alive: read and written, slot 2, 4 bytes an element, compute
+  (the element): uint, offset 0, 4 bytes, compute

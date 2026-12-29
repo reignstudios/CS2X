@@ -82,8 +82,10 @@ public sealed class HlslVulkanBindings
     {
         var registers = new List<(string, int, int)>();
         foreach (ShaderConstantBuffer buffer in metadata.ConstantBuffers ?? Array.Empty<ShaderConstantBuffer>()) registers.Add((Register('b', buffer.Slot), buffer.Set, buffer.Binding));
-        foreach (ShaderTextureInfo texture in metadata.Textures ?? Array.Empty<ShaderTextureInfo>()) registers.Add((Register('t', texture.Slot), texture.Set, texture.Binding));
+        // What a shader writes has a u register, and what it reads a t register.
+        foreach (ShaderTextureInfo texture in metadata.Textures ?? Array.Empty<ShaderTextureInfo>()) registers.Add((Register(texture.Access == ShaderAccess.Read ? 't' : 'u', texture.Slot), texture.Set, texture.Binding));
         foreach (ShaderSamplerInfo sampler in metadata.Samplers ?? Array.Empty<ShaderSamplerInfo>()) registers.Add((Register('s', sampler.Slot), sampler.Set, sampler.Binding));
+        foreach (ShaderBufferInfo buffer in metadata.Buffers ?? Array.Empty<ShaderBufferInfo>()) registers.Add((Register(buffer.Access == ShaderAccess.Read ? 't' : 'u', buffer.Slot), buffer.Set, buffer.Binding));
         return new HlslVulkanBindings(registers, metadata.ConstantsBinding >= 0 ? (metadata.ConstantsSet, metadata.ConstantsBinding) : null, metadata.ApiMinor);
     }
 

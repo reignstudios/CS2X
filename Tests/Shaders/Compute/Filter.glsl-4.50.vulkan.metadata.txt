@@ -1,0 +1,11 @@
+shader Filter (glsl 4.50, Vulkan 1.0)
+stage compute: main, 450 core, groups of 8 by 8 by 1
+constants: slot 0, set 0 binding 0, 32 bytes
+  TexelSize: float2, offset 0, 8 bytes, compute
+  Tint: float4, offset 16, 16 bytes, compute, default 00 00 80 3F 00 00 00 3F 00 00 80 3E 00 00 80 3F
+texture Source: Texture2D, slot 0, set 0 binding 1, compute
+texture Target: Texture2D, written, Rgba32Float, slot 0, set 0 binding 3, compute
+texture Small: Texture2D, written, Rgba8Unorm, slot 1, set 0 binding 4, compute
+texture Luma: Texture2D, read and written, R32Float, slot 2, set 0 binding 5, compute
+texture Hits: Texture2D, read and written, R32UInt, slot 3, set 0 binding 6, compute
+sampler Linear: slot 0, set 0 binding 2, compute

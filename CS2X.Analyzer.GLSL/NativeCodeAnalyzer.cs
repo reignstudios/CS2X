@@ -5,13 +5,13 @@ using Microsoft.CodeAnalysis.Diagnostics;
 namespace CS2X.Analyzer.GLSL;
 
 /// <summary>
-/// Rejects an extern member that has no [CS2X.Native] attribute (CS2X1040). An extern member is
+/// Rejects an extern member that has neither a [CS2X.Glsl] nor a [CS2X.Native] attribute (CS2X1040). An extern member is
 /// what its attribute names in GLSL: a function, a type or an operator of GLSL.
 /// The core library declares most of them, and a project can declare its own: CS2X writes what
 /// the attribute says and does not check that GLSL has it. Without the attribute there is
 /// nothing to write.
 ///
-/// Rejects an extern constructor of a type that has no [CS2X.Native] attribute as well
+/// Rejects an extern constructor of a type that has neither of the two as well
 /// (CS2X1041): what such a constructor makes is a value of the target, and only the type can
 /// say what that is.
 ///
@@ -50,12 +50,15 @@ public sealed class NativeCodeAnalyzer : DiagnosticAnalyzer
         }
     }
 
-    /// <summary>[CS2X.Native("...")] on the member, or on the property of an accessor.</summary>
+    /// <summary>
+    /// [CS2X.Glsl("...")] or [CS2X.Native("...")] on the member, or on the property of an accessor:
+    /// what it is in GLSL, or in every shader language.
+    /// </summary>
     private static bool HasNativeName(ISymbol symbol)
     {
         foreach (AttributeData attribute in symbol.GetAttributes())
         {
-            if (attribute.AttributeClass is { Name: "NativeAttribute", ContainingNamespace: { Name: "CS2X", ContainingNamespace.IsGlobalNamespace: true } }) return true;
+            if (attribute.AttributeClass is { Name: "GlslAttribute" or "NativeAttribute", ContainingNamespace: { Name: "CS2X", ContainingNamespace.IsGlobalNamespace: true } }) return true;
         }
         return false;
     }

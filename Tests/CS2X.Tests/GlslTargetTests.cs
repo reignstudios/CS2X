@@ -119,7 +119,7 @@ public sealed class GlslTargetTests
                 ShaderStageInfo stage = Assert.Single(binary.Metadata.Stages, each => each.Stage == source.Stage);
                 Assert.Equal("main", stage.EntryPoint);
                 Assert.Equal(language.Directive, stage.Profile);
-                Assert.EndsWith(source.Stage == ShaderStage.Vertex ? ".vert" : ".frag", source.File);
+                Assert.EndsWith(source.Stage switch { ShaderStage.Vertex => ".vert", ShaderStage.Pixel => ".frag", _ => ".comp" }, source.File);
             }
         }
     }
@@ -146,12 +146,13 @@ public sealed class GlslTargetTests
             {
                 string? vertex = shader.Sources.FirstOrDefault(source => source.Stage == ShaderStage.Vertex)?.Text;
                 string? pixel = shader.Sources.FirstOrDefault(source => source.Stage == ShaderStage.Pixel)?.Text;
+                string? compute = shader.Sources.FirstOrDefault(source => source.Stage == ShaderStage.Compute)?.Text;
 
                 // Where the source of a version cannot give an input or a color its number, the program does, by the
                 // name and the number the metadata has, before it links: what a program that draws with the shader does.
                 (string Name, int Location)[] inputs = (shader.Metadata.VertexInputs ?? Array.Empty<ShaderElement>()).Select(input => ("in_" + input.Name, input.Location)).ToArray();
                 (string Name, int Location)[] colors = Colors(shader.Metadata);
-                GlProgramResult program = driver.Build(vertex, pixel, language.HasLocations ? null : inputs, language.HasLocations || !language.HasInAndOut ? null : colors, colors.Select(color => color.Name).ToArray());
+                GlProgramResult program = driver.Build(vertex, pixel, language.HasLocations ? null : inputs, language.HasLocations || !language.HasInAndOut ? null : colors, colors.Select(color => color.Name).ToArray(), compute);
 
                 // A shader that asks for an extension is one for the hardware that has it, and this driver may not: one
                 // it refuses is no failure where the driver does not name the extension. (A driver may take an extension
@@ -172,8 +173,16 @@ public sealed class GlslTargetTests
         foreach ((GlslShaderOutput shader, GlProgramResult result, string driver) in results)
         {
             Assert.True(result.Error == null, $"{shader.Name}, {version}, {driver}: {result.Error}");
-            if (shader.Sources.Count < 2) continue;
             ShaderMetadataDesc metadata = shader.Metadata;
+            if (metadata.Stages.FirstOrDefault(stage => stage.Stage == ShaderStage.Compute) is { EntryPoint: not null } computed)
+            {
+                // A compute function is a program by itself, and the driver has the threads of a group the metadata has.
+                Assert.Equal(new[] { computed.GroupSizeX, computed.GroupSizeY, computed.GroupSizeZ }, result.WorkGroupSize);
+            }
+            else if (shader.Sources.Count < 2)
+            {
+                continue;
+            }
 
             // Every input the program reads is at the number the metadata has for it, and every color at its target.
             foreach ((string name, int location) in result.Attributes)
@@ -225,10 +234,36 @@ public sealed class GlslTargetTests
                 Assert.True(expected == actual, $"{shader.Name}, {version}, {name}: the metadata has\n{expected}\nand the driver ({driver}) has\n{actual}");
             }
 
-            // What is left is the textures, under the names the metadata has.
+            // What is left is the textures, those a shader writes too, under the names the metadata has.
             string[] textures = (metadata.Textures ?? Array.Empty<ShaderTextureInfo>()).Select(texture => texture.Name).ToArray();
             Assert.All(result.Uniforms, uniform => Assert.Contains(uniform, textures));
+
+            // The buffers of elements are the shader storage blocks of the program: each at the binding point the metadata has as
+            // its slot, with the elements as far apart and every value of an element where the metadata says.
+            ShaderBufferInfo[] buffers = (metadata.Buffers ?? Array.Empty<ShaderBufferInfo>()).Where(buffer => buffer.Stages != ShaderStages.None).ToArray();
+            Assert.Equal(buffers.Select(buffer => buffer.Name).OrderBy(name => name, StringComparer.Ordinal), result.StorageBlocks.Keys.OrderBy(name => name, StringComparer.Ordinal));
+            foreach (ShaderBufferInfo buffer in buffers)
+            {
+                GlStorageBlock block = result.StorageBlocks[buffer.Name];
+                Assert.True(block.Binding == buffer.Slot, $"{shader.Name}, {version}: the buffer '{buffer.Name}' is at binding point {block.Binding} in the driver and has slot {buffer.Slot} in the metadata");
+                Assert.True(block.Stride == buffer.Stride, $"{shader.Name}, {version}: the elements of '{buffer.Name}' are {block.Stride} bytes apart in the driver and {buffer.Stride} in the metadata");
+
+                // The driver lists the first element of the array of the block: "Particles_[0].Inside.Color" is "Inside.Color",
+                // and "Heights_[0]" an element that is one value.
+                string expected = Places(buffer.Fields.Select(field => (field.Name, field.Offset)));
+                string actual = Places(block.Offsets.Select(member => (ConstantName(ElementPath(member.Key)), member.Value)));
+                Assert.True(expected == actual, $"{shader.Name}, {version}, {buffer.Name}: the metadata has\n{expected}\nand the driver ({driver}) has\n{actual}");
+            }
         }
+    }
+
+    /// <summary>The path to a value in an element, from the name a driver lists a variable of a shader storage block by: what follows the first element of the array of the block.</summary>
+    private static string ElementPath(string listed)
+    {
+        int first = listed.IndexOf("[0]", StringComparison.Ordinal);
+        Assert.True(first >= 0, listed);
+        string path = listed.Substring(first + 3);
+        return path.StartsWith(".", StringComparison.Ordinal) ? path.Substring(1) : path;
     }
 
     /// <summary>The colors a pixel function writes, as the names its stage has for them and the numbers of their targets.</summary>
@@ -688,6 +723,33 @@ public sealed class GlslTargetTests
     public void What_no_shader_can_be_is_refused_as_the_HLSL_target_refuses_it(string name)
     {
         foreach (string version in new[] { "glsl-3.30", "glsl-es-3.00", "glsl-4.60" }) AssertReportsExactly("Diagnostics/" + name, version);
+    }
+
+    /// <summary>What a compute function cannot be, in the versions that have one: the lines the HLSL target reports, with the same errors.</summary>
+    [Fact]
+    public void What_no_compute_function_can_be_is_refused_as_the_HLSL_target_refuses_it()
+    {
+        foreach (string version in new[] { "glsl-4.30", "glsl-es-3.10", "glsl-4.60" }) AssertReportsExactly("Diagnostics/Compute", version);
+    }
+
+    /// <summary>What a buffer of elements and a texture that is written cannot be, in the versions that have them: the lines the HLSL target reports, with the same errors.</summary>
+    [Fact]
+    public void What_no_buffer_and_no_written_texture_can_be_is_refused_as_the_HLSL_target_refuses_it()
+    {
+        foreach (string version in new[] { "glsl-4.30", "glsl-4.60", "glsl-es-3.10" }) AssertReportsExactly("Diagnostics/Buffers", version);
+    }
+
+    /// <summary>
+    /// A member that says what it is in HLSL and in the Metal Shading Language alone has no name
+    /// in GLSL: a build for GLSL reads [Glsl], and [Native] where a member has none.
+    /// </summary>
+    [Fact]
+    public void A_name_for_the_other_languages_alone_is_no_name()
+    {
+        foreach (string version in new[] { "glsl-1.10", "glsl-3.30", "glsl-es-3.00" }) AssertReportsExactly("GlslDiagnostics/NativeNames", version);
+        AssertReports("GlslDiagnostics/NativeNames", "glsl-3.30", "CS2X1040",
+            "'Names.Other(float)' is extern and has neither a [CS2X.Glsl(\"...\")] nor a [CS2X.Native(\"...\")] attribute, so the CS2X GLSL target has nothing to write for it: name what it is in GLSL with [CS2X.Glsl], or in every shader language with [CS2X.Native], or give it a body");
+        AssertReports("GlslDiagnostics/NativeNames", "glsl-3.30", "CS2X1041", "give the type a [CS2X.Glsl(\"...\")] or a [CS2X.Native(\"...\")] attribute that names what it is in GLSL");
     }
 
     [Fact]

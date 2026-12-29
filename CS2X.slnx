@@ -74,6 +74,10 @@
   <Folder Name="/Tests/Shaders/">
     <File Path="Tests/Shaders/Directory.Build.props" />
     <Project Path="Tests/Shaders/Arrays/Arrays.csproj" />
+    <Project Path="Tests/Shaders/Buffers/Buffers.csproj" />
+    <Project Path="Tests/Shaders/BuffersWritten/BuffersWritten.csproj" />
+    <Project Path="Tests/Shaders/Compute/Compute.csproj" />
+    <Project Path="Tests/Shaders/ComputeRun/ComputeRun.csproj" />
     <Project Path="Tests/Shaders/Draw/Draw.csproj" />
     <Project Path="Tests/Shaders/Features/Features.csproj" />
     <Project Path="Tests/Shaders/Language/Language.csproj" />

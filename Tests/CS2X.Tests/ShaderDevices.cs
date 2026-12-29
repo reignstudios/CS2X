@@ -48,7 +48,36 @@ internal static class ShaderDevices
     }
 
     /// <summary>What the device did: the calls it answered, in order, and the pixel in the middle of what was drawn (red, green, blue, alpha).</summary>
-    public sealed record Drawn(IReadOnlyList<string> Calls, byte[]? Pixel, string Device, string Log);
+    public sealed record Drawn(IReadOnlyList<string> Calls, byte[]? Pixel, string Device, string Log)
+    {
+        /// <summary>What a compute function wrote, by the number the job gave each buffer and texture.</summary>
+        public Dictionary<int, byte[]> Bytes { get; } = new();
+    }
+
+    /// <summary>What a test gives a compute function to run with. A test fills the buffers by the metadata of the shader, as a program does.</summary>
+    public sealed class ComputeScene
+    {
+        /// <summary>The bytes of a constant by its name. A constant that is not named has its default value, else zero.</summary>
+        public Dictionary<string, byte[]> Constants { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>The bytes a buffer of elements starts with, by its name: its elements one after the other, each as long as the stride of the metadata.</summary>
+        public Dictionary<string, byte[]> Buffers { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>The texels a texture starts with, by its name, row by row: R8G8B8A8 for one the function reads, the format of the metadata for one it writes.</summary>
+        public Dictionary<string, byte[]> Textures { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>The width and the height of every texture.</summary>
+        public int Width { get; init; }
+        public int Height { get; init; }
+
+        /// <summary>The groups that run, in each direction.</summary>
+        public int GroupsX { get; init; } = 1;
+        public int GroupsY { get; init; } = 1;
+        public int GroupsZ { get; init; } = 1;
+    }
+
+    /// <summary>What a compute function did on a device: the calls the device answered, and what the function wrote into each buffer and texture, by its name.</summary>
+    public sealed record Computed(IReadOnlyList<string> Calls, IReadOnlyDictionary<string, byte[]> Written, string Device, string Log);
 
     // ---------------------------------------------------------------------------------------------
     // What every API is given
@@ -95,6 +124,46 @@ internal static class ShaderDevices
             else if (constant.DefaultValue is { Length: > 0 }) Array.Copy(constant.DefaultValue, 0, bytes, constant.Offset, Math.Min(constant.Size, constant.DefaultValue.Length));
         }
         return bytes;
+    }
+
+    /// <summary>The bytes of a buffer of constants for a compute function, by the offsets of the metadata.</summary>
+    private static byte[] Buffer(ShaderConstant[] constants, int size, ComputeScene scene)
+    {
+        var bytes = new byte[size];
+        foreach (ShaderConstant constant in constants)
+        {
+            byte[]? given = scene.Constants.TryGetValue(constant.Name, out byte[]? named) ? named : constant.DefaultValue;
+            if (given is { Length: > 0 }) Array.Copy(given, 0, bytes, constant.Offset, Math.Min(constant.Size, given.Length));
+        }
+        return bytes;
+    }
+
+    /// <summary>The format of a texture that is written, as a job names it.</summary>
+    private static string FormatWord(ShaderTextureFormat format) => format switch
+    {
+        ShaderTextureFormat.R32Float => "r32f",
+        ShaderTextureFormat.R32Int => "r32i",
+        ShaderTextureFormat.R32UInt => "r32ui",
+        ShaderTextureFormat.Rgba32Float => "rgba32f",
+        ShaderTextureFormat.Rgba8Unorm => "rgba8",
+        _ => throw new NotSupportedException("The programs that run a compute function have no texture of the format " + format + ".")
+    };
+
+    private static byte[] Given(Dictionary<string, byte[]> bytes, string name)
+    {
+        Assert.True(bytes.TryGetValue(name, out byte[]? given), "The test gives '" + name + "' nothing to start with.");
+        return given!;
+    }
+
+    private static Computed Named(Drawn run, List<string> names)
+    {
+        var written = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+        for (int id = 0; id < names.Count; id++)
+        {
+            Assert.True(run.Bytes.TryGetValue(id, out byte[]? bytes), "The device did not say what the function wrote into '" + names[id] + "'.\n" + run.Log);
+            written.Add(names[id], bytes!);
+        }
+        return new Computed(run.Calls, written, run.Device, run.Log);
     }
 
     private static byte[] Texels(Scene scene)
@@ -168,15 +237,21 @@ internal static class ShaderDevices
 
         byte[]? pixel = null;
         var calls = new List<string>();
+        var bytes = new Dictionary<int, byte[]>();
         string device = "";
         foreach (string line in lines)
         {
             string[] words = line.Split(' ');
             if (words[0] == "pixel") pixel = words.Skip(3).Select(word => byte.Parse(word, CultureInfo.InvariantCulture)).ToArray();
             else if (words[0] == "device") device = line.Substring("device ".Length);
+            else if (words[0] == "bytes" && words.Length == 3) bytes[int.Parse(words[1], CultureInfo.InvariantCulture)] = Convert.FromHexString(words[2]);
             else if (words.Length == 2 && words[0] != "layer") calls.Add(words[0]);
         }
-        return new Drawn(calls, pixel, device, log);
+        // The lines the device does not have to answer are not what a compute function wrote.
+        log = string.Join("\n", lines.Where(line => !line.StartsWith("bytes ", StringComparison.Ordinal)));
+        var drawn = new Drawn(calls, pixel, device, log);
+        foreach ((int id, byte[] written) in bytes) drawn.Bytes.Add(id, written);
+        return drawn;
     }
 
     private static string Save(string directory, string name, byte[] bytes)
@@ -227,6 +302,51 @@ internal static class ShaderDevices
         foreach (ShaderSamplerInfo sampler in metadata.Samplers) job.Append("sampler ").Append(Number(sampler.Slot)).Append('\n');
         job.Append("pixel ").Append(Number(Size / 2)).Append(' ').Append(Number(Size / 2)).Append('\n');
         return Run(program, directory, job, "Direct3D " + api);
+    }
+
+    /// <summary>Runs the compute function of a shader for Direct3D 11 or 12 on a device of the Direct3D it was built for.</summary>
+    public static Computed Direct3DCompute(ShaderBinary shader, string directory, ComputeScene scene)
+    {
+        ShaderMetadata metadata = shader.Metadata;
+        Assert.True(metadata.Api == ShaderApi.Direct3D && metadata.ApiMajor >= 11, "The shader is for " + metadata.Api + " " + metadata.ApiMajor + ".");
+        string program = ProgramOf(Direct3DChecker, "direct3d.cpp");
+        Directory.CreateDirectory(directory);
+        string api = Number(metadata.ApiMajor);
+
+        var job = new StringBuilder();
+        job.Append("api ").Append(api).Append('\n');
+        Assert.True(shader.TryGetProgram(ShaderStage.Compute, out byte[] compute));
+        job.Append("cs ").Append(Save(directory, "compute.bin", compute)).Append('\n');
+        if (metadata.ConstantsSize > 0)
+        {
+            Assert.True(metadata.ConstantsSlot >= 0, "The loose constants have no slot.");
+            job.Append("buffer ").Append(Number(metadata.ConstantsSlot)).Append(' ').Append(Save(directory, "globals.bin", Buffer(metadata.Constants, metadata.ConstantsSize, scene))).Append('\n');
+        }
+        foreach (ShaderConstantBuffer buffer in metadata.ConstantBuffers)
+        {
+            job.Append("buffer ").Append(Number(buffer.Slot)).Append(' ').Append(Save(directory, "buffer-" + buffer.Name + ".bin", Buffer(buffer.Constants, buffer.Size, scene))).Append('\n');
+        }
+        foreach (ShaderSamplerInfo sampler in metadata.Samplers) job.Append("sampler ").Append(Number(sampler.Slot)).Append('\n');
+
+        // What is read has a register of the textures, and what is written one of its own kind: the slot of the metadata is that number.
+        var names = new List<string>();
+        foreach (ShaderBufferInfo buffer in metadata.Buffers)
+        {
+            string file = Save(directory, "elements-" + buffer.Name + ".bin", Given(scene.Buffers, buffer.Name));
+            if (buffer.Access == ShaderAccess.Read) job.Append("elements ").Append(Number(buffer.Slot)).Append(' ').Append(Number(buffer.Stride)).Append(' ').Append(file).Append('\n');
+            else job.Append("written ").Append(Number(names.Count)).Append(' ').Append(Number(buffer.Slot)).Append(' ').Append(Number(buffer.Stride)).Append(' ').Append(file).Append('\n');
+            if (buffer.Access != ShaderAccess.Read) names.Add(buffer.Name);
+        }
+        foreach (ShaderTextureInfo texture in metadata.Textures)
+        {
+            string file = Save(directory, "texture-" + texture.Name + ".bin", Given(scene.Textures, texture.Name));
+            string size = Number(scene.Width) + " " + Number(scene.Height);
+            if (texture.Access == ShaderAccess.Read) job.Append("texture ").Append(Number(texture.Slot)).Append(' ').Append(size).Append(' ').Append(file).Append('\n');
+            else job.Append("image ").Append(Number(names.Count)).Append(' ').Append(Number(texture.Slot)).Append(' ').Append(size).Append(' ').Append(FormatWord(texture.Format)).Append(' ').Append(file).Append('\n');
+            if (texture.Access != ShaderAccess.Read) names.Add(texture.Name);
+        }
+        job.Append("dispatch ").Append(Number(scene.GroupsX)).Append(' ').Append(Number(scene.GroupsY)).Append(' ').Append(Number(scene.GroupsZ)).Append('\n');
+        return Named(Run(program, directory, job, "Direct3D " + api), names);
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -282,9 +402,97 @@ internal static class ShaderDevices
         return drawn;
     }
 
+    /// <summary>Runs the compute function of a shader for Vulkan on a device of the Vulkan it was built for, or a later one.</summary>
+    public static Computed VulkanCompute(ShaderBinary shader, string directory, ComputeScene scene)
+    {
+        ShaderMetadata metadata = shader.Metadata;
+        Assert.True(metadata.Api == ShaderApi.Vulkan, "The shader is for " + metadata.Api + ".");
+        string program = ProgramOf(VulkanChecker, "vulkan.cpp");
+        Directory.CreateDirectory(directory);
+
+        var job = new StringBuilder();
+        job.Append("api ").Append(Number(metadata.ApiMajor)).Append(' ').Append(Number(metadata.ApiMinor)).Append('\n');
+        Assert.True(shader.TryGetProgram(ShaderStage.Compute, out byte[] compute));
+        Assert.True(metadata.TryGetStage(ShaderStage.Compute, out ShaderStageInfo stage));
+        job.Append("cs ").Append(stage.EntryPoint).Append(' ').Append(Save(directory, "compute.spv", compute)).Append('\n');
+        if (metadata.ConstantsSize > 0)
+        {
+            Assert.True(metadata.ConstantsSet >= 0 && metadata.ConstantsBinding >= 0, "The loose constants have no set and binding.");
+            job.Append("buffer ").Append(Number(metadata.ConstantsSet)).Append(' ').Append(Number(metadata.ConstantsBinding)).Append(' ')
+                .Append(Save(directory, "globals.bin", Buffer(metadata.Constants, metadata.ConstantsSize, scene))).Append('\n');
+        }
+        foreach (ShaderConstantBuffer buffer in metadata.ConstantBuffers)
+        {
+            job.Append("buffer ").Append(Number(buffer.Set)).Append(' ').Append(Number(buffer.Binding)).Append(' ')
+                .Append(Save(directory, "buffer-" + buffer.Name + ".bin", Buffer(buffer.Constants, buffer.Size, scene))).Append('\n');
+        }
+        foreach (ShaderSamplerInfo sampler in metadata.Samplers) job.Append("sampler ").Append(Number(sampler.Set)).Append(' ').Append(Number(sampler.Binding)).Append('\n');
+
+        var names = new List<string>();
+        foreach (ShaderBufferInfo buffer in metadata.Buffers)
+        {
+            string file = Save(directory, "elements-" + buffer.Name + ".bin", Given(scene.Buffers, buffer.Name));
+            string place = Number(buffer.Set) + " " + Number(buffer.Binding);
+            if (buffer.Access == ShaderAccess.Read) job.Append("elements ").Append(place).Append(' ').Append(file).Append('\n');
+            else job.Append("written ").Append(Number(names.Count)).Append(' ').Append(place).Append(' ').Append(file).Append('\n');
+            if (buffer.Access != ShaderAccess.Read) names.Add(buffer.Name);
+        }
+        foreach (ShaderTextureInfo texture in metadata.Textures)
+        {
+            string file = Save(directory, "texture-" + texture.Name + ".bin", Given(scene.Textures, texture.Name));
+            string place = Number(texture.Set) + " " + Number(texture.Binding) + " " + Number(scene.Width) + " " + Number(scene.Height);
+            if (texture.Access == ShaderAccess.Read) job.Append("texture ").Append(place).Append(' ').Append(file).Append('\n');
+            else job.Append("image ").Append(Number(names.Count)).Append(' ').Append(place).Append(' ').Append(FormatWord(texture.Format)).Append(' ').Append(file).Append('\n');
+            if (texture.Access != ShaderAccess.Read) names.Add(texture.Name);
+        }
+        job.Append("dispatch ").Append(Number(scene.GroupsX)).Append(' ').Append(Number(scene.GroupsY)).Append(' ').Append(Number(scene.GroupsZ)).Append('\n');
+
+        Drawn run = Run(program, directory, job, "Vulkan " + Number(metadata.ApiMajor) + "." + Number(metadata.ApiMinor));
+        // The validation layer of the SDK, where the machine has it, has nothing to say about a shader whose interface is what the metadata says.
+        Assert.True(!("\n" + run.Log).Contains("\nvalidation ", StringComparison.Ordinal), "The validation layer of Vulkan remarks on the run:\n" + run.Log);
+        return Named(run, names);
+    }
+
     // ---------------------------------------------------------------------------------------------
     // OpenGL and OpenGL ES
     // ---------------------------------------------------------------------------------------------
+
+    /// <summary>Runs the compute function of a shader for OpenGL or OpenGL ES in a context of the version it was built for.</summary>
+    public static Computed OpenGLCompute(ShaderBinary shader, ComputeScene scene)
+    {
+        ShaderMetadata metadata = shader.Metadata;
+        bool es = metadata.Api == ShaderApi.OpenGLES;
+        Assert.True(es || metadata.Api == ShaderApi.OpenGL, "The shader is for " + metadata.Api + ".");
+        Assert.True(shader.TryGetProgram(ShaderStage.Compute, out byte[] compute));
+
+        // For OpenGL the program of a stage is its source, which the driver compiles.
+        var request = new GlComputeRequest { Source = Encoding.UTF8.GetString(compute), GroupsX = scene.GroupsX, GroupsY = scene.GroupsY, GroupsZ = scene.GroupsZ };
+        if (metadata.ConstantsSize > 0)
+        {
+            Assert.True(metadata.ConstantsSlot >= 0, "The loose constants have no slot.");
+            request.Blocks.Add((metadata.ConstantsSlot, Buffer(metadata.Constants, metadata.ConstantsSize, scene)));
+        }
+        foreach (ShaderConstantBuffer buffer in metadata.ConstantBuffers) request.Blocks.Add((buffer.Slot, Buffer(buffer.Constants, buffer.Size, scene)));
+        foreach (ShaderBufferInfo buffer in metadata.Buffers) request.Buffers.Add((buffer.Name, buffer.Slot, Given(scene.Buffers, buffer.Name), buffer.Access != ShaderAccess.Read));
+        foreach (ShaderTextureInfo texture in metadata.Textures)
+        {
+            byte[] texels = Given(scene.Textures, texture.Name);
+            if (texture.Access == ShaderAccess.Read) request.Textures.Add((texture.Slot, scene.Width, scene.Height, texels));
+            else request.Images.Add((texture.Name, texture.Slot, scene.Width, scene.Height, texture.Format, texture.Access == ShaderAccess.ReadWrite, texels));
+        }
+
+        string api = (es ? "OpenGL ES " : "OpenGL ") + Number(metadata.ApiMajor) + "." + Number(metadata.ApiMinor);
+        string device = "";
+        GlComputeResult? result = GlDriver.Run(es, metadata.ApiMajor, metadata.ApiMinor, driver =>
+        {
+            device = driver.Renderer + ", " + driver.Version;
+            return driver.Compute(request);
+        }, out string? unavailable);
+        if (result == null) Assert.Skip(Direct3DDevice.NotDrawnMark + ": this machine gives no context of " + api + " (" + unavailable + ").");
+        if (result!.Unavailable != null) Assert.Skip(Direct3DDevice.NotDrawnMark + ": " + result.Unavailable + ".");
+        Assert.True(result.Error == null, "Running a compute function with " + api + " (" + device + ") failed: " + result.Error);
+        return new Computed(new[] { "dispatch" }, result.Written, device, "");
+    }
 
     /// <summary>Draws with a shader for OpenGL or OpenGL ES in a context of the version it was built for.</summary>
     public static Drawn OpenGL(ShaderBinary shader, Scene scene)

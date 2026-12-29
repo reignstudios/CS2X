@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The compute function the device tests run: what it writes into two buffers and three textures is computed by the tests too. -->
+
+</Project>

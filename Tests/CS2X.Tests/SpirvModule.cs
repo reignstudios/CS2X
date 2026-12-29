@@ -18,6 +18,32 @@ internal sealed class SpirvModule
 
     public const int ExecutionModelVertex = 0;
     public const int ExecutionModelFragment = 4;
+    public const int ExecutionModelCompute = 5;
+
+    /// <summary>What kind of stage the module of a stage of a shader is.</summary>
+    public static int ExecutionModelOf(CS2X.Shaders.ShaderStage stage) => stage switch
+    {
+        CS2X.Shaders.ShaderStage.Vertex => ExecutionModelVertex,
+        CS2X.Shaders.ShaderStage.Pixel => ExecutionModelFragment,
+        CS2X.Shaders.ShaderStage.Compute => ExecutionModelCompute,
+        _ => throw new ArgumentOutOfRangeException(nameof(stage))
+    };
+
+    // The formats of an image the tests know (section 3.11 of the specification, "Image Format").
+    public const int FormatUnknown = 0;
+    public const int FormatRgba32f = 1;
+    public const int FormatRgba16f = 2;
+    public const int FormatR32f = 3;
+    public const int FormatRgba8 = 4;
+    public const int FormatRgba8Snorm = 5;
+    public const int FormatRgba32i = 21;
+    public const int FormatRgba16i = 22;
+    public const int FormatRgba8i = 23;
+    public const int FormatR32i = 24;
+    public const int FormatRgba32ui = 30;
+    public const int FormatRgba16ui = 31;
+    public const int FormatRgba8ui = 32;
+    public const int FormatR32ui = 33;
 
     public const int CapabilityFloat64 = 10;
     public const int CapabilityInt64 = 11;
@@ -38,15 +64,20 @@ internal sealed class SpirvModule
     private readonly Dictionary<(uint Type, int Member), int> _memberOffsets = new();
     private readonly Dictionary<uint, uint[]> _structs = new();
     private readonly Dictionary<uint, (uint Element, uint Length)> _arrays = new();
+    private readonly Dictionary<uint, uint> _runtimeArrays = new();
     private readonly Dictionary<uint, uint> _pointers = new();
     private readonly Dictionary<uint, uint> _constants = new();
     private readonly HashSet<uint> _builtInBlocks = new();
+    private readonly Dictionary<uint, (int Sampled, int Format)> _images = new();
     private readonly List<(uint Id, uint Type, int Storage)> _variables = new();
 
     /// <summary>The entry points: what kind of stage each is (<see cref="ExecutionModelVertex"/>) and its name.</summary>
     public List<(int Model, string Name)> EntryPoints { get; } = new();
 
     public HashSet<int> Capabilities { get; } = new();
+
+    /// <summary>The threads of one group of a compute stage in each of three directions (the execution mode LocalSize), or null.</summary>
+    public (int X, int Y, int Z)? LocalSize { get; private set; }
 
     public SpirvModule(byte[] code)
     {
@@ -72,11 +103,20 @@ internal sealed class SpirvModule
                 case 15: // OpEntryPoint
                     EntryPoints.Add(((int)operands[0], Text(operands.Slice(2), out _)));
                     break;
+                case 16: // OpExecutionMode
+                    if (operands[1] == 17) LocalSize = ((int)operands[2], (int)operands[3], (int)operands[4]); // LocalSize
+                    break;
                 case 17: // OpCapability
                     Capabilities.Add((int)operands[0]);
                     break;
+                case 25: // OpTypeImage: the type of what is read, the dimension, depth, arrayed, multisampled, sampled, the format
+                    _images[operands[0]] = ((int)operands[6], (int)operands[7]);
+                    break;
                 case 28: // OpTypeArray
                     _arrays[operands[0]] = (operands[1], operands[2]);
+                    break;
+                case 29: // OpTypeRuntimeArray
+                    _runtimeArrays[operands[0]] = operands[1];
                     break;
                 case 30: // OpTypeStruct
                     _structs[operands[0]] = operands.Slice(1).ToArray();
@@ -145,6 +185,22 @@ internal sealed class SpirvModule
         return bindings;
     }
 
+    /// <summary>
+    /// The textures a stage writes (storage images: an image that is used without a sampler),
+    /// each by its binding with the format of its texels (<see cref="FormatRgba32f"/>). By the
+    /// binding and not by a name: a module that was compiled with optimization has no names.
+    /// </summary>
+    public Dictionary<int, int> StorageImages()
+    {
+        var images = new Dictionary<int, int>();
+        foreach ((uint id, uint pointer, int _) in _variables)
+        {
+            if (!_pointers.TryGetValue(pointer, out uint type) || !_images.TryGetValue(type, out (int Sampled, int Format) image) || image.Sampled != 2) continue;
+            images.Add(Decoration(id, DecorationBinding) ?? throw new InvalidOperationException("an image that is written has no binding"), image.Format);
+        }
+        return images;
+    }
+
     /// <summary>What the stage reads: the name of each variable with a location ("in.var.TEXCOORD0"), and the location.</summary>
     public Dictionary<string, int> Inputs() => Located(StorageInput);
 
@@ -183,6 +239,24 @@ internal sealed class SpirvModule
         (uint id, uint pointer, int _) = Assert.Single(_variables, each => NameOf(each.Id, each.Type) == variable);
         var members = new Dictionary<string, int>(StringComparer.Ordinal);
         AddMembers(_pointers[pointer], "", 0, members);
+        return members;
+    }
+
+    /// <summary>
+    /// The elements of a buffer of elements, which is a block whose one member is an array
+    /// without a length: how far one element is from the next, and where each value of an
+    /// element lies in it, by the path to it ("Inside.Color"; "" for an element that is one
+    /// value). Null for a variable that is no such buffer.
+    /// </summary>
+    public Dictionary<string, int>? Elements(string variable, out int stride)
+    {
+        stride = 0;
+        (uint id, uint pointer, int _) = Assert.Single(_variables, each => NameOf(each.Id, each.Type) == variable);
+        if (!_structs.TryGetValue(_pointers[pointer], out uint[]? fields) || fields.Length != 1 || !_runtimeArrays.TryGetValue(fields[0], out uint element)) return null;
+        stride = Decoration(fields[0], DecorationArrayStride) ?? throw new InvalidOperationException($"the elements of '{variable}' have no stride");
+        var members = new Dictionary<string, int>(StringComparer.Ordinal);
+        if (_structs.ContainsKey(element)) AddMembers(element, "", 0, members);
+        else members.Add("", 0);
         return members;
     }
 

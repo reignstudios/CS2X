@@ -1,0 +1,48 @@
+#version 310 es
+// Filter: the compute function 'Main' as GLSL ES 3.10 for OpenGL, written by CS2X from the class Demo.Filter.
+
+precision highp float;
+precision highp int;
+precision highp image2D;
+precision highp sampler2D;
+precision highp uimage2D;
+
+layout(std140, row_major, binding = 0) uniform Globals
+{
+    vec2 TexelSize;
+    vec4 Tint;
+};
+
+layout(binding = 0) uniform sampler2D Source;
+
+layout(rgba32f, binding = 0) uniform writeonly image2D Target;
+layout(rgba8, binding = 1) uniform writeonly image2D Small;
+layout(r32f, binding = 2) uniform image2D Luma;
+layout(r32ui, binding = 3) uniform uimage2D Hits;
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+vec4 cs2x_Load(sampler2D t, ivec3 x1)
+{
+    return texelFetch(t, x1.xy, x1.z);
+}
+
+const vec3 Weights = vec3(0.299, 0.587, 0.114);
+
+void Main(uvec3 thread)
+{
+    uvec2 place = thread.xy;
+    vec2 uv = (vec2(place) + vec2(0.5)) * TexelSize;
+    vec4 smooth_ = textureLod(Source, uv, 0.0);
+    vec4 exact = cs2x_Load(Source, ivec3(int(place.x), int(place.y), 0));
+    vec4 color = mix(exact, smooth_, 0.5) * Tint;
+    imageStore(Target, ivec2(place), color);
+    imageStore(Small, ivec2(place), clamp(color, 0.0, 1.0));
+    imageStore(Luma, ivec2(place), vec4((imageLoad(Luma, ivec2(place)).x * 0.5) + dot(color.xyz, Weights), 0.0, 0.0, 1.0));
+    imageStore(Hits, ivec2(place), uvec4(imageLoad(Hits, ivec2(place)).x + 1u, 0u, 0u, 1u));
+}
+
+void main()
+{
+    Main(gl_GlobalInvocationID);
+}

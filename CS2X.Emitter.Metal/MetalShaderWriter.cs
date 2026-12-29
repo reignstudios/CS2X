@@ -58,7 +58,13 @@ internal sealed partial class MetalShaderWriter
         Constant,
         Buffer,
         Texture,
-        Sampler
+        Sampler,
+
+        /// <summary>A buffer of elements (StructuredBuffer, RWStructuredBuffer): a pointer to the elements in the device address space.</summary>
+        Elements,
+
+        /// <summary>A texture the shader writes (RWTexture2D and the like): a texture with an access of its own.</summary>
+        Image
     }
 
     /// <summary>A field of the shader class or of a class it derives from.</summary>
@@ -86,8 +92,21 @@ internal sealed partial class MetalShaderWriter
         /// <summary>The slot the program asked for ([Slot], [ConstantBuffer(n)]), or -1.</summary>
         public int WantedSlot { get; set; } = -1;
 
-        /// <summary>The index Metal binds a buffer, a texture or a sampler by, each kind counted for itself.</summary>
+        /// <summary>
+        /// The index Metal binds a buffer, a texture or a sampler by, each kind counted for
+        /// itself. A buffer of elements is counted with the constant buffers, and a texture
+        /// that is written with the textures: Metal has one kind of buffer and one of texture.
+        /// </summary>
         public int Slot { get; set; } = -1;
+
+        /// <summary>The type of an element of a buffer of elements, and of a texel of a texture that is written.</summary>
+        public IRType? ElementType { get; set; }
+
+        /// <summary>True for what the shader writes: RWStructuredBuffer, and every texture that is written.</summary>
+        public bool Writes { get; set; }
+
+        /// <summary>What a texel of a texture that is written is.</summary>
+        public ShaderTextureFormat Format { get; set; }
 
         public ShaderStages Stages { get; set; }
 
@@ -182,8 +201,16 @@ internal sealed partial class MetalShaderWriter
 
     private Function? _vertex;
     private Function? _pixel;
+    private Function? _compute;
     private IRMethod? _vertexMethod;
     private IRMethod? _pixelMethod;
+    private IRMethod? _computeMethod;
+
+    /// <summary>The method that is marked [Compute], which is the compute function or what it overrides: its attribute has the threads of a group.</summary>
+    private IRMethod? _computeMarked;
+
+    /// <summary>The threads of one group of the compute function, in each of three directions.</summary>
+    private readonly int[] _groupSize = new int[3];
     private int _constantsSize;
     private bool _hasLooseConstants;
 
@@ -252,6 +279,12 @@ internal sealed partial class MetalShaderWriter
             _stages.Add(_stage);
             _stage.Entry = _pixel = Require(_pixelMethod);
         }
+        if (_computeMethod != null)
+        {
+            _stage = new StageText(ShaderStage.Compute);
+            _stages.Add(_stage);
+            _stage.Entry = _compute = Require(_computeMethod);
+        }
 
         MarkStages();
         Place();
@@ -276,6 +309,91 @@ internal sealed partial class MetalShaderWriter
     private static bool IsTexture(IRType type) => type.Kind == IRTypeKind.Struct && type.NativeName != null && type.NativeName.StartsWith("texture", StringComparison.Ordinal);
 
     private static bool IsSampler(IRType type) => type.Kind == IRTypeKind.Struct && type.NativeName == "sampler";
+
+    /// <summary>A buffer of elements of the core library: StructuredBuffer&lt;T&gt; ("const device"), RWStructuredBuffer&lt;T&gt; ("device").</summary>
+    private static bool IsElements(IRType type) => type.Kind == IRTypeKind.Struct && type.TypeArguments.Count == 1 && type.NativeName is "const device" or "device";
+
+    /// <summary>A texture of the core library that is written: RWTexture2D&lt;T&gt; and the like, whose name in MSL is the texture without what is in it ("texture2d").</summary>
+    private static bool IsImage(IRType type) => type.Kind == IRTypeKind.Struct && type.TypeArguments.Count == 1 && type.NativeName is "texture2d" or "texture3d" or "texture2d_array";
+
+    /// <summary>The format a texture that is written has by the type of its texels: four numbers of 32 bits for a vector of four, one for a number.</summary>
+    private static ShaderTextureFormat DefaultFormat(ShaderValueType texel) => texel.Scalar switch
+    {
+        ShaderScalarType.Int => texel.IsScalar ? ShaderTextureFormat.R32Int : ShaderTextureFormat.Rgba32Int,
+        ShaderScalarType.UInt => texel.IsScalar ? ShaderTextureFormat.R32UInt : ShaderTextureFormat.Rgba32UInt,
+        _ => texel.IsScalar ? ShaderTextureFormat.R32Float : ShaderTextureFormat.Rgba32Float
+    };
+
+    /// <summary>The kind of number a texel of a format is to a shader, and whether it is one number.</summary>
+    private static (ShaderScalarType Scalar, bool IsOne) FormatClass(ShaderTextureFormat format) => format switch
+    {
+        ShaderTextureFormat.R32Float => (ShaderScalarType.Float, true),
+        ShaderTextureFormat.R32Int => (ShaderScalarType.Int, true),
+        ShaderTextureFormat.R32UInt => (ShaderScalarType.UInt, true),
+        ShaderTextureFormat.Rgba32Int or ShaderTextureFormat.Rgba16Int or ShaderTextureFormat.Rgba8Int => (ShaderScalarType.Int, false),
+        ShaderTextureFormat.Rgba32UInt or ShaderTextureFormat.Rgba16UInt or ShaderTextureFormat.Rgba8UInt => (ShaderScalarType.UInt, false),
+        _ => (ShaderScalarType.Float, false)
+    };
+
+    /// <summary>The texel of a texture that is written, as the shader computes with it.</summary>
+    private static ShaderValueType TexelOf(ShaderField image)
+    {
+        MetalLayout.TryValueType(image.ElementType!, out ShaderValueType texel);
+        return texel;
+    }
+
+    /// <summary>
+    /// Whether a texture that is written is also read. A function takes a texture with its
+    /// access as part of its type, so the access goes by the type of the texels and never by
+    /// what one function does with it: a texture of one number is read and written
+    /// (access::read_write, which every device has for one number of 32 bits and which MSL has
+    /// from 1.2 on), and one of four numbers is written alone (access::write).
+    /// </summary>
+    private bool IsReadBack(ShaderField image) => TexelOf(image).IsScalar && _version.IsAtLeast(1, 2);
+
+    /// <summary>"texture2d&lt;float, access::write&gt;": a texture that is written, as a function takes it.</summary>
+    private string ImageType(ShaderField image)
+    {
+        string scalar = TexelOf(image).Scalar switch { ShaderScalarType.Int => "int", ShaderScalarType.UInt => "uint", _ => "float" };
+        return $"{image.ValueType.NativeName}<{scalar}, access::{(IsReadBack(image) ? "read_write" : "write")}>";
+    }
+
+    /// <summary>
+    /// A buffer of elements or a texture that is written: the type of its elements, which the
+    /// type of the field names, and for a texture the format of a texel.
+    /// </summary>
+    private void ClassifyResource(ShaderField shaderField, IRField field, IRType type)
+    {
+        IRType element = type.TypeArguments[0];
+        shaderField.ElementType = element;
+        shaderField.Writes = type.NativeName != "const device";
+        if (shaderField.Kind == FieldKind.Elements)
+        {
+            if (!MetalLayout.TryValueType(element, out _) && !(element.Kind == IRTypeKind.Struct && element.NativeName == null))
+            {
+                throw Error($"field '{field.Name}' is a buffer of '{element.FullName}', which an element cannot be: an element is a number, a vector, a matrix, or a struct of those.");
+            }
+            if (Attribute(field.Attributes, "Format") != null) throw Error($"field '{field.Name}' is a buffer of elements and has [Format], which is for a texture that is written.");
+            return;
+        }
+
+        if (!MetalLayout.TryValueType(element, out ShaderValueType texel) || texel.IsMatrix || !(texel.IsScalar || texel.Columns == 4)
+            || texel.Scalar is not (ShaderScalarType.Float or ShaderScalarType.Int or ShaderScalarType.UInt) || element.Kind == IRTypeKind.Enum)
+        {
+            throw Error($"field '{field.Name}' is a texture of '{element.FullName}', which a texel cannot be: a texel of a texture that is written is Float4, Int4 or UInt4, or float, int or uint for a texture of one number.");
+        }
+        shaderField.Format = DefaultFormat(texel);
+        if (Attribute(field.Attributes, "Format") is { } format)
+        {
+            var wanted = (ShaderTextureFormat)format.Int32(0);
+            (ShaderScalarType scalar, bool isOne) = FormatClass(wanted);
+            if (wanted < ShaderTextureFormat.Rgba32Float || wanted > ShaderTextureFormat.R32UInt || scalar != texel.Scalar || isOne != texel.IsScalar)
+            {
+                throw Error($"field '{field.Name}' is a texture of '{element.Name}' and has the format {wanted}, which is not a format of that type: the format has to hold what a texel is to the shader, floats for Float4 and float, signed integers for Int4 and int, unsigned ones for UInt4 and uint, four numbers for a vector and one for a number.");
+            }
+            shaderField.Format = wanted;
+        }
+    }
 
     private static ShaderTextureKind TextureKind(IRType type)
     {
@@ -304,12 +422,15 @@ internal sealed partial class MetalShaderWriter
                     valueType = valueType.ElementType!;
                 }
 
+                // A texture that is written is asked for first: its name in MSL begins as the name of every texture does.
                 FieldKind kind;
-                if (IsTexture(valueType)) kind = FieldKind.Texture;
+                if (IsImage(valueType)) kind = FieldKind.Image;
+                else if (IsElements(valueType)) kind = FieldKind.Elements;
+                else if (IsTexture(valueType)) kind = FieldKind.Texture;
                 else if (IsSampler(valueType)) kind = FieldKind.Sampler;
                 else if (valueType.Kind == IRTypeKind.Struct && valueType.NativeName == null && Has(valueType.Attributes, "ConstantBuffer")) kind = FieldKind.Buffer;
                 else if (MetalLayout.TryValueType(valueType, out _) || (valueType.Kind == IRTypeKind.Struct && valueType.NativeName == null)) kind = FieldKind.Constant;
-                else throw Error($"field '{field.Name}' has the type '{field.Type.FullName}', which nothing of a shader can be: a field of a shader is a constant (a number, a vector, a matrix, a struct of those), a constant buffer, a texture or a sampler.");
+                else throw Error($"field '{field.Name}' has the type '{field.Type.FullName}', which nothing of a shader can be: a field of a shader is a constant (a number, a vector, a matrix, a struct of those), a constant buffer, a texture, a sampler, a buffer of elements or a texture that is written.");
 
                 if (arrayLength > 0 && kind != FieldKind.Constant)
                 {
@@ -317,6 +438,7 @@ internal sealed partial class MetalShaderWriter
                 }
 
                 var shaderField = new ShaderField(field, _names.Take(field.Name, MetalNames.Join(type.Name, field.Name)), kind) { ValueType = valueType, ArrayLength = arrayLength };
+                if (kind is FieldKind.Elements or FieldKind.Image) ClassifyResource(shaderField, field, valueType);
                 if (kind == FieldKind.Buffer)
                 {
                     IRAttribute buffer = Attribute(valueType.Attributes, "ConstantBuffer")!;
@@ -447,22 +569,111 @@ internal sealed partial class MetalShaderWriter
                 }
                 _pixelMethod = method;
             }
+            if (Has(marked.Attributes, "Compute"))
+            {
+                if (_computeMethod != null && !ReferenceEquals(_computeMethod, method))
+                {
+                    throw Error($"'{_computeMethod.Name}' and '{method.Name}' are both marked [Compute]. A shader has one compute function.");
+                }
+                _computeMethod = method;
+                _computeMarked = marked;
+            }
         }
-        if (_vertexMethod == null && _pixelMethod == null)
+        if (_vertexMethod == null && _pixelMethod == null && _computeMethod == null)
         {
-            throw Error("it has no method marked [Vertex] and none marked [Pixel], so there is nothing to write.");
+            throw Error("it has no method marked [Vertex], [Pixel] or [Compute], so there is nothing to write.");
         }
-        foreach (IRMethod? method in new[] { _vertexMethod, _pixelMethod })
+        if (_computeMethod != null && (_vertexMethod != null || _pixelMethod != null))
+        {
+            throw Error($"it has a compute function ('{_computeMethod.Name}') and a vertex or a pixel function. A compute function draws nothing and is a pipeline by itself: write it in a shader of its own.");
+        }
+        foreach (IRMethod? method in new[] { _vertexMethod, _pixelMethod, _computeMethod })
         {
             if (method == null) continue;
             if (method.IsAbstract || method.Body == null) throw Error($"the stage function '{method.Name}' has no body in this class.");
             if (method.IsStatic || method.DeclaringType.Kind != IRTypeKind.Class) throw Error($"the stage function '{method.Name}' must be a method of the shader, not a static one.");
+            if (ReferenceEquals(method, _computeMethod)) continue;
             if (method.Parameters.Count > 1 || method.Parameters.Any(parameter => parameter.RefKind != IRRefKind.None))
             {
                 throw Error($"the stage function '{method.Name}' takes more than the one struct its stage reads.");
             }
         }
+        if (_computeMethod != null) ReadCompute(_computeMethod);
     }
+
+    /// <summary>The most threads a group has: in all and in each of the first two directions, and in the third. Metal is told the threads of a group where a program dispatches, and these are what every Mac takes.</summary>
+    private const int GroupThreads = 1024;
+
+    private const int GroupDepth = 64;
+
+    /// <summary>
+    /// The compute function: it returns nothing, and its group has threads a Mac has. The
+    /// language has no place for the threads of a group, so they are in the metadata alone:
+    /// a program names them where it dispatches.
+    /// </summary>
+    private void ReadCompute(IRMethod method)
+    {
+        if (method.ReturnType.Kind != IRTypeKind.Void)
+        {
+            throw Error($"the compute function '{method.Name}' returns a value. A compute function returns nothing: what it computes it writes to a buffer or a texture of the shader.");
+        }
+
+        IRAttribute attribute = Attribute(_computeMarked!.Attributes, "Compute")!;
+        for (int i = 0; i < 3; i++) _groupSize[i] = attribute.Int32(i);
+        string written = $"[Compute({_groupSize[0]}, {_groupSize[1]}, {_groupSize[2]})]";
+        long threads = (long)_groupSize[0] * _groupSize[1] * _groupSize[2];
+        if (_groupSize.Any(size => size < 1))
+        {
+            throw Error($"the compute function '{method.Name}' has {written}, a group without threads: the three numbers are the threads of a group in each direction, 1 at least.");
+        }
+        if (_groupSize[0] > GroupThreads || _groupSize[1] > GroupThreads || _groupSize[2] > GroupDepth || threads > GroupThreads)
+        {
+            throw Error($"the compute function '{method.Name}' has {written}, a group of {threads} threads. A group has {GroupThreads} threads at most, {GroupThreads} in each of the first two directions and {GroupDepth} in the third.");
+        }
+        foreach (IRParameter parameter in method.Parameters) ThreadValue(parameter);
+    }
+
+    /// <summary>The numbers a thread of a compute function is told, by the attribute of the parameter that is one: the attribute of MSL that has it.</summary>
+    private static readonly (string Attribute, string Msl, bool IsNumber)[] ThreadValues =
+    {
+        ("DispatchThreadId", "thread_position_in_grid", false),
+        ("GroupThreadId", "thread_position_in_threadgroup", false),
+        ("GroupId", "threadgroup_position_in_grid", false),
+        ("GroupIndex", "thread_index_in_threadgroup", true)
+    };
+
+    /// <summary>The attribute of MSL a parameter of the compute function has: which number of the thread it is.</summary>
+    private string ThreadValue(IRParameter parameter)
+    {
+        // An override need not repeat the attributes of what it overrides.
+        IReadOnlyList<IRAttribute> attributes = parameter.Attributes;
+        if (attributes.Count == 0 && _computeMarked != null && parameter.Index < _computeMarked.Parameters.Count) attributes = _computeMarked.Parameters[parameter.Index].Attributes;
+        foreach ((string attribute, string msl, bool isNumber) in ThreadValues)
+        {
+            if (!Has(attributes, attribute)) continue;
+            bool right = parameter.RefKind == IRRefKind.None && MetalLayout.TryValueType(parameter.Type, out ShaderValueType type) && type.Scalar == ShaderScalarType.UInt && !type.IsMatrix
+                && (isNumber ? type.IsScalar : type.Columns == 3);
+            if (!right) throw Error($"parameter '{parameter.Name}' of the compute function '{_computeMethod!.Name}' is [{attribute}], which is a {(isNumber ? "uint" : "UInt3")} that is passed by value.");
+            return msl;
+        }
+        throw Error($"parameter '{parameter.Name}' of the compute function '{_computeMethod!.Name}' is none of the numbers a thread is told: mark it [DispatchThreadId], [GroupThreadId], [GroupId] or [GroupIndex].");
+    }
+
+    /// <summary>"vertex", "pixel", "compute": the stage in the words of a message.</summary>
+    private static string StageWords(ShaderStage stage) => stage switch
+    {
+        ShaderStage.Vertex => "vertex",
+        ShaderStage.Pixel => "pixel",
+        _ => "compute"
+    };
+
+    /// <summary>The function of a stage as Metal finds it in the library of the stage.</summary>
+    private static string EntryName(ShaderStage stage) => stage switch
+    {
+        ShaderStage.Vertex => MetalNames.VertexEntry,
+        ShaderStage.Pixel => MetalNames.PixelEntry,
+        _ => MetalNames.ComputeEntry
+    };
 
     /// <summary>Which stages read each field of the shader: what the function of the stage takes, which is what it and everything it reaches names.</summary>
     private void MarkStages()
@@ -474,6 +685,10 @@ internal sealed partial class MetalShaderWriter
         if (_pixel != null)
         {
             foreach (ShaderField field in _pixel.Fields) field.Stages |= ShaderStages.Pixel;
+        }
+        if (_compute != null)
+        {
+            foreach (ShaderField field in _compute.Fields) field.Stages |= ShaderStages.Compute;
         }
     }
 
@@ -510,6 +725,13 @@ internal sealed partial class MetalShaderWriter
                     break;
                 case FieldKind.Sampler:
                     needs.Add(new Need($"sampler {field.Name}", field.Name, $"sampler({slot})"));
+                    break;
+                case FieldKind.Elements:
+                    // The elements one after the other, in the address space of what a program gives a shader: read ("const device") or read and written ("device").
+                    needs.Add(new Need($"{(field.Writes ? "device" : "const device")} {TypeName(field.ElementType!)}* {field.Name}", field.Name, $"buffer({slot})"));
+                    break;
+                case FieldKind.Image:
+                    needs.Add(new Need($"{ImageType(field)} {field.Name}", field.Name, $"texture({slot})"));
                     break;
             }
         }
@@ -670,9 +892,13 @@ internal sealed partial class MetalShaderWriter
     /// </summary>
     private void Place()
     {
-        Number(FieldKind.Texture, null, "texture", MaximumTextures);
-        Number(FieldKind.Sampler, null, "sampler", MaximumSamplers);
-        Number(FieldKind.Buffer, _hasLooseConstants, "constant buffer", MaximumBuffers);
+        CheckWritten();
+
+        // Metal has one kind of texture and one kind of buffer: a texture that is written is counted
+        // with those that are read, and a buffer of elements with the constant buffers.
+        Number(field => field.Kind is FieldKind.Texture or FieldKind.Image, null, "texture", MaximumTextures);
+        Number(field => field.Kind == FieldKind.Sampler, null, "sampler", MaximumSamplers);
+        Number(field => field.Kind is FieldKind.Buffer or FieldKind.Elements, _hasLooseConstants, _fieldOrder.Any(field => field.Kind == FieldKind.Elements) ? "buffer" : "constant buffer", MaximumBuffers);
 
         int offset = 0;
         int alignment = 1;
@@ -687,6 +913,14 @@ internal sealed partial class MetalShaderWriter
                 int inside = 0;
                 FlattenMembers(field, "", field.ValueType, ref inside, field.Constants, 0);
                 field.Size = inside;
+            }
+            else if (field.Kind == FieldKind.Elements)
+            {
+                // An element lies as the language lays out its type, and the next one starts where an array of them has it: at a multiple of what the element is aligned to.
+                int inside = 0;
+                IRType element = field.ElementType!;
+                int elementAlignment = MetalLayout.TryValueType(element, out _) ? Flatten(field, "", element, 0, ref inside, field.Constants, 0) : FlattenMembers(field, "", element, ref inside, field.Constants, 0);
+                field.Size = MetalLayout.RoundUp(inside, elementAlignment);
             }
         }
 
@@ -707,12 +941,12 @@ internal sealed partial class MetalShaderWriter
     /// the free ones in the order of declaration. For the buffers, <paramref name="withConstants"/>
     /// says whether the buffer of the loose constants takes the first free one before them.
     /// </summary>
-    private void Number(FieldKind kind, bool? withConstants, string what, int maximum)
+    private void Number(Func<ShaderField, bool> shares, bool? withConstants, string what, int maximum)
     {
         var taken = new Dictionary<int, ShaderField?>();
         foreach (ShaderField field in _fieldOrder)
         {
-            if (field.Kind != kind || field.WantedSlot < 0) continue;
+            if (!shares(field) || field.WantedSlot < 0) continue;
             if (taken.TryGetValue(field.WantedSlot, out ShaderField? other))
             {
                 throw Error($"'{other!.Name}' and '{field.Name}' both ask for {what} slot {field.WantedSlot}.");
@@ -729,7 +963,7 @@ internal sealed partial class MetalShaderWriter
         }
         foreach (ShaderField field in _fieldOrder)
         {
-            if (field.Kind != kind || field.WantedSlot >= 0) continue;
+            if (!shares(field) || field.WantedSlot >= 0) continue;
             while (taken.ContainsKey(next)) next++;
             field.Slot = next;
             taken.Add(next, field);
@@ -739,6 +973,29 @@ internal sealed partial class MetalShaderWriter
             if (each.Key < maximum) continue;
             string name = each.Value != null ? $"'{each.Value.Name}'" : "the constants that are in no constant buffer";
             throw Error($"{name} would have {what} index {each.Key.ToString(CultureInfo.InvariantCulture)}. A function of Metal takes {maximum.ToString(CultureInfo.InvariantCulture)} of them, with the indexes 0 to {(maximum - 1).ToString(CultureInfo.InvariantCulture)}.");
+        }
+    }
+
+    /// <summary>
+    /// Which function may write is the language's. A vertex function that returns something
+    /// writes neither a buffer nor a texture (Apple's compiler says so of every version, and
+    /// a vertex function of a shader always returns its position). A pixel function writes
+    /// from MSL 1.2 on, and a compute function in every version.
+    /// </summary>
+    private void CheckWritten()
+    {
+        foreach (ShaderField field in _fieldOrder)
+        {
+            if (!field.Writes || field.Kind is not (FieldKind.Elements or FieldKind.Image)) continue;
+            string what = field.Kind == FieldKind.Image ? "the texture" : "the buffer";
+            if ((field.Stages & ShaderStages.Vertex) != 0)
+            {
+                throw Error($"the vertex function uses {what} '{field.Name}', which a shader writes. A vertex function of Metal that returns a position writes nothing: only a pixel function does.{(field.Kind == FieldKind.Elements ? " A buffer the function only reads is a StructuredBuffer." : "")}");
+            }
+            if ((field.Stages & ShaderStages.Pixel) != 0 && !_version.IsAtLeast(1, 2))
+            {
+                throw Error($"the pixel function uses {what} '{field.Name}', which a shader writes. {_version.DisplayName} lets no pixel function write: MSL 1.2 is the first that does.");
+            }
         }
     }
 
@@ -840,10 +1097,14 @@ internal sealed partial class MetalShaderWriter
             stages.Add(new ShaderStageInfo
             {
                 Stage = stage.Stage,
-                EntryPoint = stage.Stage == ShaderStage.Vertex ? MetalNames.VertexEntry : MetalNames.PixelEntry,
+                Program = stages.Count,
+                EntryPoint = EntryName(stage.Stage),
                 Profile = _version.CompilerStandard,
                 LanguageVersion = _version.Text,
-                Literals = Array.Empty<ShaderLiteral>()
+                Literals = Array.Empty<ShaderLiteral>(),
+                GroupSizeX = stage.Stage == ShaderStage.Compute ? _groupSize[0] : 0,
+                GroupSizeY = stage.Stage == ShaderStage.Compute ? _groupSize[1] : 0,
+                GroupSizeZ = stage.Stage == ShaderStage.Compute ? _groupSize[2] : 0
             });
         }
 
@@ -869,10 +1130,38 @@ internal sealed partial class MetalShaderWriter
         var buffers = new List<ShaderConstantBuffer>();
         var textures = new List<ShaderTextureInfo>();
         var samplers = new List<ShaderSamplerInfo>();
+        var elements = new List<ShaderBufferInfo>();
         foreach (ShaderField field in _fieldOrder)
         {
             switch (field.Kind)
             {
+                case FieldKind.Elements:
+                    elements.Add(new ShaderBufferInfo
+                    {
+                        Name = field.Name,
+                        Access = field.Writes ? ShaderAccess.ReadWrite : ShaderAccess.Read,
+                        Stride = field.Size,
+                        Slot = field.Slot,
+                        Stages = field.Stages,
+                        Set = -1,
+                        Binding = -1,
+                        Fields = field.Constants.Select(constant => WithStages(constant, field.Stages)).ToArray()
+                    });
+                    break;
+                case FieldKind.Image:
+                    // The access is the one the function of Metal takes the texture with, which a program makes the texture for.
+                    textures.Add(new ShaderTextureInfo
+                    {
+                        Name = field.Name,
+                        Kind = TextureKind(field.ValueType),
+                        Slot = field.Slot,
+                        Stages = field.Stages,
+                        Set = -1,
+                        Binding = -1,
+                        Access = IsReadBack(field) ? ShaderAccess.ReadWrite : ShaderAccess.Write,
+                        Format = field.Format
+                    });
+                    break;
                 case FieldKind.Constant:
                     foreach (ShaderConstant constant in field.Constants) loose.Add(WithStages(constant, field.Stages));
                     break;
@@ -902,6 +1191,7 @@ internal sealed partial class MetalShaderWriter
         desc.ConstantBuffers = buffers.ToArray();
         desc.Textures = textures.ToArray();
         desc.Samplers = samplers.ToArray();
+        desc.Buffers = elements.ToArray();
         return desc;
     }
 
@@ -1111,12 +1401,13 @@ internal sealed partial class MetalShaderWriter
                 }
                 break;
             case IRTypeKind.Struct:
+                if (IsElements(type) || IsImage(type)) throw Error($"a {(IsImage(type) ? "texture that is written" : "buffer of elements")} is used as a value ({type.Name}). It is a field of the shader and nothing else.");
                 return type.NativeName ?? StructName(type);
         }
         throw Error($"the type '{type.FullName}' is used, which the Metal Shading Language has nothing for. A shader has bool, int, uint, long, ulong, float, the vectors and matrices of CS2X, enums and structs of those.");
     }
 
-    /// <summary>What an extern declaration of the core library is in MSL: the text of its [Native] attribute.</summary>
+    /// <summary>What an extern declaration of the core library is in MSL: the text of its [Msl] or [Native] attribute.</summary>
     private static string? NativeOf(IRMethod method) => method.NativeName;
 
     /// <summary>The length of an array that is a field of a struct.</summary>

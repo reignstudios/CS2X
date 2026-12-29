@@ -81,6 +81,52 @@ namespace Drawn
         }
     }
 
+    /// <summary>An element of a buffer of elements, with a member of every kind.</summary>
+    public struct DrawSpot
+    {
+        public Float3 Color;
+        public float Power;
+        public Float2 Pair;
+        public Float2x2 Turn;
+        [ArrayLength(2)] public float[] Weights;
+        public Lamp Inner;
+        public uint Count;
+    }
+
+    /// <summary>Where each value of an element of a buffer of elements lies, and where the next element starts.</summary>
+    [ShaderEmit]
+    public class DrawBuffers : Shader
+    {
+        public int Pick;
+        public StructuredBuffer<DrawSpot> Spots;
+        public StructuredBuffer<Float3> Points;
+        public StructuredBuffer<float> Numbers;
+        public StructuredBuffer<Float4x4> Bones;
+
+        [Vertex]
+        public DrawPixel Vertex(DrawVertex input)
+        {
+            DrawPixel output;
+            output.Position = new Float4(input.Position, 1f);
+            output.UV = input.UV;
+            output.Color = input.Color;
+            return output;
+        }
+
+        [Pixel]
+        public Float4 Pixel(DrawPixel input)
+        {
+            DrawSpot spot = Spots[Pick];
+            DrawSpot next = Spots[Pick + 1];
+            float r = spot.Color.X + spot.Color.Z * 2f + spot.Power * 4f + spot.Pair.Y * 8f + next.Color.Y * 16f + next.Power * 32f;
+            float g = spot.Turn.M12 + spot.Turn.M21 * 2f + spot.Weights[1] * 4f + spot.Inner.Power * 8f + (float)spot.Count * 16f
+                + next.Inner.Color.X * 32f + (float)next.Count * 64f;
+            float b = Points[1].Z + Points[2].X * 2f + Numbers[3] * 4f + Numbers[0] * 8f;
+            float a = Bones[1].M14 + Bones[1].M41 * 2f + Bones[0].M23 * 4f;
+            return new Float4(r, g, b, a);
+        }
+    }
+
     /// <summary>What a matrix is: its cells, its rows, and its products with vectors and with matrices.</summary>
     [ShaderEmit]
     public class DrawMatrix : Shader

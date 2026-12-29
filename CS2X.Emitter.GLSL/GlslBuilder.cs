@@ -70,7 +70,7 @@ public static class GlslBuilder
             {
                 foreach (GlslStageSource source in shader.Sources)
                 {
-                    if (Compile(compiler!, shader, source, options.Debug, shader.Metadata.ApiMinor, diagnostics) is byte[] code) programs.Add(new ShaderProgram { Stage = source.Stage, Code = code });
+                    if (Compile(compiler!, shader, source, options.Debug, shader.Metadata.ApiMinor, diagnostics) is byte[] code) programs.Add(new ShaderProgram { Code = code });
                 }
             }
             else
@@ -78,7 +78,7 @@ public static class GlslBuilder
                 if (compiler != null && !Check(compiler, shader, diagnostics)) continue;
                 foreach (GlslStageSource source in shader.Sources)
                 {
-                    programs.Add(new ShaderProgram { Stage = source.Stage, Code = new UTF8Encoding(false).GetBytes(source.Text) });
+                    programs.Add(new ShaderProgram { Code = new UTF8Encoding(false).GetBytes(source.Text) });
                 }
             }
 
@@ -91,7 +91,12 @@ public static class GlslBuilder
         return new GlslBuildResult(diagnostics, files, false);
     }
 
-    private static string StageWords(ShaderStage stage) => stage == ShaderStage.Vertex ? "vertex" : "pixel";
+    private static string StageWords(ShaderStage stage) => stage switch
+    {
+        ShaderStage.Vertex => "vertex",
+        ShaderStage.Pixel => "pixel",
+        _ => "compute"
+    };
 
     /// <summary>Vulkan: the SPIR-V of one stage, or null with an error.</summary>
     private static byte[]? Compile(string glslc, GlslShaderOutput shader, GlslStageSource source, bool debug, int vulkanMinor, List<CompilerDiagnostic> diagnostics)

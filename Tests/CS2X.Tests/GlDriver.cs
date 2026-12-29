@@ -13,6 +13,13 @@ internal sealed class GlProgramResult
     /// <summary>The uniform blocks of the linked program, by name: the size of each, and where each of its members lies.</summary>
     public Dictionary<string, GlBlock> Blocks { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>
+    /// The shader storage blocks of the linked program, by name: where each is bound, how far
+    /// one element of its array is from the next, and where each value of an element lies.
+    /// Empty where the API has no such blocks (before OpenGL 4.3 and OpenGL ES 3.1).
+    /// </summary>
+    public Dictionary<string, GlStorageBlock> StorageBlocks { get; } = new(StringComparer.Ordinal);
+
     /// <summary>The uniforms of the linked program that are in no block, by name: the textures, and in a version of the language without blocks every constant the program reads.</summary>
     public List<string> Uniforms { get; } = new();
 
@@ -21,6 +28,21 @@ internal sealed class GlProgramResult
 
     /// <summary>The colors the pixel stage writes that were asked about, by name: the number of the target of each, -1 for one the program does not have. Empty where the API cannot say.</summary>
     public Dictionary<string, int> Outputs { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>The threads of one group of a compute stage in each of three directions (GL_COMPUTE_WORK_GROUP_SIZE), or null for a program without one.</summary>
+    public int[]? WorkGroupSize { get; set; }
+}
+
+internal sealed class GlStorageBlock
+{
+    /// <summary>The binding point the source gives the block.</summary>
+    public int Binding { get; set; }
+
+    /// <summary>How far one element of the array of the block is from the next, in bytes.</summary>
+    public int Stride { get; set; }
+
+    /// <summary>The variables the driver lists, by the name it gives each ("Particles_[0].Inside.Color", "Heights_[0]"): offset in bytes.</summary>
+    public Dictionary<string, int> Offsets { get; } = new(StringComparer.Ordinal);
 }
 
 internal sealed class GlBlock
@@ -48,6 +70,7 @@ internal sealed partial class GlDriver : IDisposable
     private readonly IntPtr _context;
 
     private readonly bool _hasBlocks;
+    private readonly bool _hasStorageBlocks;
     private readonly bool _hasNamedOutputs;
     private readonly bool _bindsOutputs;
 
@@ -63,6 +86,8 @@ internal sealed partial class GlDriver : IDisposable
         // Uniform blocks are of OpenGL 3.1 and OpenGL ES 3.0, outputs with names of OpenGL 3.0 and OpenGL ES 3.0,
         // and only OpenGL lets a program give such an output its number.
         _hasBlocks = es ? major >= 3 : major > 3 || (major == 3 && minor >= 1);
+        // Shader storage blocks, and the questions a program asks about them, are of OpenGL 4.3 and OpenGL ES 3.1.
+        _hasStorageBlocks = es ? major > 3 || (major == 3 && minor >= 1) : major > 4 || (major == 4 && minor >= 3);
         _hasNamedOutputs = major >= 3;
         _bindsOutputs = !es && major >= 3;
         _es2 = es && major == 2;
@@ -255,6 +280,7 @@ internal sealed partial class GlDriver : IDisposable
 
     private const int VertexShader = 0x8B31;
     private const int FragmentShader = 0x8B30;
+    private const int ComputeShader = 0x91B9;
     private const int CompileStatus = 0x8B81;
     private const int LinkStatus = 0x8B82;
     private const int InfoLogLength = 0x8B84;
@@ -267,18 +293,21 @@ internal sealed partial class GlDriver : IDisposable
     /// of the pixel stage it does the same for (glBindFragDataLocation), as a program does
     /// for a version of the language whose source cannot say them.
     /// <paramref name="asked"/> are the colors whose targets the result says.
+    /// A compute stage (<paramref name="computeSource"/>) is a program by itself, and is
+    /// linked as one.
     /// </summary>
     public GlProgramResult Build(string? vertexSource, string? fragmentSource, IReadOnlyList<(string Name, int Location)>? inputs = null, IReadOnlyList<(string Name, int Location)>? outputs = null,
-        IReadOnlyList<string>? asked = null)
+        IReadOnlyList<string>? asked = null, string? computeSource = null)
     {
         var shaders = new List<uint>();
         uint program = 0;
         try
         {
-            foreach ((string? source, int kind, string name) in new[] { (vertexSource, VertexShader, "vertex"), (fragmentSource, FragmentShader, "fragment") })
+            foreach ((string? source, int kind, string name) in new[] { (vertexSource, VertexShader, "vertex"), (fragmentSource, FragmentShader, "fragment"), (computeSource, ComputeShader, "compute") })
             {
                 if (source == null) continue;
                 uint shader = _createShader(kind);
+                if (shader == 0) return new GlProgramResult { Error = $"the context ({Version}) makes no {name} shader" };
                 shaders.Add(shader);
                 byte[] bytes = Encoding.UTF8.GetBytes(source);
                 GCHandle pinned = GCHandle.Alloc(bytes, GCHandleType.Pinned);
@@ -300,7 +329,7 @@ internal sealed partial class GlDriver : IDisposable
                 // What a driver only remarks: a strict source has nothing to remark.
                 if (log.Contains("warning", StringComparison.OrdinalIgnoreCase)) return new GlProgramResult { Error = $"the driver remarks on the {name} stage:\n{log}" };
             }
-            if (shaders.Count < 2) return new GlProgramResult();
+            if (shaders.Count < 2 && computeSource == null) return new GlProgramResult();
 
             program = _createProgram();
             foreach (uint shader in shaders) _attachShader(program, shader);
@@ -316,6 +345,11 @@ internal sealed partial class GlDriver : IDisposable
 
             var result = new GlProgramResult();
             Describe(program, result);
+            if (computeSource != null)
+            {
+                result.WorkGroupSize = new int[3];
+                Function<GetIvs>("glGetProgramiv")(program, 0x8267, result.WorkGroupSize); // GL_COMPUTE_WORK_GROUP_SIZE
+            }
             if (_hasNamedOutputs)
             {
                 foreach (string name in asked ?? Array.Empty<string>()) result.Outputs[name] = _getFragDataLocation!(program, name);
@@ -390,6 +424,41 @@ internal sealed partial class GlDriver : IDisposable
             _getActiveUniformsiv!(program, 1, index, 0x8A3B, value); // GL_UNIFORM_OFFSET
             block.Offsets[uniform] = value[0];
         }
+        if (_hasStorageBlocks) DescribeStorage(program, result);
+    }
+
+    /// <summary>Reads the shader storage blocks of the linked program, and the variables of each.</summary>
+    private void DescribeStorage(uint program, GlProgramResult result)
+    {
+        const int StorageBlock = 0x92E6; // GL_SHADER_STORAGE_BLOCK
+        const int BufferVariable = 0x92E5; // GL_BUFFER_VARIABLE
+        const int ActiveResources = 0x92F5; // GL_ACTIVE_RESOURCES
+        var name = new byte[512];
+        var value = new int[1];
+        var blocks = new List<GlStorageBlock>();
+        _getProgramInterfaceiv!(program, StorageBlock, ActiveResources, out int blockCount);
+        for (uint i = 0; i < blockCount; i++)
+        {
+            _getProgramResourceName!(program, StorageBlock, i, name.Length, out int length, name);
+            _getProgramResourceiv!(program, StorageBlock, i, 1, new[] { 0x9302 }, 1, out _, value); // GL_BUFFER_BINDING
+            var block = new GlStorageBlock { Binding = value[0] };
+            blocks.Add(block);
+            result.StorageBlocks[Encoding.ASCII.GetString(name, 0, length)] = block;
+        }
+
+        _getProgramInterfaceiv(program, BufferVariable, ActiveResources, out int variableCount);
+        for (uint i = 0; i < variableCount; i++)
+        {
+            _getProgramResourceName!(program, BufferVariable, i, name.Length, out int length, name);
+            var values = new int[4];
+            _getProgramResourceiv!(program, BufferVariable, i, 4, new[] { 0x92FD, 0x92FC, 0x930D, 0x92FE }, 4, out _, values); // GL_BLOCK_INDEX, GL_OFFSET, GL_TOP_LEVEL_ARRAY_STRIDE, GL_ARRAY_STRIDE
+            GlStorageBlock block = blocks[values[0]];
+            block.Offsets[Encoding.ASCII.GetString(name, 0, length)] = values[1];
+
+            // An array of structs is the "top level array" of its members. An array of numbers, vectors or matrices is
+            // itself the variable, and has the distance of its elements as its own stride.
+            block.Stride = values[2] != 0 ? values[2] : values[3];
+        }
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -402,11 +471,15 @@ internal sealed partial class GlDriver : IDisposable
     [UnmanagedFunctionPointer(CallingConvention.Winapi)] private delegate void ShaderSource(uint shader, int count, IntPtr[] strings, int[] lengths);
     [UnmanagedFunctionPointer(CallingConvention.Winapi)] private delegate void Item(uint item);
     [UnmanagedFunctionPointer(CallingConvention.Winapi)] private delegate void GetIv(uint item, int name, out int value);
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)] private delegate void GetIvs(uint item, int name, [In, Out] int[] values);
     [UnmanagedFunctionPointer(CallingConvention.Winapi)] private delegate void GetInfoLog(uint item, int size, out int length, byte[] log);
     [UnmanagedFunctionPointer(CallingConvention.Winapi)] private delegate uint CreateProgram();
     [UnmanagedFunctionPointer(CallingConvention.Winapi)] private delegate void AttachShader(uint program, uint shader);
     [UnmanagedFunctionPointer(CallingConvention.Winapi)] private delegate void GetName(uint program, uint index, int size, out int length, byte[] name);
     [UnmanagedFunctionPointer(CallingConvention.Winapi)] private delegate void GetBlockIv(uint program, uint index, int name, out int value);
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)] private delegate void GetInterfaceIv(uint program, int kind, int name, out int value);
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)] private delegate void GetResourceName(uint program, int kind, uint index, int size, out int length, byte[] name);
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)] private delegate void GetResourceIv(uint program, int kind, uint index, int count, int[] properties, int size, out int length, int[] values);
     [UnmanagedFunctionPointer(CallingConvention.Winapi)] private delegate void GetUniformsIv(uint program, int count, uint[] indices, int name, int[] values);
     [UnmanagedFunctionPointer(CallingConvention.Winapi)] private delegate void GetActive(uint program, uint index, int size, out int length, out int count, out int type, byte[] name);
     [UnmanagedFunctionPointer(CallingConvention.Winapi, CharSet = CharSet.Ansi, BestFitMapping = false)] private delegate void BindLocation(uint program, uint location, string name);
@@ -435,6 +508,11 @@ internal sealed partial class GlDriver : IDisposable
     private GetBlockIv? _getActiveUniformBlockiv;
     private GetUniformsIv? _getActiveUniformsiv;
 
+    // What a program asks about its shader storage blocks: OpenGL 4.3 and OpenGL ES 3.1.
+    private GetInterfaceIv? _getProgramInterfaceiv;
+    private GetResourceName? _getProgramResourceName;
+    private GetResourceIv? _getProgramResourceiv;
+
     private void Load()
     {
         _createShader = Function<CreateShader>("glCreateShader");
@@ -460,6 +538,10 @@ internal sealed partial class GlDriver : IDisposable
         _getActiveUniformName = Function<GetName>("glGetActiveUniformName");
         _getActiveUniformBlockiv = Function<GetBlockIv>("glGetActiveUniformBlockiv");
         _getActiveUniformsiv = Function<GetUniformsIv>("glGetActiveUniformsiv");
+        if (!_hasStorageBlocks) return;
+        _getProgramInterfaceiv = Function<GetInterfaceIv>("glGetProgramInterfaceiv");
+        _getProgramResourceName = Function<GetResourceName>("glGetProgramResourceName");
+        _getProgramResourceiv = Function<GetResourceIv>("glGetProgramResourceiv");
     }
 
     private static T Function<T>(string name) where T : Delegate

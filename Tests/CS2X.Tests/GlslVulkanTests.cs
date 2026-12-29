@@ -30,7 +30,7 @@ public sealed class GlslVulkanTests
     {
         foreach (GlslVersion version in GlslVersion.All.Where(version => version.IsForVulkan))
         {
-            foreach (string project in GlslTestEnvironment.Projects(version)) yield return new TheoryDataRow<string, string>(project, version.Name);
+            foreach (string project in GlslTestEnvironment.Projects(version, Vulkan)) yield return new TheoryDataRow<string, string>(project, version.Name);
         }
     }
 
@@ -91,7 +91,10 @@ public sealed class GlslVulkanTests
                 Assert.True(binary.TryGetProgram(stage.Stage, out byte[] code), $"{shader.Name} has no {stage.Stage} stage");
                 var module = new SpirvModule(code);
                 (int model, string name) = Assert.Single(module.EntryPoints);
-                Assert.Equal(stage.Stage == ShaderStage.Vertex ? SpirvModule.ExecutionModelVertex : SpirvModule.ExecutionModelFragment, model);
+                Assert.Equal(SpirvModule.ExecutionModelOf(stage.Stage), model);
+
+                // A compute function says the threads of a group in its module, and the metadata says the same.
+                if (stage.Stage == ShaderStage.Compute) Assert.Equal((stage.GroupSizeX, stage.GroupSizeY, stage.GroupSizeZ), module.LocalSize);
                 Assert.Equal("main", stage.EntryPoint);
                 Assert.Equal(stage.EntryPoint, name);
 
@@ -123,6 +126,7 @@ public sealed class GlslVulkanTests
             foreach (ShaderConstantBuffer buffer in metadata.ConstantBuffers) described.Add(buffer.Name, (buffer.Set, buffer.Binding, buffer.Stages));
             foreach (ShaderTextureInfo texture in metadata.Textures) described.Add(texture.Name, (texture.Set, texture.Binding, texture.Stages));
             foreach (ShaderSamplerInfo sampler in metadata.Samplers) described.Add(sampler.Name, (sampler.Set, sampler.Binding, sampler.Stages));
+            foreach (ShaderBufferInfo buffer in metadata.Buffers) described.Add(buffer.Name, (buffer.Set, buffer.Binding, buffer.Stages));
 
             // Vulkan has one number for one thing: no two share a binding of a set, and each has one.
             Assert.All(described, each => Assert.True(each.Value.Set >= 0 && each.Value.Binding >= 0, $"{shader.Name}: '{each.Key}' has no binding"));
@@ -130,7 +134,7 @@ public sealed class GlslVulkanTests
 
             foreach (ShaderStageInfo stage in metadata.Stages)
             {
-                ShaderStages flag = stage.Stage == ShaderStage.Vertex ? ShaderStages.Vertex : ShaderStages.Pixel;
+                ShaderStages flag = (ShaderStages)(1u << (int)stage.Stage);
                 Dictionary<string, (int Set, int Binding)> bound = Module(shader, stage.Stage).Bindings();
                 foreach ((string name, (int set, int binding)) in bound)
                 {
@@ -190,6 +194,14 @@ public sealed class GlslVulkanTests
             ShaderMetadata metadata = GlslTestEnvironment.Metadata(project, shader.Name, version, Vulkan);
             SpirvModule? vertex = ModuleOrNull(shader, ShaderStage.Vertex);
             SpirvModule? pixel = ModuleOrNull(shader, ShaderStage.Pixel);
+
+            // A compute function reads and writes nothing by a location.
+            if (metadata.TryGetStage(ShaderStage.Compute, out ShaderStageInfo _))
+            {
+                Assert.True(vertex == null && pixel == null);
+                Assert.Empty(metadata.VertexInputs.Concat(metadata.VertexOutputs).Concat(metadata.PixelOutputs));
+                continue;
+            }
             Assert.True(vertex != null || pixel != null);
 
             // The compiler leaves out what a stage does not read, so what it reads is compared, and what it writes is all there.
@@ -246,7 +258,20 @@ public sealed class GlslVulkanTests
                     else
                     {
                         int at = metadata.FindConstantBuffer(bound);
-                        if (at < 0) continue; // a texture or a sampler
+                        if (at < 0)
+                        {
+                            // A buffer of elements: every value of an element is where the SPIR-V has it, and the next element as far away.
+                            ShaderBufferInfo elements = metadata.Buffers.FirstOrDefault(buffer => buffer.Name == bound);
+                            if (elements.Name == null) continue; // a texture or a sampler
+                            Dictionary<string, int>? inElement = module.Elements(bound, out int stride);
+                            Assert.True(inElement != null, $"{shader.Name}, {stage.Stage}: '{bound}' is no array of elements in the SPIR-V");
+                            Assert.True(stride == elements.Stride, $"{shader.Name}, {stage.Stage}, {bound}: the elements are {stride} bytes apart in the SPIR-V and {elements.Stride} in the metadata");
+                            string fields = string.Join("\n", elements.Fields.OrderBy(field => field.Offset).ThenBy(field => field.Name, StringComparer.Ordinal).Select(field => $"{field.Name} at {field.Offset}"));
+                            string listed = string.Join("\n", inElement!.OrderBy(member => member.Value).ThenBy(member => member.Key, StringComparer.Ordinal).Select(member => $"{member.Key} at {member.Value}"));
+                            Assert.True(fields == listed, $"{shader.Name}, {stage.Stage}, {bound}: the metadata has\n{fields}\nand the SPIR-V has\n{listed}");
+                            compared.Add(bound);
+                            continue;
+                        }
 
                         // A buffer holds its struct as its one member: "Scene_.Sun.Power" is "Sun.Power" of the buffer Scene.
                         constants = metadata.ConstantBuffers[at].Constants;
@@ -264,6 +289,7 @@ public sealed class GlslVulkanTests
             // Together the stages have every buffer of the shader that a stage reads.
             if (metadata.Constants.Any(constant => constant.Stages != ShaderStages.None)) Assert.Contains(GlslShaderWriterNames.GlobalsBlock, compared);
             foreach (ShaderConstantBuffer buffer in metadata.ConstantBuffers.Where(buffer => buffer.Stages != ShaderStages.None)) Assert.Contains(buffer.Name, compared);
+            foreach (ShaderBufferInfo buffer in metadata.Buffers.Where(buffer => buffer.Stages != ShaderStages.None)) Assert.Contains(buffer.Name, compared);
         }
     }
 

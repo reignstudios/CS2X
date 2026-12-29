@@ -48,15 +48,26 @@ internal static class GlslTestEnvironment
     /// its source asks for the version. Long is none of them: GLSL has no integer of 64 bits.
     /// Layers is all about a texture of layers, which GLSL has from 1.30 on and GLSL ES from
     /// 3.00 on, so it is a project of those versions.
+    ///
+    /// Buffers is all about buffers of elements, which GLSL has from 4.30 on and GLSL ES from
+    /// 3.10 on, and BuffersWritten about what a pixel function writes. OpenGL promises both to
+    /// a pixel function, OpenGL ES to no function of these two stages, and Vulkan lets every
+    /// function read a buffer and promises no writing to these two.
+    ///
+    /// Compute has compute functions, which GLSL has from 4.30 on and GLSL ES from 3.10 on, for
+    /// every graphics API: its shaders keep to what each promises a compute function.
     /// </summary>
-    public static IEnumerable<string> Projects(GlslVersion version)
+    public static IEnumerable<string> Projects(GlslVersion version, ShaderApi api = ShaderApi.OpenGL)
     {
-        var projects = new List<string> { "Arrays", "Features", "GlesLimits/Counted", "GlesLimits/Refused", "Interstage", "Language", "Locals", "NativeCode", "NativeMembers", "Simple", "Textured" };
+        var projects = new List<string> { "Arrays", "Features", "GlesLimits/Counted", "GlesLimits/Refused", "Interstage", "Language", "Locals", "NativeCode", "NativeMembers", "NativeNames", "Simple", "Textured" };
         if (version.IsAtLeast(130, 300)) projects.Insert(6, "Layers");
         // What an old version has by an extension of GLSL: the project of GLSL ES 1.00, and the one of GLSL 1.10 and 1.20. Each
         // is also a project of the versions that have all of it without an extension (the number of the instance from GLSL 1.40 on).
         if (version.IsEs100 || version.IsAtLeast(130, 300)) projects.Insert(2, "Extensions/Gles");
         if (version.IsAtLeast(140, 300) || (!version.Es && version.Number < 130)) projects.Insert(version.IsEs100 ? 2 : 3, "Extensions/Old");
+        if (version.HasStorageBlocks && (api == ShaderApi.Vulkan || !version.Es)) projects.Insert(1, "Buffers");
+        if (version.HasStorageBlocks && api != ShaderApi.Vulkan && !version.Es) projects.Insert(2, "BuffersWritten");
+        if (version.HasCompute) projects.Insert(projects.IndexOf("Features"), "Compute");
         return projects;
     }
 
@@ -166,7 +177,7 @@ internal static class GlslTestEnvironment
     /// <summary>The metadata of one shader of a project, as a program reads it. It needs no compiler.</summary>
     public static ShaderMetadata Metadata(string project, string shader, string version = VersionName, ShaderApi api = ShaderApi.OpenGL)
     {
-        return ShaderBinaryReader.ReadMetadata(ShaderBinaryWriter.Write(new ShaderBinaryDesc { Metadata = Shader(project, shader, version, api).Metadata }));
+        return ShaderBinaryReader.ReadMetadata(ShaderText.MetadataAlone(Shader(project, shader, version, api).Metadata));
     }
 
     /// <summary>Builds the shaders of a project, once, as a build of CS2X does: the file of each shader, checked by glslang for OpenGL and compiled by glslc for Vulkan.</summary>

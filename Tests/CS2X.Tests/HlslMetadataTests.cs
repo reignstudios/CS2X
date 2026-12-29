@@ -56,7 +56,7 @@ public sealed class HlslMetadataTests
         ShaderBinary binary = HlslTestEnvironment.Binary("Features", "Features");
         Assert.Equal(ShaderBinaryFormat.Version, binary.FormatVersion);
         Assert.Equal(ShaderText.Describe(described), ShaderText.Describe(binary.Metadata));
-        Assert.Equal(binary.Metadata.Stages.Select(stage => stage.Stage), binary.Programs.Select(program => program.Stage));
+        Assert.Equal(Enumerable.Range(0, binary.Programs.Length), binary.Metadata.Stages.Select(stage => stage.Program));
         Assert.Equal(File.ReadAllBytes(shader.BinaryFile), ShaderBinaryWriter.Write(shader.Binary!.Value));
     }
 

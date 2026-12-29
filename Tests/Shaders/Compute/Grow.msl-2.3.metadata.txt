@@ -1,0 +1,6 @@
+shader Grow (msl 2.3, Metal 2.3)
+stage compute: compute_main, macos-metal2.3, groups of 4 by 4 by 4
+constants: slot 0, 4 bytes
+  Scale: float, offset 0, 4 bytes, compute, default 00 00 00 40
+texture Cells: Texture3D, read and written, R32Float, slot 0, compute
+texture Slices: Texture2DArray, read and written, R32Int, slot 1, compute

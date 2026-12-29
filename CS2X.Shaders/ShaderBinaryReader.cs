@@ -18,13 +18,12 @@ namespace CS2X.Shaders
             ShaderBinary binary = new ShaderBinary();
             binary.FormatVersion = header.Version;
             binary.Metadata = ReadMetadata(data, header);
-            binary.Programs = new ShaderProgram[header.Stages.Length];
+            binary.Programs = new ShaderProgram[header.Starts.Length];
             for (int i = 0; i < binary.Programs.Length; i++)
             {
                 byte[] code = new byte[header.Sizes[i]];
                 Array.Copy(data, header.Starts[i], code, 0, code.Length);
                 ShaderProgram program = new ShaderProgram();
-                program.Stage = header.Stages[i];
                 program.Code = code;
                 binary.Programs[i] = program;
             }
@@ -88,7 +87,6 @@ namespace CS2X.Shaders
             public int Version;
             public int MetadataStart;
             public int MetadataSize;
-            public ShaderStage[] Stages;
             public int[] Starts;
             public int[] Sizes;
         }
@@ -122,22 +120,17 @@ namespace CS2X.Shaders
             input = new Input(data, input.Position, size);
             header.MetadataStart = input.Int32();
             header.MetadataSize = input.Int32();
-            header.Stages = new ShaderStage[programs];
             header.Starts = new int[programs];
             header.Sizes = new int[programs];
             for (int i = 0; i < programs; i++)
             {
-                header.Stages[i] = (ShaderStage)input.Byte();
-                input.Byte();
-                input.Byte();
-                input.Byte();
                 header.Starts[i] = input.Int32();
                 header.Sizes[i] = input.Int32();
             }
 
             int headerEnd = input.Position;
             Inside("metadata", header.MetadataStart, header.MetadataSize, headerEnd, size);
-            for (int i = 0; i < programs; i++) Inside("program of the stage " + header.Stages[i].ToString(), header.Starts[i], header.Sizes[i], headerEnd, size);
+            for (int i = 0; i < programs; i++) Inside("program " + Number(i), header.Starts[i], header.Sizes[i], headerEnd, size);
             return header;
         }
 
@@ -185,6 +178,23 @@ namespace CS2X.Shaders
                     literal.W = input.Single();
                     stage.Literals[j] = literal;
                 }
+                stage.Program = input.Int32();
+                if (stage.Program < -1 || stage.Program >= header.Starts.Length)
+                {
+                    throw new ShaderBinaryException("The file of the shader is damaged: its stage " + stage.Stage.ToString() + " names the program " + Number(stage.Program) + ", and the file has " + Number(header.Starts.Length) + " programs.");
+                }
+                stage.GroupSizeX = input.Int32();
+                stage.GroupSizeY = input.Int32();
+                stage.GroupSizeZ = input.Int32();
+                stage.MaxVertices = input.Int32();
+                stage.MaxPrimitives = input.Int32();
+                stage.InputControlPoints = input.Int32();
+                stage.OutputControlPoints = input.Int32();
+                stage.InputPrimitive = (ShaderPrimitive)input.Byte();
+                stage.OutputPrimitive = (ShaderPrimitive)input.Byte();
+                stage.PatchDomain = (ShaderPatchDomain)input.Byte();
+                stage.Partitioning = (ShaderPartitioning)input.Byte();
+                stage.Clockwise = input.Byte() != 0;
                 metadata.Stages[i] = stage;
             }
 
@@ -200,7 +210,7 @@ namespace CS2X.Shaders
                 buffer.Slot = input.Int32();
                 buffer.Register = input.Int32();
                 buffer.Size = input.Int32();
-                buffer.Stages = (ShaderStages)input.Byte();
+                buffer.Stages = input.Stages();
                 buffer.Set = input.Int32();
                 buffer.Binding = input.Int32();
                 buffer.Constants = ReadConstants(input);
@@ -219,8 +229,10 @@ namespace CS2X.Shaders
                 ShaderTextureInfo texture = new ShaderTextureInfo();
                 texture.Name = input.Text();
                 texture.Kind = (ShaderTextureKind)input.Byte();
+                texture.Access = (ShaderAccess)input.Byte();
+                texture.Format = (ShaderTextureFormat)input.Byte();
                 texture.Slot = input.Int32();
-                texture.Stages = (ShaderStages)input.Byte();
+                texture.Stages = input.Stages();
                 texture.Set = input.Int32();
                 texture.Binding = input.Int32();
                 metadata.Textures[i] = texture;
@@ -232,14 +244,63 @@ namespace CS2X.Shaders
                 ShaderSamplerInfo sampler = new ShaderSamplerInfo();
                 sampler.Name = input.Text();
                 sampler.Slot = input.Int32();
-                sampler.Stages = (ShaderStages)input.Byte();
+                sampler.Stages = input.Stages();
                 sampler.Texture = input.Text();
                 sampler.Set = input.Int32();
                 sampler.Binding = input.Int32();
                 metadata.Samplers[i] = sampler;
             }
 
+            metadata.Buffers = new ShaderBufferInfo[input.UInt16()];
+            for (int i = 0; i < metadata.Buffers.Length; i++)
+            {
+                ShaderBufferInfo buffer = new ShaderBufferInfo();
+                buffer.Name = input.Text();
+                buffer.Access = (ShaderAccess)input.Byte();
+                buffer.Stride = input.Int32();
+                buffer.Slot = input.Int32();
+                buffer.Stages = input.Stages();
+                buffer.Set = input.Int32();
+                buffer.Binding = input.Int32();
+                buffer.Fields = ReadConstants(input);
+                metadata.Buffers[i] = buffer;
+            }
+
+            metadata.AccelerationStructures = new ShaderAccelerationStructureInfo[input.UInt16()];
+            for (int i = 0; i < metadata.AccelerationStructures.Length; i++)
+            {
+                ShaderAccelerationStructureInfo scene = new ShaderAccelerationStructureInfo();
+                scene.Name = input.Text();
+                scene.Slot = input.Int32();
+                scene.Stages = input.Stages();
+                scene.Set = input.Int32();
+                scene.Binding = input.Int32();
+                metadata.AccelerationStructures[i] = scene;
+            }
+
+            metadata.HitGroups = new ShaderHitGroup[input.UInt16()];
+            for (int i = 0; i < metadata.HitGroups.Length; i++)
+            {
+                ShaderHitGroup group = new ShaderHitGroup();
+                group.Name = input.Text();
+                group.ClosestHit = StageOfGroup(input.Int32(), metadata.Stages.Length, group.Name);
+                group.AnyHit = StageOfGroup(input.Int32(), metadata.Stages.Length, group.Name);
+                group.Intersection = StageOfGroup(input.Int32(), metadata.Stages.Length, group.Name);
+                metadata.HitGroups[i] = group;
+            }
+            metadata.MaxPayloadSize = input.Int32();
+            metadata.MaxAttributeSize = input.Int32();
+
             return metadata;
+        }
+
+        private static int StageOfGroup(int stage, int count, string group)
+        {
+            if (stage < -1 || stage >= count)
+            {
+                throw new ShaderBinaryException("The file of the shader is damaged: its hit group '" + group + "' names the stage " + Number(stage) + ", and the shader has " + Number(count) + " stages.");
+            }
+            return stage;
         }
 
         private static ShaderElement[] ReadElements(Input input)
@@ -273,7 +334,7 @@ namespace CS2X.Shaders
                 constant.ArrayLength = input.Int32();
                 constant.Register = input.Int32();
                 constant.RegisterCount = input.Int32();
-                constant.Stages = (ShaderStages)input.Byte();
+                constant.Stages = input.Stages();
                 constant.DefaultValue = input.Bytes(input.Int32());
                 constants[i] = constant;
             }
@@ -331,6 +392,11 @@ namespace CS2X.Shaders
                 int value = _data[Position] | (_data[Position + 1] << 8) | (_data[Position + 2] << 16) | (_data[Position + 3] << 24);
                 Position += 4;
                 return value;
+            }
+
+            public ShaderStages Stages()
+            {
+                return (ShaderStages)unchecked((uint)Int32());
             }
 
             public float Single()

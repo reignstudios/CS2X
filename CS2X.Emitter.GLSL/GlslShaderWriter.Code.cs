@@ -995,7 +995,7 @@ internal sealed partial class GlslShaderWriter
         {
             if (_w._stage.Stage != ShaderStage.Pixel)
             {
-                throw Error("a pixel is discarded (Discard, Clip) in what the vertex function calls. Only a pixel function can discard.");
+                throw Error($"a pixel is discarded (Discard, Clip) in what the {StageWords(_w._stage.Stage)} function calls. Only a pixel function can discard.");
             }
         }
 
@@ -1251,7 +1251,7 @@ internal sealed partial class GlslShaderWriter
                     throw Error($"the sampler '{field.Name}' is used as a value. GLSL for OpenGL has no sampler apart from its texture: a sampler can only be named where a texture is read.");
                 }
                 _function?.Fields.Add(shaderField);
-                return shaderField.Kind == FieldKind.Buffer ? shaderField.Member : shaderField.Name;
+                return shaderField.Kind is FieldKind.Buffer or FieldKind.Elements ? shaderField.Member : shaderField.Name;
             }
 
             // A cell of a matrix is found by its row and its column ("[0][1]"), every other field by its name.
@@ -1277,7 +1277,7 @@ internal sealed partial class GlslShaderWriter
             return $"{constructor.Name}({Arguments(creation.Arguments)})";
         }
 
-        /// <summary>A constructor of the core library: the constructor of GLSL ("vec4(a, b)"), or what its [Native] attribute writes.</summary>
+        /// <summary>A constructor of the core library: the constructor of GLSL ("vec4(a, b)"), or what its [Glsl] or [Native] attribute writes.</summary>
         private string Construct(IRMethod constructor, IReadOnlyList<IRExpression> arguments)
         {
             string native = _w.NativeOf(constructor) ?? throw Error($"the constructor of '{constructor.DeclaringType.Name}' has no GLSL name.");
@@ -1332,7 +1332,7 @@ internal sealed partial class GlslShaderWriter
 
         /// <summary>
         /// A call of something the core library declares extern: what GLSL has for it, as its
-        /// [Native] attribute says (CS2X.NativeAttribute lists the forms).
+        /// [Glsl] or [Native] attribute says (CS2X.GlslAttribute lists the forms).
         /// </summary>
         private string Native(IRCall call)
         {
@@ -1362,6 +1362,16 @@ internal sealed partial class GlslShaderWriter
             {
                 string receiver = Expression(call.Instance);
                 bool writes = method.Name.StartsWith("set_", StringComparison.Ordinal);
+                if (native == "[]" && call.Instance is IRFieldAccess { Field: var resourceField } && _w._fields.TryGetValue(resourceField, out ShaderField? resource) && resource.Kind is FieldKind.Elements or FieldKind.Image)
+                {
+                    if (writes) resource.IsStored = true;
+                    else resource.IsRead = true;
+                    if (resource.Kind == FieldKind.Image) return Texel(resource, receiver, arguments, writes);
+
+                    // An element of a buffer of elements: the element of the array that is the one member of its block.
+                    string element = $"{receiver}[{Bare(Expression(arguments[0]))}]";
+                    return writes ? $"({element} = {Bare(Expression(arguments[1]))})" : element;
+                }
                 if (native == "[]")
                 {
                     string index = Bare(Expression(arguments[0]));
@@ -1375,6 +1385,41 @@ internal sealed partial class GlslShaderWriter
 
             if (IsTexture(method.DeclaringType)) return Template(method, native, arguments, call);
             throw Error($"'{method.DeclaringType.Name}.{method.Name}' is called, a method of a type of GLSL. GLSL has functions and no methods.");
+        }
+
+        /// <summary>
+        /// A texel of a texture that is written, which is an image in GLSL: read with
+        /// imageLoad and written with imageStore, both at a place of signed integers and both
+        /// with four numbers. A texture of one number is the first of the four.
+        /// </summary>
+        private string Texel(ShaderField image, string receiver, IReadOnlyList<IRExpression> arguments, bool writes)
+        {
+            GlslLayout.TryValueType(image.ElementType!, out ShaderValueType texel);
+            GlslLayout.TryValueType(arguments[0].Type, out ShaderValueType place);
+            string location = Bare(Expression(arguments[0]));
+            if (place.Scalar != ShaderScalarType.Int) location = $"ivec{place.Columns}({location})";
+            if (!writes)
+            {
+                // GLSL ES reads an image only where a texel is one number of 32 bits; every other format is written alone there.
+                if (_w._version.Es && !texel.IsScalar)
+                {
+                    throw Error($"a texel of the texture '{image.Name}' is read, and the shader writes that texture. GLSL ES reads a texture that is written only where a texel is one number of 32 bits (RWTexture2D<float>, <int>, <uint>). Read the texels from a Texture2D of the same texture, or write to another one.");
+                }
+                string read = $"imageLoad({receiver}, {location})";
+                return texel.IsScalar ? read + ".x" : read;
+            }
+
+            string value = Bare(Expression(arguments[1]));
+            if (texel.IsScalar)
+            {
+                value = texel.Scalar switch
+                {
+                    ShaderScalarType.Int => $"ivec4({value}, 0, 0, 1)",
+                    ShaderScalarType.UInt => $"uvec4({value}, 0u, 0u, 1u)",
+                    _ => $"vec4({value}, 0.0, 0.0, 1.0)"
+                };
+            }
+            return $"imageStore({receiver}, {location}, {value})";
         }
 
         /// <summary>True for a [Native] text that is an expression of the arguments ("clamp($1, 0.0, 1.0)") or statements of them ("$2 = sin($1); $3 = cos($1);").</summary>
@@ -1407,7 +1452,7 @@ internal sealed partial class GlslShaderWriter
             bool repeats = false;
             Substitute(native, (index, bare) =>
             {
-                if (index < 1 || index > arguments.Count) throw Error($"the [Native] text of '{method.DeclaringType.Name}.{method.Name}' names the argument ${index}, and the method has {arguments.Count}.");
+                if (index < 1 || index > arguments.Count) throw Error($"the [Glsl] or [Native] text of '{method.DeclaringType.Name}.{method.Name}' names the argument ${index}, and the method has {arguments.Count}.");
                 if (++uses[index] > 1) repeats = true;
                 return "";
             }, _ => "");
@@ -1542,7 +1587,7 @@ internal sealed partial class GlslShaderWriter
         private void TextureOf(IRMethod method, IRCall? read, IReadOnlyList<IRExpression> arguments, char form, out ShaderField texture, out ShaderField? sampler)
         {
             sampler = null;
-            if (read == null) throw Error($"the [Native] text of '{method.DeclaringType.Name}.{method.Name}' names a texture, and the method is none of a texture.");
+            if (read == null) throw Error($"the [Glsl] or [Native] text of '{method.DeclaringType.Name}.{method.Name}' names a texture, and the method is none of a texture.");
             if (read.Instance is not IRFieldAccess { Instance: { } owner, Field: var textureField } || !IsThis(owner) || !_w._fields.TryGetValue(textureField, out ShaderField? found))
             {
                 throw Error("a texture is read that is no field of the shader.");

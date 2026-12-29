@@ -243,7 +243,8 @@ public sealed class SoftwareVectorTests
             Assert.DoesNotMatch(@"Include\s*=\s*""[^""]*CS2X\.CoreLib\.", project);
         }
 
-        string hlsl = Path.Combine(TestEnvironment.RepositoryRoot, "CS2X.CoreLib.HLSL");
+        // The source of the core libraries of the shader targets, HLSL among them.
+        string hlsl = Path.Combine(TestEnvironment.RepositoryRoot, "CS2X.CoreLib.Shaders");
         Assert.False(Directory.Exists(Path.Combine(hlsl, "System", "Numerics")));
         Assert.False(Directory.Exists(Path.Combine(hlsl, "System", "Runtime")));
         Assert.DoesNotContain(Directory.GetFiles(hlsl, "*.cs", SearchOption.AllDirectories), file => File.ReadAllText(file).Contains("namespace System.Numerics", StringComparison.Ordinal)

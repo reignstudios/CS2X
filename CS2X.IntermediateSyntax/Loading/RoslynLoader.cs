@@ -575,6 +575,10 @@ public sealed partial class RoslynLoader
         };
         LoadAttributes(symbol.OriginalDefinition, type.Attributes);
         Register(symbol, type);
+        foreach (ITypeSymbol argument in symbol.TypeArguments)
+        {
+            if (argument.TypeKind != TypeKind.TypeParameter && argument.TypeKind != TypeKind.Error) type.TypeArguments.Add(GetType(argument));
+        }
         CheckNumericTypeArguments(symbol);
         if (type.NativeName != null && @namespace == ThreadingNamespace) _program.UsesThreadingRuntime = true;
 
@@ -611,7 +615,12 @@ public sealed partial class RoslynLoader
         return symbol.ContainingType != null ? TypeDisplayName(symbol.ContainingType) + "." + name : name;
     }
 
-    private static string? GetNativeName(ISymbol symbol) => GetNameAttribute(symbol, "NativeAttribute");
+    private string? GetNativeName(ISymbol symbol)
+    {
+        // A target whose core library is one source for several languages names the attribute of its own (IRRoots.NativeAttribute).
+        if (_roots?.NativeAttribute is { } own && GetNameAttribute(symbol, own) is { } name) return name;
+        return GetNameAttribute(symbol, "NativeAttribute");
+    }
 
     /// <summary>
     /// The native name of one copy of a generic type, or of a member of it or of a generic method.

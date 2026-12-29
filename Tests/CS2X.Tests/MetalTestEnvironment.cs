@@ -39,12 +39,17 @@ internal static class MetalTestEnvironment
     /// The shader projects of the tests that are shaders of the Metal Shading Language, in
     /// every version: where one uses what the language does not have (a double), its source
     /// asks for the language. Long is a project of the versions with integers of 64 bits, MSL
-    /// 2.3 and later.
+    /// 2.3 and later. Buffers reads buffers of elements, which every version has, and
+    /// BuffersWritten has a pixel function that writes, which MSL 1.2 is the first to let one do.
     /// </summary>
     public static IEnumerable<string> Projects(MetalVersion version)
     {
-        var projects = new List<string> { "Arrays", "Draw", "Features", "Interstage", "Language", "Layers", "Locals", "NativeCode", "NativeMembers", "Simple", "Textured" };
-        if (version.HasLong) projects.Insert(7, "Long");
+        var projects = new List<string> { "Arrays", "Buffers", "Draw", "Features", "Interstage", "Language", "Layers", "Locals", "NativeCode", "NativeMembers", "NativeNames", "Simple", "Textured" };
+        if (version.HasLong) projects.Insert(8, "Long");
+        if (version.IsAtLeast(1, 2)) projects.Insert(2, "BuffersWritten");
+
+        // Compute has compute functions, which every version has, and one of them reads a texture it writes, which MSL 1.2 is the first to have.
+        if (version.IsAtLeast(1, 2)) projects.Insert(3, "Compute");
         return projects;
     }
 
@@ -86,7 +91,7 @@ internal static class MetalTestEnvironment
     /// <summary>The metadata of one shader of a project, as a program reads it. It needs no compiler.</summary>
     public static ShaderMetadata Metadata(string project, string shader, string version = VersionName)
     {
-        return ShaderBinaryReader.ReadMetadata(ShaderBinaryWriter.Write(new ShaderBinaryDesc { Metadata = Shader(project, shader, version).Metadata }));
+        return ShaderBinaryReader.ReadMetadata(ShaderText.MetadataAlone(Shader(project, shader, version).Metadata));
     }
 
     /// <summary>

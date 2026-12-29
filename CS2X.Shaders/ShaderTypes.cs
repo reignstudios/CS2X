@@ -29,21 +29,67 @@ namespace CS2X.Shaders
         Metal = 4
     }
 
-    /// <summary>A stage of a shader program.</summary>
+    /// <summary>
+    /// A stage of a shader program. The names are those of Direct3D; a comment says what the
+    /// other graphics APIs call a stage where they have another word for it.
+    /// </summary>
     public enum ShaderStage : byte
     {
         Vertex = 0,
-        Pixel = 1
+
+        /// <summary>The fragment stage of Vulkan, OpenGL and Metal.</summary>
+        Pixel = 1,
+
+        /// <summary>A function that draws nothing: it runs for each thread of the groups a program dispatches.</summary>
+        Compute = 2,
+
+        Geometry = 3,
+
+        /// <summary>The tessellation control stage of Vulkan and OpenGL.</summary>
+        Hull = 4,
+
+        /// <summary>The tessellation evaluation stage of Vulkan and OpenGL, and the vertex function of a patch of Metal.</summary>
+        Domain = 5,
+
+        Mesh = 6,
+
+        /// <summary>The task stage of Vulkan, and the object stage of Metal.</summary>
+        Amplification = 7,
+
+        RayGeneration = 8,
+        Intersection = 9,
+        AnyHit = 10,
+        ClosestHit = 11,
+        Miss = 12,
+        Callable = 13,
+
+        /// <summary>A node of a work graph of Direct3D 12.</summary>
+        Node = 14
     }
 
-    /// <summary>The stages that use something (a constant buffer, a texture, a sampler).</summary>
+    /// <summary>
+    /// The stages that use something (a constant buffer, a texture, a sampler, a buffer). The
+    /// flag of a stage is 1 shifted left by its number in <see cref="ShaderStage"/>.
+    /// </summary>
     [Flags]
-    public enum ShaderStages : byte
+    public enum ShaderStages : uint
     {
         None = 0,
         Vertex = 1,
         Pixel = 2,
-        All = Vertex | Pixel
+        Compute = 4,
+        Geometry = 8,
+        Hull = 16,
+        Domain = 32,
+        Mesh = 64,
+        Amplification = 128,
+        RayGeneration = 256,
+        Intersection = 512,
+        AnyHit = 1024,
+        ClosestHit = 2048,
+        Miss = 4096,
+        Callable = 8192,
+        Node = 16384
     }
 
     /// <summary>The kind of number a value is made of.</summary>
@@ -71,6 +117,119 @@ namespace CS2X.Shaders
 
         /// <summary>Textures of one size that are one texture, read at x, y and the number of the texture (HLSL: Texture2DArray).</summary>
         Texture2DArray = 4
+    }
+
+    /// <summary>What the code of a shader does with a texture or a buffer a program gives it.</summary>
+    public enum ShaderAccess : byte
+    {
+        /// <summary>The shader reads it. A program binds it as something that is read (Direct3D: a shader resource view).</summary>
+        Read = 0,
+
+        /// <summary>The shader reads and writes it. A program binds it as something that is written (Direct3D: an unordered access view).</summary>
+        ReadWrite = 1,
+
+        /// <summary>The shader writes it and never reads it. A program binds it as <see cref="ReadWrite"/> is bound.</summary>
+        Write = 2
+    }
+
+    /// <summary>
+    /// What one texel of a texture is, for a texture the shader writes: the graphics APIs want
+    /// to know it where the shader is compiled, and a program has to make the texture with it.
+    /// </summary>
+    public enum ShaderTextureFormat : byte
+    {
+        /// <summary>The shader does not say: whatever the program made the texture with. Every texture that is only read.</summary>
+        Unknown = 0,
+
+        /// <summary>Four floats of 32 bits.</summary>
+        Rgba32Float = 1,
+
+        /// <summary>Four floats of 16 bits.</summary>
+        Rgba16Float = 2,
+
+        /// <summary>One float of 32 bits.</summary>
+        R32Float = 3,
+
+        /// <summary>Four bytes that are read as numbers from 0 to 1.</summary>
+        Rgba8Unorm = 4,
+
+        /// <summary>Four bytes that are read as numbers from -1 to 1.</summary>
+        Rgba8Snorm = 5,
+
+        /// <summary>Four signed integers of 32 bits.</summary>
+        Rgba32Int = 6,
+
+        /// <summary>Four signed integers of 16 bits.</summary>
+        Rgba16Int = 7,
+
+        /// <summary>Four signed integers of 8 bits.</summary>
+        Rgba8Int = 8,
+
+        /// <summary>One signed integer of 32 bits.</summary>
+        R32Int = 9,
+
+        /// <summary>Four unsigned integers of 32 bits.</summary>
+        Rgba32UInt = 10,
+
+        /// <summary>Four unsigned integers of 16 bits.</summary>
+        Rgba16UInt = 11,
+
+        /// <summary>Four unsigned integers of 8 bits.</summary>
+        Rgba8UInt = 12,
+
+        /// <summary>One unsigned integer of 32 bits.</summary>
+        R32UInt = 13
+    }
+
+    /// <summary>What a stage reads or writes one of at a time: a point, a line, a triangle.</summary>
+    public enum ShaderPrimitive : byte
+    {
+        /// <summary>The stage has no such thing.</summary>
+        None = 0,
+
+        Points = 1,
+        Lines = 2,
+        Triangles = 3,
+
+        /// <summary>A line with the point before it and the point after it.</summary>
+        LinesAdjacency = 4,
+
+        /// <summary>A triangle with the three triangles next to it.</summary>
+        TrianglesAdjacency = 5,
+
+        /// <summary>Lines that each begin where the one before ended.</summary>
+        LineStrip = 6,
+
+        /// <summary>Triangles that each share two points with the one before.</summary>
+        TriangleStrip = 7,
+
+        /// <summary>Patches of control points, which the tessellation stages read.</summary>
+        Patches = 8
+    }
+
+    /// <summary>The shape a patch is tessellated as.</summary>
+    public enum ShaderPatchDomain : byte
+    {
+        /// <summary>The stage tessellates nothing.</summary>
+        None = 0,
+
+        Triangle = 1,
+        Quad = 2,
+        Isoline = 3
+    }
+
+    /// <summary>How the edges of a patch are divided.</summary>
+    public enum ShaderPartitioning : byte
+    {
+        /// <summary>The stage tessellates nothing.</summary>
+        None = 0,
+
+        Integer = 1,
+        FractionalEven = 2,
+        FractionalOdd = 3,
+
+        /// <summary>A power of two (Direct3D alone has it).</summary>
+        Pow2 = 4
     }
 
     /// <summary>
@@ -180,11 +339,22 @@ namespace CS2X.Shaders
 
     /// <summary>
     /// One stage of a shader: the function it starts in and what it was compiled for. Its
-    /// compiled program is in the same file, apart from the metadata (<see cref="ShaderBinary.Programs"/>).
+    /// compiled program is in the same file, apart from the metadata (<see cref="ShaderBinary.Programs"/>,
+    /// at <see cref="Program"/>). A shader has one stage of a kind, but for the stages of ray
+    /// tracing and the nodes of a work graph, of which it can have several.
     /// </summary>
     public struct ShaderStageInfo
     {
         public ShaderStage Stage;
+
+        /// <summary>
+        /// Which program of the file is the compiled program of the stage: its index in
+        /// <see cref="ShaderBinary.Programs"/>, or -1 when the file has no program for the
+        /// stage. Several stages can have one program, which then holds the function of each
+        /// under its <see cref="EntryPoint"/> (a library of Direct3D 12 with the stages of
+        /// ray tracing).
+        /// </summary>
+        public int Program;
 
         /// <summary>The name of the function of the stage in the shader source.</summary>
         public string EntryPoint;
@@ -206,6 +376,68 @@ namespace CS2X.Shaders
         /// for Direct3D 8 has any (<see cref="ShaderLiteral"/>); empty for every other stage.
         /// </summary>
         public ShaderLiteral[] Literals;
+
+        /// <summary>
+        /// The threads of one group, in each of three directions: of a compute stage, and of
+        /// a mesh and an amplification stage. 0 for every other stage.
+        /// </summary>
+        public int GroupSizeX;
+
+        public int GroupSizeY;
+        public int GroupSizeZ;
+
+        /// <summary>The most vertices one run of the stage writes: of a geometry and a mesh stage. 0 for every other stage.</summary>
+        public int MaxVertices;
+
+        /// <summary>The most primitives one run of the stage writes: of a mesh stage. 0 for every other stage.</summary>
+        public int MaxPrimitives;
+
+        /// <summary>The control points of a patch the stage reads: of a hull and a domain stage. 0 for every other stage.</summary>
+        public int InputControlPoints;
+
+        /// <summary>The control points of a patch the stage writes: of a hull stage. 0 for every other stage.</summary>
+        public int OutputControlPoints;
+
+        /// <summary>What the stage reads one of at a time: of a geometry stage, and <see cref="ShaderPrimitive.Patches"/> for a hull and a domain stage. None for every other stage.</summary>
+        public ShaderPrimitive InputPrimitive;
+
+        /// <summary>
+        /// What the stage writes: of a geometry stage (points, a line strip, a triangle
+        /// strip), of a mesh stage (lines, triangles), and of a hull and a domain stage what
+        /// the patch is tessellated into (points, lines, triangles). None for every other stage.
+        /// </summary>
+        public ShaderPrimitive OutputPrimitive;
+
+        /// <summary>The shape a patch is tessellated as: of a hull and a domain stage. None for every other stage.</summary>
+        public ShaderPatchDomain PatchDomain;
+
+        /// <summary>How the edges of a patch are divided: of a hull and a domain stage. None for every other stage.</summary>
+        public ShaderPartitioning Partitioning;
+
+        /// <summary>True when the triangles a patch is tessellated into are clockwise: of a hull and a domain stage.</summary>
+        public bool Clockwise;
+    }
+
+    /// <summary>
+    /// The stages of ray tracing that together say what happens where a ray meets one kind of
+    /// geometry. A program gives each geometry of a scene one of the hit groups of the shader.
+    /// </summary>
+    public struct ShaderHitGroup
+    {
+        public string Name;
+
+        /// <summary>The index of the closest hit stage of the group in <see cref="ShaderMetadata.Stages"/>, or -1 when it has none.</summary>
+        public int ClosestHit;
+
+        /// <summary>The index of the any hit stage of the group in <see cref="ShaderMetadata.Stages"/>, or -1 when it has none.</summary>
+        public int AnyHit;
+
+        /// <summary>
+        /// The index of the intersection stage of the group in <see cref="ShaderMetadata.Stages"/>,
+        /// or -1 when it has none: the geometry of the group is then triangles, which the
+        /// graphics API intersects itself.
+        /// </summary>
+        public int Intersection;
     }
 
     /// <summary>
@@ -352,10 +584,25 @@ namespace CS2X.Shaders
         public ShaderTextureKind Kind;
 
         /// <summary>
+        /// What the shader does with the texture. A texture that is written is bound another
+        /// way than one that is read, and its slots are counted apart where the graphics API
+        /// counts them apart (<see cref="Slot"/>).
+        /// </summary>
+        public ShaderAccess Access;
+
+        /// <summary>What a texel of a texture that is written is. Unknown for a texture that is read.</summary>
+        public ShaderTextureFormat Format;
+
+        /// <summary>
         /// The slot (the register) the texture is bound to. For OpenGL it is the texture unit
         /// (glActiveTexture), which a program gives the uniform of this name once the shader
         /// is linked (glUniform1i) where the source cannot say it: GLSL before 4.20 and GLSL
         /// ES before 3.10.
+        ///
+        /// A texture that is written (<see cref="Access"/>) is counted with what else is
+        /// written: for Direct3D the slot is its u register, which the buffers that are
+        /// written share; for OpenGL it is the image unit (glBindImageTexture). Metal counts
+        /// all textures together.
         /// </summary>
         public int Slot;
 
@@ -392,6 +639,64 @@ namespace CS2X.Shaders
         public int Set;
 
         /// <summary>The binding of the sampler in <see cref="Set"/>, where the graphics API has them (Vulkan), or -1.</summary>
+        public int Binding;
+    }
+
+    /// <summary>
+    /// A buffer of values that all have one type, which the shader reads, and writes where
+    /// <see cref="Access"/> says so, element by element (HLSL: StructuredBuffer and
+    /// RWStructuredBuffer; GLSL: a shader storage block; Metal: a buffer). How many elements
+    /// it has is the program's.
+    /// </summary>
+    public struct ShaderBufferInfo
+    {
+        public string Name;
+
+        public ShaderAccess Access;
+
+        /// <summary>The bytes from the start of one element to the start of the next.</summary>
+        public int Stride;
+
+        /// <summary>
+        /// The slot the buffer is bound to. For Direct3D it is the t register of a buffer
+        /// that is read, which the textures that are read share, and the u register of one
+        /// that is written, which the textures that are written share. For OpenGL it is the
+        /// binding point of the shader storage block of this name (glBindBufferBase with
+        /// GL_SHADER_STORAGE_BUFFER). For Metal it is the index of the buffer, which the
+        /// constant buffers share.
+        /// </summary>
+        public int Slot;
+
+        public ShaderStages Stages;
+
+        /// <summary>The descriptor set of the buffer, where the graphics API has them (Vulkan), or -1.</summary>
+        public int Set;
+
+        /// <summary>The binding of the buffer in <see cref="Set"/>, where the graphics API has them (Vulkan), or -1.</summary>
+        public int Binding;
+
+        /// <summary>
+        /// The values one element is made of, each with its offset in the element. The name
+        /// of a value is the path to it in the struct of the element ("Position",
+        /// "Light.Color"), and empty for an element that is one number, vector or matrix.
+        /// </summary>
+        public ShaderConstant[] Fields;
+    }
+
+    /// <summary>The scene a shader traces rays in, which a program gives it (an acceleration structure).</summary>
+    public struct ShaderAccelerationStructureInfo
+    {
+        public string Name;
+
+        /// <summary>The slot the scene is bound to. For Direct3D it is a t register, which the textures and buffers that are read share.</summary>
+        public int Slot;
+
+        public ShaderStages Stages;
+
+        /// <summary>The descriptor set of the scene, where the graphics API has them (Vulkan), or -1.</summary>
+        public int Set;
+
+        /// <summary>The binding of the scene in <see cref="Set"/>, where the graphics API has them (Vulkan), or -1.</summary>
         public int Binding;
     }
 }

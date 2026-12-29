@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using CS2X.IntermediateSyntax;
+using CS2X.Shaders;
 
 namespace CS2X.Emitter.HLSL;
 
@@ -213,7 +214,11 @@ internal sealed partial class HlslShaderWriter
         public string WriteFunction()
         {
             IRMethod method = _method!;
+            bool isCompute = ReferenceEquals(method, _w._computeMethod);
             var signature = new StringBuilder();
+
+            // The compute function says the threads of one group.
+            if (isCompute) signature.Append("[numthreads(").Append(string.Join(", ", _w._groupSize.Select(size => size.ToString(CultureInfo.InvariantCulture)))).Append(")]\n");
             signature.Append(_isConstructor ? _w.TypeName(method.DeclaringType) : _w.TypeName(method.ReturnType));
             signature.Append(' ').Append(_function!.Name).Append('(');
 
@@ -234,6 +239,9 @@ internal sealed partial class HlslShaderWriter
                 if (parameter.RefKind == IRRefKind.Ref) signature.Append("inout ");
                 else if (parameter.RefKind == IRRefKind.Out) signature.Append("out ");
                 signature.Append(_w.TypeName(parameter.Type)).Append(' ').Append(name);
+
+                // A parameter of the compute function is a number the thread is told, which its semantic names.
+                if (isCompute) signature.Append(" : ").Append(_w.ThreadSemantic(parameter));
             }
             signature.Append(')');
 
@@ -983,7 +991,7 @@ internal sealed partial class HlslShaderWriter
 
         /// <summary>
         /// A call of something the core library declares extern: what HLSL has under the name
-        /// its [Native] attribute gives (CS2X.NativeAttribute lists the forms).
+        /// its [Hlsl] or [Native] attribute gives (CS2X.HlslAttribute lists the forms).
         /// </summary>
         private string Native(IRCall call)
         {
@@ -1011,6 +1019,18 @@ internal sealed partial class HlslShaderWriter
             {
                 string receiver = Expression(call.Instance);
                 bool writes = method.Name.StartsWith("set_", StringComparison.Ordinal);
+                if (native == "[]" && call.Instance is IRFieldAccess { Field: var resourceField } && _w._fields.TryGetValue(resourceField, out ShaderField? resource) && resource.Kind is FieldKind.Elements or FieldKind.Image)
+                {
+                    if (writes) resource.IsStored = true;
+                    else resource.IsRead = true;
+
+                    // Direct3D reads a texel of a texture that is written only where it is one number of 32 bits
+                    // (a typed UAV load); every other format needs a device that says it has it.
+                    if (!writes && resource.Kind == FieldKind.Image && _w._api != ShaderApi.Vulkan && !(HlslLayout.TryValueType(resource.ElementType!, out ShaderValueType texel) && texel.IsScalar))
+                    {
+                        throw Error($"a texel of the texture '{resource.Name}' is read, and the shader writes that texture. Direct3D reads a texture that is written only where a texel is one number of 32 bits (RWTexture2D<float>, <int>, <uint>): every other format is read on a device with a feature for it alone, and CS2X has no extension for it yet. Read the texels from a Texture2D of the same texture, or write to another one.");
+                    }
+                }
                 if (native == "[]")
                 {
                     string element = $"{receiver}[{Bare(Expression(arguments[0]))}]";

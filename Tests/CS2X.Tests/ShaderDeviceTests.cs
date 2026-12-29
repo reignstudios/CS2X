@@ -12,6 +12,10 @@ namespace CS2X.Tests;
 /// vertex stream, the constants of both stages, the texture and its sampler all reached the
 /// shader where the metadata says they are.
 ///
+/// A compute function is run the same way (<see cref="ComputeRun"/>): the shader <c>Run</c> is
+/// built, read and created on a device, 32 threads of it run, and what they wrote into two
+/// buffers and three textures is read back and compared with what the test computes.
+///
 /// Direct3D 8 and 9 have the same test in <see cref="HlslTargetTests"/>, and Metal in
 /// <see cref="MetalDeviceTests"/>. A test that could not draw is skipped with a reason that
 /// begins with "NOT DRAWN".
@@ -125,5 +129,76 @@ public sealed class ShaderDeviceTests
         {
             Assert.True(Math.Abs(pixel[channel] - expected[channel]) <= 2, $"The pixel is ({pixel[0]}, {pixel[1]}, {pixel[2]}) on {drawn.Device}, expected about (160, 128, 64).\n" + drawn.Log);
         }
+    }
+
+    [Theory]
+    // Direct3D 11: the programs of both fxc.
+    [InlineData("fxc", "d3d-11", "hlsl-5.0")]
+    [InlineData("fxc-9.29", "d3d-11", "hlsl-5.0")]
+    // Direct3D 12: the programs of fxc and the ones of dxc.
+    [InlineData("fxc", "d3d-12", "hlsl-5.0")]
+    [InlineData("fxc", "d3d-12", "hlsl-5.1")]
+    [InlineData("dxc", "d3d-12", "hlsl-6.0")]
+    [InlineData("dxc", "d3d-12", "hlsl-6.6")]
+    // Vulkan: HLSL by dxc, for every Vulkan dxc builds for.
+    [InlineData("dxc", "vulkan-1.0", "hlsl-6.0")]
+    [InlineData("dxc", "vulkan-1.1", "hlsl-6.0")]
+    [InlineData("dxc", "vulkan-1.2", "hlsl-6.2")]
+    [InlineData("dxc", "vulkan-1.3", "hlsl-6.6")]
+    // Vulkan: GLSL by glslc, with GLSL and with GLSL ES.
+    [InlineData("glslc", "vulkan-1.0", "glsl-4.30")]
+    [InlineData("glslc", "vulkan-1.0", "glsl-4.50")]
+    [InlineData("glslc", "vulkan-1.1", "glsl-4.60")]
+    [InlineData("glslc", "vulkan-1.2", "glsl-es-3.10")]
+    [InlineData("glslc", "vulkan-1.3", "glsl-es-3.20")]
+    [InlineData("glslc", "vulkan-1.4", "glsl-4.60")]
+    // OpenGL and OpenGL ES: every version with compute functions, each with its own GLSL, in a context of that version.
+    [InlineData("driver", "opengl-4.3", null)]
+    [InlineData("driver", "opengl-4.4", null)]
+    [InlineData("driver", "opengl-4.5", null)]
+    [InlineData("driver", "opengl-4.6", null)]
+    [InlineData("driver", "opengl-4.6", "glsl-4.30")]
+    [InlineData("driver", "gles-3.1", null)]
+    [InlineData("driver", "gles-3.2", null)]
+    [InlineData("driver", "gles-3.2", "glsl-es-3.10")]
+    public void A_compute_function_runs_on_a_device_of_the_graphics_API_it_was_built_for(string compiler, string target, string? version)
+    {
+        string name = $"{compiler}-{target}-{version ?? "default"}";
+        string output = Path.Combine(TestEnvironment.ArtifactsDirectory, "shader-devices-compute", name);
+        if (Directory.Exists(output)) Directory.Delete(output, recursive: true);
+        var arguments = new List<string> { HlslTestEnvironment.ProjectDirectory(ComputeRun.Project), "-o", output, "--compiler", compiler, "--target", target };
+        if (version != null) arguments.AddRange(new[] { "--arch", version });
+        TestEnvironment.CommandLineResult built = TestEnvironment.CommandLine(arguments.ToArray());
+
+        // A machine without the compiler builds nothing to run.
+        Assert.SkipWhen(built.ExitCode != 0 && built.Error.Contains(" was not found", StringComparison.Ordinal), built.Error);
+        Assert.True(built.ExitCode == 0, built.Output + built.Error);
+        ShaderBinary shader = ShaderBinaryReader.Read(Path.Combine(output, ComputeRun.Shader + ".shader"));
+        Assert.True(shader.Metadata.TryGetStage(ShaderStage.Compute, out ShaderStageInfo stage));
+        Assert.Equal((4, 2, 1), (stage.GroupSizeX, stage.GroupSizeY, stage.GroupSizeZ));
+
+        ShaderDevices.ComputeScene scene = ComputeRun.Scene(shader.Metadata);
+        ShaderDevices.Computed computed;
+        string[] calls;
+        switch (shader.Metadata.Api)
+        {
+            case ShaderApi.Direct3D:
+                computed = ShaderDevices.Direct3DCompute(shader, Path.Combine(output, "device"), scene);
+                // Direct3D 12 takes the program when the pipeline is made, with the root signature.
+                calls = shader.Metadata.ApiMajor >= 12
+                    ? new[] { "root", "pipeline", "constants", "texture", "image", "elements", "written", "dispatch", "device-after", "map" }
+                    : new[] { "cs", "constants", "texture", "elements", "written", "image", "dispatch", "map" };
+                break;
+            case ShaderApi.Vulkan:
+                computed = ShaderDevices.VulkanCompute(shader, Path.Combine(output, "device"), scene);
+                calls = new[] { "cs", "set-layout", "layout", "pipeline", "constants", "texture", "elements", "written", "image", "sets", "dispatch", "wait", "map" };
+                break;
+            default:
+                computed = ShaderDevices.OpenGLCompute(shader, scene);
+                calls = new[] { "dispatch" };
+                break;
+        }
+        foreach (string call in calls) Assert.True(computed.Calls.Contains(call), "The device was not asked for '" + call + "'.\n" + computed.Log);
+        ComputeRun.Check(shader.Metadata, computed.Written, $"{name} on {computed.Device}\n{computed.Log}");
     }
 }

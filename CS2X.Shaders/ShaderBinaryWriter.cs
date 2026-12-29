@@ -9,7 +9,7 @@ namespace CS2X.Shaders
     public static class ShaderBinaryWriter
     {
         /// <summary>The bytes of the file. Needs no file system.</summary>
-        /// <exception cref="ArgumentException">Two programs are for one stage, or a text or a list is longer than the format holds.</exception>
+        /// <exception cref="ArgumentException">A stage names a program the file does not have, or a text or a list is longer than the format holds.</exception>
         public static byte[] Write(ShaderBinaryDesc desc)
         {
             ShaderProgram[] programs = desc.Programs ?? new ShaderProgram[0];
@@ -17,14 +17,12 @@ namespace CS2X.Shaders
             {
                 throw new ArgumentException("The file of a shader holds at most " + Number(ShaderBinaryFormat.MaxCount) + " programs; there are " + Number(programs.Length) + ".");
             }
-            for (int i = 0; i < programs.Length; i++)
+            ShaderStageInfo[] named = desc.Metadata.Stages ?? new ShaderStageInfo[0];
+            for (int i = 0; i < named.Length; i++)
             {
-                for (int j = 0; j < i; j++)
+                if (named[i].Program < -1 || named[i].Program >= programs.Length)
                 {
-                    if (programs[j].Stage == programs[i].Stage)
-                    {
-                        throw new ArgumentException("The file of a shader holds one program for a stage; two are for the stage " + programs[i].Stage.ToString() + ".");
-                    }
+                    throw new ArgumentException("The stage " + named[i].Stage.ToString() + " of the shader names the program " + Number(named[i].Program) + ", and the file has " + Number(programs.Length) + " programs: a stage names one of them by its index, or -1 for none.");
                 }
             }
 
@@ -54,10 +52,6 @@ namespace CS2X.Shaders
             WriteInt32(output, metadata.Count);
             for (int i = 0; i < programs.Length; i++)
             {
-                output.Add((byte)programs[i].Stage);
-                output.Add(0);
-                output.Add(0);
-                output.Add(0);
                 WriteInt32(output, starts[i]);
                 WriteInt32(output, SizeOf(programs[i].Code));
             }
@@ -143,6 +137,19 @@ namespace CS2X.Shaders
                     WriteSingle(output, literal.Z);
                     WriteSingle(output, literal.W);
                 }
+                WriteInt32(output, stage.Program);
+                WriteInt32(output, stage.GroupSizeX);
+                WriteInt32(output, stage.GroupSizeY);
+                WriteInt32(output, stage.GroupSizeZ);
+                WriteInt32(output, stage.MaxVertices);
+                WriteInt32(output, stage.MaxPrimitives);
+                WriteInt32(output, stage.InputControlPoints);
+                WriteInt32(output, stage.OutputControlPoints);
+                output.Add((byte)stage.InputPrimitive);
+                output.Add((byte)stage.OutputPrimitive);
+                output.Add((byte)stage.PatchDomain);
+                output.Add((byte)stage.Partitioning);
+                output.Add(stage.Clockwise ? (byte)1 : (byte)0);
             }
 
             WriteElements(output, desc.VertexInputs, "vertex inputs");
@@ -157,7 +164,7 @@ namespace CS2X.Shaders
                 WriteInt32(output, buffer.Slot);
                 WriteInt32(output, buffer.Register);
                 WriteInt32(output, buffer.Size);
-                output.Add((byte)buffer.Stages);
+                WriteStages(output, buffer.Stages);
                 WriteInt32(output, buffer.Set);
                 WriteInt32(output, buffer.Binding);
                 WriteConstants(output, buffer.Constants, "constants of a buffer");
@@ -175,8 +182,10 @@ namespace CS2X.Shaders
             {
                 WriteText(output, texture.Name);
                 output.Add((byte)texture.Kind);
+                output.Add((byte)texture.Access);
+                output.Add((byte)texture.Format);
                 WriteInt32(output, texture.Slot);
-                output.Add((byte)texture.Stages);
+                WriteStages(output, texture.Stages);
                 WriteInt32(output, texture.Set);
                 WriteInt32(output, texture.Binding);
             }
@@ -187,11 +196,62 @@ namespace CS2X.Shaders
             {
                 WriteText(output, sampler.Name);
                 WriteInt32(output, sampler.Slot);
-                output.Add((byte)sampler.Stages);
+                WriteStages(output, sampler.Stages);
                 WriteText(output, sampler.Texture);
                 WriteInt32(output, sampler.Set);
                 WriteInt32(output, sampler.Binding);
             }
+
+            ShaderBufferInfo[] structured = desc.Buffers ?? new ShaderBufferInfo[0];
+            WriteCount(output, structured.Length, "buffers");
+            foreach (ShaderBufferInfo buffer in structured)
+            {
+                WriteText(output, buffer.Name);
+                output.Add((byte)buffer.Access);
+                WriteInt32(output, buffer.Stride);
+                WriteInt32(output, buffer.Slot);
+                WriteStages(output, buffer.Stages);
+                WriteInt32(output, buffer.Set);
+                WriteInt32(output, buffer.Binding);
+                WriteConstants(output, buffer.Fields, "fields of an element of a buffer");
+            }
+
+            ShaderAccelerationStructureInfo[] scenes = desc.AccelerationStructures ?? new ShaderAccelerationStructureInfo[0];
+            WriteCount(output, scenes.Length, "acceleration structures");
+            foreach (ShaderAccelerationStructureInfo scene in scenes)
+            {
+                WriteText(output, scene.Name);
+                WriteInt32(output, scene.Slot);
+                WriteStages(output, scene.Stages);
+                WriteInt32(output, scene.Set);
+                WriteInt32(output, scene.Binding);
+            }
+
+            ShaderHitGroup[] groups = desc.HitGroups ?? new ShaderHitGroup[0];
+            WriteCount(output, groups.Length, "hit groups");
+            foreach (ShaderHitGroup group in groups)
+            {
+                WriteText(output, group.Name);
+                WriteInt32(output, StageOfGroup(group.ClosestHit, stages.Length, group.Name));
+                WriteInt32(output, StageOfGroup(group.AnyHit, stages.Length, group.Name));
+                WriteInt32(output, StageOfGroup(group.Intersection, stages.Length, group.Name));
+            }
+            WriteInt32(output, desc.MaxPayloadSize);
+            WriteInt32(output, desc.MaxAttributeSize);
+        }
+
+        private static int StageOfGroup(int stage, int count, string group)
+        {
+            if (stage < -1 || stage >= count)
+            {
+                throw new ArgumentException("The hit group '" + group + "' of the shader names the stage " + Number(stage) + ", and the shader has " + Number(count) + " stages: a hit group names one of them by its index, or -1 for none.");
+            }
+            return stage;
+        }
+
+        private static void WriteStages(List<byte> output, ShaderStages stages)
+        {
+            WriteInt32(output, unchecked((int)(uint)stages));
         }
 
         private static void WriteElements(List<byte> output, ShaderElement[] elements, string what)
@@ -223,7 +283,7 @@ namespace CS2X.Shaders
                 WriteInt32(output, constant.ArrayLength);
                 WriteInt32(output, constant.Register);
                 WriteInt32(output, constant.RegisterCount);
-                output.Add((byte)constant.Stages);
+                WriteStages(output, constant.Stages);
                 byte[] value = constant.DefaultValue ?? new byte[0];
                 WriteInt32(output, value.Length);
                 output.AddRange(value);

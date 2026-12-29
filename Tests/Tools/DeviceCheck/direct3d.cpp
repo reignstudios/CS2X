@@ -17,6 +17,19 @@
 //   pixel <x> <y>                                  the pixel of the target to print after the draw
 //
 // A file name is the rest of its line. The target is 64 by 64 pixels of R8G8B8A8.
+//
+// A job with a compute program runs it in place of a draw, on a Direct3D 11 or a Direct3D 12 device, and
+// prints what the program wrote ("bytes <id> <hex digits>": the elements of a buffer one after the other,
+// the texels of a texture row by row), each under the number the job gave it:
+//
+//   cs <file>                                              the compute program
+//   elements <slot> <stride> <file>                        a buffer of elements that is read (register t<slot>)
+//   written <id> <slot> <stride> <file>                    a buffer of elements that is written (register u<slot>), with what it holds before
+//   image <id> <slot> <width> <height> <format> <file>     a texture that is written (register u<slot>), with what it holds before:
+//                                                          r32f, r32i, r32ui, rgba32f or rgba8
+//   dispatch <x> <y> <z>                                   the groups to run in each direction
+//
+// "buffer", "texture" and "sampler" are for the compute program as they are for a draw.
 #include <windows.h>
 #include <d3d10_1.h>
 #include <d3d11.h>
@@ -41,11 +54,18 @@ static const UINT Size = 64;
 struct Input { std::string semantic; UINT index, components, offset; };
 struct Buffer { UINT slot; std::vector<BYTE> bytes; };
 struct Texture { UINT slot, width, height; std::vector<BYTE> bytes; };
+struct Elements { UINT slot, stride; std::vector<BYTE> bytes; };
+struct Written { UINT id, slot, stride; std::vector<BYTE> bytes; };
+struct Image { UINT id, slot, width, height; std::string format; std::vector<BYTE> bytes; };
 
 struct Job
 {
     std::string api;
-    std::vector<BYTE> vs, ps, vertices;
+    std::vector<BYTE> vs, ps, vertices, cs;
+    std::vector<Elements> elements;
+    std::vector<Written> written;
+    std::vector<Image> images;
+    UINT groups[3] = { 1, 1, 1 };
     UINT stride = 0, count = 0;
     std::vector<Input> inputs;
     std::vector<Buffer> buffers;
@@ -101,6 +121,11 @@ static Job Read(const char* file)
         else if (word == "texture") { Texture texture; line >> texture.slot >> texture.width >> texture.height; texture.bytes = Bytes(Rest(line)); job.textures.push_back(texture); }
         else if (word == "sampler") { UINT slot; line >> slot; job.samplers.push_back(slot); }
         else if (word == "pixel") { line >> job.pixelX >> job.pixelY; job.wantsPixel = true; }
+        else if (word == "cs") job.cs = Bytes(Rest(line));
+        else if (word == "elements") { Elements each; line >> each.slot >> each.stride; each.bytes = Bytes(Rest(line)); job.elements.push_back(each); }
+        else if (word == "written") { Written each; line >> each.id >> each.slot >> each.stride; each.bytes = Bytes(Rest(line)); job.written.push_back(each); }
+        else if (word == "image") { Image each; line >> each.id >> each.slot >> each.width >> each.height >> each.format; each.bytes = Bytes(Rest(line)); job.images.push_back(each); }
+        else if (word == "dispatch") line >> job.groups[0] >> job.groups[1] >> job.groups[2];
         else { printf("failed: the job has the line '%s'\n", text.c_str()); exit(2); }
     }
     return job;
@@ -121,6 +146,36 @@ static void SayPixel(const Job& job, const BYTE* row0, UINT rowPitch)
 {
     const BYTE* pixel = row0 + (size_t)job.pixelY * rowPitch + (size_t)job.pixelX * 4;
     printf("pixel %u %u %u %u %u %u\n", job.pixelX, job.pixelY, pixel[0], pixel[1], pixel[2], pixel[3]);
+}
+
+// The format of a texture that is written, and the bytes of one texel of it.
+static DXGI_FORMAT FormatOf(const std::string& name, UINT* texel)
+{
+    *texel = name == "rgba32f" ? 16 : 4;
+    if (name == "r32f") return DXGI_FORMAT_R32_FLOAT;
+    if (name == "r32i") return DXGI_FORMAT_R32_SINT;
+    if (name == "r32ui") return DXGI_FORMAT_R32_UINT;
+    if (name == "rgba32f") return DXGI_FORMAT_R32G32B32A32_FLOAT;
+    if (name == "rgba8") return DXGI_FORMAT_R8G8B8A8_UNORM;
+    printf("failed: the job has the format '%s'\n", name.c_str());
+    exit(2);
+}
+
+static void SayBytes(UINT id, const BYTE* bytes, size_t size)
+{
+    printf("bytes %u ", id);
+    for (size_t index = 0; index < size; index++) printf("%02X", bytes[index]);
+    printf("\n");
+}
+
+// The texels of a texture as the processor sees them, a row every rowPitch bytes, one row after the other.
+static void SayTexels(const Image& image, const BYTE* row0, UINT rowPitch)
+{
+    UINT texel = 0;
+    FormatOf(image.format, &texel);
+    std::vector<BYTE> texels((size_t)image.width * image.height * texel);
+    for (UINT row = 0; row < image.height; row++) memcpy(texels.data() + (size_t)row * image.width * texel, row0 + (size_t)row * rowPitch, (size_t)image.width * texel);
+    SayBytes(image.id, texels.data(), texels.size());
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -363,6 +418,135 @@ static void Draw11(const Job& job)
     }
 }
 
+// A compute program: everything it reads and writes at the registers the job names, one dispatch, and what it wrote.
+static void Compute11(const Job& job)
+{
+    ID3D11Device* device = nullptr;
+    ID3D11DeviceContext* context = nullptr;
+    const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
+    HRESULT created = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, &level, 1, D3D11_SDK_VERSION, &device, nullptr, &context);
+    if (FAILED(created)) { printf("device none: D3D11CreateDevice returned %08lX\n", (unsigned long)created); return; }
+    printf("device 11\n");
+
+    ID3D11ComputeShader* cs = nullptr;
+    if (!Say("cs", device->CreateComputeShader(job.cs.data(), job.cs.size(), nullptr, &cs))) return;
+
+    for (const Buffer& each : job.buffers)
+    {
+        // The size of a constant buffer is a multiple of 16 bytes.
+        std::vector<BYTE> bytes(each.bytes);
+        bytes.resize((bytes.size() + 15) / 16 * 16);
+        D3D11_BUFFER_DESC desc = { (UINT)bytes.size(), D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0 };
+        D3D11_SUBRESOURCE_DATA data = { bytes.data(), 0, 0 };
+        ID3D11Buffer* buffer = nullptr;
+        if (!Say("constants", device->CreateBuffer(&desc, &data, &buffer))) return;
+        context->CSSetConstantBuffers(each.slot, 1, &buffer);
+    }
+
+    for (const Texture& each : job.textures)
+    {
+        D3D11_TEXTURE2D_DESC desc = {};
+        desc.Width = each.width; desc.Height = each.height; desc.MipLevels = 1; desc.ArraySize = 1;
+        desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM; desc.SampleDesc.Count = 1;
+        desc.Usage = D3D11_USAGE_DEFAULT; desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        D3D11_SUBRESOURCE_DATA data = { each.bytes.data(), each.width * 4, 0 };
+        ID3D11Texture2D* texture = nullptr;
+        ID3D11ShaderResourceView* resource = nullptr;
+        if (!Say("texture", device->CreateTexture2D(&desc, &data, &texture))) return;
+        if (!Say("texture-view", device->CreateShaderResourceView(texture, nullptr, &resource))) return;
+        context->CSSetShaderResources(each.slot, 1, &resource);
+    }
+
+    for (UINT slot : job.samplers)
+    {
+        D3D11_SAMPLER_DESC desc = {};
+        desc.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
+        desc.AddressU = desc.AddressV = desc.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+        desc.ComparisonFunc = D3D11_COMPARISON_NEVER; desc.MaxLOD = D3D11_FLOAT32_MAX;
+        ID3D11SamplerState* sampler = nullptr;
+        if (!Say("sampler", device->CreateSamplerState(&desc, &sampler))) return;
+        context->CSSetSamplers(slot, 1, &sampler);
+    }
+
+    // A buffer of elements says how far its elements are apart: the stride of the metadata.
+    for (const Elements& each : job.elements)
+    {
+        D3D11_BUFFER_DESC desc = { (UINT)each.bytes.size(), D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE, 0, D3D11_RESOURCE_MISC_BUFFER_STRUCTURED, each.stride };
+        D3D11_SUBRESOURCE_DATA data = { each.bytes.data(), 0, 0 };
+        ID3D11Buffer* buffer = nullptr;
+        if (!Say("elements", device->CreateBuffer(&desc, &data, &buffer))) return;
+        D3D11_SHADER_RESOURCE_VIEW_DESC viewDesc = {};
+        viewDesc.Format = DXGI_FORMAT_UNKNOWN; viewDesc.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
+        viewDesc.Buffer.NumElements = (UINT)each.bytes.size() / each.stride;
+        ID3D11ShaderResourceView* resource = nullptr;
+        if (!Say("elements-view", device->CreateShaderResourceView(buffer, &viewDesc, &resource))) return;
+        context->CSSetShaderResources(each.slot, 1, &resource);
+    }
+
+    std::vector<ID3D11Buffer*> written;
+    for (const Written& each : job.written)
+    {
+        D3D11_BUFFER_DESC desc = { (UINT)each.bytes.size(), D3D11_USAGE_DEFAULT, D3D11_BIND_UNORDERED_ACCESS, 0, D3D11_RESOURCE_MISC_BUFFER_STRUCTURED, each.stride };
+        D3D11_SUBRESOURCE_DATA data = { each.bytes.data(), 0, 0 };
+        ID3D11Buffer* buffer = nullptr;
+        if (!Say("written", device->CreateBuffer(&desc, &data, &buffer))) return;
+        D3D11_UNORDERED_ACCESS_VIEW_DESC viewDesc = {};
+        viewDesc.Format = DXGI_FORMAT_UNKNOWN; viewDesc.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
+        viewDesc.Buffer.NumElements = (UINT)each.bytes.size() / each.stride;
+        ID3D11UnorderedAccessView* view = nullptr;
+        if (!Say("written-view", device->CreateUnorderedAccessView(buffer, &viewDesc, &view))) return;
+        context->CSSetUnorderedAccessViews(each.slot, 1, &view, nullptr);
+        written.push_back(buffer);
+    }
+
+    std::vector<ID3D11Texture2D*> images;
+    for (const Image& each : job.images)
+    {
+        UINT texel = 0;
+        D3D11_TEXTURE2D_DESC desc = {};
+        desc.Width = each.width; desc.Height = each.height; desc.MipLevels = 1; desc.ArraySize = 1;
+        desc.Format = FormatOf(each.format, &texel); desc.SampleDesc.Count = 1;
+        desc.Usage = D3D11_USAGE_DEFAULT; desc.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
+        D3D11_SUBRESOURCE_DATA data = { each.bytes.data(), each.width * texel, 0 };
+        ID3D11Texture2D* texture = nullptr;
+        ID3D11UnorderedAccessView* view = nullptr;
+        if (!Say("image", device->CreateTexture2D(&desc, &data, &texture))) return;
+        if (!Say("image-view", device->CreateUnorderedAccessView(texture, nullptr, &view))) return;
+        context->CSSetUnorderedAccessViews(each.slot, 1, &view, nullptr);
+        images.push_back(texture);
+    }
+
+    context->CSSetShader(cs, nullptr, 0);
+    context->Dispatch(job.groups[0], job.groups[1], job.groups[2]);
+    printf("dispatch 00000000\n");
+
+    // What was written is copied to where the processor reads it.
+    for (size_t index = 0; index < job.written.size(); index++)
+    {
+        D3D11_BUFFER_DESC desc = { (UINT)job.written[index].bytes.size(), D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ, 0, 0 };
+        ID3D11Buffer* copy = nullptr;
+        if (!Say("copy", device->CreateBuffer(&desc, nullptr, &copy))) return;
+        context->CopyResource(copy, written[index]);
+        D3D11_MAPPED_SUBRESOURCE mapped = {};
+        if (!Say("map", context->Map(copy, 0, D3D11_MAP_READ, 0, &mapped))) return;
+        SayBytes(job.written[index].id, (const BYTE*)mapped.pData, job.written[index].bytes.size());
+        context->Unmap(copy, 0);
+    }
+    for (size_t index = 0; index < job.images.size(); index++)
+    {
+        D3D11_TEXTURE2D_DESC desc = {};
+        images[index]->GetDesc(&desc);
+        desc.Usage = D3D11_USAGE_STAGING; desc.BindFlags = 0; desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        ID3D11Texture2D* copy = nullptr;
+        if (!Say("copy", device->CreateTexture2D(&desc, nullptr, &copy))) return;
+        context->CopyResource(copy, images[index]);
+        D3D11_MAPPED_SUBRESOURCE mapped = {};
+        if (!Say("map", context->Map(copy, 0, D3D11_MAP_READ, 0, &mapped))) return;
+        SayTexels(job.images[index], (const BYTE*)mapped.pData, mapped.RowPitch);
+        context->Unmap(copy, 0);
+    }
+}
+
 // ------------------------------------------------------------------------------------------------
 // Direct3D 12
 // ------------------------------------------------------------------------------------------------
@@ -383,12 +567,12 @@ static D3D12_RESOURCE_DESC BufferOf(UINT64 size)
     return desc;
 }
 
-static D3D12_RESOURCE_DESC TextureOf(UINT width, UINT height, D3D12_RESOURCE_FLAGS flags)
+static D3D12_RESOURCE_DESC TextureOf(UINT width, UINT height, D3D12_RESOURCE_FLAGS flags, DXGI_FORMAT format = DXGI_FORMAT_R8G8B8A8_UNORM)
 {
     D3D12_RESOURCE_DESC desc = {};
     desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
     desc.Width = width; desc.Height = height; desc.DepthOrArraySize = 1; desc.MipLevels = 1;
-    desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM; desc.SampleDesc.Count = 1; desc.Flags = flags;
+    desc.Format = format; desc.SampleDesc.Count = 1; desc.Flags = flags;
     return desc;
 }
 
@@ -627,11 +811,258 @@ static void Draw12(const Job& job)
     }
 }
 
+// A texture on the device with the texels the job gives it, by way of an upload buffer.
+static ID3D12Resource* Texture12(ID3D12Device* device, ID3D12GraphicsCommandList* list, const char* call, const D3D12_RESOURCE_DESC& desc, const BYTE* texels, UINT texel, D3D12_RESOURCE_STATES state)
+{
+    D3D12_HEAP_PROPERTIES heap = Heap(D3D12_HEAP_TYPE_DEFAULT);
+    ID3D12Resource* texture = nullptr;
+    if (!Say(call, device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&texture)))) return nullptr;
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint = {};
+    UINT64 total = 0;
+    device->GetCopyableFootprints(&desc, 0, 1, 0, &footprint, nullptr, nullptr, &total);
+    std::vector<BYTE> rows((size_t)total);
+    size_t width = (size_t)desc.Width * texel;
+    for (UINT row = 0; row < desc.Height; row++) memcpy(rows.data() + (size_t)footprint.Offset + (size_t)row * footprint.Footprint.RowPitch, texels + row * width, width);
+    ID3D12Resource* upload = Upload(device, "upload", rows.data(), rows.size(), total);
+    if (upload == nullptr) return nullptr;
+    D3D12_TEXTURE_COPY_LOCATION to = {};
+    to.pResource = texture; to.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX; to.SubresourceIndex = 0;
+    D3D12_TEXTURE_COPY_LOCATION from = {};
+    from.pResource = upload; from.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT; from.PlacedFootprint = footprint;
+    list->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
+    D3D12_RESOURCE_BARRIER ready = Transition(texture, D3D12_RESOURCE_STATE_COPY_DEST, state);
+    list->ResourceBarrier(1, &ready);
+    return texture;
+}
+
+// A compute program: a root signature made of what the job names, the pipeline, one dispatch, and what it wrote.
+static void Compute12(const Job& job)
+{
+    ID3D12Device* device = nullptr;
+    HRESULT created = D3D12CreateDevice(nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device));
+    if (FAILED(created)) { printf("device none: D3D12CreateDevice returned %08lX\n", (unsigned long)created); return; }
+    printf("device 12\n");
+
+    D3D12_COMMAND_QUEUE_DESC queueDesc = {};
+    queueDesc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
+    ID3D12CommandQueue* queue = nullptr;
+    ID3D12CommandAllocator* allocator = nullptr;
+    ID3D12GraphicsCommandList* list = nullptr;
+    ID3D12Fence* fence = nullptr;
+    if (!Say("queue", device->CreateCommandQueue(&queueDesc, IID_PPV_ARGS(&queue)))) return;
+    if (!Say("allocator", device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator)))) return;
+    if (!Say("list", device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator, nullptr, IID_PPV_ARGS(&list)))) return;
+    if (!Say("fence", device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)))) return;
+
+    // The root signature, as a program makes it of the metadata: a constant buffer and a buffer of elements are
+    // each a parameter of their own, every texture is a table of one descriptor, and every sampler a static sampler.
+    std::vector<D3D12_DESCRIPTOR_RANGE> ranges(job.textures.size() + job.images.size());
+    std::vector<D3D12_ROOT_PARAMETER> parameters;
+    for (const Buffer& each : job.buffers)
+    {
+        D3D12_ROOT_PARAMETER parameter = {};
+        parameter.ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
+        parameter.Descriptor.ShaderRegister = each.slot;
+        parameters.push_back(parameter);
+    }
+    for (size_t index = 0; index < ranges.size(); index++)
+    {
+        bool image = index >= job.textures.size();
+        ranges[index].RangeType = image ? D3D12_DESCRIPTOR_RANGE_TYPE_UAV : D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+        ranges[index].NumDescriptors = 1;
+        ranges[index].BaseShaderRegister = image ? job.images[index - job.textures.size()].slot : job.textures[index].slot;
+        D3D12_ROOT_PARAMETER parameter = {};
+        parameter.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+        parameter.DescriptorTable.NumDescriptorRanges = 1;
+        parameter.DescriptorTable.pDescriptorRanges = &ranges[index];
+        parameters.push_back(parameter);
+    }
+    for (const Elements& each : job.elements)
+    {
+        D3D12_ROOT_PARAMETER parameter = {};
+        parameter.ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
+        parameter.Descriptor.ShaderRegister = each.slot;
+        parameters.push_back(parameter);
+    }
+    for (const Written& each : job.written)
+    {
+        D3D12_ROOT_PARAMETER parameter = {};
+        parameter.ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
+        parameter.Descriptor.ShaderRegister = each.slot;
+        parameters.push_back(parameter);
+    }
+    std::vector<D3D12_STATIC_SAMPLER_DESC> samplers;
+    for (UINT slot : job.samplers)
+    {
+        D3D12_STATIC_SAMPLER_DESC sampler = {};
+        sampler.Filter = D3D12_FILTER_MIN_MAG_MIP_POINT;
+        sampler.AddressU = sampler.AddressV = sampler.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+        sampler.ComparisonFunc = D3D12_COMPARISON_FUNC_NEVER; sampler.MaxLOD = D3D12_FLOAT32_MAX;
+        sampler.ShaderRegister = slot;
+        samplers.push_back(sampler);
+    }
+    D3D12_ROOT_SIGNATURE_DESC rootDesc = {};
+    rootDesc.NumParameters = (UINT)parameters.size(); rootDesc.pParameters = parameters.data();
+    rootDesc.NumStaticSamplers = (UINT)samplers.size(); rootDesc.pStaticSamplers = samplers.data();
+    ID3DBlob* rootBlob = nullptr;
+    ID3DBlob* rootError = nullptr;
+    ID3D12RootSignature* root = nullptr;
+    if (!Say("root-serialize", D3D12SerializeRootSignature(&rootDesc, D3D_ROOT_SIGNATURE_VERSION_1, &rootBlob, &rootError))) return;
+    if (!Say("root", device->CreateRootSignature(0, rootBlob->GetBufferPointer(), rootBlob->GetBufferSize(), IID_PPV_ARGS(&root)))) return;
+
+    // The pipeline is where Direct3D 12 takes the program and checks it against the root signature.
+    D3D12_COMPUTE_PIPELINE_STATE_DESC pipelineDesc = {};
+    pipelineDesc.pRootSignature = root;
+    pipelineDesc.CS = { job.cs.data(), job.cs.size() };
+    ID3D12PipelineState* pipeline = nullptr;
+    if (!Say("pipeline", device->CreateComputePipelineState(&pipelineDesc, IID_PPV_ARGS(&pipeline)))) return;
+
+    std::vector<ID3D12Resource*> constants;
+    for (const Buffer& each : job.buffers)
+    {
+        // A constant buffer view is of a multiple of 256 bytes.
+        ID3D12Resource* buffer = Upload(device, "constants", each.bytes.data(), each.bytes.size(), (each.bytes.size() + 255) / 256 * 256);
+        if (buffer == nullptr) return;
+        constants.push_back(buffer);
+    }
+
+    // The textures, read and written, have their descriptors in one heap the program sees, in the order of the tables.
+    ID3D12DescriptorHeap* heap = nullptr;
+    UINT descriptorSize = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    if (!ranges.empty())
+    {
+        D3D12_DESCRIPTOR_HEAP_DESC heapDesc = {};
+        heapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV; heapDesc.NumDescriptors = (UINT)ranges.size();
+        heapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+        if (!Say("texture-heap", device->CreateDescriptorHeap(&heapDesc, IID_PPV_ARGS(&heap)))) return;
+    }
+    for (size_t index = 0; index < job.textures.size(); index++)
+    {
+        const Texture& each = job.textures[index];
+        ID3D12Resource* texture = Texture12(device, list, "texture", TextureOf(each.width, each.height, D3D12_RESOURCE_FLAG_NONE), each.bytes.data(), 4, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        if (texture == nullptr) return;
+        D3D12_CPU_DESCRIPTOR_HANDLE place = heap->GetCPUDescriptorHandleForHeapStart();
+        place.ptr += index * descriptorSize;
+        device->CreateShaderResourceView(texture, nullptr, place);
+    }
+    std::vector<ID3D12Resource*> images;
+    for (size_t index = 0; index < job.images.size(); index++)
+    {
+        const Image& each = job.images[index];
+        UINT texel = 0;
+        DXGI_FORMAT format = FormatOf(each.format, &texel);
+        ID3D12Resource* texture = Texture12(device, list, "image", TextureOf(each.width, each.height, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, format), each.bytes.data(), texel, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        if (texture == nullptr) return;
+        D3D12_CPU_DESCRIPTOR_HANDLE place = heap->GetCPUDescriptorHandleForHeapStart();
+        place.ptr += (job.textures.size() + index) * descriptorSize;
+        device->CreateUnorderedAccessView(texture, nullptr, nullptr, place);
+        images.push_back(texture);
+    }
+
+    // A buffer that is read stays where the processor wrote it. One that is written lies on the device and starts with a copy.
+    std::vector<ID3D12Resource*> elements;
+    for (const Elements& each : job.elements)
+    {
+        ID3D12Resource* buffer = Upload(device, "elements", each.bytes.data(), each.bytes.size(), each.bytes.size());
+        if (buffer == nullptr) return;
+        elements.push_back(buffer);
+    }
+    D3D12_HEAP_PROPERTIES defaultHeap = Heap(D3D12_HEAP_TYPE_DEFAULT);
+    std::vector<ID3D12Resource*> written;
+    for (const Written& each : job.written)
+    {
+        D3D12_RESOURCE_DESC desc = BufferOf(each.bytes.size());
+        desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+        ID3D12Resource* buffer = nullptr;
+        if (!Say("written", device->CreateCommittedResource(&defaultHeap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&buffer)))) return;
+        ID3D12Resource* upload = Upload(device, "upload", each.bytes.data(), each.bytes.size(), each.bytes.size());
+        if (upload == nullptr) return;
+        // A buffer in the common state takes a copy as it is, and is one a copy was made to from then on.
+        list->CopyBufferRegion(buffer, 0, upload, 0, each.bytes.size());
+        D3D12_RESOURCE_BARRIER ready = Transition(buffer, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        list->ResourceBarrier(1, &ready);
+        written.push_back(buffer);
+    }
+
+    list->SetComputeRootSignature(root);
+    list->SetPipelineState(pipeline);
+    if (heap != nullptr) list->SetDescriptorHeaps(1, &heap);
+    UINT parameter = 0;
+    for (ID3D12Resource* buffer : constants) list->SetComputeRootConstantBufferView(parameter++, buffer->GetGPUVirtualAddress());
+    for (size_t index = 0; index < ranges.size(); index++)
+    {
+        D3D12_GPU_DESCRIPTOR_HANDLE place = heap->GetGPUDescriptorHandleForHeapStart();
+        place.ptr += index * descriptorSize;
+        list->SetComputeRootDescriptorTable(parameter++, place);
+    }
+    for (ID3D12Resource* buffer : elements) list->SetComputeRootShaderResourceView(parameter++, buffer->GetGPUVirtualAddress());
+    for (ID3D12Resource* buffer : written) list->SetComputeRootUnorderedAccessView(parameter++, buffer->GetGPUVirtualAddress());
+    list->Dispatch(job.groups[0], job.groups[1], job.groups[2]);
+
+    // What was written is copied into buffers the processor reads.
+    D3D12_HEAP_PROPERTIES readHeap = Heap(D3D12_HEAP_TYPE_READBACK);
+    std::vector<ID3D12Resource*> copies;
+    std::vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT> footprints(job.images.size());
+    for (size_t index = 0; index < job.written.size(); index++)
+    {
+        UINT64 size = job.written[index].bytes.size();
+        D3D12_RESOURCE_DESC desc = BufferOf(size);
+        ID3D12Resource* copy = nullptr;
+        if (!Say("copy", device->CreateCommittedResource(&readHeap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&copy)))) return;
+        D3D12_RESOURCE_BARRIER done = Transition(written[index], D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        list->ResourceBarrier(1, &done);
+        list->CopyBufferRegion(copy, 0, written[index], 0, size);
+        copies.push_back(copy);
+    }
+    for (size_t index = 0; index < job.images.size(); index++)
+    {
+        D3D12_RESOURCE_DESC imageDesc = images[index]->GetDesc();
+        UINT64 size = 0;
+        device->GetCopyableFootprints(&imageDesc, 0, 1, 0, &footprints[index], nullptr, nullptr, &size);
+        D3D12_RESOURCE_DESC desc = BufferOf(size);
+        ID3D12Resource* copy = nullptr;
+        if (!Say("copy", device->CreateCommittedResource(&readHeap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&copy)))) return;
+        D3D12_RESOURCE_BARRIER done = Transition(images[index], D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        list->ResourceBarrier(1, &done);
+        D3D12_TEXTURE_COPY_LOCATION to = {};
+        to.pResource = copy; to.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT; to.PlacedFootprint = footprints[index];
+        D3D12_TEXTURE_COPY_LOCATION from = {};
+        from.pResource = images[index]; from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX; from.SubresourceIndex = 0;
+        list->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
+        copies.push_back(copy);
+    }
+
+    if (!Say("dispatch", list->Close())) return;
+    ID3D12CommandList* lists[] = { list };
+    queue->ExecuteCommandLists(1, lists);
+    HANDLE finished = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (!Say("signal", queue->Signal(fence, 1))) return;
+    if (!Say("wait", fence->SetEventOnCompletion(1, finished))) return;
+    if (WaitForSingleObject(finished, 60000) != WAIT_OBJECT_0) { printf("failed: the device did not finish in a minute\n"); failed = true; return; }
+    // A device that was removed while it ran says why here.
+    if (!Say("device-after", device->GetDeviceRemovedReason())) return;
+
+    for (size_t index = 0; index < copies.size(); index++)
+    {
+        void* memory = nullptr;
+        if (!Say("map", copies[index]->Map(0, nullptr, &memory))) return;
+        if (index < job.written.size()) SayBytes(job.written[index].id, (const BYTE*)memory, job.written[index].bytes.size());
+        else
+        {
+            const D3D12_PLACED_SUBRESOURCE_FOOTPRINT& footprint = footprints[index - job.written.size()];
+            SayTexels(job.images[index - job.written.size()], (const BYTE*)memory + footprint.Offset, footprint.Footprint.RowPitch);
+        }
+        copies[index]->Unmap(0, nullptr);
+    }
+}
+
 int main(int argc, char** argv)
 {
     if (argc != 2) { printf("failed: the program takes the file of a job\n"); return 2; }
     Job job = Read(argv[1]);
-    if (job.api == "10" || job.api == "10.1") Draw10(job);
+    if (!job.cs.empty() && job.api == "11") Compute11(job);
+    else if (!job.cs.empty() && job.api == "12") Compute12(job);
+    else if (job.api == "10" || job.api == "10.1") Draw10(job);
     else if (job.api == "11") Draw11(job);
     else if (job.api == "12") Draw12(job);
     else { printf("failed: the job names the API '%s'\n", job.api.c_str()); return 2; }

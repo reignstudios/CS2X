@@ -26,7 +26,7 @@ namespace CS2X.Shaders
         /// (<see cref="ShaderProgram.Code"/>) and which of the numbers here the API goes by:
         /// slots and semantics for Direct3D, sets, bindings and locations for Vulkan, slots
         /// (the binding points of uniform blocks and the texture units), locations and names
-        /// for OpenGL and OpenGL ES.
+        /// for OpenGL and OpenGL ES, slots (the index of a buffer, a texture and a sampler) for Metal.
         /// </summary>
         public ShaderApi Api;
 
@@ -72,7 +72,22 @@ namespace CS2X.Shaders
         public ShaderTextureInfo[] Textures;
         public ShaderSamplerInfo[] Samplers;
 
-        /// <summary>True when the shader has the stage; <paramref name="info"/> is then that stage.</summary>
+        /// <summary>The buffers of values of one type the shader reads or writes element by element.</summary>
+        public ShaderBufferInfo[] Buffers;
+
+        /// <summary>The scenes the shader traces rays in.</summary>
+        public ShaderAccelerationStructureInfo[] AccelerationStructures;
+
+        /// <summary>The hit groups of a shader with the stages of ray tracing.</summary>
+        public ShaderHitGroup[] HitGroups;
+
+        /// <summary>The bytes of the largest value a ray carries from stage to stage (its payload) in a shader with the stages of ray tracing, or 0.</summary>
+        public int MaxPayloadSize;
+
+        /// <summary>The bytes of the largest value an intersection hands to the hit stages in a shader with the stages of ray tracing, or 0.</summary>
+        public int MaxAttributeSize;
+
+        /// <summary>True when the shader has the stage; <paramref name="info"/> is then that stage, the first where it has several of the kind.</summary>
         public bool TryGetStage(ShaderStage stage, out ShaderStageInfo info)
         {
             for (int i = 0; i < Stages.Length; i++)
@@ -148,6 +163,26 @@ namespace CS2X.Shaders
             for (int i = 0; i < Samplers.Length; i++)
             {
                 if (string.Equals(Samplers[i].Name, name, StringComparison.Ordinal)) return i;
+            }
+            return -1;
+        }
+
+        /// <summary>The index of the buffer with this name in <see cref="Buffers"/>, or -1.</summary>
+        public int FindBuffer(string name)
+        {
+            for (int i = 0; i < Buffers.Length; i++)
+            {
+                if (string.Equals(Buffers[i].Name, name, StringComparison.Ordinal)) return i;
+            }
+            return -1;
+        }
+
+        /// <summary>The index of the hit group with this name in <see cref="HitGroups"/>, or -1.</summary>
+        public int FindHitGroup(string name)
+        {
+            for (int i = 0; i < HitGroups.Length; i++)
+            {
+                if (string.Equals(HitGroups[i].Name, name, StringComparison.Ordinal)) return i;
             }
             return -1;
         }

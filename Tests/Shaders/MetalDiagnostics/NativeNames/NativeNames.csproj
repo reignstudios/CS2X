@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Members that say what they are in the other shader languages alone: every line marked is refused in a build for the Metal Shading Language. -->
+
+</Project>

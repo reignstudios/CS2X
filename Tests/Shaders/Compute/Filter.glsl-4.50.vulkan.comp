@@ -1,0 +1,44 @@
+#version 450 core
+// Filter: the compute function 'Main' as GLSL 4.50 for Vulkan, written by CS2X from the class Demo.Filter.
+#extension GL_EXT_samplerless_texture_functions : require
+
+layout(std140, row_major, set = 0, binding = 0) uniform Globals
+{
+    vec2 TexelSize;
+    vec4 Tint;
+};
+
+layout(set = 0, binding = 1) uniform texture2D Source;
+layout(set = 0, binding = 2) uniform sampler Linear;
+
+layout(set = 0, binding = 3, rgba32f) uniform writeonly image2D Target;
+layout(set = 0, binding = 4, rgba8) uniform writeonly image2D Small;
+layout(set = 0, binding = 5, r32f) uniform image2D Luma;
+layout(set = 0, binding = 6, r32ui) uniform uimage2D Hits;
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+vec4 cs2x_Load(texture2D t, ivec3 x1)
+{
+    return texelFetch(t, x1.xy, x1.z);
+}
+
+const vec3 Weights = vec3(0.299, 0.587, 0.114);
+
+void Main(uvec3 thread)
+{
+    uvec2 place = thread.xy;
+    vec2 uv = (vec2(place) + vec2(0.5)) * TexelSize;
+    vec4 smooth_ = textureLod(sampler2D(Source, Linear), uv, 0.0);
+    vec4 exact = cs2x_Load(Source, ivec3(int(place.x), int(place.y), 0));
+    vec4 color = mix(exact, smooth_, 0.5) * Tint;
+    imageStore(Target, ivec2(place), color);
+    imageStore(Small, ivec2(place), clamp(color, 0.0, 1.0));
+    imageStore(Luma, ivec2(place), vec4((imageLoad(Luma, ivec2(place)).x * 0.5) + dot(color.xyz, Weights), 0.0, 0.0, 1.0));
+    imageStore(Hits, ivec2(place), uvec4(imageLoad(Hits, ivec2(place)).x + 1u, 0u, 0u, 1u));
+}
+
+void main()
+{
+    Main(gl_GlobalInvocationID);
+}

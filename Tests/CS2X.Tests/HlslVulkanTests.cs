@@ -33,7 +33,9 @@ public sealed class HlslVulkanTests
     /// <summary>The shader projects of the tests that are shaders of HLSL 6.0.</summary>
     public static IEnumerable<TheoryDataRow<string>> Projects()
     {
-        foreach (string project in new[] { "Arrays", "Features", "Interstage", "Language", "Layers", "Locals", LongProject, "NativeCode", "NativeMembers", "Simple", "Textured" })
+        // (Buffers reads buffers of elements, which every device of Vulkan lets every function do. BuffersWritten is none of them: Vulkan promises
+        // no pixel function that it may write. Compute has compute functions, which write on every device.)
+        foreach (string project in new[] { "Arrays", "Buffers", "Compute", "Features", "Interstage", "Language", "Layers", "Locals", LongProject, "NativeCode", "NativeMembers", "NativeNames", "Simple", "Textured" })
         {
             yield return new TheoryDataRow<string>(project);
         }
@@ -89,12 +91,15 @@ public sealed class HlslVulkanTests
                 // The program of a stage is a SPIR-V module with that one stage in it, under the name the metadata has.
                 SpirvModule module = Module(binary, stage.Stage);
                 (int model, string name) = Assert.Single(module.EntryPoints);
-                Assert.Equal(stage.Stage == ShaderStage.Vertex ? SpirvModule.ExecutionModelVertex : SpirvModule.ExecutionModelFragment, model);
+                Assert.Equal(SpirvModule.ExecutionModelOf(stage.Stage), model);
                 Assert.Equal(stage.EntryPoint, name);
+
+                // A compute function says the threads of a group in its module, and the metadata says the same.
+                if (stage.Stage == ShaderStage.Compute) Assert.Equal((stage.GroupSizeX, stage.GroupSizeY, stage.GroupSizeZ), module.LocalSize);
 
                 if (validator == null) continue;
                 Assert.True(binary.TryGetProgram(stage.Stage, out byte[] code));
-                string file = Path.Combine(Path.GetDirectoryName(shader.BinaryFile)!, shader.Name + (stage.Stage == ShaderStage.Vertex ? ".vs" : ".ps") + ".spv");
+                string file = Path.Combine(Path.GetDirectoryName(shader.BinaryFile)!, shader.Name + (stage.Stage switch { ShaderStage.Vertex => ".vs", ShaderStage.Pixel => ".ps", _ => ".cs" }) + ".spv");
                 File.WriteAllBytes(file, code);
                 ProcessResult valid = ProcessRunner.Run(validator, new[] { "--target-env", "vulkan1.0", file }, null, null, TimeSpan.FromMinutes(1));
                 Assert.True(valid.Success, $"{shader.Name}, {stage.Profile}: spirv-val says\n{valid.Output}");
@@ -122,6 +127,7 @@ public sealed class HlslVulkanTests
             foreach (ShaderConstantBuffer buffer in metadata.ConstantBuffers) described.Add(buffer.Name, (buffer.Set, buffer.Binding, buffer.Stages));
             foreach (ShaderTextureInfo texture in metadata.Textures) described.Add(texture.Name, (texture.Set, texture.Binding, texture.Stages));
             foreach (ShaderSamplerInfo sampler in metadata.Samplers) described.Add(sampler.Name, (sampler.Set, sampler.Binding, sampler.Stages));
+            foreach (ShaderBufferInfo buffer in metadata.Buffers) described.Add(buffer.Name, (buffer.Set, buffer.Binding, buffer.Stages));
 
             // Vulkan has one number for one thing: no two share a binding of a set, and each has one.
             Assert.All(described, each => Assert.True(each.Value.Set >= 0 && each.Value.Binding >= 0, $"{shader.Name}: '{each.Key}' has no binding"));
@@ -130,7 +136,7 @@ public sealed class HlslVulkanTests
             var found = new HashSet<string>(StringComparer.Ordinal);
             foreach (ShaderStageInfo stage in metadata.Stages)
             {
-                ShaderStages flag = stage.Stage == ShaderStage.Vertex ? ShaderStages.Vertex : ShaderStages.Pixel;
+                ShaderStages flag = (ShaderStages)(1u << (int)stage.Stage);
                 foreach ((string name, (int set, int binding)) in Module(binary, stage.Stage).Bindings())
                 {
                     Assert.True(described.TryGetValue(name, out var expected), $"{shader.Name}, {stage.Profile}: the SPIR-V binds '{name}', which the metadata does not have");
@@ -185,6 +191,14 @@ public sealed class HlslVulkanTests
             ShaderMetadata metadata = binary.Metadata;
             SpirvModule? vertex = ModuleOrNull(binary, ShaderStage.Vertex);
             SpirvModule? pixel = ModuleOrNull(binary, ShaderStage.Pixel);
+
+            // A compute function reads and writes nothing by a location.
+            if (metadata.TryGetStage(ShaderStage.Compute, out ShaderStageInfo _))
+            {
+                Assert.True(vertex == null && pixel == null);
+                Assert.Empty(metadata.VertexInputs.Concat(metadata.VertexOutputs).Concat(metadata.PixelOutputs));
+                continue;
+            }
             Assert.True(vertex != null || pixel != null);
 
             if (vertex != null)
@@ -237,7 +251,21 @@ public sealed class HlslVulkanTests
                     else
                     {
                         int at = metadata.FindConstantBuffer(bound);
-                        if (at < 0) continue; // a texture or a sampler
+                        if (at < 0)
+                        {
+                            // A buffer of elements: every value of an element is where the SPIR-V has it, and the next element as far away.
+                            int elements = metadata.FindBuffer(bound);
+                            if (elements < 0) continue; // a texture or a sampler
+                            ShaderBufferInfo buffer = metadata.Buffers[elements];
+                            Dictionary<string, int>? inElement = module.Elements(bound, out int stride);
+                            Assert.True(inElement != null, $"{shader.Name}, {stage.Profile}: '{bound}' is no array of elements in the SPIR-V");
+                            Assert.True(stride == buffer.Stride, $"{shader.Name}, {stage.Profile}, {bound}: the elements are {stride} bytes apart in the SPIR-V and {buffer.Stride} in the metadata");
+                            string fields = string.Join("\n", buffer.Fields.OrderBy(field => field.Offset).ThenBy(field => field.Name, StringComparer.Ordinal).Select(field => $"{field.Name} at {field.Offset}"));
+                            string listed = string.Join("\n", inElement!.OrderBy(member => member.Value).ThenBy(member => member.Key, StringComparer.Ordinal).Select(member => $"{member.Key} at {member.Value}"));
+                            Assert.True(fields == listed, $"{shader.Name}, {stage.Profile}, {bound}: the metadata has\n{fields}\nand the SPIR-V has\n{listed}");
+                            compared.Add(bound);
+                            continue;
+                        }
                         members = module.Members(bound);
 
                         // A buffer holds its struct under its own name: "Scene.Sun.Power" is "Sun.Power" of the buffer Scene.
@@ -257,6 +285,7 @@ public sealed class HlslVulkanTests
             // Together the stages have every buffer of the shader.
             if (metadata.Constants.Any(constant => constant.Stages != ShaderStages.None)) Assert.Contains("$Globals", compared);
             foreach (ShaderConstantBuffer buffer in metadata.ConstantBuffers.Where(buffer => buffer.Stages != ShaderStages.None)) Assert.Contains(buffer.Name, compared);
+            foreach (ShaderBufferInfo buffer in metadata.Buffers.Where(buffer => buffer.Stages != ShaderStages.None)) Assert.Contains(buffer.Name, compared);
         }
     }
 
@@ -305,7 +334,10 @@ public sealed class HlslVulkanTests
         // One source for both: the registers are in it, and dxc is told the binding of each register.
         foreach (HlslShaderOutput shader in HlslTestEnvironment.Emit(project, Platform, Vulkan).Shaders)
         {
-            Assert.Equal(HlslTestEnvironment.Source(project, shader.Name, Platform), HlslTestEnvironment.Source(project, shader.Name, Platform, Vulkan));
+            // The one thing a Vulkan build adds is the format of a texture that is written, where the type of its texels does not
+            // say it: an attribute in front of the texture, which Direct3D has no use for.
+            string forVulkan = System.Text.RegularExpressions.Regex.Replace(HlslTestEnvironment.Source(project, shader.Name, Platform, Vulkan), @"\[\[vk::image_format\(""[a-z0-9]+""\)\]\] ", "");
+            Assert.Equal(HlslTestEnvironment.Source(project, shader.Name, Platform), forVulkan);
 
             // For Direct3D the metadata has no set, no binding and no location.
             ShaderMetadata direct3D = HlslTestEnvironment.Metadata(project, shader.Name, Platform);

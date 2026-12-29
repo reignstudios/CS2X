@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Compute functions: buffers and textures a group of threads reads and writes, and the numbers a thread is told. Each fits what every graphics API promises. -->
+
+</Project>
