@@ -282,6 +282,8 @@ internal sealed partial class GlDriver : IDisposable
     private const int FragmentShader = 0x8B30;
     private const int ComputeShader = 0x91B9;
     private const int GeometryShader = 0x8DD9;
+    private const int TessControlShader = 0x8E88;
+    private const int TessEvaluationShader = 0x8E87;
     private const int CompileStatus = 0x8B81;
     private const int LinkStatus = 0x8B82;
     private const int InfoLogLength = 0x8B84;
@@ -296,16 +298,18 @@ internal sealed partial class GlDriver : IDisposable
     /// <paramref name="asked"/> are the colors whose targets the result says.
     /// A compute stage (<paramref name="computeSource"/>) is a program by itself, and is
     /// linked as one. A geometry stage (<paramref name="geometrySource"/>) is linked
-    /// between the two others.
+    /// between the two others, and so are a hull stage (<paramref name="hullSource"/>, a
+    /// tessellation control shader) and a domain stage (<paramref name="domainSource"/>, a
+    /// tessellation evaluation shader).
     /// </summary>
     public GlProgramResult Build(string? vertexSource, string? fragmentSource, IReadOnlyList<(string Name, int Location)>? inputs = null, IReadOnlyList<(string Name, int Location)>? outputs = null,
-        IReadOnlyList<string>? asked = null, string? computeSource = null, string? geometrySource = null)
+        IReadOnlyList<string>? asked = null, string? computeSource = null, string? geometrySource = null, string? hullSource = null, string? domainSource = null)
     {
         var shaders = new List<uint>();
         uint program = 0;
         try
         {
-            foreach ((string? source, int kind, string name) in new[] { (vertexSource, VertexShader, "vertex"), (geometrySource, GeometryShader, "geometry"), (fragmentSource, FragmentShader, "fragment"), (computeSource, ComputeShader, "compute") })
+            foreach ((string? source, int kind, string name) in new[] { (vertexSource, VertexShader, "vertex"), (hullSource, TessControlShader, "hull"), (domainSource, TessEvaluationShader, "domain"), (geometrySource, GeometryShader, "geometry"), (fragmentSource, FragmentShader, "fragment"), (computeSource, ComputeShader, "compute") })
             {
                 if (source == null) continue;
                 uint shader = _createShader(kind);

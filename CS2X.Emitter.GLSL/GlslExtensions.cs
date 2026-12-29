@@ -82,6 +82,12 @@ public static class GlslExtensions
     /// <summary>A geometry function in GLSL ES 3.10: GL_EXT_geometry_shader. GLSL ES 3.20 has geometry shaders always.</summary>
     public const string GlesGeometry = ShaderExtensions.GlesGeometry;
 
+    /// <summary>A hull and a domain function in GLSL ES 3.10: GL_EXT_tessellation_shader. GLSL ES 3.20 has tessellation shaders always.</summary>
+    public const string GlesTessellation = ShaderExtensions.GlesTessellation;
+
+    /// <summary>A hull and a domain function in a shader for Vulkan: the feature tessellationShader of a device. OpenGL 4.0 and later tessellate always.</summary>
+    public const string VulkanTessellation = "vulkan-tessellation";
+
     /// <summary>A geometry function in a shader for Vulkan: the feature geometryShader of a device. OpenGL 3.2 and later run one always.</summary>
     public const string VulkanGeometry = "vulkan-geometry";
 
@@ -106,10 +112,12 @@ public static class GlslExtensions
         new TargetExtension(GlesDrawBuffers, "a pixel function that writes more than one color, by GL_EXT_draw_buffers") { Standards = new[] { Es100 }, Elsewhere = GlesElsewhere },
         new TargetExtension(GlesTexture3D, "Texture3D, by GL_OES_texture_3D") { Standards = new[] { Es100 }, Elsewhere = GlesElsewhere },
         new TargetExtension(GlesGeometry, "a geometry function ([Geometry]), by GL_EXT_geometry_shader") { Standards = new[] { "glsl-es-3.10" }, Apis = new[] { "gles" }, Elsewhere = "GLSL ES has geometry shaders without an extension from 3.20 on, and GLSL from 1.50 on" },
+        new TargetExtension(GlesTessellation, "a hull function and a domain function ([Hull], [Domain]), by GL_EXT_tessellation_shader") { Standards = new[] { "glsl-es-3.10" }, Apis = new[] { "gles" }, Elsewhere = "GLSL ES has tessellation shaders without an extension from 3.20 on, and GLSL from 4.00 on" },
         new TargetExtension(OpenGLTextureLod, "SampleLevel in a pixel function and SampleGrad, by GL_ARB_shader_texture_lod") { Standards = Old, Elsewhere = OldElsewhere + ", and the extension of GLSL ES 1.00 is gles-texture-lod" },
         new TargetExtension(OpenGLGpuShader4, "the operators on the bits of an integer, SV_VertexID, SV_InstanceID and Load, by GL_EXT_gpu_shader4") { Standards = Old, Elsewhere = OldElsewhere + " (SV_InstanceID from 1.40 on), and GLSL ES from 3.00 on" },
         new TargetExtension(VulkanDouble, "'double', which a Vulkan device computes with only where it has the feature shaderFloat64") { Apis = new[] { "vulkan" }, Elsewhere = "OpenGL 4.0 and later compute with doubles always, and no version of OpenGL ES does" },
         new TargetExtension(VulkanGeometry, "a geometry function ([Geometry]), which a Vulkan device runs only where it has the feature geometryShader") { Apis = new[] { "vulkan" }, Elsewhere = "OpenGL 3.2 and later and OpenGL ES 3.2 run a geometry function always" },
+        new TargetExtension(VulkanTessellation, "a hull function and a domain function ([Hull], [Domain]), which a Vulkan device runs only where it has the feature tessellationShader") { Apis = new[] { "vulkan" }, Elsewhere = "OpenGL 4.0 and later and OpenGL ES 3.2 run a hull and a domain function always" },
     };
 
     /// <summary>The extension of a name, or null.</summary>

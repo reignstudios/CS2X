@@ -22,6 +22,16 @@
 //   colors     <count>
 //   depth                                                      the pixel function writes a depth
 //
+// A vertex function that is the domain function of a patch (Metal says so of the function
+// itself) is drawn with one patch in place of the triangle: the vertices are the control
+// points of the patch, as many as the function says, and the program gives Metal the factors
+// the patch is divided by, as a program does. It prints "patch <triangle|quad> <control points>".
+//
+//   factors    <edge> ... <inside> ...                         the factors of the patch, three and one for a triangle, four and
+//                                                              two for a quad (all 1 without the line)
+//   winding    cw|ccw                                          the way the triangles of the patch turn (cw without the line)
+//   partition  integer|pow2|odd|even                           how an edge is divided (integer without the line)
+//
 // A list with a compute function has that function alone. The program makes a compute
 // pipeline of it, prints what Metal reports about it, gives it what the list names, runs the
 // groups of threads the list asks for, and prints what the function wrote:
@@ -47,6 +57,18 @@ static void Fail(NSString *text)
 {
     printf("error\t%s\n", [[text stringByReplacingOccurrencesOfString:@"\n" withString:@" "] UTF8String]);
     exit(1);
+}
+
+/// The 16 bits of a float of half the size, which is how Metal reads the factors of a patch. (For the numbers a factor can be.)
+static uint16_t Half(float value)
+{
+    uint32_t bits;
+    memcpy(&bits, &value, sizeof bits);
+    uint32_t sign = (bits >> 16) & 0x8000u;
+    int32_t exponent = (int32_t)((bits >> 23) & 0xFFu) - 127 + 15;
+    if (exponent <= 0) return (uint16_t)sign;
+    if (exponent >= 31) return (uint16_t)(sign | 0x7C00u);
+    return (uint16_t)(sign | ((uint32_t)exponent << 10) | ((bits & 0x7FFFFFu) >> 13));
 }
 
 static NSString *TypeName(MTLDataType type)
@@ -472,6 +494,9 @@ int main(int argc, const char **argv)
         BOOL depth = NO;
         MTLVertexDescriptor *vertexDescriptor = nil;
         NSMutableArray<NSArray<NSString *> *> *resources = [NSMutableArray array];
+        NSArray<NSString *> *factors = nil;
+        NSString *winding = @"cw";
+        NSString *partition = @"integer";
 
         for (NSString *line in [list componentsSeparatedByString:@"\n"])
         {
@@ -506,6 +531,9 @@ int main(int argc, const char **argv)
             }
             else if ([kind isEqualToString:@"colors"]) colors = (NSUInteger)fields[1].integerValue;
             else if ([kind isEqualToString:@"depth"]) depth = YES;
+            else if ([kind isEqualToString:@"factors"]) factors = [fields subarrayWithRange:NSMakeRange(1, fields.count - 1)];
+            else if ([kind isEqualToString:@"winding"]) winding = fields[1];
+            else if ([kind isEqualToString:@"partition"]) partition = fields[1];
             else if ([kind isEqualToString:@"threads"]) threads = MTLSizeMake((NSUInteger)fields[1].integerValue, (NSUInteger)fields[2].integerValue, (NSUInteger)fields[3].integerValue);
             else if ([kind isEqualToString:@"dispatch"]) groups = MTLSizeMake((NSUInteger)fields[1].integerValue, (NSUInteger)fields[2].integerValue, (NSUInteger)fields[3].integerValue);
             else if ([kind isEqualToString:@"buffer"] || [kind isEqualToString:@"texture"] || [kind isEqualToString:@"written"] || [kind isEqualToString:@"sampler"]
@@ -529,6 +557,15 @@ int main(int argc, const char **argv)
             printf("attribute\t%s\t%lu\t%s\t%d\n", attribute.name.UTF8String, (unsigned long)attribute.attributeIndex, TypeName(attribute.attributeType).UTF8String, attribute.active ? 1 : 0);
         }
 
+        // The domain function of a patch: Metal knows the shape of the patch and its control points from the function.
+        const BOOL patch = vertexFunction.patchType != MTLPatchTypeNone;
+        const BOOL quad = vertexFunction.patchType == MTLPatchTypeQuad;
+        if (patch)
+        {
+            printf("patch\t%s\t%ld\n", quad ? "quad" : "triangle", (long)vertexFunction.patchControlPointCount);
+            if (vertexFunction.patchControlPointCount < 1) Fail(@"the domain function does not say how many control points its patch has");
+        }
+
         // A shader with a vertex function alone is loaded and described, and not drawn with.
         if (fragmentFunction == nil)
         {
@@ -540,6 +577,26 @@ int main(int argc, const char **argv)
         MTLRenderPipelineDescriptor *descriptor = [[MTLRenderPipelineDescriptor alloc] init];
         descriptor.vertexFunction = vertexFunction;
         descriptor.fragmentFunction = fragmentFunction;
+        if (patch)
+        {
+            // The values of a vertex are those of a control point, and one set of factors is for every patch.
+            for (NSUInteger index = 0; index < 31; index++)
+            {
+                if (vertexDescriptor != nil && vertexDescriptor.layouts[index].stride != 0) vertexDescriptor.layouts[index].stepFunction = MTLVertexStepFunctionPerPatchControlPoint;
+            }
+            descriptor.tessellationFactorFormat = MTLTessellationFactorFormatHalf;
+            descriptor.tessellationFactorStepFunction = MTLTessellationFactorStepFunctionConstant;
+            descriptor.tessellationControlPointIndexType = MTLTessellationControlPointIndexTypeNone;
+            descriptor.maxTessellationFactor = 16;
+            if ([winding isEqualToString:@"cw"]) descriptor.tessellationOutputWindingOrder = MTLWindingClockwise;
+            else if ([winding isEqualToString:@"ccw"]) descriptor.tessellationOutputWindingOrder = MTLWindingCounterClockwise;
+            else Fail([@"unknown winding " stringByAppendingString:winding]);
+            if ([partition isEqualToString:@"integer"]) descriptor.tessellationPartitionMode = MTLTessellationPartitionModeInteger;
+            else if ([partition isEqualToString:@"pow2"]) descriptor.tessellationPartitionMode = MTLTessellationPartitionModePow2;
+            else if ([partition isEqualToString:@"odd"]) descriptor.tessellationPartitionMode = MTLTessellationPartitionModeFractionalOdd;
+            else if ([partition isEqualToString:@"even"]) descriptor.tessellationPartitionMode = MTLTessellationPartitionModeFractionalEven;
+            else Fail([@"unknown partition " stringByAppendingString:partition]);
+        }
         descriptor.vertexDescriptor = vertexDescriptor;
         for (NSUInteger color = 0; color < colors; color++) descriptor.colorAttachments[color].pixelFormat = MTLPixelFormatRGBA32Float;
         if (depth) descriptor.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
@@ -620,7 +677,21 @@ int main(int argc, const char **argv)
                 if (ofVertex) [encoder setVertexSamplerState:sampler atIndex:index]; else [encoder setFragmentSamplerState:sampler atIndex:index];
             }
         }
-        [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+        if (patch)
+        {
+            // The factors: for a triangle three of its edges and one of its inside, for a quad four and two, each a float of half the size.
+            const NSUInteger count = quad ? 6 : 4;
+            if (factors != nil && factors.count != count) Fail(@"the list has another number of factors than the patch has");
+            uint16_t halves[6];
+            for (NSUInteger index = 0; index < count; index++) halves[index] = Half(factors == nil ? 1.0f : factors[index].floatValue);
+            id<MTLBuffer> factorBuffer = [device newBufferWithBytes:halves length:count * sizeof(uint16_t) options:MTLResourceStorageModeShared];
+            [encoder setTessellationFactorBuffer:factorBuffer offset:0 instanceStride:0];
+            [encoder drawPatches:(NSUInteger)vertexFunction.patchControlPointCount patchStart:0 patchCount:1 patchIndexBuffer:nil patchIndexBufferOffset:0 instanceCount:1 baseInstance:0];
+        }
+        else
+        {
+            [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+        }
         [encoder endEncoding];
 
         // The pixels are copied into memory the program can read, which works on every Mac.

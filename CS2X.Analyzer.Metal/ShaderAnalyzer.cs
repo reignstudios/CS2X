@@ -389,7 +389,7 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
         private static void CheckStages(SymbolAnalysisContext context, INamedTypeSymbol type, Location location)
         {
             var marked = new HashSet<string>(StringComparer.Ordinal);
-            foreach (string stage in new[] { "Vertex", "Pixel", "Compute" })
+            foreach (string stage in new[] { "Vertex", "Pixel", "Compute", "Domain" })
             {
                 var found = new List<IMethodSymbol>();
                 for (INamedTypeSymbol? each = type; each != null; each = each.BaseType)
@@ -417,11 +417,94 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
                 context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, location, type.Name,
                     "the shader is marked [ShaderEmit] and has no method marked [Vertex], [Pixel] or [Compute], so there is nothing to write"));
             }
+            if (marked.Contains("Domain") && marked.Contains("Vertex"))
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, location, type.Name,
+                    "the shader has a domain function and a vertex function. Metal runs the domain function in place of a vertex function: it reads the control points of a patch from the vertex buffers itself, and a program gives it the tessellation factors"));
+            }
             if (marked.Contains("Compute") && marked.Count > 1)
             {
                 context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, location, type.Name,
                     "the shader has a compute function and a vertex or a pixel function. A compute function draws nothing and is a pipeline by itself: write it in a shader of its own"));
             }
+        }
+
+        // ---- Tessellation: the domain function ---------------------------------------------------
+
+        /// <summary>The most control points a patch has in Metal.</summary>
+        private const int MostControlPoints = 32;
+
+        /// <summary>True for a method that is marked with a stage, or overrides one that is: an override may leave the attributes to what it overrides.</summary>
+        private static bool IsOrOverrides(IMethodSymbol method, string stage)
+        {
+            for (IMethodSymbol? each = method; each != null; each = each.OverriddenMethod)
+            {
+                if (Has(each, stage)) return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// A domain function returns a vertex, says the shape of its patch, and takes the
+        /// control points of the patch, which Metal reads from the vertex buffers, and, where it
+        /// wants them, the place of the vertex in the patch and the number of the patch. Metal
+        /// has no hull function: a program gives it the tessellation factors of each patch.
+        /// </summary>
+        private void CheckDomain(SymbolAnalysisContext context, IMethodSymbol method, Location location)
+        {
+            void Report(string problem) => context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, location, method.Name, problem));
+
+            AttributeData attribute = Attribute(method, "Domain")!;
+            if (attribute.AttributeClass is { } declared) Requires(context.ReportDiagnostic, declared, location, "A domain function ([Domain])");
+            if (method.ReturnType.TypeKind != TypeKind.Struct || !Has(method.ReturnType, "VertexOutPixelIn"))
+            {
+                Report("a domain function returns the vertex, as a vertex function does: a struct marked [VertexOutPixelIn], which the pixel function reads");
+            }
+            int domain = attribute.ConstructorArguments.Length == 1 && attribute.ConstructorArguments[0].Value is int shape ? shape : 0;
+            if (domain < 1 || domain > 2) Report("a domain function says the shape of its patch: [Domain(PatchDomain.Triangle)] or [Domain(PatchDomain.Quad)]");
+
+            int patches = 0;
+            int places = 0;
+            int numbers = 0;
+            foreach (IParameterSymbol parameter in method.Parameters)
+            {
+                Location at = parameter.Locations.Length > 0 ? parameter.Locations[0] : location;
+                void ReportParameter(string problem) => context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, at, parameter.Name, problem));
+
+                if (parameter.Type is IArrayTypeSymbol array)
+                {
+                    patches++;
+                    if (parameter.RefKind != RefKind.None || array.Rank != 1 || array.ElementType.TypeKind != TypeKind.Struct || !Has(array.ElementType, "VertexIn"))
+                    {
+                        ReportParameter("the control points a domain function reads are an array, passed by value, of what Metal reads from the vertex buffers for each control point: a struct marked [VertexIn]. Metal has no hull function that would return them");
+                    }
+                    if (Attribute(parameter, "ArrayLength") is not { ConstructorArguments.Length: 1 } length || length.ConstructorArguments[0].Value is not int n || n < 1 || n > MostControlPoints)
+                    {
+                        ReportParameter($"the array of the control points says how many a patch has, by its length: [ArrayLength(n)], with n 1 at least and {MostControlPoints} at most");
+                    }
+                }
+                else if (Has(parameter, "DomainLocation"))
+                {
+                    places++;
+                    string wanted = domain == 1 ? "Float3" : "Float2";
+                    if (domain != 0 && (parameter.RefKind != RefKind.None || !InCS2X(parameter.Type) || parameter.Type.Name != wanted))
+                    {
+                        ReportParameter("[DomainLocation] is where in the patch the vertex is: a Float3 in a triangle (the weights of its three corners) and a Float2 in a quad, passed by value");
+                    }
+                }
+                else if (Has(parameter, "PrimitiveId"))
+                {
+                    numbers++;
+                    if (parameter.RefKind != RefKind.None || parameter.Type.SpecialType != SpecialType.System_UInt32) ReportParameter("[PrimitiveId] is for a uint that is passed by value");
+                }
+                else
+                {
+                    ReportParameter("a parameter of a domain function is where in the patch the vertex is ([DomainLocation]), the control points of the patch (an array with [ArrayLength]) or a uint marked [PrimitiveId]");
+                }
+            }
+            if (patches != 1) Report("a domain function reads the control points of its patch: one parameter that is an array of a struct marked [VertexIn], with [ArrayLength]");
+            if (places > 1) Report("more than one parameter of the function is [DomainLocation]");
+            if (numbers > 1) Report("more than one parameter of the function is [PrimitiveId]");
         }
 
         /// <summary>The attributes that say which number of a thread a parameter of a compute function is.</summary>
@@ -646,8 +729,11 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
             if (!method.IsImplicitlyDeclared)
             {
                 if (!method.ReturnsVoid) CheckType(context.ReportDiagnostic, method.ReturnType, location, "return value");
+                bool ofDomain = IsOrOverrides(method, "Domain");
                 foreach (IParameterSymbol parameter in method.Parameters)
                 {
+                    // The control points of a patch are checked with the domain function.
+                    if (ofDomain && parameter.Type.TypeKind == TypeKind.Array) continue;
                     if (parameter.Locations.Length > 0) CheckType(context.ReportDiagnostic, parameter.Type, parameter.Locations[0], "parameter");
                 }
             }
@@ -671,7 +757,27 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
                     }
                 }
             }
-            if (!vertex && !pixel && !compute) return;
+            bool domain = Has(method, "Domain");
+            if (!IsOrOverrides(method, "Domain"))
+            {
+                // What only a domain function is told and reads.
+                foreach (IParameterSymbol parameter in method.Parameters)
+                {
+                    if (parameter.Locations.Length == 0) continue;
+                    foreach (string value in new[] { "DomainLocation", "PrimitiveId" })
+                    {
+                        if (!Has(parameter, value)) continue;
+                        context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, parameter.Locations[0], parameter.Name,
+                            $"[{value}] is for a parameter of a domain function, a method marked [Domain]"));
+                    }
+                    if (Has(parameter, "ArrayLength"))
+                    {
+                        context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, parameter.Locations[0], parameter.Name,
+                            "[ArrayLength] on a parameter is for the control points of a patch, which a domain function reads"));
+                    }
+                }
+            }
+            if (!vertex && !pixel && !compute && !domain) return;
             string name = method.Name;
             void Report(string problem) => context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, location, name, problem));
 
@@ -685,9 +791,14 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
                 Report("a method is the function of one stage of a shader: a compute function is neither a vertex function nor a pixel function");
                 return;
             }
+            if (domain && (vertex || pixel || compute))
+            {
+                Report("a method is the function of one stage of a shader: a domain function is no other function as well");
+                return;
+            }
             if (!IsShader(method.ContainingType) || method.IsStatic)
             {
-                Report($"[{(vertex ? "Vertex" : pixel ? "Pixel" : "Compute")}] is for a method of a shader (a class that derives from CS2X.Shader) that is not static");
+                Report($"[{(vertex ? "Vertex" : pixel ? "Pixel" : compute ? "Compute" : "Domain")}] is for a method of a shader (a class that derives from CS2X.Shader) that is not static");
                 return;
             }
             if (method.IsGenericMethod)
@@ -698,6 +809,11 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
             if (compute)
             {
                 CheckCompute(context, method, location);
+                return;
+            }
+            if (domain)
+            {
+                CheckDomain(context, method, location);
                 return;
             }
 

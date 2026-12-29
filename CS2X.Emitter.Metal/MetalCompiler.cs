@@ -174,7 +174,7 @@ public static class MetalCompiler
     /// and [Native] where it has none: the core library is source that every shader language
     /// compiles (CS2X.CoreLib.Shaders), with what a declaration is in each language side by side.
     /// </summary>
-    public static IRRoots Roots { get; } = new("CS2X.Shader", new[] { "CS2X.VertexAttribute", "CS2X.PixelAttribute", "CS2X.ComputeAttribute" }, "CS2X.ShaderEmitAttribute")
+    public static IRRoots Roots { get; } = new("CS2X.Shader", new[] { "CS2X.VertexAttribute", "CS2X.PixelAttribute", "CS2X.ComputeAttribute", "CS2X.DomainAttribute" }, "CS2X.ShaderEmitAttribute")
     {
         NativeAttribute = "MslAttribute"
     };

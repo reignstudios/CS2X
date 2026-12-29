@@ -12,6 +12,13 @@ internal sealed class GlDrawRequest
     /// <summary>The source of the geometry stage, where the shader has one.</summary>
     public string? Geometry { get; init; }
 
+    /// <summary>The sources of the hull and the domain stage, where the shader tessellates.</summary>
+    public string? Hull { get; init; }
+    public string? Domain { get; init; }
+
+    /// <summary>The control points of a patch, where the vertices are patches and not triangles; 0 otherwise.</summary>
+    public int PatchControlPoints { get; init; }
+
     /// <summary>The elements of the vertex stream, of 32-bit floats: the name of the input, its number, its components and where it starts.</summary>
     public List<(string Name, int Location, int Components, int Offset)> Inputs { get; } = new();
 
@@ -81,7 +88,8 @@ internal sealed partial class GlDriver
         uint program = 0;
         try
         {
-            foreach ((string? source, int kind, string name) in new[] { (request.Vertex, VertexShader, "vertex"), (request.Geometry, GeometryShader, "geometry"), (request.Fragment, FragmentShader, "fragment") })
+            foreach ((string? source, int kind, string name) in new[] { (request.Vertex, VertexShader, "vertex"), (request.Hull, TessControlShader, "hull"), (request.Domain, TessEvaluationShader, "domain"),
+                (request.Geometry, GeometryShader, "geometry"), (request.Fragment, FragmentShader, "fragment") })
             {
                 if (source == null) continue;
                 uint shader = _createShader(kind);
@@ -218,7 +226,18 @@ internal sealed partial class GlDriver
             glDisable(0x0B71); // GL_DEPTH_TEST
             glClearColor(0, 0, 0, 0);
             glClear(0x4000); // GL_COLOR_BUFFER_BIT
-            glDrawArrays(0x0004, 0, request.Count); // GL_TRIANGLES
+            if (request.PatchControlPoints > 0)
+            {
+                // A hull stage reads patches. OpenGL ES 3.1 has the function by the extension the shader asks for, under the name of that extension.
+                IntPtr patchParameter = new[] { "glPatchParameteri", "glPatchParameteriEXT", "glPatchParameteriOES" }.Select(wglGetProcAddress).FirstOrDefault(address => address != IntPtr.Zero);
+                if (patchParameter == IntPtr.Zero) return new GlDrawResult { Unavailable = $"the OpenGL context ({Version}) draws no patches" };
+                Marshal.GetDelegateForFunctionPointer<UniformInt>(patchParameter)(0x8E72, request.PatchControlPoints); // GL_PATCH_VERTICES
+                glDrawArrays(0x000E, 0, request.Count); // GL_PATCHES
+            }
+            else
+            {
+                glDrawArrays(0x0004, 0, request.Count); // GL_TRIANGLES
+            }
             if (Failed("the draw", out failure)) return failure!;
 
             var pixel = new byte[4];

@@ -106,6 +106,8 @@ internal static class HlslTestEnvironment
         if (longs && version.Major >= 6) extensions.Add(vulkan ? HlslExtensions.VulkanInt64 : HlslExtensions.Direct3DInt64);
         // A geometry function, which Vulkan runs only on a device that has the feature.
         if (project.StartsWith("Geometry", StringComparison.Ordinal) && vulkan) extensions.Add(HlslExtensions.VulkanGeometry);
+        // A hull and a domain function, which Vulkan runs only on a device that has the feature. One shader of the project has a geometry function behind them.
+        if (project.StartsWith("Tessellation", StringComparison.Ordinal) && vulkan) extensions.AddRange(new[] { HlslExtensions.VulkanGeometry, HlslExtensions.VulkanTessellation });
         return extensions;
     }
 
@@ -209,12 +211,12 @@ internal static class HlslTestEnvironment
     {
         HlslShaderOutput output = Shader(project, shader, standard);
         var version = new HlslVersion(Find(standard));
-        string profile = stage switch { ShaderStage.Vertex => version.VertexProfile, ShaderStage.Pixel => version.PixelProfile, ShaderStage.Geometry => version.GeometryProfile, _ => version.ComputeProfile };
+        string profile = stage switch { ShaderStage.Vertex => version.VertexProfile, ShaderStage.Pixel => version.PixelProfile, ShaderStage.Geometry => version.GeometryProfile, ShaderStage.Hull => version.HullProfile, ShaderStage.Domain => version.DomainProfile, _ => version.ComputeProfile };
         string? compiler = HlslToolchain.CompilerFor(profile);
         Assert.SkipWhen(compiler == null, HlslToolchain.MissingMessage(profile));
 
         ShaderStageInfo info = Assert.Single(output.Metadata.Stages, each => each.Stage == stage);
-        string name = Path.Combine(Path.GetDirectoryName(output.SourceFile)!, shader + (stage switch { ShaderStage.Vertex => ".vs", ShaderStage.Pixel => ".ps", ShaderStage.Geometry => ".gs", _ => ".cs" }) + ".listing");
+        string name = Path.Combine(Path.GetDirectoryName(output.SourceFile)!, shader + (stage switch { ShaderStage.Vertex => ".vs", ShaderStage.Pixel => ".ps", ShaderStage.Geometry => ".gs", ShaderStage.Hull => ".hs", ShaderStage.Domain => ".ds", _ => ".cs" }) + ".listing");
         var build = new HlslStageBuild(output.SourceFile, profile, info.EntryPoint, name + ".compiled") { ListingFile = name + ".txt" };
         ProcessResult result = HlslToolchain.Compile(compiler!, build);
         Assert.True(result.Success, result.CommandLine + "\n" + result.Output);

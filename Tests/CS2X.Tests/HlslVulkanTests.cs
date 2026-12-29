@@ -35,8 +35,9 @@ public sealed class HlslVulkanTests
     {
         // (Buffers reads buffers of elements, which every device of Vulkan lets every function do. BuffersWritten is none of them: Vulkan promises
         // no pixel function that it may write. Compute has compute functions, which write on every device. Geometry has geometry
-        // functions, for the devices with the feature: it is built with the extension of the target for them.)
-        foreach (string project in new[] { "Arrays", "Buffers", "Compute", "ComputeRun", "Features", "Geometry", "Interstage", "Language", "Layers", "Locals", LongProject, "NativeCode", "NativeMembers", "NativeNames", "Simple", "Textured" })
+        // functions, for the devices with the feature: it is built with the extension of the target for them, and so is Tessellation,
+        // which has hull and domain functions.)
+        foreach (string project in new[] { "Arrays", "Buffers", "Compute", "ComputeRun", "Features", "Geometry", "Interstage", "Language", "Layers", "Locals", LongProject, "NativeCode", "NativeMembers", "NativeNames", "Simple", "Tessellation", "Textured" })
         {
             yield return new TheoryDataRow<string>(project);
         }
@@ -100,7 +101,7 @@ public sealed class HlslVulkanTests
 
                 if (validator == null) continue;
                 Assert.True(binary.TryGetProgram(stage.Stage, out byte[] code));
-                string file = Path.Combine(Path.GetDirectoryName(shader.BinaryFile)!, shader.Name + (stage.Stage switch { ShaderStage.Vertex => ".vs", ShaderStage.Pixel => ".ps", ShaderStage.Geometry => ".gs", _ => ".cs" }) + ".spv");
+                string file = Path.Combine(Path.GetDirectoryName(shader.BinaryFile)!, shader.Name + (stage.Stage switch { ShaderStage.Vertex => ".vs", ShaderStage.Pixel => ".ps", ShaderStage.Geometry => ".gs", ShaderStage.Hull => ".hs", ShaderStage.Domain => ".ds", _ => ".cs" }) + ".spv");
                 File.WriteAllBytes(file, code);
                 ProcessResult valid = ProcessRunner.Run(validator, new[] { "--target-env", "vulkan1.0", file }, null, null, TimeSpan.FromMinutes(1));
                 Assert.True(valid.Success, $"{shader.Name}, {stage.Profile}: spirv-val says\n{valid.Output}");
@@ -204,7 +205,12 @@ public sealed class HlslVulkanTests
 
             if (vertex != null)
             {
-                Assert.Equal(Text(BySemantic(metadata.VertexInputs)), Text(BySemantic(vertex.Inputs())));
+                // dxc leaves out what the vertex function does not read, so what it reads is compared.
+                Dictionary<(string Semantic, int Index), int> described = BySemantic(metadata.VertexInputs);
+                foreach (((string semantic, int index), int location) in BySemantic(vertex.Inputs()))
+                {
+                    Assert.True(described.TryGetValue((semantic, index), out int expected) && expected == location, $"{shader.Name}: the vertex function reads {semantic}{index} at location {location}; the metadata has {Text(described)}");
+                }
                 Assert.Equal(Text(BySemantic(metadata.VertexOutputs)), Text(BySemantic(vertex.Outputs())));
             }
             if (pixel != null) Assert.Equal(Text(BySemantic(metadata.PixelOutputs)), Text(BySemantic(pixel.Outputs())));
@@ -213,17 +219,21 @@ public sealed class HlslVulkanTests
             // dxc leaves out what the pixel function does not read.
             Dictionary<(string Semantic, int Index), int> written = BySemantic(metadata.VertexOutputs);
             string writer = "vertex function";
-            if (ModuleOrNull(binary, ShaderStage.Geometry) is { } geometry)
+            foreach ((ShaderStage between, string words) in new[] { (ShaderStage.Hull, "hull function"), (ShaderStage.Domain, "domain function"), (ShaderStage.Geometry, "geometry function") })
             {
-                // A geometry function stands between the two: it reads what the vertex function wrote, each value where
-                // that is, and the pixel function reads what the geometry function appends.
-                foreach (((string semantic, int index), int location) in BySemantic(geometry.Inputs()))
+                if (ModuleOrNull(binary, between) is not { } module) continue;
+
+                // A stage between the two reads what the stage before it wrote, each value where that is, and the next one
+                // reads what it writes: a hull function the control points and what is one for the patch, a domain function
+                // its vertex, a geometry function what it appends.
+                foreach (((string semantic, int index), int location) in BySemantic(module.Inputs()))
                 {
-                    Assert.True(written.TryGetValue((semantic, index), out int expected), $"{shader.Name}: the geometry function reads {semantic}{index}, which the vertex function does not write");
-                    Assert.True(location == expected, $"{shader.Name}: the geometry function reads {semantic}{index} at location {location}, and the vertex function writes it at {expected}");
+                    Assert.True(written.TryGetValue((semantic, index), out int expected), $"{shader.Name}: the {words} reads {semantic}{index}, which the {writer} does not write");
+                    Assert.True(location == expected, $"{shader.Name}: the {words} reads {semantic}{index} at location {location}, and the {writer} writes it at {expected}");
                 }
-                written = BySemantic(geometry.Outputs());
-                writer = "geometry function";
+                written = BySemantic(module.Outputs());
+                Assert.Equal(written.Count, written.Values.Distinct().Count());
+                writer = words;
             }
             foreach (((string semantic, int index), int location) in BySemantic(pixel?.Inputs() ?? new Dictionary<string, int>()))
             {

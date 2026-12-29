@@ -37,6 +37,9 @@ public static class ShaderExtensions
     /// <summary>Geometry functions in GLSL ES 3.10 (GL_EXT_geometry_shader).</summary>
     public const string GlesGeometry = "gles-geometry";
 
+    /// <summary>Hull and domain functions in GLSL ES 3.10 (GL_EXT_tessellation_shader).</summary>
+    public const string GlesTessellation = "gles-tessellation";
+
     /// <summary>
     /// True where an extension is for a version of the language, given as the analyzer and the
     /// emitter both know it: GLSL ES or not, and the number of the "#version" line.
@@ -55,6 +58,7 @@ public static class ShaderExtensions
             case OpenGLGpuShader4:
                 return !es && number < 130;
             case GlesGeometry:
+            case GlesTessellation:
                 return es && number == 310;
             default:
                 return false;

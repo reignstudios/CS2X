@@ -202,12 +202,139 @@ internal sealed partial class MetalShaderWriter
     private Function? _vertex;
     private Function? _pixel;
     private Function? _compute;
+    private Function? _domain;
     private IRMethod? _vertexMethod;
     private IRMethod? _pixelMethod;
     private IRMethod? _computeMethod;
 
     /// <summary>The method that is marked [Compute], which is the compute function or what it overrides: its attribute has the threads of a group.</summary>
     private IRMethod? _computeMarked;
+
+    // ---- The domain function: to Metal a vertex function that runs after the tessellator ----
+
+    private IRMethod? _domainMethod;
+
+    /// <summary>The method that is marked [Domain], which an override need not repeat the attributes of.</summary>
+    private IRMethod? _domainMarked;
+
+    /// <summary>The shape of the patch: 1 a triangle, 2 a quad (CS2X.PatchDomain, ShaderPatchDomain).</summary>
+    private int _patchDomain;
+
+    /// <summary>The control points of a patch.</summary>
+    private int _controlPoints;
+
+    /// <summary>What a parameter of the domain function is.</summary>
+    private enum PatchValue
+    {
+        ControlPoints,
+        DomainLocation,
+        PrimitiveId
+    }
+
+    private readonly Dictionary<IRParameter, PatchValue> _patchValues = new();
+
+    /// <summary>The parameters that are the control points of a patch, and how many they are.</summary>
+    private readonly Dictionary<IRParameter, int> _patches = new();
+
+    /// <summary>The struct of one control point, of the control points and the array the domain function is given, as the function of the stage names them.</summary>
+    private string _domainPointStruct = "";
+    private string _domainInStruct = "";
+    private string _patchName = "";
+
+    /// <summary>The most control points a patch of Metal has.</summary>
+    private const int MostControlPoints = 32;
+
+    /// <summary>How many control points an array of them has that is a parameter of a domain function, or 0.</summary>
+    private int ControlPointsOf(IRParameter parameter) => _patches.TryGetValue(parameter, out int points) ? points : 0;
+
+    /// <summary>The function that returns the vertices of what is drawn: the vertex function, or the domain function of a shader that tessellates.</summary>
+    private IRMethod? VertexStageMethod => _vertexMethod ?? _domainMethod;
+
+    private string VertexStageWords => _domainMethod != null ? "domain function" : "vertex function";
+
+    /// <summary>
+    /// The domain function. Metal has no hull stage: a program gives the tessellation factors
+    /// of each patch in a buffer (which a compute function may fill), the tessellator divides
+    /// the patch, and a vertex function that is marked with the shape of the patch and the
+    /// number of its control points makes each vertex. That function is the domain function:
+    /// it reads the control points as the program gave them, where in the patch the vertex is,
+    /// and the number of the patch, and returns the vertex as a vertex function does.
+    /// </summary>
+    private void ReadDomain(IRMethod method)
+    {
+        if (!_version.IsAtLeast(1, 2))
+        {
+            throw Error($"it has a domain function ('{method.Name}'). {_version.DisplayName} has no tessellation: MSL 1.2 is the first that does.");
+        }
+        _patchDomain = Attribute(_domainMarked!.Attributes, "Domain")!.Int32(0);
+        if (_patchDomain < 1 || _patchDomain > 2)
+        {
+            throw Error($"the domain function '{method.Name}' does not say the shape of its patch: [Domain(PatchDomain.Triangle)] or [Domain(PatchDomain.Quad)], which are the patches Metal has.");
+        }
+        if (method.ReturnType.Kind != IRTypeKind.Struct || method.ReturnType.NativeName != null || !Has(method.ReturnType.Attributes, "VertexOutPixelIn"))
+        {
+            throw Error($"the domain function '{method.Name}' returns no vertex: a domain function returns the vertex, as a vertex function does, a struct marked [VertexOutPixelIn].");
+        }
+        var seen = new HashSet<PatchValue>();
+        foreach (IRParameter parameter in method.Parameters)
+        {
+            IReadOnlyList<IRAttribute> attributes = parameter.Attributes.Count == 0 && parameter.Index < _domainMarked.Parameters.Count ? _domainMarked.Parameters[parameter.Index].Attributes : parameter.Attributes;
+            PatchValue value;
+            if (parameter.Type.Kind == IRTypeKind.Array)
+            {
+                value = PatchValue.ControlPoints;
+                int count = Attribute(attributes, "ArrayLength")?.Int32(0) ?? 0;
+                IRType? point = parameter.Type.ElementType;
+                if (parameter.RefKind != IRRefKind.None || count < 1 || count > MostControlPoints || point is not { Kind: IRTypeKind.Struct, NativeName: null } || !Has(point.Attributes, "VertexIn"))
+                {
+                    throw Error($"parameter '{parameter.Name}' of the domain function '{method.Name}' is the control points of the patch: an array of a struct marked [VertexIn], which Metal reads from the vertex buffers of the program, passed by value, with [ArrayLength(n)] and n from 1 to {MostControlPoints}.");
+                }
+                _controlPoints = count;
+                _patches[parameter] = count;
+            }
+            else if (Has(attributes, "DomainLocation"))
+            {
+                value = PatchValue.DomainLocation;
+                bool right = parameter.RefKind == IRRefKind.None && MetalLayout.TryValueType(parameter.Type, out ShaderValueType place) && place.Scalar == ShaderScalarType.Float && !place.IsMatrix && place.Columns == (_patchDomain == 1 ? 3 : 2);
+                if (!right) throw Error($"parameter '{parameter.Name}' of the domain function '{method.Name}' is [DomainLocation], where in the patch the vertex is: in {(_patchDomain == 1 ? "a triangle a Float3" : "a quad a Float2")} that is passed by value.");
+            }
+            else if (Has(attributes, "PrimitiveId"))
+            {
+                value = PatchValue.PrimitiveId;
+                bool right = parameter.RefKind == IRRefKind.None && parameter.Type.Kind == IRTypeKind.Primitive && parameter.Type.Primitive == IRPrimitive.UInt32;
+                if (!right) throw Error($"parameter '{parameter.Name}' of the domain function '{method.Name}' is [PrimitiveId], which is one uint that is passed by value.");
+            }
+            else
+            {
+                throw Error($"parameter '{parameter.Name}' of the domain function '{method.Name}' is nothing a domain function of Metal is given: the control points (an array with [ArrayLength]), where in the patch the vertex is ([DomainLocation]) or a uint marked [PrimitiveId].");
+            }
+            if (!seen.Add(value)) throw Error($"more than one parameter of the domain function '{method.Name}' is {(value == PatchValue.ControlPoints ? "an array of control points" : "[" + value + "]")}.");
+            _patchValues[parameter] = value;
+        }
+        if (_controlPoints == 0)
+        {
+            throw Error($"the domain function '{method.Name}' reads no control points: one of its parameters is an array of a struct marked [VertexIn], with [ArrayLength]. Metal is told how many control points a patch has where the function is written.");
+        }
+
+        // What the function overrides takes the same: "base.Domain(location, patch)" is a function of its own.
+        if (method.VirtualSlot >= 0)
+        {
+            foreach (IRType type in _chain)
+            {
+                foreach (IRMethod overridden in type.Methods)
+                {
+                    if (ReferenceEquals(overridden, method) || overridden.VirtualSlot != method.VirtualSlot || overridden.IsStatic || overridden.Parameters.Count != method.Parameters.Count) continue;
+                    for (int i = 0; i < method.Parameters.Count; i++)
+                    {
+                        if (_patches.TryGetValue(method.Parameters[i], out int points)) _patches[overridden.Parameters[i]] = points;
+                    }
+                }
+            }
+        }
+        _domainPointStruct = _names.Take("domain_point");
+        _domainInStruct = _names.Take("domain_in");
+        _patchName = _names.Local("stage_patch");
+    }
 
     /// <summary>The threads of one group of the compute function, in each of three directions.</summary>
     private readonly int[] _groupSize = new int[3];
@@ -272,6 +399,12 @@ internal sealed partial class MetalShaderWriter
             _stage = new StageText(ShaderStage.Vertex);
             _stages.Add(_stage);
             _stage.Entry = _vertex = Require(_vertexMethod);
+        }
+        if (_domainMethod != null)
+        {
+            _stage = new StageText(ShaderStage.Domain);
+            _stages.Add(_stage);
+            _stage.Entry = _domain = Require(_domainMethod);
         }
         if (_pixelMethod != null)
         {
@@ -578,27 +711,45 @@ internal sealed partial class MetalShaderWriter
                 _computeMethod = method;
                 _computeMarked = marked;
             }
+            if (Has(marked.Attributes, "Domain"))
+            {
+                if (_domainMethod != null && !ReferenceEquals(_domainMethod, method))
+                {
+                    throw Error($"'{_domainMethod.Name}' and '{method.Name}' are both marked [Domain]. A shader has one domain function.");
+                }
+                _domainMethod = method;
+                _domainMarked = marked;
+            }
         }
-        if (_vertexMethod == null && _pixelMethod == null && _computeMethod == null)
+        if (_vertexMethod == null && _pixelMethod == null && _computeMethod == null && _domainMethod == null)
         {
-            throw Error("it has no method marked [Vertex], [Pixel] or [Compute], so there is nothing to write.");
+            throw Error("it has no method marked [Vertex], [Pixel], [Compute] or [Domain], so there is nothing to write.");
+        }
+        if (_domainMethod != null && _vertexMethod != null)
+        {
+            throw Error($"it has a domain function ('{_domainMethod.Name}') and a vertex function ('{_vertexMethod.Name}'). Metal runs the domain function in place of a vertex function: it reads the control points of a patch as the program gave them. Write the two in shaders of their own.");
+        }
+        if (_domainMethod != null && _computeMethod != null)
+        {
+            throw Error($"it has a compute function ('{_computeMethod.Name}') and a domain function. A compute function draws nothing and is a pipeline by itself: write it in a shader of its own.");
         }
         if (_computeMethod != null && (_vertexMethod != null || _pixelMethod != null))
         {
             throw Error($"it has a compute function ('{_computeMethod.Name}') and a vertex or a pixel function. A compute function draws nothing and is a pipeline by itself: write it in a shader of its own.");
         }
-        foreach (IRMethod? method in new[] { _vertexMethod, _pixelMethod, _computeMethod })
+        foreach (IRMethod? method in new[] { _vertexMethod, _pixelMethod, _computeMethod, _domainMethod })
         {
             if (method == null) continue;
             if (method.IsAbstract || method.Body == null) throw Error($"the stage function '{method.Name}' has no body in this class.");
             if (method.IsStatic || method.DeclaringType.Kind != IRTypeKind.Class) throw Error($"the stage function '{method.Name}' must be a method of the shader, not a static one.");
-            if (ReferenceEquals(method, _computeMethod)) continue;
+            if (ReferenceEquals(method, _computeMethod) || ReferenceEquals(method, _domainMethod)) continue;
             if (method.Parameters.Count > 1 || method.Parameters.Any(parameter => parameter.RefKind != IRRefKind.None))
             {
                 throw Error($"the stage function '{method.Name}' takes more than the one struct its stage reads.");
             }
         }
         if (_computeMethod != null) ReadCompute(_computeMethod);
+        if (_domainMethod != null) ReadDomain(_domainMethod);
     }
 
     /// <summary>The most threads a group has: in all and in each of the first two directions, and in the third. Metal is told the threads of a group where a program dispatches, and these are what every Mac takes.</summary>
@@ -664,6 +815,7 @@ internal sealed partial class MetalShaderWriter
     {
         ShaderStage.Vertex => "vertex",
         ShaderStage.Pixel => "pixel",
+        ShaderStage.Domain => "domain",
         _ => "compute"
     };
 
@@ -672,6 +824,7 @@ internal sealed partial class MetalShaderWriter
     {
         ShaderStage.Vertex => MetalNames.VertexEntry,
         ShaderStage.Pixel => MetalNames.PixelEntry,
+        ShaderStage.Domain => MetalNames.DomainEntry,
         _ => MetalNames.ComputeEntry
     };
 
@@ -689,6 +842,10 @@ internal sealed partial class MetalShaderWriter
         if (_compute != null)
         {
             foreach (ShaderField field in _compute.Fields) field.Stages |= ShaderStages.Compute;
+        }
+        if (_domain != null)
+        {
+            foreach (ShaderField field in _domain.Fields) field.Stages |= ShaderStages.Domain;
         }
     }
 
@@ -988,9 +1145,10 @@ internal sealed partial class MetalShaderWriter
         {
             if (!field.Writes || field.Kind is not (FieldKind.Elements or FieldKind.Image)) continue;
             string what = field.Kind == FieldKind.Image ? "the texture" : "the buffer";
-            if ((field.Stages & ShaderStages.Vertex) != 0)
+            if ((field.Stages & (ShaderStages.Vertex | ShaderStages.Domain)) != 0)
             {
-                throw Error($"the vertex function uses {what} '{field.Name}', which a shader writes. A vertex function of Metal that returns a position writes nothing: only a pixel function does.{(field.Kind == FieldKind.Elements ? " A buffer the function only reads is a StructuredBuffer." : "")}");
+                string function = (field.Stages & ShaderStages.Vertex) != 0 ? "vertex" : "domain";
+                throw Error($"the {function} function uses {what} '{field.Name}', which a shader writes. A {function} function of Metal that returns a position writes nothing: only a pixel function does.{(field.Kind == FieldKind.Elements ? " A buffer the function only reads is a StructuredBuffer." : "")}");
             }
             if ((field.Stages & ShaderStages.Pixel) != 0 && !_version.IsAtLeast(1, 2))
             {
@@ -1104,7 +1262,11 @@ internal sealed partial class MetalShaderWriter
                 Literals = Array.Empty<ShaderLiteral>(),
                 GroupSizeX = stage.Stage == ShaderStage.Compute ? _groupSize[0] : 0,
                 GroupSizeY = stage.Stage == ShaderStage.Compute ? _groupSize[1] : 0,
-                GroupSizeZ = stage.Stage == ShaderStage.Compute ? _groupSize[2] : 0
+                GroupSizeZ = stage.Stage == ShaderStage.Compute ? _groupSize[2] : 0,
+                InputControlPoints = stage.Stage == ShaderStage.Domain ? _controlPoints : 0,
+                PatchDomain = stage.Stage == ShaderStage.Domain ? (ShaderPatchDomain)_patchDomain : ShaderPatchDomain.None,
+                InputPrimitive = stage.Stage == ShaderStage.Domain ? ShaderPrimitive.Patches : ShaderPrimitive.None,
+                OutputPrimitive = stage.Stage == ShaderStage.Domain ? ShaderPrimitive.Triangles : ShaderPrimitive.None
             });
         }
 
@@ -1117,8 +1279,8 @@ internal sealed partial class MetalShaderWriter
             ApiMajor = _apiVersion.Major,
             ApiMinor = _apiVersion.Minor,
             Stages = stages.ToArray(),
-            VertexInputs = _vertexMethod != null ? Inputs(_vertexMethod, StageStruct.VertexInput) : Array.Empty<ShaderElement>(),
-            VertexOutputs = _vertexMethod != null ? Outputs(_vertexMethod, StageStruct.Interstage) : _pixelMethod != null ? Inputs(_pixelMethod, StageStruct.Interstage) : Array.Empty<ShaderElement>(),
+            VertexInputs = _vertexMethod != null ? Inputs(_vertexMethod, StageStruct.VertexInput) : _domainMethod != null ? ControlPointInputs() : Array.Empty<ShaderElement>(),
+            VertexOutputs = VertexStageMethod != null ? Outputs(VertexStageMethod, StageStruct.Interstage) : _pixelMethod != null ? Inputs(_pixelMethod, StageStruct.Interstage) : Array.Empty<ShaderElement>(),
             PixelOutputs = _pixelMethod != null ? Outputs(_pixelMethod, StageStruct.PixelOutput) : Array.Empty<ShaderElement>(),
             ConstantsSlot = _constantsSlot,
             ConstantsSize = _constantsSize,
@@ -1218,6 +1380,18 @@ internal sealed partial class MetalShaderWriter
         var elements = new List<ShaderElement>();
         int location = 0;
         foreach (IRParameter parameter in method.Parameters) AddElements(parameter.Type, role, false, elements, ref location);
+        return elements.ToArray();
+    }
+
+    /// <summary>What a control point of a domain function is made of: to Metal the values of a vertex, which it reads once for each control point of a patch.</summary>
+    private ShaderElement[] ControlPointInputs()
+    {
+        var elements = new List<ShaderElement>();
+        int location = 0;
+        foreach (IRParameter parameter in _domainMethod!.Parameters)
+        {
+            if (parameter.Type.Kind == IRTypeKind.Array) AddElements(parameter.Type.ElementType!, StageStruct.VertexInput, false, elements, ref location);
+        }
         return elements.ToArray();
     }
 

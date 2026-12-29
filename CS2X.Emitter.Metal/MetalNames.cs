@@ -34,6 +34,9 @@ internal sealed class MetalNames
 
     public const string ComputeEntry = "compute_main";
 
+    /// <summary>The function of a domain stage: to Metal a vertex function that runs after the tessellator.</summary>
+    public const string DomainEntry = "domain_main";
+
     private static readonly HashSet<string> Keywords = Build();
 
     private static HashSet<string> Build()
@@ -87,7 +90,7 @@ internal sealed class MetalNames
             "numeric_limits", "make_unsigned", "make_signed", "is_same", "enable_if", "swap",
 
             // What the emitter writes of its own.
-            "self", GlobalsStruct, GlobalsParameter, VertexEntry, PixelEntry, ComputeEntry
+            "self", GlobalsStruct, GlobalsParameter, VertexEntry, PixelEntry, ComputeEntry, DomainEntry
         };
 
         // The vectors and matrices, and the vectors a buffer packs.

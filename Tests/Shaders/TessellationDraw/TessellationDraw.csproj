@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The hull and the domain function the tests draw a patch with on a device (ShaderDeviceTests, MetalDeviceTests). -->
+
+</Project>

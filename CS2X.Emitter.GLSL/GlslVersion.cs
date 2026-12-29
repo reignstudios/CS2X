@@ -114,6 +114,9 @@ public sealed class GlslVersion
     /// <summary>Geometry shaders: GLSL from 1.50 on and GLSL ES from 3.20 on. GLSL ES 3.10 has them by an extension (GL_EXT_geometry_shader).</summary>
     public bool HasGeometry => IsAtLeast(150, 320);
 
+    /// <summary>Tessellation shaders: GLSL from 4.00 on and GLSL ES from 3.20 on. GLSL ES 3.10 has them by an extension (GL_EXT_tessellation_shader).</summary>
+    public bool HasTessellation => IsAtLeast(400, 320);
+
     /// <summary>Compute shaders: GLSL from 4.30 on and GLSL ES from 3.10 on.</summary>
     public bool HasCompute => IsAtLeast(430, 310);
 

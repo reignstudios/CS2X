@@ -83,19 +83,36 @@ internal static class ShaderDevices
     // What every API is given
     // ---------------------------------------------------------------------------------------------
 
+    /// <summary>The corners of the one triangle that is drawn, which covers the whole target: lower left, upper left, lower right, as Direct3D and OpenGL see the target.</summary>
+    public static readonly float[][] Triangle = { new[] { -1f, -1f }, new[] { -1f, 3f }, new[] { 3f, -1f } };
+
+    /// <summary>The corners of a patch of four control points, which is the target: lower left, upper left, upper right, lower right. Its first three turn the way the triangle does.</summary>
+    public static readonly float[][] Quad = { new[] { -1f, -1f }, new[] { -1f, 1f }, new[] { 1f, 1f }, new[] { 1f, -1f } };
+
+    /// <summary>The control points of the one patch a shader that tessellates is drawn with, as its metadata says; 0 for a shader that draws triangles.</summary>
+    public static int PatchControlPoints(ShaderMetadata metadata)
+    {
+        if (metadata.TryGetStage(ShaderStage.Hull, out ShaderStageInfo hull)) return hull.InputControlPoints;
+        return metadata.TryGetStage(ShaderStage.Domain, out ShaderStageInfo domain) ? domain.InputControlPoints : 0;
+    }
+
     /// <summary>
     /// One triangle that covers the whole target once <see cref="Scene.PositionOffset"/> is added
-    /// to the x of its positions again. Every vertex has the color of the scene and the middle of
-    /// the texture in its texture coordinates.
+    /// to the x of its positions again, or, for a shader that tessellates, one patch: that
+    /// triangle for three control points, and the target itself for four. Every vertex has the
+    /// color of the scene and the middle of the texture in its texture coordinates.
     /// </summary>
-    public static byte[] Vertices(ShaderMetadata metadata, Scene scene, out int stride)
+    public static byte[] Vertices(ShaderMetadata metadata, Scene scene, out int stride, out int count)
     {
         ShaderElement[] inputs = metadata.VertexInputs;
         Assert.All(inputs, input => Assert.True(input.Type.Scalar == ShaderScalarType.Float && !input.Type.IsMatrix, "The test draws with vertex elements of floats: " + input.Name));
         stride = inputs.Max(input => input.Offset + (input.Type.ComponentCount * 4));
-        var vertices = new byte[stride * 3];
-        float[][] corners = { new[] { -1f, -1f }, new[] { -1f, 3f }, new[] { 3f, -1f } };
-        for (int corner = 0; corner < 3; corner++)
+        int patch = PatchControlPoints(metadata);
+        Assert.True(patch == 0 || patch == 3 || patch == 4, "The test draws a patch of three or of four control points, and the shader reads one of " + patch + ".");
+        float[][] corners = patch == 4 ? Quad : Triangle;
+        count = corners.Length;
+        var vertices = new byte[stride * count];
+        for (int corner = 0; corner < count; corner++)
         {
             foreach (ShaderElement input in inputs)
             {
@@ -281,12 +298,21 @@ internal static class ShaderDevices
         job.Append("vs ").Append(Save(directory, "vertex.bin", vertex)).Append('\n');
         job.Append("ps ").Append(Save(directory, "pixel.bin", pixel)).Append('\n');
         if (shader.TryGetProgram(ShaderStage.Geometry, out byte[] geometry)) job.Append("gs ").Append(Save(directory, "geometry.bin", geometry)).Append('\n');
+        if (metadata.TryGetStage(ShaderStage.Hull, out ShaderStageInfo hullStage))
+        {
+            // A shader that tessellates: the two programs, and the vertices are a patch of as many control points as the hull stage says.
+            Assert.True(shader.TryGetProgram(ShaderStage.Hull, out byte[] hull));
+            Assert.True(shader.TryGetProgram(ShaderStage.Domain, out byte[] domain));
+            job.Append("hs ").Append(Save(directory, "hull.bin", hull)).Append('\n');
+            job.Append("ds ").Append(Save(directory, "domain.bin", domain)).Append('\n');
+            job.Append("patch ").Append(Number(hullStage.InputControlPoints)).Append('\n');
+        }
         foreach (ShaderElement input in metadata.VertexInputs)
         {
             job.Append("input ").Append(input.Semantic).Append(' ').Append(Number(input.SemanticIndex)).Append(' ').Append(Number(input.Type.ComponentCount)).Append(' ').Append(Number(input.Offset)).Append('\n');
         }
-        byte[] vertices = Vertices(metadata, scene, out int stride);
-        job.Append("vertices ").Append(Number(stride)).Append(" 3 ").Append(Save(directory, "vertices.bin", vertices)).Append('\n');
+        byte[] vertices = Vertices(metadata, scene, out int stride, out int count);
+        job.Append("vertices ").Append(Number(stride)).Append(' ').Append(Number(count)).Append(' ').Append(Save(directory, "vertices.bin", vertices)).Append('\n');
 
         // The loose constants are a buffer of their own ("$Globals"), and every constant buffer is one at its slot.
         if (metadata.ConstantsSize > 0)
@@ -375,13 +401,22 @@ internal static class ShaderDevices
             Assert.True(shader.TryGetProgram(ShaderStage.Geometry, out byte[] geometry));
             job.Append("gs ").Append(geometryStage.EntryPoint).Append(' ').Append(Save(directory, "geometry.spv", geometry)).Append('\n');
         }
+        if (metadata.TryGetStage(ShaderStage.Hull, out ShaderStageInfo hullStage))
+        {
+            Assert.True(metadata.TryGetStage(ShaderStage.Domain, out ShaderStageInfo domainStage));
+            Assert.True(shader.TryGetProgram(ShaderStage.Hull, out byte[] hull));
+            Assert.True(shader.TryGetProgram(ShaderStage.Domain, out byte[] domain));
+            job.Append("hs ").Append(hullStage.EntryPoint).Append(' ').Append(Save(directory, "hull.spv", hull)).Append('\n');
+            job.Append("ds ").Append(domainStage.EntryPoint).Append(' ').Append(Save(directory, "domain.spv", domain)).Append('\n');
+            job.Append("patch ").Append(Number(hullStage.InputControlPoints)).Append('\n');
+        }
         foreach (ShaderElement input in metadata.VertexInputs)
         {
             Assert.True(input.Location >= 0, "The vertex input " + input.Name + " has no location.");
             job.Append("input ").Append(Number(input.Location)).Append(' ').Append(Number(input.Type.ComponentCount)).Append(' ').Append(Number(input.Offset)).Append('\n');
         }
-        byte[] vertices = Vertices(metadata, scene, out int stride);
-        job.Append("vertices ").Append(Number(stride)).Append(" 3 ").Append(Save(directory, "vertices.bin", vertices)).Append('\n');
+        byte[] vertices = Vertices(metadata, scene, out int stride, out int count);
+        job.Append("vertices ").Append(Number(stride)).Append(' ').Append(Number(count)).Append(' ').Append(Save(directory, "vertices.bin", vertices)).Append('\n');
 
         if (metadata.ConstantsSize > 0)
         {
@@ -509,16 +544,19 @@ internal static class ShaderDevices
         Assert.True(shader.TryGetProgram(ShaderStage.Vertex, out byte[] vertex));
         Assert.True(shader.TryGetProgram(ShaderStage.Pixel, out byte[] pixel));
 
-        byte[] vertices = Vertices(metadata, scene, out int stride);
+        byte[] vertices = Vertices(metadata, scene, out int stride, out int count);
         var request = new GlDrawRequest
         {
             // For OpenGL the program of a stage is its source, which the driver compiles.
             Vertex = Encoding.UTF8.GetString(vertex),
             Fragment = Encoding.UTF8.GetString(pixel),
             Geometry = shader.TryGetProgram(ShaderStage.Geometry, out byte[] geometry) ? Encoding.UTF8.GetString(geometry) : null,
+            Hull = shader.TryGetProgram(ShaderStage.Hull, out byte[] hull) ? Encoding.UTF8.GetString(hull) : null,
+            Domain = shader.TryGetProgram(ShaderStage.Domain, out byte[] domain) ? Encoding.UTF8.GetString(domain) : null,
+            PatchControlPoints = PatchControlPoints(metadata),
             Stride = stride,
             Vertices = vertices,
-            Count = 3,
+            Count = count,
             Size = Size,
             PixelX = Size / 2,
             PixelY = Size / 2

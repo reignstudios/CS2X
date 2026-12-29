@@ -16,6 +16,8 @@ namespace CS2X.Tests;
 /// built, read and created on a device, 32 threads of it run, and what they wrote into two
 /// buffers and three textures is read back and compared with what the test computes.
 ///
+/// A hull and a domain function are drawn with the same way, with a patch in place of the triangle
+/// (Tests/Shaders/TessellationDraw), and the pixel also shows which way the triangles of the patch turn.
 /// A geometry function is drawn with the same way: the shader <c>Draw</c> of
 /// Tests/Shaders/GeometryDraw has one between its two other functions, and the pixel is only the
 /// expected color when the geometry function ran, with its constants and the number of its
@@ -251,6 +253,155 @@ public sealed class ShaderDeviceTests
         {
             Assert.True(Math.Abs(pixel[channel] - expected[channel]) <= 2, $"The pixel is ({pixel[0]}, {pixel[1]}, {pixel[2]}) on {drawn.Device}, expected about ({expected[0]}, {expected[1]}, {expected[2]}).\n" + drawn.Log);
         }
+    }
+
+    /// <summary>
+    /// The shaders the devices draw a patch with: Tests/Shaders/TessellationDraw. The patch lies
+    /// five units to the left of the target, and only the domain function moves its vertices
+    /// there. The hull function multiplies the color of each control point by a constant of a
+    /// constant buffer, the patch constant function writes factors that all differ and a
+    /// number that is one for the patch, and the domain function hands on two of the factors,
+    /// that number and a loose constant; the pixel function makes the color of all of them,
+    /// and halves the blue number on the back of a triangle.
+    ///
+    /// Four shaders are drawn in each row. Plain does not tessellate: it shows which side of
+    /// the triangle of the test the graphics API takes for its front (Direct3D the side from
+    /// which it turns clockwise, OpenGL the other one, and Vulkan, whose target has its y the
+    /// other way up, the side the program of the test names, which is the other one here as
+    /// well). Draw is that triangle as a patch with OutputTopology.TriangleCW, whose triangles
+    /// turn as the control points of the patch do, so its pixel is on the same side as the
+    /// one of Plain, on every graphics API. Reversed has TriangleCCW, and its pixel is on the
+    /// other side. Squares is a patch of four control points with TriangleCW, whose corners
+    /// turn as the triangle does.
+    /// </summary>
+    [Theory]
+    // Direct3D 11, the first that tessellates: the programs of both fxc.
+    [InlineData("fxc", "d3d-11", "hlsl-5.0")]
+    [InlineData("fxc-9.29", "d3d-11", "hlsl-5.0")]
+    // Direct3D 12: the programs of fxc and the ones of dxc.
+    [InlineData("fxc", "d3d-12", "hlsl-5.0")]
+    [InlineData("fxc", "d3d-12", "hlsl-5.1")]
+    [InlineData("dxc", "d3d-12", "hlsl-6.0")]
+    [InlineData("dxc", "d3d-12", "hlsl-6.6")]
+    // Vulkan, on a device with the feature tessellationShader: HLSL by dxc, for every Vulkan dxc builds for.
+    [InlineData("dxc", "vulkan-1.0", "hlsl-6.0")]
+    [InlineData("dxc", "vulkan-1.1", "hlsl-6.0")]
+    [InlineData("dxc", "vulkan-1.2", "hlsl-6.2")]
+    [InlineData("dxc", "vulkan-1.3", "hlsl-6.6")]
+    // Vulkan: GLSL by glslc, with GLSL and with GLSL ES (3.10 with the extension of GLSL that has the words).
+    [InlineData("glslc", "vulkan-1.0", "glsl-4.20")]
+    [InlineData("glslc", "vulkan-1.0", "glsl-4.50")]
+    [InlineData("glslc", "vulkan-1.1", "glsl-4.60")]
+    [InlineData("glslc", "vulkan-1.2", "glsl-es-3.10")]
+    [InlineData("glslc", "vulkan-1.3", "glsl-es-3.20")]
+    [InlineData("glslc", "vulkan-1.4", "glsl-4.60")]
+    // OpenGL: every version that tessellates, each with its own GLSL, in a context of that version, and the first GLSL in the newest one.
+    [InlineData("driver", "opengl-4.0", null)]
+    [InlineData("driver", "opengl-4.1", null)]
+    [InlineData("driver", "opengl-4.2", null)]
+    [InlineData("driver", "opengl-4.3", null)]
+    [InlineData("driver", "opengl-4.4", null)]
+    [InlineData("driver", "opengl-4.5", null)]
+    [InlineData("driver", "opengl-4.6", null)]
+    [InlineData("driver", "opengl-4.6", "glsl-4.00")]
+    // OpenGL ES 3.2, and OpenGL ES 3.1 by its extension.
+    [InlineData("driver", "gles-3.2", null)]
+    [InlineData("driver", "gles-3.1", null)]
+    [InlineData("driver", "gles-3.2", "glsl-es-3.10")]
+    public void A_hull_and_a_domain_function_draw_on_a_device_of_the_graphics_API_they_were_built_for(string compiler, string target, string? version)
+    {
+        string name = $"{compiler}-{target}-{version ?? "default"}";
+        string output = Path.Combine(TestEnvironment.ArtifactsDirectory, "shader-devices-tessellation", name);
+        if (Directory.Exists(output)) Directory.Delete(output, recursive: true);
+        var arguments = new List<string> { HlslTestEnvironment.ProjectDirectory("TessellationDraw"), "-o", output, "--compiler", compiler, "--target", target };
+        if (version != null) arguments.AddRange(new[] { "--arch", version });
+        // What a build has to name: the feature of a Vulkan device, and the extension GLSL ES 3.10 tessellates by.
+        if (target.StartsWith("vulkan-", StringComparison.Ordinal)) arguments.AddRange(new[] { "--target-extension", "vulkan-tessellation" });
+        else if (version == "glsl-es-3.10" || (target == "gles-3.1" && version == null)) arguments.AddRange(new[] { "--target-extension", "gles-tessellation" });
+        TestEnvironment.CommandLineResult built = TestEnvironment.CommandLine(arguments.ToArray());
+
+        // A machine without the compiler builds nothing to draw with.
+        Assert.SkipWhen(built.ExitCode != 0 && built.Error.Contains(" was not found", StringComparison.Ordinal), built.Error);
+        Assert.True(built.ExitCode == 0, built.Output + built.Error);
+
+        // Every number is a small multiple of 1/16, so a product is exact.
+        float[] vertexColor = { 1f, 0.5f, 1f, 1f };
+        float[] shift = { 5f, 0f, 0f, 0f };
+        float[] tint = { 0.25f, 2f, 1f, 1f };
+        const float level = 2f, lift = 0.375f;
+        var scene = new ShaderDevices.Scene { PositionOffset = shift[0], VertexColor = vertexColor };
+        scene.Constants["Shift"] = shift;
+        scene.Constants["Tint"] = tint;
+        scene.Constants["Level"] = new[] { level };
+        scene.Constants["Lift"] = new[] { lift };
+
+        // What the shaders compute, from their C# alone. The two loose constants keep the values the class gives them,
+        // and the one patch that is drawn is the patch 0.
+        const float scale = 0.5f, fade = 2f, patch = 0f;
+        float red = vertexColor[0] * tint[0];
+        float green = vertexColor[1] * tint[1];
+        (float Green, float Blue) plain = (green * (scale * 0.75f) * fade, lift + 0.25f);
+        (float Green, float Blue) triangle = (green * (scale * (level + 1f) * 0.25f) * fade, lift + patch + ((level + 3f) * 0.0625f));
+        (float Green, float Blue) quad = (green * (scale * (level + 3f) * 0.125f) * fade, lift + patch + ((level + 4f) * 0.0625f));
+
+        // The side of the triangle of the test (lower left, upper left, lower right) that each API takes for its front, as the
+        // programs of the test set it up: Direct3D the side from which a triangle turns clockwise, which this one does. OpenGL
+        // the side from which it turns the other way. Vulkan has the y of its target the other way up, so the triangle turns
+        // the other way there, and the pipeline of the test says that the front is the side from which a triangle turns clockwise.
+        ShaderBinary first = ShaderBinaryReader.Read(Path.Combine(output, "Plain.shader"));
+        bool plainFront = first.Metadata.Api == ShaderApi.Direct3D;
+
+        foreach ((string shader, int controlPoints, (float Green, float Blue) numbers, bool front) in new[]
+        {
+            ("Plain", 0, plain, plainFront),
+            ("Draw", 3, triangle, plainFront),
+            ("Reversed", 3, triangle, !plainFront),
+            ("Squares", 4, quad, plainFront)
+        })
+        {
+            ShaderBinary binary = ShaderBinaryReader.Read(Path.Combine(output, shader + ".shader"));
+            Assert.Equal(controlPoints, ShaderDevices.PatchControlPoints(binary.Metadata));
+            Assert.Equal(controlPoints != 0, binary.Metadata.TryGetStage(ShaderStage.Hull, out ShaderStageInfo hull));
+            if (controlPoints != 0) Assert.Equal((controlPoints, controlPoints, shader != "Reversed"), (hull.InputControlPoints, hull.OutputControlPoints, hull.Clockwise));
+
+            ShaderDevices.Drawn drawn;
+            string[] calls;
+            switch (binary.Metadata.Api)
+            {
+                case ShaderApi.Direct3D:
+                    drawn = ShaderDevices.Direct3D(binary, Path.Combine(output, "device-" + shader), scene);
+                    // Direct3D 12 takes the programs when the pipeline is made.
+                    calls = binary.Metadata.ApiMajor >= 12 ? new[] { "root", "pipeline", "target", "buffer", "constants", "draw", "device-after", "map" }
+                        : controlPoints != 0 ? new[] { "vs", "hs", "ds", "ps", "layout", "buffer", "constants", "draw", "map" } : new[] { "vs", "ps", "layout", "buffer", "constants", "draw", "map" };
+                    break;
+                case ShaderApi.Vulkan:
+                    drawn = ShaderDevices.Vulkan(binary, Path.Combine(output, "device-" + shader), scene);
+                    calls = controlPoints != 0
+                        ? new[] { "vs", "hs", "ds", "ps", "set-layout", "layout", "pipeline", "buffer", "constants", "sets", "draw", "wait", "map" }
+                        : new[] { "vs", "ps", "set-layout", "layout", "pipeline", "buffer", "constants", "sets", "draw", "wait", "map" };
+                    break;
+                default:
+                    drawn = ShaderDevices.OpenGL(binary, scene);
+                    calls = new[] { "draw" };
+                    break;
+            }
+            foreach (string call in calls) Assert.True(drawn.Calls.Contains(call), shader + ": the device was not asked for '" + call + "'.\n" + drawn.Log);
+
+            float[] color = { red, numbers.Green, numbers.Blue * (front ? 1f : 0.5f) };
+            int[] expected = color.Select(number => (int)Math.Round(number * 255f)).ToArray();
+            Assert.True(drawn.Pixel != null, shader + "\n" + drawn.Log);
+            byte[] pixel = drawn.Pixel!;
+            for (int channel = 0; channel < 3; channel++)
+            {
+                Assert.True(Math.Abs(pixel[channel] - expected[channel]) <= 2,
+                    $"{shader}: the pixel is ({pixel[0]}, {pixel[1]}, {pixel[2]}) on {drawn.Device}, expected about ({expected[0]}, {expected[1]}, {expected[2]}), on the {(front ? "front" : "back")} of a triangle.\n" + drawn.Log);
+            }
+        }
+
+        // The colors the shaders make of the scene: the same red in all, and no two of the others alike.
+        Assert.Equal((0.25f, 0.75f, 0.625f), (red, plain.Green, plain.Blue));
+        Assert.Equal((0.75f, 0.6875f), triangle);
+        Assert.Equal((0.625f, 0.75f), quad);
     }
 
     [Theory]

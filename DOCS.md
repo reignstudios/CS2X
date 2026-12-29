@@ -652,7 +652,7 @@ end sub
 
 - A shader project is a C# library without `Main`, compiled against `CS2X.CoreLib.HLSL`. Every class that derives from `CS2X.Shader` and is marked `[ShaderEmit]` is one shader. Each shader is written as `<output>/<Class>.hlsl` and built into one binary file, `<output>/<Class>.shader`. A class that is not marked writes nothing, so a base class that shaders only derive from is not a shader of its own. A project without a marked class is an error.
 - A shader project references `CS2X.CoreLib.HLSL` in source and nothing of .NET. Every project of the build has the symbol `CS2X_HLSL` and the symbols of its version (see "HLSL versions"), and `cs2x` sets the property `CS2XTarget` to `hlsl`.
-- The method marked `[Vertex]` is the vertex function and the method marked `[Pixel]` the pixel function. A shader has one of each at most, and at least one of the two. A shader with a method marked `[Compute(x, y, z)]` has that function alone ("Compute functions"). A shader with a vertex function may have a geometry function between the two, a method marked `[Geometry(MaxVertexCount = n)]` ("Geometry functions").
+- The method marked `[Vertex]` is the vertex function and the method marked `[Pixel]` the pixel function. A shader has one of each at most, and at least one of the two. A shader with a method marked `[Compute(x, y, z)]` has that function alone ("Compute functions"). A shader with a vertex function may have a geometry function between the two, a method marked `[Geometry(MaxVertexCount = n)]` ("Geometry functions"), and may tessellate, with a hull, a patch constant and a domain function between the two ("Hull and domain functions").
 - A shader can derive from another shader. It is written as one program: the fields and methods of the classes it derives from are part of it, as if it were one class. A virtual method is the override of the class that is written; there is no table of methods. `base.Method()` calls the method of the base class, which is a function of its own (`Base_Method`).
 - A class is a shader or a static class, and nothing else. A static class is functions and constants under its name (`Colors_Brightness`). No class is the type of a value: a shader has no objects, no references and no `new` of a class.
 - A struct is an HLSL struct. Its methods and constructors are functions that take the struct (`Light_Shade`, `Light_new`); a method that changes the struct takes it as `inout`. An interface is a type class and a generic method is unfolded, as on every target: one function for each type it is called with.
@@ -704,7 +704,7 @@ end sub
 - A shader has no garbage collector, no threads, no exceptions and no checks. Refused on the command line for this target: `--run`, `--multi-file`, `--gc`, `--bdwgc`, `--gc-min-allocation`, `--collections`, `--optimization-level`, `--llvm-jit`, `--no-simd`, `--simd-level`, `--simd-vector`, `--simd-extension`, `--no-try-catch`, `--null-checks`, `--bounds-checks`, `--cast-checks`, `--arithmetic-checks`, `--argument-checks`, `--checks`, `--stack-nulling`, `--thread-emulation`, a processor and `none` (`--arch x64`: the architecture is `hlsl`), and a graphics API of the target `glsl` (`--target opengl-3.3`). `--single-file` is taken and changes nothing.
 - A name of a program that HLSL keeps for itself (`half`, `float4`, `lerp`) is another name in the file (`half_`). Two methods of one name are two functions (`Square`, `Square_2`).
 - The HLSL is written to be read and debugged, and nothing in it is packed: one statement or declaration on a line, four spaces for each level, every brace on a line of its own, and a blank line between structs, constant buffers, the constants, the textures with their samplers, and functions. The names are those of the program.
-- Not part of the target: hull and domain shaders, vectors of 64-bit integers, arrays as parameters (but for the vertices a geometry function reads) and return values, `foreach`, and textures other than the four above and the three that are written. Nothing lowers an array to something else for a shader language or a version that has no arrays: that is later work, and HLSL needs none.
+- Not part of the target: vectors of 64-bit integers, arrays as parameters (but for the vertices a geometry function reads and the control points of a patch) and return values, `foreach`, and textures other than the four above and the three that are written. Nothing lowers an array to something else for a shader language or a version that has no arrays: that is later work, and HLSL needs none.
 
 ### HLSL versions
 
@@ -755,7 +755,7 @@ A shader project is written as GLSL in place of HLSL from the same C#: the class
 - The compiler names the target and its graphics API: `--compiler driver` is GLSL for OpenGL, which the OpenGL driver compiles when a program loads the shader, and `--compiler glslc` is GLSL for Vulkan, which `glslc` compiles to SPIR-V in the build. `--target` names the API in its version: OpenGL (`opengl-3.3`) or OpenGL ES (`gles-3.0`) with `driver`, Vulkan (`vulkan-1.1`) with `glslc`, and the API of the other compiler is refused. The version of the language is the architecture: `--compiler driver --arch glsl-3.30 --target opengl-3.3`, `--compiler glslc --arch glsl-4.50 --target vulkan-1.0`. One of the two is enough: `--target opengl-2.1` alone is `glsl-1.20`, the GLSL that OpenGL came with, and `--arch glsl-es-3.00` alone is for `gles-3.0`. See "Graphics APIs".
 
 - The project is compiled against `CS2X.CoreLib.GLSL`, which has the types and members of `CS2X.CoreLib.HLSL` under the same names: the two compile one source, and a build for GLSL reads what `[Glsl("...")]` says a declaration is, or `[Native("...")]` where it has no `[Glsl]`. Every project of the build has the symbol `CS2X_GLSL` and the symbols of its version (see "GLSL versions"), and `cs2x` sets the property `CS2XTarget` to `glsl`. A project that is built both ways picks its core library by that property and tests the language with `#if CS2X_HLSL` and `#if CS2X_GLSL`.
-- A shader is one source for each stage: `<output>/<Class>.vert` for the vertex function, `<output>/<Class>.frag` for the pixel function, `<output>/<Class>.geom` for a geometry function ("Geometry functions") and `<output>/<Class>.comp` for a compute function ("Compute functions"). Each has everything its stage uses and a `main` that CS2X writes: it reads the values of the stage, calls the function, and hands out what it returns.
+- A shader is one source for each stage: `<output>/<Class>.vert` for the vertex function, `<output>/<Class>.frag` for the pixel function, `<output>/<Class>.geom` for a geometry function ("Geometry functions"), `<output>/<Class>.tesc` for a hull function with its patch constant function and `<output>/<Class>.tese` for a domain function ("Hull and domain functions"), and `<output>/<Class>.comp` for a compute function ("Compute functions"). Each has everything its stage uses and a `main` that CS2X writes: it reads the values of the stage, calls the function, and hands out what it returns.
 - Only what the specification of the version says is written: the core profile where the version has profiles, and no extension, of a vendor or of Khronos. A conversion is written out (`float(i)`), a number has its type (`1.0`, `1u`), and what GLSL has no operator for is a function of the shader with the prefix `cs2x_`. GLSL ES names the precision of everything (`highp`).
 - The values of a stage are variables of the shader:
 
@@ -829,7 +829,7 @@ A shader project is written in the Metal Shading Language (MSL) from the same C#
 - The compiler names the target: `--compiler metal`, Apple's compiler of the language. It compiles each stage into a library of Metal when the shader is built, so a build that is not one with `--output-type source` needs it (see "Compilers"). `--target` names Metal in its version (`metal-2.3`), and the version of the language is the architecture: `--compiler metal --arch msl-2.3 --target metal-2.3`. One of the two is enough, and neither is `msl-2.3` for `metal-2.3`. See "Graphics APIs".
 - **A platform that is named has to be a Mac with the Metal of the build** (`--platform macos-15`): Metal is of macOS alone, each version from the macOS it came with on, and any other platform is an error that says what the platform has (see "Graphics APIs"). Without `--platform` the build is held to no system, which is how a PC writes the sources. The target has no extensions, so `--target-extension` is an error with it.
 - The project is compiled against `CS2X.CoreLib.Metal`, which has the types and members of `CS2X.CoreLib.HLSL` and `CS2X.CoreLib.GLSL` under the same names: the three compile one source, and a build for Metal reads what `[Msl("...")]` says a declaration is, or `[Native("...")]` where it has no `[Msl]`. Every project of the build has the symbol `CS2X_METAL` and the symbols of its version (see "Metal versions"), and `cs2x` sets the property `CS2XTarget` to `metal`. A project that is built for more than one of the three picks its core library by that property and tests the language with `#if CS2X_HLSL`, `#if CS2X_GLSL` and `#if CS2X_METAL`.
-- A shader is one source for each stage: `<output>/<Class>.vert.metal` for the vertex function, `<output>/<Class>.frag.metal` for the pixel function and `<output>/<Class>.comp.metal` for a compute function ("Compute functions"). Metal has no geometry function, and the Metal core library has none ("Geometry functions"). Each has everything its stage uses and the function Metal calls, which CS2X writes: `vertex_main`, `fragment_main` or `compute_main`. It reads the values of the stage, calls the function of the shader, and hands out what that returns.
+- A shader is one source for each stage: `<output>/<Class>.vert.metal` for the vertex function, `<output>/<Class>.frag.metal` for the pixel function, `<output>/<Class>.domain.metal` for a domain function, which stands in place of the vertex function ("Hull and domain functions"), and `<output>/<Class>.comp.metal` for a compute function ("Compute functions"). Metal has no geometry function and no hull function, and the Metal core library has neither ("Geometry functions"). Each has everything its stage uses and the function Metal calls, which CS2X writes: `vertex_main`, `fragment_main`, `domain_main` or `compute_main`. It reads the values of the stage, calls the function of the shader, and hands out what that returns.
 - Only what the specification of the language says is written. A conversion is written out (`float(i)`), a number has its type (`1.0f`, `1u`, `5L`), and what the language has no operator for is a function of the shader with the prefix `cs2x_`. The source of a shader is the same in every version: the version is what the compiler is told, and what decides which types and functions a shader may use.
 - The values of a stage are the members of a struct the function of the stage takes or returns, each with its attribute:
 
@@ -883,12 +883,12 @@ The Metal Shading Language has a version for each Metal, under the same number. 
 | `msl-2.2` | Metal 2.2, macOS 10.15 | `-std=macos-metal2.2` | `CS2X_METAL_2_2`, `CS2X_METAL_2_2_OR_GREATER` | nothing a shader of CS2X can use |
 | `msl-2.1` | Metal 2.1, macOS 10.14 | `-std=macos-metal2.1` | `CS2X_METAL_2_1`, `CS2X_METAL_2_1_OR_GREATER` | `ReverseBits` |
 | `msl-2.0` | Metal 2.0, macOS 10.13 | `-std=macos-metal2.0` | `CS2X_METAL_2_0`, `CS2X_METAL_2_0_OR_GREATER` | nothing a shader of CS2X can use |
-| `msl-1.2` | Metal 1.2, macOS 10.12 | `-std=macos-metal1.2` | `CS2X_METAL_1_2`, `CS2X_METAL_1_2_OR_GREATER` | nothing a shader of CS2X can use |
+| `msl-1.2` | Metal 1.2, macOS 10.12 | `-std=macos-metal1.2` | `CS2X_METAL_1_2`, `CS2X_METAL_1_2_OR_GREATER` | a domain function ("Hull and domain functions"), a pixel function that writes a buffer or a texture, and reading a texel of a texture a function writes |
 | `msl-1.1` | Metal 1.1, OS X 10.11 | `-std=macos-metal1.1` | `CS2X_METAL_1_1`, `CS2X_METAL_1_1_OR_GREATER` | the oldest Metal Shading Language of the Mac |
 
 - `msl-2.3` is the default, what `--compiler metal` has without `--arch` and with `--arch msl`: it is the first version with every type a shader of CS2X can use, and the language of the Metal of macOS 11, the oldest macOS CS2X has a platform for.
 - **There is no `msl-1.0`.** It is the language of the first Metal of iOS, which no Mac has, and CS2X has no platform of iOS. The versions are those a Mac has (`MTLLanguageVersion` of the macOS SDK), and the libraries are compiled for macOS.
-- No version has a `double` (CS2X1055). `long` and `ulong` are from `msl-2.3` on and `ReverseBits` from `msl-2.1` on (CS2X1054), each with the version that has it.
+- No version has a `double` (CS2X1055). `long` and `ulong` are from `msl-2.3` on, `ReverseBits` from `msl-2.1` on and a domain function from `msl-1.2` on (CS2X1054), each with the version that has it.
 - Every project of a build has `CS2X_METAL`, the symbol of its version, and `CS2X_METAL_<version>_OR_GREATER` for its version and every one before it: a build for `msl-2.4` has `CS2X_METAL_2_3_OR_GREATER` and not `CS2X_METAL_3_0_OR_GREATER`.
 - The source is the same in every version, and names none: what differs is what the analyzer lets a shader use, and what the compiler is told.
 
@@ -1117,6 +1117,173 @@ public class Outline : Shader
 
 **What was tried.** Every compiler compiles the geometry functions of the tests (`Tests/Shaders/Geometry`, one for each primitive that is read and each kind of stream: fxc for HLSL 4.0 to 5.1, dxc for 6.0 and later for Direct3D and for Vulkan, glslang and the OpenGL driver for every version of GLSL and GLSL ES that has them, and glslc), and the primitives and the most vertices of the metadata are compared with what fxc lists and with the SPIR-V of both languages, which `spirv-val` checks. **A geometry function was drawn with on a device of every API that has one** (`Tests/Shaders/GeometryDraw`): the vertex function leaves the triangle beside the target, the geometry function moves it back by a constant of a constant buffer and appends a color and two more numbers, one of them the number of the primitive, and the pixel that is read back is the color the test computes from the C# of the shader. It drew on an NVIDIA GeForce RTX 3060 with Direct3D 10, 10.1, 11 (the programs of both fxc) and 12 (fxc and dxc), Vulkan 1.0 to 1.4 (from HLSL and from GLSL and GLSL ES, with the validation layer on), OpenGL 3.2 to 4.6 and OpenGL ES 3.2 (GLSL ES 3.20, and GLSL ES 3.10 with its extension); every row was also tried with a changed scene, where it read another color. Only triangles were drawn there: the functions that read points, lines and primitives with adjacency are compiled and not drawn with. No OpenGL ES 3.1 context was at hand: the driver gave one of OpenGL ES 3.2 for it.
 
+### Hull and domain functions
+
+A shader tessellates with three functions that run between its vertex function and its pixel function. What a program draws is patches, each a number of control points. The **hull function** runs once for each control point of a patch and returns it, the **patch constant function** runs once for a patch and returns the tessellation factors, which say into how many parts the patch is divided, and the **domain function** runs once for each vertex the patch is divided into and returns that vertex, as a vertex function does. They are stages of the targets `hlsl` and `glsl`. Metal has the domain function alone ("A domain function of Metal", below).
+
+```csharp
+// A control point as the vertex function returns it.
+[VertexOutPixelIn]
+public struct Control
+{
+    [Position] public Float4 Position;
+    [Color] public Float4 Color;
+}
+
+// What is one for the whole patch: the factors, and what else the domain function is to know.
+[PatchConstant]
+public struct TriangleFactors
+{
+    [TessFactor, ArrayLength(3)] public float[] Edges;
+    [InsideTessFactor] public float Inside;
+    [TexCoord(3)] public float Fade;
+}
+
+[ShaderEmit]
+public class Triangles : Shader
+{
+    public Scene Frame;
+
+    [Vertex]
+    public Control Vertex(Corner input)
+    {
+        Control output;
+        output.Position = new Float4(input.Position, 1f);
+        output.Color = input.Color;
+        return output;
+    }
+
+    [PatchConstant]
+    public TriangleFactors PatchConstant([ArrayLength(3)] Control[] patch, [PrimitiveId] uint primitive)
+    {
+        TriangleFactors factors;
+        factors.Edges = new float[3];
+        factors.Edges[0] = Frame.Level;
+        factors.Edges[1] = Frame.Level;
+        factors.Edges[2] = Frame.Level;
+        factors.Inside = Frame.Inner;
+        factors.Fade = (float)primitive * 0.5f;
+        return factors;
+    }
+
+    [Hull(Partitioning = Partitioning.FractionalOdd, OutputTopology = OutputTopology.TriangleCW, OutputControlPoints = 3)]
+    public Control Hull([ArrayLength(3)] Control[] patch, [OutputControlPointId] uint index)
+    {
+        return patch[index];
+    }
+
+    [Domain(PatchDomain.Triangle)]
+    public Shaded Domain(TriangleFactors factors, [DomainLocation] Float3 location, [ArrayLength(3)] Control[] patch)
+    {
+        Shaded output;
+        Float4 position = patch[0].Position * location.X + patch[1].Position * location.Y + patch[2].Position * location.Z;
+        output.Position = Mul(position, Frame.ViewProjection);
+        output.Color = patch[0].Color * location.X + patch[1].Color * location.Y + patch[2].Color * location.Z;
+        output.Fade = factors.Fade;
+        return output;
+    }
+
+    [Pixel]
+    public Float4 Pixel(Shaded input)
+    {
+        return input.Color * input.Fade;
+    }
+}
+```
+
+The names are those of HLSL. A shader that tessellates has the three functions together, each once, and a vertex function; it has no compute function. An override may leave the attributes to the method it overrides.
+
+- **`[Hull(Partitioning = ..., OutputTopology = ..., OutputControlPoints = n)]` marks the hull function, and says all three.** The function returns one control point, a struct marked `[VertexOutPixelIn]`, which need not be the struct it reads: a patch may leave the hull function with other control points, and with another number of them (`OutputControlPoints`, 1 to 32), than it had. Its parameters, in any order:
+
+| Parameter | What it is | HLSL | GLSL |
+|---|---|---|---|
+| `[ArrayLength(n)] T[]` | the control points of the patch as the vertex function returned them, where `T` is the struct the vertex function returns and `n`, 1 to 32, how many a patch has | `InputPatch<T, n> patch` | `gl_in[i].gl_Position` and an array for each other value (`in vec4 io_COLOR0[];`), which `main` makes the array of |
+| `[OutputControlPointId] uint` (optional) | which control point the run returns, from 0 | `SV_OutputControlPointID` | `gl_InvocationID` |
+| `[PrimitiveId] uint` (optional) | the number of the patch among those that are drawn, from 0 | `SV_PrimitiveID` | `gl_PrimitiveID` |
+
+- **`Partitioning` says how an edge is divided**: `Integer` into a whole number of equal parts, `FractionalEven` and `FractionalOdd` into an even or an odd number of parts of which two grow as the factor does, so that the division changes without a jump, and `Pow2` into a power of two, which Direct3D alone has (a build for Vulkan, OpenGL or OpenGL ES refuses it).
+- **`OutputTopology` says what a patch is tessellated into**: `TriangleCW` or `TriangleCCW` for a triangle and a quad, `Line` for an isoline, and `Point` for any of the three, which draws the vertices as points.
+- **`[PatchConstant]` marks the patch constant function**, which returns a struct marked `[PatchConstant]`, and takes the control points the hull function takes (the same array, optional) and optionally `[PrimitiveId] uint`.
+- **A struct marked `[PatchConstant]` is what is one for the whole patch.** It has the tessellation factors, by the shape of the patch, and any number of other fields, each a number or a vector with a semantic of its own (`[TexCoord(3)]`, `[Color(1)]`, `[Semantic("NAME")]`), which the domain function reads:
+
+| The patch | `[TessFactor]` | `[InsideTessFactor]` | What is tessellated |
+|---|---|---|---|
+| `PatchDomain.Triangle` | `[ArrayLength(3)] float[]`: the edges where the first, the second and the third weight of the location is 0 | `float` | the triangle |
+| `PatchDomain.Quad` | `[ArrayLength(4)] float[]`: the edges where the first number of the location is 0, where the second is 0, where the first is 1 and where the second is 1 | `[ArrayLength(2)] float[]`: along the first and along the second number | the quad |
+| `PatchDomain.Isoline` | `[ArrayLength(2)] float[]`: how many lines, and the parts of each | none | lines across the quad |
+
+  A factor of 0 or less, or one that is no number, drops the patch: nothing of it is drawn. A graphics API takes factors up to 64.
+- **`[Domain(PatchDomain.X)]` marks the domain function and says the shape of the patch.** It returns the vertex, a struct marked `[VertexOutPixelIn]`, which is what the pixel function reads (or a geometry function between the two). Its parameters, in any order, each optional:
+
+| Parameter | What it is | HLSL | GLSL |
+|---|---|---|---|
+| `[DomainLocation] Float3` (a triangle) or `Float2` (a quad, an isoline) | where in the patch the vertex is: in a triangle the weights of the three corners, which add up to 1; in a quad and an isoline two numbers from 0 to 1 | `SV_DomainLocation` | `gl_TessCoord`, or `gl_TessCoord.xy` |
+| `[ArrayLength(n)] T[]` | the control points as the hull function returned them: `T` is the struct it returns and `n` its `OutputControlPoints` | `const OutputPatch<T, n> patch` | an array for each value (`in vec4 ho_COLOR0[];`) |
+| a struct marked `[PatchConstant]` | what the patch constant function returned | the struct, with `SV_TessFactor` and `SV_InsideTessFactor` | `gl_TessLevelOuter`, `gl_TessLevelInner` and a `patch in` variable for each other field |
+| `[PrimitiveId] uint` | the number of the patch | `SV_PrimitiveID` | `gl_PrimitiveID` |
+
+- **The functions are held together when the shader is written** (CS2X8001, CS2X9001): the hull and the patch constant function read the same patch, of the struct the vertex function returns; the domain function reads the control points the hull function returns, as many as it says, and the struct the patch constant function returns; that struct has the factors of the shape the domain function names; the topology goes with the shape; a geometry function behind the domain function reads the primitive the patch is tessellated into; and each value the pixel function reads is one the domain function returns (or the geometry function appends), with the same type.
+- **Which way the triangles turn is the same on every graphics API.** With `TriangleCW` the triangles of a patch turn as its control points do, where the domain function places a vertex by its weights (`patch[0] * location.X + patch[1] * location.Y + patch[2] * location.Z` in a triangle; in a quad corner 0 at the location (0, 0), corner 1 at (1, 0), corner 2 at (1, 1) and corner 3 at (0, 1)); with `TriangleCCW` they turn the other way. So a patch whose control points turn clockwise on the screen is triangles that turn clockwise with `TriangleCW`, on Direct3D, Vulkan, OpenGL and OpenGL ES alike. The APIs do not use the word alike, so a build writes the word of its API: `triangle_cw` for Direct3D and, with dxc, for Vulkan, `cw` in GLSL for Vulkan, and `ccw` in GLSL for OpenGL and OpenGL ES, whose `cw` is the turn Direct3D calls counterclockwise. (For Vulkan that holds with the origin of the domain a pipeline has by itself, the upper left one.) The metadata says what the C# says (`ShaderStageInfo.Clockwise`).
+- **What is written.** HLSL has the three functions in `<Class>.hlsl`: the hull function with `[domain]`, `[partitioning]`, `[outputtopology]`, `[outputcontrolpoints]` and `[patchconstantfunc]`, compiled as `hs_5_0` and later, and the domain function with `[domain]`, compiled as `ds_5_0` and later. The domain function of the HLSL always declares the control points and the factors, also where the C# function takes neither: fxc refuses a domain function without the factors, and dxc gives the values of a patch other locations for Vulkan when only one of the two programs names them. GLSL has two sources: `<Class>.tesc` with `layout(vertices = n) out;`, the hull and the patch constant function, and a `main` that runs the hull function for its control point (`gl_InvocationID`) and, in the run of control point 0, the patch constant function, whose factors it writes to `gl_TessLevelOuter` and `gl_TessLevelInner`; and `<Class>.tese` with the layout of the patch (`layout(triangles, fractional_odd_spacing, ccw) in;`, with `point_mode` for points) and a `main` that puts the patch together and calls the domain function. The vertex stage writes its values under the names it always has (`io_COLOR0`), the hull stage writes the control points as `ho_COLOR0` and what is one for the patch as `patch out po_TEXCOORD3`, and the domain stage writes `do_COLOR0`, which the pixel stage of such a shader reads.
+- **The file of the shader has four stages** (five with a geometry function), each with its entry point and its program. The hull stage says the control points of a patch it reads and returns (`InputControlPoints`, `OutputControlPoints`), the shape (`PatchDomain`), the division (`Partitioning`), what the patch becomes (`OutputPrimitive`: `Triangles`, `Lines` or `Points`) and the turn (`Clockwise`); the domain stage the shape and the control points it reads. A program draws patches of `InputControlPoints` control points, which it takes from there: `D3D11_PRIMITIVE_TOPOLOGY_n_CONTROL_POINT_PATCHLIST`, `patchControlPoints` of a Vulkan pipeline with `VK_PRIMITIVE_TOPOLOGY_PATCH_LIST`, or `glPatchParameteri(GL_PATCH_VERTICES, n)` with `GL_PATCHES`.
+
+**A domain function of Metal.** Metal has no hull stage: a program computes the factors of each patch itself (in a compute function, where it wants the graphics hardware to) and gives them to Metal in a buffer, and the domain function, which Metal calls a post-tessellation vertex function, stands in place of the vertex function of the pipeline. So for the target `metal` a shader has `[Domain]` alone, from MSL 1.2 on, and the Metal core library has no `[Hull]`, no `[PatchConstant]`, no `Partitioning` and no `OutputTopology`: a shader that names one is refused by the C# compiler, and a source for all three languages has them inside `#if !CS2X_METAL`.
+
+```csharp
+[ShaderEmit]
+public class Triangles : Shader
+{
+    public Scene Frame;
+
+    [Domain(PatchDomain.Triangle)]
+    public Shaded Domain([DomainLocation] Float3 location, [ArrayLength(3)] Corner[] patch, [PrimitiveId] uint primitive)
+    {
+        Shaded output;
+        Float3 position = patch[0].Position * location.X + patch[1].Position * location.Y + patch[2].Position * location.Z;
+        output.Position = Mul(new Float4(position, 1f), Frame.ViewProjection);
+        output.Color = patch[0].Color * location.X + patch[1].Color * location.Y + patch[2].Color * location.Z;
+        return output;
+    }
+
+    [Pixel]
+    public Float4 Pixel(Shaded input)
+    {
+        return input.Color;
+    }
+}
+```
+
+- **The control points are what Metal reads from the vertex buffers of the program**: the array is one of a struct marked `[VertexIn]`, and its length, 1 to 32, is how many a patch has. The shape is `PatchDomain.Triangle` or `PatchDomain.Quad`; Metal has no isolines. The other parameters are `[DomainLocation]` (a `Float3` in a triangle, a `Float2` in a quad) and optionally `[PrimitiveId] uint`. A shader with a domain function has no vertex function.
+- **What is written**: `<Class>.domain.metal`, with the function Metal calls, `domain_main`, marked `[[patch(triangle, 3)]]`; it reads the control points as `patch_control_point<domain_point>`, where each value of a control point has the `[[attribute(n)]]` the metadata lists it with, the location as `[[position_in_patch]]` and the number of the patch as `[[patch_id]]`.
+- **The file of the shader has a domain stage and no vertex stage.** `VertexInputs` of the metadata are the values of one control point, and the stage says the shape and the control points of a patch (`PatchDomain`, `InputControlPoints`). A program makes the pipeline with the domain function as its vertex function and a vertex descriptor whose layouts step by control point (`MTLVertexStepFunctionPerPatchControlPoint`), gives Metal the factors (`setTessellationFactorBuffer`: `MTLTriangleTessellationFactorsHalf` or `MTLQuadTessellationFactorsHalf`) and draws with `drawPatches`. How an edge is divided and which way the triangles turn are settings of the pipeline there, not of the shader.
+- **The word of Metal for the turn is the one of OpenGL**: with `MTLWindingCounterClockwise` the triangles of a patch turn as its control points do where the domain function places a vertex by its weights, which is what `OutputTopology.TriangleCW` is on the other targets, and with `MTLWindingClockwise`, which a pipeline has when a program says nothing, they turn the other way.
+
+**Which builds tessellate.** A version or an API that does not is an error that names it (CS2X1054):
+
+| Graphics API | Hull and domain functions | With |
+|---|---|---|
+| Direct3D 11 and 12 | yes | HLSL 5.0 and later (`fxc` up to 5.1, `dxc` from 6.0 on) |
+| Direct3D 8 to 10.1 | no: their versions of HLSL end before 5.0 | |
+| Vulkan 1.0 and later | on a device with the feature `tessellationShader`: only with `--target-extension vulkan-tessellation` | HLSL 6.0 and later with `dxc`; GLSL 4.20 and later and GLSL ES 3.10 and later with `glslc` |
+| OpenGL 4.0 and later | yes | GLSL 4.00 and later |
+| OpenGL ES 3.2 | yes | GLSL ES 3.20 |
+| OpenGL ES 3.1 | by the extension `GL_EXT_tessellation_shader`: only with `--target-extension gles-tessellation` | GLSL ES 3.10 |
+| OpenGL before 4.0, OpenGL ES 2.0 and 3.0 | no | |
+| Metal 1.2 and later | the domain function alone | MSL 1.2 and later |
+
+**What a graphics API does not promise every device is refused when the shader is written** (CS2X8001 for HLSL, CS2X9001 for GLSL). No `--target-extension` turns one of these on yet:
+
+| Graphics API | In a hull or a domain function |
+|---|---|
+| Direct3D 11 | no buffer and no texture that is written (Direct3D 12 has both) |
+| Vulkan, from HLSL and from GLSL | buffers that are read; none that is written (`vertexPipelineStoresAndAtomics`). From GLSL also not the size of a point (`PSIZE`) in what a hull or a domain function reads or returns (`shaderTessellationAndGeometryPointSize`) |
+| OpenGL | no buffer of elements and no texture that is written |
+| OpenGL ES | no buffer of elements, no texture that is written, and not the size of a point in what a hull or a domain function reads or returns (`GL_EXT_tessellation_point_size`) |
+
+**Not built yet**, each for a later step: the most a factor can be (`[maxtessfactor]`), a patch constant function that reads the control points the hull function returned (`OutputPatch` there), a hull function that writes the control points of other runs, and for Metal a value that is one for a patch. How many numbers a control point and a patch carry is not counted against what an API promises either: Direct3D takes 32 values for each, and a device of Vulkan or OpenGL ES may take fewer numbers than those add up to.
+
+**What was tried.** Every compiler compiles the shaders of the tests (`Tests/Shaders/Tessellation`: a triangle, a quad, isolines and points, a patch that leaves the hull function with more control points than it had, an override, and a geometry function behind the domain function): fxc for HLSL 5.0 and 5.1, dxc for 6.0 and later for Direct3D and for Vulkan, glslang and the OpenGL driver for every version of GLSL and GLSL ES that tessellates, glslc, and Apple's compiler for MSL 1.2 to 4.1. The control points, the shape, the division and the turn of the metadata are compared with what fxc lists and with the SPIR-V of both languages, which `spirv-val` checks. **A patch was drawn on a device of every API that tessellates** (`Tests/Shaders/TessellationDraw`): the patch lies beside the target, only the domain function moves its vertices there, the hull function, the patch constant function and the domain function each leave a number in the color, and the pixel function halves one number of the color on the back of a triangle, so the pixel that is read back shows that every function ran with its constants, that the factors reach the domain function under the index they were written with, and which way the triangles turn. A triangle of three control points with `TriangleCW` and with `TriangleCCW` and a quad of four were drawn beside the same triangle without tessellation, on an Nvidia RTX 3060: with Direct3D 11 (both fxc) and Direct3D 12 (fxc, and dxc for HLSL 6.0 and 6.6), with Vulkan 1.0 to 1.3 from HLSL and Vulkan 1.0 to 1.4 from GLSL 4.20 to 4.60 and GLSL ES 3.10 and 3.20, under the validation layer, with OpenGL 4.0 to 4.6, and with OpenGL ES 3.1 and 3.2. A domain function of Metal was drawn with on an Apple M6 (MSL 1.2 to 4.1) and on an AMD Radeon Pro 580X (MSL 1.2 to 4.0), a triangle with every division and a quad, each with both turns, under the checks of Metal. Isolines and points were compiled and not drawn, and no shader with a geometry function behind a domain function was drawn with.
+
 ### Graphics APIs
 
 `--target` names the graphics API a shader build is for, always with its version. The version says which versions of the shader language the API takes, so a shader that is built for an API runs on every device and driver of that API. `cs2x targets` prints the same table.
@@ -1243,6 +1410,7 @@ There are three kinds, and `cs2x targets` lists them all.
 | `gles-draw-buffers` | `glsl-es-1.00` | a pixel function that writes more than one color | `GL_EXT_draw_buffers`: `gl_FragData[n]` |
 | `gles-texture-3d` | `glsl-es-1.00` | `Texture3D`, with `Sample`, `SampleBias`, and `SampleLevel` in what the vertex function runs | `GL_OES_texture_3D`: `sampler3D`, `texture3D`, `texture3DLod` |
 | `gles-geometry` | `glsl-es-3.10`, for OpenGL ES | a geometry function (`[Geometry]`; "Geometry functions") | `GL_EXT_geometry_shader`, in the geometry stage |
+| `gles-tessellation` | `glsl-es-3.10`, for OpenGL ES | a hull and a domain function (`[Hull]`, `[PatchConstant]`, `[Domain]`; "Hull and domain functions") | `GL_EXT_tessellation_shader`, in the hull and the domain stage |
 | `opengl-texture-lod` | `glsl-1.10`, `glsl-1.20` | `SampleLevel` in what the pixel function runs, and `SampleGrad`, of a `Texture2D`, a `Texture3D` and a `TextureCube` | `GL_ARB_shader_texture_lod`: `texture2DLod`, `texture2DGradARB` and those of the other kinds |
 | `opengl-gpu-shader4` | `glsl-1.10`, `glsl-1.20` | `&`, `\|`, `^`, `~`, `<<`, `>>` of an `int`; `SV_VertexID` and `SV_InstanceID`; `Load` of a `Texture2D` and a `Texture3D` | `GL_EXT_gpu_shader4`: `gl_VertexID`, `gl_InstanceID`, `texelFetch2D`, `texelFetch3D` |
 
@@ -1255,6 +1423,7 @@ There are three kinds, and `cs2x targets` lists them all.
 | `vulkan-double` | `hlsl` with `dxc`, and `glsl` with `glslc` | `double` | `shaderFloat64`, which the program also turns on when it makes the device |
 | `vulkan-int64` | `hlsl` with `dxc` | `long`, `ulong` | `shaderInt64`, the same way |
 | `vulkan-geometry` | `hlsl` with `dxc`, and `glsl` with `glslc` | a geometry function (`[Geometry]`; "Geometry functions") | `geometryShader`, the same way |
+| `vulkan-tessellation` | `hlsl` with `dxc`, and `glsl` with `glslc` | a hull and a domain function (`[Hull]`, `[PatchConstant]`, `[Domain]`; "Hull and domain functions") | `tessellationShader`, the same way |
 
 - **They are the limits of GLSL ES 1.00.** Appendix A of its specification ("Limitations for ES 2.0") lists what OpenGL ES 2.0 hardware may refuse, and lets hardware take more "without the use of an extension": the language has no word for it, so CS2X has. WebGL 1 refuses all of it, and OpenGL ES 2.0 hardware may; the drivers of a desktop and glslang take all of it. A shader for WebGL 1 is built without these extensions.
 - **The errors are of the build, not of the code analyzers**: the same C# is built for versions that have all of it always, so nothing is reported while the code is written. A build for `glsl-es-1.00` reports every use at once, each with its file and line (CS2X9001), and nothing is written:

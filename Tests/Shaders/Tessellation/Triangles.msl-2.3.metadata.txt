@@ -1,0 +1,19 @@
+shader Triangles (msl 2.3, Metal 2.3)
+stage domain: domain_main, macos-metal2.3, reads Patches of 3 control points, writes Triangles, domain Triangle
+stage pixel: fragment_main, macos-metal2.3
+vertex input Position: float3 POSITION0, stream 0, offset 0, location 0
+vertex input UV: float2 TEXCOORD0, stream 0, offset 12, location 1
+vertex input Color: float4 COLOR0, stream 0, offset 20, location 2
+vertex output Position: float4 SV_Position0, offset 0
+vertex output UV: float2 TEXCOORD0, offset 16
+vertex output Color: float4 COLOR0, offset 24
+vertex output Fade: float TEXCOORD1, offset 40
+pixel output Target: float4 SV_Target0, offset 0, location 0
+constant buffer Frame: slot 1, 80 bytes, domain
+  ViewProjection: float4x4, offset 0, 64 bytes, domain
+  Level: float, offset 64, 4 bytes, domain
+  Inner: float, offset 68, 4 bytes, domain
+constants: slot 0, 4 bytes
+  Height: float, offset 0, 4 bytes, domain, default 00 00 80 3E
+texture Heights: Texture2D, slot 0, domain
+sampler Linear: slot 0, domain

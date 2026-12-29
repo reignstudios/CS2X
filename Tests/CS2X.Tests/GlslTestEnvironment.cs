@@ -61,6 +61,10 @@ internal static class GlslTestEnvironment
     /// and GLSL ES 3.10 by an extension the build names (<see cref="Extensions"/>). Every
     /// version for Vulkan has them, on a device with the feature, which is an extension of the
     /// target too.
+    ///
+    /// Tessellation has hull and domain functions, which GLSL has from 4.00 on and GLSL ES
+    /// from 3.20 on, and GLSL ES 3.10 by an extension the build names; for Vulkan, again, on a
+    /// device with the feature. One of its shaders has a geometry function behind them.
     /// </summary>
     public static IEnumerable<string> Projects(GlslVersion version, ShaderApi api = ShaderApi.OpenGL)
     {
@@ -74,6 +78,7 @@ internal static class GlslTestEnvironment
         if (version.HasStorageBlocks && api != ShaderApi.Vulkan && !version.Es) projects.Insert(2, "BuffersWritten");
         if (version.HasCompute) projects.InsertRange(projects.IndexOf("Features"), new[] { "Compute", "ComputeRun" });
         if (version.HasGeometry || api == ShaderApi.Vulkan || version is { Es: true, Number: 310 }) projects.Insert(projects.IndexOf("GlesLimits/Counted"), "Geometry");
+        if (version.HasTessellation || api == ShaderApi.Vulkan || version is { Es: true, Number: 310 }) projects.Insert(projects.IndexOf("Textured"), "Tessellation");
         return projects;
     }
 
@@ -95,6 +100,12 @@ internal static class GlslTestEnvironment
         // A double, which Arrays and Language have from GLSL 4.00 on: Vulkan computes with it only on a device that has the feature.
         // A geometry function: Vulkan runs one only on a device that has the feature, and GLSL ES 3.10 has one by an extension of GLSL.
         // (A changed copy of the project, "Geometry-...", and the project the devices draw with are built as the project is.)
+        if (project.StartsWith("Tessellation", StringComparison.Ordinal))
+        {
+            // Hull and domain functions, and a geometry function behind them in one shader: as for a geometry function.
+            if (api == ShaderApi.Vulkan) return new[] { GlslExtensions.VulkanGeometry, GlslExtensions.VulkanTessellation };
+            return Find(version) is { Es: true, Number: 310 } ? new[] { GlslExtensions.GlesGeometry, GlslExtensions.GlesTessellation } : Array.Empty<string>();
+        }
         if (project.StartsWith("Geometry", StringComparison.Ordinal))
         {
             if (api == ShaderApi.Vulkan) return new[] { GlslExtensions.VulkanGeometry };

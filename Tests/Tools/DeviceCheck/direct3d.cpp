@@ -1,6 +1,6 @@
 // A program of the tests of CS2X: it creates the shaders of a built .shader file on a real Direct3D 10,
 // Direct3D 10.1, Direct3D 11 or Direct3D 12 device, draws a triangle list with them into a texture and reads
-// a pixel back. The tests compile it with the Visual C++ of the machine and the headers of its Windows SDK
+// a pixel back. A job with a hull and a domain program draws a list of patches. The tests compile it with the Visual C++ of the machine and the headers of its Windows SDK
 // (ShaderDevices.cs of the tests), so every struct and every method is the one of the SDK.
 //
 // It reads a job, a text file with one step on each line, and prints what each call of Direct3D returned
@@ -10,6 +10,9 @@
 //   vs <file>                                      the vertex program, as the .shader file has it
 //   ps <file>                                      the pixel program
 //   gs <file>                                      the geometry program, where the shader has one
+//   hs <file>                                      the hull program, where the shader tessellates (Direct3D 11 and 12)
+//   ds <file>                                      the domain program
+//   patch <control points>                         the vertices are a list of patches, each of so many control points
 //   input <semantic> <index> <components> <offset> an element of the vertex stream, of 32-bit floats
 //   vertices <stride> <count> <file>               the vertex buffer
 //   buffer <slot> <file>                           a constant buffer (register b<slot>), for every stage
@@ -62,7 +65,8 @@ struct Image { UINT id, slot, width, height; std::string format; std::vector<BYT
 struct Job
 {
     std::string api;
-    std::vector<BYTE> vs, ps, gs, vertices, cs;
+    std::vector<BYTE> vs, ps, gs, hs, ds, vertices, cs;
+    UINT patch = 0;
     std::vector<Elements> elements;
     std::vector<Written> written;
     std::vector<Image> images;
@@ -117,6 +121,9 @@ static Job Read(const char* file)
         else if (word == "vs") job.vs = Bytes(Rest(line));
         else if (word == "ps") job.ps = Bytes(Rest(line));
         else if (word == "gs") job.gs = Bytes(Rest(line));
+        else if (word == "hs") job.hs = Bytes(Rest(line));
+        else if (word == "ds") job.ds = Bytes(Rest(line));
+        else if (word == "patch") line >> job.patch;
         else if (word == "input") { Input input; line >> input.semantic >> input.index >> input.components >> input.offset; job.inputs.push_back(input); }
         else if (word == "vertices") { line >> job.stride >> job.count; job.vertices = Bytes(Rest(line)); }
         else if (word == "buffer") { Buffer buffer; line >> buffer.slot; buffer.bytes = Bytes(Rest(line)); job.buffers.push_back(buffer); }
@@ -335,7 +342,11 @@ static void Draw11(const Job& job)
     ID3D11GeometryShader* gs = nullptr;
     Say("vs", device->CreateVertexShader(job.vs.data(), job.vs.size(), nullptr, &vs));
     Say("ps", device->CreatePixelShader(job.ps.data(), job.ps.size(), nullptr, &ps));
+    ID3D11HullShader* hs = nullptr;
+    ID3D11DomainShader* ds = nullptr;
     if (!job.gs.empty()) Say("gs", device->CreateGeometryShader(job.gs.data(), job.gs.size(), nullptr, &gs));
+    if (!job.hs.empty()) Say("hs", device->CreateHullShader(job.hs.data(), job.hs.size(), nullptr, &hs));
+    if (!job.ds.empty()) Say("ds", device->CreateDomainShader(job.ds.data(), job.ds.size(), nullptr, &ds));
 
     std::vector<D3D11_INPUT_ELEMENT_DESC> elements;
     for (const Input& input : job.inputs)
@@ -362,6 +373,8 @@ static void Draw11(const Job& job)
         ID3D11Buffer* buffer = nullptr;
         if (!Say("constants", device->CreateBuffer(&desc, &data, &buffer))) return;
         context->VSSetConstantBuffers(each.slot, 1, &buffer);
+        context->HSSetConstantBuffers(each.slot, 1, &buffer);
+        context->DSSetConstantBuffers(each.slot, 1, &buffer);
         context->GSSetConstantBuffers(each.slot, 1, &buffer);
         context->PSSetConstantBuffers(each.slot, 1, &buffer);
     }
@@ -378,6 +391,8 @@ static void Draw11(const Job& job)
         if (!Say("texture", device->CreateTexture2D(&desc, &data, &texture))) return;
         if (!Say("texture-view", device->CreateShaderResourceView(texture, nullptr, &resource))) return;
         context->VSSetShaderResources(each.slot, 1, &resource);
+        context->HSSetShaderResources(each.slot, 1, &resource);
+        context->DSSetShaderResources(each.slot, 1, &resource);
         context->PSSetShaderResources(each.slot, 1, &resource);
     }
 
@@ -390,6 +405,8 @@ static void Draw11(const Job& job)
         ID3D11SamplerState* sampler = nullptr;
         if (!Say("sampler", device->CreateSamplerState(&desc, &sampler))) return;
         context->VSSetSamplers(slot, 1, &sampler);
+        context->HSSetSamplers(slot, 1, &sampler);
+        context->DSSetSamplers(slot, 1, &sampler);
         context->PSSetSamplers(slot, 1, &sampler);
     }
 
@@ -406,9 +423,12 @@ static void Draw11(const Job& job)
     context->RSSetViewports(1, &viewport);
     context->RSSetState(raster);
     context->IASetInputLayout(layout);
-    context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    // A hull program reads patches: the topology says how many control points one has.
+    context->IASetPrimitiveTopology(job.patch == 0 ? D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST : (D3D11_PRIMITIVE_TOPOLOGY)(D3D11_PRIMITIVE_TOPOLOGY_1_CONTROL_POINT_PATCHLIST + job.patch - 1));
     context->IASetVertexBuffers(0, 1, &vertices, &stride, &offset);
     context->VSSetShader(vs, nullptr, 0);
+    context->HSSetShader(hs, nullptr, 0);
+    context->DSSetShader(ds, nullptr, 0);
     context->GSSetShader(gs, nullptr, 0);
     context->PSSetShader(ps, nullptr, 0);
     context->Draw(job.count, 0);
@@ -683,20 +703,22 @@ static void Draw12(const Job& job)
         elements.push_back(element);
     }
 
-    // The pipeline is where Direct3D 12 takes the two programs: it checks them against each other, against
+    // The pipeline is where Direct3D 12 takes the programs: it checks them against each other, against
     // the vertex layout and against the root signature.
     D3D12_GRAPHICS_PIPELINE_STATE_DESC pipelineDesc = {};
     pipelineDesc.pRootSignature = root;
     pipelineDesc.VS = { job.vs.data(), job.vs.size() };
     pipelineDesc.PS = { job.ps.data(), job.ps.size() };
     if (!job.gs.empty()) pipelineDesc.GS = { job.gs.data(), job.gs.size() };
+    if (!job.hs.empty()) pipelineDesc.HS = { job.hs.data(), job.hs.size() };
+    if (!job.ds.empty()) pipelineDesc.DS = { job.ds.data(), job.ds.size() };
     pipelineDesc.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
     pipelineDesc.SampleMask = UINT_MAX;
     pipelineDesc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
     pipelineDesc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
     pipelineDesc.RasterizerState.DepthClipEnable = TRUE;
     pipelineDesc.InputLayout = { elements.data(), (UINT)elements.size() };
-    pipelineDesc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+    pipelineDesc.PrimitiveTopologyType = job.patch == 0 ? D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE : D3D12_PRIMITIVE_TOPOLOGY_TYPE_PATCH;
     pipelineDesc.NumRenderTargets = 1;
     pipelineDesc.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
     pipelineDesc.SampleDesc.Count = 1;
@@ -782,7 +804,7 @@ static void Draw12(const Job& job)
     list->RSSetScissorRects(1, &scissor);
     list->OMSetRenderTargets(1, &view, FALSE, nullptr);
     list->ClearRenderTargetView(view, clear, 0, nullptr);
-    list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    list->IASetPrimitiveTopology(job.patch == 0 ? D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST : (D3D_PRIMITIVE_TOPOLOGY)(D3D_PRIMITIVE_TOPOLOGY_1_CONTROL_POINT_PATCHLIST + job.patch - 1));
     list->IASetVertexBuffers(0, 1, &vertexView);
     list->DrawInstanced(job.count, 1, 0, 0);
 

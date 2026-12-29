@@ -292,6 +292,13 @@ internal sealed partial class MetalShaderWriter
                 string name = Local(parameter.Name);
                 _parameters.Add(parameter, name);
 
+                if (_w.ControlPointsOf(parameter) is > 0 and var points)
+                {
+                    // The control points of a patch: a reference to the array of them the function of the stage made.
+                    parameters.Add($"thread {_w.TypeName(parameter.Type.ElementType!)} (&{name})[{points.ToString(CultureInfo.InvariantCulture)}]");
+                    continue;
+                }
+
                 // "ref" and "out" are a reference to a variable of the function that calls.
                 string type = _w.TypeName(parameter.Type);
                 parameters.Add(parameter.RefKind is IRRefKind.Ref or IRRefKind.Out ? $"thread {type}& {name}" : $"{type} {name}");
@@ -552,6 +559,7 @@ internal sealed partial class MetalShaderWriter
             {
                 IRLocalReference local => _arrayLengths.TryGetValue(local.Local, out int length) ? length : 0,
                 IRFieldAccess access => Attribute(access.Field.Attributes, "ArrayLength")?.Int32(0) ?? 0,
+                IRParameterReference parameter => _w.ControlPointsOf(parameter.Parameter),
                 _ => 0,
             };
         }

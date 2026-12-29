@@ -135,6 +135,8 @@ public static class HlslBuilder
         ShaderStage.Vertex => ".vs",
         ShaderStage.Pixel => ".ps",
         ShaderStage.Geometry => ".gs",
+        ShaderStage.Hull => ".hs",
+        ShaderStage.Domain => ".ds",
         _ => ".cs"
     };
 
@@ -143,6 +145,8 @@ public static class HlslBuilder
         ShaderStage.Vertex => "vertex",
         ShaderStage.Pixel => "pixel",
         ShaderStage.Geometry => "geometry",
+        ShaderStage.Hull => "hull",
+        ShaderStage.Domain => "domain",
         _ => "compute"
     };
 }

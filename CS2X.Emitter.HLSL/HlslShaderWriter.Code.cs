@@ -216,7 +216,22 @@ internal sealed partial class HlslShaderWriter
             IRMethod method = _method!;
             bool isCompute = ReferenceEquals(method, _w._computeMethod);
             bool isGeometry = ReferenceEquals(method, _w._geometryMethod);
+            bool isHull = ReferenceEquals(method, _w._hullMethod);
+            bool isDomain = ReferenceEquals(method, _w._domainMethod);
             var signature = new StringBuilder();
+
+            // The hull function says the shape of the patch, how it is tessellated, and the function of what is one for the patch.
+            if (isHull)
+            {
+                signature.Append("[domain(\"").Append(DomainWord(_w._patchDomain)).Append("\")]\n");
+                signature.Append("[partitioning(\"").Append(PartitioningWord(_w._partitioning)).Append("\")]\n");
+                signature.Append("[outputtopology(\"").Append(TopologyWord(_w._outputTopology)).Append("\")]\n");
+                signature.Append("[outputcontrolpoints(").Append(_w._outputControlPoints.ToString(CultureInfo.InvariantCulture)).Append(")]\n");
+                signature.Append("[patchconstantfunc(\"").Append(_w.Require(_w._patchConstantMethod!).Name).Append("\")]\n");
+            }
+
+            // The domain function says the shape of the patch.
+            if (isDomain) signature.Append("[domain(\"").Append(DomainWord(_w._patchDomain)).Append("\")]\n");
 
             // The geometry function says the most vertices one run appends.
             if (isGeometry) signature.Append("[maxvertexcount(").Append(_w._maxVertexCount.ToString(CultureInfo.InvariantCulture)).Append(")]\n");
@@ -248,12 +263,32 @@ internal sealed partial class HlslShaderWriter
                     signature.Append(before).Append(_w.TypeName(type)).Append(' ').Append(name).Append(after);
                     continue;
                 }
+                if (_w.IsOfPatch(parameter))
+                {
+                    // The control points of the patch ("InputPatch<Control, 3> patch") or a value with its semantic.
+                    signature.Append(_w.PatchParameter(parameter, name));
+                    continue;
+                }
                 if (parameter.RefKind == IRRefKind.Ref) signature.Append("inout ");
                 else if (parameter.RefKind == IRRefKind.Out) signature.Append("out ");
                 signature.Append(_w.TypeName(parameter.Type)).Append(' ').Append(name);
 
                 // A parameter of the compute function is a number the thread is told, which its semantic names.
                 if (isCompute) signature.Append(" : ").Append(_w.ThreadSemantic(parameter));
+            }
+            if (isDomain && !method.Parameters.Any(parameter => _w.ControlPointsOf(parameter) > 0))
+            {
+                // dxc numbers what a hull function writes and a domain function reads for Vulkan by all of it, in the order of
+                // the semantics, so a domain function that reads no control point takes them all the same: the numbers are then those of the hull function.
+                if (!first) signature.Append(", ");
+                first = false;
+                signature.Append("const OutputPatch<").Append(_w.TypeName(_w._hullMethod!.ReturnType)).Append(", ").Append(_w._outputControlPoints.ToString(CultureInfo.InvariantCulture)).Append("> ").Append(Local("patch"));
+            }
+            if (isDomain && !method.Parameters.Any(parameter => _w.IsConstants(parameter)))
+            {
+                // fxc compiles a domain function only when it is given the tessellation factors (X3502), so one that reads nothing of the patch constant function takes them all the same.
+                if (!first) signature.Append(", ");
+                signature.Append(_w.TypeName(_w._patchConstantMethod!.ReturnType)).Append(' ').Append(Local("factors"));
             }
             signature.Append(')');
 
@@ -513,6 +548,9 @@ internal sealed partial class HlslShaderWriter
 
                 // The vertices a geometry function reads.
                 IRParameterReference parameter when ReferenceEquals(parameter.Parameter, _w._geometryVertices) => _w._geometryVertexCount,
+
+                // The control points of a patch.
+                IRParameterReference parameter => _w.ControlPointsOf(parameter.Parameter),
                 _ => 0,
             };
         }

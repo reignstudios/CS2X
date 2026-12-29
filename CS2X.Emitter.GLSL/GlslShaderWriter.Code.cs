@@ -263,6 +263,12 @@ internal sealed partial class GlslShaderWriter
                 }
                 if (!first) signature.Append(", ");
                 first = false;
+                if (_w.ControlPointsOf(parameter) is > 0 and var points)
+                {
+                    // The control points of a patch: "Control patch_[3]".
+                    signature.Append(_w.TypeName(parameter.Type.ElementType!)).Append(' ').Append(name).Append('[').Append(points.ToString(CultureInfo.InvariantCulture)).Append(']');
+                    continue;
+                }
                 if (parameter.RefKind == IRRefKind.Ref) signature.Append("inout ");
                 else if (parameter.RefKind == IRRefKind.Out) signature.Append("out ");
                 signature.Append(_w.TypeName(parameter.Type)).Append(' ').Append(name);
@@ -603,6 +609,9 @@ internal sealed partial class GlslShaderWriter
 
                 // The vertices a geometry function reads.
                 IRParameterReference parameter when ReferenceEquals(parameter.Parameter, _w._geometryVertices) => _w._geometryVertexCount,
+
+                // The control points of a patch.
+                IRParameterReference parameter => _w.ControlPointsOf(parameter.Parameter),
                 _ => 0,
             };
         }

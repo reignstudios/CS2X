@@ -445,7 +445,7 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
         private static void CheckStages(SymbolAnalysisContext context, INamedTypeSymbol type, Location location)
         {
             var marked = new HashSet<string>(StringComparer.Ordinal);
-            foreach (string stage in new[] { "Vertex", "Pixel", "Compute", "Geometry" })
+            foreach (string stage in new[] { "Vertex", "Pixel", "Compute", "Geometry", "Hull", "PatchConstant", "Domain" })
             {
                 var found = new List<IMethodSymbol>();
                 for (INamedTypeSymbol? each = type; each != null; each = each.BaseType)
@@ -464,7 +464,7 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
                 if (found.Count > 1)
                 {
                     context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, location, type.Name,
-                        $"the shader has more than one method marked [{stage}] ({string.Join(", ", found.Select(method => method.Name))}); a shader has one {stage.ToLowerInvariant()} function"));
+                        $"the shader has more than one method marked [{stage}] ({string.Join(", ", found.Select(method => method.Name))}); a shader has one {(stage == "PatchConstant" ? "patch constant" : stage.ToLowerInvariant())} function"));
                 }
             }
 
@@ -478,10 +478,332 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
                 context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, location, type.Name,
                     "the shader has a geometry function and no vertex function. A geometry function reads the vertices the vertex function of its shader returns: write that function in the shader too"));
             }
+            bool tessellates = marked.Contains("Hull") || marked.Contains("PatchConstant") || marked.Contains("Domain");
+            if (tessellates && !marked.Contains("Compute"))
+            {
+                var missing = new List<string>();
+                if (!marked.Contains("Hull")) missing.Add("no hull function ([Hull])");
+                if (!marked.Contains("PatchConstant")) missing.Add("no patch constant function ([PatchConstant])");
+                if (!marked.Contains("Domain")) missing.Add("no domain function ([Domain])");
+                if (missing.Count > 0)
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, location, type.Name,
+                        $"the shader has {string.Join(" and ", missing)}. A shader that tessellates has the three together: the hull function returns the control points of a patch, the patch constant function its tessellation factors, and the domain function the vertices"));
+                }
+                if (!marked.Contains("Vertex"))
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, location, type.Name,
+                        "the shader tessellates and has no vertex function. A hull function reads the control points the vertex function of its shader returns: write that function in the shader too"));
+                }
+            }
             if (marked.Contains("Compute") && marked.Count > 1)
             {
                 context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, location, type.Name,
                     "the shader has a compute function and a vertex or a pixel function. A compute function draws nothing and is a pipeline by itself: write it in a shader of its own"));
+            }
+        }
+
+        // ---- Tessellation: the hull function, the patch constant function and the domain function ----
+
+        /// <summary>The most control points a patch has: what every graphics API takes.</summary>
+        private const int MostControlPoints = 32;
+
+        /// <summary>The control points a function of the tessellation stages reads: an array, passed by value, that says how many they are.</summary>
+        private static void CheckControlPoints(SymbolAnalysisContext context, IParameterSymbol parameter, IArrayTypeSymbol array, Location at, string reader, string source)
+        {
+            void ReportParameter(string problem) => context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, at, parameter.Name, problem));
+
+            if (parameter.RefKind != RefKind.None || array.Rank != 1 || array.ElementType.TypeKind != TypeKind.Struct || !Has(array.ElementType, "VertexOutPixelIn"))
+            {
+                ReportParameter($"the control points a {reader} reads are an array, passed by value, of what the {source} returns: a struct marked [VertexOutPixelIn]");
+            }
+            if (Attribute(parameter, "ArrayLength") is not { ConstructorArguments.Length: 1 } length || length.ConstructorArguments[0].Value is not int n || n < 1 || n > MostControlPoints)
+            {
+                ReportParameter($"the array of the control points says how many a patch has, by its length: [ArrayLength(n)], with n 1 at least and {MostControlPoints} at most");
+            }
+        }
+
+        /// <summary>
+        /// A hull function returns one control point, says how its patch is tessellated, and
+        /// takes the control points of the patch as the vertex function returned them and,
+        /// where it wants them, the number of the control point it returns and of the patch.
+        /// </summary>
+        private void CheckHull(SymbolAnalysisContext context, IMethodSymbol method, Location location)
+        {
+            void Report(string problem) => context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, location, method.Name, problem));
+
+            AttributeData attribute = Attribute(method, "Hull")!;
+            if (attribute.AttributeClass is { } declared) Requires(context.ReportDiagnostic, declared, location, "A hull function ([Hull])");
+            if (method.ReturnType.TypeKind != TypeKind.Struct || !Has(method.ReturnType, "VertexOutPixelIn"))
+            {
+                Report("a hull function returns one control point of its patch, which the domain function reads: a struct marked [VertexOutPixelIn]");
+            }
+
+            object? partitioning = null;
+            object? topology = null;
+            object? points = null;
+            foreach (KeyValuePair<string, TypedConstant> argument in attribute.NamedArguments)
+            {
+                if (argument.Key == "Partitioning") partitioning = argument.Value.Value;
+                if (argument.Key == "OutputTopology") topology = argument.Value.Value;
+                if (argument.Key == "OutputControlPoints") points = argument.Value.Value;
+            }
+            if (partitioning is not int divided || divided < 1 || divided > 4)
+            {
+                Report("a hull function says how the edges of its patch are divided: [Hull(Partitioning = Partitioning.Integer, ...)], or FractionalEven, FractionalOdd or Pow2");
+            }
+            if (topology is not int made || made < 1 || made > 4)
+            {
+                Report("a hull function says what its patch is tessellated into: [Hull(OutputTopology = OutputTopology.TriangleCW, ...)], or TriangleCCW, Line or Point");
+            }
+            if (points is not int count)
+            {
+                Report("a hull function says the control points its patch has when it leaves the function: [Hull(OutputControlPoints = n, ...)]");
+            }
+            else if (count < 1 || count > MostControlPoints)
+            {
+                Report($"[Hull(OutputControlPoints = {count})] is not a number of control points a patch can have: it is 1 at least and {MostControlPoints} at most");
+            }
+
+            int patches = 0;
+            int ids = 0;
+            int numbers = 0;
+            foreach (IParameterSymbol parameter in method.Parameters)
+            {
+                Location at = parameter.Locations.Length > 0 ? parameter.Locations[0] : location;
+                void ReportParameter(string problem) => context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, at, parameter.Name, problem));
+
+                if (parameter.Type is IArrayTypeSymbol array)
+                {
+                    patches++;
+                    CheckControlPoints(context, parameter, array, at, "hull function", "vertex function");
+                }
+                else if (Has(parameter, "OutputControlPointId"))
+                {
+                    ids++;
+                    if (parameter.RefKind != RefKind.None || parameter.Type.SpecialType != SpecialType.System_UInt32) ReportParameter("[OutputControlPointId] is for a uint that is passed by value");
+                }
+                else if (Has(parameter, "PrimitiveId"))
+                {
+                    numbers++;
+                    if (parameter.RefKind != RefKind.None || parameter.Type.SpecialType != SpecialType.System_UInt32) ReportParameter("[PrimitiveId] is for a uint that is passed by value");
+                }
+                else
+                {
+                    ReportParameter("a parameter of a hull function is the control points it reads (an array with [ArrayLength]), a uint marked [OutputControlPointId] or a uint marked [PrimitiveId]");
+                }
+            }
+            if (patches != 1) Report("a hull function reads the control points of one patch: one parameter that is an array of what the vertex function returns, with [ArrayLength]");
+            if (ids > 1) Report("more than one parameter of the function is [OutputControlPointId]");
+            if (numbers > 1) Report("more than one parameter of the function is [PrimitiveId]");
+        }
+
+        /// <summary>
+        /// A patch constant function returns what is one for the whole patch and takes, where
+        /// it wants them, the control points of the patch and its number.
+        /// </summary>
+        private void CheckPatchConstant(SymbolAnalysisContext context, IMethodSymbol method, Location location)
+        {
+            void Report(string problem) => context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, location, method.Name, problem));
+
+            AttributeData attribute = Attribute(method, "PatchConstant")!;
+            if (attribute.AttributeClass is { } declared) Requires(context.ReportDiagnostic, declared, location, "A patch constant function ([PatchConstant])");
+            if (method.ReturnType.TypeKind != TypeKind.Struct || !Has(method.ReturnType, "PatchConstant"))
+            {
+                Report("a patch constant function returns what is one for the whole patch, the tessellation factors first of all: a struct marked [PatchConstant]");
+            }
+
+            int patches = 0;
+            int numbers = 0;
+            foreach (IParameterSymbol parameter in method.Parameters)
+            {
+                Location at = parameter.Locations.Length > 0 ? parameter.Locations[0] : location;
+                void ReportParameter(string problem) => context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, at, parameter.Name, problem));
+
+                if (parameter.Type is IArrayTypeSymbol array)
+                {
+                    patches++;
+                    CheckControlPoints(context, parameter, array, at, "patch constant function", "vertex function");
+                }
+                else if (Has(parameter, "PrimitiveId"))
+                {
+                    numbers++;
+                    if (parameter.RefKind != RefKind.None || parameter.Type.SpecialType != SpecialType.System_UInt32) ReportParameter("[PrimitiveId] is for a uint that is passed by value");
+                }
+                else
+                {
+                    ReportParameter("a parameter of a patch constant function is the control points it reads (an array with [ArrayLength]) or a uint marked [PrimitiveId]");
+                }
+            }
+            if (patches > 1) Report("a patch constant function reads the control points of one patch: one parameter that is an array of what the vertex function returns, with [ArrayLength]");
+            if (numbers > 1) Report("more than one parameter of the function is [PrimitiveId]");
+        }
+
+        /// <summary>
+        /// A domain function returns a vertex, says the shape of its patch, and takes, where it
+        /// wants them, the place of the vertex in the patch, the control points the hull
+        /// function returned, what the patch constant function returned and the number of the patch.
+        /// </summary>
+        private void CheckDomain(SymbolAnalysisContext context, IMethodSymbol method, Location location)
+        {
+            void Report(string problem) => context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, location, method.Name, problem));
+
+            AttributeData attribute = Attribute(method, "Domain")!;
+            if (attribute.AttributeClass is { } declared) Requires(context.ReportDiagnostic, declared, location, "A domain function ([Domain])");
+            if (method.ReturnType.TypeKind != TypeKind.Struct || !Has(method.ReturnType, "VertexOutPixelIn"))
+            {
+                Report("a domain function returns the vertex, as a vertex function does: a struct marked [VertexOutPixelIn], which the pixel function reads");
+            }
+            int domain = attribute.ConstructorArguments.Length == 1 && attribute.ConstructorArguments[0].Value is int shape ? shape : 0;
+            if (domain < 1 || domain > 3) Report("a domain function says the shape of its patch: [Domain(PatchDomain.Triangle)], or Quad or Isoline");
+
+            int patches = 0;
+            int places = 0;
+            int constants = 0;
+            int numbers = 0;
+            foreach (IParameterSymbol parameter in method.Parameters)
+            {
+                Location at = parameter.Locations.Length > 0 ? parameter.Locations[0] : location;
+                void ReportParameter(string problem) => context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, at, parameter.Name, problem));
+
+                if (parameter.Type is IArrayTypeSymbol array)
+                {
+                    patches++;
+                    CheckControlPoints(context, parameter, array, at, "domain function", "hull function");
+                }
+                else if (Has(parameter, "DomainLocation"))
+                {
+                    places++;
+                    string wanted = domain == 1 ? "Float3" : "Float2";
+                    if (domain != 0 && (parameter.RefKind != RefKind.None || !InCS2X(parameter.Type) || parameter.Type.Name != wanted))
+                    {
+                        ReportParameter("[DomainLocation] is where in the patch the vertex is: a Float3 in a triangle (the weights of its three corners) and a Float2 in a quad or an isoline, passed by value");
+                    }
+                }
+                else if (Has(parameter, "PrimitiveId"))
+                {
+                    numbers++;
+                    if (parameter.RefKind != RefKind.None || parameter.Type.SpecialType != SpecialType.System_UInt32) ReportParameter("[PrimitiveId] is for a uint that is passed by value");
+                }
+                else if (parameter.Type.TypeKind == TypeKind.Struct && Has(parameter.Type, "PatchConstant"))
+                {
+                    constants++;
+                    if (parameter.RefKind != RefKind.None) ReportParameter("what the patch constant function returned is passed by value");
+                }
+                else
+                {
+                    ReportParameter("a parameter of a domain function is where in the patch the vertex is ([DomainLocation]), the control points of the patch (an array with [ArrayLength]), what the patch constant function returned (a struct marked [PatchConstant]) or a uint marked [PrimitiveId]");
+                }
+            }
+            if (patches > 1) Report("a domain function reads the control points of one patch: one parameter that is an array of what the hull function returns, with [ArrayLength]");
+            if (places > 1) Report("more than one parameter of the function is [DomainLocation]");
+            if (constants > 1) Report("more than one parameter of the function is what the patch constant function returned");
+            if (numbers > 1) Report("more than one parameter of the function is [PrimitiveId]");
+        }
+
+        /// <summary>
+        /// A struct marked [PatchConstant] is what a patch constant function returns: the
+        /// tessellation factors of the edges, those of the inside where the patch has an
+        /// inside, and values with a semantic.
+        /// </summary>
+        private static void CheckPatchConstantStruct(SymbolAnalysisContext context, INamedTypeSymbol type)
+        {
+            if (Has(type, "VertexIn") || Has(type, "VertexOutPixelIn") || Has(type, "PixelOut"))
+            {
+                if (type.Locations.Length > 0)
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(Rules.StageStruct, type.Locations[0], type.Name,
+                        "a struct marked [PatchConstant] is what is one for a whole patch, and no vertex and no pixel: it is not marked [VertexIn], [VertexOutPixelIn] or [PixelOut] as well"));
+                }
+                return;
+            }
+
+            int edges = 0;
+            int insides = 0;
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (IFieldSymbol field in type.GetMembers().OfType<IFieldSymbol>())
+            {
+                if (field.IsStatic || field.IsConst) continue;
+                ISymbol declared = field.AssociatedSymbol ?? field;
+                if (declared.Locations.Length == 0) continue;
+                Location location = declared.Locations[0];
+                void Report(string problem) => context.ReportDiagnostic(Diagnostic.Create(Rules.StageStruct, location, declared.Name, problem));
+
+                bool ofEdges = Has(declared, "TessFactor");
+                bool ofInside = Has(declared, "InsideTessFactor");
+                var semantics = new List<AttributeData>();
+                foreach (string name in Semantics)
+                {
+                    if (Attribute(declared, name) is { } attribute) semantics.Add(attribute);
+                }
+                int length = Attribute(declared, "ArrayLength") is { ConstructorArguments.Length: 1 } sized && sized.ConstructorArguments[0].Value is int n ? n : 0;
+                bool floats = field.Type is IArrayTypeSymbol { Rank: 1, ElementType.SpecialType: SpecialType.System_Single };
+
+                if (ofEdges || ofInside)
+                {
+                    if (ofEdges && ofInside)
+                    {
+                        Report("the field is the tessellation factors of the edges of the patch or those of its inside, not both");
+                        continue;
+                    }
+                    if (semantics.Count > 0) Report($"the field is the tessellation factors of the patch, which is what [{(ofEdges ? "TessFactor" : "InsideTessFactor")}] says: it has no other semantic");
+                    if (ofEdges)
+                    {
+                        edges++;
+                        if (!floats || length < 2 || length > 4)
+                        {
+                            Report("[TessFactor] is the tessellation factors of the edges of a patch: an array of float with [ArrayLength(3)] for a triangle, 4 for a quad and 2 for an isoline");
+                        }
+                    }
+                    else
+                    {
+                        insides++;
+                        if (field.Type.SpecialType != SpecialType.System_Single && !(floats && length == 2))
+                        {
+                            Report("[InsideTessFactor] is the tessellation factors of the inside of a patch: a float for a triangle, and an array of float with [ArrayLength(2)] for a quad");
+                        }
+                    }
+                    continue;
+                }
+
+                if (!IsScalarOrVector(field.Type))
+                {
+                    Report("a field of a struct marked [PatchConstant] that is no tessellation factor is a number or a vector (float, Float4, Int2), not '" + field.Type.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat) + "'");
+                }
+                if (semantics.Count == 0)
+                {
+                    Report("the field does not say what it is: a field of a struct marked [PatchConstant] is the tessellation factors ([TessFactor], [InsideTessFactor]) or has a semantic, such as [TexCoord(0)], [Color] or [Semantic(\"NAME\")]");
+                    continue;
+                }
+                if (semantics.Count > 1)
+                {
+                    Report("the field has more than one semantic; it is one thing");
+                    continue;
+                }
+                AttributeData semantic = semantics[0];
+                string kind = semantic.AttributeClass!.Name.Substring(0, semantic.AttributeClass.Name.Length - "Attribute".Length);
+                if (kind is "Target" or "Depth")
+                {
+                    Report($"[{kind}] is what a pixel function writes: it is for a field of a struct marked [PixelOut]");
+                }
+                else if (kind == "Position")
+                {
+                    Report("[Position] is the position of a vertex, and a field of a struct marked [PatchConstant] is one value for a whole patch: give it another semantic, such as [TexCoord(0)]");
+                }
+                string key = kind + "/" + string.Join("/", semantic.ConstructorArguments.Select(argument => argument.Value?.ToString() ?? ""));
+                if (kind != "Semantic" && semantic.ConstructorArguments.Length == 0) key = kind + "/0";
+                if (!seen.Add(key)) Report($"another field of '{type.Name}' has the same semantic; give one of them another index, such as [{kind}(1)]");
+            }
+            if (type.Locations.Length == 0) return;
+            if (edges != 1)
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Rules.StageStruct, type.Locations[0], type.Name,
+                    "a struct marked [PatchConstant] has the tessellation factors of the edges of its patch: one field marked [TessFactor], an array of float with [ArrayLength]"));
+            }
+            if (insides > 1)
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Rules.StageStruct, type.Locations[0], type.Name,
+                    "more than one field of the struct is marked [InsideTessFactor]: a patch has the factors of its inside once"));
             }
         }
 
@@ -617,6 +939,24 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
 
         private void CheckStageStruct(SymbolAnalysisContext context, INamedTypeSymbol type)
         {
+            if (Has(type, "PatchConstant"))
+            {
+                CheckPatchConstantStruct(context, type);
+                return;
+            }
+            foreach (IFieldSymbol field in type.GetMembers().OfType<IFieldSymbol>())
+            {
+                // The tessellation factors are fields of what the patch constant function returns.
+                ISymbol declared = field.AssociatedSymbol ?? field;
+                if (declared.Locations.Length == 0) continue;
+                foreach (string factor in new[] { "TessFactor", "InsideTessFactor" })
+                {
+                    if (!Has(declared, factor)) continue;
+                    context.ReportDiagnostic(Diagnostic.Create(Rules.StageStruct, declared.Locations[0], declared.Name,
+                        $"[{factor}] is for a field of what a patch constant function returns: a struct marked [PatchConstant]"));
+                }
+            }
+
             bool vertexIn = Has(type, "VertexIn");
             bool interstage = Has(type, "VertexOutPixelIn");
             bool pixelOut = Has(type, "PixelOut");
@@ -782,12 +1122,16 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
             {
                 if (!method.ReturnsVoid) CheckType(context.ReportDiagnostic, method.ReturnType, location, "return value");
                 bool ofGeometry = IsOrOverrides(method, "Geometry");
+                bool ofPatch = IsOrOverrides(method, "Hull") || IsOrOverrides(method, "PatchConstant") || IsOrOverrides(method, "Domain");
                 foreach (IParameterSymbol parameter in method.Parameters)
                 {
                     if (parameter.Locations.Length == 0) continue;
 
                     // The vertices a geometry function reads and what it writes to are checked with the function.
                     if (ofGeometry && (parameter.Type.TypeKind == TypeKind.Array || IsStream(parameter.Type))) continue;
+
+                    // So are the control points of a patch.
+                    if (ofPatch && parameter.Type.TypeKind == TypeKind.Array) continue;
                     CheckType(context.ReportDiagnostic, parameter.Type, parameter.Locations[0], "parameter");
                 }
             }
@@ -812,25 +1156,43 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
                 }
             }
             bool geometry = Has(method, "Geometry");
-            if (!IsOrOverrides(method, "Geometry"))
+            bool hull = Has(method, "Hull");
+            bool patchConstant = Has(method, "PatchConstant");
+            bool domain = Has(method, "Domain");
+            bool tessellates = IsOrOverrides(method, "Hull") || IsOrOverrides(method, "PatchConstant") || IsOrOverrides(method, "Domain");
+            if (!IsOrOverrides(method, "Geometry") && !tessellates)
             {
-                // What only a geometry function is told and reads.
+                // What only a geometry function and the functions of the tessellation stages are told and read.
                 foreach (IParameterSymbol parameter in method.Parameters)
                 {
                     if (parameter.Locations.Length == 0) continue;
                     if (Has(parameter, "PrimitiveId"))
                     {
                         context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, parameter.Locations[0], parameter.Name,
-                            "[PrimitiveId] is for a parameter of a geometry function, a method marked [Geometry]"));
+                            "[PrimitiveId] is for a parameter of a geometry function, a hull function, a patch constant function or a domain function"));
                     }
                     if (Has(parameter, "ArrayLength"))
                     {
                         context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, parameter.Locations[0], parameter.Name,
-                            "[ArrayLength] on a parameter is for the vertices a geometry function reads, a method marked [Geometry]"));
+                            "[ArrayLength] on a parameter is for the vertices a geometry function reads and for the control points of a patch, which a hull function, a patch constant function and a domain function read"));
                     }
                 }
             }
-            if (!vertex && !pixel && !compute && !geometry) return;
+            foreach (IParameterSymbol parameter in method.Parameters)
+            {
+                if (parameter.Locations.Length == 0) continue;
+                if (Has(parameter, "OutputControlPointId") && !IsOrOverrides(method, "Hull"))
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, parameter.Locations[0], parameter.Name,
+                        "[OutputControlPointId] is for a parameter of a hull function, a method marked [Hull]"));
+                }
+                if (Has(parameter, "DomainLocation") && !IsOrOverrides(method, "Domain"))
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, parameter.Locations[0], parameter.Name,
+                        "[DomainLocation] is for a parameter of a domain function, a method marked [Domain]"));
+                }
+            }
+            if (!vertex && !pixel && !compute && !geometry && !hull && !patchConstant && !domain) return;
             string name = method.Name;
             void Report(string problem) => context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, location, name, problem));
 
@@ -844,6 +1206,12 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
                 Report("a method is the function of one stage of a shader: a geometry function is no other function as well");
                 return;
             }
+            int patchKinds = (hull ? 1 : 0) + (patchConstant ? 1 : 0) + (domain ? 1 : 0);
+            if (patchKinds > 1 || (patchKinds == 1 && (vertex || pixel || compute || geometry)))
+            {
+                Report("a method is the function of one stage of a shader: a hull function, a patch constant function or a domain function is no other function as well");
+                return;
+            }
             if (compute && (vertex || pixel))
             {
                 Report("a method is the function of one stage of a shader: a compute function is neither a vertex function nor a pixel function");
@@ -851,7 +1219,7 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
             }
             if (!IsShader(method.ContainingType) || method.IsStatic)
             {
-                Report($"[{(vertex ? "Vertex" : pixel ? "Pixel" : compute ? "Compute" : "Geometry")}] is for a method of a shader (a class that derives from CS2X.Shader) that is not static");
+                Report($"[{(vertex ? "Vertex" : pixel ? "Pixel" : compute ? "Compute" : geometry ? "Geometry" : hull ? "Hull" : patchConstant ? "PatchConstant" : "Domain")}] is for a method of a shader (a class that derives from CS2X.Shader) that is not static");
                 return;
             }
             if (method.IsGenericMethod)
@@ -867,6 +1235,21 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
             if (geometry)
             {
                 CheckGeometry(context, method, location);
+                return;
+            }
+            if (hull)
+            {
+                CheckHull(context, method, location);
+                return;
+            }
+            if (patchConstant)
+            {
+                CheckPatchConstant(context, method, location);
+                return;
+            }
+            if (domain)
+            {
+                CheckDomain(context, method, location);
                 return;
             }
 

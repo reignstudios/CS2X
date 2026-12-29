@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Tessellation: a hull function, a patch constant function and a domain function make the vertices of a patch. HLSL and GLSL have the three; the Metal Shading Language has the domain function alone, and a program gives it the factors. -->
+
+</Project>

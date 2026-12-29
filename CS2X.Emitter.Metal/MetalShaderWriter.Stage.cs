@@ -55,11 +55,13 @@ internal sealed partial class MetalShaderWriter
     /// </summary>
     private void CheckInterstage()
     {
-        if (_vertexMethod == null) return;
-        List<StageValue> written = StageValues(_vertexMethod.ReturnType, StageStruct.Interstage, true);
+        IRMethod? vertex = VertexStageMethod;
+        string words = VertexStageWords;
+        if (vertex == null) return;
+        List<StageValue> written = StageValues(vertex.ReturnType, StageStruct.Interstage, true);
         if (!written.Any(value => value.Builtin is { Attribute: "position" }))
         {
-            throw Error($"the vertex function '{_vertexMethod.Name}' returns no position: no field of '{_vertexMethod.ReturnType.Name}' is marked [Position]. Metal has no vertex function without one.");
+            throw Error($"the {words} '{vertex.Name}' returns no position: no field of '{vertex.ReturnType.Name}' is marked [Position]. Metal has no {words} without one.");
         }
         var byKey = new Dictionary<string, StageValue>(StringComparer.Ordinal);
         foreach (StageValue value in written)
@@ -67,7 +69,7 @@ internal sealed partial class MetalShaderWriter
             if (value.Builtin != null) continue;
             if (!byKey.TryAdd(value.Key, value))
             {
-                throw Error($"the fields '{byKey[value.Key].Field.Name}' and '{value.Field.Name}' of '{_vertexMethod.ReturnType.Name}', which the vertex function returns, are both '{value.Key}'. The pixel function finds a value by that name, so each has its own.");
+                throw Error($"the fields '{byKey[value.Key].Field.Name}' and '{value.Field.Name}' of '{vertex.ReturnType.Name}', which the {words} returns, are both '{value.Key}'. The pixel function finds a value by that name, so each has its own.");
             }
         }
         if (_pixelMethod == null || _pixelMethod.Parameters.Count == 0) return;
@@ -83,11 +85,11 @@ internal sealed partial class MetalShaderWriter
             }
             if (!byKey.TryGetValue(value.Key, out StageValue? source))
             {
-                throw Error($"the pixel function reads '{value.Field.Name}' of '{read.Name}' ({value.Key}), which the vertex function does not return: '{_vertexMethod.ReturnType.Name}' has no field with that semantic.");
+                throw Error($"the pixel function reads '{value.Field.Name}' of '{read.Name}' ({value.Key}), which the {words} does not return: '{vertex.ReturnType.Name}' has no field with that semantic.");
             }
             if (!source.Type.Equals(value.Type))
             {
-                throw Error($"the pixel function reads '{value.Field.Name}' of '{read.Name}' ({value.Key}) as {TypeName(value.Field.Type)}, and the vertex function returns it as {TypeName(source.Field.Type)} ('{source.Field.Name}' of '{_vertexMethod.ReturnType.Name}'). Metal hands a value on only as the type it was written as.");
+                throw Error($"the pixel function reads '{value.Field.Name}' of '{read.Name}' ({value.Key}) as {TypeName(value.Field.Type)}, and the {words} returns it as {TypeName(source.Field.Type)} ('{source.Field.Name}' of '{vertex.ReturnType.Name}'). Metal hands a value on only as the type it was written as.");
             }
         }
     }
@@ -119,13 +121,70 @@ internal sealed partial class MetalShaderWriter
         Function entry = stage.Entry!;
         IRMethod method = entry.Method;
         if (stage.Stage == ShaderStage.Compute) return WriteKernel(stage, out structs);
-        bool vertex = stage.Stage == ShaderStage.Vertex;
+        bool domain = stage.Stage == ShaderStage.Domain;
+        bool vertex = stage.Stage == ShaderStage.Vertex || domain;
         var declared = new StringBuilder();
         var parameters = new List<string>();
         var lines = new List<string>();
 
         string argument = "";
-        if (method.Parameters.Count == 1)
+        var patchArguments = new List<string>();
+        if (domain)
+        {
+            // The control points are the values of a vertex, which Metal reads once for each control point of the patch;
+            // where in the patch the vertex is and the number of the patch are arguments of their own.
+            foreach (IRParameter parameter in method.Parameters)
+            {
+                switch (_patchValues[parameter])
+                {
+                    case PatchValue.ControlPoints:
+                    {
+                        IRType type = parameter.Type.ElementType!;
+                        var members = new StringBuilder();
+                        string count = _controlPoints.ToString(CultureInfo.InvariantCulture);
+                        lines.Add($"{TypeName(type)} {_patchName}[{count}];");
+                        List<StageValue> values = StageValues(type, StageStruct.VertexInput, false);
+                        foreach (StageValue value in values)
+                        {
+                            if (value.Builtin != null)
+                            {
+                                throw Error($"field '{value.Field.Name}' of '{type.Name}', a control point of the domain function, is a value Metal keeps itself ({value.Semantic?.Name}). A control point has none: it is made of what the program gave for it.");
+                            }
+                            if (value.Location >= MaximumVertexAttributes)
+                            {
+                                throw Error($"'{type.Name}', a control point of the domain function, has more than {MaximumVertexAttributes.ToString(CultureInfo.InvariantCulture)} values. A control point of Metal has that many at most.");
+                            }
+                            members.Append($"    {TypeName(value.Field.Type)} {FieldName(value.Field)} [[attribute({value.Location.ToString(CultureInfo.InvariantCulture)})]];\n");
+                        }
+                        for (int i = 0; i < _controlPoints; i++)
+                        {
+                            string index = i.ToString(CultureInfo.InvariantCulture);
+                            foreach (StageValue value in values) lines.Add($"{_patchName}[{index}].{FieldName(value.Field)} = {_interfaceInput}.points[{index}].{FieldName(value.Field)};");
+                        }
+                        declared.Append("struct ").Append(_domainPointStruct).Append("\n{\n").Append(members).Append("};\n\n");
+                        declared.Append("struct ").Append(_domainInStruct).Append("\n{\n    patch_control_point<").Append(_domainPointStruct).Append("> points;\n};\n\n");
+                        parameters.Insert(0, $"{_domainInStruct} {_interfaceInput} [[stage_in]]");
+                        patchArguments.Add(_patchName);
+                        break;
+                    }
+                    case PatchValue.DomainLocation:
+                    {
+                        string name = _names.Take(MetalNames.Identifier(parameter.Name));
+                        parameters.Add($"{TypeName(parameter.Type)} {name} [[position_in_patch]]");
+                        patchArguments.Add(name);
+                        break;
+                    }
+                    default:
+                    {
+                        string name = _names.Take(MetalNames.Identifier(parameter.Name));
+                        parameters.Add($"uint {name} [[patch_id]]");
+                        patchArguments.Add(name);
+                        break;
+                    }
+                }
+            }
+        }
+        else if (method.Parameters.Count == 1)
         {
             IRType type = method.Parameters[0].Type;
             List<StageValue> values = StageValues(type, vertex ? StageStruct.VertexInput : StageStruct.Interstage, false);
@@ -174,6 +233,7 @@ internal sealed partial class MetalShaderWriter
 
         List<string> arguments = Needs(entry, true).Select(need => need.Name).ToList();
         if (argument.Length > 0) arguments.Add(argument);
+        arguments.AddRange(patchArguments);
         string call = $"{entry.Name}({string.Join(", ", arguments)})";
 
         IRType returned = method.ReturnType;
@@ -248,7 +308,10 @@ internal sealed partial class MetalShaderWriter
         }
 
         var text = new StringBuilder();
-        text.Append(vertex ? "vertex " : "fragment ").Append(returnType).Append(' ').Append(vertex ? MetalNames.VertexEntry : MetalNames.PixelEntry);
+
+        // The shape of the patch and the number of its control points: what makes a vertex function one that runs after the tessellator.
+        if (domain) text.Append("[[patch(").Append(_patchDomain == 1 ? "triangle" : "quad").Append(", ").Append(_controlPoints.ToString(CultureInfo.InvariantCulture)).Append(")]]\n");
+        text.Append(vertex ? "vertex " : "fragment ").Append(returnType).Append(' ').Append(domain ? MetalNames.DomainEntry : vertex ? MetalNames.VertexEntry : MetalNames.PixelEntry);
         text.Append('(').Append(string.Join(", ", parameters)).Append(")\n{\n");
         foreach (string line in lines) text.Append("    ").Append(line).Append('\n');
         text.Append("}\n");

@@ -51,6 +51,10 @@ internal static class MetalTestEnvironment
         // Compute has compute functions, which every version has, and one of them reads a texture it writes, which MSL 1.2 is the first to have.
         // ComputeRun is the compute function the tests run on a device: it reads and writes textures of one number too.
         if (version.IsAtLeast(1, 2)) projects.InsertRange(3, new[] { "Compute", "ComputeRun" });
+
+        // Tessellation has domain functions, which MSL 1.2 is the first to have.
+        // TessellationDraw is the domain functions the tests draw a patch with on a device.
+        if (version.IsAtLeast(1, 2)) projects.InsertRange(projects.IndexOf("Textured"), new[] { "Tessellation", "TessellationDraw" });
         return projects;
     }
 

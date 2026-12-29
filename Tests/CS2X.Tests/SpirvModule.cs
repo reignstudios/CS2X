@@ -17,6 +17,8 @@ internal sealed class SpirvModule
     public const uint Magic = 0x07230203;
 
     public const int ExecutionModelVertex = 0;
+    public const int ExecutionModelTessellationControl = 1;
+    public const int ExecutionModelTessellationEvaluation = 2;
     public const int ExecutionModelGeometry = 3;
     public const int ExecutionModelFragment = 4;
     public const int ExecutionModelCompute = 5;
@@ -28,6 +30,8 @@ internal sealed class SpirvModule
         CS2X.Shaders.ShaderStage.Pixel => ExecutionModelFragment,
         CS2X.Shaders.ShaderStage.Compute => ExecutionModelCompute,
         CS2X.Shaders.ShaderStage.Geometry => ExecutionModelGeometry,
+        CS2X.Shaders.ShaderStage.Hull => ExecutionModelTessellationControl,
+        CS2X.Shaders.ShaderStage.Domain => ExecutionModelTessellationEvaluation,
         _ => throw new ArgumentOutOfRangeException(nameof(stage))
     };
 
@@ -81,7 +85,19 @@ internal sealed class SpirvModule
     /// <summary>The threads of one group of a compute stage in each of three directions (the execution mode LocalSize), or null.</summary>
     public (int X, int Y, int Z)? LocalSize { get; private set; }
 
-    // The execution modes of a geometry stage (section 3.6 of the specification, "Execution Mode").
+    // The execution modes of the tessellation stages (section 3.6 of the specification, "Execution Mode"): how the
+    // edges of a patch are divided, which way round its triangles go, points in place of them, and the shape of the patch
+    // (a triangle is ModeTriangles, as for a geometry stage).
+    public const int ModeSpacingEqual = 1;
+    public const int ModeSpacingFractionalEven = 2;
+    public const int ModeSpacingFractionalOdd = 3;
+    public const int ModeVertexOrderCw = 4;
+    public const int ModeVertexOrderCcw = 5;
+    public const int ModePointMode = 10;
+    public const int ModeQuads = 24;
+    public const int ModeIsolines = 25;
+
+    // The execution modes of a geometry stage.
     public const int ModeInputPoints = 19;
     public const int ModeInputLines = 20;
     public const int ModeInputLinesAdjacency = 21;
@@ -94,7 +110,7 @@ internal sealed class SpirvModule
     /// <summary>The execution modes of the stage that are a word alone: what a geometry stage reads (<see cref="ModeTriangles"/>) and what it writes (<see cref="ModeOutputTriangleStrip"/>).</summary>
     public HashSet<int> Modes { get; } = new();
 
-    /// <summary>The most vertices one run of a geometry stage writes (the execution mode OutputVertices), or null.</summary>
+    /// <summary>The most vertices one run of a geometry stage writes, or the control points a hull stage leaves a patch with (the execution mode OutputVertices), or null.</summary>
     public int? OutputVertices { get; private set; }
 
     public SpirvModule(byte[] code)

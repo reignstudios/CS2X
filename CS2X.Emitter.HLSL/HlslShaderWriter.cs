@@ -165,6 +165,9 @@ internal sealed partial class HlslShaderWriter
     private Function? _pixel;
     private Function? _compute;
     private Function? _geometry;
+    private Function? _hull;
+    private Function? _patchConstant;
+    private Function? _domain;
     private IRMethod? _vertexMethod;
     private IRMethod? _pixelMethod;
     private IRMethod? _computeMethod;
@@ -239,6 +242,9 @@ internal sealed partial class HlslShaderWriter
         ReadInitializers();
 
         if (_vertexMethod != null) _vertex = Require(_vertexMethod);
+        if (_patchConstantMethod != null) _patchConstant = Require(_patchConstantMethod);
+        if (_hullMethod != null) _hull = Require(_hullMethod);
+        if (_domainMethod != null) _domain = Require(_domainMethod);
         if (_geometryMethod != null) _geometry = Require(_geometryMethod);
         if (_pixelMethod != null) _pixel = Require(_pixelMethod);
         if (_computeMethod != null) _compute = Require(_computeMethod);
@@ -512,6 +518,33 @@ internal sealed partial class HlslShaderWriter
                 _geometryMethod = method;
                 _geometryMarked = marked;
             }
+            if (Has(marked.Attributes, "Hull"))
+            {
+                if (_hullMethod != null && !ReferenceEquals(_hullMethod, method))
+                {
+                    throw Error($"'{_hullMethod.Name}' and '{method.Name}' are both marked [Hull]. A shader has one hull function.");
+                }
+                _hullMethod = method;
+                _hullMarked = marked;
+            }
+            if (Has(marked.Attributes, "PatchConstant"))
+            {
+                if (_patchConstantMethod != null && !ReferenceEquals(_patchConstantMethod, method))
+                {
+                    throw Error($"'{_patchConstantMethod.Name}' and '{method.Name}' are both marked [PatchConstant]. A shader has one patch constant function.");
+                }
+                _patchConstantMethod = method;
+                _patchConstantMarked = marked;
+            }
+            if (Has(marked.Attributes, "Domain"))
+            {
+                if (_domainMethod != null && !ReferenceEquals(_domainMethod, method))
+                {
+                    throw Error($"'{_domainMethod.Name}' and '{method.Name}' are both marked [Domain]. A shader has one domain function.");
+                }
+                _domainMethod = method;
+                _domainMarked = marked;
+            }
         }
         if (_vertexMethod == null && _pixelMethod == null && _computeMethod == null)
         {
@@ -525,15 +558,331 @@ internal sealed partial class HlslShaderWriter
         {
             throw Error($"it has a geometry function ('{_geometryMethod.Name}') and no vertex function. A geometry function reads the vertices the vertex function of its shader returns: write that function in the shader too.");
         }
-        foreach (IRMethod? method in new[] { _vertexMethod, _pixelMethod, _computeMethod, _geometryMethod })
+        if (_hullMethod != null || _patchConstantMethod != null || _domainMethod != null)
+        {
+            if (_computeMethod != null)
+            {
+                throw Error($"it has a compute function ('{_computeMethod.Name}') and functions of the tessellation stages. A compute function draws nothing and is a pipeline by itself: write it in a shader of its own.");
+            }
+            if (_hullMethod == null || _patchConstantMethod == null || _domainMethod == null)
+            {
+                string missing = _hullMethod == null ? "no hull function ([Hull])" : _patchConstantMethod == null ? "no patch constant function ([PatchConstant])" : "no domain function ([Domain])";
+                throw Error($"it has {missing}. A shader that tessellates has the three together: the hull function returns the control points of a patch, the patch constant function its tessellation factors, and the domain function the vertices.");
+            }
+            if (_vertexMethod == null)
+            {
+                throw Error($"it has a hull function ('{_hullMethod.Name}') and no vertex function. A hull function reads the control points the vertex function of its shader returns: write that function in the shader too.");
+            }
+        }
+        foreach (IRMethod? method in new[] { _vertexMethod, _pixelMethod, _computeMethod, _geometryMethod, _hullMethod, _patchConstantMethod, _domainMethod })
         {
             if (method == null) continue;
             if (method.IsAbstract || method.Body == null) throw Error($"the stage function '{method.Name}' has no body in this class.");
             if (method.IsStatic || method.DeclaringType.Kind != IRTypeKind.Class) throw Error($"the stage function '{method.Name}' must be a method of the shader, not a static one.");
         }
         if (_computeMethod != null) ReadCompute(_computeMethod);
+        if (_hullMethod != null) ReadTessellation();
         if (_geometryMethod != null) ReadGeometry(_geometryMethod);
     }
+
+    // ---- Tessellation: the hull function, the patch constant function and the domain function ----
+
+    private IRMethod? _hullMethod;
+
+    /// <summary>The method that is marked [Hull], which an override need not repeat the attributes of.</summary>
+    private IRMethod? _hullMarked;
+
+    private IRMethod? _patchConstantMethod;
+
+    private IRMethod? _patchConstantMarked;
+
+    private IRMethod? _domainMethod;
+
+    private IRMethod? _domainMarked;
+
+    /// <summary>The shape of the patch, which the domain function says: 1 a triangle, 2 a quad, 3 an isoline (CS2X.PatchDomain, ShaderPatchDomain).</summary>
+    private int _patchDomain;
+
+    /// <summary>How the edges of the patch are divided, which the hull function says (CS2X.Partitioning, ShaderPartitioning).</summary>
+    private int _partitioning;
+
+    /// <summary>What the patch is tessellated into, which the hull function says: 1 points, 2 lines, 3 triangles that go clockwise, 4 triangles that go the other way (CS2X.OutputTopology).</summary>
+    private int _outputTopology;
+
+    /// <summary>The control points the patch has when the hull function is given it, and when it leaves it.</summary>
+    private int _inputControlPoints;
+
+    private int _outputControlPoints;
+
+    /// <summary>The most control points a patch has in Direct3D and in Vulkan (maxTessellationPatchSize).</summary>
+    private const int MostControlPoints = 32;
+
+    /// <summary>What a parameter of a function of the tessellation stages is.</summary>
+    private enum PatchValue
+    {
+        /// <summary>The control points of the patch: an array.</summary>
+        ControlPoints,
+
+        /// <summary>The number of the control point a hull function returns.</summary>
+        OutputControlPointId,
+
+        /// <summary>The number of the patch.</summary>
+        PrimitiveId,
+
+        /// <summary>Where in the patch a domain function makes its vertex.</summary>
+        DomainLocation,
+
+        /// <summary>What the patch constant function returned.</summary>
+        Constants
+    }
+
+    private readonly Dictionary<IRParameter, PatchValue> _patchValues = new();
+
+    /// <summary>The parameters that are the control points of a patch: how many they are, and whether they are what the hull function returned.</summary>
+    private readonly Dictionary<IRParameter, (int Count, bool Returned)> _patches = new();
+
+    /// <summary>The attributes of a parameter of a stage function: an override need not repeat those of what it overrides.</summary>
+    private static IReadOnlyList<IRAttribute> AttributesOf(IRParameter parameter, IRMethod? marked)
+    {
+        if (parameter.Attributes.Count == 0 && marked != null && parameter.Index < marked.Parameters.Count) return marked.Parameters[parameter.Index].Attributes;
+        return parameter.Attributes;
+    }
+
+    private static string DomainWord(int domain) => domain switch { 1 => "tri", 2 => "quad", _ => "isoline" };
+
+    private static string DomainName(int domain) => domain switch { 1 => "a triangle", 2 => "a quad", _ => "an isoline" };
+
+    private static string PartitioningWord(int partitioning) => partitioning switch { 1 => "integer", 2 => "fractional_even", 3 => "fractional_odd", _ => "pow2" };
+
+    private static string TopologyWord(int topology) => topology switch { 1 => "point", 2 => "line", 3 => "triangle_cw", _ => "triangle_ccw" };
+
+    /// <summary>The parameters of a function of the tessellation stages, each with what it is, and the control points among them (or null).</summary>
+    private IRParameter? ReadPatchParameters(IRMethod method, IRMethod? marked, string words, IRType controlPoint, string source, bool isHull, bool isDomain, out int controlPoints)
+    {
+        IRParameter? patch = null;
+        controlPoints = 0;
+        var seen = new HashSet<PatchValue>();
+        foreach (IRParameter parameter in method.Parameters)
+        {
+            IReadOnlyList<IRAttribute> attributes = AttributesOf(parameter, marked);
+            PatchValue value;
+            if (parameter.Type.Kind == IRTypeKind.Array)
+            {
+                value = PatchValue.ControlPoints;
+                int count = Attribute(attributes, "ArrayLength")?.Int32(0) ?? 0;
+                if (parameter.RefKind != IRRefKind.None || count < 1 || count > MostControlPoints)
+                {
+                    throw Error($"parameter '{parameter.Name}' of the {words} '{method.Name}' is the control points it reads: an array that is passed by value and says how many a patch has by its length, [ArrayLength(n)] with n from 1 to {MostControlPoints}.");
+                }
+                if (!ReferenceEquals(parameter.Type.ElementType, controlPoint))
+                {
+                    throw Error($"the {words} '{method.Name}' reads control points of '{parameter.Type.ElementType?.Name}', and the {source} returns '{controlPoint.Name}'. The {words} reads the control points as the {source} returns them: the array is one of that struct.");
+                }
+                patch = parameter;
+                controlPoints = count;
+            }
+            else if (isHull && Has(attributes, "OutputControlPointId"))
+            {
+                value = PatchValue.OutputControlPointId;
+                if (!IsUInt(parameter)) throw Error($"parameter '{parameter.Name}' of the {words} '{method.Name}' is [OutputControlPointId], which is one uint that is passed by value.");
+            }
+            else if (Has(attributes, "PrimitiveId"))
+            {
+                value = PatchValue.PrimitiveId;
+                if (!IsUInt(parameter)) throw Error($"parameter '{parameter.Name}' of the {words} '{method.Name}' is [PrimitiveId], which is one uint that is passed by value.");
+            }
+            else if (isDomain && Has(attributes, "DomainLocation"))
+            {
+                value = PatchValue.DomainLocation;
+                bool right = parameter.RefKind == IRRefKind.None && HlslLayout.TryValueType(parameter.Type, out ShaderValueType place) && place.Scalar == ShaderScalarType.Float && !place.IsMatrix && place.Columns == (_patchDomain == 1 ? 3 : 2);
+                if (!right) throw Error($"parameter '{parameter.Name}' of the {words} '{method.Name}' is [DomainLocation], where in the patch the vertex is: in {DomainName(_patchDomain)} a {(_patchDomain == 1 ? "Float3" : "Float2")} that is passed by value.");
+            }
+            else if (isDomain && parameter.Type.Kind == IRTypeKind.Struct && Has(parameter.Type.Attributes, "PatchConstant"))
+            {
+                value = PatchValue.Constants;
+                if (parameter.RefKind != IRRefKind.None || !ReferenceEquals(parameter.Type, _patchConstantMethod!.ReturnType))
+                {
+                    throw Error($"parameter '{parameter.Name}' of the {words} '{method.Name}' is what the patch constant function returned: the struct '{_patchConstantMethod!.ReturnType.Name}' that '{_patchConstantMethod.Name}' returns, passed by value.");
+                }
+            }
+            else
+            {
+                throw Error($"parameter '{parameter.Name}' of the {words} '{method.Name}' is nothing a {words} is given: {(isHull ? "the control points it reads (an array with [ArrayLength]), a uint marked [OutputControlPointId] or a uint marked [PrimitiveId]" : isDomain ? "where in the patch the vertex is ([DomainLocation]), the control points (an array with [ArrayLength]), what the patch constant function returned or a uint marked [PrimitiveId]" : "the control points it reads (an array with [ArrayLength]) or a uint marked [PrimitiveId]")}.");
+            }
+            if (!seen.Add(value)) throw Error($"more than one parameter of the {words} '{method.Name}' is {(value == PatchValue.ControlPoints ? "an array of control points" : value == PatchValue.Constants ? "what the patch constant function returned" : "[" + value + "]")}.");
+            _patchValues[parameter] = value;
+            if (value == PatchValue.ControlPoints) _patches[parameter] = (controlPoints, isDomain);
+        }
+
+        // What the function overrides takes the same: "base.Hull(patch, index)" is a function of its own.
+        if (method.VirtualSlot >= 0)
+        {
+            foreach (IRType type in _chain)
+            {
+                foreach (IRMethod overridden in type.Methods)
+                {
+                    if (ReferenceEquals(overridden, method) || overridden.VirtualSlot != method.VirtualSlot || overridden.IsStatic || overridden.Parameters.Count != method.Parameters.Count) continue;
+                    for (int i = 0; i < method.Parameters.Count; i++)
+                    {
+                        _patchValues[overridden.Parameters[i]] = _patchValues[method.Parameters[i]];
+                        if (_patches.TryGetValue(method.Parameters[i], out (int Count, bool Returned) points)) _patches[overridden.Parameters[i]] = points;
+                    }
+                }
+            }
+        }
+        return patch;
+    }
+
+    private static bool IsUInt(IRParameter parameter) => parameter.RefKind == IRRefKind.None && parameter.Type.Kind == IRTypeKind.Primitive && parameter.Type.Primitive == IRPrimitive.UInt32;
+
+    /// <summary>
+    /// The three functions of a shader that tessellates: the version has them (HLSL 5.0 is
+    /// the language of Direct3D 11, the first that tessellates), each has the form of its
+    /// kind, and they fit each other: the hull function and the patch constant function read
+    /// what the vertex function returns, the domain function reads what the two return, and
+    /// the factors are those of the shape the domain function names. Vulkan tessellates only
+    /// on a device with the feature for it, so there the build has to name the extension.
+    /// </summary>
+    private void ReadTessellation()
+    {
+        IRMethod hull = _hullMethod!;
+        IRMethod constant = _patchConstantMethod!;
+        IRMethod domain = _domainMethod!;
+        if (!_version.IsAtLeast(5, 0))
+        {
+            throw Error($"it has a hull function ('{hull.Name}'). HLSL {_version.Name} has none: HLSL 5.0 is the first that tessellates.");
+        }
+        if (_api == ShaderApi.Vulkan && !_extensions.Contains(HlslExtensions.VulkanTessellation))
+        {
+            throw Error($"it has a hull function ('{hull.Name}') and a domain function ('{domain.Name}'). Vulkan runs them only on a device that has the feature tessellationShader, which not all graphics hardware has. Draw without them, or {HlslExtensions.Hint(HlslExtensions.VulkanTessellation)}");
+        }
+
+        // The shape, and how it is tessellated.
+        _patchDomain = Attribute(_domainMarked!.Attributes, "Domain")!.Int32(0);
+        if (_patchDomain < 1 || _patchDomain > 3) throw Error($"the domain function '{domain.Name}' does not say the shape of its patch: [Domain(PatchDomain.Triangle)], or Quad or Isoline.");
+        IRAttribute attribute = Attribute(_hullMarked!.Attributes, "Hull")!;
+        _partitioning = attribute.NamedArguments.TryGetValue("Partitioning", out object? divided) ? Convert.ToInt32(divided, CultureInfo.InvariantCulture) : 0;
+        _outputTopology = attribute.NamedArguments.TryGetValue("OutputTopology", out object? made) ? Convert.ToInt32(made, CultureInfo.InvariantCulture) : 0;
+        _outputControlPoints = attribute.NamedArguments.TryGetValue("OutputControlPoints", out object? points) ? Convert.ToInt32(points, CultureInfo.InvariantCulture) : 0;
+        if (_partitioning < 1 || _partitioning > 4) throw Error($"the hull function '{hull.Name}' does not say how the edges of its patch are divided: [Hull(Partitioning = Partitioning.Integer, ...)], or FractionalEven, FractionalOdd or Pow2.");
+        if (_outputTopology < 1 || _outputTopology > 4) throw Error($"the hull function '{hull.Name}' does not say what its patch is tessellated into: [Hull(OutputTopology = OutputTopology.TriangleCW, ...)], or TriangleCCW, Line or Point.");
+        if (_outputControlPoints < 1 || _outputControlPoints > MostControlPoints)
+        {
+            throw Error($"the hull function '{hull.Name}' does not say the control points its patch has when it leaves the function: [Hull(OutputControlPoints = n, ...)], with n from 1 to {MostControlPoints}.");
+        }
+        bool lines = _patchDomain == 3;
+        if (lines ? _outputTopology is 3 or 4 : _outputTopology == 2)
+        {
+            throw Error(lines
+                ? $"the hull function '{hull.Name}' tessellates into triangles (OutputTopology.{(_outputTopology == 3 ? "TriangleCW" : "TriangleCCW")}), and the domain function '{domain.Name}' says the patch is an isoline, which is tessellated into lines: OutputTopology.Line, or Point."
+                : $"the hull function '{hull.Name}' tessellates into lines (OutputTopology.Line), and the domain function '{domain.Name}' says the patch is {DomainName(_patchDomain)}, which is tessellated into triangles: OutputTopology.TriangleCW or TriangleCCW, or Point.");
+        }
+        if (_api == ShaderApi.Vulkan && _partitioning == 4)
+        {
+            throw Error($"the hull function '{hull.Name}' has Partitioning.Pow2, which Direct3D alone has: Vulkan divides an edge into a whole number of parts (Integer) or with two parts that grow (FractionalEven, FractionalOdd).");
+        }
+
+        // The hull function: one control point from the control points the vertex function returned.
+        IRType vertex = _vertexMethod!.ReturnType;
+        if (hull.ReturnType.Kind != IRTypeKind.Struct || hull.ReturnType.NativeName != null || !Has(hull.ReturnType.Attributes, "VertexOutPixelIn"))
+        {
+            throw Error($"the hull function '{hull.Name}' returns no control point: a hull function returns one control point of its patch, a struct marked [VertexOutPixelIn], which the domain function reads.");
+        }
+        if (ReadPatchParameters(hull, _hullMarked, "hull function", vertex, "vertex function", isHull: true, isDomain: false, out _inputControlPoints) == null)
+        {
+            throw Error($"the hull function '{hull.Name}' reads no control points: one of its parameters is an array of what the vertex function returns, with [ArrayLength].");
+        }
+
+        // The patch constant function: what is one for the patch.
+        IRType constants = constant.ReturnType;
+        if (constants.Kind != IRTypeKind.Struct || constants.NativeName != null || !Has(constants.Attributes, "PatchConstant"))
+        {
+            throw Error($"the patch constant function '{constant.Name}' returns no factors: it returns what is one for the whole patch, a struct marked [PatchConstant].");
+        }
+        if (ReadPatchParameters(constant, _patchConstantMarked, "patch constant function", vertex, "vertex function", isHull: false, isDomain: false, out int read) != null && read != _inputControlPoints)
+        {
+            throw Error($"the patch constant function '{constant.Name}' reads a patch of {read} control points, and the hull function '{hull.Name}' one of {_inputControlPoints}. They read the same patch.");
+        }
+        ReadFactors(constants, domain);
+
+        // The domain function: a vertex from the control points the hull function returned.
+        if (domain.ReturnType.Kind != IRTypeKind.Struct || domain.ReturnType.NativeName != null || !Has(domain.ReturnType.Attributes, "VertexOutPixelIn"))
+        {
+            throw Error($"the domain function '{domain.Name}' returns no vertex: a domain function returns the vertex, as a vertex function does, a struct marked [VertexOutPixelIn].");
+        }
+        if (ReadPatchParameters(domain, _domainMarked, "domain function", hull.ReturnType, "hull function", isHull: false, isDomain: true, out int given) != null && given != _outputControlPoints)
+        {
+            throw Error($"the domain function '{domain.Name}' reads a patch of {given} control points, and the hull function '{hull.Name}' returns {_outputControlPoints} ([Hull(OutputControlPoints = {_outputControlPoints})]).");
+        }
+    }
+
+    /// <summary>
+    /// The factors a patch constant function returns are those of the shape of the patch: a
+    /// triangle has three edges and one inside, a quad four edges and two insides, and an
+    /// isoline two numbers (how many lines, and the parts of each) and no inside.
+    /// </summary>
+    private void ReadFactors(IRType constants, IRMethod domain)
+    {
+        int edges = -1;
+        int insides = -1;
+        foreach (IRField field in constants.Fields)
+        {
+            bool ofEdges = Has(field.Attributes, "TessFactor");
+            bool ofInside = Has(field.Attributes, "InsideTessFactor");
+            if (!ofEdges && !ofInside) continue;
+            bool floats = field.Type.Kind == IRTypeKind.Array ? field.Type.ElementType is { Kind: IRTypeKind.Primitive, Primitive: IRPrimitive.Single } : field.Type is { Kind: IRTypeKind.Primitive, Primitive: IRPrimitive.Single };
+            int length = field.Type.Kind == IRTypeKind.Array ? Attribute(field.Attributes, "ArrayLength")?.Int32(0) ?? 0 : 0;
+            if (!floats || (ofEdges && ofInside) || (ofEdges ? edges : insides) >= 0)
+            {
+                throw Error($"field '{field.Name}' of '{constants.Name}', which the patch constant function returns, is no tessellation factors: one field is marked [TessFactor] and one at most [InsideTessFactor], and each is a float or an array of float.");
+            }
+            if (ofEdges) edges = length;
+            else insides = length;
+        }
+        int wantedEdges = _patchDomain == 1 ? 3 : _patchDomain == 2 ? 4 : 2;
+        int wantedInsides = _patchDomain == 1 ? 0 : _patchDomain == 2 ? 2 : -1;
+        if (edges != wantedEdges || insides != wantedInsides)
+        {
+            string wanted = _patchDomain switch
+            {
+                1 => "the factors of its three edges ([TessFactor, ArrayLength(3)] on an array of float) and the factor of its inside ([InsideTessFactor] on a float)",
+                2 => "the factors of its four edges ([TessFactor, ArrayLength(4)] on an array of float) and the two factors of its inside ([InsideTessFactor, ArrayLength(2)] on an array of float)",
+                _ => "two factors, how many lines and the parts of each ([TessFactor, ArrayLength(2)] on an array of float), and none of an inside"
+            };
+            throw Error($"'{constants.Name}', which the patch constant function returns, has not the tessellation factors of {DomainName(_patchDomain)}, which is what the domain function '{domain.Name}' says the patch is: {DomainName(_patchDomain)} has {wanted}.");
+        }
+    }
+
+    /// <summary>How a parameter of a function of the tessellation stages is written: "InputPatch&lt;Control, 3&gt; patch", "uint index : SV_OutputControlPointID".</summary>
+    private string PatchParameter(IRParameter parameter, string name)
+    {
+        switch (_patchValues[parameter])
+        {
+            case PatchValue.ControlPoints:
+                (int count, bool returned) = _patches[parameter];
+                return $"{(returned ? "const OutputPatch" : "InputPatch")}<{TypeName(parameter.Type.ElementType!)}, {count.ToString(CultureInfo.InvariantCulture)}> {name}";
+            case PatchValue.OutputControlPointId:
+                return $"uint {name} : SV_OutputControlPointID";
+            case PatchValue.PrimitiveId:
+                return $"uint {name} : SV_PrimitiveID";
+            case PatchValue.DomainLocation:
+                return $"{TypeName(parameter.Type)} {name} : SV_DomainLocation";
+            default:
+                return $"{TypeName(parameter.Type)} {name}";
+        }
+    }
+
+    /// <summary>How many control points an array of them has that is a parameter of a function of the tessellation stages, or 0.</summary>
+    private int ControlPointsOf(IRParameter parameter) => _patches.TryGetValue(parameter, out (int Count, bool Returned) points) ? points.Count : 0;
+
+    /// <summary>True for the parameter of a domain function that is what the patch constant function returned.</summary>
+    private bool IsConstants(IRParameter parameter) => _patchValues.TryGetValue(parameter, out PatchValue value) && value == PatchValue.Constants;
+
+    /// <summary>True for a parameter of a function of the tessellation stages, or of what such a function overrides.</summary>
+    private bool IsOfPatch(IRParameter parameter) => _patchValues.ContainsKey(parameter);
+
+    /// <summary>What a patch is tessellated into, as the file of a shader says it.</summary>
+    private ShaderPrimitive TessellatedPrimitive => _outputTopology switch { 1 => ShaderPrimitive.Points, 2 => ShaderPrimitive.Lines, _ => ShaderPrimitive.Triangles };
 
     // ---- The geometry function -------------------------------------------------------------------
 
@@ -626,9 +975,15 @@ internal sealed partial class HlslShaderWriter
                 {
                     throw Error($"parameter '{parameter.Name}' of the geometry function '{method.Name}' is the vertices it reads: an array that is passed by value and says its primitive by its length, [ArrayLength(1)] for a point, 2 for a line, 3 for a triangle, 4 for a line with the two points beside it and 6 for a triangle with the three points beside it.");
                 }
-                if (!ReferenceEquals(parameter.Type.ElementType, _vertexMethod!.ReturnType))
+                IRMethod before = _domainMethod ?? _vertexMethod!;
+                string beforeWords = _domainMethod != null ? "domain function" : "vertex function";
+                if (!ReferenceEquals(parameter.Type.ElementType, before.ReturnType))
                 {
-                    throw Error($"the geometry function '{method.Name}' reads vertices of '{parameter.Type.ElementType?.Name}', and the vertex function '{_vertexMethod.Name}' returns '{_vertexMethod.ReturnType.Name}'. A geometry function reads the vertices as the vertex function returns them: the array is one of that struct.");
+                    throw Error($"the geometry function '{method.Name}' reads vertices of '{parameter.Type.ElementType?.Name}', and the {beforeWords} '{before.Name}' returns '{before.ReturnType.Name}'. A geometry function reads the vertices as the {beforeWords} returns them: the array is one of that struct.");
+                }
+                if (_domainMethod != null && PrimitiveOf(vertices).Primitive != TessellatedPrimitive)
+                {
+                    throw Error($"the geometry function '{method.Name}' reads {(vertices == 1 ? "points" : vertices == 2 ? "lines" : vertices == 3 ? "triangles" : "primitives of " + vertices + " vertices")} ([ArrayLength({vertices})]), and the hull function '{_hullMethod!.Name}' tessellates its patch into {(_outputTopology == 1 ? "points: [ArrayLength(1)]" : _outputTopology == 2 ? "lines: [ArrayLength(2)]" : "triangles: [ArrayLength(3)]")}.");
                 }
                 _geometryVertices = parameter;
                 _geometryVertexCount = vertices;
@@ -764,6 +1119,11 @@ internal sealed partial class HlslShaderWriter
         Mark(_pixel, ShaderStages.Pixel);
         Mark(_compute, ShaderStages.Compute);
         Mark(_geometry, ShaderStages.Geometry);
+
+        // The patch constant function is part of the hull stage.
+        Mark(_hull, ShaderStages.Hull);
+        Mark(_patchConstant, ShaderStages.Hull);
+        Mark(_domain, ShaderStages.Domain);
     }
 
     private void Mark(Function? entry, ShaderStages stage)
@@ -1043,7 +1403,7 @@ internal sealed partial class HlslShaderWriter
     private void CheckStorage()
     {
         if (_api != ShaderApi.Vulkan) return;
-        foreach ((Function? entry, ShaderStages flag, string words) in new[] { (_vertex, ShaderStages.Vertex, "vertex"), (_geometry, ShaderStages.Geometry, "geometry"), (_pixel, ShaderStages.Pixel, "pixel"), (_compute, ShaderStages.Compute, "compute") })
+        foreach ((Function? entry, ShaderStages flag, string words) in new[] { (_vertex, ShaderStages.Vertex, "vertex"), (_hull, ShaderStages.Hull, "hull"), (_domain, ShaderStages.Domain, "domain"), (_geometry, ShaderStages.Geometry, "geometry"), (_pixel, ShaderStages.Pixel, "pixel"), (_compute, ShaderStages.Compute, "compute") })
         {
             if (entry == null) continue;
             foreach (bool image in new[] { false, true })
@@ -1072,6 +1432,15 @@ internal sealed partial class HlslShaderWriter
     /// function could write it may not even read there. No extension of the target names those
     /// features yet, so both are refused.
     /// </summary>
+    /// <summary>The first of the stages before the pixel stage that is among these, in words.</summary>
+    private static string StageWord(ShaderStages stages)
+    {
+        if ((stages & ShaderStages.Vertex) != 0) return "vertex";
+        if ((stages & ShaderStages.Hull) != 0) return "hull";
+        if ((stages & ShaderStages.Domain) != 0) return "domain";
+        return "geometry";
+    }
+
     private void PlaceWritten()
     {
         var written = _fieldOrder.Where(field => field.Kind == FieldKind.Image || (field.Kind == FieldKind.Elements && field.Writes)).ToList();
@@ -1080,15 +1449,16 @@ internal sealed partial class HlslShaderWriter
         foreach (ShaderField field in written)
         {
             string what = field.Kind == FieldKind.Image ? "the texture" : "the buffer";
-            if (_api == ShaderApi.Vulkan && (field.Stages & (ShaderStages.Vertex | ShaderStages.Geometry | ShaderStages.Pixel)) != 0)
+            const ShaderStages BeforePixel = ShaderStages.Vertex | ShaderStages.Hull | ShaderStages.Domain | ShaderStages.Geometry;
+            if (_api == ShaderApi.Vulkan && (field.Stages & (BeforePixel | ShaderStages.Pixel)) != 0)
             {
-                string function = (field.Stages & ShaderStages.Vertex) != 0 ? "vertex" : (field.Stages & ShaderStages.Geometry) != 0 ? "geometry" : "pixel";
-                string feature = (field.Stages & (ShaderStages.Vertex | ShaderStages.Geometry)) != 0 ? "vertexPipelineStoresAndAtomics" : "fragmentStoresAndAtomics";
+                string function = (field.Stages & BeforePixel) != 0 ? StageWord(field.Stages & BeforePixel) : "pixel";
+                string feature = (field.Stages & BeforePixel) != 0 ? "vertexPipelineStoresAndAtomics" : "fragmentStoresAndAtomics";
                 throw Error($"the {function} function uses {what} '{field.Name}', which a shader writes. Vulkan lets a {function} function use one only on a device with the feature {feature}, which not all graphics hardware has, and CS2X has no extension for it yet.{(field.Kind == FieldKind.Elements ? " A buffer the function only reads is a StructuredBuffer, which every device takes." : "")}");
             }
-            if (_api != ShaderApi.Vulkan && _apiVersion.Major == 11 && (field.Stages & (ShaderStages.Vertex | ShaderStages.Geometry)) != 0)
+            if (_api != ShaderApi.Vulkan && _apiVersion.Major == 11 && (field.Stages & BeforePixel) != 0)
             {
-                string function = (field.Stages & ShaderStages.Vertex) != 0 ? "vertex" : "geometry";
+                string function = StageWord(field.Stages & BeforePixel);
                 throw Error($"the {function} function uses {what} '{field.Name}', which a shader writes. Direct3D 11 lets a pixel function write and no {function} function (that came with Direct3D 11.1); a {function} function writes in a build for Direct3D 12 (--target d3d-12).");
             }
         }
@@ -1309,6 +1679,41 @@ internal sealed partial class HlslShaderWriter
         {
             stages.Add(new ShaderStageInfo { Stage = ShaderStage.Vertex, Program = stages.Count, EntryPoint = _vertex.Name, Profile = _version.VertexProfile, LanguageVersion = _version.VertexStandard.Version, Literals = Array.Empty<ShaderLiteral>() });
         }
+        if (_hull != null)
+        {
+            stages.Add(new ShaderStageInfo
+            {
+                Stage = ShaderStage.Hull,
+                Program = stages.Count,
+                EntryPoint = _hull.Name,
+                Profile = _version.HullProfile,
+                LanguageVersion = _version.Standard.Version,
+                Literals = Array.Empty<ShaderLiteral>(),
+                InputControlPoints = _inputControlPoints,
+                OutputControlPoints = _outputControlPoints,
+                InputPrimitive = ShaderPrimitive.Patches,
+                OutputPrimitive = TessellatedPrimitive,
+                PatchDomain = (ShaderPatchDomain)_patchDomain,
+                Partitioning = (ShaderPartitioning)_partitioning,
+                Clockwise = _outputTopology == 3
+            });
+        }
+        if (_domain != null)
+        {
+            stages.Add(new ShaderStageInfo
+            {
+                Stage = ShaderStage.Domain,
+                Program = stages.Count,
+                EntryPoint = _domain.Name,
+                Profile = _version.DomainProfile,
+                LanguageVersion = _version.Standard.Version,
+                Literals = Array.Empty<ShaderLiteral>(),
+                InputControlPoints = _outputControlPoints,
+                InputPrimitive = ShaderPrimitive.Patches,
+                OutputPrimitive = TessellatedPrimitive,
+                PatchDomain = (ShaderPatchDomain)_patchDomain
+            });
+        }
         if (_geometry != null)
         {
             stages.Add(new ShaderStageInfo
@@ -1369,6 +1774,11 @@ internal sealed partial class HlslShaderWriter
             int location = 0;
             AddElements(_geometryStream!.Type.TypeArguments[0], StageStruct.Interstage, appended, ref location);
             CheckInterstage(appended.ToArray(), Inputs(_pixelMethod, StageStruct.Interstage), "geometry function", "appends", always: true);
+        }
+        else if (_domainMethod != null && _pixelMethod != null)
+        {
+            // The pixel function reads what the domain function returns.
+            CheckInterstage(Outputs(_domainMethod, StageStruct.Interstage), Inputs(_pixelMethod, StageStruct.Interstage), "domain function", "returns", always: true);
         }
         else if (HasLocations && _vertexMethod != null && _pixelMethod != null)
         {
@@ -1625,6 +2035,8 @@ internal sealed partial class HlslShaderWriter
                     return new Semantic(modern ? "SV_Target" : "COLOR", index, true);
                 case "Depth":
                     return new Semantic(modern ? "SV_Depth" : "DEPTH", 0, false);
+                case "TessFactor": return new Semantic("SV_TessFactor", 0, false);
+                case "InsideTessFactor": return new Semantic("SV_InsideTessFactor", 0, false);
                 case "Normal": return new Semantic("NORMAL", index, true);
                 case "Tangent": return new Semantic("TANGENT", index, true);
                 case "Binormal": return new Semantic("BINORMAL", index, true);
@@ -1746,6 +2158,8 @@ internal sealed partial class HlslShaderWriter
         var text = new StringBuilder();
         text.Append("// ").Append(ShaderName).Append(": HLSL ").Append(_version.Words).Append(", written by CS2X from the class ").Append(_root.Type.FullName).Append(".\n");
         if (_vertex != null) text.Append("// Vertex function: ").Append(_vertex.Name).Append(" (").Append(_version.VertexProfile).Append(").\n");
+        if (_hull != null) text.Append("// Hull function: ").Append(_hull.Name).Append(" (").Append(_version.HullProfile).Append("), with the patch constant function ").Append(_patchConstant!.Name).Append(".\n");
+        if (_domain != null) text.Append("// Domain function: ").Append(_domain.Name).Append(" (").Append(_version.DomainProfile).Append(").\n");
         if (_geometry != null) text.Append("// Geometry function: ").Append(_geometry.Name).Append(" (").Append(_version.GeometryProfile).Append(").\n");
         if (_pixel != null) text.Append("// Pixel function: ").Append(_pixel.Name).Append(" (").Append(_version.PixelProfile).Append(").\n");
         if (_compute != null) text.Append("// Compute function: ").Append(_compute.Name).Append(" (").Append(_version.ComputeProfile).Append(").\n");

@@ -119,7 +119,7 @@ public sealed class GlslTargetTests
                 ShaderStageInfo stage = Assert.Single(binary.Metadata.Stages, each => each.Stage == source.Stage);
                 Assert.Equal("main", stage.EntryPoint);
                 Assert.Equal(language.Directive, stage.Profile);
-                Assert.EndsWith(source.Stage switch { ShaderStage.Vertex => ".vert", ShaderStage.Pixel => ".frag", ShaderStage.Geometry => ".geom", _ => ".comp" }, source.File);
+                Assert.EndsWith(source.Stage switch { ShaderStage.Vertex => ".vert", ShaderStage.Pixel => ".frag", ShaderStage.Geometry => ".geom", ShaderStage.Hull => ".tesc", ShaderStage.Domain => ".tese", _ => ".comp" }, source.File);
             }
         }
     }
@@ -148,12 +148,14 @@ public sealed class GlslTargetTests
                 string? pixel = shader.Sources.FirstOrDefault(source => source.Stage == ShaderStage.Pixel)?.Text;
                 string? compute = shader.Sources.FirstOrDefault(source => source.Stage == ShaderStage.Compute)?.Text;
                 string? geometry = shader.Sources.FirstOrDefault(source => source.Stage == ShaderStage.Geometry)?.Text;
+                string? hull = shader.Sources.FirstOrDefault(source => source.Stage == ShaderStage.Hull)?.Text;
+                string? domain = shader.Sources.FirstOrDefault(source => source.Stage == ShaderStage.Domain)?.Text;
 
                 // Where the source of a version cannot give an input or a color its number, the program does, by the
                 // name and the number the metadata has, before it links: what a program that draws with the shader does.
                 (string Name, int Location)[] inputs = (shader.Metadata.VertexInputs ?? Array.Empty<ShaderElement>()).Select(input => ("in_" + input.Name, input.Location)).ToArray();
                 (string Name, int Location)[] colors = Colors(shader.Metadata);
-                GlProgramResult program = driver.Build(vertex, pixel, language.HasLocations ? null : inputs, language.HasLocations || !language.HasInAndOut ? null : colors, colors.Select(color => color.Name).ToArray(), compute, geometry);
+                GlProgramResult program = driver.Build(vertex, pixel, language.HasLocations ? null : inputs, language.HasLocations || !language.HasInAndOut ? null : colors, colors.Select(color => color.Name).ToArray(), compute, geometry, hull, domain);
 
                 // A shader that asks for an extension is one for the hardware that has it, and this driver may not: one
                 // it refuses is no failure where the driver does not name the extension. (A driver may take an extension
@@ -741,6 +743,17 @@ public sealed class GlslTargetTests
     public void What_no_geometry_function_can_be_is_refused_as_the_HLSL_target_refuses_it()
     {
         foreach (string version in new[] { "glsl-1.50", "glsl-es-3.10", "glsl-es-3.20", "glsl-4.60" }) AssertReportsExactly("Diagnostics/Geometry", version);
+    }
+
+    /// <summary>
+    /// What a hull function, a patch constant function and a domain function cannot be, in the versions that have them: the lines the HLSL target reports, with the same errors.
+    /// GLSL ES 3.10 has them by an extension the build names, so the analyzer reports there what it reports for the other versions.
+    /// (One shader of the project has a compute function beside them, which GLSL has from 4.30 on.)
+    /// </summary>
+    [Fact]
+    public void What_no_hull_and_no_domain_function_can_be_is_refused_as_the_HLSL_target_refuses_it()
+    {
+        foreach (string version in new[] { "glsl-4.30", "glsl-es-3.10", "glsl-es-3.20", "glsl-4.60" }) AssertReportsExactly("Diagnostics/Tessellation", version);
     }
 
     /// <summary>What a buffer of elements and a texture that is written cannot be, in the versions that have them: the lines the HLSL target reports, with the same errors.</summary>

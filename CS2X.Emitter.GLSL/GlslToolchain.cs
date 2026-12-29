@@ -107,6 +107,8 @@ public static class GlslToolchain
         ShaderStage.Vertex => "vertex",
         ShaderStage.Pixel => "fragment",
         ShaderStage.Geometry => "geometry",
+        ShaderStage.Hull => "tesscontrol",
+        ShaderStage.Domain => "tesseval",
         _ => "compute"
     };
 

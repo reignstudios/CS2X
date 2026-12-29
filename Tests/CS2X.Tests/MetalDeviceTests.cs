@@ -80,6 +80,15 @@ public sealed class MetalDeviceTests
 
         /// <summary>Whether the constants start with the values the class gives them, which the metadata has.</summary>
         public bool Defaults { get; set; }
+
+        /// <summary>
+        /// For a shader with a domain function, what a program gives Metal for the one patch that is drawn: the factors
+        /// (those of the edges, then those of the inside; all 1 where a test names none), the way its triangles turn
+        /// ("cw" or "ccw") and how an edge is divided ("integer", "pow2", "odd" or "even").
+        /// </summary>
+        public float[]? Factors { get; set; }
+        public string? Winding { get; set; }
+        public string? Partition { get; set; }
     }
 
     private sealed record Member(string Path, int Offset, string Type, int ArrayLength, int Stride);
@@ -101,6 +110,10 @@ public sealed class MetalDeviceTests
         public List<Binding> Bindings { get; } = new();
         public Dictionary<int, float[]> Pixels { get; } = new();
         public bool Pipeline;
+
+        /// <summary>What Metal says of a domain function: the shape of its patch ("triangle" or "quad") and its control points; "" and 0 for a vertex function.</summary>
+        public string PatchShape = "";
+        public int PatchControlPoints;
 
         /// <summary>What a compute function wrote, by the number the list gave each buffer and texture.</summary>
         public Dictionary<int, byte[]> Bytes { get; } = new();
@@ -215,9 +228,13 @@ public sealed class MetalDeviceTests
         var list = new List<string>();
 
         // The library of each stage, from the file of the shader, under the name the metadata gives its function.
-        foreach (ShaderStage stage in new[] { ShaderStage.Vertex, ShaderStage.Pixel })
+        // (The domain function of a patch is the vertex function of a pipeline of Metal.)
+        bool tessellates = metadata.TryGetStage(ShaderStage.Domain, out ShaderStageInfo domain);
+        ShaderStage first = tessellates ? ShaderStage.Domain : ShaderStage.Vertex;
+        int corners = tessellates ? domain.InputControlPoints : 3;
+        foreach (ShaderStage stage in new[] { first, ShaderStage.Pixel })
         {
-            string word = stage == ShaderStage.Vertex ? "vertex" : "fragment";
+            string word = stage == ShaderStage.Pixel ? "fragment" : "vertex";
             string file = Path.Combine(folder, word + ".metallib");
             if (binary.TryGetProgram(stage, out byte[] code))
             {
@@ -242,21 +259,21 @@ public sealed class MetalDeviceTests
 
         // The vertices: one buffer for each stream, at the indexes from 30 down, which no shader of the tests has a buffer at.
         var stored = new HashSet<string>(StringComparer.Ordinal);
-        if (binary.TryGetProgram(ShaderStage.Vertex, out _))
+        if (binary.TryGetProgram(first, out _))
         {
             foreach (IGrouping<int, ShaderElement> stream in metadata.VertexInputs.Where(element => element.Location >= 0).GroupBy(element => element.Stream))
             {
                 int index = 30 - stream.Key;
                 int stride = stream.Max(element => element.Offset + (element.Type.ComponentCount * 4));
-                var bytes = new byte[stride * 3];
+                var bytes = new byte[stride * corners];
                 foreach (ShaderElement element in stream)
                 {
                     list.Add($"attribute\t{Number(element.Location)}\t{FormatOf(element.Type)}\t{Number(element.Offset)}\t{Number(index)}");
                     if (!inputs.Vertex.TryGetValue(element.Name, out float[]? numbers)) continue;
                     stored.Add("vertex " + element.Name);
                     int count = element.Type.ComponentCount;
-                    Assert.True(numbers.Length == count || numbers.Length == count * 3, $"'{element.Name}' has {count} numbers, or as many for each of the three corners.");
-                    for (int corner = 0; corner < 3; corner++)
+                    Assert.True(numbers.Length == count || numbers.Length == count * corners, $"'{element.Name}' has {count} numbers, or as many for each of the {corners} corners.");
+                    for (int corner = 0; corner < corners; corner++)
                     {
                         for (int part = 0; part < count; part++)
                         {
@@ -335,6 +352,10 @@ public sealed class MetalDeviceTests
         ShaderElement[] colorsOut = metadata.PixelOutputs.Where(element => element.Location >= 0).ToArray();
         list.Add("colors\t" + Number(colorsOut.Length == 0 ? 1 : colorsOut.Max(element => element.Location) + 1));
         if (metadata.PixelOutputs.Any(element => element.Location < 0)) list.Add("depth");
+        if (inputs.Factors != null) list.Add("factors\t" + string.Join("\t", inputs.Factors.Select(factor => factor.ToString("R", CultureInfo.InvariantCulture))));
+        if (inputs.Winding != null) list.Add("winding\t" + inputs.Winding);
+        if (inputs.Partition != null) list.Add("partition\t" + inputs.Partition);
+        Assert.True(tessellates || (inputs.Factors == null && inputs.Winding == null && inputs.Partition == null), $"{shader} has no domain function.");
 
         // Everything a test names is something the shader has: a name that is not one is a mistake of the test.
         foreach (string name in inputs.Constants.Keys) Assert.True(stored.Contains(name), $"{shader} has no constant '{name}'.");
@@ -371,6 +392,10 @@ public sealed class MetalDeviceTests
                     break;
                 case "pipeline":
                     drawn.Pipeline = true;
+                    break;
+                case "patch":
+                    drawn.PatchShape = fields[1];
+                    drawn.PatchControlPoints = int.Parse(fields[2], CultureInfo.InvariantCulture);
                     break;
                 case "attribute":
                     drawn.Attributes.Add(new Attribute(fields[1], int.Parse(fields[2], CultureInfo.InvariantCulture), fields[3]));
@@ -550,15 +575,21 @@ public sealed class MetalDeviceTests
         ShaderMetadata metadata = binary.Metadata;
         string what = $"{project}, {shader}, {version}";
 
-        // The values of a vertex, by the number each has in a vertex descriptor.
-        if (binary.TryGetProgram(ShaderStage.Vertex, out _))
+        // The values of a vertex, or of a control point of a patch, by the number each has in a vertex descriptor.
+        bool tessellates = metadata.TryGetStage(ShaderStage.Domain, out ShaderStageInfo domain);
+        if (binary.TryGetProgram(ShaderStage.Vertex, out _) || tessellates)
         {
             Assert.Equal(
                 metadata.VertexInputs.Where(element => element.Location >= 0).Select(element => new Attribute(element.Name, element.Location, MetalName(element.Type))).OrderBy(each => each.Index),
                 drawn.Attributes.OrderBy(each => each.Index));
         }
 
-        foreach ((ShaderStage stage, string word, ShaderStages flag) in new[] { (ShaderStage.Vertex, "vertex", ShaderStages.Vertex), (ShaderStage.Pixel, "fragment", ShaderStages.Pixel), (ShaderStage.Compute, "compute", ShaderStages.Compute) })
+        // The patch of a domain function: its shape and its control points are what Metal reads from the function itself.
+        (string, int) patch = !tessellates ? ("", 0) : (domain.PatchDomain == ShaderPatchDomain.Quad ? "quad" : "triangle", domain.InputControlPoints);
+        Assert.True(patch == (drawn.PatchShape, drawn.PatchControlPoints), $"{what}: the metadata says the patch {patch}, and Metal ({drawn.PatchShape}, {drawn.PatchControlPoints}).");
+        if (tessellates) Assert.Equal((ShaderPrimitive.Patches, false), (domain.InputPrimitive, binary.TryGetProgram(ShaderStage.Vertex, out _)));
+
+        foreach ((ShaderStage stage, string word, ShaderStages flag) in new[] { (ShaderStage.Vertex, "vertex", ShaderStages.Vertex), (ShaderStage.Domain, "vertex", ShaderStages.Domain), (ShaderStage.Pixel, "fragment", ShaderStages.Pixel), (ShaderStage.Compute, "compute", ShaderStages.Compute) })
         {
             if (!binary.TryGetProgram(stage, out _)) continue;
 
@@ -919,6 +950,104 @@ public sealed class MetalDeviceTests
         float[] detail = { 1f, 0f, 153 / 255f, 1f };
         float[] moved = { 0.25f + 1f, 0.75f + 2f, 1f + 3f, 1f };
         SamePixel("DrawStages, the second color, " + version, detail.Zip(moved, (left, right) => (left * 0.5f) + right).ToArray(), drawn.Pixels[1]);
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // A patch
+    // ---------------------------------------------------------------------------------------------
+
+    /// <summary>The versions with a domain function, which MSL 1.2 is the first to have.</summary>
+    public static IEnumerable<TheoryDataRow<string>> PatchVersions()
+    {
+        return MetalVersion.All.Where(version => version.IsAtLeast(1, 2)).Select(version => new TheoryDataRow<string>(version.Name));
+    }
+
+    /// <summary>
+    /// The shaders of Tests/Shaders/TessellationDraw. The patch lies five units to the left of
+    /// the target, and only the domain function moves its vertices there, by a constant of a
+    /// constant buffer. The pixel function makes a color of what the domain function returned
+    /// and halves the blue number on the back of a triangle.
+    ///
+    /// The corners turn clockwise as Metal sees the target, which is the front of a triangle
+    /// unless a program says otherwise: Plain, which does not tessellate, shows that. The
+    /// triangles of a patch turn the way a program tells the pipeline
+    /// (tessellationOutputWindingOrder), and the word of Metal means what the word of OpenGL
+    /// means, which is the opposite of the one of Direct3D and Vulkan: with
+    /// MTLWindingCounterClockwise the triangles turn as the control points of the patch do
+    /// where the domain function places a vertex by its weights, which is what
+    /// OutputTopology.TriangleCW is on the other targets, and with MTLWindingClockwise, which a
+    /// pipeline has when a program says nothing, they turn the other way.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(PatchVersions))]
+    public void A_domain_function_draws_the_triangles_of_a_patch(string version)
+    {
+        // Every number is a small multiple of 1/16, so a product is exact.
+        float[] vertexColor = { 1f, 0.5f, 1f, 1f };
+        float[] tint = { 0.25f, 2f, 1f, 1f };
+        const float shift = 5f, level = 2f, lift = 0.375f;
+        // Lower left, upper left, lower right; and the corners of the target for a patch of four: lower left, upper left, upper right, lower right.
+        float[] triangle = { -1f - shift, -1f, 0.5f, -1f - shift, 3f, 0.5f, 3f - shift, -1f, 0.5f };
+        float[] square = { -1f - shift, -1f, 0.5f, -1f - shift, 1f, 0.5f, 1f - shift, 1f, 0.5f, 1f - shift, -1f, 0.5f };
+
+        Inputs Scene(float[] corners, float moved)
+        {
+            var inputs = new Inputs { Defaults = true };
+            inputs.Vertex["Position"] = corners;
+            inputs.Vertex["Color"] = vertexColor;
+            inputs.Constants["Frame.Shift"] = new double[] { moved, 0, 0, 0 };
+            inputs.Constants["Frame.Tint"] = tint.Select(number => (double)number).ToArray();
+            inputs.Constants["Frame.Level"] = new double[] { level };
+            inputs.Constants["Frame.Lift"] = new double[] { lift };
+            return inputs;
+        }
+
+        // What the shaders compute, from their C# alone. The two loose constants keep the values of the class, and the one patch is the patch 0.
+        const float scale = 0.5f, fade = 2f, patch = 0f;
+        float red = vertexColor[0] * tint[0];
+        float green = vertexColor[1] * tint[1];
+        float[] Color(float weight, float blue, bool front) => new[] { red, green * weight * fade, blue * (front ? 1f : 0.5f), 1f };
+        float[] plain = Color(scale * 0.75f, lift + 0.25f, front: true);
+        const string project = "TessellationDraw";
+
+        // A triangle that turns clockwise shows its front.
+        SamePixel("Plain, " + version, plain, Draw(project, "Plain", version, Scene(triangle, shift)).Pixels[0]);
+
+        // The same triangle as a patch: with every division, and whatever the factors are, the pixel in the middle is of a
+        // triangle that turns as the patch does, or the other way where the program says so.
+        foreach ((float[]? factors, string? partition) in new[] { (null, null), (new[] { 3f, 4f, 5f, 2f }, "integer"), (new[] { 2.5f, 3.5f, 1.5f, 4.5f }, "odd"), (new[] { 2.5f, 3.5f, 1.5f, 4.5f }, "even"), (new[] { 2f, 4f, 8f, 4f }, "pow2") })
+        {
+            foreach ((string? winding, bool front) in new[] { ((string?)null, false), ("cw", false), ("ccw", true) })
+            {
+                Inputs inputs = Scene(triangle, shift);
+                inputs.Factors = factors;
+                inputs.Partition = partition;
+                inputs.Winding = winding;
+                Drawn drawn = Draw(project, "Draw", version, inputs);
+                Assert.Equal(("triangle", 3), (drawn.PatchShape, drawn.PatchControlPoints));
+                SamePixel($"Draw, {version}, {partition ?? "no"} partition, {winding ?? "no"} winding", Color(scale * level * 0.25f, lift + patch + 0.25f, front), drawn.Pixels[0]);
+            }
+        }
+
+        // A patch of four control points, which is the target.
+        foreach ((string winding, bool front) in new[] { ("cw", false), ("ccw", true) })
+        {
+            Inputs inputs = Scene(square, shift);
+            inputs.Factors = new[] { 2f, 3f, 4f, 5f, 3f, 2f };
+            inputs.Winding = winding;
+            Drawn drawn = Draw(project, "Squares", version, inputs);
+            Assert.Equal(("quad", 4), (drawn.PatchShape, drawn.PatchControlPoints));
+            SamePixel($"Squares, {version}, {winding}", Color(scale * level * 0.125f, lift + 0.5f, front), drawn.Pixels[0]);
+        }
+
+        // Without the shift the patch stays beside the target, and the pixel keeps the color the target was cleared with.
+        Assert.Equal(new[] { -1f, -2f, -3f, -4f }, Draw(project, "Draw", version, Scene(triangle, 0f)).Pixels[0]);
+        Assert.Equal(new[] { -1f, -2f, -3f, -4f }, Draw(project, "Squares", version, Scene(square, 0f)).Pixels[0]);
+
+        // The colors are (0.25, 0.75, 0.625) for Plain, (0.25, 0.5, 0.625) for Draw and (0.25, 0.25, 0.875) for Squares on the front.
+        Assert.Equal(new[] { 0.25f, 0.75f, 0.625f, 1f }, plain);
+        Assert.Equal(new[] { 0.25f, 0.5f, 0.625f, 1f }, Color(scale * level * 0.25f, lift + patch + 0.25f, front: true));
+        Assert.Equal(new[] { 0.25f, 0.25f, 0.875f, 1f }, Color(scale * level * 0.125f, lift + 0.5f, front: true));
     }
 
     [Fact]

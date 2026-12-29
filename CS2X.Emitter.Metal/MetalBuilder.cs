@@ -74,6 +74,7 @@ public static class MetalBuilder
     {
         ShaderStage.Vertex => "vertex",
         ShaderStage.Pixel => "pixel",
+        ShaderStage.Domain => "domain",
         _ => "compute"
     };
 

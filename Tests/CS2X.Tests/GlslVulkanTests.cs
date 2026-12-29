@@ -153,12 +153,13 @@ public sealed class GlslVulkanTests
         }
     }
 
-    private static readonly Regex Interstage = new(@"^(?:io|go)_(?<name>.*?)(?<index>\d+)$", RegexOptions.Compiled);
+    private static readonly Regex Interstage = new(@"^(?:io|go|ho|po|do)_(?<name>.*?)(?<index>\d*)$", RegexOptions.Compiled);
 
     /// <summary>
     /// The locations of the values one stage hands to the next, by semantic: "io_TEXCOORD1" at
-    /// 2 is ("TEXCOORD", 1) at 2. What a geometry function appends has names of its own
-    /// ("go_TEXCOORD1").
+    /// 2 is ("TEXCOORD", 1) at 2. What each stage behind the vertex stage writes has names of
+    /// its own: "ho_" what a hull function returns and "po_" what is one for its patch, "do_"
+    /// what a domain function returns, "go_" what a geometry function appends.
     /// </summary>
     private static Dictionary<(string Semantic, int Index), int> BySemantic(Dictionary<string, int> located)
     {
@@ -167,7 +168,8 @@ public sealed class GlslVulkanTests
         {
             Match match = Interstage.Match(name);
             Assert.True(match.Success, name);
-            result.Add((match.Groups["name"].Value, int.Parse(match.Groups["index"].Value, CultureInfo.InvariantCulture)), location);
+            string index = match.Groups["index"].Value;
+            result.Add((match.Groups["name"].Value, index.Length > 0 ? int.Parse(index, CultureInfo.InvariantCulture) : 0), location);
         }
         return result;
     }
@@ -223,17 +225,21 @@ public sealed class GlslVulkanTests
             // The pixel function reads each value where the vertex function wrote it: Vulkan hands it over by the location.
             Dictionary<(string Semantic, int Index), int> written = BySemantic(metadata.VertexOutputs);
             string writer = "vertex function";
-            if (ModuleOrNull(shader, ShaderStage.Geometry) is { } geometry)
+            foreach ((ShaderStage between, string words) in new[] { (ShaderStage.Hull, "hull function"), (ShaderStage.Domain, "domain function"), (ShaderStage.Geometry, "geometry function") })
             {
-                // A geometry function stands between the two: it reads what the vertex function wrote, each value where
-                // that is, and the pixel function reads what the geometry function appends.
-                foreach (((string semantic, int index), int location) in BySemantic(geometry.Inputs()))
+                if (ModuleOrNull(shader, between) is not { } module) continue;
+
+                // A stage between the two reads what the stage before it wrote, each value where that is, and the next one
+                // reads what it writes: a hull function the control points and what is one for the patch, a domain function
+                // its vertex, a geometry function what it appends.
+                foreach (((string semantic, int index), int location) in BySemantic(module.Inputs()))
                 {
-                    Assert.True(written.TryGetValue((semantic, index), out int expected), $"{shader.Name}: the geometry function reads {semantic}{index}, which the vertex function does not write");
-                    Assert.True(location == expected, $"{shader.Name}: the geometry function reads {semantic}{index} at location {location}, and the vertex function writes it at {expected}");
+                    Assert.True(written.TryGetValue((semantic, index), out int expected), $"{shader.Name}: the {words} reads {semantic}{index}, which the {writer} does not write");
+                    Assert.True(location == expected, $"{shader.Name}: the {words} reads {semantic}{index} at location {location}, and the {writer} writes it at {expected}");
                 }
-                written = BySemantic(geometry.Outputs());
-                writer = "geometry function";
+                written = BySemantic(module.Outputs());
+                Assert.Equal(written.Count, written.Values.Distinct().Count());
+                writer = words;
             }
             foreach (((string semantic, int index), int location) in BySemantic(pixel?.Inputs() ?? new Dictionary<string, int>()))
             {

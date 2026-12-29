@@ -344,13 +344,183 @@ namespace CS2X
         public int MaxVertexCount;
     }
 
+#endif
+
     /// <summary>
-    /// On a uint parameter of a geometry function: the number of the primitive the function
-    /// reads, counted from 0 for each instance that is drawn. (SV_PrimitiveID of HLSL,
-    /// gl_PrimitiveIDIn of GLSL.)
+    /// On a uint parameter of a geometry, a hull, a patch constant or a domain function: the
+    /// number of the primitive (of the patch) the function reads, counted from 0 for each
+    /// instance that is drawn. (SV_PrimitiveID of HLSL; gl_PrimitiveIDIn in a geometry shader
+    /// of GLSL and gl_PrimitiveID in its tessellation shaders; patch_id of MSL.)
     /// </summary>
     [AttributeUsage(AttributeTargets.Parameter)]
     public sealed class PrimitiveIdAttribute : Attribute
+    {
+    }
+
+    // ---- Tessellation: a hull function and a domain function ---------------------------------
+
+    /// <summary>The shape a patch is tessellated as (the "domain" of HLSL).</summary>
+    public enum PatchDomain
+    {
+        /// <summary>A triangle: a place in it is three numbers that add up to 1 (a Float3).</summary>
+        Triangle = 1,
+
+        /// <summary>A square: a place in it is two numbers from 0 to 1 (a Float2).</summary>
+        Quad = 2,
+
+#if !CS2X_METAL
+        /// <summary>Lines across a square: a place is the place along a line and which line (a Float2). MSL has none.</summary>
+        Isoline = 3,
+#endif
+    }
+
+    /// <summary>
+    /// On a method of a shader: its domain function, which runs once for each vertex the
+    /// graphics hardware makes inside a patch and returns that vertex, as a vertex function
+    /// does: a struct marked [VertexOutPixelIn], which the pixel function reads. The attribute
+    /// says the shape of the patch. The method takes:
+    ///  - where in the patch the vertex is: a Float3 for a triangle and a Float2 for a quad or
+    ///    an isoline, marked [DomainLocation];
+    ///  - the control points of the patch: an array with [ArrayLength(n)]. In HLSL and GLSL
+    ///    they are what the hull function of the shader returns. Metal has no hull function:
+    ///    there they are a struct marked [VertexIn], which Metal reads for each control point
+    ///    from the vertex buffers, and the program gives Metal the tessellation factors;
+    ///  - in HLSL and GLSL, where it needs them, what the patch constant function returned;
+    ///  - and, where it needs it, a uint marked [PrimitiveId].
+    ///  - HLSL: "[domain("tri")]", from HLSL 5.0 on (Direct3D 11).
+    ///  - GLSL: a tessellation evaluation shader with "layout(triangles, ...) in;", from GLSL
+    ///    4.00 and GLSL ES 3.20 on.
+    ///  - MSL: a post-tessellation vertex function, "[[patch(triangle, n)]]", from MSL 1.2 on.
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Method)]
+    [ShaderModel(5, 0), GlslVersion(400, 320), GlslExtension("gles-tessellation"), MetalVersion(1, 2)]
+    public sealed class DomainAttribute : Attribute
+    {
+        public DomainAttribute(PatchDomain domain)
+        {
+        }
+    }
+
+    /// <summary>
+    /// On a parameter of a domain function: where in the patch the vertex is. A Float3 for a
+    /// triangle (three weights that add up to 1) and a Float2 for a quad or an isoline.
+    /// (SV_DomainLocation, gl_TessCoord, position_in_patch.)
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Parameter)]
+    public sealed class DomainLocationAttribute : Attribute
+    {
+    }
+
+#if !CS2X_METAL
+    /// <summary>How the edges of a patch are divided (the "partitioning" of HLSL).</summary>
+    public enum Partitioning
+    {
+        /// <summary>Into a whole number of equal parts.</summary>
+        Integer = 1,
+
+        /// <summary>Into an even number of parts, of which two grow as the factor does.</summary>
+        FractionalEven = 2,
+
+        /// <summary>Into an odd number of parts, of which two grow as the factor does.</summary>
+        FractionalOdd = 3,
+
+        /// <summary>Into a power of two of equal parts. Direct3D alone has it.</summary>
+        Pow2 = 4
+    }
+
+    /// <summary>What a patch is tessellated into (the "outputtopology" of HLSL).</summary>
+    public enum OutputTopology
+    {
+        /// <summary>A point for each vertex.</summary>
+        Point = 1,
+
+        /// <summary>Lines: what an isoline patch is tessellated into.</summary>
+        Line = 2,
+
+        /// <summary>Triangles whose vertices go clockwise.</summary>
+        TriangleCW = 3,
+
+        /// <summary>Triangles whose vertices go counterclockwise.</summary>
+        TriangleCCW = 4
+    }
+
+    /// <summary>
+    /// On a method of a shader: its hull function, which runs once for each control point a
+    /// patch has when it leaves the function, and returns that control point: a struct marked
+    /// [VertexOutPixelIn], which the domain function reads an array of. The attribute says how
+    /// the patch is tessellated, as HLSL says it; the shape of the patch is what the domain
+    /// function of the shader says. The method takes:
+    ///  - the control points of the patch as the vertex function returned them: an array
+    ///    with [ArrayLength(n)], n from 1 to 32;
+    ///  - the number of the control point it returns: a uint marked [OutputControlPointId];
+    ///  - and, where it needs it, a uint marked [PrimitiveId].
+    /// A shader with a hull function also has a patch constant function ([PatchConstant]), a
+    /// domain function and a vertex function.
+    ///  - HLSL: "[domain(...)]", "[partitioning(...)]", "[outputtopology(...)]",
+    ///    "[outputcontrolpoints(n)]" and "[patchconstantfunc(...)]", from HLSL 5.0 on.
+    ///  - GLSL: a tessellation control shader with "layout(vertices = n) out;", from GLSL
+    ///    4.00 and GLSL ES 3.20 on.
+    ///  - MSL has no hull function, so the Metal core library has none of this.
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Method)]
+    [ShaderModel(5, 0), GlslVersion(400, 320), GlslExtension("gles-tessellation")]
+    public sealed class HullAttribute : Attribute
+    {
+        /// <summary>How the edges of the patch are divided.</summary>
+        public Partitioning Partitioning;
+
+        /// <summary>What the patch is tessellated into.</summary>
+        public OutputTopology OutputTopology;
+
+        /// <summary>The control points the patch has when it leaves the function, 1 to 32: the function runs once for each.</summary>
+        public int OutputControlPoints;
+    }
+
+    /// <summary>
+    /// On a method of a shader: its patch constant function, which runs once for each patch
+    /// and returns what is one for the whole patch: the tessellation factors, and any other
+    /// value the domain function reads. It takes the control points of the patch as the hull
+    /// function does (an array with [ArrayLength(n)]) and, where it needs it, a uint marked
+    /// [PrimitiveId].
+    /// On a struct: it can be what that function returns. One field is the factors of the
+    /// edges ([TessFactor]); a triangle and a quad have the factors of the inside as well
+    /// ([InsideTessFactor]); every other field has a semantic as in [VertexOutPixelIn].
+    ///  - HLSL: the function "[patchconstantfunc(...)]" names.
+    ///  - GLSL: part of the tessellation control shader: gl_TessLevelOuter, gl_TessLevelInner
+    ///    and "patch out" variables.
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Method | AttributeTargets.Struct)]
+    [ShaderModel(5, 0), GlslVersion(400, 320), GlslExtension("gles-tessellation")]
+    public sealed class PatchConstantAttribute : Attribute
+    {
+    }
+
+    /// <summary>
+    /// On a uint parameter of a hull function: the number of the control point the function
+    /// returns, from 0. (SV_OutputControlPointID, gl_InvocationID.)
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Parameter)]
+    public sealed class OutputControlPointIdAttribute : Attribute
+    {
+    }
+
+    /// <summary>
+    /// On a field of a [PatchConstant] struct: the tessellation factors of the edges of the
+    /// patch, an array of float with [ArrayLength]: 3 for a triangle, 4 for a quad, and 2 for
+    /// an isoline (how many lines, and the parts of each). (SV_TessFactor, gl_TessLevelOuter.)
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Field)]
+    public sealed class TessFactorAttribute : Attribute
+    {
+    }
+
+    /// <summary>
+    /// On a field of a [PatchConstant] struct: the tessellation factors of the inside of the
+    /// patch: a float for a triangle, and an array of two float with [ArrayLength(2)] for a
+    /// quad. An isoline has none. (SV_InsideTessFactor, gl_TessLevelInner.)
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Field)]
+    public sealed class InsideTessFactorAttribute : Attribute
     {
     }
 #endif
@@ -573,7 +743,9 @@ namespace CS2X
     /// <summary>
     /// On a field that is an array: the number of its elements. No shader language has an array
     /// of a shader without one. On the array a geometry function reads the vertices of its
-    /// primitive from, which is a parameter: the number of those vertices.
+    /// primitive from, which is a parameter: the number of those vertices. On the array a hull
+    /// function, a patch constant function or a domain function reads the control points of
+    /// its patch from: the number of control points a patch has.
     /// </summary>
     [AttributeUsage(AttributeTargets.Field | AttributeTargets.Parameter)]
     public sealed class ArrayLengthAttribute : Attribute

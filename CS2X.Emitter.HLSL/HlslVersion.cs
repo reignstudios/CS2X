@@ -71,6 +71,12 @@ public sealed class HlslVersion
     /// <summary>The profile the geometry function is compiled for: gs_4_0. HLSL 4.0 is the first with one.</summary>
     public string GeometryProfile => $"gs_{Standard.Major}_{Standard.Minor}";
 
+    /// <summary>The profile the hull function is compiled for: hs_5_0. HLSL 5.0 is the first with one.</summary>
+    public string HullProfile => $"hs_{Standard.Major}_{Standard.Minor}";
+
+    /// <summary>The profile the domain function is compiled for: ds_5_0. HLSL 5.0 is the first with one.</summary>
+    public string DomainProfile => $"ds_{Standard.Major}_{Standard.Minor}";
+
     /// <summary>The profile the compute function is compiled for: cs_5_0. HLSL 5.0 is the first with one.</summary>
     public string ComputeProfile => $"cs_{Standard.Major}_{Standard.Minor}";
 

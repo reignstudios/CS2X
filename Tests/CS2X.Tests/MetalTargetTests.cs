@@ -97,7 +97,7 @@ public sealed class MetalTargetTests
                 Assert.True(code.Length > 4);
                 Assert.Equal("MTLB", System.Text.Encoding.ASCII.GetString(code, 0, 4));
                 Assert.True(shader.Metadata.TryGetStage(source.Stage, out ShaderStageInfo stage));
-                Assert.Equal(source.Stage switch { ShaderStage.Vertex => "vertex_main", ShaderStage.Pixel => "fragment_main", _ => "compute_main" }, stage.EntryPoint);
+                Assert.Equal(source.Stage switch { ShaderStage.Vertex => "vertex_main", ShaderStage.Pixel => "fragment_main", ShaderStage.Domain => "domain_main", _ => "compute_main" }, stage.EntryPoint);
                 Assert.Equal(version.CompilerStandard, stage.Profile);
                 Assert.Equal(version.Text, stage.LanguageVersion);
 
@@ -531,6 +531,21 @@ public sealed class MetalTargetTests
         AssertReports("MetalDiagnostics/NativeNames", "msl-2.3", "CS2X1040",
             "'Names.Other(float)' is extern and has neither a [CS2X.Msl(\"...\")] nor a [CS2X.Native(\"...\")] attribute, so the CS2X Metal target has nothing to write for it: name what it is in the Metal Shading Language with [CS2X.Msl], or in every shader language with [CS2X.Native], or give it a body");
         AssertReports("MetalDiagnostics/NativeNames", "msl-2.3", "CS2X1041", "give the type a [CS2X.Msl(\"...\")] or a [CS2X.Native(\"...\")] attribute that names what it is there");
+    }
+
+    /// <summary>
+    /// What a domain function of the Metal Shading Language cannot be. Metal runs it in place of a vertex function, and it reads the control points
+    /// of its patch from the vertex buffers, so its rules are its own: the project is for this target alone.
+    /// </summary>
+    [Fact]
+    public void What_no_domain_function_can_be_is_refused()
+    {
+        foreach (string version in new[] { "msl-1.2", "msl-2.3", "msl-4.1" }) AssertReportsExactly("MetalDiagnostics/Tessellation", version);
+        AssertReports("MetalDiagnostics/Tessellation", "msl-2.3", "CS2X1056",
+            "the shader has a domain function and a vertex function. Metal runs the domain function in place of a vertex function: it reads the control points of a patch from the vertex buffers itself, and a program gives it the tessellation factors");
+        AssertReports("MetalDiagnostics/Tessellation", "msl-2.3", "CS2X1056",
+            "the control points a domain function reads are an array, passed by value, of what Metal reads from the vertex buffers for each control point: a struct marked [VertexIn]. Metal has no hull function that would return them");
+        AssertReports("MetalDiagnostics/Tessellation", "msl-2.3", "CS2X1056", "a domain function says the shape of its patch: [Domain(PatchDomain.Triangle)] or [Domain(PatchDomain.Quad)]");
     }
 
     [Fact]

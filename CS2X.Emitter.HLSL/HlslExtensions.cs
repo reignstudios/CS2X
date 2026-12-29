@@ -33,6 +33,9 @@ public static class HlslExtensions
     /// <summary>A geometry function for Vulkan: the feature geometryShader of a device. Direct3D 10 and later run one always.</summary>
     public const string VulkanGeometry = "vulkan-geometry";
 
+    /// <summary>A hull and a domain function for Vulkan: the feature tessellationShader of a device. Direct3D 11 and later tessellate always.</summary>
+    public const string VulkanTessellation = "vulkan-tessellation";
+
     private static string[] From(int major) => LanguageStandards.All.OfType<HlslStandard>().Where(each => each.Major >= major).Select(each => each.Name).ToArray();
 
     /// <summary>Every extension of the target, in the order they are listed in.</summary>
@@ -57,6 +60,10 @@ public static class HlslExtensions
         new TargetExtension(VulkanGeometry, "a geometry function ([Geometry]), which a Vulkan device runs only where it has the feature geometryShader")
         {
             Apis = new[] { "vulkan" }, Elsewhere = "Direct3D 10 and later run a geometry function always"
+        },
+        new TargetExtension(VulkanTessellation, "a hull function and a domain function ([Hull], [Domain]), which a Vulkan device runs only where it has the feature tessellationShader")
+        {
+            Apis = new[] { "vulkan" }, Elsewhere = "Direct3D 11 and later run a hull and a domain function always"
         }
     };
 
