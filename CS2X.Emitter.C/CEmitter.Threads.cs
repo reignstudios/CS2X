@@ -21,6 +21,8 @@ namespace CS2X.Emitter.C;
 //   can start a thread                             the thread runtime of the model the platform and
 //                                                  options select (SelectThreadModel), and everything
 //                                                  below
+//   is a library with exported methods, where      the same, with real threads, whatever the program
+//   the threads are real ones (HostThreads)        starts itself: the threads of the host call it
 //
 // The models (cs2x_threads.h describes each): real threads where the platform has them
 // (CThreadModel.Native), and otherwise, or when the build asks for it, emulation on one thread of
@@ -119,6 +121,9 @@ public sealed partial class CEmitter
 
     private CThreadModel SelectThreadModel()
     {
+        // The threads of a host are real ones, and the program is called on them (HostThreads).
+        if (_hostThreads) return CThreadModel.Native;
+
         if (!_program.UsesThreadingRuntime && !_program.CanStartThreads) return CThreadModel.None;
 
         // No second thread can exist: the runtime only has to answer for the main thread.
@@ -204,6 +209,7 @@ public sealed partial class CEmitter
                 break;
             case CThreadModel.Native:
                 result.Defines.Add(ThreadsNativeDefine);
+                if (_hostThreads) result.Defines.Add(HostThreadsDefine);
                 if (!Portable)
                 {
                     result.CollectorDefines.Add(CollectorThreadsDefine);
@@ -225,7 +231,9 @@ public sealed partial class CEmitter
         if (!_threaded) return "Threads: the program cannot start one, so it has none of what threads cost.";
         if (NativeThreads)
         {
-            return "Threads: threads of the system, which run at the same time.";
+            return _hostThreads
+                ? "Threads: threads of the system, which run at the same time. The threads of the host that call an exported method are among them."
+                : "Threads: threads of the system, which run at the same time.";
         }
         string text = _threadModel == CThreadModel.Stackful
             ? "Threads: emulated on one thread of the system, each with a stack of its own (fibers)."

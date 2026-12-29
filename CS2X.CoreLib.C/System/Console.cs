@@ -52,6 +52,13 @@ namespace System
         public static extern void Exit(int exitCode);
 
         /// <summary>
+        /// True once the host of a program that was built as a library has asked it to end
+        /// (CS2X_Shutdown): the program then ends itself, by returning from Main. Always
+        /// false in a program that was built as an executable.
+        /// </summary>
+        public static extern bool HasShutdownStarted { [CS2X.Native("cs2x_shutdown_started")] get; }
+
+        /// <summary>
         /// How many logical processors the machine has for this program, asked of the system at
         /// each call; 1 where the system does not say. Unlike .NET it is not made smaller by
         /// the processors the program is bound to or by the limit of a container.

@@ -123,6 +123,12 @@ internal sealed class BrightScriptNames
         return name;
     }
 
+    /// <summary>
+    /// Takes a name as it is, for something a host calls by exactly that name. False when the
+    /// file has the name already, in any case, or when it is a word of BrightScript.
+    /// </summary>
+    public bool Reserve(string name) => _globals.Add(name);
+
     /// <summary>True for a name of the file, and for a word of BrightScript: a local must not have it.</summary>
     public bool IsGlobal(string name) => _globals.Contains(name);
 

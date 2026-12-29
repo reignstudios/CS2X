@@ -54,7 +54,7 @@ public sealed class SolutionTests
     {
         // Library is no executable and Tool references no core library: App is the program.
         string directory = Output(file.Replace('.', '-'));
-        TestEnvironment.CommandLineResult built = TestEnvironment.CommandLine(Path.Combine(Paths, file), "-o", directory);
+        TestEnvironment.CommandLineResult built = TestEnvironment.CommandLine(Path.Combine(Paths, file), "-o", directory, "--output-type", "exe-source");
         Assert.True(built.ExitCode == 0, built.Error);
 
         // Shared\Message.cs is found through $(SolutionDir), and Library through the reference of the project.
@@ -78,7 +78,7 @@ public sealed class SolutionTests
     {
         string solution = SolutionOf("Single", "HelloWorld");
         string directory = Output("folder");
-        TestEnvironment.CommandLineResult built = TestEnvironment.CommandLine(Path.GetDirectoryName(solution)!, "-o", directory);
+        TestEnvironment.CommandLineResult built = TestEnvironment.CommandLine(Path.GetDirectoryName(solution)!, "-o", directory, "--output-type", "exe-source");
         Assert.True(built.ExitCode == 0, built.Error);
         Assert.True(File.Exists(Path.Combine(directory, "HelloWorld.c")));
     }
@@ -105,7 +105,7 @@ public sealed class SolutionTests
 
         foreach (string name in new[] { "Arrays", "arrays.csproj", Path.Combine(TestEnvironment.AppDirectory("Arrays"), "Arrays.csproj") })
         {
-            TestEnvironment.CommandLineResult built = TestEnvironment.CommandLine(solution, "--project", name, "-o", directory);
+            TestEnvironment.CommandLineResult built = TestEnvironment.CommandLine(solution, "--project", name, "-o", directory, "--output-type", "exe-source");
             Assert.True(built.ExitCode == 0, built.Error);
             Assert.True(File.Exists(Path.Combine(directory, "Arrays.c")));
             Assert.False(File.Exists(Path.Combine(directory, "HelloWorld.c")));

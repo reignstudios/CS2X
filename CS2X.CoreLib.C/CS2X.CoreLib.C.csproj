@@ -43,6 +43,8 @@
       thread-stacks      they are emulated with a stack each (the collector must know the stacks)
       threads-native     its threads are threads of the system (the collector starts them)
       gc-portable        it is built with PortableGC, which needs to know where the references are
+      library            it is built as a library a host embeds (cs2x_library.h, which is also
+                         the header the host includes)
       vectors-64         the program uses a vector type of System.Runtime.Intrinsics or of
       vectors-128        System.Numerics (a type names its feature with [CS2X.NativeFeature]):
       vectors-256        Vector64<T>, Vector128<T> (also Vector4, Quaternion and Matrix4x4),
@@ -58,6 +60,7 @@
   -->
   <ItemGroup>
     <CS2XNativeHeader Include="Native\cs2x_gc_portable.h" Feature="gc-portable" />
+    <CS2XNativeHeader Include="Native\cs2x_library.h" Feature="library" />
     <CS2XNativeHeader Include="Native\cs2x_threads.h" Feature="threads" />
     <CS2XNativeSource Include="Native\cs2x_threads.c" Feature="thread-emulation" />
     <CS2XNativeGC Include="Native\cs2x_gc_boehm_stacks.c" GC="boehm" Feature="thread-stacks" />

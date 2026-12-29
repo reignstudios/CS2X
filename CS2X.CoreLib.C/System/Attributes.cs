@@ -172,3 +172,22 @@ namespace System.Collections
         IEnumerator GetEnumerator();
     }
 }
+
+namespace System.Runtime.InteropServices
+{
+    /// <summary>
+    /// Marks a static method that the program of a host calls when this program is built as a
+    /// library ("cs2x --output-type library" or "library-source"). The method is exported under
+    /// the name <see cref="EntryPoint"/> gives it, and a method without that name is not
+    /// exported. Its parameters and what it returns are numbers, bool, char, enums and structs
+    /// of those: the host has to know the signature, and no header is written for it.
+    ///
+    /// Unlike .NET there is no CallConvs: the calling convention is the one of C on the
+    /// platform. C# code cannot call such a method, as in .NET.
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Method, Inherited = false)]
+    public sealed class UnmanagedCallersOnlyAttribute : Attribute
+    {
+        public string EntryPoint;
+    }
+}

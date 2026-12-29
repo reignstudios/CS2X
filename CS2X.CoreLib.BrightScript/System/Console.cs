@@ -52,6 +52,14 @@ namespace System
         public static extern void Exit(int exitCode);
 
         /// <summary>
+        /// True once the host of a program that was built as a library has asked it to end
+        /// (CS2X_Shutdown): the program then ends itself, by returning from Main. Always
+        /// false in a program that was built as an executable.
+        /// </summary>
+        [CS2X.Native("cs2x_shutdown_started")]
+        public static extern bool HasShutdownStarted { get; }
+
+        /// <summary>
         /// 1, on every Roku device: a channel runs on one thread, whatever processor the device
         /// has, and the threads of a program are emulated on it. BrightScript has nothing that
         /// says how many processors there are.

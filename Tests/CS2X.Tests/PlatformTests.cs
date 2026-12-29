@@ -241,7 +241,7 @@ public sealed class PlatformTests
             string processor = PlatformCatalog.ArchitectureName(architecture);
             string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "platforms", "arch-" + name.ToLowerInvariant() + "-" + processor);
             if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
-            TestEnvironment.CommandLineResult result = TestEnvironment.CommandLine(TestEnvironment.ProgramDirectory("Apps/HelloWorld"), "-o", directory, "--quiet", "--platform", name, "--arch", processor);
+            TestEnvironment.CommandLineResult result = TestEnvironment.CommandLine(TestEnvironment.ProgramDirectory("Apps/HelloWorld"), "-o", directory, "--output-type", "exe-source", "--quiet", "--platform", name, "--arch", processor);
             if (PlatformCatalog.ArchitecturesOf(name).Contains(architecture))
             {
                 Assert.Equal(0, result.ExitCode);
@@ -339,7 +339,7 @@ public sealed class PlatformTests
         {
             string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "platforms", "none-" + platform + "-" + (compiler ?? "c") + "-" + name);
             if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
-            var arguments = new List<string> { TestEnvironment.ProgramDirectory("Apps/HelloWorld"), "-o", directory, "--quiet", "--source-only", "--platform", platform };
+            var arguments = new List<string> { TestEnvironment.ProgramDirectory("Apps/HelloWorld"), "-o", directory, "--quiet", "--output-type", "exe-source", "--platform", platform };
             if (compiler != null) arguments.AddRange(new[] { "--compiler", compiler });
             arguments.AddRange(architecture);
             TestEnvironment.CommandLineResult result = TestEnvironment.CommandLine(arguments.ToArray());
@@ -376,7 +376,7 @@ public sealed class PlatformTests
         {
             string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "platforms", "auto-" + name);
             if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
-            TestEnvironment.CommandLineResult result = TestEnvironment.CommandLine(new[] { TestEnvironment.ProgramDirectory("Apps/HelloWorld"), "-o", directory, "--quiet" }.Concat(arguments).ToArray());
+            TestEnvironment.CommandLineResult result = TestEnvironment.CommandLine(new[] { TestEnvironment.ProgramDirectory("Apps/HelloWorld"), "-o", directory, "--output-type", "exe-source", "--quiet" }.Concat(arguments).ToArray());
             Assert.True(result.ExitCode == 0, result.Error);
             return File.ReadAllLines(Path.Combine(directory, "HelloWorld.c")).First(line => line.StartsWith(" * Platform: ", StringComparison.Ordinal));
         }
@@ -421,7 +421,7 @@ public sealed class PlatformTests
         {
             string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "platforms", "auto-java-" + name);
             if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
-            TestEnvironment.CommandLineResult result = TestEnvironment.CommandLine(new[] { TestEnvironment.ProgramDirectory("Apps/HelloWorld"), "-o", directory, "--quiet", "--source-only", "--compiler", "javac" }.Concat(arguments).ToArray());
+            TestEnvironment.CommandLineResult result = TestEnvironment.CommandLine(new[] { TestEnvironment.ProgramDirectory("Apps/HelloWorld"), "-o", directory, "--quiet", "--output-type", "exe-source", "--compiler", "javac" }.Concat(arguments).ToArray());
             Assert.True(result.ExitCode == 0, result.Error);
             return File.ReadAllLines(Path.Combine(directory, "src", "cs2x", "Start.java")).First(line => line.StartsWith(" * Platform: ", StringComparison.Ordinal));
         }
@@ -1723,7 +1723,7 @@ public sealed class PlatformTests
         string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "platforms", "cli-" + TestEnvironment.PathName(name));
         if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
 
-        Assert.Equal(0, TestEnvironment.CommandLine(TestEnvironment.ProgramDirectory("Apps/HelloWorld"), "-o", directory, "--platform", name, "--quiet").ExitCode);
+        Assert.Equal(0, TestEnvironment.CommandLine(TestEnvironment.ProgramDirectory("Apps/HelloWorld"), "-o", directory, "--output-type", "exe-source", "--platform", name, "--quiet").ExitCode);
 
         string text = TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(directory, "HelloWorld.c")));
         Assert.Contains($" * Platform: {TestEnvironment.FindPlatform(name)!.FullName} (", text);

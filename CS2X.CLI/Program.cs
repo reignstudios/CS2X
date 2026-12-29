@@ -83,8 +83,12 @@ public static class Program
         bool llvmJit = false;
         bool quiet = false;
         bool noTryCatch = false;
-        // The output is written and the compiler is not run ("--source-only").
-        bool sourceOnly = false;
+        // What "--output-type" and "--output-library" name, as they were written: what the run writes (a program, a
+        // library, the source of either; the shaders or their sources), and the kind of a library. Null without the option.
+        string? outputTypeWord = null, outputLibraryWord = null;
+
+        // The configuration of C# the projects are read in ("--configuration"), as it was written. Null: Release.
+        string? configuration = null;
         // The platform as it was named, or null for the one of this machine ("--platform auto", and no "--platform").
         string? platformName = null;
         // What "--arch" names, as it was written: a processor, none, or the architecture of a target (hlsl). Null without the option.
@@ -128,6 +132,24 @@ public static class Program
                 case "--project":
                     if ((projectName = Next()) == null) return ExitUsage;
                     break;
+                case "--configuration":
+                    {
+                        // Which configuration of the project it is, is said when the project is read (ProjectLoader.ResolveConfiguration).
+                        string? value = Next();
+                        if (value == null) return ExitUsage;
+                        if (configuration != null)
+                        {
+                            Console.Error.WriteLine("cs2x: option '--configuration' is given twice. A run reads its projects in one configuration; another configuration is another run of cs2x.");
+                            return ExitUsage;
+                        }
+                        if (value.Trim().Length == 0)
+                        {
+                            Console.Error.WriteLine("cs2x: option '--configuration' needs the name of a configuration: debug, release, or one the project defines.");
+                            return ExitUsage;
+                        }
+                        configuration = value.Trim();
+                        break;
+                    }
                 case "-o":
                 case "--output":
                     if ((output = Next()) == null) return ExitUsage;
@@ -219,9 +241,21 @@ public static class Program
                         else pixelWord = value;
                         break;
                     }
-                case "--source-only":
-                    sourceOnly = true;
-                    break;
+                case "--output-type": // OutputSelection.TypeOption
+                case "--output-library": // OutputSelection.LibraryOption
+                    {
+                        // What the run writes, and the kind of a library. Which words the target takes is said when it is known (OutputSelection.Resolve).
+                        string? value = Next();
+                        if (value == null) return ExitUsage;
+                        if ((argument == OutputSelection.TypeOption ? outputTypeWord : outputLibraryWord) != null)
+                        {
+                            Console.Error.WriteLine($"cs2x: option '{argument}' is given twice. A run writes one output; another output is another run of cs2x.");
+                            return ExitUsage;
+                        }
+                        if (argument == OutputSelection.TypeOption) outputTypeWord = value.Trim();
+                        else outputLibraryWord = value.Trim();
+                        break;
+                    }
                 case "--platform":
                     {
                         string? value = Next();
@@ -275,11 +309,10 @@ public static class Program
                     {
                         string? value = Next();
                         if (value == null) return ExitUsage;
-                        if (value == "2") optimizationLevel = 2;
-                        else if (value == "3") optimizationLevel = 3;
+                        if (value is "0" or "1" or "2" or "3") optimizationLevel = value[0] - '0';
                         else
                         {
-                            Console.Error.WriteLine($"cs2x: unknown optimization level '{value}'. It is --optimization-level 2 or --optimization-level 3.");
+                            Console.Error.WriteLine($"cs2x: unknown optimization level '{value}'. It is --optimization-level 0, 1, 2 or 3.");
                             return ExitUsage;
                         }
                         onlyC.Add(argument);
@@ -470,13 +503,6 @@ public static class Program
             return ExitUsage;
         }
 
-        // The output alone, without the compiler: nothing is built, so nothing can be run.
-        if (sourceOnly && run)
-        {
-            Console.Error.WriteLine("cs2x: option '--source-only' is not for a build with --run: it writes the output and does not run the compiler, and --run needs the program built. Leave one of them out.");
-            return ExitUsage;
-        }
-
         // A program without try and catch: the BrightScript target can build one, and no other target yet.
         // The shader targets say themselves why they have no such option: a shader has no exceptions at all.
         if (noTryCatch && !ReferenceEquals(target, BrightScriptCompiler.Target) && !ReferenceEquals(target, HlslCompiler.Target) && !ReferenceEquals(target, GlslCompiler.Target) && !ReferenceEquals(target, MetalCompiler.Target))
@@ -535,45 +561,64 @@ public static class Program
         // The extensions of the target that are on, each an error where the target or the version of the language has no such thing.
         IReadOnlyList<TargetExtension>? targetExtensions = null;
         if (selectionError == null) targetExtensions = BuildSelection.ResolveExtensions(target, Targets, extensionWords, standard, graphicsApi, out selectionError);
-        if (selectionError != null)
+        // What the run writes: a program without the option, or the built shaders of a shader target.
+        OutputSelection? selection = null;
+        if (selectionError == null) selection = OutputSelection.Resolve(target, outputTypeWord, outputLibraryWord, emitterOptions.Platform, out selectionError);
+        if (selectionError != null || selection == null)
         {
             Console.Error.WriteLine("cs2x: " + selectionError);
             return ExitUsage;
         }
 
+        // Only a program is run: a library has a host that runs it, and the source alone is not built.
+        if (run && selection.Type != OutputType.Executable && target.StartsAtMain)
+        {
+            Console.Error.WriteLine(selection.IsSource
+                ? $"cs2x: option '--run' is not for a build with {selection.Option}: it writes the source and does not run the compiler, and --run needs the program built. Leave one of them out."
+                : $"cs2x: option '--run' is not for a build with {selection.Option}: a library is run by the host that loads it. Leave one of them out.");
+            return ExitUsage;
+        }
+
+        // A program as LLVM IR is a launcher that compiles the program when it starts: a library has no launcher.
+        if (llvmJit && selection.IsLibrary)
+        {
+            Console.Error.WriteLine($"cs2x: option '--llvm-jit' is not for a build with {selection.Option}: a program as LLVM IR is started by a launcher that compiles it, and a library is loaded by its host. Leave one of them out.");
+            return ExitUsage;
+        }
+
         if (ReferenceEquals(target, JSCompiler.Target))
         {
-            return BuildJavaScript(project, projectName, output, emitterOptions, onlyC, compiler, run, debug: !optimize, quiet, programArguments);
+            return BuildJavaScript(project, projectName, configuration, output, emitterOptions, onlyC, compiler, selection, run, debug: !optimize, quiet, programArguments);
         }
 
         if (ReferenceEquals(target, JavaCompiler.Target))
         {
-            return BuildJava(project, projectName, output, emitterOptions, (JavaStandard?)standard, notForJava, compiler, sourceOnly, run, debug: !optimize, quiet, programArguments);
+            return BuildJava(project, projectName, configuration, output, emitterOptions, (JavaStandard?)standard, notForJava, compiler, selection, run, debug: !optimize, quiet, programArguments);
         }
 
         if (ReferenceEquals(target, PythonCompiler.Target))
         {
-            return BuildPython(project, projectName, output, emitterOptions, (PythonStandard?)standard, notForPython, compiler, run, debug: !optimize, quiet, programArguments);
+            return BuildPython(project, projectName, configuration, output, emitterOptions, (PythonStandard?)standard, notForPython, compiler, selection, run, debug: !optimize, quiet, programArguments);
         }
 
         if (ReferenceEquals(target, BrightScriptCompiler.Target))
         {
-            return BuildBrightScript(project, projectName, output, emitterOptions, notForBrightScript, compiler, noTryCatch, run, debug: !optimize, quiet, programArguments);
+            return BuildBrightScript(project, projectName, configuration, output, emitterOptions, notForBrightScript, compiler, selection, noTryCatch, run, debug: !optimize, quiet, programArguments);
         }
 
         if (ReferenceEquals(target, HlslCompiler.Target))
         {
-            return BuildHlsl(project, projectName, output, emitterOptions.Platform, (HlslStandard?)standard, vertexStandard, pixelStandard, graphicsApi, targetExtensions!, options, compiler, compilerVersion, sourceOnly, debug: !optimize, quiet);
+            return BuildHlsl(project, projectName, configuration, output, emitterOptions.Platform, (HlslStandard?)standard, vertexStandard, pixelStandard, graphicsApi, targetExtensions!, options, compiler, compilerVersion, selection, debug: !optimize, quiet);
         }
 
         if (ReferenceEquals(target, GlslCompiler.Target))
         {
-            return BuildGlsl(project, projectName, output, emitterOptions.Platform, (GlslStandard?)standard, graphicsApi, targetExtensions!, options, compiler, sourceOnly, debug: !optimize, quiet);
+            return BuildGlsl(project, projectName, configuration, output, emitterOptions.Platform, (GlslStandard?)standard, graphicsApi, targetExtensions!, options, compiler, selection, debug: !optimize, quiet);
         }
 
         if (ReferenceEquals(target, MetalCompiler.Target))
         {
-            return BuildMetal(project, projectName, output, emitterOptions.Platform, (MslStandard?)standard, graphicsApi, options, compiler, sourceOnly, debug: !optimize, quiet);
+            return BuildMetal(project, projectName, configuration, output, emitterOptions.Platform, (MslStandard?)standard, graphicsApi, options, compiler, selection, debug: !optimize, quiet);
         }
 
         if (!string.Equals(emitterOptions.GarbageCollector, CEmitter.PortableCollector, StringComparison.OrdinalIgnoreCase)
@@ -592,10 +637,11 @@ public static class Program
             return ExitUsage;
         }
 
-        // A level is for an optimized build.
-        if (optimizationLevel == 3 && !optimize)
+        // A level that optimizes is for an optimized build. Level 0 is what a debug build has, and level 2 is what it is not
+        // given either way, so neither is an error there.
+        if (optimizationLevel is 1 or 3 && !optimize)
         {
-            Console.Error.WriteLine("cs2x: option '--optimization-level 3' is not for a build with --debug, which is built without optimization. Leave one of them out.");
+            Console.Error.WriteLine($"cs2x: option '--optimization-level {optimizationLevel}' is not for a build with --debug, which is built without optimization. Leave one of them out.");
             return ExitUsage;
         }
 
@@ -619,16 +665,21 @@ public static class Program
             return ExitUsage;
         }
 
-        if (run) compiler ??= "auto";
+        // No compiler names the C target, and a build that is not the source alone is built: with the first compiler that
+        // builds for the platform, which is what "auto" names.
+        if (!selection.IsSource) compiler ??= "auto";
 
         // A program as LLVM IR is built with Clang: the option names the compiler where the command line names none.
         if (llvmJit && compiler is null or "auto") compiler = "clang";
 
-        ProgramSource? source = ResolveProgram(project, projectName, CCompiler.Target, null);
+        ProgramSource? source = ResolveProgram(project, projectName, configuration, CCompiler.Target, null);
         if (source == null) return ExitCompileError;
         string projectFile = source.ProjectFile;
 
         output ??= Path.Combine(Path.GetDirectoryName(projectFile)!, "obj", "cs2x");
+
+        // A library is the same program with CS2X_Main in place of main; its kind is one macro of the C.
+        emitterOptions.Library = selection.IsLibrary ? selection.Kind : null;
 
         CCompileResult compiled = CCompiler.Compile(projectFile, output, emitterOptions, source.Properties);
         foreach (CompilerDiagnostic diagnostic in compiled.Diagnostics)
@@ -654,14 +705,15 @@ public static class Program
                 Console.WriteLine($"cs2x: they are listed in {Path.Combine(compiled.Emit.OutputDirectory, CEmitter.ManifestFileName)}");
             }
         }
-        if (compiler == null || sourceOnly) return ExitSuccess;
+        // The source alone: no compiler is looked for, and one that is named only names the target.
+        if (selection.IsSource || compiler == null) return ExitSuccess;
 
         // The compiler of a hosted platform is given what its platform is built with.
-        if (optimizationLevel == 3 && compiled.Emit.PlatformSettings.Platform is HostedPlatform)
+        if (optimize && optimizationLevel != 2 && compiled.Emit.PlatformSettings.Platform is HostedPlatform)
         {
             Console.Error.WriteLine(
-                $"cs2x: option '--optimization-level 3' is not for platform '{compiled.Emit.PlatformSettings.Platform.FullName}': the compiler of a hosted platform is given -O2. " +
-                "The option is for GCC and Clang on Windows, Linux and macOS platforms.");
+                $"cs2x: option '--optimization-level {optimizationLevel}' is not for platform '{compiled.Emit.PlatformSettings.Platform.FullName}': the compiler of a hosted platform is given -O2. " +
+                "The option is for the C compilers of Windows, Linux and macOS platforms.");
             return ExitBuildError;
         }
 
@@ -704,6 +756,8 @@ public static class Program
                 : compilerVersion != null ? $"cs2x: C compiler '{compiler}-{compilerVersion}' was not found. {versionNotFound}"
                 : $"cs2x: C compiler '{compiler}' was not found.");
             foreach (string note in SearchNotes()) Console.Error.WriteLine("  " + note);
+            // The C is there: a build that wants nothing more says so.
+            Console.Error.WriteLine($"  The C source was written. A build with {OutputSelection.TypeOption} {OutputSelection.NameOf(selection.IsLibrary ? OutputType.LibrarySource : OutputType.ExecutableSource)} writes it alone and looks for no compiler.");
             return ExitBuildError;
         }
 
@@ -737,6 +791,24 @@ public static class Program
             // A compiler that was named with its version says the whole version that built.
             Console.WriteLine($"cs2x: built {built.ExecutablePath} with {(compilerVersion != null ? toolchain.NameAndVersion : toolchain.Name)}");
             if (built.HostPage != null) Console.WriteLine($"cs2x: {built.HostPage} loads the program in its host");
+            if (built.IsLibrary)
+            {
+                // What a host needs of a library, and for a static one what it links besides.
+                if (built.ImportLibrary != null) Console.WriteLine($"cs2x: its import library: {built.ImportLibrary}");
+                if (built.LibraryHeader != null) Console.WriteLine($"cs2x: its header: {built.LibraryHeader}");
+                if (selection.Kind == LibraryKind.Static)
+                {
+                    Console.WriteLine(built.HostLinks.Count > 0
+                        ? $"cs2x: the program of a host links the library and, behind it: {string.Join(" ", built.HostLinks)}"
+                        : "cs2x: the program of a host links the library and nothing more for it");
+                }
+                else
+                {
+                    Console.WriteLine(built.ImportLibrary != null
+                        ? "cs2x: the program of a host links the import library and has the library next to itself when it runs"
+                        : "cs2x: the program of a host links the library and finds it by its run path when it runs");
+                }
+            }
         }
 
         if (!run) return ExitSuccess;
@@ -775,7 +847,7 @@ public static class Program
     }
 
     /// <summary>"cs2x --compiler js": writes the program as one JavaScript file, and runs it with node.js for --run.</summary>
-    private static int BuildJavaScript(string project, string? projectName, string? output, CEmitterOptions given, List<string> onlyC, string? compiler, bool run, bool debug, bool quiet, List<string> programArguments)
+    private static int BuildJavaScript(string project, string? projectName, string? configuration, string? output, CEmitterOptions given, List<string> onlyC, string? compiler, OutputSelection selection, bool run, bool debug, bool quiet, List<string> programArguments)
     {
         if (onlyC.Count > 0)
         {
@@ -798,6 +870,7 @@ public static class Program
         {
             Platform = platform,
             Engine = JSEngine.Find(compiler),
+            Library = selection.IsLibrary,
             Debug = debug,
             NullChecks = given.NullChecks,
             BoundsChecks = given.BoundsChecks,
@@ -807,7 +880,7 @@ public static class Program
             StackNulling = given.StackNulling
         };
 
-        ProgramSource? source = ResolveProgram(project, projectName, JSCompiler.Target, JSCompiler.BuildProperties);
+        ProgramSource? source = ResolveProgram(project, projectName, configuration, JSCompiler.Target, JSCompiler.BuildProperties);
         if (source == null) return ExitCompileError;
         string projectFile = source.ProjectFile;
 
@@ -829,6 +902,7 @@ public static class Program
         {
             Console.WriteLine("cs2x: wrote " + compiled.Emit.ScriptFile);
             if (compiled.Emit.PageFile != null) Console.WriteLine($"cs2x: {compiled.Emit.PageFile} loads the program in a browser");
+            if (selection.IsLibrary) Console.WriteLine($"cs2x: a library: its host loads the file and calls CS2X_Main of the object it gives (require in node.js, the global {compiled.Emit.ProgramName} elsewhere)");
         }
         if (!run) return ExitSuccess;
 
@@ -869,9 +943,9 @@ public static class Program
 
     /// <summary>
     /// "cs2x --compiler javac": writes the program as Java source, one file for each type, and the
-    /// JDK compiles it into one .jar, unless --source-only says not to; --run runs the .jar.
+    /// JDK compiles it into one .jar, unless the source alone is asked for (--output-type exe-source); --run runs the .jar.
     /// </summary>
-    private static int BuildJava(string project, string? projectName, string? output, CEmitterOptions given, JavaStandard? standard, List<string> refused, string? compiler, bool sourceOnly, bool run, bool debug, bool quiet, List<string> programArguments)
+    private static int BuildJava(string project, string? projectName, string? configuration, string? output, CEmitterOptions given, JavaStandard? standard, List<string> refused, string? compiler, OutputSelection selection, bool run, bool debug, bool quiet, List<string> programArguments)
     {
         if (refused.Count > 0)
         {
@@ -895,6 +969,7 @@ public static class Program
         {
             Platform = platform,
             Standard = standard,
+            Library = selection.IsLibrary,
             Debug = debug,
             NullChecks = given.NullChecks,
             BoundsChecks = given.BoundsChecks,
@@ -904,7 +979,7 @@ public static class Program
             StackNulling = given.StackNulling
         };
 
-        ProgramSource? source = ResolveProgram(project, projectName, JavaCompiler.Target, JavaCompiler.BuildProperties);
+        ProgramSource? source = ResolveProgram(project, projectName, configuration, JavaCompiler.Target, JavaCompiler.BuildProperties);
         if (source == null) return ExitCompileError;
         string projectFile = source.ProjectFile;
 
@@ -926,8 +1001,14 @@ public static class Program
         {
             Console.WriteLine($"cs2x: wrote {compiled.Emit.SourceFiles.Count} Java files to {compiled.Emit.SourceDirectory}");
             Console.WriteLine($"cs2x: they are listed in {compiled.Emit.SourceList}");
+            if (selection.IsLibrary)
+            {
+                Console.WriteLine($"cs2x: a library: its host compiles these files with its own and calls {JavaEmitter.MainClass}.{JavaEmitter.LibraryMainName}");
+            }
         }
-        if (sourceOnly) return ExitSuccess;
+
+        // A library of this target is its source, with either output type: the host compiles it with its own files.
+        if (selection.IsSource || selection.IsLibrary) return ExitSuccess;
 
         JavaBuildResult built = JavaBuilder.Build(compiled.Emit);
         if (!built.Success || built.JarFile == null)
@@ -972,7 +1053,7 @@ public static class Program
     }
 
     /// <summary>"cs2x --compiler python": writes the program as one Python file, and runs it with Python for --run.</summary>
-    private static int BuildPython(string project, string? projectName, string? output, CEmitterOptions given, PythonStandard? standard, List<string> refused, string? compiler, bool run, bool debug, bool quiet, List<string> programArguments)
+    private static int BuildPython(string project, string? projectName, string? configuration, string? output, CEmitterOptions given, PythonStandard? standard, List<string> refused, string? compiler, OutputSelection selection, bool run, bool debug, bool quiet, List<string> programArguments)
     {
         if (refused.Count > 0)
         {
@@ -995,6 +1076,7 @@ public static class Program
         {
             Platform = platform,
             Standard = standard,
+            Library = selection.IsLibrary,
             Debug = debug,
             NullChecks = given.NullChecks,
             BoundsChecks = given.BoundsChecks,
@@ -1004,7 +1086,7 @@ public static class Program
             StackNulling = given.StackNulling
         };
 
-        ProgramSource? source = ResolveProgram(project, projectName, PythonCompiler.Target, PythonCompiler.BuildProperties);
+        ProgramSource? source = ResolveProgram(project, projectName, configuration, PythonCompiler.Target, PythonCompiler.BuildProperties);
         if (source == null) return ExitCompileError;
         string projectFile = source.ProjectFile;
 
@@ -1022,7 +1104,14 @@ public static class Program
             return ExitCompileError;
         }
 
-        if (!quiet) Console.WriteLine("cs2x: wrote " + compiled.Emit.ScriptFile);
+        if (!quiet)
+        {
+            Console.WriteLine("cs2x: wrote " + compiled.Emit.ScriptFile);
+            if (selection.IsLibrary)
+            {
+                Console.WriteLine($"cs2x: a library: its host imports the module {compiled.Emit.ProgramName} and calls {PythonEmitter.LibraryMainName}");
+            }
+        }
         if (!run) return ExitSuccess;
 
         PythonInterpreter? python = PythonRunner.Find(compiled.Emit.Standard);
@@ -1063,7 +1152,7 @@ public static class Program
     }
 
     /// <summary>"cs2x --compiler brightscript": writes the program as a Roku channel, and runs it in brs-node for --run.</summary>
-    private static int BuildBrightScript(string project, string? projectName, string? output, CEmitterOptions given, List<string> refused, string? compiler, bool noTryCatch, bool run, bool debug, bool quiet, List<string> programArguments)
+    private static int BuildBrightScript(string project, string? projectName, string? configuration, string? output, CEmitterOptions given, List<string> refused, string? compiler, OutputSelection selection, bool noTryCatch, bool run, bool debug, bool quiet, List<string> programArguments)
     {
         if (refused.Count > 0)
         {
@@ -1092,10 +1181,11 @@ public static class Program
             ArithmeticChecks = given.ArithmeticChecks,
             ArgumentChecks = given.ArgumentChecks,
             StackNulling = given.StackNulling,
-            NoTryCatch = noTryCatch
+            NoTryCatch = noTryCatch,
+            Library = selection.IsLibrary
         };
 
-        ProgramSource? source = ResolveProgram(project, projectName, BrightScriptCompiler.Target, BrightScriptCompiler.BuildProperties);
+        ProgramSource? source = ResolveProgram(project, projectName, configuration, BrightScriptCompiler.Target, BrightScriptCompiler.BuildProperties);
         if (source == null) return ExitCompileError;
         string projectFile = source.ProjectFile;
 
@@ -1116,7 +1206,8 @@ public static class Program
         if (!quiet)
         {
             Console.WriteLine("cs2x: wrote " + compiled.Emit.ScriptFile);
-            Console.WriteLine("cs2x: wrote " + compiled.Emit.PackageFile);
+            if (compiled.Emit.PackageFile != null) Console.WriteLine("cs2x: wrote " + compiled.Emit.PackageFile);
+            if (selection.IsLibrary) Console.WriteLine("cs2x: a library: its host has the file in the folder source of its channel and calls CS2X_Main");
         }
         if (!run) return ExitSuccess;
 
@@ -1141,7 +1232,7 @@ public static class Program
     {
         string? reason = option switch
         {
-            "-o" or "--output" or "--project" or "--source-only" or "--platform" or "--arch" or HlslCompiler.VertexOption or HlslCompiler.PixelOption or "--target" or "--target-extension" or "-c" or "--compiler" or "--debug" or "-q" or "--quiet" or "--single-file" => null,
+            "-o" or "--output" or "--project" or "--configuration" or OutputSelection.TypeOption or "--platform" or "--arch" or HlslCompiler.VertexOption or HlslCompiler.PixelOption or "--target" or "--target-extension" or "-c" or "--compiler" or "--debug" or "-q" or "--quiet" or "--single-file" => null,
             "--run" => "a shader is not a program that runs by itself: graphics hardware runs it when a program draws with it",
             "--gc" or "--bdwgc" or "--gc-min-allocation" => "a shader allocates nothing, so it has no garbage collector",
             "--multi-file" => "a shader is always one file of HLSL, with both of its stages",
@@ -1193,7 +1284,7 @@ public static class Program
         return null;
     }
 
-    private static int BuildHlsl(string project, string? projectName, string? output, Platform? given, HlslStandard? standard, HlslStandard? vertexStandard, HlslStandard? pixelStandard, GraphicsApi? api, IReadOnlyList<TargetExtension> extensions, List<string> written, string? compiler, CompilerVersion? compilerVersion, bool sourceOnly, bool debug, bool quiet)
+    private static int BuildHlsl(string project, string? projectName, string? configuration, string? output, Platform? given, HlslStandard? standard, HlslStandard? vertexStandard, HlslStandard? pixelStandard, GraphicsApi? api, IReadOnlyList<TargetExtension> extensions, List<string> written, string? compiler, CompilerVersion? compilerVersion, OutputSelection selection, bool debug, bool quiet)
     {
         foreach (string option in written)
         {
@@ -1234,7 +1325,7 @@ public static class Program
             return ExitUsage;
         }
 
-        ProgramSource? source = ResolveProgram(project, projectName, HlslCompiler.Target, HlslCompiler.BuildProperties);
+        ProgramSource? source = ResolveProgram(project, projectName, configuration, HlslCompiler.Target, HlslCompiler.BuildProperties);
         if (source == null) return ExitCompileError;
         string projectFile = source.ProjectFile;
 
@@ -1257,7 +1348,7 @@ public static class Program
         }
 
         // The HLSL alone: the stages are not compiled, and no shader file is written.
-        if (sourceOnly) return ExitSuccess;
+        if (selection.IsSource) return ExitSuccess;
 
         HlslBuildResult built = HlslBuilder.Build(compiled.Emit, options);
         foreach (CompilerDiagnostic diagnostic in built.Diagnostics) Console.Error.WriteLine(diagnostic);
@@ -1278,7 +1369,7 @@ public static class Program
     {
         string? reason = option switch
         {
-            "-o" or "--output" or "--project" or "--source-only" or "--platform" or "--arch" or "--target" or "--target-extension" or "-c" or "--compiler" or "--debug" or "-q" or "--quiet" or "--single-file" => null,
+            "-o" or "--output" or "--project" or "--configuration" or OutputSelection.TypeOption or "--platform" or "--arch" or "--target" or "--target-extension" or "-c" or "--compiler" or "--debug" or "-q" or "--quiet" or "--single-file" => null,
             "--run" => "a shader is not a program that runs by itself: graphics hardware runs it when a program draws with it",
             "--gc" or "--bdwgc" or "--gc-min-allocation" => "a shader allocates nothing, so it has no garbage collector",
             "--multi-file" => "a shader is always one file of GLSL for each of its stages",
@@ -1302,7 +1393,7 @@ public static class Program
     /// each stage: its GLSL for OpenGL, which the driver compiles when a program loads it, or
     /// the SPIR-V glslc compiled it to for Vulkan.
     /// </summary>
-    private static int BuildGlsl(string project, string? projectName, string? output, Platform? given, GlslStandard? standard, GraphicsApi? api, IReadOnlyList<TargetExtension> extensions, List<string> written, string? compiler, bool sourceOnly, bool debug, bool quiet)
+    private static int BuildGlsl(string project, string? projectName, string? configuration, string? output, Platform? given, GlslStandard? standard, GraphicsApi? api, IReadOnlyList<TargetExtension> extensions, List<string> written, string? compiler, OutputSelection selection, bool debug, bool quiet)
     {
         foreach (string option in written)
         {
@@ -1341,7 +1432,7 @@ public static class Program
             return ExitUsage;
         }
 
-        ProgramSource? source = ResolveProgram(project, projectName, GlslCompiler.Target, GlslCompiler.BuildProperties);
+        ProgramSource? source = ResolveProgram(project, projectName, configuration, GlslCompiler.Target, GlslCompiler.BuildProperties);
         if (source == null) return ExitCompileError;
         string projectFile = source.ProjectFile;
 
@@ -1364,7 +1455,7 @@ public static class Program
         }
 
         // The GLSL alone: nothing checks or compiles the stages, and no shader file is written.
-        if (sourceOnly) return ExitSuccess;
+        if (selection.IsSource) return ExitSuccess;
 
         GlslBuildResult built = GlslBuilder.Build(compiled.Emit, options);
         foreach (CompilerDiagnostic diagnostic in built.Diagnostics) Console.Error.WriteLine(diagnostic);
@@ -1385,7 +1476,7 @@ public static class Program
     {
         string? reason = option switch
         {
-            "-o" or "--output" or "--project" or "--source-only" or "--platform" or "--arch" or "--target" or "--target-extension" or "-c" or "--compiler" or "--debug" or "-q" or "--quiet" or "--single-file" => null,
+            "-o" or "--output" or "--project" or "--configuration" or OutputSelection.TypeOption or "--platform" or "--arch" or "--target" or "--target-extension" or "-c" or "--compiler" or "--debug" or "-q" or "--quiet" or "--single-file" => null,
             "--run" => "a shader is not a program that runs by itself: graphics hardware runs it when a program draws with it",
             "--gc" or "--bdwgc" or "--gc-min-allocation" => "a shader allocates nothing, so it has no garbage collector",
             "--multi-file" => "a shader is always one file of the Metal Shading Language for each of its stages",
@@ -1408,7 +1499,7 @@ public static class Program
     /// one file for each stage, and writes each shader as one file with its metadata and the
     /// program of each stage: the library of Metal that Apple's compiler made of it.
     /// </summary>
-    private static int BuildMetal(string project, string? projectName, string? output, Platform? given, MslStandard? standard, GraphicsApi? api, List<string> written, string? compiler, bool sourceOnly, bool debug, bool quiet)
+    private static int BuildMetal(string project, string? projectName, string? configuration, string? output, Platform? given, MslStandard? standard, GraphicsApi? api, List<string> written, string? compiler, OutputSelection selection, bool debug, bool quiet)
     {
         foreach (string option in written)
         {
@@ -1444,7 +1535,7 @@ public static class Program
             return ExitUsage;
         }
 
-        ProgramSource? source = ResolveProgram(project, projectName, MetalCompiler.Target, MetalCompiler.BuildProperties);
+        ProgramSource? source = ResolveProgram(project, projectName, configuration, MetalCompiler.Target, MetalCompiler.BuildProperties);
         if (source == null) return ExitCompileError;
         string projectFile = source.ProjectFile;
 
@@ -1467,7 +1558,7 @@ public static class Program
         }
 
         // The sources alone: nothing compiles the stages, and no shader file is written.
-        if (sourceOnly) return ExitSuccess;
+        if (selection.IsSource) return ExitSuccess;
 
         MetalBuildResult built = MetalBuilder.Build(compiled.Emit, options);
         foreach (CompilerDiagnostic diagnostic in built.Diagnostics) Console.Error.WriteLine(diagnostic);
@@ -1478,7 +1569,7 @@ public static class Program
         if (built.Success) return ExitSuccess;
 
         Console.Error.WriteLine(built.CompilerMissing
-            ? "cs2x: the sources of the shaders were written and their stages could not be compiled here, so no shader has a file. With --source-only a build writes the sources alone."
+            ? "cs2x: the sources of the shaders were written and their stages could not be compiled here, so no shader has a file. With --output-type source a build writes the sources alone."
             : $"cs2x: {built.Diagnostics.Count(d => d.IsError)} error(s). The sources of the shaders were written and not every shader was built. A shader without all of its stages has no file.");
         return ExitBuildError;
     }
@@ -1884,11 +1975,11 @@ public static class Program
     /// The project of the program the command line names, and the solution it was found in
     /// (ProjectLoader.ResolveProgram). Null after an error, which is written here.
     /// </summary>
-    private static ProgramSource? ResolveProgram(string project, string? projectName, Target target, IReadOnlyDictionary<string, string>? properties)
+    private static ProgramSource? ResolveProgram(string project, string? projectName, string? configuration, Target target, IReadOnlyDictionary<string, string>? properties)
     {
         try
         {
-            return ProjectLoader.ResolveProgram(project, projectName, properties, target.CoreLibrary, target.StartsAtMain, target.Name);
+            return ProjectLoader.ResolveProgram(project, projectName, properties, target.CoreLibrary, target.StartsAtMain, target.Name, configuration);
         }
         catch (ProjectLoadException exception)
         {
@@ -1919,8 +2010,11 @@ public static class Program
                                          what the output is: no option names the output apart
                                          from it. It means the same for every target.
                                          gcc, clang, msvc or auto: C source, and a native
-                                         program built from it. Without the option: C source
-                                         alone. Each of the three is also named with the
+                                         program built from it. Without the option: auto, the
+                                         first C compiler that builds for the platform, so
+                                         'cs2x App' builds a C program; a build that writes
+                                         the source alone (--output-type exe-source) looks for
+                                         no compiler. Each of the three is also named with the
                                          version of the compiler behind it, in numbers: gcc-14,
                                          clang-20, msvc-14, msvc-14.44. That is the newest
                                          compiler of the machine whose own version begins with
@@ -2012,8 +2106,8 @@ public static class Program
                                          driver compiles the source. It is part of Xcode on a
                                          Mac (xcrun), and is found on PATH or through
                                          CS2X_METAL elsewhere. Without it a build is an error
-                                         that says so, and --source-only writes the sources
-                                         alone.
+                                         that says so, and --output-type source writes the
+                                         sources alone.
                                          A run builds with one compiler: a list of names, or the
                                          option given twice, is refused.
                                          Of the C compilers: for a Windows platform
@@ -2033,14 +2127,71 @@ public static class Program
                                          A name that is none of these compilers is refused with
                                          the list of them, and the name of a target with the
                                          compiler that names it (python: --compiler cpython).
-                  --source-only          write the output and do not run the compiler: the C
-                                         source without the executable, the .java files without
-                                         the .jar, the .hlsl files without the compiled shaders,
-                                         the .vert and .frag files without the .shader file,
-                                         the .vert.metal and .frag.metal files without it.
-                                         The compiler still names the output (--compiler javac
-                                         --source-only). For js, cpython and brightscript nothing
-                                         is compiled with or without it. Not with --run.
+                  --output-type <type>   what the run writes. For a program:
+                                         exe: a program that starts at Main. The default.
+                                         library: the program as a library a host application
+                                         loads.
+                                         exe-source: the source of the program, and the
+                                         compiler is not run: the C source without the
+                                         executable, the .java files without the .jar. The
+                                         compiler still names the output (--compiler javac
+                                         --output-type exe-source). For js, cpython and
+                                         brightscript nothing is compiled, so it writes what
+                                         exe writes.
+                                         library-source: the source of the library, and the
+                                         compiler is not run.
+                                         The target c has library and library-source for
+                                         Windows, Linux and macOS: a .dll, .so or .dylib, or
+                                         a .lib or .a with --output-library static, in the
+                                         directory of its compiler in the output directory,
+                                         with cs2x_library.h. A host calls CS2X_Main, which
+                                         runs the program, and CS2X_Shutdown to ask it to
+                                         end, and while Main runs it calls the exported
+                                         methods from any of its threads.
+                                         For a hosted platform (wasm-2.0, asmjs, nacl-37,
+                                         pnacl-37) a library is its source: library-source
+                                         writes the C and cs2x_library.h, which the compiler
+                                         of the platform compiles with the C of the host.
+                                         For the target java both write the .java files
+                                         without a main, which a host compiles with its
+                                         own: cs2x.Start has CS2X_Main, CS2X_Shutdown and
+                                         the exported methods, and no .jar is built.
+                                         For the target python both write the .py file as a
+                                         module that starts nothing when a host imports it,
+                                         with CS2X_Main, CS2X_Shutdown and the exported
+                                         methods as its functions.
+                                         For the target js library-source writes the .js file
+                                         so that it starts nothing when it is loaded and
+                                         gives its host one object (require in node.js, a
+                                         global with the name of the file elsewhere) with
+                                         CS2X_Main, CS2X_Shutdown and the exported methods.
+                                         For the target brightscript library-source writes
+                                         the one .brs file without the Main of a channel,
+                                         with CS2X_Main, CS2X_Shutdown and the exported
+                                         methods as its functions: a file of the channel of
+                                         a host. No manifest and no .zip are written.
+                                         --run is for exe alone, and --llvm-jit is not for
+                                         library and library-source.
+                                         For the shader targets (hlsl, glsl, metal):
+                                         binary: the shaders, compiled, each as one .shader
+                                         file. The default.
+                                         source: the sources of the shaders alone (the .hlsl
+                                         files, the .vert and .frag files, the .vert.metal and
+                                         .frag.metal files), and the compiler is not run.
+                                         A type of a program is an error for a shader build,
+                                         and one of a shader build for a program. One output
+                                         per run: the option given twice is refused.
+                  --output-library <kind>
+                                         the kind of a library (--output-type library or
+                                         library-source): dynamic, one a host loads when it
+                                         runs (.dll, .so, .dylib), which is the default, or
+                                         static, one that is linked into the host (.lib on
+                                         Windows, .a elsewhere). For the C target. A hosted
+                                         platform (wasm-2.0, asmjs, nacl-37, pnacl-37) has
+                                         static alone, which it is there without the option.
+                                         An error without a library, and for the targets js,
+                                         java, python and brightscript, whose library has one
+                                         form.
                   --target <api>         the graphics API the shaders of a shader build are
                                          compiled for, always with its version, which says what
                                          the shaders may be written in (--arch):
@@ -2300,6 +2451,19 @@ public static class Program
                                          project that references the core library of the
                                          target (for the targets hlsl, glsl and metal: any such
                                          project)
+                  --configuration <name> the configuration of C# the projects are read in:
+                                         the value of $(Configuration) in every project file
+                                         of the program, so the conditions of that
+                                         configuration hold and its symbols are defined.
+                                         release (the default) and debug are configurations of
+                                         every project; in debug every project defines DEBUG,
+                                         as the .NET SDK does. Any other name has to be one the
+                                         program defines: in the Configurations property of its
+                                         project, in a condition of its project file that
+                                         compares $(Configuration) with it, or in its solution;
+                                         a name that is none of them is an error that lists
+                                         them. It says nothing about how the output is built:
+                                         that is the same in every configuration.
               -o, --output <dir>         where to write the C, JavaScript, Java, Python,
                                          BrightScript, HLSL, GLSL or Metal Shading Language code,
                                          and the executable, the .jar or the compiled shaders
@@ -2319,8 +2483,8 @@ public static class Program
                                          writes one .java file for each type, with or without
                                          it. Not for the targets hlsl, glsl and metal: a shader is
                                          always one file, or one for each stage.
-                  --run                  run the executable after building it (without --compiler:
-                                         --compiler auto, a C program). An asmjs program is built and not run: it is for
+                  --run                  run the executable after building it (--output-type
+                                         exe alone). An asmjs program is built and not run: it is for
                                          the asm.js compiler of a browser (Firefox), which loads
                                          the page written next to it.
                                          For the target js: run the program with node.js
@@ -2339,13 +2503,15 @@ public static class Program
                                          the .zip file, which is sideloaded onto it.
                                          Not for the targets hlsl, glsl and metal: a shader does
                                          not run by itself.
-                  --optimization-level <2|3>
-                                         the level GCC and Clang optimize a program at: 2 (-O2,
-                                         the default) or 3 (-O3). For Windows, Linux and macOS
-                                         platforms. Refused with Visual C++, which has no level
-                                         above /O2, for a hosted platform, with --debug, and
-                                         for the targets js, java, python, brightscript, hlsl
-                                         and glsl.
+                  --optimization-level <0|1|2|3>
+                                         the level the C compiler optimizes a program at: 0
+                                         (-O0, /Od), 1 (-O1, /O1), 2 (-O2, /O2, the default) or
+                                         3 (-O3). For Windows, Linux and macOS platforms. Level
+                                         0 is no debug build: it has no debug information
+                                         (--debug). 3 is refused with Visual C++, which has no
+                                         level above /O2; 0, 1 and 3 for a hosted platform; 1
+                                         and 3 with --debug; and the option for the targets js,
+                                         java, python, brightscript, hlsl, glsl and metal.
                   --llvm-jit             build the program as LLVM IR (bitcode) with a launcher
                                          that compiles it with the LLVM JIT where it is started,
                                          for the processor of that machine, and caches the
@@ -2353,6 +2519,8 @@ public static class Program
                                          LLVM library of the Clang that wrote it (LLVM-C.dll).
                                          For Clang and Windows x64 platforms, with PortableGC
                                          or the Micro runtime; without --compiler it uses clang.
+                                         Not for a library (--output-type library,
+                                         library-source); with exe-source it changes nothing.
                                          CS2X_JIT_CACHE names the cache of a start (else
                                          %LOCALAPPDATA%\CS2X\JitCache), and CS2X_JIT_LOG makes
                                          the launcher say what it did.

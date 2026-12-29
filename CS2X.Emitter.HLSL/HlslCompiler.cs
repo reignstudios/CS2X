@@ -254,6 +254,7 @@ public static class HlslCompiler
     {
         CoreLibrary = "CS2X.CoreLib.HLSL",
         StartsAtMain = false,
+        OutputTypes = OutputSelection.OfShaders,
         Standards = LanguageStandards.All.OfType<HlslStandard>().ToArray(),
         DefaultStandard = DefaultStandard,
         StandardIn = StandardPlace.Architecture,

@@ -2,7 +2,7 @@
 // what the tests build on a machine and builds it through CBuilder, as the tests do. The programs then only
 // run on the RISC-V machine (run.py), which compares what they print. run.sh does a whole run.
 //
-//   CS2X.Tests.RiscV apps|options|simd|emu ID [JOBS]     ID names the compiler in the output: gcc-13, gcc-15 or clang-18.
+//   CS2X.Tests.RiscV apps|options|simd|emu|libraries ID [JOBS]     ID names the compiler in the output: gcc-13, gcc-15 or clang-18.
 //
 // The compiler is the one CS2X itself finds: CS2X_GCC or CS2X_CLANG names the cross compiler (run.sh).
 // CS2X_TEST_GC names the collector, as for the tests. The time limit of a build is CBuilder's own.
@@ -11,6 +11,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text.Json;
 using CS2X.Core.Platforms;
+using CS2X.Core.Targets;
 using CS2X.Emitter.C;
 using CS2X.Emitter.C.Toolchain;
 using CS2X.Tests;
@@ -200,7 +201,35 @@ else if (set == "simd")
         }
     }
 }
-else throw new ArgumentException("The set is apps, options, simd or emu, not '" + set + "'.");
+else if (set == "libraries")
+{
+    // LibraryTests: the libraries of Tests/Libraries, each linked into a host in C of Tests/Libraries/Hosts as a static
+    // library, so that a host is one file, which is what the RISC-V machine is sent. A dynamic library is built too,
+    // for the compiler and the linker alone. With and without a collection at every allocation (PortableGC).
+    foreach (bool stress in TestEnvironment.Portable ? new[] { false, true } : new[] { false })
+    {
+        foreach ((string host, string library, string expected, int runs) in new[]
+        {
+            ("host_main", "Libraries/Embedded", "expected.main.txt", 1),
+            ("host_thread", "Libraries/Embedded", "expected.thread.txt", 1),
+            ("host_callers", "Libraries/Called", "expected.txt", ThreadSetup.Native.Runs)
+        })
+        {
+            // A copy for each host: the builds run at the same time, and a library is built inside its copy.
+            string variant = "library-" + host + (stress ? "-stress" : "");
+            works.Add(new Work(stress ? "library-stress" : "library", host,
+                () => TestEnvironment.Transpile(library, COutputMode.SingleFile, BuildOptions.Default, variant, platform, configure: options => options.Library = LibraryKind.Static, stress: stress),
+                TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(TestEnvironment.ProgramDirectory(library), expected))), 0, null, runs) { Host = host });
+        }
+    }
+    foreach (string library in new[] { "Libraries/Embedded", "Libraries/Called" })
+    {
+        works.Add(new Work("library-dynamic", Path.GetFileName(library),
+            () => TestEnvironment.Transpile(library, COutputMode.SingleFile, BuildOptions.Default, "library-dynamic", platform, configure: options => options.Library = LibraryKind.Dynamic),
+            "", 0, null, 0) { OnlyBuilt = true });
+    }
+}
+else throw new ArgumentException("The set is apps, options, simd, emu or libraries, not '" + set + "'.");
 
 if (Environment.GetEnvironmentVariable("CS2X_RV_ONLY") is { Length: > 0 } only)
     works = works.Where(work => System.Text.RegularExpressions.Regex.IsMatch(work.Kind + "/" + work.Name, only)).ToList();
@@ -226,11 +255,27 @@ Parallel.For(0, works.Count, new ParallelOptions { MaxDegreeOfParallelism = jobs
         {
             emit = compiled.Emit!;
             var watch = Stopwatch.StartNew();
-            CBuildResult built = CBuilder.Build(emit, toolchain, new CBuildOptions { ExecutablePath = exe });
+            // A library is built where CBuilder puts it (the directory of its compiler); its host is the program that runs.
+            CBuildResult built = CBuilder.Build(emit, toolchain, emit.Library == null ? new CBuildOptions { ExecutablePath = exe } : null);
             seconds = watch.Elapsed.TotalSeconds;
             log = built.Log;
+            bool hostBuilt = true;
+            if (built.Success && work.Host != null)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(exe)!);
+                var arguments = new List<string>(CBuilder.SystemOptions(toolchain, platform))
+                {
+                    "-Wall", "-Werror", "-O1", Path.Combine(root, "Tests", "Libraries", "Hosts", work.Host + ".c"), "-I", Path.GetDirectoryName(built.ExecutablePath)!, built.ExecutablePath!
+                };
+                arguments.AddRange(built.HostLinks);
+                arguments.AddRange(new[] { "-pthread", "-o", exe });
+                var host = toolchain.Run(arguments, Path.GetDirectoryName(exe)!, TimeSpan.FromMinutes(10));
+                log += "\n" + host.Output;
+                hostBuilt = host.Success && File.Exists(exe);
+            }
             // As the tests: a compiler that reports a variable read before it is assigned fails the build.
             if (!built.Success) detail = "the build failed:\n" + Tail(log, 3000);
+            else if (!hostBuilt) detail = "compiling the host failed:\n" + Tail(log, 3000);
             else if (new[] { "uninitialized", "C4700", "C4701", "C4703" }.Any(sign => log.Contains(sign, StringComparison.OrdinalIgnoreCase)))
                 detail = "the compiler reports a variable read before it is assigned\n" + Tail(log, 3000);
             else ok = true;
@@ -245,7 +290,7 @@ Parallel.For(0, works.Count, new ParallelOptions { MaxDegreeOfParallelism = jobs
         kind = work.Kind, name = work.Name, gc, compiler = id, built = ok, buildDetail = detail, buildSeconds = Math.Round(seconds, 1),
         command = log.Split('\n').LastOrDefault(line => line.StartsWith("> ", StringComparison.Ordinal)),
         warnings = log.Split("warning:").Length - 1, compilerOutput = ok && Said(log).Length > 0 ? Tail(Said(log), 1500) : null,
-        exe = ok ? Path.GetRelativePath(top, exe) : null, expected = work.Expected, exitCode = work.ExitCode, stderr = work.Stderr, runs = work.Runs, extra = work.Extra,
+        exe = ok && !work.OnlyBuilt ? Path.GetRelativePath(top, exe) : null, onlyBuilt = work.OnlyBuilt, expected = work.Expected, exitCode = work.ExitCode, stderr = work.Stderr, runs = work.Runs, extra = work.Extra,
         checksAtStart = emit?.PlatformSettings.ChecksProcessorAtStart,
         fused = work.Simd && emit != null && SimdTests.Fuses(toolchain, emit.SimdLevel) ? SimdTests.FusedDigits.Select(rule => new { line = rule.Line, fused = rule.Fused, exact = rule.Exact }).ToArray() : null,
         simd = work.Simd && emit != null ? string.Join("+", new[] { CEmitter.SimdLevelName(emit.SimdLevel) }.Concat(emit.SimdExtensions)) : null
@@ -303,4 +348,10 @@ sealed record Work(string Kind, string Name, Func<CCompileResult> Transpile, str
 {
     public object? Extra { get; init; }
     public bool Simd { get; init; }
+
+    /// <summary>The host in C (Tests/Libraries/Hosts) a library is linked into; the host is the program that runs.</summary>
+    public string? Host { get; init; }
+
+    /// <summary>A build that is not run on the RISC-V machine: it shows that the compiler and the linker take it.</summary>
+    public bool OnlyBuilt { get; init; }
 }

@@ -302,6 +302,7 @@ public sealed partial class JSEmitter
             runtimeText.Append(text.TrimEnd('\n')).Append('\n');
         }
 
+        if (_options.Library) CheckExports();
         Scan();
         FindReentrantFunctions();
         FindBorrowedParameters();
@@ -312,11 +313,11 @@ public sealed partial class JSEmitter
         string code = GenerateCode();
         string types = GenerateTypes();
         string statics = GenerateStatics();
-        string startup = GenerateStartup();
+        string programName = JSNames.Sanitize(project.Name);
+        string startup = _options.Library ? GenerateLibrary(programName) : GenerateStartup();
         string helpers = _helpers.ToString();
         string storage = _storage.ToString();
 
-        string programName = JSNames.Sanitize(project.Name);
         var output = new StringBuilder();
         output.Append(FileComment(project));
         output.Append("(function () {\n\"use strict\";\n\n");
@@ -335,7 +336,7 @@ public sealed partial class JSEmitter
         if (storage.Length > 0) output.Append(Banner("Objects that are made once: temporaries and locals of struct types")).Append(storage).Append('\n');
         output.Append(Banner("Code"));
         output.Append(code);
-        output.Append(Banner("Startup"));
+        output.Append(Banner(_options.Library ? "The library: what a host calls" : "Startup"));
         output.Append(startup);
         output.Append("})();\n");
 
@@ -347,14 +348,14 @@ public sealed partial class JSEmitter
 
         // The page that loads the program in a browser; a program for node.js alone has none.
         string page = Path.Combine(directory, programName + ".html");
-        if (JSHostPage.IsFor(_engine))
+        if (JSHostPage.IsFor(_engine) && !_options.Library)
         {
             File.WriteAllText(page, JSHostPage.Text(programName), new UTF8Encoding(false));
             result.PageFile = page;
         }
         else if (File.Exists(page))
         {
-            // Left by a build of the same program for a browser: it would load a program that refuses to run there.
+            // Left by a build of the same program for a browser: it would load a program that refuses to run there, or a library, which starts nothing.
             File.Delete(page);
         }
         return result;
@@ -465,6 +466,14 @@ public sealed partial class JSEmitter
         w.Close(")();");
         w.Line();
         w.Open("if (cs2x_refusal !== null)");
+        if (_options.Library)
+        {
+            // A library does not end its host: whoever loads the file gets the error.
+            w.Line("throw new Error(cs2x_refusal);");
+            w.Close();
+            w.Line();
+            return w.ToString();
+        }
         w.Open("if (typeof process === \"object\" && process !== null && typeof process.versions === \"object\" && process.versions !== null && typeof process.versions.node === \"string\")");
         w.Comment("Written before the process ends, also where standard error is a pipe.");
         w.Line("try { require(\"fs\").writeSync(2, cs2x_refusal + \"\\n\"); } catch (error) { process.stderr.write(cs2x_refusal + \"\\n\"); }");

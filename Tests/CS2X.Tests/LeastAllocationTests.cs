@@ -228,7 +228,7 @@ public sealed class LeastAllocationTests
         foreach (string[] collector in new[] { Array.Empty<string>(), new[] { "--gc", "portable" } })
         {
             string directory = Fresh("cli-" + kilobytes + (collector.Length == 0 ? "" : "-portable"));
-            var arguments = new List<string> { project, "-o", directory, "--quiet", "--platform", "win-10 x64", "--gc-min-allocation", kilobytes };
+            var arguments = new List<string> { project, "-o", directory, "--output-type", "exe-source", "--quiet", "--platform", "win-10 x64", "--gc-min-allocation", kilobytes };
             arguments.AddRange(collector);
             TestEnvironment.CommandLineResult taken = TestEnvironment.CommandLine(arguments.ToArray());
             Assert.True(taken.ExitCode == 0, taken.Output + taken.Error);

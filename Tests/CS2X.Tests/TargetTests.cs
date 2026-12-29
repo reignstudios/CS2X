@@ -164,19 +164,19 @@ public sealed class TargetTests
     [MemberData(nameof(Outputs))]
     public void Each_compiler_writes_the_output_of_its_language(string compiler, string platform, string file)
     {
-        // With --source-only nothing is compiled, so every row runs on a machine without the compiler; the files
-        // are the ones a build without the option writes before it compiles.
+        // With --output-type exe-source nothing is compiled, so every row runs on a machine without the compiler; the
+        // files are the ones a build without the option writes before it compiles.
         string[] extensions = { ".c", ".java", ".js", ".py", ".brs" };
         string extension = Path.GetExtension(file);
         foreach (bool sourceOnly in new[] { true, false })
         {
-            // Without --source-only a C program is still source alone (no compiler is named); Java would be compiled.
-            if (!sourceOnly && compiler.StartsWith("javac", StringComparison.Ordinal)) continue;
+            // Without it a C program and a Java program are built (no compiler is the C compiler "auto"); the others are source either way.
+            if (!sourceOnly && (compiler.Length == 0 || compiler.StartsWith("javac", StringComparison.Ordinal))) continue;
             string directory = FreshDirectory("output-" + (compiler.Length == 0 ? "none" : compiler) + "-" + (platform.Length == 0 ? "auto" : platform) + (sourceOnly ? "-source" : ""));
             var arguments = new List<string> { Project, "-o", directory, "--quiet" };
             if (compiler.Length > 0) arguments.AddRange(new[] { "--compiler", compiler });
             if (platform.Length > 0) arguments.AddRange(new[] { "--platform", platform });
-            if (sourceOnly) arguments.Add("--source-only");
+            if (sourceOnly) arguments.AddRange(new[] { "--output-type", "exe-source" });
             TestEnvironment.CommandLineResult written = TestEnvironment.CommandLine(arguments.ToArray());
             Assert.True(written.ExitCode == 0, written.Error);
             Assert.Equal("", written.Error);
@@ -197,7 +197,7 @@ public sealed class TargetTests
     public void A_compiler_of_HLSL_writes_the_shaders_of_a_project(string compiler, string architecture)
     {
         string directory = FreshDirectory("output-" + compiler + "-" + architecture);
-        TestEnvironment.CommandLineResult written = TestEnvironment.CommandLine(HlslTestEnvironment.ProjectDirectory("Simple"), "-o", directory, "--quiet", "--compiler", compiler, "--arch", architecture, "--source-only");
+        TestEnvironment.CommandLineResult written = TestEnvironment.CommandLine(HlslTestEnvironment.ProjectDirectory("Simple"), "-o", directory, "--quiet", "--compiler", compiler, "--arch", architecture, "--output-type", "source");
         Assert.True(written.ExitCode == 0, written.Error);
         Assert.Equal(new[] { "Simple.hlsl" }, Directory.GetFiles(directory, "*", SearchOption.AllDirectories).Select(Path.GetFileName));
     }
@@ -206,29 +206,31 @@ public sealed class TargetTests
     public void The_C_compilers_and_no_compiler_generate_the_same_C()
     {
         string without = FreshDirectory("default");
-        Assert.Equal(0, TestEnvironment.CommandLine(Project, "-o", without, "--quiet").ExitCode);
+        Assert.Equal(0, TestEnvironment.CommandLine(Project, "-o", without, "--quiet", "--output-type", "exe-source").ExitCode);
         string text = File.ReadAllText(Path.Combine(without, "HelloWorld.c"));
+        Assert.Empty(Directory.GetFiles(without, "*", SearchOption.AllDirectories).Where(file => Path.GetExtension(file) is ".exe" or ".obj" or ".o" or ""));
         foreach (string compiler in new[] { "auto", "clang", "msvc", "gcc" })
         {
             string with = FreshDirectory("named-" + compiler);
-            Assert.Equal(0, TestEnvironment.CommandLine(Project, "-o", with, "--quiet", "--compiler", compiler, "--source-only", "--platform", "linux-standard-6", "--arch", "x64").ExitCode);
+            Assert.Equal(0, TestEnvironment.CommandLine(Project, "-o", with, "--quiet", "--compiler", compiler, "--output-type", "exe-source", "--platform", "linux-standard-6", "--arch", "x64").ExitCode);
             Assert.Empty(Directory.GetFiles(with, "*", SearchOption.AllDirectories).Where(file => Path.GetExtension(file) is ".exe" or ".obj" or ".o" or ""));
         }
-        string plain = FreshDirectory("source-only");
-        Assert.Equal(0, TestEnvironment.CommandLine(Project, "-o", plain, "--quiet", "--source-only").ExitCode);
-        Assert.Equal(text, File.ReadAllText(Path.Combine(plain, "HelloWorld.c")));
+        // The compiler of a build that writes the source alone only names the target: none is looked for, and the C is the same.
+        string named = FreshDirectory("source-alone");
+        Assert.Equal(0, TestEnvironment.CommandLine(Project, "-o", named, "--quiet", "--compiler", "auto", "--output-type", "EXE-SOURCE").ExitCode);
+        Assert.Equal(text, File.ReadAllText(Path.Combine(named, "HelloWorld.c")));
     }
 
     [Fact]
     public void The_compiler_and_the_platform_are_given_side_by_side()
     {
         string directory = FreshDirectory("with-platform");
-        Assert.Equal(0, TestEnvironment.CommandLine(Project, "-o", directory, "--quiet", "--platform", "win-10 x64", "--compiler", "msvc", "--source-only").ExitCode);
+        Assert.Equal(0, TestEnvironment.CommandLine(Project, "-o", directory, "--quiet", "--platform", "win-10 x64", "--compiler", "msvc", "--output-type", "exe-source").ExitCode);
         string text = TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(directory, "HelloWorld.c")));
         Assert.Contains(" * Platform: win-10 x64 (Windows 10, x64). ", text);
     }
 
-    // ---- --source-only --------------------------------------------------------------------------------
+    // ---- --output-type exe-source: the source alone ---------------------------------------------------
 
     [Theory]
     [InlineData(null)]
@@ -237,28 +239,28 @@ public sealed class TargetTests
     [InlineData("js")]
     [InlineData("cpython")]
     [InlineData("brightscript")]
-    public void Source_only_is_not_for_a_build_that_runs_the_program(string? name)
+    public void The_source_alone_is_not_for_a_build_that_runs_the_program(string? name)
     {
         string[] compiler = name == null ? Array.Empty<string>() : new[] { "--compiler", name };
         foreach (bool first in new[] { true, false })
         {
-            string directory = FreshDirectory("source-only-run-" + string.Join("-", compiler).Replace("--", "") + (first ? "" : "-after"));
+            string directory = FreshDirectory("source-alone-run-" + string.Join("-", compiler).Replace("--", "") + (first ? "" : "-after"));
             var arguments = new List<string> { Project, "-o", directory };
             arguments.AddRange(compiler);
-            arguments.AddRange(first ? new[] { "--source-only", "--run" } : new[] { "--run", "--source-only" });
+            arguments.AddRange(first ? new[] { "--output-type", "exe-source", "--run" } : new[] { "--run", "--output-type", "exe-source" });
             TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(arguments.ToArray());
             Assert.Equal(2, refused.ExitCode);
             Assert.Equal("", refused.Output);
-            Assert.Equal("cs2x: option '--source-only' is not for a build with --run: it writes the output and does not run the compiler, and --run needs the program built. Leave one of them out.\n", refused.Error);
+            Assert.Equal("cs2x: option '--run' is not for a build with --output-type exe-source: it writes the source and does not run the compiler, and --run needs the program built. Leave one of them out.\n", refused.Error);
             Assert.False(Directory.Exists(directory), "A rejected command line must not write anything.");
         }
     }
 
     [Fact]
-    public void Source_only_writes_the_Java_files_and_no_jar_and_needs_no_JDK()
+    public void The_source_alone_is_the_Java_files_and_no_jar_and_needs_no_JDK()
     {
-        string directory = FreshDirectory("source-only-java");
-        TestEnvironment.CommandLineResult written = TestEnvironment.CommandLine(Project, "--compiler", "javac", "--source-only", "-o", directory);
+        string directory = FreshDirectory("source-alone-java");
+        TestEnvironment.CommandLineResult written = TestEnvironment.CommandLine(Project, "--compiler", "javac", "--output-type", "exe-source", "-o", directory);
         Assert.Equal(0, written.ExitCode);
         Assert.DoesNotContain("built ", written.Output);
         Assert.Empty(Directory.GetFiles(directory, "*.jar", SearchOption.AllDirectories));
@@ -603,7 +605,7 @@ public sealed class TargetTests
     public void A_word_that_is_no_compiler_is_refused_with_the_compilers_there_are(string word)
     {
         // Such a word was taken for the name of a C compiler and failed after the C was written, as a compiler this machine does not have.
-        foreach (string[] more in new[] { Array.Empty<string>(), new[] { "--quiet" }, new[] { "--source-only" }, new[] { "--platform", "win-11", "--arch", "x64", "--run" } })
+        foreach (string[] more in new[] { Array.Empty<string>(), new[] { "--quiet" }, new[] { "--output-type", "exe-source" }, new[] { "--platform", "win-11", "--arch", "x64", "--run" } })
         {
             string directory = FreshDirectory("compiler-unknown-" + word);
             TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(new[] { Project, "-o", directory, "--compiler", word }.Concat(more).ToArray());
@@ -812,7 +814,8 @@ public sealed class TargetTests
         Assert.Contains("\n      --arch-vs <version>    for the target hlsl: the version of HLSL of the vertex\n      --arch-ps <version>    functions (--arch-vs) and of the pixel functions\n", help.Output);
         Assert.DoesNotContain("--std", help.Output);
         Assert.Contains("\n  -c, --compiler <name>      the tool that takes the output, which is also what says\n", help.Output);
-        Assert.Contains("\n      --source-only          write the output and do not run the compiler: the C\n", help.Output);
+        Assert.Contains("\n      --output-type <type>   what the run writes. For a program:\n", help.Output);
+        Assert.DoesNotContain("--source-only", help.Output);
         Assert.Contains("\n      --platform <name>      what the program runs on: a system or a host, without\n", help.Output);
         Assert.Contains(" Windows: win-xp, win-vista, win-7, win-8, win-10,\n", help.Output);
         Assert.Contains("\n      --arch <architecture>  what the output is made for: the processor of the\n", help.Output);

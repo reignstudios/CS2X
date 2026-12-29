@@ -48,6 +48,10 @@ public static class BrightScriptCompiler
         DefaultPlatform)
     {
         CoreLibrary = "CS2X.CoreLib.BrightScript",
+        CannotWrite = (type, _) => type == OutputType.Library
+            ? $"output type 'library' ({OutputSelection.TypeOption}) is not for the target 'brightscript': BrightScript is compiled by the Roku device that runs a channel, so no library is built. {OutputSelection.TypeOption} {OutputSelection.NameOf(OutputType.LibrarySource)} writes the BrightScript of the library."
+            : null,
+        LibraryKindWords = "a library of the target brightscript is one BrightScript file",
         Compilers = new[] { CompilerName },
         CompilerWords = "BrightScript is compiled by the Roku device that runs the channel, and brs-node, which is BrightScript on a PC, runs the program (--run)"
     };
@@ -75,7 +79,7 @@ public static class BrightScriptCompiler
     public static BrightScriptCompileResult Compile(string projectPath, string outputDirectory, BrightScriptEmitterOptions? options = null, IReadOnlyDictionary<string, string>? solution = null)
     {
         if (UnsupportedPlatform(options) is BrightScriptCompileResult unsupported) return unsupported;
-        FrontEndResult front = FrontEnd.Load(projectPath, Analyzers?.Invoke(), BrightScriptEmitter.BuildSymbols(options), ProjectLoader.WithProperties(BuildProperties, solution));
+        FrontEndResult front = FrontEnd.Load(projectPath, Analyzers?.Invoke(), BrightScriptEmitter.BuildSymbols(options), ProjectLoader.WithProperties(BuildProperties, solution), library: options?.Library == true);
         return Emit(front, outputDirectory, options);
     }
 

@@ -158,6 +158,23 @@ function cs2x_arguments()
     return result;
 }
 
+/* ---- A program built as a library --------------------------------------------------------- */
+
+/*
+ * Environment.HasShutdownStarted: set by CS2X_Shutdown, which only a library has
+ * (JSEmitter.Library.cs). In a program that starts itself nothing sets it.
+ */
+var cs2x_shutdown = false;
+
+/* The arguments of Main in a library: what the host gave CS2X_Main, an array or nothing. */
+function cs2x_library_arguments(values)
+{
+    var count = values === null || values === undefined ? 0 : values.length;
+    var result = new Array(count), i;
+    for (i = 0; i < count; i++) result[i] = "" + values[i];
+    return result;
+}
+
 /* ---- Numbers ------------------------------------------------------------------------------ */
 
 /*

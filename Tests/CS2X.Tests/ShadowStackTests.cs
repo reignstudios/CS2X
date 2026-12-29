@@ -247,7 +247,7 @@ public sealed class ShadowStackTests
         {
             string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "cli", "shadow-stack-" + TestEnvironment.PathName(platform));
             if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
-            CommandLine(0, project, "-o", directory, "--quiet", "--gc", "portable", "--platform", platform);
+            CommandLine(0, project, "-o", directory, "--output-type", "exe-source", "--quiet", "--gc", "portable", "--platform", platform);
             string text = TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(directory, "HelloWorld.c")));
             Assert.True(shadow == text.Contains("#define CS2X_SHADOW_STACK 1\n", StringComparison.Ordinal), platform);
             Assert.True(shadow == text.Contains("CS2X_SHADOW_PUSH(roots);", StringComparison.Ordinal), platform);

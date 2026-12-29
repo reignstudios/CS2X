@@ -8,6 +8,6 @@ public static class CMicroAnalyzers
 {
     public static ImmutableArray<DiagnosticAnalyzer> Create()
     {
-        return ImmutableArray.Create<DiagnosticAnalyzer>(new UnsupportedSyntaxAnalyzer(), new TypeClassAnalyzer(), new BoxingAnalyzer(), new CollectionAnalyzer(), new MicroAnalyzer());
+        return ImmutableArray.Create<DiagnosticAnalyzer>(new UnsupportedSyntaxAnalyzer(), new TypeClassAnalyzer(), new BoxingAnalyzer(), new CollectionAnalyzer(), new ExportAnalyzer(), new MicroAnalyzer());
     }
 }

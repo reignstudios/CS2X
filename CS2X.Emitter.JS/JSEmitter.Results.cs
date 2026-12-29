@@ -133,13 +133,33 @@ public sealed partial class JSEmitter
                         break;
                     }
                     yield return bound;
+                    if (IsOfTheHost(bound))
+                    {
+                        foreach (IRExport export in _program.Exports) yield return export.Method;
+                    }
                     break;
                 }
 
             case IRNewObject { Constructor: { } constructor }:
                 yield return constructor;
+                if (IsOfTheHost(constructor))
+                {
+                    foreach (IRExport export in _program.Exports) yield return export.Method;
+                }
                 break;
         }
+    }
+
+    /// <summary>
+    /// True for code of the host of a library: an extern member of a project of the program,
+    /// which is JavaScript the emitter has never seen. It can call every method the program
+    /// exports, and that is the one way an exported method is ever called: JavaScript has one
+    /// thread, which runs Main for as long as the program runs (JSEmitter.Library.cs). Native
+    /// code of the core library calls nothing but the hooks, which are edges already.
+    /// </summary>
+    private bool IsOfTheHost(IRMethod method)
+    {
+        return _options.Library && method.IsExtern && !method.DeclaringType.IsCoreLibrary;
     }
 
     private IReadOnlyList<IRMethod> Implementations(IRMethod method)

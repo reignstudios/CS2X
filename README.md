@@ -82,16 +82,17 @@ This applies to the Shader runtime features (everything here is a special featur
 * The examples below are a quick tour: [DOCS.md](DOCS.md) and `cs2x --help` have every command and option
 ```sh
 #C, the default output: write it, build it, run it
-cs2x App                                 #write C for this machine to App/obj/cs2x (nothing is built)
-cs2x App -c auto                         #build an executable for this machine with the first C compiler found
+cs2x App                                 #write C for this machine to App/obj/cs2x and build an executable with the first C compiler found
+cs2x App --output-type exe-source        #write the C and build nothing (no C compiler is needed)
 cs2x App --run                           #the same, and run it
 cs2x App -c clang --run -- one two       #build it with Clang (or gcc, msvc), and run it with two arguments
 cs2x App -c msvc-14.44                   #a C compiler of one version: gcc-14, clang-20, msvc-14 (the newest 14.x), msvc-14.44; never another one
 cs2x App --checks --debug --run          #every check on (null, bounds, casts, ...) and not optimized, for debugging
-cs2x App -c clang --optimization-level 3 #-O3 in place of -O2 (GCC and Clang)
+cs2x App -c clang --optimization-level 3 #-O3 in place of -O2 (GCC and Clang); the levels are 0 to 3
 cs2x App -c auto --gc boehm              #BoehmGC in place of PortableGC (fetch its source first: ThirdParty/fetch-bdwgc.ps1 or .sh)
 cs2x App --multi-file -o out             #one .c file and header per C# type in place of one .c file, written to out
-cs2x App.slnx --project Game -c auto     #one program of a solution that has several
+cs2x App.slnx --project Game             #one program of a solution that has several
+cs2x App --configuration debug           #read the projects in the C# configuration Debug (DEBUG is defined); the output is built the same
 
 #C as LLVM IR, compiled by the LLVM JIT where the program is started (Clang, Windows x64)
 cs2x App --llvm-jit --run                #build the bitcode, a launcher that compiles it for the processor it runs on and caches the result, and run it
@@ -100,7 +101,7 @@ cs2x App --llvm-jit --optimization-level 3 -o out   #the same at -O3, written to
 #What it runs on, what it is made for, and the compiler: the same three options for every output
 cs2x App --platform win-11 --arch arm64 -c msvc      #Windows 11 on ARM64, built with Visual C++
 cs2x App --platform win-xp --arch x86 -c msvc        #Windows XP on 32-bit x86 (C89)
-cs2x App --platform linux-standard-6 --arch riscv64  #C for another system and processor; add -c where a compiler for it is installed
+cs2x App --platform linux-standard-6 --arch riscv64 --output-type exe-source  #C for another system and processor; leave --output-type out where a compiler for it is installed
 cs2x App --platform wasm-2.0 --run                   #C compiled to WebAssembly with emcc (Emscripten), and run by node.js
 
 #SIMD (off by default; nothing checks that the processor has what is named)
@@ -113,7 +114,7 @@ cs2x App -c auto --simd-level x86-64-v3 --simd-vector vector128=sse2   #one vect
 #Java, JavaScript, Python and BrightScript: the compiler names the output
 cs2x App -c javac                        #write Java and build App.jar (needs a JDK 25 or later)
 cs2x App -c javac --run                  #build App.jar and run it
-cs2x App -c javac --source-only          #write the Java source and build nothing
+cs2x App -c javac --output-type exe-source #write the Java source and build nothing
 cs2x App -c js                           #write JavaScript (App.js and a page that loads it)
 cs2x App -c js --platform es6 --run      #the same with its platform written out (es6, the default and the only JavaScript platform so far), run with node.js
 cs2x App -c js-chrome-41                 #write JavaScript for Chrome 41 and later only
@@ -132,7 +133,7 @@ cs2x Shaders -c driver --target opengl-3.3                   #GLSL for OpenGL 3.
 cs2x Shaders -c driver --target gles-3.0                     #GLSL ES for OpenGL ES 3.0 and WebGL 2
 cs2x Shaders -c glslc --target vulkan-1.0                    #GLSL, compiled with glslc to SPIR-V for Vulkan 1.0
 cs2x Shaders -c metal --target metal-2.3                     #Metal Shading Language for Metal 2.3 (macOS 11), compiled with Apple's metal and metallib
-cs2x Shaders -c fxc --target d3d-11 --source-only            #write the HLSL and compile nothing
+cs2x Shaders -c fxc --target d3d-11 --output-type source     #write the HLSL and compile nothing
 
 #What cs2x has, and what it found on this machine
 cs2x targets                             #the outputs, and the compiler that names each

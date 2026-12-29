@@ -255,7 +255,7 @@ public sealed class GlslCommandLineTests
         foreach (string[] more in new[] { Array.Empty<string>(), new[] { "--arch", "glsl" }, new[] { "--target", "vulkan-1.0" }, new[] { "--target", "vulkan-1.3" } })
         {
             string output = Fresh("glslc-default-" + string.Join("", more).Replace("-", ""));
-            TestEnvironment.CommandLineResult written = TestEnvironment.CommandLine(new[] { Project("Textured"), "-o", output, "--compiler", "glslc", "--source-only" }.Concat(more).ToArray());
+            TestEnvironment.CommandLineResult written = TestEnvironment.CommandLine(new[] { Project("Textured"), "-o", output, "--compiler", "glslc", "--output-type", "source" }.Concat(more).ToArray());
             Assert.True(written.ExitCode == 0, written.Output + written.Error);
             string pixel = Path.Combine(output, "Textured.frag");
             Assert.Equal($"cs2x: wrote {Path.Combine(output, "Textured.vert")}\ncs2x: wrote {pixel}\n", written.Output);
@@ -385,7 +385,7 @@ public sealed class GlslCommandLineTests
     public void A_graphics_API_is_refused_for_a_platform_whose_system_does_not_have_it(string[] options, string message)
     {
         string output = Fresh("api-not-on-platform");
-        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(new[] { Project("Simple"), "--source-only", "-o", output }.Concat(options).ToArray());
+        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(new[] { Project("Simple"), "--output-type", "source", "-o", output }.Concat(options).ToArray());
         Assert.Equal(2, refused.ExitCode);
         Assert.Equal("", refused.Output);
         Assert.Equal(message, refused.Error);
@@ -405,7 +405,7 @@ public sealed class GlslCommandLineTests
     public void A_shader_is_written_for_a_platform_that_has_its_graphics_API(string platform, string compiler, string api)
     {
         string output = Fresh("on-" + platform + "-" + api);
-        TestEnvironment.CommandLineResult written = TestEnvironment.CommandLine(Project("Simple"), "--source-only", "-q", "-o", output, "--platform", platform, "--compiler", compiler, "--target", api);
+        TestEnvironment.CommandLineResult written = TestEnvironment.CommandLine(Project("Simple"), "--output-type", "source", "-q", "-o", output, "--platform", platform, "--compiler", compiler, "--target", api);
         Assert.True(written.ExitCode == 0, written.Output + written.Error);
         Assert.Equal("", written.Error);
         Assert.True(File.Exists(Path.Combine(output, "Simple.frag")));
@@ -555,7 +555,7 @@ public sealed class GlslCommandLineTests
         // Arrays has a double from HLSL 5.0 on. Nothing in a build tells whether a device computes with doubles, so the
         // command line has to ask for them, under the name of the graphics API.
         string output = Fresh("extension-of-a-device");
-        string[] build = { Project("Arrays"), "-o", output, "--source-only", "-q", "--compiler", "fxc" };
+        string[] build = { Project("Arrays"), "-o", output, "--output-type", "source", "-q", "--compiler", "fxc" };
         TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(build);
         Assert.Equal(1, refused.ExitCode);
         Assert.Equal("CS2X: error CS2X8001: Shader 'Demo.Arrays': a double is used. Direct3D computes with it only on a device that has the feature for doubles " +
@@ -568,13 +568,13 @@ public sealed class GlslCommandLineTests
 
         // The same shader as GLSL: OpenGL 4.0 and later compute with doubles always, and Vulkan has its own name.
         string open = Fresh("extension-of-a-device-opengl");
-        TestEnvironment.CommandLineResult driver = TestEnvironment.CommandLine(Project("Arrays"), "-o", open, "--source-only", "-q", "--compiler", "driver", "--arch", "glsl-4.00");
+        TestEnvironment.CommandLineResult driver = TestEnvironment.CommandLine(Project("Arrays"), "-o", open, "--output-type", "source", "-q", "--compiler", "driver", "--arch", "glsl-4.00");
         Assert.True(driver.ExitCode == 0, driver.Output + driver.Error);
         string vulkan = Fresh("extension-of-a-device-vulkan");
-        TestEnvironment.CommandLineResult glslc = TestEnvironment.CommandLine(Project("Arrays"), "-o", vulkan, "--source-only", "-q", "--compiler", "glslc");
+        TestEnvironment.CommandLineResult glslc = TestEnvironment.CommandLine(Project("Arrays"), "-o", vulkan, "--output-type", "source", "-q", "--compiler", "glslc");
         Assert.Equal(1, glslc.ExitCode);
         Assert.Contains("add '--target-extension vulkan-double'", glslc.Error);
-        glslc = TestEnvironment.CommandLine(Project("Arrays"), "-o", vulkan, "--source-only", "-q", "--compiler", "glslc", "--target-extension", "vulkan-double");
+        glslc = TestEnvironment.CommandLine(Project("Arrays"), "-o", vulkan, "--output-type", "source", "-q", "--compiler", "glslc", "--target-extension", "vulkan-double");
         Assert.True(glslc.ExitCode == 0, glslc.Output + glslc.Error);
         Assert.Contains("double", File.ReadAllText(Path.Combine(vulkan, "Arrays.frag")));
     }

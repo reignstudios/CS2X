@@ -1,0 +1,10 @@
+<Project>
+
+  <!--
+    A library of the Micro runtime (Tests\CS2X.Tests\MicroLibraryTests.cs): a program without a
+    garbage collector that a host embeds. It has the settings of the test applications of that
+    runtime, and not those of the other libraries of this folder, which have a collector.
+  -->
+  <Import Project="$(MSBuildThisFileDirectory)..\..\Micro\Directory.Build.props" />
+
+</Project>

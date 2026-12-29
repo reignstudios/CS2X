@@ -52,6 +52,14 @@ namespace System
         public static extern void Exit(int exitCode);
 
         /// <summary>
+        /// True once the host of a program that was built as a library has asked it to end
+        /// (CS2X_Shutdown): the program then ends itself, by returning from Main. Always
+        /// false in a program that was built as an executable.
+        /// </summary>
+        [CS2X.Native("(cs2x_shutdown)")]
+        public static extern bool HasShutdownStarted { get; }
+
+        /// <summary>
         /// How many logical processors the engine says the machine has: what node.js gives
         /// (os.availableParallelism(), the processors it lists before version 18.14),
         /// navigator.hardwareConcurrency in a browser (which a browser may make smaller

@@ -62,6 +62,15 @@ public sealed class BrightScriptEmitterOptions
     /// </summary>
     public int YieldInterval { get; set; }
 
+    /// <summary>
+    /// The program is written as a library ("cs2x --output-type library-source"): one
+    /// BrightScript file without the Main of a channel, with CS2X_Main, CS2X_Shutdown and the
+    /// methods the program exports as its functions (BrightScriptEmitter.Library.cs). A host
+    /// puts the file into the folder "source" of its own channel; no manifest and no package
+    /// are written.
+    /// </summary>
+    public bool Library { get; set; }
+
     /// <summary>Turns every check on: what "cs2x --checks" does.</summary>
     public void EnableAllChecks()
     {
@@ -76,7 +85,7 @@ public sealed class BrightScriptEmitterOptions
 /// <summary>The channel an emit produced.</summary>
 public sealed class BrightScriptEmitResult
 {
-    public BrightScriptEmitResult(string outputDirectory, string programName, RokuPlatform platform, string scriptFile, string manifestFile, string packageFile)
+    public BrightScriptEmitResult(string outputDirectory, string programName, RokuPlatform platform, string scriptFile, string? manifestFile, string? packageFile)
     {
         OutputDirectory = outputDirectory;
         ProgramName = programName;
@@ -96,11 +105,11 @@ public sealed class BrightScriptEmitResult
     /// <summary>The program: one BrightScript file, "source/[Project].brs", as a full path.</summary>
     public string ScriptFile { get; }
 
-    /// <summary>The manifest of the channel, as a full path.</summary>
-    public string ManifestFile { get; }
+    /// <summary>The manifest of the channel, as a full path. A library has none: it is a file of the channel of its host.</summary>
+    public string? ManifestFile { get; }
 
-    /// <summary>The channel as one file, "[Project].zip": what is sideloaded onto a Roku device in developer mode.</summary>
-    public string PackageFile { get; }
+    /// <summary>The channel as one file, "[Project].zip": what is sideloaded onto a Roku device in developer mode. A library has none.</summary>
+    public string? PackageFile { get; }
 }
 
 public sealed class BrightScriptEmitException : Exception

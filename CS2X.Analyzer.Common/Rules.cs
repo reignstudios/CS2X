@@ -137,4 +137,12 @@ public static partial class Rules
         "'{0}' cannot be the {2} of '{1}': the struct has no method '{3}'. A value type has no Equals(object) and inherits no GetHashCode() in CS2X; declare 'bool Equals({0} other)' and 'int GetHashCode()' in the struct");
 
     // CS2X1040 and up are for rules that one target alone has; they are in that target's half of this class.
+    // CS2X1067 and CS2X1068 are the exception: the rules of exported methods, which every target with libraries has.
+
+    // {0} is the name EntryPoint gives, {1} the method, {2} what is wrong with the name.
+    public static readonly DiagnosticDescriptor ExportName = Rule("CS2X1067", "An exported method needs a name a host can call it by",
+        "'{0}' cannot be the name '{1}' is exported under (EntryPoint): {2}");
+    // {0} is the local function.
+    public static readonly DiagnosticDescriptor ExportLocalFunction = Rule("CS2X1068", "A local function is not exported",
+        "The local function '{0}' cannot be exported (EntryPoint): a method the program of a host calls is a static method of a class or a struct");
 }

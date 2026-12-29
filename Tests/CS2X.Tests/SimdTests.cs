@@ -1070,7 +1070,7 @@ public sealed class SimdEmitTests
         {
             string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "simd", name);
             if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
-            var arguments = new List<string> { TestEnvironment.ProgramDirectory(Accelerated), "-o", directory, "-q" };
+            var arguments = new List<string> { TestEnvironment.ProgramDirectory(Accelerated), "-o", directory, "--output-type", "exe-source", "-q" };
             arguments.AddRange(options);
             TestEnvironment.CommandLineResult written = TestEnvironment.CommandLine(arguments.ToArray());
             Assert.True(written.ExitCode == 0, written.Error);
@@ -1968,7 +1968,7 @@ public sealed class SimdEmitTests
         string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "simd", "cli-level");
         if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
         TestEnvironment.CommandLineResult written = TestEnvironment.CommandLine(
-            TestEnvironment.ProgramDirectory(Fixed), "-o", directory, "-q", "--platform", "linux-standard-6 x64", "--simd-level", "x86-64-v2",
+            TestEnvironment.ProgramDirectory(Fixed), "-o", directory, "--output-type", "exe-source", "-q", "--platform", "linux-standard-6 x64", "--simd-level", "x86-64-v2",
             "--simd-vector", "vector256=avx2,vector64=software", "--simd-extension", "aes,sha", "--simd-vector", "vector512=sse4.2", "--simd-extension", "gfni");
         Assert.True(written.ExitCode == 0, written.Error);
         string source = TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(directory, "Fixed.c")));
@@ -1991,9 +1991,9 @@ public sealed class SimdEmitTests
             {
                 if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
             }
-            written = TestEnvironment.CommandLine(TestEnvironment.ProgramDirectory(Fixed), "-o", plain, "-q", "--platform", platform);
+            written = TestEnvironment.CommandLine(TestEnvironment.ProgramDirectory(Fixed), "-o", plain, "--output-type", "exe-source", "-q", "--platform", platform);
             Assert.True(written.ExitCode == 0, written.Error);
-            written = TestEnvironment.CommandLine(TestEnvironment.ProgramDirectory(Fixed), "-o", off, "-q", "--platform", platform,
+            written = TestEnvironment.CommandLine(TestEnvironment.ProgramDirectory(Fixed), "-o", off, "--output-type", "exe-source", "-q", "--platform", platform,
                 "--simd-level", "x86-64-v3", "--no-simd", "--simd-vector", "vector256=avx2", "--simd-extension", "avxvnni,gfni");
             Assert.True(written.ExitCode == 0, written.Error);
             source = TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(off, "Fixed.c")));
@@ -2003,7 +2003,7 @@ public sealed class SimdEmitTests
 
             // The level "none" and the set "software" ask for nothing: they are the build without options, on every platform.
             if (Directory.Exists(off)) Directory.Delete(off, recursive: true);
-            written = TestEnvironment.CommandLine(TestEnvironment.ProgramDirectory(Fixed), "-o", off, "-q", "--platform", platform, "--simd-level", "none", "--simd-vector", "vector512=software");
+            written = TestEnvironment.CommandLine(TestEnvironment.ProgramDirectory(Fixed), "-o", off, "--output-type", "exe-source", "-q", "--platform", platform, "--simd-level", "none", "--simd-vector", "vector512=software");
             Assert.True(written.ExitCode == 0, written.Error);
             Assert.Equal(TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(plain, "Fixed.c"))), TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(off, "Fixed.c"))));
         }

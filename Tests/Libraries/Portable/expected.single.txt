@@ -1,0 +1,11 @@
+host: calls CS2X_Main
+library: started with 2 arguments
+library: asked to end
+library: what it held while the host called was right
+library: 1016 counted, 0 wrong
+host: CS2X_Main returned 7
+host: the numbers were right
+host: the 64-bit numbers were right
+host: its own structs were left as they were
+host: the function it ran again was right
+host: 16 calls from inside Main, 0 wrong

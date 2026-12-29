@@ -1,0 +1,10 @@
+host: starts a thread for CS2X_Main
+library: started
+library: 421 calls of the work, 0 wrong
+library: its own work was right
+library: 0 objects left
+host: CS2X_Main returned 11
+host: 4 threads called at once, 0 wrong
+host: every thread had a number of its own
+host: 20 short threads called, 0 wrong
+host: the first thread called, 0 wrong

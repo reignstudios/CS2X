@@ -18,6 +18,13 @@ public sealed class JSEmitterOptions
     public JSEngine? Engine { get; set; }
 
     /// <summary>
+    /// The program is written as a library ("cs2x --output-type library-source"): the file
+    /// starts nothing when it is loaded, and gives its host one object with CS2X_Main,
+    /// CS2X_Shutdown and the methods the program exports (JSEmitter.Library.cs).
+    /// </summary>
+    public bool Library { get; set; }
+
+    /// <summary>
     /// A debug build ("cs2x --debug"): the program says once, on standard error, when it calls
     /// something that does nothing on this target (GC.Collect).
     /// </summary>

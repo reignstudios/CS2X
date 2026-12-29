@@ -592,6 +592,22 @@ cs2x_object* cs2x_array_clone(cs2x_array* array);
 
 CS2X_NORETURN void cs2x_environment_exit(cs2x_int32 code);
 
+/*
+ * Environment.HasShutdownStarted: whether the host of a program that was built as a library
+ * has asked it to end. CS2X_Shutdown of the library (cs2x_library.h) sets the flag, from any
+ * thread, and nothing ever clears it; in a program that was built as an executable nothing
+ * sets it. It is volatile so that every read is one of the memory: C89 has nothing else for
+ * a flag another thread sets, and a flag that only ever goes from 0 to 1 needs no more.
+ */
+extern volatile int cs2x_shutdown_flag;
+#define cs2x_shutdown_started() ((cs2x_bool)(cs2x_shutdown_flag != 0))
+
+/*
+ * Called by CS2X_Main of a library before it returns to its host: what the program printed is
+ * written out, as it is when a program ends.
+ */
+void cs2x_library_returns(void);
+
 cs2x_double cs2x_math_pow(cs2x_double value, cs2x_double power);
 cs2x_double cs2x_math_sin(cs2x_double value);
 cs2x_double cs2x_math_cos(cs2x_double value);

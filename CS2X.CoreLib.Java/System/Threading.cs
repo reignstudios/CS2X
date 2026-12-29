@@ -62,6 +62,9 @@ namespace System.Threading
         // The main thread is 1.
         private static int s_lastId = 1;
 
+        // The threads of the host of a library, which call the methods the program exports, count from 1073741824.
+        private static int s_lastHostId = 0x40000000 - 1;
+
         [ThreadStatic]
         private static Thread t_current;
 
@@ -101,6 +104,14 @@ namespace System.Threading
             ManagedThreadId = 1;
         }
 
+        // A thread of the host of a library: the program did not start it, and does not wait for it.
+        private Thread(object native)
+        {
+            _native = native;
+            IsBackground = true;
+            ManagedThreadId = Interlocked.Increment(ref s_lastHostId);
+        }
+
         public bool IsAlive
         {
             get { return _native != null ? IsAliveNative(_native) : _main; }
@@ -110,11 +121,12 @@ namespace System.Threading
         {
             get
             {
-                // Every thread that Start made has set this (Run); the one that has not is the main thread.
+                // Every thread that Start made has set this (Run). One that has not is the main thread, or in a
+                // library a thread of the host that calls a method the program exports.
                 Thread current = t_current;
                 if (current == null)
                 {
-                    current = new Thread();
+                    current = IsMainNative() ? new Thread() : new Thread(CurrentNative());
                     t_current = current;
                 }
                 return current;
@@ -191,6 +203,12 @@ namespace System.Threading
 
         [CS2X.Native("cs2x.runtime.Threads.create")]
         private static extern object CreateNative(Thread thread, string name, bool background);
+
+        [CS2X.Native("cs2x.runtime.Threads.isMain")]
+        private static extern bool IsMainNative();
+
+        [CS2X.Native("cs2x.runtime.Threads.current")]
+        private static extern object CurrentNative();
 
         [CS2X.Native("cs2x.runtime.Threads.start")]
         private static extern void StartNative(object native);

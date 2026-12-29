@@ -375,7 +375,7 @@ public sealed class OptionTests
             string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "cli", options.Name);
             if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
 
-            var arguments = new List<string> { project, "-o", directory, "--multi-file", "--quiet" };
+            var arguments = new List<string> { project, "-o", directory, "--output-type", "exe-source", "--multi-file", "--quiet" };
             arguments.AddRange(options.Arguments());
             Assert.Equal(0, TestEnvironment.CommandLine(arguments.ToArray()).ExitCode);
 

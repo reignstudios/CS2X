@@ -132,6 +132,7 @@ public static class GlslCompiler
     {
         CoreLibrary = CoreLibrary,
         StartsAtMain = false,
+        OutputTypes = OutputSelection.OfShaders,
         Standards = LanguageStandards.All.OfType<GlslStandard>().ToArray(),
         DefaultStandard = DefaultStandard,
         StandardIn = StandardPlace.Architecture,

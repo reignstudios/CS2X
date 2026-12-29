@@ -44,6 +44,12 @@ internal sealed class JSNames
         "propertyIsEnumerable", "__defineGetter__", "__defineSetter__", "__lookupGetter__", "__lookupSetter__", "v"
     };
 
+    /// <summary>True for a word of JavaScript, or a name of JavaScript or of its hosts that the file uses itself.</summary>
+    public static bool IsReserved(string name) => Reserved.Contains(name);
+
+    /// <summary>True for the name of a member every JavaScript object has already.</summary>
+    public static bool IsMemberOfEveryObject(string name) => name != "v" && ObjectMembers.Contains(name);
+
     private readonly HashSet<string> _globals = new(StringComparer.Ordinal);
     private readonly Dictionary<IRType, string> _types = new();
     private readonly Dictionary<IRMethod, string> _methods = new();

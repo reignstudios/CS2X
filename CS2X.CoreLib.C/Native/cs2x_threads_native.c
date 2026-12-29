@@ -599,6 +599,128 @@ static void cs2x_list_remove(cs2x_thread* thread)
     thread->previous = NULL;
 }
 
+#if defined(CS2X_HOST_THREADS) /* cs2x-feature: host-threads */
+/* ---- Threads of a host (a library) ------------------------------------------------------------- */
+
+/*
+ * The host of a library calls an exported method from any of its threads while Main runs.
+ * Such a thread is one the program did not start, and at its first call it gets what a
+ * thread of the program has: a record of the collector, a Thread object (which
+ * Thread.CurrentThread returns), its own [ThreadStatic] fields, and what a thread waits
+ * with. It keeps them from call to call, until it gives them back (cs2x_thread_detach of
+ * cs2x_library.h) or the program ends: nothing tells the program that a thread of the host
+ * has ended.
+ *
+ * While it runs code of the program it is a thread like any other. While it is back in the
+ * host it holds no reference, since only numbers and structs of numbers cross, and the
+ * collector leaves it alone (cs2x_gc_host_enter and cs2x_gc_host_leave of the adapter).
+ *
+ * cs2x_host_depth counts the calls from outside that are open on the thread. A thread of
+ * the program has 1 from its start, so a call that comes back in through the host (Main
+ * calls a function of the host, which calls an exported method) is on a thread that is
+ * inside already, and only counts.
+ *
+ * An exception does not leave an exported method: the chain of try frames is empty while the
+ * method runs, so one that nothing in the method catches is an exception nothing caught and
+ * ends the program, as it does in .NET. The frames of the caller come back when it returns.
+ *
+ * The Thread object: a background thread, so the program does not wait for the host at its
+ * end. Its ManagedThreadId is a number of a range of its own, counted here, because the
+ * program counts the ones of the threads it makes itself.
+ */
+#define CS2X_HOST_FIRST_ID 0x40000000
+
+static const cs2x_type* cs2x_host_thread_type = NULL;
+static cs2x_int32 cs2x_host_last_id = CS2X_HOST_FIRST_ID - 1;
+static CS2X_THREAD_LOCAL int cs2x_host_depth = 0;
+
+/* The Thread object of the calling thread, which the program did not start. The thread is inside. */
+static void cs2x_host_attach(void)
+{
+    cs2x_thread* thread;
+#if defined(CS2X_SHADOW_STACK)
+    /* With a shadow stack nothing of this function is looked at: the object is held in a frame of the chain until it is in the list. */
+    struct { cs2x_shadow_frame link; cs2x_thread* thread; } roots;
+    roots.thread = NULL;
+    CS2X_SHADOW_PUSH(roots);
+#endif
+    thread = (cs2x_thread*)cs2x_gc_alloc(sizeof(cs2x_thread));
+    if (thread == NULL) cs2x_fatal("out of memory");
+#if defined(CS2X_SHADOW_STACK)
+    roots.thread = thread;
+#endif
+    thread->object.type = cs2x_host_thread_type;
+#if defined(CS2X_GC_PORTABLE)
+    if (cs2x_host_thread_type == NULL) CS2X_TYPED(thread, &cs2x_main_thread_type);
+#endif
+    thread->state = CS2X_THREAD_RUNNING;
+    thread->background = 1;
+    thread->begun = 1;
+
+    /* The object is held by this function until it is in the list: its static fields are allocated next. */
+    thread->statics = cs2x_new_statics();
+    thread->event = cs2x_new_event();
+    cs2x_short_enter(&cs2x_threads_lock);
+    thread->id = ++cs2x_host_last_id;
+    cs2x_list_add(thread);
+    cs2x_short_exit(&cs2x_threads_lock);
+#if defined(CS2X_SHADOW_STACK)
+    CS2X_SHADOW_POP(roots);
+#endif
+
+    cs2x_self = thread;
+    cs2x_exception_place = &thread->exception;
+    cs2x_thread_statics = thread->statics;
+}
+
+void cs2x_host_enter(cs2x_host_call* call)
+{
+    call->frames = cs2x_try_top;
+    cs2x_try_top = NULL;
+    if (cs2x_host_depth++ > 0) return;
+    cs2x_gc_host_enter((char*)(call + 1));
+    if (cs2x_self == NULL) cs2x_host_attach();
+}
+
+void cs2x_host_leave(cs2x_host_call* call)
+{
+    cs2x_try_top = call->frames;
+    if (--cs2x_host_depth > 0) return;
+    cs2x_gc_host_leave();
+}
+
+/*
+ * cs2x_thread_detach: for a thread of the host that is done calling. It does nothing on a
+ * thread of the program, on a thread that has not called, and inside a call.
+ */
+void cs2x_host_detach(void)
+{
+    cs2x_thread* thread = cs2x_self;
+    cs2x_host_call here;
+    void* event;
+    if (cs2x_host_depth != 0 || thread == NULL) return;
+
+    /* The thread ends as far as the program can tell, which it does inside: it reads the list and wakes threads. */
+    cs2x_gc_host_enter((char*)(&here + 1));
+
+    /* Once it is out of the list nothing holds the object, so nothing of it is read or written after that: it is the key of a wait alone. */
+    cs2x_short_enter(&cs2x_threads_lock);
+    event = thread->event;
+    thread->event = NULL;
+    cs2x_shared_write(&thread->state, CS2X_THREAD_STOPPED);
+    cs2x_list_remove(thread);
+    cs2x_short_exit(&cs2x_threads_lock);
+    cs2x_wake(thread, 1);
+    cs2x_wake(&cs2x_threads, 1);
+    cs2x_os_event_close(event);
+    cs2x_self = NULL;
+    cs2x_exception_place = &cs2x_main_exception;
+    cs2x_thread_statics = NULL;
+    cs2x_gc_host_leave();
+    cs2x_gc_host_detach();
+}
+
+#endif /* cs2x-feature */
 /* True while a foreground thread other than the main thread has not ended. */
 static int cs2x_foreground_threads(void* unused)
 {
@@ -640,6 +762,10 @@ void cs2x_threads_init(const cs2x_type* thread_type, size_t statics_size)
     cs2x_main = thread;
     cs2x_self = thread;
     cs2x_list_add(thread);
+#if defined(CS2X_HOST_THREADS) /* cs2x-feature: host-threads */
+    cs2x_host_thread_type = thread_type;
+    cs2x_host_depth = 1;
+#endif /* cs2x-feature */
 }
 
 void cs2x_thread_start(cs2x_thread* thread)
@@ -666,6 +792,9 @@ void cs2x_thread_main(cs2x_thread* thread)
     cs2x_exception_place = &thread->exception;
     cs2x_thread_statics = thread->statics;
     thread->begun = 1;
+#if defined(CS2X_HOST_THREADS) /* cs2x-feature: host-threads */
+    cs2x_host_depth = 1;
+#endif /* cs2x-feature */
 
     cs2x_thread_run(thread);
 

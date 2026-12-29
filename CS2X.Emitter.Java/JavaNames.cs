@@ -46,6 +46,16 @@ internal sealed class JavaNames
         "getStackTrace", "setStackTrace", "addSuppressed", "getSuppressed"
     };
 
+    /// <summary>
+    /// True for a name a static method of the class that starts a library cannot have, which is
+    /// where the methods a program exports are (JavaEmitter.Library.cs): a word of Java, or a
+    /// method every Java class has from java.lang.Object, which a static method cannot hide.
+    /// </summary>
+    public static bool IsTakenInAClass(string name)
+    {
+        return Keywords.Contains(name) || name is "wait" or "notify" or "notifyAll" or "getClass" or "hashCode" or "equals" or "toString" or "clone" or "finalize";
+    }
+
     /// <summary>Names a file cannot have on Windows, whatever its extension.</summary>
     private static readonly HashSet<string> DeviceNames = new(StringComparer.OrdinalIgnoreCase)
     {

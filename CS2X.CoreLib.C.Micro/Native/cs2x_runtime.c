@@ -309,6 +309,13 @@ void cs2x_environment_exit(cs2x_int32 code)
     exit((int)code);
 }
 
+volatile int cs2x_shutdown_flag = 0;
+
+void cs2x_library_returns(void)
+{
+    fflush(stdout);
+}
+
 #if defined(CS2X_AUDIT_CHECKS)
 void cs2x_audit_check(const char* option)
 {

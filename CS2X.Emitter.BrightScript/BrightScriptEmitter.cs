@@ -550,6 +550,9 @@ public sealed partial class BrightScriptEmitter
         string script = Path.Combine(source, programName + ".brs");
         File.WriteAllText(script, text, new UTF8Encoding(false));
 
+        // A library is one file of the channel of its host, which has the manifest: no manifest and no package are written.
+        if (_options.Library) return new BrightScriptEmitResult(directory, programName, _platform, script, null, null);
+
         string manifest = Path.Combine(directory, "manifest");
         string manifestText = ManifestText(project.Name);
         File.WriteAllText(manifest, manifestText, new UTF8Encoding(false));
@@ -593,6 +596,7 @@ public sealed partial class BrightScriptEmitter
     /// <summary>Everything below the runtime.</summary>
     private string GenerateProgram()
     {
+        ReserveExports();
         AssignNames();
 
         var functions = new BrightScriptWriter();
@@ -609,7 +613,8 @@ public sealed partial class BrightScriptEmitter
         WriteLateFunctions(late);
 
         var start = new BrightScriptWriter();
-        WriteStart(start);
+        if (_options.Library) WriteLibraryStart(start);
+        else WriteStart(start);
         return functions.ToString() + late + tables + start;
     }
 

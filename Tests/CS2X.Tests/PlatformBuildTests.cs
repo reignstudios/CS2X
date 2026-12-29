@@ -878,7 +878,7 @@ public sealed class PlatformBuildTests
         string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "platforms", $"avx-{name}-{level}");
         if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
         TestEnvironment.CommandLineResult result = TestEnvironment.CommandLine(
-            TestEnvironment.ProgramDirectory("Apps/HelloWorld"), "-o", directory, "--platform", name, "--arch", processor, "--simd-level", level);
+            TestEnvironment.ProgramDirectory("Apps/HelloWorld"), "-o", directory, "--output-type", "exe-source", "--platform", name, "--arch", processor, "--simd-level", level);
         if (allowed)
         {
             Assert.Equal(0, result.ExitCode);

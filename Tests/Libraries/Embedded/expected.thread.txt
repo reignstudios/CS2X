@@ -1,0 +1,6 @@
+host: starts a thread for CS2X_Main
+library: started with 1 arguments
+library: argument wait
+library: its work was right
+library: stopped by its host
+host: CS2X_Main returned 7

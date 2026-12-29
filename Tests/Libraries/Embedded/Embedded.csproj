@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Settings come from ..\Directory.Build.props -->
+
+  <!-- C of the library itself, which calls the exported methods as a host does: from inside Main. -->
+  <ItemGroup>
+    <CS2XNativeHeader Include="embedded_inside.h" />
+    <CS2XNativeSource Include="embedded_inside.c" />
+  </ItemGroup>
+
+</Project>

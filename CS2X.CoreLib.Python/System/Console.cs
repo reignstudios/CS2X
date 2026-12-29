@@ -52,6 +52,15 @@ namespace System
         public static extern void Exit(int exitCode);
 
         /// <summary>
+        /// True once the host of a program that was built as a library has asked it to end
+        /// (CS2X_Shutdown): the program then ends itself, by returning from Main. Always
+        /// false in a program that was built as an executable, where nothing sets the flag
+        /// (cs2x_shutdown of the runtime).
+        /// </summary>
+        [CS2X.Native("cs2x_shutdown[0]")]
+        public static extern bool HasShutdownStarted { get; }
+
+        /// <summary>
         /// How many logical processors Python says the machine has, asked at each call
         /// (os.cpu_count() on Python 3, multiprocessing.cpu_count() on Python 2.7); 1 where
         /// Python does not say. Unlike .NET it is not made smaller by the processors the

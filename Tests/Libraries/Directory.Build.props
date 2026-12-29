@@ -1,0 +1,10 @@
+<Project>
+
+  <!--
+    Programs that are built as libraries a host embeds (Tests\CS2X.Tests\LibraryTests.cs, the
+    output type "library"). They share the settings of the test applications. The hosts, which are
+    programs in C, are in the folder Hosts and are compiled by the tests.
+  -->
+  <Import Project="$(MSBuildThisFileDirectory)..\Apps\Directory.Build.props" />
+
+</Project>

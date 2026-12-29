@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using CS2X.Core.Targets;
 using CS2X.Core.Platforms;
 
 namespace CS2X.Emitter.C.Toolchain;
@@ -12,10 +13,11 @@ public sealed class CBuildOptions
     public bool Optimize { get; set; } = true;
 
     /// <summary>
-    /// The optimization level GCC and Clang are given for an optimized build of a program for a
-    /// machine: 2 (-O2, the default) or 3 (-O3, "cs2x --optimization-level 3"). Visual C++ has no
-    /// level above /O2 and the compiler of a hosted platform is given -O2, whatever this says,
-    /// and BoehmGC is built as it always is.
+    /// The optimization level a C compiler is given for a build of a program for a machine
+    /// ("cs2x --optimization-level"): 0 (-O0, /Od), 1 (-O1, /O1), 2 (-O2, /O2, the default) or
+    /// 3 (-O3). Visual C++ has no level above /O2 and the compiler of a hosted platform is given
+    /// -O2, whatever this says, and BoehmGC is built as it always is. Level 0 is not a debug
+    /// build: it has no debug information (<see cref="Optimize"/>).
     /// </summary>
     public int OptimizationLevel { get; set; } = 2;
 
@@ -24,6 +26,24 @@ public sealed class CBuildOptions
 
     /// <summary>Full path of the executable to produce. Defaults to the program name in the emit directory.</summary>
     public string? ExecutablePath { get; set; }
+
+    /// <summary>
+    /// For a program that was written as a library (CEmitResult.Library): the directory the library
+    /// and its header are written to. Defaults to a directory of the compiler in the emit
+    /// directory (CBuilder.LibraryDirectory), since a library has the name a host links it by,
+    /// which is the same with every compiler.
+    /// </summary>
+    public string? LibraryDirectory { get; set; }
+
+    /// <summary>
+    /// For the C of a library on a hosted platform, which has no library of its own
+    /// (--output-type library-source): the C files of a host that it is compiled and linked
+    /// with, into the one program the platform runs. That is what whoever has the source of
+    /// such a library does with it, and the build is the one of a program: with these files
+    /// among its sources and the directory of cs2x_library.h among its include directories.
+    /// cs2x never builds a library for a hosted platform; the tests build their hosts this way.
+    /// </summary>
+    public IReadOnlyList<string> HostSources { get; set; } = Array.Empty<string>();
 
     /// <summary>
     /// For a hosted platform: also write what its host needs to load the program, next to what
@@ -79,6 +99,18 @@ public sealed class CBuildResult
 
     /// <summary>For a hosted platform with <see cref="CBuildOptions.HostFiles"/>: the page that loads the program in its host.</summary>
     public string? HostPage { get; init; }
+
+    /// <summary>True when what was built is a library (<see cref="ExecutablePath"/> is then the library), which a host loads or is linked with.</summary>
+    public bool IsLibrary { get; init; }
+
+    /// <summary>For a library: the copy of its header next to it (cs2x_library.h).</summary>
+    public string? LibraryHeader { get; init; }
+
+    /// <summary>For a dynamic library of Windows: its import library, which a host is linked with.</summary>
+    public string? ImportLibrary { get; init; }
+
+    /// <summary>For a static library: what a host links behind it, in the order a linker wants it. Empty where the library needs nothing more.</summary>
+    public IReadOnlyList<string> HostLinks { get; init; } = Array.Empty<string>();
 
     /// <summary>Runs the program and returns what it printed and its exit code.</summary>
     public ProcessResult Run(IEnumerable<string> arguments, TimeSpan timeout)
@@ -227,6 +259,7 @@ public static partial class CBuilder
         }
 
         if (options.LlvmJit && LlvmJitRefusal(emit, toolchain) is string noJit) return new CBuildResult(false, null, noJit + "\n");
+        if (emit.Library != null && LibraryRefusal(emit, toolchain, options) is string noLibrary) return new CBuildResult(false, null, noLibrary + "\n");
         CPlatformSettings settings = emit.PlatformSettings;
         string? refusal = toolchain.CannotBuildFor(settings.Platform) ?? SimdRefusal(toolchain, emit.SimdExtensions);
         if (refusal != null) return new CBuildResult(false, null, refusal + "\n");
@@ -240,7 +273,7 @@ public static partial class CBuilder
         var collectorDefines = new List<string>();
         if (boehm != null)
         {
-            collector = BuildBoehm(boehm, toolchain, settings, emit.CollectorDefines, log);
+            collector = BuildBoehm(boehm, toolchain, settings, emit.CollectorDefines, LibraryCompileOptions(toolchain, emit), log);
             if (collector == null) return new CBuildResult(false, null, log.ToString());
             includes = BoehmIncludeDirectories(boehm);
             collectorDefines.Add("GC_NOT_DLL");
@@ -264,7 +297,7 @@ public static partial class CBuilder
             string objects = Path.Combine(emit.OutputDirectory, "obj-" + toolchain.Name);
             Directory.CreateDirectory(objects);
             arguments.Add("/nologo");
-            if (options.Optimize) arguments.AddRange(OptimizeOptions(toolchain));
+            if (options.Optimize) arguments.AddRange(OptimizeOptions(toolchain, options.OptimizationLevel));
             else arguments.Add("/Od");
             if (!options.Optimize) arguments.Add("/Zi");
             arguments.Add("/W3");
@@ -276,6 +309,7 @@ public static partial class CBuilder
             arguments.AddRange(ThreadOptions(toolchain, settings.Platform, emit.ThreadModel));
             foreach (string define in collectorDefines.Concat(toolchain.Defines).Concat(settings.Defines).Concat(emit.Defines)) arguments.Add("/D" + define);
             foreach (string include in includes) arguments.Add("/I" + include);
+            if (emit.Library != null) return BuildLibrary(emit, toolchain, options, arguments, collector, log);
             arguments.AddRange(sourceArguments);
             if (collector != null) arguments.Add(collector);
             arguments.Add("/Fe" + executable);
@@ -296,7 +330,9 @@ public static partial class CBuilder
             arguments.AddRange(SystemOptions(toolchain, settings.Platform));
             arguments.AddRange(CpuOptions(toolchain, settings.Platform));
             arguments.AddRange(SimdOptions(toolchain, settings.Platform, emit.SimdLevel, emit.SimdExtensions));
-            if (!options.LlvmJit) arguments.AddRange(SubsystemOptions(toolchain, settings));
+            // An option of the linker, so not for a build that links nothing.
+            if (!options.LlvmJit && emit.Library != LibraryKind.Static) arguments.AddRange(SubsystemOptions(toolchain, settings));
+            arguments.AddRange(LibraryCompileOptions(toolchain, emit));
             arguments.Add("-Wall");
             arguments.Add("-Wextra");
 
@@ -320,6 +356,7 @@ public static partial class CBuilder
                 arguments.Add(include);
             }
             if (options.LlvmJit) return BuildLlvmJit(emit, toolchain, options, settings, arguments, executable, log);
+            if (emit.Library != null) return BuildLibrary(emit, toolchain, options, arguments, collector, log);
             arguments.AddRange(sourceArguments);
             if (collector != null) arguments.Add(collector);
             arguments.Add("-o");
@@ -948,13 +985,12 @@ public static partial class CBuilder
     /// for the SIMD level "simd": <see cref="OptimizeOptions(CToolchain)"/>, and for a Clang
     /// with the fault of <see cref="ClangRiscVVectorFault"/> in a program for the vector
     /// extension of RISC-V, the option that turns its SLP vectorizer off, after -O2. With
-    /// "level" 3 GCC and Clang get -O3 in the place of -O2 (<see cref="CBuildOptions.OptimizationLevel"/>);
-    /// Visual C++ gets what it gets without it.
+    /// another "level" the compiler gets the options of that level
+    /// (<see cref="OptimizeOptions(CToolchain, int)"/>).
     /// </summary>
     public static IReadOnlyList<string> OptimizeOptions(CToolchain toolchain, Platform of, CSimdLevel simd, int level = 2)
     {
-        IReadOnlyList<string> options = OptimizeOptions(toolchain);
-        if (level == 3 && toolchain.Kind != CCompilerKind.Msvc) options = new[] { "-O3" };
+        IReadOnlyList<string> options = OptimizeOptions(toolchain, level);
         bool vectorExtension = of is NativePlatform { Architecture: CpuArchitecture.RiscV64 } && simd == CSimdLevel.Rv64Gcv;
         if (!vectorExtension || !ClangRiscVVectorFault(toolchain)) return options;
         return options.Append(ClangRiscVVectorFaultOption).ToList();
@@ -972,6 +1008,34 @@ public static partial class CBuilder
     {
         if (toolchain.Kind != CCompilerKind.Msvc) return new[] { "-O2" };
         return MsvcOptimizerFaults.Of(toolchain)?.OptimizeOptions ?? new[] { "/O2" };
+    }
+
+    /// <summary>
+    /// What a compiler is given for a build at an optimization level
+    /// (<see cref="CBuildOptions.OptimizationLevel"/>): -O0, -O1, -O2 or -O3 for GCC and Clang,
+    /// and /Od, /O1 or /O2 for Visual C++, which has no level above /O2 and gets /O2 for 3.
+    ///
+    /// A Visual C++ that is not given all of /O2 (<see cref="MsvcOptimizerFaults"/>) is not
+    /// given the same part of /O1 either. /O1 is /O2 with /Os in the place of /Ot and without
+    /// /Oi, so the options of level 1 are those of level 2 changed that way: what was turned
+    /// off for level 2 stays off.
+    /// </summary>
+    public static IReadOnlyList<string> OptimizeOptions(CToolchain toolchain, int level)
+    {
+        bool msvc = toolchain.Kind == CCompilerKind.Msvc;
+        IReadOnlyList<string> usual = OptimizeOptions(toolchain);
+        switch (level)
+        {
+            case 0:
+                return new[] { msvc ? "/Od" : "-O0" };
+            case 1:
+                if (!msvc) return new[] { "-O1" };
+                return usual.Where(option => option != "/Oi").Select(option => option == "/O2" ? "/O1" : option == "/Ot" ? "/Os" : option).ToArray();
+            case 3:
+                return msvc ? usual : new[] { "-O3" };
+            default:
+                return usual;
+        }
     }
 
     /// <summary>
@@ -1046,14 +1110,17 @@ public static partial class CBuilder
         "}\n";
 
     /// <summary>Builds (or reuses) the BoehmGC object file for a compiler. Returns its path, or null on failure.</summary>
-    private static string? BuildBoehm(string boehm, CToolchain toolchain, CPlatformSettings settings, IReadOnlyList<string> collectorDefines, StringBuilder log)
+    private static string? BuildBoehm(string boehm, CToolchain toolchain, CPlatformSettings settings, IReadOnlyList<string> collectorDefines, IReadOnlyList<string> libraryOptions, StringBuilder log)
     {
         // The collector is built for the same platform as the program: the same CPU baseline and
         // the same Windows version macros (it includes the Windows headers; the program does not).
         // A program can also need the collector itself built another way (CEmitResult.CollectorDefines:
         // emulated threads with a stack each, real threads); those macros are part of the options,
         // so such a collector is a build of its own in the cache, next to the ordinary one.
+        // A collector that becomes part of a dynamic library is compiled as the library is
+        // (LibraryCompileOptions): those options are part of the cache key like every other.
         var platformOptions = new List<string>(SizeCompileOptions(toolchain));
+        platformOptions.AddRange(libraryOptions);
         platformOptions.AddRange(SystemOptions(toolchain, settings.Platform));
         platformOptions.AddRange(CpuOptions(toolchain, settings.Platform));
         foreach (string define in toolchain.Defines.Concat(settings.Defines).Concat(settings.BoehmDefines).Concat(collectorDefines)) platformOptions.Add((toolchain.Kind == CCompilerKind.Msvc ? "/D" : "-D") + define);

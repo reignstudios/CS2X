@@ -113,7 +113,7 @@ public sealed class MetalToolchain
                 ? "It is part of Xcode, and since Xcode 26 a component Xcode downloads: run 'xcodebuild -downloadComponent MetalToolchain', or select an Xcode that has it (xcode-select)."
                 : "It is part of Xcode on a Mac; on Windows, Apple's Metal Developer Tools for Windows have it. Put their 'metal' and 'metallib' on PATH.";
             return $"The compiler of the Metal Shading Language ('metal', with 'metallib') was not found. {how} Or set {MetalVariable} to the 'metal' program or its folder. " +
-                "With --source-only the sources are written and no compiler is run.";
+                "With --output-type source the sources are written and no compiler is run.";
         }
     }
 

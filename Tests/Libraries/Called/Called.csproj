@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Settings come from ..\Directory.Build.props -->
+
+  <!-- C of the library itself: what tells the host that Main runs. -->
+  <ItemGroup>
+    <CS2XNativeHeader Include="called_native.h" />
+    <CS2XNativeSource Include="called_native.c" />
+  </ItemGroup>
+
+</Project>

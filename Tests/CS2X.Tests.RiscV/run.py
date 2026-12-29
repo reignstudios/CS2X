@@ -91,6 +91,11 @@ def one(case):
               "detail": case["buildDetail"], "build_seconds": case["buildSeconds"], "warnings": case["warnings"]}
     if not case["built"]:
         return result
+    if case.get("onlyBuilt"):
+        # A build that shows the compiler and the linker take it (a dynamic library): nothing of it runs here.
+        result["ok"] = True
+        result["stage"] = "done"
+        return result
     exe = os.path.join(ROOT, case["exe"])
     result["stage"] = "run"
     if not os.path.exists(exe):

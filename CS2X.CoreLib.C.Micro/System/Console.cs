@@ -66,6 +66,13 @@ namespace System
     {
         [CS2X.Native("cs2x_environment_exit")]
         public static extern void Exit(int exitCode);
+
+        /// <summary>
+        /// True once the host of a program that was built as a library has asked it to end
+        /// (CS2X_Shutdown): the program then ends itself, by returning from Main. Always
+        /// false in a program that was built as an executable.
+        /// </summary>
+        public static extern bool HasShutdownStarted { [CS2X.Native("cs2x_shutdown_started")] get; }
     }
 
     /// <summary>

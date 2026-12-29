@@ -1,0 +1,10 @@
+host: starts a thread for CS2X_Main
+library: started with 2 arguments
+library: its own work was right
+library: 1401 counted, 0 wrong
+host: CS2X_Main returned 7
+host: the numbers were right
+host: its own struct was left as it was
+host: 4 threads called at once, 0 wrong
+host: every thread had a number of its own
+host: the first thread called, 0 wrong

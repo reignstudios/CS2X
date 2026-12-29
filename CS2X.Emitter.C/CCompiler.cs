@@ -38,6 +38,9 @@ public static class CCompiler
         CPlatformSettings.Supports)
     {
         CoreLibrary = "CS2X.CoreLib.C",
+        CannotWrite = CannotWrite,
+        LibraryKindsOf = LibraryKindsOf,
+        LibraryKindWords = "a hosted platform has no library a host loads when it runs, so the source of a library is written for one that is linked into the program of the host (--output-library static, which it is there without the option)",
         Compilers = new[] { "gcc", "clang", "msvc" },
         CompilersHaveVersions = true,
         PlatformCompilers = Toolchain.CToolchainLocator.HostedNames,
@@ -45,6 +48,32 @@ public static class CCompiler
         NamedBy = "no --compiler, or --compiler gcc, clang, msvc or auto",
         CompilerWords = "a C program is built by a C compiler; a hosted platform has one of its own, which is auto"
     };
+
+    /// <summary>
+    /// Why the C target does not write an output type for a platform, or null when it does. A
+    /// hosted platform (WebAssembly, asm.js, Native Client) has no library that is built: its
+    /// programs are loaded by a host of their own, and a decision of the owner gives it the
+    /// source of a library alone.
+    /// </summary>
+    public static string? CannotWrite(OutputType type, Platform? platform)
+    {
+        if (type == OutputType.Library && platform is HostedPlatform hosted)
+        {
+            return $"output type 'library' ({OutputSelection.TypeOption}) is not for platform '{hosted.FullName}': no library is built for a hosted platform. " +
+                $"{OutputSelection.TypeOption} {OutputSelection.NameOf(OutputType.LibrarySource)} writes the C of the library, which is compiled and linked with the program of the host.";
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// The kinds of library a platform has: one a host loads and one that is linked into it on
+    /// a system, and the second alone on a hosted platform, which has the source of a library
+    /// and no way to load one.
+    /// </summary>
+    public static IReadOnlyList<LibraryKind> LibraryKindsOf(Platform? platform)
+    {
+        return platform is HostedPlatform ? new[] { LibraryKind.Static } : new[] { LibraryKind.Dynamic, LibraryKind.Static };
+    }
 
     /// <summary>
     /// What to say about a word of "--compiler" that is a C compiler under another name or at
@@ -145,7 +174,8 @@ public static class CCompiler
             options.GarbageCollector = CEmitter.NoCollector;
             options.NoTryCatch = true;
         }
-        FrontEndResult front = FrontEnd.Load(project, (micro ? MicroAnalyzers : Analyzers)?.Invoke(), CEmitter.BuildSymbols(options));
+        // A library has the methods it exports: the loader takes them for roots, as it does Main.
+        FrontEndResult front = FrontEnd.Load(project, (micro ? MicroAnalyzers : Analyzers)?.Invoke(), CEmitter.BuildSymbols(options), library: options?.Library != null);
         return Emit(front, outputDirectory, options);
     }
 

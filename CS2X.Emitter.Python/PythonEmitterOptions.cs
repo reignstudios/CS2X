@@ -23,6 +23,14 @@ public sealed class PythonEmitterOptions
     /// </summary>
     public bool Debug { get; set; }
 
+    /// <summary>
+    /// The program is written as a library ("cs2x --output-type library" or "library-source",
+    /// which are the same for this target): the file is a module of Python that starts nothing
+    /// when it is loaded. It has CS2X_Main, which the program of a host calls to run the
+    /// program, CS2X_Shutdown, and the methods the program exports (PythonEmitter.Library.cs).
+    /// </summary>
+    public bool Library { get; set; }
+
     // Performance and size options (AGENTS.md). As for every target, maximum performance is the
     // default: a program is built without any check whose only purpose is to raise a C# exception.
     // Each option is one switch for the whole build, the core library included.

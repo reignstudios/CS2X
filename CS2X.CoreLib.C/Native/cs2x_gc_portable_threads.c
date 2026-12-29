@@ -383,6 +383,77 @@ int cs2x_gc_thread_start(cs2x_thread* thread)
     return 1;
 }
 
+#if defined(CS2X_HOST_THREADS)
+/* ---- Threads of a host (a library) -------------------------------------------------------------- */
+
+/*
+ * A library is called by threads the program did not start (cs2x_threads_native.c, "Threads
+ * of a host"). Such a thread gets a record at its first call and keeps it until it gives it
+ * back (cs2x_gc_host_detach).
+ *
+ * While it runs code of the host it is "safe", as a thread in a wait is: it holds no
+ * reference, since only numbers cross, so a collection does not wait for it. And it names
+ * nothing a collection could read: no chain of frames and no part of its stack. That is
+ * what makes it safe to end without a word, which a thread of a host may do: its record
+ * stays, and nothing in it leads to memory of the thread.
+ *
+ * Entering is what a thread does that comes back from a wait (cs2x_gc_safe_wait): it takes
+ * "safe" back and then looks whether a collection is going on, and waits for it if so. Only
+ * then does it say what a collection reads of it, so one that saw it safe reads nothing
+ * while this thread writes it.
+ */
+void cs2x_gc_host_enter(char* cold)
+{
+    cs2x_gc_thread* self = cs2x_gc_self;
+    if (self == NULL)
+    {
+        self = (cs2x_gc_thread*)calloc(1, sizeof(cs2x_gc_thread));
+        if (self == NULL) cs2x_fatal("a thread of the host could not enter the program: the system has no memory for it");
+        self->safe = 1;
+        cs2x_gc_self = self;
+        cs2x_gc_lock();
+        self->next = cs2x_gc_threads;
+        cs2x_gc_threads = self;
+        cs2x_gc_unlock();
+    }
+    (void)cs2x_interlocked_exchange_32(&self->safe, 0);
+    if (cs2x_gc_stop_wanted != 0) cs2x_gc_safepoint();
+#if defined(CS2X_SHADOW_STACK)
+    (void)cold;
+    self->shadow_top = &cs2x_shadow_top;
+#else
+    self->stack_cold = cold;
+#endif
+}
+
+void cs2x_gc_host_leave(void)
+{
+    cs2x_gc_thread* self = cs2x_gc_self;
+#if defined(CS2X_SHADOW_STACK)
+    self->shadow_top = NULL;
+#else
+    self->stack_hot = NULL;
+    self->stack_cold = NULL;
+#endif
+    cs2x_volatile_write_32(&self->safe, 1);
+}
+
+/* On a thread of the host that is outside. What is left in its free lists is found unused by the next collection. */
+void cs2x_gc_host_detach(void)
+{
+    cs2x_gc_thread* self = cs2x_gc_self;
+    cs2x_gc_thread** link;
+    if (self == NULL) return;
+    cs2x_gc_lock();
+    link = &cs2x_gc_threads;
+    while (*link != self) link = &(*link)->next;
+    *link = self->next;
+    cs2x_gc_unlock();
+    cs2x_gc_self = NULL;
+    free(self);
+}
+#endif
+
 #else /* cs2x-feature */
 #if defined(_WIN32)
 /* ---- Stopping the others by suspending them (Windows) ------------------------------------------- */
@@ -629,7 +700,7 @@ void cs2x_gc_world_stop(void)
     cs2x_gc_thread* thread;
     for (thread = cs2x_gc_threads; thread != NULL; thread = thread->next)
     {
-        if (thread == self) continue;
+        if (thread == self || thread->outside) continue;
         if (SuspendThread(thread->handle) != CS2X_GC_SUSPEND_FAILED)
         {
             thread->stopped = 1;
@@ -744,6 +815,30 @@ int cs2x_gc_thread_start(cs2x_thread* thread)
     (void)ResumeThread(record->handle);
     return 1;
 }
+
+#if defined(CS2X_HOST_THREADS)
+/* The record of a thread the program did not start: the calling thread, a thread of the host of a library. */
+static cs2x_gc_thread* cs2x_gc_host_record(void)
+{
+    char* memory = (char*)calloc(1, sizeof(cs2x_gc_thread) + CS2X_GC_THREAD_MEMORY);
+    cs2x_gc_thread* record = (cs2x_gc_thread*)memory;
+    void* process = GetCurrentProcess();
+    if (memory == NULL) return NULL;
+    if (!cs2x_gc_thread_prepare(record, memory + sizeof(cs2x_gc_thread))
+        || !DuplicateHandle(process, GetCurrentThread(), process, &record->handle, 0, 0, CS2X_GC_DUPLICATE_SAME_ACCESS))
+    {
+        free(memory);
+        return NULL;
+    }
+    return record;
+}
+
+static void cs2x_gc_host_record_free(cs2x_gc_thread* record)
+{
+    (void)CloseHandle(record->handle);
+    free(record);
+}
+#endif
 
 #elif defined(CS2X_MACOS)
 /* ---- Stopping the others by suspending them (macOS) --------------------------------------------- */
@@ -917,7 +1012,7 @@ void cs2x_gc_world_stop(void)
     {
         cs2x_gc_stopped_thread* system = (cs2x_gc_stopped_thread*)thread->handle;
         kern_return_t suspended;
-        if (thread == self) continue;
+        if (thread == self || thread->outside) continue;
         do suspended = cs2x_gc_thread_suspend(system->port);
         while (suspended == KERN_ABORTED);
 
@@ -1050,6 +1145,24 @@ int cs2x_gc_thread_start(cs2x_thread* thread)
     return 1;
 }
 
+#if defined(CS2X_HOST_THREADS)
+/* The record of a thread the program did not start: the calling thread, a thread of the host of a library. */
+static cs2x_gc_thread* cs2x_gc_host_record(void)
+{
+    cs2x_gc_started_thread* memory = (cs2x_gc_started_thread*)calloc(1, sizeof(cs2x_gc_started_thread));
+    if (memory == NULL) return NULL;
+    memory->system.thread = pthread_self();
+    memory->system.port = pthread_mach_thread_np(memory->system.thread);
+    memory->record.handle = &memory->system;
+    return &memory->record;
+}
+
+static void cs2x_gc_host_record_free(cs2x_gc_thread* record)
+{
+    free(record);
+}
+#endif
+
 #elif defined(CS2X_LINUX)
 /* ---- Stopping the others by suspending them (Linux) --------------------------------------------- */
 
@@ -1146,7 +1259,7 @@ void cs2x_gc_world_stop(void)
     int refused = 0;
     for (thread = cs2x_gc_threads; thread != NULL; thread = thread->next)
     {
-        if (thread == self) continue;
+        if (thread == self || thread->outside) continue;
         if (pthread_kill(*(pthread_t*)thread->handle, CS2X_GC_SIGNAL_STOP) != 0)
         {
             refused = 1;
@@ -1312,8 +1425,101 @@ int cs2x_gc_thread_start(cs2x_thread* thread)
     return 1;
 }
 
+#if defined(CS2X_HOST_THREADS)
+/*
+ * The record of a thread the program did not start: the calling thread, a thread of the host
+ * of a library. A host may hold a signal back in its threads; the one that stops a thread for
+ * a collection is let through from here on, or a collection would wait for this thread for good.
+ */
+static cs2x_gc_thread* cs2x_gc_host_record(void)
+{
+    char* memory = (char*)calloc(1, sizeof(cs2x_gc_thread) + sizeof(pthread_t));
+    cs2x_gc_thread* record = (cs2x_gc_thread*)memory;
+    sigset_t stop;
+    if (memory == NULL) return NULL;
+    record->handle = memory + sizeof(cs2x_gc_thread);
+    *(pthread_t*)record->handle = pthread_self();
+    (void)sigemptyset(&stop);
+    (void)sigaddset(&stop, CS2X_GC_SIGNAL_STOP);
+    (void)pthread_sigmask(SIG_UNBLOCK, &stop, NULL);
+    return record;
+}
+
+static void cs2x_gc_host_record_free(cs2x_gc_thread* record)
+{
+    free(record);
+}
+#endif
+
 #else
 #error "CS2X: PortableGC stops the threads of a program by suspending them on Windows, on Linux and on macOS only. For another system the emitter builds the program with CS2X_GC_COOPERATIVE."
+#endif
+
+#if defined(CS2X_HOST_THREADS)
+/* ---- Threads of a host (a library) -------------------------------------------------------------- */
+
+/*
+ * A library is called by threads the program did not start (cs2x_threads_native.c, "Threads
+ * of a host"). Such a thread gets a record at its first call and keeps it until it gives it
+ * back (cs2x_gc_host_detach). What differs from a thread of the program is "outside": while
+ * the thread runs code of the host it holds no reference, since only numbers cross, so a
+ * collection neither stops it nor reads it, and nothing of the collector ever touches a
+ * thread that is busy with the host. Its free cells stay its own meanwhile, as they do
+ * across a collection.
+ *
+ * Entering and leaving take the lock of the heap. A collection holds that lock from before
+ * it stops the threads until they run again, so a thread that enters while one is under way
+ * waits here and runs no code of the program before the collection is over; and a thread is
+ * never found half inside.
+ *
+ * "cold" is the cold end of what the thread holds while it is inside: an address in the
+ * frame of the function the host called, above every frame of the program. It is given at
+ * every entry, since the host may call from another depth of the stack each time.
+ */
+void cs2x_gc_host_enter(char* cold)
+{
+    cs2x_gc_thread* self = cs2x_gc_self;
+    int first = self == NULL;
+    if (first)
+    {
+        self = cs2x_gc_host_record();
+        if (self == NULL) cs2x_fatal("a thread of the host could not enter the program: the system has no memory for it");
+        self->outside = 1;
+        cs2x_gc_self = self;
+    }
+    cs2x_gc_lock();
+    if (first)
+    {
+        self->next = cs2x_gc_threads;
+        cs2x_gc_threads = self;
+    }
+    self->stack_cold = cold;
+    self->outside = 0;
+    cs2x_gc_unlock();
+}
+
+void cs2x_gc_host_leave(void)
+{
+    cs2x_gc_thread* self = cs2x_gc_self;
+    cs2x_gc_lock();
+    self->outside = 1;
+    cs2x_gc_unlock();
+}
+
+/* On a thread of the host that is outside. What is left in its free lists is found unused by the next collection. */
+void cs2x_gc_host_detach(void)
+{
+    cs2x_gc_thread* self = cs2x_gc_self;
+    cs2x_gc_thread** link;
+    if (self == NULL) return;
+    cs2x_gc_lock();
+    link = &cs2x_gc_threads;
+    while (*link != self) link = &(*link)->next;
+    *link = self->next;
+    cs2x_gc_unlock();
+    cs2x_gc_self = NULL;
+    cs2x_gc_host_record_free(self);
+}
 #endif
 
 #endif /* cs2x-feature */

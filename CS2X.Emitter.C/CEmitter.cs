@@ -143,8 +143,9 @@ public sealed partial class CEmitter
         if (SimdProblem(options, _settings.Platform) is string simdProblem) throw new CEmitException(simdProblem);
         _types = OrderTypes(program);
         _linkage = options.OutputMode == COutputMode.MultipleFiles ? "" : "static ";
+        _hostThreads = HostThreads(program, options);
         _threadModel = SelectThreadModel();
-        _threaded = program.CanStartThreads;
+        _threaded = program.CanStartThreads || _hostThreads;
         _shadow = SelectShadowStack();
         // A ref local is a pointer to its storage. With a shadow stack the collector only sees what
         // the frame holds, and a function with a try statement keeps its locals in a safe form
@@ -154,6 +155,7 @@ public sealed partial class CEmitter
         _threadStatics = _threaded
             ? _types.SelectMany(type => type.StaticFields).Where(field => field.IsThreadStatic).ToList()
             : new List<IRField>();
+        if (options.Library != null) ReserveExportedNames();
     }
 
     /// <summary>Writes the C program for <paramref name="program"/> into <paramref name="outputDirectory"/>.</summary>
@@ -165,9 +167,11 @@ public sealed partial class CEmitter
 
         IRWrittenOrder.UseLowered(program, NeedsWrittenOrder);
         IRAccessorWrite.UseLowered(program, NeedsSeparatedParts);
-        IRNullTest.UseLowered(program, test => NeedsOneRead(test, program));
+        // A second thread is one the program starts, or a thread of the host of a library (CEmitter.Library.cs).
+        bool threads = program.CanStartThreads || HostThreads(program, options);
+        IRNullTest.UseLowered(program, test => NeedsOneRead(test, threads));
         IRDeconstruction.UseLowered(program, NeedsSeparatedTargets);
-        IRAssignedValue.UseLowered(program, value => NeedsWrittenValue(value, program));
+        IRAssignedValue.UseLowered(program, value => NeedsWrittenValue(value, threads));
 
         // A program without try and catch (the Micro runtime): every try, using and lock statement
         // is plain statements before anything reads the method bodies, so no function has a frame.
@@ -216,10 +220,11 @@ public sealed partial class CEmitter
     /// field or the array element where it is, for the test and again for the use, and nothing is
     /// evaluated between the two reads. Only another thread can change
     /// the value between them, so this emitter takes the lowered form, which reads the value once
-    /// into a local, in a program that can start a thread, and nowhere else: a program with one
-    /// thread keeps the direct form, the same C as before for <c>??</c>, with no local added.
+    /// into a local, in a program that can have a second thread (one it starts, or a thread of
+    /// the host of a library), and nowhere else: a program with one thread keeps the direct form,
+    /// the same C as before for <c>??</c>, with no local added.
     /// </summary>
-    private static bool NeedsOneRead(IRNullTest test, IRProgram program) => program.CanStartThreads;
+    private static bool NeedsOneRead(IRNullTest test, bool threads) => threads;
 
     /// <summary>
     /// The choice of this emitter for a deconstruction into targets that are found with something
@@ -244,14 +249,15 @@ public sealed partial class CEmitter
     /// for the value of "place++" and once more for what it stores (Visual C++ 14.16 without /Og
     /// does both), which only another thread can tell from the value C# gives. So this emitter
     /// takes the lowered form, which reads the place once and whose value comes from a local or
-    /// from the constant or variable that was written, in a program that can start a thread, and
+    /// from the constant or variable that was written, in a program that can have a second thread
+    /// (one it starts, or a thread of the host of a library), and
     /// nowhere else: a program with one thread keeps the direct form, the same C as before, with
     /// no local added. The read and the write of a lowered compound assignment, "++" or "--" are
     /// then accesses a compiler has to make once each (CS2X_READ_ONCE and CS2X_WRITE_ONCE: see
     /// Load and Store in CEmitter.Expressions.cs), because an optimizing compiler otherwise
     /// makes one instruction of the two and reads the place again all the same.
     /// </summary>
-    private static bool NeedsWrittenValue(IRAssignedValue value, IRProgram program) => program.CanStartThreads;
+    private static bool NeedsWrittenValue(IRAssignedValue value, bool threads) => threads;
 
     // ---------------------------------------------------------------------------------------------
     // Output files
@@ -282,11 +288,13 @@ public sealed partial class CEmitter
         if (_threadModel is CThreadModel.Nested or CThreadModel.Stackful) AddNativeFeature(project, ThreadEmulationFeature, headers, sources, collectorSources);
         if (_threadModel == CThreadModel.Stackful) AddNativeFeature(project, ThreadStacksFeature, headers, sources, collectorSources);
         if (_threadModel == CThreadModel.Native) AddNativeFeature(project, ThreadsNativeFeature, headers, sources, collectorSources);
+        if (_options.Library != null) AddNativeFeature(project, LibraryFeature, headers, sources, collectorSources);
         foreach (string feature in TypeFeatures()) AddNativeFeature(project, feature, headers, sources, collectorSources);
 
         // Parts of the collector's files, not files of their own.
         if (_shadow) _nativeFeatures.Add(ShadowStackFeature);
         if (CooperativeThreads) _nativeFeatures.Add(CooperativeThreadsFeature);
+        if (_hostThreads) _nativeFeatures.Add(HostThreadsFeature);
 
         foreach (string file in headers.Concat(sources).Concat(collectorSources))
         {
@@ -313,6 +321,7 @@ public sealed partial class CEmitter
         if (Portable && _options.CollectorStress > 0) result.Defines.Add("CS2X_GC_STRESS=" + _options.CollectorStress.ToString(System.Globalization.CultureInfo.InvariantCulture));
         AddThreadSettings(result);
         AddSimdSettings(result);
+        AddLibrarySettings(result);
         Directory.CreateDirectory(result.OutputDirectory);
 
         AssignNames();
@@ -320,6 +329,7 @@ public sealed partial class CEmitter
 
         if (_options.OutputMode == COutputMode.MultipleFiles) WriteMultipleFiles(project, result, headers, sources);
         else WriteSingleFile(project, result, headers, sources);
+        if (_options.Library != null) WriteLibraryHeader(result, headers);
 
         UpdateManifest(result);
         return result;
@@ -498,6 +508,7 @@ public sealed partial class CEmitter
         if (_shadow) options.Add("a shadow stack");
         if (options.Count > 0) builder.Append(" * Built with: ").Append(string.Join(", ", options)).Append(".\n");
         if (ThreadComment() is { } threads) builder.Append(" * ").Append(threads).Append('\n');
+        if (LibraryComment() is { } library) builder.Append(" * ").Append(library).Append('\n');
         builder.Append(" */\n");
         return builder.ToString();
     }
@@ -1199,8 +1210,17 @@ public sealed partial class CEmitter
 
         // Where PortableGC reads the stack and the platform does not say where the stack ends, main is two
         // functions (CPlatformSettings.MarksStackInMain): this one is the program, and the one after it is main.
-        bool marksStack = Portable && !_shadow && _settings.MarksStackInMain;
-        w.Line(marksStack ? "static int cs2x_program(int argc, char** argv)" : "int main(int argc, char** argv)");
+        // A library has no main: its host calls CS2X_Main, which is main under that name (CEmitter.Library.cs).
+        // A library does the same for BoehmGC, whose own answer is the stack the process started on (cs2x_gc_boehm.c).
+        bool boehmLibrary = _options.Library != null && _settings.MarksStackInMain && string.Equals(_options.GarbageCollector, BoehmCollector, StringComparison.OrdinalIgnoreCase);
+        bool marksStack = (Portable && !_shadow && _settings.MarksStackInMain) || boehmLibrary;
+        string main = _options.Library != null ? LibraryMainSignature : "int main(int argc, char** argv)";
+        if (boehmLibrary)
+        {
+            w.Line("extern char* cs2x_gc_stack_cold;");
+            w.Line();
+        }
+        w.Line(marksStack ? "static int cs2x_program(int argc, char** argv)" : main);
         w.Open();
         string arguments = _shadow ? RootsPrefix + "arguments" : "arguments";
         if (takesArguments)
@@ -1211,7 +1231,9 @@ public sealed partial class CEmitter
                 : $"{CType(entry.Parameters[0].Type)} arguments;");
             w.Line("int i;");
         }
-        if (_threaded && !entry.ReturnType.IsVoid) w.Line("int result;");
+        // A library returns to its host, where an executable ends: what the program printed is written out first.
+        bool library = _options.Library != null;
+        if ((_threaded || library) && !entry.ReturnType.IsVoid) w.Line("int result;");
         w.Line($"cs2x_runtime_init({TypeInfo(_program.StringType!)});");
         if (takesArguments && _shadow)
         {
@@ -1236,11 +1258,12 @@ public sealed partial class CEmitter
         foreach (IRType type in _program.StaticConstructorOrder) w.Line($"{_names.Method(type.StaticConstructor!)}();");
 
         string call = $"{_names.Method(entry)}({(takesArguments ? arguments : "")})";
-        if (_threaded)
+        if (_threaded || library)
         {
             // As in .NET, the program ends when Main has returned and every foreground thread has ended.
             w.Line(entry.ReturnType.IsVoid ? call + ";" : $"result = (int){call};");
-            w.Line("cs2x_threads_exit();");
+            if (_threaded) w.Line("cs2x_threads_exit();");
+            if (library) w.Line("cs2x_library_returns();");
             w.Line(entry.ReturnType.IsVoid ? "return 0;" : "return result;");
         }
         else if (entry.ReturnType.IsVoid)
@@ -1260,7 +1283,7 @@ public sealed partial class CEmitter
             w.Comment("Called through a pointer, so that it is a real call: the frame of the program lies below the frame of main.");
             w.Line("static int (* volatile cs2x_program_call)(int, char**) = cs2x_program;");
             w.Line();
-            w.Line("int main(int argc, char** argv)");
+            w.Line(main);
             w.Open();
             w.Comment("The collector reads the stack up to here, which is above everything the program holds.");
             w.Line("void* volatile cold = NULL;");
@@ -1269,6 +1292,7 @@ public sealed partial class CEmitter
             w.Close();
             w.Line();
         }
+        if (_options.Library != null) WriteLibraryFunctions(w);
     }
 
     private void WriteHook(CWriter w, string nativeName, string hookName, bool takesException, bool required)

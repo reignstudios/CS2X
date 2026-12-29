@@ -45,7 +45,7 @@ namespace CS2X.Emitter.Java;
 /// </summary>
 public sealed partial class JavaEmitter
 {
-    /// <summary>The class "java" starts: it calls Main.</summary>
+    /// <summary>The class "java" starts: it calls Main. In a library it has no "main", and what a host calls in its place.</summary>
     public const string MainClass = JavaNames.RuntimeRoot + ".Start";
 
     /// <summary>The package of the Java runtime of the core library.</summary>
@@ -127,7 +127,7 @@ public sealed partial class JavaEmitter
         IRRefLocal.UseLowered(program, refLocal => true);
         IRWrittenOrder.UseLowered(program, NeedsWrittenOrder);
         IRAccessorWrite.UseLowered(program, NeedsSeparatedParts);
-        IRNullTest.UseLowered(program, test => NeedsOneRead(test, program));
+        IRNullTest.UseLowered(program, test => NeedsOneRead(test, program, options));
         IRDeconstruction.UseLowered(program, NeedsSeparatedTargets);
         IRAssignedValue.UseLowered(program, value => NeedsWrittenValue(value, program, options));
         IRCompoundWrite.UseLowered(program, write => HasNoJavaOperator(write.Direct, options));
@@ -178,7 +178,7 @@ public sealed partial class JavaEmitter
     /// into a local, in a program that can start a thread, and nowhere else: a program with one
     /// thread keeps the direct form, the same Java as before for <c>??</c>, with no local added.
     /// </summary>
-    private static bool NeedsOneRead(IRNullTest test, IRProgram program) => program.CanStartThreads;
+    private static bool NeedsOneRead(IRNullTest test, IRProgram program, JavaEmitterOptions options) => HasThreads(program, options);
 
     /// <summary>
     /// The choice of this emitter for a deconstruction into targets that are found with something
@@ -213,7 +213,7 @@ public sealed partial class JavaEmitter
     private static bool NeedsWrittenValue(IRAssignedValue value, IRProgram program, JavaEmitterOptions options)
     {
         if (HasNoJavaOperator(value.Direct, options)) return true;
-        return program.CanStartThreads && value.Direct.Type.Kind == IRTypeKind.Struct;
+        return HasThreads(program, options) && value.Direct.Type.Kind == IRTypeKind.Struct;
     }
 
     /// <summary>
@@ -289,9 +289,9 @@ public sealed partial class JavaEmitter
                 $"Project '{foreign.Value.Project.Name}' has a native file ('{Path.GetFileName(foreign.Value.File)}'). " +
                 "The Java target takes native files from its core library only. A project names what it calls with [CS2X.Native(\"...\")] and cannot add a file of its own yet.");
         }
-        if (_program.CanStartThreads || _program.UsesThreadingRuntime)
+        if (Threaded || _program.UsesThreadingRuntime)
         {
-            // What System.Threading is made of: only a program that uses it has these files.
+            // What System.Threading is made of: only a program that uses it, or that the threads of a host call, has these files.
             foreach (ProjectInfo dependency in project.GetBuildOrder())
             {
                 if (dependency.NativeFeatures.TryGetValue(ThreadsFeature, out NativeFeature? feature)) runtime.AddRange(feature.Sources);
@@ -328,7 +328,8 @@ public sealed partial class JavaEmitter
         }
         if (GenerateHandles() is string handles) Add(HandlesClass.Replace('.', '/') + ".java", handles, "the fields of atomic operations");
         Add(Runtime.Replace('.', '/') + "/Hooks.java", GenerateHooks(), "the hooks of the runtime");
-        Add(MainClass.Replace('.', '/') + ".java", GenerateStart(project), "the class that starts the program");
+        CheckExports();
+        Add(MainClass.Replace('.', '/') + ".java", _options.Library ? GenerateLibraryStart(project) : GenerateStart(project), "the class that starts the program");
 
         string programName = JavaNames.Sanitize(project.Name);
         string directory = Path.GetFullPath(outputDirectory);

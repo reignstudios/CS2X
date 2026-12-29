@@ -72,9 +72,14 @@ public static class FrontEnd
     /// loaded from. The project is then a library, whatever its OutputType says. Null for every
     /// target whose programs start at Main.
     /// </param>
+    /// <param name="library">
+    /// True for a program that is built as a library a host embeds ("--output-type library" or
+    /// "library-source"): the methods it exports are part of it (<see cref="IRProgram.Exports"/>).
+    /// It still has its Main, which the host runs.
+    /// </param>
     public static FrontEndResult Load(
         string projectPath, IEnumerable<DiagnosticAnalyzer>? analyzers = null, IReadOnlyDictionary<string, bool>? buildSymbols = null,
-        IReadOnlyDictionary<string, string>? properties = null, IRRoots? roots = null)
+        IReadOnlyDictionary<string, string>? properties = null, IRRoots? roots = null, bool library = false)
     {
         ProjectInfo project;
         try
@@ -85,11 +90,12 @@ public static class FrontEnd
         {
             return new FrontEndResult(null, null, new[] { CompilerDiagnostic.Error(ProjectErrorId, exception.Message) });
         }
-        return Load(project, analyzers, buildSymbols, roots);
+        return Load(project, analyzers, buildSymbols, roots, library);
     }
 
     public static FrontEndResult Load(
-        ProjectInfo project, IEnumerable<DiagnosticAnalyzer>? analyzers = null, IReadOnlyDictionary<string, bool>? buildSymbols = null, IRRoots? roots = null)
+        ProjectInfo project, IEnumerable<DiagnosticAnalyzer>? analyzers = null, IReadOnlyDictionary<string, bool>? buildSymbols = null, IRRoots? roots = null,
+        bool library = false)
     {
         var diagnostics = new List<CompilerDiagnostic>();
         foreach (ProjectInfo part in project.GetBuildOrder())
@@ -148,7 +154,7 @@ public static class FrontEnd
             if (diagnostics.Any(d => d.IsError)) return new FrontEndResult(project, null, diagnostics);
         }
 
-        IRLoadResult loaded = RoslynLoader.Load(compilations, roots);
+        IRLoadResult loaded = RoslynLoader.Load(compilations, roots, library);
         diagnostics.AddRange(loaded.Diagnostics.Select(CompilerDiagnostic.FromIR));
         return new FrontEndResult(project, loaded.Success ? loaded.Program : null, diagnostics);
     }

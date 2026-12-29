@@ -27,7 +27,7 @@ namespace CS2X.Core.Targets;
 ///   --compiler   the tool that takes the output (<see cref="Compilers"/>), which is also what
 ///                says which output it is: clang, msvc, gcc, javac, cpython, fxc, dxc, and the
 ///                name of the language where no tool of another name takes it: js,
-///                brightscript. With "--source-only" the output is written and the tool is
+///                brightscript. With "--output-type exe-source" the output is written and the tool is
 ///                not run.
 ///
 /// The version of the language the output is written in (<see cref="Standards"/>) has no
@@ -89,6 +89,34 @@ public sealed class Target
 
     /// <summary>False for a target whose programs have no Main (HLSL): a program is then a library.</summary>
     public bool StartsAtMain { get; init; } = true;
+
+    /// <summary>
+    /// What a run of the target can write ("--output-type"), the first being what it writes
+    /// without the option: the four of a program (<see cref="OutputSelection.OfPrograms"/>), or
+    /// the two of a shader build (<see cref="OutputSelection.OfShaders"/>).
+    /// </summary>
+    public IReadOnlyList<OutputType> OutputTypes { get; init; } = OutputSelection.OfPrograms;
+
+    /// <summary>
+    /// Why the target does not write an output type of <see cref="OutputTypes"/>, for the
+    /// platform of the build (null where it is not known yet), or null when it does: a library
+    /// for a platform or a target that has the source of one alone. The message is an error of
+    /// the command line and names what is written in its place.
+    /// </summary>
+    public Func<OutputType, Platform?, string?>? CannotWrite { get; init; }
+
+    /// <summary>
+    /// The kinds of library the target has for a platform ("--output-library"), the first being
+    /// what a library is without the option. Null, or an empty list, for a target whose library
+    /// has one form and no option for it.
+    /// </summary>
+    public Func<Platform?, IReadOnlyList<LibraryKind>>? LibraryKindsOf { get; init; }
+
+    /// <summary>
+    /// What a library of the target is where "--output-library" is refused, as the end of a
+    /// sentence: "a library of the target java is its Java source".
+    /// </summary>
+    public string LibraryKindWords { get; init; } = "a library of the target has one form";
 
     /// <summary>
     /// The versions of its language a program of the target can be written in

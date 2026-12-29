@@ -205,6 +205,30 @@ void cs2x_yield_enter(void);
 int cs2x_gc_thread_start(cs2x_thread* thread);
 void cs2x_thread_main(cs2x_thread* thread);
 
+#if defined(CS2X_HOST_THREADS) /* cs2x-feature: host-threads */
+/*
+ * Threads of a host: a library whose exported methods are called by threads the program did
+ * not start (cs2x_threads_native.c, "Threads of a host"). The function the host calls for
+ * an exported method is
+ *
+ *     cs2x_host_call call;
+ *     cs2x_host_enter(&call);
+ *     result = method(arguments);
+ *     cs2x_host_leave(&call);
+ *
+ * The emitter writes it for every runtime of the C target. This runtime has no collector
+ * and no try frames, so "call" holds nothing here. cs2x_host_detach is cs2x_thread_detach of
+ * cs2x_library.h.
+ */
+typedef struct cs2x_host_call {
+    int unused;
+} cs2x_host_call;
+
+void cs2x_host_enter(cs2x_host_call* call);
+void cs2x_host_leave(cs2x_host_call* call);
+void cs2x_host_detach(void);
+#endif /* cs2x-feature */
+
 /*
  * Atomic operations: what System.Threading.Interlocked and Volatile are in a program with
  * real threads. The C# methods carry [CS2X.NativeAtomic("name")], and the emitter writes a

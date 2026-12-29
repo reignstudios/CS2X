@@ -24,6 +24,14 @@ public sealed class IRProgram
     public List<IRRoot> Roots { get; } = new();
 
     /// <summary>
+    /// The methods the program of a host calls, in a program that is loaded as a library
+    /// (<see cref="IRExport"/>): the projects in the order they are built, and in a project the
+    /// order of its source. Empty in a program that is loaded as an executable, where a method
+    /// with the attribute is a method nothing calls.
+    /// </summary>
+    public List<IRExport> Exports { get; } = new();
+
+    /// <summary>
     /// The types that have a static constructor (<see cref="IRType.StaticConstructor"/>), in the
     /// order the program runs them when it starts, before <see cref="EntryPoint"/>. An emitter
     /// calls them in this order and nowhere else: no code asks whether a static constructor has

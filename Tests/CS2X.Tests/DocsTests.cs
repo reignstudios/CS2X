@@ -68,7 +68,10 @@ public sealed class DocsTests
         // The other tests are only worth something when these two lists are what the command line accepts.
         IReadOnlyList<string> options = Options();
         Assert.Contains("--compiler", options);
-        Assert.Contains("--source-only", options);
+        Assert.Contains("--output-type", options);
+        Assert.Contains("--output-library", options);
+        Assert.Contains("--configuration", options);
+        Assert.DoesNotContain("--source-only", options);
         Assert.Contains("--target", options); // the graphics API of a shader build
         Assert.Contains("-o", options);
         Assert.Contains("--thread-emulation=nested", options);

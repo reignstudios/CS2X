@@ -1,0 +1,10 @@
+host: calls CS2X_Main
+library: started with 2 arguments
+library: argument ask
+library: argument second argument
+library: shutdown has not started
+library: its work was right
+library: stopped after 3000 rounds
+library: the code inside returned 3007 and noted 3007
+library: 4 calls of exported methods
+host: CS2X_Main returned 42

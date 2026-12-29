@@ -37,6 +37,12 @@ def cs2x_arguments():
     encoding = sys.getfilesystemencoding() or "utf-8"
     return [argument.decode(encoding, "replace") for argument in sys.argv[1:]]
 
+def cs2x_library_arguments(arguments):
+    # The arguments a host gives CS2X_Main, as the texts Main gets: a str of Python 2 is read as UTF-8.
+    if arguments is None:
+        return []
+    return [argument if isinstance(argument, unicode) else argument.decode("utf-8", "replace") for argument in arguments]
+
 # [python3]
 cs2x_text = str
 cs2x_chr = chr
@@ -49,15 +55,19 @@ def cs2x_encode(text):
         # Surrogates: a pair is one character in UTF-8, and one alone is U+FFFD, as in .NET.
         return text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace").encode("utf-8")
 
-def cs2x_arguments():
+def cs2x_library_arguments(arguments):
+    # The arguments a host gives CS2X_Main, as the texts Main gets.
     result = []
-    for argument in sys.argv[1:]:
+    for argument in arguments or ():
         # A character above U+FFFF as its two surrogates.
         units = argument.encode("utf-16-le", "surrogatepass")
         if len(units) != 2 * len(argument):
             argument = u"".join(map(chr, struct.unpack("<%dH" % (len(units) // 2), units)))
         result.append(argument)
     return result
+
+def cs2x_arguments():
+    return cs2x_library_arguments(sys.argv[1:])
 
 # [both]
 def cs2x_string_from_chars(chars, start, length):
@@ -574,3 +584,56 @@ def cs2x_start(main):
     threading.stack_size(cs2x_thread_stack_size)
     thread.join()
     cs2x_environment_exit(result[0])
+
+# ---- A program that is a library -------------------------------------------------------------
+#
+# The file of a library is a module of Python that starts nothing when it is loaded. The
+# emitter writes CS2X_Main, CS2X_Shutdown and the methods the program exports at its end.
+
+# True once the host has asked the program to end (CS2X_Shutdown), which is what
+# Environment.HasShutdownStarted reads. An executable has it too, and nothing sets it there.
+cs2x_shutdown = [False]
+
+def cs2x_library_python_error():
+    # An error of Python itself (the use of a null reference in a build without null checks),
+    # in Main or in an exported method: no catch clause of the program sees it, and Python
+    # reports it. Called while the error is being handled.
+    import traceback
+    cs2x_console_flush()
+    traceback.print_exc()
+
+def cs2x_library_main(main, arguments, failed):
+    # CS2X_Main: what cs2x_start does for an executable, for a host that goes on when the
+    # program has ended. Main runs on a thread with the stack a program has, and the thread of
+    # the host waits for it. What a program needs of Python that Python has once for all its
+    # threads (how deep calls can nest, how often it looks for cycles, the stack of a new
+    # thread) is set while the program runs and put back when it has ended. An exception
+    # nothing caught ends the program, and the host with it (failed).
+    import threading
+    result = [1]
+    texts = cs2x_library_arguments(arguments)
+
+    def run():
+        try:
+            result[0] = main(texts)
+        except BaseException as error:
+            failed(error)
+
+    thresholds = gc.get_threshold()
+    limit = sys.getrecursionlimit()
+    gc.set_threshold(100000, 10, 10)
+    sys.setrecursionlimit(max(limit, cs2x_recursion_limit))
+    stack = threading.stack_size(cs2x_stack_size)
+    try:
+        thread = threading.Thread(target=run)
+        thread.daemon = True
+        thread.start()
+        threading.stack_size(cs2x_thread_stack_size)
+        thread.join()
+    finally:
+        threading.stack_size(stack)
+        sys.setrecursionlimit(limit)
+        gc.set_threshold(*thresholds)
+    # A host goes on where a program ends: what the program printed is written out.
+    cs2x_console_flush()
+    return result[0]

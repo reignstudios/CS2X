@@ -15,10 +15,14 @@ public sealed class ProjectLoadException : Exception
 /// Where the program of a run comes from (<see cref="ProjectLoader.ResolveProgram"/>): its project
 /// file, and the solution it was found in, if it was.
 /// </summary>
-public sealed record ProgramSource(string ProjectFile, SolutionFile? Solution)
+public sealed record ProgramSource(string ProjectFile, SolutionFile? Solution, string Configuration = ProjectLoader.ReleaseConfiguration)
 {
-    /// <summary>The properties of the solution, which every project of the program is loaded with, or null without a solution.</summary>
-    public IReadOnlyDictionary<string, string>? Properties => Solution?.Properties;
+    /// <summary>
+    /// The properties every project of the program is loaded with: the configuration of C# it
+    /// is read in (<see cref="ProjectLoader.ConfigurationProperty"/>), and those of the solution, if there is one.
+    /// </summary>
+    public IReadOnlyDictionary<string, string> Properties => ProjectLoader.WithProperties(
+        new Dictionary<string, string> { [ProjectLoader.ConfigurationProperty] = Configuration }, Solution?.Properties);
 }
 
 /// <summary>
@@ -42,6 +46,20 @@ public sealed class ProjectLoader
     /// the core library of that target. In the IDE and in "dotnet build" it is empty.
     /// </summary>
     public const string TargetProperty = "CS2XTarget";
+
+    /// <summary>
+    /// The property that names the configuration of C# a project is read in: "Configuration",
+    /// as in MSBuild ("cs2x --configuration"). A project file tests it in its conditions, which
+    /// is all a configuration is to CS2X: what the project includes and defines. It says
+    /// nothing about how the output is built, which is always the optimized build.
+    /// </summary>
+    public const string ConfigurationProperty = "Configuration";
+
+    /// <summary>The configuration a project is read in without "--configuration", and one every project has.</summary>
+    public const string ReleaseConfiguration = "Release";
+
+    /// <summary>The other configuration every project has. A project that is read in it defines DEBUG, as the .NET SDK does.</summary>
+    public const string DebugConfiguration = "Debug";
 
     private readonly Dictionary<string, ProjectInfo> _loaded = new(StringComparer.OrdinalIgnoreCase);
     private readonly IReadOnlyDictionary<string, string>? _properties;
@@ -93,7 +111,90 @@ public sealed class ProjectLoader
     /// </summary>
     /// <param name="properties">The properties of the build the target loads its projects with.</param>
     /// <param name="targetName">The name of the target, for the messages.</param>
+    /// <param name="configuration">
+    /// The configuration of C# the program is read in, as the command line names it
+    /// ("--configuration"), or null for Release. It has to be one the program has
+    /// (<see cref="ResolveConfiguration"/>).
+    /// </param>
     public static ProgramSource ResolveProgram(
+        string path, string? projectName, IReadOnlyDictionary<string, string>? properties, string coreLibrary, bool startsAtMain, string targetName, string? configuration = null)
+    {
+        ProgramSource source = FindProgram(path, projectName, WithConfiguration(properties, configuration), coreLibrary, startsAtMain, targetName);
+        return source with { Configuration = ResolveConfiguration(configuration, source, properties) };
+    }
+
+    /// <summary>The properties of a build with the configuration a command line names, as it names it, where it names one.</summary>
+    private static IReadOnlyDictionary<string, string>? WithConfiguration(IReadOnlyDictionary<string, string>? properties, string? configuration)
+    {
+        return configuration == null ? properties : WithProperties(properties, new Dictionary<string, string> { [ConfigurationProperty] = configuration });
+    }
+
+    /// <summary>
+    /// The configuration of C# a program is read in, in the spelling that defines it:
+    /// <paramref name="word"/> is what the command line names, or null for Release.
+    ///
+    /// Debug and Release are configurations of every project, as in the .NET SDK. Any other
+    /// name has to be one the program defines: in the "Configurations" property of its project,
+    /// in a condition of its project file (or of a file that one imports, Directory.Build.props
+    /// included) that compares "$(Configuration)" with it, or as a configuration of the solution
+    /// the program was found in. A name that is none of them is an error and not a build in
+    /// which no condition holds: a command line is built as it is written or not at all.
+    /// </summary>
+    public static string ResolveConfiguration(string? word, ProgramSource source, IReadOnlyDictionary<string, string>? properties)
+    {
+        if (word == null) return ReleaseConfiguration;
+        string name = word.Trim();
+        if (string.Equals(name, ReleaseConfiguration, StringComparison.OrdinalIgnoreCase)) return ReleaseConfiguration;
+        if (string.Equals(name, DebugConfiguration, StringComparison.OrdinalIgnoreCase)) return DebugConfiguration;
+
+        var defined = new List<string> { DebugConfiguration, ReleaseConfiguration };
+        void Add(IEnumerable<string> names)
+        {
+            foreach (string each in names)
+            {
+                if (!defined.Contains(each, StringComparer.OrdinalIgnoreCase)) defined.Add(each);
+            }
+        }
+        Add(ConfigurationsOf(source.ProjectFile, WithProperties(WithConfiguration(properties, name), source.Solution?.Properties)));
+        if (source.Solution != null) Add(source.Solution.Configurations);
+
+        if (defined.FirstOrDefault(each => string.Equals(each, name, StringComparison.OrdinalIgnoreCase)) is string found) return found;
+        throw new ProjectLoadException(
+            $"Project '{source.ProjectFile}' has no configuration '{name}' (--configuration)" + (source.Solution != null ? $", and neither has solution '{source.Solution.File}'" : "") + ". " +
+            $"The configurations are: {string.Join(", ", defined)}. A configuration is one of the property Configurations of the project, or one a condition of the project file compares $(Configuration) with.");
+    }
+
+    /// <summary>
+    /// The names of the configurations a project file defines beyond Debug and Release: those
+    /// of its "Configurations" property, and those its conditions compare "$(Configuration)" with.
+    /// </summary>
+    public static IReadOnlyList<string> ConfigurationsOf(string projectFile, IReadOnlyDictionary<string, string>? properties)
+    {
+        projectFile = Path.GetFullPath(projectFile);
+        if (!File.Exists(projectFile)) throw new ProjectLoadException($"Project '{projectFile}' does not exist.");
+        Evaluation evaluation = Evaluate(projectFile, properties);
+        var names = new List<string>();
+        foreach (string name in (evaluation.Get("Configurations") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Concat(evaluation.ComparedConfigurations))
+        {
+            if (!names.Contains(name, StringComparer.OrdinalIgnoreCase)) names.Add(name);
+        }
+        return names;
+    }
+
+    /// <summary>A project file evaluated as a build reads it: Directory.Build.props, the file, Directory.Build.targets.</summary>
+    private static Evaluation Evaluate(string projectFile, IReadOnlyDictionary<string, string>? properties)
+    {
+        string directory = Path.GetDirectoryName(projectFile)!;
+        var evaluation = new Evaluation(projectFile, properties);
+        string? directoryBuildProps = FindUpwards(directory, "Directory.Build.props");
+        if (directoryBuildProps != null) evaluation.Evaluate(directoryBuildProps);
+        evaluation.Evaluate(projectFile);
+        string? directoryBuildTargets = FindUpwards(directory, "Directory.Build.targets");
+        if (directoryBuildTargets != null) evaluation.Evaluate(directoryBuildTargets);
+        return evaluation;
+    }
+
+    private static ProgramSource FindProgram(
         string path, string? projectName, IReadOnlyDictionary<string, string>? properties, string coreLibrary, bool startsAtMain, string targetName)
     {
         string fullPath = Path.GetFullPath(path);
@@ -217,12 +318,8 @@ public sealed class ProjectLoader
         var project = new ProjectInfo(Path.GetFileNameWithoutExtension(projectFile), directory, projectFile);
         _loaded.Add(projectFile, project);
 
-        var evaluation = new Evaluation(projectFile, _properties);
-        string? directoryBuildProps = FindUpwards(directory, "Directory.Build.props");
-        if (directoryBuildProps != null) evaluation.Evaluate(directoryBuildProps);
-        evaluation.Evaluate(projectFile);
-        string? directoryBuildTargets = FindUpwards(directory, "Directory.Build.targets");
-        if (directoryBuildTargets != null) evaluation.Evaluate(directoryBuildTargets);
+        Evaluation evaluation = Evaluate(projectFile, _properties);
+        project.Configuration = evaluation.Get(ConfigurationProperty) ?? ReleaseConfiguration;
 
         project.Name = evaluation.Get("AssemblyName") is { Length: > 0 } assemblyName ? assemblyName : project.Name;
         project.IsExecutable = string.Equals(evaluation.Get("OutputType"), "Exe", StringComparison.OrdinalIgnoreCase)
@@ -236,6 +333,15 @@ public sealed class ProjectLoader
         foreach (string define in (evaluation.Get("DefineConstants") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             if (!project.DefineConstants.Contains(define)) project.DefineConstants.Add(define);
+        }
+
+        // The .NET SDK defines DEBUG in every project that is built in the configuration Debug, unless the project says
+        // not to. CS2X does not read the files of the SDK, so it does that here: "#if DEBUG" is what a configuration is for.
+        if (string.Equals(project.Configuration, DebugConfiguration, StringComparison.OrdinalIgnoreCase)
+            && !IsTrue(evaluation.Get("DisableImplicitConfigurationDefines"))
+            && !project.DefineConstants.Contains("DEBUG"))
+        {
+            project.DefineConstants.Add("DEBUG");
         }
 
         var sources = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -429,6 +535,9 @@ public sealed class ProjectLoader
 
         public List<Item> Items { get; } = new();
 
+        /// <summary>What the conditions that were read compare "$(Configuration)" with: the configurations the files name.</summary>
+        public List<string> ComparedConfigurations { get; } = new();
+
         public Evaluation(string projectFile, IReadOnlyDictionary<string, string>? properties)
         {
             if (properties != null)
@@ -445,7 +554,8 @@ public sealed class ProjectLoader
             _properties["MSBuildProjectName"] = Path.GetFileNameWithoutExtension(projectFile);
             _properties["MSBuildProjectDirectory"] = Path.GetDirectoryName(projectFile)!;
             _properties["MSBuildProjectFullPath"] = projectFile;
-            _properties["Configuration"] = "Release";
+            // A build names its configuration as a property of the build; without one a project is read in Release.
+            if (!_properties.ContainsKey(ConfigurationProperty)) _properties[ConfigurationProperty] = ReleaseConfiguration;
         }
 
         public string? Get(string name) => _properties.TryGetValue(name, out string? value) ? value : null;
@@ -545,10 +655,37 @@ public sealed class ProjectLoader
         {
             string? condition = element.Attribute("Condition")?.Value;
             if (string.IsNullOrWhiteSpace(condition)) return true;
+            NoteConfigurations(condition);
             string expanded = Expand(condition).Trim();
 
             // "a Or b And c": true when one of the parts between "Or" is, and such a part when all of its parts between "And" are.
             return SplitCondition(expanded, "Or").Any(alternative => SplitCondition(alternative, "And").All(ConditionPart));
+        }
+
+        /// <summary>
+        /// Keeps the configurations a condition names, whether it holds or not: what stands
+        /// where "$(Configuration)" stands on the other side of a comparison, also as one part
+        /// of several ('$(Configuration)|$(Platform)' == 'Profile|AnyCPU').
+        /// </summary>
+        private void NoteConfigurations(string condition)
+        {
+            const string reference = "$(" + ConfigurationProperty + ")";
+            if (condition.IndexOf(reference, StringComparison.OrdinalIgnoreCase) < 0) return;
+            foreach (Match comparison in Regex.Matches(condition, @"'([^']*)'\s*(?:==|!=)\s*'([^']*)'"))
+            {
+                foreach ((string side, string other) in new[] { (comparison.Groups[1].Value, comparison.Groups[2].Value), (comparison.Groups[2].Value, comparison.Groups[1].Value) })
+                {
+                    string[] parts = side.Split('|');
+                    string[] values = other.Split('|');
+                    if (parts.Length != values.Length) continue;
+                    for (int i = 0; i < parts.Length; i++)
+                    {
+                        if (!string.Equals(parts[i].Trim(), reference, StringComparison.OrdinalIgnoreCase)) continue;
+                        string name = Expand(values[i]).Trim();
+                        if (name.Length > 0 && !ComparedConfigurations.Contains(name, StringComparer.OrdinalIgnoreCase)) ComparedConfigurations.Add(name);
+                    }
+                }
+            }
         }
 
         /// <summary>The parts of a condition between a word ("And", "Or") that stands outside the quoted texts.</summary>

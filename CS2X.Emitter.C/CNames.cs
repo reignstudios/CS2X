@@ -120,6 +120,9 @@ internal sealed class CNames
 
     public bool IsGlobal(string name) => _globals.Contains(name);
 
+    /// <summary>Keeps a name that is given from outside (a function a library exports) from every name that is made after it.</summary>
+    public void Reserve(string name) => _globals.Add(name);
+
     /// <summary>Records a function-local name so that globals named later cannot be shadowed by it.</summary>
     public void NoteLocal(string name) => _locals.Add(name);
 

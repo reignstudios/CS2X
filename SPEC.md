@@ -510,6 +510,22 @@ The operands are the arguments, after the instance when the method has one. Text
 
 **An `extern` member without the attribute has nothing to be written as.** It is refused: on JS, Java, Python, BrightScript and HLSL wherever it is declared (`CS2X1040`), on C where `Main` reaches it (`CS2X2001`).
 
+## A program built as a library
+
+A program can be built as a library that the program of a host embeds (`--output-type library` or `library-source`, on every target but the shader targets; `DOCS.md`). It still has its `Main`, which the host runs. The rules here hold in every build, also that of an executable, where nothing is exported.
+
+**A method a host calls is a static method with `[UnmanagedCallersOnly(EntryPoint = "name")]`.** It is exported under exactly that name. A method with the attribute and without `EntryPoint` is not exported, as in .NET. The attribute has no `CallConvs`, which .NET has: the calling convention is the one of C on the platform (on a target whose library is its source in another language, the method is a function of that language), and naming `CallConvs` is an error of the C# compiler (`CS0246`).
+
+**What a host passes and gets back is a number, a `bool`, a `char`, an enum or a struct of those.** The C# compiler refuses the rest, as it does on .NET: a string, an array, an object or a struct with one of them in it (`CS8894`), a parameter with `ref`, `in` or `out` (`CS8977`), a generic method or a method of a generic type (`CS8895`), and a method that is not static (`CS8896`). No header and no other description of an exported method is written: the host has to know its signature.
+
+**C# code does not call an exported method.** `CS8901`, as on .NET.
+
+**The name is one a host can call the method by.** `CS2X1067`. It is letters of ASCII, digits and `_`, and does not begin with a digit. It is not a name the library has itself: `CS2X_Main`, `CS2X_Shutdown`, `main`, a name that begins with `cs2x` in any case, a name that begins with `GC_`. And it is the name of one method: two methods of one project with one name are both reported, and two of different projects are reported by the compiler when a library is built (`CS2X2001`). A name the language of the library cannot have for a function is refused when the library is written, by the emitter of its target: a word of C or a name of the C library in a library of the C target, a word of Java or a method every Java class has in a library of the Java target, a word of Python or a name of Python the file uses in a library of the Python target, a member every JavaScript object has in a library of the JS target, a word or a function of BrightScript, a name a channel starts with or the name of another exported method in another case in a library of the BrightScript target (`DOCS.md`).
+
+**A local function is not exported.** `CS2X1068`. C# lets a static local function have the attribute; with `EntryPoint` it is refused, since a host has nothing to call it by. Without `EntryPoint` it is a local function like any other.
+
+**`Environment.HasShutdownStarted` says whether the host asked the program to end.** It is true once the host has called `CS2X_Shutdown`, and the program then ends itself by returning from `Main`. In a program built as an executable it is always false. On .NET it is true while the runtime is shutting down.
+
 ## The Micro runtime (C target)
 
 A C program that references the core library `CS2X.CoreLib.C.Micro` in place of `CS2X.CoreLib.C` has no garbage collector. An object is allocated where the program makes it and lives until the program frees it with `GC.Free(object)`; nothing else ever frees it. `DOCS.md` ("The Micro runtime (C target)") has how a project uses it and what its core library holds.

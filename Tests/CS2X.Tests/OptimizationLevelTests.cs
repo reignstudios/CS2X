@@ -8,7 +8,9 @@ namespace CS2X.Tests;
 /// <summary>
 /// "cs2x --optimization-level": GCC and Clang are given -O2, and -O3 in a build that asks for
 /// level 3 (DOCS.md, "Compilers"). Visual C++ has no level above /O2, so level 3 is refused with
-/// it, and so it is for a hosted platform and with --debug.
+/// it, and so it is for a hosted platform and with --debug. The levels 0 and 1 are options that
+/// no program is built with here (a decision of the owner): the tests have what each compiler
+/// is given for them, and no more.
 /// </summary>
 public sealed class OptimizationLevelTests
 {
@@ -37,6 +39,15 @@ public sealed class OptimizationLevelTests
         Assert.Equal(new[] { "-O3" }, CBuilder.OptimizeOptions(gcc, linux, CSimdLevel.None, 3));
         Assert.Equal(CBuilder.OptimizeOptions(msvc, platform, CSimdLevel.None), CBuilder.OptimizeOptions(msvc, platform, CSimdLevel.None, 3));
         Assert.Equal(2, new CBuildOptions().OptimizationLevel);
+
+        // The levels 0 and 1, and a Visual C++ that is not given all of /O2: the same part is left out of /O1.
+        Assert.Equal(new[] { "-O0" }, CBuilder.OptimizeOptions(clang, platform, CSimdLevel.None, 0));
+        Assert.Equal(new[] { "-O1" }, CBuilder.OptimizeOptions(gcc, linux, CSimdLevel.None, 1));
+        Assert.Equal(new[] { "/Od" }, CBuilder.OptimizeOptions(msvc, 0));
+        Assert.Equal(new[] { "/O1" }, CBuilder.OptimizeOptions(new CToolchain(CCompilerKind.Msvc, "cl", "19.44.0", null) { MsvcVersion = 1944 }, 1));
+        var visualStudio2017 = new CToolchain(CCompilerKind.Msvc, "cl", "19.16.0", null) { MsvcVersion = 1916 };
+        Assert.DoesNotContain(CBuilder.OptimizeOptions(visualStudio2017, 1), option => option is "/O1" or "/O2" or "/Og" or "/Ot" or "/Oi");
+        Assert.Contains("/Os", CBuilder.OptimizeOptions(visualStudio2017, 1));
     }
 
     [Theory]
@@ -56,8 +67,7 @@ public sealed class OptimizationLevelTests
     }
 
     [Theory]
-    [InlineData("1")]
-    [InlineData("0")]
+    [InlineData("-1")]
     [InlineData("4")]
     [InlineData("s")]
     [InlineData("O3")]
@@ -68,7 +78,7 @@ public sealed class OptimizationLevelTests
         TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(
             TestEnvironment.ProgramDirectory(Program), "-o", directory, "--optimization-level", value);
         Assert.Equal(2, refused.ExitCode);
-        Assert.Equal($"cs2x: unknown optimization level '{value}'. It is --optimization-level 2 or --optimization-level 3.\n", refused.Error);
+        Assert.Equal($"cs2x: unknown optimization level '{value}'. It is --optimization-level 0, 1, 2 or 3.\n", refused.Error);
         Assert.False(Directory.Exists(directory), "A rejected command line must not write anything.");
     }
 
@@ -93,7 +103,7 @@ public sealed class OptimizationLevelTests
         Assert.False(Directory.Exists(directory), "A rejected command line must not write anything.");
 
         // Level 2 is what a debug build is not given either way, so it is no error there.
-        TestEnvironment.CommandLineResult taken = TestEnvironment.CommandLine(project, "-o", Fresh("debug-2"), "--quiet", "--debug", "--optimization-level", "2");
+        TestEnvironment.CommandLineResult taken = TestEnvironment.CommandLine(project, "-o", Fresh("debug-2"), "--output-type", "exe-source", "--quiet", "--debug", "--optimization-level", "2");
         Assert.True(taken.ExitCode == 0, taken.Output + taken.Error);
     }
 
@@ -121,7 +131,7 @@ public sealed class OptimizationLevelTests
         Assert.Equal(3, refused.ExitCode);
         Assert.Equal(
             "cs2x: option '--optimization-level 3' is not for platform 'wasm-2.0': the compiler of a hosted platform is given -O2. " +
-            "The option is for GCC and Clang on Windows, Linux and macOS platforms.\n",
+            "The option is for the C compilers of Windows, Linux and macOS platforms.\n",
             refused.Error);
     }
 }

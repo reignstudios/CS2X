@@ -177,14 +177,14 @@ public sealed class JavaTargetTests
     public void The_command_line_writes_one_Java_file_for_each_type_builds_one_jar_and_runs_it()
     {
         string directory = FreshDirectory("hello");
-        TestEnvironment.CommandLineResult written = TestEnvironment.CommandLine(Project, "--compiler", "javac", "--source-only", "-o", directory);
+        TestEnvironment.CommandLineResult written = TestEnvironment.CommandLine(Project, "--compiler", "javac", "--output-type", "exe-source", "-o", directory);
         Assert.Equal(0, written.ExitCode);
         string source = Path.Combine(directory, "src");
         string list = Path.Combine(directory, "HelloWorld.sources.txt");
         string[] files = Directory.GetFiles(directory, "*", SearchOption.AllDirectories);
         Assert.Equal($"cs2x: wrote {files.Length - 1} Java files to {source}\ncs2x: they are listed in {list}\n", written.Output);
 
-        // With --source-only only source is written: the list, and .java files below "src" in the folders of their packages.
+        // With --output-type exe-source only source is written: the list, and .java files below "src" in the folders of their packages.
         Assert.Contains(list, files);
         Assert.All(files.Where(file => file != list), file => Assert.True(file.StartsWith(source + Path.DirectorySeparatorChar, StringComparison.Ordinal) && file.EndsWith(".java", StringComparison.Ordinal), file));
         Assert.Contains(Path.Combine(source, "program", "Program.java"), files);
@@ -198,7 +198,7 @@ public sealed class JavaTargetTests
         string text = TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(source, "cs2x", "Start.java")));
         Assert.Contains($"\n/*\n * Platform: {host.FullName} ({host.Description}).\n * Compiler: javac-25 (Java SE 25 and later).\n */\n", text);
         string named = FreshDirectory("hello-named");
-        Assert.Equal(0, TestEnvironment.CommandLine(new[] { Project, "--compiler", "JAVAC-25", "--source-only", "-o", named, "--quiet", "--multi-file", "--platform", host.Name, "--arch", PlatformCatalog.ArchitectureName(host.Architecture) }).ExitCode);
+        Assert.Equal(0, TestEnvironment.CommandLine(new[] { Project, "--compiler", "JAVAC-25", "--output-type", "exe-source", "-o", named, "--quiet", "--multi-file", "--platform", host.Name, "--arch", PlatformCatalog.ArchitectureName(host.Architecture) }).ExitCode);
         Assert.Equal(text, TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(named, "src", "cs2x", "Start.java"))));
 
         JavaTestEnvironment.SkipWithoutJdk();
@@ -234,7 +234,7 @@ public sealed class JavaTargetTests
     private static string WrittenFor(string name, params string[] arguments)
     {
         string directory = FreshDirectory("for-" + name);
-        TestEnvironment.CommandLineResult written = TestEnvironment.CommandLine(new[] { Project, "--source-only", "-o", directory, "--quiet" }.Concat(arguments.Contains("--compiler") ? Array.Empty<string>() : new[] { "--compiler", "javac" }).Concat(arguments).ToArray());
+        TestEnvironment.CommandLineResult written = TestEnvironment.CommandLine(new[] { Project, "--output-type", "exe-source", "-o", directory, "--quiet" }.Concat(arguments.Contains("--compiler") ? Array.Empty<string>() : new[] { "--compiler", "javac" }).Concat(arguments).ToArray());
         Assert.True(written.ExitCode == 0, written.Error);
         Assert.Equal("", written.Error);
         string text = TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(directory, "src", "cs2x", "Start.java")));
@@ -273,9 +273,9 @@ public sealed class JavaTargetTests
         if (PlatformCatalog.Find(name, PlatformCatalog.HostArchitecture) == null)
         {
             string directory = FreshDirectory("no-processor-" + name);
-            TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(Project, "--compiler", "javac", "--source-only", "-o", directory, "--platform", name);
+            TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(Project, "--compiler", "javac", "--output-type", "exe-source", "-o", directory, "--platform", name);
             Assert.Equal(2, refused.ExitCode);
-            Assert.Equal(TestEnvironment.CommandLine(Project, "--source-only", "-o", directory, "--platform", name).Error, refused.Error);
+            Assert.Equal(TestEnvironment.CommandLine(Project, "--output-type", "exe-source", "-o", directory, "--platform", name).Error, refused.Error);
             Assert.StartsWith($"cs2x: platform '{name}' is not for {PlatformCatalog.ArchitectureName(PlatformCatalog.HostArchitecture)}, the processor of this machine. It is for ", refused.Error);
             Assert.False(Directory.Exists(directory), "A rejected command line must not write anything.");
         }
@@ -323,7 +323,7 @@ public sealed class JavaTargetTests
     [Theory]
     [InlineData("cs2x: option '--arch none' is not for platform 'win-11': its programs are for a processor. It is for x64, arm64; without the option it is the processor of this machine.", true, "--platform", "win-11", "--arch", "none")]
     [InlineData("cs2x: option '--arch none' is not for platform 'linux-embedded-6': its programs are for a processor. It is for x64, arm64, riscv64; without the option it is the processor of this machine.", true, "--arch", "NONE", "--platform", "linux-embedded-6")]
-    [InlineData("cs2x: option '--arch none' is not for platform 'macos-27': its programs are for a processor. It is for arm64; without the option it is the processor of this machine.", true, "--platform", "macos-27", "--arch", "none", "--source-only")]
+    [InlineData("cs2x: option '--arch none' is not for platform 'macos-27': its programs are for a processor. It is for arm64; without the option it is the processor of this machine.", true, "--platform", "macos-27", "--arch", "none", "--output-type", "exe-source")]
     [InlineData("cs2x: option '--arch none' is not for the platform of this machine (--platform auto), whose programs are for a processor. Leave the option out.", false, "--arch", "none")]
     [InlineData("cs2x: option '--arch none' is not for the platform of this machine (--platform auto), whose programs are for a processor. Leave the option out.", false, "--platform", "auto", "--arch", "none")]
     [InlineData("cs2x: platform 'win-11' is not for riscv64 (--arch). It is for x64, arm64.", true, "--platform", "win-11", "--arch", "riscv64")]
@@ -456,7 +456,7 @@ public sealed class JavaTargetTests
         string without = WrittenFor("version-none", "--platform", "linux-standard-6", "--arch", "x64");
         Assert.Contains("\n * Compiler: javac-25 (Java SE 25 and later).\n", without);
         string directory = FreshDirectory("version-25");
-        Assert.Equal(0, TestEnvironment.CommandLine(Project, "--compiler", "javac-25", "--source-only", "--platform", "linux-standard-6", "--arch", "x64", "-o", directory, "-q").ExitCode);
+        Assert.Equal(0, TestEnvironment.CommandLine(Project, "--compiler", "javac-25", "--output-type", "exe-source", "--platform", "linux-standard-6", "--arch", "x64", "-o", directory, "-q").ExitCode);
         Assert.Contains(without, TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(directory, "src", "cs2x", "Start.java"))));
 
         // Through the library the release is an object of the target: the emit result names it.
@@ -527,7 +527,7 @@ public sealed class JavaTargetTests
     {
         string directory = FreshDirectory("common-options");
         TestEnvironment.CommandLineResult written = TestEnvironment.CommandLine(
-            TestEnvironment.ProgramDirectory("Apps/Arrays"), "--compiler", "javac", "--source-only", "--output", directory, "--checks", "--stack-nulling", "--debug", "-q", "--multi-file");
+            TestEnvironment.ProgramDirectory("Apps/Arrays"), "--compiler", "javac", "--output-type", "exe-source", "--output", directory, "--checks", "--stack-nulling", "--debug", "-q", "--multi-file");
         Assert.Equal(0, written.ExitCode);
         Assert.Equal("", written.Output);
 
@@ -540,7 +540,7 @@ public sealed class JavaTargetTests
 
         // A default build translates nothing.
         string plain = FreshDirectory("no-options");
-        Assert.Equal(0, TestEnvironment.CommandLine(TestEnvironment.ProgramDirectory("Apps/Arrays"), "--compiler", "javac", "--source-only", "-o", plain, "-q").ExitCode);
+        Assert.Equal(0, TestEnvironment.CommandLine(TestEnvironment.ProgramDirectory("Apps/Arrays"), "--compiler", "javac", "--output-type", "exe-source", "-o", plain, "-q").ExitCode);
         hooks = TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(plain, "src", "cs2x", "runtime", "Hooks.java")));
         Assert.Contains("public static final boolean DEBUG = false;", hooks);
         Assert.DoesNotContain("instanceof java.lang.", hooks);

@@ -27,6 +27,7 @@ sub cs2x_begin(args as dynamic, debug as boolean)
     g.cs2x_hashes = 0
     g.cs2x_seeds = 0
     g.cs2x_warned = {}
+    g.cs2x_shutdown = false
     if type(args) = "roAssociativeArray" then
         if args.DoesExist("cs2x") then
             g.cs2x_host = true
@@ -53,6 +54,31 @@ end function
 
 function cs2x_arguments() as object
     return GetGlobalAA().cs2x_args
+end function
+
+' A program that was written as a library (CS2X_Main, which the emitter writes): the arguments
+' of Main are the array of strings the host gave, or none. Nothing is marked on the output, and
+' the exit code is what CS2X_Main returns. The host may have asked the program to end already
+' (CS2X_Shutdown), which this keeps.
+sub cs2x_library_begin(args as dynamic, debug as boolean)
+    g = GetGlobalAA()
+    g.cs2x_debug = debug
+    g.cs2x_host = false
+    g.cs2x_args = []
+    g.cs2x_hashes = 0
+    g.cs2x_seeds = 0
+    g.cs2x_warned = {}
+    if g.cs2x_shutdown = invalid then g.cs2x_shutdown = false
+    if type(args) = "roArray" then
+        for each text in args
+            g.cs2x_args.Push(text)
+        end for
+    end if
+end sub
+
+' Environment.HasShutdownStarted: true once the host of a library has called CS2X_Shutdown.
+function cs2x_shutdown_started() as boolean
+    return GetGlobalAA().cs2x_shutdown
 end function
 
 sub cs2x_end(code as integer)

@@ -17,6 +17,8 @@ namespace CS2X.Emitter.Java;
 //                                   Volatile are their C# code. (A program that asks who holds
 //                                   a lock, Monitor.IsEntered and the like, has real locks.)
 //   can start a thread              everything below
+//   a library with an exported      everything below as well: the threads of the host call
+//   method                          its methods (JavaEmitter.Library.cs, HostThreads)
 //
 //   lock (x) { A }                  "synchronized (x) { A }", the monitor of Java. A program that
 //                                   calls Monitor.Enter, Exit or TryEnter itself cannot have
@@ -49,11 +51,15 @@ public sealed partial class JavaEmitter
     /// <summary>The generated class that holds the VarHandles of the fields that atomic operations work on.</summary>
     private const string HandlesClass = JavaNames.RuntimeRoot + ".Handles";
 
-    /// <summary>True when the program can start a thread: only then does anything in generated code differ.</summary>
-    private bool Threaded => _program.CanStartThreads;
+    /// <summary>
+    /// True when the program can have a second thread: it can start one, or it is a library
+    /// whose exported methods the threads of its host call. Only then does anything in
+    /// generated code differ.
+    /// </summary>
+    private bool Threaded => HasThreads(_program, _options);
 
-    /// <summary>True when "lock" takes its lock: the program can start a thread, or it asks who holds a lock.</summary>
-    private bool RealLocks => _program.CanStartThreads || _program.ObservesLocks;
+    /// <summary>True when "lock" takes its lock: the program can have a second thread, or it asks who holds a lock.</summary>
+    private bool RealLocks => Threaded || _program.ObservesLocks;
 
     /// <summary>
     /// True when the locks of objects are locks of the runtime, found through a table, and not

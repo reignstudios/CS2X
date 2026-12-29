@@ -52,6 +52,15 @@ namespace System
         public static extern void Exit(int exitCode);
 
         /// <summary>
+        /// True once the host of a program that was built as a library has asked it to end
+        /// (CS2X_Shutdown): the program then ends itself, by returning from Main. Always
+        /// false in a program that was built as an executable, where nothing sets the flag
+        /// (cs2x.runtime.Library).
+        /// </summary>
+        [CS2X.Native("(cs2x.runtime.Library.shutdown)")]
+        public static extern bool HasShutdownStarted { get; }
+
+        /// <summary>
         /// How many processors the Java virtual machine has for this program, asked of it at
         /// each call (Runtime.availableProcessors()): the logical processors of the machine,
         /// made smaller by the processors the program is bound to and by the limit of a

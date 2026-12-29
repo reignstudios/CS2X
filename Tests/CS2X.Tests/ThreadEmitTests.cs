@@ -635,7 +635,7 @@ public sealed class ThreadEmitTests
             string name = "linux-embedded-6 " + processor;
             string embedded = Path.Combine(TestEnvironment.ArtifactsDirectory, "cli", "threads-" + TestEnvironment.PathName(name) + kind);
             if (Directory.Exists(embedded)) Directory.Delete(embedded, recursive: true);
-            Assert.Equal(0, TestEnvironment.CommandLine(project, "-o", embedded, "--multi-file", "--quiet", "--platform", name, argument).ExitCode);
+            Assert.Equal(0, TestEnvironment.CommandLine(project, "-o", embedded, "--output-type", "exe-source", "--multi-file", "--quiet", "--platform", name, argument).ExitCode);
             string header = TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(embedded, "ThreadBasics.h")));
             Assert.Contains("#define " + (argument.EndsWith("nested", StringComparison.Ordinal) ? CEmitter.ThreadsNestedDefine : CEmitter.ThreadsStackfulDefine) + " 1\n", header);
 
@@ -643,7 +643,7 @@ public sealed class ThreadEmitTests
             // (A folder for each kind: the three rows of this test run at the same time.)
             string real = Path.Combine(TestEnvironment.ArtifactsDirectory, "cli", "threads-" + TestEnvironment.PathName(name) + "-real" + kind);
             if (Directory.Exists(real)) Directory.Delete(real, recursive: true);
-            Assert.Equal(0, TestEnvironment.CommandLine(project, "-o", real, "--multi-file", "--quiet", "--platform", name).ExitCode);
+            Assert.Equal(0, TestEnvironment.CommandLine(project, "-o", real, "--output-type", "exe-source", "--multi-file", "--quiet", "--platform", name).ExitCode);
             string realHeader = TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(real, "ThreadBasics.h")));
             Assert.DoesNotContain(CEmitter.ThreadsStackfulDefine, realHeader);
             Assert.DoesNotContain(CEmitter.ThreadsNestedDefine, realHeader);
@@ -663,7 +663,7 @@ public sealed class ThreadEmitTests
         {
             string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "cli", "threads" + argument.Replace("--thread-emulation", "").Replace('=', '-'));
             if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
-            Assert.Equal(0, TestEnvironment.CommandLine(project, "-o", directory, "--multi-file", "--quiet", "--platform", "win-10 x64", argument).ExitCode);
+            Assert.Equal(0, TestEnvironment.CommandLine(project, "-o", directory, "--output-type", "exe-source", "--multi-file", "--quiet", "--platform", "win-10 x64", argument).ExitCode);
             string header = TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(directory, "ThreadBasics.h")));
             Assert.Contains("#define " + define + " 1\n", header);
         }

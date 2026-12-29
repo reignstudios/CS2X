@@ -50,23 +50,27 @@ public sealed partial class RoslynLoader
     private Location? _currentLocation;
 
     private readonly IRRoots? _roots;
+    private readonly bool _library;
 
-    private RoslynLoader(IReadOnlyList<CSharpCompilation> compilations, IRRoots? roots)
+    private RoslynLoader(IReadOnlyList<CSharpCompilation> compilations, IRRoots? roots, bool library)
     {
         _compilations = compilations;
         _main = compilations[^1];
         _roots = roots;
+        _library = library;
     }
 
     /// <summary>
     /// Loads a set of compilations. The last compilation is the application and must contain the entry
     /// point; the others are the libraries it references, CoreLib included. With
     /// <paramref name="roots"/> the application has no entry point and is loaded from its root
-    /// classes (<see cref="IRRoots"/>).
+    /// classes (<see cref="IRRoots"/>). With <paramref name="library"/> the program is one a
+    /// host embeds: the methods it exports are loaded as <c>Main</c> is
+    /// (<see cref="IRProgram.Exports"/>).
     /// </summary>
-    public static IRLoadResult Load(IReadOnlyList<CSharpCompilation> compilations, IRRoots? roots = null)
+    public static IRLoadResult Load(IReadOnlyList<CSharpCompilation> compilations, IRRoots? roots = null, bool library = false)
     {
-        var loader = new RoslynLoader(compilations, roots);
+        var loader = new RoslynLoader(compilations, roots, library);
         loader.Run();
         return new IRLoadResult(loader._program, loader._diagnostics);
     }
@@ -103,6 +107,7 @@ public sealed partial class RoslynLoader
         }
 
         _program.EntryPoint = GetMethod(entry);
+        if (_library) LoadExports();
         Drain();
         LoadThreadEntry();
         OrderStaticConstructors();
@@ -188,6 +193,60 @@ public sealed partial class RoslynLoader
         _currentLocation = null;
         Drain();
         OrderStaticConstructors();
+    }
+
+    /// <summary>
+    /// Loads the methods a library exports (<see cref="IRExport"/>): every static method of the
+    /// projects of the program that has the attribute with a name. Each is a root, like Main.
+    /// A name is the name of one method of the whole program; the analyzers see one project at
+    /// a time, so two methods of different projects with one name are found here.
+    /// </summary>
+    private void LoadExports()
+    {
+        var byName = new Dictionary<string, IMethodSymbol>(StringComparer.Ordinal);
+        foreach (CSharpCompilation compilation in _compilations)
+        {
+            var types = new List<INamedTypeSymbol>();
+            CollectTypes(compilation.Assembly.GlobalNamespace, types);
+            var exported = new List<(IMethodSymbol Method, string Name, Location? Location)>();
+            foreach (INamedTypeSymbol type in types)
+            {
+                if (type.IsGenericType || type.ContainingType is { IsGenericType: true }) continue;
+                foreach (IMethodSymbol method in type.GetMembers().OfType<IMethodSymbol>())
+                {
+                    if (method.MethodKind != MethodKind.Ordinary || !method.IsStatic || method.IsGenericMethod) continue;
+                    foreach (AttributeData attribute in method.GetAttributes())
+                    {
+                        if (attribute.AttributeClass?.ToDisplayString() != IRExport.AttributeName) continue;
+                        foreach (KeyValuePair<string, TypedConstant> argument in attribute.NamedArguments)
+                        {
+                            if (argument.Key != IRExport.EntryPointName || argument.Value.Value is not string name || name.Length == 0) continue;
+                            exported.Add((method, name, attribute.ApplicationSyntaxReference?.GetSyntax().GetLocation() ?? method.Locations.FirstOrDefault()));
+                        }
+                    }
+                }
+            }
+            exported.Sort((a, b) =>
+            {
+                int order = string.Compare(a.Location?.SourceTree?.FilePath, b.Location?.SourceTree?.FilePath, StringComparison.OrdinalIgnoreCase);
+                if (order == 0) order = (a.Location?.SourceSpan.Start ?? 0).CompareTo(b.Location?.SourceSpan.Start ?? 0);
+                return order != 0 ? order : string.CompareOrdinal(a.Method.ToDisplayString(), b.Method.ToDisplayString());
+            });
+
+            foreach ((IMethodSymbol method, string name, Location? location) in exported)
+            {
+                _currentLocation = location;
+                if (byName.TryGetValue(name, out IMethodSymbol? other))
+                {
+                    Report(UnsupportedId,
+                        $"'{method.ToDisplayString()}' and '{other.ToDisplayString()}' are both exported under the name '{name}' (EntryPoint): a host calls one method by a name.", location);
+                    continue;
+                }
+                byName.Add(name, method);
+                _program.Exports.Add(new IRExport(GetMethod(method), name) { Location = ToSourceLocation(location) });
+            }
+        }
+        _currentLocation = null;
     }
 
     private static void CollectTypes(INamespaceOrTypeSymbol container, List<INamedTypeSymbol> types)
@@ -511,6 +570,7 @@ public sealed partial class RoslynLoader
             IsAbstract = symbol.IsAbstract,
             IsSealed = symbol.IsSealed || symbol.IsValueType || symbol.IsStatic,
             IsStatic = symbol.IsStatic,
+            IsCoreLibrary = SymbolEqualityComparer.Default.Equals(symbol.ContainingAssembly, _main.GetSpecialType(SpecialType.System_Object).ContainingAssembly),
             NativeName = NativeNameFor(GetNativeName(symbol.OriginalDefinition), symbol, null)
         };
         LoadAttributes(symbol.OriginalDefinition, type.Attributes);

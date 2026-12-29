@@ -102,6 +102,14 @@ public sealed class IRType
     public bool IsStatic { get; set; }
 
     /// <summary>
+    /// True for a type of the core library of the target, the project that declares
+    /// <c>System.Object</c>, and false for a type of a project of the program and for a type
+    /// the loader makes. Native code of the core library is known to its emitter; an
+    /// <c>extern</c> member of any other type names code the emitter has never seen.
+    /// </summary>
+    public bool IsCoreLibrary { get; set; }
+
+    /// <summary>
     /// Name of a hand-written native type that provides this type's layout (from <c>[CS2X.Native]</c>).
     /// Fields of such a type map onto members of the native type. A copy of a generic type has
     /// the name for its type arguments: <c>cs2x_vector_{T}</c> is <c>cs2x_vector_single</c> here

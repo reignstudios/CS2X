@@ -413,7 +413,7 @@ public sealed class MicroTests
     public void The_command_line_builds_a_Micro_program_without_an_option()
     {
         string output = Path.Combine(TestEnvironment.ArtifactsDirectory, "Micro-Basics-cli");
-        TestEnvironment.CommandLineResult result = TestEnvironment.CommandLine(Path.Combine(MicroEnvironment.Directory, "Basics"), "-o", output);
+        TestEnvironment.CommandLineResult result = TestEnvironment.CommandLine(Path.Combine(MicroEnvironment.Directory, "Basics"), "-o", output, "--output-type", "exe-source");
         Assert.True(result.ExitCode == 0, result.Error);
         Assert.Contains("#define CS2X_GC_NONE", File.ReadAllText(Path.Combine(output, "Basics.c")));
     }

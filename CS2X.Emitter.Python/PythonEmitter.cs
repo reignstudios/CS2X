@@ -134,9 +134,9 @@ public sealed partial class PythonEmitter
         IRRefLocal.UseLowered(program, refLocal => true);
         IRWrittenOrder.UseLowered(program, NeedsWrittenOrder);
         IRAccessorWrite.UseLowered(program, NeedsSeparatedParts);
-        IRNullTest.UseLowered(program, test => NeedsOneRead(test, program));
+        IRNullTest.UseLowered(program, test => NeedsOneRead(test, program, options));
         IRDeconstruction.UseLowered(program, NeedsSeparatedTargets);
-        IRAssignedValue.UseLowered(program, value => NeedsWrittenValue(value, program));
+        IRAssignedValue.UseLowered(program, value => NeedsWrittenValue(value, program, options));
         IRCompoundWrite.UseLowered(program, NeedsPlainWrite);
 
         // Python has no goto: every label and every jump to it is taken in the lowered form
@@ -185,7 +185,7 @@ public sealed partial class PythonEmitter
     /// into a local, in a program that can start a thread, and nowhere else: a program with one
     /// thread keeps the direct form, the same Python as before for <c>??</c>, with no local added.
     /// </summary>
-    private static bool NeedsOneRead(IRNullTest test, IRProgram program) => program.CanStartThreads;
+    private static bool NeedsOneRead(IRNullTest test, IRProgram program, PythonEmitterOptions options) => HasThreads(program, options);
 
     /// <summary>
     /// The choice of this emitter for a deconstruction into targets that are found with something
@@ -218,10 +218,10 @@ public sealed partial class PythonEmitter
     /// the lowered form: the place is read once, the new value is made in a local, and that
     /// local is stored and used, which is what this emitter wrote for itself before.
     /// </summary>
-    private static bool NeedsWrittenValue(IRAssignedValue value, IRProgram program)
+    private static bool NeedsWrittenValue(IRAssignedValue value, IRProgram program, PythonEmitterOptions options)
     {
         if (value.Kind != IRAssignedValueKind.Assignment) return true;
-        return program.CanStartThreads && value.Direct.Type.Kind == IRTypeKind.Struct;
+        return HasThreads(program, options) && value.Direct.Type.Kind == IRTypeKind.Struct;
     }
 
     /// <summary>
@@ -408,8 +408,16 @@ public sealed partial class PythonEmitter
         w.Comment($"Compiler: {PythonCompiler.Target.WordOf(_standard)} ({_standard.Description}).");
         w.Line("import sys");
         w.Open($"if sys.version_info[0] != {major} or sys.version_info < ({major}, {minor})");
-        w.Line($"sys.stderr.write(\"This program was built for {PythonCompiler.Target.WordOf(_standard)} and cannot run on Python %d.%d.\\n\" % (sys.version_info[0], sys.version_info[1]))");
-        w.Line($"sys.exit({WrongPythonExitCode.ToString(CultureInfo.InvariantCulture)})");
+        if (_options.Library)
+        {
+            // A library does not end the program of its host: the module cannot be loaded.
+            w.Line($"raise ImportError(\"This library was built for {PythonCompiler.Target.WordOf(_standard)} and cannot run on Python %d.%d.\" % (sys.version_info[0], sys.version_info[1]))");
+        }
+        else
+        {
+            w.Line($"sys.stderr.write(\"This program was built for {PythonCompiler.Target.WordOf(_standard)} and cannot run on Python %d.%d.\\n\" % (sys.version_info[0], sys.version_info[1]))");
+            w.Line($"sys.exit({WrongPythonExitCode.ToString(CultureInfo.InvariantCulture)})");
+        }
         w.Close();
         w.Line($"cs2x_debug = {(_options.Debug ? "True" : "False")}");
         foreach (string file in runtime) w.Raw(RuntimeText(file));
@@ -433,6 +441,8 @@ public sealed partial class PythonEmitter
     /// <summary>Everything below the runtime: the same text for every Python platform.</summary>
     private string GenerateProgram()
     {
+        // The names a host calls the library by are taken first: no name made from C# gets one of them.
+        ReserveExports();
         AssignNames();
 
         var classes = new PythonWriter();
@@ -447,7 +457,8 @@ public sealed partial class PythonEmitter
         WriteLateFunctions(_late);
 
         var start = new PythonWriter();
-        WriteStart(start);
+        if (_options.Library) WriteLibraryStart(start);
+        else WriteStart(start);
         return classes.ToString() + functions + statics + _late + start;
     }
 

@@ -20,6 +20,14 @@ public sealed class JavaEmitterOptions
     public JavaStandard? Standard { get; set; }
 
     /// <summary>
+    /// The program is written as a library ("cs2x --output-type library" or "library-source",
+    /// which are the same for this target): the class that starts a program has no "main". It
+    /// has CS2X_Main, which the program of a host calls to run the program, CS2X_Shutdown, and
+    /// the methods the program exports (JavaEmitter.Library.cs).
+    /// </summary>
+    public bool Library { get; set; }
+
+    /// <summary>
     /// A debug build ("cs2x --debug"): the classes are compiled with debug information, and an
     /// exception of the program records the stack it was made on.
     /// </summary>

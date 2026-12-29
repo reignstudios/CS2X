@@ -52,9 +52,12 @@
       thread-emulation   its threads are emulated on one thread (nested: the one kind this
                          runtime has), or it cannot start a thread at all
       threads-native     its threads are threads of the system
+      library            it is built as a library a host embeds (cs2x_library.h, which is also
+                         the header the host includes)
     There is no "thread-stacks": this runtime has no thread emulation with a stack per thread.
   -->
   <ItemGroup>
+    <CS2XNativeHeader Include="Native\cs2x_library.h" Feature="library" />
     <CS2XNativeHeader Include="Native\cs2x_threads.h" Feature="threads" />
     <CS2XNativeSource Include="Native\cs2x_threads.c" Feature="thread-emulation" />
     <CS2XNativeSource Include="Native\cs2x_threads_native.c" Feature="threads-native" />

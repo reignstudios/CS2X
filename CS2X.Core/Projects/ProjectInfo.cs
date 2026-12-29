@@ -34,6 +34,13 @@ public sealed class ProjectInfo
     /// </summary>
     public string? Runtime { get; set; }
 
+    /// <summary>
+    /// The configuration of C# the project was read with ("cs2x --configuration"): the value
+    /// of "$(Configuration)" in its project file, which decides what its conditions include and
+    /// what it defines. "Release" without the option, and for a project made from loose files.
+    /// </summary>
+    public string Configuration { get; set; } = ProjectLoader.ReleaseConfiguration;
+
     public List<string> SourceFiles { get; } = new();
     public List<string> DefineConstants { get; } = new();
     public List<ProjectInfo> References { get; } = new();

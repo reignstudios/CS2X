@@ -35,10 +35,12 @@ internal static class BrowserProgram
     /// The build is in a folder of its own, below the folder of the C: a test that runs the
     /// program without a browser builds the same C at the same time, into the folder of the C.
     /// </summary>
-    public static BrowserRun BuildAndRun(CEmitResult emit, CToolchain toolchain, BrowserKind kind, string browser, bool optimize = true)
+    public static BrowserRun BuildAndRun(CEmitResult emit, CToolchain toolchain, BrowserKind kind, string browser, bool optimize = true, IReadOnlyList<string>? hostSources = null)
     {
         string folder = Path.Combine(emit.OutputDirectory, "browser");
         var buildOptions = new CBuildOptions { HostFiles = true, Optimize = optimize, ExecutablePath = Path.Combine(folder, emit.ProgramName + "-" + toolchain.Name) };
+        // The C of a library, with the program in C of its host (LibraryTests).
+        if (hostSources != null) buildOptions.HostSources = hostSources;
         CBuildResult built = CBuilder.Build(emit, toolchain, buildOptions);
         Assert.True(built.Success, $"Building with {toolchain.Name} failed:\n{built.Log}");
 
@@ -62,11 +64,11 @@ internal static class BrowserProgram
     /// platform, and DOCS.md says so; a Firefox that does compile it fails here, so that the
     /// sentence is looked at again.
     /// </summary>
-    public static BrowserRun RunAsmJs(CEmitResult emit, CToolchain toolchain, string firefox, bool optimize = true)
+    public static BrowserRun RunAsmJs(CEmitResult emit, CToolchain toolchain, string firefox, bool optimize = true, IReadOnlyList<string>? hostSources = null)
     {
         Assert.Equal(HostedCode.AsmJs, toolchain.Hosted);
         Assert.True(toolchain.Tools is { RunCommand.Count: 0, RunNote.Length: > 0 }, "The compiler of asm.js names something that runs its programs here.");
-        BrowserRun run = BuildAndRun(emit, toolchain, BrowserKind.Firefox, firefox, optimize);
+        BrowserRun run = BuildAndRun(emit, toolchain, BrowserKind.Firefox, firefox, optimize, hostSources);
         Assert.True(run.Ended, "The program did not end in the browser.\n" + run.Describe());
         if (optimize) AssertCompiledAsAsmJs(run);
         else Assert.False(run.Console.Contains(CompiledAsAsmJs, StringComparison.Ordinal), "The browser compiled a program built without optimization as asm.js.\n" + run.Describe());

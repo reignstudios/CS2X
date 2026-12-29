@@ -34,7 +34,7 @@ public sealed class MetalBuildResult
 /// (MTLDevice.makeLibrary(data:)). Apple's compiler makes it in two steps
 /// (<see cref="MetalToolchain"/>), each into a file of its own that is read and deleted again.
 /// Metal does not compile the source of a shader in a file: a machine without the compiler
-/// builds no shader, and writes the sources with --source-only. A shader with a stage that was
+/// builds no shader, and writes the sources with --output-type source. A shader with a stage that was
 /// not compiled gets no file: half a shader is none.
 /// </summary>
 public static class MetalBuilder

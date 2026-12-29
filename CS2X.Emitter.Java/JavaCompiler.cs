@@ -53,6 +53,7 @@ public static class JavaCompiler
         Target.IsSystem)
     {
         CoreLibrary = "CS2X.CoreLib.Java",
+        LibraryKindWords = "a library of the target java is its Java source",
         Standards = LanguageStandards.All.OfType<JavaStandard>().ToArray(),
         DefaultStandard = DefaultStandard,
         StandardIn = StandardPlace.Compiler,
@@ -83,7 +84,7 @@ public static class JavaCompiler
     public static JavaCompileResult Compile(string projectPath, string outputDirectory, JavaEmitterOptions? options = null, IReadOnlyDictionary<string, string>? solution = null)
     {
         if (UnsupportedPlatform(options) is JavaCompileResult unsupported) return unsupported;
-        FrontEndResult front = FrontEnd.Load(projectPath, Analyzers?.Invoke(), JavaEmitter.BuildSymbols(options), ProjectLoader.WithProperties(BuildProperties, solution));
+        FrontEndResult front = FrontEnd.Load(projectPath, Analyzers?.Invoke(), JavaEmitter.BuildSymbols(options), ProjectLoader.WithProperties(BuildProperties, solution), library: options?.Library == true);
         return Emit(front, outputDirectory, options);
     }
 

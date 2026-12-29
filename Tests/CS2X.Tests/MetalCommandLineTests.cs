@@ -13,7 +13,7 @@ namespace CS2X.Tests;
 /// ("--arch msl-2.3"), and "--target" names Metal in one of its versions
 /// ("--target metal-3.1"), which says what versions of the language it takes.
 ///
-/// What a command line is refused with, and what "--source-only" writes, needs nothing on the
+/// What a command line is refused with, and what "--output-type", "source" writes, needs nothing on the
 /// machine. A build needs the compiler, which a Mac with Xcode has: those tests report as
 /// skipped without it.
 /// </summary>
@@ -130,7 +130,7 @@ public sealed class MetalCommandLineTests
     public void With_source_only_the_sources_are_written_and_no_compiler_is_run(string? architecture, string? api, string project)
     {
         string output = Fresh("source-" + architecture + "-" + api);
-        var arguments = new List<string> { Project(project), "-o", output, "--compiler", "metal", "--source-only" };
+        var arguments = new List<string> { Project(project), "-o", output, "--compiler", "metal", "--output-type", "source" };
         if (architecture != null) arguments.AddRange(new[] { "--arch", architecture });
         if (api != null) arguments.AddRange(new[] { "--target", api });
         TestEnvironment.CommandLineResult built = TestEnvironment.CommandLine(arguments.ToArray());
@@ -154,7 +154,7 @@ public sealed class MetalCommandLineTests
         foreach (string? platform in new[] { null, "auto", "macos-11", "macos-15", "macos-27" })
         {
             string output = Fresh("platform-" + (platform ?? "none"));
-            var arguments = new List<string> { Project("Simple"), "-o", output, "--compiler", "metal", "--source-only" };
+            var arguments = new List<string> { Project("Simple"), "-o", output, "--compiler", "metal", "--output-type", "source" };
             if (platform != null) arguments.AddRange(new[] { "--platform", platform });
             TestEnvironment.CommandLineResult built = TestEnvironment.CommandLine(arguments.ToArray());
             Assert.True(built.ExitCode == 0, built.Output + built.Error);
@@ -188,7 +188,7 @@ public sealed class MetalCommandLineTests
     public void A_version_of_Metal_is_refused_for_a_platform_whose_system_does_not_have_it(string[] options, string message)
     {
         string output = Fresh("api-not-on-platform");
-        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(new[] { Project("Simple"), "--source-only", "-o", output, "--compiler", "metal" }.Concat(options).ToArray());
+        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(new[] { Project("Simple"), "--output-type", "source", "-o", output, "--compiler", "metal" }.Concat(options).ToArray());
         Assert.Equal(2, refused.ExitCode);
         Assert.Equal("", refused.Output);
         Assert.Equal(message, refused.Error);
@@ -209,7 +209,7 @@ public sealed class MetalCommandLineTests
     public void A_shader_is_written_for_a_Mac_that_has_its_Metal(string platform, string api)
     {
         string output = Fresh("on-" + platform + "-" + api);
-        TestEnvironment.CommandLineResult written = TestEnvironment.CommandLine(Project("Simple"), "--source-only", "-q", "-o", output, "--compiler", "metal", "--platform", platform, "--target", api);
+        TestEnvironment.CommandLineResult written = TestEnvironment.CommandLine(Project("Simple"), "--output-type", "source", "-q", "-o", output, "--compiler", "metal", "--platform", platform, "--target", api);
         Assert.True(written.ExitCode == 0, written.Output + written.Error);
         Assert.Equal("", written.Error);
         Assert.True(File.Exists(Path.Combine(output, "Simple.frag.metal")));
@@ -256,7 +256,7 @@ public sealed class MetalCommandLineTests
         // No part of the language is left off until it is named, so there is no name to give: an extension of another target is refused the same way.
         Assert.Empty(MetalCompiler.Target.Extensions);
         string output = Fresh("extension");
-        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(Project("Simple"), "--source-only", "-o", output, "--compiler", "metal", "--target-extension", name);
+        TestEnvironment.CommandLineResult refused = TestEnvironment.CommandLine(Project("Simple"), "--output-type", "source", "-o", output, "--compiler", "metal", "--target-extension", name);
         Assert.Equal(2, refused.ExitCode);
         Assert.Equal("", refused.Output);
         Assert.StartsWith($"cs2x: option '--target-extension{(name.Length > 0 ? " " + name : "")}' is not for the target 'metal', which has no extensions. " + WithExtensions, refused.Error);
@@ -273,8 +273,8 @@ public sealed class MetalCommandLineTests
         string vertex = Path.Combine(output, "Simple.vert.metal");
         string pixel = Path.Combine(output, "Simple.frag.metal");
         Assert.Equal($"cs2x: wrote {vertex}\ncs2x: wrote {pixel}\n", built.Output);
-        Assert.Equal("CS2X: error CS2X9503: " + MetalToolchain.Missing + "\ncs2x: the sources of the shaders were written and their stages could not be compiled here, so no shader has a file. With --source-only a build writes the sources alone.\n", built.Error);
-        Assert.Contains("With --source-only the sources are written and no compiler is run.", MetalToolchain.Missing);
+        Assert.Equal("CS2X: error CS2X9503: " + MetalToolchain.Missing + "\ncs2x: the sources of the shaders were written and their stages could not be compiled here, so no shader has a file. With --output-type source a build writes the sources alone.\n", built.Error);
+        Assert.Contains("With --output-type source the sources are written and no compiler is run.", MetalToolchain.Missing);
         Assert.Contains(MetalToolchain.MetalVariable, MetalToolchain.Missing);
         Assert.False(File.Exists(Path.Combine(output, "Simple.shader")));
     }
@@ -473,7 +473,7 @@ public sealed class MetalCommandLineTests
     {
         // What a version does not have: the project is not written, and the exit code is the one of an error in the C#.
         string output = Fresh("diagnostics");
-        TestEnvironment.CommandLineResult failed = TestEnvironment.CommandLine(Project("MetalDiagnostics/Versions"), "-o", output, "--compiler", "metal", "--arch", "msl-2.0", "--source-only");
+        TestEnvironment.CommandLineResult failed = TestEnvironment.CommandLine(Project("MetalDiagnostics/Versions"), "-o", output, "--compiler", "metal", "--arch", "msl-2.0", "--output-type", "source");
         Assert.Equal(1, failed.ExitCode);
         Assert.Equal("", failed.Output);
         Assert.Contains("CS2X1054", failed.Error);
@@ -483,7 +483,7 @@ public sealed class MetalCommandLineTests
         Assert.False(Directory.Exists(output) && Directory.EnumerateFiles(output).Any());
 
         // A project without a shader to write.
-        failed = TestEnvironment.CommandLine(Project("Unmarked"), "-o", output, "--compiler", "metal", "--source-only");
+        failed = TestEnvironment.CommandLine(Project("Unmarked"), "-o", output, "--compiler", "metal", "--output-type", "source");
         Assert.Equal(1, failed.ExitCode);
         Assert.Contains("CS2X9501", failed.Error);
         Assert.Contains("has no shader to write", failed.Error);
@@ -526,7 +526,7 @@ public sealed class MetalCommandLineTests
         Assert.Contains(" metal-4.0, metal-4.1 (each msl-1.1 to the MSL of its\n", help.Output);
         Assert.Contains(" For the target metal it is msl on every platform, which\n", help.Output);
         Assert.Contains(" There is no msl-1.0: it is the language\n                             of the first Metal of iOS, which no Mac has.", help.Output);
-        Assert.Contains("the .vert.metal and .frag.metal files without it.\n", help.Output);
+        Assert.Contains(" the .vert.metal and\n                             .frag.metal files), and the compiler is not run.\n", help.Output);
         foreach (MetalVersion version in MetalVersion.All) Assert.Matches("[ (]" + System.Text.RegularExpressions.Regex.Escape(version.Name) + "[ ,:)\n]", help.Output);
         Assert.DoesNotContain("metal-driver", help.Output + targets.Output + toolchains.Output);
     }

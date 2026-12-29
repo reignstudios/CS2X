@@ -118,7 +118,7 @@ public sealed class MetalTargetTests
         CompilerDiagnostic error = Assert.Single(built.Diagnostics);
         Assert.Equal(MetalCompiler.BuildErrorId, error.Id);
         Assert.Equal(MetalToolchain.Missing, error.Message);
-        Assert.Contains("With --source-only the sources are written and no compiler is run.", error.Message);
+        Assert.Contains("With --output-type source the sources are written and no compiler is run.", error.Message);
         Assert.Empty(built.Files);
         Assert.False(File.Exists(MetalTestEnvironment.Shader("Simple", "Simple").BinaryFile));
     }

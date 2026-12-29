@@ -124,6 +124,7 @@ typedef struct cs2x_gc_thread {
     char* stack_cold;                       /* the cold end of its stack */
     void* context;                          /* its registers, while it is stopped (Linux: where its stack ends then, with the registers on it) */
     int stopped;                            /* a collection has stopped it */
+    int outside;                            /* a thread of the host of a library, while it runs code of the host: a collection neither stops nor reads it */
 #endif
 } cs2x_gc_thread;
 

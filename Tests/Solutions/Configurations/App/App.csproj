@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The program of Tests\CS2X.Tests\ConfigurationTests.cs: what it calls depends on the C#
+    configuration it is read with (the option "configuration" of cs2x). Profile is a configuration
+    the project lists, and Staging one that only a condition names.
+  -->
+  <Import Project="..\..\..\Apps\Directory.Build.props" />
+
+  <PropertyGroup>
+    <Configurations>Debug;Release;Profile</Configurations>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Configuration)' == 'Profile'">
+    <DefineConstants>$(DefineConstants);PROFILE</DefineConstants>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Configuration)|$(TargetFramework)' == 'Staging|net10.0'">
+    <DefineConstants>$(DefineConstants);STAGING</DefineConstants>
+  </PropertyGroup>
+
+</Project>

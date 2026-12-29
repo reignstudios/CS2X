@@ -140,7 +140,7 @@ public sealed class CollectionTests
     {
         string directory = Path.Combine(TestEnvironment.ArtifactsDirectory, "collections", "cli-" + layout);
         if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
-        TestEnvironment.CommandLineResult written = TestEnvironment.CommandLine(TestEnvironment.ProgramDirectory(App), "--collections", layout, "-o", directory, "-q");
+        TestEnvironment.CommandLineResult written = TestEnvironment.CommandLine(TestEnvironment.ProgramDirectory(App), "--collections", layout, "-o", directory, "--output-type", "exe-source", "-q");
         Assert.True(written.ExitCode == 0, written.Error);
         string source = TestEnvironment.NormalizeNewlines(File.ReadAllText(Path.Combine(directory, "Lists.c")));
         Assert.Equal(layout == "memory", source.Contains("#define " + CEmitter.CollectionsMemoryDefine + " 1\n", StringComparison.Ordinal));

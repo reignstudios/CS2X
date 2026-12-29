@@ -68,6 +68,10 @@ public static class JSCompiler
         DefaultPlatform)
     {
         CoreLibrary = "CS2X.CoreLib.JS",
+        CannotWrite = (type, _) => type == OutputType.Library
+            ? $"output type 'library' ({OutputSelection.TypeOption}) is not for the target 'js': JavaScript is not compiled, so no library is built. {OutputSelection.TypeOption} {OutputSelection.NameOf(OutputType.LibrarySource)} writes the JavaScript of the library."
+            : null,
+        LibraryKindWords = "a library of the target js is one JavaScript file",
         Compilers = new[] { CompilerName }.Concat(JSEngine.All.Select(engine => engine.CompilerName)).ToArray(),
         CompilerWords = "a JavaScript program is not compiled: a JavaScript engine runs the source, and the compiler names the engines it is for",
         NamedBy = "--compiler js, or the compiler of one engine: " + string.Join(", ", JSEngine.All.Select(engine => engine.CompilerName)),
@@ -94,7 +98,7 @@ public static class JSCompiler
     public static JSCompileResult Compile(string projectPath, string outputDirectory, JSEmitterOptions? options = null, IReadOnlyDictionary<string, string>? solution = null)
     {
         if (UnsupportedPlatform(options) is JSCompileResult unsupported) return unsupported;
-        FrontEndResult front = FrontEnd.Load(projectPath, Analyzers?.Invoke(), JSEmitter.BuildSymbols(options), ProjectLoader.WithProperties(BuildProperties, solution));
+        FrontEndResult front = FrontEnd.Load(projectPath, Analyzers?.Invoke(), JSEmitter.BuildSymbols(options), ProjectLoader.WithProperties(BuildProperties, solution), library: options?.Library == true);
         return Emit(front, outputDirectory, options);
     }
 

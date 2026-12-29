@@ -97,6 +97,7 @@ public static class MetalCompiler
     {
         CoreLibrary = CoreLibrary,
         StartsAtMain = false,
+        OutputTypes = OutputSelection.OfShaders,
         Standards = LanguageStandards.All.OfType<MslStandard>().ToArray(),
         DefaultStandard = DefaultStandard,
         StandardIn = StandardPlace.Architecture,

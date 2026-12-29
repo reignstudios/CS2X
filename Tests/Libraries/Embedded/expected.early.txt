@@ -1,0 +1,8 @@
+host: starts a thread for CS2X_Main
+library: started with 1 arguments
+library: argument early
+library: shutdown has started
+library: its work was right
+library: stopped after 0 rounds
+library: stopped by its host
+host: CS2X_Main returned 7

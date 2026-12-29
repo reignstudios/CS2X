@@ -1,4 +1,5 @@
 using CS2X.Core.Platforms;
+using CS2X.Core.Targets;
 
 namespace CS2X.Emitter.C;
 
@@ -331,6 +332,17 @@ public sealed class CEmitterOptions
     /// </summary>
     public bool NoTryCatch { get; set; }
 
+    /// <summary>
+    /// The kind of library the program is written as ("cs2x --output-type library" or
+    /// "library-source", with "--output-library"), or null for an executable. A library has
+    /// CS2X_Main in place of main, CS2X_Shutdown, and a function for each method the program
+    /// exports (IRProgram.Exports, which only a program that was loaded as a library has), and
+    /// its header cs2x_library.h is written with it. The kind changes one macro of the output
+    /// (<see cref="CEmitter.LibraryDynamicDefine"/>): in a dynamic library those names are the
+    /// ones a host sees.
+    /// </summary>
+    public LibraryKind? Library { get; set; }
+
 
     /// <summary>
     /// With PortableGC, the least a program allocates between two collections, in bytes
@@ -453,6 +465,15 @@ public sealed class CEmitResult
 
     /// <summary>How the threads of the program run.</summary>
     public CThreadModel ThreadModel { get; set; }
+
+    /// <summary>The kind of library the program was written as (CEmitterOptions.Library), or null for an executable.</summary>
+    public LibraryKind? Library { get; set; }
+
+    /// <summary>The header a host of the library includes (cs2x_library.h), in the output directory; null for an executable.</summary>
+    public string? LibraryHeader { get; set; }
+
+    /// <summary>The names of the methods the library exports, as a host calls them; empty for an executable.</summary>
+    public List<string> ExportedNames { get; } = new();
 
     /// <summary>
     /// The level the program is built for (CEmitterOptions.SimdBuildLevel): the C compiler is

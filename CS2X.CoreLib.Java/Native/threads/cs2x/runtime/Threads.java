@@ -22,16 +22,27 @@ public final class Threads
     {
     }
 
-    /** Called by "main" before anything else: the thread it runs on is the main thread. */
+    /** Called by "main", or by CS2X_Main of a library, before anything else: the thread it runs on is the main thread. */
     public static void begin()
     {
         main = java.lang.Thread.currentThread();
     }
 
-    /** True on the main thread: a [ThreadStatic] field has its initial value there and nowhere else. */
+    /**
+     * True on the main thread: a [ThreadStatic] field has its initial value there and nowhere
+     * else. A thread that is neither the main thread nor one the program started is a thread
+     * of the host of a library, which calls a method the program exports.
+     */
     public static boolean isMain()
     {
-        return java.lang.Thread.currentThread() == main;
+        /* A program that cannot have a second thread never says which thread is its main thread: it has one. */
+        return main == null || java.lang.Thread.currentThread() == main;
+    }
+
+    /** The thread of Java that is running: what a thread of the host of a library is to the program. */
+    public static java.lang.Object current()
+    {
+        return java.lang.Thread.currentThread();
     }
 
     /**
@@ -108,6 +119,13 @@ public final class Threads
     /** The end of Main: waits for the foreground threads, and ends the program with the value Main returned. */
     public static void exit(int code)
     {
+        waitForForeground();
+        Console.exit(code);
+    }
+
+    /** The end of Main in a library, whose CS2X_Main returns to its host: waits for the foreground threads the program started. */
+    public static void waitForForeground()
+    {
         synchronized (gate)
         {
             while (foreground > 0)
@@ -121,7 +139,6 @@ public final class Threads
                 }
             }
         }
-        Console.exit(code);
     }
 
     /** Thread.IsAlive of a thread that was started. */

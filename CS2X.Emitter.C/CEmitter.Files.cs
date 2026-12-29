@@ -127,7 +127,7 @@ public sealed partial class CEmitter
             "Declarations shared by all generated .c files. Do not edit; change the C# source instead.",
             "",
             $"To build the program, compile every .c file of this directory with {string.Join(" and ", result.Defines.Concat(result.PlatformSettings.Defines))} defined",
-            "and link the objects with the garbage collector into one executable."));
+            _options.Library != null ? "and link the objects with the garbage collector into one library." : "and link the objects with the garbage collector into one executable."));
         header.Append("#ifndef ").Append(guard).Append('\n');
         header.Append("#define ").Append(guard).Append("\n\n");
         header.Append(DefineBlock(result));

@@ -13,7 +13,8 @@
 #                 headers of the RISC-V machine). CS2X gets it as CS2X_GCC or CS2X_CLANG.
 # CS2X_RV_SETS    What is built, as set:compiler. Sets: apps (AppTests, ThreadAppTests with real threads, two
 #                 rows of LeastAllocationTests, LinuxStartTests), options (OptionAppTests), simd (SimdTests),
-#                 emu (the builds with emulated threads, for linux-embedded-6 on riscv64; not in the default).
+#                 emu (the builds with emulated threads, for linux-embedded-6 on riscv64; not in the default),
+#                 libraries (LibraryTests: the hosts in C with their libraries linked in; not in the default).
 #                 Default: every set but emu with clang-18 and gcc-13, and simd with gcc-15 as well.
 # CS2X_RV_GC      The collectors, default "portable boehm". BoehmGC needs ThirdParty/bdwgc (its fetch script).
 # CS2X_RV_JOBS    Builds at a time here, default 8. CS2X_RV_RUNS: programs at a time there, default 8.

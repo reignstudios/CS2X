@@ -109,6 +109,16 @@ internal sealed class PythonNames
         return name;
     }
 
+    /// <summary>True for a word of Python and a name of Python the runtime and the code use: no function of the file can have it.</summary>
+    public static bool IsReserved(string name) => Reserved.Contains(name);
+
+    /// <summary>
+    /// Takes a name of the file for something a host calls by exactly that name
+    /// (PythonEmitter.Library.cs). False when the name is taken already. It is called before
+    /// any name is made from C#, so that those go around it.
+    /// </summary>
+    public bool Reserve(string name) => _globals.Add(name);
+
     /// <summary>True for a name of the file, and for a word of Python: a local must not have it.</summary>
     public bool IsGlobal(string name) => _globals.Contains(name);
 

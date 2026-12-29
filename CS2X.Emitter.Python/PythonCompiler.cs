@@ -54,6 +54,7 @@ public static class PythonCompiler
         Target.IsSystem)
     {
         CoreLibrary = "CS2X.CoreLib.Python",
+        LibraryKindWords = "a library of the target python is one Python file",
         Standards = LanguageStandards.All.OfType<PythonStandard>().ToArray(),
         DefaultStandard = DefaultStandard,
         StandardIn = StandardPlace.Compiler,
@@ -83,7 +84,7 @@ public static class PythonCompiler
     public static PythonCompileResult Compile(string projectPath, string outputDirectory, PythonEmitterOptions? options = null, IReadOnlyDictionary<string, string>? solution = null)
     {
         if (UnsupportedPlatform(options) is PythonCompileResult unsupported) return unsupported;
-        FrontEndResult front = FrontEnd.Load(projectPath, Analyzers?.Invoke(), PythonEmitter.BuildSymbols(options), ProjectLoader.WithProperties(BuildProperties, solution));
+        FrontEndResult front = FrontEnd.Load(projectPath, Analyzers?.Invoke(), PythonEmitter.BuildSymbols(options), ProjectLoader.WithProperties(BuildProperties, solution), library: options?.Library == true);
         return Emit(front, outputDirectory, options);
     }
 

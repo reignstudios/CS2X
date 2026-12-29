@@ -94,6 +94,13 @@ public static partial class CBuilder
         // The collector is PortableGC, which is among the source files of the program.
         List<string> sources = SourceArguments(emit, toolchain).Select(toolchain.PathArgument).ToList();
 
+        // The C of a library with the program of its host (CBuildOptions.HostSources), which finds cs2x_library.h next to that C.
+        if (emit.Library != null)
+        {
+            compile.Add("-I" + toolchain.PathArgument(directory));
+            sources.AddRange(options.HostSources.Select(toolchain.PathArgument));
+        }
+
         var link = new List<string>();
         string extension;
         switch (code)

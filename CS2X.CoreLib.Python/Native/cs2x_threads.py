@@ -63,8 +63,14 @@ def cs2x_threads_begin():
     cs2x_main_thread[0] = cs2x_thread_id()
 
 def cs2x_thread_is_main():
-    # True on the main thread: a [ThreadStatic] field has its initial value there and nowhere else.
+    # True on the main thread: a [ThreadStatic] field has its initial value there and nowhere
+    # else. A thread that is neither the main thread nor one the program started is a thread of
+    # the host of a library, which calls a method the program exports.
     return cs2x_thread_id() == cs2x_main_thread[0]
+
+def cs2x_thread_current():
+    # The thread of Python that is running: what a thread of the host of a library is to the program.
+    return threading.current_thread()
 
 def cs2x_thread_create(thread, name, background):
     # The thread of Python for a thread of C#, not started yet. It runs

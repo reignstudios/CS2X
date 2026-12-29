@@ -509,7 +509,7 @@ static int jit_cache_write(const wchar_t* path, uint64_t key, LLVMMemoryBufferRe
 
 static const char* jit_passes(void)
 {
-    return CS2X_JIT_LEVEL == 0 ? "default<O0>" : CS2X_JIT_LEVEL == 3 ? "default<O3>" : "default<O2>";
+    return CS2X_JIT_LEVEL == 0 ? "default<O0>" : CS2X_JIT_LEVEL == 1 ? "default<O1>" : CS2X_JIT_LEVEL == 3 ? "default<O3>" : "default<O2>";
 }
 
 /*
@@ -538,7 +538,7 @@ static LLVMMemoryBufferRef jit_compile(const char* bitcode, size_t size, const c
     triple = LLVMGetTarget(module);
     if (LLVMGetTargetFromTriple(triple, &target, &message)) jit_fail("the program is for another kind of processor", message);
     machine = LLVMCreateTargetMachine(target, triple, cpu, features,
-        CS2X_JIT_LEVEL == 0 ? LLVMCodeGenLevelNone : CS2X_JIT_LEVEL == 3 ? LLVMCodeGenLevelAggressive : LLVMCodeGenLevelDefault,
+        CS2X_JIT_LEVEL == 0 ? LLVMCodeGenLevelNone : CS2X_JIT_LEVEL == 1 ? LLVMCodeGenLevelLess : CS2X_JIT_LEVEL == 3 ? LLVMCodeGenLevelAggressive : LLVMCodeGenLevelDefault,
         LLVMRelocDefault, LLVMCodeModelDefault);
     if (machine == NULL) jit_fail("LLVM has no code generator for this processor", triple);
 

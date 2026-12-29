@@ -16,6 +16,8 @@ namespace CS2X.Emitter.Python;
 //                                   Volatile are their C# code. (A program that asks who holds
 //                                   a lock, Monitor.IsEntered and the like, has real locks.)
 //   can start a thread              everything below
+//   a library with an exported      everything below as well: the threads of the host call
+//   method                          its methods (PythonEmitter.Library.cs, HostThreads)
 //
 //   lock (x) { A }                  cs2x_monitor_enter(x), "try: A finally: cs2x_monitor_exit(x)".
 //                                   An object of Python has no lock of its own: the runtime
@@ -44,14 +46,18 @@ namespace CS2X.Emitter.Python;
 // -------------------------------------------------------------------------------------------------
 public sealed partial class PythonEmitter
 {
-    /// <summary>True when the program can start a thread: only then does anything in generated code differ.</summary>
-    private bool Threaded => _program.CanStartThreads;
+    /// <summary>
+    /// True when the program can have a second thread: it can start one, or it is a library
+    /// whose exported methods the threads of its host call. Only then does anything in
+    /// generated code differ.
+    /// </summary>
+    private bool Threaded => HasThreads(_program, _options);
 
-    /// <summary>True when "lock" takes its lock: the program can start a thread, or it asks who holds a lock.</summary>
-    private bool RealLocks => _program.CanStartThreads || _program.ObservesLocks;
+    /// <summary>True when "lock" takes its lock: the program can have a second thread, or it asks who holds a lock.</summary>
+    private bool RealLocks => Threaded || _program.ObservesLocks;
 
     /// <summary>True when the program has the part of the runtime that System.Threading is made of.</summary>
-    private bool HasThreadsRuntime => _program.CanStartThreads || _program.UsesThreadingRuntime;
+    private bool HasThreadsRuntime => Threaded || _program.UsesThreadingRuntime;
 
     // ---------------------------------------------------------------------------------------------
     // [ThreadStatic] fields
