@@ -16,6 +16,11 @@ namespace CS2X.Tests;
 /// built, read and created on a device, 32 threads of it run, and what they wrote into two
 /// buffers and three textures is read back and compared with what the test computes.
 ///
+/// A geometry function is drawn with the same way: the shader <c>Draw</c> of
+/// Tests/Shaders/GeometryDraw has one between its two other functions, and the pixel is only the
+/// expected color when the geometry function ran, with its constants and the number of its
+/// primitive, and the pixel function read what it appended.
+///
 /// Direct3D 8 and 9 have the same test in <see cref="HlslTargetTests"/>, and Metal in
 /// <see cref="MetalDeviceTests"/>. A test that could not draw is skipped with a reason that
 /// begins with "NOT DRAWN".
@@ -128,6 +133,123 @@ public sealed class ShaderDeviceTests
         for (int channel = 0; channel < 3; channel++)
         {
             Assert.True(Math.Abs(pixel[channel] - expected[channel]) <= 2, $"The pixel is ({pixel[0]}, {pixel[1]}, {pixel[2]}) on {drawn.Device}, expected about (160, 128, 64).\n" + drawn.Log);
+        }
+    }
+
+    /// <summary>
+    /// The shader the devices draw with a geometry function: Tests/Shaders/GeometryDraw. Its
+    /// vertex function hands the position on as it is, five units to the left of the target; the
+    /// geometry function moves each vertex back by a constant of a constant buffer, multiplies the
+    /// color by another, and appends two numbers with it: a loose constant, and the number of the
+    /// primitive and 0.75; the pixel function makes the color of all of them.
+    /// </summary>
+    [Theory]
+    // Direct3D 10 and 10.1, the first with geometry functions, each on a device of its own.
+    [InlineData("fxc", "d3d-10", "hlsl-4.0")]
+    [InlineData("fxc", "d3d-10.1", "hlsl-4.1")]
+    // Direct3D 11: every version it takes, and the programs of both fxc.
+    [InlineData("fxc", "d3d-11", "hlsl-4.0")]
+    [InlineData("fxc", "d3d-11", "hlsl-4.1")]
+    [InlineData("fxc", "d3d-11", "hlsl-5.0")]
+    [InlineData("fxc-9.29", "d3d-10", "hlsl-4.0")]
+    [InlineData("fxc-9.29", "d3d-11", "hlsl-5.0")]
+    // Direct3D 12: the programs of fxc and the ones of dxc.
+    [InlineData("fxc", "d3d-12", "hlsl-5.0")]
+    [InlineData("fxc", "d3d-12", "hlsl-5.1")]
+    [InlineData("dxc", "d3d-12", "hlsl-6.0")]
+    [InlineData("dxc", "d3d-12", "hlsl-6.6")]
+    // Vulkan, on a device with the feature geometryShader: HLSL by dxc, for every Vulkan dxc builds for.
+    [InlineData("dxc", "vulkan-1.0", "hlsl-6.0")]
+    [InlineData("dxc", "vulkan-1.1", "hlsl-6.0")]
+    [InlineData("dxc", "vulkan-1.2", "hlsl-6.2")]
+    [InlineData("dxc", "vulkan-1.3", "hlsl-6.6")]
+    // Vulkan: GLSL by glslc, with GLSL and with GLSL ES (3.10 with the extension of GLSL that has the words).
+    [InlineData("glslc", "vulkan-1.0", "glsl-4.20")]
+    [InlineData("glslc", "vulkan-1.0", "glsl-4.50")]
+    [InlineData("glslc", "vulkan-1.1", "glsl-4.60")]
+    [InlineData("glslc", "vulkan-1.2", "glsl-es-3.10")]
+    [InlineData("glslc", "vulkan-1.3", "glsl-es-3.20")]
+    [InlineData("glslc", "vulkan-1.4", "glsl-4.60")]
+    // OpenGL: every version with geometry functions, each with its own GLSL, in a context of that version, and the first GLSL in the newest one.
+    [InlineData("driver", "opengl-3.2", null)]
+    [InlineData("driver", "opengl-3.3", null)]
+    [InlineData("driver", "opengl-4.0", null)]
+    [InlineData("driver", "opengl-4.1", null)]
+    [InlineData("driver", "opengl-4.2", null)]
+    [InlineData("driver", "opengl-4.3", null)]
+    [InlineData("driver", "opengl-4.4", null)]
+    [InlineData("driver", "opengl-4.5", null)]
+    [InlineData("driver", "opengl-4.6", null)]
+    [InlineData("driver", "opengl-4.6", "glsl-1.50")]
+    // OpenGL ES 3.2, and OpenGL ES 3.1 by its extension.
+    [InlineData("driver", "gles-3.2", null)]
+    [InlineData("driver", "gles-3.1", null)]
+    [InlineData("driver", "gles-3.2", "glsl-es-3.10")]
+    public void A_geometry_function_draws_on_a_device_of_the_graphics_API_it_was_built_for(string compiler, string target, string? version)
+    {
+        string name = $"{compiler}-{target}-{version ?? "default"}";
+        string output = Path.Combine(TestEnvironment.ArtifactsDirectory, "shader-devices-geometry", name);
+        if (Directory.Exists(output)) Directory.Delete(output, recursive: true);
+        var arguments = new List<string> { HlslTestEnvironment.ProjectDirectory("GeometryDraw"), "-o", output, "--compiler", compiler, "--target", target };
+        if (version != null) arguments.AddRange(new[] { "--arch", version });
+        // What a build has to name: the feature of a Vulkan device, and the extension GLSL ES 3.10 has geometry shaders by.
+        if (target.StartsWith("vulkan-", StringComparison.Ordinal)) arguments.AddRange(new[] { "--target-extension", "vulkan-geometry" });
+        else if (version == "glsl-es-3.10" || (target == "gles-3.1" && version == null)) arguments.AddRange(new[] { "--target-extension", "gles-geometry" });
+        TestEnvironment.CommandLineResult built = TestEnvironment.CommandLine(arguments.ToArray());
+
+        // A machine without the compiler builds nothing to draw with.
+        Assert.SkipWhen(built.ExitCode != 0 && built.Error.Contains(" was not found", StringComparison.Ordinal), built.Error);
+        Assert.True(built.ExitCode == 0, built.Output + built.Error);
+        ShaderBinary shader = ShaderBinaryReader.Read(Path.Combine(output, "Draw.shader"));
+        Assert.True(shader.Metadata.TryGetStage(ShaderStage.Geometry, out ShaderStageInfo stage));
+        Assert.Equal((ShaderPrimitive.Triangles, ShaderPrimitive.TriangleStrip, 3), (stage.InputPrimitive, stage.OutputPrimitive, stage.MaxVertices));
+
+        // Every number is a small multiple of 1/8, so a product is exact.
+        float[] vertexColor = { 1f, 0.5f, 1f, 1f };
+        float[] shift = { 5f, 0f, 0f, 0f };
+        float[] tint = { 0.5f, 2f, 1f, 1f };
+        var scene = new ShaderDevices.Scene { PositionOffset = shift[0], VertexColor = vertexColor };
+        scene.Constants["Shift"] = shift;
+        scene.Constants["Tint"] = tint;
+
+        ShaderDevices.Drawn drawn;
+        string[] calls;
+        switch (shader.Metadata.Api)
+        {
+            case ShaderApi.Direct3D:
+                drawn = ShaderDevices.Direct3D(shader, Path.Combine(output, "device"), scene);
+                // Direct3D 12 takes the three programs when the pipeline is made.
+                calls = shader.Metadata.ApiMajor >= 12
+                    ? new[] { "root", "pipeline", "target", "buffer", "constants", "draw", "device-after", "map" }
+                    : new[] { "vs", "gs", "ps", "layout", "buffer", "constants", "draw", "map" };
+                break;
+            case ShaderApi.Vulkan:
+                drawn = ShaderDevices.Vulkan(shader, Path.Combine(output, "device"), scene);
+                calls = new[] { "vs", "gs", "ps", "set-layout", "layout", "pipeline", "buffer", "constants", "sets", "draw", "wait", "map" };
+                break;
+            default:
+                drawn = ShaderDevices.OpenGL(shader, scene);
+                calls = new[] { "draw" };
+                break;
+        }
+        foreach (string call in calls) Assert.True(drawn.Calls.Contains(call), "The device was not asked for '" + call + "'.\n" + drawn.Log);
+
+        // What the shader computes, from its C# alone. The two loose constants keep the values the class gives them,
+        // and the one triangle that is drawn is the primitive 0.
+        const float scale = 0.5f, fade = 0.5f, primitive = 0f;
+        float[] color =
+        {
+            vertexColor[0] * tint[0],
+            vertexColor[1] * tint[1] * scale * fade,
+            primitive + 0.75f
+        };
+        int[] expected = color.Select(number => (int)Math.Round(number * 255f)).ToArray();
+        Assert.Equal(new[] { 128, 64, 191 }, expected);
+        Assert.True(drawn.Pixel != null, drawn.Log);
+        byte[] pixel = drawn.Pixel!;
+        for (int channel = 0; channel < 3; channel++)
+        {
+            Assert.True(Math.Abs(pixel[channel] - expected[channel]) <= 2, $"The pixel is ({pixel[0]}, {pixel[1]}, {pixel[2]}) on {drawn.Device}, expected about ({expected[0]}, {expected[1]}, {expected[2]}).\n" + drawn.Log);
         }
     }
 

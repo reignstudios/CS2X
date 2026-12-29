@@ -9,9 +9,10 @@
 //   api 10 | 10.1 | 11 | 12
 //   vs <file>                                      the vertex program, as the .shader file has it
 //   ps <file>                                      the pixel program
+//   gs <file>                                      the geometry program, where the shader has one
 //   input <semantic> <index> <components> <offset> an element of the vertex stream, of 32-bit floats
 //   vertices <stride> <count> <file>               the vertex buffer
-//   buffer <slot> <file>                           a constant buffer (register b<slot>), for both stages
+//   buffer <slot> <file>                           a constant buffer (register b<slot>), for every stage
 //   texture <slot> <width> <height> <file>         a texture of R8G8B8A8 (register t<slot>)
 //   sampler <slot>                                 a sampler (register s<slot>): nearest texel, clamped
 //   pixel <x> <y>                                  the pixel of the target to print after the draw
@@ -61,7 +62,7 @@ struct Image { UINT id, slot, width, height; std::string format; std::vector<BYT
 struct Job
 {
     std::string api;
-    std::vector<BYTE> vs, ps, vertices, cs;
+    std::vector<BYTE> vs, ps, gs, vertices, cs;
     std::vector<Elements> elements;
     std::vector<Written> written;
     std::vector<Image> images;
@@ -115,6 +116,7 @@ static Job Read(const char* file)
         if (word == "api") line >> job.api;
         else if (word == "vs") job.vs = Bytes(Rest(line));
         else if (word == "ps") job.ps = Bytes(Rest(line));
+        else if (word == "gs") job.gs = Bytes(Rest(line));
         else if (word == "input") { Input input; line >> input.semantic >> input.index >> input.components >> input.offset; job.inputs.push_back(input); }
         else if (word == "vertices") { line >> job.stride >> job.count; job.vertices = Bytes(Rest(line)); }
         else if (word == "buffer") { Buffer buffer; line >> buffer.slot; buffer.bytes = Bytes(Rest(line)); job.buffers.push_back(buffer); }
@@ -210,8 +212,10 @@ static void Draw10(const Job& job)
 
     ID3D10VertexShader* vs = nullptr;
     ID3D10PixelShader* ps = nullptr;
+    ID3D10GeometryShader* gs = nullptr;
     Say("vs", device->CreateVertexShader(job.vs.data(), job.vs.size(), &vs));
     Say("ps", device->CreatePixelShader(job.ps.data(), job.ps.size(), &ps));
+    if (!job.gs.empty()) Say("gs", device->CreateGeometryShader(job.gs.data(), job.gs.size(), &gs));
 
     std::vector<D3D10_INPUT_ELEMENT_DESC> elements;
     for (const Input& input : job.inputs)
@@ -238,6 +242,7 @@ static void Draw10(const Job& job)
         ID3D10Buffer* buffer = nullptr;
         if (!Say("constants", device->CreateBuffer(&desc, &data, &buffer))) return;
         device->VSSetConstantBuffers(each.slot, 1, &buffer);
+        device->GSSetConstantBuffers(each.slot, 1, &buffer);
         device->PSSetConstantBuffers(each.slot, 1, &buffer);
     }
 
@@ -284,6 +289,7 @@ static void Draw10(const Job& job)
     device->IASetPrimitiveTopology(D3D10_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     device->IASetVertexBuffers(0, 1, &vertices, &stride, &offset);
     device->VSSetShader(vs);
+    device->GSSetShader(gs);
     device->PSSetShader(ps);
     device->Draw(job.count, 0);
     printf("draw 00000000\n");
@@ -326,8 +332,10 @@ static void Draw11(const Job& job)
 
     ID3D11VertexShader* vs = nullptr;
     ID3D11PixelShader* ps = nullptr;
+    ID3D11GeometryShader* gs = nullptr;
     Say("vs", device->CreateVertexShader(job.vs.data(), job.vs.size(), nullptr, &vs));
     Say("ps", device->CreatePixelShader(job.ps.data(), job.ps.size(), nullptr, &ps));
+    if (!job.gs.empty()) Say("gs", device->CreateGeometryShader(job.gs.data(), job.gs.size(), nullptr, &gs));
 
     std::vector<D3D11_INPUT_ELEMENT_DESC> elements;
     for (const Input& input : job.inputs)
@@ -354,6 +362,7 @@ static void Draw11(const Job& job)
         ID3D11Buffer* buffer = nullptr;
         if (!Say("constants", device->CreateBuffer(&desc, &data, &buffer))) return;
         context->VSSetConstantBuffers(each.slot, 1, &buffer);
+        context->GSSetConstantBuffers(each.slot, 1, &buffer);
         context->PSSetConstantBuffers(each.slot, 1, &buffer);
     }
 
@@ -400,6 +409,7 @@ static void Draw11(const Job& job)
     context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     context->IASetVertexBuffers(0, 1, &vertices, &stride, &offset);
     context->VSSetShader(vs, nullptr, 0);
+    context->GSSetShader(gs, nullptr, 0);
     context->PSSetShader(ps, nullptr, 0);
     context->Draw(job.count, 0);
     printf("draw 00000000\n");
@@ -679,6 +689,7 @@ static void Draw12(const Job& job)
     pipelineDesc.pRootSignature = root;
     pipelineDesc.VS = { job.vs.data(), job.vs.size() };
     pipelineDesc.PS = { job.ps.data(), job.ps.size() };
+    if (!job.gs.empty()) pipelineDesc.GS = { job.gs.data(), job.gs.size() };
     pipelineDesc.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
     pipelineDesc.SampleMask = UINT_MAX;
     pipelineDesc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;

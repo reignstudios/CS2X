@@ -9,9 +9,11 @@
 //   api <major> <minor>                             the Vulkan the shader was built for: the instance asks for it
 //   vs <entry point> <file>                         the vertex program (SPIR-V), as the .shader file has it
 //   ps <entry point> <file>                         the pixel program
+//   gs <entry point> <file>                         the geometry program, where the shader has one: the device is one
+//                                                   with the feature geometryShader, which the program turns on
 //   input <location> <components> <offset>          an element of the vertex stream, of 32-bit floats
 //   vertices <stride> <count> <file>                the vertex buffer
-//   buffer <set> <binding> <file>                   a uniform buffer, for both stages
+//   buffer <set> <binding> <file>                   a uniform buffer, for every stage
 //   texture <set> <binding> <width> <height> <file> a sampled image of R8G8B8A8
 //   sampler <set> <binding>                         a sampler: nearest texel, clamped
 //   pixel <x> <y>                                   the pixel of the target to print after the draw
@@ -57,8 +59,8 @@ struct StorageImage { uint32_t id, set, binding, width, height; std::string form
 struct Job
 {
     uint32_t major = 1, minor = 0;
-    std::string vsEntry, psEntry, csEntry;
-    std::vector<unsigned char> vs, ps, vertices, cs;
+    std::string vsEntry, psEntry, csEntry, gsEntry;
+    std::vector<unsigned char> vs, ps, gs, vertices, cs;
     std::vector<Elements> elements;
     std::vector<Written> written;
     std::vector<StorageImage> images;
@@ -111,6 +113,7 @@ static Job Read(const char* file)
         if (word == "api") line >> job.major >> job.minor;
         else if (word == "vs") { line >> job.vsEntry; job.vs = Bytes(Rest(line)); }
         else if (word == "ps") { line >> job.psEntry; job.ps = Bytes(Rest(line)); }
+        else if (word == "gs") { line >> job.gsEntry; job.gs = Bytes(Rest(line)); }
         else if (word == "input") { Input input; line >> input.location >> input.components >> input.offset; job.inputs.push_back(input); }
         else if (word == "vertices") { line >> job.stride >> job.count; job.vertices = Bytes(Rest(line)); }
         else if (word == "buffer") { Buffer buffer; line >> buffer.set >> buffer.binding; buffer.bytes = Bytes(Rest(line)); job.buffers.push_back(buffer); }
@@ -299,6 +302,13 @@ static bool Open(const Job& job, uint32_t& family, VkQueue& queue)
         vkGetPhysicalDeviceProperties(each, &properties);
         seen += std::string(seen.empty() ? "" : ", ") + properties.deviceName + " with Vulkan " + std::to_string(VK_VERSION_MAJOR(properties.apiVersion)) + "." + std::to_string(VK_VERSION_MINOR(properties.apiVersion));
         if (properties.apiVersion < VK_MAKE_VERSION(job.major, job.minor, 0)) continue;
+        if (!job.gs.empty())
+        {
+            // A geometry program runs only on a device with the feature for it.
+            VkPhysicalDeviceFeatures has;
+            vkGetPhysicalDeviceFeatures(each, &has);
+            if (!has.geometryShader) { seen += " without the feature geometryShader"; continue; }
+        }
         const VkQueueFlags needed = job.cs.empty() ? (VkQueueFlags)VK_QUEUE_GRAPHICS_BIT : (VkQueueFlags)(VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT);
         uint32_t familyCount = 0;
         vkGetPhysicalDeviceQueueFamilyProperties(each, &familyCount, nullptr);
@@ -316,7 +326,7 @@ static bool Open(const Job& job, uint32_t& family, VkQueue& queue)
     }
     if (physical == VK_NULL_HANDLE)
     {
-        printf("device none: no device of this machine has Vulkan %u.%u (%s)\n", job.major, job.minor, seen.empty() ? "it has no Vulkan device" : seen.c_str());
+        printf("device none: no device of this machine has Vulkan %u.%u%s (%s)\n", job.major, job.minor, job.gs.empty() ? "" : " and the feature geometryShader", seen.empty() ? "it has no Vulkan device" : seen.c_str());
         return false;
     }
 
@@ -325,6 +335,10 @@ static bool Open(const Job& job, uint32_t& family, VkQueue& queue)
     queueInfo.queueFamilyIndex = family; queueInfo.queueCount = 1; queueInfo.pQueuePriorities = &priority;
     VkDeviceCreateInfo deviceInfo = { VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO };
     deviceInfo.queueCreateInfoCount = 1; deviceInfo.pQueueCreateInfos = &queueInfo;
+    // The features a program asks the device for are what the shader says it needs, and no other.
+    VkPhysicalDeviceFeatures features = {};
+    features.geometryShader = job.gs.empty() ? VK_FALSE : VK_TRUE;
+    deviceInfo.pEnabledFeatures = &features;
     if (!Say("device-create", vkCreateDevice(physical, &deviceInfo, nullptr, &device))) return false;
     vkGetDeviceQueue(device, family, 0, &queue);
     return true;
@@ -363,9 +377,12 @@ static void Draw(const Job& job)
     vsInfo.codeSize = job.vs.size(); vsInfo.pCode = (const uint32_t*)job.vs.data();
     VkShaderModuleCreateInfo psInfo = { VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };
     psInfo.codeSize = job.ps.size(); psInfo.pCode = (const uint32_t*)job.ps.data();
-    VkShaderModule vs = VK_NULL_HANDLE, ps = VK_NULL_HANDLE;
+    VkShaderModuleCreateInfo gsInfo = { VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };
+    gsInfo.codeSize = job.gs.size(); gsInfo.pCode = (const uint32_t*)job.gs.data();
+    VkShaderModule vs = VK_NULL_HANDLE, ps = VK_NULL_HANDLE, gs = VK_NULL_HANDLE;
     Say("vs", vkCreateShaderModule(device, &vsInfo, nullptr, &vs));
     Say("ps", vkCreateShaderModule(device, &psInfo, nullptr, &ps));
+    if (!job.gs.empty()) Say("gs", vkCreateShaderModule(device, &gsInfo, nullptr, &gs));
     if (failed) return;
 
     // The descriptor sets, as a program makes them of the metadata: every buffer, texture and sampler by its set and binding.
@@ -374,7 +391,7 @@ static void Draw(const Job& job)
     for (const Texture& each : job.textures) if (each.set + 1 > setCount) setCount = each.set + 1;
     for (const Sampler& each : job.samplers) if (each.set + 1 > setCount) setCount = each.set + 1;
     std::vector<std::vector<VkDescriptorSetLayoutBinding>> bindings(setCount);
-    const VkShaderStageFlags both = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+    const VkShaderStageFlags both = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | (job.gs.empty() ? 0 : VK_SHADER_STAGE_GEOMETRY_BIT);
     for (const Buffer& each : job.buffers) bindings[each.set].push_back({ each.binding, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, both, nullptr });
     for (const Texture& each : job.textures) bindings[each.set].push_back({ each.binding, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, both, nullptr });
     for (const Sampler& each : job.samplers) bindings[each.set].push_back({ each.binding, VK_DESCRIPTOR_TYPE_SAMPLER, 1, both, nullptr });
@@ -391,7 +408,8 @@ static void Draw(const Job& job)
     if (!Say("layout", vkCreatePipelineLayout(device, &layoutInfo, nullptr, &layout))) return;
 
     // The pipeline is where Vulkan takes the two programs with the vertex stream and the layout.
-    VkPipelineShaderStageCreateInfo stages[2] = {};
+    VkPipelineShaderStageCreateInfo stages[3] = {};
+    stages[2].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO; stages[2].stage = VK_SHADER_STAGE_GEOMETRY_BIT; stages[2].module = gs; stages[2].pName = job.gsEntry.c_str();
     stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO; stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT; stages[0].module = vs; stages[0].pName = job.vsEntry.c_str();
     stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO; stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT; stages[1].module = ps; stages[1].pName = job.psEntry.c_str();
     VkVertexInputBindingDescription stream = { 0, job.stride, VK_VERTEX_INPUT_RATE_VERTEX };
@@ -415,7 +433,7 @@ static void Draw(const Job& job)
     VkPipelineColorBlendStateCreateInfo blend = { VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO };
     blend.attachmentCount = 1; blend.pAttachments = &blendAttachment;
     VkGraphicsPipelineCreateInfo pipelineInfo = { VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO };
-    pipelineInfo.stageCount = 2; pipelineInfo.pStages = stages;
+    pipelineInfo.stageCount = job.gs.empty() ? 2 : 3; pipelineInfo.pStages = stages;
     pipelineInfo.pVertexInputState = &vertexInput; pipelineInfo.pInputAssemblyState = &assembly;
     pipelineInfo.pViewportState = &viewportState; pipelineInfo.pRasterizationState = &raster;
     pipelineInfo.pMultisampleState = &multisample; pipelineInfo.pColorBlendState = &blend;

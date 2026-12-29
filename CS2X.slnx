@@ -80,6 +80,8 @@
     <Project Path="Tests/Shaders/ComputeRun/ComputeRun.csproj" />
     <Project Path="Tests/Shaders/Draw/Draw.csproj" />
     <Project Path="Tests/Shaders/Features/Features.csproj" />
+    <Project Path="Tests/Shaders/Geometry/Geometry.csproj" />
+    <Project Path="Tests/Shaders/GeometryDraw/GeometryDraw.csproj" />
     <Project Path="Tests/Shaders/Language/Language.csproj" />
     <Project Path="Tests/Shaders/Layers/Layers.csproj" />
     <Project Path="Tests/Shaders/Locals/Locals.csproj" />

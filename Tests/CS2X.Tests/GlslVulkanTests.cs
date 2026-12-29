@@ -153,9 +153,13 @@ public sealed class GlslVulkanTests
         }
     }
 
-    private static readonly Regex Interstage = new(@"^io_(?<name>.*?)(?<index>\d+)$", RegexOptions.Compiled);
+    private static readonly Regex Interstage = new(@"^(?:io|go)_(?<name>.*?)(?<index>\d+)$", RegexOptions.Compiled);
 
-    /// <summary>The locations of the values one stage hands to the next, by semantic: "io_TEXCOORD1" at 2 is ("TEXCOORD", 1) at 2.</summary>
+    /// <summary>
+    /// The locations of the values one stage hands to the next, by semantic: "io_TEXCOORD1" at
+    /// 2 is ("TEXCOORD", 1) at 2. What a geometry function appends has names of its own
+    /// ("go_TEXCOORD1").
+    /// </summary>
     private static Dictionary<(string Semantic, int Index), int> BySemantic(Dictionary<string, int> located)
     {
         var result = new Dictionary<(string, int), int>();
@@ -218,11 +222,24 @@ public sealed class GlslVulkanTests
 
             // The pixel function reads each value where the vertex function wrote it: Vulkan hands it over by the location.
             Dictionary<(string Semantic, int Index), int> written = BySemantic(metadata.VertexOutputs);
+            string writer = "vertex function";
+            if (ModuleOrNull(shader, ShaderStage.Geometry) is { } geometry)
+            {
+                // A geometry function stands between the two: it reads what the vertex function wrote, each value where
+                // that is, and the pixel function reads what the geometry function appends.
+                foreach (((string semantic, int index), int location) in BySemantic(geometry.Inputs()))
+                {
+                    Assert.True(written.TryGetValue((semantic, index), out int expected), $"{shader.Name}: the geometry function reads {semantic}{index}, which the vertex function does not write");
+                    Assert.True(location == expected, $"{shader.Name}: the geometry function reads {semantic}{index} at location {location}, and the vertex function writes it at {expected}");
+                }
+                written = BySemantic(geometry.Outputs());
+                writer = "geometry function";
+            }
             foreach (((string semantic, int index), int location) in BySemantic(pixel?.Inputs() ?? new Dictionary<string, int>()))
             {
                 if (vertex == null) continue;
-                Assert.True(written.TryGetValue((semantic, index), out int expected), $"{shader.Name}: the pixel function reads {semantic}{index}, which the vertex function does not write");
-                Assert.True(location == expected, $"{shader.Name}: the pixel function reads {semantic}{index} at location {location}, and the vertex function writes it at {expected}");
+                Assert.True(written.TryGetValue((semantic, index), out int expected), $"{shader.Name}: the pixel function reads {semantic}{index}, which the {writer} does not write");
+                Assert.True(location == expected, $"{shader.Name}: the pixel function reads {semantic}{index} at location {location}, and the {writer} writes it at {expected}");
             }
 
             // A value Vulkan keeps itself has no location; every other has one, and no two of a stage share one.

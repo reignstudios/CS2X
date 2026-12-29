@@ -412,8 +412,8 @@ public sealed class GlslCommandLineTests
     }
 
     private const string OnlyEs100 = ": only the specification of GLSL ES 1.00 lets graphics hardware refuse that (its appendix A), and every other version of GLSL and of GLSL ES has it without an extension.\n";
-    private const string GlslList = "gles-dynamic-loop, gles-while-loop, gles-dynamic-index, gles-derivatives, gles-texture-lod, gles-frag-depth, gles-draw-buffers, gles-texture-3d, opengl-texture-lod, opengl-gpu-shader4, vulkan-double";
-    private const string HlslList = "d3d-double, d3d-int64, vulkan-double, vulkan-int64";
+    private const string GlslList = "gles-dynamic-loop, gles-while-loop, gles-dynamic-index, gles-derivatives, gles-texture-lod, gles-frag-depth, gles-draw-buffers, gles-texture-3d, gles-geometry, opengl-texture-lod, opengl-gpu-shader4, vulkan-double, vulkan-geometry";
+    private const string HlslList = "d3d-double, d3d-int64, vulkan-double, vulkan-int64, vulkan-geometry";
     private const string WithExtensions = "The targets with extensions are: hlsl (--compiler fxc or dxc) with " + HlslList + "; glsl (--compiler driver or glslc) with " + GlslList + ".\n";
     private const string ExtensionList = "The extensions of the target glsl are: " + GlslList + ".\n";
 
@@ -450,6 +450,19 @@ public sealed class GlslCommandLineTests
     [InlineData(new[] { "--compiler", "driver", "--target-extension", "vulkan-double" },
         "cs2x: extension 'vulkan-double' (--target-extension) is for Vulkan alone, and the build is for opengl-3.3 (OpenGL 3.3). It allows 'double', which a Vulkan device computes with only where it has the feature shaderFloat64: " +
         "OpenGL 4.0 and later compute with doubles always, and no version of OpenGL ES does.\n")]
+    // A geometry function: the extension of GLSL ES 3.10 is for OpenGL ES with that version, and the feature of a device for Vulkan.
+    [InlineData(new[] { "--compiler", "driver", "--arch", "glsl-es-3.20", "--target-extension", "gles-geometry" },
+        "cs2x: extension 'gles-geometry' (--target-extension) is for glsl-es-3.10 alone, and the build is for glsl-es-3.20. It allows a geometry function ([Geometry]), by GL_EXT_geometry_shader: " +
+        "GLSL ES has geometry shaders without an extension from 3.20 on, and GLSL from 1.50 on.\n")]
+    [InlineData(new[] { "--compiler", "glslc", "--arch", "glsl-es-3.10", "--target-extension", "gles-geometry" },
+        "cs2x: extension 'gles-geometry' (--target-extension) is for OpenGL ES alone, and the build is for vulkan-1.0 (Vulkan 1.0). It allows a geometry function ([Geometry]), by GL_EXT_geometry_shader: " +
+        "GLSL ES has geometry shaders without an extension from 3.20 on, and GLSL from 1.50 on.\n")]
+    [InlineData(new[] { "--compiler", "fxc", "--target-extension", "vulkan-geometry" },
+        "cs2x: extension 'vulkan-geometry' (--target-extension) is for Vulkan alone, and the build is for d3d-11 (Direct3D 11). It allows a geometry function ([Geometry]), which a Vulkan device runs only where it has the feature geometryShader: " +
+        "Direct3D 10 and later run a geometry function always.\n")]
+    [InlineData(new[] { "--compiler", "driver", "--target-extension", "vulkan-geometry" },
+        "cs2x: extension 'vulkan-geometry' (--target-extension) is for Vulkan alone, and the build is for opengl-3.3 (OpenGL 3.3). It allows a geometry function ([Geometry]), which a Vulkan device runs only where it has the feature geometryShader: " +
+        "OpenGL 3.2 and later and OpenGL ES 3.2 run a geometry function always.\n")]
     [InlineData(new[] { "--compiler", "driver", "--arch", "glsl-1.30", "--target-extension", "opengl-gpu-shader4" },
         "cs2x: extension 'opengl-gpu-shader4' (--target-extension) is for glsl-1.10 and glsl-1.20 alone, and the build is for glsl-1.30. It allows the operators on the bits of an integer, SV_VertexID, SV_InstanceID and Load, by GL_EXT_gpu_shader4: " +
         "GLSL has it without an extension from 1.30 on (SV_InstanceID from 1.40 on), and GLSL ES from 3.00 on.\n")]

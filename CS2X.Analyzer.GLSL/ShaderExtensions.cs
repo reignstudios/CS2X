@@ -34,6 +34,9 @@ public static class ShaderExtensions
     /// <summary>The operators on the bits of an integer, the numbers of the vertex and of the instance, and Load in GLSL 1.10 and 1.20 (GL_EXT_gpu_shader4).</summary>
     public const string OpenGLGpuShader4 = "opengl-gpu-shader4";
 
+    /// <summary>Geometry functions in GLSL ES 3.10 (GL_EXT_geometry_shader).</summary>
+    public const string GlesGeometry = "gles-geometry";
+
     /// <summary>
     /// True where an extension is for a version of the language, given as the analyzer and the
     /// emitter both know it: GLSL ES or not, and the number of the "#version" line.
@@ -51,6 +54,8 @@ public static class ShaderExtensions
             case OpenGLTextureLod:
             case OpenGLGpuShader4:
                 return !es && number < 130;
+            case GlesGeometry:
+                return es && number == 310;
             default:
                 return false;
         }

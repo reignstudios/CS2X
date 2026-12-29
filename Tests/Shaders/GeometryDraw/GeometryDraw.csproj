@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The geometry function the tests draw with on a device (ShaderDeviceTests). -->
+
+</Project>

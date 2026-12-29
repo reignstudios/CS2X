@@ -261,6 +261,7 @@ internal sealed partial class GlslShaderWriter
     private Function? _vertex;
     private Function? _pixel;
     private Function? _compute;
+    private Function? _geometry;
     private IRMethod? _vertexMethod;
     private IRMethod? _pixelMethod;
     private IRMethod? _computeMethod;
@@ -325,6 +326,12 @@ internal sealed partial class GlslShaderWriter
             _stages.Add(_stage);
             _stage.Entry = _vertex = Require(_vertexMethod);
         }
+        if (_geometryMethod != null)
+        {
+            _stage = new StageText(ShaderStage.Geometry);
+            _stages.Add(_stage);
+            _stage.Entry = _geometry = Require(_geometryMethod);
+        }
         if (_pixelMethod != null)
         {
             _stage = new StageText(ShaderStage.Pixel);
@@ -364,6 +371,9 @@ internal sealed partial class GlslShaderWriter
 
     /// <summary>A buffer of elements of the core library: StructuredBuffer&lt;T&gt; ("readonly buffer"), RWStructuredBuffer&lt;T&gt; ("buffer").</summary>
     private static bool IsElements(IRType type) => type.Kind == IRTypeKind.Struct && type.TypeArguments.Count == 1 && type.NativeName is "readonly buffer" or "buffer";
+
+    /// <summary>What a geometry function writes its vertices to: PointStream&lt;T&gt;, LineStream&lt;T&gt;, TriangleStream&lt;T&gt;, whose name for GLSL is what a geometry shader says it writes.</summary>
+    private static bool IsStream(IRType type) => type.Kind == IRTypeKind.Struct && type.TypeArguments.Count == 1 && type.NativeName is "points" or "line_strip" or "triangle_strip";
 
     /// <summary>A texture of the core library that is written: RWTexture2D&lt;T&gt; and the like, which are images.</summary>
     private static bool IsImage(IRType type) => type.Kind == IRTypeKind.Struct && type.TypeArguments.Count == 1 && type.NativeName is "image2D" or "image3D" or "image2DArray";
@@ -616,6 +626,15 @@ internal sealed partial class GlslShaderWriter
                 _computeMethod = method;
                 _computeMarked = marked;
             }
+            if (Has(marked.Attributes, "Geometry"))
+            {
+                if (_geometryMethod != null && !ReferenceEquals(_geometryMethod, method))
+                {
+                    throw Error($"'{_geometryMethod.Name}' and '{method.Name}' are both marked [Geometry]. A shader has one geometry function.");
+                }
+                _geometryMethod = method;
+                _geometryMarked = marked;
+            }
         }
         if (_vertexMethod == null && _pixelMethod == null && _computeMethod == null)
         {
@@ -625,18 +644,188 @@ internal sealed partial class GlslShaderWriter
         {
             throw Error($"it has a compute function ('{_computeMethod.Name}') and a vertex or a pixel function. A compute function draws nothing and is a pipeline by itself: write it in a shader of its own.");
         }
-        foreach (IRMethod? method in new[] { _vertexMethod, _pixelMethod, _computeMethod })
+        if (_geometryMethod != null && _vertexMethod == null)
+        {
+            throw Error($"it has a geometry function ('{_geometryMethod.Name}') and no vertex function. A geometry function reads the vertices the vertex function of its shader returns: write that function in the shader too.");
+        }
+        foreach (IRMethod? method in new[] { _vertexMethod, _pixelMethod, _computeMethod, _geometryMethod })
         {
             if (method == null) continue;
             if (method.IsAbstract || method.Body == null) throw Error($"the stage function '{method.Name}' has no body in this class.");
             if (method.IsStatic || method.DeclaringType.Kind != IRTypeKind.Class) throw Error($"the stage function '{method.Name}' must be a method of the shader, not a static one.");
-            if (ReferenceEquals(method, _computeMethod)) continue;
+            if (ReferenceEquals(method, _computeMethod) || ReferenceEquals(method, _geometryMethod)) continue;
             if (method.Parameters.Count > 1 || method.Parameters.Any(parameter => parameter.RefKind != IRRefKind.None))
             {
                 throw Error($"the stage function '{method.Name}' takes more than the one struct its stage reads.");
             }
         }
         if (_computeMethod != null) ReadCompute(_computeMethod);
+        if (_geometryMethod != null) ReadGeometry(_geometryMethod);
+    }
+
+    // ---- The geometry function -------------------------------------------------------------------
+
+    private IRMethod? _geometryMethod;
+
+    /// <summary>The method that is marked [Geometry], which an override need not repeat the attributes of.</summary>
+    private IRMethod? _geometryMarked;
+
+    /// <summary>The most vertices one run of the geometry function appends.</summary>
+    private int _maxVertexCount;
+
+    /// <summary>The parameter the geometry function reads the vertices of its primitive from, and how many those are.</summary>
+    private IRParameter? _geometryVertices;
+
+    private int _geometryVertexCount;
+
+    /// <summary>The parameter the geometry function writes its vertices to. GLSL has no such value: a geometry shader has one stream, which EmitVertex() writes to.</summary>
+    private IRParameter? _geometryStream;
+
+    /// <summary>The function of the geometry stage that appends one vertex: it sets the variables the stage writes and calls EmitVertex().</summary>
+    private string _appendName = "";
+
+    /// <summary>The numbers one run of a geometry function writes at most, vertices times the numbers of one, that every graphics API of GLSL promises (GL_MAX_GEOMETRY_TOTAL_OUTPUT_COMPONENTS, maxGeometryTotalOutputComponents).</summary>
+    private const int GeometryNumbers = 1024;
+
+    /// <summary>The vertices one run of a geometry function writes that they promise (GL_MAX_GEOMETRY_OUTPUT_VERTICES, maxGeometryOutputVertices).</summary>
+    private const int GeometryVertices = 256;
+
+    /// <summary>The attributes of a parameter of the geometry function: an override need not repeat those of what it overrides.</summary>
+    private IReadOnlyList<IRAttribute> GeometryAttributes(IRParameter parameter)
+    {
+        if (parameter.Attributes.Count == 0 && _geometryMarked != null && parameter.Index < _geometryMarked.Parameters.Count) return _geometryMarked.Parameters[parameter.Index].Attributes;
+        return parameter.Attributes;
+    }
+
+    /// <summary>The primitive a geometry function reads, by the number of its vertices, and what a geometry shader of GLSL says it reads.</summary>
+    private static (ShaderPrimitive Primitive, string Word) PrimitiveOf(int vertices) => vertices switch
+    {
+        1 => (ShaderPrimitive.Points, "points"),
+        2 => (ShaderPrimitive.Lines, "lines"),
+        3 => (ShaderPrimitive.Triangles, "triangles"),
+        4 => (ShaderPrimitive.LinesAdjacency, "lines_adjacency"),
+        6 => (ShaderPrimitive.TrianglesAdjacency, "triangles_adjacency"),
+        _ => (ShaderPrimitive.None, "")
+    };
+
+    /// <summary>What a geometry function writes, by the type of its stream.</summary>
+    private static ShaderPrimitive PrimitiveOf(IRType stream) => stream.NativeName switch
+    {
+        "points" => ShaderPrimitive.Points,
+        "line_strip" => ShaderPrimitive.LineStrip,
+        _ => ShaderPrimitive.TriangleStrip
+    };
+
+    /// <summary>True for a parameter of the geometry function that GLSL has no value for: the stream.</summary>
+    private bool IsGeometryStream(IRParameter parameter) => ReferenceEquals(parameter, _geometryStream);
+
+    /// <summary>
+    /// The geometry function: the version has geometry shaders (GLSL from 1.50 on, GLSL ES from
+    /// 3.20 on, and GLSL ES 3.10 by an extension the build has to name), it returns nothing,
+    /// it says the most vertices of a run, and it takes the vertices of one primitive, as the
+    /// vertex function returns them, and the stream it writes to. Vulkan runs a geometry
+    /// function only on a device with the feature for it, so there the build has to name the
+    /// extension of the target.
+    /// </summary>
+    private void ReadGeometry(IRMethod method)
+    {
+        string has = $"it has a geometry function ('{method.Name}')";
+        if (IsVulkan)
+        {
+            if (!_extensions.Contains(GlslExtensions.VulkanGeometry))
+            {
+                throw Error($"{has}. Vulkan runs one only on a device that has the feature geometryShader, which not all graphics hardware has. Draw without one, or {GlslExtensions.HintFeature(GlslExtensions.VulkanGeometry)}");
+            }
+            if (!_version.HasGeometry)
+            {
+                // GLSL ES 3.10 has the words of a geometry shader by this extension, whatever the graphics API is.
+                if (!_extensionLines.TryGetValue(ShaderStage.Geometry, out SortedSet<string>? lines)) _extensionLines.Add(ShaderStage.Geometry, lines = new SortedSet<string>(StringComparer.Ordinal));
+                lines.Add("GL_EXT_geometry_shader");
+            }
+        }
+        else if (!_version.HasGeometry)
+        {
+            if (!IsFor(GlslExtensions.GlesGeometry))
+            {
+                throw Error($"{has}. {_version.DisplayName} has none: GLSL 1.50 and GLSL ES 3.20 are the first that have, and GLSL ES 3.10 has them by an extension.");
+            }
+            With(GlslExtensions.GlesGeometry, "GL_EXT_geometry_shader", ShaderStage.Geometry, has, null);
+        }
+        if (method.ReturnType.Kind != IRTypeKind.Void)
+        {
+            throw Error($"the geometry function '{method.Name}' returns a value. A geometry function returns nothing: the vertices it makes it appends to its stream.");
+        }
+
+        IRAttribute attribute = Attribute(_geometryMarked!.Attributes, "Geometry")!;
+        _maxVertexCount = attribute.NamedArguments.TryGetValue("MaxVertexCount", out object? most) && most is int count ? count : 0;
+        if (_maxVertexCount < 1)
+        {
+            throw Error($"the geometry function '{method.Name}' does not say the most vertices one run of it appends: [Geometry(MaxVertexCount = n)], with n 1 at least.");
+        }
+
+        IRParameter? number = null;
+        foreach (IRParameter parameter in method.Parameters)
+        {
+            IReadOnlyList<IRAttribute> attributes = GeometryAttributes(parameter);
+            if (parameter.Type.Kind == IRTypeKind.Array)
+            {
+                int vertices = Attribute(attributes, "ArrayLength")?.Int32(0) ?? 0;
+                if (_geometryVertices != null) throw Error($"the geometry function '{method.Name}' has more than one array. It reads the vertices of one primitive.");
+                if (parameter.RefKind != IRRefKind.None || PrimitiveOf(vertices).Primitive == ShaderPrimitive.None)
+                {
+                    throw Error($"parameter '{parameter.Name}' of the geometry function '{method.Name}' is the vertices it reads: an array that is passed by value and says its primitive by its length, [ArrayLength(1)] for a point, 2 for a line, 3 for a triangle, 4 for a line with the two points beside it and 6 for a triangle with the three points beside it.");
+                }
+                if (!ReferenceEquals(parameter.Type.ElementType, _vertexMethod!.ReturnType))
+                {
+                    throw Error($"the geometry function '{method.Name}' reads vertices of '{parameter.Type.ElementType?.Name}', and the vertex function '{_vertexMethod.Name}' returns '{_vertexMethod.ReturnType.Name}'. A geometry function reads the vertices as the vertex function returns them: the array is one of that struct.");
+                }
+                _geometryVertices = parameter;
+                _geometryVertexCount = vertices;
+            }
+            else if (IsStream(parameter.Type))
+            {
+                if (_geometryStream != null) throw Error($"the geometry function '{method.Name}' has more than one stream. It writes to one.");
+                IRType vertex = parameter.Type.TypeArguments[0];
+                if (parameter.RefKind != IRRefKind.None || vertex.Kind != IRTypeKind.Struct || vertex.NativeName != null || !Has(vertex.Attributes, "VertexOutPixelIn"))
+                {
+                    throw Error($"parameter '{parameter.Name}' of the geometry function '{method.Name}' is what it writes its vertices to: a stream, passed by value, of what the pixel function reads, a struct marked [VertexOutPixelIn].");
+                }
+                _geometryStream = parameter;
+            }
+            else if (Has(attributes, "PrimitiveId"))
+            {
+                bool right = parameter.RefKind == IRRefKind.None && parameter.Type.Kind == IRTypeKind.Primitive && parameter.Type.Primitive == IRPrimitive.UInt32;
+                if (!right || number != null) throw Error($"parameter '{parameter.Name}' of the geometry function '{method.Name}' is [PrimitiveId], which is one uint that is passed by value.");
+                number = parameter;
+            }
+            else
+            {
+                throw Error($"parameter '{parameter.Name}' of the geometry function '{method.Name}' is neither the vertices it reads (an array with [ArrayLength]), nor what it writes to (a PointStream, a LineStream or a TriangleStream), nor a uint marked [PrimitiveId].");
+            }
+        }
+        if (_geometryVertices == null) throw Error($"the geometry function '{method.Name}' reads no vertices: one of its parameters is an array of what the vertex function returns, with [ArrayLength].");
+        if (_geometryStream == null) throw Error($"the geometry function '{method.Name}' writes to nothing: one of its parameters is a PointStream, a LineStream or a TriangleStream.");
+
+        // What one run writes at most: every vertex is the numbers of its struct.
+        IRType appended = _geometryStream.Type.TypeArguments[0];
+        int numbers = 0;
+        foreach (IRField field in StageFields(appended, "What the geometry function appends"))
+        {
+            GlslLayout.TryValueType(field.Type, out ShaderValueType type);
+            numbers += type.ComponentCount;
+        }
+        string api = IsVulkan ? "Vulkan" : _version.Es ? "OpenGL ES" : "OpenGL";
+        string written = $"[Geometry(MaxVertexCount = {_maxVertexCount})]";
+        if (_maxVertexCount > GeometryVertices)
+        {
+            throw Error($"the geometry function '{method.Name}' has {written}. {api} promises every device {GeometryVertices} vertices from one run of a geometry function ({(IsVulkan ? "maxGeometryOutputVertices" : "GL_MAX_GEOMETRY_OUTPUT_VERTICES")}); more work only on a device with a higher limit, and CS2X has no extension for it yet. Append fewer vertices.");
+        }
+        if ((long)_maxVertexCount * numbers > GeometryNumbers)
+        {
+            throw Error($"the geometry function '{method.Name}' has {written}, and a vertex it writes ('{appended.Name}') is {numbers} numbers: {(long)_maxVertexCount * numbers} numbers a run. {api} promises every device {GeometryNumbers} numbers from one run of a geometry function " +
+                $"({(IsVulkan ? "maxGeometryTotalOutputComponents" : "GL_MAX_GEOMETRY_TOTAL_OUTPUT_COMPONENTS")}); more work only on a device with a higher limit, and CS2X has no extension for it yet. Append fewer vertices, or write less for each.");
+        }
+        _appendName = _names.TakeHelper("append");
     }
 
     /// <summary>The most threads a group has in OpenGL: in all and in each of the first two directions (the least GL_MAX_COMPUTE_WORK_GROUP_INVOCATIONS and GL_MAX_COMPUTE_WORK_GROUP_SIZE can be in OpenGL 4.3).</summary>
@@ -719,6 +908,7 @@ internal sealed partial class GlslShaderWriter
         Mark(_vertex, ShaderStages.Vertex);
         Mark(_pixel, ShaderStages.Pixel);
         Mark(_compute, ShaderStages.Compute);
+        Mark(_geometry, ShaderStages.Geometry);
     }
 
     private static void Mark(Function? entry, ShaderStages stage)
@@ -771,6 +961,7 @@ internal sealed partial class GlslShaderWriter
     {
         ShaderStage.Vertex => "vertex",
         ShaderStage.Pixel => "pixel",
+        ShaderStage.Geometry => "geometry",
         _ => "compute"
     };
 
@@ -1043,10 +1234,12 @@ internal sealed partial class GlslShaderWriter
             if (field.Kind is not (FieldKind.Elements or FieldKind.Image)) continue;
             bool image = field.Kind == FieldKind.Image;
             string what = image ? "the texture" : "the buffer";
-            bool inVertex = (field.Stages & ShaderStages.Vertex) != 0;
+            // A geometry function is held to what a vertex function is: the graphics APIs promise both the same.
+            bool inGeometry = (field.Stages & ShaderStages.Geometry) != 0;
+            bool inVertex = (field.Stages & ShaderStages.Vertex) != 0 || inGeometry;
             bool inPixel = (field.Stages & ShaderStages.Pixel) != 0;
             bool inCompute = (field.Stages & ShaderStages.Compute) != 0;
-            string function = inVertex ? "vertex" : "pixel";
+            string function = (field.Stages & ShaderStages.Vertex) != 0 ? "vertex" : inGeometry ? "geometry" : "pixel";
             if (IsVulkan)
             {
                 if (!field.Writes || !(inVertex || inPixel)) continue;
@@ -1060,7 +1253,7 @@ internal sealed partial class GlslShaderWriter
             }
             if (inVertex)
             {
-                throw Error($"the vertex function uses {what} '{field.Name}'. OpenGL promises {kind} to a pixel function and not to a vertex function, where a device may have none, and CS2X has no extension for it yet.");
+                throw Error($"the {function} function uses {what} '{field.Name}'. OpenGL promises {kind} to a pixel function and not to a {function} function, where a device may have none, and CS2X has no extension for it yet.");
             }
             if ((inPixel || inCompute) && (image ? ++images : ++blocks) > limit)
             {
@@ -1249,6 +1442,7 @@ internal sealed partial class GlslShaderWriter
         foreach (StageText stage in _stages)
         {
             bool compute = stage.Stage == ShaderStage.Compute;
+            bool geometry = stage.Stage == ShaderStage.Geometry;
             stages.Add(new ShaderStageInfo
             {
                 Stage = stage.Stage,
@@ -1258,7 +1452,10 @@ internal sealed partial class GlslShaderWriter
                 Literals = Array.Empty<ShaderLiteral>(),
                 GroupSizeX = compute ? _groupSize[0] : 0,
                 GroupSizeY = compute ? _groupSize[1] : 0,
-                GroupSizeZ = compute ? _groupSize[2] : 0
+                GroupSizeZ = compute ? _groupSize[2] : 0,
+                MaxVertices = geometry ? _maxVertexCount : 0,
+                InputPrimitive = geometry ? PrimitiveOf(_geometryVertexCount).Primitive : ShaderPrimitive.None,
+                OutputPrimitive = geometry ? PrimitiveOf(_geometryStream!.Type) : ShaderPrimitive.None
             });
         }
 
@@ -1883,12 +2080,14 @@ internal sealed partial class GlslShaderWriter
     /// It is made of the semantic ("io_TEXCOORD0"), so that the two stages agree on it whatever
     /// the field is called in the struct of each: OpenGL links the stages by these names.
     /// </summary>
-    private string InterstageName(IRField field, Semantic? semantic)
+    private string InterstageName(IRField field, Semantic? semantic, bool appended = false)
     {
-        string key = semantic?.Key ?? "FIELD " + field.Name;
+        // What a geometry function appends has names of its own ("go_TEXCOORD0"): the geometry stage reads
+        // what the vertex function wrote and writes what the pixel function reads, and the two are apart.
+        string key = (appended ? "APPENDED " : "") + (semantic?.Key ?? "FIELD " + field.Name);
         if (!_interstageNames.TryGetValue(key, out string? name))
         {
-            name = _names.Take("io_" + (semantic?.Key ?? field.Name));
+            name = _names.Take((appended ? "go_" : "io_") + (semantic?.Key ?? field.Name));
             _interstageNames.Add(key, name);
         }
         return name;
@@ -1916,14 +2115,27 @@ internal sealed partial class GlslShaderWriter
     /// </summary>
     private void CheckInterstage()
     {
+        if (_geometryMethod != null)
+        {
+            // The geometry function reads the struct the vertex function returns, and the pixel function what the geometry function appends.
+            Written(_vertexMethod!.ReturnType, "vertex function", "returns", "return");
+            if (_pixelMethod != null && _pixelMethod.Parameters.Count > 0)
+            {
+                CheckInterstage(_geometryStream!.Type.TypeArguments[0], _pixelMethod.Parameters[0].Type, "geometry function", "appends", "append");
+            }
+            return;
+        }
         if (_vertexMethod == null || _pixelMethod == null || _pixelMethod.Parameters.Count == 0) return;
-        IRType written = _vertexMethod.ReturnType;
-        IRType read = _pixelMethod.Parameters[0].Type;
-        if (written.Kind != IRTypeKind.Struct || written.NativeName != null) throw Error($"the vertex function '{_vertexMethod.Name}' does not return a struct of the program.");
+        if (_vertexMethod.ReturnType.Kind != IRTypeKind.Struct || _vertexMethod.ReturnType.NativeName != null) throw Error($"the vertex function '{_vertexMethod.Name}' does not return a struct of the program.");
+        CheckInterstage(_vertexMethod.ReturnType, _pixelMethod.Parameters[0].Type, "vertex function", "returns", "return");
+    }
 
+    /// <summary>What a function hands to the next one, by the semantic of each value, with its type and its location.</summary>
+    private Dictionary<string, (IRField Field, ShaderValueType Type, int Location)> Written(IRType written, string writer, string writes, string write)
+    {
         var sources = new Dictionary<string, (IRField Field, ShaderValueType Type, int Location)>(StringComparer.Ordinal);
         int next = 0;
-        foreach (IRField field in StageFields(written, "What the vertex function returns"))
+        foreach (IRField field in StageFields(written, $"What the {writer} {writes}"))
         {
             Semantic? semantic = SemanticOf(field, false);
             GlslLayout.TryValueType(field.Type, out ShaderValueType type);
@@ -1932,11 +2144,16 @@ internal sealed partial class GlslShaderWriter
             string key = semantic?.Key ?? "FIELD " + field.Name;
             if (!sources.TryAdd(key, (field, type, location)))
             {
-                throw Error($"the vertex function returns '{sources[key].Field.Name}' and '{field.Name}' under one semantic ({semantic?.Key ?? field.Name}).");
+                throw Error($"the {writer} {writes} '{sources[key].Field.Name}' and '{field.Name}' under one semantic ({semantic?.Key ?? field.Name}).");
             }
         }
+        return sources;
+    }
 
-        next = 0;
+    private void CheckInterstage(IRType written, IRType read, string writer, string writes, string write)
+    {
+        Dictionary<string, (IRField Field, ShaderValueType Type, int Location)> sources = Written(written, writer, writes, write);
+        int next = 0;
         foreach (IRField field in StageFields(read, "What the pixel function reads"))
         {
             Semantic? semantic = SemanticOf(field, false);
@@ -1947,15 +2164,15 @@ internal sealed partial class GlslShaderWriter
             string shown = semantic?.Key ?? "no semantic";
             if (!sources.TryGetValue(key, out (IRField Field, ShaderValueType Type, int Location) source))
             {
-                throw Error($"the pixel function reads '{field.Name}' ({shown}), which the vertex function does not return.");
+                throw Error($"the pixel function reads '{field.Name}' ({shown}), which the {writer} does not {write}.");
             }
             if (source.Type != type)
             {
-                throw Error($"the pixel function reads '{field.Name}' ({shown}) as {type}, and the vertex function returns it as {source.Type}.");
+                throw Error($"the pixel function reads '{field.Name}' ({shown}) as {type}, and the {writer} {writes} it as {source.Type}.");
             }
             if (source.Location != location)
             {
-                throw Error($"for Vulkan the pixel function reads '{field.Name}' ({shown}) at location {location}, and the vertex function returns it at location {source.Location}: " +
+                throw Error($"for Vulkan the pixel function reads '{field.Name}' ({shown}) at location {location}, and the {writer} {writes} it at location {source.Location}: " +
                     "Vulkan hands a value over by its location, which is its place in the struct. Use one struct for both functions, or two with the same fields in the same order.");
             }
         }
@@ -2000,6 +2217,12 @@ internal sealed partial class GlslShaderWriter
             // and each parameter is a variable GLSL keeps for the thread.
             declarations.Append("layout(local_size_x = ").Append(_groupSize[0]).Append(", local_size_y = ").Append(_groupSize[1]).Append(", local_size_z = ").Append(_groupSize[2]).Append(") in;\n");
             main.Append("void main()\n{\n    ").Append(stage.Entry!.Name).Append('(').Append(string.Join(", ", _computeMethod!.Parameters.Select(ThreadValue))).Append(");\n}\n");
+            return;
+        }
+
+        if (stage.Stage == ShaderStage.Geometry)
+        {
+            WriteGeometryMain(stage, declarations, main);
             return;
         }
 
@@ -2049,7 +2272,8 @@ internal sealed partial class GlslShaderWriter
                 }
                 else
                 {
-                    name = InterstageName(field, semantic);
+                    // With a geometry function the pixel function reads what that one appends.
+                    name = InterstageName(field, semantic, _geometryMethod != null);
                     if (location >= 0) declarations.Append("layout(location = ").Append(location).Append(") ");
                     declarations.Append(Interpolation(field, type)).Append(_version.HasInAndOut ? "in " : "varying ");
                 }
@@ -2114,6 +2338,102 @@ internal sealed partial class GlslShaderWriter
             main.Append("    ").Append(name).Append(" = ").Append(value).Append(";\n");
         }
         main.Append("}\n");
+    }
+
+    /// <summary>
+    /// The geometry stage. GLSL has neither the array of the vertices nor the stream: a
+    /// geometry shader says once what it reads and what it writes, reads each value the vertex
+    /// function wrote as an array with an element for each vertex of the primitive (the
+    /// position as gl_in[i].gl_Position), and writes a vertex by setting its "out" variables
+    /// and calling EmitVertex(). So "main" makes the array of structs the function reads, and
+    /// a function of the stage appends a vertex: Append(v) of the stream is a call of it, and
+    /// RestartStrip() is EndPrimitive().
+    /// </summary>
+    private void WriteGeometryMain(StageText stage, StringBuilder declarations, StringBuilder main)
+    {
+        IRMethod method = _geometryMethod!;
+        string count = _geometryVertexCount.ToString(CultureInfo.InvariantCulture);
+        declarations.Append("layout(").Append(PrimitiveOf(_geometryVertexCount).Word).Append(") in;\n");
+        declarations.Append("layout(").Append(_geometryStream!.Type.NativeName).Append(", max_vertices = ").Append(_maxVertexCount.ToString(CultureInfo.InvariantCulture)).Append(") out;\n");
+
+        // What it reads: the variables the vertex function writes, each with an element for every vertex of the primitive.
+        IRType input = _geometryVertices!.Type.ElementType!;
+        var values = new List<string>();
+        int next = 0;
+        foreach (IRField field in StageFields(input, "What the geometry function reads"))
+        {
+            GlslLayout.TryValueType(field.Type, out ShaderValueType type);
+            Semantic? semantic = SemanticOf(field, false);
+            if (Builtin(semantic, StageStruct.Interstage, true) is { } builtin)
+            {
+                if (builtin.Type != type) throw Error($"field '{field.Name}' is {type}, and the value it names ({builtin.Name}) is {builtin.Type}.");
+                CheckPointSize(builtin, field, "reads");
+                values.Add("gl_in[{0}]." + builtin.Name);
+                continue;
+            }
+            int location = LocationOf(semantic, type, StageStruct.Interstage, true, ref next);
+            string name = InterstageName(field, semantic);
+            if (location >= 0) declarations.Append("layout(location = ").Append(location).Append(") ");
+            declarations.Append(Interpolation(field, type)).Append("in ").Append(TypeName(field.Type)).Append(' ').Append(name).Append("[];\n");
+            values.Add(name + "[{0}]");
+        }
+
+        // What it appends: the variables the pixel function reads, and the function that writes one vertex to them.
+        IRType output = _geometryStream.Type.TypeArguments[0];
+        var append = new StringBuilder();
+        append.Append("void ").Append(_appendName).Append('(').Append(TypeName(output)).Append(" vertex)\n{\n");
+        int place = 0;
+        foreach (IRField field in StageFields(output, "What the geometry function appends"))
+        {
+            GlslLayout.TryValueType(field.Type, out ShaderValueType type);
+            Semantic? semantic = SemanticOf(field, false);
+            string value = "vertex." + FieldName(field);
+            if (Builtin(semantic, StageStruct.Interstage, true) is { } builtin)
+            {
+                if (builtin.Type != type) throw Error($"field '{field.Name}' is {type}, and the value it names ({builtin.Name}) is {builtin.Type}.");
+                CheckPointSize(builtin, field, "appends");
+                append.Append("    ").Append(builtin.Name).Append(" = ").Append(value).Append(";\n");
+                continue;
+            }
+            int location = LocationOf(semantic, type, StageStruct.Interstage, true, ref place);
+            string name = InterstageName(field, semantic, appended: true);
+            if (location >= 0) declarations.Append("layout(location = ").Append(location).Append(") ");
+            declarations.Append(Interpolation(field, type)).Append("out ").Append(TypeName(field.Type)).Append(' ').Append(name).Append(";\n");
+            append.Append("    ").Append(name).Append(" = ").Append(value).Append(";\n");
+        }
+        append.Append("    EmitVertex();\n}\n");
+        declarations.Append('\n').Append(append);
+
+        main.Append("void main()\n{\n");
+        main.Append("    ").Append(TypeName(input)).Append(' ').Append(_inputName).Append('[').Append(count).Append("];\n");
+        for (int i = 0; i < _geometryVertexCount; i++)
+        {
+            string index = i.ToString(CultureInfo.InvariantCulture);
+            main.Append("    ").Append(_inputName).Append('[').Append(index).Append("] = ").Append(TypeName(input)).Append('(');
+            main.Append(string.Join(", ", values.Select(value => string.Format(CultureInfo.InvariantCulture, value, index)))).Append(");\n");
+        }
+        var arguments = new List<string>();
+        foreach (IRParameter parameter in method.Parameters)
+        {
+            if (ReferenceEquals(parameter, _geometryVertices)) arguments.Add(_inputName);
+            else if (!ReferenceEquals(parameter, _geometryStream)) arguments.Add("uint(gl_PrimitiveIDIn)");
+        }
+        main.Append("    ").Append(stage.Entry!.Name).Append('(').Append(string.Join(", ", arguments)).Append(");\n}\n");
+    }
+
+    /// <summary>
+    /// The size of a point in a geometry function. OpenGL has it there. OpenGL ES has it by an
+    /// extension of its own (GL_EXT_geometry_point_size) and Vulkan on a device with a feature
+    /// for it (shaderTessellationAndGeometryPointSize); no extension of the target names
+    /// either yet, so both are refused.
+    /// </summary>
+    private void CheckPointSize(BuiltinVariable builtin, IRField field, string does)
+    {
+        if (builtin.Name != "gl_PointSize" || !(IsVulkan || _version.Es)) return;
+        string why = IsVulkan
+            ? "Vulkan has it there only on a device with the feature shaderTessellationAndGeometryPointSize"
+            : "OpenGL ES has it there by the extension GL_EXT_geometry_point_size only";
+        throw Error($"the geometry function {does} the size of a point ('{field.Name}', PSIZE). {why}, which not all graphics hardware has, and CS2X has no extension for it yet.");
     }
 
     /// <summary>

@@ -315,6 +315,46 @@ namespace CS2X
     {
     }
 
+#if !CS2X_METAL
+    // ---- A geometry function ---------------------------------------------------------------------
+
+    /// <summary>
+    /// On a method of a shader: its geometry function, which runs once for each primitive the
+    /// vertex function made the vertices of and writes the vertices of new primitives. The
+    /// method returns nothing and takes:
+    ///  - the vertices of the primitive it reads: an array of the struct the vertex function
+    ///    returns, whose [ArrayLength] says which primitive it is: 1 is a point, 2 a line, 3
+    ///    a triangle, 4 a line with the two points beside it, and 6 a triangle with the three
+    ///    points beside it;
+    ///  - what it writes: a <see cref="PointStream{T}"/>, a <see cref="LineStream{T}"/> or a
+    ///    <see cref="TriangleStream{T}"/> of the struct the pixel function reads;
+    ///  - and, where it needs it, a uint marked [PrimitiveId].
+    /// MaxVertexCount is the most vertices one run appends, which every shader language needs
+    /// to be told. A shader with a geometry function has a vertex function too.
+    ///  - HLSL: "[maxvertexcount(n)]", from HLSL 4.0 on (Direct3D 10).
+    ///  - GLSL: a geometry shader with "layout(triangles) in;" and
+    ///    "layout(triangle_strip, max_vertices = n) out;", from GLSL 1.50 and GLSL ES 3.20 on.
+    ///  - MSL has no geometry functions, so the Metal core library has none of this.
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Method)]
+    [ShaderModel(4, 0), GlslVersion(150, 320), GlslExtension("gles-geometry")]
+    public sealed class GeometryAttribute : Attribute
+    {
+        /// <summary>The most vertices one run of the function appends, 1 at least.</summary>
+        public int MaxVertexCount;
+    }
+
+    /// <summary>
+    /// On a uint parameter of a geometry function: the number of the primitive the function
+    /// reads, counted from 0 for each instance that is drawn. (SV_PrimitiveID of HLSL,
+    /// gl_PrimitiveIDIn of GLSL.)
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Parameter)]
+    public sealed class PrimitiveIdAttribute : Attribute
+    {
+    }
+#endif
+
     // ---- Structs -----------------------------------------------------------------------------------
 
     /// <summary>On a struct: it can be what the vertex function reads, one vertex of the vertex stream.</summary>
@@ -530,8 +570,12 @@ namespace CS2X
         }
     }
 
-    /// <summary>On a field that is an array: the number of its elements. No shader language has an array of a shader without one.</summary>
-    [AttributeUsage(AttributeTargets.Field)]
+    /// <summary>
+    /// On a field that is an array: the number of its elements. No shader language has an array
+    /// of a shader without one. On the array a geometry function reads the vertices of its
+    /// primitive from, which is a parameter: the number of those vertices.
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Field | AttributeTargets.Parameter)]
     public sealed class ArrayLengthAttribute : Attribute
     {
         public ArrayLengthAttribute(int length)

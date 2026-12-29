@@ -29,13 +29,13 @@ public sealed class ShaderExtensionTests
     public static readonly string[] GlslNames =
     {
         "gles-dynamic-loop", "gles-while-loop", "gles-dynamic-index",
-        "gles-derivatives", "gles-texture-lod", "gles-frag-depth", "gles-draw-buffers", "gles-texture-3d",
+        "gles-derivatives", "gles-texture-lod", "gles-frag-depth", "gles-draw-buffers", "gles-texture-3d", "gles-geometry",
         "opengl-texture-lod", "opengl-gpu-shader4",
-        "vulkan-double"
+        "vulkan-double", "vulkan-geometry"
     };
 
     /// <summary>The extensions of the target hlsl.</summary>
-    public static readonly string[] HlslNames = { "d3d-double", "d3d-int64", "vulkan-double", "vulkan-int64" };
+    public static readonly string[] HlslNames = { "d3d-double", "d3d-int64", "vulkan-double", "vulkan-int64", "vulkan-geometry" };
 
     /// <summary>The extension of GLSL each name of CS2X stands for.</summary>
     private static readonly Dictionary<string, string> OfGlsl = new(StringComparer.Ordinal)
@@ -45,6 +45,7 @@ public sealed class ShaderExtensionTests
         ["gles-frag-depth"] = "GL_EXT_frag_depth",
         ["gles-draw-buffers"] = "GL_EXT_draw_buffers",
         ["gles-texture-3d"] = "GL_OES_texture_3D",
+        ["gles-geometry"] = "GL_EXT_geometry_shader",
         ["opengl-texture-lod"] = "GL_ARB_shader_texture_lod",
         ["opengl-gpu-shader4"] = "GL_EXT_gpu_shader4"
     };
@@ -75,7 +76,9 @@ public sealed class ShaderExtensionTests
 
         // A feature of a device is for one graphics API, and the two for Direct3D for the versions of HLSL that have the type.
         Assert.Equal(new[] { "vulkan" }, Assert.Single(GlslExtensions.All, each => each.Name == "vulkan-double").Apis);
-        Assert.Equal(new[] { "d3d", "d3d", "vulkan", "vulkan" }, HlslExtensions.All.Select(each => Assert.Single(each.Apis)));
+        Assert.Equal(new[] { "vulkan" }, Assert.Single(GlslExtensions.All, each => each.Name == "vulkan-geometry").Apis);
+        Assert.Equal(new[] { "gles" }, Assert.Single(GlslExtensions.All, each => each.Name == "gles-geometry").Apis);
+        Assert.Equal(new[] { "d3d", "d3d", "vulkan", "vulkan", "vulkan" }, HlslExtensions.All.Select(each => Assert.Single(each.Apis)));
         Assert.Equal(HlslTestEnvironment.StandardsFrom(5, 0).OrderBy(name => name, StringComparer.Ordinal), HlslExtensions.Find("d3d-double")!.Standards.OrderBy(name => name, StringComparer.Ordinal));
         Assert.Equal(HlslTestEnvironment.StandardsFrom(6, 0).OrderBy(name => name, StringComparer.Ordinal), HlslExtensions.Find("D3D-Int64")!.Standards.OrderBy(name => name, StringComparer.Ordinal));
         Assert.Empty(HlslExtensions.Find("vulkan-int64")!.Standards);
@@ -313,6 +316,12 @@ public sealed class ShaderExtensionTests
                     Assert.Null(problem);
                     continue;
                 }
+                // An extension of OpenGL ES alone (gles-geometry) is first of all none of a build for OpenGL.
+                if (extension.Apis.Contains("gles") && !options.Version.Es)
+                {
+                    Assert.StartsWith($"extension '{name}' (--target-extension) is for OpenGL ES alone, and the build is for opengl-{options.Version.ApiMajor}.{options.Version.ApiMinor} (OpenGL {options.Version.ApiMajor}.{options.Version.ApiMinor}). It allows {extension.Description}: {extension.Elsewhere}.", problem);
+                    continue;
+                }
                 string its = extension.Standards.Count == 1 ? extension.Standards[0] : "glsl-1.10 and glsl-1.20";
                 Assert.Equal($"extension '{name}' (--target-extension) is for {its} alone, and the build is for {version}. It allows {extension.Description}: {extension.Elsewhere}.", problem);
             }
@@ -342,7 +351,7 @@ public sealed class ShaderExtensionTests
         Assert.StartsWith("extension 'd3d-int64' (--target-extension) is for hlsl-6.0 and later alone, and the build is for hlsl-5.1. ", Hlsl("hlsl-5.1", ShaderApi.Direct3D, "d3d-int64"));
         Assert.StartsWith("extension 'd3d-double' (--target-extension) is for Direct3D alone, and the build is for vulkan-1.0 (Vulkan 1.0). ", Hlsl("hlsl-6.0", ShaderApi.Vulkan, "d3d-double"));
         Assert.StartsWith("extension 'vulkan-int64' (--target-extension) is for Vulkan alone, and the build is for d3d-12 (Direct3D 12). ", Hlsl("hlsl-6.0", ShaderApi.Direct3D, "vulkan-int64"));
-        Assert.Equal("unknown extension 'd3d-half' (--target-extension). The extensions of the target hlsl are: d3d-double, d3d-int64, vulkan-double, vulkan-int64.", Hlsl("hlsl-6.0", ShaderApi.Direct3D, "d3d-half"));
+        Assert.Equal("unknown extension 'd3d-half' (--target-extension). The extensions of the target hlsl are: d3d-double, d3d-int64, vulkan-double, vulkan-int64, vulkan-geometry.", Hlsl("hlsl-6.0", ShaderApi.Direct3D, "d3d-half"));
     }
 
     // ---------------------------------------------------------------------------------------------

@@ -106,6 +106,7 @@ public static class GlslToolchain
     {
         ShaderStage.Vertex => "vertex",
         ShaderStage.Pixel => "fragment",
+        ShaderStage.Geometry => "geometry",
         _ => "compute"
     };
 

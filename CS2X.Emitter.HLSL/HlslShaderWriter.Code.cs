@@ -215,7 +215,11 @@ internal sealed partial class HlslShaderWriter
         {
             IRMethod method = _method!;
             bool isCompute = ReferenceEquals(method, _w._computeMethod);
+            bool isGeometry = ReferenceEquals(method, _w._geometryMethod);
             var signature = new StringBuilder();
+
+            // The geometry function says the most vertices one run appends.
+            if (isGeometry) signature.Append("[maxvertexcount(").Append(_w._maxVertexCount.ToString(CultureInfo.InvariantCulture)).Append(")]\n");
 
             // The compute function says the threads of one group.
             if (isCompute) signature.Append("[numthreads(").Append(string.Join(", ", _w._groupSize.Select(size => size.ToString(CultureInfo.InvariantCulture)))).Append(")]\n");
@@ -236,6 +240,14 @@ internal sealed partial class HlslShaderWriter
                 _parameters.Add(parameter, name);
                 if (!first) signature.Append(", ");
                 first = false;
+                if (isGeometry)
+                {
+                    // The vertices of the primitive ("triangle Varyings input[3]"), the stream ("inout TriangleStream<Varyings> output") or the number of the primitive.
+                    (string before, string after) = _w.GeometryParameter(parameter);
+                    IRType type = parameter.Type.Kind == IRTypeKind.Array ? parameter.Type.ElementType! : parameter.Type;
+                    signature.Append(before).Append(_w.TypeName(type)).Append(' ').Append(name).Append(after);
+                    continue;
+                }
                 if (parameter.RefKind == IRRefKind.Ref) signature.Append("inout ");
                 else if (parameter.RefKind == IRRefKind.Out) signature.Append("out ");
                 signature.Append(_w.TypeName(parameter.Type)).Append(' ').Append(name);
@@ -498,6 +510,9 @@ internal sealed partial class HlslShaderWriter
             {
                 IRLocalReference local => _arrayLengths.TryGetValue(local.Local, out int length) ? length : 0,
                 IRFieldAccess access => Attribute(access.Field.Attributes, "ArrayLength")?.Int32(0) ?? 0,
+
+                // The vertices a geometry function reads.
+                IRParameterReference parameter when ReferenceEquals(parameter.Parameter, _w._geometryVertices) => _w._geometryVertexCount,
                 _ => 0,
             };
         }

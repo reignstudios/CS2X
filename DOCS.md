@@ -652,7 +652,7 @@ end sub
 
 - A shader project is a C# library without `Main`, compiled against `CS2X.CoreLib.HLSL`. Every class that derives from `CS2X.Shader` and is marked `[ShaderEmit]` is one shader. Each shader is written as `<output>/<Class>.hlsl` and built into one binary file, `<output>/<Class>.shader`. A class that is not marked writes nothing, so a base class that shaders only derive from is not a shader of its own. A project without a marked class is an error.
 - A shader project references `CS2X.CoreLib.HLSL` in source and nothing of .NET. Every project of the build has the symbol `CS2X_HLSL` and the symbols of its version (see "HLSL versions"), and `cs2x` sets the property `CS2XTarget` to `hlsl`.
-- The method marked `[Vertex]` is the vertex function and the method marked `[Pixel]` the pixel function. A shader has one of each at most, and at least one of the two. A shader with a method marked `[Compute(x, y, z)]` has that function alone ("Compute functions").
+- The method marked `[Vertex]` is the vertex function and the method marked `[Pixel]` the pixel function. A shader has one of each at most, and at least one of the two. A shader with a method marked `[Compute(x, y, z)]` has that function alone ("Compute functions"). A shader with a vertex function may have a geometry function between the two, a method marked `[Geometry(MaxVertexCount = n)]` ("Geometry functions").
 - A shader can derive from another shader. It is written as one program: the fields and methods of the classes it derives from are part of it, as if it were one class. A virtual method is the override of the class that is written; there is no table of methods. `base.Method()` calls the method of the base class, which is a function of its own (`Base_Method`).
 - A class is a shader or a static class, and nothing else. A static class is functions and constants under its name (`Colors_Brightness`). No class is the type of a value: a shader has no objects, no references and no `new` of a class.
 - A struct is an HLSL struct. Its methods and constructors are functions that take the struct (`Light_Shade`, `Light_new`); a method that changes the struct takes it as `inout`. An interface is a type class and a generic method is unfolded, as on every target: one function for each type it is called with.
@@ -704,7 +704,7 @@ end sub
 - A shader has no garbage collector, no threads, no exceptions and no checks. Refused on the command line for this target: `--run`, `--multi-file`, `--gc`, `--bdwgc`, `--gc-min-allocation`, `--collections`, `--optimization-level`, `--llvm-jit`, `--no-simd`, `--simd-level`, `--simd-vector`, `--simd-extension`, `--no-try-catch`, `--null-checks`, `--bounds-checks`, `--cast-checks`, `--arithmetic-checks`, `--argument-checks`, `--checks`, `--stack-nulling`, `--thread-emulation`, a processor and `none` (`--arch x64`: the architecture is `hlsl`), and a graphics API of the target `glsl` (`--target opengl-3.3`). `--single-file` is taken and changes nothing.
 - A name of a program that HLSL keeps for itself (`half`, `float4`, `lerp`) is another name in the file (`half_`). Two methods of one name are two functions (`Square`, `Square_2`).
 - The HLSL is written to be read and debugged, and nothing in it is packed: one statement or declaration on a line, four spaces for each level, every brace on a line of its own, and a blank line between structs, constant buffers, the constants, the textures with their samplers, and functions. The names are those of the program.
-- Not part of the target: geometry, hull, domain and compute shaders, vectors of 64-bit integers, arrays as parameters and return values, `foreach`, and textures other than the four above and the three that are written. Nothing lowers an array to something else for a shader language or a version that has no arrays: that is later work, and HLSL needs none.
+- Not part of the target: hull and domain shaders, vectors of 64-bit integers, arrays as parameters (but for the vertices a geometry function reads) and return values, `foreach`, and textures other than the four above and the three that are written. Nothing lowers an array to something else for a shader language or a version that has no arrays: that is later work, and HLSL needs none.
 
 ### HLSL versions
 
@@ -755,7 +755,7 @@ A shader project is written as GLSL in place of HLSL from the same C#: the class
 - The compiler names the target and its graphics API: `--compiler driver` is GLSL for OpenGL, which the OpenGL driver compiles when a program loads the shader, and `--compiler glslc` is GLSL for Vulkan, which `glslc` compiles to SPIR-V in the build. `--target` names the API in its version: OpenGL (`opengl-3.3`) or OpenGL ES (`gles-3.0`) with `driver`, Vulkan (`vulkan-1.1`) with `glslc`, and the API of the other compiler is refused. The version of the language is the architecture: `--compiler driver --arch glsl-3.30 --target opengl-3.3`, `--compiler glslc --arch glsl-4.50 --target vulkan-1.0`. One of the two is enough: `--target opengl-2.1` alone is `glsl-1.20`, the GLSL that OpenGL came with, and `--arch glsl-es-3.00` alone is for `gles-3.0`. See "Graphics APIs".
 
 - The project is compiled against `CS2X.CoreLib.GLSL`, which has the types and members of `CS2X.CoreLib.HLSL` under the same names: the two compile one source, and a build for GLSL reads what `[Glsl("...")]` says a declaration is, or `[Native("...")]` where it has no `[Glsl]`. Every project of the build has the symbol `CS2X_GLSL` and the symbols of its version (see "GLSL versions"), and `cs2x` sets the property `CS2XTarget` to `glsl`. A project that is built both ways picks its core library by that property and tests the language with `#if CS2X_HLSL` and `#if CS2X_GLSL`.
-- A shader is one source for each stage: `<output>/<Class>.vert` for the vertex function, `<output>/<Class>.frag` for the pixel function and `<output>/<Class>.comp` for a compute function ("Compute functions"). Each has everything its stage uses and a `main` that CS2X writes: it reads the values of the stage, calls the function, and hands out what it returns.
+- A shader is one source for each stage: `<output>/<Class>.vert` for the vertex function, `<output>/<Class>.frag` for the pixel function, `<output>/<Class>.geom` for a geometry function ("Geometry functions") and `<output>/<Class>.comp` for a compute function ("Compute functions"). Each has everything its stage uses and a `main` that CS2X writes: it reads the values of the stage, calls the function, and hands out what it returns.
 - Only what the specification of the version says is written: the core profile where the version has profiles, and no extension, of a vendor or of Khronos. A conversion is written out (`float(i)`), a number has its type (`1.0`, `1u`), and what GLSL has no operator for is a function of the shader with the prefix `cs2x_`. GLSL ES names the precision of everything (`highp`).
 - The values of a stage are variables of the shader:
 
@@ -829,7 +829,7 @@ A shader project is written in the Metal Shading Language (MSL) from the same C#
 - The compiler names the target: `--compiler metal`, Apple's compiler of the language. It compiles each stage into a library of Metal when the shader is built, so a build that is not one with `--output-type source` needs it (see "Compilers"). `--target` names Metal in its version (`metal-2.3`), and the version of the language is the architecture: `--compiler metal --arch msl-2.3 --target metal-2.3`. One of the two is enough, and neither is `msl-2.3` for `metal-2.3`. See "Graphics APIs".
 - **A platform that is named has to be a Mac with the Metal of the build** (`--platform macos-15`): Metal is of macOS alone, each version from the macOS it came with on, and any other platform is an error that says what the platform has (see "Graphics APIs"). Without `--platform` the build is held to no system, which is how a PC writes the sources. The target has no extensions, so `--target-extension` is an error with it.
 - The project is compiled against `CS2X.CoreLib.Metal`, which has the types and members of `CS2X.CoreLib.HLSL` and `CS2X.CoreLib.GLSL` under the same names: the three compile one source, and a build for Metal reads what `[Msl("...")]` says a declaration is, or `[Native("...")]` where it has no `[Msl]`. Every project of the build has the symbol `CS2X_METAL` and the symbols of its version (see "Metal versions"), and `cs2x` sets the property `CS2XTarget` to `metal`. A project that is built for more than one of the three picks its core library by that property and tests the language with `#if CS2X_HLSL`, `#if CS2X_GLSL` and `#if CS2X_METAL`.
-- A shader is one source for each stage: `<output>/<Class>.vert.metal` for the vertex function, `<output>/<Class>.frag.metal` for the pixel function and `<output>/<Class>.comp.metal` for a compute function ("Compute functions"). Each has everything its stage uses and the function Metal calls, which CS2X writes: `vertex_main`, `fragment_main` or `compute_main`. It reads the values of the stage, calls the function of the shader, and hands out what that returns.
+- A shader is one source for each stage: `<output>/<Class>.vert.metal` for the vertex function, `<output>/<Class>.frag.metal` for the pixel function and `<output>/<Class>.comp.metal` for a compute function ("Compute functions"). Metal has no geometry function, and the Metal core library has none ("Geometry functions"). Each has everything its stage uses and the function Metal calls, which CS2X writes: `vertex_main`, `fragment_main` or `compute_main`. It reads the values of the stage, calls the function of the shader, and hands out what that returns.
 - Only what the specification of the language says is written. A conversion is written out (`float(i)`), a number has its type (`1.0f`, `1u`, `5L`), and what the language has no operator for is a function of the shader with the prefix `cs2x_`. The source of a shader is the same in every version: the version is what the compiler is told, and what decides which types and functions a shader may use.
 - The values of a stage are the members of a struct the function of the stage takes or returns, each with its attribute:
 
@@ -991,7 +991,7 @@ public class Blur : Shader
 | `[GroupId] UInt3` | the group | `SV_GroupID` | `gl_WorkGroupID` | `[[threadgroup_position_in_grid]]` |
 | `[GroupIndex] uint` | the thread in its group as one number: `z * sizeX * sizeY + y * sizeX + x` | `SV_GroupIndex` | `gl_LocalInvocationIndex` | `[[thread_index_in_threadgroup]]` |
 
-- **It reads and writes what a shader has**: constants, constant buffers, textures and samplers, buffers of elements and textures that are written ("Buffers of elements and textures a shader writes"). A texture is read with `SampleLevel` or `Load`: `Sample`, `Ddx`, `Ddy` and `Discard` are of a pixel function alone and an error here (CS2X1056).
+- **It reads and writes what a shader has**: constants, constant buffers, textures and samplers, buffers of elements and textures that are written ("Buffers of elements and textures a shader writes"). A texture is read with `SampleLevel` or `Load`. What only a pixel function has is an error of the build here: `Discard` and `Clip` (CS2X9001, CS2X9501; for HLSL what the compiler says, CS2X8003), and `Ddx` and `Ddy`, which every compiler refuses. `Sample` is refused by fxc, and by dxc before HLSL 6.6; GLSL and the Metal Shading Language read the first level with it.
 - **What is written**: HLSL has the function with `[numthreads(8, 8, 1)]` in `<Class>.hlsl`, compiled as `cs_5_0` and later. GLSL has `<Class>.comp` with `layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;` and a `main` that hands the function its numbers. The Metal Shading Language has `<Class>.comp.metal` with `kernel void compute_main(...)`; it has no word for the threads of a group, which a program names when it runs the groups.
 - **The file of the shader has one stage, `Compute`**, with the threads of a group (`ShaderStageInfo.GroupSizeX`, `GroupSizeY`, `GroupSizeZ`), its entry point and its program. A program for Metal takes the threads of a group from there (`dispatchThreadgroups:threadsPerThreadgroup:`).
 
@@ -1020,6 +1020,102 @@ public class Blur : Shader
 Reading a texel of a written texture is as for the other functions: for Direct3D, OpenGL ES and Metal one number of 32 bits alone.
 
 **What was tried.** Every compiler compiles the compute functions of the tests (`Tests/Shaders/Compute`: fxc for HLSL 5.0 and 5.1, dxc for 6.0 and later for Direct3D and for Vulkan, glslang and the OpenGL driver for every version of GLSL and GLSL ES that has them, glslc, and Apple's compiler for every version of the Metal Shading Language), and the threads of a group, the bindings and the formats of the written textures are compared with what fxc and dxc list, with the SPIR-V, and with what the driver and Metal report. **A compute function was run on a device of every API** (`Tests/Shaders/ComputeRun`): 32 threads in four groups read a constant buffer, loose constants, a buffer of elements and a texture and write two buffers and three textures, and every value that is read back is compared with what the test computes from the C# of the shader. It ran on an NVIDIA GeForce RTX 3060 with Direct3D 11 (the programs of both fxc) and Direct3D 12 (fxc and dxc), Vulkan 1.0 to 1.4 (from HLSL and from GLSL and GLSL ES, with the validation layer on), OpenGL 4.3 to 4.6 and OpenGL ES 3.1 and 3.2, and on an Apple M6 with every version of the Metal Shading Language from 1.2 on, under the checks of Metal. On the Mac a compute function also wrote a texture of three dimensions and an array of textures; on the other devices only textures of two dimensions were written.
+
+### Geometry functions
+
+A geometry function runs between the vertex function and the pixel function of its shader, once for each primitive that is drawn: it reads the vertices of that primitive as the vertex function returned them, and appends the vertices of the primitives that are drawn in its place, none included. It is a stage of the targets `hlsl` and `glsl`. Metal has no such stage.
+
+```csharp
+[VertexOutPixelIn]
+public struct Moved
+{
+    [Position] public Float4 Position;
+    [Color] public Float4 Color;
+}
+
+[ShaderEmit]
+public class Outline : Shader
+{
+    public Float4x4 WorldViewProjection;
+
+    [Vertex]
+    public Moved Vertex(Corner input)
+    {
+        Moved output;
+        output.Position = Mul(new Float4(input.Position, 1f), WorldViewProjection);
+        output.Color = input.Color;
+        return output;
+    }
+
+    // The three sides of each triangle, as one strip of lines.
+    [Geometry(MaxVertexCount = 4)]
+    public void Geometry([ArrayLength(3)] Moved[] input, LineStream<Moved> output)
+    {
+        output.Append(input[0]);
+        output.Append(input[1]);
+        output.Append(input[2]);
+        output.Append(input[0]);
+        output.RestartStrip();
+    }
+
+    [Pixel]
+    public Float4 Pixel(Moved input)
+    {
+        return input.Color;
+    }
+}
+```
+
+- **`[Geometry(MaxVertexCount = n)]` marks the geometry function and says the most vertices one run of it appends**, 1 to 1024. What a run appends beyond it is not drawn: Direct3D drops it, and OpenGL says it may have no effect. The names are those of HLSL. A class has one geometry function, and a shader with one has a vertex function too; an override may leave the attributes to the method it overrides.
+- **The function returns nothing and takes two or three parameters**, in any order:
+
+| Parameter | What it is | HLSL | GLSL |
+|---|---|---|---|
+| `[ArrayLength(n)] T[]` | the vertices of the primitive, where `T` is the struct the vertex function returns | `triangle T input[3]` | `gl_in[i].gl_Position` and an array for each other value (`in vec4 io_COLOR0[];`), which `main` makes the array of |
+| `PointStream<T>`, `LineStream<T>` or `TriangleStream<T>` | what the function appends to, where `T` is a struct marked `[VertexOutPixelIn]`: what the pixel function reads | `inout TriangleStream<T> output` | no parameter: `layout(triangle_strip, max_vertices = n) out;` |
+| `[PrimitiveId] uint` (optional) | the number of the primitive among those that are drawn, from 0 | `SV_PrimitiveID` | `gl_PrimitiveIDIn` |
+
+- **The length of the array says the primitive the function reads**, as HLSL says it:
+
+| `[ArrayLength]` | The primitive | HLSL | GLSL | A program draws |
+|---|---|---|---|---|
+| 1 | a point | `point` | `points` | points |
+| 2 | a line | `line` | `lines` | lines or a strip of lines |
+| 3 | a triangle | `triangle` | `triangles` | triangles or a strip of triangles |
+| 4 | a line with the two points beside it | `lineadj` | `lines_adjacency` | lines with adjacency |
+| 6 | a triangle with the three points beside it | `triangleadj` | `triangles_adjacency` | triangles with adjacency |
+
+- **The stream says what is drawn**: `PointStream<T>` points, `LineStream<T>` strips of lines, `TriangleStream<T>` strips of triangles. `Append(vertex)` appends a vertex to the strip, and `RestartStrip()` ends the strip, so that the next vertex begins a new one; three triangles that share nothing are three vertices and `RestartStrip()`, three times. A stream is the parameter of the geometry function and nothing else: it is not handed to another function, kept in a local or a field, or returned.
+- **What it appends need not be what it reads.** The struct of the stream is what the pixel function reads, so each value the pixel function reads is one of that struct, with the same type, and it may be another struct than the vertex function returns. The array is always one of the struct the vertex function returns.
+- **It reads what a shader has**: constants, constant buffers, textures (with `SampleLevel` or `Load`) and samplers, and it calls the functions of the shader. A buffer of elements and a texture that is written are in it what they are in a vertex function ("Buffers of elements and textures a shader writes").
+- **What is written**: HLSL has the function with `[maxvertexcount(n)]` in `<Class>.hlsl`, compiled as `gs_4_0` and later. GLSL has a source of its own, `<Class>.geom`, with the two `layout` lines and a `main` that makes the array of the vertices and calls the function; `Append(v)` is a call of a function of that source, `cs2x_append`, which sets what the stage writes and calls `EmitVertex()`, and `RestartStrip()` is `EndPrimitive()`. The vertex stage writes its values under the names it always has (`io_COLOR0`), and what the geometry stage writes has names of its own (`go_COLOR0`), which the pixel stage of such a shader reads.
+- **The file of the shader has three stages, the geometry function between the two others**, with its entry point and its program, the primitive it reads (`ShaderStageInfo.InputPrimitive`), what it writes (`OutputPrimitive`: `Points`, `LineStrip` or `TriangleStrip`) and the most vertices of a run (`MaxVertices`). A program draws with the primitives the function reads, which it takes from there.
+
+**Which builds have geometry functions.** A version or an API without them is an error that names it (CS2X1054), and a build for Metal one of the C# compiler, since the Metal core library has neither the attribute nor the streams (a source for all three languages has them inside `#if !CS2X_METAL`):
+
+| Graphics API | Geometry functions | With |
+|---|---|---|
+| Direct3D 10, 10.1, 11 and 12 | yes | HLSL 4.0 and later (`fxc` up to 5.1, `dxc` from 6.0 on) |
+| Direct3D 8 and 9 | no: their versions of HLSL end before 4.0 | |
+| Vulkan 1.0 and later | on a device with the feature `geometryShader`: only with `--target-extension vulkan-geometry` | HLSL 6.0 and later with `dxc`; GLSL 4.20 and later and GLSL ES 3.10 and later with `glslc` |
+| OpenGL 3.2 and later | yes | GLSL 1.50 and later |
+| OpenGL ES 3.2 | yes | GLSL ES 3.20 |
+| OpenGL ES 3.1 | by the extension `GL_EXT_geometry_shader`: only with `--target-extension gles-geometry` | GLSL ES 3.10 |
+| OpenGL before 3.2, OpenGL ES 2.0 and 3.0 | no | |
+| Metal | no: Metal has no geometry stage, and nothing emulates one | |
+
+**What a graphics API does not promise every device is refused when the shader is written** (CS2X8001 for HLSL, CS2X9001 for GLSL). No `--target-extension` turns one of these on yet:
+
+| Graphics API | One run appends | In a geometry function |
+|---|---|---|
+| Direct3D 10 to 12 | 1024 numbers: the vertices times the numbers of one | Direct3D 11: no buffer and no texture that is written (Direct3D 12 has both) |
+| Vulkan, from HLSL and from GLSL | 256 vertices and 1024 numbers (`maxGeometryOutputVertices`, `maxGeometryTotalOutputComponents`) | buffers that are read; none that is written (`vertexPipelineStoresAndAtomics`). From GLSL also not the size of a point (`shaderTessellationAndGeometryPointSize`) |
+| OpenGL | 256 vertices and 1024 numbers | no buffer of elements and no texture that is written |
+| OpenGL ES | 256 vertices and 1024 numbers | no buffer of elements, no texture that is written, and not the size of a point (`GL_EXT_geometry_point_size`) |
+
+**Not built yet**, each for a later step: a geometry function that runs several times for one primitive (`[instance(n)]`, `invocations`), one that says the layer or the viewport a primitive is drawn to, more than one stream, and a stream that is handed to another function.
+
+**What was tried.** Every compiler compiles the geometry functions of the tests (`Tests/Shaders/Geometry`, one for each primitive that is read and each kind of stream: fxc for HLSL 4.0 to 5.1, dxc for 6.0 and later for Direct3D and for Vulkan, glslang and the OpenGL driver for every version of GLSL and GLSL ES that has them, and glslc), and the primitives and the most vertices of the metadata are compared with what fxc lists and with the SPIR-V of both languages, which `spirv-val` checks. **A geometry function was drawn with on a device of every API that has one** (`Tests/Shaders/GeometryDraw`): the vertex function leaves the triangle beside the target, the geometry function moves it back by a constant of a constant buffer and appends a color and two more numbers, one of them the number of the primitive, and the pixel that is read back is the color the test computes from the C# of the shader. It drew on an NVIDIA GeForce RTX 3060 with Direct3D 10, 10.1, 11 (the programs of both fxc) and 12 (fxc and dxc), Vulkan 1.0 to 1.4 (from HLSL and from GLSL and GLSL ES, with the validation layer on), OpenGL 3.2 to 4.6 and OpenGL ES 3.2 (GLSL ES 3.20, and GLSL ES 3.10 with its extension); every row was also tried with a changed scene, where it read another color. Only triangles were drawn there: the functions that read points, lines and primitives with adjacency are compiled and not drawn with. No OpenGL ES 3.1 context was at hand: the driver gave one of OpenGL ES 3.2 for it.
 
 ### Graphics APIs
 
@@ -1146,10 +1242,11 @@ There are three kinds, and `cs2x targets` lists them all.
 | `gles-frag-depth` | `glsl-es-1.00` | a pixel function that writes the depth (`SV_Depth`) | `GL_EXT_frag_depth`: `gl_FragDepthEXT` |
 | `gles-draw-buffers` | `glsl-es-1.00` | a pixel function that writes more than one color | `GL_EXT_draw_buffers`: `gl_FragData[n]` |
 | `gles-texture-3d` | `glsl-es-1.00` | `Texture3D`, with `Sample`, `SampleBias`, and `SampleLevel` in what the vertex function runs | `GL_OES_texture_3D`: `sampler3D`, `texture3D`, `texture3DLod` |
+| `gles-geometry` | `glsl-es-3.10`, for OpenGL ES | a geometry function (`[Geometry]`; "Geometry functions") | `GL_EXT_geometry_shader`, in the geometry stage |
 | `opengl-texture-lod` | `glsl-1.10`, `glsl-1.20` | `SampleLevel` in what the pixel function runs, and `SampleGrad`, of a `Texture2D`, a `Texture3D` and a `TextureCube` | `GL_ARB_shader_texture_lod`: `texture2DLod`, `texture2DGradARB` and those of the other kinds |
 | `opengl-gpu-shader4` | `glsl-1.10`, `glsl-1.20` | `&`, `\|`, `^`, `~`, `<<`, `>>` of an `int`; `SV_VertexID` and `SV_InstanceID`; `Load` of a `Texture2D` and a `Texture3D` | `GL_EXT_gpu_shader4`: `gl_VertexID`, `gl_InstanceID`, `texelFetch2D`, `texelFetch3D` |
 
-**Features a device may lack** (targets `hlsl` and `glsl`): a type the graphics API computes with only on a device that has a feature for it. The compilers take such a shader without a word, and a device without the feature does not create it. Nothing in the shader differs with the name: the program has to ask the device for the feature before it loads the shader.
+**Features a device may lack** (targets `hlsl` and `glsl`): a type the graphics API computes with, or a function it runs, only on a device that has a feature for it. The compilers take such a shader without a word, and a device without the feature does not create it. Nothing in the shader differs with the name: the program has to ask the device for the feature before it loads the shader.
 
 | `--target-extension` | For | What it allows | The feature of the device |
 |---|---|---|---|
@@ -1157,6 +1254,7 @@ There are three kinds, and `cs2x targets` lists them all.
 | `d3d-int64` | `hlsl`, Direct3D with HLSL 6.0 and later | `long`, `ulong` | Direct3D 12: `Int64ShaderOps` |
 | `vulkan-double` | `hlsl` with `dxc`, and `glsl` with `glslc` | `double` | `shaderFloat64`, which the program also turns on when it makes the device |
 | `vulkan-int64` | `hlsl` with `dxc` | `long`, `ulong` | `shaderInt64`, the same way |
+| `vulkan-geometry` | `hlsl` with `dxc`, and `glsl` with `glslc` | a geometry function (`[Geometry]`; "Geometry functions") | `geometryShader`, the same way |
 
 - **They are the limits of GLSL ES 1.00.** Appendix A of its specification ("Limitations for ES 2.0") lists what OpenGL ES 2.0 hardware may refuse, and lets hardware take more "without the use of an extension": the language has no word for it, so CS2X has. WebGL 1 refuses all of it, and OpenGL ES 2.0 hardware may; the drivers of a desktop and glslang take all of it. A shader for WebGL 1 is built without these extensions.
 - **The errors are of the build, not of the code analyzers**: the same C# is built for versions that have all of it always, so nothing is reported while the code is written. A build for `glsl-es-1.00` reports every use at once, each with its file and line (CS2X9001), and nothing is written:

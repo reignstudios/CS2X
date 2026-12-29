@@ -249,6 +249,18 @@ internal sealed partial class GlslShaderWriter
             {
                 string name = Local(parameter.Name);
                 _parameters.Add(parameter, name);
+                if (ReferenceEquals(method, _w._geometryMethod))
+                {
+                    // GLSL has no value for the stream of a geometry function: a geometry shader has one, which EmitVertex() writes to.
+                    if (_w.IsGeometryStream(parameter)) continue;
+                    if (!first) signature.Append(", ");
+                    first = false;
+
+                    // The vertices of the primitive: "Moved input_[3]".
+                    if (parameter.Type.Kind == IRTypeKind.Array) signature.Append(_w.TypeName(parameter.Type.ElementType!)).Append(' ').Append(name).Append('[').Append(_w._geometryVertexCount.ToString(CultureInfo.InvariantCulture)).Append(']');
+                    else signature.Append(_w.TypeName(parameter.Type)).Append(' ').Append(name);
+                    continue;
+                }
                 if (!first) signature.Append(", ");
                 first = false;
                 if (parameter.RefKind == IRRefKind.Ref) signature.Append("inout ");
@@ -588,6 +600,9 @@ internal sealed partial class GlslShaderWriter
             {
                 IRLocalReference local => _arrayLengths.TryGetValue(local.Local, out int length) ? length : 0,
                 IRFieldAccess access => Attribute(access.Field.Attributes, "ArrayLength")?.Int32(0) ?? 0,
+
+                // The vertices a geometry function reads.
+                IRParameterReference parameter when ReferenceEquals(parameter.Parameter, _w._geometryVertices) => _w._geometryVertexCount,
                 _ => 0,
             };
         }
@@ -1337,6 +1352,12 @@ internal sealed partial class GlslShaderWriter
         private string Native(IRCall call)
         {
             IRMethod method = call.Method;
+            if (IsStream(method.DeclaringType))
+            {
+                // The stream of a geometry function: a vertex is appended by the function of the stage that sets its
+                // variables and calls EmitVertex(), and a strip ends with EndPrimitive().
+                return method.Name == "Append" ? $"{_w._appendName}({Bare(Expression(call.Arguments[0]))})" : "EndPrimitive()";
+            }
             string native = _w.NativeOf(method) ?? throw Error($"'{method.DeclaringType.Name}.{method.Name}' is extern and has no GLSL name.");
             native = _w.NativeInOldVersion(method, native, _location, Error);
             IReadOnlyList<IRExpression> arguments = call.Arguments;

@@ -280,6 +280,7 @@ internal static class ShaderDevices
         Assert.True(shader.TryGetProgram(ShaderStage.Pixel, out byte[] pixel));
         job.Append("vs ").Append(Save(directory, "vertex.bin", vertex)).Append('\n');
         job.Append("ps ").Append(Save(directory, "pixel.bin", pixel)).Append('\n');
+        if (shader.TryGetProgram(ShaderStage.Geometry, out byte[] geometry)) job.Append("gs ").Append(Save(directory, "geometry.bin", geometry)).Append('\n');
         foreach (ShaderElement input in metadata.VertexInputs)
         {
             job.Append("input ").Append(input.Semantic).Append(' ').Append(Number(input.SemanticIndex)).Append(' ').Append(Number(input.Type.ComponentCount)).Append(' ').Append(Number(input.Offset)).Append('\n');
@@ -369,6 +370,11 @@ internal static class ShaderDevices
         Assert.True(metadata.TryGetStage(ShaderStage.Pixel, out ShaderStageInfo pixelStage));
         job.Append("vs ").Append(vertexStage.EntryPoint).Append(' ').Append(Save(directory, "vertex.spv", vertex)).Append('\n');
         job.Append("ps ").Append(pixelStage.EntryPoint).Append(' ').Append(Save(directory, "pixel.spv", pixel)).Append('\n');
+        if (metadata.TryGetStage(ShaderStage.Geometry, out ShaderStageInfo geometryStage))
+        {
+            Assert.True(shader.TryGetProgram(ShaderStage.Geometry, out byte[] geometry));
+            job.Append("gs ").Append(geometryStage.EntryPoint).Append(' ').Append(Save(directory, "geometry.spv", geometry)).Append('\n');
+        }
         foreach (ShaderElement input in metadata.VertexInputs)
         {
             Assert.True(input.Location >= 0, "The vertex input " + input.Name + " has no location.");
@@ -509,6 +515,7 @@ internal static class ShaderDevices
             // For OpenGL the program of a stage is its source, which the driver compiles.
             Vertex = Encoding.UTF8.GetString(vertex),
             Fragment = Encoding.UTF8.GetString(pixel),
+            Geometry = shader.TryGetProgram(ShaderStage.Geometry, out byte[] geometry) ? Encoding.UTF8.GetString(geometry) : null,
             Stride = stride,
             Vertices = vertices,
             Count = 3,

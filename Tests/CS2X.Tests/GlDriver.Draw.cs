@@ -9,6 +9,9 @@ internal sealed class GlDrawRequest
     public string Vertex { get; init; } = "";
     public string Fragment { get; init; } = "";
 
+    /// <summary>The source of the geometry stage, where the shader has one.</summary>
+    public string? Geometry { get; init; }
+
     /// <summary>The elements of the vertex stream, of 32-bit floats: the name of the input, its number, its components and where it starts.</summary>
     public List<(string Name, int Location, int Components, int Offset)> Inputs { get; } = new();
 
@@ -78,9 +81,11 @@ internal sealed partial class GlDriver
         uint program = 0;
         try
         {
-            foreach ((string source, int kind, string name) in new[] { (request.Vertex, VertexShader, "vertex"), (request.Fragment, FragmentShader, "fragment") })
+            foreach ((string? source, int kind, string name) in new[] { (request.Vertex, VertexShader, "vertex"), (request.Geometry, GeometryShader, "geometry"), (request.Fragment, FragmentShader, "fragment") })
             {
+                if (source == null) continue;
                 uint shader = _createShader(kind);
+                if (shader == 0) return new GlDrawResult { Unavailable = $"the OpenGL context ({Version}) makes no {name} shader" };
                 shaders.Add(shader);
                 byte[] bytes = Encoding.UTF8.GetBytes(source);
                 GCHandle pinned = GCHandle.Alloc(bytes, GCHandleType.Pinned);

@@ -130,6 +130,19 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
         /// <summary>What a program gives a shader that is no constant: a texture, a sampler, a buffer of elements.</summary>
         private static bool IsResource(ITypeSymbol type) => IsTexture(type) || IsSampler(type) || IsBuffer(type) || IsWrittenTexture(type);
 
+        /// <summary>What a geometry function writes its vertices to: a parameter of that function and nothing else.</summary>
+        private static bool IsStream(ITypeSymbol type) => InCS2X(type) && type.Name is "PointStream" or "LineStream" or "TriangleStream";
+
+        /// <summary>True for a method that is marked with a stage, or overrides one that is: an override may leave the attributes to what it overrides.</summary>
+        private static bool IsOrOverrides(IMethodSymbol method, string stage)
+        {
+            for (IMethodSymbol? each = method; each != null; each = each.OverriddenMethod)
+            {
+                if (Has(each, stage)) return true;
+            }
+            return false;
+        }
+
         /// <summary>What a texel of a texture that is written is to a shader: four numbers, or one.</summary>
         private static bool IsTexel(ITypeSymbol type)
         {
@@ -211,7 +224,7 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
         // -----------------------------------------------------------------------------------------
 
         /// <summary>Reports a type that nothing in a shader can have. <paramref name="role"/> is what it is the type of.</summary>
-        private void CheckType(Action<Diagnostic> report, ITypeSymbol? type, Location location, string role, bool arrayAllowed = false, bool resourceAllowed = false)
+        private void CheckType(Action<Diagnostic> report, ITypeSymbol? type, Location location, string role, bool arrayAllowed = false, bool resourceAllowed = false, bool streamAllowed = false)
         {
             if (type == null || type.TypeKind is TypeKind.TypeParameter or TypeKind.Error) return;
             string name = type.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat);
@@ -288,6 +301,22 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
             if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T })
             {
                 report(Diagnostic.Create(Rules.ShaderType, location, name, "HLSL has no value that may be missing"));
+                return;
+            }
+            if (IsStream(type))
+            {
+                if (!streamAllowed)
+                {
+                    report(Diagnostic.Create(Rules.ShaderMember, location, name, $"what a geometry function writes its vertices to cannot be the type of a {role}: it is a parameter of the geometry function, a method marked [Geometry], and nothing else"));
+                    return;
+                }
+                if (type is INamedTypeSymbol { TypeArguments.Length: 1 } stream && stream.TypeArguments[0] is { TypeKind: not (TypeKind.TypeParameter or TypeKind.Error) } vertex
+                    && !(vertex.TypeKind == TypeKind.Struct && Has(vertex, "VertexOutPixelIn")))
+                {
+                    report(Diagnostic.Create(Rules.ShaderType, location, vertex.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat),
+                        "a vertex a geometry function writes is what the pixel function reads: a struct marked [VertexOutPixelIn]"));
+                }
+                Requires(report, type, location, $"'{name}'");
                 return;
             }
             if (IsResource(type) && !resourceAllowed)
@@ -373,7 +402,7 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
         private static void CheckStages(SymbolAnalysisContext context, INamedTypeSymbol type, Location location)
         {
             var marked = new HashSet<string>(StringComparer.Ordinal);
-            foreach (string stage in new[] { "Vertex", "Pixel", "Compute" })
+            foreach (string stage in new[] { "Vertex", "Pixel", "Compute", "Geometry" })
             {
                 var found = new List<IMethodSymbol>();
                 for (INamedTypeSymbol? each = type; each != null; each = each.BaseType)
@@ -400,6 +429,11 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
             {
                 context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, location, type.Name,
                     "the shader is marked [ShaderEmit] and has no method marked [Vertex], [Pixel] or [Compute], so there is nothing to write"));
+            }
+            if (marked.Contains("Geometry") && !marked.Contains("Vertex") && !marked.Contains("Compute"))
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, location, type.Name,
+                    "the shader has a geometry function and no vertex function. A geometry function reads the vertices the vertex function of its shader returns: write that function in the shader too"));
             }
             if (marked.Contains("Compute") && marked.Count > 1)
             {
@@ -462,6 +496,80 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
                 if (!right) ReportParameter(isNumber ? "[GroupIndex] is for a uint that is passed by value" : $"[{kind}] is for a UInt3 that is passed by value");
                 if (!seen.Add(kind)) ReportParameter($"another parameter of the function is [{kind}] already");
             }
+        }
+
+        /// <summary>How many vertices the primitive has that a geometry function reads, which the length of its array says: a point, a line, a triangle, a line with the two points beside it, a triangle with the three points beside it.</summary>
+        private static readonly int[] PrimitiveVertices = { 1, 2, 3, 4, 6 };
+
+        /// <summary>The most vertices one run of a geometry function appends: no graphics API takes more numbers than this from one run, and a vertex is one number at least.</summary>
+        private const int MostVertices = 1024;
+
+        /// <summary>
+        /// A geometry function returns nothing, says the most vertices one run appends, and
+        /// takes the vertices of one primitive, the stream it writes to and, where it wants it,
+        /// the number of the primitive.
+        /// </summary>
+        private void CheckGeometry(SymbolAnalysisContext context, IMethodSymbol method, Location location)
+        {
+            void Report(string problem) => context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, location, method.Name, problem));
+
+            AttributeData attribute = Attribute(method, "Geometry")!;
+            if (attribute.AttributeClass is { } declared) Requires(context.ReportDiagnostic, declared, location, "A geometry function ([Geometry])");
+            if (!method.ReturnsVoid) Report("a geometry function returns nothing: the vertices it makes it appends to its stream");
+
+            object? most = null;
+            foreach (KeyValuePair<string, TypedConstant> argument in attribute.NamedArguments)
+            {
+                if (argument.Key == "MaxVertexCount") most = argument.Value.Value;
+            }
+            if (most is not int count)
+            {
+                Report("a geometry function says the most vertices one run of it appends: [Geometry(MaxVertexCount = n)]");
+            }
+            else if (count < 1 || count > MostVertices)
+            {
+                Report($"[Geometry(MaxVertexCount = {count})] is not a number of vertices a run can append: it is 1 at least and {MostVertices} at most, which is more than any graphics API takes from one run of a function that writes more than a position");
+            }
+
+            int vertices = 0;
+            int streams = 0;
+            int numbers = 0;
+            foreach (IParameterSymbol parameter in method.Parameters)
+            {
+                Location at = parameter.Locations.Length > 0 ? parameter.Locations[0] : location;
+                void ReportParameter(string problem) => context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, at, parameter.Name, problem));
+
+                if (parameter.Type is IArrayTypeSymbol array)
+                {
+                    vertices++;
+                    if (parameter.RefKind != RefKind.None || array.Rank != 1 || array.ElementType.TypeKind != TypeKind.Struct || !Has(array.ElementType, "VertexOutPixelIn"))
+                    {
+                        ReportParameter("the vertices a geometry function reads are an array, passed by value, of what the vertex function returns: a struct marked [VertexOutPixelIn]");
+                    }
+                    if (Attribute(parameter, "ArrayLength") is not { ConstructorArguments.Length: 1 } length || length.ConstructorArguments[0].Value is not int n || System.Array.IndexOf(PrimitiveVertices, n) < 0)
+                    {
+                        ReportParameter("the array of the vertices says which primitive the geometry function reads, by its length: [ArrayLength(1)] is a point, 2 a line, 3 a triangle, 4 a line with the two points beside it and 6 a triangle with the three points beside it");
+                    }
+                }
+                else if (IsStream(parameter.Type))
+                {
+                    streams++;
+                    if (parameter.RefKind != RefKind.None) ReportParameter("what a geometry function writes its vertices to is passed by value");
+                    CheckType(context.ReportDiagnostic, parameter.Type, at, "parameter", streamAllowed: true);
+                }
+                else if (Has(parameter, "PrimitiveId"))
+                {
+                    numbers++;
+                    if (parameter.RefKind != RefKind.None || parameter.Type.SpecialType != SpecialType.System_UInt32) ReportParameter("[PrimitiveId] is for a uint that is passed by value");
+                }
+                else
+                {
+                    ReportParameter("a parameter of a geometry function is the vertices it reads (an array with [ArrayLength]), what it writes to (a PointStream, a LineStream or a TriangleStream) or a uint marked [PrimitiveId]");
+                }
+            }
+            if (vertices != 1) Report("a geometry function reads the vertices of one primitive: one parameter that is an array of what the vertex function returns, with [ArrayLength]");
+            if (streams != 1) Report("a geometry function writes to one stream: one parameter that is a PointStream, a LineStream or a TriangleStream");
+            if (numbers > 1) Report("more than one parameter of the function is [PrimitiveId]");
         }
 
         private void CheckStageStruct(SymbolAnalysisContext context, INamedTypeSymbol type)
@@ -630,9 +738,14 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
             if (!method.IsImplicitlyDeclared)
             {
                 if (!method.ReturnsVoid) CheckType(context.ReportDiagnostic, method.ReturnType, location, "return value");
+                bool ofGeometry = IsOrOverrides(method, "Geometry");
                 foreach (IParameterSymbol parameter in method.Parameters)
                 {
-                    if (parameter.Locations.Length > 0) CheckType(context.ReportDiagnostic, parameter.Type, parameter.Locations[0], "parameter");
+                    if (parameter.Locations.Length == 0) continue;
+
+                    // The vertices a geometry function reads and what it writes to are checked with the function.
+                    if (ofGeometry && (parameter.Type.TypeKind == TypeKind.Array || IsStream(parameter.Type))) continue;
+                    CheckType(context.ReportDiagnostic, parameter.Type, parameter.Locations[0], "parameter");
                 }
             }
 
@@ -655,13 +768,37 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
                     }
                 }
             }
-            if (!vertex && !pixel && !compute) return;
+            bool geometry = Has(method, "Geometry");
+            if (!IsOrOverrides(method, "Geometry"))
+            {
+                // What only a geometry function is told and reads.
+                foreach (IParameterSymbol parameter in method.Parameters)
+                {
+                    if (parameter.Locations.Length == 0) continue;
+                    if (Has(parameter, "PrimitiveId"))
+                    {
+                        context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, parameter.Locations[0], parameter.Name,
+                            "[PrimitiveId] is for a parameter of a geometry function, a method marked [Geometry]"));
+                    }
+                    if (Has(parameter, "ArrayLength"))
+                    {
+                        context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, parameter.Locations[0], parameter.Name,
+                            "[ArrayLength] on a parameter is for the vertices a geometry function reads, a method marked [Geometry]"));
+                    }
+                }
+            }
+            if (!vertex && !pixel && !compute && !geometry) return;
             string name = method.Name;
             void Report(string problem) => context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, location, name, problem));
 
             if (vertex && pixel)
             {
                 Report("a method is the vertex function or the pixel function of a shader, not both");
+                return;
+            }
+            if (geometry && (vertex || pixel || compute))
+            {
+                Report("a method is the function of one stage of a shader: a geometry function is no other function as well");
                 return;
             }
             if (compute && (vertex || pixel))
@@ -671,7 +808,7 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
             }
             if (!IsShader(method.ContainingType) || method.IsStatic)
             {
-                Report($"[{(vertex ? "Vertex" : pixel ? "Pixel" : "Compute")}] is for a method of a shader (a class that derives from CS2X.Shader) that is not static");
+                Report($"[{(vertex ? "Vertex" : pixel ? "Pixel" : compute ? "Compute" : "Geometry")}] is for a method of a shader (a class that derives from CS2X.Shader) that is not static");
                 return;
             }
             if (method.IsGenericMethod)
@@ -682,6 +819,11 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
             if (compute)
             {
                 CheckCompute(context, method, location);
+                return;
+            }
+            if (geometry)
+            {
+                CheckGeometry(context, method, location);
                 return;
             }
 

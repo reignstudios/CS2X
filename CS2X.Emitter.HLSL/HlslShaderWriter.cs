@@ -164,6 +164,7 @@ internal sealed partial class HlslShaderWriter
     private Function? _vertex;
     private Function? _pixel;
     private Function? _compute;
+    private Function? _geometry;
     private IRMethod? _vertexMethod;
     private IRMethod? _pixelMethod;
     private IRMethod? _computeMethod;
@@ -238,6 +239,7 @@ internal sealed partial class HlslShaderWriter
         ReadInitializers();
 
         if (_vertexMethod != null) _vertex = Require(_vertexMethod);
+        if (_geometryMethod != null) _geometry = Require(_geometryMethod);
         if (_pixelMethod != null) _pixel = Require(_pixelMethod);
         if (_computeMethod != null) _compute = Require(_computeMethod);
 
@@ -260,6 +262,9 @@ internal sealed partial class HlslShaderWriter
 
     /// <summary>A buffer of elements of the core library: StructuredBuffer&lt;T&gt;, RWStructuredBuffer&lt;T&gt;.</summary>
     private static bool IsElements(IRType type) => type.Kind == IRTypeKind.Struct && type.TypeArguments.Count == 1 && type.NativeName is "StructuredBuffer" or "RWStructuredBuffer";
+
+    /// <summary>What a geometry function writes its vertices to: PointStream&lt;T&gt;, LineStream&lt;T&gt;, TriangleStream&lt;T&gt;.</summary>
+    private static bool IsStream(IRType type) => type.Kind == IRTypeKind.Struct && type.TypeArguments.Count == 1 && type.NativeName is "PointStream" or "LineStream" or "TriangleStream";
 
     /// <summary>A texture of the core library that is written: RWTexture2D&lt;T&gt; and the like.</summary>
     private static bool IsImage(IRType type) => type.Kind == IRTypeKind.Struct && type.TypeArguments.Count == 1 && type.NativeName is "RWTexture2D" or "RWTexture3D" or "RWTexture2DArray";
@@ -498,6 +503,15 @@ internal sealed partial class HlslShaderWriter
                 _computeMethod = method;
                 _computeMarked = marked;
             }
+            if (Has(marked.Attributes, "Geometry"))
+            {
+                if (_geometryMethod != null && !ReferenceEquals(_geometryMethod, method))
+                {
+                    throw Error($"'{_geometryMethod.Name}' and '{method.Name}' are both marked [Geometry]. A shader has one geometry function.");
+                }
+                _geometryMethod = method;
+                _geometryMarked = marked;
+            }
         }
         if (_vertexMethod == null && _pixelMethod == null && _computeMethod == null)
         {
@@ -507,13 +521,168 @@ internal sealed partial class HlslShaderWriter
         {
             throw Error($"it has a compute function ('{_computeMethod.Name}') and a vertex or a pixel function. A compute function draws nothing and is a pipeline by itself: write it in a shader of its own.");
         }
-        foreach (IRMethod? method in new[] { _vertexMethod, _pixelMethod, _computeMethod })
+        if (_geometryMethod != null && _vertexMethod == null)
+        {
+            throw Error($"it has a geometry function ('{_geometryMethod.Name}') and no vertex function. A geometry function reads the vertices the vertex function of its shader returns: write that function in the shader too.");
+        }
+        foreach (IRMethod? method in new[] { _vertexMethod, _pixelMethod, _computeMethod, _geometryMethod })
         {
             if (method == null) continue;
             if (method.IsAbstract || method.Body == null) throw Error($"the stage function '{method.Name}' has no body in this class.");
             if (method.IsStatic || method.DeclaringType.Kind != IRTypeKind.Class) throw Error($"the stage function '{method.Name}' must be a method of the shader, not a static one.");
         }
         if (_computeMethod != null) ReadCompute(_computeMethod);
+        if (_geometryMethod != null) ReadGeometry(_geometryMethod);
+    }
+
+    // ---- The geometry function -------------------------------------------------------------------
+
+    private IRMethod? _geometryMethod;
+
+    /// <summary>The method that is marked [Geometry], which an override need not repeat the attributes of.</summary>
+    private IRMethod? _geometryMarked;
+
+    /// <summary>The most vertices one run of the geometry function appends.</summary>
+    private int _maxVertexCount;
+
+    /// <summary>The parameter the geometry function reads the vertices of its primitive from, and how many those are.</summary>
+    private IRParameter? _geometryVertices;
+
+    private int _geometryVertexCount;
+
+    /// <summary>The parameter the geometry function writes its vertices to.</summary>
+    private IRParameter? _geometryStream;
+
+    /// <summary>The numbers one run of a geometry function writes at most, vertices times the numbers of one: what Direct3D takes, and what Vulkan promises every device (maxGeometryTotalOutputComponents).</summary>
+    private const int GeometryNumbers = 1024;
+
+    /// <summary>The vertices one run of a geometry function writes that Vulkan promises every device (maxGeometryOutputVertices).</summary>
+    private const int VulkanGeometryVertices = 256;
+
+    /// <summary>The attributes of a parameter of the geometry function: an override need not repeat those of what it overrides.</summary>
+    private IReadOnlyList<IRAttribute> GeometryAttributes(IRParameter parameter)
+    {
+        if (parameter.Attributes.Count == 0 && _geometryMarked != null && parameter.Index < _geometryMarked.Parameters.Count) return _geometryMarked.Parameters[parameter.Index].Attributes;
+        return parameter.Attributes;
+    }
+
+    /// <summary>The primitive a geometry function reads, by the number of its vertices, and what HLSL calls it.</summary>
+    private static (ShaderPrimitive Primitive, string Word) PrimitiveOf(int vertices) => vertices switch
+    {
+        1 => (ShaderPrimitive.Points, "point"),
+        2 => (ShaderPrimitive.Lines, "line"),
+        3 => (ShaderPrimitive.Triangles, "triangle"),
+        4 => (ShaderPrimitive.LinesAdjacency, "lineadj"),
+        6 => (ShaderPrimitive.TrianglesAdjacency, "triangleadj"),
+        _ => (ShaderPrimitive.None, "")
+    };
+
+    /// <summary>What a geometry function writes, by the type of its stream.</summary>
+    private static ShaderPrimitive PrimitiveOf(IRType stream) => stream.NativeName switch
+    {
+        "PointStream" => ShaderPrimitive.Points,
+        "LineStream" => ShaderPrimitive.LineStrip,
+        _ => ShaderPrimitive.TriangleStrip
+    };
+
+    /// <summary>
+    /// The geometry function: the version has one (HLSL 4.0 is the language of Direct3D 10,
+    /// the first with geometry functions), it returns nothing, it says the most vertices of a
+    /// run, and it takes the vertices of one primitive, as the vertex function returns them,
+    /// and the stream it writes to. Vulkan runs a geometry function only on a device with the
+    /// feature for it, so there the build has to name the extension.
+    /// </summary>
+    private void ReadGeometry(IRMethod method)
+    {
+        if (!_version.IsAtLeast(4, 0))
+        {
+            throw Error($"it has a geometry function ('{method.Name}'). HLSL {_version.Name} has none: HLSL 4.0 is the first that has.");
+        }
+        if (_api == ShaderApi.Vulkan && !_extensions.Contains(HlslExtensions.VulkanGeometry))
+        {
+            throw Error($"it has a geometry function ('{method.Name}'). Vulkan runs one only on a device that has the feature geometryShader, which not all graphics hardware has. Draw without one, or {HlslExtensions.Hint(HlslExtensions.VulkanGeometry)}");
+        }
+        if (method.ReturnType.Kind != IRTypeKind.Void)
+        {
+            throw Error($"the geometry function '{method.Name}' returns a value. A geometry function returns nothing: the vertices it makes it appends to its stream.");
+        }
+
+        IRAttribute attribute = Attribute(_geometryMarked!.Attributes, "Geometry")!;
+        _maxVertexCount = attribute.NamedArguments.TryGetValue("MaxVertexCount", out object? most) && most is int count ? count : 0;
+        if (_maxVertexCount < 1)
+        {
+            throw Error($"the geometry function '{method.Name}' does not say the most vertices one run of it appends: [Geometry(MaxVertexCount = n)], with n 1 at least.");
+        }
+
+        IRParameter? number = null;
+        foreach (IRParameter parameter in method.Parameters)
+        {
+            IReadOnlyList<IRAttribute> attributes = GeometryAttributes(parameter);
+            if (parameter.Type.Kind == IRTypeKind.Array)
+            {
+                int vertices = Attribute(attributes, "ArrayLength")?.Int32(0) ?? 0;
+                if (_geometryVertices != null) throw Error($"the geometry function '{method.Name}' has more than one array. It reads the vertices of one primitive.");
+                if (parameter.RefKind != IRRefKind.None || PrimitiveOf(vertices).Primitive == ShaderPrimitive.None)
+                {
+                    throw Error($"parameter '{parameter.Name}' of the geometry function '{method.Name}' is the vertices it reads: an array that is passed by value and says its primitive by its length, [ArrayLength(1)] for a point, 2 for a line, 3 for a triangle, 4 for a line with the two points beside it and 6 for a triangle with the three points beside it.");
+                }
+                if (!ReferenceEquals(parameter.Type.ElementType, _vertexMethod!.ReturnType))
+                {
+                    throw Error($"the geometry function '{method.Name}' reads vertices of '{parameter.Type.ElementType?.Name}', and the vertex function '{_vertexMethod.Name}' returns '{_vertexMethod.ReturnType.Name}'. A geometry function reads the vertices as the vertex function returns them: the array is one of that struct.");
+                }
+                _geometryVertices = parameter;
+                _geometryVertexCount = vertices;
+            }
+            else if (IsStream(parameter.Type))
+            {
+                if (_geometryStream != null) throw Error($"the geometry function '{method.Name}' has more than one stream. It writes to one.");
+                IRType vertex = parameter.Type.TypeArguments[0];
+                if (parameter.RefKind != IRRefKind.None || vertex.Kind != IRTypeKind.Struct || vertex.NativeName != null || !Has(vertex.Attributes, "VertexOutPixelIn"))
+                {
+                    throw Error($"parameter '{parameter.Name}' of the geometry function '{method.Name}' is what it writes its vertices to: a stream, passed by value, of what the pixel function reads, a struct marked [VertexOutPixelIn].");
+                }
+                _geometryStream = parameter;
+            }
+            else if (Has(attributes, "PrimitiveId"))
+            {
+                bool right = parameter.RefKind == IRRefKind.None && parameter.Type.Kind == IRTypeKind.Primitive && parameter.Type.Primitive == IRPrimitive.UInt32;
+                if (!right || number != null) throw Error($"parameter '{parameter.Name}' of the geometry function '{method.Name}' is [PrimitiveId], which is one uint that is passed by value.");
+                number = parameter;
+            }
+            else
+            {
+                throw Error($"parameter '{parameter.Name}' of the geometry function '{method.Name}' is neither the vertices it reads (an array with [ArrayLength]), nor what it writes to (a PointStream, a LineStream or a TriangleStream), nor a uint marked [PrimitiveId].");
+            }
+        }
+        if (_geometryVertices == null) throw Error($"the geometry function '{method.Name}' reads no vertices: one of its parameters is an array of what the vertex function returns, with [ArrayLength].");
+        if (_geometryStream == null) throw Error($"the geometry function '{method.Name}' writes to nothing: one of its parameters is a PointStream, a LineStream or a TriangleStream.");
+
+        // What one run writes at most: every vertex is the numbers of its struct.
+        int numbers = 0;
+        int location = 0;
+        var elements = new List<ShaderElement>();
+        AddElements(_geometryStream.Type.TypeArguments[0], StageStruct.Interstage, elements, ref location);
+        foreach (ShaderElement element in elements) numbers += element.Type.ComponentCount;
+        string written = $"[Geometry(MaxVertexCount = {_maxVertexCount})]";
+        if (_api == ShaderApi.Vulkan && _maxVertexCount > VulkanGeometryVertices)
+        {
+            throw Error($"the geometry function '{method.Name}' has {written}. Vulkan promises every device {VulkanGeometryVertices} vertices from one run of a geometry function (maxGeometryOutputVertices); more work only on a device with a higher limit, and CS2X has no extension for it yet. Append fewer vertices.");
+        }
+        if ((long)_maxVertexCount * numbers > GeometryNumbers)
+        {
+            string limit = _api == ShaderApi.Vulkan
+                ? $"Vulkan promises every device {GeometryNumbers} numbers from one run of a geometry function (maxGeometryTotalOutputComponents); more work only on a device with a higher limit, and CS2X has no extension for it yet"
+                : $"Direct3D takes {GeometryNumbers} numbers at most from one run of a geometry function";
+            throw Error($"the geometry function '{method.Name}' has {written}, and a vertex it writes ('{_geometryStream.Type.TypeArguments[0].Name}') is {numbers} numbers: {(long)_maxVertexCount * numbers} numbers a run. {limit}. Append fewer vertices, or write less for each.");
+        }
+    }
+
+    /// <summary>What stands in front of a parameter of the geometry function, and what behind it: the primitive and the length of the vertices, "inout" for the stream, the semantic of the number of the primitive.</summary>
+    private (string Before, string After) GeometryParameter(IRParameter parameter)
+    {
+        if (ReferenceEquals(parameter, _geometryVertices)) return (PrimitiveOf(_geometryVertexCount).Word + " ", "[" + _geometryVertexCount.ToString(CultureInfo.InvariantCulture) + "]");
+        if (ReferenceEquals(parameter, _geometryStream)) return ("inout ", "");
+        return ("", " : SV_PrimitiveID");
     }
 
     /// <summary>The most threads a group has in Direct3D: in all and in each of the first two directions, and in the third (D3D11_CS_THREAD_GROUP_MAX_...).</summary>
@@ -594,6 +763,7 @@ internal sealed partial class HlslShaderWriter
         Mark(_vertex, ShaderStages.Vertex);
         Mark(_pixel, ShaderStages.Pixel);
         Mark(_compute, ShaderStages.Compute);
+        Mark(_geometry, ShaderStages.Geometry);
     }
 
     private void Mark(Function? entry, ShaderStages stage)
@@ -873,7 +1043,7 @@ internal sealed partial class HlslShaderWriter
     private void CheckStorage()
     {
         if (_api != ShaderApi.Vulkan) return;
-        foreach ((Function? entry, ShaderStages flag, string words) in new[] { (_vertex, ShaderStages.Vertex, "vertex"), (_pixel, ShaderStages.Pixel, "pixel"), (_compute, ShaderStages.Compute, "compute") })
+        foreach ((Function? entry, ShaderStages flag, string words) in new[] { (_vertex, ShaderStages.Vertex, "vertex"), (_geometry, ShaderStages.Geometry, "geometry"), (_pixel, ShaderStages.Pixel, "pixel"), (_compute, ShaderStages.Compute, "compute") })
         {
             if (entry == null) continue;
             foreach (bool image in new[] { false, true })
@@ -910,15 +1080,16 @@ internal sealed partial class HlslShaderWriter
         foreach (ShaderField field in written)
         {
             string what = field.Kind == FieldKind.Image ? "the texture" : "the buffer";
-            if (_api == ShaderApi.Vulkan && (field.Stages & (ShaderStages.Vertex | ShaderStages.Pixel)) != 0)
+            if (_api == ShaderApi.Vulkan && (field.Stages & (ShaderStages.Vertex | ShaderStages.Geometry | ShaderStages.Pixel)) != 0)
             {
-                string function = (field.Stages & ShaderStages.Vertex) != 0 ? "vertex" : "pixel";
-                string feature = (field.Stages & ShaderStages.Vertex) != 0 ? "vertexPipelineStoresAndAtomics" : "fragmentStoresAndAtomics";
+                string function = (field.Stages & ShaderStages.Vertex) != 0 ? "vertex" : (field.Stages & ShaderStages.Geometry) != 0 ? "geometry" : "pixel";
+                string feature = (field.Stages & (ShaderStages.Vertex | ShaderStages.Geometry)) != 0 ? "vertexPipelineStoresAndAtomics" : "fragmentStoresAndAtomics";
                 throw Error($"the {function} function uses {what} '{field.Name}', which a shader writes. Vulkan lets a {function} function use one only on a device with the feature {feature}, which not all graphics hardware has, and CS2X has no extension for it yet.{(field.Kind == FieldKind.Elements ? " A buffer the function only reads is a StructuredBuffer, which every device takes." : "")}");
             }
-            if (_api != ShaderApi.Vulkan && _apiVersion.Major == 11 && (field.Stages & ShaderStages.Vertex) != 0)
+            if (_api != ShaderApi.Vulkan && _apiVersion.Major == 11 && (field.Stages & (ShaderStages.Vertex | ShaderStages.Geometry)) != 0)
             {
-                throw Error($"the vertex function uses {what} '{field.Name}', which a shader writes. Direct3D 11 lets a pixel function write and no vertex function (that came with Direct3D 11.1); a vertex function writes in a build for Direct3D 12 (--target d3d-12).");
+                string function = (field.Stages & ShaderStages.Vertex) != 0 ? "vertex" : "geometry";
+                throw Error($"the {function} function uses {what} '{field.Name}', which a shader writes. Direct3D 11 lets a pixel function write and no {function} function (that came with Direct3D 11.1); a {function} function writes in a build for Direct3D 12 (--target d3d-12).");
             }
         }
 
@@ -1138,6 +1309,21 @@ internal sealed partial class HlslShaderWriter
         {
             stages.Add(new ShaderStageInfo { Stage = ShaderStage.Vertex, Program = stages.Count, EntryPoint = _vertex.Name, Profile = _version.VertexProfile, LanguageVersion = _version.VertexStandard.Version, Literals = Array.Empty<ShaderLiteral>() });
         }
+        if (_geometry != null)
+        {
+            stages.Add(new ShaderStageInfo
+            {
+                Stage = ShaderStage.Geometry,
+                Program = stages.Count,
+                EntryPoint = _geometry.Name,
+                Profile = _version.GeometryProfile,
+                LanguageVersion = _version.Standard.Version,
+                Literals = Array.Empty<ShaderLiteral>(),
+                MaxVertices = _maxVertexCount,
+                InputPrimitive = PrimitiveOf(_geometryVertexCount).Primitive,
+                OutputPrimitive = PrimitiveOf(_geometryStream!.Type)
+            });
+        }
         if (_pixel != null)
         {
             stages.Add(new ShaderStageInfo { Stage = ShaderStage.Pixel, Program = stages.Count, EntryPoint = _pixel.Name, Profile = _version.PixelProfile, LanguageVersion = _version.PixelStandard.Version, Literals = Array.Empty<ShaderLiteral>() });
@@ -1176,7 +1362,18 @@ internal sealed partial class HlslShaderWriter
             ConstantsBinding = _constantsBinding
         };
 
-        if (HasLocations && _vertexMethod != null && _pixelMethod != null) CheckInterstage(desc.VertexOutputs, Inputs(_pixelMethod, StageStruct.Interstage));
+        if (_geometryMethod != null && _pixelMethod != null)
+        {
+            // The pixel function reads what the geometry function appends.
+            var appended = new List<ShaderElement>();
+            int location = 0;
+            AddElements(_geometryStream!.Type.TypeArguments[0], StageStruct.Interstage, appended, ref location);
+            CheckInterstage(appended.ToArray(), Inputs(_pixelMethod, StageStruct.Interstage), "geometry function", "appends", always: true);
+        }
+        else if (HasLocations && _vertexMethod != null && _pixelMethod != null)
+        {
+            CheckInterstage(desc.VertexOutputs, Inputs(_pixelMethod, StageStruct.Interstage));
+        }
 
         var loose = new List<ShaderConstant>();
         var buffers = new List<ShaderConstantBuffer>();
@@ -1351,22 +1548,28 @@ internal sealed partial class HlslShaderWriter
     /// has to be where the vertex function writes it: anything else would be drawn with the
     /// values mixed up, and no compiler says so.
     /// </summary>
-    private void CheckInterstage(ShaderElement[] written, ShaderElement[] read)
+    private void CheckInterstage(ShaderElement[] written, ShaderElement[] read, string writer = "vertex function", string writes = "returns", bool always = false)
     {
         foreach (ShaderElement element in read)
         {
-            if (element.Location < 0) continue;
+            // A value the API keeps itself (SV_Position) is at no place of the program's.
+            if (element.Semantic.StartsWith("SV_", StringComparison.OrdinalIgnoreCase)) continue;
+            if (element.Location < 0 && !always) continue;
             string semantic = element.Semantic + element.SemanticIndex.ToString(CultureInfo.InvariantCulture);
-            int at = Array.FindIndex(written, each => each.Location >= 0 && each.SemanticIndex == element.SemanticIndex && each.Semantic.Equals(element.Semantic, StringComparison.OrdinalIgnoreCase));
+            int at = Array.FindIndex(written, each => each.SemanticIndex == element.SemanticIndex && each.Semantic.Equals(element.Semantic, StringComparison.OrdinalIgnoreCase));
             if (at < 0)
             {
-                throw Error($"the pixel function reads '{element.Name}' ({semantic}), which the vertex function does not return.");
+                throw Error($"the pixel function reads '{element.Name}' ({semantic}), which the {writer} does not {writes.TrimEnd('s')}.");
             }
             ShaderElement source = written[at];
-            if (source.Location != element.Location || source.Type != element.Type)
+            if (HasLocations && (source.Location != element.Location || source.Type != element.Type))
             {
-                throw Error($"for Vulkan the pixel function reads '{element.Name}' ({semantic}) as {element.Type} at location {element.Location}, and the vertex function returns it as {source.Type} at location {source.Location}: " +
+                throw Error($"for Vulkan the pixel function reads '{element.Name}' ({semantic}) as {element.Type} at location {element.Location}, and the {writer} {writes} it as {source.Type} at location {source.Location}: " +
                     "Vulkan hands a value over by its location, which is its place in the struct. Use one struct for both functions, or two with the same fields in the same order.");
+            }
+            if (source.Type != element.Type)
+            {
+                throw Error($"the pixel function reads '{element.Name}' ({semantic}) as {element.Type}, and the {writer} {writes} it as {source.Type}.");
             }
         }
     }
@@ -1472,7 +1675,7 @@ internal sealed partial class HlslShaderWriter
                 if (type.NativeName == null) return StructName(type);
 
                 // A buffer of elements and a texture that is written name the type of their elements: "StructuredBuffer<Particle>".
-                if (IsElements(type) || IsImage(type)) return type.NativeName + "<" + TypeName(type.TypeArguments[0]) + ">";
+                if (IsElements(type) || IsImage(type) || IsStream(type)) return type.NativeName + "<" + TypeName(type.TypeArguments[0]) + ">";
                 if (_version.HasConstantBuffers) return type.NativeName;
                 return type.NativeName switch
                 {
@@ -1543,6 +1746,7 @@ internal sealed partial class HlslShaderWriter
         var text = new StringBuilder();
         text.Append("// ").Append(ShaderName).Append(": HLSL ").Append(_version.Words).Append(", written by CS2X from the class ").Append(_root.Type.FullName).Append(".\n");
         if (_vertex != null) text.Append("// Vertex function: ").Append(_vertex.Name).Append(" (").Append(_version.VertexProfile).Append(").\n");
+        if (_geometry != null) text.Append("// Geometry function: ").Append(_geometry.Name).Append(" (").Append(_version.GeometryProfile).Append(").\n");
         if (_pixel != null) text.Append("// Pixel function: ").Append(_pixel.Name).Append(" (").Append(_version.PixelProfile).Append(").\n");
         if (_compute != null) text.Append("// Compute function: ").Append(_compute.Name).Append(" (").Append(_version.ComputeProfile).Append(").\n");
 

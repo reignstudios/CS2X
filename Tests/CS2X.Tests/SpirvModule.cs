@@ -17,6 +17,7 @@ internal sealed class SpirvModule
     public const uint Magic = 0x07230203;
 
     public const int ExecutionModelVertex = 0;
+    public const int ExecutionModelGeometry = 3;
     public const int ExecutionModelFragment = 4;
     public const int ExecutionModelCompute = 5;
 
@@ -26,6 +27,7 @@ internal sealed class SpirvModule
         CS2X.Shaders.ShaderStage.Vertex => ExecutionModelVertex,
         CS2X.Shaders.ShaderStage.Pixel => ExecutionModelFragment,
         CS2X.Shaders.ShaderStage.Compute => ExecutionModelCompute,
+        CS2X.Shaders.ShaderStage.Geometry => ExecutionModelGeometry,
         _ => throw new ArgumentOutOfRangeException(nameof(stage))
     };
 
@@ -79,6 +81,22 @@ internal sealed class SpirvModule
     /// <summary>The threads of one group of a compute stage in each of three directions (the execution mode LocalSize), or null.</summary>
     public (int X, int Y, int Z)? LocalSize { get; private set; }
 
+    // The execution modes of a geometry stage (section 3.6 of the specification, "Execution Mode").
+    public const int ModeInputPoints = 19;
+    public const int ModeInputLines = 20;
+    public const int ModeInputLinesAdjacency = 21;
+    public const int ModeTriangles = 22;
+    public const int ModeInputTrianglesAdjacency = 23;
+    public const int ModeOutputPoints = 27;
+    public const int ModeOutputLineStrip = 28;
+    public const int ModeOutputTriangleStrip = 29;
+
+    /// <summary>The execution modes of the stage that are a word alone: what a geometry stage reads (<see cref="ModeTriangles"/>) and what it writes (<see cref="ModeOutputTriangleStrip"/>).</summary>
+    public HashSet<int> Modes { get; } = new();
+
+    /// <summary>The most vertices one run of a geometry stage writes (the execution mode OutputVertices), or null.</summary>
+    public int? OutputVertices { get; private set; }
+
     public SpirvModule(byte[] code)
     {
         Assert.True(code.Length >= 20 && code.Length % 4 == 0, $"a SPIR-V module is words of 4 bytes, and this one has {code.Length} bytes");
@@ -105,6 +123,8 @@ internal sealed class SpirvModule
                     break;
                 case 16: // OpExecutionMode
                     if (operands[1] == 17) LocalSize = ((int)operands[2], (int)operands[3], (int)operands[4]); // LocalSize
+                    else if (operands[1] == 26) OutputVertices = (int)operands[2]; // OutputVertices
+                    else Modes.Add((int)operands[1]);
                     break;
                 case 17: // OpCapability
                     Capabilities.Add((int)operands[0]);
@@ -221,7 +241,9 @@ internal sealed class SpirvModule
             {
                 // A variable a stage reads or writes has a location, or it is a value of the API itself:
                 // by itself, or as a member of the block GLSL has for them ("gl_PerVertex" with "gl_Position").
-                bool builtIn = Decoration(id, DecorationBuiltIn) is int || (_pointers.TryGetValue(pointer, out uint block) && _builtInBlocks.Contains(block));
+                // A geometry stage reads that block once for each vertex of its primitive: "gl_in" is an array of it.
+                bool builtIn = Decoration(id, DecorationBuiltIn) is int
+                    || (_pointers.TryGetValue(pointer, out uint block) && (_builtInBlocks.Contains(block) || (_arrays.TryGetValue(block, out (uint Element, uint Length) each) && _builtInBlocks.Contains(each.Element))));
                 Assert.True(builtIn, $"'{_names.GetValueOrDefault(id)}' has neither a location nor is it a value of Vulkan");
             }
         }

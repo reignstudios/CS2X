@@ -56,6 +56,11 @@ internal static class GlslTestEnvironment
     ///
     /// Compute has compute functions, which GLSL has from 4.30 on and GLSL ES from 3.10 on, for
     /// every graphics API: its shaders keep to what each promises a compute function.
+    ///
+    /// Geometry has geometry functions, which GLSL has from 1.50 on and GLSL ES from 3.20 on,
+    /// and GLSL ES 3.10 by an extension the build names (<see cref="Extensions"/>). Every
+    /// version for Vulkan has them, on a device with the feature, which is an extension of the
+    /// target too.
     /// </summary>
     public static IEnumerable<string> Projects(GlslVersion version, ShaderApi api = ShaderApi.OpenGL)
     {
@@ -68,6 +73,7 @@ internal static class GlslTestEnvironment
         if (version.HasStorageBlocks && (api == ShaderApi.Vulkan || !version.Es)) projects.Insert(1, "Buffers");
         if (version.HasStorageBlocks && api != ShaderApi.Vulkan && !version.Es) projects.Insert(2, "BuffersWritten");
         if (version.HasCompute) projects.InsertRange(projects.IndexOf("Features"), new[] { "Compute", "ComputeRun" });
+        if (version.HasGeometry || api == ShaderApi.Vulkan || version is { Es: true, Number: 310 }) projects.Insert(projects.IndexOf("GlesLimits/Counted"), "Geometry");
         return projects;
     }
 
@@ -87,6 +93,13 @@ internal static class GlslTestEnvironment
     public static IReadOnlyList<string> Extensions(string project, string version, ShaderApi api = ShaderApi.OpenGL)
     {
         // A double, which Arrays and Language have from GLSL 4.00 on: Vulkan computes with it only on a device that has the feature.
+        // A geometry function: Vulkan runs one only on a device that has the feature, and GLSL ES 3.10 has one by an extension of GLSL.
+        // (A changed copy of the project, "Geometry-...", and the project the devices draw with are built as the project is.)
+        if (project.StartsWith("Geometry", StringComparison.Ordinal))
+        {
+            if (api == ShaderApi.Vulkan) return new[] { GlslExtensions.VulkanGeometry };
+            return Find(version) is { Es: true, Number: 310 } ? new[] { GlslExtensions.GlesGeometry } : Array.Empty<string>();
+        }
         if (api == ShaderApi.Vulkan) return project is "Arrays" or "Language" && Find(version).HasDouble ? new[] { GlslExtensions.VulkanDouble } : Array.Empty<string>();
         if (project == "Extensions/Old") return Find(version) is { Es: false, Number: < 130 } ? OldExtensions : Array.Empty<string>();
         if (version != Es100) return Array.Empty<string>();

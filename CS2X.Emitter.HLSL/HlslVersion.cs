@@ -68,6 +68,9 @@ public sealed class HlslVersion
     /// <summary>The profile the pixel function is compiled for.</summary>
     public string PixelProfile => ProfileOf(PixelStandard, vertex: false);
 
+    /// <summary>The profile the geometry function is compiled for: gs_4_0. HLSL 4.0 is the first with one.</summary>
+    public string GeometryProfile => $"gs_{Standard.Major}_{Standard.Minor}";
+
     /// <summary>The profile the compute function is compiled for: cs_5_0. HLSL 5.0 is the first with one.</summary>
     public string ComputeProfile => $"cs_{Standard.Major}_{Standard.Minor}";
 

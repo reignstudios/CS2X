@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Geometry functions: each reads the vertices of one primitive and appends the vertices of new ones. HLSL and GLSL have them; the Metal Shading Language has none. -->
+
+</Project>

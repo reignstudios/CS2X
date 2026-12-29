@@ -95,6 +95,7 @@ public static class GlslBuilder
     {
         ShaderStage.Vertex => "vertex",
         ShaderStage.Pixel => "pixel",
+        ShaderStage.Geometry => "geometry",
         _ => "compute"
     };
 

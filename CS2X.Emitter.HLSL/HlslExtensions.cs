@@ -30,6 +30,9 @@ public static class HlslExtensions
     /// <summary>long and ulong for Vulkan: the feature shaderInt64 of a device.</summary>
     public const string VulkanInt64 = "vulkan-int64";
 
+    /// <summary>A geometry function for Vulkan: the feature geometryShader of a device. Direct3D 10 and later run one always.</summary>
+    public const string VulkanGeometry = "vulkan-geometry";
+
     private static string[] From(int major) => LanguageStandards.All.OfType<HlslStandard>().Where(each => each.Major >= major).Select(each => each.Name).ToArray();
 
     /// <summary>Every extension of the target, in the order they are listed in.</summary>
@@ -50,6 +53,10 @@ public static class HlslExtensions
         new TargetExtension(VulkanInt64, "'long' and 'ulong', which a Vulkan device computes with only where it has the feature shaderInt64")
         {
             Apis = new[] { "vulkan" }, Elsewhere = "the name for Direct3D is " + Direct3DInt64
+        },
+        new TargetExtension(VulkanGeometry, "a geometry function ([Geometry]), which a Vulkan device runs only where it has the feature geometryShader")
+        {
+            Apis = new[] { "vulkan" }, Elsewhere = "Direct3D 10 and later run a geometry function always"
         }
     };
 

@@ -34,8 +34,9 @@ public sealed class HlslVulkanTests
     public static IEnumerable<TheoryDataRow<string>> Projects()
     {
         // (Buffers reads buffers of elements, which every device of Vulkan lets every function do. BuffersWritten is none of them: Vulkan promises
-        // no pixel function that it may write. Compute has compute functions, which write on every device.)
-        foreach (string project in new[] { "Arrays", "Buffers", "Compute", "ComputeRun", "Features", "Interstage", "Language", "Layers", "Locals", LongProject, "NativeCode", "NativeMembers", "NativeNames", "Simple", "Textured" })
+        // no pixel function that it may write. Compute has compute functions, which write on every device. Geometry has geometry
+        // functions, for the devices with the feature: it is built with the extension of the target for them.)
+        foreach (string project in new[] { "Arrays", "Buffers", "Compute", "ComputeRun", "Features", "Geometry", "Interstage", "Language", "Layers", "Locals", LongProject, "NativeCode", "NativeMembers", "NativeNames", "Simple", "Textured" })
         {
             yield return new TheoryDataRow<string>(project);
         }
@@ -99,7 +100,7 @@ public sealed class HlslVulkanTests
 
                 if (validator == null) continue;
                 Assert.True(binary.TryGetProgram(stage.Stage, out byte[] code));
-                string file = Path.Combine(Path.GetDirectoryName(shader.BinaryFile)!, shader.Name + (stage.Stage switch { ShaderStage.Vertex => ".vs", ShaderStage.Pixel => ".ps", _ => ".cs" }) + ".spv");
+                string file = Path.Combine(Path.GetDirectoryName(shader.BinaryFile)!, shader.Name + (stage.Stage switch { ShaderStage.Vertex => ".vs", ShaderStage.Pixel => ".ps", ShaderStage.Geometry => ".gs", _ => ".cs" }) + ".spv");
                 File.WriteAllBytes(file, code);
                 ProcessResult valid = ProcessRunner.Run(validator, new[] { "--target-env", "vulkan1.0", file }, null, null, TimeSpan.FromMinutes(1));
                 Assert.True(valid.Success, $"{shader.Name}, {stage.Profile}: spirv-val says\n{valid.Output}");
@@ -211,10 +212,23 @@ public sealed class HlslVulkanTests
             // The pixel function reads each value where the vertex function wrote it: Vulkan hands it over by the location.
             // dxc leaves out what the pixel function does not read.
             Dictionary<(string Semantic, int Index), int> written = BySemantic(metadata.VertexOutputs);
+            string writer = "vertex function";
+            if (ModuleOrNull(binary, ShaderStage.Geometry) is { } geometry)
+            {
+                // A geometry function stands between the two: it reads what the vertex function wrote, each value where
+                // that is, and the pixel function reads what the geometry function appends.
+                foreach (((string semantic, int index), int location) in BySemantic(geometry.Inputs()))
+                {
+                    Assert.True(written.TryGetValue((semantic, index), out int expected), $"{shader.Name}: the geometry function reads {semantic}{index}, which the vertex function does not write");
+                    Assert.True(location == expected, $"{shader.Name}: the geometry function reads {semantic}{index} at location {location}, and the vertex function writes it at {expected}");
+                }
+                written = BySemantic(geometry.Outputs());
+                writer = "geometry function";
+            }
             foreach (((string semantic, int index), int location) in BySemantic(pixel?.Inputs() ?? new Dictionary<string, int>()))
             {
-                Assert.True(written.TryGetValue((semantic, index), out int expected), $"{shader.Name}: the pixel function reads {semantic}{index}, which the vertex function does not write");
-                Assert.True(location == expected, $"{shader.Name}: the pixel function reads {semantic}{index} at location {location}, and the vertex function writes it at {expected}");
+                Assert.True(written.TryGetValue((semantic, index), out int expected), $"{shader.Name}: the pixel function reads {semantic}{index}, which the {writer} does not write");
+                Assert.True(location == expected, $"{shader.Name}: the pixel function reads {semantic}{index} at location {location}, and the {writer} writes it at {expected}");
             }
 
             // A value Vulkan keeps itself has no location; every other has one, and no two of a stage share one.

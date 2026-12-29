@@ -134,6 +134,7 @@ public static class HlslBuilder
     {
         ShaderStage.Vertex => ".vs",
         ShaderStage.Pixel => ".ps",
+        ShaderStage.Geometry => ".gs",
         _ => ".cs"
     };
 
@@ -141,6 +142,7 @@ public static class HlslBuilder
     {
         ShaderStage.Vertex => "vertex",
         ShaderStage.Pixel => "pixel",
+        ShaderStage.Geometry => "geometry",
         _ => "compute"
     };
 }

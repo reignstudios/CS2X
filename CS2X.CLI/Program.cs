@@ -2273,7 +2273,7 @@ public static class Program
                                          gles-dynamic-index (an index of an array, a vector or
                                          a matrix made of more than constants and counters of
                                          such loops; an index of a uniform needs it in a pixel
-                                         function only). It has seven that are extensions of
+                                         function only). It has eight that are extensions of
                                          GLSL, which the shader then asks for ('#extension
                                          ... : require'). For glsl-es-1.00: gles-derivatives
                                          (Ddx, Ddy, Fwidth), gles-texture-lod (SampleLevel in
@@ -2283,7 +2283,12 @@ public static class Program
                                          glsl-1.20: opengl-texture-lod (SampleLevel in a pixel
                                          function, SampleGrad) and opengl-gpu-shader4 (the
                                          operators on the bits of an int, SV_VertexID,
-                                         SV_InstanceID, Load). And a type a device computes
+                                         SV_InstanceID, Load). For glsl-es-3.10 with OpenGL
+                                         ES: gles-geometry (a geometry function, [Geometry]).
+                                         A geometry function is built for Vulkan only with
+                                         vulkan-geometry, for hlsl with dxc and for glsl with
+                                         glslc: a device runs one only where it has the
+                                         feature. And a type a device computes
                                          with only where it has the feature is built only
                                          with its name: d3d-double (double) and d3d-int64
                                          (long, ulong) for the target hlsl with Direct3D,

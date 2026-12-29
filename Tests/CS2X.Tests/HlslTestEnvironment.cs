@@ -104,6 +104,8 @@ internal static class HlslTestEnvironment
         bool longs = project.StartsWith("Long", StringComparison.Ordinal) || project.StartsWith("Diagnostics/", StringComparison.Ordinal);
         if ((project is "Arrays" or "Language" || longs) && version.Major >= 5) extensions.Add(vulkan ? HlslExtensions.VulkanDouble : HlslExtensions.Direct3DDouble);
         if (longs && version.Major >= 6) extensions.Add(vulkan ? HlslExtensions.VulkanInt64 : HlslExtensions.Direct3DInt64);
+        // A geometry function, which Vulkan runs only on a device that has the feature.
+        if (project.StartsWith("Geometry", StringComparison.Ordinal) && vulkan) extensions.Add(HlslExtensions.VulkanGeometry);
         return extensions;
     }
 
@@ -207,12 +209,12 @@ internal static class HlslTestEnvironment
     {
         HlslShaderOutput output = Shader(project, shader, standard);
         var version = new HlslVersion(Find(standard));
-        string profile = stage switch { ShaderStage.Vertex => version.VertexProfile, ShaderStage.Pixel => version.PixelProfile, _ => version.ComputeProfile };
+        string profile = stage switch { ShaderStage.Vertex => version.VertexProfile, ShaderStage.Pixel => version.PixelProfile, ShaderStage.Geometry => version.GeometryProfile, _ => version.ComputeProfile };
         string? compiler = HlslToolchain.CompilerFor(profile);
         Assert.SkipWhen(compiler == null, HlslToolchain.MissingMessage(profile));
 
         ShaderStageInfo info = Assert.Single(output.Metadata.Stages, each => each.Stage == stage);
-        string name = Path.Combine(Path.GetDirectoryName(output.SourceFile)!, shader + (stage switch { ShaderStage.Vertex => ".vs", ShaderStage.Pixel => ".ps", _ => ".cs" }) + ".listing");
+        string name = Path.Combine(Path.GetDirectoryName(output.SourceFile)!, shader + (stage switch { ShaderStage.Vertex => ".vs", ShaderStage.Pixel => ".ps", ShaderStage.Geometry => ".gs", _ => ".cs" }) + ".listing");
         var build = new HlslStageBuild(output.SourceFile, profile, info.EntryPoint, name + ".compiled") { ListingFile = name + ".txt" };
         ProcessResult result = HlslToolchain.Compile(compiler!, build);
         Assert.True(result.Success, result.CommandLine + "\n" + result.Output);
