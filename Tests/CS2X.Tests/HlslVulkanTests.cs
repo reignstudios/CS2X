@@ -35,7 +35,7 @@ public sealed class HlslVulkanTests
     {
         // (Buffers reads buffers of elements, which every device of Vulkan lets every function do. BuffersWritten is none of them: Vulkan promises
         // no pixel function that it may write. Compute has compute functions, which write on every device.)
-        foreach (string project in new[] { "Arrays", "Buffers", "Compute", "Features", "Interstage", "Language", "Layers", "Locals", LongProject, "NativeCode", "NativeMembers", "NativeNames", "Simple", "Textured" })
+        foreach (string project in new[] { "Arrays", "Buffers", "Compute", "ComputeRun", "Features", "Interstage", "Language", "Layers", "Locals", LongProject, "NativeCode", "NativeMembers", "NativeNames", "Simple", "Textured" })
         {
             yield return new TheoryDataRow<string>(project);
         }

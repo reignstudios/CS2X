@@ -127,7 +127,7 @@ internal static class ShaderDevices
     }
 
     /// <summary>The bytes of a buffer of constants for a compute function, by the offsets of the metadata.</summary>
-    private static byte[] Buffer(ShaderConstant[] constants, int size, ComputeScene scene)
+    public static byte[] Buffer(ShaderConstant[] constants, int size, ComputeScene scene)
     {
         var bytes = new byte[size];
         foreach (ShaderConstant constant in constants)

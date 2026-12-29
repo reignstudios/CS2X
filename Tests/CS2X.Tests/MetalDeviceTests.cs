@@ -24,6 +24,10 @@ namespace CS2X.Tests;
 ///   the test, by itself: the pixel has to be that color. The buffers are filled as a program
 ///   fills them, by the offsets of the metadata.
 ///
+///   A compute function is made a compute pipeline of and run, and what it wrote into its
+///   buffers and textures is read back: for the shader of Tests/Shaders/ComputeRun it has to
+///   be what <see cref="ComputeRun"/> computes.
+///
 /// Every test is skipped, with the reason, on a machine that is no Mac, and on a Mac without
 /// Apple's compiler of the Metal Shading Language.
 /// </summary>
@@ -97,6 +101,12 @@ public sealed class MetalDeviceTests
         public List<Binding> Bindings { get; } = new();
         public Dictionary<int, float[]> Pixels { get; } = new();
         public bool Pipeline;
+
+        /// <summary>What a compute function wrote, by the number the list gave each buffer and texture.</summary>
+        public Dictionary<int, byte[]> Bytes { get; } = new();
+
+        /// <summary>The most threads Metal runs in one group of the compute function.</summary>
+        public int ThreadLimit;
     }
 
     private static string Number(int value) => value.ToString(CultureInfo.InvariantCulture);
@@ -341,9 +351,17 @@ public sealed class MetalDeviceTests
         Assert.True(result.Success && result.StandardOutput.TrimEnd().EndsWith("\ndone", StringComparison.Ordinal),
             $"{project}, {shader}, {version}: the program that draws says\n{result.StandardOutput}\n{result.StandardError}\nwith the list\n{string.Join("\n", list)}");
 
+        Drawn drawn = Read(result.StandardOutput);
+        Assert.True(drawn.Pipeline, "No pipeline was made.");
+        return drawn;
+    }
+
+    /// <summary>What the program printed.</summary>
+    private static Drawn Read(string printed)
+    {
         var drawn = new Drawn();
         Binding? last = null;
-        foreach (string line in result.StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        foreach (string line in printed.Split('\n', StringSplitOptions.RemoveEmptyEntries))
         {
             string[] fields = line.TrimEnd('\r').Split('\t');
             switch (fields[0])
@@ -371,10 +389,126 @@ public sealed class MetalDeviceTests
                 case "pixel":
                     drawn.Pixels[int.Parse(fields[1], CultureInfo.InvariantCulture)] = fields.Skip(2).Select(number => float.Parse(number, CultureInfo.InvariantCulture)).ToArray();
                     break;
+                case "bytes":
+                    drawn.Bytes[int.Parse(fields[1], CultureInfo.InvariantCulture)] = Convert.FromHexString(fields[2]);
+                    break;
+                case "limit":
+                    drawn.ThreadLimit = int.Parse(fields[1], CultureInfo.InvariantCulture);
+                    break;
             }
         }
-        Assert.True(drawn.Pipeline, "No pipeline was made.");
         return drawn;
+    }
+
+    private static string KindOf(ShaderTextureKind kind) => kind switch
+    {
+        ShaderTextureKind.Texture3D => "3d",
+        ShaderTextureKind.TextureCube => "cube",
+        ShaderTextureKind.Texture2DArray => "2darray",
+        _ => "2d"
+    };
+
+    private static bool HasCompute(string project, string shader, string version)
+    {
+        return MetalTestEnvironment.Shader(project, shader, version).Sources.Any(source => source.Stage == ShaderStage.Compute);
+    }
+
+    /// <summary>
+    /// Runs the compute function of one shader of a project and reads what the program printed
+    /// and what the function wrote, by the name of each buffer and texture. Without a scene
+    /// one group runs: the constants have the values of the class, a buffer has zeros for as
+    /// many elements as the group has threads, a texture the function reads is white and one it
+    /// writes zeros, and each texture is as large as the group.
+    /// </summary>
+    private static Drawn Compute(string project, string shader, string version, ShaderDevices.ComputeScene? scene, out Dictionary<string, byte[]> written)
+    {
+        string program = Program();
+        ShaderBinary binary = MetalTestEnvironment.Binary(project, shader, version);
+        ShaderMetadata metadata = binary.Metadata;
+        MetalShaderOutput output = MetalTestEnvironment.Shader(project, shader, version);
+        string folder = Path.Combine(Path.GetDirectoryName(output.BinaryFile)!, "compute-" + shader);
+        if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+        Directory.CreateDirectory(folder);
+        string Save(string name, byte[] bytes)
+        {
+            string file = Path.Combine(folder, name);
+            File.WriteAllBytes(file, bytes);
+            return file;
+        }
+
+        // The library of the function, from the file of the shader, under the name the metadata gives it, and the
+        // threads of a group, which Metal is told when the groups are run: the metadata is where a program has them from.
+        Assert.True(binary.TryGetProgram(ShaderStage.Compute, out byte[] code));
+        Assert.True(metadata.TryGetStage(ShaderStage.Compute, out ShaderStageInfo stage));
+        var list = new List<string>
+        {
+            $"library\tcompute\t{Save("compute.metallib", code)}\t{stage.EntryPoint}",
+            $"threads\t{Number(stage.GroupSizeX)}\t{Number(stage.GroupSizeY)}\t{Number(stage.GroupSizeZ)}"
+        };
+        int threads = stage.GroupSizeX * stage.GroupSizeY * stage.GroupSizeZ;
+        ShaderDevices.ComputeScene given = scene ?? new ShaderDevices.ComputeScene { Width = stage.GroupSizeX, Height = stage.GroupSizeY };
+        int layers = scene == null ? stage.GroupSizeZ : 1;
+
+        // Metal reads a whole struct, so a buffer has its size at least; a buffer of no bytes cannot be made.
+        byte[] Whole(byte[] bytes) => bytes.Length >= 16 ? bytes : bytes.Concat(new byte[16 - bytes.Length]).ToArray();
+        if (metadata.Constants.Length > 0)
+        {
+            list.Add($"buffer\tcompute\t{Number(metadata.ConstantsSlot)}\t{Save("globals.bin", Whole(ShaderDevices.Buffer(metadata.Constants, metadata.ConstantsSize, given)))}");
+        }
+        foreach (ShaderConstantBuffer buffer in metadata.ConstantBuffers)
+        {
+            list.Add($"buffer\tcompute\t{Number(buffer.Slot)}\t{Save("buffer-" + buffer.Name + ".bin", Whole(ShaderDevices.Buffer(buffer.Constants, buffer.Size, given)))}");
+        }
+
+        var names = new List<string>();
+        foreach (ShaderBufferInfo buffer in metadata.Buffers)
+        {
+            byte[] bytes = scene != null ? scene.Buffers[buffer.Name] : new byte[Math.Max(16, threads) * buffer.Stride];
+            string file = Save("elements-" + buffer.Name + ".bin", bytes);
+            if (buffer.Access == ShaderAccess.Read) list.Add($"buffer\tcompute\t{Number(buffer.Slot)}\t{file}");
+            else
+            {
+                list.Add($"elements\tcompute\t{Number(buffer.Slot)}\t{Number(names.Count)}\t{file}");
+                names.Add(buffer.Name);
+            }
+        }
+        foreach (ShaderTextureInfo texture in metadata.Textures)
+        {
+            string size = Number(given.Width) + "\t" + Number(given.Height);
+            if (texture.Access == ShaderAccess.Read)
+            {
+                Assert.Equal(ShaderTextureKind.Texture2D, texture.Kind);
+                byte[] texels = scene != null ? scene.Textures[texture.Name] : Enumerable.Repeat((byte)255, given.Width * given.Height * 4).ToArray();
+                list.Add($"texels\tcompute\t{Number(texture.Slot)}\t{size}\t{Save("texture-" + texture.Name + ".bin", texels)}");
+                continue;
+            }
+            string start = scene != null ? Save("texture-" + texture.Name + ".bin", scene.Textures[texture.Name]) : "-";
+            int depth = texture.Kind is ShaderTextureKind.Texture3D or ShaderTextureKind.Texture2DArray ? layers : 1;
+            list.Add($"image\tcompute\t{Number(texture.Slot)}\t{Number(names.Count)}\t{KindOf(texture.Kind)}\t{texture.Format}\t{size}\t{Number(depth)}\t{start}");
+            names.Add(texture.Name);
+        }
+        foreach (ShaderSamplerInfo sampler in metadata.Samplers) list.Add($"sampler\tcompute\t{Number(sampler.Slot)}");
+        list.Add($"dispatch\t{Number(given.GroupsX)}\t{Number(given.GroupsY)}\t{Number(given.GroupsZ)}");
+
+        string listFile = Path.Combine(folder, "compute.list");
+        File.WriteAllText(listFile, string.Join("\n", list) + "\n");
+
+        // With the checks of Metal on, as for a shader that draws.
+        var environment = new Dictionary<string, string> { ["MTL_DEBUG_LAYER"] = "1" };
+        ProcessResult result = ProcessRunner.Run(program, new[] { listFile }, folder, environment, TimeSpan.FromMinutes(2));
+        Assert.True(result.Success && result.StandardOutput.TrimEnd().EndsWith("\ndone", StringComparison.Ordinal),
+            $"{project}, {shader}, {version}: the program that runs a compute function says\n{result.StandardOutput}\n{result.StandardError}\nwith the list\n{string.Join("\n", list)}");
+
+        Drawn run = Read(result.StandardOutput);
+        Assert.True(run.Pipeline, "No compute pipeline was made.");
+        Assert.True(threads <= run.ThreadLimit, $"{shader}: a group has {threads} threads, and Metal runs {run.ThreadLimit} in a group of this function.");
+        written = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+        for (int id = 0; id < names.Count; id++)
+        {
+            Assert.True(run.Bytes.TryGetValue(id, out byte[]? bytes), $"{shader}: nothing was read back of '{names[id]}'.\n{result.StandardOutput}");
+            written.Add(names[id], bytes!);
+        }
+        return run;
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -424,7 +558,7 @@ public sealed class MetalDeviceTests
                 drawn.Attributes.OrderBy(each => each.Index));
         }
 
-        foreach ((ShaderStage stage, string word, ShaderStages flag) in new[] { (ShaderStage.Vertex, "vertex", ShaderStages.Vertex), (ShaderStage.Pixel, "fragment", ShaderStages.Pixel) })
+        foreach ((ShaderStage stage, string word, ShaderStages flag) in new[] { (ShaderStage.Vertex, "vertex", ShaderStages.Vertex), (ShaderStage.Pixel, "fragment", ShaderStages.Pixel), (ShaderStage.Compute, "compute", ShaderStages.Compute) })
         {
             if (!binary.TryGetProgram(stage, out _)) continue;
 
@@ -492,10 +626,68 @@ public sealed class MetalDeviceTests
     [MemberData(nameof(EveryShader))]
     public void Metal_loads_every_shader_makes_a_pipeline_of_it_and_reports_what_the_metadata_says(string project, string shader)
     {
+        if (HasCompute(project, shader, MetalTestEnvironment.VersionName))
+        {
+            // A compute function is a compute pipeline, and one group of it runs under the checks of Metal.
+            Drawn run = Compute(project, shader, MetalTestEnvironment.VersionName, null, out _);
+            Assert.NotEqual("", run.Device);
+            Assert.Contains(run.Bindings, binding => binding.Stage == "compute");
+            SameAsMetadata(project, shader, MetalTestEnvironment.VersionName, run);
+            return;
+        }
         Drawn drawn = Draw(project, shader, MetalTestEnvironment.VersionName, new Inputs { Defaults = true });
         Assert.NotEqual("", drawn.Device);
         Assert.NotEmpty(drawn.Pixels);
         SameAsMetadata(project, shader, MetalTestEnvironment.VersionName, drawn);
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // What a compute function writes
+    // ---------------------------------------------------------------------------------------------
+
+    /// <summary>The versions with everything the compute function of the tests uses: a texture that is read and written is of MSL 1.2 and later.</summary>
+    public static IEnumerable<TheoryDataRow<string>> ComputeVersions()
+    {
+        return MetalVersion.All.Where(version => version.IsAtLeast(1, 2)).Select(version => new TheoryDataRow<string>(version.Name));
+    }
+
+    [Theory]
+    [MemberData(nameof(ComputeVersions))]
+    public void A_compute_function_writes_what_the_shader_computes(string version)
+    {
+        Program();
+        ShaderMetadata metadata = MetalTestEnvironment.Binary(ComputeRun.Project, ComputeRun.Shader, version).Metadata;
+        Assert.True(metadata.TryGetStage(ShaderStage.Compute, out ShaderStageInfo stage));
+        Assert.Equal((4, 2, 1), (stage.GroupSizeX, stage.GroupSizeY, stage.GroupSizeZ));
+
+        // The buffers are filled by the stride and the offsets of the metadata, and read back by them.
+        Drawn run = Compute(ComputeRun.Project, ComputeRun.Shader, version, ComputeRun.Scene(metadata), out Dictionary<string, byte[]> written);
+        ComputeRun.Check(metadata, written, $"{version} on {run.Device}");
+        SameAsMetadata(ComputeRun.Project, ComputeRun.Shader, version, run);
+    }
+
+    [Fact]
+    public void A_compute_function_writes_a_texture_of_three_dimensions_and_an_array_of_textures()
+    {
+        // Grow of Tests/Shaders/Compute, one group of 4 by 4 by 4 threads over textures of zeros: three times a cell times
+        // the scale is zero, so a cell is the number of its thread in the group, and a texel of the layer z has z added.
+        Compute("Compute", "Grow", MetalTestEnvironment.VersionName, null, out Dictionary<string, byte[]> written);
+        Assert.Equal(64 * 4, written["Cells"].Length);
+        Assert.Equal(64 * 4, written["Slices"].Length);
+        for (int index = 0; index < 64; index++)
+        {
+            Assert.Equal((float)index, BitConverter.ToSingle(written["Cells"], index * 4));
+            Assert.Equal(index / 16, BitConverter.ToInt32(written["Slices"], index * 4));
+        }
+    }
+
+    [Fact]
+    public void A_compute_function_counts_in_a_texture_it_reads_and_writes()
+    {
+        // Filter of Tests/Shaders/Compute, one group of 8 by 8 threads: every thread adds one to its texel of a texture of zeros.
+        Compute("Compute", "Filter", MetalTestEnvironment.VersionName, null, out Dictionary<string, byte[]> written);
+        Assert.Equal(64 * 4, written["Hits"].Length);
+        for (int index = 0; index < 64; index++) Assert.Equal(1u, BitConverter.ToUInt32(written["Hits"], index * 4));
     }
 
     // ---------------------------------------------------------------------------------------------

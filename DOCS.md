@@ -652,7 +652,7 @@ end sub
 
 - A shader project is a C# library without `Main`, compiled against `CS2X.CoreLib.HLSL`. Every class that derives from `CS2X.Shader` and is marked `[ShaderEmit]` is one shader. Each shader is written as `<output>/<Class>.hlsl` and built into one binary file, `<output>/<Class>.shader`. A class that is not marked writes nothing, so a base class that shaders only derive from is not a shader of its own. A project without a marked class is an error.
 - A shader project references `CS2X.CoreLib.HLSL` in source and nothing of .NET. Every project of the build has the symbol `CS2X_HLSL` and the symbols of its version (see "HLSL versions"), and `cs2x` sets the property `CS2XTarget` to `hlsl`.
-- The method marked `[Vertex]` is the vertex function and the method marked `[Pixel]` the pixel function. A shader has one of each at most, and at least one of the two.
+- The method marked `[Vertex]` is the vertex function and the method marked `[Pixel]` the pixel function. A shader has one of each at most, and at least one of the two. A shader with a method marked `[Compute(x, y, z)]` has that function alone ("Compute functions").
 - A shader can derive from another shader. It is written as one program: the fields and methods of the classes it derives from are part of it, as if it were one class. A virtual method is the override of the class that is written; there is no table of methods. `base.Method()` calls the method of the base class, which is a function of its own (`Base_Method`).
 - A class is a shader or a static class, and nothing else. A static class is functions and constants under its name (`Colors_Brightness`). No class is the type of a value: a shader has no objects, no references and no `new` of a class.
 - A struct is an HLSL struct. Its methods and constructors are functions that take the struct (`Light_Shade`, `Light_new`); a method that changes the struct takes it as `inout`. An interface is a type class and a generic method is unfolded, as on every target: one function for each type it is called with.
@@ -755,7 +755,7 @@ A shader project is written as GLSL in place of HLSL from the same C#: the class
 - The compiler names the target and its graphics API: `--compiler driver` is GLSL for OpenGL, which the OpenGL driver compiles when a program loads the shader, and `--compiler glslc` is GLSL for Vulkan, which `glslc` compiles to SPIR-V in the build. `--target` names the API in its version: OpenGL (`opengl-3.3`) or OpenGL ES (`gles-3.0`) with `driver`, Vulkan (`vulkan-1.1`) with `glslc`, and the API of the other compiler is refused. The version of the language is the architecture: `--compiler driver --arch glsl-3.30 --target opengl-3.3`, `--compiler glslc --arch glsl-4.50 --target vulkan-1.0`. One of the two is enough: `--target opengl-2.1` alone is `glsl-1.20`, the GLSL that OpenGL came with, and `--arch glsl-es-3.00` alone is for `gles-3.0`. See "Graphics APIs".
 
 - The project is compiled against `CS2X.CoreLib.GLSL`, which has the types and members of `CS2X.CoreLib.HLSL` under the same names: the two compile one source, and a build for GLSL reads what `[Glsl("...")]` says a declaration is, or `[Native("...")]` where it has no `[Glsl]`. Every project of the build has the symbol `CS2X_GLSL` and the symbols of its version (see "GLSL versions"), and `cs2x` sets the property `CS2XTarget` to `glsl`. A project that is built both ways picks its core library by that property and tests the language with `#if CS2X_HLSL` and `#if CS2X_GLSL`.
-- A shader is one source for each stage: `<output>/<Class>.vert` for the vertex function and `<output>/<Class>.frag` for the pixel function. Each has everything its stage uses and a `main` that CS2X writes: it reads the values of the stage, calls the function, and hands out what it returns.
+- A shader is one source for each stage: `<output>/<Class>.vert` for the vertex function, `<output>/<Class>.frag` for the pixel function and `<output>/<Class>.comp` for a compute function ("Compute functions"). Each has everything its stage uses and a `main` that CS2X writes: it reads the values of the stage, calls the function, and hands out what it returns.
 - Only what the specification of the version says is written: the core profile where the version has profiles, and no extension, of a vendor or of Khronos. A conversion is written out (`float(i)`), a number has its type (`1.0`, `1u`), and what GLSL has no operator for is a function of the shader with the prefix `cs2x_`. GLSL ES names the precision of everything (`highp`).
 - The values of a stage are variables of the shader:
 
@@ -829,7 +829,7 @@ A shader project is written in the Metal Shading Language (MSL) from the same C#
 - The compiler names the target: `--compiler metal`, Apple's compiler of the language. It compiles each stage into a library of Metal when the shader is built, so a build that is not one with `--output-type source` needs it (see "Compilers"). `--target` names Metal in its version (`metal-2.3`), and the version of the language is the architecture: `--compiler metal --arch msl-2.3 --target metal-2.3`. One of the two is enough, and neither is `msl-2.3` for `metal-2.3`. See "Graphics APIs".
 - **A platform that is named has to be a Mac with the Metal of the build** (`--platform macos-15`): Metal is of macOS alone, each version from the macOS it came with on, and any other platform is an error that says what the platform has (see "Graphics APIs"). Without `--platform` the build is held to no system, which is how a PC writes the sources. The target has no extensions, so `--target-extension` is an error with it.
 - The project is compiled against `CS2X.CoreLib.Metal`, which has the types and members of `CS2X.CoreLib.HLSL` and `CS2X.CoreLib.GLSL` under the same names: the three compile one source, and a build for Metal reads what `[Msl("...")]` says a declaration is, or `[Native("...")]` where it has no `[Msl]`. Every project of the build has the symbol `CS2X_METAL` and the symbols of its version (see "Metal versions"), and `cs2x` sets the property `CS2XTarget` to `metal`. A project that is built for more than one of the three picks its core library by that property and tests the language with `#if CS2X_HLSL`, `#if CS2X_GLSL` and `#if CS2X_METAL`.
-- A shader is one source for each stage: `<output>/<Class>.vert.metal` for the vertex function and `<output>/<Class>.frag.metal` for the pixel function. Each has everything its stage uses and the function Metal calls, which CS2X writes: `vertex_main` or `fragment_main`. It reads the values of the stage, calls the function of the shader, and hands out what that returns.
+- A shader is one source for each stage: `<output>/<Class>.vert.metal` for the vertex function, `<output>/<Class>.frag.metal` for the pixel function and `<output>/<Class>.comp.metal` for a compute function ("Compute functions"). Each has everything its stage uses and the function Metal calls, which CS2X writes: `vertex_main`, `fragment_main` or `compute_main`. It reads the values of the stage, calls the function of the shader, and hands out what that returns.
 - Only what the specification of the language says is written. A conversion is written out (`float(i)`), a number has its type (`1.0f`, `1u`, `5L`), and what the language has no operator for is a function of the shader with the prefix `cs2x_`. The source of a shader is the same in every version: the version is what the compiler is told, and what decides which types and functions a shader may use.
 - The values of a stage are the members of a struct the function of the stage takes or returns, each with its attribute:
 
@@ -918,7 +918,7 @@ A shader of every shader target has two more kinds of field beside its constants
 |---|---|---|---|
 | `StructuredBuffer<T> Name` | `StructuredBuffer<T> Name : register(tN);` | a shader storage block with one array: `layout(std430, row_major, binding = n) readonly buffer Name { T Name_[]; };` | an argument of the function of the stage: `const device T* Name [[buffer(n)]]` |
 | `RWStructuredBuffer<T> Name` | `RWStructuredBuffer<T> Name : register(uN);` | the same block without `readonly` | `device T* Name [[buffer(n)]]` |
-| `RWTexture2D<T> Name` | `RWTexture2D<float4> Name : register(uN);` | an image with its format: `layout(rgba32f, binding = n) uniform image2D Name;` (`iimage2D`, `uimage2D` for integers, `image3D`, `image2DArray`), with `writeonly` where no function reads it. A texel is read with `imageLoad` and written with `imageStore` | `texture2d<float, access::write> Name [[texture(n)]]`, and `access::read_write` for a texture of one number. A texel is read with `read` and written with `write` |
+| `RWTexture2D<T> Name` | `RWTexture2D<float4> Name : register(uN);`, and `RWTexture2D<unorm float4>` or `<snorm float4>` for `Rgba8Unorm` and `Rgba8Snorm` | an image with its format: `layout(rgba32f, binding = n) uniform image2D Name;` (`iimage2D`, `uimage2D` for integers, `image3D`, `image2DArray`), with `writeonly` where no function reads it. A texel is read with `imageLoad` and written with `imageStore` | `texture2d<float, access::write> Name [[texture(n)]]`, and `access::read_write` for a texture of one number. A texel is read with `read` and written with `write` |
 
 Before those versions the types are an error that names the version (CS2X1054): HLSL before 5.0, GLSL before 4.30 (for a texture that is written: before 4.20) and GLSL ES before 3.10. Every version of the Metal Shading Language has the buffers.
 
@@ -952,11 +952,74 @@ The struct `Particle` of `Tests/Shaders/Buffers` is 248 bytes an element for Dir
 | OpenGL ES 3.1 and later | none | none: OpenGL ES promises them to a compute function alone |
 | Metal | reads buffers; writes nothing (a vertex function that returns a position writes nothing) | reads buffers; writes buffers and textures from MSL 1.2 on |
 
-So today a buffer that is read works in a pixel function of every API but OpenGL ES, and in a vertex function of Direct3D, Vulkan and Metal. Writing works in a pixel function of Direct3D, OpenGL and Metal, and in a vertex function of Direct3D 12. Compute functions, which every API lets write, are the next step.
+So a buffer that is read works in a pixel function of every API but OpenGL ES, and in a vertex function of Direct3D, Vulkan and Metal. Writing works in a pixel function of Direct3D, OpenGL and Metal, and in a vertex function of Direct3D 12. A compute function reads and writes both in every API that has compute functions ("Compute functions").
 
 **Reading a texture that is written.** Direct3D, OpenGL ES and Metal read a texel of such a texture on every device only where the texel is one number of 32 bits (`RWTexture2D<float>`, `<int>`, `<uint>`). A texture of four numbers is written alone there, and reading a texel of it is refused; a shader reads those texels from a `Texture2D` of the same texture. OpenGL reads every format. The metadata says what a shader does with a texture (`ShaderTextureInfo.Access`: `Read`, `Write` or `ReadWrite`) and its `Format`, so a program makes and binds the texture to fit.
 
-**What was tried.** Where each value of an element lies, and each slot, is compared in the tests with what fxc and dxc list, with the SPIR-V dxc and glslc write (which `spirv-val` checks), and with what the OpenGL driver reports for the linked program. On a Mac every value is compared with what Metal reports, a shader that reads four buffers is drawn with and the color it computes from them compared (`DrawBuffers` of `Tests/Shaders/Draw`, in every version of the language, on an Apple M6), and the shader that writes a buffer and six textures is drawn with under the checks of Metal, though what it wrote is not read back. No shader with a buffer or a written texture was drawn with on a Direct3D, Vulkan or OpenGL device so far: that comes with compute functions.
+**What was tried.** Where each value of an element lies, and each slot, is compared in the tests with what fxc and dxc list, with the SPIR-V dxc and glslc write (which `spirv-val` checks), and with what the OpenGL driver reports for the linked program. On a Mac every value is compared with what Metal reports, a shader that reads four buffers is drawn with and the color it computes from them compared (`DrawBuffers` of `Tests/Shaders/Draw`, in every version of the language, on an Apple M6), and the shader that writes a buffer and six textures is drawn with under the checks of Metal, though what it wrote is not read back. On a Direct3D, Vulkan, OpenGL and OpenGL ES device the buffers and the textures that are written were run with by a compute function, whose results are read back ("Compute functions"). No vertex and no pixel function with a buffer or a written texture was drawn with on such a device so far: the programs of the tests that draw bind none.
+
+### Compute functions
+
+A compute function is a function of a shader that draws nothing: it runs as many threads as a program asks for, and each thread reads and writes buffers of elements and textures. It is a stage of every shader target.
+
+```csharp
+[ShaderEmit]
+public class Blur : Shader
+{
+    public Float2 TexelSize;
+    public Texture2D Source;
+    public SamplerState Linear;
+    public RWTexture2D<Float4> Target;
+
+    [Compute(8, 8, 1)]
+    public void Main([DispatchThreadId] UInt3 thread)
+    {
+        Float2 uv = ((Float2)thread.XY + new Float2(0.5f)) * TexelSize;
+        Target[thread.XY] = Source.SampleLevel(Linear, uv, 0f);
+    }
+}
+```
+
+- **`[Compute(x, y, z)]` marks the compute function and says the threads of a group in each direction.** The threads run in groups, and a program says how many groups run in each direction: 100 by 50 groups of 8 by 8 threads are 800 by 400 threads. Each number is 1 at least, x and y 1024 at most, z 64 at most, and the three together 1024 threads at most, which is what Direct3D takes. The names are those of HLSL.
+- **A shader with a compute function has that function and no vertex or pixel function**, and a class has one compute function. A program that needs both writes two classes; they may derive from one class with what they share. An override of a compute function may leave the attributes to the method it overrides.
+- **The function returns nothing, and each parameter is one of the numbers a thread is told**, named by its attribute. A function takes those it needs, in any order:
+
+| Parameter | What it is | HLSL | GLSL | Metal Shading Language |
+|---|---|---|---|---|
+| `[DispatchThreadId] UInt3` | the thread among all that run | `SV_DispatchThreadID` | `gl_GlobalInvocationID` | `[[thread_position_in_grid]]` |
+| `[GroupThreadId] UInt3` | the thread in its group | `SV_GroupThreadID` | `gl_LocalInvocationID` | `[[thread_position_in_threadgroup]]` |
+| `[GroupId] UInt3` | the group | `SV_GroupID` | `gl_WorkGroupID` | `[[threadgroup_position_in_grid]]` |
+| `[GroupIndex] uint` | the thread in its group as one number: `z * sizeX * sizeY + y * sizeX + x` | `SV_GroupIndex` | `gl_LocalInvocationIndex` | `[[thread_index_in_threadgroup]]` |
+
+- **It reads and writes what a shader has**: constants, constant buffers, textures and samplers, buffers of elements and textures that are written ("Buffers of elements and textures a shader writes"). A texture is read with `SampleLevel` or `Load`: `Sample`, `Ddx`, `Ddy` and `Discard` are of a pixel function alone and an error here (CS2X1056).
+- **What is written**: HLSL has the function with `[numthreads(8, 8, 1)]` in `<Class>.hlsl`, compiled as `cs_5_0` and later. GLSL has `<Class>.comp` with `layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;` and a `main` that hands the function its numbers. The Metal Shading Language has `<Class>.comp.metal` with `kernel void compute_main(...)`; it has no word for the threads of a group, which a program names when it runs the groups.
+- **The file of the shader has one stage, `Compute`**, with the threads of a group (`ShaderStageInfo.GroupSizeX`, `GroupSizeY`, `GroupSizeZ`), its entry point and its program. A program for Metal takes the threads of a group from there (`dispatchThreadgroups:threadsPerThreadgroup:`).
+
+**Which builds have compute functions.** A version or an API without them is an error that names it (CS2X1054):
+
+| Graphics API | Compute functions | With |
+|---|---|---|
+| Direct3D 11 and 12 | yes | HLSL 5.0 and later (`fxc` up to 5.1, `dxc` from 6.0 on) |
+| Direct3D 8 to 10.1 | no: their versions of HLSL end before 5.0 | |
+| Vulkan 1.0 and later | yes | HLSL 6.0 and later with `dxc`; GLSL 4.30 and later and GLSL ES 3.10 and later with `glslc` |
+| OpenGL 4.3 and later | yes | GLSL 4.30 and later |
+| OpenGL ES 3.1 and later | yes | GLSL ES 3.10 and later |
+| Metal, every version | yes | every version of the Metal Shading Language; a function that reads a texel of a texture it writes from MSL 1.2 on |
+
+**What a graphics API does not promise every device is refused when the shader is written** (CS2X8001 for HLSL, CS2X9001 for GLSL), as for the other functions. No `--target-extension` turns one of these on yet:
+
+| Graphics API | The threads of a group | Buffers of elements and written textures in one function |
+|---|---|---|
+| Direct3D 11 | 1024 | 8 slots of what is written (`u0` to `u7`); buffers that are read with the textures |
+| Direct3D 12 | 1024 | 64 slots of what is written |
+| Vulkan, from HLSL and from GLSL | 128 (`maxComputeWorkGroupInvocations`) | 4 buffers of elements and 4 written textures (`maxPerStageDescriptorStorageBuffers`, `maxPerStageDescriptorStorageImages`) |
+| OpenGL | 1024 | 8 of each, at the slots 0 to 7 |
+| OpenGL ES | 128 | 4 of each, at the slots 0 to 3 |
+| Metal | what the device runs in a group of the function (`maxTotalThreadsPerThreadgroup`, which a program reads from its pipeline) | 31 buffers and 128 textures, which the constant buffers and the textures share |
+
+Reading a texel of a written texture is as for the other functions: for Direct3D, OpenGL ES and Metal one number of 32 bits alone.
+
+**What was tried.** Every compiler compiles the compute functions of the tests (`Tests/Shaders/Compute`: fxc for HLSL 5.0 and 5.1, dxc for 6.0 and later for Direct3D and for Vulkan, glslang and the OpenGL driver for every version of GLSL and GLSL ES that has them, glslc, and Apple's compiler for every version of the Metal Shading Language), and the threads of a group, the bindings and the formats of the written textures are compared with what fxc and dxc list, with the SPIR-V, and with what the driver and Metal report. **A compute function was run on a device of every API** (`Tests/Shaders/ComputeRun`): 32 threads in four groups read a constant buffer, loose constants, a buffer of elements and a texture and write two buffers and three textures, and every value that is read back is compared with what the test computes from the C# of the shader. It ran on an NVIDIA GeForce RTX 3060 with Direct3D 11 (the programs of both fxc) and Direct3D 12 (fxc and dxc), Vulkan 1.0 to 1.4 (from HLSL and from GLSL and GLSL ES, with the validation layer on), OpenGL 4.3 to 4.6 and OpenGL ES 3.1 and 3.2, and on an Apple M6 with every version of the Metal Shading Language from 1.2 on, under the checks of Metal. On the Mac a compute function also wrote a texture of three dimensions and an array of textures; on the other devices only textures of two dimensions were written.
 
 ### Graphics APIs
 

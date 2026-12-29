@@ -22,6 +22,21 @@
 //   colors     <count>
 //   depth                                                      the pixel function writes a depth
 //
+// A list with a compute function has that function alone. The program makes a compute
+// pipeline of it, prints what Metal reports about it, gives it what the list names, runs the
+// groups of threads the list asks for, and prints what the function wrote:
+//
+//   library    compute  <file of the library>  <name of the function>
+//   threads    <x> <y> <z>                                     the threads of a group, which the file of a shader has
+//   buffer     compute  <index>  <file of the bytes>           a buffer the function reads
+//   elements   compute  <index>  <id>  <file of the bytes>     a buffer the function writes, printed as "bytes <id> <hex>"
+//   texels     compute  <index>  <width>  <height>  <file>     a texture the function reads, of four bytes a texel
+//   image      compute  <index>  <id>  2d|3d|2darray  <format>  <width>  <height>  <depth>  <file or ->
+//                                                              a texture the function writes: what it starts with (zeros for -),
+//                                                              and printed as "bytes <id> <hex>", row by row, layer by layer
+//   sampler    compute  <index>
+//   dispatch   <x> <y> <z>                                     the groups that run
+//
 // What it prints is lines of the same kind, and "done" as the last one. An error is a line
 // "error <text>" and exit code 1.
 
@@ -235,9 +250,8 @@ static id<MTLTexture> SolidTexture(id<MTLDevice> device, NSString *kind, NSArray
     return texture;
 }
 
-// A texture a function writes: of the format the shader names, which a program reads from the
-// file of the shader, and made to be read and written by a shader. Nothing is put into it.
-static id<MTLTexture> WrittenTexture(id<MTLDevice> device, NSString *kind, NSString *format)
+// The format of a texture a function writes, by the name the file of a shader has for it.
+static MTLPixelFormat PixelFormatOf(NSString *format)
 {
     NSDictionary<NSString *, NSNumber *> *formats = @{
         @"Rgba32Float": @(MTLPixelFormatRGBA32Float), @"Rgba16Float": @(MTLPixelFormatRGBA16Float), @"R32Float": @(MTLPixelFormatR32Float),
@@ -246,8 +260,26 @@ static id<MTLTexture> WrittenTexture(id<MTLDevice> device, NSString *kind, NSStr
         @"Rgba32UInt": @(MTLPixelFormatRGBA32Uint), @"Rgba16UInt": @(MTLPixelFormatRGBA16Uint), @"Rgba8UInt": @(MTLPixelFormatRGBA8Uint), @"R32UInt": @(MTLPixelFormatR32Uint) };
     NSNumber *pixelFormat = formats[format];
     if (pixelFormat == nil) Fail([@"unknown format of a texture " stringByAppendingString:format]);
+    return (MTLPixelFormat)pixelFormat.unsignedIntegerValue;
+}
+
+// The bytes of one texel of such a format.
+static NSUInteger TexelBytes(MTLPixelFormat format)
+{
+    switch (format)
+    {
+        case MTLPixelFormatRGBA32Float: case MTLPixelFormatRGBA32Sint: case MTLPixelFormatRGBA32Uint: return 16;
+        case MTLPixelFormatRGBA16Float: case MTLPixelFormatRGBA16Sint: case MTLPixelFormatRGBA16Uint: return 8;
+        default: return 4;
+    }
+}
+
+// A texture a function writes: of the format the shader names, which a program reads from the
+// file of the shader, and made to be read and written by a shader. Nothing is put into it.
+static id<MTLTexture> WrittenTexture(id<MTLDevice> device, NSString *kind, NSString *format)
+{
     const NSUInteger size = 4;
-    MTLTextureDescriptor *descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:(MTLPixelFormat)pixelFormat.unsignedIntegerValue width:size height:size mipmapped:NO];
+    MTLTextureDescriptor *descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:PixelFormatOf(format) width:size height:size mipmapped:NO];
     if ([kind isEqualToString:@"3d"]) { descriptor.textureType = MTLTextureType3D; descriptor.depth = size; }
     else if ([kind isEqualToString:@"2darray"]) { descriptor.textureType = MTLTextureType2DArray; descriptor.arrayLength = 2; }
     else if (![kind isEqualToString:@"2d"]) Fail([@"unknown kind of texture " stringByAppendingString:kind]);
@@ -256,6 +288,162 @@ static id<MTLTexture> WrittenTexture(id<MTLDevice> device, NSString *kind, NSStr
     id<MTLTexture> texture = [device newTextureWithDescriptor:descriptor];
     if (texture == nil) Fail(@"no texture to write to was made");
     return texture;
+}
+
+static void PrintBytes(NSString *number, const uint8_t *bytes, NSUInteger length)
+{
+    printf("bytes\t%s\t", number.UTF8String);
+    for (NSUInteger index = 0; index < length; index++) printf("%02x", bytes[index]);
+    printf("\n");
+}
+
+// A texture of a compute function with what it starts with, which a copy from a buffer puts
+// into it, and with the buffer its texels are copied into when the function has run. The
+// layers of a texture of three dimensions and of an array lie one after the other.
+@interface Image : NSObject
+@property id<MTLTexture> texture;
+@property id<MTLBuffer> start;
+@property id<MTLBuffer> readBack;
+@property NSString *number;
+@property NSUInteger width, height, depth, layers, texel;
+@end
+
+@implementation Image
+@end
+
+static Image *MakeImage(id<MTLDevice> device, NSString *kind, MTLPixelFormat format, NSUInteger width, NSUInteger height, NSUInteger depth, BOOL written, NSString *file)
+{
+    Image *image = [[Image alloc] init];
+    image.width = width;
+    image.height = height;
+    image.depth = 1;
+    image.layers = 1;
+    image.texel = TexelBytes(format);
+    MTLTextureDescriptor *descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:width height:height mipmapped:NO];
+    if ([kind isEqualToString:@"3d"]) { descriptor.textureType = MTLTextureType3D; descriptor.depth = depth; image.depth = depth; }
+    else if ([kind isEqualToString:@"2darray"]) { descriptor.textureType = MTLTextureType2DArray; descriptor.arrayLength = depth; image.layers = depth; }
+    else if (![kind isEqualToString:@"2d"]) Fail([@"unknown kind of texture " stringByAppendingString:kind]);
+    descriptor.usage = written ? MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite : MTLTextureUsageShaderRead;
+    descriptor.storageMode = MTLStorageModePrivate;
+    image.texture = [device newTextureWithDescriptor:descriptor];
+    if (image.texture == nil) Fail(@"no texture was made for the compute function");
+
+    NSUInteger length = width * height * image.depth * image.layers * image.texel;
+    image.start = [device newBufferWithLength:length options:MTLResourceStorageModeShared];
+    memset(image.start.contents, 0, length);
+    if (![file isEqualToString:@"-"])
+    {
+        NSData *bytes = [NSData dataWithContentsOfFile:file];
+        if (bytes == nil || bytes.length != length) Fail([NSString stringWithFormat:@"the texels of %@ are not the %lu bytes of the texture", file, (unsigned long)length]);
+        memcpy(image.start.contents, bytes.bytes, length);
+    }
+    if (written) image.readBack = [device newBufferWithLength:length options:MTLResourceStorageModeShared];
+    return image;
+}
+
+// Runs a compute function: the pipeline, what Metal reports about the function, what the list gives it, the groups, and what it wrote.
+static void Compute(id<MTLDevice> device, id<MTLFunction> function, NSArray<NSArray<NSString *> *> *resources, MTLSize threads, MTLSize groups)
+{
+    NSError *error = nil;
+    MTLComputePipelineReflection *reflection = nil;
+    id<MTLComputePipelineState> pipeline = [device newComputePipelineStateWithFunction:function options:MTLPipelineOptionBindingInfo | MTLPipelineOptionBufferTypeInfo reflection:&reflection error:&error];
+    if (pipeline == nil) Fail([@"Metal makes no compute pipeline of the function: " stringByAppendingString:error.localizedDescription]);
+    printf("pipeline\n");
+    printf("limit\t%lu\n", (unsigned long)pipeline.maxTotalThreadsPerThreadgroup);
+    PrintBindings(@"compute", reflection.bindings);
+    if (threads.width * threads.height * threads.depth > pipeline.maxTotalThreadsPerThreadgroup) Fail(@"the group has more threads than Metal runs in one group of this function");
+
+    id<MTLCommandQueue> queue = [device newCommandQueue];
+    id<MTLCommandBuffer> commands = [queue commandBuffer];
+    NSMutableArray<Image *> *images = [NSMutableArray array];
+    NSMutableArray<NSArray *> *bound = [NSMutableArray array];
+    NSMutableArray<NSArray *> *written = [NSMutableArray array];
+    for (NSArray<NSString *> *resource in resources)
+    {
+        NSString *kind = resource[0];
+        NSNumber *index = @(resource[2].integerValue);
+        if ([kind isEqualToString:@"buffer"] || [kind isEqualToString:@"elements"])
+        {
+            BOOL read = [kind isEqualToString:@"buffer"];
+            NSString *file = resource[read ? 3 : 4];
+            NSData *bytes = [NSData dataWithContentsOfFile:file];
+            if (bytes == nil || bytes.length == 0) Fail([@"cannot read the bytes of a buffer: " stringByAppendingString:file]);
+            id<MTLBuffer> buffer = [device newBufferWithBytes:bytes.bytes length:bytes.length options:MTLResourceStorageModeShared];
+            [bound addObject:@[ @"buffer", index, buffer ]];
+            if (!read) [written addObject:@[ resource[3], buffer ]];
+        }
+        else if ([kind isEqualToString:@"texels"])
+        {
+            Image *image = MakeImage(device, @"2d", MTLPixelFormatRGBA8Unorm, (NSUInteger)resource[3].integerValue, (NSUInteger)resource[4].integerValue, 1, NO, resource[5]);
+            [images addObject:image];
+            [bound addObject:@[ @"texture", index, image.texture ]];
+        }
+        else if ([kind isEqualToString:@"image"])
+        {
+            Image *image = MakeImage(device, resource[4], PixelFormatOf(resource[5]), (NSUInteger)resource[6].integerValue, (NSUInteger)resource[7].integerValue, (NSUInteger)resource[8].integerValue, YES, resource[9]);
+            image.number = resource[3];
+            [images addObject:image];
+            [bound addObject:@[ @"texture", index, image.texture ]];
+        }
+        else if ([kind isEqualToString:@"sampler"])
+        {
+            MTLSamplerDescriptor *plain = [[MTLSamplerDescriptor alloc] init];
+            [bound addObject:@[ @"sampler", index, [device newSamplerStateWithDescriptor:plain] ]];
+        }
+        else Fail([@"a compute function is given no " stringByAppendingString:kind]);
+    }
+
+    // What the textures start with.
+    id<MTLBlitCommandEncoder> fill = [commands blitCommandEncoder];
+    for (Image *image in images)
+    {
+        NSUInteger layer = image.width * image.height * image.depth * image.texel;
+        for (NSUInteger slice = 0; slice < image.layers; slice++)
+        {
+            [fill copyFromBuffer:image.start sourceOffset:slice * layer sourceBytesPerRow:image.width * image.texel sourceBytesPerImage:image.width * image.height * image.texel
+                sourceSize:MTLSizeMake(image.width, image.height, image.depth) toTexture:image.texture destinationSlice:slice destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
+        }
+    }
+    [fill endEncoding];
+
+    id<MTLComputeCommandEncoder> encoder = [commands computeCommandEncoder];
+    [encoder setComputePipelineState:pipeline];
+    for (NSArray *each in bound)
+    {
+        NSUInteger index = [each[1] unsignedIntegerValue];
+        if ([each[0] isEqualToString:@"buffer"]) [encoder setBuffer:each[2] offset:0 atIndex:index];
+        else if ([each[0] isEqualToString:@"texture"]) [encoder setTexture:each[2] atIndex:index];
+        else [encoder setSamplerState:each[2] atIndex:index];
+    }
+    [encoder dispatchThreadgroups:groups threadsPerThreadgroup:threads];
+    [encoder endEncoding];
+
+    id<MTLBlitCommandEncoder> blit = [commands blitCommandEncoder];
+    for (Image *image in images)
+    {
+        if (image.readBack == nil) continue;
+        NSUInteger layer = image.width * image.height * image.depth * image.texel;
+        for (NSUInteger slice = 0; slice < image.layers; slice++)
+        {
+            [blit copyFromTexture:image.texture sourceSlice:slice sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(image.width, image.height, image.depth)
+                toBuffer:image.readBack destinationOffset:slice * layer destinationBytesPerRow:image.width * image.texel destinationBytesPerImage:image.width * image.height * image.texel];
+        }
+    }
+    [blit endEncoding];
+    [commands commit];
+    [commands waitUntilCompleted];
+    if (commands.status != MTLCommandBufferStatusCompleted) Fail([@"Metal did not run the compute function: " stringByAppendingString:commands.error.localizedDescription ?: @"no reason given"]);
+    printf("dispatch\n");
+
+    for (NSArray *each in written)
+    {
+        id<MTLBuffer> buffer = each[1];
+        PrintBytes(each[0], (const uint8_t *)buffer.contents, buffer.length);
+    }
+    for (Image *image in images)
+    {
+        if (image.readBack != nil) PrintBytes(image.number, (const uint8_t *)image.readBack.contents, image.readBack.length);
+    }
 }
 
 int main(int argc, const char **argv)
@@ -277,6 +465,9 @@ int main(int argc, const char **argv)
 
         id<MTLFunction> vertexFunction = nil;
         id<MTLFunction> fragmentFunction = nil;
+        id<MTLFunction> computeFunction = nil;
+        MTLSize threads = MTLSizeMake(1, 1, 1);
+        MTLSize groups = MTLSizeMake(1, 1, 1);
         NSUInteger colors = 1;
         BOOL depth = NO;
         MTLVertexDescriptor *vertexDescriptor = nil;
@@ -290,8 +481,11 @@ int main(int argc, const char **argv)
             if ([kind isEqualToString:@"library"])
             {
                 id<MTLFunction> function = Load(device, fields[2], fields[3]);
-                if ([fields[1] isEqualToString:@"vertex"]) vertexFunction = function; else fragmentFunction = function;
-                if (function.functionType != ([fields[1] isEqualToString:@"vertex"] ? MTLFunctionTypeVertex : MTLFunctionTypeFragment)) Fail([NSString stringWithFormat:@"%@ is no %@ function", fields[3], fields[1]]);
+                MTLFunctionType type = MTLFunctionTypeFragment;
+                if ([fields[1] isEqualToString:@"vertex"]) { vertexFunction = function; type = MTLFunctionTypeVertex; }
+                else if ([fields[1] isEqualToString:@"compute"]) { computeFunction = function; type = MTLFunctionTypeKernel; }
+                else fragmentFunction = function;
+                if (function.functionType != type) Fail([NSString stringWithFormat:@"%@ is no %@ function", fields[3], fields[1]]);
                 printf("function\t%s\t%s\n", fields[1].UTF8String, function.name.UTF8String);
             }
             else if ([kind isEqualToString:@"attribute"])
@@ -312,8 +506,20 @@ int main(int argc, const char **argv)
             }
             else if ([kind isEqualToString:@"colors"]) colors = (NSUInteger)fields[1].integerValue;
             else if ([kind isEqualToString:@"depth"]) depth = YES;
-            else if ([kind isEqualToString:@"buffer"] || [kind isEqualToString:@"texture"] || [kind isEqualToString:@"written"] || [kind isEqualToString:@"sampler"]) [resources addObject:fields];
+            else if ([kind isEqualToString:@"threads"]) threads = MTLSizeMake((NSUInteger)fields[1].integerValue, (NSUInteger)fields[2].integerValue, (NSUInteger)fields[3].integerValue);
+            else if ([kind isEqualToString:@"dispatch"]) groups = MTLSizeMake((NSUInteger)fields[1].integerValue, (NSUInteger)fields[2].integerValue, (NSUInteger)fields[3].integerValue);
+            else if ([kind isEqualToString:@"buffer"] || [kind isEqualToString:@"texture"] || [kind isEqualToString:@"written"] || [kind isEqualToString:@"sampler"]
+                || [kind isEqualToString:@"elements"] || [kind isEqualToString:@"texels"] || [kind isEqualToString:@"image"]) [resources addObject:fields];
             else Fail([@"unknown line of the list: " stringByAppendingString:line]);
+        }
+
+        // A compute function is a pipeline of its own.
+        if (computeFunction != nil)
+        {
+            if (vertexFunction != nil || fragmentFunction != nil) Fail(@"the list names a compute function and another one");
+            Compute(device, computeFunction, resources, threads, groups);
+            printf("done\n");
+            return 0;
         }
         if (vertexFunction == nil) Fail(@"the list names no vertex function");
 

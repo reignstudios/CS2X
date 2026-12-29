@@ -67,7 +67,7 @@ internal static class GlslTestEnvironment
         if (version.IsAtLeast(140, 300) || (!version.Es && version.Number < 130)) projects.Insert(version.IsEs100 ? 2 : 3, "Extensions/Old");
         if (version.HasStorageBlocks && (api == ShaderApi.Vulkan || !version.Es)) projects.Insert(1, "Buffers");
         if (version.HasStorageBlocks && api != ShaderApi.Vulkan && !version.Es) projects.Insert(2, "BuffersWritten");
-        if (version.HasCompute) projects.Insert(projects.IndexOf("Features"), "Compute");
+        if (version.HasCompute) projects.InsertRange(projects.IndexOf("Features"), new[] { "Compute", "ComputeRun" });
         return projects;
     }
 

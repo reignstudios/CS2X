@@ -49,7 +49,8 @@ internal static class MetalTestEnvironment
         if (version.IsAtLeast(1, 2)) projects.Insert(2, "BuffersWritten");
 
         // Compute has compute functions, which every version has, and one of them reads a texture it writes, which MSL 1.2 is the first to have.
-        if (version.IsAtLeast(1, 2)) projects.Insert(3, "Compute");
+        // ComputeRun is the compute function the tests run on a device: it reads and writes textures of one number too.
+        if (version.IsAtLeast(1, 2)) projects.InsertRange(3, new[] { "Compute", "ComputeRun" });
         return projects;
     }
 
