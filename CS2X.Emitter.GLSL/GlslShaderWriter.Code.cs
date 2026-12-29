@@ -996,6 +996,12 @@ internal sealed partial class GlslShaderWriter
                     Discards();
                     Line("discard;");
                     break;
+                case IRCall { Method: { IsExtern: true, IsStatic: true, Name: "IgnoreHit" or "AcceptHitAndEndSearch" } } ends when IsRayCall(ends.Method):
+                    // What ends an any hit function is a statement of GLSL. What the ray carries is a copy while the function runs, so it is handed back first.
+                    _w.TakeRayCall(_function, _method, ends.Method, ends.Arguments, Error);
+                    Line($"{_w.PayloadName} = {_parameters[_method!.Parameters[0]]};");
+                    Line(ends.Method.Name == "IgnoreHit" ? "ignoreIntersectionEXT;" : "terminateRayEXT;");
+                    break;
                 case IRSequence sequence:
                     foreach (IRExpression effect in sequence.Effects) ExpressionStatement(effect);
                     if (sequence.Value is not (IRLocalReference or IRParameterReference or IRLiteral or IRDefault)) ExpressionStatement(sequence.Value);
@@ -1409,6 +1415,17 @@ internal sealed partial class GlslShaderWriter
             if (method.IsStatic)
             {
                 if (native == "discard") throw Error("Discard() is used as a value. It is a statement.");
+                if (IsRayCall(method))
+                {
+                    if (method.Name is "IgnoreHit" or "AcceptHitAndEndSearch") throw Error($"{method.Name}() is used as a value. It is a statement.");
+                    _w.TakeRayCall(_function, _method, method, arguments, Error);
+                    if (method.Name == "TraceRay") return $"{_w.TraceRayHelper(arguments[7].Type, method)}({Arguments(arguments)})";
+                    if (method.Name == "CallShader") return $"{_w.CallShaderHelper(arguments[1].Type)}({Arguments(arguments)})";
+                    if (method.Name == "ReportHit") return $"{_w.ReportHitHelper(arguments[2].Type)}({Arguments(arguments)})";
+
+                    // A value GLSL keeps for the ray: the text is the value, and no function is called.
+                    return native;
+                }
                 if (native == "EmitMeshTasksEXT" && !ReferenceEquals(_method, _w._amplificationMethod))
                 {
                     throw Error("DispatchMesh is called. It is called in the amplification function of a shader itself (a method marked [Amplification]), which it ends, and in no function that one calls.");
@@ -1501,6 +1518,9 @@ internal sealed partial class GlslShaderWriter
             }
             return $"imageStore({receiver}, {location}, {value})";
         }
+
+        /// <summary>True for a function of the core library that is for the stages of ray tracing (TraceRay, WorldRayOrigin).</summary>
+        private static bool IsRayCall(IRMethod method) => method.DeclaringType.FullName == "CS2X.Shader" && RayCalls.ContainsKey(method.Name);
 
         /// <summary>True for a [Native] text that is an expression of the arguments ("clamp($1, 0.0, 1.0)") or statements of them ("$2 = sin($1); $3 = cos($1);").</summary>
         private static bool IsTemplate(string native) => native.IndexOf('$') >= 0;

@@ -149,6 +149,12 @@ internal sealed partial class GlslShaderWriter
 
         /// <summary>True for a function that has a ray query: the stage that runs it names the extension of GLSL.</summary>
         public bool TracesRays { get; set; }
+
+        /// <summary>The functions of the stages of ray tracing this one calls (TraceRay, WorldRayOrigin), by their names in C#.</summary>
+        public HashSet<string> RayCalls { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>The structs this one reports a hit with (ReportHit).</summary>
+        public HashSet<IRType> Reports { get; } = new();
     }
 
     /// <summary>What the source of one stage is made of, in the order it is written.</summary>
@@ -161,6 +167,17 @@ internal sealed partial class GlslShaderWriter
 
         public ShaderStage Stage { get; }
         public Function? Entry { get; set; }
+
+        /// <summary>The function of a stage of ray tracing the source is of: a shader has a source for each, and several of a kind.</summary>
+        public RayFunction? Ray { get; set; }
+
+        /// <summary>The fields of the shader a source of ray tracing reads: what its function reaches.</summary>
+        public HashSet<ShaderField> RayFields { get; } = new();
+
+        /// <summary>The numbers of the variables a source hands a ray what it carries in, and a callable function what it is given, by the type of each.</summary>
+        public Dictionary<IRType, int> PayloadLocations { get; } = new();
+
+        public Dictionary<IRType, int> CallableLocations { get; } = new();
         public List<IRType> UsedEnums { get; } = new();
         public List<string> Structs { get; } = new();
         public HashSet<IRType> WrittenStructs { get; } = new();
@@ -320,7 +337,7 @@ internal sealed partial class GlslShaderWriter
     }
 
     /// <summary>The source of each stage the shader has, the vertex function first.</summary>
-    public IReadOnlyList<(ShaderStage Stage, string Source)> Write()
+    public IReadOnlyList<(ShaderStage Stage, string? Function, string Source)> Write()
     {
         for (IRType? type = _root.Type; type != null && type.FullName != "CS2X.Shader" && type.BaseType != null; type = type.BaseType) _chain.Insert(0, type);
 
@@ -379,8 +396,16 @@ internal sealed partial class GlslShaderWriter
             _stages.Add(_stage);
             _stage.Entry = _compute = Require(_computeMethod);
         }
+        foreach (RayFunction ray in _rayFunctions)
+        {
+            // Each function of a stage of ray tracing is a source of its own.
+            _stage = new StageText(ray.Stage) { Ray = ray };
+            _stages.Add(_stage);
+            _stage.Entry = ray.Function = Require(ray.Method);
+        }
 
         MarkStages();
+        if (IsRayTracing) CheckRayTracing();
         CheckIndexes();
         Place();
         CheckInterstage();
@@ -389,7 +414,7 @@ internal sealed partial class GlslShaderWriter
             _stage = stage;
             stage.Source = Assemble(stage);
         }
-        return _stages.Select(stage => (stage.Stage, stage.Source)).ToList();
+        return _stages.Select(stage => (stage.Stage, stage.Ray?.Method.Name, stage.Source)).ToList();
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -568,7 +593,8 @@ internal sealed partial class GlslShaderWriter
 
                 var shaderField = new ShaderField(field, _names.Take(field.Name, GlslNames.Join(type.Name, field.Name)), kind) { ValueType = valueType, ArrayLength = arrayLength };
                 if (kind is FieldKind.Elements or FieldKind.Image) ClassifyResource(shaderField, field, valueType);
-                if (kind == FieldKind.Scene) RequireRayQuery($"field '{field.Name}' is a scene that rays are traced in (RaytracingAccelerationStructure)");
+                // What a scene asks of the build is known when the stages are: a shader of the stages of ray tracing asks for those.
+                if (kind == FieldKind.Scene) _sceneFields.Add($"field '{field.Name}' is a scene that rays are traced in (RaytracingAccelerationStructure)");
                 if (kind == FieldKind.Buffer)
                 {
                     IRAttribute buffer = Attribute(valueType.Attributes, "ConstantBuffer")!;
@@ -755,10 +781,27 @@ internal sealed partial class GlslShaderWriter
                 _amplificationMethod = method;
                 _amplificationMarked = marked;
             }
+            FindRayFunction(marked, method);
         }
+        if (IsRayTracing)
+        {
+            IRMethod? other = _vertexMethod ?? _pixelMethod ?? _computeMethod ?? _geometryMethod ?? _hullMethod ?? _patchConstantMethod ?? _domainMethod ?? _meshMethod ?? _amplificationMethod;
+            if (other != null)
+            {
+                throw Error($"it has a {_rayFunctions[0].Words} ('{_rayFunctions[0].Method.Name}') and '{other.Name}', the function of another stage. The stages of ray tracing are a pipeline by themselves: write them in a shader of their own.");
+            }
+            foreach (RayFunction function in _rayFunctions)
+            {
+                if (function.Method.IsAbstract || function.Method.Body == null) throw Error($"the stage function '{function.Method.Name}' has no body in this class.");
+                if (function.Method.IsStatic) throw Error($"the stage function '{function.Method.Name}' is static. A stage function is a method of the shader.");
+            }
+            ReadRayTracing();
+            return;
+        }
+        foreach (string scene in _sceneFields) RequireRayQuery(scene);
         if (_vertexMethod == null && _pixelMethod == null && _computeMethod == null && _meshMethod == null)
         {
-            throw Error("it has no method marked [Vertex], [Pixel], [Compute] or [Mesh], so there is nothing to write.");
+            throw Error("it has no method marked [Vertex], [Pixel], [Compute] or [Mesh] and no function of a stage of ray tracing, so there is nothing to write.");
         }
         if (_amplificationMethod != null && _meshMethod == null)
         {
@@ -1599,6 +1642,7 @@ internal sealed partial class GlslShaderWriter
         Mark(_domain, ShaderStages.Domain);
         Mark(_amplification, ShaderStages.Amplification);
         Mark(_mesh, ShaderStages.Mesh);
+        MarkRayStages();
     }
 
     private void Mark(Function? entry, ShaderStages stage)
@@ -1657,6 +1701,12 @@ internal sealed partial class GlslShaderWriter
         ShaderStage.Domain => "domain",
         ShaderStage.Mesh => "mesh",
         ShaderStage.Amplification => "amplification",
+        ShaderStage.RayGeneration => "ray generation",
+        ShaderStage.Intersection => "intersection",
+        ShaderStage.AnyHit => "any hit",
+        ShaderStage.ClosestHit => "closest hit",
+        ShaderStage.Miss => "miss",
+        ShaderStage.Callable => "callable",
         _ => "compute"
     };
 
@@ -2153,6 +2203,7 @@ internal sealed partial class GlslShaderWriter
                 Stage = stage.Stage,
                 Program = stages.Count,
                 EntryPoint = "main",
+                Name = stage.Entry!.Method.Name,
                 Profile = _version.Directive,
                 Literals = Array.Empty<ShaderLiteral>(),
                 GroupSizeX = grouped ? group[0] : 0,
@@ -2181,7 +2232,9 @@ internal sealed partial class GlslShaderWriter
             Stages = stages.ToArray(),
             VertexInputs = _vertexMethod != null ? Inputs(_vertexMethod, StageStruct.VertexInput) : Array.Empty<ShaderElement>(),
             VertexOutputs = _vertexMethod != null ? Outputs(_vertexMethod, StageStruct.Interstage) : _meshMethod != null ? MeshOutputs() : _pixelMethod != null ? Inputs(_pixelMethod, StageStruct.Interstage) : Array.Empty<ShaderElement>(),
-            MaxPayloadSize = _payloadSize,
+            MaxPayloadSize = IsRayTracing ? _rayPayloadSize : _payloadSize,
+            MaxAttributeSize = _rayAttributeSize,
+            HitGroups = HitGroups(),
             PixelOutputs = _pixelMethod != null ? Outputs(_pixelMethod, StageStruct.PixelOutput) : Array.Empty<ShaderElement>(),
             ConstantsSlot = _hasLooseConstants && _version.HasUniformBlocks ? 0 : -1,
             ConstantsSize = _constantsSize,
@@ -2545,6 +2598,7 @@ internal sealed partial class GlslShaderWriter
                     return image;
                 }
                 if (IsElements(type)) throw Error($"a buffer of elements is used as a value ({type.Name}). It is a field of the shader and nothing else.");
+                if (IsScene(type) && IsRayTracing) return type.NativeName;
                 if (IsScene(type) || IsRayQuery(type))
                 {
                     RequireRayQuery(IsScene(type) ? "a scene that rays are traced in is used (RaytracingAccelerationStructure)" : "a ray is traced (RayQuery)");
@@ -2955,6 +3009,11 @@ internal sealed partial class GlslShaderWriter
     /// </summary>
     private void WriteMain(StageText stage, StringBuilder declarations, StringBuilder main)
     {
+        if (stage.Ray != null)
+        {
+            WriteRayMain(stage, declarations, main);
+            return;
+        }
         if (stage.Stage == ShaderStage.Compute)
         {
             // A compute function reads no struct and returns nothing: the source says the threads of a group,
@@ -3266,6 +3325,11 @@ internal sealed partial class GlslShaderWriter
             // A texture read without a sampler ("Load"), which SPIR-V has and GLSL for Vulkan has by this extension only.
             text.Append("#extension GL_EXT_samplerless_texture_functions : require\n");
         }
+        if (stage.Ray != null)
+        {
+            // The stages of ray tracing, which GLSL has by this extension only.
+            text.Append("#extension ").Append(RayTracingExtension).Append(" : require\n");
+        }
         if ((_tracing & FlagOf(stage.Stage)) != 0)
         {
             // A ray query, which GLSL has by this extension only.
@@ -3350,6 +3414,9 @@ internal sealed partial class GlslShaderWriter
     private string Uniforms(StageText stage)
     {
         ShaderStages flag = FlagOf(stage.Stage);
+
+        // A shader of ray tracing has several sources of a stage, and each declares what its own function reads.
+        bool Reads(ShaderField field) => stage.Ray != null ? stage.RayFields.Contains(field) : (field.Stages & flag) != 0;
         var text = new StringBuilder();
         if (!_version.HasUniformBlocks)
         {
@@ -3357,12 +3424,12 @@ internal sealed partial class GlslShaderWriter
             // A stage declares those it reads; a program sets each by its name.
             foreach (ShaderField field in _fieldOrder)
             {
-                if ((field.Stages & flag) == 0 || field.Kind is not (FieldKind.Constant or FieldKind.Buffer)) continue;
+                if (!Reads(field) || field.Kind is not (FieldKind.Constant or FieldKind.Buffer)) continue;
                 string length = field.ArrayLength > 0 ? "[" + field.ArrayLength.ToString(CultureInfo.InvariantCulture) + "]" : "";
                 text.Append("uniform ").Append(TypeName(field.ValueType)).Append(' ').Append(field.Kind == FieldKind.Buffer ? field.Member : field.Name).Append(length).Append(";\n");
             }
         }
-        else if (_fieldOrder.Any(field => field.Kind == FieldKind.Constant && (field.Stages & flag) != 0))
+        else if (_fieldOrder.Any(field => field.Kind == FieldKind.Constant && Reads(field)))
         {
             text.Append(BlockLayout(0, _constantsBinding)).Append("uniform ").Append(GlobalsBlock).Append("\n{\n");
             foreach (ShaderField field in _fieldOrder)
@@ -3376,7 +3443,7 @@ internal sealed partial class GlslShaderWriter
 
         foreach (ShaderField field in _fieldOrder)
         {
-            if (field.Kind != FieldKind.Buffer || (field.Stages & flag) == 0 || !_version.HasUniformBlocks) continue;
+            if (field.Kind != FieldKind.Buffer || !Reads(field) || !_version.HasUniformBlocks) continue;
             if (text.Length > 0) text.Append('\n');
             text.Append(BlockLayout(field.Slot, field.Binding)).Append("uniform ").Append(field.Name).Append("\n{\n    ");
             text.Append(TypeName(field.ValueType)).Append(' ').Append(field.Member).Append(";\n};\n");
@@ -3385,7 +3452,7 @@ internal sealed partial class GlslShaderWriter
         bool first = true;
         foreach (ShaderField field in _fieldOrder)
         {
-            if ((field.Stages & flag) == 0) continue;
+            if (!Reads(field)) continue;
             if (field.Kind != FieldKind.Texture && !(field.Kind == FieldKind.Sampler && IsVulkan)) continue;
             if (first && text.Length > 0) text.Append('\n');
             first = false;
@@ -3395,7 +3462,7 @@ internal sealed partial class GlslShaderWriter
         // A buffer of elements: a shader storage block whose one member is the array of the elements, which has no length.
         foreach (ShaderField field in _fieldOrder)
         {
-            if (field.Kind != FieldKind.Elements || (field.Stages & flag) == 0) continue;
+            if (field.Kind != FieldKind.Elements || !Reads(field)) continue;
             if (text.Length > 0) text.Append('\n');
             text.Append(ElementsLayout(field)).Append(field.Writes ? "buffer " : "readonly buffer ").Append(field.Name).Append("\n{\n    ");
             text.Append(TypeName(field.ElementType!)).Append(' ').Append(field.Member).Append("[];\n};\n");
@@ -3405,7 +3472,7 @@ internal sealed partial class GlslShaderWriter
         first = true;
         foreach (ShaderField field in _fieldOrder)
         {
-            if (field.Kind != FieldKind.Image || (field.Stages & flag) == 0) continue;
+            if (field.Kind != FieldKind.Image || !Reads(field)) continue;
             if (first && text.Length > 0) text.Append('\n');
             first = false;
             string access = field.IsRead && field.IsStored ? "" : field.IsStored ? "writeonly " : "readonly ";
@@ -3416,7 +3483,7 @@ internal sealed partial class GlslShaderWriter
         first = true;
         foreach (ShaderField field in _fieldOrder)
         {
-            if (field.Kind != FieldKind.Scene || (field.Stages & flag) == 0) continue;
+            if (field.Kind != FieldKind.Scene || !Reads(field)) continue;
             if (first && text.Length > 0) text.Append('\n');
             first = false;
             text.Append($"layout(set = {DescriptorSet}, binding = {field.Binding}) ").Append("uniform ").Append(TypeName(field.ValueType)).Append(' ').Append(field.Name).Append(";\n");

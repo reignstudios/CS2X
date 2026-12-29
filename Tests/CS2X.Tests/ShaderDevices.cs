@@ -77,6 +77,30 @@ internal static class ShaderDevices
 
         /// <summary>The scene rays are traced in, for a shader that has one: the program that calls the device builds it.</summary>
         public RayScene? Rays { get; init; }
+
+        /// <summary>For a shader of the stages of ray tracing: which of its functions run, in place of the groups of a compute function.</summary>
+        public RayTables? Tables { get; init; }
+    }
+
+    /// <summary>
+    /// What a program says when it runs the stages of ray tracing of a shader, each function
+    /// and hit group by its name in the C# of the shader: the ray generation function that
+    /// runs, the miss functions and the callable functions in the order of their indexes, the
+    /// hit groups of the records of the hit table, and the grid of the runs.
+    /// </summary>
+    public sealed class RayTables
+    {
+        public string RayGeneration { get; init; } = "";
+        public List<string> Misses { get; } = new();
+        public List<string> Hits { get; } = new();
+        public List<string> Callables { get; } = new();
+
+        /// <summary>How deep rays are traced from the functions of rays: 1 where the ray generation function alone traces.</summary>
+        public int Recursion { get; init; } = 1;
+
+        public int Width { get; init; } = 1;
+        public int Height { get; init; } = 1;
+        public int Depth { get; init; } = 1;
     }
 
     /// <summary>
@@ -88,8 +112,11 @@ internal static class ShaderDevices
         /// <summary>One geometry of a structure: triangles (nine numbers each, three corners) or boxes (six numbers each: the least corner, the greatest).</summary>
         public sealed record Geometry(int Structure, bool Boxes, bool Opaque, float[] Numbers);
 
-        /// <summary>An instance of a structure: the number the program gives it, its mask, and its matrix, three rows of four.</summary>
-        public sealed record Instance(int Structure, int Id, int Mask, float[] Matrix);
+        /// <summary>
+        /// An instance of a structure: the number the program gives it, its mask, and its matrix, three rows of four.
+        /// For the stages of ray tracing it also says where its hit groups begin in the hit table.
+        /// </summary>
+        public sealed record Instance(int Structure, int Id, int Mask, float[] Matrix, int HitOffset = 0);
 
         public List<Geometry> Geometries { get; } = new();
         public List<Instance> Instances { get; } = new();
@@ -111,6 +138,7 @@ internal static class ShaderDevices
             Assert.Equal(12, instance.Matrix.Length);
             job.Append("instance ").Append(Number(instance.Structure)).Append(' ').Append(Number(instance.Id)).Append(' ').Append(Number(instance.Mask));
             foreach (float cell in instance.Matrix) job.Append(' ').Append(cell.ToString("R", CultureInfo.InvariantCulture));
+            if (instance.HitOffset != 0) job.Append(' ').Append(Number(instance.HitOffset));
             job.Append('\n');
         }
     }
@@ -209,6 +237,47 @@ internal static class ShaderDevices
     {
         Assert.True(bytes.TryGetValue(name, out byte[]? given), "The test gives '" + name + "' nothing to start with.");
         return given!;
+    }
+
+    private static string StageWord(ShaderStage stage) => stage switch
+    {
+        ShaderStage.RayGeneration => "raygen",
+        ShaderStage.Miss => "miss",
+        ShaderStage.ClosestHit => "closest",
+        ShaderStage.AnyHit => "any",
+        ShaderStage.Intersection => "intersection",
+        _ => "callable"
+    };
+
+    /// <summary>
+    /// The lines of a job that say which functions of the stages of ray tracing run, as a
+    /// program makes them of the metadata: the hit groups with their functions, and the tables
+    /// of the test. A function is named as the API names it: by what <paramref name="called"/>
+    /// makes of its stage.
+    /// </summary>
+    private static void AppendTables(StringBuilder job, ShaderMetadata metadata, RayTables tables, Func<ShaderStageInfo, string> called)
+    {
+        string Function(string name, ShaderStage stage)
+        {
+            ShaderStageInfo[] found = metadata.Stages.Where(each => each.Stage == stage && each.Name == name).ToArray();
+            Assert.True(found.Length == 1, "The shader has " + found.Length + " functions '" + name + "' of the stage " + stage + ".");
+            return called(found[0]);
+        }
+        string OfGroup(int stage) => stage < 0 ? "-" : called(metadata.Stages[stage]);
+        foreach (ShaderHitGroup group in metadata.HitGroups)
+        {
+            job.Append("hitgroup ").Append(group.Name).Append(' ').Append(OfGroup(group.ClosestHit)).Append(' ').Append(OfGroup(group.AnyHit)).Append(' ').Append(OfGroup(group.Intersection)).Append('\n');
+        }
+        job.Append("raygen ").Append(Function(tables.RayGeneration, ShaderStage.RayGeneration)).Append('\n');
+        foreach (string name in tables.Misses) job.Append("miss ").Append(Function(name, ShaderStage.Miss)).Append('\n');
+        foreach (string name in tables.Hits)
+        {
+            Assert.Contains(metadata.HitGroups, group => group.Name == name);
+            job.Append("hit ").Append(name).Append('\n');
+        }
+        foreach (string name in tables.Callables) job.Append("callable ").Append(Function(name, ShaderStage.Callable)).Append('\n');
+        job.Append("recursion ").Append(Number(tables.Recursion)).Append('\n');
+        job.Append("rays ").Append(Number(tables.Width)).Append(' ').Append(Number(tables.Height)).Append(' ').Append(Number(tables.Depth)).Append('\n');
     }
 
     private static Computed Named(Drawn run, List<string> names)
@@ -395,8 +464,20 @@ internal static class ShaderDevices
 
         var job = new StringBuilder();
         job.Append("api ").Append(api).Append('\n');
-        Assert.True(shader.TryGetProgram(ShaderStage.Compute, out byte[] compute));
-        job.Append("cs ").Append(Save(directory, "compute.bin", compute)).Append('\n');
+        bool tracing = metadata.TryGetStage(ShaderStage.RayGeneration, out ShaderStageInfo rayGeneration);
+        if (tracing)
+        {
+            // The stages of ray tracing are one library, which every stage names.
+            Assert.All(metadata.Stages, each => Assert.Equal(rayGeneration.Program, each.Program));
+            job.Append("library ").Append(Save(directory, "library.bin", shader.Programs[rayGeneration.Program].Code)).Append('\n');
+            job.Append("payload ").Append(Number(metadata.MaxPayloadSize)).Append('\n');
+            job.Append("attributes ").Append(Number(metadata.MaxAttributeSize)).Append('\n');
+        }
+        else
+        {
+            Assert.True(shader.TryGetProgram(ShaderStage.Compute, out byte[] compute));
+            job.Append("cs ").Append(Save(directory, "compute.bin", compute)).Append('\n');
+        }
         if (metadata.ConstantsSize > 0)
         {
             Assert.True(metadata.ConstantsSlot >= 0, "The loose constants have no slot.");
@@ -432,7 +513,13 @@ internal static class ShaderDevices
             AppendScene(job, directory, scene.Rays!);
             foreach (ShaderAccelerationStructureInfo traced in metadata.AccelerationStructures) job.Append("scene ").Append(Number(traced.Slot)).Append('\n');
         }
-        job.Append("dispatch ").Append(Number(scene.GroupsX)).Append(' ').Append(Number(scene.GroupsY)).Append(' ').Append(Number(scene.GroupsZ)).Append('\n');
+        if (tracing)
+        {
+            // Direct3D names a function of a library by the name it has there.
+            Assert.True(scene.Tables != null, "The test does not say which functions of the stages of ray tracing run.");
+            AppendTables(job, metadata, scene.Tables!, stage => stage.EntryPoint);
+        }
+        else job.Append("dispatch ").Append(Number(scene.GroupsX)).Append(' ').Append(Number(scene.GroupsY)).Append(' ').Append(Number(scene.GroupsZ)).Append('\n');
         return Named(Run(program, directory, job, "Direct3D " + api), names);
     }
 
@@ -532,9 +619,25 @@ internal static class ShaderDevices
 
         var job = new StringBuilder();
         job.Append("api ").Append(Number(metadata.ApiMajor)).Append(' ').Append(Number(metadata.ApiMinor)).Append('\n');
-        Assert.True(shader.TryGetProgram(ShaderStage.Compute, out byte[] compute));
-        Assert.True(metadata.TryGetStage(ShaderStage.Compute, out ShaderStageInfo stage));
-        job.Append("cs ").Append(stage.EntryPoint).Append(' ').Append(Save(directory, "compute.spv", compute)).Append('\n');
+        bool tracing = metadata.TryGetStage(ShaderStage.RayGeneration, out _);
+        if (tracing)
+        {
+            // Each function of a stage with its program and entry point: the programs of GLSL are one for each, and dxc writes one for all.
+            var files = new Dictionary<int, string>();
+            foreach (ShaderStageInfo each in metadata.Stages)
+            {
+                if (!files.TryGetValue(each.Program, out string? file)) files.Add(each.Program, file = Save(directory, "program-" + Number(each.Program) + ".spv", shader.Programs[each.Program].Code));
+                job.Append("stage ").Append(StageWord(each.Stage)).Append(' ').Append(each.Name).Append(' ').Append(each.EntryPoint).Append(' ').Append(file).Append('\n');
+            }
+            // dxc names ray queries in every program of ray tracing that names a scene, so the device has to have them.
+            if (metadata.Language == "hlsl") job.Append("queries\n");
+        }
+        else
+        {
+            Assert.True(shader.TryGetProgram(ShaderStage.Compute, out byte[] compute));
+            Assert.True(metadata.TryGetStage(ShaderStage.Compute, out ShaderStageInfo stage));
+            job.Append("cs ").Append(stage.EntryPoint).Append(' ').Append(Save(directory, "compute.spv", compute)).Append('\n');
+        }
         if (metadata.ConstantsSize > 0)
         {
             Assert.True(metadata.ConstantsSet >= 0 && metadata.ConstantsBinding >= 0, "The loose constants have no set and binding.");
@@ -571,7 +674,13 @@ internal static class ShaderDevices
             AppendScene(job, directory, scene.Rays!);
             foreach (ShaderAccelerationStructureInfo traced in metadata.AccelerationStructures) job.Append("scene ").Append(Number(traced.Set)).Append(' ').Append(Number(traced.Binding)).Append('\n');
         }
-        job.Append("dispatch ").Append(Number(scene.GroupsX)).Append(' ').Append(Number(scene.GroupsY)).Append(' ').Append(Number(scene.GroupsZ)).Append('\n');
+        if (tracing)
+        {
+            // The program names a function by the name the "stage" line gave it, which is its name in the C# of the shader.
+            Assert.True(scene.Tables != null, "The test does not say which functions of the stages of ray tracing run.");
+            AppendTables(job, metadata, scene.Tables!, stage => stage.Name);
+        }
+        else job.Append("dispatch ").Append(Number(scene.GroupsX)).Append(' ').Append(Number(scene.GroupsY)).Append(' ').Append(Number(scene.GroupsZ)).Append('\n');
 
         Drawn run = Run(program, directory, job, "Vulkan " + Number(metadata.ApiMajor) + "." + Number(metadata.ApiMinor));
         // The validation layer of the SDK, where the machine has it, has nothing to say about a shader whose interface is what the metadata says.

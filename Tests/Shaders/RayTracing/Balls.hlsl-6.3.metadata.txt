@@ -1,0 +1,18 @@
+shader Balls (hlsl 6.3, Direct3D 12)
+stage ray generation: Start, lib_6_3
+stage miss: Nothing, lib_6_3
+stage intersection: Around, lib_6_3
+stage closest hit: Nearest, lib_6_3
+constants: slot 0, 16 bytes
+  Radius: float, offset 0, 4 bytes, intersection
+buffer Rays: read, slot 1, 32 bytes an element, ray generation
+  Origin: float3, offset 0, 12 bytes, ray generation
+  Near: float, offset 12, 4 bytes, ray generation
+  Direction: float3, offset 16, 12 bytes, ray generation
+  Far: float, offset 28, 4 bytes, ray generation
+buffer Found: read and written, slot 0, 16 bytes an element, ray generation
+  Color: float3, offset 0, 12 bytes, ray generation
+  Depth: uint, offset 12, 4 bytes, ray generation
+acceleration structure Scene: slot 0, ray generation
+hit group Balls: closest hit Nearest, intersection Around
+rays: payload of at most 16 bytes, attributes of at most 12 bytes

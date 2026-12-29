@@ -20,7 +20,7 @@ namespace CS2X
     /// builds and gives the shader. A field of a shader, with [Slot(n)].
     /// RaytracingAccelerationStructure in HLSL.
     /// </summary>
-    [Hlsl("RaytracingAccelerationStructure"), Glsl("accelerationStructureEXT"), Msl("raytracing::instance_acceleration_structure"), ShaderModel(6, 5), GlslVersion(460, 0), MetalVersion(2, 4)]
+    [Hlsl("RaytracingAccelerationStructure"), Glsl("accelerationStructureEXT"), Msl("raytracing::instance_acceleration_structure"), ShaderModel(6, 3), GlslVersion(460, 0), MetalVersion(2, 4)]
     public struct RaytracingAccelerationStructure
     {
     }
@@ -30,7 +30,7 @@ namespace CS2X
     /// TMin to TMax in lengths of the direction. RayDesc in HLSL, which has the type itself; the
     /// two other languages are given a struct of the same fields.
     /// </summary>
-    [Hlsl("RayDesc"), ShaderModel(6, 5), GlslVersion(460, 0), MetalVersion(2, 4)]
+    [Hlsl("RayDesc"), ShaderModel(6, 3), GlslVersion(460, 0), MetalVersion(2, 4)]
     public struct RayDesc
     {
         public Float3 Origin;
@@ -58,6 +58,11 @@ namespace CS2X
 
         /// <summary>The first hit ends the search, which is all a ray that asks "is anything there" needs.</summary>
         AcceptFirstHitAndEndSearch = 4,
+
+#if !CS2X_METAL
+        /// <summary>No closest hit function runs for what the ray hits: for a ray of the stages of ray tracing (TraceRay) that only asks whether anything is there. A ray query has no such function, and the value does nothing there.</summary>
+        SkipClosestHitShader = 8,
+#endif
 
         /// <summary>Triangles that face away from the ray are left out.</summary>
         CullBackFacingTriangles = 16,
@@ -245,4 +250,177 @@ namespace CS2X
         public bool CommittedTriangleFrontFace() { throw new System.NotSupportedException(NotOnTheCpu); }
 #endif
     }
+
+#if !CS2X_METAL
+    /// <summary>
+    /// What is known of the place a ray met a triangle, which a closest hit and an any hit
+    /// function of a hit group for triangles are given: the weights of the second and the third
+    /// corner (the first has what is left of 1). BuiltInTriangleIntersectionAttributes in HLSL,
+    /// which has the type itself; GLSL is given a struct of the same field.
+    /// </summary>
+    [Hlsl("BuiltInTriangleIntersectionAttributes"), ShaderModel(6, 3), GlslVersion(460, 0)]
+    public struct BuiltInTriangleIntersectionAttributes
+    {
+        [Hlsl("barycentrics"), Glsl("Barycentrics")] public Float2 Barycentrics;
+    }
+
+    // The functions of the stages of ray tracing, under the names of HLSL. Which function of
+    // which stage may call each is what HLSL says; CS2X refuses a call anywhere else.
+    public abstract partial class Shader
+    {
+        /// <summary>What HitKind() is for a triangle that was met from its front (HIT_KIND_TRIANGLE_FRONT_FACE).</summary>
+        public const uint HitKindTriangleFrontFace = 254;
+
+        /// <summary>What HitKind() is for a triangle that was met from its back (HIT_KIND_TRIANGLE_BACK_FACE).</summary>
+        public const uint HitKindTriangleBackFace = 255;
+
+#if CS2X_SHADER
+        /// <summary>
+        /// Sends a ray into a scene and returns when the functions that ran for it have. In a ray
+        /// generation, a closest hit and a miss function. The scene is a field of the shader; the
+        /// mask chooses instances; the two numbers behind it and the hit group of the geometry
+        /// the program gave say which hit group runs (the first is added, the second multiplied
+        /// by the index of the geometry); the next is the number of the miss function; the
+        /// payload is a local whose struct is marked [RayPayload], and holds what those
+        /// functions wrote when the call returns. (TraceRay of HLSL, traceRayEXT of GLSL.)
+        /// </summary>
+        [Hlsl("TraceRay"), Glsl("traceRayEXT"), ShaderModel(6, 3), GlslVersion(460, 0)]
+        public static extern void TraceRay<T>(RaytracingAccelerationStructure scene, RayFlags flags, uint instanceInclusionMask, uint rayContributionToHitGroupIndex, uint multiplierForGeometryContributionToHitGroupIndex, uint missShaderIndex, RayDesc ray, ref T payload) where T : struct;
+
+        /// <summary>
+        /// Calls the callable function with this number and returns when it has. In a ray
+        /// generation, a closest hit, a miss and a callable function. The struct is a local, and
+        /// holds what the function wrote when the call returns. (CallShader of HLSL,
+        /// executeCallableEXT of GLSL.)
+        /// </summary>
+        [Hlsl("CallShader"), Glsl("executeCallableEXT"), ShaderModel(6, 3), GlslVersion(460, 0)]
+        public static extern void CallShader<T>(uint shaderIndex, ref T parameter) where T : struct;
+
+        /// <summary>
+        /// In an intersection function: the ray meets the geometry at this distance, with this
+        /// kind of hit (0 to 127) and these attributes, which the any hit and the closest hit
+        /// function of the hit group are given. True when the hit was taken: it lies in the part
+        /// of the ray that counts and the any hit function did not leave it out.
+        /// (ReportHit of HLSL, reportIntersectionEXT of GLSL.)
+        /// </summary>
+        [Hlsl("ReportHit"), Glsl("reportIntersectionEXT"), ShaderModel(6, 3), GlslVersion(460, 0)]
+        public static extern bool ReportHit<T>(float distance, uint hitKind, T attributes) where T : struct;
+
+        /// <summary>
+        /// In an any hit function itself: leaves this hit out and ends the function. What the
+        /// function wrote into the payload stays. (IgnoreHit of HLSL, ignoreIntersectionEXT of GLSL.)
+        /// </summary>
+        [Hlsl("IgnoreHit"), Glsl("ignoreIntersectionEXT"), ShaderModel(6, 3), GlslVersion(460, 0)]
+        public static extern void IgnoreHit();
+
+        /// <summary>
+        /// In an any hit function itself: takes this hit, ends the function and the search for
+        /// nearer ones. What the function wrote into the payload stays.
+        /// (AcceptHitAndEndSearch of HLSL, terminateRayEXT of GLSL.)
+        /// </summary>
+        [Hlsl("AcceptHitAndEndSearch"), Glsl("terminateRayEXT"), ShaderModel(6, 3), GlslVersion(460, 0)]
+        public static extern void AcceptHitAndEndSearch();
+
+        /// <summary>Which run of the grid of ray generation functions this is. In every stage of ray tracing.</summary>
+        [Hlsl("DispatchRaysIndex"), Glsl("uvec3(gl_LaunchIDEXT)"), ShaderModel(6, 3), GlslVersion(460, 0)]
+        public static extern UInt3 DispatchRaysIndex();
+
+        /// <summary>How many runs the grid has in each direction. In every stage of ray tracing.</summary>
+        [Hlsl("DispatchRaysDimensions"), Glsl("uvec3(gl_LaunchSizeEXT)"), ShaderModel(6, 3), GlslVersion(460, 0)]
+        public static extern UInt3 DispatchRaysDimensions();
+
+        /// <summary>Where the ray starts, in the space of the scene. In an intersection, an any hit, a closest hit and a miss function.</summary>
+        [Hlsl("WorldRayOrigin"), Glsl("vec3(gl_WorldRayOriginEXT)"), ShaderModel(6, 3), GlslVersion(460, 0)]
+        public static extern Float3 WorldRayOrigin();
+
+        /// <summary>The direction of the ray, in the space of the scene. In an intersection, an any hit, a closest hit and a miss function.</summary>
+        [Hlsl("WorldRayDirection"), Glsl("vec3(gl_WorldRayDirectionEXT)"), ShaderModel(6, 3), GlslVersion(460, 0)]
+        public static extern Float3 WorldRayDirection();
+
+        /// <summary>Where the part of the ray that counts begins. In an intersection, an any hit, a closest hit and a miss function.</summary>
+        [Hlsl("RayTMin"), Glsl("float(gl_RayTminEXT)"), ShaderModel(6, 3), GlslVersion(460, 0)]
+        public static extern float RayTMin();
+
+        /// <summary>
+        /// Where the part of the ray that counts ends now: in an intersection function the
+        /// nearest hit so far, in an any hit function the hit it is asked about, in a closest hit
+        /// function the hit, in a miss function the end the ray was given.
+        /// </summary>
+        [Hlsl("RayTCurrent"), Glsl("float(gl_RayTmaxEXT)"), ShaderModel(6, 3), GlslVersion(460, 0)]
+        public static extern float RayTCurrent();
+
+        /// <summary>
+        /// The flags the ray was traced with, as a number (RayFlags() of HLSL, which a method of
+        /// C# cannot be named beside the enum). In an intersection, an any hit, a closest hit and
+        /// a miss function.
+        /// </summary>
+        [Hlsl("RayFlags"), Glsl("uint(gl_IncomingRayFlagsEXT)"), ShaderModel(6, 3), GlslVersion(460, 0)]
+        public static extern uint IncomingRayFlags();
+
+        /// <summary>The place of the instance in the order the program gave the scene. In an intersection, an any hit and a closest hit function.</summary>
+        [Hlsl("InstanceIndex"), Glsl("uint(gl_InstanceID)"), ShaderModel(6, 3), GlslVersion(460, 0)]
+        public static extern uint InstanceIndex();
+
+        /// <summary>The number the program gave the instance. In an intersection, an any hit and a closest hit function.</summary>
+        [Hlsl("InstanceID"), Glsl("uint(gl_InstanceCustomIndexEXT)"), ShaderModel(6, 3), GlslVersion(460, 0)]
+        public static extern uint InstanceID();
+
+        /// <summary>The place of the geometry in its structure. In an intersection, an any hit and a closest hit function. From HLSL 6.5 on.</summary>
+        [Hlsl("GeometryIndex"), Glsl("uint(gl_GeometryIndexEXT)"), ShaderModel(6, 5), GlslVersion(460, 0)]
+        public static extern uint GeometryIndex();
+
+        /// <summary>The place of the triangle or the box in its geometry. In an intersection, an any hit and a closest hit function.</summary>
+        [Hlsl("PrimitiveIndex"), Glsl("uint(gl_PrimitiveID)"), ShaderModel(6, 3), GlslVersion(460, 0)]
+        public static extern uint PrimitiveIndex();
+
+        /// <summary>Where the ray starts, in the space of the instance. In an intersection, an any hit and a closest hit function.</summary>
+        [Hlsl("ObjectRayOrigin"), Glsl("vec3(gl_ObjectRayOriginEXT)"), ShaderModel(6, 3), GlslVersion(460, 0)]
+        public static extern Float3 ObjectRayOrigin();
+
+        /// <summary>The direction of the ray, in the space of the instance. In an intersection, an any hit and a closest hit function.</summary>
+        [Hlsl("ObjectRayDirection"), Glsl("vec3(gl_ObjectRayDirectionEXT)"), ShaderModel(6, 3), GlslVersion(460, 0)]
+        public static extern Float3 ObjectRayDirection();
+
+        /// <summary>The matrix from the space of the instance to the space of the scene. In an intersection, an any hit and a closest hit function.</summary>
+        [Hlsl("ObjectToWorld3x4"), Glsl("transpose(gl_ObjectToWorldEXT)"), ShaderModel(6, 3), GlslVersion(460, 0)]
+        public static extern Float3x4 ObjectToWorld3x4();
+
+        /// <summary>The matrix from the space of the scene to the space of the instance. In an intersection, an any hit and a closest hit function.</summary>
+        [Hlsl("WorldToObject3x4"), Glsl("transpose(gl_WorldToObjectEXT)"), ShaderModel(6, 3), GlslVersion(460, 0)]
+        public static extern Float3x4 WorldToObject3x4();
+
+        /// <summary>
+        /// The kind of the hit: HitKindTriangleFrontFace or HitKindTriangleBackFace for a
+        /// triangle, and for a box the number its intersection function reported. In an any hit
+        /// and a closest hit function.
+        /// </summary>
+        [Hlsl("HitKind"), Glsl("uint(gl_HitKindEXT)"), ShaderModel(6, 3), GlslVersion(460, 0)]
+        public static extern uint HitKind();
+#else
+        private const string StagesNotOnTheCpu = "The stages of ray tracing cannot run on the CPU.";
+
+        public static void TraceRay<T>(RaytracingAccelerationStructure scene, RayFlags flags, uint instanceInclusionMask, uint rayContributionToHitGroupIndex, uint multiplierForGeometryContributionToHitGroupIndex, uint missShaderIndex, RayDesc ray, ref T payload) where T : struct { throw new System.NotSupportedException(StagesNotOnTheCpu); }
+        public static void CallShader<T>(uint shaderIndex, ref T parameter) where T : struct { throw new System.NotSupportedException(StagesNotOnTheCpu); }
+        public static bool ReportHit<T>(float distance, uint hitKind, T attributes) where T : struct { throw new System.NotSupportedException(StagesNotOnTheCpu); }
+        public static void IgnoreHit() { throw new System.NotSupportedException(StagesNotOnTheCpu); }
+        public static void AcceptHitAndEndSearch() { throw new System.NotSupportedException(StagesNotOnTheCpu); }
+        public static UInt3 DispatchRaysIndex() { throw new System.NotSupportedException(StagesNotOnTheCpu); }
+        public static UInt3 DispatchRaysDimensions() { throw new System.NotSupportedException(StagesNotOnTheCpu); }
+        public static Float3 WorldRayOrigin() { throw new System.NotSupportedException(StagesNotOnTheCpu); }
+        public static Float3 WorldRayDirection() { throw new System.NotSupportedException(StagesNotOnTheCpu); }
+        public static float RayTMin() { throw new System.NotSupportedException(StagesNotOnTheCpu); }
+        public static float RayTCurrent() { throw new System.NotSupportedException(StagesNotOnTheCpu); }
+        public static uint IncomingRayFlags() { throw new System.NotSupportedException(StagesNotOnTheCpu); }
+        public static uint InstanceIndex() { throw new System.NotSupportedException(StagesNotOnTheCpu); }
+        public static uint InstanceID() { throw new System.NotSupportedException(StagesNotOnTheCpu); }
+        public static uint GeometryIndex() { throw new System.NotSupportedException(StagesNotOnTheCpu); }
+        public static uint PrimitiveIndex() { throw new System.NotSupportedException(StagesNotOnTheCpu); }
+        public static Float3 ObjectRayOrigin() { throw new System.NotSupportedException(StagesNotOnTheCpu); }
+        public static Float3 ObjectRayDirection() { throw new System.NotSupportedException(StagesNotOnTheCpu); }
+        public static Float3x4 ObjectToWorld3x4() { throw new System.NotSupportedException(StagesNotOnTheCpu); }
+        public static Float3x4 WorldToObject3x4() { throw new System.NotSupportedException(StagesNotOnTheCpu); }
+        public static uint HitKind() { throw new System.NotSupportedException(StagesNotOnTheCpu); }
+#endif
+    }
+#endif
 }

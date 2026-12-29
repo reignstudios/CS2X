@@ -359,6 +359,13 @@ namespace CS2X.Shaders
         /// <summary>The name of the function of the stage in the shader source.</summary>
         public string EntryPoint;
 
+        /// <summary>
+        /// The name of the method of the stage in the C# of the shader. It tells the stages of
+        /// one kind apart where the source of each has the same entry point (the miss
+        /// functions of a shader in GLSL, each a module that starts at "main").
+        /// </summary>
+        public string Name;
+
         /// <summary>What the stage was compiled for, in the words of its language: "vs_5_0". Empty when the language has none.</summary>
         public string Profile;
 

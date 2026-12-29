@@ -165,6 +165,7 @@ namespace CS2X.Shaders
                 ShaderStageInfo stage = new ShaderStageInfo();
                 stage.Stage = (ShaderStage)input.Byte();
                 stage.EntryPoint = input.Text();
+                stage.Name = input.Text();
                 stage.Profile = input.Text();
                 stage.LanguageVersion = input.Text();
                 stage.Literals = new ShaderLiteral[input.UInt16()];

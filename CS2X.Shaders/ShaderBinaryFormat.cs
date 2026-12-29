@@ -23,7 +23,7 @@ namespace CS2X.Shaders
     ///   u8        the graphics API the shader was built for (<see cref="ShaderApi"/>)
     ///   u8        the major version of that API
     ///   u8        the minor version of that API
-    ///   list      stages:           u8 stage, text entry point, text profile, text language version, list of literals,
+    ///   list      stages:           u8 stage, text entry point, text name, text profile, text language version, list of literals,
     ///                               i32 program (its index among the programs of the file, or -1),
     ///                               i32 threads of a group in x, in y, in z, i32 most vertices, i32 most primitives,
     ///                               i32 control points read, i32 control points written,
@@ -79,7 +79,7 @@ namespace CS2X.Shaders
     public static class ShaderBinaryFormat
     {
         /// <summary>The version this library writes.</summary>
-        public const int Version = 5;
+        public const int Version = 6;
 
         /// <summary>The extension of the file of a shader, with its dot.</summary>
         public const string FileExtension = ".shader";

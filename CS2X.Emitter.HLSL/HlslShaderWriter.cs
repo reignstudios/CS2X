@@ -135,6 +135,12 @@ internal sealed partial class HlslShaderWriter
 
         /// <summary>The fields of the shader this one names.</summary>
         public HashSet<ShaderField> Fields { get; } = new();
+
+        /// <summary>The functions of the stages of ray tracing this one calls, by their names in C# (TraceRay, HitKind).</summary>
+        public HashSet<string> RayCalls { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>The structs this one reports hits with (ReportHit).</summary>
+        public HashSet<IRType> Reports { get; } = new();
     }
 
     private readonly IRProgram _program;
@@ -253,8 +259,10 @@ internal sealed partial class HlslShaderWriter
         if (_meshMethod != null) _mesh = Require(_meshMethod);
         if (_pixelMethod != null) _pixel = Require(_pixelMethod);
         if (_computeMethod != null) _compute = Require(_computeMethod);
+        foreach (RayFunction function in _rayFunctions) function.Function = Require(function.Method);
 
         MarkStages();
+        if (IsRayTracing) CheckRayTracing();
         Place();
         return Assemble();
     }
@@ -439,7 +447,8 @@ internal sealed partial class HlslShaderWriter
 
                 var shaderField = new ShaderField(field, _names.Take(field.Name, type.Name + "_" + field.Name), kind) { ValueType = valueType, ArrayLength = arrayLength };
                 if (kind is FieldKind.Elements or FieldKind.Image) ClassifyResource(shaderField, field, valueType);
-                if (kind == FieldKind.Scene) RequireRayQuery($"field '{field.Name}' is a scene that rays are traced in (RaytracingAccelerationStructure)");
+                // A scene is for a ray a function traces itself, or for the stages of ray tracing: which is known once the stages are.
+                if (kind == FieldKind.Scene) _sceneFields.Add($"field '{field.Name}' is a scene that rays are traced in (RaytracingAccelerationStructure)");
                 if (kind == FieldKind.Buffer)
                 {
                     IRAttribute buffer = Attribute(valueType.Attributes, "ConstantBuffer")!;
@@ -613,10 +622,28 @@ internal sealed partial class HlslShaderWriter
                 _amplificationMethod = method;
                 _amplificationMarked = marked;
             }
+            FindRayFunction(marked, method);
         }
+        if (IsRayTracing)
+        {
+            IRMethod? other = _vertexMethod ?? _pixelMethod ?? _computeMethod ?? _geometryMethod ?? _hullMethod ?? _patchConstantMethod ?? _domainMethod ?? _meshMethod ?? _amplificationMethod;
+            if (other != null)
+            {
+                RayFunction first = _rayFunctions[0];
+                throw Error($"it has {A(first.Words)} ('{first.Method.Name}') and '{other.Name}', the function of another stage. The stages of ray tracing are a pipeline by themselves: write them in a shader of their own.");
+            }
+            foreach (RayFunction function in _rayFunctions)
+            {
+                if (function.Method.IsAbstract || function.Method.Body == null) throw Error($"the stage function '{function.Method.Name}' has no body in this class.");
+                if (function.Method.IsStatic || function.Method.DeclaringType.Kind != IRTypeKind.Class) throw Error($"the stage function '{function.Method.Name}' must be a method of the shader, not a static one.");
+            }
+            ReadRayTracing();
+            return;
+        }
+        foreach (string scene in _sceneFields) RequireRayQuery(scene);
         if (_vertexMethod == null && _pixelMethod == null && _computeMethod == null && _meshMethod == null)
         {
-            throw Error("it has no method marked [Vertex], [Pixel], [Compute] or [Mesh], so there is nothing to write.");
+            throw Error("it has no method marked [Vertex], [Pixel], [Compute] or [Mesh] and no function of a stage of ray tracing, so there is nothing to write.");
         }
         if (_amplificationMethod != null && _meshMethod == null)
         {
@@ -1204,6 +1231,7 @@ internal sealed partial class HlslShaderWriter
         Mark(_domain, ShaderStages.Domain);
         Mark(_amplification, ShaderStages.Amplification);
         Mark(_mesh, ShaderStages.Mesh);
+        foreach (RayFunction function in _rayFunctions) Mark(function.Function, FlagOf(function.Stage));
     }
 
     private void Mark(Function? entry, ShaderStages stage)
@@ -1484,6 +1512,7 @@ internal sealed partial class HlslShaderWriter
     private void CheckStorage()
     {
         if (_api != ShaderApi.Vulkan) return;
+        CheckRayStorage();
         foreach ((Function? entry, ShaderStages flag, string words) in new[] { (_vertex, ShaderStages.Vertex, "vertex"), (_hull, ShaderStages.Hull, "hull"), (_domain, ShaderStages.Domain, "domain"), (_geometry, ShaderStages.Geometry, "geometry"), (_amplification, ShaderStages.Amplification, "amplification"), (_mesh, ShaderStages.Mesh, "mesh"), (_pixel, ShaderStages.Pixel, "pixel"), (_compute, ShaderStages.Compute, "compute") })
         {
             if (entry == null) continue;
@@ -1863,6 +1892,25 @@ internal sealed partial class HlslShaderWriter
             });
         }
 
+        // The method of each stage in the C#.
+        for (int i = 0; i < stages.Count; i++)
+        {
+            ShaderStageInfo stage = stages[i];
+            stage.Name = (stage.Stage switch
+            {
+                ShaderStage.Vertex => _vertexMethod,
+                ShaderStage.Hull => _hullMethod,
+                ShaderStage.Domain => _domainMethod,
+                ShaderStage.Geometry => _geometryMethod,
+                ShaderStage.Amplification => _amplificationMethod,
+                ShaderStage.Mesh => _meshMethod,
+                ShaderStage.Pixel => _pixelMethod,
+                _ => _computeMethod
+            })!.Name;
+            stages[i] = stage;
+        }
+        if (IsRayTracing) AddRayStages(stages);
+
         var desc = new ShaderMetadataDesc
         {
             Name = ShaderName,
@@ -1874,7 +1922,9 @@ internal sealed partial class HlslShaderWriter
             Stages = stages.ToArray(),
             VertexInputs = _vertexMethod != null ? Inputs(_vertexMethod, StageStruct.VertexInput) : Array.Empty<ShaderElement>(),
             VertexOutputs = _vertexMethod != null ? Outputs(_vertexMethod, StageStruct.Interstage) : _meshMethod != null ? MeshOutputs() : _pixelMethod != null ? Inputs(_pixelMethod, StageStruct.Interstage) : Array.Empty<ShaderElement>(),
-            MaxPayloadSize = _payloadSize,
+            MaxPayloadSize = IsRayTracing ? _rayPayloadSize : _payloadSize,
+            MaxAttributeSize = _rayAttributeSize,
+            HitGroups = HitGroups(),
             PixelOutputs = _pixelMethod != null ? Outputs(_pixelMethod, StageStruct.PixelOutput) : Array.Empty<ShaderElement>(),
             ConstantsSlot = _version.HasConstantBuffers && _hasLooseConstants ? 0 : -1,
             ConstantsSize = _version.HasConstantBuffers ? _constantsSize : 0,
@@ -2297,6 +2347,7 @@ internal sealed partial class HlslShaderWriter
         if (_mesh != null) text.Append("// Mesh function: ").Append(_mesh.Name).Append(" (").Append(_version.MeshProfile).Append(").\n");
         if (_pixel != null) text.Append("// Pixel function: ").Append(_pixel.Name).Append(" (").Append(_version.PixelProfile).Append(").\n");
         if (_compute != null) text.Append("// Compute function: ").Append(_compute.Name).Append(" (").Append(_version.ComputeProfile).Append(").\n");
+        DescribeRayStages(text);
 
         if (_hasLoopThatRunsOnce && !_version.UsesDxc)
         {

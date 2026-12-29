@@ -428,11 +428,15 @@ public class ShaderRayQueryTests
         SceneOfShadow + ", and the build is for Vulkan 1.1. A ray query is built for Vulkan 1.2 and later, which has the SPIR-V the extension VK_KHR_ray_query asks for (--target vulkan-1.2).")]
     [InlineData("dxc", "--arch hlsl-6.5 --target vulkan-1.0 --target-extension vulkan-ray-query",
         SceneOfShadow + ", and the build is for Vulkan 1.0. A ray query is built for Vulkan 1.2 and later, which has the SPIR-V the extension VK_KHR_ray_query asks for (--target vulkan-1.2).")]
-    [InlineData("dxc", "--arch hlsl-6.4 --target-extension d3d-ray-tracing",
-        "extension 'd3d-ray-tracing' (--target-extension) is for hlsl-6.5 and later alone, and the build is for hlsl-6.4. It allows a ray a function traces itself (RayQuery, RaytracingAccelerationStructure), " +
-        "which a Direct3D 12 device does only where it has DirectX Raytracing 1.1 (RaytracingTier): HLSL has no ray query before 6.5, and the name for Vulkan is vulkan-ray-query.")]
+    // The extension of Direct3D is also the one of the stages of ray tracing, which HLSL has from 6.3 on: with it, HLSL 6.4 is refused by the version of a ray query.
+    [InlineData("dxc", "--arch hlsl-6.4 --target-extension d3d-ray-tracing", "error CS2X1054: 'RayQuery' needs HLSL 6.5, and the shaders are built for HLSL 6.4")]
+    [InlineData("dxc", "--arch hlsl-6.2 --target-extension d3d-ray-tracing",
+        "extension 'd3d-ray-tracing' (--target-extension) is for hlsl-6.3 and later alone, and the build is for hlsl-6.2. It allows the stages of ray tracing ([RayGeneration], [Miss], [ClosestHit], [AnyHit], [Intersection], [Callable]) " +
+        "and, from hlsl-6.5 on, a ray a function traces itself (RayQuery), which a Direct3D 12 device does only where it has DirectX Raytracing (RaytracingTier: 1.0 for the stages, 1.1 for a ray query): " +
+        "HLSL traces no rays before 6.3, and the names for Vulkan are vulkan-ray-tracing and vulkan-ray-query.")]
     [InlineData("dxc", "--arch hlsl-6.5 --target-extension vulkan-ray-query",
-        "extension 'vulkan-ray-query' (--target-extension) is for Vulkan alone, and the build is for d3d-12 (Direct3D 12). " + VulkanExtensionAllows + "HLSL has no ray query before 6.5, and the name for Direct3D is d3d-ray-tracing.")]
+        "extension 'vulkan-ray-query' (--target-extension) is for Vulkan alone, and the build is for d3d-12 (Direct3D 12). It allows a ray a function traces itself (RayQuery, from hlsl-6.5 on), and every scene of the stages of ray tracing, " +
+        "in whose SPIR-V dxc names ray queries; a Vulkan device takes either only where it has the extensions VK_KHR_ray_query and VK_KHR_acceleration_structure: HLSL traces no rays before 6.3, and the name for Direct3D is d3d-ray-tracing.")]
     [InlineData("dxc", "--arch hlsl-6.5 --target vulkan-1.2 --target-extension d3d-ray-tracing",
         "extension 'd3d-ray-tracing' (--target-extension) is for Direct3D alone, and the build is for vulkan-1.2 (Vulkan 1.2).")]
     [InlineData("glslc", "--arch glsl-4.60 --target vulkan-1.2", SceneOfShadow + ". " + ForVulkanDevices)]
@@ -477,22 +481,27 @@ public class ShaderRayQueryTests
         string[] types = { "'RaytracingAccelerationStructure'", "'RayDesc'", "'RayQuery'" };
         int[] counts = { 4, 4, 5 };
 
-        void Check(IEnumerable<CompilerDiagnostic> diagnostics, string needs)
+        void Check(IEnumerable<CompilerDiagnostic> diagnostics, string needs, string? theQueryNeeds = null, bool theQueryAlone = false)
         {
             CompilerDiagnostic[] errors = diagnostics.Where(diagnostic => diagnostic.IsError).ToArray();
             Assert.All(errors, error => Assert.Equal("CS2X1054", error.Id));
-            for (int i = 0; i < types.Length; i++)
+            for (int i = theQueryAlone ? 2 : 0; i < types.Length; i++)
             {
-                Assert.True(counts[i] == errors.Count(error => error.Message.Contains(types[i] + needs, StringComparison.Ordinal)), types[i] + needs + "\n" + string.Join("\n", errors.Select(error => error.Message)));
+                string expected = types[i] + (i == 2 && theQueryNeeds != null ? theQueryNeeds : needs);
+                Assert.True(counts[i] == errors.Count(error => error.Message.Contains(expected, StringComparison.Ordinal)), expected + "\n" + string.Join("\n", errors.Select(error => error.Message)));
             }
-            Assert.Equal(counts.Sum(), errors.Length);
+            Assert.Equal(theQueryAlone ? counts[2] : counts.Sum(), errors.Length);
         }
 
-        foreach (string standard in new[] { "hlsl-6.0", "hlsl-6.3", "hlsl-6.4" })
+        // HLSL has the scene and the ray from 6.3 on, with the stages of ray tracing, and a query from 6.5 on.
+        HlslCompileResult before = HlslTestEnvironment.Transpile(Project, "hlsl-6.0");
+        Assert.False(before.Success);
+        Check(before.Diagnostics, " needs HLSL 6.3, and the shaders are built for HLSL 6.0", " needs HLSL 6.5, and the shaders are built for HLSL 6.0");
+        foreach (string standard in new[] { "hlsl-6.3", "hlsl-6.4" })
         {
             HlslCompileResult hlsl = HlslTestEnvironment.Transpile(Project, standard);
             Assert.False(hlsl.Success);
-            Check(hlsl.Diagnostics, " needs HLSL 6.5, and the shaders are built for HLSL " + standard.Substring(5));
+            Check(hlsl.Diagnostics, " needs HLSL 6.5, and the shaders are built for HLSL " + standard.Substring(5), theQueryAlone: true);
         }
         foreach ((string version, string name) in new[] { ("glsl-4.30", "GLSL 4.30"), ("glsl-4.50", "GLSL 4.50"), ("glsl-es-3.10", "GLSL ES 3.10"), ("glsl-es-3.20", "GLSL ES 3.20") })
         {
@@ -566,8 +575,10 @@ public class ShaderRayQueryTests
     {
         TargetExtension direct3D = Assert.Single(HlslCompiler.Target.Extensions, extension => extension.Name == HlslExtensions.Direct3DRayTracing);
         Assert.Equal(new[] { "d3d" }, direct3D.Apis);
+        // The row is also the one of the stages of ray tracing, which HLSL has from 6.3 on.
         Assert.Contains("hlsl-6.5", direct3D.Standards);
-        Assert.DoesNotContain("hlsl-6.4", direct3D.Standards);
+        Assert.Contains("hlsl-6.3", direct3D.Standards);
+        Assert.DoesNotContain("hlsl-6.2", direct3D.Standards);
         TargetExtension fromHlsl = Assert.Single(HlslCompiler.Target.Extensions, extension => extension.Name == HlslExtensions.VulkanRayQuery);
         Assert.Equal(new[] { "vulkan" }, fromHlsl.Apis);
         Assert.Contains("hlsl-6.9", fromHlsl.Standards);

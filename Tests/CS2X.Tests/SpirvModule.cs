@@ -38,6 +38,13 @@ internal sealed class SpirvModule
         CS2X.Shaders.ShaderStage.Amplification => ExecutionModelTask,
         CS2X.Shaders.ShaderStage.Hull => ExecutionModelTessellationControl,
         CS2X.Shaders.ShaderStage.Domain => ExecutionModelTessellationEvaluation,
+        // The stages of ray tracing (SPV_KHR_ray_tracing).
+        CS2X.Shaders.ShaderStage.RayGeneration => 5313,
+        CS2X.Shaders.ShaderStage.Intersection => 5314,
+        CS2X.Shaders.ShaderStage.AnyHit => 5315,
+        CS2X.Shaders.ShaderStage.ClosestHit => 5316,
+        CS2X.Shaders.ShaderStage.Miss => 5317,
+        CS2X.Shaders.ShaderStage.Callable => 5318,
         _ => throw new ArgumentOutOfRangeException(nameof(stage))
     };
 

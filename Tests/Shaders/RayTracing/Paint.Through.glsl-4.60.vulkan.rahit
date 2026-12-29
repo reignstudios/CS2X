@@ -1,0 +1,36 @@
+#version 460 core
+// Paint: the any hit function 'Through' as GLSL 4.60 for Vulkan, written by CS2X from the class Demo.Paint.
+#extension GL_EXT_ray_tracing : require
+
+struct Shadow
+{
+    float Lit;
+};
+
+struct BuiltInTriangleIntersectionAttributes
+{
+    vec2 Barycentrics;
+};
+
+layout(set = 0, binding = 2) uniform texture2D Leaf;
+layout(set = 0, binding = 3) uniform sampler LeafSampler;
+
+rayPayloadInEXT Shadow cs2x_payload;
+hitAttributeEXT BuiltInTriangleIntersectionAttributes cs2x_attributes;
+
+void Through(inout Shadow shadow, BuiltInTriangleIntersectionAttributes attributes)
+{
+    if (textureLod(sampler2D(Leaf, LeafSampler), attributes.Barycentrics, 0.0).w < 0.5)
+    {
+        cs2x_payload = shadow;
+        ignoreIntersectionEXT;
+    }
+    shadow.Lit = 0.0;
+    cs2x_payload = shadow;
+    terminateRayEXT;
+}
+
+void main()
+{
+    Through(cs2x_payload, cs2x_attributes);
+}

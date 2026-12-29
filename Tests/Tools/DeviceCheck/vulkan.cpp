@@ -59,6 +59,26 @@
 //                                                          the program gives it, its mask, and its matrix, three rows of four
 //   scene <set> <binding>                                  the scene: the top-level structure
 //
+// A job with the stages of ray tracing runs its ray generation function in place of a compute program, on a
+// device with the extension VK_KHR_ray_tracing_pipeline and its feature, which the program turns on. It makes
+// the pipeline and the shader binding tables of the lines below, in the order of the lines, and prints what
+// was written as for a compute program. "buffer", "elements", "written" and "scene" are as above, and an
+// "instance" line may end with one more number, which is added to the place of its hit groups in the table
+// (0 without it):
+//
+//   stage raygen|miss|closest|any|intersection|callable <name> <entry point> <file>
+//                                                          a function of a stage: the name the lines below call it by, and its
+//                                                          program (SPIR-V) with the entry point (several may name one file)
+//   queries                                                the programs name ray queries too (dxc writes that into every program of
+//                                                          ray tracing that names a scene), so the device has VK_KHR_ray_query
+//   raygen <name>                                          the ray generation function that runs
+//   miss <name>                                            a miss function: the lines are the miss table, from index 0
+//   hitgroup <name> <closest hit> <any hit> <intersection> a hit group and its functions, "-" for one it has none of
+//   hit <name>                                             a record of the hit table, from 0: the hit group of that name
+//   callable <name>                                        a callable function: the lines are the callable table, from index 0
+//   recursion <depth>                                      how deep rays are traced from the functions of rays
+//   rays <width> <height> <depth>                          the grid of the runs of the ray generation function
+//
 // Where the machine has the validation layer of the SDK, the program turns it on and prints every message
 // of it as "validation <text>": a shader whose interface is not what the program was told (a binding of
 // another type, a location the vertex stream does not have) draws on most drivers all the same, and the
@@ -82,7 +102,9 @@ struct Elements { uint32_t set, binding; std::vector<unsigned char> bytes; };
 struct Written { uint32_t id, set, binding; std::vector<unsigned char> bytes; };
 struct StorageImage { uint32_t id, set, binding, width, height; std::string format; std::vector<unsigned char> bytes; };
 struct Geometry { uint32_t structure; bool boxes, opaque; std::vector<unsigned char> bytes; };
-struct Instance { uint32_t structure, id, mask; float matrix[12]; };
+struct Instance { uint32_t structure, id, mask; float matrix[12]; uint32_t hitOffset; };
+struct Stage { std::string kind, name, entry, file; std::vector<unsigned char> code; };
+struct HitGroup { std::string name, closest, any, intersection; };
 struct Scene { uint32_t set, binding; };
 
 struct Job
@@ -100,6 +122,13 @@ struct Job
     std::vector<Geometry> geometries;
     std::vector<Instance> instances;
     std::vector<Scene> scenes;
+    std::vector<Stage> stages;
+    bool queries = false;
+    std::string raygen;
+    std::vector<std::string> misses, hits, callables;
+    std::vector<HitGroup> hitGroups;
+    uint32_t recursion = 1;
+    uint32_t rays[3] = { 1, 1, 1 };
     uint32_t stride = 0, count = 0;
     std::vector<Input> inputs;
     std::vector<Buffer> buffers;
@@ -167,7 +196,16 @@ static Job Read(const char* file)
         else if (word == "image") { StorageImage each; line >> each.id >> each.set >> each.binding >> each.width >> each.height >> each.format; each.bytes = Bytes(Rest(line)); job.images.push_back(each); }
         else if (word == "dispatch") line >> job.groups[0] >> job.groups[1] >> job.groups[2];
         else if (word == "geometry") { Geometry each; std::string kind; uint32_t opaque = 0; line >> each.structure >> kind >> opaque; each.boxes = kind == "boxes"; each.opaque = opaque != 0; each.bytes = Bytes(Rest(line)); job.geometries.push_back(each); }
-        else if (word == "instance") { Instance each; line >> each.structure >> each.id >> each.mask; for (float& cell : each.matrix) line >> cell; job.instances.push_back(each); }
+        else if (word == "instance") { Instance each; line >> each.structure >> each.id >> each.mask; for (float& cell : each.matrix) line >> cell; each.hitOffset = 0; line >> each.hitOffset; job.instances.push_back(each); }
+        else if (word == "stage") { Stage each; line >> each.kind >> each.name >> each.entry; each.file = Rest(line); each.code = Bytes(each.file); job.stages.push_back(each); }
+        else if (word == "queries") job.queries = true;
+        else if (word == "raygen") line >> job.raygen;
+        else if (word == "miss") { std::string name; line >> name; job.misses.push_back(name); }
+        else if (word == "hitgroup") { HitGroup each; line >> each.name >> each.closest >> each.any >> each.intersection; job.hitGroups.push_back(each); }
+        else if (word == "hit") { std::string name; line >> name; job.hits.push_back(name); }
+        else if (word == "callable") { std::string name; line >> name; job.callables.push_back(name); }
+        else if (word == "recursion") line >> job.recursion;
+        else if (word == "rays") line >> job.rays[0] >> job.rays[1] >> job.rays[2];
         else if (word == "scene") { Scene each; line >> each.set >> each.binding; job.scenes.push_back(each); }
         else { printf("failed: the job has the line '%s'\n", text.c_str()); exit(2); }
     }
@@ -377,25 +415,41 @@ static bool Open(const Job& job, uint32_t& family, VkQueue& queue)
             vkEnumerateDeviceExtensionProperties(each, nullptr, &extensionCount, nullptr);
             std::vector<VkExtensionProperties> extensions(extensionCount);
             vkEnumerateDeviceExtensionProperties(each, nullptr, &extensionCount, extensions.data());
-            bool structures = false, queries = false, deferred = false;
+            bool structures = false, queries = false, deferred = false, pipelines = false;
             for (const VkExtensionProperties& extension : extensions)
             {
                 if (strcmp(extension.extensionName, VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME) == 0) structures = true;
                 if (strcmp(extension.extensionName, VK_KHR_RAY_QUERY_EXTENSION_NAME) == 0) queries = true;
                 if (strcmp(extension.extensionName, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME) == 0) deferred = true;
+                if (strcmp(extension.extensionName, VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME) == 0) pipelines = true;
             }
-            if (!structures || !queries || !deferred || properties.apiVersion < VK_MAKE_VERSION(1, 2, 0)) { seen += " without the extensions VK_KHR_acceleration_structure and VK_KHR_ray_query"; continue; }
+            // A compute program traces with ray queries; the stages of ray tracing are a pipeline, and need ray queries only where their programs name them.
+            const bool wantsQueries = job.stages.empty() || job.queries;
+            const bool wantsPipelines = !job.stages.empty();
+            if (!structures || !deferred || (wantsQueries && !queries) || (wantsPipelines && !pipelines) || properties.apiVersion < VK_MAKE_VERSION(1, 2, 0))
+            {
+                seen += wantsPipelines ? " without the extensions VK_KHR_acceleration_structure and VK_KHR_ray_tracing_pipeline" : " without the extensions VK_KHR_acceleration_structure and VK_KHR_ray_query";
+                continue;
+            }
             VkPhysicalDeviceBufferDeviceAddressFeatures hasAddresses = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES };
             VkPhysicalDeviceRayQueryFeaturesKHR hasQueries = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR };
-            hasQueries.pNext = &hasAddresses;
+            VkPhysicalDeviceRayTracingPipelineFeaturesKHR hasPipelines = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_FEATURES_KHR };
             VkPhysicalDeviceAccelerationStructureFeaturesKHR hasStructures = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR };
-            hasStructures.pNext = &hasQueries;
+            // A device is asked only about the extensions it names.
+            void* chain = &hasAddresses;
+            if (queries) { hasQueries.pNext = chain; chain = &hasQueries; }
+            if (pipelines) { hasPipelines.pNext = chain; chain = &hasPipelines; }
+            hasStructures.pNext = chain;
             VkPhysicalDeviceFeatures2 asked = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
             asked.pNext = &hasStructures;
             vkGetPhysicalDeviceFeatures2(each, &asked);
-            if (!hasStructures.accelerationStructure || !hasQueries.rayQuery || !hasAddresses.bufferDeviceAddress) { seen += " without the feature accelerationStructure, rayQuery or bufferDeviceAddress"; continue; }
+            if (!hasStructures.accelerationStructure || !hasAddresses.bufferDeviceAddress || (wantsQueries && !hasQueries.rayQuery) || (wantsPipelines && !hasPipelines.rayTracingPipeline))
+            {
+                seen += wantsPipelines ? " without the feature accelerationStructure, rayTracingPipeline or bufferDeviceAddress" : " without the feature accelerationStructure, rayQuery or bufferDeviceAddress";
+                continue;
+            }
         }
-        const VkQueueFlags needed = job.cs.empty() ? (VkQueueFlags)VK_QUEUE_GRAPHICS_BIT : (VkQueueFlags)(VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT);
+        const VkQueueFlags needed = job.cs.empty() && job.stages.empty() ? (VkQueueFlags)VK_QUEUE_GRAPHICS_BIT : (VkQueueFlags)(VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT);
         uint32_t familyCount = 0;
         vkGetPhysicalDeviceQueueFamilyProperties(each, &familyCount, nullptr);
         std::vector<VkQueueFamilyProperties> families(familyCount);
@@ -413,7 +467,7 @@ static bool Open(const Job& job, uint32_t& family, VkQueue& queue)
     if (physical == VK_NULL_HANDLE)
     {
         printf("device none: no device of this machine has Vulkan %u.%u%s (%s)\n", job.major, job.minor,
-            !job.scenes.empty() ? " and ray queries (VK_KHR_ray_query)" : !job.ms.empty() ? " and mesh shaders (VK_EXT_mesh_shader)" : job.hs.empty() ? (job.gs.empty() ? "" : " and the feature geometryShader") : " and the feature tessellationShader",
+            !job.stages.empty() ? " and the stages of ray tracing (VK_KHR_ray_tracing_pipeline)" : !job.scenes.empty() ? " and ray queries (VK_KHR_ray_query)" : !job.ms.empty() ? " and mesh shaders (VK_EXT_mesh_shader)" : job.hs.empty() ? (job.gs.empty() ? "" : " and the feature geometryShader") : " and the feature tessellationShader",
             seen.empty() ? "it has no Vulkan device" : seen.c_str());
         return false;
     }
@@ -444,18 +498,23 @@ static bool Open(const Job& job, uint32_t& family, VkQueue& queue)
         if (job.major > 1 || job.minor >= 3) meshFeatures.pNext = &later;
     }
     // A scene rays are traced in: the extensions, and their features in the chain, with the addresses of buffers the structures are built from.
-    const char* rayExtensions[] = { VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME, VK_KHR_RAY_QUERY_EXTENSION_NAME, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME };
+    // The stages of ray tracing: the extension of the pipeline and its feature, and ray queries only where the programs name them.
+    std::vector<const char*> rayExtensions = { VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME };
     VkPhysicalDeviceBufferDeviceAddressFeatures addresses = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES };
     addresses.bufferDeviceAddress = VK_TRUE;
     VkPhysicalDeviceRayQueryFeaturesKHR queries = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR };
     queries.rayQuery = VK_TRUE;
-    queries.pNext = &addresses;
+    VkPhysicalDeviceRayTracingPipelineFeaturesKHR pipelines = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_FEATURES_KHR };
+    pipelines.rayTracingPipeline = VK_TRUE;
     VkPhysicalDeviceAccelerationStructureFeaturesKHR structures = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR };
     structures.accelerationStructure = VK_TRUE;
-    structures.pNext = &queries;
     if (!job.scenes.empty())
     {
-        deviceInfo.enabledExtensionCount = 3; deviceInfo.ppEnabledExtensionNames = rayExtensions;
+        void* chain = &addresses;
+        if (job.stages.empty() || job.queries) { rayExtensions.push_back(VK_KHR_RAY_QUERY_EXTENSION_NAME); queries.pNext = chain; chain = &queries; }
+        if (!job.stages.empty()) { rayExtensions.push_back(VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME); pipelines.pNext = chain; chain = &pipelines; }
+        structures.pNext = chain;
+        deviceInfo.enabledExtensionCount = (uint32_t)rayExtensions.size(); deviceInfo.ppEnabledExtensionNames = rayExtensions.data();
         deviceInfo.pNext = &structures;
     }
     if (!Say("device-create", vkCreateDevice(physical, &deviceInfo, nullptr, &device))) return false;
@@ -753,7 +812,7 @@ static void Draw(const Job& job)
 
 // A compute program: the descriptor sets made of what the job names, the pipeline, one dispatch, and what it wrote.
 // A buffer the device gives an address of, with the bytes in it: what an acceleration structure is built from, and what it lies in.
-static VkBuffer AddressBuffer(const char* call, VkBufferUsageFlags usage, const unsigned char* bytes, size_t size, VkDeviceSize room, VkDeviceAddress* address)
+static VkBuffer AddressBuffer(const char* call, VkBufferUsageFlags usage, const unsigned char* bytes, size_t size, VkDeviceSize room, VkDeviceAddress* address, VkDeviceMemory* memoryOut = nullptr)
 {
     VkBufferCreateInfo info = { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
     info.size = room; info.usage = usage | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT; info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
@@ -787,6 +846,7 @@ static VkBuffer AddressBuffer(const char* call, VkBufferUsageFlags usage, const 
     VkBufferDeviceAddressInfo where = { VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO };
     where.buffer = buffer;
     *address = vkGetBufferDeviceAddress(device, &where);
+    if (memoryOut != nullptr) *memoryOut = memory;
     return buffer;
 }
 
@@ -905,6 +965,7 @@ static VkAccelerationStructureKHR BuildScene(const Job& job, uint32_t family, Vk
         memcpy(instance.transform.matrix, each.matrix, sizeof(instance.transform.matrix));
         instance.instanceCustomIndex = each.id;
         instance.mask = each.mask;
+        instance.instanceShaderBindingTableRecordOffset = each.hitOffset;
         instance.accelerationStructureReference = bottoms[each.structure];
         instances.push_back(instance);
     }
@@ -918,16 +979,146 @@ static VkAccelerationStructureKHR BuildScene(const Job& job, uint32_t family, Vk
     return structure("top", VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR, { all }, { (uint32_t)instances.size() });
 }
 
+// The pipeline of the stages of ray tracing of a job, as a program makes it of the metadata: a stage for each function, a group
+// for the ray generation function, for each miss function, for each hit group and for each callable function, in that
+// order. The places of the groups by their names are handed back, for the shader binding tables.
+static VkPipeline TracingPipeline(const Job& job, VkPipelineLayout layout, std::vector<std::string>* groupNames)
+{
+    auto create = (PFN_vkCreateRayTracingPipelinesKHR)vkGetDeviceProcAddr(device, "vkCreateRayTracingPipelinesKHR");
+    if (create == nullptr) { printf("failed: the device has no functions of VK_KHR_ray_tracing_pipeline\n"); failed = true; return VK_NULL_HANDLE; }
+
+    // Several stages may be functions of one program (a library dxc wrote): a module is made once for each file.
+    std::vector<VkShaderModule> modules(job.stages.size(), VK_NULL_HANDLE);
+    std::vector<VkPipelineShaderStageCreateInfo> stages(job.stages.size());
+    for (size_t index = 0; index < job.stages.size(); index++)
+    {
+        const Stage& each = job.stages[index];
+        for (size_t earlier = 0; earlier < index && modules[index] == VK_NULL_HANDLE; earlier++) if (job.stages[earlier].file == each.file) modules[index] = modules[earlier];
+        if (modules[index] == VK_NULL_HANDLE)
+        {
+            VkShaderModuleCreateInfo info = { VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };
+            info.codeSize = each.code.size(); info.pCode = (const uint32_t*)each.code.data();
+            if (!Say("module", vkCreateShaderModule(device, &info, nullptr, &modules[index]))) return VK_NULL_HANDLE;
+        }
+        stages[index] = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO };
+        stages[index].stage = each.kind == "raygen" ? VK_SHADER_STAGE_RAYGEN_BIT_KHR : each.kind == "miss" ? VK_SHADER_STAGE_MISS_BIT_KHR : each.kind == "closest" ? VK_SHADER_STAGE_CLOSEST_HIT_BIT_KHR
+            : each.kind == "any" ? VK_SHADER_STAGE_ANY_HIT_BIT_KHR : each.kind == "intersection" ? VK_SHADER_STAGE_INTERSECTION_BIT_KHR : VK_SHADER_STAGE_CALLABLE_BIT_KHR;
+        stages[index].module = modules[index];
+        stages[index].pName = each.entry.c_str();
+    }
+    auto stageOf = [&](const std::string& name) -> uint32_t
+    {
+        if (name == "-") return VK_SHADER_UNUSED_KHR;
+        for (size_t index = 0; index < job.stages.size(); index++) if (job.stages[index].name == name) return (uint32_t)index;
+        printf("failed: the job has no stage '%s'\n", name.c_str());
+        failed = true;
+        return VK_SHADER_UNUSED_KHR;
+    };
+
+    std::vector<VkRayTracingShaderGroupCreateInfoKHR> groups;
+    auto general = [&](const std::string& name)
+    {
+        VkRayTracingShaderGroupCreateInfoKHR group = { VK_STRUCTURE_TYPE_RAY_TRACING_SHADER_GROUP_CREATE_INFO_KHR };
+        group.type = VK_RAY_TRACING_SHADER_GROUP_TYPE_GENERAL_KHR;
+        group.generalShader = stageOf(name);
+        group.closestHitShader = group.anyHitShader = group.intersectionShader = VK_SHADER_UNUSED_KHR;
+        groups.push_back(group);
+        groupNames->push_back(name);
+    };
+    general(job.raygen);
+    for (const std::string& name : job.misses) general(name);
+    for (const HitGroup& each : job.hitGroups)
+    {
+        VkRayTracingShaderGroupCreateInfoKHR group = { VK_STRUCTURE_TYPE_RAY_TRACING_SHADER_GROUP_CREATE_INFO_KHR };
+        // A hit group with an intersection function is for boxes, and one without for triangles.
+        group.type = each.intersection == "-" ? VK_RAY_TRACING_SHADER_GROUP_TYPE_TRIANGLES_HIT_GROUP_KHR : VK_RAY_TRACING_SHADER_GROUP_TYPE_PROCEDURAL_HIT_GROUP_KHR;
+        group.generalShader = VK_SHADER_UNUSED_KHR;
+        group.closestHitShader = stageOf(each.closest);
+        group.anyHitShader = stageOf(each.any);
+        group.intersectionShader = stageOf(each.intersection);
+        groups.push_back(group);
+        groupNames->push_back(each.name);
+    }
+    for (const std::string& name : job.callables) general(name);
+    if (failed) return VK_NULL_HANDLE;
+
+    VkRayTracingPipelineCreateInfoKHR info = { VK_STRUCTURE_TYPE_RAY_TRACING_PIPELINE_CREATE_INFO_KHR };
+    info.stageCount = (uint32_t)stages.size(); info.pStages = stages.data();
+    info.groupCount = (uint32_t)groups.size(); info.pGroups = groups.data();
+    info.maxPipelineRayRecursionDepth = job.recursion;
+    info.layout = layout;
+    VkPipeline pipeline = VK_NULL_HANDLE;
+    if (!Say("pipeline", create(device, VK_NULL_HANDLE, VK_NULL_HANDLE, 1, &info, nullptr, &pipeline))) return VK_NULL_HANDLE;
+    return pipeline;
+}
+
+// The shader binding tables of a pipeline of ray tracing, in one buffer: the handle of the ray generation group, then those
+// of the miss table, the hit table and the callable table, each table at an address the device asks for.
+static bool TracingTables(const Job& job, VkPipeline pipeline, const std::vector<std::string>& groupNames, VkStridedDeviceAddressRegionKHR regions[4])
+{
+    auto handlesOf = (PFN_vkGetRayTracingShaderGroupHandlesKHR)vkGetDeviceProcAddr(device, "vkGetRayTracingShaderGroupHandlesKHR");
+    if (handlesOf == nullptr) { printf("failed: the device has no functions of VK_KHR_ray_tracing_pipeline\n"); failed = true; return false; }
+    VkPhysicalDeviceRayTracingPipelinePropertiesKHR limits = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_PROPERTIES_KHR };
+    VkPhysicalDeviceProperties2 properties = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2 };
+    properties.pNext = &limits;
+    vkGetPhysicalDeviceProperties2(physical, &properties);
+    auto up = [](VkDeviceSize value, VkDeviceSize alignment) { return (value + alignment - 1) / alignment * alignment; };
+    const VkDeviceSize handle = limits.shaderGroupHandleSize;
+    const VkDeviceSize stride = up(handle, limits.shaderGroupHandleAlignment);
+    const VkDeviceSize base = limits.shaderGroupBaseAlignment;
+
+    std::vector<unsigned char> handles(groupNames.size() * (size_t)handle);
+    if (!Say("group-handles", handlesOf(device, pipeline, 0, (uint32_t)groupNames.size(), handles.size(), handles.data()))) return false;
+
+    const std::vector<std::string> start = { job.raygen };
+    const std::vector<std::string>* tables[4] = { &start, &job.misses, &job.hits, &job.callables };
+    VkDeviceSize room = base;
+    for (const std::vector<std::string>* table : tables) room += up(stride * table->size(), base);
+    VkDeviceAddress address = 0;
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+    VkBuffer buffer = AddressBuffer("tables", VK_BUFFER_USAGE_SHADER_BINDING_TABLE_BIT_KHR, nullptr, 0, room, &address, &memory);
+    if (buffer == VK_NULL_HANDLE) return false;
+
+    // The records are written where the buffer lies, once its address is known.
+    std::vector<unsigned char> bytes((size_t)room);
+    VkDeviceSize offset = up(address, base) - address;
+    for (int index = 0; index < 4; index++)
+    {
+        regions[index] = {};
+        if (tables[index]->empty()) continue;
+        regions[index].deviceAddress = address + offset;
+        regions[index].stride = stride;
+        regions[index].size = stride * tables[index]->size();
+        for (size_t record = 0; record < tables[index]->size(); record++)
+        {
+            size_t group = groupNames.size();
+            for (size_t each = 0; each < groupNames.size(); each++) if (groupNames[each] == (*tables[index])[record]) { group = each; break; }
+            if (group == groupNames.size()) { printf("failed: the pipeline has no function or hit group '%s'\n", (*tables[index])[record].c_str()); failed = true; return false; }
+            memcpy(&bytes[(size_t)(offset + stride * record)], &handles[group * (size_t)handle], (size_t)handle);
+        }
+        offset += up(regions[index].size, base);
+    }
+    void* mapped = nullptr;
+    if (!Say("tables-map", vkMapMemory(device, memory, 0, room, 0, &mapped))) return false;
+    memcpy(mapped, bytes.data(), bytes.size());
+    vkUnmapMemory(device, memory);
+    return true;
+}
+
 static void Compute(const Job& job)
 {
     uint32_t family = 0;
     VkQueue queue = VK_NULL_HANDLE;
     if (!Open(job, family, queue)) return;
+    const bool tracing = !job.stages.empty();
 
-    VkShaderModuleCreateInfo csInfo = { VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };
-    csInfo.codeSize = job.cs.size(); csInfo.pCode = (const uint32_t*)job.cs.data();
     VkShaderModule cs = VK_NULL_HANDLE;
-    if (!Say("cs", vkCreateShaderModule(device, &csInfo, nullptr, &cs))) return;
+    if (!tracing)
+    {
+        VkShaderModuleCreateInfo csInfo = { VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };
+        csInfo.codeSize = job.cs.size(); csInfo.pCode = (const uint32_t*)job.cs.data();
+        if (!Say("cs", vkCreateShaderModule(device, &csInfo, nullptr, &cs))) return;
+    }
 
     // The descriptor sets, as a program makes them of the metadata: everything by its set and binding.
     uint32_t setCount = 0;
@@ -939,7 +1130,10 @@ static void Compute(const Job& job)
     for (const StorageImage& each : job.images) if (each.set + 1 > setCount) setCount = each.set + 1;
     for (const Scene& each : job.scenes) if (each.set + 1 > setCount) setCount = each.set + 1;
     std::vector<std::vector<VkDescriptorSetLayoutBinding>> bindings(setCount);
-    const VkShaderStageFlags stage = VK_SHADER_STAGE_COMPUTE_BIT;
+    const VkShaderStageFlags stage = !tracing ? (VkShaderStageFlags)VK_SHADER_STAGE_COMPUTE_BIT : (VkShaderStageFlags)(VK_SHADER_STAGE_RAYGEN_BIT_KHR | VK_SHADER_STAGE_MISS_BIT_KHR
+        | VK_SHADER_STAGE_CLOSEST_HIT_BIT_KHR | VK_SHADER_STAGE_ANY_HIT_BIT_KHR | VK_SHADER_STAGE_INTERSECTION_BIT_KHR | VK_SHADER_STAGE_CALLABLE_BIT_KHR);
+    const VkPipelineBindPoint bindPoint = tracing ? VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR : VK_PIPELINE_BIND_POINT_COMPUTE;
+    const VkPipelineStageFlags shaderStage = tracing ? (VkPipelineStageFlags)VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR : (VkPipelineStageFlags)VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
     for (const Scene& each : job.scenes) bindings[each.set].push_back({ each.binding, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1, stage, nullptr });
     for (const Buffer& each : job.buffers) bindings[each.set].push_back({ each.binding, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, stage, nullptr });
     for (const Texture& each : job.textures) bindings[each.set].push_back({ each.binding, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, stage, nullptr });
@@ -960,12 +1154,23 @@ static void Compute(const Job& job)
     if (!Say("layout", vkCreatePipelineLayout(device, &layoutInfo, nullptr, &layout))) return;
 
     // The pipeline is where Vulkan takes the program with the layout.
-    VkComputePipelineCreateInfo pipelineInfo = { VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO };
-    pipelineInfo.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-    pipelineInfo.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT; pipelineInfo.stage.module = cs; pipelineInfo.stage.pName = job.csEntry.c_str();
-    pipelineInfo.layout = layout;
     VkPipeline pipeline = VK_NULL_HANDLE;
-    if (!Say("pipeline", vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &pipeline))) return;
+    VkStridedDeviceAddressRegionKHR tables[4] = {};
+    if (!tracing)
+    {
+        VkComputePipelineCreateInfo pipelineInfo = { VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO };
+        pipelineInfo.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        pipelineInfo.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT; pipelineInfo.stage.module = cs; pipelineInfo.stage.pName = job.csEntry.c_str();
+        pipelineInfo.layout = layout;
+        if (!Say("pipeline", vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &pipeline))) return;
+    }
+    else
+    {
+        std::vector<std::string> groupNames;
+        pipeline = TracingPipeline(job, layout, &groupNames);
+        if (pipeline == VK_NULL_HANDLE) return;
+        if (!TracingTables(job, pipeline, groupNames, tables)) return;
+    }
 
     // What the program reads and writes.
     VkDeviceMemory unused = VK_NULL_HANDLE;
@@ -1109,7 +1314,7 @@ static void Compute(const Job& job)
         region.imageExtent = { job.textures[index].width, job.textures[index].height, 1 };
         vkCmdCopyBufferToImage(commands, textureUploads[index], textures[index], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
         Layout(commands, textures[index], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
-            VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+            VK_PIPELINE_STAGE_TRANSFER_BIT, shaderStage);
     }
     // An image the program writes is in the general layout while it runs.
     for (size_t index = 0; index < job.images.size(); index++)
@@ -1120,17 +1325,23 @@ static void Compute(const Job& job)
         region.imageExtent = { job.images[index].width, job.images[index].height, 1 };
         vkCmdCopyBufferToImage(commands, imageUploads[index], images[index], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
         Layout(commands, images[index], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
-            VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+            VK_PIPELINE_STAGE_TRANSFER_BIT, shaderStage);
     }
 
-    vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
-    if (setCount > 0) vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, setCount, sets.data(), 0, nullptr);
-    vkCmdDispatch(commands, job.groups[0], job.groups[1], job.groups[2]);
+    vkCmdBindPipeline(commands, bindPoint, pipeline);
+    if (setCount > 0) vkCmdBindDescriptorSets(commands, bindPoint, layout, 0, setCount, sets.data(), 0, nullptr);
+    if (!tracing) vkCmdDispatch(commands, job.groups[0], job.groups[1], job.groups[2]);
+    else
+    {
+        auto trace = (PFN_vkCmdTraceRaysKHR)vkGetDeviceProcAddr(device, "vkCmdTraceRaysKHR");
+        if (trace == nullptr) { printf("failed: the device has no functions of VK_KHR_ray_tracing_pipeline\n"); failed = true; return; }
+        trace(commands, &tables[0], &tables[1], &tables[2], &tables[3], job.rays[0], job.rays[1], job.rays[2]);
+    }
 
     for (size_t index = 0; index < job.images.size(); index++)
     {
         Layout(commands, images[index], VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT,
-            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+            shaderStage, VK_PIPELINE_STAGE_TRANSFER_BIT);
         VkBufferImageCopy whole = {};
         whole.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
         whole.imageExtent = { job.images[index].width, job.images[index].height, 1 };
@@ -1163,7 +1374,7 @@ int main(int argc, char** argv)
 {
     if (argc != 2) { printf("failed: the program takes the file of a job\n"); return 2; }
     Job job = Read(argv[1]);
-    if (!job.cs.empty()) Compute(job);
+    if (!job.cs.empty() || !job.stages.empty()) Compute(job);
     else Draw(job);
     if (!failed) printf("done\n");
     fflush(stdout);

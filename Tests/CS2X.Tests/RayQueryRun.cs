@@ -30,14 +30,14 @@ internal static class RayQueryRun
     public const int GroupSize = 4;
     public const int Groups = Count / GroupSize;
 
-    private const float Limit = 0.375f;
-    private const float Radius = 0.625f;
-    private const double Tolerance = 1.0 / 1024.0;
+    internal const float Limit = 0.375f;
+    internal const float Radius = 0.625f;
+    internal const double Tolerance = 1.0 / 1024.0;
 
     // The flags of a ray, with the numbers the core library gives them.
     private const uint ForceOpaque = 1, ForceNonOpaque = 2, AcceptFirstHit = 4, CullBack = 16, CullFront = 32, CullOpaque = 64, CullNonOpaque = 128;
 
-    private sealed record Ray(double[] Origin, double[] Direction, double Near, double Far, uint Flags, uint Mask);
+    internal sealed record Ray(double[] Origin, double[] Direction, double Near, double Far, uint Flags, uint Mask);
 
     private static Ray Along(double x, double y, uint flags = 0, uint mask = 0xFF, double near = 0, double far = 100)
     {
@@ -49,7 +49,7 @@ internal static class RayQueryRun
     /// the triangles at y 0 to 4, the triangle that is not opaque at y 8 to 12, the ball at
     /// y 16, the triangles twice as large at y 24 to 32, and the opaque ball at y 40.
     /// </summary>
-    private static readonly Ray[] Rays =
+    internal static readonly Ray[] Rays =
     {
         // The triangles: the first geometry, the second, and its second triangle, which is seen from behind.
         Along(1, 1),
@@ -101,7 +101,7 @@ internal static class RayQueryRun
     }
 
     /// <summary>The scene, as the program that calls the device builds it.</summary>
-    private static ShaderDevices.RayScene Scene()
+    internal static ShaderDevices.RayScene Scene()
     {
         var scene = new ShaderDevices.RayScene();
         // Structure 0: opaque triangles in two geometries. The second triangle of the second geometry turns the other way.
@@ -184,7 +184,7 @@ internal static class RayQueryRun
     // ---------------------------------------------------------------------------------------------
 
     /// <summary>What the function writes for one ray: the fields of the struct Found of the shader, each a number or a vector.</summary>
-    private sealed class Found
+    internal sealed class Found
     {
         public Dictionary<string, double[]> Values { get; } = new(StringComparer.Ordinal);
         public Dictionary<string, uint> Numbers { get; } = new(StringComparer.Ordinal);
@@ -249,7 +249,7 @@ internal static class RayQueryRun
     /// opaque triangle is a hit; anything else stops the query, and the function of the shader
     /// decides.
     /// </summary>
-    private static Found Trace(Ray ray, ShaderDevices.RayScene scene, int number)
+    internal static Found Trace(Ray ray, ShaderDevices.RayScene scene, int number)
     {
         var found = new Found();
         double best = double.PositiveInfinity;

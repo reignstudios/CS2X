@@ -57,6 +57,9 @@ namespace CS2X.Tests
             foreach (ShaderStageInfo stage in metadata.Stages)
             {
                 text.Append("stage ").Append(StageName(stage.Stage)).Append(": ").Append(stage.EntryPoint);
+                // The method of C#, for a stage a shader has several of and whose source starts somewhere else ("main").
+                // A stage of ray tracing is one function of several of its kind, so the text says which where the entry point does not.
+                if (stage.Stage >= ShaderStage.RayGeneration && !string.IsNullOrEmpty(stage.Name) && stage.Name != stage.EntryPoint) text.Append(" of ").Append(stage.Name);
                 if (stage.Profile.Length > 0) text.Append(", ").Append(stage.Profile);
                 // The version of a stage is written where it is another than the one of the shader (Direct3D 9: --arch-vs, --arch-ps).
                 if (stage.LanguageVersion != metadata.LanguageVersion) text.Append(", ").Append(metadata.Language).Append(' ').Append(stage.LanguageVersion);
@@ -150,7 +153,7 @@ namespace CS2X.Tests
                 text.Append("hit group ").Append(group.Name).Append(':');
                 foreach ((string word, int stage) in new[] { ("closest hit", group.ClosestHit), ("any hit", group.AnyHit), ("intersection", group.Intersection) })
                 {
-                    if (stage >= 0) text.Append(' ').Append(word).Append(' ').Append(metadata.Stages[stage].EntryPoint).Append(',');
+                    if (stage >= 0) text.Append(' ').Append(word).Append(' ').Append(string.IsNullOrEmpty(metadata.Stages[stage].Name) ? metadata.Stages[stage].EntryPoint : metadata.Stages[stage].Name).Append(',');
                 }
                 text.Length--;
                 text.Append('\n');

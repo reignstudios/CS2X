@@ -101,7 +101,7 @@ internal sealed partial class MetalShaderWriter
         }
         if (threads > MeshThreads)
         {
-            throw Error($"the {words} '{method.Name}' has {written}, a group of {threads} threads. A group of a {words} has {MeshThreads} threads at most.");
+            throw Error($"the {words} '{method.Name}' has {written}, a group of {threads} threads. A group of {("aeiou".IndexOf(words[0]) >= 0 ? "an " : "a ") + words} has {MeshThreads} threads at most.");
         }
     }
 

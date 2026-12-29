@@ -1,0 +1,18 @@
+shader Balls (glsl 4.60, Vulkan 1.2)
+stage ray generation: main of Start, 460 core
+stage miss: main of Nothing, 460 core
+stage intersection: main of Around, 460 core
+stage closest hit: main of Nearest, 460 core
+constants: slot 0, set 0 binding 0, 16 bytes
+  Radius: float, offset 0, 4 bytes, intersection
+buffer Rays: read, slot 1, set 0 binding 1, 32 bytes an element, ray generation
+  Origin: float3, offset 0, 12 bytes, ray generation
+  Near: float, offset 12, 4 bytes, ray generation
+  Direction: float3, offset 16, 12 bytes, ray generation
+  Far: float, offset 28, 4 bytes, ray generation
+buffer Found: read and written, slot 0, set 0 binding 2, 16 bytes an element, ray generation
+  Color: float3, offset 0, 12 bytes, ray generation
+  Depth: uint, offset 12, 4 bytes, ray generation
+acceleration structure Scene: slot 0, set 0 binding 3, ray generation
+hit group Balls: closest hit Nearest, intersection Around
+rays: payload of at most 16 bytes, attributes of at most 12 bytes

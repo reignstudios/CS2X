@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- RayTracingRun: the stages of ray tracing the tests run on a device with a scene they build, to see that the rays find what the test computes. -->
+
+</Project>

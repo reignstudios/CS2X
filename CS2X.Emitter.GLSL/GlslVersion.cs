@@ -123,6 +123,9 @@ public sealed class GlslVersion
     /// <summary>Ray queries, by the extension GL_EXT_ray_query: GLSL 4.60. glslang has none of it for an earlier GLSL or for GLSL ES.</summary>
     public bool HasRayQuery => !Es && Number >= 460;
 
+    /// <summary>The stages of ray tracing, by the extension GL_EXT_ray_tracing: GLSL 4.60. glslang has none of it for an earlier GLSL or for GLSL ES.</summary>
+    public bool HasRayTracing => !Es && Number >= 460;
+
     /// <summary>Compute shaders: GLSL from 4.30 on and GLSL ES from 3.10 on.</summary>
     public bool HasCompute => IsAtLeast(430, 310);
 

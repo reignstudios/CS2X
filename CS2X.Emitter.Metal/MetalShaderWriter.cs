@@ -1340,6 +1340,7 @@ internal sealed partial class MetalShaderWriter
                 Stage = stage.Stage,
                 Program = stages.Count,
                 EntryPoint = EntryName(stage.Stage),
+                Name = stage.Entry!.Method.Name,
                 Profile = _version.CompilerStandard,
                 LanguageVersion = _version.Text,
                 Literals = Array.Empty<ShaderLiteral>(),

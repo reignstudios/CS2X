@@ -254,6 +254,10 @@ internal sealed partial class HlslShaderWriter
 
             // The compute function says the threads of one group.
             if (isCompute) signature.Append("[numthreads(").Append(string.Join(", ", _w._groupSize.Select(size => size.ToString(CultureInfo.InvariantCulture)))).Append(")]\n");
+
+            // A library exports the functions of its stages, each of which says its stage, and no other function.
+            if (_w.RayStageWord(method) is string stageWord) signature.Append("[shader(\"").Append(stageWord).Append("\")]\n");
+            else if (_w.IsRayTracing) signature.Append("static ");
             signature.Append(_isConstructor ? _w.TypeName(method.DeclaringType) : _w.TypeName(method.ReturnType));
             signature.Append(' ').Append(_function!.Name).Append('(');
 
@@ -1111,6 +1115,7 @@ internal sealed partial class HlslShaderWriter
                 {
                     throw Error("SetMeshOutputCounts is called. It is called in the mesh function of a shader itself (a method marked [Mesh]), and in no function that one calls.");
                 }
+                if (method.DeclaringType.FullName == "CS2X.Shader" && RayCalls.ContainsKey(method.Name)) _w.TakeRayCall(_function, _method, method, arguments, Error);
                 if (method.Name.StartsWith("op_", StringComparison.Ordinal))
                 {
                     // A conversion: "(int3)".

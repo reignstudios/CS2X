@@ -1,0 +1,26 @@
+shader Dusk (hlsl 6.3, Direct3D 12)
+stage ray generation: Render, lib_6_3
+stage miss: Beyond, lib_6_3
+stage miss: Unshadowed, lib_6_3
+stage closest hit: Shade, lib_6_3
+stage any hit: Through, lib_6_3
+stage callable: Plain, lib_6_3
+stage callable: Checked, lib_6_3
+constant buffer View: slot 1, 64 bytes, ray generation
+  Eye: float3, offset 0, 12 bytes, ray generation
+  Near: float, offset 12, 4 bytes, ray generation
+  Right: float3, offset 16, 12 bytes, ray generation
+  Far: float, offset 28, 4 bytes, ray generation
+  Up: float3, offset 32, 12 bytes, ray generation
+  Forward: float3, offset 48, 12 bytes, ray generation
+constants: slot 0, 32 bytes
+  Light: float3, offset 0, 12 bytes, closest hit
+  Sky: float3, offset 16, 12 bytes, unused, default 00 00 80 3E 00 00 00 3F 00 00 80 3F
+  Glow: float, offset 28, 4 bytes, miss
+texture Picture: Texture2D, written, Rgba32Float, slot 0, ray generation
+texture Leaf: Texture2D, slot 0, any hit
+sampler LeafSampler: slot 0, any hit
+acceleration structure Scene: slot 1, ray generation and closest hit
+hit group Surface: closest hit Shade
+hit group Leaves: any hit Through
+rays: payload of at most 16 bytes, attributes of at most 8 bytes

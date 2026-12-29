@@ -106,6 +106,8 @@ internal static class GlslTestEnvironment
         if (HlslTestEnvironment.IsOfMeshFunctions(project)) return api == ShaderApi.Vulkan && Find(version).HasMesh ? new[] { GlslExtensions.VulkanMeshShader } : Array.Empty<string>();
         // A function that traces rays itself, which Vulkan lets one do only on a device that has the feature: as for a mesh function.
         if (HlslTestEnvironment.IsOfRayQueries(project)) return api == ShaderApi.Vulkan && Find(version).HasRayQuery ? new[] { GlslExtensions.VulkanRayQuery } : Array.Empty<string>();
+        // The stages of ray tracing, which Vulkan runs only on a device that has the feature.
+        if (HlslTestEnvironment.IsOfRayTracing(project)) return api == ShaderApi.Vulkan && Find(version).HasRayTracing ? new[] { GlslExtensions.VulkanRayTracing } : Array.Empty<string>();
         if (project.StartsWith("Tessellation", StringComparison.Ordinal))
         {
             // Hull and domain functions, and a geometry function behind them in one shader: as for a geometry function.
@@ -158,7 +160,7 @@ internal static class GlslTestEnvironment
     {
         var options = new GlslEmitterOptions { Version = Find(version), Api = api };
         // The projects with mesh functions are built for Vulkan 1.2, the first with mesh functions, and so are those with functions that trace rays.
-        if ((HlslTestEnvironment.IsOfMeshFunctions(project) || HlslTestEnvironment.IsOfRayQueries(project)) && api == ShaderApi.Vulkan) options.ApiVersion = MeshVulkan;
+        if ((HlslTestEnvironment.IsOfMeshFunctions(project) || HlslTestEnvironment.IsOfRayQueries(project) || HlslTestEnvironment.IsOfRayTracing(project)) && api == ShaderApi.Vulkan) options.ApiVersion = MeshVulkan;
         foreach (string extension in extensions ?? Extensions(project, version, api)) options.Extensions.Add(extension);
         return options;
     }
@@ -207,6 +209,15 @@ internal static class GlslTestEnvironment
     public static string Source(string project, string shader, ShaderStage stage, string version = VersionName, ShaderApi api = ShaderApi.OpenGL)
     {
         return Assert.Single(Shader(project, shader, version, api).Sources, each => each.Stage == stage).Text;
+    }
+
+    /// <summary>
+    /// The GLSL of one function of a stage of ray tracing of a shader of a project: a shader has
+    /// a source for each such function, and its file says the function ("&lt;Class&gt;.&lt;Method&gt;.rchit").
+    /// </summary>
+    public static string Source(string project, string shader, string function, string version, ShaderApi api)
+    {
+        return Assert.Single(Shader(project, shader, version, api).Sources, each => Path.GetFileName(each.File).StartsWith(shader + "." + function + ".", StringComparison.Ordinal)).Text;
     }
 
     /// <summary>The metadata of one shader of a project, as a program reads it. It needs no compiler.</summary>

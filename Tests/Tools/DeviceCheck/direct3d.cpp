@@ -53,6 +53,23 @@
 //   instance <structure> <id> <mask> <12 numbers>          an instance of a structure in the scene, in the order of the lines: the number
 //                                                          the program gives it, its mask, and its matrix, three rows of four
 //   scene <slot>                                           the scene (register t<slot>)
+//
+// A job with a library of the stages of ray tracing runs its ray generation function in place of a compute
+// program, on a Direct3D 12 device with DirectX Raytracing. The program makes the state object and the
+// shader tables of the lines below, in the order of the lines, and prints what was written as for a compute
+// program. "buffer", "elements", "written" and "scene" are as above, and an "instance" line may end with one
+// more number, which is added to the place of its hit groups in the table (0 without it):
+//
+//   library <file>                                         the library, as the .shader file has it
+//   raygen <function>                                      the ray generation function that runs
+//   miss <function>                                        a miss function: the lines are the miss table, from index 0
+//   hitgroup <name> <closest hit> <any hit> <intersection> a hit group and its functions, "-" for one it has none of
+//   hit <name>                                             a record of the hit table, from 0: the hit group of that name
+//   callable <function>                                    a callable function: the lines are the callable table, from index 0
+//   payload <bytes>                                        the most bytes a ray carries
+//   attributes <bytes>                                     the most bytes that are known of a hit
+//   recursion <depth>                                      how deep rays are traced from the functions of rays (1: from the ray generation function alone)
+//   rays <width> <height> <depth>                          the grid of the runs of the ray generation function
 #include <windows.h>
 #include <d3d10_1.h>
 #include <d3d11.h>
@@ -81,7 +98,8 @@ struct Elements { UINT slot, stride; std::vector<BYTE> bytes; };
 struct Written { UINT id, slot, stride; std::vector<BYTE> bytes; };
 struct Image { UINT id, slot, width, height; std::string format; std::vector<BYTE> bytes; };
 struct Geometry { UINT structure; bool boxes, opaque; std::vector<BYTE> bytes; };
-struct Instance { UINT structure, id, mask; float matrix[12]; };
+struct Instance { UINT structure, id, mask; float matrix[12]; UINT hitOffset; };
+struct HitGroup { std::string name, closest, any, intersection; };
 
 struct Job
 {
@@ -96,6 +114,12 @@ struct Job
     std::vector<Geometry> geometries;
     std::vector<Instance> instances;
     std::vector<UINT> scenes;
+    std::vector<BYTE> library;
+    std::string raygen;
+    std::vector<std::string> misses, hits, callables;
+    std::vector<HitGroup> hitGroups;
+    UINT payload = 0, attributes = 0, recursion = 1;
+    UINT rays[3] = { 1, 1, 1 };
     UINT stride = 0, count = 0;
     std::vector<Input> inputs;
     std::vector<Buffer> buffers;
@@ -164,7 +188,17 @@ static Job Read(const char* file)
         else if (word == "image") { Image each; line >> each.id >> each.slot >> each.width >> each.height >> each.format; each.bytes = Bytes(Rest(line)); job.images.push_back(each); }
         else if (word == "dispatch") line >> job.groups[0] >> job.groups[1] >> job.groups[2];
         else if (word == "geometry") { Geometry each; std::string kind; UINT opaque = 0; line >> each.structure >> kind >> opaque; each.boxes = kind == "boxes"; each.opaque = opaque != 0; each.bytes = Bytes(Rest(line)); job.geometries.push_back(each); }
-        else if (word == "instance") { Instance each; line >> each.structure >> each.id >> each.mask; for (float& cell : each.matrix) line >> cell; job.instances.push_back(each); }
+        else if (word == "instance") { Instance each; line >> each.structure >> each.id >> each.mask; for (float& cell : each.matrix) line >> cell; each.hitOffset = 0; line >> each.hitOffset; job.instances.push_back(each); }
+        else if (word == "library") job.library = Bytes(Rest(line));
+        else if (word == "raygen") line >> job.raygen;
+        else if (word == "miss") { std::string name; line >> name; job.misses.push_back(name); }
+        else if (word == "hitgroup") { HitGroup each; line >> each.name >> each.closest >> each.any >> each.intersection; job.hitGroups.push_back(each); }
+        else if (word == "hit") { std::string name; line >> name; job.hits.push_back(name); }
+        else if (word == "callable") { std::string name; line >> name; job.callables.push_back(name); }
+        else if (word == "payload") line >> job.payload;
+        else if (word == "attributes") line >> job.attributes;
+        else if (word == "recursion") line >> job.recursion;
+        else if (word == "rays") line >> job.rays[0] >> job.rays[1] >> job.rays[2];
         else if (word == "scene") { UINT slot; line >> slot; job.scenes.push_back(slot); }
         else { printf("failed: the job has the line '%s'\n", text.c_str()); exit(2); }
     }
@@ -1062,6 +1096,7 @@ static ID3D12Resource* Scene12(ID3D12Device* device, ID3D12GraphicsCommandList* 
         memcpy(desc.Transform, each.matrix, sizeof(desc.Transform));
         desc.InstanceID = each.id;
         desc.InstanceMask = each.mask;
+        desc.InstanceContributionToHitGroupIndex = each.hitOffset;
         desc.AccelerationStructure = bottoms[each.structure]->GetGPUVirtualAddress();
         instances.push_back(desc);
     }
@@ -1074,6 +1109,76 @@ static ID3D12Resource* Scene12(ID3D12Device* device, ID3D12GraphicsCommandList* 
     inputs.NumDescs = (UINT)instances.size();
     inputs.InstanceDescs = instanceData->GetGPUVirtualAddress();
     return Structure12(tracing, builder, "top", inputs);
+}
+
+static std::wstring Wide(const std::string& text)
+{
+    return std::wstring(text.begin(), text.end());
+}
+
+// The state object of a library of the stages of ray tracing, as a program makes it of the metadata: the library with
+// everything it exports, each hit group with its functions, the sizes of what a ray carries and of what is known of a
+// hit, the root signature every function reads its resources by, and how deep rays are traced.
+static ID3D12StateObject* Tracing12(ID3D12Device5* device, const Job& job, ID3D12RootSignature* root)
+{
+    D3D12_DXIL_LIBRARY_DESC library = {};
+    library.DXILLibrary.pShaderBytecode = job.library.data();
+    library.DXILLibrary.BytecodeLength = job.library.size();
+
+    // The names are read by the state object while it is made, so they stay where they are until then.
+    std::vector<std::wstring> names;
+    names.reserve(job.hitGroups.size() * 4);
+    std::vector<D3D12_HIT_GROUP_DESC> groups(job.hitGroups.size());
+    for (size_t index = 0; index < groups.size(); index++)
+    {
+        const HitGroup& each = job.hitGroups[index];
+        auto named = [&](const std::string& name) -> LPCWSTR
+        {
+            if (name == "-") return nullptr;
+            names.push_back(Wide(name));
+            return names.back().c_str();
+        };
+        groups[index].HitGroupExport = named(each.name);
+        groups[index].ClosestHitShaderImport = named(each.closest);
+        groups[index].AnyHitShaderImport = named(each.any);
+        groups[index].IntersectionShaderImport = named(each.intersection);
+        // A hit group with an intersection function is for boxes, and one without for triangles.
+        groups[index].Type = each.intersection == "-" ? D3D12_HIT_GROUP_TYPE_TRIANGLES : D3D12_HIT_GROUP_TYPE_PROCEDURAL_PRIMITIVE;
+    }
+    D3D12_RAYTRACING_SHADER_CONFIG sizes = {};
+    sizes.MaxPayloadSizeInBytes = job.payload;
+    sizes.MaxAttributeSizeInBytes = job.attributes;
+    D3D12_GLOBAL_ROOT_SIGNATURE global = {};
+    global.pGlobalRootSignature = root;
+    D3D12_RAYTRACING_PIPELINE_CONFIG depth = {};
+    depth.MaxTraceRecursionDepth = job.recursion;
+
+    std::vector<D3D12_STATE_SUBOBJECT> parts;
+    parts.push_back({ D3D12_STATE_SUBOBJECT_TYPE_DXIL_LIBRARY, &library });
+    for (D3D12_HIT_GROUP_DESC& group : groups) parts.push_back({ D3D12_STATE_SUBOBJECT_TYPE_HIT_GROUP, &group });
+    parts.push_back({ D3D12_STATE_SUBOBJECT_TYPE_RAYTRACING_SHADER_CONFIG, &sizes });
+    parts.push_back({ D3D12_STATE_SUBOBJECT_TYPE_GLOBAL_ROOT_SIGNATURE, &global });
+    parts.push_back({ D3D12_STATE_SUBOBJECT_TYPE_RAYTRACING_PIPELINE_CONFIG, &depth });
+    D3D12_STATE_OBJECT_DESC desc = {};
+    desc.Type = D3D12_STATE_OBJECT_TYPE_RAYTRACING_PIPELINE;
+    desc.NumSubobjects = (UINT)parts.size();
+    desc.pSubobjects = parts.data();
+    ID3D12StateObject* state = nullptr;
+    if (!Say("state-object", device->CreateStateObject(&desc, IID_PPV_ARGS(&state)))) return nullptr;
+    return state;
+}
+
+// A shader table: the identifiers of the functions or hit groups of the names, one record after the other.
+static ID3D12Resource* Table12(ID3D12Device* device, ID3D12StateObjectProperties* properties, const char* call, const std::vector<std::string>& names)
+{
+    std::vector<BYTE> records(names.size() * D3D12_SHADER_IDENTIFIER_SIZE_IN_BYTES);
+    for (size_t index = 0; index < names.size(); index++)
+    {
+        const void* identifier = properties->GetShaderIdentifier(Wide(names[index]).c_str());
+        if (identifier == nullptr) { printf("failed: the state object has no function or hit group '%s'\n", names[index].c_str()); failed = true; return nullptr; }
+        memcpy(&records[index * D3D12_SHADER_IDENTIFIER_SIZE_IN_BYTES], identifier, D3D12_SHADER_IDENTIFIER_SIZE_IN_BYTES);
+    }
+    return Upload(device, call, records.data(), records.size(), records.size());
 }
 
 static void Compute12(const Job& job)
@@ -1167,11 +1272,44 @@ static void Compute12(const Job& job)
     }
 
     // The pipeline is where Direct3D 12 takes the program and checks it against the root signature.
-    D3D12_COMPUTE_PIPELINE_STATE_DESC pipelineDesc = {};
-    pipelineDesc.pRootSignature = root;
-    pipelineDesc.CS = { job.cs.data(), job.cs.size() };
     ID3D12PipelineState* pipeline = nullptr;
-    if (!Say("pipeline", device->CreateComputePipelineState(&pipelineDesc, IID_PPV_ARGS(&pipeline)))) return;
+    ID3D12StateObject* state = nullptr;
+    ID3D12GraphicsCommandList4* tracer = nullptr;
+    ID3D12Resource* tables[4] = {};
+    if (job.library.empty())
+    {
+        D3D12_COMPUTE_PIPELINE_STATE_DESC pipelineDesc = {};
+        pipelineDesc.pRootSignature = root;
+        pipelineDesc.CS = { job.cs.data(), job.cs.size() };
+        if (!Say("pipeline", device->CreateComputePipelineState(&pipelineDesc, IID_PPV_ARGS(&pipeline)))) return;
+    }
+    else
+    {
+        // A library of the stages of ray tracing: the state object takes the place of the pipeline, and the tables say which
+        // function runs for a ray that starts, misses, hits a geometry or calls.
+        ID3D12Device5* tracing = nullptr;
+        D3D12_FEATURE_DATA_D3D12_OPTIONS5 options = {};
+        if (FAILED(device->QueryInterface(IID_PPV_ARGS(&tracing))) || FAILED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &options, sizeof(options)))
+            || options.RaytracingTier < D3D12_RAYTRACING_TIER_1_0)
+        {
+            printf("device none: the Direct3D 12 device has no DirectX Raytracing (its RaytracingTier is %d)\n", (int)options.RaytracingTier);
+            return;
+        }
+        if (!Say("list4", list->QueryInterface(IID_PPV_ARGS(&tracer)))) return;
+        state = Tracing12(tracing, job, root);
+        if (state == nullptr) return;
+        ID3D12StateObjectProperties* properties = nullptr;
+        if (!Say("state-properties", state->QueryInterface(IID_PPV_ARGS(&properties)))) return;
+        const std::vector<std::string> start = { job.raygen };
+        const std::vector<std::string>* names[4] = { &start, &job.misses, &job.hits, &job.callables };
+        const char* calls[4] = { "raygen-table", "miss-table", "hit-table", "callable-table" };
+        for (int index = 0; index < 4; index++)
+        {
+            if (names[index]->empty()) continue;
+            tables[index] = Table12(device, properties, calls[index], *names[index]);
+            if (tables[index] == nullptr) return;
+        }
+    }
 
     std::vector<ID3D12Resource*> constants;
     for (const Buffer& each : job.buffers)
@@ -1241,7 +1379,7 @@ static void Compute12(const Job& job)
     }
 
     list->SetComputeRootSignature(root);
-    list->SetPipelineState(pipeline);
+    if (pipeline != nullptr) list->SetPipelineState(pipeline);
     if (heap != nullptr) list->SetDescriptorHeaps(1, &heap);
     UINT parameter = 0;
     for (ID3D12Resource* buffer : constants) list->SetComputeRootConstantBufferView(parameter++, buffer->GetGPUVirtualAddress());
@@ -1254,7 +1392,20 @@ static void Compute12(const Job& job)
     for (ID3D12Resource* buffer : elements) list->SetComputeRootShaderResourceView(parameter++, buffer->GetGPUVirtualAddress());
     for (ID3D12Resource* buffer : written) list->SetComputeRootUnorderedAccessView(parameter++, buffer->GetGPUVirtualAddress());
     for (size_t index = 0; index < job.scenes.size(); index++) list->SetComputeRootShaderResourceView(parameter++, scene->GetGPUVirtualAddress());
-    list->Dispatch(job.groups[0], job.groups[1], job.groups[2]);
+    if (state == nullptr) list->Dispatch(job.groups[0], job.groups[1], job.groups[2]);
+    else
+    {
+        const UINT64 record = D3D12_SHADER_IDENTIFIER_SIZE_IN_BYTES;
+        D3D12_DISPATCH_RAYS_DESC rays = {};
+        rays.RayGenerationShaderRecord.StartAddress = tables[0]->GetGPUVirtualAddress();
+        rays.RayGenerationShaderRecord.SizeInBytes = record;
+        if (tables[1] != nullptr) { rays.MissShaderTable.StartAddress = tables[1]->GetGPUVirtualAddress(); rays.MissShaderTable.SizeInBytes = record * job.misses.size(); rays.MissShaderTable.StrideInBytes = record; }
+        if (tables[2] != nullptr) { rays.HitGroupTable.StartAddress = tables[2]->GetGPUVirtualAddress(); rays.HitGroupTable.SizeInBytes = record * job.hits.size(); rays.HitGroupTable.StrideInBytes = record; }
+        if (tables[3] != nullptr) { rays.CallableShaderTable.StartAddress = tables[3]->GetGPUVirtualAddress(); rays.CallableShaderTable.SizeInBytes = record * job.callables.size(); rays.CallableShaderTable.StrideInBytes = record; }
+        rays.Width = job.rays[0]; rays.Height = job.rays[1]; rays.Depth = job.rays[2];
+        tracer->SetPipelineState1(state);
+        tracer->DispatchRays(&rays);
+    }
 
     // What was written is copied into buffers the processor reads.
     D3D12_HEAP_PROPERTIES readHeap = Heap(D3D12_HEAP_TYPE_READBACK);
@@ -1319,7 +1470,7 @@ int main(int argc, char** argv)
     Job job = Read(argv[1]);
     if (!job.ms.empty() && job.api != "12") { printf("failed: a mesh program is for Direct3D 12, and the job names the API '%s'\n", job.api.c_str()); return 2; }
     else if (!job.cs.empty() && job.api == "11") Compute11(job);
-    else if (!job.cs.empty() && job.api == "12") Compute12(job);
+    else if ((!job.cs.empty() || !job.library.empty()) && job.api == "12") Compute12(job);
     else if (job.api == "10" || job.api == "10.1") Draw10(job);
     else if (job.api == "11") Draw11(job);
     else if (job.api == "12") Draw12(job);

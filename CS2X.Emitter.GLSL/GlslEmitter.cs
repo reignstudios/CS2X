@@ -167,7 +167,7 @@ public static class GlslEmitter
         foreach (IRRoot root in program.Roots)
         {
             var writer = new GlslShaderWriter(program, root, version, options.Api, GlslCompiler.GraphicsApiOf(options), options.Extensions);
-            IReadOnlyList<(ShaderStage Stage, string Source)> stages = writer.Write();
+            IReadOnlyList<(ShaderStage Stage, string? Function, string Source)> stages = writer.Write();
             refused.AddRange(writer.Refused);
             string name = GlslNames.Identifier(root.Type.Name);
             if (!names.Add(name))
@@ -175,9 +175,11 @@ public static class GlslEmitter
                 throw new GlslEmitException($"Two shaders are named '{name}' ('{root.Type.FullName}' is one of them): the files of a shader are named after its class, so every class marked [ShaderEmit] needs a name of its own.");
             }
             var sources = new List<GlslStageSource>();
-            foreach ((ShaderStage stage, string source) in stages)
+            foreach ((ShaderStage stage, string? function, string source) in stages)
             {
-                sources.Add(new GlslStageSource(stage, Path.Combine(outputDirectory, name + StageExtension(stage)), source));
+                // A shader of ray tracing has a source for each function of a stage, so the file says the function too.
+                string file = function == null ? name : name + "." + GlslNames.Identifier(function);
+                sources.Add(new GlslStageSource(stage, Path.Combine(outputDirectory, file + StageExtension(stage)), source));
             }
             written.Add(new GlslShaderOutput(name, sources, Path.Combine(outputDirectory, name + ShaderBinaryFormat.FileExtension), writer.Metadata()));
         }
@@ -192,6 +194,10 @@ public static class GlslEmitter
         {
             // The source of a stage the shader had in an earlier build and has no more is not of this source.
             foreach (ShaderStage stage in new[] { ShaderStage.Vertex, ShaderStage.Hull, ShaderStage.Domain, ShaderStage.Geometry, ShaderStage.Amplification, ShaderStage.Mesh, ShaderStage.Pixel, ShaderStage.Compute }) File.Delete(Path.Combine(outputDirectory, output.Name + StageExtension(stage)));
+            foreach (ShaderStage stage in RayStages)
+            {
+                foreach (string old in Directory.GetFiles(outputDirectory, output.Name + ".*" + StageExtension(stage))) File.Delete(old);
+            }
             foreach (GlslStageSource source in output.Sources) File.WriteAllText(source.File, source.Text, encoding);
 
             // Nor is the file of the shader from an earlier build.
@@ -200,7 +206,14 @@ public static class GlslEmitter
         return new GlslEmitResult(outputDirectory, version, options.Api, written);
     }
 
-    /// <summary>".vert", ".tesc", ".tese", ".geom", ".task", ".mesh", ".frag" and ".comp": what the compilers of GLSL tell the stage of a file by.</summary>
+    /// <summary>The endings of the sources of the stages of ray tracing, of which a shader has one source for each function ("&lt;Class&gt;.&lt;Method&gt;.rgen").</summary>
+    private static readonly ShaderStage[] RayStages = { ShaderStage.RayGeneration, ShaderStage.Intersection, ShaderStage.AnyHit, ShaderStage.ClosestHit, ShaderStage.Miss, ShaderStage.Callable };
+
+    /// <summary>
+    /// ".vert", ".tesc", ".tese", ".geom", ".task", ".mesh", ".frag" and ".comp", and for the
+    /// stages of ray tracing ".rgen", ".rint", ".rahit", ".rchit", ".rmiss" and ".rcall": what
+    /// the compilers of GLSL tell the stage of a file by.
+    /// </summary>
     public static string StageExtension(ShaderStage stage) => stage switch
     {
         ShaderStage.Vertex => ".vert",
@@ -210,6 +223,12 @@ public static class GlslEmitter
         ShaderStage.Domain => ".tese",
         ShaderStage.Mesh => ".mesh",
         ShaderStage.Amplification => ".task",
+        ShaderStage.RayGeneration => ".rgen",
+        ShaderStage.Intersection => ".rint",
+        ShaderStage.AnyHit => ".rahit",
+        ShaderStage.ClosestHit => ".rchit",
+        ShaderStage.Miss => ".rmiss",
+        ShaderStage.Callable => ".rcall",
         _ => ".comp"
     };
 }

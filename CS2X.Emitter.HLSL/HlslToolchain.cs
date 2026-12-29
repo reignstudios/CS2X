@@ -590,7 +590,16 @@ public static class HlslToolchain
         var arguments = new List<string>();
         if (dxc)
         {
-            arguments.AddRange(new[] { "-nologo", "-T", stage.Profile, "-E", stage.EntryPoint });
+            arguments.AddRange(new[] { "-nologo", "-T", stage.Profile });
+            if (stage.EntryPoint.Length > 0) arguments.AddRange(new[] { "-E", stage.EntryPoint });
+            if (IsLibraryProfile(stage.Profile))
+            {
+                // A library has no entry point. For Direct3D dxc gives the buffer of the loose constants no register in a library by
+                // itself, so it is told to: the first free one, which is b0, where the metadata has it. From HLSL 6.7 on a payload says
+                // which stage reads and writes each of its fields; the C# says no such thing, so every stage does both, as before 6.7.
+                if (stage.Vulkan == null) arguments.AddRange(new[] { "-auto-binding-space", "0" });
+                if (LibraryVersion(stage.Profile) >= 607) arguments.Add("-disable-payload-qualifiers");
+            }
             if (stage.Vulkan != null)
             {
                 arguments.AddRange(stage.Vulkan.Arguments());
@@ -618,6 +627,16 @@ public static class HlslToolchain
         }
         arguments.Add(Path.GetFullPath(stage.SourceFile));
         return arguments;
+    }
+
+    /// <summary>True for the profile of a library ("lib_6_3"), which is what a shader with the stages of ray tracing is compiled as.</summary>
+    public static bool IsLibraryProfile(string profile) => profile.StartsWith("lib_", StringComparison.Ordinal);
+
+    /// <summary>The version of HLSL in the profile of a library as one number: 603 for "lib_6_3".</summary>
+    private static int LibraryVersion(string profile)
+    {
+        string[] parts = profile.Split('_');
+        return parts.Length == 3 && int.TryParse(parts[1], out int major) && int.TryParse(parts[2], out int minor) ? (major * 100) + minor : 0;
     }
 
     /// <summary>Compiles one stage. The compiler is run in the folder of the source.</summary>

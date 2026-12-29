@@ -94,6 +94,9 @@ public static class GlslExtensions
     /// <summary>A ray a function traces itself (RayQuery) in a shader for Vulkan: the extensions VK_KHR_ray_query and VK_KHR_acceleration_structure of a device. OpenGL and OpenGL ES trace no rays.</summary>
     public const string VulkanRayQuery = "vulkan-ray-query";
 
+    /// <summary>The stages of ray tracing in a shader for Vulkan: the extensions VK_KHR_ray_tracing_pipeline and VK_KHR_acceleration_structure of a device. OpenGL and OpenGL ES trace no rays.</summary>
+    public const string VulkanRayTracing = "vulkan-ray-tracing";
+
     /// <summary>A geometry function in a shader for Vulkan: the feature geometryShader of a device. OpenGL 3.2 and later run one always.</summary>
     public const string VulkanGeometry = "vulkan-geometry";
 
@@ -126,6 +129,7 @@ public static class GlslExtensions
         new TargetExtension(VulkanTessellation, "a hull function and a domain function ([Hull], [Domain]), which a Vulkan device runs only where it has the feature tessellationShader") { Apis = new[] { "vulkan" }, Elsewhere = "OpenGL 4.0 and later and OpenGL ES 3.2 run a hull and a domain function always" },
         new TargetExtension(VulkanMeshShader, "a mesh function and an amplification function ([Mesh], [Amplification]), which a Vulkan device runs only where it has the extension VK_EXT_mesh_shader") { Standards = MeshStandards, StandardsText = "glsl-4.50 and glsl-4.60", Apis = new[] { "vulkan" }, Elsewhere = "GLSL has mesh functions from 4.50 on and GLSL ES has none, and CS2X writes none for OpenGL and OpenGL ES" },
         new TargetExtension(VulkanRayQuery, "a ray a function traces itself (RayQuery, RaytracingAccelerationStructure), which a Vulkan device does only where it has the extensions VK_KHR_ray_query and VK_KHR_acceleration_structure") { Standards = new[] { "glsl-4.60" }, StandardsText = "glsl-4.60", Apis = new[] { "vulkan" }, Elsewhere = "GLSL has ray queries in 4.60 and GLSL ES has none, and OpenGL and OpenGL ES trace no rays" },
+        new TargetExtension(VulkanRayTracing, "the stages of ray tracing ([RayGeneration], [Miss], [ClosestHit], [AnyHit], [Intersection], [Callable]), which a Vulkan device runs only where it has the extensions VK_KHR_ray_tracing_pipeline and VK_KHR_acceleration_structure") { Standards = new[] { "glsl-4.60" }, StandardsText = "glsl-4.60", Apis = new[] { "vulkan" }, Elsewhere = "GLSL has the stages of ray tracing in 4.60 and GLSL ES has none, and OpenGL and OpenGL ES trace no rays" },
     };
 
     private static string[] MeshStandards => new[] { "glsl-4.50", "glsl-4.60" };

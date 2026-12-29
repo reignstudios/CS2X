@@ -5,6 +5,7 @@
 #define RayFlags_ForceOpaque 1
 #define RayFlags_ForceNonOpaque 2
 #define RayFlags_AcceptFirstHitAndEndSearch 4
+#define RayFlags_SkipClosestHitShader 8
 #define RayFlags_CullBackFacingTriangles 16
 #define RayFlags_CullFrontFacingTriangles 32
 #define RayFlags_CullOpaque 64

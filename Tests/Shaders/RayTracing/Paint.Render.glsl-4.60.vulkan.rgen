@@ -1,0 +1,79 @@
+#version 460 core
+// Paint: the ray generation function 'Render' as GLSL 4.60 for Vulkan, written by CS2X from the class Demo.Paint.
+#extension GL_EXT_ray_tracing : require
+
+const int RayFlags_None = 0;
+const int RayFlags_ForceOpaque = 1;
+const int RayFlags_ForceNonOpaque = 2;
+const int RayFlags_AcceptFirstHitAndEndSearch = 4;
+const int RayFlags_SkipClosestHitShader = 8;
+const int RayFlags_CullBackFacingTriangles = 16;
+const int RayFlags_CullFrontFacingTriangles = 32;
+const int RayFlags_CullOpaque = 64;
+const int RayFlags_CullNonOpaque = 128;
+
+struct Seen
+{
+    vec3 Color;
+    uint Depth;
+};
+
+struct RayDesc
+{
+    vec3 Origin;
+    float TMin;
+    vec3 Direction;
+    float TMax;
+};
+
+struct Camera
+{
+    vec3 Eye;
+    float Near;
+    vec3 Right;
+    float Far;
+    vec3 Up;
+    vec3 Forward;
+};
+
+layout(std140, row_major, set = 0, binding = 1) uniform View
+{
+    Camera View_;
+};
+
+layout(set = 0, binding = 4, rgba32f) uniform writeonly image2D Picture;
+
+layout(set = 0, binding = 5) uniform accelerationStructureEXT Scene;
+
+layout(location = 0) rayPayloadEXT Seen cs2x_traced_Seen;
+
+void cs2x_TraceRay_Seen(accelerationStructureEXT scene, int flags, uint mask, uint offset, uint stride, uint miss, RayDesc ray, inout Seen payload)
+{
+    cs2x_traced_Seen = payload;
+    traceRayEXT(scene, uint(flags), mask, offset, stride, miss, ray.Origin, ray.TMin, ray.Direction, ray.TMax, 0);
+    payload = cs2x_traced_Seen;
+}
+
+RayDesc Through_2(uvec3 pixel, uvec3 size)
+{
+    vec2 place = (((vec2(float(pixel.x), float(pixel.y)) + 0.5) / vec2(float(size.x), float(size.y))) * 2.0) - 1.0;
+    RayDesc ray = RayDesc(vec3(0.0), 0.0, vec3(0.0), 0.0);
+    ray.Origin = View_.Eye;
+    ray.TMin = View_.Near;
+    ray.Direction = normalize((View_.Forward + (View_.Right * place.x)) - (View_.Up * place.y));
+    ray.TMax = View_.Far;
+    return ray;
+}
+
+void Render()
+{
+    uvec3 pixel = uvec3(gl_LaunchIDEXT);
+    Seen seen = Seen(vec3(0.0), 0u);
+    cs2x_TraceRay_Seen(Scene, RayFlags_None, 255u, 0u, 1u, 0u, Through_2(pixel, uvec3(gl_LaunchSizeEXT)), seen);
+    imageStore(Picture, ivec2(uvec2(pixel.x, pixel.y)), vec4(seen.Color, 1.0));
+}
+
+void main()
+{
+    Render();
+}

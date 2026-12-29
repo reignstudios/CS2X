@@ -140,6 +140,117 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
         /// <summary>What a geometry function writes its vertices to: a parameter of that function and nothing else.</summary>
         private static bool IsStream(ITypeSymbol type) => InCS2X(type) && type.Name is "PointStream" or "LineStream" or "TriangleStream";
 
+        /// <summary>The attributes of the six stages of ray tracing, with each stage in words.</summary>
+        private static readonly (string Attribute, string Words)[] RayStages =
+        {
+            ("RayGeneration", "ray generation function"), ("Intersection", "intersection function"), ("AnyHit", "any hit function"),
+            ("ClosestHit", "closest hit function"), ("Miss", "miss function"), ("Callable", "callable function")
+        };
+
+        /// <summary>A stage in words with its article: "an any hit function".</summary>
+        private static string A(string words) => ("aeiou".IndexOf(words[0]) >= 0 ? "an " : "a ") + words;
+
+        /// <summary>A struct the shader declares: no number (which is a struct to C#) and no type of the core library.</summary>
+        private static bool IsOwnStruct(ITypeSymbol type) => type.TypeKind == TypeKind.Struct && type.SpecialType == SpecialType.None && !InCS2X(type);
+
+        /// <summary>What a ray carries: a struct of the shader that is marked [RayPayload].</summary>
+        private static bool IsPayload(ITypeSymbol type) => IsOwnStruct(type) && Has(type, "RayPayload");
+
+        /// <summary>
+        /// A function of a stage of ray tracing returns nothing and takes what its stage is
+        /// given: nothing (ray generation, intersection), what the ray carries (miss), that and
+        /// what is known of the hit (closest hit, any hit), or one struct (callable).
+        /// </summary>
+        private void CheckRayFunction(SymbolAnalysisContext context, IMethodSymbol method, Location location, string[] kinds, bool another)
+        {
+            string name = method.Name;
+            void Report(string problem) => context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, location, name, problem));
+            string words = RayStages.First(stage => stage.Attribute == kinds[0]).Words;
+            foreach (string kind in kinds)
+            {
+                string stage = A(RayStages.First(each => each.Attribute == kind).Words);
+                if (Attribute(method, kind)!.AttributeClass is { } declared) Requires(context.ReportDiagnostic, declared, location, char.ToUpperInvariant(stage[0]) + stage.Substring(1) + $" ([{kind}])");
+            }
+            if (kinds.Length > 1 || another)
+            {
+                Report($"a method is the function of one stage of a shader: {A(words)} is no other function as well");
+                return;
+            }
+            if (!IsShader(method.ContainingType) || method.IsStatic)
+            {
+                Report($"[{kinds[0]}] is for a method of a shader (a class that derives from Shader), not a static one");
+                return;
+            }
+            if (method.IsGenericMethod)
+            {
+                Report("a stage function cannot be generic");
+                return;
+            }
+            if (!method.ReturnsVoid) Report($"{A(words)} returns nothing");
+            if (kinds[0] is "Intersection" or "AnyHit" or "ClosestHit")
+            {
+                AttributeData attribute = Attribute(method, kinds[0])!;
+                if (attribute.ConstructorArguments.Length < 1 || attribute.ConstructorArguments[0].Value is not string group || string.IsNullOrWhiteSpace(group))
+                {
+                    Report($"[{kinds[0]}(\"...\")] names the hit group the function belongs to, and the text is empty");
+                }
+            }
+            var parameters = method.Parameters;
+            bool carried = parameters.Length > 0 && parameters[0].RefKind == RefKind.Ref && IsPayload(parameters[0].Type);
+            switch (kinds[0])
+            {
+                case "RayGeneration":
+                    if (parameters.Length > 0) Report("a ray generation function takes nothing: DispatchRaysIndex() says which run of the grid it is");
+                    break;
+                case "Intersection":
+                    if (parameters.Length > 0) Report("an intersection function takes nothing: the functions of a ray say what it is asked about (ObjectRayOrigin(), ObjectRayDirection(), PrimitiveIndex())");
+                    break;
+                case "Miss":
+                    if (parameters.Length != 1 || !carried) Report("a miss function takes what the ray carries and nothing else: one struct marked [RayPayload] that is passed with 'ref'");
+                    break;
+                case "Callable":
+                    if (parameters.Length != 1 || parameters[0].RefKind != RefKind.Ref || !IsOwnStruct(parameters[0].Type))
+                    {
+                        Report("a callable function takes one struct that is passed with 'ref', which the function that calls it gives it (CallShader), and nothing else");
+                    }
+                    break;
+                default:
+                    bool known = parameters.Length == 2 && parameters[1].RefKind == RefKind.In
+                        && (IsOwnStruct(parameters[1].Type) || (InCS2X(parameters[1].Type) && parameters[1].Type.Name == "BuiltInTriangleIntersectionAttributes"));
+                    if (!carried || !known)
+                    {
+                        Report($"{A(words)} takes what the ray carries (a struct marked [RayPayload] that is passed with 'ref') and then what is known of the hit (a struct that is passed with 'in': BuiltInTriangleIntersectionAttributes for triangles, or what the intersection function of the hit group reports), and nothing else");
+                    }
+                    break;
+            }
+        }
+
+        /// <summary>
+        /// The calls of the stages of ray tracing that have a rule of their own: a ray carries a
+        /// struct marked [RayPayload], and IgnoreHit and AcceptHitAndEndSearch are called in an
+        /// any hit function itself, which they end.
+        /// </summary>
+        private static void CheckRayCall(OperationAnalysisContext context, IInvocationOperation invocation)
+        {
+            IMethodSymbol target = invocation.TargetMethod;
+            if (!IsShader(target.ContainingType) || !InCS2X(target.ContainingType)) return;
+            if (target.Name == "TraceRay" && target.TypeArguments.Length == 1 && !IsPayload(target.TypeArguments[0]))
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, invocation.Syntax.GetLocation(), target.Name,
+                    $"a ray is traced that carries a '{target.TypeArguments[0].Name}'. What a ray carries is a struct marked [RayPayload]"));
+            }
+            if (target.Name is "CallShader" or "ReportHit" && target.TypeArguments.Length == 1 && !IsOwnStruct(target.TypeArguments[0]))
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, invocation.Syntax.GetLocation(), target.Name, target.Name == "CallShader"
+                    ? $"a callable function is given a '{target.TypeArguments[0].Name}'. What it is given is a struct of the shader"
+                    : $"a hit is reported with a '{target.TypeArguments[0].Name}'. What is known of a hit is a struct of the shader"));
+            }
+            if (target.Name is not ("IgnoreHit" or "AcceptHitAndEndSearch")) return;
+            if (context.ContainingSymbol is IMethodSymbol { MethodKind: not (MethodKind.LocalFunction or MethodKind.AnonymousFunction) } caller && IsOrOverrides(caller.OriginalDefinition, "AnyHit")) return;
+            context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, invocation.Syntax.GetLocation(), target.Name,
+                $"{target.Name} is called in an any hit function itself (a method marked [AnyHit]), which it ends, and in no function that one calls"));
+        }
+
         /// <summary>True for a method that is marked with a stage, or overrides one that is: an override may leave the attributes to what it overrides.</summary>
         private static bool IsOrOverrides(IMethodSymbol method, string stage)
         {
@@ -437,10 +548,45 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
                 }
             }
 
+            // The stages of ray tracing: a shader has several functions of a kind, and no function of another stage beside them.
+            var rays = new List<(string Kind, IMethodSymbol Method)>();
+            for (INamedTypeSymbol? each = type; each != null; each = each.BaseType)
+            {
+                foreach (IMethodSymbol method in each.GetMembers().OfType<IMethodSymbol>())
+                {
+                    IMethodSymbol first = method;
+                    while (first.OverriddenMethod != null) first = first.OverriddenMethod;
+                    foreach ((string attribute, _) in RayStages)
+                    {
+                        if (Has(method, attribute) && !rays.Any(other => other.Kind == attribute && SymbolEqualityComparer.Default.Equals(other.Method, first))) rays.Add((attribute, first));
+                    }
+                }
+            }
+            if (rays.Count > 0)
+            {
+                if (marked.Count > 0)
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, location, type.Name,
+                        "the shader has a function of a stage of ray tracing and the function of another stage. The stages of ray tracing are a pipeline by themselves: write them in a shader of their own"));
+                }
+                if (!rays.Any(each => each.Kind == "RayGeneration"))
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, location, type.Name,
+                        "the shader has functions of the stages of ray tracing and no ray generation function. Rays start in a ray generation function: write one in the shader too ([RayGeneration])"));
+                }
+                foreach (var group in rays.Where(each => each.Kind is "Intersection" or "AnyHit" or "ClosestHit")
+                    .GroupBy(each => (each.Kind, Group: Attribute(each.Method, each.Kind)?.ConstructorArguments.FirstOrDefault().Value as string ?? "")).Where(each => each.Count() > 1))
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, location, type.Name,
+                        $"the hit group '{group.Key.Group}' has more than one {RayStages.First(stage => stage.Attribute == group.Key.Kind).Words} ({string.Join(", ", group.Select(each => each.Method.Name))}); a hit group has one function of a kind"));
+                }
+                return;
+            }
+
             if (marked.Count == 0)
             {
                 context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, location, type.Name,
-                    "the shader is marked [ShaderEmit] and has no method marked [Vertex], [Pixel], [Compute] or [Mesh], so there is nothing to write"));
+                    "the shader is marked [ShaderEmit] and has no method marked [Vertex], [Pixel], [Compute] or [Mesh] and no function of a stage of ray tracing, so there is nothing to write"));
             }
             if (marked.Contains("Amplification") && !marked.Contains("Mesh"))
             {
@@ -918,6 +1064,10 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
 
         private void CheckStageStruct(SymbolAnalysisContext context, INamedTypeSymbol type)
         {
+            if (Has(type, "RayPayload") && type.Locations.Length > 0 && Attribute(type, "RayPayload")!.AttributeClass is { } carried)
+            {
+                Requires(context.ReportDiagnostic, carried, type.Locations[0], "What a ray carries ([RayPayload])");
+            }
             if (Has(type, "PerPrimitive"))
             {
                 CheckPerPrimitiveStruct(context, type);
@@ -1184,6 +1334,12 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
                     context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, parameter.Locations[0], parameter.Name,
                         "[DomainLocation] is for a parameter of a domain function, a method marked [Domain]"));
                 }
+            }
+            string[] rayKinds = RayStages.Where(stage => Has(method, stage.Attribute)).Select(stage => stage.Attribute).ToArray();
+            if (rayKinds.Length > 0)
+            {
+                CheckRayFunction(context, method, location, rayKinds, vertex || pixel || compute || geometry || hull || patchConstant || domain || mesh || amplification);
+                return;
             }
             if (!vertex && !pixel && !compute && !geometry && !hull && !patchConstant && !domain && !mesh && !amplification) return;
             string name = method.Name;
@@ -1721,6 +1877,7 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
                     break;
                 case IInvocationOperation invocation:
                     CheckMeshCall(context, invocation);
+                    CheckRayCall(context, invocation);
                     Uses(context, invocation.TargetMethod, location);
                     Calls(context, invocation.TargetMethod, invocation.IsVirtual);
                     break;

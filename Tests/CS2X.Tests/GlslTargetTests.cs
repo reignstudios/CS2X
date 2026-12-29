@@ -770,6 +770,13 @@ public sealed class GlslTargetTests
         AssertReportsExactly("Diagnostics/RayQuery", "glsl-4.60");
     }
 
+    /// <summary>What a function of a stage of ray tracing cannot be, in the version that has them (GLSL 4.60): the lines the HLSL target reports, with the same errors.</summary>
+    [Fact]
+    public void What_no_function_of_a_stage_of_ray_tracing_can_be_is_refused_as_the_HLSL_target_refuses_it()
+    {
+        AssertReportsExactly("Diagnostics/RayTracing", "glsl-4.60");
+    }
+
     /// <summary>What a buffer of elements and a texture that is written cannot be, in the versions that have them: the lines the HLSL target reports, with the same errors.</summary>
     [Fact]
     public void What_no_buffer_and_no_written_texture_can_be_is_refused_as_the_HLSL_target_refuses_it()

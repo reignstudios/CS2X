@@ -1,0 +1,45 @@
+#version 460 core
+// Balls: the intersection function 'Around' as GLSL 4.60 for Vulkan, written by CS2X from the class Demo.Balls.
+#extension GL_EXT_ray_tracing : require
+
+struct OnBall
+{
+    vec3 Normal;
+};
+
+layout(std140, row_major, set = 0, binding = 0) uniform Globals
+{
+    float Radius;
+};
+
+hitAttributeEXT OnBall cs2x_attributes;
+
+bool cs2x_ReportHit_OnBall(float distance, uint kind, OnBall attributes)
+{
+    cs2x_attributes = attributes;
+    return reportIntersectionEXT(distance, kind);
+}
+
+void Around()
+{
+    vec3 origin = vec3(gl_ObjectRayOriginEXT);
+    vec3 direction = vec3(gl_ObjectRayDirectionEXT);
+    float a = dot(direction, direction);
+    float b = dot(origin, direction);
+    float inside = (b * b) - (a * (dot(origin, origin) - (Radius * Radius)));
+    if (inside >= 0.0)
+    {
+        float at = ((-b) - sqrt(inside)) / a;
+        OnBall ball = OnBall(vec3(0.0));
+        ball.Normal = normalize(origin + (direction * at));
+        if (cs2x_ReportHit_OnBall(at, uint(gl_PrimitiveID), ball))
+        {
+            return;
+        }
+    }
+}
+
+void main()
+{
+    Around();
+}

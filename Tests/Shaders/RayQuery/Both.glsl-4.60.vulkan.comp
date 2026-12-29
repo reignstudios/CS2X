@@ -6,6 +6,7 @@ const int RayFlags_None = 0;
 const int RayFlags_ForceOpaque = 1;
 const int RayFlags_ForceNonOpaque = 2;
 const int RayFlags_AcceptFirstHitAndEndSearch = 4;
+const int RayFlags_SkipClosestHitShader = 8;
 const int RayFlags_CullBackFacingTriangles = 16;
 const int RayFlags_CullFrontFacingTriangles = 32;
 const int RayFlags_CullOpaque = 64;

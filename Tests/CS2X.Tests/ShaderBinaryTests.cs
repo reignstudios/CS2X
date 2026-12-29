@@ -253,7 +253,7 @@ public sealed class ShaderBinaryTests
                 new ShaderStageInfo { Stage = ShaderStage.RayGeneration, Program = -1, EntryPoint = "Camera" },
                 new ShaderStageInfo { Stage = ShaderStage.Intersection, Program = -1, EntryPoint = "Sphere" },
                 new ShaderStageInfo { Stage = ShaderStage.AnyHit, Program = -1, EntryPoint = "Leaf" },
-                new ShaderStageInfo { Stage = ShaderStage.ClosestHit, Program = -1, EntryPoint = "Shade" },
+                new ShaderStageInfo { Stage = ShaderStage.ClosestHit, Program = -1, EntryPoint = "main", Name = "Shade" },
                 new ShaderStageInfo { Stage = ShaderStage.Miss, Program = -1, EntryPoint = "Sky" },
                 new ShaderStageInfo { Stage = ShaderStage.Callable, Program = -1, EntryPoint = "Light" },
                 new ShaderStageInfo { Stage = ShaderStage.Node, Program = -1, EntryPoint = "Bin" }
@@ -345,7 +345,10 @@ public sealed class ShaderBinaryTests
         Assert.Contains("stage geometry: Fins, reads TrianglesAdjacency, writes TriangleStrip, at most 6 vertices\n", text);
         Assert.Contains("stage hull: Patch, reads Patches of 16 control points, writes Triangles, 4 control points written, domain Quad, partitioning FractionalOdd, clockwise\n", text);
         Assert.Contains("stage mesh: Meshlet, groups of 32 by 1 by 1, writes Triangles, at most 64 vertices, at most 126 primitives\n", text);
-        Assert.Contains("stage closest hit: Shade\n", text);
+        // A stage of ray tracing is one function of several of its kind: the file has the name the shader gives it beside the entry point of its program.
+        Assert.Contains("stage closest hit: main of Shade\n", text);
+        Assert.Equal(("main", "Shade"), (Assert.Single(read.Stages, stage => stage.Stage == ShaderStage.ClosestHit).EntryPoint, Assert.Single(read.Stages, stage => stage.Stage == ShaderStage.ClosestHit).Name));
+        Assert.Equal("", Assert.Single(read.Stages, stage => stage.Stage == ShaderStage.Compute).Name);
         Assert.Contains("texture Source: Texture2D, slot 0, set 0 binding 3, compute\n", text);
         Assert.Contains("texture Target: Texture2D, written, Rgba16Float, slot 1, set 0 binding 4, compute and ray generation\n", text);
         Assert.Contains("texture Counts: Texture3D, read and written, R32UInt, slot 2, set 0 binding 5, node\n", text);
@@ -403,7 +406,7 @@ public sealed class ShaderBinaryTests
         metadata.Stages = new[] { new ShaderStageInfo { Stage = ShaderStage.Compute, Program = 0, EntryPoint = "" } };
         metadata.Name = "";
         byte[] bytes = ShaderBinaryWriter.Write(new ShaderBinaryDesc { Metadata = metadata, Programs = new[] { new ShaderProgram() } });
-        int program = BitConverter.ToInt32(bytes, 12) + 2 + 2 + 2 + 3 + 2 + 1 + 2 + 2 + 2 + 2;
+        int program = BitConverter.ToInt32(bytes, 12) + 2 + 2 + 2 + 3 + 2 + 1 + 2 + 2 + 2 + 2 + 2;
         Assert.Equal(0, BitConverter.ToInt32(bytes, program));
         BitConverter.GetBytes(1).CopyTo(bytes, program);
         Assert.Contains("names the program 1, and the file has 1 programs", Assert.Throws<ShaderBinaryException>(() => ShaderBinaryReader.Read(bytes)).Message);
@@ -422,7 +425,7 @@ public sealed class ShaderBinaryTests
     {
         ShaderBinary binary = ShaderBinaryReader.Read(ShaderBinaryWriter.Write(Sample()));
         string text = ShaderText.Describe(binary);
-        Assert.StartsWith("shader file, format 5\nshader Textured (hlsl 5.0, Direct3D 11)\nstage vertex: VS, vs_5_0\nstage pixel: PS, ps_5_0\n", text);
+        Assert.StartsWith("shader file, format 6\nshader Textured (hlsl 5.0, Direct3D 11)\nstage vertex: VS, vs_5_0\nstage pixel: PS, ps_5_0\n", text);
         Assert.EndsWith("program vertex: 301 bytes\nprogram pixel: 96 bytes\n", text);
         Assert.Contains(ShaderText.Describe(binary.Metadata), text);
     }
@@ -483,7 +486,7 @@ public sealed class ShaderBinaryTests
         byte[] second = ShaderBinaryWriter.Write(Sample());
 
         Assert.Equal(first, second);
-        Assert.Equal(new byte[] { (byte)'C', (byte)'S', (byte)'X', (byte)'S', 5, 0 }, first.Take(6).ToArray());
+        Assert.Equal(new byte[] { (byte)'C', (byte)'S', (byte)'X', (byte)'S', 6, 0 }, first.Take(6).ToArray());
         Assert.Equal(".shader", ShaderBinaryFormat.FileExtension);
     }
 
@@ -571,15 +574,15 @@ public sealed class ShaderBinaryTests
     public void A_file_of_a_format_version_the_library_does_not_know_is_refused()
     {
         byte[] bytes = ShaderBinaryWriter.Write(Sample());
-        bytes[4] = 6;
+        bytes[4] = 7;
 
         var exception = Assert.Throws<ShaderBinaryException>(() => ShaderBinaryReader.Read(bytes));
-        Assert.Contains("format version 6", exception.Message);
-        Assert.Contains("reads version 5 only", exception.Message);
+        Assert.Contains("format version 7", exception.Message);
+        Assert.Contains("reads version 6 only", exception.Message);
 
         // A file of a format before this one, which had no graphics API (1), no version of it (2), no literals (3)
-        // or two stages and nothing a shader writes (4), is refused as well.
-        foreach (byte older in new byte[] { 1, 2, 3, 4 })
+        // two stages and nothing a shader writes (4), or no name of the function of a stage (5), is refused as well.
+        foreach (byte older in new byte[] { 1, 2, 3, 4, 5 })
         {
             bytes[4] = older;
             exception = Assert.Throws<ShaderBinaryException>(() => ShaderBinaryReader.Read(bytes));

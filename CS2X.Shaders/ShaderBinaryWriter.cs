@@ -124,6 +124,7 @@ namespace CS2X.Shaders
             {
                 output.Add((byte)stage.Stage);
                 WriteText(output, stage.EntryPoint);
+                WriteText(output, stage.Name == null ? "" : stage.Name);
                 WriteText(output, stage.Profile);
                 // A stage that names no version of its own has the one of the shader.
                 WriteText(output, stage.LanguageVersion == null || stage.LanguageVersion.Length == 0 ? desc.LanguageVersion : stage.LanguageVersion);

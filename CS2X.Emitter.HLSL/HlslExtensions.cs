@@ -42,8 +42,11 @@ public static class HlslExtensions
     /// <summary>A mesh and an amplification function for Vulkan: the extension VK_EXT_mesh_shader of a device.</summary>
     public const string VulkanMeshShader = "vulkan-mesh-shader";
 
-    /// <summary>A ray a function traces itself (RayQuery) for Direct3D 12: DirectX Raytracing 1.1 of a device (RaytracingTier).</summary>
+    /// <summary>The stages of ray tracing, and a ray a function traces itself (RayQuery), for Direct3D 12: DirectX Raytracing of a device (RaytracingTier: 1.0 for the stages, 1.1 for a ray query).</summary>
     public const string Direct3DRayTracing = "d3d-ray-tracing";
+
+    /// <summary>The stages of ray tracing for Vulkan: the extensions VK_KHR_ray_tracing_pipeline and VK_KHR_acceleration_structure of a device.</summary>
+    public const string VulkanRayTracing = "vulkan-ray-tracing";
 
     /// <summary>A ray a function traces itself (RayQuery) for Vulkan: the extensions VK_KHR_ray_query and VK_KHR_acceleration_structure of a device.</summary>
     public const string VulkanRayQuery = "vulkan-ray-query";
@@ -87,13 +90,17 @@ public static class HlslExtensions
         {
             Apis = new[] { "vulkan" }, Standards = FromVersion(6, 5), StandardsText = "hlsl-6.5 and later", Elsewhere = "HLSL has no mesh function before 6.5, and the name for Direct3D is " + Direct3DMeshShader
         },
-        new TargetExtension(Direct3DRayTracing, "a ray a function traces itself (RayQuery, RaytracingAccelerationStructure), which a Direct3D 12 device does only where it has DirectX Raytracing 1.1 (RaytracingTier)")
+        new TargetExtension(Direct3DRayTracing, "the stages of ray tracing ([RayGeneration], [Miss], [ClosestHit], [AnyHit], [Intersection], [Callable]) and, from hlsl-6.5 on, a ray a function traces itself (RayQuery), which a Direct3D 12 device does only where it has DirectX Raytracing (RaytracingTier: 1.0 for the stages, 1.1 for a ray query)")
         {
-            Apis = new[] { "d3d" }, Standards = FromVersion(6, 5), StandardsText = "hlsl-6.5 and later", Elsewhere = "HLSL has no ray query before 6.5, and the name for Vulkan is " + VulkanRayQuery
+            Apis = new[] { "d3d" }, Standards = FromVersion(6, 3), StandardsText = "hlsl-6.3 and later", Elsewhere = "HLSL traces no rays before 6.3, and the names for Vulkan are " + VulkanRayTracing + " and " + VulkanRayQuery
         },
-        new TargetExtension(VulkanRayQuery, "a ray a function traces itself (RayQuery, RaytracingAccelerationStructure), which a Vulkan device does only where it has the extensions VK_KHR_ray_query and VK_KHR_acceleration_structure")
+        new TargetExtension(VulkanRayQuery, "a ray a function traces itself (RayQuery, from hlsl-6.5 on), and every scene of the stages of ray tracing, in whose SPIR-V dxc names ray queries; a Vulkan device takes either only where it has the extensions VK_KHR_ray_query and VK_KHR_acceleration_structure")
         {
-            Apis = new[] { "vulkan" }, Standards = FromVersion(6, 5), StandardsText = "hlsl-6.5 and later", Elsewhere = "HLSL has no ray query before 6.5, and the name for Direct3D is " + Direct3DRayTracing
+            Apis = new[] { "vulkan" }, Standards = FromVersion(6, 3), StandardsText = "hlsl-6.3 and later", Elsewhere = "HLSL traces no rays before 6.3, and the name for Direct3D is " + Direct3DRayTracing
+        },
+        new TargetExtension(VulkanRayTracing, "the stages of ray tracing ([RayGeneration], [Miss], [ClosestHit], [AnyHit], [Intersection], [Callable]), which a Vulkan device runs only where it has the extensions VK_KHR_ray_tracing_pipeline and VK_KHR_acceleration_structure")
+        {
+            Apis = new[] { "vulkan" }, Standards = FromVersion(6, 3), StandardsText = "hlsl-6.3 and later", Elsewhere = "HLSL has no stages of ray tracing before 6.3, and the name for Direct3D is " + Direct3DRayTracing
         }
     };
 

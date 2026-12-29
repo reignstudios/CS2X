@@ -252,7 +252,7 @@ public static class GlslCompiler
     /// and [Native] where it has none: the core library is source that every shader language
     /// compiles (CS2X.CoreLib.Shaders), with what a declaration is in each language side by side.
     /// </summary>
-    public static IRRoots Roots { get; } = new("CS2X.Shader", new[] { "CS2X.VertexAttribute", "CS2X.PixelAttribute", "CS2X.ComputeAttribute", "CS2X.GeometryAttribute", "CS2X.HullAttribute", "CS2X.PatchConstantAttribute", "CS2X.DomainAttribute", "CS2X.MeshAttribute", "CS2X.AmplificationAttribute" }, "CS2X.ShaderEmitAttribute")
+    public static IRRoots Roots { get; } = new("CS2X.Shader", new[] { "CS2X.VertexAttribute", "CS2X.PixelAttribute", "CS2X.ComputeAttribute", "CS2X.GeometryAttribute", "CS2X.HullAttribute", "CS2X.PatchConstantAttribute", "CS2X.DomainAttribute", "CS2X.MeshAttribute", "CS2X.AmplificationAttribute", "CS2X.RayGenerationAttribute", "CS2X.IntersectionAttribute", "CS2X.AnyHitAttribute", "CS2X.ClosestHitAttribute", "CS2X.MissAttribute", "CS2X.CallableAttribute" }, "CS2X.ShaderEmitAttribute")
     {
         NativeAttribute = "GlslAttribute"
     };

@@ -133,11 +133,23 @@ internal static class HlslTestEnvironment
         if (IsOfMeshFunctions(project) && (version.Major > 6 || (version.Major == 6 && version.Minor >= 5))) extensions.Add(vulkan ? HlslExtensions.VulkanMeshShader : HlslExtensions.Direct3DMeshShader);
         // A function that traces rays itself, which Direct3D 12 and Vulkan let one do only on a device that has the feature.
         if (IsOfRayQueries(project) && (version.Major > 6 || (version.Major == 6 && version.Minor >= 5))) extensions.Add(vulkan ? HlslExtensions.VulkanRayQuery : HlslExtensions.Direct3DRayTracing);
+        // The stages of ray tracing, which Direct3D 12 and Vulkan run only on a device that has the feature. For Vulkan dxc names ray queries in every
+        // program of ray tracing that names a scene, so such a build names both extensions.
+        if (IsOfRayTracing(project) && (version.Major > 6 || (version.Major == 6 && version.Minor >= 3)))
+        {
+            extensions.AddRange(vulkan ? new[] { HlslExtensions.VulkanRayTracing, HlslExtensions.VulkanRayQuery } : new[] { HlslExtensions.Direct3DRayTracing });
+        }
         return extensions;
     }
 
     /// <summary>True for the projects with functions that trace rays themselves (RayQuery, RayQueryRun and what a test makes of them, "RayQuery-..."): they are built for Vulkan 1.2, the first with ray queries.</summary>
     public static bool IsOfRayQueries(string project) => project.StartsWith("RayQuery", StringComparison.Ordinal);
+
+    /// <summary>True for the projects with the stages of ray tracing (RayTracing, RayTracingRun and what a test makes of them, "RayTracing-..."): they are built for Vulkan 1.2, the first with them.</summary>
+    public static bool IsOfRayTracing(string project) => project.StartsWith("RayTracing", StringComparison.Ordinal);
+
+    /// <summary>The first version of HLSL with the stages of ray tracing.</summary>
+    public const string RayTracingStandardName = "hlsl-6.3";
 
     /// <summary>The first version of HLSL with ray queries.</summary>
     public const string RayQueryStandardName = "hlsl-6.5";
@@ -154,7 +166,7 @@ internal static class HlslTestEnvironment
     private static HlslEmitterOptions Options(string project, string standard, ShaderApi api)
     {
         var options = new HlslEmitterOptions { Standard = Find(standard), Api = api };
-        if ((IsOfMeshFunctions(project) || IsOfRayQueries(project)) && api == ShaderApi.Vulkan) options.ApiVersion = MeshVulkan;
+        if ((IsOfMeshFunctions(project) || IsOfRayQueries(project) || IsOfRayTracing(project)) && api == ShaderApi.Vulkan) options.ApiVersion = MeshVulkan;
         foreach (string extension in Extensions(project, standard, api)) options.Extensions.Add(extension);
         return options;
     }

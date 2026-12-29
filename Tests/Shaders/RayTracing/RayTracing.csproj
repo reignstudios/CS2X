@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- RayTracing: the six stages of ray tracing (ray generation, miss, closest hit, any hit, intersection and callable functions), which are a pipeline by themselves. HLSL has them from 6.3 on, for Direct3D 12 and Vulkan, and GLSL in 4.60 for Vulkan. The Metal Shading Language has none of them. -->
+
+</Project>

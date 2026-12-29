@@ -640,4 +640,76 @@ public sealed class ShaderDeviceTests
         ShaderDevices.Computed elsewhere = Run(RayQueryRun.Given(shader.Metadata, moved: 1f), "device-moved");
         Assert.True(RayQueryRun.Wrong(shader.Metadata, elsewhere.Written, name) != null, "The rays found the same in a scene that was moved: nothing shows that the scene of the job is what they are traced in.");
     }
+
+    /// <summary>
+    /// The stages of ray tracing of a shader run on a device, and the rays find what the test
+    /// computes. The program makes the pipeline of Tests/Shaders/RayTracingRun of nothing but
+    /// the file of the shader: the functions of its stages, its hit groups, and the sizes of
+    /// what a ray carries. The ray generation function then traces the 32 rays of
+    /// <see cref="RayQueryRun"/> through its scene, and every function that runs for a ray
+    /// writes what it is told: a closest hit function for a triangle and one for a ball, the
+    /// any hit function that decides on a triangle that is not opaque, the intersection
+    /// function of the ball, one of two miss functions, and a callable function. The same
+    /// scene, moved by a unit, has to be reported as wrong.
+    /// </summary>
+    [Theory]
+    // Direct3D 12: HLSL 6.3 is the first with the stages of ray tracing.
+    [InlineData("dxc", "d3d-12", "hlsl-6.3")]
+    [InlineData("dxc", "d3d-12", "hlsl-6.5")]
+    [InlineData("dxc", "d3d-12", "hlsl-6.6")]
+    [InlineData("dxc", "d3d-12", "hlsl-6.8")]
+    // Vulkan from HLSL: one program with an entry point for each function.
+    [InlineData("dxc", "vulkan-1.2", "hlsl-6.3")]
+    [InlineData("dxc", "vulkan-1.3", "hlsl-6.5")]
+    [InlineData("dxc", "vulkan-1.3", "hlsl-6.8")]
+    // Vulkan from GLSL: a program for each function.
+    [InlineData("glslc", "vulkan-1.2", "glsl-4.60")]
+    [InlineData("glslc", "vulkan-1.3", "glsl-4.60")]
+    [InlineData("glslc", "vulkan-1.4", "glsl-4.60")]
+    public void The_stages_of_ray_tracing_find_on_a_device_what_the_test_computes(string compiler, string target, string version)
+    {
+        string name = $"{compiler}-{target}-{version}";
+        string output = Path.Combine(TestEnvironment.ArtifactsDirectory, "shader-devices-ray-tracing", name);
+        if (Directory.Exists(output)) Directory.Delete(output, recursive: true);
+        var arguments = new List<string> { HlslTestEnvironment.ProjectDirectory(RayTracingRun.Project), "-o", output, "--compiler", compiler, "--target", target, "--arch", version };
+        bool vulkan = target.StartsWith("vulkan", StringComparison.Ordinal);
+        // dxc names ray queries in every program of ray tracing that names a scene, so a build of HLSL for Vulkan names both extensions.
+        foreach (string extension in !vulkan ? new[] { "d3d-ray-tracing" } : compiler == "dxc" ? new[] { "vulkan-ray-tracing", "vulkan-ray-query" } : new[] { "vulkan-ray-tracing" })
+        {
+            arguments.AddRange(new[] { "--target-extension", extension });
+        }
+        TestEnvironment.CommandLineResult built = TestEnvironment.CommandLine(arguments.ToArray());
+
+        // A machine without the compiler builds nothing to run.
+        Assert.SkipWhen(built.ExitCode != 0 && built.Error.Contains(" was not found", StringComparison.Ordinal), built.Error);
+        Assert.True(built.ExitCode == 0, built.Output + built.Error);
+        ShaderBinary shader = ShaderBinaryReader.Read(Path.Combine(output, RayTracingRun.Shader + ".shader"));
+        Assert.Equal(8, shader.Metadata.Stages.Length);
+        Assert.Equal(new[] { "Triangles", "Balls" }, shader.Metadata.HitGroups.Select(group => group.Name));
+        // HLSL is one library for all the functions, and GLSL a program for each.
+        Assert.Equal(compiler == "dxc" ? 1 : 8, shader.Programs.Length);
+        ShaderAccelerationStructureInfo traced = Assert.Single(shader.Metadata.AccelerationStructures);
+        Assert.Equal("Scene", traced.Name);
+        Assert.Equal(ShaderStages.RayGeneration, traced.Stages);
+        (int triangles, int balls, int misses) = RayTracingRun.Kinds;
+        Assert.True(triangles >= 10 && balls >= 2 && misses >= 6, $"The rays of the test hit {triangles} triangles and {balls} balls, and {misses} hit nothing: too few of a kind.");
+
+        ShaderDevices.Computed Run(ShaderDevices.ComputeScene scene, string directory)
+        {
+            return shader.Metadata.Api == ShaderApi.Direct3D
+                ? ShaderDevices.Direct3DCompute(shader, Path.Combine(output, directory), scene)
+                : ShaderDevices.VulkanCompute(shader, Path.Combine(output, directory), scene);
+        }
+
+        ShaderDevices.Computed computed = Run(RayTracingRun.Given(shader.Metadata), "device");
+        string[] calls = shader.Metadata.Api == ShaderApi.Direct3D
+            ? new[] { "root", "bottom", "top", "state-object", "raygen-table", "miss-table", "hit-table", "callable-table", "constants", "elements", "written", "dispatch", "device-after", "map" }
+            : new[] { "module", "set-layout", "layout", "pipeline", "group-handles", "tables", "constants", "elements", "written", "bottom", "top", "sets", "dispatch", "wait", "map" };
+        foreach (string call in calls) Assert.True(computed.Calls.Contains(call), "The device was not asked for '" + call + "'.\n" + computed.Log);
+        RayTracingRun.Check(shader.Metadata, computed.Written, $"{name} on {computed.Device}\n{computed.Log}");
+
+        // The scene somewhere else: the rays hit other things, and the check has to say so.
+        ShaderDevices.Computed elsewhere = Run(RayTracingRun.Given(shader.Metadata, moved: 1f), "device-moved");
+        Assert.True(RayTracingRun.Wrong(shader.Metadata, elsewhere.Written, name) != null, "The rays found the same in a scene that was moved: nothing shows that the scene of the job is what they are traced in.");
+    }
 }

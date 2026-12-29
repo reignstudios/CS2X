@@ -100,6 +100,12 @@ public static class GlslBuilder
         ShaderStage.Domain => "domain",
         ShaderStage.Mesh => "mesh",
         ShaderStage.Amplification => "amplification",
+        ShaderStage.RayGeneration => "ray generation",
+        ShaderStage.Intersection => "intersection",
+        ShaderStage.AnyHit => "any hit",
+        ShaderStage.ClosestHit => "closest hit",
+        ShaderStage.Miss => "miss",
+        ShaderStage.Callable => "callable",
         _ => "compute"
     };
 

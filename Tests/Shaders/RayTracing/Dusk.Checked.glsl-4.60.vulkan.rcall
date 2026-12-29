@@ -1,0 +1,23 @@
+#version 460 core
+// Dusk: the callable function 'Checked' as GLSL 4.60 for Vulkan, written by CS2X from the class Demo.Dusk.
+#extension GL_EXT_ray_tracing : require
+
+struct Material
+{
+    vec3 Place;
+    vec3 Color;
+};
+
+callableDataInEXT Material cs2x_parameter;
+
+void Checked(inout Material material)
+{
+    vec3 cell = floor(material.Place);
+    float odd = fract(((cell.x + cell.y) + cell.z) * 0.5) * 2.0;
+    material.Color = mix(vec3(0.125, 0.125, 0.125), vec3(1.0, 1.0, 1.0), odd);
+}
+
+void main()
+{
+    Checked(cs2x_parameter);
+}

@@ -893,4 +893,108 @@ namespace CS2X
         {
         }
     }
+
+#if !CS2X_METAL
+    // The six stages of ray tracing. A class that has them has no function of another stage: it
+    // is one library of functions a program makes a ray tracing pipeline of. A program starts
+    // rays with its ray generation functions (DispatchRays of Direct3D 12, vkCmdTraceRaysKHR),
+    // and Direct3D 12 or Vulkan then calls the other functions: a miss function for a ray that
+    // meets nothing, and for what a ray meets the functions of the hit group the program gave
+    // that geometry. The names are those of HLSL. Metal has no such stages, so its core library
+    // has none of this.
+
+    /// <summary>
+    /// On a method of a shader: a ray generation function, where rays start. It takes nothing
+    /// and returns nothing; DispatchRaysIndex() says which run of the grid it is, and TraceRay
+    /// sends a ray. (HLSL: [shader("raygeneration")], from HLSL 6.3 on. GLSL: a stage of its
+    /// own, ".rgen", of GL_EXT_ray_tracing in GLSL 4.60 for Vulkan 1.2 and later.)
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Method)]
+    [ShaderModel(6, 3), GlslVersion(460, 0)]
+    public sealed class RayGenerationAttribute : Attribute
+    {
+    }
+
+    /// <summary>
+    /// On a method of a shader: a miss function, which runs for a ray that met nothing. It
+    /// returns nothing and takes what the ray carries, a struct marked [RayPayload] that is
+    /// passed with "ref". Which miss function a ray has is a number of TraceRay, and the program
+    /// says which function has which number. (HLSL: [shader("miss")]. GLSL: ".rmiss".)
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Method)]
+    [ShaderModel(6, 3), GlslVersion(460, 0)]
+    public sealed class MissAttribute : Attribute
+    {
+    }
+
+    /// <summary>
+    /// On a method of a shader: the closest hit function of a hit group, which runs once for
+    /// the nearest thing a ray met. The text is the name of the hit group. The method returns
+    /// nothing and takes what the ray carries (a struct marked [RayPayload], passed with "ref")
+    /// and what is known of the hit (passed with "in": BuiltInTriangleIntersectionAttributes for
+    /// triangles, or the struct the intersection function of the group reports).
+    /// (HLSL: [shader("closesthit")]. GLSL: ".rchit".)
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Method)]
+    [ShaderModel(6, 3), GlslVersion(460, 0)]
+    public sealed class ClosestHitAttribute : Attribute
+    {
+        public ClosestHitAttribute(string hitGroup)
+        {
+        }
+    }
+
+    /// <summary>
+    /// On a method of a shader: the any hit function of a hit group, which runs for each thing
+    /// a ray meets that is not opaque, in no order, and may leave the hit out (IgnoreHit) or end
+    /// the search with it (AcceptHitAndEndSearch). The text is the name of the hit group; the
+    /// parameters are those of a closest hit function. (HLSL: [shader("anyhit")]. GLSL: ".rahit".)
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Method)]
+    [ShaderModel(6, 3), GlslVersion(460, 0)]
+    public sealed class AnyHitAttribute : Attribute
+    {
+        public AnyHitAttribute(string hitGroup)
+        {
+        }
+    }
+
+    /// <summary>
+    /// On a method of a shader: the intersection function of a hit group, which says where a
+    /// ray meets a geometry of boxes (ReportHit). A hit group without one is for triangles. The
+    /// text is the name of the hit group; the method takes nothing and returns nothing.
+    /// (HLSL: [shader("intersection")]. GLSL: ".rint".)
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Method)]
+    [ShaderModel(6, 3), GlslVersion(460, 0)]
+    public sealed class IntersectionAttribute : Attribute
+    {
+        public IntersectionAttribute(string hitGroup)
+        {
+        }
+    }
+
+    /// <summary>
+    /// On a method of a shader: a callable function, which another function of the library
+    /// calls by its number (CallShader); the program says which function has which number. It
+    /// returns nothing and takes one struct that is passed with "ref".
+    /// (HLSL: [shader("callable")]. GLSL: ".rcall".)
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Method)]
+    [ShaderModel(6, 3), GlslVersion(460, 0)]
+    public sealed class CallableAttribute : Attribute
+    {
+    }
+
+    /// <summary>
+    /// On a struct: what a ray carries from the function that traces it to the functions that
+    /// run for it, and back (the payload of TraceRay). Its fields are numbers, vectors,
+    /// matrices, and arrays and structs of those. ([raypayload] of HLSL.)
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Struct)]
+    [ShaderModel(6, 3), GlslVersion(460, 0)]
+    public sealed class RayPayloadAttribute : Attribute
+    {
+    }
+#endif
 }

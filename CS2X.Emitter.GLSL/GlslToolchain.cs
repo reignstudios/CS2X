@@ -111,6 +111,12 @@ public static class GlslToolchain
         ShaderStage.Domain => "tesseval",
         ShaderStage.Mesh => "mesh",
         ShaderStage.Amplification => "task",
+        ShaderStage.RayGeneration => "rgen",
+        ShaderStage.Intersection => "rint",
+        ShaderStage.AnyHit => "rahit",
+        ShaderStage.ClosestHit => "rchit",
+        ShaderStage.Miss => "rmiss",
+        ShaderStage.Callable => "rcall",
         _ => "compute"
     };
 

@@ -54,8 +54,12 @@ public static class HlslBuilder
             ShaderStageInfo[] stages = shader.Metadata.Stages ?? Array.Empty<ShaderStageInfo>();
             var programs = new List<ShaderProgram>();
             HlslVulkanBindings? vulkan = emit.Api == ShaderApi.Vulkan ? HlslVulkanBindings.Of(shader.Metadata) : null;
+            var compiled_ = new HashSet<int>();
             foreach (ShaderStageInfo stage in stages)
             {
+                // Several stages can name one program of the file, a library with the stages of ray tracing, which is compiled once.
+                if (!compiled_.Add(stage.Program)) continue;
+                bool library = HlslToolchain.IsLibraryProfile(stage.Profile);
                 string? compiler = HlslToolchain.CompilerFor(stage.Profile, options.Compiler, emit.Api, options.CompilerVersion, out string? notNamed);
                 if (compiler == null)
                 {
@@ -67,10 +71,10 @@ public static class HlslBuilder
                 }
 
                 // What the compiler writes for the stage: read into the file of the shader, and not kept.
-                string compiled = Path.Combine(emit.OutputDirectory, shader.Name + StageExtension(stage.Stage) + ".compiled");
+                string compiled = Path.Combine(emit.OutputDirectory, shader.Name + (library ? ".lib" : StageExtension(stage.Stage)) + ".compiled");
                 try
                 {
-                    var build = new HlslStageBuild(shader.SourceFile, stage.Profile, stage.EntryPoint, compiled) { Debug = options.Debug, Vulkan = vulkan };
+                    var build = new HlslStageBuild(shader.SourceFile, stage.Profile, library ? "" : stage.EntryPoint, compiled) { Debug = options.Debug, Vulkan = vulkan };
                     ProcessResult result = HlslToolchain.Compile(compiler, build);
                     if (!result.Success || !File.Exists(compiled))
                     {
@@ -83,7 +87,9 @@ public static class HlslBuilder
                             continue;
                         }
                         diagnostics.Add(CompilerDiagnostic.Error(HlslCompiler.BuildErrorId,
-                            $"{Path.GetFileName(compiler)} did not compile the {StageWords(stage.Stage)} function '{stage.EntryPoint}' of shader '{shader.Name}' for {stage.Profile}:{Environment.NewLine}{said}"));
+                            library
+                                ? $"{Path.GetFileName(compiler)} did not compile the library of the stages of ray tracing of shader '{shader.Name}' for {stage.Profile}:{Environment.NewLine}{said}"
+                                : $"{Path.GetFileName(compiler)} did not compile the {StageWords(stage.Stage)} function '{stage.EntryPoint}' of shader '{shader.Name}' for {stage.Profile}:{Environment.NewLine}{said}"));
                         continue;
                     }
 
@@ -120,7 +126,7 @@ public static class HlslBuilder
                 }
             }
 
-            if (programs.Count != stages.Length) continue;
+            if (programs.Count != compiled_.Count) continue;
             var binary = new ShaderBinaryDesc { Metadata = shader.Metadata, Programs = programs.ToArray() };
             ShaderBinaryWriter.Write(binary, shader.BinaryFile);
             shader.Binary = binary;

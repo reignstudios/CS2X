@@ -113,7 +113,7 @@ internal sealed partial class GlslShaderWriter
         }
         if (threads > MeshThreads)
         {
-            throw Error($"the {words} '{method.Name}' has {written}, a group of {threads} threads. A group of a {words} has {MeshThreads} threads at most.");
+            throw Error($"the {words} '{method.Name}' has {written}, a group of {threads} threads. A group of {A(words)} has {MeshThreads} threads at most.");
         }
     }
 
