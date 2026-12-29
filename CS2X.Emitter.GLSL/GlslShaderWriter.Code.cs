@@ -247,6 +247,12 @@ internal sealed partial class GlslShaderWriter
             }
             foreach (IRParameter parameter in method.Parameters)
             {
+                if ((ReferenceEquals(method, _w._meshMethod) || ReferenceEquals(method, _w._amplificationMethod)) && _w.IsOfMeshStage(parameter))
+                {
+                    // What a mesh function writes and what an amplification function hands on are variables of the stage, and no parameters.
+                    _parameters.Add(parameter, _w.MeshStageName(parameter));
+                    continue;
+                }
                 string name = Local(parameter.Name);
                 _parameters.Add(parameter, name);
                 if (ReferenceEquals(method, _w._geometryMethod))
@@ -609,6 +615,9 @@ internal sealed partial class GlslShaderWriter
 
                 // The vertices a geometry function reads.
                 IRParameterReference parameter when ReferenceEquals(parameter.Parameter, _w._geometryVertices) => _w._geometryVertexCount,
+
+                // The arrays a mesh function writes.
+                IRParameterReference parameter when _w.MeshLength(parameter.Parameter) > 0 => _w.MeshLength(parameter.Parameter),
 
                 // The control points of a patch.
                 IRParameterReference parameter => _w.ControlPointsOf(parameter.Parameter),
@@ -1034,6 +1043,8 @@ internal sealed partial class GlslShaderWriter
                     return _w.Zero(zero.Type);
                 case IRLocalReference local:
                     return _locals.TryGetValue(local.Local, out string? localName) ? localName : throw Error($"the local '{local.Local.Name}' is not one of the function.");
+                case IRParameterReference parameter when _w.MeshSetter(parameter.Parameter) != null:
+                    throw Error($"'{parameter.Parameter.Name}' is used as a value. What a mesh function writes is only written, one whole element at a time ('{parameter.Parameter.Name}[i] = value;').");
                 case IRParameterReference parameter:
                     return _parameters.TryGetValue(parameter.Parameter, out string? parameterName) ? parameterName : throw Error($"the parameter '{parameter.Parameter.Name}' is not one of the function.");
                 case IRThis:
@@ -1057,6 +1068,13 @@ internal sealed partial class GlslShaderWriter
                     return $"({UnarySymbol(unary.Operator)}{Expression(unary.Operand)})";
                 case IRBinary binary:
                     return Binary(binary.Operator, binary.Left.Type, Expression(binary.Left), Expression(binary.Right));
+                case IRAssignment { Target: IRArrayElement { Array: IRParameterReference { Parameter: var written } } element } assignment when _w.MeshSetter(written) is string setter:
+                    {
+                        // A vertex of a mesh function, or what is one for a primitive: the function of the stage that sets the variables of GLSL.
+                        string index = Bare(Expression(element.Index));
+                        if (element.Index.Type.Primitive != IRPrimitive.Int32) index = $"int({index})";
+                        return $"{setter}({index}, {Bare(Expression(assignment.Value))})";
+                    }
                 case IRAssignment assignment:
                     return $"({Expression(assignment.Target)} = {Bare(Expression(assignment.Value))})";
                 case IRCompoundAssignment compound:
@@ -1376,6 +1394,14 @@ internal sealed partial class GlslShaderWriter
             if (method.IsStatic)
             {
                 if (native == "discard") throw Error("Discard() is used as a value. It is a statement.");
+                if (native == "EmitMeshTasksEXT" && !ReferenceEquals(_method, _w._amplificationMethod))
+                {
+                    throw Error("DispatchMesh is called. It is called in the amplification function of a shader itself (a method marked [Amplification]), which it ends, and in no function that one calls.");
+                }
+                if (native == "SetMeshOutputsEXT" && !ReferenceEquals(_method, _w._meshMethod))
+                {
+                    throw Error("SetMeshOutputCounts is called. It is called in the mesh function of a shader itself (a method marked [Mesh]), and in no function that one calls.");
+                }
                 if (IsTemplate(native)) return Template(method, native, arguments, null);
                 if (method.Name.StartsWith("op_", StringComparison.Ordinal) && !IsName(native))
                 {

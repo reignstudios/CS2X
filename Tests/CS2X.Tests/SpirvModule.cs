@@ -23,6 +23,10 @@ internal sealed class SpirvModule
     public const int ExecutionModelFragment = 4;
     public const int ExecutionModelCompute = 5;
 
+    // The stages of SPV_EXT_mesh_shader: an amplification function is a task stage.
+    public const int ExecutionModelTask = 5364;
+    public const int ExecutionModelMesh = 5365;
+
     /// <summary>What kind of stage the module of a stage of a shader is.</summary>
     public static int ExecutionModelOf(CS2X.Shaders.ShaderStage stage) => stage switch
     {
@@ -30,6 +34,8 @@ internal sealed class SpirvModule
         CS2X.Shaders.ShaderStage.Pixel => ExecutionModelFragment,
         CS2X.Shaders.ShaderStage.Compute => ExecutionModelCompute,
         CS2X.Shaders.ShaderStage.Geometry => ExecutionModelGeometry,
+        CS2X.Shaders.ShaderStage.Mesh => ExecutionModelMesh,
+        CS2X.Shaders.ShaderStage.Amplification => ExecutionModelTask,
         CS2X.Shaders.ShaderStage.Hull => ExecutionModelTessellationControl,
         CS2X.Shaders.ShaderStage.Domain => ExecutionModelTessellationEvaluation,
         _ => throw new ArgumentOutOfRangeException(nameof(stage))
@@ -53,6 +59,7 @@ internal sealed class SpirvModule
 
     public const int CapabilityFloat64 = 10;
     public const int CapabilityInt64 = 11;
+    public const int CapabilityMeshShading = 5283;
 
     private const int StorageInput = 1;
     private const int StorageOutput = 3;
@@ -61,6 +68,7 @@ internal sealed class SpirvModule
     private const int DecorationArrayStride = 6;
     private const int DecorationLocation = 30;
     private const int DecorationBinding = 33;
+    private const int DecorationPerPrimitive = 5271;
     private const int DecorationDescriptorSet = 34;
     private const int DecorationOffset = 35;
 
@@ -110,8 +118,18 @@ internal sealed class SpirvModule
     /// <summary>The execution modes of the stage that are a word alone: what a geometry stage reads (<see cref="ModeTriangles"/>) and what it writes (<see cref="ModeOutputTriangleStrip"/>).</summary>
     public HashSet<int> Modes { get; } = new();
 
-    /// <summary>The most vertices one run of a geometry stage writes, or the control points a hull stage leaves a patch with (the execution mode OutputVertices), or null.</summary>
+    /// <summary>The most vertices one run of a geometry stage or one group of a mesh stage writes, or the control points a hull stage leaves a patch with (the execution mode OutputVertices), or null.</summary>
     public int? OutputVertices { get; private set; }
+
+    // The execution modes of a mesh stage (SPV_EXT_mesh_shader): what it writes, and the most primitives one group writes.
+    public const int ModeOutputLinesOfMesh = 5269;
+    public const int ModeOutputTrianglesOfMesh = 5298;
+
+    /// <summary>The most primitives one group of a mesh stage writes (the execution mode OutputPrimitivesEXT), or null.</summary>
+    public int? OutputPrimitives { get; private set; }
+
+    /// <summary>The version of SPIR-V the module is written in, as its second word has it: 0x00010500 is SPIR-V 1.5.</summary>
+    public uint Version { get; }
 
     public SpirvModule(byte[] code)
     {
@@ -119,6 +137,7 @@ internal sealed class SpirvModule
         var words = new uint[code.Length / 4];
         Buffer.BlockCopy(code, 0, words, 0, code.Length);
         Assert.Equal(Magic, words[0]);
+        Version = words[1];
 
         for (int at = 5; at < words.Length;)
         {
@@ -140,6 +159,7 @@ internal sealed class SpirvModule
                 case 16: // OpExecutionMode
                     if (operands[1] == 17) LocalSize = ((int)operands[2], (int)operands[3], (int)operands[4]); // LocalSize
                     else if (operands[1] == 26) OutputVertices = (int)operands[2]; // OutputVertices
+                    else if (operands[1] == 5270) OutputPrimitives = (int)operands[2]; // OutputPrimitivesEXT
                     else Modes.Add((int)operands[1]);
                     break;
                 case 17: // OpCapability
@@ -235,6 +255,17 @@ internal sealed class SpirvModule
             images.Add(Decoration(id, DecorationBinding) ?? throw new InvalidOperationException("an image that is written has no binding"), image.Format);
         }
         return images;
+    }
+
+    /// <summary>The variables with a location that are one for a whole primitive (the decoration PerPrimitiveEXT): what a mesh stage writes for a primitive, and what a pixel stage reads of it.</summary>
+    public HashSet<string> PerPrimitive()
+    {
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        foreach ((uint id, uint _, int _) in _variables)
+        {
+            if (Decoration(id, DecorationPerPrimitive) != null && Decoration(id, DecorationLocation) != null) names.Add(_names[id]);
+        }
+        return names;
     }
 
     /// <summary>What the stage reads: the name of each variable with a location ("in.var.TEXCOORD0"), and the location.</summary>

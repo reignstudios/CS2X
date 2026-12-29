@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Mesh: a mesh function writes the vertices and the primitives of a small mesh, and an amplification function says how many groups of it run. HLSL has both from 6.5 on, GLSL for Vulkan, and the Metal Shading Language from 3.0 on, as a mesh and an object function. -->
+
+</Project>

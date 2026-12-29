@@ -151,7 +151,7 @@ public static class MetalEmitter
         foreach (MetalShaderOutput output in written)
         {
             // The source of a stage the shader had in an earlier build and has no more is not of this source.
-            foreach (ShaderStage stage in new[] { ShaderStage.Vertex, ShaderStage.Domain, ShaderStage.Pixel, ShaderStage.Compute }) File.Delete(Path.Combine(outputDirectory, output.Name + StageExtension(stage)));
+            foreach (ShaderStage stage in new[] { ShaderStage.Vertex, ShaderStage.Domain, ShaderStage.Amplification, ShaderStage.Mesh, ShaderStage.Pixel, ShaderStage.Compute }) File.Delete(Path.Combine(outputDirectory, output.Name + StageExtension(stage)));
             foreach (MetalStageSource source in output.Sources) File.WriteAllText(source.File, source.Text, encoding);
 
             // Nor is the file of the shader from an earlier build.
@@ -160,12 +160,14 @@ public static class MetalEmitter
         return new MetalEmitResult(outputDirectory, version, written);
     }
 
-    /// <summary>".vert.metal", ".domain.metal", ".frag.metal" and ".comp.metal": the stage, and the ending Apple's compiler tells a source of the Metal Shading Language by.</summary>
+    /// <summary>".vert.metal", ".domain.metal", ".object.metal", ".mesh.metal", ".frag.metal" and ".comp.metal": the stage, and the ending Apple's compiler tells a source of the Metal Shading Language by.</summary>
     public static string StageExtension(ShaderStage stage) => stage switch
     {
         ShaderStage.Vertex => ".vert.metal",
         ShaderStage.Pixel => ".frag.metal",
         ShaderStage.Domain => ".domain.metal",
+        ShaderStage.Mesh => ".mesh.metal",
+        ShaderStage.Amplification => ".object.metal",
         _ => ".comp.metal"
     };
 }

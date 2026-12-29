@@ -273,13 +273,13 @@ namespace CS2X
         }
     }
 
-    // ---- Parameters of a compute function --------------------------------------------------------
+    // ---- Parameters of a compute, a mesh and an amplification function -------------------------
 
     /// <summary>
-    /// On a UInt3 parameter of a compute function: which thread of all the threads of the
-    /// dispatch this is, counted from 0 in each direction. It is [GroupId] times the threads of
-    /// a group plus [GroupThreadId]. (SV_DispatchThreadID of HLSL, gl_GlobalInvocationID of
-    /// GLSL, thread_position_in_grid of MSL.)
+    /// On a UInt3 parameter of a compute, a mesh or an amplification function: which thread of
+    /// all the threads of the dispatch this is, counted from 0 in each direction. It is
+    /// [GroupId] times the threads of a group plus [GroupThreadId]. (SV_DispatchThreadID of
+    /// HLSL, gl_GlobalInvocationID of GLSL, thread_position_in_grid of MSL.)
     /// </summary>
     [AttributeUsage(AttributeTargets.Parameter)]
     public sealed class DispatchThreadIdAttribute : Attribute
@@ -287,8 +287,9 @@ namespace CS2X
     }
 
     /// <summary>
-    /// On a UInt3 parameter of a compute function: which thread of its group this is, counted
-    /// from 0 in each direction. (SV_GroupThreadID, gl_LocalInvocationID, thread_position_in_threadgroup.)
+    /// On a UInt3 parameter of a compute, a mesh or an amplification function: which thread of
+    /// its group this is, counted from 0 in each direction. (SV_GroupThreadID,
+    /// gl_LocalInvocationID, thread_position_in_threadgroup.)
     /// </summary>
     [AttributeUsage(AttributeTargets.Parameter)]
     public sealed class GroupThreadIdAttribute : Attribute
@@ -296,8 +297,10 @@ namespace CS2X
     }
 
     /// <summary>
-    /// On a UInt3 parameter of a compute function: which group of the dispatch the thread is in,
-    /// counted from 0 in each direction. (SV_GroupID, gl_WorkGroupID, threadgroup_position_in_grid.)
+    /// On a UInt3 parameter of a compute, a mesh or an amplification function: which group of
+    /// the dispatch the thread is in, counted from 0 in each direction. The groups of a mesh
+    /// function are those its amplification function asked for (DispatchMesh), or those the
+    /// program draws. (SV_GroupID, gl_WorkGroupID, threadgroup_position_in_grid.)
     /// </summary>
     [AttributeUsage(AttributeTargets.Parameter)]
     public sealed class GroupIdAttribute : Attribute
@@ -305,7 +308,8 @@ namespace CS2X
     }
 
     /// <summary>
-    /// On a uint parameter of a compute function: the number of the thread in its group, where
+    /// On a uint parameter of a compute, a mesh or an amplification function: the number of the
+    /// thread in its group, where
     /// the threads of a group are counted through the three directions, the first one fastest:
     /// with [GroupThreadId] (x, y, z) in a group of (X, Y, Z) threads it is z * X * Y + y * X + x.
     /// (SV_GroupIndex, gl_LocalInvocationIndex, thread_index_in_threadgroup.)
@@ -525,6 +529,65 @@ namespace CS2X
     }
 #endif
 
+    // ---- A mesh function and an amplification function -----------------------------------------
+
+    /// <summary>
+    /// On a method of a shader: its mesh function, which stands in place of the vertex function
+    /// and of everything else in front of the pixel function. It is run in groups of threads, as
+    /// a compute function is (the three numbers are the threads of one group in each direction,
+    /// 128 in all at most), and one group writes the vertices and the primitives of one small
+    /// mesh. The method returns nothing and takes:
+    ///  - the vertices it writes: an array, with [ArrayLength] for the most a group writes
+    ///    (256 at most), of what the pixel function reads, a struct marked [VertexOutPixelIn];
+    ///  - the primitives it writes: an array of UInt3 for triangles or of UInt2 for lines,
+    ///    with [ArrayLength] for the most a group writes (256 at most). An element is the
+    ///    numbers of the vertices of one primitive;
+    ///  - where it writes values that are one for a whole primitive: an array, as long as the
+    ///    one of the primitives, of a struct marked [PerPrimitive];
+    ///  - where the shader has an amplification function: what that function handed it, a
+    ///    struct that is passed with "in";
+    ///  - and the numbers a thread is told: [DispatchThreadId], [GroupThreadId], [GroupId],
+    ///    [GroupIndex].
+    /// The function says how many vertices and primitives its group writes
+    /// (SetMeshOutputCounts) and then writes them element by element ("vertices[i] = v;").
+    /// The arrays are only written: nothing reads them, and nothing else is done with them.
+    ///  - HLSL: a mesh shader, "[numthreads(x, y, z)]" and "[outputtopology("triangle")]",
+    ///    from HLSL 6.5 on (Direct3D 12, and Vulkan 1.2 and later).
+    ///  - GLSL: a mesh shader of GL_EXT_mesh_shader, from GLSL 4.50 on, for Vulkan 1.2 and
+    ///    later alone. GLSL ES has none.
+    ///  - MSL: a mesh function, "[[mesh]]", from MSL 3.0 on.
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Method)]
+    [ShaderModel(6, 5), GlslVersion(450, 0), MetalVersion(3, 0)]
+    public sealed class MeshAttribute : Attribute
+    {
+        public MeshAttribute(int x, int y, int z)
+        {
+        }
+    }
+
+    /// <summary>
+    /// On a method of a shader with a mesh function: its amplification function, which runs in
+    /// front of the mesh function and says how many groups of it run (DispatchMesh). It is run
+    /// in groups of threads too (the three numbers are the threads of one group in each
+    /// direction, 128 in all at most). The method returns nothing and takes:
+    ///  - where it hands the mesh function something: a struct that is passed with "ref",
+    ///    which the threads of a group share and the mesh function is given;
+    ///  - and the numbers a thread is told: [DispatchThreadId], [GroupThreadId], [GroupId],
+    ///    [GroupIndex].
+    ///  - HLSL: an amplification shader, from HLSL 6.5 on.
+    ///  - GLSL: a task shader of GL_EXT_mesh_shader, from GLSL 4.50 on, for Vulkan alone.
+    ///  - MSL: an object function, "[[object]]", from MSL 3.0 on.
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Method)]
+    [ShaderModel(6, 5), GlslVersion(450, 0), MetalVersion(3, 0)]
+    public sealed class AmplificationAttribute : Attribute
+    {
+        public AmplificationAttribute(int x, int y, int z)
+        {
+        }
+    }
+
     // ---- Structs -----------------------------------------------------------------------------------
 
     /// <summary>On a struct: it can be what the vertex function reads, one vertex of the vertex stream.</summary>
@@ -542,6 +605,19 @@ namespace CS2X
     /// <summary>On a struct: it can be what the pixel function returns.</summary>
     [AttributeUsage(AttributeTargets.Struct)]
     public sealed class PixelOutAttribute : Attribute
+    {
+    }
+
+    /// <summary>
+    /// On a struct: it can be what a mesh function writes for a whole primitive, values that
+    /// are the same at every pixel of the primitive. Its fields have semantics, as those of a
+    /// struct marked [VertexOutPixelIn], and the pixel function reads each as a field with the
+    /// same semantic of the struct it reads. (The "primitives" of a mesh shader of HLSL,
+    /// "perprimitiveEXT" of GLSL, the primitive data of a mesh of MSL.)
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Struct)]
+    [ShaderModel(6, 5), GlslVersion(450, 0), MetalVersion(3, 0)]
+    public sealed class PerPrimitiveAttribute : Attribute
     {
     }
 
@@ -745,7 +821,8 @@ namespace CS2X
     /// of a shader without one. On the array a geometry function reads the vertices of its
     /// primitive from, which is a parameter: the number of those vertices. On the array a hull
     /// function, a patch constant function or a domain function reads the control points of
-    /// its patch from: the number of control points a patch has.
+    /// its patch from: the number of control points a patch has. On an array a mesh function
+    /// writes: the most vertices or primitives one group of it writes.
     /// </summary>
     [AttributeUsage(AttributeTargets.Field | AttributeTargets.Parameter)]
     public sealed class ArrayLengthAttribute : Attribute

@@ -2290,8 +2290,13 @@ public static class Program
                                          Vulkan only with vulkan-geometry, and a hull and a
                                          domain function only with vulkan-tessellation, for
                                          hlsl with dxc and for glsl with glslc: a device runs
-                                         them only where it has the feature. And a type a
-                                         device computes
+                                         them only where it has the feature. A mesh and an
+                                         amplification function ([Mesh], [Amplification]) are
+                                         built only with d3d-mesh-shader for hlsl-6.5 and
+                                         later with Direct3D 12, and with vulkan-mesh-shader
+                                         for Vulkan 1.2 and later, from hlsl-6.5 and later
+                                         with dxc and from glsl-4.50 and glsl-4.60 with glslc.
+                                         And a type a device computes
                                          with only where it has the feature is built only
                                          with its name: d3d-double (double) and d3d-int64
                                          (long, ulong) for the target hlsl with Direct3D,

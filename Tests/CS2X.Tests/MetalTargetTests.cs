@@ -97,7 +97,7 @@ public sealed class MetalTargetTests
                 Assert.True(code.Length > 4);
                 Assert.Equal("MTLB", System.Text.Encoding.ASCII.GetString(code, 0, 4));
                 Assert.True(shader.Metadata.TryGetStage(source.Stage, out ShaderStageInfo stage));
-                Assert.Equal(source.Stage switch { ShaderStage.Vertex => "vertex_main", ShaderStage.Pixel => "fragment_main", ShaderStage.Domain => "domain_main", _ => "compute_main" }, stage.EntryPoint);
+                Assert.Equal(source.Stage switch { ShaderStage.Vertex => "vertex_main", ShaderStage.Pixel => "fragment_main", ShaderStage.Domain => "domain_main", ShaderStage.Mesh => "mesh_main", ShaderStage.Amplification => "object_main", _ => "compute_main" }, stage.EntryPoint);
                 Assert.Equal(version.CompilerStandard, stage.Profile);
                 Assert.Equal(version.Text, stage.LanguageVersion);
 
@@ -511,6 +511,13 @@ public sealed class MetalTargetTests
     public void What_no_compute_function_can_be_is_refused_as_the_HLSL_target_refuses_it()
     {
         foreach (string version in new[] { "msl-1.1", "msl-2.3", "msl-4.1" }) AssertReportsExactly("Diagnostics/Compute", version);
+    }
+
+    /// <summary>What a mesh function and an amplification function cannot be, in the versions that have them (MSL 3.0 and later): the lines the HLSL target reports, with the same errors.</summary>
+    [Fact]
+    public void What_no_mesh_and_no_amplification_function_can_be_is_refused_as_the_HLSL_target_refuses_it()
+    {
+        foreach (string version in new[] { "msl-3.0", "msl-3.2", "msl-4.1" }) AssertReportsExactly("Diagnostics/Mesh", version);
     }
 
     /// <summary>What a buffer of elements and a texture that is written cannot be: the lines the HLSL target reports, with the same errors.</summary>

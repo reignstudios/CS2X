@@ -86,6 +86,8 @@
     <Project Path="Tests/Shaders/Layers/Layers.csproj" />
     <Project Path="Tests/Shaders/Locals/Locals.csproj" />
     <Project Path="Tests/Shaders/Long/Long.csproj" />
+    <Project Path="Tests/Shaders/Mesh/Mesh.csproj" />
+    <Project Path="Tests/Shaders/MeshDraw/MeshDraw.csproj" />
     <Project Path="Tests/Shaders/Simple/Simple.csproj" />
     <Project Path="Tests/Shaders/Tessellation/Tessellation.csproj" />
     <Project Path="Tests/Shaders/TessellationDraw/TessellationDraw.csproj" />

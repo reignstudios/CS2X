@@ -191,7 +191,7 @@ public static class GlslEmitter
         foreach (GlslShaderOutput output in written)
         {
             // The source of a stage the shader had in an earlier build and has no more is not of this source.
-            foreach (ShaderStage stage in new[] { ShaderStage.Vertex, ShaderStage.Hull, ShaderStage.Domain, ShaderStage.Geometry, ShaderStage.Pixel, ShaderStage.Compute }) File.Delete(Path.Combine(outputDirectory, output.Name + StageExtension(stage)));
+            foreach (ShaderStage stage in new[] { ShaderStage.Vertex, ShaderStage.Hull, ShaderStage.Domain, ShaderStage.Geometry, ShaderStage.Amplification, ShaderStage.Mesh, ShaderStage.Pixel, ShaderStage.Compute }) File.Delete(Path.Combine(outputDirectory, output.Name + StageExtension(stage)));
             foreach (GlslStageSource source in output.Sources) File.WriteAllText(source.File, source.Text, encoding);
 
             // Nor is the file of the shader from an earlier build.
@@ -200,7 +200,7 @@ public static class GlslEmitter
         return new GlslEmitResult(outputDirectory, version, options.Api, written);
     }
 
-    /// <summary>".vert", ".tesc", ".tese", ".geom", ".frag" and ".comp": what the compilers of GLSL tell the stage of a file by.</summary>
+    /// <summary>".vert", ".tesc", ".tese", ".geom", ".task", ".mesh", ".frag" and ".comp": what the compilers of GLSL tell the stage of a file by.</summary>
     public static string StageExtension(ShaderStage stage) => stage switch
     {
         ShaderStage.Vertex => ".vert",
@@ -208,6 +208,8 @@ public static class GlslEmitter
         ShaderStage.Geometry => ".geom",
         ShaderStage.Hull => ".tesc",
         ShaderStage.Domain => ".tese",
+        ShaderStage.Mesh => ".mesh",
+        ShaderStage.Amplification => ".task",
         _ => ".comp"
     };
 }

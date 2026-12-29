@@ -137,6 +137,8 @@ public static class HlslBuilder
         ShaderStage.Geometry => ".gs",
         ShaderStage.Hull => ".hs",
         ShaderStage.Domain => ".ds",
+        ShaderStage.Mesh => ".ms",
+        ShaderStage.Amplification => ".as",
         _ => ".cs"
     };
 
@@ -147,6 +149,8 @@ public static class HlslBuilder
         ShaderStage.Geometry => "geometry",
         ShaderStage.Hull => "hull",
         ShaderStage.Domain => "domain",
+        ShaderStage.Mesh => "mesh",
+        ShaderStage.Amplification => "amplification",
         _ => "compute"
     };
 }

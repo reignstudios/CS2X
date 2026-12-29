@@ -37,6 +37,19 @@ internal sealed class MetalNames
     /// <summary>The function of a domain stage: to Metal a vertex function that runs after the tessellator.</summary>
     public const string DomainEntry = "domain_main";
 
+    /// <summary>The function of a mesh stage, and the one of an amplification stage, which is an object function to Metal.</summary>
+    public const string MeshEntry = "mesh_main";
+
+    public const string ObjectEntry = "object_main";
+
+    /// <summary>What a mesh function writes: the struct of a vertex and the one of a primitive, the type of the object they are written to, that object, and the object an object function says the number of groups to.</summary>
+    public const string MeshVertexStruct = "mesh_vertex";
+
+    public const string MeshPrimitiveStruct = "mesh_primitive";
+    public const string MeshType = HelperPrefix + "mesh_type";
+    public const string MeshObject = HelperPrefix + "mesh";
+    public const string GridObject = HelperPrefix + "grid";
+
     private static readonly HashSet<string> Keywords = Build();
 
     private static HashSet<string> Build()
@@ -90,7 +103,8 @@ internal sealed class MetalNames
             "numeric_limits", "make_unsigned", "make_signed", "is_same", "enable_if", "swap",
 
             // What the emitter writes of its own.
-            "self", GlobalsStruct, GlobalsParameter, VertexEntry, PixelEntry, ComputeEntry, DomainEntry
+            "self", GlobalsStruct, GlobalsParameter, VertexEntry, PixelEntry, ComputeEntry, DomainEntry, MeshEntry, ObjectEntry, MeshVertexStruct, MeshPrimitiveStruct,
+            "mesh_grid_properties", "topology"
         };
 
         // The vectors and matrices, and the vectors a buffer packs.

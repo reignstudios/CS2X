@@ -1,0 +1,15 @@
+shader Meshes (msl 3.0, Metal 3.0)
+stage amplification: object_main, metal3.0, groups of 4 by 1 by 1
+stage mesh: mesh_main, metal3.0, groups of 4 by 1 by 1, writes Triangles, at most 64 vertices, at most 126 primitives
+stage pixel: fragment_main, metal3.0
+vertex output Position: float4 SV_Position0, offset 0
+vertex output Color: float4 COLOR0, offset 16
+vertex output Fade: float TEXCOORD3, offset 0
+vertex output Id: uint TEXCOORD4, offset 4
+pixel output Target: float4 SV_Target0, offset 0, location 0
+constant buffer Frame: slot 1, 32 bytes, mesh
+  Shift: float4, offset 0, 16 bytes, mesh
+  Level: float, offset 16, 4 bytes, mesh
+constants: slot 0, 4 bytes
+  Scale: float, offset 0, 4 bytes, mesh, default 00 00 00 3F
+handed to the mesh function: 48 bytes

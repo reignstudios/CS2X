@@ -1,0 +1,15 @@
+shader Meshes (glsl 4.50, Vulkan 1.2)
+stage amplification: main, 450 core, groups of 4 by 1 by 1
+stage mesh: main, 450 core, groups of 4 by 1 by 1, writes Triangles, at most 64 vertices, at most 126 primitives
+stage pixel: main, 450 core
+vertex output Position: float4 SV_Position0, offset 0
+vertex output Color: float4 COLOR0, offset 16, location 0
+vertex output Fade: float TEXCOORD3, offset 0, location 1
+vertex output Id: uint TEXCOORD4, offset 4, location 2
+pixel output Target: float4 SV_Target0, offset 0, location 0
+constant buffer Frame: slot 1, set 0 binding 1, 32 bytes, mesh
+  Shift: float4, offset 0, 16 bytes, mesh
+  Level: float, offset 16, 4 bytes, mesh
+constants: slot 0, set 0 binding 0, 16 bytes
+  Scale: float, offset 0, 4 bytes, mesh, default 00 00 00 3F
+handed to the mesh function: 36 bytes

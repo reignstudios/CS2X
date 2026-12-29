@@ -406,6 +406,20 @@ internal sealed partial class MetalShaderWriter
             _stages.Add(_stage);
             _stage.Entry = _domain = Require(_domainMethod);
         }
+        if (_amplificationMethod != null)
+        {
+            _stage = new StageText(ShaderStage.Amplification);
+            _stages.Add(_stage);
+            _stage.Entry = _amplification = Require(_amplificationMethod);
+        }
+        if (_meshMethod != null)
+        {
+            // The types of what the stage writes stand in front of its functions, which name them.
+            _stage = new StageText(ShaderStage.Mesh);
+            _stages.Add(_stage);
+            _stage.Structs.Add(MeshTypes());
+            _stage.Entry = _mesh = Require(_meshMethod);
+        }
         if (_pixelMethod != null)
         {
             _stage = new StageText(ShaderStage.Pixel);
@@ -720,10 +734,37 @@ internal sealed partial class MetalShaderWriter
                 _domainMethod = method;
                 _domainMarked = marked;
             }
+            if (Has(marked.Attributes, "Mesh"))
+            {
+                if (_meshMethod != null && !ReferenceEquals(_meshMethod, method))
+                {
+                    throw Error($"'{_meshMethod.Name}' and '{method.Name}' are both marked [Mesh]. A shader has one mesh function.");
+                }
+                _meshMethod = method;
+                _meshMarked = marked;
+            }
+            if (Has(marked.Attributes, "Amplification"))
+            {
+                if (_amplificationMethod != null && !ReferenceEquals(_amplificationMethod, method))
+                {
+                    throw Error($"'{_amplificationMethod.Name}' and '{method.Name}' are both marked [Amplification]. A shader has one amplification function.");
+                }
+                _amplificationMethod = method;
+                _amplificationMarked = marked;
+            }
         }
-        if (_vertexMethod == null && _pixelMethod == null && _computeMethod == null && _domainMethod == null)
+        if (_vertexMethod == null && _pixelMethod == null && _computeMethod == null && _domainMethod == null && _meshMethod == null)
         {
-            throw Error("it has no method marked [Vertex], [Pixel], [Compute] or [Domain], so there is nothing to write.");
+            throw Error("it has no method marked [Vertex], [Pixel], [Compute], [Domain] or [Mesh], so there is nothing to write.");
+        }
+        if (_amplificationMethod != null && _meshMethod == null)
+        {
+            throw Error($"it has an amplification function ('{_amplificationMethod.Name}') and no mesh function. An amplification function says how many groups of the mesh function of its shader run: write that function in the shader too ([Mesh]).");
+        }
+        if (_meshMethod != null && (_vertexMethod != null || _computeMethod != null || _domainMethod != null))
+        {
+            IRMethod other = (_vertexMethod ?? _computeMethod ?? _domainMethod)!;
+            throw Error($"it has a mesh function ('{_meshMethod.Name}') and '{other.Name}', the function of another stage. A mesh function stands in place of everything in front of the pixel function: a shader with one has an amplification function and a pixel function beside it, and nothing else.");
         }
         if (_domainMethod != null && _vertexMethod != null)
         {
@@ -737,11 +778,12 @@ internal sealed partial class MetalShaderWriter
         {
             throw Error($"it has a compute function ('{_computeMethod.Name}') and a vertex or a pixel function. A compute function draws nothing and is a pipeline by itself: write it in a shader of its own.");
         }
-        foreach (IRMethod? method in new[] { _vertexMethod, _pixelMethod, _computeMethod, _domainMethod })
+        foreach (IRMethod? method in new[] { _vertexMethod, _pixelMethod, _computeMethod, _domainMethod, _meshMethod, _amplificationMethod })
         {
             if (method == null) continue;
             if (method.IsAbstract || method.Body == null) throw Error($"the stage function '{method.Name}' has no body in this class.");
             if (method.IsStatic || method.DeclaringType.Kind != IRTypeKind.Class) throw Error($"the stage function '{method.Name}' must be a method of the shader, not a static one.");
+            if (ReferenceEquals(method, _meshMethod) || ReferenceEquals(method, _amplificationMethod)) continue;
             if (ReferenceEquals(method, _computeMethod) || ReferenceEquals(method, _domainMethod)) continue;
             if (method.Parameters.Count > 1 || method.Parameters.Any(parameter => parameter.RefKind != IRRefKind.None))
             {
@@ -750,6 +792,7 @@ internal sealed partial class MetalShaderWriter
         }
         if (_computeMethod != null) ReadCompute(_computeMethod);
         if (_domainMethod != null) ReadDomain(_domainMethod);
+        if (_meshMethod != null) ReadMesh();
     }
 
     /// <summary>The most threads a group has: in all and in each of the first two directions, and in the third. Metal is told the threads of a group where a program dispatches, and these are what every Mac takes.</summary>
@@ -816,6 +859,8 @@ internal sealed partial class MetalShaderWriter
         ShaderStage.Vertex => "vertex",
         ShaderStage.Pixel => "pixel",
         ShaderStage.Domain => "domain",
+        ShaderStage.Mesh => "mesh",
+        ShaderStage.Amplification => "amplification",
         _ => "compute"
     };
 
@@ -825,6 +870,8 @@ internal sealed partial class MetalShaderWriter
         ShaderStage.Vertex => MetalNames.VertexEntry,
         ShaderStage.Pixel => MetalNames.PixelEntry,
         ShaderStage.Domain => MetalNames.DomainEntry,
+        ShaderStage.Mesh => MetalNames.MeshEntry,
+        ShaderStage.Amplification => MetalNames.ObjectEntry,
         _ => MetalNames.ComputeEntry
     };
 
@@ -846,6 +893,14 @@ internal sealed partial class MetalShaderWriter
         if (_domain != null)
         {
             foreach (ShaderField field in _domain.Fields) field.Stages |= ShaderStages.Domain;
+        }
+        if (_amplification != null)
+        {
+            foreach (ShaderField field in _amplification.Fields) field.Stages |= ShaderStages.Amplification;
+        }
+        if (_mesh != null)
+        {
+            foreach (ShaderField field in _mesh.Fields) field.Stages |= ShaderStages.Mesh;
         }
     }
 
@@ -1252,6 +1307,9 @@ internal sealed partial class MetalShaderWriter
         var stages = new List<ShaderStageInfo>();
         foreach (StageText stage in _stages)
         {
+            bool mesh = stage.Stage == ShaderStage.Mesh;
+            int[] group = mesh ? _meshGroupSize : stage.Stage == ShaderStage.Amplification ? _amplificationGroupSize : _groupSize;
+            bool grouped = stage.Stage is ShaderStage.Compute or ShaderStage.Mesh or ShaderStage.Amplification;
             stages.Add(new ShaderStageInfo
             {
                 Stage = stage.Stage,
@@ -1260,13 +1318,15 @@ internal sealed partial class MetalShaderWriter
                 Profile = _version.CompilerStandard,
                 LanguageVersion = _version.Text,
                 Literals = Array.Empty<ShaderLiteral>(),
-                GroupSizeX = stage.Stage == ShaderStage.Compute ? _groupSize[0] : 0,
-                GroupSizeY = stage.Stage == ShaderStage.Compute ? _groupSize[1] : 0,
-                GroupSizeZ = stage.Stage == ShaderStage.Compute ? _groupSize[2] : 0,
+                GroupSizeX = grouped ? group[0] : 0,
+                GroupSizeY = grouped ? group[1] : 0,
+                GroupSizeZ = grouped ? group[2] : 0,
+                MaxVertices = mesh ? _meshVertexCount : 0,
+                MaxPrimitives = mesh ? _meshPrimitiveCount : 0,
                 InputControlPoints = stage.Stage == ShaderStage.Domain ? _controlPoints : 0,
                 PatchDomain = stage.Stage == ShaderStage.Domain ? (ShaderPatchDomain)_patchDomain : ShaderPatchDomain.None,
                 InputPrimitive = stage.Stage == ShaderStage.Domain ? ShaderPrimitive.Patches : ShaderPrimitive.None,
-                OutputPrimitive = stage.Stage == ShaderStage.Domain ? ShaderPrimitive.Triangles : ShaderPrimitive.None
+                OutputPrimitive = stage.Stage == ShaderStage.Domain ? ShaderPrimitive.Triangles : mesh ? (_meshLines ? ShaderPrimitive.Lines : ShaderPrimitive.Triangles) : ShaderPrimitive.None
             });
         }
 
@@ -1280,7 +1340,8 @@ internal sealed partial class MetalShaderWriter
             ApiMinor = _apiVersion.Minor,
             Stages = stages.ToArray(),
             VertexInputs = _vertexMethod != null ? Inputs(_vertexMethod, StageStruct.VertexInput) : _domainMethod != null ? ControlPointInputs() : Array.Empty<ShaderElement>(),
-            VertexOutputs = VertexStageMethod != null ? Outputs(VertexStageMethod, StageStruct.Interstage) : _pixelMethod != null ? Inputs(_pixelMethod, StageStruct.Interstage) : Array.Empty<ShaderElement>(),
+            VertexOutputs = VertexStageMethod != null ? Outputs(VertexStageMethod, StageStruct.Interstage) : _meshMethod != null ? MeshOutputs() : _pixelMethod != null ? Inputs(_pixelMethod, StageStruct.Interstage) : Array.Empty<ShaderElement>(),
+            MaxPayloadSize = _payloadSize,
             PixelOutputs = _pixelMethod != null ? Outputs(_pixelMethod, StageStruct.PixelOutput) : Array.Empty<ShaderElement>(),
             ConstantsSlot = _constantsSlot,
             ConstantsSize = _constantsSize,

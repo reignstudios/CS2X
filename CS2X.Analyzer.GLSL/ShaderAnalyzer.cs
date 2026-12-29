@@ -60,7 +60,8 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
                 OperationKind.DelegateCreation, OperationKind.LocalFunction, OperationKind.IsType, OperationKind.InterpolatedString, OperationKind.Literal,
                 OperationKind.InstanceReference, OperationKind.SimpleAssignment, OperationKind.CompoundAssignment, OperationKind.Increment,
                 OperationKind.Decrement, OperationKind.Argument, OperationKind.FieldInitializer, OperationKind.Invocation, OperationKind.PropertyReference,
-                OperationKind.FieldReference, OperationKind.Binary, OperationKind.Unary, OperationKind.Conversion, OperationKind.ArrayElementReference);
+                OperationKind.FieldReference, OperationKind.Binary, OperationKind.Unary, OperationKind.Conversion, OperationKind.ArrayElementReference,
+                OperationKind.ParameterReference);
             start.RegisterCompilationEndAction(state.End);
         });
     }
@@ -445,7 +446,7 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
         private static void CheckStages(SymbolAnalysisContext context, INamedTypeSymbol type, Location location)
         {
             var marked = new HashSet<string>(StringComparer.Ordinal);
-            foreach (string stage in new[] { "Vertex", "Pixel", "Compute", "Geometry", "Hull", "PatchConstant", "Domain" })
+            foreach (string stage in new[] { "Vertex", "Pixel", "Compute", "Geometry", "Hull", "PatchConstant", "Domain", "Mesh", "Amplification" })
             {
                 var found = new List<IMethodSymbol>();
                 for (INamedTypeSymbol? each = type; each != null; each = each.BaseType)
@@ -471,7 +472,17 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
             if (marked.Count == 0)
             {
                 context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, location, type.Name,
-                    "the shader is marked [ShaderEmit] and has no method marked [Vertex], [Pixel] or [Compute], so there is nothing to write"));
+                    "the shader is marked [ShaderEmit] and has no method marked [Vertex], [Pixel], [Compute] or [Mesh], so there is nothing to write"));
+            }
+            if (marked.Contains("Amplification") && !marked.Contains("Mesh"))
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, location, type.Name,
+                    "the shader has an amplification function and no mesh function. An amplification function says how many groups of the mesh function of its shader run: write that function in the shader too ([Mesh])"));
+            }
+            if (marked.Contains("Mesh") && marked.Any(stage => stage is not ("Mesh" or "Amplification" or "Pixel")))
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, location, type.Name,
+                    "the shader has a mesh function and the function of another stage. A mesh function stands in place of everything in front of the pixel function: a shader with one has an amplification function and a pixel function beside it, and nothing else"));
             }
             if (marked.Contains("Geometry") && !marked.Contains("Vertex") && !marked.Contains("Compute"))
             {
@@ -939,6 +950,11 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
 
         private void CheckStageStruct(SymbolAnalysisContext context, INamedTypeSymbol type)
         {
+            if (Has(type, "PerPrimitive"))
+            {
+                CheckPerPrimitiveStruct(context, type);
+                return;
+            }
             if (Has(type, "PatchConstant"))
             {
                 CheckPatchConstantStruct(context, type);
@@ -1123,9 +1139,13 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
                 if (!method.ReturnsVoid) CheckType(context.ReportDiagnostic, method.ReturnType, location, "return value");
                 bool ofGeometry = IsOrOverrides(method, "Geometry");
                 bool ofPatch = IsOrOverrides(method, "Hull") || IsOrOverrides(method, "PatchConstant") || IsOrOverrides(method, "Domain");
+                bool writesMesh = IsOrOverrides(method, "Mesh");
                 foreach (IParameterSymbol parameter in method.Parameters)
                 {
                     if (parameter.Locations.Length == 0) continue;
+
+                    // The arrays a mesh function writes are checked with the function.
+                    if (writesMesh && parameter.Type.TypeKind == TypeKind.Array) continue;
 
                     // The vertices a geometry function reads and what it writes to are checked with the function.
                     if (ofGeometry && (parameter.Type.TypeKind == TypeKind.Array || IsStream(parameter.Type))) continue;
@@ -1141,9 +1161,14 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
             bool compute = Has(method, "Compute");
             bool overridesCompute = false;
             for (IMethodSymbol? overridden = method.OverriddenMethod; overridden != null && !overridesCompute; overridden = overridden.OverriddenMethod) overridesCompute = Has(overridden, "Compute");
-            if (!compute && !overridesCompute)
+            bool mesh = Has(method, "Mesh");
+            bool amplification = Has(method, "Amplification");
+            bool ofMesh = IsOrOverrides(method, "Mesh");
+            bool ofAmplification = IsOrOverrides(method, "Amplification");
+            if ((ofMesh || ofAmplification) && !method.IsAbstract) CheckMeshCalls(context, method, location, ofMesh);
+            if (!compute && !overridesCompute && !ofMesh && !ofAmplification)
             {
-                // The numbers a thread is told are for the function a thread runs.
+                // The numbers a thread is told are for the functions that run in groups of threads.
                 foreach (IParameterSymbol parameter in method.Parameters)
                 {
                     if (parameter.Locations.Length == 0) continue;
@@ -1151,7 +1176,7 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
                     {
                         if (!Has(parameter, value)) continue;
                         context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, parameter.Locations[0], parameter.Name,
-                            $"[{value}] is for a parameter of a compute function, a method marked [Compute]"));
+                            $"[{value}] is for a parameter of a compute function, a mesh function or an amplification function"));
                     }
                 }
             }
@@ -1160,7 +1185,7 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
             bool patchConstant = Has(method, "PatchConstant");
             bool domain = Has(method, "Domain");
             bool tessellates = IsOrOverrides(method, "Hull") || IsOrOverrides(method, "PatchConstant") || IsOrOverrides(method, "Domain");
-            if (!IsOrOverrides(method, "Geometry") && !tessellates)
+            if (!IsOrOverrides(method, "Geometry") && !tessellates && !ofMesh)
             {
                 // What only a geometry function and the functions of the tessellation stages are told and read.
                 foreach (IParameterSymbol parameter in method.Parameters)
@@ -1174,7 +1199,7 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
                     if (Has(parameter, "ArrayLength"))
                     {
                         context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, parameter.Locations[0], parameter.Name,
-                            "[ArrayLength] on a parameter is for the vertices a geometry function reads and for the control points of a patch, which a hull function, a patch constant function and a domain function read"));
+                            "[ArrayLength] on a parameter is for the vertices a geometry function reads, for the control points of a patch, which a hull function, a patch constant function and a domain function read, and for the arrays a mesh function writes"));
                     }
                 }
             }
@@ -1192,7 +1217,7 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
                         "[DomainLocation] is for a parameter of a domain function, a method marked [Domain]"));
                 }
             }
-            if (!vertex && !pixel && !compute && !geometry && !hull && !patchConstant && !domain) return;
+            if (!vertex && !pixel && !compute && !geometry && !hull && !patchConstant && !domain && !mesh && !amplification) return;
             string name = method.Name;
             void Report(string problem) => context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, location, name, problem));
 
@@ -1217,14 +1242,29 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
                 Report("a method is the function of one stage of a shader: a compute function is neither a vertex function nor a pixel function");
                 return;
             }
+            if ((mesh || amplification) && (mesh && amplification || vertex || pixel || compute || geometry || hull || patchConstant || domain))
+            {
+                Report("a method is the function of one stage of a shader: a mesh function or an amplification function is no other function as well");
+                return;
+            }
             if (!IsShader(method.ContainingType) || method.IsStatic)
             {
-                Report($"[{(vertex ? "Vertex" : pixel ? "Pixel" : compute ? "Compute" : geometry ? "Geometry" : hull ? "Hull" : patchConstant ? "PatchConstant" : "Domain")}] is for a method of a shader (a class that derives from CS2X.Shader) that is not static");
+                Report($"[{(vertex ? "Vertex" : pixel ? "Pixel" : compute ? "Compute" : geometry ? "Geometry" : hull ? "Hull" : patchConstant ? "PatchConstant" : domain ? "Domain" : mesh ? "Mesh" : "Amplification")}] is for a method of a shader (a class that derives from CS2X.Shader) that is not static");
                 return;
             }
             if (method.IsGenericMethod)
             {
                 Report("a stage function cannot be generic");
+                return;
+            }
+            if (mesh)
+            {
+                CheckMesh(context, method, location);
+                return;
+            }
+            if (amplification)
+            {
+                CheckAmplification(context, method, location);
                 return;
             }
             if (compute)
@@ -1271,6 +1311,303 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
             {
                 Report("a pixel function returns what it writes: a struct marked [PixelOut], or the color itself as a Float4");
             }
+        }
+
+        // ---- A mesh function and an amplification function --------------------------------------------
+
+        /// <summary>The most threads a group of a mesh or an amplification function has, and the most vertices and primitives one group of a mesh function writes: what every graphics API with mesh functions takes.</summary>
+        private const int MostMeshThreads = 128;
+
+        private const int MostMeshElements = 256;
+
+        /// <summary>The threads of a group of a mesh or an amplification function: three numbers, 1 at least each, and no more threads than a group has.</summary>
+        private static void CheckMeshGroup(Action<string> report, AttributeData attribute, string name)
+        {
+            if (attribute.ConstructorArguments.Length != 3 || !attribute.ConstructorArguments.All(argument => argument.Value is int)) return;
+            int x = (int)attribute.ConstructorArguments[0].Value!;
+            int y = (int)attribute.ConstructorArguments[1].Value!;
+            int z = (int)attribute.ConstructorArguments[2].Value!;
+            if (x < 1 || y < 1 || z < 1)
+            {
+                report($"[{name}({x}, {y}, {z})] names a group without threads: the three numbers are the threads of a group in each direction, 1 at least, as in [{name}(32, 1, 1)]");
+            }
+            else if ((long)x * y * z > MostMeshThreads)
+            {
+                report($"[{name}({x}, {y}, {z})] is a group of {(long)x * y * z} threads. A group of {(name == "Mesh" ? "a mesh" : "an amplification")} function has {MostMeshThreads} threads at most");
+            }
+        }
+
+        /// <summary>A parameter that is a number a thread is told: one of the four, of the right type, and each once. False for a parameter that is none.</summary>
+        private static bool CheckThreadValue(IParameterSymbol parameter, HashSet<string> seen, Action<string> report)
+        {
+            string[] kinds = ThreadValues.Where(value => Has(parameter, value)).ToArray();
+            if (kinds.Length == 0) return false;
+            if (kinds.Length > 1)
+            {
+                report("a parameter is one of the numbers a thread is told: [DispatchThreadId], [GroupThreadId], [GroupId] or [GroupIndex], and not two of them");
+                return true;
+            }
+            string kind = kinds[0];
+            bool isNumber = kind == "GroupIndex";
+            bool right = parameter.RefKind == RefKind.None
+                && (isNumber ? parameter.Type.SpecialType == SpecialType.System_UInt32 : InCS2X(parameter.Type) && parameter.Type.Name == "UInt3");
+            if (!right) report(isNumber ? "[GroupIndex] is for a uint that is passed by value" : $"[{kind}] is for a UInt3 that is passed by value");
+            if (!seen.Add(kind)) report($"another parameter of the function is [{kind}] already");
+            return true;
+        }
+
+        /// <summary>True for a struct that is nothing a stage reads or writes by itself: what an amplification function can hand a mesh function.</summary>
+        private static bool IsPlainStruct(ITypeSymbol type)
+        {
+            return type.TypeKind == TypeKind.Struct && type.SpecialType == SpecialType.None && !InCS2X(type) && !type.ContainingNamespace.ToDisplayString().StartsWith("System", StringComparison.Ordinal)
+                && !Has(type, "VertexIn") && !Has(type, "VertexOutPixelIn") && !Has(type, "PixelOut") && !Has(type, "PerPrimitive") && !Has(type, "PatchConstant") && !Has(type, "ConstantBuffer");
+        }
+
+        /// <summary>
+        /// A mesh function returns nothing, its group has threads the graphics APIs have, and
+        /// it takes the arrays it writes (the vertices, the primitives, and what is one for a
+        /// primitive), what the amplification function hands it, and numbers a thread is told.
+        /// </summary>
+        private void CheckMesh(SymbolAnalysisContext context, IMethodSymbol method, Location location)
+        {
+            void Report(string problem) => context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, location, method.Name, problem));
+
+            AttributeData attribute = Attribute(method, "Mesh")!;
+            if (attribute.AttributeClass is { } declared) Requires(context.ReportDiagnostic, declared, location, "A mesh function ([Mesh])");
+            if (!method.ReturnsVoid) Report("a mesh function returns nothing: it writes its vertices and primitives to the arrays it is given");
+            CheckMeshGroup(Report, attribute, "Mesh");
+
+            int vertices = 0;
+            int indices = 0;
+            int primitives = 0;
+            int handed = 0;
+            int indexLength = 0;
+            int primitiveLength = 0;
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (IParameterSymbol parameter in method.Parameters)
+            {
+                Location at = parameter.Locations.Length > 0 ? parameter.Locations[0] : location;
+                void ReportParameter(string problem) => context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, at, parameter.Name, problem));
+
+                if (parameter.Type is IArrayTypeSymbol array)
+                {
+                    int length = Attribute(parameter, "ArrayLength") is { ConstructorArguments.Length: 1 } sized && sized.ConstructorArguments[0].Value is int n ? n : 0;
+                    if (parameter.RefKind != RefKind.None || array.Rank != 1 || length < 1 || length > MostMeshElements)
+                    {
+                        ReportParameter($"an array a mesh function writes is passed by value and says the most elements one group writes: [ArrayLength(n)], with n from 1 to {MostMeshElements}");
+                    }
+                    ITypeSymbol element = array.ElementType;
+                    if (element.TypeKind == TypeKind.Struct && Has(element, "VertexOutPixelIn"))
+                    {
+                        vertices++;
+                    }
+                    else if (element.TypeKind == TypeKind.Struct && Has(element, "PerPrimitive"))
+                    {
+                        primitives++;
+                        primitiveLength = length;
+                    }
+                    else if (InCS2X(element) && element.Name is "UInt3" or "UInt2")
+                    {
+                        indices++;
+                        indexLength = length;
+                    }
+                    else
+                    {
+                        ReportParameter("an array of a mesh function is something it writes: the vertices (an array of a struct marked [VertexOutPixelIn]), the primitives (an array of UInt3 for triangles or of UInt2 for lines), or what is one for a primitive (an array of a struct marked [PerPrimitive])");
+                    }
+                }
+                else if (CheckThreadValue(parameter, seen, ReportParameter))
+                {
+                }
+                else if (IsPlainStruct(parameter.Type) && parameter.RefKind == RefKind.In)
+                {
+                    handed++;
+                }
+                else
+                {
+                    ReportParameter("a parameter of a mesh function is an array it writes (with [ArrayLength]), what the amplification function hands it (a struct that is passed with 'in'), or a number a thread is told ([DispatchThreadId], [GroupThreadId], [GroupId], [GroupIndex])");
+                }
+            }
+            if (vertices != 1) Report("a mesh function writes the vertices of one mesh: one parameter that is an array of what the pixel function reads, a struct marked [VertexOutPixelIn], with [ArrayLength]");
+            if (indices != 1) Report("a mesh function writes the primitives of one mesh: one parameter that is an array of UInt3 (triangles) or of UInt2 (lines), with [ArrayLength]");
+            if (primitives > 1) Report("more than one parameter of the function is an array of a struct marked [PerPrimitive]");
+            if (handed > 1) Report("more than one parameter of the function is a struct: a mesh function is given one thing by the amplification function");
+            if (primitives == 1 && indices == 1 && primitiveLength != indexLength)
+            {
+                Report($"the array of the primitives has {indexLength} elements and the array of what is one for a primitive {primitiveLength}: the two are as long as each other");
+            }
+        }
+
+        /// <summary>
+        /// An amplification function returns nothing, its group has threads the graphics APIs
+        /// have, and it takes what it hands the mesh function and numbers a thread is told.
+        /// </summary>
+        private void CheckAmplification(SymbolAnalysisContext context, IMethodSymbol method, Location location)
+        {
+            void Report(string problem) => context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, location, method.Name, problem));
+
+            AttributeData attribute = Attribute(method, "Amplification")!;
+            if (attribute.AttributeClass is { } declared) Requires(context.ReportDiagnostic, declared, location, "An amplification function ([Amplification])");
+            if (!method.ReturnsVoid) Report("an amplification function returns nothing: it says how many groups of the mesh function run (DispatchMesh)");
+            CheckMeshGroup(Report, attribute, "Amplification");
+
+            int handed = 0;
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (IParameterSymbol parameter in method.Parameters)
+            {
+                Location at = parameter.Locations.Length > 0 ? parameter.Locations[0] : location;
+                void ReportParameter(string problem) => context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, at, parameter.Name, problem));
+
+                if (CheckThreadValue(parameter, seen, ReportParameter)) continue;
+                if (IsPlainStruct(parameter.Type) && parameter.RefKind == RefKind.Ref)
+                {
+                    handed++;
+                    continue;
+                }
+                ReportParameter("a parameter of an amplification function is what it hands the mesh function (a struct that is passed with 'ref'), or a number a thread is told ([DispatchThreadId], [GroupThreadId], [GroupId], [GroupIndex])");
+            }
+            if (handed > 1) Report("more than one parameter of the function is a struct that is passed with 'ref': an amplification function hands the mesh function one thing");
+        }
+
+        /// <summary>
+        /// A struct marked [PerPrimitive] is what a mesh function writes for a whole primitive:
+        /// numbers and vectors with a semantic, and no position.
+        /// </summary>
+        private void CheckPerPrimitiveStruct(SymbolAnalysisContext context, INamedTypeSymbol type)
+        {
+            if (type.Locations.Length > 0 && Attribute(type, "PerPrimitive")!.AttributeClass is { } declared)
+            {
+                Requires(context.ReportDiagnostic, declared, type.Locations[0], "What a mesh function writes for a primitive ([PerPrimitive])");
+            }
+            if (Has(type, "VertexIn") || Has(type, "VertexOutPixelIn") || Has(type, "PixelOut"))
+            {
+                if (type.Locations.Length > 0)
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(Rules.StageStruct, type.Locations[0], type.Name,
+                        "a struct marked [PerPrimitive] is what is one for a whole primitive, and no vertex and no pixel: it is not marked [VertexIn], [VertexOutPixelIn] or [PixelOut] as well"));
+                }
+                return;
+            }
+
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (IFieldSymbol field in type.GetMembers().OfType<IFieldSymbol>())
+            {
+                if (field.IsStatic || field.IsConst) continue;
+                ISymbol declaredField = field.AssociatedSymbol ?? field;
+                if (declaredField.Locations.Length == 0) continue;
+                Location location = declaredField.Locations[0];
+                void Report(string problem) => context.ReportDiagnostic(Diagnostic.Create(Rules.StageStruct, location, declaredField.Name, problem));
+
+                if (!IsScalarOrVector(field.Type))
+                {
+                    Report("a field of a struct marked [PerPrimitive] is a number or a vector (float, Float4, Int2), not '" + field.Type.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat) + "'");
+                }
+                var semantics = new List<AttributeData>();
+                foreach (string name in Semantics)
+                {
+                    if (Attribute(declaredField, name) is { } attribute) semantics.Add(attribute);
+                }
+                if (semantics.Count == 0)
+                {
+                    Report("the field does not say what it is: a field of a struct marked [PerPrimitive] has a semantic, such as [TexCoord(0)], [Color] or [Semantic(\"NAME\")]");
+                    continue;
+                }
+                if (semantics.Count > 1)
+                {
+                    Report("the field has more than one semantic; it is one thing");
+                    continue;
+                }
+                AttributeData semantic = semantics[0];
+                string kind = semantic.AttributeClass!.Name.Substring(0, semantic.AttributeClass.Name.Length - "Attribute".Length);
+                if (kind is "Target" or "Depth")
+                {
+                    Report($"[{kind}] is what a pixel function writes: it is for a field of a struct marked [PixelOut]");
+                }
+                else if (kind == "Position")
+                {
+                    Report("[Position] is the position of a vertex, and a field of a struct marked [PerPrimitive] is one value for a whole primitive: give it another semantic, such as [TexCoord(0)]");
+                }
+                else if (kind == "Semantic" && semantic.ConstructorArguments.Length > 0 && semantic.ConstructorArguments[0].Value is string text && text.StartsWith("SV_", StringComparison.OrdinalIgnoreCase))
+                {
+                    Report($"'{text}' is a value of the graphics API, and CS2X writes none of them for a primitive yet: a field of a struct marked [PerPrimitive] is a value of the program, such as [TexCoord(0)] or [Semantic(\"NAME\")]");
+                }
+                string key = kind + "/" + string.Join("/", semantic.ConstructorArguments.Select(argument => argument.Value?.ToString() ?? ""));
+                if (kind != "Semantic" && semantic.ConstructorArguments.Length == 0) key = kind + "/0";
+                if (!seen.Add(key)) Report($"another field of '{type.Name}' has the same semantic; give one of them another index, such as [{kind}(1)]");
+            }
+        }
+
+        /// <summary>
+        /// What a mesh function writes is only written, element by element, and what an
+        /// amplification function hands on is no argument that is passed by reference: the
+        /// shader languages have each as something of its own, which is no variable.
+        /// </summary>
+        private static void CheckMeshParameter(OperationAnalysisContext context, IParameterReferenceOperation reference)
+        {
+            if (reference.Parameter.ContainingSymbol is not IMethodSymbol method) return;
+            if (reference.Parameter.Type is IArrayTypeSymbol && IsOrOverrides(method, "Mesh"))
+            {
+                bool written = reference.Parent is IArrayElementReferenceOperation element && ReferenceEquals(element.ArrayReference, reference)
+                    && element.Parent is ISimpleAssignmentOperation assignment && ReferenceEquals(assignment.Target, element) && assignment.Parent is IExpressionStatementOperation;
+                if (!written)
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, reference.Syntax.GetLocation(), reference.Parameter.Name,
+                        $"what a mesh function writes is only written, one whole element at a time ('{reference.Parameter.Name}[i] = value;'): nothing reads the array, writes a part of an element, or passes the array on"));
+                }
+                return;
+            }
+            bool handsOn = reference.Parameter.RefKind == RefKind.Ref && IsOrOverrides(method, "Amplification");
+            bool handed = reference.Parameter.RefKind == RefKind.In && IsOrOverrides(method, "Mesh");
+            if ((handsOn || handed) && reference.Parameter.Type.TypeKind == TypeKind.Struct)
+            {
+                // "ref meshlets", "ref meshlets.Count", "out meshlets.First[2]": the argument is the parameter or a part of it.
+                IOperation each = reference;
+                while (each.Parent is IFieldReferenceOperation or IArrayElementReferenceOperation or IPropertyReferenceOperation or IParenthesizedOperation) each = each.Parent;
+                if (each.Parent is IArgumentOperation { Parameter.RefKind: RefKind.Ref or RefKind.Out or RefKind.In or RefKind.RefReadOnlyParameter })
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, reference.Syntax.GetLocation(), reference.Parameter.Name,
+                        "what an amplification function hands the mesh function is read and written where it is, and neither it nor a part of it is passed with 'ref', 'out' or 'in': the threads of a group share it, and a shader language has it as no variable of the function. Pass a copy, or the values that are needed"));
+                }
+            }
+        }
+
+        /// <summary>
+        /// A mesh function says once how many vertices and primitives it writes, and an
+        /// amplification function ends by saying how many groups of the mesh function run: one
+        /// call, as a statement of the body of the function itself. That is what every shader
+        /// language takes (Direct3D refuses a second call of either, and a DispatchMesh that
+        /// some way through the function passes by).
+        /// </summary>
+        private static void CheckMeshCalls(SymbolAnalysisContext context, IMethodSymbol method, Location location, bool ofMesh)
+        {
+            string name = ofMesh ? "SetMeshOutputCounts" : "DispatchMesh";
+            foreach (SyntaxReference reference in method.DeclaringSyntaxReferences)
+            {
+                if (reference.GetSyntax(context.CancellationToken) is not Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax { Body: { } body }) continue;
+                static bool Calls(SyntaxNode node, string called) => node is Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax invocation
+                    && (invocation.Expression is Microsoft.CodeAnalysis.CSharp.Syntax.IdentifierNameSyntax identifier && identifier.Identifier.ValueText == called
+                        || invocation.Expression is Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax member && member.Name.Identifier.ValueText == called);
+
+                int all = body.DescendantNodes().Count(node => Calls(node, name));
+                var own = body.Statements.Where(statement => statement is Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax expression && Calls(expression.Expression, name)).ToList();
+                bool right = all == 1 && own.Count == 1 && (ofMesh || ReferenceEquals(own[0], body.Statements[body.Statements.Count - 1]));
+                if (right) continue;
+                context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, location, method.Name, ofMesh
+                    ? "a mesh function says once how many vertices and primitives its group writes: it calls SetMeshOutputCounts one time, as a statement of its own body (not inside 'if' or a loop), before it writes an element"
+                    : "an amplification function ends by saying how many groups of the mesh function run: it calls DispatchMesh one time, as the last statement of its own body (not inside 'if' or a loop)"));
+            }
+        }
+
+        /// <summary>SetMeshOutputCounts is called in the mesh function itself, and DispatchMesh in the amplification function itself.</summary>
+        private static void CheckMeshCall(OperationAnalysisContext context, IInvocationOperation invocation)
+        {
+            IMethodSymbol target = invocation.TargetMethod;
+            if (!IsShader(target.ContainingType) || !InCS2X(target.ContainingType) || target.Name is not ("SetMeshOutputCounts" or "DispatchMesh")) return;
+            bool isCounts = target.Name == "SetMeshOutputCounts";
+            if (Containing(context) is { } caller && IsOrOverrides(caller, isCounts ? "Mesh" : "Amplification")) return;
+            context.ReportDiagnostic(Diagnostic.Create(Rules.StageMethod, invocation.Syntax.GetLocation(), target.Name, isCounts
+                ? "SetMeshOutputCounts is called in the mesh function of a shader itself (a method marked [Mesh]), and in no function that one calls"
+                : "DispatchMesh is called in the amplification function of a shader itself (a method marked [Amplification]), which it ends, and in no function that one calls"));
         }
 
         // -----------------------------------------------------------------------------------------
@@ -1403,7 +1740,11 @@ public sealed class ShaderAnalyzer : DiagnosticAnalyzer
                             "the value a " + (field.IsStatic ? "static field" : "constant") + " starts with is a constant: numbers, and vectors and matrices made of numbers. Nothing is computed before a shader runs"));
                     }
                     break;
+                case IParameterReferenceOperation parameterReference:
+                    CheckMeshParameter(context, parameterReference);
+                    break;
                 case IInvocationOperation invocation:
+                    CheckMeshCall(context, invocation);
                     Uses(context, invocation.TargetMethod, location);
                     Calls(context, invocation.TargetMethod, invocation.IsVirtual);
                     break;

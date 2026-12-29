@@ -34,5 +34,35 @@ namespace CS2X
 #else
         public static void Discard() { throw new System.NotSupportedException("Shader.Discard cannot run on the CPU."); }
 #endif
+
+        /// <summary>
+        /// In a mesh function: how many vertices and how many primitives its group writes, which
+        /// it says before it writes one. Called in the mesh function itself, once at most on any
+        /// way through it. (SetMeshOutputCounts of HLSL, SetMeshOutputsEXT of GLSL; MSL is told
+        /// the primitives alone, set_primitive_count.)
+        /// </summary>
+#if CS2X_SHADER
+        [Hlsl("SetMeshOutputCounts"), Glsl("SetMeshOutputsEXT"), Msl("cs2x_mesh.set_primitive_count($2)")]
+        [ShaderModel(6, 5), GlslVersion(450, 0), MetalVersion(3, 0)]
+        public static extern void SetMeshOutputCounts(uint vertices, uint primitives);
+#else
+        public static void SetMeshOutputCounts(uint vertices, uint primitives) { throw new System.NotSupportedException("Shader.SetMeshOutputCounts cannot run on the CPU."); }
+#endif
+
+        /// <summary>
+        /// In an amplification function: how many groups of the mesh function run, in each of
+        /// three directions, which also ends the amplification function for the thread. Called in
+        /// the amplification function itself, by every thread of the group with the same numbers
+        /// and once on any way through it. The mesh function is given what the amplification
+        /// function wrote into its "ref" struct. (DispatchMesh of HLSL, EmitMeshTasksEXT of GLSL,
+        /// set_threadgroups_per_grid of MSL.)
+        /// </summary>
+#if CS2X_SHADER
+        [Hlsl("DispatchMesh"), Glsl("EmitMeshTasksEXT"), Msl("cs2x_grid.set_threadgroups_per_grid(uint3($1, $2, $3))")]
+        [ShaderModel(6, 5), GlslVersion(450, 0), MetalVersion(3, 0)]
+        public static extern void DispatchMesh(uint x, uint y, uint z);
+#else
+        public static void DispatchMesh(uint x, uint y, uint z) { throw new System.NotSupportedException("Shader.DispatchMesh cannot run on the CPU."); }
+#endif
     }
 }

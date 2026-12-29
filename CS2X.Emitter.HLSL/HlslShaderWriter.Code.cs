@@ -218,7 +218,23 @@ internal sealed partial class HlslShaderWriter
             bool isGeometry = ReferenceEquals(method, _w._geometryMethod);
             bool isHull = ReferenceEquals(method, _w._hullMethod);
             bool isDomain = ReferenceEquals(method, _w._domainMethod);
+            bool isMesh = ReferenceEquals(method, _w._meshMethod);
+            bool isAmplification = ReferenceEquals(method, _w._amplificationMethod);
             var signature = new StringBuilder();
+
+            // A mesh function and an amplification function say the threads of one group, and a mesh function what its primitives are.
+            if (isMesh)
+            {
+                signature.Append("[numthreads(").Append(string.Join(", ", _w._meshGroupSize.Select(size => size.ToString(CultureInfo.InvariantCulture)))).Append(")]\n");
+                signature.Append("[outputtopology(\"").Append(_w._meshLines ? "line" : "triangle").Append("\")]\n");
+            }
+            if (isAmplification) signature.Append("[numthreads(").Append(string.Join(", ", _w._amplificationGroupSize.Select(size => size.ToString(CultureInfo.InvariantCulture)))).Append(")]\n");
+
+            // For Vulkan a pixel function that reads what is one for a whole primitive names the extension of SPIR-V the decoration is of (the capability MeshShadingEXT is 5283).
+            if (ReferenceEquals(method, _w._pixelMethod) && _w._api == ShaderApi.Vulkan && _w.ReadsPerPrimitive(method))
+            {
+                signature.Append("[[vk::ext_extension(\"SPV_EXT_mesh_shader\")]]\n[[vk::ext_capability(5283)]]\n");
+            }
 
             // The hull function says the shape of the patch, how it is tessellated, and the function of what is one for the patch.
             if (isHull)
@@ -251,10 +267,22 @@ internal sealed partial class HlslShaderWriter
             }
             foreach (IRParameter parameter in method.Parameters)
             {
+                if (isAmplification && ReferenceEquals(parameter, _w._amplificationPayload))
+                {
+                    // What the amplification function hands the mesh function is a variable its threads share, and no parameter.
+                    _parameters.Add(parameter, _w._payloadName!);
+                    continue;
+                }
                 string name = Local(parameter.Name);
                 _parameters.Add(parameter, name);
                 if (!first) signature.Append(", ");
                 first = false;
+                if (isMesh || isAmplification)
+                {
+                    // "out vertices Vertex vertices[64]", "in payload Meshlets meshlets", or a number a thread is told with its semantic.
+                    signature.Append(isMesh ? _w.MeshParameter(parameter, name) : _w.AmplificationParameter(parameter, name));
+                    continue;
+                }
                 if (isGeometry)
                 {
                     // The vertices of the primitive ("triangle Varyings input[3]"), the stream ("inout TriangleStream<Varyings> output") or the number of the primitive.
@@ -548,6 +576,9 @@ internal sealed partial class HlslShaderWriter
 
                 // The vertices a geometry function reads.
                 IRParameterReference parameter when ReferenceEquals(parameter.Parameter, _w._geometryVertices) => _w._geometryVertexCount,
+
+                // The arrays a mesh function writes.
+                IRParameterReference parameter when _w.MeshLength(parameter.Parameter) > 0 => _w.MeshLength(parameter.Parameter),
 
                 // The control points of a patch.
                 IRParameterReference parameter => _w.ControlPointsOf(parameter.Parameter),
@@ -1057,6 +1088,19 @@ internal sealed partial class HlslShaderWriter
             if (method.IsStatic)
             {
                 if (native == "discard") throw Error("Discard() is used as a value. It is a statement.");
+                if (native == "DispatchMesh")
+                {
+                    if (!ReferenceEquals(_method, _w._amplificationMethod))
+                    {
+                        throw Error("DispatchMesh is called. It is called in the amplification function of a shader itself (a method marked [Amplification]), which it ends, and in no function that one calls.");
+                    }
+                    // HLSL names what the mesh function is given where the groups are asked for.
+                    return $"DispatchMesh({Arguments(arguments)}, {_w.PayloadVariable()})";
+                }
+                if (native == "SetMeshOutputCounts" && !ReferenceEquals(_method, _w._meshMethod))
+                {
+                    throw Error("SetMeshOutputCounts is called. It is called in the mesh function of a shader itself (a method marked [Mesh]), and in no function that one calls.");
+                }
                 if (method.Name.StartsWith("op_", StringComparison.Ordinal))
                 {
                     // A conversion: "(int3)".

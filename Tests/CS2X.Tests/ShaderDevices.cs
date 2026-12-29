@@ -293,10 +293,21 @@ internal static class ShaderDevices
 
         var job = new StringBuilder();
         job.Append("api ").Append(api).Append('\n');
-        Assert.True(shader.TryGetProgram(ShaderStage.Vertex, out byte[] vertex));
         Assert.True(shader.TryGetProgram(ShaderStage.Pixel, out byte[] pixel));
-        job.Append("vs ").Append(Save(directory, "vertex.bin", vertex)).Append('\n');
         job.Append("ps ").Append(Save(directory, "pixel.bin", pixel)).Append('\n');
+        bool mesh = shader.TryGetProgram(ShaderStage.Mesh, out byte[] meshProgram);
+        if (mesh)
+        {
+            // A shader with a mesh function is given no vertices: one group of its amplification function runs, or one of the mesh function where it has no other.
+            job.Append("ms ").Append(Save(directory, "mesh.bin", meshProgram)).Append('\n');
+            if (shader.TryGetProgram(ShaderStage.Amplification, out byte[] amplification)) job.Append("as ").Append(Save(directory, "amplification.bin", amplification)).Append('\n');
+            job.Append("tasks 1 1 1\n");
+        }
+        else
+        {
+            Assert.True(shader.TryGetProgram(ShaderStage.Vertex, out byte[] vertex));
+            job.Append("vs ").Append(Save(directory, "vertex.bin", vertex)).Append('\n');
+        }
         if (shader.TryGetProgram(ShaderStage.Geometry, out byte[] geometry)) job.Append("gs ").Append(Save(directory, "geometry.bin", geometry)).Append('\n');
         if (metadata.TryGetStage(ShaderStage.Hull, out ShaderStageInfo hullStage))
         {
@@ -311,8 +322,11 @@ internal static class ShaderDevices
         {
             job.Append("input ").Append(input.Semantic).Append(' ').Append(Number(input.SemanticIndex)).Append(' ').Append(Number(input.Type.ComponentCount)).Append(' ').Append(Number(input.Offset)).Append('\n');
         }
-        byte[] vertices = Vertices(metadata, scene, out int stride, out int count);
-        job.Append("vertices ").Append(Number(stride)).Append(' ').Append(Number(count)).Append(' ').Append(Save(directory, "vertices.bin", vertices)).Append('\n');
+        if (!mesh)
+        {
+            byte[] vertices = Vertices(metadata, scene, out int stride, out int count);
+            job.Append("vertices ").Append(Number(stride)).Append(' ').Append(Number(count)).Append(' ').Append(Save(directory, "vertices.bin", vertices)).Append('\n');
+        }
 
         // The loose constants are a buffer of their own ("$Globals"), and every constant buffer is one at its slot.
         if (metadata.ConstantsSize > 0)
@@ -390,12 +404,28 @@ internal static class ShaderDevices
 
         var job = new StringBuilder();
         job.Append("api ").Append(Number(metadata.ApiMajor)).Append(' ').Append(Number(metadata.ApiMinor)).Append('\n');
-        Assert.True(shader.TryGetProgram(ShaderStage.Vertex, out byte[] vertex));
         Assert.True(shader.TryGetProgram(ShaderStage.Pixel, out byte[] pixel));
-        Assert.True(metadata.TryGetStage(ShaderStage.Vertex, out ShaderStageInfo vertexStage));
         Assert.True(metadata.TryGetStage(ShaderStage.Pixel, out ShaderStageInfo pixelStage));
-        job.Append("vs ").Append(vertexStage.EntryPoint).Append(' ').Append(Save(directory, "vertex.spv", vertex)).Append('\n');
         job.Append("ps ").Append(pixelStage.EntryPoint).Append(' ').Append(Save(directory, "pixel.spv", pixel)).Append('\n');
+        bool mesh = metadata.TryGetStage(ShaderStage.Mesh, out ShaderStageInfo meshStage);
+        if (mesh)
+        {
+            // A shader with a mesh function is given no vertices: one group of its amplification function runs, or one of the mesh function where it has no other.
+            Assert.True(shader.TryGetProgram(ShaderStage.Mesh, out byte[] meshProgram));
+            job.Append("ms ").Append(meshStage.EntryPoint).Append(' ').Append(Save(directory, "mesh.spv", meshProgram)).Append('\n');
+            if (metadata.TryGetStage(ShaderStage.Amplification, out ShaderStageInfo amplificationStage))
+            {
+                Assert.True(shader.TryGetProgram(ShaderStage.Amplification, out byte[] amplification));
+                job.Append("as ").Append(amplificationStage.EntryPoint).Append(' ').Append(Save(directory, "amplification.spv", amplification)).Append('\n');
+            }
+            job.Append("tasks 1 1 1\n");
+        }
+        else
+        {
+            Assert.True(shader.TryGetProgram(ShaderStage.Vertex, out byte[] vertex));
+            Assert.True(metadata.TryGetStage(ShaderStage.Vertex, out ShaderStageInfo vertexStage));
+            job.Append("vs ").Append(vertexStage.EntryPoint).Append(' ').Append(Save(directory, "vertex.spv", vertex)).Append('\n');
+        }
         if (metadata.TryGetStage(ShaderStage.Geometry, out ShaderStageInfo geometryStage))
         {
             Assert.True(shader.TryGetProgram(ShaderStage.Geometry, out byte[] geometry));
@@ -415,8 +445,11 @@ internal static class ShaderDevices
             Assert.True(input.Location >= 0, "The vertex input " + input.Name + " has no location.");
             job.Append("input ").Append(Number(input.Location)).Append(' ').Append(Number(input.Type.ComponentCount)).Append(' ').Append(Number(input.Offset)).Append('\n');
         }
-        byte[] vertices = Vertices(metadata, scene, out int stride, out int count);
-        job.Append("vertices ").Append(Number(stride)).Append(' ').Append(Number(count)).Append(' ').Append(Save(directory, "vertices.bin", vertices)).Append('\n');
+        if (!mesh)
+        {
+            byte[] vertices = Vertices(metadata, scene, out int stride, out int count);
+            job.Append("vertices ").Append(Number(stride)).Append(' ').Append(Number(count)).Append(' ').Append(Save(directory, "vertices.bin", vertices)).Append('\n');
+        }
 
         if (metadata.ConstantsSize > 0)
         {

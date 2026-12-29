@@ -36,7 +36,15 @@ public static class HlslExtensions
     /// <summary>A hull and a domain function for Vulkan: the feature tessellationShader of a device. Direct3D 11 and later tessellate always.</summary>
     public const string VulkanTessellation = "vulkan-tessellation";
 
+    /// <summary>A mesh and an amplification function for Direct3D 12: the mesh shaders of a device (MeshShaderTier).</summary>
+    public const string Direct3DMeshShader = "d3d-mesh-shader";
+
+    /// <summary>A mesh and an amplification function for Vulkan: the extension VK_EXT_mesh_shader of a device.</summary>
+    public const string VulkanMeshShader = "vulkan-mesh-shader";
+
     private static string[] From(int major) => LanguageStandards.All.OfType<HlslStandard>().Where(each => each.Major >= major).Select(each => each.Name).ToArray();
+
+    private static string[] FromVersion(int major, int minor) => LanguageStandards.All.OfType<HlslStandard>().Where(each => each.Major > major || (each.Major == major && each.Minor >= minor)).Select(each => each.Name).ToArray();
 
     /// <summary>Every extension of the target, in the order they are listed in.</summary>
     public static IReadOnlyList<TargetExtension> All { get; } = new[]
@@ -64,6 +72,14 @@ public static class HlslExtensions
         new TargetExtension(VulkanTessellation, "a hull function and a domain function ([Hull], [Domain]), which a Vulkan device runs only where it has the feature tessellationShader")
         {
             Apis = new[] { "vulkan" }, Elsewhere = "Direct3D 11 and later run a hull and a domain function always"
+        },
+        new TargetExtension(Direct3DMeshShader, "a mesh function and an amplification function ([Mesh], [Amplification]), which a Direct3D 12 device runs only where it has mesh shaders (MeshShaderTier)")
+        {
+            Apis = new[] { "d3d" }, Standards = FromVersion(6, 5), StandardsText = "hlsl-6.5 and later", Elsewhere = "HLSL has no mesh function before 6.5, and the name for Vulkan is " + VulkanMeshShader
+        },
+        new TargetExtension(VulkanMeshShader, "a mesh function and an amplification function ([Mesh], [Amplification]), which a Vulkan device runs only where it has the extension VK_EXT_mesh_shader")
+        {
+            Apis = new[] { "vulkan" }, Standards = FromVersion(6, 5), StandardsText = "hlsl-6.5 and later", Elsewhere = "HLSL has no mesh function before 6.5, and the name for Direct3D is " + Direct3DMeshShader
         }
     };
 

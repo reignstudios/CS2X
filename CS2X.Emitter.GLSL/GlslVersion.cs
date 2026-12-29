@@ -117,6 +117,9 @@ public sealed class GlslVersion
     /// <summary>Tessellation shaders: GLSL from 4.00 on and GLSL ES from 3.20 on. GLSL ES 3.10 has them by an extension (GL_EXT_tessellation_shader).</summary>
     public bool HasTessellation => IsAtLeast(400, 320);
 
+    /// <summary>Mesh shaders, by the extension GL_EXT_mesh_shader: GLSL from 4.50 on. glslang has none of it for GLSL ES.</summary>
+    public bool HasMesh => !Es && Number >= 450;
+
     /// <summary>Compute shaders: GLSL from 4.30 on and GLSL ES from 3.10 on.</summary>
     public bool HasCompute => IsAtLeast(430, 310);
 

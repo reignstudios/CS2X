@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text.RegularExpressions;
+using CS2X.Core.Targets;
 using CS2X.Core.Tools;
 using CS2X.Emitter.GLSL;
 using CS2X.Shaders;
@@ -100,6 +101,9 @@ internal static class GlslTestEnvironment
         // A double, which Arrays and Language have from GLSL 4.00 on: Vulkan computes with it only on a device that has the feature.
         // A geometry function: Vulkan runs one only on a device that has the feature, and GLSL ES 3.10 has one by an extension of GLSL.
         // (A changed copy of the project, "Geometry-...", and the project the devices draw with are built as the project is.)
+        // A mesh and an amplification function, which Vulkan runs only on a device that has the feature.
+        // (The name is for Vulkan and the versions with mesh functions alone, and so is not given to another build, which is refused for the shader it has.)
+        if (HlslTestEnvironment.IsOfMeshFunctions(project)) return api == ShaderApi.Vulkan && Find(version).HasMesh ? new[] { GlslExtensions.VulkanMeshShader } : Array.Empty<string>();
         if (project.StartsWith("Tessellation", StringComparison.Ordinal))
         {
             // Hull and domain functions, and a geometry function behind them in one shader: as for a geometry function.
@@ -139,6 +143,9 @@ internal static class GlslTestEnvironment
         return shader.Sources.SelectMany(source => Asks(source.Text)).Where(name => name is "GL_EXT_gpu_shader4" or "GL_EXT_draw_buffers").Distinct().ToArray();
     }
 
+    /// <summary>The first Vulkan with mesh functions, as the GLSL target has it.</summary>
+    public static GraphicsApi MeshVulkan => GlslCompiler.GraphicsApis.Single(each => each.Name == "vulkan-1.2");
+
     /// <summary>The extensions of GLSL that GLSL ES 1.00 has, all of which Extensions/Gles uses.</summary>
     public static readonly string[] GlesExtensions = { GlslExtensions.GlesDerivatives, GlslExtensions.GlesTextureLod, GlslExtensions.GlesFragDepth, GlslExtensions.GlesDrawBuffers, GlslExtensions.GlesTexture3D };
 
@@ -148,6 +155,8 @@ internal static class GlslTestEnvironment
     private static GlslEmitterOptions Options(string project, string version, ShaderApi api, IReadOnlyList<string>? extensions = null)
     {
         var options = new GlslEmitterOptions { Version = Find(version), Api = api };
+        // The projects with mesh functions are built for Vulkan 1.2, the first with mesh functions.
+        if (HlslTestEnvironment.IsOfMeshFunctions(project) && api == ShaderApi.Vulkan) options.ApiVersion = MeshVulkan;
         foreach (string extension in extensions ?? Extensions(project, version, api)) options.Extensions.Add(extension);
         return options;
     }

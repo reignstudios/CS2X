@@ -1,0 +1,36 @@
+#version 450 core
+// Wires: the mesh function 'Mesh' as GLSL 4.50 for Vulkan, written by CS2X from the class Demo.Wires.
+#extension GL_EXT_mesh_shader : require
+
+struct MeshVertex
+{
+    vec4 Position;
+    vec4 Color;
+};
+
+layout(local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
+layout(lines, max_vertices = 2, max_primitives = 1) out;
+layout(location = 0) out vec4 mo_COLOR0[];
+
+void cs2x_set_vertex(int index, MeshVertex value)
+{
+    gl_MeshVerticesEXT[index].gl_Position = value.Position;
+    mo_COLOR0[index] = value.Color;
+}
+
+void Mesh()
+{
+    SetMeshOutputsEXT(2u, 1u);
+    MeshVertex vertex;
+    vertex.Position = vec4(-1.0, 0.0, 0.5, 1.0);
+    vertex.Color = vec4(1.0, 1.0, 1.0, 1.0);
+    cs2x_set_vertex(0, vertex);
+    vertex.Position = vec4(1.0, 0.0, 0.5, 1.0);
+    cs2x_set_vertex(1, vertex);
+    gl_PrimitiveLineIndicesEXT[0] = uvec2(0u, 1u);
+}
+
+void main()
+{
+    Mesh();
+}

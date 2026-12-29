@@ -17,9 +17,9 @@ internal sealed partial class MetalShaderWriter
     /// </summary>
     private sealed record StageValue(IRField Field, ShaderValueType Type, Semantic? Semantic, BuiltinValue? Builtin, string Key, int Location);
 
-    private List<StageValue> StageValues(IRType type, StageStruct role, bool written)
+    private List<StageValue> StageValues(IRType type, StageStruct role, bool written, string? does = null)
     {
-        string where = role switch
+        string where = does ?? role switch
         {
             StageStruct.VertexInput => "the vertex function reads",
             StageStruct.PixelOutput => "the pixel function returns",
@@ -55,6 +55,11 @@ internal sealed partial class MetalShaderWriter
     /// </summary>
     private void CheckInterstage()
     {
+        if (_meshMethod != null)
+        {
+            CheckMeshInterstage();
+            return;
+        }
         IRMethod? vertex = VertexStageMethod;
         string words = VertexStageWords;
         if (vertex == null) return;
@@ -63,13 +68,20 @@ internal sealed partial class MetalShaderWriter
         {
             throw Error($"the {words} '{vertex.Name}' returns no position: no field of '{vertex.ReturnType.Name}' is marked [Position]. Metal has no {words} without one.");
         }
+        CheckRead(written, words, "returns", $"'{vertex.ReturnType.Name}'");
+    }
+
+    /// <summary>What the pixel function reads against what the function before it hands on: <paramref name="source"/> is the struct, or the structs, that one hands on.</summary>
+    private void CheckRead(List<StageValue> written, string words, string does, string source)
+    {
+        string doing = does == "returns" ? "return" : "write";
         var byKey = new Dictionary<string, StageValue>(StringComparer.Ordinal);
         foreach (StageValue value in written)
         {
             if (value.Builtin != null) continue;
             if (!byKey.TryAdd(value.Key, value))
             {
-                throw Error($"the fields '{byKey[value.Key].Field.Name}' and '{value.Field.Name}' of '{vertex.ReturnType.Name}', which the {words} returns, are both '{value.Key}'. The pixel function finds a value by that name, so each has its own.");
+                throw Error($"the fields '{byKey[value.Key].Field.Name}' and '{value.Field.Name}' of {source}, which the {words} {does}, are both '{value.Key}'. The pixel function finds a value by that name, so each has its own.");
             }
         }
         if (_pixelMethod == null || _pixelMethod.Parameters.Count == 0) return;
@@ -83,13 +95,13 @@ internal sealed partial class MetalShaderWriter
             {
                 throw Error($"the fields '{seen[value.Key].Field.Name}' and '{value.Field.Name}' of '{read.Name}', which the pixel function reads, are both '{value.Key}'. A value is found by that name, so each has its own.");
             }
-            if (!byKey.TryGetValue(value.Key, out StageValue? source))
+            if (!byKey.TryGetValue(value.Key, out StageValue? from))
             {
-                throw Error($"the pixel function reads '{value.Field.Name}' of '{read.Name}' ({value.Key}), which the {words} does not return: '{vertex.ReturnType.Name}' has no field with that semantic.");
+                throw Error($"the pixel function reads '{value.Field.Name}' of '{read.Name}' ({value.Key}), which the {words} does not {doing}: {source} {(source.Contains(" and ", StringComparison.Ordinal) ? "have" : "has")} no field with that semantic.");
             }
-            if (!source.Type.Equals(value.Type))
+            if (!from.Type.Equals(value.Type))
             {
-                throw Error($"the pixel function reads '{value.Field.Name}' of '{read.Name}' ({value.Key}) as {TypeName(value.Field.Type)}, and the {words} returns it as {TypeName(source.Field.Type)} ('{source.Field.Name}' of '{vertex.ReturnType.Name}'). Metal hands a value on only as the type it was written as.");
+                throw Error($"the pixel function reads '{value.Field.Name}' of '{read.Name}' ({value.Key}) as {TypeName(value.Field.Type)}, and the {words} {does} it as {TypeName(from.Field.Type)} ('{from.Field.Name}' of {source}). Metal hands a value on only as the type it was written as.");
             }
         }
     }
@@ -121,6 +133,11 @@ internal sealed partial class MetalShaderWriter
         Function entry = stage.Entry!;
         IRMethod method = entry.Method;
         if (stage.Stage == ShaderStage.Compute) return WriteKernel(stage, out structs);
+        if (stage.Stage is ShaderStage.Mesh or ShaderStage.Amplification)
+        {
+            structs = "";
+            return stage.Stage == ShaderStage.Mesh ? WriteMeshEntry(stage) : WriteObjectEntry(stage);
+        }
         bool domain = stage.Stage == ShaderStage.Domain;
         bool vertex = stage.Stage == ShaderStage.Vertex || domain;
         var declared = new StringBuilder();

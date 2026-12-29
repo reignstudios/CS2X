@@ -22,6 +22,15 @@
 //
 // A file name is the rest of its line. The target is 64 by 64 pixels of R8G8B8A8.
 //
+// A job with a mesh program draws with it in place of a vertex program, on a Direct3D 12 device that has
+// mesh shaders (the program asks the device, and prints "device none: ..." where it has none). It has no
+// "vs", "input" and "vertices" lines:
+//
+//   ms <file>                                      the mesh program
+//   as <file>                                      the amplification program, where the shader has one
+//   tasks <x> <y> <z>                              the groups to run in each direction: of the amplification program,
+//                                                  or of the mesh program where there is no other
+//
 // A job with a compute program runs it in place of a draw, on a Direct3D 11 or a Direct3D 12 device, and
 // prints what the program wrote ("bytes <id> <hex digits>": the elements of a buffer one after the other,
 // the texels of a texture row by row), each under the number the job gave it:
@@ -65,7 +74,8 @@ struct Image { UINT id, slot, width, height; std::string format; std::vector<BYT
 struct Job
 {
     std::string api;
-    std::vector<BYTE> vs, ps, gs, hs, ds, vertices, cs;
+    std::vector<BYTE> vs, ps, gs, hs, ds, vertices, cs, ms, as;
+    UINT tasks[3] = { 1, 1, 1 };
     UINT patch = 0;
     std::vector<Elements> elements;
     std::vector<Written> written;
@@ -124,6 +134,9 @@ static Job Read(const char* file)
         else if (word == "hs") job.hs = Bytes(Rest(line));
         else if (word == "ds") job.ds = Bytes(Rest(line));
         else if (word == "patch") line >> job.patch;
+        else if (word == "ms") job.ms = Bytes(Rest(line));
+        else if (word == "as") job.as = Bytes(Rest(line));
+        else if (word == "tasks") line >> job.tasks[0] >> job.tasks[1] >> job.tasks[2];
         else if (word == "input") { Input input; line >> input.semantic >> input.index >> input.components >> input.offset; job.inputs.push_back(input); }
         else if (word == "vertices") { line >> job.stride >> job.count; job.vertices = Bytes(Rest(line)); }
         else if (word == "buffer") { Buffer buffer; line >> buffer.slot; buffer.bytes = Bytes(Rest(line)); job.buffers.push_back(buffer); }
@@ -633,11 +646,50 @@ static ID3D12Resource* Upload(ID3D12Device* device, const char* call, const BYTE
     return buffer;
 }
 
+// A part of the description of a pipeline as a stream: what it is, and its value, at a multiple of the size of a pointer.
+#pragma warning(push)
+#pragma warning(disable: 4324) // the padding is what the stream asks for
+template <typename T, D3D12_PIPELINE_STATE_SUBOBJECT_TYPE Type>
+struct alignas(void*) Part
+{
+    D3D12_PIPELINE_STATE_SUBOBJECT_TYPE type = Type;
+    T value = {};
+};
+
+// A pipeline that draws with a mesh program: it has no vertex program and no vertex layout.
+struct MeshPipeline
+{
+    Part<ID3D12RootSignature*, D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_ROOT_SIGNATURE> root;
+    Part<D3D12_SHADER_BYTECODE, D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_AS> as;
+    Part<D3D12_SHADER_BYTECODE, D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_MS> ms;
+    Part<D3D12_SHADER_BYTECODE, D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_PS> ps;
+    Part<D3D12_BLEND_DESC, D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_BLEND> blend;
+    Part<UINT, D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_SAMPLE_MASK> sampleMask;
+    Part<D3D12_RASTERIZER_DESC, D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_RASTERIZER> rasterizer;
+    Part<D3D12_DEPTH_STENCIL_DESC, D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_DEPTH_STENCIL> depth;
+    Part<D3D12_PRIMITIVE_TOPOLOGY_TYPE, D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_PRIMITIVE_TOPOLOGY> topology;
+    Part<D3D12_RT_FORMAT_ARRAY, D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_RENDER_TARGET_FORMATS> targets;
+    Part<DXGI_SAMPLE_DESC, D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_SAMPLE_DESC> samples;
+};
+#pragma warning(pop)
+
 static void Draw12(const Job& job)
 {
     ID3D12Device* device = nullptr;
     HRESULT created = D3D12CreateDevice(nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device));
     if (FAILED(created)) { printf("device none: D3D12CreateDevice returned %08lX\n", (unsigned long)created); return; }
+    const bool mesh = !job.ms.empty();
+    if (mesh)
+    {
+        // A mesh program runs only on a device with mesh shaders, which a program asks the device for.
+        D3D12_FEATURE_DATA_D3D12_OPTIONS7 options = {};
+        HRESULT asked = device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS7, &options, sizeof(options));
+        if (FAILED(asked) || options.MeshShaderTier == D3D12_MESH_SHADER_TIER_NOT_SUPPORTED)
+        {
+            printf("device none: the Direct3D 12 device of this machine has no mesh shaders (MeshShaderTier)\n");
+            return;
+        }
+    }
     printf("device 12\n");
 
     D3D12_COMMAND_QUEUE_DESC queueDesc = {};
@@ -703,6 +755,30 @@ static void Draw12(const Job& job)
         elements.push_back(element);
     }
 
+    ID3D12PipelineState* pipeline = nullptr;
+    if (mesh)
+    {
+        // A pipeline with a mesh program is described as a stream, which only a later device interface takes.
+        MeshPipeline stream;
+        stream.root.value = root;
+        if (!job.as.empty()) stream.as.value = { job.as.data(), job.as.size() };
+        stream.ms.value = { job.ms.data(), job.ms.size() };
+        stream.ps.value = { job.ps.data(), job.ps.size() };
+        stream.blend.value.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+        stream.sampleMask.value = UINT_MAX;
+        stream.rasterizer.value.FillMode = D3D12_FILL_MODE_SOLID;
+        stream.rasterizer.value.CullMode = D3D12_CULL_MODE_NONE;
+        stream.rasterizer.value.DepthClipEnable = TRUE;
+        stream.topology.value = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+        stream.targets.value.NumRenderTargets = 1;
+        stream.targets.value.RTFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
+        stream.samples.value.Count = 1;
+        D3D12_PIPELINE_STATE_STREAM_DESC streamDesc = { sizeof(stream), &stream };
+        ID3D12Device2* device2 = nullptr;
+        if (!Say("device-2", device->QueryInterface(IID_PPV_ARGS(&device2)))) return;
+        if (!Say("pipeline", device2->CreatePipelineState(&streamDesc, IID_PPV_ARGS(&pipeline)))) return;
+    }
+
     // The pipeline is where Direct3D 12 takes the programs: it checks them against each other, against
     // the vertex layout and against the root signature.
     D3D12_GRAPHICS_PIPELINE_STATE_DESC pipelineDesc = {};
@@ -722,8 +798,7 @@ static void Draw12(const Job& job)
     pipelineDesc.NumRenderTargets = 1;
     pipelineDesc.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
     pipelineDesc.SampleDesc.Count = 1;
-    ID3D12PipelineState* pipeline = nullptr;
-    if (!Say("pipeline", device->CreateGraphicsPipelineState(&pipelineDesc, IID_PPV_ARGS(&pipeline)))) return;
+    if (!mesh && !Say("pipeline", device->CreateGraphicsPipelineState(&pipelineDesc, IID_PPV_ARGS(&pipeline)))) return;
 
     // The target and its view.
     D3D12_HEAP_PROPERTIES defaultHeap = Heap(D3D12_HEAP_TYPE_DEFAULT);
@@ -739,8 +814,8 @@ static void Draw12(const Job& job)
     D3D12_CPU_DESCRIPTOR_HANDLE view = viewHeap->GetCPUDescriptorHandleForHeapStart();
     device->CreateRenderTargetView(target, nullptr, view);
 
-    ID3D12Resource* vertices = Upload(device, "buffer", job.vertices.data(), job.vertices.size(), job.vertices.size());
-    if (vertices == nullptr) return;
+    ID3D12Resource* vertices = mesh ? nullptr : Upload(device, "buffer", job.vertices.data(), job.vertices.size(), job.vertices.size());
+    if (vertices == nullptr && !mesh) return;
     std::vector<ID3D12Resource*> constants;
     for (const Buffer& each : job.buffers)
     {
@@ -788,7 +863,7 @@ static void Draw12(const Job& job)
     const FLOAT clear[4] = { 0, 0, 0, 0 };
     D3D12_VIEWPORT viewport = { 0, 0, (FLOAT)Size, (FLOAT)Size, 0, 1 };
     D3D12_RECT scissor = { 0, 0, (LONG)Size, (LONG)Size };
-    D3D12_VERTEX_BUFFER_VIEW vertexView = { vertices->GetGPUVirtualAddress(), (UINT)job.vertices.size(), job.stride };
+    D3D12_VERTEX_BUFFER_VIEW vertexView = { mesh ? 0 : vertices->GetGPUVirtualAddress(), (UINT)job.vertices.size(), job.stride };
     list->SetGraphicsRootSignature(root);
     list->SetPipelineState(pipeline);
     if (textureHeap != nullptr) list->SetDescriptorHeaps(1, &textureHeap);
@@ -804,9 +879,19 @@ static void Draw12(const Job& job)
     list->RSSetScissorRects(1, &scissor);
     list->OMSetRenderTargets(1, &view, FALSE, nullptr);
     list->ClearRenderTargetView(view, clear, 0, nullptr);
-    list->IASetPrimitiveTopology(job.patch == 0 ? D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST : (D3D_PRIMITIVE_TOPOLOGY)(D3D_PRIMITIVE_TOPOLOGY_1_CONTROL_POINT_PATCHLIST + job.patch - 1));
-    list->IASetVertexBuffers(0, 1, &vertexView);
-    list->DrawInstanced(job.count, 1, 0, 0);
+    if (mesh)
+    {
+        // No vertex is given: the groups of the amplification program run, or those of the mesh program where there is no other.
+        ID3D12GraphicsCommandList6* list6 = nullptr;
+        if (!Say("list-6", list->QueryInterface(IID_PPV_ARGS(&list6)))) return;
+        list6->DispatchMesh(job.tasks[0], job.tasks[1], job.tasks[2]);
+    }
+    else
+    {
+        list->IASetPrimitiveTopology(job.patch == 0 ? D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST : (D3D_PRIMITIVE_TOPOLOGY)(D3D_PRIMITIVE_TOPOLOGY_1_CONTROL_POINT_PATCHLIST + job.patch - 1));
+        list->IASetVertexBuffers(0, 1, &vertexView);
+        list->DrawInstanced(job.count, 1, 0, 0);
+    }
 
     // The target is copied into a buffer the processor reads.
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT read = {};
@@ -1093,7 +1178,8 @@ int main(int argc, char** argv)
 {
     if (argc != 2) { printf("failed: the program takes the file of a job\n"); return 2; }
     Job job = Read(argv[1]);
-    if (!job.cs.empty() && job.api == "11") Compute11(job);
+    if (!job.ms.empty() && job.api != "12") { printf("failed: a mesh program is for Direct3D 12, and the job names the API '%s'\n", job.api.c_str()); return 2; }
+    else if (!job.cs.empty() && job.api == "11") Compute11(job);
     else if (!job.cs.empty() && job.api == "12") Compute12(job);
     else if (job.api == "10" || job.api == "10.1") Draw10(job);
     else if (job.api == "11") Draw11(job);

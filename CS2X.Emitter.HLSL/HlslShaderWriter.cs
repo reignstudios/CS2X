@@ -246,6 +246,8 @@ internal sealed partial class HlslShaderWriter
         if (_hullMethod != null) _hull = Require(_hullMethod);
         if (_domainMethod != null) _domain = Require(_domainMethod);
         if (_geometryMethod != null) _geometry = Require(_geometryMethod);
+        if (_amplificationMethod != null) _amplification = Require(_amplificationMethod);
+        if (_meshMethod != null) _mesh = Require(_meshMethod);
         if (_pixelMethod != null) _pixel = Require(_pixelMethod);
         if (_computeMethod != null) _compute = Require(_computeMethod);
 
@@ -545,10 +547,37 @@ internal sealed partial class HlslShaderWriter
                 _domainMethod = method;
                 _domainMarked = marked;
             }
+            if (Has(marked.Attributes, "Mesh"))
+            {
+                if (_meshMethod != null && !ReferenceEquals(_meshMethod, method))
+                {
+                    throw Error($"'{_meshMethod.Name}' and '{method.Name}' are both marked [Mesh]. A shader has one mesh function.");
+                }
+                _meshMethod = method;
+                _meshMarked = marked;
+            }
+            if (Has(marked.Attributes, "Amplification"))
+            {
+                if (_amplificationMethod != null && !ReferenceEquals(_amplificationMethod, method))
+                {
+                    throw Error($"'{_amplificationMethod.Name}' and '{method.Name}' are both marked [Amplification]. A shader has one amplification function.");
+                }
+                _amplificationMethod = method;
+                _amplificationMarked = marked;
+            }
         }
-        if (_vertexMethod == null && _pixelMethod == null && _computeMethod == null)
+        if (_vertexMethod == null && _pixelMethod == null && _computeMethod == null && _meshMethod == null)
         {
-            throw Error("it has no method marked [Vertex], [Pixel] or [Compute], so there is nothing to write.");
+            throw Error("it has no method marked [Vertex], [Pixel], [Compute] or [Mesh], so there is nothing to write.");
+        }
+        if (_amplificationMethod != null && _meshMethod == null)
+        {
+            throw Error($"it has an amplification function ('{_amplificationMethod.Name}') and no mesh function. An amplification function says how many groups of the mesh function of its shader run: write that function in the shader too ([Mesh]).");
+        }
+        if (_meshMethod != null && (_vertexMethod != null || _computeMethod != null || _geometryMethod != null || _hullMethod != null || _patchConstantMethod != null || _domainMethod != null))
+        {
+            IRMethod other = (_vertexMethod ?? _computeMethod ?? _geometryMethod ?? _hullMethod ?? _patchConstantMethod ?? _domainMethod)!;
+            throw Error($"it has a mesh function ('{_meshMethod.Name}') and '{other.Name}', the function of another stage. A mesh function stands in place of everything in front of the pixel function: a shader with one has an amplification function and a pixel function beside it, and nothing else.");
         }
         if (_computeMethod != null && (_vertexMethod != null || _pixelMethod != null))
         {
@@ -574,7 +603,7 @@ internal sealed partial class HlslShaderWriter
                 throw Error($"it has a hull function ('{_hullMethod.Name}') and no vertex function. A hull function reads the control points the vertex function of its shader returns: write that function in the shader too.");
             }
         }
-        foreach (IRMethod? method in new[] { _vertexMethod, _pixelMethod, _computeMethod, _geometryMethod, _hullMethod, _patchConstantMethod, _domainMethod })
+        foreach (IRMethod? method in new[] { _vertexMethod, _pixelMethod, _computeMethod, _geometryMethod, _hullMethod, _patchConstantMethod, _domainMethod, _meshMethod, _amplificationMethod })
         {
             if (method == null) continue;
             if (method.IsAbstract || method.Body == null) throw Error($"the stage function '{method.Name}' has no body in this class.");
@@ -583,6 +612,7 @@ internal sealed partial class HlslShaderWriter
         if (_computeMethod != null) ReadCompute(_computeMethod);
         if (_hullMethod != null) ReadTessellation();
         if (_geometryMethod != null) ReadGeometry(_geometryMethod);
+        if (_meshMethod != null) ReadMesh();
     }
 
     // ---- Tessellation: the hull function, the patch constant function and the domain function ----
@@ -1124,6 +1154,8 @@ internal sealed partial class HlslShaderWriter
         Mark(_hull, ShaderStages.Hull);
         Mark(_patchConstant, ShaderStages.Hull);
         Mark(_domain, ShaderStages.Domain);
+        Mark(_amplification, ShaderStages.Amplification);
+        Mark(_mesh, ShaderStages.Mesh);
     }
 
     private void Mark(Function? entry, ShaderStages stage)
@@ -1403,7 +1435,7 @@ internal sealed partial class HlslShaderWriter
     private void CheckStorage()
     {
         if (_api != ShaderApi.Vulkan) return;
-        foreach ((Function? entry, ShaderStages flag, string words) in new[] { (_vertex, ShaderStages.Vertex, "vertex"), (_hull, ShaderStages.Hull, "hull"), (_domain, ShaderStages.Domain, "domain"), (_geometry, ShaderStages.Geometry, "geometry"), (_pixel, ShaderStages.Pixel, "pixel"), (_compute, ShaderStages.Compute, "compute") })
+        foreach ((Function? entry, ShaderStages flag, string words) in new[] { (_vertex, ShaderStages.Vertex, "vertex"), (_hull, ShaderStages.Hull, "hull"), (_domain, ShaderStages.Domain, "domain"), (_geometry, ShaderStages.Geometry, "geometry"), (_amplification, ShaderStages.Amplification, "amplification"), (_mesh, ShaderStages.Mesh, "mesh"), (_pixel, ShaderStages.Pixel, "pixel"), (_compute, ShaderStages.Compute, "compute") })
         {
             if (entry == null) continue;
             foreach (bool image in new[] { false, true })
@@ -1729,6 +1761,39 @@ internal sealed partial class HlslShaderWriter
                 OutputPrimitive = PrimitiveOf(_geometryStream!.Type)
             });
         }
+        if (_amplification != null)
+        {
+            stages.Add(new ShaderStageInfo
+            {
+                Stage = ShaderStage.Amplification,
+                Program = stages.Count,
+                EntryPoint = _amplification.Name,
+                Profile = _version.AmplificationProfile,
+                LanguageVersion = _version.Standard.Version,
+                Literals = Array.Empty<ShaderLiteral>(),
+                GroupSizeX = _amplificationGroupSize[0],
+                GroupSizeY = _amplificationGroupSize[1],
+                GroupSizeZ = _amplificationGroupSize[2]
+            });
+        }
+        if (_mesh != null)
+        {
+            stages.Add(new ShaderStageInfo
+            {
+                Stage = ShaderStage.Mesh,
+                Program = stages.Count,
+                EntryPoint = _mesh.Name,
+                Profile = _version.MeshProfile,
+                LanguageVersion = _version.Standard.Version,
+                Literals = Array.Empty<ShaderLiteral>(),
+                GroupSizeX = _meshGroupSize[0],
+                GroupSizeY = _meshGroupSize[1],
+                GroupSizeZ = _meshGroupSize[2],
+                MaxVertices = _meshVertexCount,
+                MaxPrimitives = _meshPrimitiveCount,
+                OutputPrimitive = _meshLines ? ShaderPrimitive.Lines : ShaderPrimitive.Triangles
+            });
+        }
         if (_pixel != null)
         {
             stages.Add(new ShaderStageInfo { Stage = ShaderStage.Pixel, Program = stages.Count, EntryPoint = _pixel.Name, Profile = _version.PixelProfile, LanguageVersion = _version.PixelStandard.Version, Literals = Array.Empty<ShaderLiteral>() });
@@ -1759,7 +1824,8 @@ internal sealed partial class HlslShaderWriter
             ApiMinor = _apiVersion.Minor,
             Stages = stages.ToArray(),
             VertexInputs = _vertexMethod != null ? Inputs(_vertexMethod, StageStruct.VertexInput) : Array.Empty<ShaderElement>(),
-            VertexOutputs = _vertexMethod != null ? Outputs(_vertexMethod, StageStruct.Interstage) : _pixelMethod != null ? Inputs(_pixelMethod, StageStruct.Interstage) : Array.Empty<ShaderElement>(),
+            VertexOutputs = _vertexMethod != null ? Outputs(_vertexMethod, StageStruct.Interstage) : _meshMethod != null ? MeshOutputs() : _pixelMethod != null ? Inputs(_pixelMethod, StageStruct.Interstage) : Array.Empty<ShaderElement>(),
+            MaxPayloadSize = _payloadSize,
             PixelOutputs = _pixelMethod != null ? Outputs(_pixelMethod, StageStruct.PixelOutput) : Array.Empty<ShaderElement>(),
             ConstantsSlot = _version.HasConstantBuffers && _hasLooseConstants ? 0 : -1,
             ConstantsSize = _version.HasConstantBuffers ? _constantsSize : 0,
@@ -1779,6 +1845,11 @@ internal sealed partial class HlslShaderWriter
         {
             // The pixel function reads what the domain function returns.
             CheckInterstage(Outputs(_domainMethod, StageStruct.Interstage), Inputs(_pixelMethod, StageStruct.Interstage), "domain function", "returns", always: true);
+        }
+        else if (_meshMethod != null && _pixelMethod != null)
+        {
+            // The pixel function reads what the mesh function writes, for a vertex or for a primitive.
+            CheckInterstage(desc.VertexOutputs, Inputs(_pixelMethod, StageStruct.Interstage), "mesh function", "writes", always: true);
         }
         else if (HasLocations && _vertexMethod != null && _pixelMethod != null)
         {
@@ -2122,7 +2193,12 @@ internal sealed partial class HlslShaderWriter
                 length = "[" + count.ToString(CultureInfo.InvariantCulture) + "]";
                 fieldType = fieldType.ElementType!;
             }
-            text.Append("    ").Append(TypeName(fieldType)).Append(' ').Append(FieldName(field)).Append(length);
+            text.Append("    ");
+
+            // For Vulkan a value the pixel function reads that is one for a whole primitive says so (the decoration PerPrimitiveEXT of
+            // SPIR-V, which is 5271): nothing else tells dxc. Direct3D goes by the semantic, and dxc warns of the attribute there.
+            if (_api == ShaderApi.Vulkan && IsPerPrimitive(type, field)) text.Append("[[vk::ext_decorate(5271)]] ");
+            text.Append(TypeName(fieldType)).Append(' ').Append(FieldName(field)).Append(length);
             if (SemanticOf(field, isVertexInput) is { } semantic) text.Append(" : ").Append(semantic.ToString());
             text.Append(";\n");
         }
@@ -2154,6 +2230,7 @@ internal sealed partial class HlslShaderWriter
     {
         // The declarations name the structs of the constant buffers, so they are made before the structs are written out.
         string declarations = Declarations();
+        string payload = PayloadDeclaration();
 
         var text = new StringBuilder();
         text.Append("// ").Append(ShaderName).Append(": HLSL ").Append(_version.Words).Append(", written by CS2X from the class ").Append(_root.Type.FullName).Append(".\n");
@@ -2161,6 +2238,8 @@ internal sealed partial class HlslShaderWriter
         if (_hull != null) text.Append("// Hull function: ").Append(_hull.Name).Append(" (").Append(_version.HullProfile).Append("), with the patch constant function ").Append(_patchConstant!.Name).Append(".\n");
         if (_domain != null) text.Append("// Domain function: ").Append(_domain.Name).Append(" (").Append(_version.DomainProfile).Append(").\n");
         if (_geometry != null) text.Append("// Geometry function: ").Append(_geometry.Name).Append(" (").Append(_version.GeometryProfile).Append(").\n");
+        if (_amplification != null) text.Append("// Amplification function: ").Append(_amplification.Name).Append(" (").Append(_version.AmplificationProfile).Append(").\n");
+        if (_mesh != null) text.Append("// Mesh function: ").Append(_mesh.Name).Append(" (").Append(_version.MeshProfile).Append(").\n");
         if (_pixel != null) text.Append("// Pixel function: ").Append(_pixel.Name).Append(" (").Append(_version.PixelProfile).Append(").\n");
         if (_compute != null) text.Append("// Compute function: ").Append(_compute.Name).Append(" (").Append(_version.ComputeProfile).Append(").\n");
 
@@ -2183,6 +2262,7 @@ internal sealed partial class HlslShaderWriter
         }
         foreach (string each in _structs) text.Append('\n').Append(each);
         if (declarations.Length > 0) text.Append('\n').Append(declarations);
+        if (payload.Length > 0) text.Append('\n').Append(payload);
         foreach (string item in _items) text.Append('\n').Append(item);
         return text.ToString();
     }

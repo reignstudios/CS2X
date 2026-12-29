@@ -109,6 +109,8 @@ public static class GlslToolchain
         ShaderStage.Geometry => "geometry",
         ShaderStage.Hull => "tesscontrol",
         ShaderStage.Domain => "tesseval",
+        ShaderStage.Mesh => "mesh",
+        ShaderStage.Amplification => "task",
         _ => "compute"
     };
 

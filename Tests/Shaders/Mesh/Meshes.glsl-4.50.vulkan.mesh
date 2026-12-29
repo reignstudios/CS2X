@@ -1,0 +1,82 @@
+#version 450 core
+// Meshes: the mesh function 'Mesh' as GLSL 4.50 for Vulkan, written by CS2X from the class Demo.Meshes.
+#extension GL_EXT_mesh_shader : require
+
+struct MeshVertex
+{
+    vec4 Position;
+    vec4 Color;
+};
+
+struct Flat
+{
+    float Fade;
+    uint Id;
+};
+
+struct Scene
+{
+    vec4 Shift;
+    float Level;
+};
+
+struct Meshlets
+{
+    vec4 Tint;
+    uint First[4];
+    uint Count;
+};
+
+layout(std140, row_major, set = 0, binding = 0) uniform Globals
+{
+    float Scale;
+};
+
+layout(std140, row_major, set = 0, binding = 1) uniform Frame
+{
+    Scene Frame_;
+};
+
+layout(local_size_x = 4, local_size_y = 1, local_size_z = 1) in;
+layout(triangles, max_vertices = 64, max_primitives = 126) out;
+taskPayloadSharedEXT Meshlets meshlets;
+layout(location = 0) out vec4 mo_COLOR0[];
+layout(location = 1) perprimitiveEXT out float mp_TEXCOORD3[];
+layout(location = 2) perprimitiveEXT flat out uint mp_TEXCOORD4[];
+
+void cs2x_set_vertex(int index, MeshVertex value)
+{
+    gl_MeshVerticesEXT[index].gl_Position = value.Position;
+    mo_COLOR0[index] = value.Color;
+}
+
+void cs2x_set_primitive(int index, Flat value)
+{
+    mp_TEXCOORD3[index] = value.Fade;
+    mp_TEXCOORD4[index] = value.Id;
+}
+
+void Mesh(uint index, uvec3 thread)
+{
+    SetMeshOutputsEXT(3u, 1u);
+    if (index < 3u)
+    {
+        MeshVertex vertex;
+        vertex.Position = vec4((index == 1u) ? 3.0 : (-1.0), (index == 2u) ? 3.0 : (-1.0), 0.5, 1.0) + Frame_.Shift;
+        vertex.Color = meshlets.Tint * Scale;
+        cs2x_set_vertex(int(index), vertex);
+    }
+    if (index == 0u)
+    {
+        gl_PrimitiveTriangleIndicesEXT[0] = uvec3(0u, 1u, 2u);
+        Flat flat_;
+        flat_.Fade = Frame_.Level;
+        flat_.Id = meshlets.First[3] + thread.x;
+        cs2x_set_primitive(0, flat_);
+    }
+}
+
+void main()
+{
+    Mesh(gl_LocalInvocationIndex, gl_LocalInvocationID);
+}

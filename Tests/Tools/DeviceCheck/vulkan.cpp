@@ -25,6 +25,16 @@
 //
 // A file name is the rest of its line. The target is 64 by 64 pixels of R8G8B8A8.
 //
+// A job with a mesh program draws with it in place of a vertex program, on a device that has the extension
+// VK_EXT_mesh_shader with the feature meshShader (and taskShader for an amplification program), which the
+// program turns on, with the feature maintenance4 for a job for Vulkan 1.3 or later. It has no "vs", "input"
+// and "vertices" lines:
+//
+//   ms <entry point> <file>                         the mesh program
+//   as <entry point> <file>                         the amplification program (a task shader), where the shader has one
+//   tasks <x> <y> <z>                               the groups to run in each direction: of the amplification program,
+//                                                   or of the mesh program where there is no other
+//
 // A job with a compute program runs it in place of a draw and prints what the program wrote
 // ("bytes <id> <hex digits>": the elements of a buffer one after the other, the texels of an image row by
 // row), each under the number the job gave it:
@@ -64,8 +74,9 @@ struct StorageImage { uint32_t id, set, binding, width, height; std::string form
 struct Job
 {
     uint32_t major = 1, minor = 0;
-    std::string vsEntry, psEntry, csEntry, gsEntry, hsEntry, dsEntry;
-    std::vector<unsigned char> hs, ds;
+    std::string vsEntry, psEntry, csEntry, gsEntry, hsEntry, dsEntry, msEntry, asEntry;
+    std::vector<unsigned char> hs, ds, ms, as;
+    uint32_t tasks[3] = { 1, 1, 1 };
     uint32_t patch = 0;
     std::vector<unsigned char> vs, ps, gs, vertices, cs;
     std::vector<Elements> elements;
@@ -124,6 +135,9 @@ static Job Read(const char* file)
         else if (word == "hs") { line >> job.hsEntry; job.hs = Bytes(Rest(line)); }
         else if (word == "ds") { line >> job.dsEntry; job.ds = Bytes(Rest(line)); }
         else if (word == "patch") line >> job.patch;
+        else if (word == "ms") { line >> job.msEntry; job.ms = Bytes(Rest(line)); }
+        else if (word == "as") { line >> job.asEntry; job.as = Bytes(Rest(line)); }
+        else if (word == "tasks") line >> job.tasks[0] >> job.tasks[1] >> job.tasks[2];
         else if (word == "input") { Input input; line >> input.location >> input.components >> input.offset; job.inputs.push_back(input); }
         else if (word == "vertices") { line >> job.stride >> job.count; job.vertices = Bytes(Rest(line)); }
         else if (word == "buffer") { Buffer buffer; line >> buffer.set >> buffer.binding; buffer.bytes = Bytes(Rest(line)); job.buffers.push_back(buffer); }
@@ -320,6 +334,22 @@ static bool Open(const Job& job, uint32_t& family, VkQueue& queue)
             if (!job.gs.empty() && !has.geometryShader) { seen += " without the feature geometryShader"; continue; }
             if (!job.hs.empty() && !has.tessellationShader) { seen += " without the feature tessellationShader"; continue; }
         }
+        if (!job.ms.empty())
+        {
+            // A mesh program runs only on a device with the extension for it and its features.
+            uint32_t extensionCount = 0;
+            vkEnumerateDeviceExtensionProperties(each, nullptr, &extensionCount, nullptr);
+            std::vector<VkExtensionProperties> extensions(extensionCount);
+            vkEnumerateDeviceExtensionProperties(each, nullptr, &extensionCount, extensions.data());
+            bool named = false;
+            for (const VkExtensionProperties& extension : extensions) if (strcmp(extension.extensionName, VK_EXT_MESH_SHADER_EXTENSION_NAME) == 0) named = true;
+            if (!named) { seen += " without the extension VK_EXT_mesh_shader"; continue; }
+            VkPhysicalDeviceMeshShaderFeaturesEXT has = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT };
+            VkPhysicalDeviceFeatures2 asked = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
+            asked.pNext = &has;
+            vkGetPhysicalDeviceFeatures2(each, &asked);
+            if (!has.meshShader || (!job.as.empty() && !has.taskShader)) { seen += " without the feature meshShader or taskShader"; continue; }
+        }
         const VkQueueFlags needed = job.cs.empty() ? (VkQueueFlags)VK_QUEUE_GRAPHICS_BIT : (VkQueueFlags)(VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT);
         uint32_t familyCount = 0;
         vkGetPhysicalDeviceQueueFamilyProperties(each, &familyCount, nullptr);
@@ -337,7 +367,8 @@ static bool Open(const Job& job, uint32_t& family, VkQueue& queue)
     }
     if (physical == VK_NULL_HANDLE)
     {
-        printf("device none: no device of this machine has Vulkan %u.%u%s (%s)\n", job.major, job.minor, job.hs.empty() ? (job.gs.empty() ? "" : " and the feature geometryShader") : " and the feature tessellationShader", seen.empty() ? "it has no Vulkan device" : seen.c_str());
+        printf("device none: no device of this machine has Vulkan %u.%u%s (%s)\n", job.major, job.minor,
+            !job.ms.empty() ? " and mesh shaders (VK_EXT_mesh_shader)" : job.hs.empty() ? (job.gs.empty() ? "" : " and the feature geometryShader") : " and the feature tessellationShader", seen.empty() ? "it has no Vulkan device" : seen.c_str());
         return false;
     }
 
@@ -351,6 +382,21 @@ static bool Open(const Job& job, uint32_t& family, VkQueue& queue)
     features.geometryShader = job.gs.empty() ? VK_FALSE : VK_TRUE;
     features.tessellationShader = job.hs.empty() ? VK_FALSE : VK_TRUE;
     deviceInfo.pEnabledFeatures = &features;
+    // A mesh program: the extension, and its features in the chain of what the device is made with.
+    const char* meshExtension[] = { VK_EXT_MESH_SHADER_EXTENSION_NAME };
+    VkPhysicalDeviceMeshShaderFeaturesEXT meshFeatures = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT };
+    meshFeatures.meshShader = VK_TRUE;
+    meshFeatures.taskShader = job.as.empty() ? VK_FALSE : VK_TRUE;
+    // glslc names the threads of a group of a mesh and a task program by constants (LocalSizeId) in the SPIR-V it writes for
+    // Vulkan 1.3 and later, which a device takes with the feature maintenance4: every device of Vulkan 1.3 has it, and a program turns it on.
+    VkPhysicalDeviceVulkan13Features later = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES };
+    later.maintenance4 = VK_TRUE;
+    if (!job.ms.empty())
+    {
+        deviceInfo.enabledExtensionCount = 1; deviceInfo.ppEnabledExtensionNames = meshExtension;
+        deviceInfo.pNext = &meshFeatures;
+        if (job.major > 1 || job.minor >= 3) meshFeatures.pNext = &later;
+    }
     if (!Say("device-create", vkCreateDevice(physical, &deviceInfo, nullptr, &device))) return false;
     vkGetDeviceQueue(device, family, 0, &queue);
     return true;
@@ -395,8 +441,15 @@ static void Draw(const Job& job)
     hsInfo.codeSize = job.hs.size(); hsInfo.pCode = (const uint32_t*)job.hs.data();
     VkShaderModuleCreateInfo dsInfo = { VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };
     dsInfo.codeSize = job.ds.size(); dsInfo.pCode = (const uint32_t*)job.ds.data();
-    VkShaderModule vs = VK_NULL_HANDLE, ps = VK_NULL_HANDLE, gs = VK_NULL_HANDLE, hs = VK_NULL_HANDLE, ds = VK_NULL_HANDLE;
-    Say("vs", vkCreateShaderModule(device, &vsInfo, nullptr, &vs));
+    const bool mesh = !job.ms.empty();
+    VkShaderModuleCreateInfo msInfo = { VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };
+    msInfo.codeSize = job.ms.size(); msInfo.pCode = (const uint32_t*)job.ms.data();
+    VkShaderModuleCreateInfo asInfo = { VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };
+    asInfo.codeSize = job.as.size(); asInfo.pCode = (const uint32_t*)job.as.data();
+    VkShaderModule vs = VK_NULL_HANDLE, ps = VK_NULL_HANDLE, gs = VK_NULL_HANDLE, hs = VK_NULL_HANDLE, ds = VK_NULL_HANDLE, ms = VK_NULL_HANDLE, as = VK_NULL_HANDLE;
+    if (mesh) Say("ms", vkCreateShaderModule(device, &msInfo, nullptr, &ms));
+    else Say("vs", vkCreateShaderModule(device, &vsInfo, nullptr, &vs));
+    if (!job.as.empty()) Say("as", vkCreateShaderModule(device, &asInfo, nullptr, &as));
     Say("ps", vkCreateShaderModule(device, &psInfo, nullptr, &ps));
     if (!job.gs.empty()) Say("gs", vkCreateShaderModule(device, &gsInfo, nullptr, &gs));
     if (!job.hs.empty()) Say("hs", vkCreateShaderModule(device, &hsInfo, nullptr, &hs));
@@ -409,8 +462,10 @@ static void Draw(const Job& job)
     for (const Texture& each : job.textures) if (each.set + 1 > setCount) setCount = each.set + 1;
     for (const Sampler& each : job.samplers) if (each.set + 1 > setCount) setCount = each.set + 1;
     std::vector<std::vector<VkDescriptorSetLayoutBinding>> bindings(setCount);
-    const VkShaderStageFlags both = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | (job.gs.empty() ? 0 : VK_SHADER_STAGE_GEOMETRY_BIT)
-        | (job.hs.empty() ? 0 : VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT | VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT);
+    const VkShaderStageFlags both = mesh
+        ? (VkShaderStageFlags)(VK_SHADER_STAGE_MESH_BIT_EXT | VK_SHADER_STAGE_FRAGMENT_BIT | (job.as.empty() ? 0 : VK_SHADER_STAGE_TASK_BIT_EXT))
+        : (VkShaderStageFlags)(VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | (job.gs.empty() ? 0 : VK_SHADER_STAGE_GEOMETRY_BIT)
+            | (job.hs.empty() ? 0 : VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT | VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT));
     for (const Buffer& each : job.buffers) bindings[each.set].push_back({ each.binding, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, both, nullptr });
     for (const Texture& each : job.textures) bindings[each.set].push_back({ each.binding, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, both, nullptr });
     for (const Sampler& each : job.samplers) bindings[each.set].push_back({ each.binding, VK_DESCRIPTOR_TYPE_SAMPLER, 1, both, nullptr });
@@ -430,6 +485,16 @@ static void Draw(const Job& job)
     VkPipelineShaderStageCreateInfo stages[5] = {};
     uint32_t stageCount = 2;
     stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO; stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT; stages[0].module = vs; stages[0].pName = job.vsEntry.c_str();
+    if (mesh)
+    {
+        // The mesh program stands in place of the vertex program, and the amplification program runs before it.
+        stages[0].stage = VK_SHADER_STAGE_MESH_BIT_EXT; stages[0].module = ms; stages[0].pName = job.msEntry.c_str();
+        if (!job.as.empty())
+        {
+            VkPipelineShaderStageCreateInfo& task = stages[stageCount++];
+            task.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO; task.stage = VK_SHADER_STAGE_TASK_BIT_EXT; task.module = as; task.pName = job.asEntry.c_str();
+        }
+    }
     stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO; stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT; stages[1].module = ps; stages[1].pName = job.psEntry.c_str();
     if (!job.gs.empty())
     {
@@ -470,7 +535,8 @@ static void Draw(const Job& job)
     VkGraphicsPipelineCreateInfo pipelineInfo = { VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO };
     pipelineInfo.stageCount = stageCount; pipelineInfo.pStages = stages;
     if (job.patch != 0) pipelineInfo.pTessellationState = &tessellation;
-    pipelineInfo.pVertexInputState = &vertexInput; pipelineInfo.pInputAssemblyState = &assembly;
+    // A pipeline with a mesh program has no vertex stream and nothing that puts vertices together.
+    if (!mesh) { pipelineInfo.pVertexInputState = &vertexInput; pipelineInfo.pInputAssemblyState = &assembly; }
     pipelineInfo.pViewportState = &viewportState; pipelineInfo.pRasterizationState = &raster;
     pipelineInfo.pMultisampleState = &multisample; pipelineInfo.pColorBlendState = &blend;
     pipelineInfo.layout = layout; pipelineInfo.renderPass = pass; pipelineInfo.subpass = 0;
@@ -479,8 +545,8 @@ static void Draw(const Job& job)
 
     // What the draw reads.
     VkDeviceMemory unused = VK_NULL_HANDLE;
-    VkBuffer vertices = HostBuffer("buffer", VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, job.vertices.data(), job.vertices.size(), job.vertices.size(), &unused);
-    if (vertices == VK_NULL_HANDLE) return;
+    VkBuffer vertices = mesh ? VK_NULL_HANDLE : HostBuffer("buffer", VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, job.vertices.data(), job.vertices.size(), job.vertices.size(), &unused);
+    if (vertices == VK_NULL_HANDLE && !mesh) return;
     std::vector<VkBuffer> constants;
     for (const Buffer& each : job.buffers)
     {
@@ -587,9 +653,19 @@ static void Draw(const Job& job)
     vkCmdBeginRenderPass(commands, &passBegin, VK_SUBPASS_CONTENTS_INLINE);
     vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
     if (setCount > 0) vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, setCount, sets.data(), 0, nullptr);
-    VkDeviceSize none = 0;
-    vkCmdBindVertexBuffers(commands, 0, 1, &vertices, &none);
-    vkCmdDraw(commands, job.count, 1, 0, 0);
+    if (mesh)
+    {
+        // No vertex is given: the groups of the amplification program run, or those of the mesh program where there is no other.
+        auto drawTasks = (PFN_vkCmdDrawMeshTasksEXT)vkGetDeviceProcAddr(device, "vkCmdDrawMeshTasksEXT");
+        if (drawTasks == nullptr) { printf("failed: the device has no vkCmdDrawMeshTasksEXT\n"); failed = true; return; }
+        drawTasks(commands, job.tasks[0], job.tasks[1], job.tasks[2]);
+    }
+    else
+    {
+        VkDeviceSize none = 0;
+        vkCmdBindVertexBuffers(commands, 0, 1, &vertices, &none);
+        vkCmdDraw(commands, job.count, 1, 0, 0);
+    }
     vkCmdEndRenderPass(commands);
 
     // The render pass leaves the target as the source of a copy.

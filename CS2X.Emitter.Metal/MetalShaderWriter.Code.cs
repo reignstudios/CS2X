@@ -287,10 +287,27 @@ internal sealed partial class MetalShaderWriter
                 _used.Add("self");
                 parameters.Add((_w.ChangesSelf(method) ? "thread " + _w.TypeName(method.DeclaringType) + "&" : _w.TypeName(method.DeclaringType)) + " self");
             }
+            bool isMesh = ReferenceEquals(method, _w._meshMethod);
+            bool isAmplification = ReferenceEquals(method, _w._amplificationMethod);
+            bool hasMesh = false;
             foreach (IRParameter parameter in method.Parameters)
             {
+                if (isMesh && _w.IsMeshArray(parameter))
+                {
+                    // The arrays a mesh function writes are the one object of the mesh, which a function takes by value.
+                    _parameters.Add(parameter, MetalNames.MeshObject);
+                    if (!hasMesh) parameters.Add($"{MetalNames.MeshType} {MetalNames.MeshObject}");
+                    hasMesh = true;
+                    continue;
+                }
                 string name = Local(parameter.Name);
                 _parameters.Add(parameter, name);
+                if ((isMesh || isAmplification) && _w.IsPayload(parameter))
+                {
+                    // What the amplification function hands the mesh function: a reference in the address space of it, which the mesh function only reads.
+                    parameters.Add($"{(isMesh ? "const object_data" : "object_data")} {_w.TypeName(parameter.Type)}& {name}");
+                    continue;
+                }
 
                 if (_w.ControlPointsOf(parameter) is > 0 and var points)
                 {
@@ -303,6 +320,9 @@ internal sealed partial class MetalShaderWriter
                 string type = _w.TypeName(parameter.Type);
                 parameters.Add(parameter.RefKind is IRRefKind.Ref or IRRefKind.Out ? $"thread {type}& {name}" : $"{type} {name}");
             }
+
+            // The object an amplification function says the number of groups of the mesh function to.
+            if (isAmplification) parameters.Add($"mesh_grid_properties {MetalNames.GridObject}");
 
             _scopes = IRLocalScope.Of(method);
             foreach (IRLocal local in method.Locals) _locals[local] = Local(local.Name);
@@ -559,6 +579,7 @@ internal sealed partial class MetalShaderWriter
             {
                 IRLocalReference local => _arrayLengths.TryGetValue(local.Local, out int length) ? length : 0,
                 IRFieldAccess access => Attribute(access.Field.Attributes, "ArrayLength")?.Int32(0) ?? 0,
+                IRParameterReference parameter when _w.MeshLength(parameter.Parameter) > 0 => _w.MeshLength(parameter.Parameter),
                 IRParameterReference parameter => _w.ControlPointsOf(parameter.Parameter),
                 _ => 0,
             };
@@ -826,6 +847,8 @@ internal sealed partial class MetalShaderWriter
                     return _w.Zero(zero.Type);
                 case IRLocalReference local:
                     return _locals.TryGetValue(local.Local, out string? localName) ? localName : throw Error($"the local '{local.Local.Name}' is not one of the function.");
+                case IRParameterReference parameter when ReferenceEquals(_method, _w._meshMethod) && _w.IsMeshArray(parameter.Parameter):
+                    throw Error($"'{parameter.Parameter.Name}' is used as a value. What a mesh function writes is only written, one whole element at a time ('{parameter.Parameter.Name}[i] = value;').");
                 case IRParameterReference parameter:
                     return _parameters.TryGetValue(parameter.Parameter, out string? parameterName) ? parameterName : throw Error($"the parameter '{parameter.Parameter.Name}' is not one of the function.");
                 case IRThis:
@@ -843,6 +866,13 @@ internal sealed partial class MetalShaderWriter
                     return $"({UnarySymbol(unary.Operator)}{Expression(unary.Operand)})";
                 case IRBinary binary:
                     return Binary(binary.Operator, binary.Left.Type, Expression(binary.Left), Expression(binary.Right));
+                case IRAssignment { Target: IRArrayElement { Array: IRParameterReference { Parameter: var written } } element } assignment when ReferenceEquals(_method, _w._meshMethod) && _w.IsMeshArray(written):
+                    {
+                        // A vertex or a primitive of a mesh function: the function of the stage that hands it to the object of the mesh.
+                        string index = Bare(Expression(element.Index));
+                        if (element.Index.Type.Primitive != IRPrimitive.Int32) index = $"int({index})";
+                        return $"{_w.MeshSetter(written)}({MetalNames.MeshObject}, {index}, {Bare(Expression(assignment.Value))})";
+                    }
                 case IRAssignment assignment:
                     return $"({Expression(assignment.Target)} = {Bare(Expression(assignment.Value))})";
                 case IRCompoundAssignment compound:
@@ -1149,6 +1179,14 @@ internal sealed partial class MetalShaderWriter
             if (method.IsStatic)
             {
                 if (native == DiscardFunction) throw Error("Discard() is used as a value. It is a statement.");
+                if (native.StartsWith(MetalNames.GridObject + ".", StringComparison.Ordinal) && !ReferenceEquals(_method, _w._amplificationMethod))
+                {
+                    throw Error("DispatchMesh is called. It is called in the amplification function of a shader itself (a method marked [Amplification]), which it ends, and in no function that one calls.");
+                }
+                if (native.StartsWith(MetalNames.MeshObject + ".", StringComparison.Ordinal) && !ReferenceEquals(_method, _w._meshMethod))
+                {
+                    throw Error("SetMeshOutputCounts is called. It is called in the mesh function of a shader itself (a method marked [Mesh]), and in no function that one calls.");
+                }
                 if (IsTemplate(native)) return Template(method, native, arguments, null);
                 if (method.Name.StartsWith("op_", StringComparison.Ordinal) && !IsName(native))
                 {

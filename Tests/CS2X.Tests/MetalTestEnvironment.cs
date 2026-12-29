@@ -55,6 +55,10 @@ internal static class MetalTestEnvironment
         // Tessellation has domain functions, which MSL 1.2 is the first to have.
         // TessellationDraw is the domain functions the tests draw a patch with on a device.
         if (version.IsAtLeast(1, 2)) projects.InsertRange(projects.IndexOf("Textured"), new[] { "Tessellation", "TessellationDraw" });
+
+        // Mesh has mesh and amplification functions, which MSL 3.0 is the first to have, as mesh and object functions.
+        // MeshDraw is the mesh functions the tests draw with on a device.
+        if (version.IsAtLeast(3, 0)) projects.InsertRange(projects.IndexOf("NativeCode"), new[] { "Mesh", "MeshDraw" });
         return projects;
     }
 

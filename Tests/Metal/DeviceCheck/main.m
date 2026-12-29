@@ -5,7 +5,7 @@
 // It reads a list of what to draw with (the file its one argument names), loads the library
 // of each stage as a program would (newLibraryWithData), makes a render pipeline of the two
 // functions, draws one triangle into a texture of 4 by 4 pixels, and prints what Metal
-// reports about the functions (the attributes of a vertex, the buffers with the place of
+// reports about the functions (the attributes of a vertex, what an object function hands a mesh function, the buffers with the place of
 // each member, the buffers of elements with the place of each value of an element, the
 // textures with what a function does with each, and the samplers) and the pixel in the
 // middle of each color.
@@ -31,6 +31,19 @@
 //                                                              two for a quad (all 1 without the line)
 //   winding    cw|ccw                                          the way the triangles of the patch turn (cw without the line)
 //   partition  integer|pow2|odd|even                           how an edge is divided (integer without the line)
+//
+// A list with a mesh function has no vertex function: the program makes a mesh render pipeline of the
+// mesh function, the object function where the list has one, and the fragment function, and draws by
+// running groups of threads in place of giving vertices. On a device without mesh shaders (one that is
+// not of the family Metal 3) it prints "none <reason>" and draws nothing.
+//
+//   library      mesh|object  <file of the library>  <name of the function>
+//   meshthreads    <x> <y> <z>                                 the threads of a group of the mesh function, which the file of a shader has
+//   objectthreads  <x> <y> <z>                                 the threads of a group of the object function
+//   payload      <bytes>                                       the size of what the object function hands the mesh function
+//   tasks        <x> <y> <z>                                   the groups that run: of the object function, or of the mesh function
+//                                                              where there is no other (1 1 1 without the line)
+//   buffer, texture, written, sampler                          with "mesh" or "object" as for "vertex"
 //
 // A list with a compute function has that function alone. The program makes a compute
 // pipeline of it, prints what Metal reports about it, gives it what the list names, runs the
@@ -215,6 +228,14 @@ static void PrintBindings(NSString *stage, NSArray<id<MTLBinding>> *bindings)
             case MTLBindingTypeSampler:
                 printf("binding\t%s\tsampler\t%s\t%lu\t%d\n", stage.UTF8String, binding.name.UTF8String, (unsigned long)binding.index, binding.used ? 1 : 0);
                 break;
+            case MTLBindingTypeObjectPayload:
+            {
+                // What an object function hands the mesh function: it has no index, and Metal reports its size.
+                id<MTLObjectPayloadBinding> handed = (id<MTLObjectPayloadBinding>)binding;
+                printf("binding\t%s\tpayload\t%s\t0\t%d\t%lu\t%lu\t%s\n", stage.UTF8String, binding.name.UTF8String, binding.used ? 1 : 0,
+                    (unsigned long)handed.objectPayloadDataSize, (unsigned long)handed.objectPayloadAlignment, AccessName(binding.access));
+                break;
+            }
             default:
                 printf("binding\t%s\tother\t%s\t%lu\t%d\n", stage.UTF8String, binding.name.UTF8String, (unsigned long)binding.index, binding.used ? 1 : 0);
                 break;
@@ -488,6 +509,12 @@ int main(int argc, const char **argv)
         id<MTLFunction> vertexFunction = nil;
         id<MTLFunction> fragmentFunction = nil;
         id<MTLFunction> computeFunction = nil;
+        id<MTLFunction> meshFunction = nil;
+        id<MTLFunction> objectFunction = nil;
+        MTLSize meshThreads = MTLSizeMake(1, 1, 1);
+        MTLSize objectThreads = MTLSizeMake(1, 1, 1);
+        MTLSize tasks = MTLSizeMake(1, 1, 1);
+        NSUInteger payload = 0;
         MTLSize threads = MTLSizeMake(1, 1, 1);
         MTLSize groups = MTLSizeMake(1, 1, 1);
         NSUInteger colors = 1;
@@ -509,6 +536,8 @@ int main(int argc, const char **argv)
                 MTLFunctionType type = MTLFunctionTypeFragment;
                 if ([fields[1] isEqualToString:@"vertex"]) { vertexFunction = function; type = MTLFunctionTypeVertex; }
                 else if ([fields[1] isEqualToString:@"compute"]) { computeFunction = function; type = MTLFunctionTypeKernel; }
+                else if ([fields[1] isEqualToString:@"mesh"]) { meshFunction = function; type = MTLFunctionTypeMesh; }
+                else if ([fields[1] isEqualToString:@"object"]) { objectFunction = function; type = MTLFunctionTypeObject; }
                 else fragmentFunction = function;
                 if (function.functionType != type) Fail([NSString stringWithFormat:@"%@ is no %@ function", fields[3], fields[1]]);
                 printf("function\t%s\t%s\n", fields[1].UTF8String, function.name.UTF8String);
@@ -534,6 +563,10 @@ int main(int argc, const char **argv)
             else if ([kind isEqualToString:@"factors"]) factors = [fields subarrayWithRange:NSMakeRange(1, fields.count - 1)];
             else if ([kind isEqualToString:@"winding"]) winding = fields[1];
             else if ([kind isEqualToString:@"partition"]) partition = fields[1];
+            else if ([kind isEqualToString:@"meshthreads"]) meshThreads = MTLSizeMake((NSUInteger)fields[1].integerValue, (NSUInteger)fields[2].integerValue, (NSUInteger)fields[3].integerValue);
+            else if ([kind isEqualToString:@"objectthreads"]) objectThreads = MTLSizeMake((NSUInteger)fields[1].integerValue, (NSUInteger)fields[2].integerValue, (NSUInteger)fields[3].integerValue);
+            else if ([kind isEqualToString:@"tasks"]) tasks = MTLSizeMake((NSUInteger)fields[1].integerValue, (NSUInteger)fields[2].integerValue, (NSUInteger)fields[3].integerValue);
+            else if ([kind isEqualToString:@"payload"]) payload = (NSUInteger)fields[1].integerValue;
             else if ([kind isEqualToString:@"threads"]) threads = MTLSizeMake((NSUInteger)fields[1].integerValue, (NSUInteger)fields[2].integerValue, (NSUInteger)fields[3].integerValue);
             else if ([kind isEqualToString:@"dispatch"]) groups = MTLSizeMake((NSUInteger)fields[1].integerValue, (NSUInteger)fields[2].integerValue, (NSUInteger)fields[3].integerValue);
             else if ([kind isEqualToString:@"buffer"] || [kind isEqualToString:@"texture"] || [kind isEqualToString:@"written"] || [kind isEqualToString:@"sampler"]
@@ -544,12 +577,24 @@ int main(int argc, const char **argv)
         // A compute function is a pipeline of its own.
         if (computeFunction != nil)
         {
-            if (vertexFunction != nil || fragmentFunction != nil) Fail(@"the list names a compute function and another one");
+            if (vertexFunction != nil || fragmentFunction != nil || meshFunction != nil || objectFunction != nil) Fail(@"the list names a compute function and another one");
             Compute(device, computeFunction, resources, threads, groups);
             printf("done\n");
             return 0;
         }
-        if (vertexFunction == nil) Fail(@"the list names no vertex function");
+        // A mesh function stands in place of the vertex function, and an object function runs before it.
+        const BOOL mesh = meshFunction != nil;
+        if (mesh && vertexFunction != nil) Fail(@"the list names a mesh function and a vertex function");
+        if (objectFunction != nil && !mesh) Fail(@"the list names an object function and no mesh function");
+        if (mesh && fragmentFunction == nil) Fail(@"the list names a mesh function and no fragment function");
+        if (mesh && ![device supportsFamily:MTLGPUFamilyMetal3])
+        {
+            // A device has mesh shaders where it is of the family Metal 3: nothing is drawn on another one.
+            printf("none\tthe Metal device of this Mac has no mesh shaders: it is no device of the family Metal 3\n");
+            printf("done\n");
+            return 0;
+        }
+        if (vertexFunction == nil && !mesh) Fail(@"the list names no vertex function");
 
         // What Metal says a vertex is made of.
         for (MTLVertexAttribute *attribute in vertexFunction.vertexAttributes)
@@ -558,8 +603,8 @@ int main(int argc, const char **argv)
         }
 
         // The domain function of a patch: Metal knows the shape of the patch and its control points from the function.
-        const BOOL patch = vertexFunction.patchType != MTLPatchTypeNone;
-        const BOOL quad = vertexFunction.patchType == MTLPatchTypeQuad;
+        const BOOL patch = !mesh && vertexFunction.patchType != MTLPatchTypeNone;
+        const BOOL quad = !mesh && vertexFunction.patchType == MTLPatchTypeQuad;
         if (patch)
         {
             printf("patch\t%s\t%ld\n", quad ? "quad" : "triangle", (long)vertexFunction.patchControlPointCount);
@@ -603,11 +648,36 @@ int main(int argc, const char **argv)
 
         NSError *error = nil;
         MTLRenderPipelineReflection *reflection = nil;
-        id<MTLRenderPipelineState> pipeline = [device newRenderPipelineStateWithDescriptor:descriptor options:MTLPipelineOptionBindingInfo | MTLPipelineOptionBufferTypeInfo reflection:&reflection error:&error];
-        if (pipeline == nil) Fail([@"Metal makes no render pipeline of the two functions: " stringByAppendingString:error.localizedDescription]);
-        printf("pipeline\n");
-        PrintBindings(@"vertex", reflection.vertexBindings);
-        PrintBindings(@"fragment", reflection.fragmentBindings);
+        id<MTLRenderPipelineState> pipeline = nil;
+        if (mesh)
+        {
+            // The pipeline of a mesh function: the threads of a group of each function and the size of what one hands the other
+            // are what the file of a shader says, since a program names them here.
+            MTLMeshRenderPipelineDescriptor *meshDescriptor = [[MTLMeshRenderPipelineDescriptor alloc] init];
+            meshDescriptor.objectFunction = objectFunction;
+            meshDescriptor.meshFunction = meshFunction;
+            meshDescriptor.fragmentFunction = fragmentFunction;
+            meshDescriptor.payloadMemoryLength = payload;
+            if (objectFunction != nil) meshDescriptor.maxTotalThreadsPerObjectThreadgroup = objectThreads.width * objectThreads.height * objectThreads.depth;
+            meshDescriptor.maxTotalThreadsPerMeshThreadgroup = meshThreads.width * meshThreads.height * meshThreads.depth;
+            for (NSUInteger color = 0; color < colors; color++) meshDescriptor.colorAttachments[color].pixelFormat = MTLPixelFormatRGBA32Float;
+            if (depth) meshDescriptor.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
+            pipeline = [device newRenderPipelineStateWithMeshDescriptor:meshDescriptor options:MTLPipelineOptionBindingInfo | MTLPipelineOptionBufferTypeInfo reflection:&reflection error:&error];
+            if (pipeline == nil) Fail([@"Metal makes no mesh render pipeline of the functions: " stringByAppendingString:error.localizedDescription]);
+            printf("pipeline\n");
+            printf("meshpipeline\t%lu\t%lu\t%lu\n", (unsigned long)pipeline.maxTotalThreadsPerObjectThreadgroup, (unsigned long)pipeline.maxTotalThreadsPerMeshThreadgroup, (unsigned long)pipeline.meshThreadExecutionWidth);
+            if (objectFunction != nil) PrintBindings(@"object", reflection.objectBindings);
+            PrintBindings(@"mesh", reflection.meshBindings);
+            PrintBindings(@"fragment", reflection.fragmentBindings);
+        }
+        else
+        {
+            pipeline = [device newRenderPipelineStateWithDescriptor:descriptor options:MTLPipelineOptionBindingInfo | MTLPipelineOptionBufferTypeInfo reflection:&reflection error:&error];
+            if (pipeline == nil) Fail([@"Metal makes no render pipeline of the two functions: " stringByAppendingString:error.localizedDescription]);
+            printf("pipeline\n");
+            PrintBindings(@"vertex", reflection.vertexBindings);
+            PrintBindings(@"fragment", reflection.fragmentBindings);
+        }
 
         MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
         NSMutableArray<id<MTLTexture>> *targets = [NSMutableArray array];
@@ -652,32 +722,43 @@ int main(int argc, const char **argv)
         for (NSArray<NSString *> *resource in resources)
         {
             BOOL ofVertex = [resource[1] isEqualToString:@"vertex"];
+            BOOL ofMesh = [resource[1] isEqualToString:@"mesh"];
+            BOOL ofObject = [resource[1] isEqualToString:@"object"];
             NSUInteger index = (NSUInteger)resource[2].integerValue;
             if ([resource[0] isEqualToString:@"buffer"])
             {
                 NSData *bytes = [NSData dataWithContentsOfFile:resource[3]];
                 if (bytes == nil || bytes.length == 0) Fail([@"cannot read the bytes of a buffer: " stringByAppendingString:resource[3]]);
                 id<MTLBuffer> buffer = [device newBufferWithBytes:bytes.bytes length:bytes.length options:MTLResourceStorageModeShared];
-                if (ofVertex) [encoder setVertexBuffer:buffer offset:0 atIndex:index]; else [encoder setFragmentBuffer:buffer offset:0 atIndex:index];
+                if (ofVertex) [encoder setVertexBuffer:buffer offset:0 atIndex:index];
+                else if (ofMesh) [encoder setMeshBuffer:buffer offset:0 atIndex:index];
+                else if (ofObject) [encoder setObjectBuffer:buffer offset:0 atIndex:index];
+                else [encoder setFragmentBuffer:buffer offset:0 atIndex:index];
             }
-            else if ([resource[0] isEqualToString:@"written"])
+            else if ([resource[0] isEqualToString:@"written"] || [resource[0] isEqualToString:@"texture"])
             {
-                id<MTLTexture> texture = WrittenTexture(device, resource[3], resource[4]);
-                if (ofVertex) [encoder setVertexTexture:texture atIndex:index]; else [encoder setFragmentTexture:texture atIndex:index];
-            }
-            else if ([resource[0] isEqualToString:@"texture"])
-            {
-                id<MTLTexture> texture = SolidTexture(device, resource[3], [resource subarrayWithRange:NSMakeRange(4, 4)]);
-                if (ofVertex) [encoder setVertexTexture:texture atIndex:index]; else [encoder setFragmentTexture:texture atIndex:index];
+                id<MTLTexture> texture = [resource[0] isEqualToString:@"written"] ? WrittenTexture(device, resource[3], resource[4]) : SolidTexture(device, resource[3], [resource subarrayWithRange:NSMakeRange(4, 4)]);
+                if (ofVertex) [encoder setVertexTexture:texture atIndex:index];
+                else if (ofMesh) [encoder setMeshTexture:texture atIndex:index];
+                else if (ofObject) [encoder setObjectTexture:texture atIndex:index];
+                else [encoder setFragmentTexture:texture atIndex:index];
             }
             else
             {
                 MTLSamplerDescriptor *plain = [[MTLSamplerDescriptor alloc] init];
                 id<MTLSamplerState> sampler = [device newSamplerStateWithDescriptor:plain];
-                if (ofVertex) [encoder setVertexSamplerState:sampler atIndex:index]; else [encoder setFragmentSamplerState:sampler atIndex:index];
+                if (ofVertex) [encoder setVertexSamplerState:sampler atIndex:index];
+                else if (ofMesh) [encoder setMeshSamplerState:sampler atIndex:index];
+                else if (ofObject) [encoder setObjectSamplerState:sampler atIndex:index];
+                else [encoder setFragmentSamplerState:sampler atIndex:index];
             }
         }
-        if (patch)
+        if (mesh)
+        {
+            // No vertex is given: the groups of the object function run, or those of the mesh function where there is no other.
+            [encoder drawMeshThreadgroups:tasks threadsPerObjectThreadgroup:objectThreads threadsPerMeshThreadgroup:meshThreads];
+        }
+        else if (patch)
         {
             // The factors: for a triangle three of its edges and one of its inside, for a quad four and two, each a float of half the size.
             const NSUInteger count = quad ? 6 : 4;

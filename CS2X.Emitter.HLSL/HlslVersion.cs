@@ -77,6 +77,12 @@ public sealed class HlslVersion
     /// <summary>The profile the domain function is compiled for: ds_5_0. HLSL 5.0 is the first with one.</summary>
     public string DomainProfile => $"ds_{Standard.Major}_{Standard.Minor}";
 
+    /// <summary>The profile the mesh function is compiled for: ms_6_5. HLSL 6.5 is the first with one.</summary>
+    public string MeshProfile => $"ms_{Standard.Major}_{Standard.Minor}";
+
+    /// <summary>The profile the amplification function is compiled for: as_6_5. HLSL 6.5 is the first with one.</summary>
+    public string AmplificationProfile => $"as_{Standard.Major}_{Standard.Minor}";
+
     /// <summary>The profile the compute function is compiled for: cs_5_0. HLSL 5.0 is the first with one.</summary>
     public string ComputeProfile => $"cs_{Standard.Major}_{Standard.Minor}";
 

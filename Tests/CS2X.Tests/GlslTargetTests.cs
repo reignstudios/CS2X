@@ -756,6 +756,13 @@ public sealed class GlslTargetTests
         foreach (string version in new[] { "glsl-4.30", "glsl-es-3.10", "glsl-es-3.20", "glsl-4.60" }) AssertReportsExactly("Diagnostics/Tessellation", version);
     }
 
+    /// <summary>What a mesh function and an amplification function cannot be, in the versions that have them (GLSL 4.50 and 4.60; GLSL ES has none): the lines the HLSL target reports, with the same errors.</summary>
+    [Fact]
+    public void What_no_mesh_and_no_amplification_function_can_be_is_refused_as_the_HLSL_target_refuses_it()
+    {
+        foreach (string version in new[] { "glsl-4.50", "glsl-4.60" }) AssertReportsExactly("Diagnostics/Mesh", version);
+    }
+
     /// <summary>What a buffer of elements and a texture that is written cannot be, in the versions that have them: the lines the HLSL target reports, with the same errors.</summary>
     [Fact]
     public void What_no_buffer_and_no_written_texture_can_be_is_refused_as_the_HLSL_target_refuses_it()

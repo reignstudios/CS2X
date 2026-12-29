@@ -83,7 +83,12 @@ namespace CS2X.Shaders
         /// <summary>The hit groups of a shader with the stages of ray tracing.</summary>
         public ShaderHitGroup[] HitGroups;
 
-        /// <summary>The bytes of the largest value a ray carries from stage to stage (its payload) in a shader with the stages of ray tracing, or 0.</summary>
+        /// <summary>
+        /// The bytes of the largest value a ray carries from stage to stage (its payload) in a
+        /// shader with the stages of ray tracing; in a shader with an amplification function the
+        /// bytes of what that function hands the mesh function, as the language of the shader
+        /// lays it out; else 0.
+        /// </summary>
         public int MaxPayloadSize;
 
         /// <summary>The bytes of the largest value an intersection hands to the hit stages in a shader with the stages of ray tracing, or 0.</summary>

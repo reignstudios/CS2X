@@ -22,6 +22,10 @@ namespace CS2X.Tests;
 /// Tests/Shaders/GeometryDraw has one between its two other functions, and the pixel is only the
 /// expected color when the geometry function ran, with its constants and the number of its
 /// primitive, and the pixel function read what it appended.
+/// A mesh function is drawn with without any vertex (Tests/Shaders/MeshDraw): the threads of one
+/// group write the triangle, with and without an amplification function in front of them, and
+/// the pixel is only the expected color when what was handed on arrived and the values of the
+/// primitive reached the pixel function.
 ///
 /// Direct3D 8 and 9 have the same test in <see cref="HlslTargetTests"/>, and Metal in
 /// <see cref="MetalDeviceTests"/>. A test that could not draw is skipped with a reason that
@@ -252,6 +256,106 @@ public sealed class ShaderDeviceTests
         for (int channel = 0; channel < 3; channel++)
         {
             Assert.True(Math.Abs(pixel[channel] - expected[channel]) <= 2, $"The pixel is ({pixel[0]}, {pixel[1]}, {pixel[2]}) on {drawn.Device}, expected about ({expected[0]}, {expected[1]}, {expected[2]}).\n" + drawn.Log);
+        }
+    }
+
+    /// <summary>
+    /// The shaders the devices draw with a mesh function: Tests/Shaders/MeshDraw. No vertex is
+    /// given to them. The three threads of one group of the mesh function each write a corner
+    /// of a triangle that lies five units to the left of the target and move it back by a
+    /// constant of a constant buffer. In Draw an amplification function runs first: it reads
+    /// the tint of the buffer and a loose constant and hands both to the mesh function with a
+    /// number, and the mesh function writes two values for the primitive, which the pixel
+    /// function reads beside the color of a vertex. Alone is the mesh function without an
+    /// amplification function, whose groups the program names itself.
+    ///
+    /// A device runs them only where it has mesh shaders, which the programs of the tests ask
+    /// it for; the test is skipped, with the reason, where it has none.
+    /// </summary>
+    [Theory]
+    // Direct3D 12, the only Direct3D with mesh functions: every version of HLSL that has them.
+    [InlineData("dxc", "d3d-12", "hlsl-6.5")]
+    [InlineData("dxc", "d3d-12", "hlsl-6.6")]
+    [InlineData("dxc", "d3d-12", "hlsl-6.7")]
+    [InlineData("dxc", "d3d-12", "hlsl-6.8")]
+    // Vulkan 1.2 and later, on a device with VK_EXT_mesh_shader: HLSL by dxc, for every Vulkan dxc builds for.
+    [InlineData("dxc", "vulkan-1.2", "hlsl-6.5")]
+    [InlineData("dxc", "vulkan-1.3", "hlsl-6.5")]
+    [InlineData("dxc", "vulkan-1.3", "hlsl-6.8")]
+    // Vulkan: GLSL by glslc, both versions with mesh functions.
+    [InlineData("glslc", "vulkan-1.2", "glsl-4.50")]
+    [InlineData("glslc", "vulkan-1.2", "glsl-4.60")]
+    [InlineData("glslc", "vulkan-1.3", "glsl-4.50")]
+    [InlineData("glslc", "vulkan-1.3", "glsl-4.60")]
+    [InlineData("glslc", "vulkan-1.4", "glsl-4.50")]
+    [InlineData("glslc", "vulkan-1.4", "glsl-4.60")]
+    public void A_mesh_function_draws_on_a_device_of_the_graphics_API_it_was_built_for(string compiler, string target, string version)
+    {
+        string output = Path.Combine(TestEnvironment.ArtifactsDirectory, "shader-devices-mesh", $"{compiler}-{target}-{version}");
+        if (Directory.Exists(output)) Directory.Delete(output, recursive: true);
+        // What a build has to name: the feature of the device.
+        string extension = target.StartsWith("vulkan-", StringComparison.Ordinal) ? "vulkan-mesh-shader" : "d3d-mesh-shader";
+        TestEnvironment.CommandLineResult built = TestEnvironment.CommandLine(HlslTestEnvironment.ProjectDirectory("MeshDraw"), "-o", output, "--compiler", compiler, "--target", target, "--arch", version, "--target-extension", extension);
+
+        // A machine without the compiler builds nothing to draw with.
+        Assert.SkipWhen(built.ExitCode != 0 && built.Error.Contains(" was not found", StringComparison.Ordinal), built.Error);
+        Assert.True(built.ExitCode == 0, built.Output + built.Error);
+
+        // Every number is a small multiple of 1/8, so a product is exact.
+        float[] shift = { 5f, 0f, 0f, 0f };
+        float[] tint = { 0.5f, 2f, 1f, 1f };
+        var scene = new ShaderDevices.Scene();
+        scene.Constants["Shift"] = shift;
+        scene.Constants["Tint"] = tint;
+
+        // What the shaders compute, from their C# alone. The two loose constants keep the values the class gives them. One group runs,
+        // the group 0, and the thread 1 of it writes the primitive: its number is what the amplification function handed on (the group and 5),
+        // the thread and the group in Draw, and 3 in Alone.
+        float[] vertexColor = { 1f, 0.5f, 1f, 1f };
+        const float scale = 0.5f, fade = 0.5f;
+        float red = vertexColor[0] * tint[0];
+        float green = vertexColor[1] * tint[1] * scale * fade;
+        var colors = new Dictionary<string, int[]>
+        {
+            ["Draw"] = new[] { red, green, (0f + 5f + 1f + 0f) / 8f }.Select(number => (int)Math.Round(number * 255f)).ToArray(),
+            ["Alone"] = new[] { red, green, 3f / 8f }.Select(number => (int)Math.Round(number * 255f)).ToArray()
+        };
+        Assert.Equal(new[] { 128, 64, 191 }, colors["Draw"]);
+        Assert.Equal(new[] { 128, 64, 96 }, colors["Alone"]);
+
+        foreach ((string name, int[] expected) in colors)
+        {
+            ShaderBinary shader = ShaderBinaryReader.Read(Path.Combine(output, name + ".shader"));
+            bool amplified = name == "Draw";
+            Assert.True(shader.Metadata.TryGetStage(ShaderStage.Mesh, out ShaderStageInfo stage));
+            Assert.Equal((3, 1, 1, 3, 1, ShaderPrimitive.Triangles), (stage.GroupSizeX, stage.GroupSizeY, stage.GroupSizeZ, stage.MaxVertices, stage.MaxPrimitives, stage.OutputPrimitive));
+            Assert.Equal(amplified, shader.Metadata.TryGetStage(ShaderStage.Amplification, out ShaderStageInfo _));
+            Assert.False(shader.Metadata.TryGetStage(ShaderStage.Vertex, out ShaderStageInfo _));
+
+            ShaderDevices.Drawn drawn;
+            string[] calls;
+            if (shader.Metadata.Api == ShaderApi.Direct3D)
+            {
+                drawn = ShaderDevices.Direct3D(shader, Path.Combine(output, "device-" + name), scene);
+                calls = new[] { "root", "device-2", "pipeline", "target", "constants", "list-6", "draw", "device-after", "map" };
+            }
+            else
+            {
+                drawn = ShaderDevices.Vulkan(shader, Path.Combine(output, "device-" + name), scene);
+                calls = amplified
+                    ? new[] { "ms", "as", "ps", "set-layout", "layout", "pipeline", "constants", "sets", "draw", "wait", "map" }
+                    : new[] { "ms", "ps", "set-layout", "layout", "pipeline", "constants", "sets", "draw", "wait", "map" };
+                Assert.DoesNotContain("as", amplified ? Array.Empty<string>() : drawn.Calls);
+            }
+            foreach (string call in calls) Assert.True(drawn.Calls.Contains(call), name + ": the device was not asked for '" + call + "'.\n" + drawn.Log);
+            Assert.DoesNotContain("vs", drawn.Calls);
+
+            Assert.True(drawn.Pixel != null, drawn.Log);
+            byte[] pixel = drawn.Pixel!;
+            for (int channel = 0; channel < 3; channel++)
+            {
+                Assert.True(Math.Abs(pixel[channel] - expected[channel]) <= 2, $"{name}: the pixel is ({pixel[0]}, {pixel[1]}, {pixel[2]}) on {drawn.Device}, expected about ({expected[0]}, {expected[1]}, {expected[2]}).\n" + drawn.Log);
+            }
         }
     }
 

@@ -93,7 +93,7 @@ public sealed class MetalDeviceTests
 
     private sealed record Member(string Path, int Offset, string Type, int ArrayLength, int Stride);
 
-    /// <param name="Kind">"buffer" (a constant buffer or a buffer of elements, which are one thing to Metal), "texture" or "sampler".</param>
+    /// <param name="Kind">"buffer" (a constant buffer or a buffer of elements, which are one thing to Metal), "texture", "sampler", or "payload" (what an object function hands a mesh function).</param>
     /// <param name="Access">What the function does with a buffer or a texture: "read", "write" or "readwrite".</param>
     /// <param name="Numbers">The kind of number a texture gives a function: "float", "int" or "uint".</param>
     private sealed record Binding(string Stage, string Kind, string Name, int Index, bool Used, int Size, string TextureType, string Access = "", string Numbers = "")
@@ -120,6 +120,9 @@ public sealed class MetalDeviceTests
 
         /// <summary>The most threads Metal runs in one group of the compute function.</summary>
         public int ThreadLimit;
+
+        /// <summary>What a pipeline with a mesh function says of itself: the most threads of a group of the object function and of the mesh function.</summary>
+        public int ObjectThreads, MeshThreads;
     }
 
     private static string Number(int value) => value.ToString(CultureInfo.InvariantCulture);
@@ -229,12 +232,17 @@ public sealed class MetalDeviceTests
 
         // The library of each stage, from the file of the shader, under the name the metadata gives its function.
         // (The domain function of a patch is the vertex function of a pipeline of Metal.)
+        // (A mesh function stands in place of the vertex function, and an amplification function is an object function to Metal.)
         bool tessellates = metadata.TryGetStage(ShaderStage.Domain, out ShaderStageInfo domain);
+        bool meshed = metadata.TryGetStage(ShaderStage.Mesh, out ShaderStageInfo meshStage);
+        bool amplified = metadata.TryGetStage(ShaderStage.Amplification, out ShaderStageInfo amplificationStage);
         ShaderStage first = tessellates ? ShaderStage.Domain : ShaderStage.Vertex;
         int corners = tessellates ? domain.InputControlPoints : 3;
-        foreach (ShaderStage stage in new[] { first, ShaderStage.Pixel })
+        ShaderStage[] stages = meshed ? (amplified ? new[] { ShaderStage.Amplification, ShaderStage.Mesh, ShaderStage.Pixel } : new[] { ShaderStage.Mesh, ShaderStage.Pixel }) : new[] { first, ShaderStage.Pixel };
+        string[] words = stages.Select(stage => stage switch { ShaderStage.Pixel => "fragment", ShaderStage.Mesh => "mesh", ShaderStage.Amplification => "object", _ => "vertex" }).ToArray();
+        foreach (ShaderStage stage in stages)
         {
-            string word = stage == ShaderStage.Pixel ? "fragment" : "vertex";
+            string word = words[Array.IndexOf(stages, stage)];
             string file = Path.Combine(folder, word + ".metallib");
             if (binary.TryGetProgram(stage, out byte[] code))
             {
@@ -259,7 +267,16 @@ public sealed class MetalDeviceTests
 
         // The vertices: one buffer for each stream, at the indexes from 30 down, which no shader of the tests has a buffer at.
         var stored = new HashSet<string>(StringComparer.Ordinal);
-        if (binary.TryGetProgram(first, out _))
+        if (meshed)
+        {
+            // No vertex is given to a mesh function. What a program names when it makes the pipeline and draws is what the file says:
+            // the threads of a group of each function, the size of what one hands the other, and the groups that run, of which the test has one.
+            list.Add($"meshthreads\t{Number(meshStage.GroupSizeX)}\t{Number(meshStage.GroupSizeY)}\t{Number(meshStage.GroupSizeZ)}");
+            if (amplified) list.Add($"objectthreads\t{Number(amplificationStage.GroupSizeX)}\t{Number(amplificationStage.GroupSizeY)}\t{Number(amplificationStage.GroupSizeZ)}");
+            if (amplified) list.Add("payload\t" + Number(metadata.MaxPayloadSize));
+            list.Add("tasks\t1\t1\t1");
+        }
+        else if (binary.TryGetProgram(first, out _))
         {
             foreach (IGrouping<int, ShaderElement> stream in metadata.VertexInputs.Where(element => element.Location >= 0).GroupBy(element => element.Stream))
             {
@@ -319,8 +336,7 @@ public sealed class MetalDeviceTests
         {
             string file = Path.Combine(folder, "buffer-" + Number(slot) + ".bin");
             File.WriteAllBytes(file, bytes);
-            list.Add($"buffer\tvertex\t{Number(slot)}\t{file}");
-            list.Add($"buffer\tfragment\t{Number(slot)}\t{file}");
+            foreach (string word in words) list.Add($"buffer\t{word}\t{Number(slot)}\t{file}");
         }
         foreach (ShaderTextureInfo texture in metadata.Textures)
         {
@@ -334,20 +350,17 @@ public sealed class MetalDeviceTests
             if (texture.Access != ShaderAccess.Read)
             {
                 // A texture the shader writes: a program makes it of the format the metadata has.
-                list.Add($"written\tvertex\t{Number(texture.Slot)}\t{kind}\t{texture.Format}");
-                list.Add($"written\tfragment\t{Number(texture.Slot)}\t{kind}\t{texture.Format}");
+                foreach (string word in words) list.Add($"written\t{word}\t{Number(texture.Slot)}\t{kind}\t{texture.Format}");
                 continue;
             }
             byte[] color = inputs.Textures.TryGetValue(texture.Name, out byte[]? given) ? given : new byte[] { 255, 255, 255, 255 };
             if (given != null) stored.Add("texture " + texture.Name);
             string colors = string.Join("\t", color.Select(part => Number(part)));
-            list.Add($"texture\tvertex\t{Number(texture.Slot)}\t{kind}\t{colors}");
-            list.Add($"texture\tfragment\t{Number(texture.Slot)}\t{kind}\t{colors}");
+            foreach (string word in words) list.Add($"texture\t{word}\t{Number(texture.Slot)}\t{kind}\t{colors}");
         }
         foreach (ShaderSamplerInfo sampler in metadata.Samplers)
         {
-            list.Add($"sampler\tvertex\t{Number(sampler.Slot)}");
-            list.Add($"sampler\tfragment\t{Number(sampler.Slot)}");
+            foreach (string word in words) list.Add($"sampler\t{word}\t{Number(sampler.Slot)}");
         }
         ShaderElement[] colorsOut = metadata.PixelOutputs.Where(element => element.Location >= 0).ToArray();
         list.Add("colors\t" + Number(colorsOut.Length == 0 ? 1 : colorsOut.Max(element => element.Location) + 1));
@@ -371,6 +384,10 @@ public sealed class MetalDeviceTests
         ProcessResult result = ProcessRunner.Run(program, new[] { listFile }, folder, environment, TimeSpan.FromMinutes(2));
         Assert.True(result.Success && result.StandardOutput.TrimEnd().EndsWith("\ndone", StringComparison.Ordinal),
             $"{project}, {shader}, {version}: the program that draws says\n{result.StandardOutput}\n{result.StandardError}\nwith the list\n{string.Join("\n", list)}");
+
+        // A Mac whose graphics hardware has no mesh shaders draws nothing with a mesh function.
+        string? none = result.StandardOutput.Split('\n').FirstOrDefault(line => line.StartsWith("none\t", StringComparison.Ordinal));
+        Assert.SkipWhen(none != null, Direct3DDevice.NotDrawnMark + ": " + none?.Substring(5).TrimEnd() + ".");
 
         Drawn drawn = Read(result.StandardOutput);
         Assert.True(drawn.Pipeline, "No pipeline was made.");
@@ -402,8 +419,8 @@ public sealed class MetalDeviceTests
                     break;
                 case "binding":
                     last = new Binding(fields[1], fields[2], fields[3], int.Parse(fields[4], CultureInfo.InvariantCulture), fields[5] == "1",
-                        fields[2] == "buffer" ? int.Parse(fields[6], CultureInfo.InvariantCulture) : 0, fields[2] == "texture" ? fields[6] : "",
-                        fields[2] == "buffer" ? fields[8] : fields[2] == "texture" ? fields[7] : "", fields[2] == "texture" ? fields[8] : "");
+                        fields[2] is "buffer" or "payload" ? int.Parse(fields[6], CultureInfo.InvariantCulture) : 0, fields[2] == "texture" ? fields[6] : "",
+                        fields[2] is "buffer" or "payload" ? fields[8] : fields[2] == "texture" ? fields[7] : "", fields[2] == "texture" ? fields[8] : "");
                     drawn.Bindings.Add(last);
                     break;
                 case "member":
@@ -419,6 +436,10 @@ public sealed class MetalDeviceTests
                     break;
                 case "limit":
                     drawn.ThreadLimit = int.Parse(fields[1], CultureInfo.InvariantCulture);
+                    break;
+                case "meshpipeline":
+                    drawn.ObjectThreads = int.Parse(fields[1], CultureInfo.InvariantCulture);
+                    drawn.MeshThreads = int.Parse(fields[2], CultureInfo.InvariantCulture);
                     break;
             }
         }
@@ -589,13 +610,19 @@ public sealed class MetalDeviceTests
         Assert.True(patch == (drawn.PatchShape, drawn.PatchControlPoints), $"{what}: the metadata says the patch {patch}, and Metal ({drawn.PatchShape}, {drawn.PatchControlPoints}).");
         if (tessellates) Assert.Equal((ShaderPrimitive.Patches, false), (domain.InputPrimitive, binary.TryGetProgram(ShaderStage.Vertex, out _)));
 
-        foreach ((ShaderStage stage, string word, ShaderStages flag) in new[] { (ShaderStage.Vertex, "vertex", ShaderStages.Vertex), (ShaderStage.Domain, "vertex", ShaderStages.Domain), (ShaderStage.Pixel, "fragment", ShaderStages.Pixel), (ShaderStage.Compute, "compute", ShaderStages.Compute) })
+        foreach ((ShaderStage stage, string word, ShaderStages flag) in new[] { (ShaderStage.Vertex, "vertex", ShaderStages.Vertex), (ShaderStage.Domain, "vertex", ShaderStages.Domain), (ShaderStage.Pixel, "fragment", ShaderStages.Pixel), (ShaderStage.Compute, "compute", ShaderStages.Compute),
+            (ShaderStage.Amplification, "object", ShaderStages.Amplification), (ShaderStage.Mesh, "mesh", ShaderStages.Mesh) })
         {
             if (!binary.TryGetProgram(stage, out _)) continue;
 
             // (Metal lists the buffers of the vertices among the buffers of the vertex function, as "vertexBuffer.0".)
             Binding[] reported = drawn.Bindings.Where(binding => binding.Stage == word && !binding.Name.StartsWith("vertexBuffer.", StringComparison.Ordinal)).ToArray();
             Assert.DoesNotContain(reported, binding => binding.Kind == "other");
+
+            // What an object function hands the mesh function is something both are bound to, of the size the metadata says:
+            // the object function writes it and the mesh function reads it.
+            bool hands = stage is ShaderStage.Mesh or ShaderStage.Amplification && metadata.MaxPayloadSize > 0;
+            Assert.Equal(hands ? new[] { (metadata.MaxPayloadSize, stage == ShaderStage.Mesh ? "read" : "readwrite") } : Array.Empty<(int, string)>(), reported.Where(binding => binding.Kind == "payload").Select(binding => (binding.Size, binding.Access)));
 
             // The buffers: the one of the loose constants, which the source calls "globals", and the constant buffers by their names.
             var buffers = new List<(string Name, int Slot, int Size, ShaderConstant[] Constants)>();
@@ -957,6 +984,93 @@ public sealed class MetalDeviceTests
     // ---------------------------------------------------------------------------------------------
 
     /// <summary>The versions with a domain function, which MSL 1.2 is the first to have.</summary>
+    // ---------------------------------------------------------------------------------------------
+    // Mesh and object functions
+    // ---------------------------------------------------------------------------------------------
+
+    /// <summary>The versions with mesh functions.</summary>
+    public static IEnumerable<TheoryDataRow<string>> MeshVersions()
+    {
+        return MetalVersion.All.Where(version => version.IsAtLeast(3, 0)).Select(version => new TheoryDataRow<string>(version.Name));
+    }
+
+    /// <summary>Every shader with a mesh function of the test projects, in the first version with mesh functions.</summary>
+    public static IEnumerable<TheoryDataRow<string, string>> MeshShaders()
+    {
+        foreach (string project in new[] { "Mesh", "MeshDraw" })
+        {
+            foreach (MetalShaderOutput shader in MetalTestEnvironment.Emit(project, "msl-3.0").Shaders) yield return new TheoryDataRow<string, string>(project, shader.Name);
+        }
+    }
+
+    /// <summary>
+    /// Metal makes a mesh render pipeline of every shader with a mesh function, with the
+    /// threads of a group and the size of what the object function hands on that the file of
+    /// the shader says, one group of it runs under the checks of Metal, and what Metal reports
+    /// about the object, the mesh and the fragment function is what the metadata says.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(MeshShaders))]
+    public void Metal_makes_a_mesh_pipeline_of_every_shader_with_a_mesh_function_and_reports_what_the_metadata_says(string project, string shader)
+    {
+        const string version = "msl-3.0";
+        Drawn drawn = Draw(project, shader, version, new Inputs { Defaults = true });
+        Assert.NotEqual("", drawn.Device);
+        Assert.NotEmpty(drawn.Pixels);
+        SameAsMetadata(project, shader, version, drawn);
+
+        // The pipeline runs groups of as many threads as the functions say.
+        ShaderMetadata metadata = MetalTestEnvironment.Binary(project, shader, version).Metadata;
+        Assert.True(metadata.TryGetStage(ShaderStage.Mesh, out ShaderStageInfo mesh));
+        Assert.Equal(mesh.GroupSizeX * mesh.GroupSizeY * mesh.GroupSizeZ, drawn.MeshThreads);
+        if (metadata.TryGetStage(ShaderStage.Amplification, out ShaderStageInfo amplification)) Assert.Equal(amplification.GroupSizeX * amplification.GroupSizeY * amplification.GroupSizeZ, drawn.ObjectThreads);
+    }
+
+    /// <summary>
+    /// The shaders of Tests/Shaders/MeshDraw. No vertex is given to them: the three threads of
+    /// one group of the mesh function each write a corner of a triangle that lies five units
+    /// to the left of the target and move it back by a constant of a constant buffer. In Draw
+    /// an object function runs first (the amplification function of the C#): it reads the tint
+    /// of the buffer and a loose constant and hands both to the mesh function with a number,
+    /// and the mesh function writes two values for the primitive, which the pixel function
+    /// reads beside the color of a vertex. Alone is the mesh function without one. Without the
+    /// shift the triangle lies beside the target, and nothing is drawn.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(MeshVersions))]
+    public void A_mesh_function_draws_what_the_shader_computes(string version)
+    {
+        // Every number is a small multiple of 1/8, so a product is exact.
+        float[] tint = { 0.5f, 2f, 1f, 1f };
+        Inputs Scene(float moved)
+        {
+            var inputs = new Inputs { Defaults = true };
+            inputs.Constants["Frame.Shift"] = new double[] { moved, 0, 0, 0 };
+            inputs.Constants["Frame.Tint"] = tint.Select(number => (double)number).ToArray();
+            return inputs;
+        }
+
+        // What the shaders compute, from their C# alone. The two loose constants keep the values the class gives them. One group runs,
+        // the group 0, and the thread 1 of it writes the primitive: its number is what the object function handed on (the group and 5),
+        // the thread and the group in Draw, and 3 in Alone.
+        float[] vertexColor = { 1f, 0.5f, 1f, 1f };
+        const float scale = 0.5f, fade = 0.5f;
+        float red = vertexColor[0] * tint[0];
+        float green = vertexColor[1] * tint[1] * scale * fade;
+        float[] draw = { red, green, (0f + 5f + 1f + 0f) / 8f, 1f };
+        float[] alone = { red, green, 3f / 8f, 1f };
+        Assert.Equal(new[] { 0.5f, 0.25f, 0.75f, 1f }, draw);
+        Assert.Equal(new[] { 0.5f, 0.25f, 0.375f, 1f }, alone);
+
+        SamePixel($"Draw, {version}", draw, Draw("MeshDraw", "Draw", version, Scene(5f)).Pixels[0]);
+        SamePixel($"Alone, {version}", alone, Draw("MeshDraw", "Alone", version, Scene(5f)).Pixels[0]);
+
+        // The color of a target nothing was drawn into, which the program that draws clears it with.
+        float[] nothing = { -1f, -2f, -3f, -4f };
+        SamePixel($"Draw without the shift, {version}", nothing, Draw("MeshDraw", "Draw", version, Scene(0f)).Pixels[0]);
+        SamePixel($"Alone without the shift, {version}", nothing, Draw("MeshDraw", "Alone", version, Scene(0f)).Pixels[0]);
+    }
+
     public static IEnumerable<TheoryDataRow<string>> PatchVersions()
     {
         return MetalVersion.All.Where(version => version.IsAtLeast(1, 2)).Select(version => new TheoryDataRow<string>(version.Name));

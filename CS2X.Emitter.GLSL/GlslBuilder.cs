@@ -98,6 +98,8 @@ public static class GlslBuilder
         ShaderStage.Geometry => "geometry",
         ShaderStage.Hull => "hull",
         ShaderStage.Domain => "domain",
+        ShaderStage.Mesh => "mesh",
+        ShaderStage.Amplification => "amplification",
         _ => "compute"
     };
 

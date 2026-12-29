@@ -652,7 +652,7 @@ end sub
 
 - A shader project is a C# library without `Main`, compiled against `CS2X.CoreLib.HLSL`. Every class that derives from `CS2X.Shader` and is marked `[ShaderEmit]` is one shader. Each shader is written as `<output>/<Class>.hlsl` and built into one binary file, `<output>/<Class>.shader`. A class that is not marked writes nothing, so a base class that shaders only derive from is not a shader of its own. A project without a marked class is an error.
 - A shader project references `CS2X.CoreLib.HLSL` in source and nothing of .NET. Every project of the build has the symbol `CS2X_HLSL` and the symbols of its version (see "HLSL versions"), and `cs2x` sets the property `CS2XTarget` to `hlsl`.
-- The method marked `[Vertex]` is the vertex function and the method marked `[Pixel]` the pixel function. A shader has one of each at most, and at least one of the two. A shader with a method marked `[Compute(x, y, z)]` has that function alone ("Compute functions"). A shader with a vertex function may have a geometry function between the two, a method marked `[Geometry(MaxVertexCount = n)]` ("Geometry functions"), and may tessellate, with a hull, a patch constant and a domain function between the two ("Hull and domain functions").
+- The method marked `[Vertex]` is the vertex function and the method marked `[Pixel]` the pixel function. A shader has one of each at most, and at least one of the two. A shader with a method marked `[Compute(x, y, z)]` has that function alone ("Compute functions"). A shader with a vertex function may have a geometry function between the two, a method marked `[Geometry(MaxVertexCount = n)]` ("Geometry functions"), and may tessellate, with a hull, a patch constant and a domain function between the two ("Hull and domain functions"). A shader with a mesh function, a method marked `[Mesh(x, y, z)]`, has no vertex function: it has the mesh function, a pixel function and optionally an amplification function ("Mesh and amplification functions").
 - A shader can derive from another shader. It is written as one program: the fields and methods of the classes it derives from are part of it, as if it were one class. A virtual method is the override of the class that is written; there is no table of methods. `base.Method()` calls the method of the base class, which is a function of its own (`Base_Method`).
 - A class is a shader or a static class, and nothing else. A static class is functions and constants under its name (`Colors_Brightness`). No class is the type of a value: a shader has no objects, no references and no `new` of a class.
 - A struct is an HLSL struct. Its methods and constructors are functions that take the struct (`Light_Shade`, `Light_new`); a method that changes the struct takes it as `inout`. An interface is a type class and a generic method is unfolded, as on every target: one function for each type it is called with.
@@ -716,7 +716,7 @@ The architecture of the target `hlsl` is `hlsl`, or one version of HLSL, which D
 | `hlsl-6.8` | `d3d-12`, `vulkan-1.0` to `vulkan-1.3` | `vs_6_8`, `ps_6_8`, by dxc | `CS2X_HLSL_6_8`, `CS2X_HLSL_6_8_OR_GREATER`, `CS2X_HLSL_VS_6_8`, `CS2X_HLSL_PS_6_8` | nothing a shader of CS2X can use |
 | `hlsl-6.7` | `d3d-12`, `vulkan-1.0` to `vulkan-1.3` | `vs_6_7`, `ps_6_7`, by dxc | `CS2X_HLSL_6_7`, `CS2X_HLSL_6_7_OR_GREATER`, `CS2X_HLSL_VS_6_7`, `CS2X_HLSL_PS_6_7` | nothing a shader of CS2X can use |
 | `hlsl-6.6` | `d3d-12`, `vulkan-1.0` to `vulkan-1.3` | `vs_6_6`, `ps_6_6`, by dxc | `CS2X_HLSL_6_6`, `CS2X_HLSL_6_6_OR_GREATER`, `CS2X_HLSL_VS_6_6`, `CS2X_HLSL_PS_6_6` | nothing a shader of CS2X can use |
-| `hlsl-6.5` | `d3d-12`, `vulkan-1.0` to `vulkan-1.3` | `vs_6_5`, `ps_6_5`, by dxc | `CS2X_HLSL_6_5`, `CS2X_HLSL_6_5_OR_GREATER`, `CS2X_HLSL_VS_6_5`, `CS2X_HLSL_PS_6_5` | nothing a shader of CS2X can use |
+| `hlsl-6.5` | `d3d-12`, `vulkan-1.0` to `vulkan-1.3` | `vs_6_5`, `ps_6_5`, by dxc | `CS2X_HLSL_6_5`, `CS2X_HLSL_6_5_OR_GREATER`, `CS2X_HLSL_VS_6_5`, `CS2X_HLSL_PS_6_5` | a mesh and an amplification function ("Mesh and amplification functions") |
 | `hlsl-6.4` | `d3d-12`, `vulkan-1.0` to `vulkan-1.3` | `vs_6_4`, `ps_6_4`, by dxc | `CS2X_HLSL_6_4`, `CS2X_HLSL_6_4_OR_GREATER`, `CS2X_HLSL_VS_6_4`, `CS2X_HLSL_PS_6_4` | nothing a shader of CS2X can use |
 | `hlsl-6.3` | `d3d-12`, `vulkan-1.0` to `vulkan-1.3` | `vs_6_3`, `ps_6_3`, by dxc | `CS2X_HLSL_6_3`, `CS2X_HLSL_6_3_OR_GREATER`, `CS2X_HLSL_VS_6_3`, `CS2X_HLSL_PS_6_3` | nothing a shader of CS2X can use |
 | `hlsl-6.2` | `d3d-12`, `vulkan-1.0` to `vulkan-1.3` | `vs_6_2`, `ps_6_2`, by dxc | `CS2X_HLSL_6_2`, `CS2X_HLSL_6_2_OR_GREATER`, `CS2X_HLSL_VS_6_2`, `CS2X_HLSL_PS_6_2` | nothing a shader of CS2X can use |
@@ -755,7 +755,7 @@ A shader project is written as GLSL in place of HLSL from the same C#: the class
 - The compiler names the target and its graphics API: `--compiler driver` is GLSL for OpenGL, which the OpenGL driver compiles when a program loads the shader, and `--compiler glslc` is GLSL for Vulkan, which `glslc` compiles to SPIR-V in the build. `--target` names the API in its version: OpenGL (`opengl-3.3`) or OpenGL ES (`gles-3.0`) with `driver`, Vulkan (`vulkan-1.1`) with `glslc`, and the API of the other compiler is refused. The version of the language is the architecture: `--compiler driver --arch glsl-3.30 --target opengl-3.3`, `--compiler glslc --arch glsl-4.50 --target vulkan-1.0`. One of the two is enough: `--target opengl-2.1` alone is `glsl-1.20`, the GLSL that OpenGL came with, and `--arch glsl-es-3.00` alone is for `gles-3.0`. See "Graphics APIs".
 
 - The project is compiled against `CS2X.CoreLib.GLSL`, which has the types and members of `CS2X.CoreLib.HLSL` under the same names: the two compile one source, and a build for GLSL reads what `[Glsl("...")]` says a declaration is, or `[Native("...")]` where it has no `[Glsl]`. Every project of the build has the symbol `CS2X_GLSL` and the symbols of its version (see "GLSL versions"), and `cs2x` sets the property `CS2XTarget` to `glsl`. A project that is built both ways picks its core library by that property and tests the language with `#if CS2X_HLSL` and `#if CS2X_GLSL`.
-- A shader is one source for each stage: `<output>/<Class>.vert` for the vertex function, `<output>/<Class>.frag` for the pixel function, `<output>/<Class>.geom` for a geometry function ("Geometry functions"), `<output>/<Class>.tesc` for a hull function with its patch constant function and `<output>/<Class>.tese` for a domain function ("Hull and domain functions"), and `<output>/<Class>.comp` for a compute function ("Compute functions"). Each has everything its stage uses and a `main` that CS2X writes: it reads the values of the stage, calls the function, and hands out what it returns.
+- A shader is one source for each stage: `<output>/<Class>.vert` for the vertex function, `<output>/<Class>.frag` for the pixel function, `<output>/<Class>.geom` for a geometry function ("Geometry functions"), `<output>/<Class>.tesc` for a hull function with its patch constant function and `<output>/<Class>.tese` for a domain function ("Hull and domain functions"), `<output>/<Class>.comp` for a compute function ("Compute functions"), and `<output>/<Class>.mesh` for a mesh function and `<output>/<Class>.task` for an amplification function ("Mesh and amplification functions"). Each has everything its stage uses and a `main` that CS2X writes: it reads the values of the stage, calls the function, and hands out what it returns.
 - Only what the specification of the version says is written: the core profile where the version has profiles, and no extension, of a vendor or of Khronos. A conversion is written out (`float(i)`), a number has its type (`1.0`, `1u`), and what GLSL has no operator for is a function of the shader with the prefix `cs2x_`. GLSL ES names the precision of everything (`highp`).
 - The values of a stage are variables of the shader:
 
@@ -796,7 +796,7 @@ GLSL and GLSL ES are two languages, each with version numbers of its own, so eac
 | `--arch` | Of | First line of a shader | For Vulkan | Symbols | What it has that the version before it lacks |
 |---|---|---|---|---|---|
 | `glsl-4.60` | OpenGL 4.6 | `#version 460 core` | yes | `CS2X_GLSL_4_60`, `CS2X_GLSL_4_60_OR_GREATER` | nothing a shader of CS2X can use |
-| `glsl-4.50` | OpenGL 4.5 | `#version 450 core` | yes | `CS2X_GLSL_4_50`, `CS2X_GLSL_4_50_OR_GREATER` | nothing a shader of CS2X can use |
+| `glsl-4.50` | OpenGL 4.5 | `#version 450 core` | yes | `CS2X_GLSL_4_50`, `CS2X_GLSL_4_50_OR_GREATER` | a mesh and an amplification function, for Vulkan alone ("Mesh and amplification functions") |
 | `glsl-4.40` | OpenGL 4.4 | `#version 440 core` | yes | `CS2X_GLSL_4_40`, `CS2X_GLSL_4_40_OR_GREATER` | nothing a shader of CS2X can use |
 | `glsl-4.30` | OpenGL 4.3 | `#version 430 core` | yes | `CS2X_GLSL_4_30`, `CS2X_GLSL_4_30_OR_GREATER` | nothing a shader of CS2X can use |
 | `glsl-4.20` | OpenGL 4.2 | `#version 420 core` | yes | `CS2X_GLSL_4_20`, `CS2X_GLSL_4_20_OR_GREATER` | the slot of a block and of a texture in the source (`layout(binding = n)`) |
@@ -829,7 +829,7 @@ A shader project is written in the Metal Shading Language (MSL) from the same C#
 - The compiler names the target: `--compiler metal`, Apple's compiler of the language. It compiles each stage into a library of Metal when the shader is built, so a build that is not one with `--output-type source` needs it (see "Compilers"). `--target` names Metal in its version (`metal-2.3`), and the version of the language is the architecture: `--compiler metal --arch msl-2.3 --target metal-2.3`. One of the two is enough, and neither is `msl-2.3` for `metal-2.3`. See "Graphics APIs".
 - **A platform that is named has to be a Mac with the Metal of the build** (`--platform macos-15`): Metal is of macOS alone, each version from the macOS it came with on, and any other platform is an error that says what the platform has (see "Graphics APIs"). Without `--platform` the build is held to no system, which is how a PC writes the sources. The target has no extensions, so `--target-extension` is an error with it.
 - The project is compiled against `CS2X.CoreLib.Metal`, which has the types and members of `CS2X.CoreLib.HLSL` and `CS2X.CoreLib.GLSL` under the same names: the three compile one source, and a build for Metal reads what `[Msl("...")]` says a declaration is, or `[Native("...")]` where it has no `[Msl]`. Every project of the build has the symbol `CS2X_METAL` and the symbols of its version (see "Metal versions"), and `cs2x` sets the property `CS2XTarget` to `metal`. A project that is built for more than one of the three picks its core library by that property and tests the language with `#if CS2X_HLSL`, `#if CS2X_GLSL` and `#if CS2X_METAL`.
-- A shader is one source for each stage: `<output>/<Class>.vert.metal` for the vertex function, `<output>/<Class>.frag.metal` for the pixel function, `<output>/<Class>.domain.metal` for a domain function, which stands in place of the vertex function ("Hull and domain functions"), and `<output>/<Class>.comp.metal` for a compute function ("Compute functions"). Metal has no geometry function and no hull function, and the Metal core library has neither ("Geometry functions"). Each has everything its stage uses and the function Metal calls, which CS2X writes: `vertex_main`, `fragment_main`, `domain_main` or `compute_main`. It reads the values of the stage, calls the function of the shader, and hands out what that returns.
+- A shader is one source for each stage: `<output>/<Class>.vert.metal` for the vertex function, `<output>/<Class>.frag.metal` for the pixel function, `<output>/<Class>.domain.metal` for a domain function, which stands in place of the vertex function ("Hull and domain functions"), `<output>/<Class>.comp.metal` for a compute function ("Compute functions"), and `<output>/<Class>.mesh.metal` for a mesh function and `<output>/<Class>.object.metal` for an amplification function, which Metal calls an object function ("Mesh and amplification functions"). Metal has no geometry function and no hull function, and the Metal core library has neither ("Geometry functions"). Each has everything its stage uses and the function Metal calls, which CS2X writes: `vertex_main`, `fragment_main`, `domain_main`, `compute_main`, `mesh_main` or `object_main`. It reads the values of the stage, calls the function of the shader, and hands out what that returns.
 - Only what the specification of the language says is written. A conversion is written out (`float(i)`), a number has its type (`1.0f`, `1u`, `5L`), and what the language has no operator for is a function of the shader with the prefix `cs2x_`. The source of a shader is the same in every version: the version is what the compiler is told, and what decides which types and functions a shader may use.
 - The values of a stage are the members of a struct the function of the stage takes or returns, each with its attribute:
 
@@ -877,7 +877,7 @@ The Metal Shading Language has a version for each Metal, under the same number. 
 | `msl-4.0` | Metal 4.0, macOS 26 | `-std=metal4.0` | `CS2X_METAL_4_0`, `CS2X_METAL_4_0_OR_GREATER` | nothing a shader of CS2X can use |
 | `msl-3.2` | Metal 3.2, macOS 15 | `-std=metal3.2` | `CS2X_METAL_3_2`, `CS2X_METAL_3_2_OR_GREATER` | nothing a shader of CS2X can use |
 | `msl-3.1` | Metal 3.1, macOS 14 | `-std=metal3.1` | `CS2X_METAL_3_1`, `CS2X_METAL_3_1_OR_GREATER` | nothing a shader of CS2X can use |
-| `msl-3.0` | Metal 3.0, macOS 13 | `-std=metal3.0` | `CS2X_METAL_3_0`, `CS2X_METAL_3_0_OR_GREATER` | nothing a shader of CS2X can use |
+| `msl-3.0` | Metal 3.0, macOS 13 | `-std=metal3.0` | `CS2X_METAL_3_0`, `CS2X_METAL_3_0_OR_GREATER` | a mesh and an amplification function ("Mesh and amplification functions") |
 | `msl-2.4` | Metal 2.4, macOS 12 | `-std=macos-metal2.4` | `CS2X_METAL_2_4`, `CS2X_METAL_2_4_OR_GREATER` | nothing a shader of CS2X can use |
 | `msl-2.3` | Metal 2.3, macOS 11 | `-std=macos-metal2.3` | `CS2X_METAL_2_3`, `CS2X_METAL_2_3_OR_GREATER` | `long` and `ulong` |
 | `msl-2.2` | Metal 2.2, macOS 10.15 | `-std=macos-metal2.2` | `CS2X_METAL_2_2`, `CS2X_METAL_2_2_OR_GREATER` | nothing a shader of CS2X can use |
@@ -888,7 +888,7 @@ The Metal Shading Language has a version for each Metal, under the same number. 
 
 - `msl-2.3` is the default, what `--compiler metal` has without `--arch` and with `--arch msl`: it is the first version with every type a shader of CS2X can use, and the language of the Metal of macOS 11, the oldest macOS CS2X has a platform for.
 - **There is no `msl-1.0`.** It is the language of the first Metal of iOS, which no Mac has, and CS2X has no platform of iOS. The versions are those a Mac has (`MTLLanguageVersion` of the macOS SDK), and the libraries are compiled for macOS.
-- No version has a `double` (CS2X1055). `long` and `ulong` are from `msl-2.3` on, `ReverseBits` from `msl-2.1` on and a domain function from `msl-1.2` on (CS2X1054), each with the version that has it.
+- No version has a `double` (CS2X1055). `long` and `ulong` are from `msl-2.3` on, `ReverseBits` from `msl-2.1` on, a domain function from `msl-1.2` on and a mesh and an amplification function from `msl-3.0` on (CS2X1054), each with the version that has it.
 - Every project of a build has `CS2X_METAL`, the symbol of its version, and `CS2X_METAL_<version>_OR_GREATER` for its version and every one before it: a build for `msl-2.4` has `CS2X_METAL_2_3_OR_GREATER` and not `CS2X_METAL_3_0_OR_GREATER`.
 - The source is the same in every version, and names none: what differs is what the analyzer lets a shader use, and what the compiler is told.
 
@@ -1284,6 +1284,137 @@ public class Triangles : Shader
 
 **What was tried.** Every compiler compiles the shaders of the tests (`Tests/Shaders/Tessellation`: a triangle, a quad, isolines and points, a patch that leaves the hull function with more control points than it had, an override, and a geometry function behind the domain function): fxc for HLSL 5.0 and 5.1, dxc for 6.0 and later for Direct3D and for Vulkan, glslang and the OpenGL driver for every version of GLSL and GLSL ES that tessellates, glslc, and Apple's compiler for MSL 1.2 to 4.1. The control points, the shape, the division and the turn of the metadata are compared with what fxc lists and with the SPIR-V of both languages, which `spirv-val` checks. **A patch was drawn on a device of every API that tessellates** (`Tests/Shaders/TessellationDraw`): the patch lies beside the target, only the domain function moves its vertices there, the hull function, the patch constant function and the domain function each leave a number in the color, and the pixel function halves one number of the color on the back of a triangle, so the pixel that is read back shows that every function ran with its constants, that the factors reach the domain function under the index they were written with, and which way the triangles turn. A triangle of three control points with `TriangleCW` and with `TriangleCCW` and a quad of four were drawn beside the same triangle without tessellation, on an Nvidia RTX 3060: with Direct3D 11 (both fxc) and Direct3D 12 (fxc, and dxc for HLSL 6.0 and 6.6), with Vulkan 1.0 to 1.3 from HLSL and Vulkan 1.0 to 1.4 from GLSL 4.20 to 4.60 and GLSL ES 3.10 and 3.20, under the validation layer, with OpenGL 4.0 to 4.6, and with OpenGL ES 3.1 and 3.2. A domain function of Metal was drawn with on an Apple M6 (MSL 1.2 to 4.1) and on an AMD Radeon Pro 580X (MSL 1.2 to 4.0), a triangle with every division and a quad, each with both turns, under the checks of Metal. Isolines and points were compiled and not drawn, and no shader with a geometry function behind a domain function was drawn with.
 
+### Mesh and amplification functions
+
+A shader may make its vertices itself, in place of reading them from the vertex buffers of a program. A **mesh function** runs in groups of threads, as a compute function does, and one group writes a small mesh: some vertices and the primitives made of them, which the pixel function is then drawn with. An **amplification function** may run in front of it, also in groups of threads: it decides how many groups of the mesh function run and hands them a struct of values. They are stages of all three shader targets, for the newest graphics APIs alone ("Which builds have mesh functions", below). The names are those of HLSL; Vulkan calls the amplification function a task shader and Metal an object function.
+
+```csharp
+// What the amplification function hands the mesh function.
+public struct Meshlets
+{
+    public Float4 Tint;
+    public uint Count;
+}
+
+// A vertex as the mesh function writes it and the pixel function reads it.
+[VertexOutPixelIn]
+public struct MeshVertex
+{
+    [Position] public Float4 Position;
+    [Color] public Float4 Color;
+}
+
+// What the mesh function writes once for a whole primitive.
+[PerPrimitive]
+public struct Flat
+{
+    [TexCoord(3)] public float Fade;
+}
+
+// What the pixel function reads: the values of a vertex, and those of the primitive by their semantics.
+[VertexOutPixelIn]
+public struct Seen
+{
+    [Position] public Float4 Position;
+    [Color] public Float4 Color;
+    [TexCoord(3)] public float Fade;
+}
+
+[ShaderEmit]
+public class Meshes : Shader
+{
+    public Scene Frame;
+
+    [Amplification(1, 1, 1)]
+    public void Amplify([GroupId] UInt3 group, ref Meshlets meshlets)
+    {
+        meshlets.Tint = new Float4(1f, 0.5f, 0.25f, 1f);
+        meshlets.Count = group.X + 1u;
+        DispatchMesh(1u, 1u, 1u);
+    }
+
+    [Mesh(3, 1, 1)]
+    public void Mesh([GroupIndex] uint index, in Meshlets meshlets,
+        [ArrayLength(64)] MeshVertex[] vertices, [ArrayLength(126)] UInt3[] triangles, [ArrayLength(126)] Flat[] primitives)
+    {
+        SetMeshOutputCounts(3u, 1u);
+
+        // Each of the three threads writes one vertex.
+        MeshVertex vertex;
+        vertex.Position = new Float4(index == 1u ? 3f : -1f, index == 2u ? 3f : -1f, 0.5f, 1f) + Frame.Shift;
+        vertex.Color = meshlets.Tint;
+        vertices[(int)index] = vertex;
+
+        if (index == 0u)
+        {
+            triangles[0] = new UInt3(0u, 1u, 2u);
+            Flat flat;
+            flat.Fade = Frame.Level;
+            primitives[0] = flat;
+        }
+    }
+
+    [Pixel]
+    public Float4 Pixel(Seen input)
+    {
+        return input.Color * input.Fade;
+    }
+}
+```
+
+A shader with a mesh function has a pixel function, optionally an amplification function, and no other stage: no vertex, hull, domain, geometry or compute function. An amplification function without a mesh function is an error. An override may leave the attributes to the method it overrides.
+
+- **`[Mesh(x, y, z)]` marks the mesh function and `[Amplification(x, y, z)]` the amplification function, and the three numbers are the threads of a group in each direction**, as for `[Compute]`. A group has 128 threads at most, which is what every graphics API with mesh functions takes. Both functions return nothing.
+- **The parameters of the mesh function** are known by their types, in any order:
+
+| Parameter | What it is | HLSL | GLSL | MSL |
+|---|---|---|---|---|
+| `[ArrayLength(n)] V[]` | the vertices the group writes: `V` is a struct marked `[VertexOutPixelIn]` with a `[Position]`, and `n`, 1 to 256, the most one group writes | `out vertices V vertices[n]` | `gl_MeshVerticesEXT[i].gl_Position` and an array for each other value (`out vec4 mo_COLOR0[];`) | `metal::mesh<...>`, `set_vertex` |
+| `[ArrayLength(n)] UInt3[]` or `UInt2[]` | the primitives: three numbers of vertices for a triangle, two for a line, and `n`, 1 to 256, the most one group writes | `out indices uint3 triangles[n]`, with `[outputtopology("triangle")]` or `"line"` | `gl_PrimitiveTriangleIndicesEXT[i]`, `gl_PrimitiveLineIndicesEXT[i]` | `set_index` |
+| `[ArrayLength(n)] P[]` (optional) | what is one for a whole primitive: `P` is a struct marked `[PerPrimitive]`, and `n` is the length of the primitives | `out primitives P primitives[n]` | `perprimitiveEXT out float mp_TEXCOORD3[];` | `set_primitive` |
+| `in T` (optional) | what the amplification function handed on: `T` is a struct of numbers, vectors, matrices, and arrays and structs of those | `in payload T name` | `taskPayloadSharedEXT T name;` | `const object_data T& name [[payload]]` |
+| `[DispatchThreadId] UInt3`, `[GroupThreadId] UInt3`, `[GroupId] UInt3`, `[GroupIndex] uint` (each optional) | the numbers a thread is told, as in a compute function ("Compute functions") | `SV_DispatchThreadID` and the like | `gl_GlobalInvocationID` and the like | `[[thread_position_in_grid]]` and the like |
+
+- **The arrays are only written, one whole element at a time, as a statement of its own**: `vertices[i] = vertex;`, `triangles[i] = new UInt3(a, b, c);`, `primitives[i] = flat;`. Nothing is read back from them, no field or number of an element is set alone, and the arrays are not handed to another function. Which thread writes which element is the shader's to decide; each element is written by one thread.
+- **`SetMeshOutputCounts(vertices, primitives)` says how many of each the group writes**, and what a thread writes beyond that is not drawn. A mesh function calls it exactly once, as a statement of its own body: not inside an `if` or a loop, and not in a function it calls. Every thread of the group has to say the same numbers.
+- **The length of the arrays is the most a group writes**, so the attribute names no such number, and **the type of the primitives says what is drawn**: `UInt3` triangles, `UInt2` lines.
+- **A struct marked `[PerPrimitive]` is what a mesh function writes once for a primitive.** Each field is a number or a vector with a semantic of its own (`[TexCoord(3)]`, `[Color(1)]`, `[Semantic("NAME")]`), no position, and no semantic a vertex of the function has. The pixel function reads one struct marked `[VertexOutPixelIn]`, as always; a field of it whose semantic is one of the primitive is the value of the primitive, the same for every pixel of it.
+- **The parameters of the amplification function** are a struct that is passed with `ref`, which is what it hands on (optional), and the four numbers a thread is told. The struct is one for the whole group: every thread writes into the same one, and the mesh function names the same struct with `in`. It is 16,384 bytes at most. Neither function hands the struct, or a part of it, to another function with `ref`, `out` or `in`.
+- **`DispatchMesh(x, y, z)` says how many groups of the mesh function run**, in each direction, and hands the struct on. An amplification function calls it exactly once, as the last statement of its own body. Zero in a direction runs none. Without an amplification function the program says how many groups run, when it draws.
+- **A mesh and an amplification function read constants, textures and buffers as a compute function does, and may write a buffer of elements and a texture**, also for Vulkan and for Metal, where a vertex function may not. No device has run one that writes (see "What was tried").
+- **What is written.** HLSL has the functions in `<Class>.hlsl`, the mesh function with `[numthreads]` and `[outputtopology]`, compiled as `ms_6_5` and later, and the amplification function with `[numthreads]`, compiled as `as_6_5` and later; what it hands on is a `groupshared` global, which is the fourth argument of the `DispatchMesh` of HLSL. GLSL has `<Class>.mesh` and `<Class>.task`, each with `#extension GL_EXT_mesh_shader : require` and `layout(local_size_x = ...) in;`; the mesh stage says `layout(triangles, max_vertices = 64, max_primitives = 126) out;`, an element is written by a function of the stage (`cs2x_set_vertex`, `cs2x_set_primitive`), `SetMeshOutputCounts` is `SetMeshOutputsEXT` and `DispatchMesh` is `EmitMeshTasksEXT`. Metal has `<Class>.mesh.metal` with `mesh_main`, marked `[[mesh, max_total_threads_per_threadgroup(n)]]`, which writes through a `metal::mesh` of the vertices, the primitives and the topology, and `<Class>.object.metal` with `object_main`, marked `[[object, ...]]`, where `DispatchMesh` is `set_threadgroups_per_grid` of the `mesh_grid_properties` Metal gives the function. Metal counts the vertices by itself, so `SetMeshOutputCounts` is `set_primitive_count` there.
+- **The HLSL of a build for Vulkan differs from the one for Direct3D in two places, and only in a shader with a `[PerPrimitive]` struct**: the fields of the primitive in what the pixel function reads have `[[vk::ext_decorate(5271)]]` (the decoration `PerPrimitiveEXT` of SPIR-V), and the pixel function `[[vk::ext_extension("SPV_EXT_mesh_shader")]]` and `[[vk::ext_capability(5283)]]`. dxc has no word of HLSL for them, and Vulkan does not take the module of the pixel stage without them.
+- **The file of the shader has a mesh stage and a pixel stage, and an amplification stage where the shader has the function.** Each of the two says the threads of its group (`GroupSizeX`, `GroupSizeY`, `GroupSizeZ`), and the mesh stage what it writes (`OutputPrimitive`: `Triangles` or `Lines`) and the most of it (`MaxVertices`, `MaxPrimitives`). `MaxPayloadSize` of the metadata is the bytes of what the amplification function hands on, 0 without one; a struct lies as its language lays it out, so the number differs between the targets. `VertexOutputs` are the values of a vertex and, behind them, those of a primitive. There are no `VertexInputs`.
+
+**What a program does to draw with one.** It draws no vertices: it says how many groups run.
+
+| Graphics API | The device | The pipeline | The draw |
+|---|---|---|---|
+| Direct3D 12 | `MeshShaderTier` of `D3D12_FEATURE_D3D12_OPTIONS7` is not `D3D12_MESH_SHADER_TIER_NOT_SUPPORTED` | a pipeline state stream with the amplification, the mesh and the pixel program (`ID3D12Device2::CreatePipelineState`), and no input layout | `ID3D12GraphicsCommandList6::DispatchMesh(x, y, z)` |
+| Vulkan | the extension `VK_EXT_mesh_shader` with the feature `meshShader`, and `taskShader` for an amplification function, turned on when the device is made | the stages `VK_SHADER_STAGE_TASK_BIT_EXT`, `VK_SHADER_STAGE_MESH_BIT_EXT` and `VK_SHADER_STAGE_FRAGMENT_BIT`, without a vertex input and an input assembly state | `vkCmdDrawMeshTasksEXT(x, y, z)` |
+| Metal | a device of `MTLGPUFamilyMetal3` | a `MTLMeshRenderPipelineDescriptor` with `objectFunction`, `meshFunction` and `fragmentFunction`, `payloadMemoryLength` (`MaxPayloadSize` of the metadata) and the most threads of a group of each function | `drawMeshThreadgroups:threadsPerObjectThreadgroup:threadsPerMeshThreadgroup:`, with the threads of a group as the metadata has them |
+
+The numbers of the draw are the groups of the amplification function, or those of the mesh function in a shader without one. **For Vulkan 1.3 and later a program also turns the feature `maintenance4` on** (every device of Vulkan 1.3 has it): `glslc` names the threads of a group of a mesh and a task module in the way SPIR-V 1.6 has (`LocalSizeId`), which a device takes only with that feature. The validation layer says so where it is missing.
+
+**Which builds have mesh functions.** A version or an API that has none is an error that names it (CS2X1054 for the version of a language, CS2X8001, CS2X9001 or CS2X9501 for the API):
+
+| Graphics API | Mesh and amplification functions | With |
+|---|---|---|
+| Direct3D 12 | on a device with mesh shaders: only with `--target-extension d3d-mesh-shader` | HLSL 6.5 and later with `dxc` |
+| Direct3D 8 to 11 | no | |
+| Vulkan 1.2 and later | on a device with the extension `VK_EXT_mesh_shader`: only with `--target-extension vulkan-mesh-shader` | HLSL 6.5 and later with `dxc` (Vulkan 1.2 and 1.3); GLSL 4.50 and 4.60 with `glslc` |
+| Vulkan 1.0 and 1.1 | no: the module of a mesh function is SPIR-V 1.4 or later, which the compilers write for Vulkan 1.2 and later | |
+| OpenGL, OpenGL ES | no, in any version: CS2X writes the mesh functions of GLSL for Vulkan alone, and GLSL ES has none | |
+| Metal 3.0 and later | yes, as mesh and object functions | MSL 3.0 and later |
+
+Metal has no `--target-extension`: every Mac with Apple silicon has mesh functions, and a Mac with older graphics hardware (not of `MTLGPUFamilyMetal3`) makes no pipeline of them, which a program asks the device before it loads the shader.
+
+**What is held to what every device with the feature takes** (CS2X1056 where the code analyzer sees it, else CS2X8001, CS2X9001 or CS2X9501), for every target alike, so that one shader is built for all three: 128 threads in a group, 256 vertices and 256 primitives from one group, and 16,384 bytes handed on. Those are the numbers of Direct3D 12 and what Vulkan promises with the extension. No `--target-extension` raises one of them. How many bytes the vertices and the primitives of a group take together is not counted: Direct3D 12 takes 32 KB, and Vulkan promises 32,768 bytes with the extension.
+
+**Not built yet**, each for a later step: points as primitives, a primitive that is dropped (`SV_CullPrimitive`), the number, the layer and the viewport of a primitive (`SV_PrimitiveID`, `SV_RenderTargetArrayIndex`, `SV_ViewportArrayIndex` in a `[PerPrimitive]` struct), and an array that is written at one field of an element.
+
+**What was tried.** Every compiler compiles the shaders of the tests (`Tests/Shaders/Mesh`: a mesh function with an amplification function and values of a primitive, an override, lines, and a group of threads in two directions that reads a buffer of elements): dxc for HLSL 6.5 and later, for Direct3D 12 and for Vulkan 1.2 and 1.3, glslc for GLSL 4.50 and 4.60, and Apple's compiler for MSL 3.0 to 4.1. The threads of a group, the topology, the most vertices and primitives, the locations and which values are of a primitive are compared with the SPIR-V of both languages, which `spirv-val` checks. **A mesh was drawn on a device of every API that has mesh functions** (`Tests/Shaders/MeshDraw`): no vertex is given, the three threads of one group each write a corner of a triangle that lies beside the target until a constant moves it there, the amplification function hands on a tint it read from a constant buffer, a loose constant and a number made of its group, the mesh function writes two values for the primitive, and the pixel function puts all of it into the color, so the pixel that is read back shows that each function ran with its constants, that what is handed on arrives, and that the values of a primitive reach the pixel function. The same was drawn with a mesh function alone. On an Nvidia RTX 3060: Direct3D 12 with HLSL 6.5 to 6.8, Vulkan 1.2 and 1.3 from HLSL 6.5 and 6.8, and Vulkan 1.2 to 1.4 from GLSL 4.50 and 4.60, under the validation layer. On an Apple M6: MSL 3.0 to 4.1 under the checks of Metal, and what Metal reports about the object, the mesh and the pixel function of every mesh shader of the tests (the buffers, the place of each constant, and the size of what is handed on) is what the metadata says. The AMD Radeon Pro 580X of the other test Mac has no mesh functions. Lines were compiled and not drawn, and **no mesh and no amplification function that writes a buffer or a texture was run on a device**: the compilers of all three targets take one that writes a buffer.
+
 ### Graphics APIs
 
 `--target` names the graphics API a shader build is for, always with its version. The version says which versions of the shader language the API takes, so a shader that is built for an API runs on every device and driver of that API. `cs2x targets` prints the same table.
@@ -1424,6 +1555,8 @@ There are three kinds, and `cs2x targets` lists them all.
 | `vulkan-int64` | `hlsl` with `dxc` | `long`, `ulong` | `shaderInt64`, the same way |
 | `vulkan-geometry` | `hlsl` with `dxc`, and `glsl` with `glslc` | a geometry function (`[Geometry]`; "Geometry functions") | `geometryShader`, the same way |
 | `vulkan-tessellation` | `hlsl` with `dxc`, and `glsl` with `glslc` | a hull and a domain function (`[Hull]`, `[PatchConstant]`, `[Domain]`; "Hull and domain functions") | `tessellationShader`, the same way |
+| `d3d-mesh-shader` | `hlsl`, Direct3D 12 with HLSL 6.5 and later | a mesh and an amplification function (`[Mesh]`, `[Amplification]`; "Mesh and amplification functions") | `MeshShaderTier` of `D3D12_FEATURE_D3D12_OPTIONS7` |
+| `vulkan-mesh-shader` | Vulkan 1.2 and later: `hlsl` with `dxc`, HLSL 6.5 and later, and `glsl` with `glslc`, GLSL 4.50 and 4.60 | a mesh and an amplification function, the same | the extension `VK_EXT_mesh_shader` with its features `meshShader` and `taskShader`, which the program turns on when it makes the device. The GLSL asks for `GL_EXT_mesh_shader` |
 
 - **They are the limits of GLSL ES 1.00.** Appendix A of its specification ("Limitations for ES 2.0") lists what OpenGL ES 2.0 hardware may refuse, and lets hardware take more "without the use of an extension": the language has no word for it, so CS2X has. WebGL 1 refuses all of it, and OpenGL ES 2.0 hardware may; the drivers of a desktop and glslang take all of it. A shader for WebGL 1 is built without these extensions.
 - **The errors are of the build, not of the code analyzers**: the same C# is built for versions that have all of it always, so nothing is reported while the code is written. A build for `glsl-es-1.00` reports every use at once, each with its file and line (CS2X9001), and nothing is written:

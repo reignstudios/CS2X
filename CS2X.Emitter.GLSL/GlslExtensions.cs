@@ -88,6 +88,9 @@ public static class GlslExtensions
     /// <summary>A hull and a domain function in a shader for Vulkan: the feature tessellationShader of a device. OpenGL 4.0 and later tessellate always.</summary>
     public const string VulkanTessellation = "vulkan-tessellation";
 
+    /// <summary>A mesh and an amplification function in a shader for Vulkan: the extension VK_EXT_mesh_shader of a device. OpenGL and OpenGL ES have none.</summary>
+    public const string VulkanMeshShader = "vulkan-mesh-shader";
+
     /// <summary>A geometry function in a shader for Vulkan: the feature geometryShader of a device. OpenGL 3.2 and later run one always.</summary>
     public const string VulkanGeometry = "vulkan-geometry";
 
@@ -118,7 +121,10 @@ public static class GlslExtensions
         new TargetExtension(VulkanDouble, "'double', which a Vulkan device computes with only where it has the feature shaderFloat64") { Apis = new[] { "vulkan" }, Elsewhere = "OpenGL 4.0 and later compute with doubles always, and no version of OpenGL ES does" },
         new TargetExtension(VulkanGeometry, "a geometry function ([Geometry]), which a Vulkan device runs only where it has the feature geometryShader") { Apis = new[] { "vulkan" }, Elsewhere = "OpenGL 3.2 and later and OpenGL ES 3.2 run a geometry function always" },
         new TargetExtension(VulkanTessellation, "a hull function and a domain function ([Hull], [Domain]), which a Vulkan device runs only where it has the feature tessellationShader") { Apis = new[] { "vulkan" }, Elsewhere = "OpenGL 4.0 and later and OpenGL ES 3.2 run a hull and a domain function always" },
+        new TargetExtension(VulkanMeshShader, "a mesh function and an amplification function ([Mesh], [Amplification]), which a Vulkan device runs only where it has the extension VK_EXT_mesh_shader") { Standards = MeshStandards, StandardsText = "glsl-4.50 and glsl-4.60", Apis = new[] { "vulkan" }, Elsewhere = "GLSL has mesh functions from 4.50 on and GLSL ES has none, and CS2X writes none for OpenGL and OpenGL ES" },
     };
+
+    private static string[] MeshStandards => new[] { "glsl-4.50", "glsl-4.60" };
 
     /// <summary>The extension of a name, or null.</summary>
     public static TargetExtension? Find(string name) => All.FirstOrDefault(each => string.Equals(each.Name, name, StringComparison.OrdinalIgnoreCase));

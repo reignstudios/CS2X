@@ -731,7 +731,9 @@ public sealed class TargetTests
             "  --target-extension vulkan-double       'double', which a Vulkan device computes with only where it has the feature shaderFloat64; for Vulkan alone\n" +
             "  --target-extension vulkan-int64        'long' and 'ulong', which a Vulkan device computes with only where it has the feature shaderInt64; for Vulkan alone\n" +
             "  --target-extension vulkan-geometry     a geometry function ([Geometry]), which a Vulkan device runs only where it has the feature geometryShader; for Vulkan alone\n" +
-            "  --target-extension vulkan-tessellation a hull function and a domain function ([Hull], [Domain]), which a Vulkan device runs only where it has the feature tessellationShader; for Vulkan alone\n", targets.Output);
+            "  --target-extension vulkan-tessellation a hull function and a domain function ([Hull], [Domain]), which a Vulkan device runs only where it has the feature tessellationShader; for Vulkan alone\n" +
+            "  --target-extension d3d-mesh-shader     a mesh function and an amplification function ([Mesh], [Amplification]), which a Direct3D 12 device runs only where it has mesh shaders (MeshShaderTier); for Direct3D with hlsl-6.5 and later alone\n" +
+            "  --target-extension vulkan-mesh-shader  a mesh function and an amplification function ([Mesh], [Amplification]), which a Vulkan device runs only where it has the extension VK_EXT_mesh_shader; for Vulkan with hlsl-6.5 and later alone\n", targets.Output);
         Assert.Contains("\nFor the target glsl, --target-extension <name>[,<name>...] turns on what a build leaves off until it is named, because not every implementation has it:\n" +
             "  --target-extension gles-dynamic-loop   a 'for' loop that is not one counter, declared in its header with a constant, compared with a constant and stepped by a constant; for glsl-es-1.00 alone\n" +
             "  --target-extension gles-while-loop     'while' and 'do' loops; for glsl-es-1.00 alone\n" +
@@ -747,8 +749,9 @@ public sealed class TargetTests
             "  --target-extension opengl-gpu-shader4  the operators on the bits of an integer, SV_VertexID, SV_InstanceID and Load, by GL_EXT_gpu_shader4; for glsl-1.10, glsl-1.20 alone\n" +
             "  --target-extension vulkan-double       'double', which a Vulkan device computes with only where it has the feature shaderFloat64; for Vulkan alone\n" +
             "  --target-extension vulkan-geometry     a geometry function ([Geometry]), which a Vulkan device runs only where it has the feature geometryShader; for Vulkan alone\n" +
-            "  --target-extension vulkan-tessellation a hull function and a domain function ([Hull], [Domain]), which a Vulkan device runs only where it has the feature tessellationShader; for Vulkan alone\n", targets.Output);
-        Assert.Equal(2 + 6 + 15, targets.Output.Split("--target-extension").Length - 1);
+            "  --target-extension vulkan-tessellation a hull function and a domain function ([Hull], [Domain]), which a Vulkan device runs only where it has the feature tessellationShader; for Vulkan alone\n" +
+            "  --target-extension vulkan-mesh-shader  a mesh function and an amplification function ([Mesh], [Amplification]), which a Vulkan device runs only where it has the extension VK_EXT_mesh_shader; for Vulkan with glsl-4.50 and glsl-4.60 alone\n", targets.Output);
+        Assert.Equal(2 + 8 + 16, targets.Output.Split("--target-extension").Length - 1);
         Assert.Contains("\nFor the target hlsl, --target names the graphics API the shaders are compiled for, always with its version, which says what --arch it takes:\n  --target d3d-8        Direct3D 8: hlsl-1.1; without --arch: hlsl-1.1; only when it is named\n  --target d3d-8.1      Direct3D 8.1: hlsl-1.1, hlsl-1.2, hlsl-1.3, hlsl-1.4; without --arch: hlsl-1.4; only when it is named\n  --target d3d-9        Direct3D 9: hlsl-1.1, hlsl-1.2, hlsl-1.3, hlsl-1.4, hlsl-2.0, hlsl-2.b, hlsl-2.a, hlsl-3.0; without --arch: hlsl-3.0\n  --target d3d-10       Direct3D 10: hlsl-4.0; without --arch: hlsl-4.0\n", targets.Output);
         Assert.Contains("\n  --target gles-3.0     OpenGL ES 3.0: glsl-es-1.00, glsl-es-3.00; without --arch: glsl-es-3.00\n", targets.Output);
         Assert.Contains("\n  --target vulkan-1.4   Vulkan 1.4: glsl-4.20, glsl-4.30, glsl-4.40, glsl-4.50, glsl-4.60, glsl-es-3.10, glsl-es-3.20; without --arch: glsl-4.50\n", targets.Output);

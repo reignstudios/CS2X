@@ -122,6 +122,8 @@ internal sealed partial class GlDriver : IDisposable
     /// context: no graphics hardware with a driver, a session without a desktop, or a driver
     /// without that version.
     /// </summary>
+    private static readonly object ContextGate = new();
+
     public static T? Run<T>(bool es, int major, int minor, Func<GlDriver, T> work, out string? unavailable) where T : class
     {
         if (!OperatingSystem.IsWindows())
@@ -137,8 +139,21 @@ internal sealed partial class GlDriver : IDisposable
         {
             try
             {
-                using GlDriver? driver = Create(es, major, minor, out reason);
-                if (driver != null) result = work(driver);
+                // One context is made, and one is given back, at a time: the test classes run side by side, and the driver was seen to
+                // end the whole test run with an access violation in ChoosePixelFormat when two threads made their first context at once.
+                GlDriver? driver;
+                lock (ContextGate) driver = Create(es, major, minor, out reason);
+                try
+                {
+                    if (driver != null) result = work(driver);
+                }
+                finally
+                {
+                    if (driver != null)
+                    {
+                        lock (ContextGate) driver.Dispose();
+                    }
+                }
             }
             catch (Exception exception)
             {

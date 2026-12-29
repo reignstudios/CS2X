@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- MeshDraw: the shaders the tests draw with on a device by a mesh function: one with an amplification function in front of it, and one alone. The test computes the color of the pixel from this C#. -->
+
+</Project>

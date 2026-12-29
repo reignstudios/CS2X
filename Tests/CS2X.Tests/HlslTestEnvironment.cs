@@ -79,6 +79,26 @@ internal static class HlslTestEnvironment
         });
     }
 
+    /// <summary>
+    /// A shader project a test writes itself, under artifacts/tests/hlsl/written: one source
+    /// file with the settings of the shader projects of the tests. What the helpers here take
+    /// as the project <paramref name="name"/> from then on.
+    /// </summary>
+    public static string WrittenProject(string name, string source)
+    {
+        return Changed.GetOrAdd(name, _ =>
+        {
+            string directory = Path.Combine(ArtifactsDirectory, "written", name);
+            if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+            Directory.CreateDirectory(directory);
+            File.WriteAllText(Path.Combine(directory, name + ".csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\">\n</Project>\n");
+            File.WriteAllText(Path.Combine(directory, "Shaders.cs"), source);
+            File.WriteAllText(Path.Combine(directory, "Directory.Build.props"),
+                File.ReadAllText(Path.Combine(ShadersDirectory, "Directory.Build.props")).Replace(@"$(MSBuildThisFileDirectory)..\..\", TestEnvironment.RepositoryRoot + Path.DirectorySeparatorChar));
+            return directory;
+        });
+    }
+
     private static string Folder(string project, string standard, ShaderApi api = ShaderApi.Direct3D)
     {
         // The folders of Direct3D are named as they were before there was another API.
@@ -108,12 +128,25 @@ internal static class HlslTestEnvironment
         if (project.StartsWith("Geometry", StringComparison.Ordinal) && vulkan) extensions.Add(HlslExtensions.VulkanGeometry);
         // A hull and a domain function, which Vulkan runs only on a device that has the feature. One shader of the project has a geometry function behind them.
         if (project.StartsWith("Tessellation", StringComparison.Ordinal) && vulkan) extensions.AddRange(new[] { HlslExtensions.VulkanGeometry, HlslExtensions.VulkanTessellation });
+        // A mesh and an amplification function, which Direct3D 12 and Vulkan run only on a device that has the feature.
+        // (The name is for the versions with mesh functions alone, and so is not given to a build for an older one, which the analyzer refuses.)
+        if (IsOfMeshFunctions(project) && (version.Major > 6 || (version.Major == 6 && version.Minor >= 5))) extensions.Add(vulkan ? HlslExtensions.VulkanMeshShader : HlslExtensions.Direct3DMeshShader);
         return extensions;
     }
+
+    /// <summary>True for the projects with mesh functions (Mesh, MeshDraw and what a test makes of them, "Mesh-..."): they are built for Vulkan 1.2, the first with mesh functions.</summary>
+    public static bool IsOfMeshFunctions(string project) => project.StartsWith("Mesh", StringComparison.Ordinal);
+
+    /// <summary>The first version of HLSL with mesh functions.</summary>
+    public const string MeshStandardName = "hlsl-6.5";
+
+    /// <summary>The first Vulkan with mesh functions, as the HLSL target has it.</summary>
+    public static GraphicsApi MeshVulkan => HlslCompiler.GraphicsApis.Single(each => each.Name == "vulkan-1.2");
 
     private static HlslEmitterOptions Options(string project, string standard, ShaderApi api)
     {
         var options = new HlslEmitterOptions { Standard = Find(standard), Api = api };
+        if (IsOfMeshFunctions(project) && api == ShaderApi.Vulkan) options.ApiVersion = MeshVulkan;
         foreach (string extension in Extensions(project, standard, api)) options.Extensions.Add(extension);
         return options;
     }
@@ -211,12 +244,12 @@ internal static class HlslTestEnvironment
     {
         HlslShaderOutput output = Shader(project, shader, standard);
         var version = new HlslVersion(Find(standard));
-        string profile = stage switch { ShaderStage.Vertex => version.VertexProfile, ShaderStage.Pixel => version.PixelProfile, ShaderStage.Geometry => version.GeometryProfile, ShaderStage.Hull => version.HullProfile, ShaderStage.Domain => version.DomainProfile, _ => version.ComputeProfile };
+        string profile = stage switch { ShaderStage.Vertex => version.VertexProfile, ShaderStage.Pixel => version.PixelProfile, ShaderStage.Geometry => version.GeometryProfile, ShaderStage.Hull => version.HullProfile, ShaderStage.Domain => version.DomainProfile, ShaderStage.Mesh => version.MeshProfile, ShaderStage.Amplification => version.AmplificationProfile, _ => version.ComputeProfile };
         string? compiler = HlslToolchain.CompilerFor(profile);
         Assert.SkipWhen(compiler == null, HlslToolchain.MissingMessage(profile));
 
         ShaderStageInfo info = Assert.Single(output.Metadata.Stages, each => each.Stage == stage);
-        string name = Path.Combine(Path.GetDirectoryName(output.SourceFile)!, shader + (stage switch { ShaderStage.Vertex => ".vs", ShaderStage.Pixel => ".ps", ShaderStage.Geometry => ".gs", ShaderStage.Hull => ".hs", ShaderStage.Domain => ".ds", _ => ".cs" }) + ".listing");
+        string name = Path.Combine(Path.GetDirectoryName(output.SourceFile)!, shader + (stage switch { ShaderStage.Vertex => ".vs", ShaderStage.Pixel => ".ps", ShaderStage.Geometry => ".gs", ShaderStage.Hull => ".hs", ShaderStage.Domain => ".ds", ShaderStage.Mesh => ".ms", ShaderStage.Amplification => ".as", _ => ".cs" }) + ".listing");
         var build = new HlslStageBuild(output.SourceFile, profile, info.EntryPoint, name + ".compiled") { ListingFile = name + ".txt" };
         ProcessResult result = HlslToolchain.Compile(compiler!, build);
         Assert.True(result.Success, result.CommandLine + "\n" + result.Output);

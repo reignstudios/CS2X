@@ -155,7 +155,12 @@ namespace CS2X.Tests
                 text.Length--;
                 text.Append('\n');
             }
-            if (metadata.MaxPayloadSize != 0 || metadata.MaxAttributeSize != 0)
+            // The size of a payload is what an amplification function hands the mesh function in a shader with one, and what rays carry in a shader of ray tracing functions.
+            if (metadata.MaxPayloadSize != 0 && metadata.TryGetStage(ShaderStage.Amplification, out _) && !metadata.TryGetStage(ShaderStage.RayGeneration, out _))
+            {
+                text.Append("handed to the mesh function: ").Append(Number(metadata.MaxPayloadSize)).Append(" bytes\n");
+            }
+            else if (metadata.MaxPayloadSize != 0 || metadata.MaxAttributeSize != 0)
             {
                 text.Append("rays: payload of at most ").Append(Number(metadata.MaxPayloadSize)).Append(" bytes, attributes of at most ").Append(Number(metadata.MaxAttributeSize)).Append(" bytes\n");
             }
