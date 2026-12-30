@@ -412,8 +412,8 @@ public sealed class GlslCommandLineTests
     }
 
     private const string OnlyEs100 = ": only the specification of GLSL ES 1.00 lets graphics hardware refuse that (its appendix A), and every other version of GLSL and of GLSL ES has it without an extension.\n";
-    private const string GlslList = "gles-dynamic-loop, gles-while-loop, gles-dynamic-index, gles-derivatives, gles-texture-lod, gles-frag-depth, gles-draw-buffers, gles-texture-3d, gles-geometry, gles-tessellation, opengl-texture-lod, opengl-gpu-shader4, vulkan-double, vulkan-geometry, vulkan-tessellation, vulkan-mesh-shader, vulkan-ray-query, vulkan-ray-tracing";
-    private const string HlslList = "d3d-double, d3d-int64, vulkan-double, vulkan-int64, vulkan-geometry, vulkan-tessellation, d3d-mesh-shader, vulkan-mesh-shader, d3d-ray-tracing, vulkan-ray-query, vulkan-ray-tracing, d3d-work-graphs";
+    private const string GlslList = "gles-dynamic-loop, gles-while-loop, gles-dynamic-index, gles-derivatives, gles-texture-lod, gles-frag-depth, gles-draw-buffers, gles-texture-3d, gles-geometry, gles-tessellation, opengl-texture-lod, opengl-gpu-shader4, vulkan-double, vulkan-geometry, vulkan-tessellation, vulkan-mesh-shader, vulkan-ray-query, vulkan-ray-tracing, vulkan-vertex-stores, vulkan-fragment-stores, opengl-vertex-storage";
+    private const string HlslList = "d3d-double, d3d-int64, vulkan-double, vulkan-int64, vulkan-geometry, vulkan-tessellation, d3d-mesh-shader, vulkan-mesh-shader, d3d-ray-tracing, vulkan-ray-query, vulkan-ray-tracing, d3d-work-graphs, vulkan-vertex-stores, vulkan-fragment-stores";
     private const string WithExtensions = "The targets with extensions are: hlsl (--compiler fxc or dxc) with " + HlslList + "; glsl (--compiler driver or glslc) with " + GlslList + ".\n";
     private const string ExtensionList = "The extensions of the target glsl are: " + GlslList + ".\n";
 

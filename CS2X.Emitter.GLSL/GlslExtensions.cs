@@ -103,6 +103,21 @@ public static class GlslExtensions
     /// <summary>double in a shader for Vulkan: the feature shaderFloat64 of a device. OpenGL 4.0 and later have doubles always.</summary>
     public const string VulkanDouble = "vulkan-double";
 
+    /// <summary>A vertex, a hull, a domain or a geometry function that uses a buffer or a texture the shader writes, in a shader for Vulkan: the feature vertexPipelineStoresAndAtomics of a device.</summary>
+    public const string VulkanVertexStores = "vulkan-vertex-stores";
+
+    /// <summary>A pixel function that uses a buffer or a texture the shader writes, in a shader for Vulkan: the feature fragmentStoresAndAtomics of a device.</summary>
+    public const string VulkanFragmentStores = "vulkan-fragment-stores";
+
+    /// <summary>
+    /// A vertex, a hull, a domain or a geometry function that uses a buffer of elements or a
+    /// texture the shader writes, in a shader for OpenGL. It is no extension of OpenGL: the least
+    /// a device may have of shader storage blocks and of image uniforms in those functions is 0
+    /// (GL_MAX_VERTEX_SHADER_STORAGE_BLOCKS, GL_MAX_VERTEX_IMAGE_UNIFORMS and those of the other
+    /// three stages), so a program asks the device.
+    /// </summary>
+    public const string OpenGLVertexStorage = "opengl-vertex-storage";
+
     private static readonly string[] Old = { "glsl-1.10", "glsl-1.20" };
 
     private const string GlesElsewhere = "GLSL ES has it without an extension from 3.00 on, and GLSL has it always";
@@ -130,6 +145,9 @@ public static class GlslExtensions
         new TargetExtension(VulkanMeshShader, "a mesh function and an amplification function ([Mesh], [Amplification]), which a Vulkan device runs only where it has the extension VK_EXT_mesh_shader") { Standards = MeshStandards, StandardsText = "glsl-4.50 and glsl-4.60", Apis = new[] { "vulkan" }, Elsewhere = "GLSL has mesh functions from 4.50 on and GLSL ES has none, and CS2X writes none for OpenGL and OpenGL ES" },
         new TargetExtension(VulkanRayQuery, "a ray a function traces itself (RayQuery, RaytracingAccelerationStructure), which a Vulkan device does only where it has the extensions VK_KHR_ray_query and VK_KHR_acceleration_structure") { Standards = new[] { "glsl-4.60" }, StandardsText = "glsl-4.60", Apis = new[] { "vulkan" }, Elsewhere = "GLSL has ray queries in 4.60 and GLSL ES has none, and OpenGL and OpenGL ES trace no rays" },
         new TargetExtension(VulkanRayTracing, "the stages of ray tracing ([RayGeneration], [Miss], [ClosestHit], [AnyHit], [Intersection], [Callable]), which a Vulkan device runs only where it has the extensions VK_KHR_ray_tracing_pipeline and VK_KHR_acceleration_structure") { Standards = new[] { "glsl-4.60" }, StandardsText = "glsl-4.60", Apis = new[] { "vulkan" }, Elsewhere = "GLSL has the stages of ray tracing in 4.60 and GLSL ES has none, and OpenGL and OpenGL ES trace no rays" },
+        new TargetExtension(VulkanVertexStores, "a vertex, a hull, a domain or a geometry function that uses a buffer or a texture the shader writes, which a Vulkan device takes only where it has the feature vertexPipelineStoresAndAtomics") { Apis = new[] { "vulkan" }, Elsewhere = "the name for OpenGL is " + OpenGLVertexStorage + ", and OpenGL ES has none" },
+        new TargetExtension(VulkanFragmentStores, "a pixel function that uses a buffer or a texture the shader writes, which a Vulkan device takes only where it has the feature fragmentStoresAndAtomics") { Apis = new[] { "vulkan" }, Elsewhere = "OpenGL 4.3 and later let a pixel function use them always, and OpenGL ES has no name for it" },
+        new TargetExtension(OpenGLVertexStorage, "a vertex, a hull, a domain or a geometry function that uses a buffer of elements or a texture the shader writes, which an OpenGL device takes only where it has some for that function (GL_MAX_VERTEX_SHADER_STORAGE_BLOCKS, GL_MAX_VERTEX_IMAGE_UNIFORMS and those of the other stages may be 0)") { Apis = new[] { "opengl" }, Elsewhere = "the name for Vulkan is " + VulkanVertexStores + ", and OpenGL ES has none" },
     };
 
     private static string[] MeshStandards => new[] { "glsl-4.50", "glsl-4.60" };

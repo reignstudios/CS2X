@@ -54,6 +54,12 @@ public static class HlslExtensions
     /// <summary>The nodes of a work graph for Direct3D 12: the work graphs of a device (WorkGraphsTier).</summary>
     public const string Direct3DWorkGraphs = "d3d-work-graphs";
 
+    /// <summary>A vertex, a hull, a domain or a geometry function that uses a buffer or a texture the shader writes, for Vulkan: the feature vertexPipelineStoresAndAtomics of a device. Direct3D 12 lets them write always.</summary>
+    public const string VulkanVertexStores = "vulkan-vertex-stores";
+
+    /// <summary>A pixel function that uses a buffer or a texture the shader writes, for Vulkan: the feature fragmentStoresAndAtomics of a device. Direct3D 11 and later let it write always.</summary>
+    public const string VulkanFragmentStores = "vulkan-fragment-stores";
+
     private static string[] From(int major) => LanguageStandards.All.OfType<HlslStandard>().Where(each => each.Major >= major).Select(each => each.Name).ToArray();
 
     private static string[] FromVersion(int major, int minor) => LanguageStandards.All.OfType<HlslStandard>().Where(each => each.Major > major || (each.Major == major && each.Minor >= minor)).Select(each => each.Name).ToArray();
@@ -108,6 +114,14 @@ public static class HlslExtensions
         new TargetExtension(Direct3DWorkGraphs, "the nodes of a work graph ([Node]), which a Direct3D 12 device runs only where it has work graphs (WorkGraphsTier)")
         {
             Apis = new[] { "d3d" }, Standards = FromVersion(6, 8), StandardsText = "hlsl-6.8 and later", Elsewhere = "HLSL has no work graphs before 6.8, and Vulkan has none"
+        },
+        new TargetExtension(VulkanVertexStores, "a vertex, a hull, a domain or a geometry function that uses a buffer or a texture the shader writes, which a Vulkan device takes only where it has the feature vertexPipelineStoresAndAtomics")
+        {
+            Apis = new[] { "vulkan" }, Elsewhere = "Direct3D 12 lets those functions write always, and Direct3D 11 never"
+        },
+        new TargetExtension(VulkanFragmentStores, "a pixel function that uses a buffer or a texture the shader writes, which a Vulkan device takes only where it has the feature fragmentStoresAndAtomics")
+        {
+            Apis = new[] { "vulkan" }, Elsewhere = "Direct3D 11 and later let a pixel function write always"
         }
     };
 

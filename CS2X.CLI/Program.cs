@@ -1902,7 +1902,7 @@ public static class Program
                 string forVersions = extension.StandardsText ?? string.Join(", ", versions);
                 string[] apis = extension.Apis.Select(family => target.GraphicsApis.FirstOrDefault(api => api.Family == family) is { FamilyDescription.Length: > 0 } api ? api.FamilyDescription : family).ToArray();
                 string[] its = (apis.Length > 0 ? new[] { string.Join(", ", apis) } : Array.Empty<string>()).Concat(versions.Length > 0 ? new[] { forVersions } : Array.Empty<string>()).ToArray();
-                Console.WriteLine($"  {(BuildSelection.ExtensionOption + " " + extension.Name).PadRight(39)}{extension.Description}{(its.Length > 0 ? $"; for {string.Join(" with ", its)} alone" : "")}");
+                Console.WriteLine($"  {(BuildSelection.ExtensionOption + " " + extension.Name + " ").PadRight(39)}{extension.Description}{(its.Length > 0 ? $"; for {string.Join(" with ", its)} alone" : "")}");
             }
         }
         Console.WriteLine();

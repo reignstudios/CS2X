@@ -590,11 +590,11 @@ public class ShaderGeometryTests
         Assert.Contains("Shader 'Demo.Bent': the geometry function uses the buffer 'Counts', which a shader writes. Direct3D 11 lets a pixel function write and no geometry function (that came with Direct3D 11.1); " +
             "a geometry function writes in a build for Direct3D 12 (--target d3d-12).", HlslError("Geometry-writes", "hlsl-5.0"));
         Assert.Contains("Shader 'Demo.Bent': the geometry function uses the buffer 'Counts', which a shader writes. Vulkan lets a geometry function use one only on a device with the feature vertexPipelineStoresAndAtomics, " +
-            "which not all graphics hardware has, and CS2X has no extension for it yet.", HlslError("Geometry-writes", "hlsl-6.0", ShaderApi.Vulkan));
+            "which not all graphics hardware has. A buffer the function only reads is a StructuredBuffer, which every device takes. To build it as it is, add '--target-extension vulkan-vertex-stores', which builds it for the devices that have the feature: the program has to ask the device for it.", HlslError("Geometry-writes", "hlsl-6.0", ShaderApi.Vulkan));
         Assert.Contains("Shader 'Demo.Bent': the geometry function uses the buffer 'Counts', which a shader writes. Vulkan lets a geometry function use one only on a device with the feature vertexPipelineStoresAndAtomics, ",
             GlslError("Geometry-writes", GlslTestEnvironment.VulkanVersionName, ShaderApi.Vulkan));
-        Assert.Contains("Shader 'Demo.Bent': the geometry function uses the buffer 'Counts'. OpenGL promises a buffer of elements (a shader storage block) to a pixel function and not to a geometry function, where a device may have none, " +
-            "and CS2X has no extension for it yet.", GlslError("Geometry-writes", "glsl-4.30"));
+        Assert.Contains("Shader 'Demo.Bent': the geometry function uses the buffer 'Counts'. OpenGL promises a buffer of elements (a shader storage block) to a pixel function and not to a geometry function, where a device may have none (GL_MAX_GEOMETRY_SHADER_STORAGE_BLOCKS may be 0). " +
+            "To build it as it is, add '--target-extension opengl-vertex-storage', which builds it for the devices that have some: the program has to ask the device.", GlslError("Geometry-writes", "glsl-4.30"));
 
         // Direct3D 12 lets every function write.
         var twelve = new HlslEmitterOptions { Standard = HlslTestEnvironment.Find("hlsl-5.1"), ApiVersion = HlslCompiler.GraphicsApis.First(api => api.Name == "d3d-12") };
@@ -609,8 +609,8 @@ public class ShaderGeometryTests
         Assert.True(HlslTestEnvironment.Transpile("Geometry-reads", "hlsl-5.0").Success);
         Assert.True(HlslTestEnvironment.Transpile("Geometry-reads", "hlsl-6.0", ShaderApi.Vulkan).Success);
         Assert.NotNull(GlslTestEnvironment.Transpile("Geometry-reads", GlslTestEnvironment.VulkanVersionName, ShaderApi.Vulkan).Emit);
-        Assert.Contains("Shader 'Demo.Bent': the geometry function uses the buffer 'Pulls'. OpenGL promises a buffer of elements (a shader storage block) to a pixel function and not to a geometry function, where a device may have none, " +
-            "and CS2X has no extension for it yet.", GlslError("Geometry-reads", "glsl-4.30"));
+        Assert.Contains("Shader 'Demo.Bent': the geometry function uses the buffer 'Pulls'. OpenGL promises a buffer of elements (a shader storage block) to a pixel function and not to a geometry function, where a device may have none (GL_MAX_GEOMETRY_SHADER_STORAGE_BLOCKS may be 0). " +
+            "To build it as it is, add '--target-extension opengl-vertex-storage', which builds it for the devices that have some: the program has to ask the device.", GlslError("Geometry-reads", "glsl-4.30"));
     }
 
     /// <summary>A geometry function reads a texture as a vertex function does, at a level it names or texel by texel, and the metadata says that the stage reads it.</summary>

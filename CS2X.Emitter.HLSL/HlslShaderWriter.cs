@@ -1557,8 +1557,9 @@ internal sealed partial class HlslShaderWriter
     ///
     /// Vulkan lets a vertex function and a pixel function write only on a device with a feature
     /// for it (vertexPipelineStoresAndAtomics, fragmentStoresAndAtomics), and with what a
-    /// function could write it may not even read there. No extension of the target names those
-    /// features yet, so both are refused.
+    /// function could write it may not even read there. Each feature is an extension of the
+    /// target (vulkan-vertex-stores, vulkan-fragment-stores), and without its name the use is
+    /// refused.
     /// </summary>
     /// <summary>The first of the stages before the pixel stage that is among these, in words.</summary>
     private static string StageWord(ShaderStages stages)
@@ -1578,11 +1579,15 @@ internal sealed partial class HlslShaderWriter
         {
             string what = field.Kind == FieldKind.Image ? "the texture" : "the buffer";
             const ShaderStages BeforePixel = ShaderStages.Vertex | ShaderStages.Hull | ShaderStages.Domain | ShaderStages.Geometry;
-            if (_api == ShaderApi.Vulkan && (field.Stages & (BeforePixel | ShaderStages.Pixel)) != 0)
+            // Each of the two features is an extension of the target: a function of its stages uses what is written only in a build that names it.
+            bool before = _api == ShaderApi.Vulkan && (field.Stages & BeforePixel) != 0 && !_extensions.Contains(HlslExtensions.VulkanVertexStores);
+            bool pixel = _api == ShaderApi.Vulkan && (field.Stages & ShaderStages.Pixel) != 0 && !_extensions.Contains(HlslExtensions.VulkanFragmentStores);
+            if (before || pixel)
             {
-                string function = (field.Stages & BeforePixel) != 0 ? StageWord(field.Stages & BeforePixel) : "pixel";
-                string feature = (field.Stages & BeforePixel) != 0 ? "vertexPipelineStoresAndAtomics" : "fragmentStoresAndAtomics";
-                throw Error($"the {function} function uses {what} '{field.Name}', which a shader writes. Vulkan lets a {function} function use one only on a device with the feature {feature}, which not all graphics hardware has, and CS2X has no extension for it yet.{(field.Kind == FieldKind.Elements ? " A buffer the function only reads is a StructuredBuffer, which every device takes." : "")}");
+                string function = before ? StageWord(field.Stages & BeforePixel) : "pixel";
+                string feature = before ? "vertexPipelineStoresAndAtomics" : "fragmentStoresAndAtomics";
+                string extension = before ? HlslExtensions.VulkanVertexStores : HlslExtensions.VulkanFragmentStores;
+                throw Error($"the {function} function uses {what} '{field.Name}', which a shader writes. Vulkan lets a {function} function use one only on a device with the feature {feature}, which not all graphics hardware has.{(field.Kind == FieldKind.Elements ? " A buffer the function only reads is a StructuredBuffer, which every device takes." : "")} To build it as it is, {HlslExtensions.Hint(extension)}");
             }
             if (_api != ShaderApi.Vulkan && _apiVersion.Major == 11 && (field.Stages & BeforePixel) != 0)
             {

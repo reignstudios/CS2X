@@ -1968,7 +1968,10 @@ internal sealed partial class GlslShaderWriter
     /// maxPerStageDescriptorStorageImages), which holds for a vertex and a pixel function that
     /// read buffers too.
     ///
-    /// No extension of the target names any of this yet, so each is refused.
+    /// Three of these are extensions of the target, and without its name the use is refused:
+    /// the two features of Vulkan (vulkan-vertex-stores, vulkan-fragment-stores) and a vertex,
+    /// a hull, a domain or a geometry function of OpenGL that uses either (opengl-vertex-storage,
+    /// which is no extension of OpenGL but a limit a device says). The rest is refused always.
     /// </summary>
     private void CheckWritten()
     {
@@ -1991,22 +1994,30 @@ internal sealed partial class GlslShaderWriter
             string function = (field.Stages & ShaderStages.Vertex) != 0 ? "vertex" : inHull ? "hull" : inDomain ? "domain" : inGeometry ? "geometry" : "pixel";
             if (IsVulkan)
             {
-                if (!field.Writes || !(inVertex || inPixel)) continue;
-                string feature = inVertex ? "vertexPipelineStoresAndAtomics" : "fragmentStoresAndAtomics";
-                throw Error($"the {function} function uses {what} '{field.Name}', which a shader writes. Vulkan lets a {function} function use one only on a device with the feature {feature}, which not all graphics hardware has, and CS2X has no extension for it yet.{(image ? "" : " A buffer the function only reads is a StructuredBuffer, which every device takes.")}");
+                // Each of the two features is an extension of the target: a function of its stages uses what is written only in a build that names it.
+                bool before = field.Writes && inVertex && !_extensions.Contains(GlslExtensions.VulkanVertexStores);
+                bool pixel = field.Writes && inPixel && !_extensions.Contains(GlslExtensions.VulkanFragmentStores);
+                if (!before && !pixel) continue;
+                if (!before) function = "pixel";
+                string feature = before ? "vertexPipelineStoresAndAtomics" : "fragmentStoresAndAtomics";
+                string extension = before ? GlslExtensions.VulkanVertexStores : GlslExtensions.VulkanFragmentStores;
+                throw Error($"the {function} function uses {what} '{field.Name}', which a shader writes. Vulkan lets a {function} function use one only on a device with the feature {feature}, which not all graphics hardware has.{(image ? "" : " A buffer the function only reads is a StructuredBuffer, which every device takes.")} To build it as it is, {GlslExtensions.HintFeature(extension)}");
             }
             string kind = image ? "a texture that a shader writes (an image)" : "a buffer of elements (a shader storage block)";
             if (_version.Es && (inVertex || inPixel))
             {
                 throw Error($"the {function} function uses {what} '{field.Name}'. OpenGL ES promises {kind} to a compute function alone: a device may have none for a vertex and a pixel function, and CS2X has no extension for it yet.");
             }
-            if (inVertex)
+            if (inVertex && !_extensions.Contains(GlslExtensions.OpenGLVertexStorage))
             {
-                throw Error($"the {function} function uses {what} '{field.Name}'. OpenGL promises {kind} to a pixel function and not to a {function} function, where a device may have none, and CS2X has no extension for it yet.");
+                string stage = function == "vertex" ? "VERTEX" : function == "hull" ? "TESS_CONTROL" : function == "domain" ? "TESS_EVALUATION" : "GEOMETRY";
+                string least = image ? $"GL_MAX_{stage}_IMAGE_UNIFORMS" : $"GL_MAX_{stage}_SHADER_STORAGE_BLOCKS";
+                throw Error($"the {function} function uses {what} '{field.Name}'. OpenGL promises {kind} to a pixel function and not to a {function} function, where a device may have none ({least} may be 0). To build it as it is, add '{BuildSelection.ExtensionOption} {GlslExtensions.OpenGLVertexStorage}', which builds it for the devices that have some: the program has to ask the device.");
             }
-            if ((inPixel || inCompute) && (image ? ++images : ++blocks) > limit)
+            if ((inPixel || inCompute || inVertex) && (image ? ++images : ++blocks) > limit)
             {
-                throw Error($"the {(inCompute ? "compute" : "pixel")} function uses more than {limit} {(image ? "textures that a shader writes" : "buffers of elements")} ('{field.Name}' is one too many). {api} promises a {(inCompute ? "compute" : "pixel")} function {limit}.");
+                string user = inCompute ? "compute" : inPixel ? "pixel" : function;
+                throw Error($"the {user} function uses more than {limit} {(image ? "textures that a shader writes" : "buffers of elements")} ('{field.Name}' is one too many). {api} promises a {(inVertex && !inPixel ? "shader" : user + " function")} {limit}.");
             }
             if (field.WantedSlot >= limit)
             {

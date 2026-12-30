@@ -357,8 +357,150 @@ public class ShaderBufferTests
     [Fact]
     public void OpenGL_promises_buffers_and_written_textures_to_a_pixel_function_alone()
     {
-        GlslRefuses(VertexReads(), "glsl-4.30", ShaderApi.OpenGL, "the vertex function uses the buffer 'Heights'", "OpenGL promises", "to a pixel function and not to a vertex function");
-        GlslRefuses(VertexWrites(), "glsl-4.30", ShaderApi.OpenGL, "the vertex function uses the texture 'Depths'", "OpenGL promises", "to a pixel function and not to a vertex function");
+        GlslRefuses(VertexReads(), "glsl-4.30", ShaderApi.OpenGL, "the vertex function uses the buffer 'Heights'", "OpenGL promises", "to a pixel function and not to a vertex function", "GL_MAX_VERTEX_SHADER_STORAGE_BLOCKS may be 0", "add '--target-extension opengl-vertex-storage'");
+        GlslRefuses(VertexWrites(), "glsl-4.30", ShaderApi.OpenGL, "the vertex function uses the texture 'Depths'", "OpenGL promises", "to a pixel function and not to a vertex function", "GL_MAX_VERTEX_IMAGE_UNIFORMS may be 0", "add '--target-extension opengl-vertex-storage'");
+    }
+
+    /// <summary>A vertex function and a pixel function that each write a buffer, and a pixel function that writes a texture.</summary>
+    private const string StoresSource = """
+        using CS2X;
+
+        namespace Demo
+        {
+            [VertexIn]
+            public struct VertexInput
+            {
+                [Position] public Float3 Position;
+            }
+
+            [VertexOutPixelIn]
+            public struct PixelInput
+            {
+                [Position] public Float4 Position;
+                [TexCoord(0)] public Float2 UV;
+            }
+
+            public struct Hit
+            {
+                public Float3 Color;
+                public float Depth;
+            }
+
+            [ShaderEmit]
+            public class Stores : Shader
+            {
+                public StructuredBuffer<Hit> Before;
+                public RWStructuredBuffer<Hit> Seen;
+                public RWStructuredBuffer<Hit> Hits;
+                public RWTexture2D<float> Depths;
+
+                [Vertex]
+                public PixelInput Vertex(VertexInput input)
+                {
+                    PixelInput output;
+                    output.Position = new Float4(input.Position, 1f);
+                    output.UV = input.Position.XY;
+                    Seen[0] = Before[1];
+                    return output;
+                }
+
+                [Pixel]
+                public Float4 Pixel(PixelInput input)
+                {
+                    Int2 place = new Int2((int)input.Position.X, (int)input.Position.Y);
+                    Hit hit = Before[place.X];
+                    hit.Depth = Min(hit.Depth, Depths[place]);
+                    Hits[place.X] = hit;
+                    Depths[place] = hit.Depth;
+                    return new Float4(hit.Color, 1f);
+                }
+            }
+        }
+        """;
+
+    /// <summary>
+    /// What a device may lack is built when the command line names it: a vertex and a pixel
+    /// function of Vulkan that use what a shader writes ("vulkan-vertex-stores",
+    /// "vulkan-fragment-stores": the features vertexPipelineStoresAndAtomics and
+    /// fragmentStoresAndAtomics), and a vertex function of OpenGL with a buffer or a written
+    /// texture ("opengl-vertex-storage": GL_MAX_VERTEX_SHADER_STORAGE_BLOCKS and
+    /// GL_MAX_VERTEX_IMAGE_UNIFORMS may be 0). Without a name the refusal says which one.
+    /// </summary>
+    [Fact]
+    public void With_its_extension_a_vertex_and_a_pixel_function_use_what_a_shader_writes()
+    {
+        // The test environments build a project named "...-stores" with the names, and "...-vertex-stores" with the one of Vulkan for a vertex function alone.
+        string named = HlslTestEnvironment.WrittenProject("Buffers-stores", StoresSource);
+        HlslCompileResult hlsl = HlslTestEnvironment.Transpile(named, HlslTestEnvironment.VulkanStandardName, ShaderApi.Vulkan);
+        Assert.True(hlsl.Success, string.Join("\n", hlsl.Diagnostics));
+        foreach ((string version, ShaderApi api) in new[] { (GlslTestEnvironment.VulkanVersionName, ShaderApi.Vulkan), ("glsl-4.30", ShaderApi.OpenGL), ("glsl-4.60", ShaderApi.OpenGL) })
+        {
+            GlslCompileResult glsl = GlslTestEnvironment.Transpile(named, version, api);
+            Assert.True(glsl.Emit != null && !glsl.Diagnostics.Any(diagnostic => diagnostic.IsError), version + ": " + string.Join("\n", glsl.Diagnostics));
+        }
+        // The metadata says which functions use each: the program asks the device for what they need.
+        ShaderMetadata metadata = HlslTestEnvironment.Metadata(named, "Stores", HlslTestEnvironment.VulkanStandardName, ShaderApi.Vulkan);
+        Assert.Equal(ShaderStages.Vertex, Assert.Single(metadata.Buffers, buffer => buffer.Name == "Seen").Stages);
+        Assert.Equal(ShaderStages.Pixel, Assert.Single(metadata.Buffers, buffer => buffer.Name == "Hits").Stages);
+
+        string unnamed = HlslTestEnvironment.WrittenProject("Buffers-unnamed", StoresSource);
+        const string VertexHint = "To build it as it is, add '--target-extension vulkan-vertex-stores', which builds it for the devices that have the feature: the program has to ask the device for it.";
+        const string PixelHint = "To build it as it is, add '--target-extension vulkan-fragment-stores', which builds it for the devices that have the feature: the program has to ask the device for it.";
+        HlslRefuses(unnamed, HlslTestEnvironment.VulkanStandardName, ShaderApi.Vulkan, "the vertex function uses the buffer 'Seen', which a shader writes", "vertexPipelineStoresAndAtomics", VertexHint);
+        GlslRefuses(unnamed, GlslTestEnvironment.VulkanVersionName, ShaderApi.Vulkan, "the vertex function uses the buffer 'Seen', which a shader writes", "vertexPipelineStoresAndAtomics", VertexHint);
+        GlslRefuses(unnamed, "glsl-4.30", ShaderApi.OpenGL, "the vertex function uses the buffer 'Before'", "GL_MAX_VERTEX_SHADER_STORAGE_BLOCKS may be 0", "To build it as it is, add '--target-extension opengl-vertex-storage', which builds it for the devices that have some: the program has to ask the device.");
+
+        // Each feature has its own name: the one of a vertex function does not let a pixel function write.
+        string vertexAlone = HlslTestEnvironment.WrittenProject("Buffers-vertex-stores", StoresSource);
+        HlslRefuses(vertexAlone, HlslTestEnvironment.VulkanStandardName, ShaderApi.Vulkan, "the pixel function uses the buffer 'Hits', which a shader writes", "fragmentStoresAndAtomics", PixelHint);
+        GlslRefuses(vertexAlone, GlslTestEnvironment.VulkanVersionName, ShaderApi.Vulkan, "the pixel function uses the buffer 'Hits', which a shader writes", "fragmentStoresAndAtomics", PixelHint);
+
+        // OpenGL ES has no name for it: a vertex and a pixel function have neither there.
+        GlslRefuses(named, "glsl-es-3.10", ShaderApi.OpenGL, "the vertex function uses the buffer 'Before'", "OpenGL ES promises", "to a compute function alone");
+    }
+
+    /// <summary>
+    /// The compilers take the shader that is built with the names: dxc and glslc write a SPIR-V
+    /// module for each function, which spirv-val takes for Vulkan 1.0, and glslang reads the
+    /// GLSL for OpenGL where the machine has it. No device has drawn with it.
+    /// </summary>
+    [Theory]
+    [InlineData("hlsl")]
+    [InlineData("glsl-vulkan")]
+    [InlineData("glsl-opengl")]
+    public void The_compilers_take_a_vertex_and_a_pixel_function_that_write(string build)
+    {
+        string project = HlslTestEnvironment.WrittenProject("Buffers-stores", StoresSource);
+        ShaderBinary binary;
+        if (build == "hlsl")
+        {
+            HlslTestEnvironment.SkipWithoutCompiler(HlslTestEnvironment.VulkanStandardName, ShaderApi.Vulkan);
+            binary = HlslTestEnvironment.Binary(project, "Stores", HlslTestEnvironment.VulkanStandardName, ShaderApi.Vulkan);
+        }
+        else if (build == "glsl-vulkan")
+        {
+            GlslTestEnvironment.SkipWithoutGlslc();
+            binary = GlslTestEnvironment.Binary(project, "Stores", GlslTestEnvironment.VulkanVersionName, ShaderApi.Vulkan);
+        }
+        else
+        {
+            binary = GlslTestEnvironment.Binary(project, "Stores", "glsl-4.30");
+        }
+        Assert.True(binary.TryGetProgram(ShaderStage.Vertex, out byte[] vertex));
+        Assert.True(binary.TryGetProgram(ShaderStage.Pixel, out byte[] pixel));
+        if (build == "glsl-opengl") return;
+
+        string? validator = GlslTestEnvironment.SdkTool("spirv-val");
+        if (validator == null) return;
+        string folder = Path.Combine(HlslTestEnvironment.ArtifactsDirectory, "stores-" + build);
+        Directory.CreateDirectory(folder);
+        foreach ((string name, byte[] code) in new[] { ("vertex", vertex), ("pixel", pixel) })
+        {
+            string file = Path.Combine(folder, name + ".spv");
+            File.WriteAllBytes(file, code);
+            ProcessResult valid = ProcessRunner.Run(validator, new[] { "--target-env", "vulkan1.0", file }, null, null, TimeSpan.FromMinutes(1));
+            Assert.True(valid.Success, $"{build}, {name}: spirv-val says\n{valid.Output}");
+        }
     }
 
     [Fact]

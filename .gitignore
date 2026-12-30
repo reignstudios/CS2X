@@ -12,6 +12,10 @@ TestResults/
 *.user
 *.suo
 
+# MCP servers an IDE registers for AI assistants: the path of a program on this machine (Passenger writes both)
+.mcp.json
+.cursor/mcp.json
+
 # BoehmGC sources and build cache, fetched by ThirdParty/fetch-bdwgc.ps1 (fetch-bdwgc.sh on Linux)
 ThirdParty/bdwgc/
 ThirdParty/bdwgc-build/

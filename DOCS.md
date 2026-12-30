@@ -950,8 +950,8 @@ The struct `Particle` of `Tests/Shaders/Buffers` is 248 bytes an element for Dir
 |---|---|---|
 | Direct3D 11 (what `hlsl-5.0` is built for without `--target`) | reads buffers; writes nothing (that came with Direct3D 11.1) | reads buffers; writes buffers and textures at the slots 0 to 7, which its colors share |
 | Direct3D 12 (`--target d3d-12`, and what `hlsl-5.1` and later are built for) | reads and writes | reads and writes, 64 slots |
-| Vulkan, from HLSL and from GLSL | reads buffers; writing needs the feature `vertexPipelineStoresAndAtomics` of a device and is refused | reads buffers; writing needs the feature `fragmentStoresAndAtomics` and is refused |
-| OpenGL (buffers from 4.3 on, written textures from 4.2 on) | no buffer and no written texture: OpenGL promises a vertex function none | 8 buffers and 8 written textures, at the slots 0 to 7 |
+| Vulkan, from HLSL and from GLSL | reads buffers; writing needs the feature `vertexPipelineStoresAndAtomics` of a device: only with `--target-extension vulkan-vertex-stores` | reads buffers; writing needs the feature `fragmentStoresAndAtomics`: only with `--target-extension vulkan-fragment-stores` |
+| OpenGL (buffers from 4.3 on, written textures from 4.2 on) | OpenGL promises a vertex function none (`GL_MAX_VERTEX_SHADER_STORAGE_BLOCKS` and `GL_MAX_VERTEX_IMAGE_UNIFORMS` may be 0): only with `--target-extension opengl-vertex-storage` | 8 buffers and 8 written textures, at the slots 0 to 7 |
 | OpenGL ES 3.1 and later | none | none: OpenGL ES promises them to a compute function alone |
 | Metal | reads buffers; writes nothing (a vertex function that returns a position writes nothing) | reads buffers; writes buffers and textures from MSL 1.2 on |
 
@@ -1112,8 +1112,8 @@ public class Outline : Shader
 | Graphics API | One run appends | In a geometry function |
 |---|---|---|
 | Direct3D 10 to 12 | 1024 numbers: the vertices times the numbers of one | Direct3D 11: no buffer and no texture that is written (Direct3D 12 has both) |
-| Vulkan, from HLSL and from GLSL | 256 vertices and 1024 numbers (`maxGeometryOutputVertices`, `maxGeometryTotalOutputComponents`) | buffers that are read; none that is written (`vertexPipelineStoresAndAtomics`). From GLSL also not the size of a point (`shaderTessellationAndGeometryPointSize`) |
-| OpenGL | 256 vertices and 1024 numbers | no buffer of elements and no texture that is written |
+| Vulkan, from HLSL and from GLSL | 256 vertices and 1024 numbers (`maxGeometryOutputVertices`, `maxGeometryTotalOutputComponents`) | buffers that are read; one that is written only with `--target-extension vulkan-vertex-stores` (`vertexPipelineStoresAndAtomics`). From GLSL also not the size of a point (`shaderTessellationAndGeometryPointSize`) |
+| OpenGL | 256 vertices and 1024 numbers | a buffer of elements and a texture that is written only with `--target-extension opengl-vertex-storage` |
 | OpenGL ES | 256 vertices and 1024 numbers | no buffer of elements, no texture that is written, and not the size of a point (`GL_EXT_geometry_point_size`) |
 
 **Not built yet**, each for a later step: a geometry function that runs several times for one primitive (`[instance(n)]`, `invocations`), one that says the layer or the viewport a primitive is drawn to, more than one stream, and a stream that is handed to another function.
@@ -1279,8 +1279,8 @@ public class Triangles : Shader
 | Graphics API | In a hull or a domain function |
 |---|---|
 | Direct3D 11 | no buffer and no texture that is written (Direct3D 12 has both) |
-| Vulkan, from HLSL and from GLSL | buffers that are read; none that is written (`vertexPipelineStoresAndAtomics`). From GLSL also not the size of a point (`PSIZE`) in what a hull or a domain function reads or returns (`shaderTessellationAndGeometryPointSize`) |
-| OpenGL | no buffer of elements and no texture that is written |
+| Vulkan, from HLSL and from GLSL | buffers that are read; one that is written only with `--target-extension vulkan-vertex-stores` (`vertexPipelineStoresAndAtomics`). From GLSL also not the size of a point (`PSIZE`) in what a hull or a domain function reads or returns (`shaderTessellationAndGeometryPointSize`) |
+| OpenGL | a buffer of elements and a texture that is written only with `--target-extension opengl-vertex-storage` |
 | OpenGL ES | no buffer of elements, no texture that is written, and not the size of a point in what a hull or a domain function reads or returns (`GL_EXT_tessellation_point_size`) |
 
 **Not built yet**, each for a later step: the most a factor can be (`[maxtessfactor]`), a patch constant function that reads the control points the hull function returned (`OutputPatch` there), a hull function that writes the control points of other runs, and for Metal a value that is one for a patch. How many numbers a control point and a patch carry is not counted against what an API promises either: Direct3D takes 32 values for each, and a device of Vulkan or OpenGL ES may take fewer numbers than those add up to.
@@ -1972,6 +1972,9 @@ There are three kinds, and `cs2x targets` lists them all.
 | `vulkan-ray-query` | Vulkan 1.2 and later: `hlsl` with `dxc`, HLSL 6.3 and later, and `glsl` with `glslc`, GLSL 4.60 | a ray a function traces (`RayQuery`; from HLSL 6.5 on), and from HLSL every scene the stages of ray tracing name, in whose SPIR-V dxc names ray queries | the extensions `VK_KHR_ray_query` and `VK_KHR_acceleration_structure` with their features `rayQuery` and `accelerationStructure`, which the program turns on when it makes the device. The GLSL asks for `GL_EXT_ray_query` |
 | `vulkan-ray-tracing` | Vulkan 1.2 and later: `hlsl` with `dxc`, HLSL 6.3 and later, and `glsl` with `glslc`, GLSL 4.60 | the stages of ray tracing ("Ray tracing stages") | the extensions `VK_KHR_ray_tracing_pipeline` and `VK_KHR_acceleration_structure` with their features `rayTracingPipeline` and `accelerationStructure`, which the program turns on when it makes the device. The GLSL asks for `GL_EXT_ray_tracing` in the source of each function |
 | `d3d-work-graphs` | `hlsl`, Direct3D 12 with HLSL 6.8 and later | the nodes of a work graph (`[Node]`; "Work graphs") | `WorkGraphsTier` of `D3D12_FEATURE_D3D12_OPTIONS21` |
+| `vulkan-vertex-stores` | Vulkan: `hlsl` with `dxc`, and `glsl` with `glslc` | a vertex, a hull, a domain or a geometry function that uses a buffer or a texture the shader writes ("Buffers of elements and textures a shader writes") | the feature `vertexPipelineStoresAndAtomics`, which the program turns on when it makes the device |
+| `vulkan-fragment-stores` | Vulkan: `hlsl` with `dxc`, and `glsl` with `glslc` | a pixel function that uses a buffer or a texture the shader writes | the feature `fragmentStoresAndAtomics`, the same way |
+| `opengl-vertex-storage` | `glsl` with `driver`, for OpenGL (not OpenGL ES) | a vertex, a hull, a domain or a geometry function that uses a buffer of elements or a texture the shader writes | no extension of OpenGL: the limit of the function is above 0 (`GL_MAX_VERTEX_SHADER_STORAGE_BLOCKS`, `GL_MAX_VERTEX_IMAGE_UNIFORMS`, and `GL_MAX_TESS_CONTROL_...`, `GL_MAX_TESS_EVALUATION_...`, `GL_MAX_GEOMETRY_...` for the other stages), which `glGetIntegerv` says. Eight of a kind for a shader, at the slots 0 to 7, as for a pixel function. Tried with the compilers alone (dxc, glslc, glslang); no device has drawn with a vertex or a pixel function that writes |
 
 - **They are the limits of GLSL ES 1.00.** Appendix A of its specification ("Limitations for ES 2.0") lists what OpenGL ES 2.0 hardware may refuse, and lets hardware take more "without the use of an extension": the language has no word for it, so CS2X has. WebGL 1 refuses all of it, and OpenGL ES 2.0 hardware may; the drivers of a desktop and glslang take all of it. A shader for WebGL 1 is built without these extensions.
 - **The errors are of the build, not of the code analyzers**: the same C# is built for versions that have all of it always, so nothing is reported while the code is written. A build for `glsl-es-1.00` reports every use at once, each with its file and line (CS2X9001), and nothing is written:

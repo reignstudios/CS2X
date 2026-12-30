@@ -124,6 +124,13 @@ internal static class HlslTestEnvironment
         bool longs = project.StartsWith("Long", StringComparison.Ordinal) || project.StartsWith("Diagnostics/", StringComparison.Ordinal);
         if ((project is "Arrays" or "Language" || longs) && version.Major >= 5) extensions.Add(vulkan ? HlslExtensions.VulkanDouble : HlslExtensions.Direct3DDouble);
         if (longs && version.Major >= 6) extensions.Add(vulkan ? HlslExtensions.VulkanInt64 : HlslExtensions.Direct3DInt64);
+        // A vertex and a pixel function that write, which Vulkan lets them do only on a device that has the feature of each:
+        // a project a test writes says by its name which of the two it is built with ("...-stores" both, "...-vertex-stores" the one).
+        if (vulkan && project.EndsWith("-stores", StringComparison.Ordinal))
+        {
+            extensions.Add(HlslExtensions.VulkanVertexStores);
+            if (!project.EndsWith("-vertex-stores", StringComparison.Ordinal)) extensions.Add(HlslExtensions.VulkanFragmentStores);
+        }
         // A geometry function, which Vulkan runs only on a device that has the feature.
         if (project.StartsWith("Geometry", StringComparison.Ordinal) && vulkan) extensions.Add(HlslExtensions.VulkanGeometry);
         // A hull and a domain function, which Vulkan runs only on a device that has the feature. One shader of the project has a geometry function behind them.

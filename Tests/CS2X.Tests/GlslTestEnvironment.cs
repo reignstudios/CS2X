@@ -103,6 +103,13 @@ internal static class GlslTestEnvironment
         // (A changed copy of the project, "Geometry-...", and the project the devices draw with are built as the project is.)
         // A mesh and an amplification function, which Vulkan runs only on a device that has the feature.
         // (The name is for Vulkan and the versions with mesh functions alone, and so is not given to another build, which is refused for the shader it has.)
+        // A vertex and a pixel function that use what a shader writes: Vulkan has a feature of a device for each, and OpenGL
+        // promises a vertex function none. A project a test writes says by its name that it is built with the names ("...-stores").
+        if (project.EndsWith("-stores", StringComparison.Ordinal))
+        {
+            if (api == ShaderApi.Vulkan) return project.EndsWith("-vertex-stores", StringComparison.Ordinal) ? new[] { GlslExtensions.VulkanVertexStores } : new[] { GlslExtensions.VulkanVertexStores, GlslExtensions.VulkanFragmentStores };
+            return Find(version).Es ? Array.Empty<string>() : new[] { GlslExtensions.OpenGLVertexStorage };
+        }
         if (HlslTestEnvironment.IsOfMeshFunctions(project)) return api == ShaderApi.Vulkan && Find(version).HasMesh ? new[] { GlslExtensions.VulkanMeshShader } : Array.Empty<string>();
         // A function that traces rays itself, which Vulkan lets one do only on a device that has the feature: as for a mesh function.
         if (HlslTestEnvironment.IsOfRayQueries(project)) return api == ShaderApi.Vulkan && Find(version).HasRayQuery ? new[] { GlslExtensions.VulkanRayQuery } : Array.Empty<string>();
